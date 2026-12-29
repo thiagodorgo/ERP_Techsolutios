@@ -102,12 +102,12 @@ export class ServiceQuoteService {
   }
 
   async createOnce(actor: ServiceQuoteActorContext, body: RawRecord): Promise<{ quote: ServiceQuote; replayed: boolean }> {
+    const workOrderId = parseOptionalUuid(body.work_order_id ?? body.workOrderId, "workOrderId")?.toLowerCase();
+    const yardId = await resolveQuoteYard(actor, workOrderId, parseQuoteYardId(body.yard_id));
     const serviceCatalogId = parseRequiredUuid(body.service_catalog_id ?? body.serviceCatalogId, "serviceCatalogId").toLowerCase();
     const isVehicleService = await loadQuoteVehicleDeclaration(actor, serviceCatalogId);
     const isVehicle = resolveQuoteVehicle(isVehicleService, body.is_vehicle);
-    const workOrderId = parseOptionalUuid(body.work_order_id ?? body.workOrderId, "workOrderId")?.toLowerCase();
     const customerId = parseOptionalUuid(body.customer_id ?? body.customerId, "customerId")?.toLowerCase();
-    const yardId = await resolveQuoteYard(actor, workOrderId, parseQuoteYardId(body.yard_id));
     const parsedFields = parseQuoteFields(body, {}, customerId !== undefined);
     const fields = {
       ...parsedFields,
@@ -250,15 +250,14 @@ export class ServiceQuoteService {
 
     const expectedVersion = body.expected_version === undefined ? current.version : parseExpectedVersion(body.expected_version);
     if (expectedVersion !== current.version) throw quoteChangedError();
-    const isVehicleService = await loadQuoteVehicleDeclaration(actor, current.serviceCatalogId);
-    const isVehicle = resolveQuoteVehicle(isVehicleService, body.is_vehicle);
-
     const workOrderId = current.workOrderId ?? current.createdWorkOrderId;
     const derivesYard = workOrderId !== undefined && env.CORE_SAAS_PERSISTENCE === "prisma";
     const requestedYardId = "yard_id" in body
       ? parseQuoteYardId(body.yard_id)
       : derivesYard ? undefined : current.yardId;
     const yardId = await resolveQuoteYard(actor, workOrderId, requestedYardId);
+    const isVehicleService = await loadQuoteVehicleDeclaration(actor, current.serviceCatalogId);
+    const isVehicle = resolveQuoteVehicle(isVehicleService, body.is_vehicle);
     const parsedFields = parseQuoteFields(body, current, current.customerId !== undefined);
     const fields = {
       ...parsedFields,
@@ -393,14 +392,14 @@ export class ServiceQuoteService {
       throw new ServiceQuoteError(422, "SERVICE_QUOTE_UNPROCESSABLE", "quote_empty", "This quote has no billable total to approve.");
     }
 
-    const isVehicleService = await loadQuoteVehicleDeclaration(actor, quote.serviceCatalogId);
-    const isVehicle = resolveQuoteVehicle(isVehicleService, body.is_vehicle);
-    const missing = missingQuoteFields(quote, isVehicle).filter((field) => field !== "vehicle_plate");
-    if (missing.length > 0) throw quoteIncompleteError(missing);
     if (quote.workOrderId && env.CORE_SAAS_PERSISTENCE === "prisma") {
       const { yardId: osYardId } = await resolveServiceQuoteOsYard(actor.tenantId, quote.workOrderId);
       if (osYardId !== quote.yardId) throw quoteYardOutdatedError();
     }
+    const isVehicleService = await loadQuoteVehicleDeclaration(actor, quote.serviceCatalogId);
+    const isVehicle = resolveQuoteVehicle(isVehicleService, body.is_vehicle);
+    const missing = missingQuoteFields(quote, isVehicle).filter((field) => field !== "vehicle_plate");
+    if (missing.length > 0) throw quoteIncompleteError(missing);
 
     const workOrderBody = {
       title: "OS do orçamento " + (quote.number ?? quote.id),

@@ -448,6 +448,22 @@ if (databaseUrl) {
     }
   });
 
+  test("[F25-CI-02-POST] pátio divergente precede conflito veicular", async () => {
+    const order = await newOrder(yardA);
+    const result = await call(both, "POST", quotePath, { ...createBody(yardB), work_order_id: order.id, is_vehicle: false });
+    assert.deepEqual(responseReason(result), [422, "quote_yard_mismatch"]);
+  });
+
+  test("[F25-CI-02-PATCH] pátio divergente precede conflito veicular", async () => {
+    const order = await newOrder(yardA);
+    const quote = await createQuote(both, { ...createBody(), work_order_id: order.id });
+    const path = quotePath + "/" + quote.id;
+    const before = await snapshot(quote.id);
+    const result = await call(both, "PATCH", path, { ...decision, yard_id: yardB, is_vehicle: false });
+    assert.deepEqual(responseReason(result), [422, "quote_yard_mismatch"]);
+    assert.deepEqual(await snapshot(quote.id), before);
+  });
+
   test("[CA-20] OS transferida exige completar o orçamento antes de aprovar", async () => {
     const order = await newOrder(yardA);
     const created = await call(both, "POST", quotePath, { ...createBody(), work_order_id: order.id });
@@ -458,6 +474,8 @@ if (databaseUrl) {
     });
     assert.equal(change.status, 200, JSON.stringify(change.body));
     const before = await snapshot(created.body.data.id);
+    const conflict = await call(both, "POST", path + "/approve", { ...decision, is_vehicle: false });
+    assert.deepEqual(responseReason(conflict), [409, "quote_yard_outdated"]);
     assert.deepEqual(responseReason(await approve(both, path)), [409, "quote_yard_outdated"]);
     assert.deepEqual(await snapshot(before.id), before);
     const saved = await call(both, "PATCH", path, decision);
