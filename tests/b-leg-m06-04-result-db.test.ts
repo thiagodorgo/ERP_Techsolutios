@@ -248,10 +248,16 @@ if (!connectionString) {
     // A — recordSale direto (origin implícito MANUAL).
     const ctxA = await seed("T-11-A", "AUCTION_ELIGIBLE");
     await toLotted(ctxA, 1);
-    await auction.recordSale(actor(ctxA), ctxA.processId, {
+    const saleInput = {
       round_number: 1, auction_on: localDateStr(new Date(), "America/Sao_Paulo"), winner_ref: "Arrematante A", sold_amount: "8000.00", sale_note_reference: "NF-A",
       lot_number: "L-A-1", external_ref: "EXT-A",
-    });
+    };
+    const created = await auction.recordSale(actor(ctxA), ctxA.processId, saleInput);
+    const frozenAt = (await row(ctxA)).frozen_at;
+    assert.ok(frozenAt);
+    assert.deepEqual(created.frozenAt, frozenAt);
+    const replayed = await auction.recordSale(actor(ctxA), ctxA.processId, saleInput);
+    assert.deepEqual(replayed, { ...created, created: false });
     const listA = await attempts(ctxA);
     assertSingleSold(ctxA, listA, { origin: "MANUAL", lotNumber: "L-A-1", externalRef: "EXT-A" });
 

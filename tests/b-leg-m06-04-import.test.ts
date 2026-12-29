@@ -188,11 +188,12 @@ test("T-09: recordSale seta frozen_at no instante do arremate; closeAuction reus
   const who = actor(tenantId);
   await makeLotted(ctx, auction, who);
 
-  // Arremate
-  const saleResult = await auction.recordSale(who, ctx.processId, {
+  const { toRecordSaleDto } = await import("../src/modules/auction/auction.dto.js");
+  const saleInput = {
     round_number: 1, outcome: "SOLD", sold_amount: "9000.00",
     auction_on: localDateStr(new Date(), "America/Sao_Paulo"), winner_ref: "ARREMATANTE-001", sale_note_reference: "NF-2026/001",
-  });
+  };
+  const saleResult = await auction.recordSale(who, ctx.processId, saleInput);
   assert.equal(saleResult.status, "AUCTIONED", "processo deve estar AUCTIONED após arremate");
 
   // Verificar que o processo está congelado
@@ -200,6 +201,10 @@ test("T-09: recordSale seta frozen_at no instante do arremate; closeAuction reus
   const process = await impound.findProcessById(tenantId, ctx.processId);
   assert.ok(process, "processo deve existir");
   assert.ok(process.frozenAt, "frozen_at deve ser setado no arremate (não no fechamento)");
+  const created = toRecordSaleDto(saleResult).data;
+  assert.equal(created.frozen_at, process.frozenAt.toISOString());
+  const replayed = toRecordSaleDto(await auction.recordSale(who, ctx.processId, saleInput)).data;
+  assert.deepEqual(replayed, { ...created, created: false });
 
   // Consumação (closeAuction) não deve recomputar base
   // B-GRV-LEILAO-SEGREGACAO — quem registrou o arremate não confirma o pagamento: outra pessoa da organização encerra.
@@ -211,9 +216,8 @@ test("T-09: recordSale seta frozen_at no instante do arremate; closeAuction reus
   // frozen_at permanece o do arremate (não muda no fechamento)
   const processAfterClose = await impound.findProcessById(tenantId, ctx.processId);
   assert.ok(processAfterClose, "processo deve existir após fechamento");
-  // Na memória, o frozen_at é setado por setFrozenAt=true na transição. O close pode seta-lo novamente,
-  // mas o valor do arremate é a referência canônica (plano §2.2.3)
   assert.ok(processAfterClose.frozenAt, "frozen_at deve persistir após fechamento");
+  assert.equal(processAfterClose.frozenAt.toISOString(), created.frozen_at);
 });
 
 // ── T-10: reabertura/imutabilidade — default preserva SOLD; relot rodada nova; import não sobrescreve SOLD ──
