@@ -88,7 +88,14 @@ async function deployBeforeClosing(env: NodeJS.ProcessEnv): Promise<string[]> {
       return model.replace(branchId, "$1String?").replace(branch, "$1Branch?");
     })
     .replace(client, (generator) => generator.replace(/\}$/, `  output = ${JSON.stringify(historicalClient)}\n}`)));
-  await prisma(["generate", "--schema", historicalSchema], env, 120_000);
+  // A geração do schema completo compete por CPU com os demais arquivos no runner.
+  await prisma(["generate", "--schema", historicalSchema], env, 240_000).catch((error: Error & {
+    code?: string | number;
+    signal?: NodeJS.Signals;
+  }) => {
+    throw new Error(`Falha ao gerar Prisma para o prefixo F3 (${error.signal ?? error.code ?? "sem status"})
+${error.message}`, { cause: error });
+  });
 
   const loader = path.join(staging, "prisma-loader.mjs");
   await writeFile(loader, `export function resolve(specifier, context, nextResolve) {
