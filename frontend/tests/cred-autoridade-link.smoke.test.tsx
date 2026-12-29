@@ -235,3 +235,47 @@ test("foto: gestor liga e desliga e sem gestão o interruptor não aparece", asy
   assert.ok(!reads.includes("/authority-credentials"));
   await denied();
 });
+
+test("A-15 / M-02B-02 / M-02B-A15 situação ACTIVE/SUSPENDED/REVOKED na lista, filtros de KPI e bloqueio sem gestão", async () => {
+  credentials = [
+    credential("a-1", "Agente Ativo", { status: "ACTIVE" }),
+    credential("s-1", "Agente Suspenso", { status: "SUSPENDED" }),
+    credential("r-1", "Agente Revogado", { status: "REVOKED" }),
+  ];
+  const unmount = await mount();
+  try {
+    const rowOf = (agent: string) => one((el) => el.localName === "tr" && typeof propsOf(el).onClick === "function" && text(el).includes(agent), `linha de ${agent}`);
+    assert.match(text(rowOf("Agente Ativo")), /Ativa/);
+    assert.doesNotMatch(text(rowOf("Agente Ativo")), /Suspensa|Revogada/);
+    assert.match(text(rowOf("Agente Suspenso")), /Suspensa/);
+    assert.doesNotMatch(text(rowOf("Agente Suspenso")), /Ativa|Revogada/);
+    assert.match(text(rowOf("Agente Revogado")), /Revogada/);
+
+    await click(card("Suspensas"));
+    says("1 registro(s)");
+    says("Agente Suspenso");
+    silent("Agente Ativo");
+    silent("Agente Revogado");
+
+    await click(card("Ativas"));
+    says("1 registro(s)");
+    says("Agente Ativo");
+    silent("Agente Suspenso");
+
+    await click(card("Revogadas"));
+    says("1 registro(s)");
+    says("Agente Revogado");
+    silent("Agente Ativo");
+  } finally {
+    await unmount();
+  }
+
+  const denied = await mount(["yard:read"]);
+  try {
+    says("Acesso não permitido");
+    assert.equal(find(isButton("Nova credencial")), undefined, "sem authority_credentials:manage o botão Nova credencial some");
+    assert.equal(reads.includes("/authority-credentials"), false, "sem permissão não consulta credenciais");
+  } finally {
+    await denied();
+  }
+});

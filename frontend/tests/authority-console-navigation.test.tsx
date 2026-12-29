@@ -50,3 +50,21 @@ test("Órgãos e unidades: o atalho exige a chave da tela e uma das duas leitura
   assert.equal(finds([screen, "authority_units:read"]), true);
   assert.equal(finds([screen, "jurisdiction:read"]), true);
 });
+
+test("T-02B-05 / M-02B-01 — Credenciais da autoridade alinha menu, registro, atalho e rota com authority_credentials:manage", () => {
+  const credPath = "/cadastros/credenciais-autoridade";
+  const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+  const route = app.slice(app.indexOf(`path="${credPath}"`), app.indexOf("<AuthorityCredentialsPage />"));
+  assert.match(route, /permissions=\{\["authority_credentials:manage"\]\}/);
+
+  const navWithout = buildSidebarNav(["Administrador"], new Set([credPath])).some((g) => g.items.some((i) => i.path === credPath));
+  const navWith = buildSidebarNav(["Administrador"], new Set()).some((g) => g.items.some((i) => i.path === credPath));
+  assert.equal(navWithout, false);
+  assert.equal(navWith, true);
+
+  const finds = (permissions: readonly string[]) =>
+    buildCommandDestinations(["Administrador"], (key) => permissions.includes(key)).some((item) => item.path === credPath);
+  assert.equal(finds([]), false, "sem authority_credentials:manage o atalho não oferece Credenciais da autoridade");
+  assert.equal(finds(["yard:read"]), false);
+  assert.equal(finds(["authority_credentials:manage"]), true);
+});
