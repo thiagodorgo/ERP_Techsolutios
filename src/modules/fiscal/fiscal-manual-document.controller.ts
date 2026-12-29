@@ -47,7 +47,12 @@ export class FiscalManualDocumentController {
   async list(request: Request) {
     const [service, actor, processId] = await this.context(request);
     const documents = await service.listForProcess(actor, processId);
-    return { data: documents.map(toManualDocumentDto) };
+    return {
+      data: documents.map((document) => ({
+        ...toManualDocumentDto(document),
+        justification: document.justification,
+      })),
+    };
   }
 
   async void(request: Request) {
