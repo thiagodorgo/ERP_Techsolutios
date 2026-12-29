@@ -1,9 +1,11 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import type { ProcessPartyRole } from "../parties/process-party.types.js";
 import { PrismaCteTransportRouteRepository } from "./cte-transport-route.repository.js";
 import { resolveLatestCteTransportRoute } from "./cte-transport-route.js";
 import { FiscalDocumentError } from "./fiscal-document.types.js";
+import { buildRecipientFromRole } from "./fiscal-document.validators.js";
 import { reserveCteNumberInTx, type CteSequenceKey } from "./fiscal-sequence.repository.js";
 
 type ReservationIdentity = {
@@ -19,8 +21,8 @@ type PreparedCte = {
   yardId: string;
   profileVersion: number;
   confirmationVersion: number;
-  recipientRole: string;
-  recipientSnapshot: Prisma.InputJsonObject;
+  recipient: ProcessPartyRole;
+  stateRegistration?: string;
   serviceSnapshot: Prisma.InputJsonObject;
   items: readonly { chargeId: string; classificationId: string }[];
 };
@@ -108,6 +110,10 @@ export class PrismaCteReservationRepository {
       if (process.status !== "RELEASED") {
         throw failure(422, "process_not_released", "Libere o processo antes de emitir CT-e.");
       }
+      if (prepared.recipient.tenantId !== tenantId || prepared.recipient.processId !== processId) {
+        throw failure(404, "process_not_found", "Processo não encontrado.");
+      }
+      const recipient = buildRecipientFromRole(prepared.recipient, { stateRegistration: prepared.stateRegistration });
       const items = [...prepared.items].sort((left, right) => left.chargeId.localeCompare(right.chargeId));
       const { total, currency, amounts } = await readSettledCteLedgerInTx(tx, { tenantId, processId }, items.map((item) => item.chargeId));
       const number = await reserveCteNumberInTx(tx, { ...prepared.sequence, tenantId });
@@ -117,7 +123,7 @@ export class PrismaCteReservationRepository {
           profile_version: prepared.profileVersion, confirmation_version: prepared.confirmationVersion,
           issuer_document: prepared.sequence.issuerDocument, series: prepared.sequence.series,
           environment: prepared.sequence.environment, number, total_amount: total, currency,
-          recipient_role: prepared.recipientRole, recipient_snapshot: prepared.recipientSnapshot,
+          recipient_role: recipient.role, recipient_snapshot: { ...recipient },
           service_snapshot: {
             ...prepared.serviceSnapshot, origin: { ...route.origin }, destination: { ...route.destination },
             confirmationVersion: route.confirmationVersion, confirmedAt: route.confirmedAt.toISOString(),

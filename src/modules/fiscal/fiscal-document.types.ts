@@ -23,6 +23,7 @@ export type CTeIssueInput = {
   readonly clientActionId: string;
   readonly origin: CTeMunicipality;
   readonly destination: CTeMunicipality;
+  readonly stateRegistration?: string;
 };
 
 // Classifica apenas transporte com classificação CT-e ativa e trajeto confirmado.

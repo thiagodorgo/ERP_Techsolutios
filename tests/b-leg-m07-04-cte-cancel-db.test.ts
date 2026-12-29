@@ -183,12 +183,26 @@ test("04b PostgreSQL: intenção durável, ocupação, D7 e sequência na mesma 
           tenantId: tenant_id, processId: process_id, actorId: current.actor_id,
           clientActionId: randomUUID(), payloadDigest: "e".repeat(64),
         };
-        const steps = (chargeId: string, confirmationVersion = 1) => ({
+        const now = new Date();
+        const recipient = {
+          id: randomUUID(), tenantId: tenant_id, processId: process_id, partyId: randomUUID(),
+          role: "OWNER", source: "test", effectiveAt: now, createdAt: now,
+          snapshot: {
+            displayName: "Tomador sintético", documentType: "CNPJ" as const, documentKey: "11222333000181",
+            recordedAt: now.toISOString(), documents: [],
+            contacts: [
+              { kind: "ADDRESS" as const, source: "test", street: "Rua Exemplo", city: "Campinas",
+                state: "SP", neighborhood: "Centro", postalCode: "13010000", ibgeCode: "3509502" },
+              { kind: "PHONE" as const, source: "test", phone: "1930000000" },
+            ],
+          },
+        };
+        const steps = (chargeId: string, confirmationVersion = 1, stateRegistration: string | null = "123456789") => ({
           authorize: async (_tx: Prisma.TransactionClient, yardId: string | null) => assert.equal(yardId, fixture.document.yard_id),
           prepare: async () => ({
             sequence: { issuerDocument, series, environment }, yardId: fixture.document.yard_id,
-            profileVersion: 1, confirmationVersion, recipientRole: "OWNER",
-            recipientSnapshot: {}, serviceSnapshot: {},
+            profileVersion: 1, confirmationVersion, recipient,
+            stateRegistration: stateRegistration ?? undefined, serviceSnapshot: {},
             items: [{ chargeId, classificationId: fixture.classification.id }],
           }),
         });
@@ -211,7 +225,14 @@ test("04b PostgreSQL: intenção durável, ocupação, D7 e sequência na mesma 
           statusCode: 422, reason: "cte_route_confirmation_mismatch",
         });
         assert.deepEqual(await owner.fiscalSequence.findFirstOrThrow({ where: { tenant_id } }), sequence);
+        await assert.rejects(reserve.reserve(identity, steps(charge.id, 1, null)), {
+          statusCode: 422, reason: "recipient_fields_missing",
+        });
+        assert.deepEqual(await owner.fiscalSequence.findFirstOrThrow({ where: { tenant_id } }), sequence);
+        assert.equal(await owner.fiscalCteDocument.count({ where: { tenant_id, client_action_id: identity.clientActionId } }), 0);
         const replacement = await reserve.reserve(identity, steps(charge.id));
+        assert.equal(replacement.document.recipient_role, "OWNER");
+        assert.equal((replacement.document.recipient_snapshot as { stateRegistration?: string }).stateRegistration, "123456789");
         assert.equal(replacement.document.number, 8);
         assert.equal(replacement.document.total_amount.toFixed(2), "100.00");
         assert.equal(replacement.document.dispatch_state, "PENDING");

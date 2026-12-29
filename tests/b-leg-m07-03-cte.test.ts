@@ -4,7 +4,7 @@ import { Prisma } from "@prisma/client";
 import { readSettledCteLedgerInTx } from "../src/modules/fiscal/cte-reservation.repository.js";
 import { reserveCteNumberInTx } from "../src/modules/fiscal/fiscal-sequence.repository.js";
 import { classifyConfirmedCteTransportRoute } from "../src/modules/fiscal/fiscal-document.types.js";
-import { parseCteIssueBody } from "../src/modules/fiscal/fiscal-document.validators.js";
+import { buildRecipientFromRole, parseCteIssueBody } from "../src/modules/fiscal/fiscal-document.validators.js";
 
 const valid = {
   recipientRole: "OWNER",
@@ -99,4 +99,34 @@ test("T-02 soma os valores brutos persistidos do CT-e com Decimal", async () => 
 test("T-02b um encargo pendente impede a reserva de todo o conjunto", async () => {
   await assert.rejects(readSettledCteLedgerInTx(ledger("80.00", "40.00", false), ledgerScope, chargeIds),
     { statusCode: 422, reason: "charge_not_settled" });
+});
+
+test("T-04 CT-e congela telefone e IE do proprietário CNPJ sem afetar NFS-e", () => {
+  const now = new Date("2026-12-29T10:00:00Z");
+  const role = {
+    id: "role", tenantId: key.tenantId, processId: ledgerScope.processId, partyId: "party",
+    role: "OWNER", source: "test", effectiveAt: now, createdAt: now,
+    snapshot: {
+      displayName: "Tomador sintético", documentType: "CNPJ" as const, documentKey: "11222333000181",
+      recordedAt: now.toISOString(), documents: [],
+      contacts: [
+        { kind: "ADDRESS" as const, source: "test", street: "Rua Exemplo", city: "Campinas",
+          state: "SP", neighborhood: "Centro", postalCode: "13010000", ibgeCode: "3509502" },
+        { kind: "PHONE" as const, source: "test", phone: "1930000000" },
+      ],
+    },
+  };
+  assert.equal(buildRecipientFromRole(role).number, "S/N");
+  assert.throws(() => buildRecipientFromRole(role, {}), { reason: "recipient_fields_missing", statusCode: 422 });
+  const input = parseCteIssueBody({ ...valid, stateRegistration: " 123456789 " });
+  const recipient = buildRecipientFromRole(role, input);
+  assert.equal(recipient.number, "S/N");
+  assert.equal(recipient.phone, "1930000000");
+  assert.equal(recipient.stateRegistration, "123456789");
+  const forDifferentRole = buildRecipientFromRole({ ...role, role: "ATTORNEY" }, {});
+  assert.equal(forDifferentRole.stateRegistration, undefined);
+  const withoutPhone = { ...role, snapshot: { ...role.snapshot, contacts: role.snapshot.contacts.slice(0, 1) } };
+  assert.throws(() => buildRecipientFromRole(withoutPhone, { stateRegistration: "123456789" }), /phone/);
+  const foreign = { ...role, snapshot: { ...role.snapshot, documentType: "FOREIGN" as const } };
+  assert.throws(() => buildRecipientFromRole(foreign, {}), { reason: "foreign_recipient_fiscal_review", statusCode: 422 });
 });
