@@ -35,7 +35,7 @@ const _session = BootstrapSession(
 const _catalogo = [
   TechnicianStockItem(
     sku: 'ELE-0031',
-    name: 'Fusivel 20A',
+    name: 'Fusível 20A',
     category: 'Protecao',
     available: 24,
     unit: 'un',

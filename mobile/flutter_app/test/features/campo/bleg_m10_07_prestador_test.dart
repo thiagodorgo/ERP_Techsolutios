@@ -57,7 +57,7 @@ void main() {
         expect(find.text('Defeito relatado'), findsOneWidget);
         expect(find.text('Quadro elétrico trifásico'), findsOneWidget);
         expect(
-          find.text('Descreva o diagnóstico técnico para avançar'),
+          find.text('Descreva o diagnóstico em pelo menos 8 caracteres'),
           findsOneWidget,
         );
         expect(botao(tester, 'Avançar').onPressed, isNull);
@@ -138,7 +138,7 @@ void main() {
         tester,
         Scaffold(body: AssinaturaClienteFolha(onSalvar: (a) => salva = a)),
       );
-      expect(botao(tester, 'Salvar assinatura').onPressed, isNull);
+      expect(botao(tester, 'Confirmar assinatura').onPressed, isNull);
       await tester.enterText(
         find.byKey(const Key('assinatura-nome')),
         'Responsável no local',
@@ -148,7 +148,7 @@ void main() {
         const Offset(120, 20),
       );
       await tester.pump();
-      await tester.tap(find.text('Salvar assinatura'));
+      await tester.tap(find.text('Confirmar assinatura'));
       expect(salva?.nome, 'Responsável no local');
       expect(salva?.tracos, isNotEmpty);
 
@@ -161,6 +161,8 @@ void main() {
         findsOneWidget,
       );
       expect(botao(tester, 'Concluir').onPressed, isNotNull);
+      // A assinatura não vai ao servidor: a tela diz isso.
+      expect(find.text(avisoAssinaturaSoNaTela), findsOneWidget);
     },
   );
 
@@ -185,6 +187,8 @@ void main() {
         find.widgetWithText(FilledButton, 'Selecione as peças'),
         findsOneWidget,
       );
+      await tester.tap(find.byKey(const Key('stock-item-Fusível 20A')));
+      await tester.pumpAndSettle();
       await tester.tap(find.bySemanticsLabel('Adicionar Fusível 20A'));
       expect(adicionada?.nome, 'Fusível 20A');
       await montarCampo(

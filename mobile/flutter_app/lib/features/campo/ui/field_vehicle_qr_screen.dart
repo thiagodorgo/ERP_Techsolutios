@@ -8,7 +8,7 @@ import '../../../core/bootstrap/bootstrap_session.dart';
 import '../../../core/permissions/mobile_gates.dart';
 import '../data/field_vehicle_qr_repository.dart';
 import '../domain/field_vehicle_qr.dart';
-import 'campo_kit.dart';
+import '../../../shared/ui/campo_kit.dart';
 
 /// B-PATIO-ETIQUETA-QR F3 (CA-QR-13) — a ficha do veículo aberta pela
 /// etiqueta. Tela-modelo: `detalhe_os_view.dart` (cabeçalho, seção Veículo e

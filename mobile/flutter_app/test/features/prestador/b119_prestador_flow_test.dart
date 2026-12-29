@@ -12,8 +12,11 @@ import 'package:erp_techsolutions_mobile/core/sync/sync_stalled_resolver.dart';
 import 'package:erp_techsolutions_mobile/features/prestador/data/prestador_local_store.dart';
 import 'package:erp_techsolutions_mobile/features/prestador/data/prestador_repository.dart';
 import 'package:erp_techsolutions_mobile/features/prestador/domain/prestador_models.dart';
-import 'package:erp_techsolutions_mobile/features/prestador/ui/prestador_service_screen.dart';
-import 'package:erp_techsolutions_mobile/features/prestador/ui/technician_stock_screen.dart';
+import 'package:erp_techsolutions_mobile/features/prestador/ui/estoque_tecnico_screen.dart';
+import 'package:erp_techsolutions_mobile/features/prestador/ui/prestador_atendimento_screen.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_local_store.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_repository.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -32,7 +35,7 @@ const _session = BootstrapSession(
 const _catalog = [
   TechnicianStockItem(
     sku: 'ELE-0031',
-    name: 'Fusivel 20A',
+    name: 'Fusível 20A',
     category: 'Protecao',
     available: 24,
     unit: 'un',
@@ -64,6 +67,27 @@ Widget _wrap(
   ThemeData? theme,
   double scale = 1,
 }) {
+  final wo = WorkOrder(
+    localId: _wo,
+    serverId: 'srv-$_wo',
+    tenantId: _tenant,
+    code: 'OS-B119',
+    title: 'Troca de disjuntor',
+    customerName: 'Cliente B119',
+    serviceAddress: 'Rua B119, 1',
+    status: WorkOrderStatus.inService,
+    priority: WorkOrderPriority.normal,
+    syncStatus: SyncStatus.synced,
+    createdAt: DateTime.utc(2026, 11, 14),
+    serviceType: WorkOrderServiceType.provider,
+  );
+  final woRepo = WorkOrderRepository(
+    session: _session,
+    syncQueue: InMemorySyncQueueRepository(),
+    actionFactory: SyncActionFactory(),
+    localStore: InMemoryWorkOrderLocalStore([wo]),
+    seedWorkOrders: [wo],
+  );
   final router = GoRouter(
     initialLocation: '/start',
     routes: [
@@ -71,7 +95,7 @@ Widget _wrap(
       GoRoute(
         path: '/work-orders/:id/technician-stock',
         builder: (_, s) =>
-            TechnicianStockScreen(workOrderId: s.pathParameters['id']!),
+            EstoqueTecnicoScreen(workOrderId: s.pathParameters['id']!),
       ),
       GoRoute(
         path: '/work-orders/:id/execute',
@@ -83,6 +107,7 @@ Widget _wrap(
     overrides: [
       bootstrapSessionProvider.overrideWith((_) async => _session),
       prestadorRepositoryProvider.overrideWithValue(repo),
+      workOrderRepositoryProvider.overrideWithValue(woRepo),
     ],
     child: MaterialApp.router(
       routerConfig: router,
@@ -122,7 +147,7 @@ void main() {
           tenantId: _tenant,
           workOrderLocalId: _wo,
           sku: 'ELE-0031',
-          name: 'Fusivel 20A',
+          name: 'Fusível 20A',
           quantity: 3,
           unit: 'un',
           syncStatus: SyncStatus.synced,
@@ -188,7 +213,7 @@ void main() {
         tenantId: _tenant,
         workOrderLocalId: _wo,
         sku: 'ELE-0031',
-        name: 'Fusivel 20A',
+        name: 'Fusível 20A',
         quantity: 4,
         unit: 'un',
         syncStatus: SyncStatus.pending,
@@ -209,74 +234,79 @@ void main() {
     });
   });
 
-  // ── Group 3: TechnicianStockScreen ───────────────────────────────────────
-  group('B-119 TechnicianStockScreen', () {
-    testWidgets('7. renderiza catalogo e habilita confirmar ao selecionar', (
+  // ── Group 3: EstoqueTecnicoScreen ────────────────────────────────────────
+  group('B-119 EstoqueTecnicoScreen', () {
+    testWidgets('7. renderiza o estoque e habilita confirmar ao selecionar', (
       t,
     ) async {
       final repo = _repo();
       await t.pumpWidget(
-        _wrap(const TechnicianStockScreen(workOrderId: _wo), repo),
+        _wrap(const EstoqueTecnicoScreen(workOrderId: _wo), repo),
       );
       await t.pumpAndSettle();
 
       expect(find.text('Disjuntor tripolar 25A'), findsOneWidget);
-
       final btnBefore = t.widget<FilledButton>(
-        find.byKey(const Key('stock-confirm')),
+        find.widgetWithText(FilledButton, 'Selecione as peças'),
       );
       expect(btnBefore.onPressed, isNull);
 
-      await t.tap(find.byKey(const Key('stock-item-ELE-0102')));
+      await t.tap(find.text('Disjuntor tripolar 25A'));
       await t.pumpAndSettle();
-      await t.tap(find.byKey(const Key('stock-add-ELE-0102')));
+      await t.tap(find.widgetWithText(OutlinedButton, 'Adicionar'));
       await t.pumpAndSettle();
-
-      final btnAfter = t.widget<FilledButton>(
-        find.byKey(const Key('stock-confirm')),
-      );
-      expect(btnAfter.onPressed, isNotNull);
-      expect(find.textContaining('Adicionar ao serviço'), findsOneWidget);
+      expect(find.text('Adicionar 1 peça à OS'), findsOneWidget);
     });
 
-    testWidgets('8. stepper incrementa quantidade selecionada', (t) async {
+    testWidgets('8. o + incrementa a quantidade selecionada', (t) async {
       final repo = _repo();
       await t.pumpWidget(
-        _wrap(const TechnicianStockScreen(workOrderId: _wo), repo),
+        _wrap(const EstoqueTecnicoScreen(workOrderId: _wo), repo),
       );
       await t.pumpAndSettle();
 
-      await t.tap(find.byKey(const Key('stock-item-ELE-0102')));
+      await t.tap(find.text('Disjuntor tripolar 25A'));
       await t.pumpAndSettle();
-      await t.tap(find.byKey(const Key('stock-add-ELE-0102')));
+      await t.tap(find.widgetWithText(OutlinedButton, 'Adicionar'));
       await t.pumpAndSettle();
-      await t.tap(find.byKey(const Key('stock-inc-ELE-0102')));
+      await t.tap(find.widgetWithIcon(IconButton, Icons.add));
       await t.pumpAndSettle();
 
-      expect(find.textContaining('· 2 itens'), findsOneWidget);
+      expect(find.text('Adicionar 2 peças à OS'), findsOneWidget);
     });
   });
 
-  // ── Group 4: PrestadorServiceScreen ──────────────────────────────────────
-  group('B-119 PrestadorServiceScreen', () {
-    testWidgets('9. diagnostico curto mantem Avancar desabilitado', (t) async {
+  // ── Group 4: PrestadorAtendimentoScreen ──────────────────────────────────
+  group('B-119 PrestadorAtendimentoScreen', () {
+    testWidgets('9. diagnóstico vazio ou curto mantém Avançar desabilitado', (
+      t,
+    ) async {
       final repo = _repo();
       await t.pumpWidget(
-        _wrap(const PrestadorServiceScreen(workOrderId: _wo), repo),
+        _wrap(const PrestadorAtendimentoScreen(workOrderId: _wo), repo),
       );
       await t.pumpAndSettle();
 
-      await t.enterText(find.byKey(const Key('diagnosis-text')), 'curto');
-      await t.pumpAndSettle();
+      final avancar = find.widgetWithText(FilledButton, 'Avançar');
+      expect(t.widget<FilledButton>(avancar).onPressed, isNull);
 
-      final btn = t.widget<FilledButton>(
-        find.byKey(const Key('diagnosis-next')),
+      await t.enterText(
+        find.byKey(const Key('prestador-diagnostico')),
+        'curto',
       );
-      expect(btn.onPressed, isNull);
+      await t.pumpAndSettle();
+      expect(t.widget<FilledButton>(avancar).onPressed, isNull);
+
+      await t.enterText(
+        find.byKey(const Key('prestador-diagnostico')),
+        '12345678',
+      );
+      await t.pumpAndSettle();
+      expect(t.widget<FilledButton>(avancar).onPressed, isNotNull);
     });
 
     testWidgets(
-      '10. MB-4d: execução exibe o lançamento pendente e permite remover',
+      '10. MB-4d: execução exibe o lançamento e remover descarta na fila',
       (t) async {
         final store = InMemoryPrestadorLocalStore();
         final actionStore = InMemorySyncActionStore([]);
@@ -288,59 +318,61 @@ void main() {
         final before = (await actionStore.load()).single;
         final repo = _repo(store: store, actionStore: actionStore);
         await t.pumpWidget(
-          _wrap(const PrestadorServiceScreen(workOrderId: _wo), repo),
+          _wrap(const PrestadorAtendimentoScreen(workOrderId: _wo), repo),
         );
         await t.pumpAndSettle();
 
         await t.enterText(
-          find.byKey(const Key('diagnosis-text')),
+          find.byKey(const Key('prestador-diagnostico')),
           'Equipamento com falha na fonte de alimentacao',
         );
         await t.pumpAndSettle();
-
-        await t.tap(find.byKey(const Key('diagnosis-next')));
+        await t.tap(find.widgetWithText(FilledButton, 'Avançar'));
         await t.pumpAndSettle();
 
-        expect(find.text('Execução do serviço'), findsOneWidget);
-        expect(find.byKey(const Key('material-ELE-0031')), findsOneWidget);
-        expect(find.text('Pendente'), findsOneWidget);
+        await t.dragUntilVisible(
+          find.text('Fusível 20A · 2 un'),
+          find.byType(ListView),
+          const Offset(0, -200),
+        );
         expect(find.text('ELE-0031'), findsOneWidget);
+        expect(find.text('Fusível 20A · 2 un'), findsOneWidget);
         expect((await actionStore.load()).single, before);
         expect(find.text('Editar'), findsNothing);
-        await t.ensureVisible(find.widgetWithText(OutlinedButton, 'Remover'));
+
+        await t.ensureVisible(find.byTooltip('Tirar Fusível 20A da lista'));
         await t.pumpAndSettle();
-        await t.tap(find.bySemanticsLabel('Remover Fusivel 20A'));
+        await t.tap(find.byTooltip('Tirar Fusível 20A da lista'));
         await t.pumpAndSettle();
-        expect(find.byKey(const Key('material-ELE-0031')), findsNothing);
+
+        expect(find.text('ELE-0031'), findsNothing);
         expect(await store.loadMaterials(_wo), isEmpty);
         final discarded = (await actionStore.load()).single;
         expect(discarded.clientActionId, before.clientActionId);
         expect(discarded.type, InventorySyncActionTypes.materialAdd);
         expect(discarded.payload, before.payload);
         expect(discarded.lastErrorCode, syncDiscardedErrorCode);
-        expect(find.byKey(const Key('open-technician-stock')), findsOneWidget);
       },
     );
 
-    testWidgets('MB-4d: cartão mostra falha e mantém o alvo nos três temas', (
+    testWidgets('MB-4d: execução com material não estoura nos três temas', (
       t,
     ) async {
       await t.binding.setSurfaceSize(const Size(360, 800));
       addTearDown(() => t.binding.setSurfaceSize(null));
       final store = InMemoryPrestadorLocalStore([
         const WorkOrderMaterial(
-          localId: 'failed-material',
+          localId: 'mat-tema',
           tenantId: _tenant,
           workOrderLocalId: _wo,
           sku: 'ELE-0031',
-          name: 'Fusivel 20A',
+          name: 'Fusível 20A',
           quantity: 2,
           unit: 'un',
           syncStatus: SyncStatus.failed,
         ),
       ]);
       final repo = _repo(store: store);
-      final remove = find.widgetWithText(OutlinedButton, 'Remover');
 
       for (final theme in [
         ErpMobileTheme.light(),
@@ -350,27 +382,45 @@ void main() {
         for (final scale in [1.0, 1.3, 2.0]) {
           await t.pumpWidget(
             _wrap(
-              const PrestadorServiceScreen(workOrderId: _wo),
+              const PrestadorAtendimentoScreen(workOrderId: _wo),
               repo,
               theme: theme,
               scale: scale,
             ),
           );
           await t.pumpAndSettle();
+          // Com texto grande o campo do diagnóstico pode nascer abaixo da
+          // dobra: a ListView só monta o que está visível.
+          await t.dragUntilVisible(
+            find.byKey(const Key('prestador-diagnostico')),
+            find.byType(ListView),
+            const Offset(0, -200),
+          );
           await t.enterText(
-            find.byKey(const Key('diagnosis-text')),
+            find.byKey(const Key('prestador-diagnostico')),
             'Diagnóstico válido',
           );
           await t.pumpAndSettle();
-          await t.tap(find.byKey(const Key('diagnosis-next')));
+          await t.tap(find.widgetWithText(FilledButton, 'Avançar'));
           await t.pumpAndSettle();
-          expect(find.text('Falha no envio'), findsOneWidget);
+
+          await t.dragUntilVisible(
+            find.text('Fusível 20A · 2 un'),
+            find.byType(ListView),
+            const Offset(0, -200),
+          );
+          expect(find.text('Fusível 20A · 2 un'), findsOneWidget);
+          final fechar = find.widgetWithIcon(IconButton, Icons.close);
           expect(
-            MediaQuery.textScalerOf(t.element(remove)).scale(10),
+            MediaQuery.textScalerOf(t.element(fechar)).scale(10),
             closeTo(10 * scale, 0.001),
           );
-          expect(t.getSize(remove).height, greaterThanOrEqualTo(48));
-          expect(t.getSize(remove).width, greaterThanOrEqualTo(48));
+          final constraints = t.widget<IconButton>(fechar).constraints!;
+          expect(constraints.minHeight, greaterThanOrEqualTo(48));
+          expect(constraints.minWidth, greaterThanOrEqualTo(48));
+          expect(find.text('Falha no envio'), findsOneWidget);
+          expect(t.getSize(fechar).height, greaterThanOrEqualTo(48));
+          expect(t.getSize(fechar).width, greaterThanOrEqualTo(48));
           expect(t.takeException(), isNull);
           await t.pumpWidget(const SizedBox.shrink());
           await t.pumpAndSettle();

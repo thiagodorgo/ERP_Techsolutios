@@ -97,16 +97,24 @@ test("T1-3 — a web segue usando as rotas /mobile de vistoria com perfis que n�
   }
 });
 
-test("T1-7 — MOBILE_APP_ADMIN_ENTRY: valor declarado vence; sem valor, só fora de produção", async () => {
+test("T1-7 — MOBILE_APP_ADMIN_ENTRY: exceção do administrador só fora de produção", async () => {
   const { envSchema, resolveMobileAppAdminEntry } = await import("../src/config/env.js");
-  assert.equal(resolveMobileAppAdminEntry("true", "production"), true);
-  assert.equal(resolveMobileAppAdminEntry("false", "development"), false);
+  assert.equal(resolveMobileAppAdminEntry("true", "production"), false);
+  assert.equal(resolveMobileAppAdminEntry("false", "production"), false);
   assert.equal(resolveMobileAppAdminEntry(undefined, "production"), false);
+  assert.equal(resolveMobileAppAdminEntry("true", "development"), true);
+  assert.equal(resolveMobileAppAdminEntry("false", "development"), false);
   assert.equal(resolveMobileAppAdminEntry(undefined, "development"), true);
 
   assert.equal(envSchema.parse({ MOBILE_APP_ADMIN_ENTRY: "false" }).MOBILE_APP_ADMIN_ENTRY, "false");
   assert.equal(envSchema.parse({ MOBILE_APP_ADMIN_ENTRY: "" }).MOBILE_APP_ADMIN_ENTRY, undefined);
   assert.throws(() => envSchema.parse({ MOBILE_APP_ADMIN_ENTRY: "talvez" }), "valor estranho recusa o boot");
+  const producao = envSchema.safeParse({ NODE_ENV: "production", MOBILE_APP_ADMIN_ENTRY: "true" });
+  assert.equal(producao.success, false, "administrador em produção recusa a subida");
+  assert.ok(
+    producao.success === false && producao.error.issues.some((issue) => issue.path.join(".") === "MOBILE_APP_ADMIN_ENTRY"),
+    "o gate G-APP-ADMIN-ENTRY aponta a chave certa",
+  );
 });
 
 test("T1-8 — o bootstrap usa a configuração do servidor: desligada, o administrador não entra", async () => {

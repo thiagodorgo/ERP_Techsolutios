@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../../../shared/theme/ps_cores.dart';
+import '../../../shared/theme/ps_letra.dart';
+import '../../../shared/ui/mobile_kit.dart';
 import '../../checklists/ui/signature_pad.dart';
-import 'campo_kit.dart';
+import '../../../shared/ui/campo_kit.dart';
 
 /// Equipamento do cliente atendido pelo prestador.
 ///
@@ -38,11 +41,14 @@ Widget _fotos(
   children: [
     for (var i = 0; i < fotos.length; i++)
       CampoFoto(rotulo: '$prefixo ${i + 1}', situacao: fotos[i]),
-    CampoFoto(
-      rotulo: 'Adicionar foto',
-      situacao: CampoFotoSituacao.adicionar,
-      onTap: onAdicionar,
-    ),
+    // d14mbp: sem captura de foto do prestador (MB-4g é de outro agente), o
+    // "Adicionar foto" some — nenhum botão sem função.
+    if (onAdicionar != null)
+      CampoFoto(
+        rotulo: 'Adicionar foto',
+        situacao: CampoFotoSituacao.adicionar,
+        onTap: onAdicionar,
+      ),
   ],
 );
 
@@ -76,7 +82,9 @@ Widget _rodapeAvancar({
   required String rotulo,
   required VoidCallback? onPressed,
   IconData? icone,
+  Widget? extra,
 }) => CampoRodape(
+  extra: extra,
   nota: !completo
       ? faltando
       : (situacao == CampoSituacao.offline ? semRede : null),
@@ -92,14 +100,15 @@ CampoCabecalho _cabecalho(
   String? subtitulo,
   String selo,
   CampoSituacao s,
-  VoidCallback? onVoltar,
-) => CampoCabecalho(
+  VoidCallback? onVoltar, {
+  String rotuloVoltar = 'Voltar para a OS',
+}) => CampoCabecalho(
   titulo: titulo,
   subtitulo: subtitulo,
   selo: s.bloqueiaConteudo
       ? null
       : (seloEnvio(s) ?? CampoSelo(selo, CampoTom.informacao)),
-  rotuloVoltar: 'Voltar para a OS',
+  rotuloVoltar: rotuloVoltar,
   onVoltar: onVoltar,
 );
 
@@ -122,6 +131,8 @@ class PrestadorDiagnosticoTela extends StatefulWidget {
     this.onVoltar,
     this.onTentarDeNovo,
     this.onAtualizar,
+    this.onMudou,
+    this.aviso,
     super.key,
   });
 
@@ -139,15 +150,24 @@ class PrestadorDiagnosticoTela extends StatefulWidget {
   final VoidCallback? onTentarDeNovo;
   final VoidCallback? onAtualizar;
 
+  /// d14mbp — a tela antiga gravava o diagnóstico a cada mudança; este gancho
+  /// preserva essa escrita sem reescrever o repositório.
+  final ValueChanged<String>? onMudou;
+
+  /// d14mbp — faixa de aviso no topo do corpo (ex.: falha ao salvar no aparelho).
+  final Widget? aviso;
+
   @override
   State<PrestadorDiagnosticoTela> createState() =>
       _PrestadorDiagnosticoTelaState();
 }
 
 class _PrestadorDiagnosticoTelaState extends State<PrestadorDiagnosticoTela> {
-  late final TextEditingController _texto = TextEditingController(
-    text: widget.diagnostico,
-  )..addListener(() => setState(() {}));
+  late final TextEditingController _texto =
+      TextEditingController(text: widget.diagnostico)..addListener(() {
+        setState(() {});
+        widget.onMudou?.call(_texto.text);
+      });
 
   @override
   void dispose() {
@@ -160,7 +180,7 @@ class _PrestadorDiagnosticoTelaState extends State<PrestadorDiagnosticoTela> {
     final w = widget;
     final t = Theme.of(context).textTheme;
     final at = campoTom(context, CampoTom.atencao);
-    final completo = _texto.text.trim().isNotEmpty;
+    final completo = _texto.text.trim().length >= 8;
     return CampoTela(
       situacao: w.situacao,
       cabecalho: _cabecalho(
@@ -175,6 +195,7 @@ class _PrestadorDiagnosticoTelaState extends State<PrestadorDiagnosticoTela> {
       onTentarDeNovo: w.onTentarDeNovo,
       onVerFila: w.onVerFila,
       corpo: [
+        if (w.aviso != null) w.aviso!,
         CampoTopoSituacao(situacao: w.situacao, onAtualizar: w.onAtualizar),
         CampoCartaoEnvio(situacao: w.situacao, oQue: 'Diagnóstico'),
         CampoCartao(
@@ -190,7 +211,10 @@ class _PrestadorDiagnosticoTelaState extends State<PrestadorDiagnosticoTela> {
                 icone: Icons.handyman_outlined,
                 rotulo: w.equipamento.linha,
                 valor: w.equipamento.nome,
-                trailing: const CampoChip('do cadastro'),
+                // Flexível para não estourar a linha com texto grande: o selo
+                // encolhe com reticências antes de empurrar o nome do
+                // equipamento para fora do cartão.
+                trailing: const Flexible(child: CampoChip('do cadastro')),
               ),
               if (w.equipamento.serie != null)
                 Text('Nº série ${w.equipamento.serie}', style: t.bodySmall),
@@ -219,9 +243,13 @@ class _PrestadorDiagnosticoTelaState extends State<PrestadorDiagnosticoTela> {
                       color: at.frente,
                     ),
                     const SizedBox(width: 6),
-                    Text(
-                      'Defeito relatado',
-                      style: t.labelLarge?.copyWith(color: at.frente),
+                    Expanded(
+                      child: Text(
+                        'Defeito relatado',
+                        overflow: TextOverflow.ellipsis,
+                        maxLines: 1,
+                        style: t.labelLarge?.copyWith(color: at.frente),
+                      ),
                     ),
                   ],
                 ),
@@ -247,7 +275,7 @@ class _PrestadorDiagnosticoTelaState extends State<PrestadorDiagnosticoTela> {
       rodape: _rodapeAvancar(
         situacao: w.situacao,
         completo: completo,
-        faltando: 'Descreva o diagnóstico técnico para avançar',
+        faltando: 'Descreva o diagnóstico em pelo menos 8 caracteres',
         semRede:
             'Sem conexão: o diagnóstico e as fotos ficam no aparelho até a central receber.',
         rotulo: 'Avançar',
@@ -273,9 +301,13 @@ class PrestadorExecucaoTela extends StatefulWidget {
     this.onTirarMaterial,
     this.onAdicionarFoto,
     this.onVerFila,
+    this.situacaoMateriais,
     this.onVoltar,
     this.onTentarDeNovo,
     this.onAtualizar,
+    this.onMudou,
+    this.aviso,
+    this.onVerMateriais,
     super.key,
   });
 
@@ -290,18 +322,30 @@ class PrestadorExecucaoTela extends StatefulWidget {
   final ValueChanged<MaterialPrestador>? onTirarMaterial;
   final VoidCallback? onAdicionarFoto;
   final VoidCallback? onVerFila;
+  final CampoSituacao? situacaoMateriais;
   final VoidCallback? onVoltar;
   final VoidCallback? onTentarDeNovo;
   final VoidCallback? onAtualizar;
+
+  /// d14mbp — a tela antiga gravava a execução a cada mudança.
+  final ValueChanged<String>? onMudou;
+
+  /// d14mbp — faixa de aviso no topo do corpo (ex.: falha ao salvar no aparelho).
+  final Widget? aviso;
+
+  /// d14mbp — abre a tela completa "Materiais usados" (MB-4d).
+  final VoidCallback? onVerMateriais;
 
   @override
   State<PrestadorExecucaoTela> createState() => _PrestadorExecucaoTelaState();
 }
 
 class _PrestadorExecucaoTelaState extends State<PrestadorExecucaoTela> {
-  late final TextEditingController _texto = TextEditingController(
-    text: widget.servico,
-  )..addListener(() => setState(() {}));
+  late final TextEditingController _texto =
+      TextEditingController(text: widget.servico)..addListener(() {
+        setState(() {});
+        widget.onMudou?.call(_texto.text);
+      });
 
   @override
   void dispose() {
@@ -313,6 +357,7 @@ class _PrestadorExecucaoTelaState extends State<PrestadorExecucaoTela> {
   Widget build(BuildContext context) {
     final w = widget;
     final completo = _texto.text.trim().isNotEmpty;
+    final envioMateriais = w.situacaoMateriais ?? w.situacao;
     return CampoTela(
       situacao: w.situacao,
       cabecalho: _cabecalho(
@@ -321,12 +366,14 @@ class _PrestadorExecucaoTelaState extends State<PrestadorExecucaoTela> {
         'Execução',
         w.situacao,
         w.onVoltar,
+        rotuloVoltar: 'Voltar para o diagnóstico',
       ),
       passos: CampoPassos(nomes: CampoPassos.prestador, atual: 2),
       rotuloCarregando: 'Carregando o atendimento',
       onTentarDeNovo: w.onTentarDeNovo,
-      onVerFila: w.onVerFila,
+      filaNoRodape: false,
       corpo: [
+        if (w.aviso != null) w.aviso!,
         CampoTopoSituacao(situacao: w.situacao, onAtualizar: w.onAtualizar),
         CampoCartaoEnvio(situacao: w.situacao, oQue: 'Execução'),
         _textoObrigatorio(
@@ -366,16 +413,27 @@ class _PrestadorExecucaoTelaState extends State<PrestadorExecucaoTela> {
                     rotulo: m.codigo,
                     valor: '${m.nome} · ${m.quantidade}',
                     trailing: IconButton(
+                      visualDensity: VisualDensity.standard,
                       tooltip: 'Tirar ${m.nome} da lista',
                       constraints: const BoxConstraints(
-                        minWidth: campoAlvoMinimo,
-                        minHeight: campoAlvoMinimo,
+                        minWidth: 48,
+                        minHeight: 48,
                       ),
                       onPressed: () => w.onTirarMaterial?.call(m),
                       icon: const Icon(Icons.close, size: 18),
                     ),
                   ),
               ],
+            ),
+          ),
+        if (w.onVerMateriais != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: CampoBotaoPrincipal(
+              rotulo: 'Materiais usados',
+              icone: Icons.inventory_2_outlined,
+              secundario: true,
+              onPressed: w.onVerMateriais,
             ),
           ),
       ],
@@ -386,10 +444,31 @@ class _PrestadorExecucaoTelaState extends State<PrestadorExecucaoTela> {
         semRede:
             'Sem conexão: a execução e as fotos ficam no aparelho até a central receber.',
         rotulo: 'Avançar',
+        extra: _faixaFilaMateriais(envioMateriais, w.onVerFila),
         onPressed: () => w.onAvancar?.call(_texto.text.trim()),
       ),
     );
   }
+}
+
+Widget? _faixaFilaMateriais(CampoSituacao situacao, VoidCallback? onVerFila) {
+  if (!situacao.mostraFila || onVerFila == null) return null;
+  final falha = situacao == CampoSituacao.falha;
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      CampoFaixa(
+        tom: falha ? CampoTom.erro : CampoTom.pendente,
+        icone: Icons.pending_actions_outlined,
+        texto: falha ? 'Falha no envio' : 'Materiais na fila',
+      ),
+      CampoBotaoPrincipal(
+        rotulo: 'Ver fila de envio',
+        secundario: true,
+        onPressed: onVerFila,
+      ),
+    ],
+  );
 }
 
 /// Assinatura já coletada: o nome de quem assinou e os traços, no formato
@@ -488,13 +567,13 @@ class PrestadorResumoTela extends StatelessWidget {
       passos: CampoPassos(nomes: CampoPassos.prestador, atual: 3),
       rotuloCarregando: 'Carregando o resumo',
       onTentarDeNovo: onTentarDeNovo,
-      onVerFila: onVerFila,
+      filaNoRodape: false,
       corpo: [
         CampoTopoSituacao(
           situacao: situacao,
           onAtualizar: onAtualizar,
           textoSemRede:
-              'Sem conexão. Você pode concluir: a conclusão, as fotos e a assinatura ficam no aparelho e vão quando a internet voltar.',
+              'Sem conexão. Você pode concluir: a conclusão e as fotos ficam no aparelho e vão quando a internet voltar.',
         ),
         CampoCartaoEnvio(situacao: situacao, oQue: 'Conclusão'),
         CampoCartao(
@@ -542,6 +621,10 @@ class PrestadorResumoTela extends StatelessWidget {
             ),
           ),
         const CampoSecao('Assinatura'),
+        const Padding(
+          padding: EdgeInsets.only(bottom: 8),
+          child: Text(avisoAssinaturaSoNaTela),
+        ),
         if (assinatura != null)
           Semantics(
             label: 'Assinatura do cliente coletada: ${assinatura!.nome}',
@@ -573,6 +656,7 @@ class PrestadorResumoTela extends StatelessWidget {
         semRede:
             'Sem conexão: a conclusão fica no aparelho até a central receber.',
         rotulo: 'Concluir',
+        extra: _faixaFilaMateriais(situacao, onVerFila),
         icone: Icons.check,
         onPressed: onConcluir,
       ),
@@ -580,8 +664,12 @@ class PrestadorResumoTela extends StatelessWidget {
   }
 }
 
+/// A assinatura ainda não tem onde ser gravada no servidor: a tela diz isso.
+const avisoAssinaturaSoNaTela =
+    'A assinatura ainda não é guardada nem enviada à central: ela vale só nesta tela.';
+
 /// Folha "Assinatura do cliente": nome de quem assina, quadro para assinar
-/// com o dedo, "Limpar" e "Salvar assinatura" (travado com o quadro vazio).
+/// com o dedo, "Limpar" e "Confirmar assinatura" (travado com o quadro vazio).
 class AssinaturaClienteFolha extends StatefulWidget {
   const AssinaturaClienteFolha({
     this.nomeInicial = '',
@@ -650,7 +738,7 @@ class _AssinaturaClienteFolhaState extends State<AssinaturaClienteFolha> {
             const SizedBox(width: 8),
             Expanded(
               child: CampoBotaoPrincipal(
-                rotulo: 'Salvar assinatura',
+                rotulo: 'Confirmar assinatura',
                 onPressed: pronto
                     ? () => widget.onSalvar?.call(
                         AssinaturaCliente(
@@ -674,6 +762,10 @@ class PecaEstoque {
     required this.nome,
     required this.saldo,
     this.selecionada = 0,
+    this.codigo,
+    this.disponivel,
+    this.unidade = 'un',
+    this.ultimaUnidade = false,
   });
 
   final String nome;
@@ -681,12 +773,26 @@ class PecaEstoque {
 
   /// Quantidade escolhida para a OS (0 = não escolhida).
   final int selecionada;
+
+  /// SKU da peça (o código do detalhe; o host usa para gravar a seleção).
+  final String? codigo;
+
+  /// Saldo em número: limita a seleção (inteiros) e escreve a nota do detalhe.
+  final num? disponivel;
+  final String unidade;
+
+  /// Saldo de 1 ou menos (o filtro "Última unidade").
+  final bool ultimaUnidade;
 }
 
+enum _FiltroEstoque { todas, selecionadas, ultima }
+
 /// B-LEG-M10-07 — Estoque do técnico (prestador-estoque-tecnico.png
-/// aprovado): busca por peça ou código, a lista do estoque da viatura com o
-/// saldo e "Adicionar", e o botão fixo, travado até escolher uma peça.
-class EstoqueTecnicoTela extends StatelessWidget {
+/// aprovado) com a opção A de `prestador-atendimento-3opcoes`: busca por peça
+/// ou código, os filtros "Todas", "Selecionadas" e "Última unidade", a linha
+/// de uma linha que abre o detalhe (um por vez) e o botão fixo, travado até
+/// escolher uma peça.
+class EstoqueTecnicoTela extends StatefulWidget {
   const EstoqueTecnicoTela({
     required this.viatura,
     required this.pecas,
@@ -700,13 +806,25 @@ class EstoqueTecnicoTela extends StatelessWidget {
     this.onVoltar,
     this.onTentarDeNovo,
     this.onAtualizar,
+    this.semCustodia = false,
+    this.responsavel,
+    this.atualizadoEm,
     super.key,
   });
 
   final String viatura;
+
+  /// Todas as peças; a busca e o filtro são aplicados aqui.
   final List<PecaEstoque> pecas;
   final String busca;
   final CampoSituacao situacao;
+
+  /// d14mbp — o estoque veio sem custódia (nenhum profissional cadastrado).
+  final bool semCustodia;
+
+  /// De quem é o estoque; nulo na lista salva (aí vale [atualizadoEm]).
+  final String? responsavel;
+  final String? atualizadoEm;
   final ValueChanged<String>? onBuscar;
   final ValueChanged<PecaEstoque>? onAdicionar;
   final ValueChanged<PecaEstoque>? onMenos;
@@ -717,72 +835,100 @@ class EstoqueTecnicoTela extends StatelessWidget {
   final VoidCallback? onAtualizar;
 
   @override
+  State<EstoqueTecnicoTela> createState() => _EstoqueTecnicoTelaState();
+}
+
+class _EstoqueTecnicoTelaState extends State<EstoqueTecnicoTela> {
+  _FiltroEstoque _filtro = _FiltroEstoque.todas;
+  PecaEstoque? _aberta;
+
+  static String _chave(PecaEstoque p) => p.codigo ?? p.nome;
+
+  // Tocar no filtro aplicado volta para "Todas"; toda troca fecha o detalhe.
+  void _filtrar(_FiltroEstoque f) => setState(() {
+    _filtro = _filtro == f ? _FiltroEstoque.todas : f;
+    _aberta = null;
+  });
+
+  Widget _chip(_FiltroEstoque f, String chave, String rotulo, int n) =>
+      FilterChip(
+        key: Key('stock-filter-$chave'),
+        label: Text.rich(
+          TextSpan(
+            text: '$rotulo ',
+            children: [
+              TextSpan(
+                text: '$n',
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ],
+          ),
+        ),
+        selected: _filtro == f,
+        onSelected: (_) => _filtrar(f),
+      );
+
+  @override
   Widget build(BuildContext context) {
-    final t = Theme.of(context).textTheme;
+    final viatura = widget.viatura;
+    final pecas = widget.pecas;
+    final busca = widget.busca;
+    final situacao = widget.situacao;
     final escolhidas = pecas.fold(0, (s, p) => s + p.selecionada);
+    final q = busca.trim().toLowerCase();
+    final visiveis = [
+      for (final p in pecas)
+        if (switch (_filtro) {
+              _FiltroEstoque.todas => true,
+              _FiltroEstoque.selecionadas => p.selecionada > 0,
+              _FiltroEstoque.ultima => p.ultimaUnidade,
+            } &&
+            (q.isEmpty ||
+                p.nome.toLowerCase().contains(q) ||
+                (p.codigo?.toLowerCase().contains(q) ?? false)))
+          p,
+    ];
+
     final Widget lista;
-    if (pecas.isEmpty && busca.trim().isNotEmpty) {
+    if (pecas.isEmpty && q.isEmpty) {
+      lista = widget.semCustodia
+          ? const CampoVazio(
+              icone: Icons.person_off_outlined,
+              titulo: 'Cadastro de profissional não encontrado',
+              descricao:
+                  'Peça ao administrador da sua organização para cadastrar você como profissional.',
+            )
+          : CampoVazio(
+              icone: Icons.inventory_2_outlined,
+              titulo: 'Sua viatura está sem peças',
+              descricao:
+                  'O estoque da $viatura está zerado. Fale com a central para repor.',
+            );
+    } else if (visiveis.isEmpty &&
+        _filtro == _FiltroEstoque.selecionadas &&
+        q.isEmpty) {
+      lista = const CampoVazio(
+        icone: Icons.inventory_2_outlined,
+        titulo: 'Nenhuma peça selecionada',
+        descricao: 'Toque numa peça para escolher a quantidade.',
+      );
+    } else if (visiveis.isEmpty) {
       lista = CampoVazio(
         icone: Icons.search_off,
         titulo: 'Nenhuma peça encontrada',
-        descricao:
-            'Não há "$busca" na $viatura. Confira o nome ou o código, ou peça a peça à central.',
-      );
-    } else if (pecas.isEmpty) {
-      lista = CampoVazio(
-        icone: Icons.inventory_2_outlined,
-        titulo: 'Sua viatura está sem peças',
-        descricao:
-            'O estoque da $viatura está zerado. Fale com a central para repor.',
+        descricao: q.isEmpty
+            ? 'Nenhuma peça neste filtro.'
+            : 'Não há "$busca" na $viatura. Confira o nome ou o código, ou peça a peça à central.',
       );
     } else {
       lista = CampoCartao(
+        padding: EdgeInsets.zero,
         child: Column(
           children: [
-            for (final p in pecas)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Row(
-                  children: [
-                    const Icon(Icons.inventory_2_outlined, size: 18),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            p.nome,
-                            style: t.bodyLarge?.copyWith(
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          Text('${p.saldo} · $viatura', style: t.bodySmall),
-                        ],
-                      ),
-                    ),
-                    if (p.selecionada > 0)
-                      CampoQuantidade(
-                        texto: '${p.selecionada}',
-                        nomeItem: p.nome,
-                        onMenos: () => onMenos?.call(p),
-                        onMais: () => onMais?.call(p),
-                      )
-                    else
-                      Semantics(
-                        label: 'Adicionar ${p.nome}',
-                        button: true,
-                        excludeSemantics: true,
-                        child: CampoBotaoPrincipal(
-                          rotulo: 'Adicionar',
-                          icone: Icons.add,
-                          secundario: true,
-                          expandir: false,
-                          onPressed: () => onAdicionar?.call(p),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
+            for (final (i, p) in visiveis.indexed) ...[
+              if (i > 0) const Divider(height: 1),
+              _linha(context, p),
+            ],
           ],
         ),
       );
@@ -797,10 +943,10 @@ class EstoqueTecnicoTela extends StatelessWidget {
             ? null
             : CampoSelo(viatura, CampoTom.informacao),
         rotuloVoltar: 'Voltar para a execução',
-        onVoltar: onVoltar,
+        onVoltar: widget.onVoltar,
       ),
       rotuloCarregando: 'Carregando o estoque da viatura',
-      onTentarDeNovo: onTentarDeNovo,
+      onTentarDeNovo: widget.onTentarDeNovo,
       filaNoRodape: false,
       corpo: [
         Padding(
@@ -808,7 +954,7 @@ class EstoqueTecnicoTela extends StatelessWidget {
           child: TextFormField(
             key: const Key('estoque-busca'),
             initialValue: busca,
-            onFieldSubmitted: onBuscar,
+            onChanged: widget.onBuscar,
             textInputAction: TextInputAction.search,
             decoration: const InputDecoration(
               prefixIcon: Icon(Icons.search),
@@ -820,12 +966,36 @@ class EstoqueTecnicoTela extends StatelessWidget {
         ),
         CampoTopoSituacao(
           situacao: situacao,
-          onAtualizar: onAtualizar,
+          onAtualizar: widget.onAtualizar,
           textoSemRede:
               'Sem conexão. Você vê o estoque da última atualização e pode selecionar: o consumo vai quando a internet voltar.',
           textoDesatualizado:
               'O estoque da $viatura pode ter mudado na central.',
         ),
+        if (pecas.isNotEmpty)
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(
+              children: [
+                _chip(_FiltroEstoque.todas, 'todas', 'Todas', pecas.length),
+                const SizedBox(width: 8),
+                _chip(
+                  _FiltroEstoque.selecionadas,
+                  'sel',
+                  'Selecionadas',
+                  pecas.where((p) => p.selecionada > 0).length,
+                ),
+                const SizedBox(width: 8),
+                _chip(
+                  _FiltroEstoque.ultima,
+                  'ultima',
+                  'Última unidade',
+                  pecas.where((p) => p.ultimaUnidade).length,
+                ),
+              ],
+            ),
+          ),
         lista,
       ],
       rodape: escolhidas > 0
@@ -837,12 +1007,211 @@ class EstoqueTecnicoTela extends StatelessWidget {
                 rotulo:
                     'Adicionar $escolhidas ${escolhidas == 1 ? 'peça' : 'peças'} à OS',
                 icone: Icons.add,
-                onPressed: onConfirmar ?? () {},
+                onPressed: widget.onConfirmar ?? () {},
               ),
             )
           : const CampoRodape(
               botao: CampoBotaoPrincipal(rotulo: 'Selecione as peças'),
             ),
+    );
+  }
+
+  /// A linha da peça (a `MobileExpandableRow` da biblioteca): sem botão, o
+  /// detalhe abre logo abaixo.
+  Widget _linha(BuildContext context, PecaEstoque p) {
+    final chave = _chave(p);
+    final aberta = _aberta != null && _chave(_aberta!) == chave;
+    return MobileExpandableRow(
+      key: Key('stock-item-$chave'),
+      leading: Icon(
+        Icons.inventory_2_outlined,
+        size: 20,
+        color: MobilePill.colorsFor(PillTone.neutral, context.psCores).$2,
+      ),
+      title: p.nome,
+      meta: ' · ${p.codigo == null ? '' : '${p.codigo} · '}${p.saldo}',
+      trailing: p.selecionada > 0
+          ? MobilePill(label: '+${p.selecionada}', tone: PillTone.info)
+          : null,
+      expanded: aberta,
+      onToggle: () => setState(() => _aberta = aberta ? null : p),
+      detail: _DetalhePeca(
+        peca: p,
+        responsavel: widget.responsavel,
+        atualizadoEm: widget.atualizadoEm,
+        onAdicionar: () => widget.onAdicionar?.call(p),
+        onMenos: () => widget.onMenos?.call(p),
+        onMais: () => widget.onMais?.call(p),
+      ),
+    );
+  }
+}
+
+/// O detalhe da peça (opção A): Código, Saldo, Responsável (ou Atualizado, na
+/// lista salva), a nota do intervalo e a Quantidade.
+class _DetalhePeca extends StatelessWidget {
+  const _DetalhePeca({
+    required this.peca,
+    required this.responsavel,
+    required this.atualizadoEm,
+    required this.onAdicionar,
+    required this.onMenos,
+    required this.onMais,
+  });
+
+  final PecaEstoque peca;
+  final String? responsavel;
+  final String? atualizadoEm;
+  final VoidCallback onAdicionar;
+  final VoidCallback onMenos;
+  final VoidCallback onMais;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final disponivel = peca.disponivel;
+    final max = disponivel?.floor();
+    final responsavel = this.responsavel;
+    final String? nota;
+    if (max == null) {
+      nota = null;
+    } else if (max < 1) {
+      nota =
+          'O saldo é menor que 1 ${peca.unidade}. A seleção é em números inteiros.';
+    } else {
+      nota =
+          'Você pode usar de 1 a $max ${peca.unidade} nesta OS.'
+          '${disponivel != max ? ' A seleção é em números inteiros.' : ''}';
+    }
+    final adicionar = CampoBotaoPrincipal(
+      key: Key('stock-add-${_EstoqueTecnicoTelaState._chave(peca)}'),
+      rotulo: 'Adicionar',
+      icone: Icons.add,
+      secundario: true,
+      expandir: false,
+      onPressed: max != null && max < 1 ? null : onAdicionar,
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Com letra grande a linha corta o nome: o detalhe o mostra inteiro.
+          if (MediaQuery.textScalerOf(context).scale(10) > 10) ...[
+            Text(
+              peca.nome,
+              key: const Key('stock-detail-name'),
+              style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 8),
+          ],
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: _CampoDetalhe(
+                  rotulo: 'Código',
+                  valor: peca.codigo ?? '—',
+                  mono: true,
+                ),
+              ),
+              Expanded(
+                child: _CampoDetalhe(rotulo: 'Saldo', valor: peca.saldo),
+              ),
+              Expanded(
+                child: responsavel != null
+                    ? _CampoDetalhe(rotulo: 'Responsável', valor: responsavel)
+                    : _CampoDetalhe(
+                        rotulo: 'Atualizado',
+                        valor: atualizadoEm ?? '—',
+                      ),
+              ),
+            ],
+          ),
+          if (nota != null) ...[
+            const SizedBox(height: 8),
+            Text(nota, style: t.bodySmall),
+          ],
+          const SizedBox(height: 8),
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              Text(
+                'Quantidade',
+                style: t.bodyMedium?.copyWith(
+                  fontSize: PsLetra.rotulo,
+                  fontWeight: FontWeight.w700,
+                  color: context.psCores.texto,
+                ),
+              ),
+              if (peca.selecionada > 0)
+                CampoQuantidade(
+                  texto: '${peca.selecionada}',
+                  nomeItem: peca.nome,
+                  onMenos: onMenos,
+                  onMais: onMais,
+                )
+              else
+                Semantics(
+                  label: 'Adicionar ${peca.nome}',
+                  button: true,
+                  enabled: max == null || max >= 1,
+                  onTap: max != null && max < 1 ? null : onAdicionar,
+                  excludeSemantics: true,
+                  child: adicionar,
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Um campo do detalhe (opção A): rótulo em caixa alta e valor em negrito; o
+/// código em fonte mono.
+class _CampoDetalhe extends StatelessWidget {
+  const _CampoDetalhe({
+    required this.rotulo,
+    required this.valor,
+    this.mono = false,
+  });
+
+  final String rotulo;
+  final String valor;
+  final bool mono;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          rotulo.toUpperCase(),
+          style: t.labelSmall?.copyWith(
+            fontSize: PsLetra.legenda,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 0.5,
+            color: context.psCores.textoMudo,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          valor,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: t.bodyMedium?.copyWith(
+            fontFamily: mono ? 'monospace' : null,
+            fontSize: mono ? PsLetra.legenda : PsLetra.rotulo,
+            fontWeight: mono ? FontWeight.w500 : FontWeight.w700,
+            color: context.psCores.texto,
+          ),
+        ),
+      ],
     );
   }
 }

@@ -24,7 +24,7 @@ import 'package:erp_techsolutions_mobile/features/prestador/data/prestador_repos
 import 'package:erp_techsolutions_mobile/features/prestador/data/technician_stock_cache.dart';
 import 'package:erp_techsolutions_mobile/features/prestador/data/technician_stock_remote_api.dart';
 import 'package:erp_techsolutions_mobile/features/prestador/domain/prestador_models.dart';
-import 'package:erp_techsolutions_mobile/features/prestador/ui/technician_stock_screen.dart';
+import 'package:erp_techsolutions_mobile/features/prestador/ui/estoque_tecnico_screen.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_repository.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -112,7 +112,7 @@ Widget _wrap(Widget child, PrestadorRepository repo) {
       GoRoute(
         path: '/work-orders/:id/technician-stock',
         builder: (_, s) =>
-            TechnicianStockScreen(workOrderId: s.pathParameters['id']!),
+            EstoqueTecnicoScreen(workOrderId: s.pathParameters['id']!),
       ),
     ],
   );
@@ -199,7 +199,7 @@ void main() {
         );
 
         await t.pumpWidget(
-          _wrap(const TechnicianStockScreen(workOrderId: _wo), repo),
+          _wrap(const EstoqueTecnicoScreen(workOrderId: _wo), repo),
         );
         await t.pumpAndSettle();
 
@@ -220,14 +220,11 @@ void main() {
       );
 
       await t.pumpWidget(
-        _wrap(const TechnicianStockScreen(workOrderId: _wo), repo),
+        _wrap(const EstoqueTecnicoScreen(workOrderId: _wo), repo),
       );
       await t.pumpAndSettle();
 
-      expect(
-        find.text('Não foi possível carregar o seu estoque.'),
-        findsOneWidget,
-      );
+      expect(find.text('Não foi possível carregar'), findsOneWidget);
       expect(find.text('Tentar de novo'), findsOneWidget);
       expect(find.textContaining('ELE-0102'), findsNothing);
     });
@@ -294,15 +291,12 @@ void main() {
         allowDemoStock: false,
       );
       await t.pumpWidget(
-        _wrap(const TechnicianStockScreen(workOrderId: _wo), offlineRepo),
+        _wrap(const EstoqueTecnicoScreen(workOrderId: _wo), offlineRepo),
       );
       await t.pumpAndSettle();
 
       expect(find.text('Item Remoto'), findsOneWidget);
-      expect(
-        find.textContaining('Sem conexão. Mostrando o estoque das'),
-        findsOneWidget,
-      );
+      expect(find.textContaining('pode ter mudado'), findsOneWidget);
     });
 
     test('T-A5 lista salva por organização e usuário', () async {
@@ -387,7 +381,7 @@ void main() {
       Future<void> pump(TechnicianStockRemoteApi api) async {
         final repo = _repo(stockRemoteApi: api, allowDemoStock: false);
         await t.pumpWidget(
-          _wrap(const TechnicianStockScreen(workOrderId: _wo), repo),
+          _wrap(const EstoqueTecnicoScreen(workOrderId: _wo), repo),
         );
         await t.pumpAndSettle();
       }
@@ -415,7 +409,7 @@ void main() {
           ),
         ),
       );
-      expect(find.text('Nenhuma peça com você'), findsOneWidget);
+      expect(find.text('Sua viatura está sem peças'), findsOneWidget);
 
       await pump(
         _FakeStockApi(
@@ -426,7 +420,7 @@ void main() {
           ),
         ),
       );
-      expect(find.text('Peças da base da organização'), findsOneWidget);
+      expect(find.text('Base da organização'), findsOneWidget);
 
       await pump(
         _FakeStockApi(() async => throw const TechnicianStockForbiddenError()),
@@ -434,10 +428,7 @@ void main() {
       expect(find.text('Acesso não permitido'), findsOneWidget);
 
       await pump(_FakeStockApi(() async => throw const ApiNetworkError()));
-      expect(
-        find.text('Sem conexão. Conecte-se para carregar o seu estoque.'),
-        findsOneWidget,
-      );
+      expect(find.text('Tentar de novo'), findsOneWidget);
     });
 
     testWidgets('T-A7 "2,5 m" mostra "2,5 m" e o + para em 2', (t) async {
@@ -447,7 +438,7 @@ void main() {
             items: const [
               TechnicianStockItem(
                 sku: 'XYZ-1234',
-                name: 'Cabo flexivel',
+                name: 'Cabo flexível',
                 available: 2.5,
                 unit: 'm',
               ),
@@ -460,23 +451,23 @@ void main() {
       );
 
       await t.pumpWidget(
-        _wrap(const TechnicianStockScreen(workOrderId: _wo), repo),
+        _wrap(const EstoqueTecnicoScreen(workOrderId: _wo), repo),
       );
       await t.pumpAndSettle();
 
       expect(find.textContaining('2,5 m'), findsOneWidget);
 
-      await t.tap(find.byKey(const Key('stock-item-XYZ-1234')));
+      await t.tap(find.text('Cabo flexível'));
       await t.pumpAndSettle();
-      await t.tap(find.byKey(const Key('stock-add-XYZ-1234')));
+      await t.tap(find.widgetWithText(OutlinedButton, 'Adicionar'));
       await t.pumpAndSettle();
-      await t.tap(find.byKey(const Key('stock-inc-XYZ-1234')));
+      await t.tap(find.widgetWithIcon(IconButton, Icons.add));
+      await t.pumpAndSettle();
+      await t.tap(find.widgetWithIcon(IconButton, Icons.add));
       await t.pumpAndSettle();
 
-      final inc = t.widget<IconButton>(
-        find.byKey(const Key('stock-inc-XYZ-1234')),
-      );
-      expect(inc.onPressed, isNull);
+      // a seleção é em números inteiros: o + para em 2 mesmo tentando de novo
+      expect(find.text('Adicionar 2 peças à OS'), findsOneWidget);
       expect(find.text('2'), findsOneWidget);
     });
 
@@ -514,15 +505,13 @@ void main() {
           allowDemoStock: false,
         );
         await t.pumpWidget(
-          _wrap(const TechnicianStockScreen(workOrderId: _wo), repo),
+          _wrap(const EstoqueTecnicoScreen(workOrderId: _wo), repo),
         );
         await t.pumpAndSettle();
 
         expect(find.text('Item Remoto'), findsOneWidget);
         expect(
-          find.textContaining(
-            'Não foi possível atualizar. Mostrando o estoque das',
-          ),
+          find.textContaining('pode ter mudado'),
           findsOneWidget,
           reason: 'status $status',
         );
@@ -575,14 +564,14 @@ void main() {
         allowDemoStock: false,
       );
       await t.pumpWidget(
-        _wrap(const TechnicianStockScreen(workOrderId: _wo), forbiddenRepo),
+        _wrap(const EstoqueTecnicoScreen(workOrderId: _wo), forbiddenRepo),
       );
       await t.pumpAndSettle();
       expect(find.text('Acesso não permitido'), findsOneWidget);
       expect(await cache.load(scope), isNull);
     });
     testWidgets(
-      'T-A11 erro 5xx com lista salva mostra banner e Tentar de novo que recarrega',
+      'T-A11 erro 5xx com lista salva mostra Atualizar que recarrega',
       (t) async {
         final db = AppDatabase.openInMemory();
         addTearDown(db.close);
@@ -603,25 +592,20 @@ void main() {
           allowDemoStock: false,
         );
         await t.pumpWidget(
-          _wrap(const TechnicianStockScreen(workOrderId: _wo), repo),
+          _wrap(const EstoqueTecnicoScreen(workOrderId: _wo), repo),
         );
         await t.pumpAndSettle();
 
         expect(find.text('Item Remoto'), findsOneWidget);
-        expect(
-          find.textContaining(
-            'Não foi possível atualizar. Mostrando o estoque das',
-          ),
-          findsOneWidget,
-        );
-        expect(find.text('Tentar de novo'), findsOneWidget);
+        expect(find.textContaining('pode ter mudado'), findsOneWidget);
+        expect(find.text('Atualizar'), findsOneWidget);
 
         final before = calls;
-        await t.tap(find.byKey(const Key('stock-retry')));
+        await t.tap(find.text('Atualizar'));
         await t.pumpAndSettle();
 
         expect(calls, before + 1);
-        expect(find.text('Tentar de novo'), findsOneWidget);
+        expect(find.textContaining('pode ter mudado'), findsOneWidget);
       },
     );
   });

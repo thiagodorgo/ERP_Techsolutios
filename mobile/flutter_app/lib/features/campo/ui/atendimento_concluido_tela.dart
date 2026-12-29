@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import 'campo_kit.dart';
+import '../../../shared/ui/campo_kit.dart';
 
 /// Quem concluiu: guincho (com veículo) ou prestador (com equipamento).
 enum TipoAtendimento { guincho, prestador }
@@ -93,6 +93,7 @@ class AtendimentoConcluidoTela extends StatelessWidget {
     final enviando =
         situacao == CampoSituacao.fila || situacao == CampoSituacao.offline;
     final falha = situacao == CampoSituacao.falha;
+    final prestador = tipo == TipoAtendimento.prestador;
     final estimada = comissao == ComissaoSituacao.estimada || enviando || falha;
     // "a conclusão, 3 fotos e a assinatura": com o número do aparelho.
     final guardado = switch (fotos) {
@@ -167,8 +168,9 @@ class AtendimentoConcluidoTela extends StatelessWidget {
           CampoTopoSituacao(
             minutos: minutosAtualizado ?? 0,
             situacao: situacao,
-            textoSemRede:
-                'Sem conexão. A${guardado.substring(1)} ficam guardadas no aparelho e vão quando a internet voltar.',
+            textoSemRede: prestador
+                ? 'Sem conexão. A conclusão e as fotos ficam guardadas no aparelho e vão quando a internet voltar. A assinatura ainda não é guardada nem enviada à central.'
+                : 'Sem conexão. A${guardado.substring(1)} ficam guardadas no aparelho e vão quando a internet voltar.',
             textoDesatualizado:
                 'O valor da comissão pode ter mudado na central.',
           ),
@@ -177,7 +179,9 @@ class AtendimentoConcluidoTela extends StatelessWidget {
             tom: CampoTom.erro,
             icone: Icons.error_outline,
             titulo: 'A central não aceitou a conclusão',
-            texto: 'Nada foi perdido: $guardado seguem na fila, no aparelho.',
+            texto: prestador
+                ? 'A conclusão e as fotos seguem na fila, no aparelho. A assinatura ainda não é guardada nem enviada à central.'
+                : 'Nada foi perdido: $guardado seguem na fila, no aparelho.',
           ),
         if (comissao != ComissaoSituacao.semComissao)
           CampoCartao(

@@ -5,12 +5,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/ui/theme_selector.dart';
 import '../../../shared/theme/ps_cores.dart';
-import '../../../shared/theme/ps_medidas.dart';
 import '../../../shared/ui/ps_componentes.dart';
 import '../domain/authority_session.dart';
 import '../state/authority_auth_notifier.dart';
 import '../state/authority_removals_controller.dart';
 import 'authority_layout.dart';
+import '../../../shared/theme/ps_letra.dart';
 
 /// "Perfil": órgão, aviso de localização (quando exigido), o tema pessoal e
 /// Sair, que avisa quando há pedido ainda no aparelho.
@@ -108,7 +108,7 @@ class AuthorityProfileScreen extends ConsumerWidget {
               'Em computador que outras pessoas usam, toque em Sair ao '
               'terminar.',
               style: TextStyle(
-                fontSize: PsMedidas.letra13,
+                fontSize: PsLetra.rotulo,
                 color: context.psCores.textoMudo,
               ),
             ),

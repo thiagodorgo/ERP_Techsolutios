@@ -204,6 +204,13 @@ void _existemEmProducao(Iterable<String> destinos) {
       );
     }
   } finally {
+    // `appRouterProvider` assiste o `routerNotifierProvider`, que lê
+    // `authStateProvider`/`authorityAuthStateProvider` (assíncronos). Num
+    // `ProviderContainer` solto (sem `ProviderScope`/vsync do Flutter), o
+    // `onData` desses provedores agenda um `Timer(Duration.zero)` no vsync
+    // padrão. Descartar o contêiner ANTES do microtask pendente rodar marca o
+    // scheduler como `_disposed` e impede esse relógio — senão o tearDown
+    // (`!timersPending`) acusa "A Timer is still pending".
     container.dispose();
   }
 }

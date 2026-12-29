@@ -957,6 +957,15 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     // Transições e remoções de anexos de custódia usam a mesma trava do processo.
     const process = await this.findProcessByIdForUpdate(input.tenantId, input.processId);
     assertReceptionDocumentScope(process, input);
+    // B-LEG-M10-03 03d (fix d14appxfix) — quem entregou a OS não confirma a própria recepção: a mesma regra
+    // da pendência e da ativação, lida na MESMA transação (completed_by da OS concluída, sob o GUC do tenant).
+    if (process.serviceOrderId) {
+      const order = await this.client.workOrder.findFirst({
+        where: { tenant_id: input.tenantId, id: process.serviceOrderId, status: "completed" },
+        select: { completed_by: true },
+      });
+      assertDistinctReceptionActor(order?.completed_by ?? undefined, input.userId);
+    }
     const current = await this.findReceptionDocumentConfirmation(input);
     const next = nextReceptionDocumentConfirmation(input, process, current, await this.listReceptionDocumentTypes(input));
     if (next !== current) {

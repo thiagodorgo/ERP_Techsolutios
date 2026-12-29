@@ -13,6 +13,14 @@
     "refresh_expires_in": 604800,
     "refreshExpiresIn": 604800,
     "session_id": "s-contrato",
-    "sessionId": "s-contrato"
+    "sessionId": "s-contrato",
+    "access": {
+      "channel": {
+        "mobile_app": {
+          "allowed": false,
+          "reason": "web_only"
+        }
+      }
+    }
   }
 }

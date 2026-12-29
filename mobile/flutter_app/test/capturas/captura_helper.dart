@@ -393,6 +393,50 @@ Future<void> loadRoboto() async {
     );
   }
   await loader.load();
+  if (capturasDir != null) await _carregarMonospace(dir);
+}
+
+/// A placa usa a família 'monospace', que na captura cairia na fonte de teste
+/// (blocos pretos); ela passa a usar a Roboto do produto.
+Future<void> _carregarMonospace(String dir) async {
+  final loader = FontLoader('monospace');
+  for (final name in const [
+    'roboto-regular.ttf',
+    'roboto-medium.ttf',
+    'roboto-bold.ttf',
+  ]) {
+    loader.addFont(
+      File(
+        '$dir/$name',
+      ).readAsBytes().then((bytes) => ByteData.sublistView(bytes)),
+    );
+  }
+  await loader.load();
+}
+
+/// Só na captura: o texto que não nomeia família (no aparelho, a fonte do
+/// sistema) é desenhado pela fonte de teste, que nenhum `FontLoader`
+/// substitui. Antes de gravar, cada parágrafo da tela ganha a Roboto como
+/// família herdada; depois, volta ao que era.
+Future<Map<RenderParagraph, InlineSpan>> _vestirRoboto(
+  WidgetTester t,
+  RenderObject raiz,
+) async {
+  final originais = <RenderParagraph, InlineSpan>{};
+  void visitar(RenderObject o) {
+    if (o is RenderParagraph) {
+      originais[o] = o.text;
+      o.text = TextSpan(
+        style: const TextStyle(fontFamily: 'Roboto'),
+        children: [o.text],
+      );
+    }
+    o.visitChildren(visitar);
+  }
+
+  visitar(raiz);
+  await t.pump();
+  return originais;
 }
 
 /// A fonte de ícones do Material, de fora do repositório (o cache do SDK),
@@ -425,6 +469,7 @@ Future<void> capturar(
   final boundary = t.renderObject<RenderRepaintBoundary>(
     find.byKey(capturaKey),
   );
+  final originais = await _vestirRoboto(t, boundary);
   await t.runAsync(() async {
     final image = await boundary.toImage(pixelRatio: pixelRatio);
     final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
@@ -432,6 +477,10 @@ Future<void> capturar(
     await Directory(dir).create(recursive: true);
     await File('$dir/$nome.png').writeAsBytes(bytes!.buffer.asUint8List());
   });
+  for (final e in originais.entries) {
+    e.key.text = e.value;
+  }
+  await t.pump();
 }
 
 /// Fixa a tela do aparelho em [size] (pontos lógicos, densidade 1).

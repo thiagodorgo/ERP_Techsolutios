@@ -6,6 +6,7 @@ import '../../../shared/ui/ps_componentes.dart';
 import '../../work_orders/domain/work_order_models.dart';
 import '../../work_orders/domain/work_order_steps.dart';
 import '../domain/checklist_models.dart';
+import '../../../shared/theme/ps_letra.dart';
 
 /// B-APP-GUINCHO-ENXUTO F2 — a vistoria de coleta e de entrega em 4 partes.
 ///
@@ -109,7 +110,7 @@ class VistoriaParteIndicador extends StatelessWidget {
           child: Text(
             '${atual + 1} de $total · $rotulo',
             style: TextStyle(
-              fontSize: PsMedidas.letra16,
+              fontSize: PsLetra.corpo,
               fontWeight: FontWeight.w700,
               color: c.texto,
             ),
@@ -187,15 +188,15 @@ class VistoriaVeiculoCard extends StatelessWidget {
       children: [
         Text(
           rotulo,
-          style: TextStyle(fontSize: PsMedidas.letra13, color: c.textoMudo),
+          style: TextStyle(fontSize: PsLetra.rotulo, color: c.textoMudo),
         ),
         Text(
           valor,
-          style: TextStyle(
-            fontSize: grande ? PsMedidas.letra22 : PsMedidas.letra16,
-            fontWeight: FontWeight.w700,
-            color: c.texto,
-          ),
+          style:
+              (grande
+                      ? const TextStyle(fontSize: PsLetra.tituloTela)
+                      : const TextStyle(fontSize: PsLetra.corpo))
+                  .copyWith(fontWeight: FontWeight.w700, color: c.texto),
         ),
       ],
     );
@@ -241,7 +242,7 @@ class VistoriaRodape extends StatelessWidget {
                   child: Text(
                     falta!,
                     style: TextStyle(
-                      fontSize: PsMedidas.letra13,
+                      fontSize: PsLetra.rotulo,
                       fontWeight: FontWeight.w600,
                       color: c.texto,
                     ),

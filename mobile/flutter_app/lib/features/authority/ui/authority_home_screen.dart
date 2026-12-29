@@ -5,7 +5,6 @@ import 'package:go_router/go_router.dart';
 import '../../../core/network/connectivity_repository.dart';
 import '../../../core/permissions/mobile_gates.dart';
 import '../../../shared/theme/ps_cores.dart';
-import '../../../shared/theme/ps_medidas.dart';
 import '../../../shared/ui/mobile_kit.dart';
 import '../../../shared/ui/ps_componentes.dart';
 import '../domain/authority_session.dart';
@@ -15,6 +14,7 @@ import '../state/authority_removals_controller.dart';
 import 'authority_layout.dart';
 import 'authority_location_card.dart';
 import 'authority_requests_list.dart';
+import '../../../shared/theme/ps_letra.dart';
 
 /// Início da autoridade (maquete): quem está logado, "Pedir remoção" e "Meus
 /// pedidos". Falta de capacidade = entrada ausente, nunca desabilitada.
@@ -42,12 +42,12 @@ class AuthorityHomeScreen extends ConsumerWidget {
       queue
           ? '$waiting ${waiting == 1 ? 'pedido' : 'pedidos'} a sincronizar'
           : 'O acesso vale até você sair ou fechar esta aba.',
-      style: TextStyle(fontSize: PsMedidas.letra13, color: c.textoMudo),
+      style: TextStyle(fontSize: PsLetra.rotulo, color: c.textoMudo),
     );
     final name = Text(
       session.authorityName,
       style: TextStyle(
-        fontSize: PsMedidas.letra16,
+        fontSize: PsLetra.corpo,
         fontWeight: FontWeight.w700,
         color: c.texto,
       ),
@@ -108,10 +108,7 @@ class AuthorityHomeScreen extends ConsumerWidget {
               Text(
                 'Placa, local e motivo. O envio precisa de internet.',
                 textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: PsMedidas.letra13,
-                  color: c.textoMudo,
-                ),
+                style: TextStyle(fontSize: PsLetra.rotulo, color: c.textoMudo),
               ),
             ],
           ],

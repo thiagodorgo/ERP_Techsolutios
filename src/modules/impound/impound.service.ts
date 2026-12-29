@@ -1587,7 +1587,7 @@ export class ImpoundService {
   }
 
   async confirmReceptionDocuments(actor: ImpoundActorContext, processId: string, body: Record<string, unknown>) {
-    this.assertPermission(actor, "impound:transition", "reception_documents_forbidden", "Confirmar a conferência exige permissão de transição.");
+    this.assertPermission(actor, "impound:receive", "reception_documents_forbidden", "Confirmar a conferência exige a permissão de recepção.");
     const { paper, version } = body;
     if (!Array.isArray(paper) || paper.some((type) => !RECEPTION_DOCUMENT_TYPES.some((expected) => expected === type))) {
       throw new ImpoundError(400, "IMPOUND_VALIDATION_ERROR", "invalid_reception_documents", "Informe os documentos em papel.", "paper");
@@ -1606,7 +1606,7 @@ export class ImpoundService {
   }
 
   async recordReceptionPending(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<void> {
-    this.assertPermission(actor, "impound:transition", "reception_pending_forbidden", "Registrar a pendência exige permissão de transição.");
+    this.assertPermission(actor, "impound:receive", "reception_pending_forbidden", "Registrar a pendência exige a permissão de recepção.");
     await this.repository.recordReceptionPending({
       tenantId: actor.tenantId,
       processId: parseRequiredUuid(processId, "processId"),
@@ -1980,6 +1980,11 @@ export class ImpoundService {
 
     // Os insumos da guarda de recebimento vêm das leituras do servidor.
     const receiving = process.status === "RECEPTION" && to === "ACTIVE_CUSTODY";
+    // B-LEG-M10-03 03d (fix d14appxfix) — o recebimento final é ato próprio de recepção: além de impound:transition
+    // (que a rota já exige), exige impound:receive. Histórico: a confirmação e a pendência já exigiam; a ativação faltava.
+    if (receiving) {
+      this.assertPermission(actor, "impound:receive", "reception_forbidden", "Receber o veículo exige a permissão de recepção.");
+    }
     const inspectionComplete = receiving ? await this.resolveInspectionComplete(process) : undefined;
     const [documents, deliveredBy] = inspectionComplete
       ? await Promise.all([
@@ -2354,7 +2359,7 @@ export class ImpoundService {
     scope: EffectiveUserAccessScope,
   ): Promise<Pick<ImpoundProcessDetail, "canRegisterReceptionPending">> {
     if (process.status !== "RECEPTION") return {};
-    const allowed = actor.permissions.includes("impound:transition")
+    const allowed = actor.permissions.includes("impound:receive")
       && receptionPendingContext(process, scope) === "eligible"
       && isDistinctReceptionActor(await this.resolveReceptionDeliveredBy(process), actor.userId);
     return { canRegisterReceptionPending: allowed };
