@@ -151,21 +151,17 @@ test("T-ADB09b — arquivo, trilha agregada e uma trilha individual por propriet
   }
 });
 
-test("T-0606-EXPORT-ADB · migração concede só aos administradores e a vigência individual governa o trabalho", {
+test("T-0606-EXPORT-ADB · a vigência individual governa o trabalho", {
   skip: databaseUrl ? false : "DATABASE_URL do PostgreSQL de teste é necessária.",
 }, async () => {
   const client = createPrismaClient(databaseUrl!);
   try {
+    // O drill de migração verifica o conjunto exato de papéis em tabelas isoladas.
+    // Aqui o catálogo compartilhado fornece apenas a permissão cujo grant individual será exercitado.
     const permission = await client.permission.findUniqueOrThrow({
       where: { key: AUCTION_PICKUP_EXPORT_PERMISSION },
-      include: { role_permissions: { include: { role: true } } },
-    });
-    const administrators = await client.role.findMany({
-      where: { tenant_id: null, key: { in: ["platform_admin", "super_admin", "tenant_admin"] } },
       select: { id: true },
     });
-    // O job backend usa banco só migrado. O backend-postgres provisiona também os papéis de sistema.
-    assert.deepEqual(permission.role_permissions.map(({ role_id }) => role_id).sort(), administrators.map(({ id }) => id).sort());
     const { actor } = await seedPickups(client);
     const report = new AuctionPickupReportService(new PrismaAuctionPickupReportRepository(client), new RlsUserAccessScopeRepository(client));
     const page = await report.list(actor, { plate: "P000001" });
