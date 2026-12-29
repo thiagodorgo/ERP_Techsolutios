@@ -2,6 +2,132 @@
   "regra": "Exceção individual de par exige motivo comprovado (decisão do dono ou desenho registrado no produto, com arquivo:linha). Exceção não usada falha o teste; motivo em branco falha o teste.",
   "excecoes": [
     {
+      "screenId": "finance.dashboard",
+      "method": "GET",
+      "routeTemplate": "/api/v1/branches",
+      "sourceFile": "frontend/src/modules/registry/branches/branches.service.ts",
+      "reason": "Fornecedor novo no lançamento reutiliza SupplierFormModal.tsx:138 para escolher o vínculo. A rota exige branches:read em branch.routes.ts:44–48."
+    },
+    {
+      "screenId": "finance.dashboard",
+      "method": "GET",
+      "routeTemplate": "/api/v1/financial-titles/next-document",
+      "sourceFile": "frontend/src/modules/finance/titles/financial-titles.service.ts",
+      "reason": "NovoTituloModal.tsx:120–125 sugere o documento, sob a criação de conta a pagar de FinanceiroPage.tsx:158,588. A rota exige permissão de criação."
+    },
+    {
+      "screenId": "finance.dashboard",
+      "method": "POST",
+      "routeTemplate": "/api/v1/financial-titles",
+      "sourceFile": "frontend/src/modules/finance/titles/financial-titles.service.ts",
+      "reason": "FinanceiroPage.tsx:158,588 abre o lançamento simples no modal de Contas a pagar. O servidor verifica a permissão de criação pelo lado do título."
+    },
+    {
+      "screenId": "finance.dashboard",
+      "method": "POST",
+      "routeTemplate": "/api/v1/financial-titles/installments",
+      "sourceFile": "frontend/src/modules/finance/titles/financial-titles.service.ts",
+      "reason": "O modal de conta a pagar do Financeiro envia as parcelas. financial-title.routes.ts:52–57 exige criação e valida o lado no serviço."
+    },
+    {
+      "screenId": "finance.dashboard",
+      "method": "POST",
+      "routeTemplate": "/api/v1/financial-titles/installments/preview",
+      "sourceFile": "frontend/src/modules/finance/titles/financial-titles.service.ts",
+      "reason": "A grade do modal de conta a pagar é calculada pelo servidor. financial-title.routes.ts:61–66 exige criação e a rota de prévia não grava."
+    },
+    {
+      "screenId": "finance.dashboard",
+      "method": "POST",
+      "routeTemplate": "/api/v1/suppliers",
+      "sourceFile": "frontend/src/modules/registry/suppliers/suppliers.service.ts",
+      "reason": "FinanceiroPage.tsx:595 e NovoTituloModal.tsx:364,482–490 abrem o cadastro do favorecido com suppliers:read e suppliers:create."
+    },
+    {
+      "screenId": "finance.dashboard",
+      "method": "PATCH",
+      "routeTemplate": "/api/v1/suppliers/:supplierId",
+      "sourceFile": "frontend/src/modules/registry/suppliers/suppliers.service.ts",
+      "reason": "O coletor segue também a edição do formulário compartilhado. NovoTituloModal.tsx:482–486 sempre passa supplier nulo, e SupplierFormModal.tsx:225–228 só edita com registro existente. O PATCH exige suppliers:update."
+    },
+    {
+      "screenId": "operations.dispatches",
+      "method": "GET",
+      "routeTemplate": "/api/v1/field-locations/latest",
+      "sourceFile": "frontend/src/modules/operations/dispatches/components/DispatchTrackingPanel.tsx",
+      "reason": "OperationsDispatchesPage.tsx:92,323–330 só abre o acompanhamento com field_dispatch:read e field_location:read. O painel consulta a posição do guincho."
+    },
+    {
+      "screenId": "operations.dispatches",
+      "method": "GET",
+      "routeTemplate": "/api/v1/work-orders/:workOrderId",
+      "sourceFile": "frontend/src/modules/work-orders/work-orders.service.ts",
+      "reason": "OperationsDispatchesPage.tsx:330 e DispatchTrackingPanel.tsx:64–73 consultam o destino da OS apenas com work_orders:read."
+    },
+    {
+      "screenId": "patios.authorityUnitYards",
+      "method": "GET",
+      "routeTemplate": "/api/v1/approvals/pending",
+      "sourceFile": "frontend/src/modules/work-orders/approval.service.ts",
+      "reason": "AppShell.tsx:77–92 consulta o contador de Aprovações com work_orders:read."
+    },
+    {
+      "screenId": "patios.authorityUnitYards",
+      "method": "GET",
+      "routeTemplate": "/api/v1/group-panel/scope",
+      "sourceFile": "frontend/src/modules/group-panel/group-panel.service.ts",
+      "reason": "AppShell.tsx:40–63 consulta o escopo do menu do grupo com financial_entries:read."
+    },
+    {
+      "screenId": "patios.authorityUnitYards",
+      "method": "GET",
+      "routeTemplate": "/api/v1/notifications/unread-count",
+      "sourceFile": "frontend/src/modules/notifications/notification.adapter.ts",
+      "reason": "AppShell.tsx:66–91 consulta o sino com notifications:read."
+    },
+    {
+      "screenId": "patios.authorityUnitYards",
+      "method": "GET",
+      "routeTemplate": "/api/v1/jurisdiction-defaults",
+      "sourceFile": "frontend/src/modules/patios/profiles/profiles.service.ts",
+      "reason": "O alias renderiza a aba Jurisdições de AuthorityUnitsPage.tsx:34–37,75–77, condicionada a jurisdiction:read."
+    },
+    {
+      "screenId": "patios.authorityUnitYards",
+      "method": "GET",
+      "routeTemplate": "/api/v1/jurisdiction-profiles",
+      "sourceFile": "frontend/src/modules/registry/authority-units/authority-units.service.ts",
+      "reason": "O alias renderiza a lista da aba Jurisdições, condicionada a jurisdiction:read em AuthorityUnitsPage.tsx:34–37,75–77."
+    },
+    {
+      "screenId": "patios.authorityUnitYards",
+      "method": "GET",
+      "routeTemplate": "/api/v1/jurisdiction-profiles/:profileId",
+      "sourceFile": "frontend/src/modules/patios/profiles/profiles.service.ts",
+      "reason": "A aba Jurisdições do alias lê o detalhe sob jurisdiction:read, exigido também em jurisdiction.routes.ts:57–61."
+    },
+    {
+      "screenId": "patios.authorityUnitYards",
+      "method": "POST",
+      "routeTemplate": "/api/v1/jurisdiction-profiles",
+      "sourceFile": "frontend/src/modules/patios/profiles/profiles.service.ts",
+      "reason": "AuthorityUnitsPage.tsx:77 só oferece criação com alcance de organização e jurisdiction:create. A rota retém a permissão de criação."
+    },
+    {
+      "screenId": "patios.authorityUnitYards",
+      "method": "PATCH",
+      "routeTemplate": "/api/v1/jurisdiction-profiles/:profileId",
+      "sourceFile": "frontend/src/modules/patios/profiles/profiles.service.ts",
+      "reason": "AuthorityUnitsPage.tsx:77 só oferece edição com alcance de organização e jurisdiction:update. A rota retém a permissão de atualização."
+    },
+    {
+      "screenId": "patios.authorityUnitYards",
+      "method": "GET",
+      "routeTemplate": "/api/v1/yards",
+      "sourceFile": "frontend/src/modules/patios/yards/yards.service.ts",
+      "reason": "AuthorityUnitsPage.tsx:38,46–51 consulta nomes de pátios somente com yard:read, inclusive pelo alias."
+    },
+    {
       "screenId": "rota:/relatorios/autoridade-mensal",
       "method": "GET",
       "routeTemplate": "/api/v1/approvals/pending",
