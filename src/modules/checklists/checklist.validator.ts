@@ -96,7 +96,14 @@ export type CreateChecklistRunInput = {
   // P0a — quando presente, amarra a run ao `local_run_id` do mobile para idempotência DURÁVEL do replay de
   // `checklist.run_create` (unique [tenant_id, client_run_key]). Ausente no caminho REST/web (parser não o lê).
   readonly clientRunKey?: string;
+  // d15colsrv (F2) — justificativa da vistoria de COLEÇÃO/ENTREGA aberta pela web. Só no INSERT do rascunho
+  // manual (nunca via PATCH). Ausente na criação por despacho/sync de campo.
+  readonly collectionJustification?: string;
   readonly answers: readonly UpsertChecklistAnswerInput[];
+};
+
+export type CreateCollectionJustificationInput = {
+  readonly reason: string;
 };
 
 export type UpdateChecklistRunInput = {
@@ -213,6 +220,8 @@ export function parseCreateChecklistRunDto(body: Record<string, unknown>): Creat
     workOrderId: z.string().trim().optional(),
     relatedEntityType: z.string().trim().min(1).optional(),
     relatedEntityId: z.string().trim().min(1).optional(),
+    // d15colsrv (F2) — justificativa opcional no INSERT manual da vistoria de coleta/entrega pela web.
+    collectionJustification: z.string().trim().min(1).optional(),
     answers: z.array(answerSchema).default([]),
   }).transform((value, context) => {
     const checklistId = value.checklistId ?? value.templateId;
@@ -232,8 +241,15 @@ export function parseCreateChecklistRunDto(body: Record<string, unknown>): Creat
       checklistId,
       relatedEntityType: value.relatedEntityType ?? (workOrderId ? "work_order" : undefined),
       relatedEntityId: value.relatedEntityId ?? workOrderId,
+      collectionJustification: value.collectionJustification,
       answers: value.answers,
     };
+  }).parse(body);
+}
+
+export function parseCreateCollectionJustificationDto(body: Record<string, unknown>): CreateCollectionJustificationInput {
+  return z.object({
+    reason: z.string().trim().min(1),
   }).parse(body);
 }
 

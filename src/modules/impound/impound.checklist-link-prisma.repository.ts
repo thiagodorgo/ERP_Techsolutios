@@ -819,6 +819,10 @@ function mapRun(
     readonly completed_at: Date | null;
     readonly reopened_from_run_id?: string | null;
     readonly role?: string | null;
+    readonly execution_template_type?: string | null;
+    readonly collection_justification?: string | null;
+    readonly collection_justified_by?: string | null;
+    readonly collection_justified_at?: Date | null;
   },
   templateName?: string,
   supersededByRunId?: string,
@@ -832,6 +836,10 @@ function mapRun(
     templateName: templateName ?? undefined,
     templateVersion: record.template_version,
     role: record.role ?? undefined,
+    executionTemplateType: record.execution_template_type ?? undefined,
+    collectionJustification: record.collection_justification ?? undefined,
+    collectionJustifiedBy: record.collection_justified_by ?? undefined,
+    collectionJustifiedAt: record.collection_justified_at ?? undefined,
     status: record.status,
     reopenedFromRunId: record.reopened_from_run_id ?? undefined,
     supersededByRunId,

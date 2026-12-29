@@ -828,6 +828,7 @@
   "POST /api/v1/mobile/checklist-runs": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/mobile/checklist-runs/:runId/acknowledgement": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/mobile/checklist-runs/:runId/attachments": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
+  "POST /api/v1/mobile/checklist-runs/:runId/collection-justification": {"escopo":"ORGANIZACAO","motivo":"REVISADO: a justificativa pertence à vistoria da organização; o alcance real (pátio da OS ou custódia) é reaplicado no serviço por assertRunMutationScope antes de gravar."},
   "POST /api/v1/mobile/checklist-runs/:runId/complete": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/mobile/checklist-runs/:runId/divergence": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/mobile/checklist-runs/:runId/markers": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},

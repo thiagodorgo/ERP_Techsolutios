@@ -169,7 +169,7 @@ export function createChecklistRouter(
 
   router.post(
     "/mobile/checklist-runs",
-    requireChecklistPermission(CHECKLIST_PERMISSIONS.createRuns),
+    requireAnyChecklistPermission([CHECKLIST_PERMISSIONS.createRuns, CHECKLIST_PERMISSIONS.executeCollectionExceptionRuns]),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.createChecklistRun(request));
     }),
@@ -177,7 +177,7 @@ export function createChecklistRouter(
 
   router.patch(
     "/mobile/checklist-runs/:runId",
-    requireChecklistPermission(CHECKLIST_PERMISSIONS.updateRuns),
+    requireAnyChecklistPermission([CHECKLIST_PERMISSIONS.updateRuns, CHECKLIST_PERMISSIONS.executeCollectionExceptionRuns]),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.updateChecklistRun(request));
     }),
@@ -185,7 +185,7 @@ export function createChecklistRouter(
 
   router.post(
     "/mobile/checklist-runs/:runId/attachments",
-    requireChecklistPermission(CHECKLIST_PERMISSIONS.updateRuns),
+    requireAnyChecklistPermission([CHECKLIST_PERMISSIONS.updateRuns, CHECKLIST_PERMISSIONS.executeCollectionExceptionRuns]),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.createChecklistAttachment(request));
     }),
@@ -201,15 +201,24 @@ export function createChecklistRouter(
 
   router.post(
     "/mobile/checklist-runs/:runId/markers",
-    requireChecklistPermission(CHECKLIST_PERMISSIONS.updateRuns),
+    requireAnyChecklistPermission([CHECKLIST_PERMISSIONS.updateRuns, CHECKLIST_PERMISSIONS.executeCollectionExceptionRuns]),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.createChecklistMarker(request));
     }),
   );
 
+  // d15colsrv (F2) — grava a justificativa da vistoria de coleta/entrega numa execução já provisionada.
+  router.post(
+    "/mobile/checklist-runs/:runId/collection-justification",
+    requireAnyChecklistPermission([CHECKLIST_PERMISSIONS.updateRuns, CHECKLIST_PERMISSIONS.executeCollectionExceptionRuns]),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.recordCollectionJustification(request));
+    }),
+  );
+
   router.post(
     "/mobile/checklist-runs/:runId/complete",
-    requireChecklistPermission(CHECKLIST_PERMISSIONS.completeRuns),
+    requireAnyChecklistPermission([CHECKLIST_PERMISSIONS.completeRuns, CHECKLIST_PERMISSIONS.executeCollectionExceptionRuns]),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.completeChecklistRun(request));
     }),
@@ -238,7 +247,7 @@ export function createChecklistRouter(
 
   router.post(
     "/mobile/checklist-runs/:runId/divergence",
-    requireChecklistPermission(CHECKLIST_PERMISSIONS.updateRuns),
+    requireAnyChecklistPermission([CHECKLIST_PERMISSIONS.updateRuns, CHECKLIST_PERMISSIONS.executeCollectionExceptionRuns]),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.registerChecklistDivergence(request));
     }),
@@ -246,7 +255,7 @@ export function createChecklistRouter(
 
   router.post(
     "/mobile/checklist-runs/:runId/acknowledgement",
-    requireChecklistPermission(CHECKLIST_PERMISSIONS.acknowledgeRuns),
+    requireAnyChecklistPermission([CHECKLIST_PERMISSIONS.acknowledgeRuns, CHECKLIST_PERMISSIONS.executeCollectionExceptionRuns]),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.acknowledgeChecklistRun(request));
     }),

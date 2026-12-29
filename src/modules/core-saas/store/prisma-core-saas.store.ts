@@ -25,6 +25,7 @@ import {
 import { hasRecordedAccessScope, resolveCanonicalUserAccessScopes } from "../repositories/user-access-scope.repository.js";
 import {
   assertWriterCoversTarget,
+  assertWriterMayGrant,
   assertWriterMayTouchTarget,
   assertWriterSeesTarget,
   readWriterAndTargetReach,
@@ -104,14 +105,14 @@ export const USER_CREATION_BUDGET = {
 // e autoridade ficam para a edição); recursos de outra organização ou inexistentes respondem 422 scope_not_available,
 // sem dizer qual dos dois. Todo acesso fica dentro do próprio callback de `withTenantRlsBudget` — nenhuma chave T13.
 // -----------------------------------------------------------------------------------------------
-const CREATION_SCOPE_TYPES = new Set<"ORGANIZATION" | "BRANCH" | "YARD">(["ORGANIZATION", "BRANCH", "YARD"]);
+const CREATION_SCOPE_TYPES = new Set<"ORGANIZATION" | "BRANCH" | "YARD" | "YARD_GROUP">(["ORGANIZATION", "BRANCH", "YARD", "YARD_GROUP"]);
 
 function scopeTypeNotAllowed(): CoreSaasError {
-  return new CoreSaasError(422, "UNPROCESSABLE_ENTITY", "scope_type_not_allowed", "Na criação, o alcance aceita somente empresa inteira, filial ou pátio.");
+  return new CoreSaasError(422, "UNPROCESSABLE_ENTITY", "scope_type_not_allowed", "Na criação, o alcance aceita somente empresa inteira, filial, pátio ou grupo de pátios.");
 }
 
 function scopeNotAvailableError(): CoreSaasError {
-  return new CoreSaasError(422, "UNPROCESSABLE_ENTITY", "scope_not_available", "O pátio ou a filial indicada não está disponível nesta organização.");
+  return new CoreSaasError(422, "UNPROCESSABLE_ENTITY", "scope_not_available", "O pátio, a filial ou o grupo de pátios indicado não está disponível nesta organização.");
 }
 
 function accessScopeRequiredError(): CoreSaasError {
@@ -127,8 +128,9 @@ async function prepareInitialAccessScopeRows(
   const rows: Prisma.UserAccessScopeCreateManyInput[] = [];
   const yardIds = new Set<string>();
   const branchIds = new Set<string>();
+  const yardGroupIds = new Set<string>();
   for (const scope of scopes) {
-    if (!CREATION_SCOPE_TYPES.has(scope.scopeType as "ORGANIZATION" | "BRANCH" | "YARD")) throw scopeTypeNotAllowed();
+    if (!CREATION_SCOPE_TYPES.has(scope.scopeType as "ORGANIZATION" | "BRANCH" | "YARD" | "YARD_GROUP")) throw scopeTypeNotAllowed();
     rows.push({
       tenant_id: tenantId,
       user_id: userId,
@@ -138,6 +140,7 @@ async function prepareInitialAccessScopeRows(
     });
     if (scope.scopeType === "YARD" && scope.resourceId) yardIds.add(scope.resourceId);
     if (scope.scopeType === "BRANCH" && scope.resourceId) branchIds.add(scope.resourceId);
+    if (scope.scopeType === "YARD_GROUP" && scope.resourceId) yardGroupIds.add(scope.resourceId);
   }
   if (yardIds.size > 0) {
     const found = await tx.yard.count({ where: { tenant_id: tenantId, id: { in: [...yardIds] } } });
@@ -146,6 +149,12 @@ async function prepareInitialAccessScopeRows(
   if (branchIds.size > 0) {
     const found = await tx.branch.count({ where: { tenant_id: tenantId, id: { in: [...branchIds] } } });
     if (found < branchIds.size) throw scopeNotAvailableError();
+  }
+  // F8 — grupo inexistente, de outra organização ou desativado nunca concede nada (falha fechada): a MESMA recusa
+  // do pátio/filial, contada pelo tenant e pelo `active`. Sem FOR SHARE (leitura típica, dentro de withTenantRls).
+  if (yardGroupIds.size > 0) {
+    const found = await tx.yardGroup.count({ where: { tenant_id: tenantId, id: { in: [...yardGroupIds] }, active: true } });
+    if (found < yardGroupIds.size) throw scopeNotAvailableError();
   }
   return rows;
 }
@@ -308,6 +317,13 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
       // Step 2a-bis (B-DEPLOY-ACESSOS-INICIAIS F6): administrador sem alcance vale empresa inteira, e filial dá os pátios
       // dela. Quem é restrito não cria pessoa que alcance mais que ele; a recusa desfaz a criação.
       await assertWriterCoversTarget(tx, { tenantId: input.tenantId, actorUserId: input.actorUserId, targetUserId: user.id });
+      // F8 — grupo de pátios na criação: só quem vê a empresa inteira concede (o grupo cresce com pátios futuros, e o
+      // restrito nunca alcança o grupo inteiro). A recusa é a de sempre, e nada do que o passo acima gravou fica.
+      const groupAtCreation = (input.scopes ?? []).filter((scope) => scope.scopeType === "YARD_GROUP");
+      if (groupAtCreation.length > 0) {
+        const groupReach = await readWriterAndTargetReach(tx, { tenantId: input.tenantId, actorUserId: input.actorUserId, targetUserId: user.id });
+        assertWriterMayGrant(groupReach, groupAtCreation);
+      }
       // Só depois da conferência de quem cria: o restrito recebe a recusa de permissão, não a de dado que faltou.
       if (recordedScopeCount === 0 && !input.firstManagerScope) throw accessScopeRequiredError();
 

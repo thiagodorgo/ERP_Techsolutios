@@ -8,6 +8,7 @@ import {
   toChecklistAttachmentDto,
   toChecklistMarkerDto,
   toChecklistRunAnswerDto,
+  toChecklistRunDetailDto,
   toChecklistRunDto,
   toChecklistTemplateComponentDto,
   toChecklistTemplateDetailDto,
@@ -27,6 +28,7 @@ import {
   parseUpdateApplicabilityRuleDto,
   parseCreateChecklistAcknowledgementDto,
   parseCreateChecklistAttachmentDto,
+  parseCreateCollectionJustificationDto,
   parseCreateChecklistMarkerDto,
   parseCreateChecklistRunDto,
   parseCreateChecklistTemplateDto,
@@ -232,6 +234,24 @@ export class ChecklistController {
     };
   }
 
+  // d15colsrv (F2) — grava a justificativa da vistoria de coleta/entrega numa execução já provisionada.
+  async recordCollectionJustification(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const runId = readRouteParam(request.params.runId);
+    const { run, recorded } = await service.recordCollectionJustification(
+      actor,
+      runId,
+      parseCreateCollectionJustificationDto(request.body as Record<string, unknown>).reason,
+    );
+
+    return {
+      status: recorded ? 201 : 200,
+      body: {
+        data: toChecklistRunDto(run),
+      },
+    };
+  }
+
   async updateChecklistRun(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const runId = readRouteParam(request.params.runId);
@@ -355,7 +375,7 @@ export class ChecklistController {
     return {
       data: {
         ...comparison,
-        run: toChecklistRunDto(comparison.run),
+        run: toChecklistRunDetailDto(comparison.run),
         template: comparison.template ? toChecklistTemplateDto(comparison.template) : null,
         answers: comparison.answers.map(toChecklistRunAnswerDto),
         markers: comparison.markers.map(toChecklistMarkerDto),

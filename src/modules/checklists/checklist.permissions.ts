@@ -16,6 +16,10 @@ export const CHECKLIST_PERMISSIONS = {
   // super_admin, platform_admin, tenant_admin (herança do catálogo) + manager (gestão da operação).
   // Espelha a disciplina de `financial_period:reopen` (reabrir o que já foi fechado é permissão à parte).
   reopenRuns: "checklist_runs:reopen",
+  // d15colsrv (D-DONO-2912-VISTORIA-DE-COLETA-PELA-WEB) — executar a vistoria de coleta/entrega pela web (Gestor
+  // de unidade para cima), com justificativa obrigatória. É a chave da branch de exceção; NÃO abre as demais
+  // fases (custódia/genérica) — o serviço reexige a chave antiga da ação nelas.
+  executeCollectionExceptionRuns: "checklist_runs:execute_collection_exception",
 } as const;
 
 export const requireChecklistPermission = requirePermission;

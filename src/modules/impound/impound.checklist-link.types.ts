@@ -35,6 +35,14 @@ export type ChecklistRunSummary = {
   readonly templateName?: string;
   readonly templateVersion: number;
   readonly role?: string;
+  // d15colsrv (F3) — evidência de classificação da vistoria LEGADA (role = NULL) e justificativa da exceção de
+  // coleta/entrega pela web. Mesmo trato do `role`: opcionais na forma porque existem só nas leituras que
+  // selecionam as colunas; ausentes ⇒ `undefined` (nunca "sem exceção" inventada). O dossiê materializa
+  // `collection_justified_at` — sem carimbo, sem justificativa.
+  readonly executionTemplateType?: string;
+  readonly collectionJustification?: string;
+  readonly collectionJustifiedBy?: string;
+  readonly collectionJustifiedAt?: Date;
   readonly status: string;
   readonly relatedEntityType?: string;
   readonly relatedEntityId?: string;

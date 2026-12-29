@@ -22,6 +22,7 @@ import {
 import { EnterpriseAuditLogService } from "../core-saas/audit/audit-log.service.js";
 import type { AuditLogWriter } from "../core-saas/audit/audit-log.service.js";
 import type { ChecklistAuditEvent } from "./checklist.audit.js";
+import { CHECKLIST_AUDIT_ACTIONS } from "./checklist.audit.js";
 import {
   assertChecklistRunCompletionTarget,
   assertChecklistRunFieldWritable,
@@ -55,6 +56,8 @@ import type {
   CompleteRunBilling,
   CreateRunData,
   CreateRunResult,
+  RecordCollectionJustificationData,
+  RecordCollectionJustificationResult,
   CreateTemplateData,
   ReopenRunData,
   ReopenRunResult,
@@ -545,6 +548,11 @@ export class PrismaChecklistRepository implements ChecklistRepository {
   // tiver escrito — nada persiste (A-03 do plano; T-06 mede pela rota com falha injetada).
   async createRun(data: CreateRunData, template: ChecklistTemplate): Promise<CreateRunResult> {
     const result = await this.insertRunRecord(data, template);
+    // d15colsrv (F2) — a auditoria da justificativa entra NA MESMA transação do INSERT (atomicidade). Só no
+    // ramo que REALMENTE inseriu (created:true): o replay idempotente do create não re-audita.
+    if (result.created && data.collectionJustification) {
+      await this.recordCollectionJustificationAudit(data, result.run);
+    }
     await data.afterRunInserted?.(result.run, result.created, { checklistTransaction: this.client });
     return result;
   }
@@ -554,7 +562,7 @@ export class PrismaChecklistRepository implements ChecklistRepository {
     if (!lockedTemplate || lockedTemplate.status !== "published") {
       throw new ChecklistError(409, "CHECKLIST_NOT_PUBLISHED", "checklist_not_published", "Checklist must be published before execution.");
     }
-    const currentTemplate = { ...template, version: lockedTemplate.version };
+    const currentTemplate = { ...template, version: lockedTemplate.version, type: lockedTemplate.type };
     // P0a — idempotência durável do replay de `checklist.run_create`. Com client_run_key, pré-checa (atalho
     // feliz) e insere via ON CONFLICT DO NOTHING (não pelo `create`, que abortaria a tx no P2002) — ver
     // `createRunWithClientKey`. Sem chave (web/despacho manual), o `create` normal roda: NULLs distintos no
@@ -574,6 +582,11 @@ export class PrismaChecklistRepository implements ChecklistRepository {
         tenant_id: data.tenantId,
         template_id: currentTemplate.id,
         template_version: currentTemplate.version,
+        execution_template_type: currentTemplate.type,
+        // d15colsrv (F2) — justificativa entra NO INSERT (uma por versão), com autor/hora do servidor.
+        collection_justification: data.collectionJustification ?? null,
+        collection_justified_by: data.collectionJustification ? data.actorUserId : null,
+        collection_justified_at: data.collectionJustification ? new Date() : null,
         related_entity_type: data.relatedEntityType ?? null,
         related_entity_id: data.relatedEntityId ?? null,
         client_run_key: null,
@@ -627,6 +640,10 @@ export class PrismaChecklistRepository implements ChecklistRepository {
         tenant_id,
         template_id,
         template_version,
+        execution_template_type,
+        collection_justification,
+        collection_justified_by,
+        collection_justified_at,
         related_entity_type,
         related_entity_id,
         client_run_key,
@@ -638,6 +655,10 @@ export class PrismaChecklistRepository implements ChecklistRepository {
         ${data.tenantId}::uuid,
         ${template.id}::uuid,
         ${template.version}::int,
+        ${template.type},
+        ${data.collectionJustification ?? null},
+        ${data.collectionJustification ? data.actorUserId : null}::uuid,
+        ${data.collectionJustification ? new Date() : null},
         ${data.relatedEntityType ?? null},
         ${data.relatedEntityId ?? null},
         ${clientRunKey},
@@ -651,6 +672,10 @@ export class PrismaChecklistRepository implements ChecklistRepository {
         tenant_id,
         template_id,
         template_version,
+        execution_template_type,
+        collection_justification,
+        collection_justified_by,
+        collection_justified_at,
         related_entity_type,
         related_entity_id,
         client_run_key,
@@ -733,6 +758,99 @@ export class PrismaChecklistRepository implements ChecklistRepository {
     `;
 
     return updated.length > 0;
+  }
+
+  // d15colsrv (F2) — primeira gravação da justificativa de coleta/entrega, única e imutável. Corre dentro da
+  // mesma transação RLS das irmãs (`withTenant`): o `FOR UPDATE` serializa duas primeiras gravações
+  // concorrentes (a que perde lê o trio já preenchido e cai no ramo de conflito, nunca sobrescreve). O
+  // UPDATE condicional (`AND collection_justified_at IS NULL`) é a segunda linha de defesa — a imutabilidade
+  // de verdade é o trigger da migração (T-05/T-07).
+  async recordCollectionJustification(data: RecordCollectionJustificationData): Promise<RecordCollectionJustificationResult | null> {
+    const locked = await this.client.$queryRaw<
+      Array<{ id: string; collection_justification: string | null; collection_justified_by: string | null; collection_justified_at: Date | null }>
+    >`
+      SELECT id, collection_justification, collection_justified_by, collection_justified_at
+        FROM checklist_runs
+       WHERE tenant_id = ${data.tenantId}::uuid
+         AND id = ${data.runId}::uuid
+       FOR UPDATE
+    `;
+
+    if (locked.length === 0) {
+      return null;
+    }
+
+    const current = locked[0]!;
+
+    if (current.collection_justified_at !== null) {
+      const details = await this.getRun(data.tenantId, data.runId);
+      if (
+        current.collection_justified_by === data.actorUserId &&
+        current.collection_justification === data.reason
+      ) {
+        return { run: details!.run, recorded: false };
+      }
+      throw new ChecklistError(
+        409,
+        "COLLECTION_JUSTIFICATION_CONFLICT",
+        "collection_justification_conflict",
+        "This inspection already has a collection justification recorded by someone else.",
+      );
+    }
+
+    const updated = await this.client.$queryRaw<unknown[]>`
+      UPDATE checklist_runs
+         SET collection_justification = ${data.reason},
+             collection_justified_by = ${data.actorUserId}::uuid,
+             collection_justified_at = now(),
+             updated_at = now()
+       WHERE tenant_id = ${data.tenantId}::uuid
+         AND id = ${data.runId}::uuid
+         AND collection_justified_at IS NULL
+      RETURNING id
+    `;
+
+    if (updated.length === 0) {
+      // Academia teoricamente inalcançável sob FOR UPDATE: re-lê e decide replay/conflito sem sobrescrever.
+      const details = await this.getRun(data.tenantId, data.runId);
+      if (
+        details?.run.collectionJustifiedBy === data.actorUserId &&
+        details.run.collectionJustification === data.reason
+      ) {
+        return { run: details.run, recorded: false };
+      }
+      throw new ChecklistError(
+        409,
+        "COLLECTION_JUSTIFICATION_CONFLICT",
+        "collection_justification_conflict",
+        "This inspection already has a collection justification recorded by someone else.",
+      );
+    }
+
+    const details = await this.getRun(data.tenantId, data.runId);
+    if (!details) {
+      throw new ChecklistError(404, "CHECKLIST_RUN_NOT_FOUND", "checklist_run_not_found", "Checklist run not found.");
+    }
+
+    await this.recordCollectionJustificationAudit(data, details.run);
+
+    return { run: details.run, recorded: true };
+  }
+
+  // d15colsrv (F2) — auditoria do ato, com metadata em allowlist (nunca o texto da justificativa, que só vive
+  // no registro de negócio e nas projeções autorizadas). Escrita NA MESMA transação da justificativa.
+  private async recordCollectionJustificationAudit(
+    data: Pick<RecordCollectionJustificationData, "tenantId" | "actorUserId">,
+    run: ChecklistRun,
+  ): Promise<void> {
+    await this.createAuditEvent({
+      tenantId: data.tenantId,
+      actorUserId: data.actorUserId,
+      action: CHECKLIST_AUDIT_ACTIONS.runCollectionJustificationRecorded,
+      entity: "checklist_run",
+      entityId: run.id,
+      metadata: { templateVersion: run.templateVersion },
+    });
   }
 
   async listRuns(tenantId: string): Promise<readonly ChecklistRun[]> {
@@ -1030,6 +1148,10 @@ export class PrismaChecklistRepository implements ChecklistRepository {
         reopen_reason: data.reason,
         // B-SAN3-14 (R-A3) — a versão reaberta herda a fase da anterior (paridade com o repositório em memória).
         role: previous.run.role ?? null,
+        // d15colsrv (F1) — a sucessora herda o TIPO congelado da anterior (mesma classificação, sem reclassificar
+        // uma execução antiga pela versão contemporânea do modelo). A justificativa NÃO é copiada: a correção
+        // referencia a da anterior pela cadeia (`reopened_from_run_id`) e não pede um segundo (Emenda 1 Q4).
+        execution_template_type: previous.run.executionTemplateType ?? null,
         status: "in_progress",
         started_by: data.actorUserId,
       },
@@ -1203,8 +1325,11 @@ export class PrismaChecklistRepository implements ChecklistRepository {
   }
 
   private async lockTemplateForRun(tenantId: string, checklistId: string) {
-    const rows = await this.client.$queryRaw<Array<{ id: string; version: number; status: ChecklistStatus }>>`
-      SELECT id, version, status
+    // d15colsrv (F1) — o `type` entra na MESMA leitura bloqueada do `version`/`status`: o tipo comprovado que a
+    // execução congela no ato da criação vem do modelo SOB A MESMA TRAVA, nunca de uma leitura posterior que o
+    // editor do modelo podia ter mudado entre a validação e o INSERT.
+    const rows = await this.client.$queryRaw<Array<{ id: string; version: number; status: ChecklistStatus; type: ChecklistType }>>`
+      SELECT id, version, status, type
         FROM checklist_templates
        WHERE tenant_id = ${tenantId}::uuid
          AND id = ${checklistId}::uuid
@@ -1442,6 +1567,10 @@ export class RlsPrismaChecklistRepository implements ChecklistRepository {
 
   stampRunRole(tenantId: string, runId: string, role: ChecklistRunRole): Promise<boolean> {
     return this.withTenant(tenantId, (repository) => repository.stampRunRole(tenantId, runId, role));
+  }
+
+  recordCollectionJustification(data: RecordCollectionJustificationData): Promise<RecordCollectionJustificationResult | null> {
+    return this.withTenant(data.tenantId, (repository) => repository.recordCollectionJustification(data));
   }
 
   listRunsByRelatedEntity(
@@ -1747,6 +1876,11 @@ function mapRunRecord(record: unknown): ChecklistRun {
     // insert com chave a traz; um `findFirst` a traz se o modelo Prisma a declarar). Ausente ⇒ `undefined`,
     // que é o mesmo que "vistoria sem fase" — nunca uma fase inventada (D-007).
     role?: ChecklistRunRole | null;
+    // d15colsrv (F1) — idem: opcionais na forma (nem toda leitura seleciona). Ausente ⇒ `undefined`.
+    execution_template_type?: ChecklistType | null;
+    collection_justification?: string | null;
+    collection_justified_by?: string | null;
+    collection_justified_at?: Date | null;
     status: ChecklistRunStatus;
     started_by: string | null;
     completed_by: string | null;
@@ -1767,6 +1901,10 @@ function mapRunRecord(record: unknown): ChecklistRun {
     reopenedFromRunId: value.reopened_from_run_id ?? undefined,
     reopenReason: value.reopen_reason ?? undefined,
     role: value.role ?? undefined,
+    executionTemplateType: value.execution_template_type ?? undefined,
+    collectionJustification: value.collection_justification ?? undefined,
+    collectionJustifiedBy: value.collection_justified_by ?? undefined,
+    collectionJustifiedAt: value.collection_justified_at ?? undefined,
     status: value.status,
     startedBy: value.started_by ?? undefined,
     completedBy: value.completed_by ?? undefined,

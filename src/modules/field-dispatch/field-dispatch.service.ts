@@ -1661,13 +1661,12 @@ export function buildChecklistRunProvisioner(checklistService: ChecklistService)
       }
     }
 
-    await checklistService.createRun(actorContext, {
+    await checklistService.provisionDispatchRun(actorContext, {
       checklistId,
       clientRunKey,
       relatedEntityType: "work_order",
       relatedEntityId: workOrderId,
       role,
-      answers: [],
     });
   };
 }
