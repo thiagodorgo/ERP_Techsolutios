@@ -61,10 +61,10 @@ test("T-P05-db: recusa do lote retirado preserva as linhas e permite outro event
     };
   });
 
-  const before = await repo.addLots(tenant_id, event.id, [closedProcess.id], user.id, new Map());
+  const before = await repo.addLots(tenant_id, event.id, [closedProcess.id], user.id, new Map(), { classification: "CONSERVED", legacyLabel: null, mode: "batch" });
   assert.equal(before.created_count, 1);
   const lotId = before.items[0].lot.id;
-  const repeat = await repo.addLots(tenant_id, event.id, [closedProcess.id], user.id, new Map());
+  const repeat = await repo.addLots(tenant_id, event.id, [closedProcess.id], user.id, new Map(), { classification: "CONSERVED", legacyLabel: null, mode: "batch" });
   assert.equal(repeat.created_count, 0);
   assert.equal(repeat.skipped_count, 1);
   assert.equal(repeat.items[0].lot.id, lotId);
@@ -80,7 +80,7 @@ test("T-P05-db: recusa do lote retirado preserva as linhas e permite outro event
   }));
 
   await assert.rejects(
-    () => repo.addLots(tenant_id, event.id, [newProcess.id, closedProcess.id], user.id, new Map()),
+    () => repo.addLots(tenant_id, event.id, [newProcess.id, closedProcess.id], user.id, new Map(), { classification: "CONSERVED", legacyLabel: null, mode: "batch" }),
     (error: unknown) => {
       assert.ok(error instanceof AuctionError);
       assert.deepEqual([error.statusCode, error.code, error.reason], [409, "AUCTION_CONFLICT", "lot_already_closed_in_event"]);
@@ -91,7 +91,7 @@ test("T-P05-db: recusa do lote retirado preserva as linhas e permite outro event
     id: lotId, process_id: closedProcess.id, status: "PLANNED", withdrawn_at: withdrawnAt,
   }]);
 
-  const next = await repo.addLots(tenant_id, nextEvent.id, [closedProcess.id], user.id, new Map());
+  const next = await repo.addLots(tenant_id, nextEvent.id, [closedProcess.id], user.id, new Map(), { classification: "CONSERVED", legacyLabel: null, mode: "batch" });
   assert.equal(next.created_count, 1);
   const persisted = await withTenantRls(db, tenant_id, (tx) => tx.auctionLot.findFirstOrThrow({
     where: { tenant_id, id: next.items[0].lot.id },

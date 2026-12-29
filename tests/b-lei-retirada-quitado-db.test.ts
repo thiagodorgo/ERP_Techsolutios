@@ -262,7 +262,7 @@ if (!connectionString) {
     await admin.$executeRawUnsafe(
       "UPDATE process_charges SET settled_at = NULL WHERE tenant_id = $1::uuid AND process_id = $2::uuid", tenantId, processId,
     );
-    const relot = await eventRepo.addLot(tenantId, eventId, processId, userId, null, null);
+    const relot = await eventRepo.addLot(tenantId, eventId, processId, userId, "CONSERVED", null);
     assert.equal(relot.created, true, "reinclusão no mesmo leilão volta a criar lote (índice comum)");
     assert.equal(await eventRepo.hasActiveLot(tenantId, processId), true);
   });

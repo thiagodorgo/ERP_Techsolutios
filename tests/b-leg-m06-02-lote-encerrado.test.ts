@@ -30,7 +30,7 @@ async function fixture() {
   };
   const { event } = await repo.create(actor.tenantId, actor.userId, randomUUID(), eventFields);
   const { event: nextEvent } = await repo.create(actor.tenantId, actor.userId, randomUUID(), eventFields);
-  const { lot } = await service.addLot(actor, event.id, { process_id: processId });
+  const { lot } = await service.addLot(actor, event.id, { classification: "CONSERVED", process_id: processId });
   const withdraw = () => {
     // Semeia o estado de retirada sem alterar a aptidão nem a dívida do processo.
     assert.deepEqual(repo.withdrawActiveLotsForProcess(actor.tenantId, processId, actor.userId, new Date(now)), [lot.id]);
@@ -73,7 +73,7 @@ test("T-P05: lote retirado no mesmo evento recusa a massa sem gravar nenhuma lin
 
 test("T-P05: lote ativo repete e a retirada permite a inclusão em outro evento", async () => {
   const { service, event, nextEvent, lot, processId, withdraw, lots } = await fixture();
-  const repeat = await service.addLots(actor, event.id, { process_ids: [processId] });
+  const repeat = await service.addLots(actor, event.id, { classification: "CONSERVED", process_ids: [processId] });
   assert.equal(repeat.created_count, 0);
   assert.equal(repeat.skipped_count, 1);
   assert.equal(repeat.items[0].lot.id, lot.id);
@@ -82,7 +82,7 @@ test("T-P05: lote ativo repete e a retirada permite a inclusão em outro evento"
     (error: unknown) => error instanceof AuctionError && error.statusCode === 409 && error.reason === "process_already_lotted",
   );
   withdraw();
-  const next = await service.addLots(actor, nextEvent.id, { process_ids: [processId] });
+  const next = await service.addLots(actor, nextEvent.id, { classification: "CONSERVED", process_ids: [processId] });
   assert.equal(next.created_count, 1);
   assert.equal((await lots(nextEvent.id)).length, 1);
   assert.equal((await lots()).length, 1);

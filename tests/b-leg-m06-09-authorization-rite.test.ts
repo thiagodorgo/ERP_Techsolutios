@@ -100,7 +100,7 @@ async function fixture(enteredAt?: Date) {
     ).activeAuctionEvent,
     readBinding: async () => (await impound.listProcesses({ tenantId, limit: 10, offset: 0, includeListColumns: true }))
       .items.find((item) => item.id === processId)?.activeAuctionEvent,
-    addLot: async () => (await events.addLot(tenantId, event.id, processId, userId, null, null)).lot,
+    addLot: async () => (await events.addLot(tenantId, event.id, processId, userId, "CONSERVED", null)).lot,
     readLot: (lotId: string) => events.getLotById(tenantId, event.id, lotId),
     withdraw: (lotId: string) => auction.withdrawLot(actor, event.id, lotId, { reason: "Autorização de restituição" }),
     reclaim: async () => {

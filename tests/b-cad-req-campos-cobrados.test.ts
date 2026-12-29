@@ -40,7 +40,7 @@ type Corpo = Record<string, unknown>;
 type Pedido = { readonly rota: string; readonly corpo: Corpo; readonly token?: string };
 /** `monta` devolve um pedido COMPLETO novo (dependências frescas); `campos` diz o que sai do corpo em cada campo. */
 /** Sai do corpo (chaves; lista vazia = a rota não recebe o campo) ou, para o campo que vem no endereço, troca-se o id. */
-type Retirada = readonly string[] | "no-endereco" | "repetir-controle";
+type Retirada = readonly string[] | "no-endereco" | "repetir-controle" | "lot-number-gerado";
 type Caso = { readonly monta: () => Promise<Pedido>; readonly campos: Record<string, Retirada> };
 
 let server: Server;
@@ -437,7 +437,7 @@ const CASOS: Record<string, Caso> = {
       return { rota: `/auction-events/${evento}/lots`, corpo: { process_id: processId, classification: "CONSERVED" } };
     },
     // O número do lote não é recebido pela rota.
-    campos: { event_id: "no-endereco", number: [], classification: ["classification"] },
+    campos: { event_id: "no-endereco", number: "lot-number-gerado", classification: ["classification"] },
   },
   impoundProcess: {
     monta: async () => ({
@@ -494,6 +494,10 @@ for (const [cadastro, caso] of Object.entries(CASOS)) {
     for (const campo of entrada.exige as string[]) {
       const chaves = caso.campos[campo];
       if (!chaves) continue;
+      if (chaves === "lot-number-gerado") {
+        assert.match(controle.data?.lot_number, /^\d{3,}$/, controle.texto);
+        continue;
+      }
       const pedido = await caso.monta();
       let rota = pedido.rota;
       if (chaves === "repetir-controle") {

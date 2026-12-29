@@ -1297,21 +1297,14 @@
       ],
       "conferidoEm": {
         "arquivo": "src/modules/auction/auction.service.ts",
-        "funcao": "addLots"
+        "funcao": "includeLots"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-leg-m06-02-portas-db.test.ts",
       "rotas": [
         "POST /api/v1/auction-events/:eventId/lots"
       ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "número + classificação (linha 37); ainda não cobrados pelo servidor: number, classification (a rota não recebe número)"
-      },
-      "naoCobrados": [
-        "number",
-        "classification"
-      ]
+      "falta": null
     },
     "checklistApplicabilityRule": {
       "classe": "CADASTRO",

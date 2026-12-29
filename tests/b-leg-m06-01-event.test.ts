@@ -178,7 +178,7 @@ test("T-04 evento: cancelamento retira da lista ativa e preserva histórico e lo
       name: "Evento cancelável", auction_on: "2099-06-30", client_action_id: randomUUID(),
     });
     const eventId = String(created.body.id);
-    const lot = await request(base, "POST", `/${eventId}/lots`, tenantId, actorId, { process_id: await openProcess(tenantId, await branchFor(tenantId)) });
+    const lot = await request(base, "POST", `/${eventId}/lots`, tenantId, actorId, { classification: "CONSERVED", process_id: await openProcess(tenantId, await branchFor(tenantId)) });
     assert.equal(lot.status, 201, JSON.stringify(lot));
     const noReason = await request(base, "POST", `/${eventId}/cancel`, tenantId, actorId, { expectedVersion: 1 });
     assert.equal(noReason.status, 422);
@@ -210,7 +210,7 @@ test("T-05 evento: três organizações — nenhuma lê, altera, cancela ou lote
     assert.equal(created.status, 201, JSON.stringify(created));
     const eventId = String(created.body.id);
     const processA = await openProcess(tenantA, await branchFor(tenantA));
-    assert.equal((await request(base, "POST", `/${eventId}/lots`, tenantA, actorId, { process_id: processA })).status, 201);
+    assert.equal((await request(base, "POST", `/${eventId}/lots`, tenantA, actorId, { classification: "CONSERVED", process_id: processA })).status, 201);
     const missing = await request(base, "GET", `/${randomUUID()}`, tenantB, actorId);
     for (const tenant of [tenantB, tenantC]) {
       const get = await request(base, "GET", `/${eventId}`, tenant, actorId);
@@ -218,14 +218,14 @@ test("T-05 evento: três organizações — nenhuma lê, altera, cancela ou lote
       assert.deepEqual(get.body, missing.body, "404 de outra organização é igual ao de id inexistente");
       assert.equal((await request(base, "PATCH", `/${eventId}`, tenant, actorId, { expectedVersion: 1, name: "Invasão", tenant_id: tenantA })).status, 404);
       assert.equal((await request(base, "POST", `/${eventId}/cancel`, tenant, actorId, { expectedVersion: 1, reason: "x", tenant_id: tenantA })).status, 404);
-      assert.equal((await request(base, "POST", `/${eventId}/lots`, tenant, actorId, { process_id: processA, tenant_id: tenantA })).status, 404);
+      assert.equal((await request(base, "POST", `/${eventId}/lots`, tenant, actorId, { classification: "CONSERVED", process_id: processA, tenant_id: tenantA })).status, 404);
       assert.equal((await request(base, "GET", `/${eventId}/lots`, tenant, actorId)).status, 404);
       const list = await request(base, "GET", "?includeCancelled=true", tenant, actorId);
       assert.equal(list.status, 200, JSON.stringify(list));
       assert.equal(list.body.total, 0);
       // Evento próprio não recebe processo da outra organização.
       const own = await request(base, "POST", "", tenant, actorId, { name: "Próprio", auction_on: "2099-06-30", client_action_id: randomUUID() });
-      const foreignProcess = await request(base, "POST", `/${own.body.id}/lots`, tenant, actorId, { process_id: processA });
+      const foreignProcess = await request(base, "POST", `/${own.body.id}/lots`, tenant, actorId, { classification: "CONSERVED", process_id: processA });
       assert.equal(foreignProcess.status, 404, JSON.stringify(foreignProcess));
       // Filial de outra organização: 404, nada gravado.
       const foreignBranch = await request(base, "POST", "", tenant, actorId, { name: "Filial alheia", auction_on: "2099-06-30",
@@ -248,8 +248,8 @@ test("T-08 lote: vínculo idempotente e concorrente vira uma linha; processo ati
     const created = await request(base, "POST", "", tenantId, actorId, { name: "Evento com lote", auction_on: "2099-12-20", client_action_id: randomUUID() });
     const path = `/${created.body.id}/lots`;
     const results = await Promise.all([
-      request(base, "POST", path, tenantId, actorId, { process_id: processId }),
-      request(base, "POST", path, tenantId, actorId, { process_id: processId }),
+      request(base, "POST", path, tenantId, actorId, { classification: "CONSERVED", process_id: processId }),
+      request(base, "POST", path, tenantId, actorId, { classification: "CONSERVED", process_id: processId }),
     ]);
     assert.deepEqual(results.map((row) => row.status).sort(), [200, 201]);
     assert.equal(results[0].body.id, results[1].body.id);
@@ -257,12 +257,12 @@ test("T-08 lote: vínculo idempotente e concorrente vira uma linha; processo ati
     const list = await request(base, "GET", "", tenantId, actorId);
     assert.equal(items(list)[0].lot_count, 1);
     const second = await request(base, "POST", "", tenantId, actorId, { name: "Outro evento", auction_on: "2099-12-21", client_action_id: randomUUID() });
-    const clash = await request(base, "POST", `/${second.body.id}/lots`, tenantId, actorId, { process_id: processId });
+    const clash = await request(base, "POST", `/${second.body.id}/lots`, tenantId, actorId, { classification: "CONSERVED", process_id: processId });
     assert.equal(clash.status, 409, JSON.stringify(clash));
     assert.equal((await request(base, "GET", `/${second.body.id}/lots`, tenantId, actorId)).body.total, 0, "nenhum órfão após o erro");
     // Depois de cancelado o primeiro evento, o histórico fica e o processo pode entrar em outro certame.
     await request(base, "POST", `/${created.body.id}/cancel`, tenantId, actorId, { expectedVersion: 1, reason: "Certame suspenso" });
-    const moved = await request(base, "POST", `/${second.body.id}/lots`, tenantId, actorId, { process_id: processId });
+    const moved = await request(base, "POST", `/${second.body.id}/lots`, tenantId, actorId, { classification: "CONSERVED", process_id: processId });
     assert.equal(moved.status, 201, JSON.stringify(moved));
     assert.equal((await request(base, "GET", path, tenantId, actorId)).body.total, 1);
   });
@@ -298,7 +298,7 @@ test("T-10 evento: papel a papel, tela e ação separadas e 403 na rota direta s
       const writes = [
         await as("POST", "", { name: `Novo ${role}`.slice(0, 50), auction_on: "2099-06-30", client_action_id: randomUUID() }),
         await as("PATCH", `/${eventId}`, { expectedVersion: 1, name: "Editado" }),
-        await as("POST", `/${eventId}/lots`, { process_id: processId }),
+        await as("POST", `/${eventId}/lots`, { classification: "CONSERVED", process_id: processId }),
         await as("POST", `/${eventId}/cancel`, { expectedVersion: 2, reason: "Cancelado" }),
       ];
       assert.deepEqual(writes.map((row) => row.status), canWrite ? [201, 200, 201, 200] : [403, 403, 403, 403], role);
@@ -343,7 +343,7 @@ test("T-10 evento (JWT real): gate de módulo classifica as rotas; 403 por permi
     assert.equal((await admin("GET", `/${eventId}`)).status, 200);
     assert.equal((await admin("GET", `/${eventId}/lots`)).status, 200);
     assert.equal((await admin("PATCH", `/${eventId}`, { expectedVersion: 1, name: "Leilão JWT editado" })).status, 200);
-    assert.equal((await admin("POST", `/${eventId}/lots`, { process_id: processId })).status, 201);
+    assert.equal((await admin("POST", `/${eventId}/lots`, { classification: "CONSERVED", process_id: processId })).status, 201);
 
     const consulta = await ator(comPatios.id, ["legacy_consultation"]);
     assert.equal((await consulta("GET", `/${eventId}`)).status, 200);
@@ -388,7 +388,7 @@ test("T-11 evento: DTO de evento, lista, trilha, lote e erro só expõem campos 
     const eventId = String(created.body.id);
     const patched = await request(base, "PATCH", `/${eventId}`, tenantId, actorId, { expectedVersion: 1, name: "Evento revisto", ...sentinels });
     assert.equal(patched.status, 200, JSON.stringify(patched));
-    const lot = await request(base, "POST", `/${eventId}/lots`, tenantId, actorId, { process_id: await openProcess(tenantId, await branchFor(tenantId)), ...sentinels });
+    const lot = await request(base, "POST", `/${eventId}/lots`, tenantId, actorId, { classification: "CONSERVED", process_id: await openProcess(tenantId, await branchFor(tenantId)), ...sentinels });
     assert.equal(lot.status, 201, JSON.stringify(lot));
     const replies = [
       created, patched, lot,
@@ -417,7 +417,7 @@ test("T-11 evento: DTO de evento, lista, trilha, lote e erro só expõem campos 
   });
 });
 
-test("T-14 evento e lote: rótulo legado desconhecido fica em espera sem classe presumida", async () => {
+test("T-14 evento conserva rótulo legado e lote novo exige classe canônica", async () => {
   await withApp(async (base) => {
     const tenantId = randomUUID();
     const actorId = randomUUID();
@@ -429,13 +429,23 @@ test("T-14 evento e lote: rótulo legado desconhecido fica em espera sem classe 
     assert.equal(created.body.classification, null);
     assert.equal(created.body.legacy_classification_label, label, "rótulo preservado verbatim");
     assert.equal(created.body.classification_pending, true);
-    const lot = await request(base, "POST", `/${created.body.id}/lots`, tenantId, actorId, {
+    const lotPath = `/${created.body.id}/lots`;
+    const lotBody = {
       process_id: await openProcess(tenantId, await branchFor(tenantId)), legacy_classification_label: "SEM CORRESPONDÊNCIA",
-    });
+    };
+    const rejected = await request(base, "POST", lotPath, tenantId, actorId, lotBody);
+    assert.equal(rejected.status, 422, JSON.stringify(rejected));
+    assert.deepEqual((rejected.body.error as { items: unknown }).items, [
+      { process_id: lotBody.process_id, reasons: ["classification_required"] },
+    ]);
+    assert.equal((await request(base, "GET", lotPath, tenantId, actorId)).body.total, 0);
+
+    const lot = await request(base, "POST", lotPath, tenantId, actorId, { ...lotBody, classification: "SCRAP" });
     assert.equal(lot.status, 201, JSON.stringify(lot));
-    assert.equal(lot.body.classification, null);
+    assert.equal(lot.body.classification, "SCRAP");
     assert.equal(lot.body.legacy_classification_label, "SEM CORRESPONDÊNCIA");
-    assert.equal(lot.body.classification_pending, true);
+    assert.equal(lot.body.classification_pending, false);
+    assert.equal(lot.body.lot_number, "001");
     // Rótulo editado continua em espera; classe explícita canônica resolve a espera e preserva o rótulo.
     const relabeled = await request(base, "PATCH", `/${created.body.id}`, tenantId, actorId, { expectedVersion: 1, legacy_classification_label: "OUTRO" });
     assert.equal(relabeled.status, 200, JSON.stringify(relabeled));

@@ -10,6 +10,7 @@ import type { FinancialUowContext } from "../financial-uow/financial-uow.js";
 import type { MaintenanceCostUnit } from "./maintenance-cost-unit.js";
 import { env } from "../../config/env.js";
 import { databaseErrorCodes } from "../../database/transient-db-error.js";
+import { creationRequirementMissing } from "../creation-requirements/creation-requirements.js";
 import { createDefaultFuelLogService } from "../fuel-logs/fuel-log.service.js";
 import { createDefaultScheduledNotificationService } from "../notifications/scheduled-notification.service.js";
 import { createDefaultVehicleService } from "../vehicles/vehicle.service.js";
@@ -46,6 +47,7 @@ import type {
 import { traccarSampleKm } from "./maintenance-order.fleet-odometer.js";
 import { normalizeModuleKeys } from "../platform/platform-modules.service.js";
 import type {
+  CreateMaintenanceOrderInput,
   ListMaintenanceOrdersInput,
   ListMaintenanceOrdersResult,
   MaintenanceOrder,
@@ -304,7 +306,7 @@ export class MaintenanceOrderService {
 
     // A maintenance order always starts on `agendada`; every later status change goes through the PATCH state
     // machine (R2.1).
-    const created = await this.repository.create({
+    const input: CreateMaintenanceOrderInput = {
       tenantId: actor.tenantId,
       vehicleId,
       type: parseMaintenanceType(body.type),
@@ -321,7 +323,14 @@ export class MaintenanceOrderService {
       isActive: readOptionalBoolean(body.is_active ?? body.isActive) ?? true,
       createdBy: actor.userId,
       updatedBy: actor.userId,
-    });
+    };
+    if (!input.supplier && !input.supplierId) {
+      throw {
+        ...creationRequirementMissing("maintenanceOrder", "workshop"),
+        message: "Informe a oficina ou o prestador da manutenção.",
+      };
+    }
+    const created = await this.repository.create(input);
 
     if (nextDueAt !== undefined) {
       await this.emitNextDueNotification(actor, created);

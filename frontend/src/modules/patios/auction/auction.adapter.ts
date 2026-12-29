@@ -913,6 +913,7 @@ export function adaptAuctionReleasedList(response: unknown, nowMs: number): { it
 const REASON_LABELS: Readonly<Record<string, string>> = {
   owner_notice_missing: "Falta o aviso ao proprietário",
   deadline_not_reached: "O prazo ainda não venceu",
+  classification_required: "Informe a classificação do lote",
   notification_incomplete: "Os avisos ao proprietário não estão completos",
   chain_broken: "O histórico do processo precisa de conferência",
   release_in_progress: "Há uma liberação em andamento",

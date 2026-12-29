@@ -186,7 +186,7 @@ test("T-F05b-DB: lista usa o alcance persistido e a inclusão relê a concessão
     const response = await fetch(`http://127.0.0.1:${port}/api/v1/auction-events/${eventId}/lots`, {
       method: "POST",
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "x-screen-path": "/patios/leiloes" },
-      body: JSON.stringify({ process_ids: [own.id] }),
+      body: JSON.stringify({ classification: "CONSERVED", process_ids: [own.id] }),
     });
     const body = await response.json();
     assert.equal(response.status, 404, JSON.stringify(body));
@@ -203,7 +203,7 @@ test("T-F05b-DB: lista usa o alcance persistido e a inclusão relê a concessão
   const writing = new AuctionEventService(repository, scopes, async () => [eligible], async (_tenant, _process, asOf) => ({
     projectionBalance: "20.00", asOf, asOfSource: "requested",
   }), yards);
-  const included = await writing.addLot(actor, eventId, { process_id: own.id });
+  const included = await writing.addLot(actor, eventId, { classification: "CONSERVED", process_id: own.id });
   assert.equal(included.created, true);
   assert.equal(included.lot.processId, own.id);
   assert.equal(included.lot.balanceSnapshot, "20");

@@ -82,7 +82,7 @@ function buildHarness(): Harness {
 
 test("[MANUT-01/02] CRUD de item + lineTotal e totais DERIVADOS (unit×qty, Σ) nunca persistidos", async () => {
   const { service } = buildHarness();
-  const order = await service.create(actor, { vehicle_id: VEHICLE_V, type: "corretiva", description: "Revisão." });
+  const order = await service.create(actor, { supplier: "Oficina de teste", vehicle_id: VEHICLE_V, type: "corretiva", description: "Revisão." });
 
   const service1 = await service.addItem(actor, order.id, {
     item_type: "service",
@@ -137,7 +137,7 @@ test("[MANUT-01/02] CRUD de item + lineTotal e totais DERIVADOS (unit×qty, Σ) 
 
 test("[MANUT-02] item update recalcula o total derivado; delete (soft) remove da soma", async () => {
   const { service } = buildHarness();
-  const order = await service.create(actor, { vehicle_id: VEHICLE_V, type: "corretiva", description: "Revisão." });
+  const order = await service.create(actor, { supplier: "Oficina de teste", vehicle_id: VEHICLE_V, type: "corretiva", description: "Revisão." });
 
   const item = await service.addItem(actor, order.id, { item_type: "service", description: "Mão de obra", unit_value: 100, quantity: 1 });
   await service.addItem(actor, order.id, { item_type: "product", description: "Peça", unit_value: 50, quantity: 2 });
@@ -159,7 +159,7 @@ test("[MANUT-02] item update recalcula o total derivado; delete (soft) remove da
 
 test("[MANUT-02] unit_value/quantity <= 0 retornam 422", async () => {
   const { service } = buildHarness();
-  const order = await service.create(actor, { vehicle_id: VEHICLE_V, type: "corretiva", description: "Revisão." });
+  const order = await service.create(actor, { supplier: "Oficina de teste", vehicle_id: VEHICLE_V, type: "corretiva", description: "Revisão." });
 
   await assert.rejects(
     () => service.addItem(actor, order.id, { item_type: "service", description: "X", unit_value: 0, quantity: 1 }),
@@ -183,7 +183,7 @@ test("[MANUT-02] unit_value/quantity <= 0 retornam 422", async () => {
 
 test("[MANUT-01] item_type inválido e description ausente retornam 400", async () => {
   const { service } = buildHarness();
-  const order = await service.create(actor, { vehicle_id: VEHICLE_V, type: "corretiva", description: "Revisão." });
+  const order = await service.create(actor, { supplier: "Oficina de teste", vehicle_id: VEHICLE_V, type: "corretiva", description: "Revisão." });
 
   await assert.rejects(
     () => service.addItem(actor, order.id, { item_type: "combustivel", description: "X", unit_value: 10, quantity: 1 }),
@@ -203,7 +203,7 @@ test("[MANUT-01] item_type inválido e description ausente retornam 400", async 
 
 test("[MANUT-09] item de ordem de outro tenant → 404 (posse do pai)", async () => {
   const { service } = buildHarness();
-  const order = await service.create(actor, { vehicle_id: VEHICLE_V, type: "corretiva", description: "Privada A." });
+  const order = await service.create(actor, { supplier: "Oficina de teste", vehicle_id: VEHICLE_V, type: "corretiva", description: "Privada A." });
 
   await assert.rejects(
     () => service.addItem(otherActor, order.id, { item_type: "service", description: "X", unit_value: 10, quantity: 1 }),
@@ -225,8 +225,8 @@ test("[MANUT-09] item de ordem de outro tenant → 404 (posse do pai)", async ()
 
 test("[MANUT-01] item de OUTRA ordem no mesmo tenant → 404 no update/delete", async () => {
   const { service } = buildHarness();
-  const orderA = await service.create(actor, { vehicle_id: VEHICLE_V, type: "corretiva", description: "A." });
-  const orderB = await service.create(actor, { vehicle_id: VEHICLE_W, type: "corretiva", description: "B." });
+  const orderA = await service.create(actor, { supplier: "Oficina de teste", vehicle_id: VEHICLE_V, type: "corretiva", description: "A." });
+  const orderB = await service.create(actor, { supplier: "Oficina de teste", vehicle_id: VEHICLE_W, type: "corretiva", description: "B." });
   const item = await service.addItem(actor, orderA.id, { item_type: "service", description: "X", unit_value: 10, quantity: 1 });
 
   await assert.rejects(
@@ -242,6 +242,7 @@ test("[MANUT-05] próxima manutenção gera 1 ScheduledNotification com client_a
   const { service, schedService, nextDueCalls } = buildHarness();
   const nextDue = "2027-01-10T12:00:00.000Z";
   const order = await service.create(actor, {
+    supplier: "Oficina de teste",
     vehicle_id: VEHICLE_V,
     type: "preventiva",
     description: "Com próxima.",
@@ -266,6 +267,7 @@ test("[MANUT-05] próxima manutenção gera 1 ScheduledNotification com client_a
 test("[MANUT-05] reprocessar a MESMA manutenção NÃO duplica (dedupe idempotente)", async () => {
   const { service, schedService } = buildHarness();
   const order = await service.create(actor, {
+    supplier: "Oficina de teste",
     vehicle_id: VEHICLE_V,
     type: "preventiva",
     description: "Idempotente.",
@@ -290,6 +292,7 @@ test("[MANUT-05] próxima manutenção vencida dispara inline 1 entrega; reproce
   const past = new Date(Date.now() - 60_000).toISOString();
 
   const order = await service.create(actor, {
+    supplier: "Oficina de teste",
     vehicle_id: VEHICLE_V,
     type: "preventiva",
     description: "Vencida.",
@@ -327,6 +330,7 @@ test("[MANUT-11/R-Ω4C-PR06] ator SEM notifications:create não escala: lembrete
   const past = new Date(Date.now() - 60_000).toISOString();
   // Tenta forçar `public` no corpo — o campo SAIU do contrato de manutenção, então é ignorado (não escala).
   const order = await service.create(notifLessActor, {
+    supplier: "Oficina de teste",
     vehicle_id: VEHICLE_V,
     type: "preventiva",
     description: "Tentativa de escalada.",
@@ -366,18 +370,18 @@ test("[MANUT-04] sugestão de hodômetro = max(fuel, maintenance); null sem hist
   assert.equal(await service.odometerSuggestion(actor, VEHICLE_V), null);
 
   // Manutenção 3000 primeiro (sem fuel), depois fuel 5000 > maintenance 3000 → 5000 / fuel_log.
-  await service.create(actor, { vehicle_id: VEHICLE_V, type: "corretiva", description: "M.", odometer: 3000 });
+  await service.create(actor, { supplier: "Oficina de teste", vehicle_id: VEHICLE_V, type: "corretiva", description: "M.", odometer: 3000 });
   fuelOdometers.set(VEHICLE_V, 5000);
   const s1 = await service.odometerSuggestion(actor, VEHICLE_V);
   assert.deepEqual(s1, { suggestedOdometer: 5000, source: "fuel_log", recordedAt: null });
 
   // Maintenance 8000 > fuel 5000 → 8000 / maintenance_order.
-  await service.create(actor, { vehicle_id: VEHICLE_V, type: "corretiva", description: "M2.", odometer: 8000 });
+  await service.create(actor, { supplier: "Oficina de teste", vehicle_id: VEHICLE_V, type: "corretiva", description: "M2.", odometer: 8000 });
   const s2 = await service.odometerSuggestion(actor, VEHICLE_V);
   assert.deepEqual(s2, { suggestedOdometer: 8000, source: "maintenance_order", recordedAt: null });
 
   // Só maintenance (VEHICLE_W sem fuel) → maintenance_order.
-  await service.create(actor, { vehicle_id: VEHICLE_W, type: "corretiva", description: "W.", odometer: 1200 });
+  await service.create(actor, { supplier: "Oficina de teste", vehicle_id: VEHICLE_W, type: "corretiva", description: "W.", odometer: 1200 });
   const s3 = await service.odometerSuggestion(actor, VEHICLE_W);
   assert.deepEqual(s3, { suggestedOdometer: 1200, source: "maintenance_order", recordedAt: null });
 });
@@ -385,6 +389,7 @@ test("[MANUT-04] sugestão de hodômetro = max(fuel, maintenance); null sem hist
 test("[MANUT-08] DTO do cabeçalho expõe totals + nextDueAt e OMITE tenant_id (§2.8)", async () => {
   const { service } = buildHarness();
   const order = await service.create(actor, {
+    supplier: "Oficina de teste",
     vehicle_id: VEHICLE_V,
     type: "preventiva",
     description: "DTO.",
@@ -405,7 +410,7 @@ test("[MANUT-08] DTO do cabeçalho expõe totals + nextDueAt e OMITE tenant_id (
 
 test("[MANUT-10] criar SEM next_due_at NÃO dispara notificação (zero efeito colateral)", async () => {
   const { service, schedService, nextDueCalls } = buildHarness();
-  await service.create(actor, { vehicle_id: VEHICLE_V, type: "corretiva", description: "Sem próxima." });
+  await service.create(actor, { supplier: "Oficina de teste", vehicle_id: VEHICLE_V, type: "corretiva", description: "Sem próxima." });
 
   assert.equal(nextDueCalls.length, 0);
   const defs = await schedService.list(actor, {});
@@ -451,7 +456,7 @@ async function seedStockItem(inventory: InventoryService, saldo: number): Promis
 test("[MANUT/RN-BAIXA-06] item ESTOQUE baixa; service/product NÃO baixam; excluir reverte; DTO expõe stockItemId", async () => {
   const { service, inventory } = buildStockHarness();
   const itemId = await seedStockItem(inventory, 20);
-  const order = await service.create(actor, { vehicle_id: VEHICLE_V, type: "corretiva", description: "Peça." });
+  const order = await service.create(actor, { supplier: "Oficina de teste", vehicle_id: VEHICLE_V, type: "corretiva", description: "Peça." });
 
   await service.addItem(actor, order.id, { item_type: "product", description: "Filtro (compra)", unit_value: 10, quantity: 2, stock_item_id: itemId });
   assert.equal((await inventory.getItem(actor, itemId)).saldo, 20, "PRODUTO não baixa estoque");
@@ -467,7 +472,7 @@ test("[MANUT/RN-BAIXA-06] item ESTOQUE baixa; service/product NÃO baixam; exclu
 test("[MANUT/RN-BAIXA-01/07] saldo insuficiente → 409 sem item órfão; editar item ESTOQUE com EXIT ativo → 409 lock", async () => {
   const { service, inventory } = buildStockHarness();
   const itemId = await seedStockItem(inventory, 3);
-  const order = await service.create(actor, { vehicle_id: VEHICLE_V, type: "corretiva", description: "Peça." });
+  const order = await service.create(actor, { supplier: "Oficina de teste", vehicle_id: VEHICLE_V, type: "corretiva", description: "Peça." });
 
   // Saldo 3, tenta baixar 5 → 409 insufficient_balance ANTES de gravar a linha (sem item órfão).
   await assert.rejects(
@@ -495,7 +500,7 @@ test("[MANUT/RN-BAIXA-01/07] saldo insuficiente → 409 sem item órfão; editar
 
 test("[F0-17] reenvio de item de estoque devolve o mesmo item", async () => {
   const { service } = buildHarness();
-  const order = await service.create(actor, { vehicle_id: VEHICLE_V, type: "corretiva", description: "Revisão." });
+  const order = await service.create(actor, { supplier: "Oficina de teste", vehicle_id: VEHICLE_V, type: "corretiva", description: "Revisão." });
   const body = { item_type: "stock", description: "Peça", unit_value: 30, quantity: 1, client_action_id: randomUUID() };
   const first = await service.addItem(actor, order.id, body);
   const second = await service.addItem(actor, order.id, body);
@@ -505,7 +510,7 @@ test("[F0-17] reenvio de item de estoque devolve o mesmo item", async () => {
 
 test("[F0-17] reenvio com conteúdo diferente deve ser recusado", async () => {
   const { service } = buildHarness();
-  const order = await service.create(actor, { vehicle_id: VEHICLE_V, type: "corretiva", description: "Revisão." });
+  const order = await service.create(actor, { supplier: "Oficina de teste", vehicle_id: VEHICLE_V, type: "corretiva", description: "Revisão." });
   const body = { item_type: "stock", description: "Peça", unit_value: 30, quantity: 1, client_action_id: randomUUID() };
   await service.addItem(actor, order.id, body);
   await assert.rejects(() => service.addItem(actor, order.id, { ...body, quantity: 2 }), (error: any) => error.reason === "client_action_conflict");
@@ -513,8 +518,8 @@ test("[F0-17] reenvio com conteúdo diferente deve ser recusado", async () => {
 
 test("[F0-17] a mesma chave em outra ordem deve ser recusada", async () => {
   const { service } = buildHarness();
-  const firstOrder = await service.create(actor, { vehicle_id: VEHICLE_V, type: "corretiva", description: "Primeira." });
-  const secondOrder = await service.create(actor, { vehicle_id: VEHICLE_V, type: "corretiva", description: "Segunda." });
+  const firstOrder = await service.create(actor, { supplier: "Oficina de teste", vehicle_id: VEHICLE_V, type: "corretiva", description: "Primeira." });
+  const secondOrder = await service.create(actor, { supplier: "Oficina de teste", vehicle_id: VEHICLE_V, type: "corretiva", description: "Segunda." });
   const body = { item_type: "stock", description: "Peça", unit_value: 30, quantity: 1, client_action_id: randomUUID() };
   await service.addItem(actor, firstOrder.id, body);
   await assert.rejects(() => service.addItem(actor, secondOrder.id, body), (error: any) => error.reason === "client_action_conflict");
@@ -522,7 +527,7 @@ test("[F0-17] a mesma chave em outra ordem deve ser recusada", async () => {
 
 test("[F0-17] a mesma chave por outra pessoa é recusada", async () => {
   const { service } = buildHarness();
-  const order = await service.create(actor, { vehicle_id: VEHICLE_V, type: "corretiva", description: "Revisão." });
+  const order = await service.create(actor, { supplier: "Oficina de teste", vehicle_id: VEHICLE_V, type: "corretiva", description: "Revisão." });
   const body = { item_type: "stock", description: "Peça", unit_value: 30, quantity: 1, client_action_id: randomUUID() };
   await service.addItem(actor, order.id, body);
   await assert.rejects(() => service.addItem({ ...actor, userId: randomUUID() }, order.id, body), (error: any) => error.reason === "client_action_conflict");

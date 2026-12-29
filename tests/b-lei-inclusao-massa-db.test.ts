@@ -218,7 +218,7 @@ if (!connectionString) {
 
       // 2. Massa: 201, lotes criados com o saldo REAL (remoção e diárias da guia), não 0,00.
       const mass = await call("POST", `/${eventId}/lots`, t.tenantId, t.userId,
-        { process_ids: [apt1.processId, apt2.processId, apt3.processId] });
+        { classification: "CONSERVED", process_ids: [apt1.processId, apt2.processId, apt3.processId] });
       assert.equal(mass.status, 201, `massa deve ser 201; got ${mass.status}: ${JSON.stringify(mass.body)}`);
       assert.equal((mass.body as { created_count: number }).created_count, 3, "3 lotes criados");
     });
@@ -290,7 +290,7 @@ if (!connectionString) {
     const apt = await seedProcess(t, 90);
     const invalid = await seedProcess(t, 5);
     await withProductionRoute(async (call) => {
-      const post = (process_id: string) => call("POST", `/${eventId}/lots`, t.tenantId, t.userId, { process_id });
+      const post = (process_id: string) => call("POST", `/${eventId}/lots`, t.tenantId, t.userId, { process_id, classification: "CONSERVED" });
       assert.equal((await post(invalid.processId)).status, 422);
       assert.equal((await post(apt.processId)).status, 201);
     });

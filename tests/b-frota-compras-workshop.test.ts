@@ -39,7 +39,7 @@ test("[CA-06] cancelar e ordens simultâneas não restauram antes da última man
   const { actor, creator, vehicleId, supplierId, service } = setup();
   const order = await service.create(creator, { vehicle_id: vehicleId, supplier_id: supplierId, scheduled_for: "2027-01-10T10:00:00Z", type: "corretiva", description: "Reparo" });
   await service.workshop(actor, order.id, { status: "confirmed" });
-  const other = await service.create(creator, { vehicle_id: vehicleId, type: "corretiva", description: "Outro" });
+  const other = await service.create(creator, { vehicle_id: vehicleId, type: "corretiva", description: "Outro", supplier: "Oficina de teste" });
   await service.update(actor, other.id, { status: "em_execucao" });
   await service.workshop(actor, order.id, { status: "canceled" });
   assert.equal(await service.hasActiveMaintenance(actor, vehicleId), true);

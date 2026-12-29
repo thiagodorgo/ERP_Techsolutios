@@ -77,19 +77,19 @@ const anyUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export async function assertChargeProcessInScopeInTx(
   tx: Prisma.TransactionClient,
   actor: ChargeActorContext,
-  locked: ChargeScopeLockedProcess,
+  locked: ChargeScopeLockedProcess | readonly ChargeScopeLockedProcess[],
   notFound: () => ChargeError = chargeProcessNotFoundError,
 ): Promise<ChargeLockedYardScope> {
   if (!anyUuid.test(actor.userId)) throw notFound();
+  const processes = "yard_id" in locked ? [locked] : locked;
   // B-GRV-PATIO-INTEGRACOES — a conta cadastrada do pátio vem desta MESMA linha travada (nunca de uma segunda
   // leitura solta): a troca concorrente de `financial_account_id` espera o commit desta transação.
-  let yardFinancialAccountId: string | null = null;
-  if (locked.yard_id) {
-    const yards = await tx.$queryRaw<Array<{ id: string; financial_account_id: string | null }>>`
-      SELECT id, financial_account_id FROM yards WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${locked.yard_id}::uuid FOR SHARE
-    `;
-    yardFinancialAccountId = yards[0]?.financial_account_id ?? null;
-  }
+  const yardIds = [...new Set(processes.flatMap((process) => process.yard_id ? [process.yard_id] : []))];
+  const yards = yardIds.length === 0 ? [] : await tx.$queryRaw<Array<{ id: string; financial_account_id: string | null }>>`
+    SELECT id, financial_account_id FROM yards
+    WHERE tenant_id = ${actor.tenantId}::uuid AND id = ANY(string_to_array(${yardIds.join(",")}, ',')::uuid[])
+    ORDER BY id FOR SHARE
+  `;
   const users = await tx.$queryRaw<Array<{ id: string }>>`
     SELECT id FROM users WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${actor.userId}::uuid FOR SHARE
   `;
@@ -98,7 +98,10 @@ export async function assertChargeProcessInScopeInTx(
     { listByUserForTenant: (userId, tenantId) => resolveCanonicalUserAccessScopes(tx, userId, tenantId) },
     actor,
   );
-  if (!canAccessScopedResource(scope, { yardId: locked.yard_id, authorityId: locked.profile_id })) throw notFound();
-  if (testHooks.afterScopeLockInTx) await testHooks.afterScopeLockInTx(actor, locked);
-  return { yardFinancialAccountId };
+  for (const process of processes) {
+    if (!canAccessScopedResource(scope, { yardId: process.yard_id, authorityId: process.profile_id })) throw notFound();
+    if (testHooks.afterScopeLockInTx) await testHooks.afterScopeLockInTx(actor, process);
+  }
+  const yardId = "yard_id" in locked ? locked.yard_id : null;
+  return { yardFinancialAccountId: yards.find((yard) => yard.id === yardId)?.financial_account_id ?? null };
 }

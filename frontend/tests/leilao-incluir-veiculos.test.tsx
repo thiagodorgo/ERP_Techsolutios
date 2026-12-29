@@ -159,6 +159,13 @@ async function openWindow(container: MiniDomNode) {
   await openRow(container, "evt-draft");
   await press(buttons(container, "Incluir veículos")[0], "Incluir veículos");
 }
+async function chooseClassification(container: MiniDomNode, value = "CONSERVED") {
+  const field = elements(dialog(container), (el) => el.localName === "select" && el.getAttribute("aria-label") === "Classificação dos lotes")[0];
+  assert.ok(field, "classificação dos lotes ausente");
+  await act(async () => (propsOf(field).onChange as (ev: unknown) => void)({ target: { value } }));
+  await settle();
+}
+
 const posts = () => calls.filter((call) => call.method === "POST" && call.url.endsWith("/lots"));
 
 test("[IV-01] incluir veículos só aparece para quem gere o leilão, e só em leilão em preparação", async () => {
@@ -208,8 +215,14 @@ test("[IV-03] manda só os escolhidos e separa incluídos de já presentes", asy
     await openWindow(container);
     assert.equal(propsOf(buttons(dialog(container), "Incluir")[0]).disabled, true);
     await check(box(container, "BBB2B22"));
-    await press(buttons(dialog(container), "Incluir 1 veículo")[0], "incluir");
-    assert.deepEqual(posts().map((call) => call.body), [{ process_ids: ["p-2"] }]);
+    const submit = () => buttons(dialog(container), "Incluir 1 veículo")[0];
+    assert.equal(propsOf(submit()).disabled, true);
+    await press(submit(), "incluir sem classificação");
+    assert.equal(posts().length, 0);
+    await chooseClassification(container, "SCRAP");
+    assert.equal(propsOf(submit()).disabled, false);
+    await press(submit(), "incluir");
+    assert.deepEqual(posts().map((call) => call.body), [{ process_ids: ["p-2"], classification: "SCRAP" }]);
     assert.match(text(dialog(container)), /1 veículo incluído · 1 já estava no leilão/);
   });
 });
@@ -224,6 +237,7 @@ test("[IV-04] recusa não inclui nada, relê e diz o motivo do veículo escolhid
     };
     await check(box(container, "AAA1A11"));
     await check(box(container, "BBB2B22"));
+    await chooseClassification(container);
     await press(buttons(dialog(container), "Incluir 2 veículos")[0], "incluir");
     const all = text(dialog(container));
     assert.match(all, /Nada foi incluído/);
@@ -235,6 +249,7 @@ test("[IV-04] recusa não inclui nada, relê e diz o motivo do veículo escolhid
     await openWindow(container);
     post = () => json(409, { error: { code: "AUCTION_CONFLICT", reason: "process_already_lotted" } });
     await check(box(container, "AAA1A11"));
+    await chooseClassification(container);
     await press(buttons(dialog(container), "Incluir 1 veículo")[0], "incluir");
     assert.match(text(dialog(container)), /já entrou em outro leilão/);
   });
@@ -252,6 +267,7 @@ test("[IV-04-items] conserva os motivos do POST quando a releitura falha", async
       } });
     };
     await check(box(container, "BBB2B22"));
+    await chooseClassification(container);
     await press(buttons(dialog(container), "Incluir 1 veículo")[0], "incluir");
     assert.match(text(dialog(container)), /BBB2B22: Há uma liberação em andamento/);
   }, () => { aptos = [vehicle(id, "BBB2B22")]; });
@@ -273,6 +289,7 @@ for (const [reason, itemReason, expected] of [
         } });
       };
       await check(box(container, "BBB2B22"));
+      await chooseClassification(container);
       await press(buttons(dialog(container), "Incluir 1 veículo")[0], "incluir");
       assert.ok(text(dialog(container)).includes(`BBB2B22: ${expected}`), text(dialog(container)));
     }, () => { aptos = [vehicle(id, "BBB2B22")]; });
@@ -307,6 +324,7 @@ test("[IV-06] escolhe no máximo 500 por vez, lendo todas as páginas", async ()
     assert.equal(rowKeys(container).length, 501);
     await press(buttons(dialog(container), "Escolher os primeiros 500")[0], "todos");
     assert.equal(buttons(dialog(container), "Incluir 500 veículos").length, 1);
+    await chooseClassification(container);
     await press(buttons(dialog(container), "Incluir 500 veículos")[0], "incluir");
     assert.equal((posts()[0].body as { process_ids: string[] }).process_ids.length, 500);
   }, () => { aptos = Array.from({ length: 501 }, (_, i) => vehicle(`m-${i}`, `MMM${1000 + i}`)); pendentes = []; });
@@ -321,8 +339,9 @@ test("[J1] seleção em massa por placa", async () => {
     await act(async () => (propsOf(field).onChange as (event: unknown) => void)({ target: { value: "AAA1A11" } }));
     assert.deepEqual(rowKeys(container), ["p-1"]);
     await press(buttons(dialog(container), /Escolher todos|Escolher os primeiros/)[0], "seleção em massa");
+    await chooseClassification(container);
     await press(buttons(dialog(container), /^Incluir \d+ ve.culos?$/)[0], "incluir");
-    assert.deepEqual(posts().map((call) => call.body), [{ process_ids: ["p-1"] }]);
+    assert.deepEqual(posts().map((call) => call.body), [{ process_ids: ["p-1"], classification: "CONSERVED" }]);
   });
 });
 
@@ -335,8 +354,9 @@ test("[J1-preservar] mantém escolha anterior e informa quantos estão fora da b
     assert.match(text(dialog(container)), /1 escolhido fora da busca atual/);
     await press(buttons(dialog(container), /Escolher todos|Escolher os primeiros/)[0], "seleção em massa");
     assert.match(text(dialog(container)), /1 escolhido fora da busca atual/);
+    await chooseClassification(container);
     await press(buttons(dialog(container), "Incluir 2 veículos")[0], "incluir");
-    assert.deepEqual(posts().map((call) => call.body), [{ process_ids: ["p-1", "p-2"] }]);
+    assert.deepEqual(posts().map((call) => call.body), [{ process_ids: ["p-1", "p-2"], classification: "CONSERVED" }]);
   });
 });
 
