@@ -44,6 +44,9 @@ export function createProviderRouter() {
     res.set("Cache-Control", "no-store");
     await execute(req, res, 200, store => store.rotate(readRouteParam(req.params.connectionId), req.body ?? {}));
   }));
+  router.post("/provider-connections/:connectionId/webhook-key", handleAsyncRoute(async (req, res) => {
+    await execute(req, res, 201, store => store.rotateWebhookKey(readRouteParam(req.params.connectionId)));
+  }));
   router.post("/provider-connections/:connectionId/activate", handleAsyncRoute(async (req, res) => {
     await execute(req, res, 200, store => store.activate(readRouteParam(req.params.connectionId)));
   }));
