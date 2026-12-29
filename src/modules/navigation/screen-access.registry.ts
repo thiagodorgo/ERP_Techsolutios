@@ -35,22 +35,24 @@ export const FINANCIAL_ARCHIVE_SCREEN_PARAM = "finance";
 export const FINANCIAL_ACCOUNT_LIST = "GET /api/v1/financial-accounts";
 const FINANCIAL_ACCOUNT_DETAIL = "GET /api/v1/financial-accounts/:financialAccountId";
 
-// Consumidores do seletor cujas telas abrem por ação. Cada grupo interno
-// exige uma das chaves. Sem pátio exige também alcance de organização.
+// Consumidores do seletor cujas telas abrem por ação. Sem pátio exige
+// também alcance de organização, e liquidações exigem leitura do lado.
 export const FINANCIAL_ACCOUNT_ACTION_CONSUMERS = [
   {
     path: "/finance?aba=sem-patio",
-    actions: [["financial_titles:update"], ["financial_entries:update"]],
+    actions: ["financial_titles:update", "financial_entries:update"],
     organizationWide: true,
   },
   {
     path: "/finance?aba=recebidos",
-    actions: [["financial_entries:read"], ["financial_titles:read", "financial_receivables:read"]],
+    actions: ["financial_entries:read"],
+    titleDirection: "receivable",
     organizationWide: false,
   },
   {
     path: "/finance?aba=pagos",
-    actions: [["financial_entries:read"], ["financial_titles:read", "financial_payables:read"]],
+    actions: ["financial_entries:read"],
+    titleDirection: "payable",
     organizationWide: false,
   },
 ] as const;

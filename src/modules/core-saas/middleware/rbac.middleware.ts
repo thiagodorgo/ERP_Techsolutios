@@ -4,6 +4,8 @@ import { recordRequestAuditBestEffort } from "../audit/audit-request-context.js"
 import { resolvePermissionsForRoles, type Permission, type Role } from "../permissions/catalog.js";
 import { FINANCE_SUBSCREEN_READ } from "../permissions/legacy-access.catalog.js";
 import type { AuthenticatedActor } from "../types/core-saas.types.js";
+import { canActOnTitle } from "../../financial-titles/financial-title.access.js";
+import type { FinancialTitleDirection } from "../../financial-titles/financial-title.types.js";
 import {
   FINANCIAL_ACCOUNT_ACTION_CONSUMERS,
   FINANCIAL_ACCOUNT_LIST,
@@ -18,6 +20,10 @@ import {
 import { readDeniedPermissions } from "./persistent-rbac-context.middleware.js";
 
 const ALL_SCREEN_MODULES: readonly string[] = [...new Set(SCREEN_ACCESS_CATALOG.flatMap((screen) => screen.modules))];
+const ACCOUNT_TITLE_SCREENS: Readonly<Partial<Record<string, FinancialTitleDirection>>> = {
+  "finance.receivables": "receivable",
+  "finance.payables": "payable",
+};
 
 type PermissionOptions = {
   readonly hasOrganizationReach?: (actor: AuthenticatedActor) => Promise<boolean>;
@@ -74,19 +80,22 @@ export function requireAnyPermission(permissions: readonly Permission[], options
 
     if (operationScreens.some(({ permission }) => Object.hasOwn(FINANCE_SUBSCREEN_READ, permission))) {
       const granted: readonly string[] = tenantContext.permissions;
-      const denied: readonly string[] = readDeniedPermissions(tenantContext);
+      const titleActor = { ...tenantContext, deniedPermissions: readDeniedPermissions(tenantContext) };
+      const denied: readonly string[] = titleActor.deniedPermissions;
       const modernOnly = tenantContext.roles.every((role) => !isLegacyRole(role));
       const accountList = `${request.method} ${operationPath.toLowerCase()}` === FINANCIAL_ACCOUNT_LIST;
       const held = operationScreens.some((screen) => {
         const grantedScreen = screen.gatePermissions.some((key) => granted.includes(key) && !denied.includes(key));
         if (operationScreens.length === 1) return grantedScreen;
         if (!screen.actionPermissions.some((key) => granted.includes(key))) return false;
+        const direction = ACCOUNT_TITLE_SCREENS[screen.id];
+        if (accountList && direction && !canActOnTitle(titleActor, "read", direction)) return false;
         // Cheques abre pela ação também para perfis legados.
         const opensByAction = modernOnly || (accountList && screen.id === "finance.cheques");
         return grantedScreen || (opensByAction && !Object.hasOwn(FINANCE_SUBSCREEN_READ, screen.permission) &&
           !denied.includes(screen.permission));
       });
-      if (!held && !(accountList && await holdsAccountActionConsumer(tenantContext, denied, options))) {
+      if (!held && !(accountList && await holdsAccountActionConsumer(titleActor, options))) {
         await recordPermissionDenied(request, permissions, "screen_permission_required", operationScreens.map(({ id }) => id));
         sendForbidden(response, "screen_permission_required", "A classified screen permission is required for this operation.");
         return;
@@ -123,13 +132,14 @@ export function requireAnyPermission(permissions: readonly Permission[], options
 }
 
 async function holdsAccountActionConsumer(
-  actor: AuthenticatedActor,
-  denied: readonly string[],
+  actor: AuthenticatedActor & { readonly deniedPermissions: readonly Permission[] },
   options: PermissionOptions | undefined,
 ): Promise<boolean> {
   const granted: readonly string[] = actor.permissions;
-  const consumers = FINANCIAL_ACCOUNT_ACTION_CONSUMERS.filter(({ actions }) =>
-    actions.every((alternatives) => alternatives.some((key) => granted.includes(key) && !denied.includes(key))),
+  const denied: readonly string[] = actor.deniedPermissions;
+  const consumers = FINANCIAL_ACCOUNT_ACTION_CONSUMERS.filter((consumer) =>
+    consumer.actions.every((key) => granted.includes(key) && !denied.includes(key)) &&
+    (!("titleDirection" in consumer) || canActOnTitle(actor, "read", consumer.titleDirection)),
   );
   if (consumers.some(({ organizationWide }) => !organizationWide)) return true;
   return consumers.length > 0 && (await options?.hasOrganizationReach?.(actor)) === true;

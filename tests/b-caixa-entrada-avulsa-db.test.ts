@@ -299,6 +299,17 @@ test("T-07A-02-db · Contas, política de Conciliação e Arquivo financeiro na 
 test("G-02-db · sessão legada personalizada lista contas de cada tela consumidora", async (t) => {
   const accountRead = "financial_accounts:read";
   const list = "/financial-accounts?limit=100";
+  async function deny(f: Awaited<ReturnType<typeof fixture>>, keys: readonly string[]) {
+    for (const key of keys) {
+      const permission = await ensurePermission(h.admin, key);
+      await h.admin.userPermissionGrant.create({
+        data: {
+          tenant_id: f.tenant, user_id: f.org.userId, permission_id: permission.id, effect: "deny",
+          reason: "Isolar o acesso à tela de liquidações", created_by: f.org.userId, updated_by: f.org.userId,
+        },
+      });
+    }
+  }
   for (const [screen, ...permissions] of [
     ["Contas", "screen:finance.accounts"],
     ["Extrato", "screen:finance.statement", "financial_entries:read"],
@@ -318,15 +329,7 @@ test("G-02-db · sessão legada personalizada lista contas de cada tela consumid
       if (screen === "Recebidos" || screen === "Pagos") {
         // A derivação pelo módulo também abre o painel e as abas de títulos.
         // Isole o predicado da tela de liquidações no perfil personalizado.
-        for (const key of ["screen:finance.dashboard", "screen:finance.receivables", "screen:finance.payables"]) {
-          const permission = await ensurePermission(h.admin, key);
-          await h.admin.userPermissionGrant.create({
-            data: {
-              tenant_id: f.tenant, user_id: f.org.userId, permission_id: permission.id, effect: "deny",
-              reason: "Isolar o acesso à tela de liquidações", created_by: f.org.userId, updated_by: f.org.userId,
-            },
-          });
-        }
+        await deny(f, ["screen:finance.dashboard", "screen:finance.receivables", "screen:finance.payables"]);
       }
       const response = await f.request(list);
       assert.equal(response.status, 200, JSON.stringify(response.body));
@@ -335,6 +338,11 @@ test("G-02-db · sessão legada personalizada lista contas de cada tela consumid
   }
   await t.test("sem tela consumidora", async () => {
     const f = await fixture(100, [accountRead], "legacy_finance");
+    error(await f.request(list), 403, "screen_permission_required");
+  });
+  await t.test("leitura geral não reabre os lados negados individualmente", async () => {
+    const f = await fixture(100, [accountRead, "financial_entries:read", "financial_titles:read"], "legacy_finance");
+    await deny(f, ["screen:finance.dashboard", "financial_receivables:read", "financial_payables:read"]);
     error(await f.request(list), 403, "screen_permission_required");
   });
   await t.test("Sem pátio exige leitura de contas", async () => {
