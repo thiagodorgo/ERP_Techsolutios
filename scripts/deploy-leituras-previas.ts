@@ -1,5 +1,5 @@
 import { fileURLToPath, pathToFileURL } from "node:url";
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 
 // d13dep — leituras prévias de subida (B-DEPLOY-ACESSOS-INICIAIS, saldo).
@@ -27,6 +27,12 @@ export type LeituraNaoMediu = {
   readonly codigo: "NAO_MEDIU";
   readonly motivo: string;
 };
+
+/** Código de saída da ferramenta: 2 = alguma leitura NAO_MEDIU, 1 = pelo menos uma com linhas, 0 = todas vazias. */
+export function codigoSaida(resultados: ReadonlyArray<LeituraResultado | LeituraNaoMediu>): number {
+  if (resultados.some((r) => "codigo" in r)) return 2;
+  return resultados.some((r) => "total" in r && r.total > 0) ? 1 : 0;
+}
 
 async function confirmaLeitura(db: PrismaClient, bancoEsperado?: string): Promise<void> {
   const [gate] = await db.$queryRaw<Array<{ usuario: string; banco: string; ve_tudo: boolean }>>`
@@ -148,8 +154,7 @@ async function main(): Promise<number> {
     for (const chave of chaves) resultados.push(await umaLeitura(db, bancoEsperado, chave));
     const saida = modos[0] === "--todas" ? Object.fromEntries(resultados.map((r) => [r.leitura, r])) : (resultados[0] as unknown);
     process.stdout.write(`${JSON.stringify(saida)}\n`);
-    if (resultados.some((r) => "codigo" in r)) return 2;
-    return resultados.some((r) => "total" in r && r.total > 0) ? 1 : 0;
+    return codigoSaida(resultados);
   } finally {
     await db.$disconnect();
   }
