@@ -316,8 +316,13 @@ test("T-TOP-02 cabeçalho não decide; sem nenhuma tela ligada é 403; perfil so
         const depois = await respostaDaRota(rota, quem);
         const rotulo = `${quem.nome} ${rota.operacao} sem ${negadas.join(",")}`;
         if (negadas.length === chaves.length) {
-          assert.equal(depois, "screen_permission_required", rotulo);
-          assert.equal(await respostaDaRota(rota, quem, rota.telasDepois[0]!.path), "screen_permission_required", `${rotulo}, cabeçalho forjado`);
+          // As abas Pagos e Recebidos usam o seletor com permissão de ação, mesmo com todas as telas de conta negadas.
+          const consumidorDaLista = rota.operacao === "GET /api/v1/financial-accounts"
+            && quem.permissoes.has("financial_entries:read")
+            && ["financial_titles:read", "financial_payables:read", "financial_receivables:read"].some(chave => quem.permissoes.has(chave));
+          const esperado = consumidorDaLista ? null : "screen_permission_required";
+          assert.equal(depois, esperado, rotulo);
+          assert.equal(await respostaDaRota(rota, quem, rota.telasDepois[0]!.path), esperado, `${rotulo}, cabeçalho forjado`);
         }
         const mudouLigacao = rota.telasAntes.map((tela) => tela.id).join() !== rota.telasDepois.map((tela) => tela.id).join();
         if (depois === null && !passavaAntes(rota, quem) && !mudouLigacao) {
