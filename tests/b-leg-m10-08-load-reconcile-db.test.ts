@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import type { PrismaClient } from "@prisma/client";
 
 import { loadLegacySnapshot } from "../scripts/legacy-import/load.mjs";
 import { createPrismaClient } from "../src/database/pg-connection.js";
@@ -33,7 +34,7 @@ function archiveInput(tenantId: string): RunLegacyImportInput {
   const tables = [...new Set(columns.map(({ table }) => table))].sort().map((name) => ({
     name,
     keyColumns: [name === tableName ? "sv_id" : columns.find(({ table }) => table === name)!.column],
-    rows: name === tableName ? [sourceRow] : [],
+    rows: name === tableName ? [sourceRow] : name === "bloqueios" ? [{ bl_id: "2", bl_descricao: "Bloqueio sintético" }] : [],
   }));
   return {
     tenantId,
@@ -101,18 +102,51 @@ test("M10-08 08b DB: compõe carga e reconciliação M14", { skip: !url && "Exec
     assert.equal(await withTenantRls(client, tenantId, (tx) => tx.legacyImportBatch.count({ where })), 0);
   });
 
-  const first = await loadLegacySnapshot(service, actor, input, undefined);
+  const faultingClient = client.$extends({
+    query: {
+      legacyImportBatch: {
+        async update({ args, query }) {
+          const checkpoint = args.data.checkpoint;
+          if (checkpoint && typeof checkpoint === "object" && "lastTable" in checkpoint &&
+              checkpoint.lastTable === tableName) {
+            throw new Error("m10_fault_after_table_writes");
+          }
+          return query(args);
+        },
+      },
+    },
+  });
+  // The extension changes query behavior for this test and retains the client's transaction API.
+  const faultingRepository = new PrismaLegacyImportRepository(faultingClient as unknown as PrismaClient);
+  const faultingService = new LegacyImportService(new LegacyImportBatchRunner(faultingRepository));
+  await t.test("T-B06: erro antes do checkpoint reverte a tabela atual e mantém a anterior", async () => {
+    await assert.rejects(loadLegacySnapshot(faultingService, actor, input, undefined), /m10_fault_after_table_writes/);
+    const beforeResume = await read();
+    assert.deepEqual(beforeResume.records.map(({ source_table }) => source_table), ["bloqueios"]);
+    assert.ok(beforeResume.maps.length > 0);
+    assert.ok(beforeResume.maps.every(({ target_id }) => target_id === beforeResume.records[0].id));
+  });
+  const failedBatch = await withTenantRls(client, tenantId, (tx) =>
+    tx.legacyImportBatch.findFirstOrThrow({ where: { ...where, state: "failed" } }),
+  );
+  assert.equal(failedBatch.rows_read, 1n);
+  assert.equal((failedBatch.checkpoint as { nextTableIndex: number }).nextTableIndex,
+    input.tables.findIndex(({ name }) => name === tableName));
+
+  const first = await loadLegacySnapshot(service, actor, { ...input, existingBatchId: failedBatch.id }, undefined);
   const saved = await read();
 
   await t.test("T-B04: lote autorizado grava o registro e seu mapa histórico", () => {
     assert.equal(first.state, "done");
-    assert.equal(first.rows_read, 1n);
-    assert.equal(saved.records.length, 1);
+    assert.equal(first.rows_read, 2n);
+    assert.equal(saved.records.length, 2);
+    const recordsById = new Map(saved.records.map((record) => [record.id, record]));
+    assert.deepEqual([...recordsById.values()].map(({ source_table }) => source_table).sort(), ["bloqueios", tableName]);
     assert.ok(saved.maps.length > 0);
     for (const map of saved.maps) {
       assert.equal(map.import_batch_id, first.id);
       assert.equal(map.target_model, "HistoricalRecord");
-      assert.equal(map.target_id, saved.records[0].id);
+      assert.ok(recordsById.has(map.target_id));
     }
     assert.equal(saved.records[0].tenant_id, tenantId);
     assert.equal(saved.records[0].import_batch_id, first.id);
@@ -132,7 +166,7 @@ test("M10-08 08b DB: compõe carga e reconciliação M14", { skip: !url && "Exec
     snapshot.tables = [{
       sourceTable: tableName,
       sourceKeys: [sourceRow.sv_id],
-      preservedKeys: saved.records.map(({ source_key }) => source_key),
+      preservedKeys: saved.records.filter(({ source_table }) => source_table === tableName).map(({ source_key }) => source_key),
       heldKeys: [],
       structureOnlyKeys: [],
     }];
