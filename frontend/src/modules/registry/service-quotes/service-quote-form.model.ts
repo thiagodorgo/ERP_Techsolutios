@@ -87,7 +87,7 @@ function checkPlace(address: string, latitude: string, longitude: string, missin
 }
 
 /** `completing`: o orçamento já existe; serviço, valor e quantidade estão gravados e não mudam aqui. */
-export function validateQuoteForm(input: QuoteForm, completing = false): QuoteFormErrors {
+export function validateQuoteForm(input: QuoteForm, completing = false, isVehicle?: boolean): QuoteFormErrors {
   const errors: Partial<Record<QuoteFormField, string>> = {};
   if (!completing) {
     if (!input.serviceCatalogId) errors.serviceCatalogId = QUOTE_FORM_MESSAGES.serviceCatalogId;
@@ -98,7 +98,8 @@ export function validateQuoteForm(input: QuoteForm, completing = false): QuoteFo
     const quantity = parseDecimal(input.quantity);
     if (quantity === null || quantity <= 0 || quantity > MONEY_MAX) errors.quantity = QUOTE_FORM_MESSAGES.quantity;
   }
-  if (!input.vehiclePlate.trim()) errors.vehiclePlate = QUOTE_FORM_MESSAGES.vehiclePlate;
+  // F25 — só o serviço declarado como não sendo de veículo dispensa a placa.
+  if (isVehicle !== false && !input.vehiclePlate.trim()) errors.vehiclePlate = QUOTE_FORM_MESSAGES.vehiclePlate;
   if (!input.vehicleModel.trim()) errors.vehicleModel = QUOTE_FORM_MESSAGES.vehicleModel;
   if (!input.vehicleColor.trim()) errors.vehicleColor = QUOTE_FORM_MESSAGES.vehicleColor;
   // Com cliente, o servidor copia o nome do cadastro; com OS, o pátio é o dela.
