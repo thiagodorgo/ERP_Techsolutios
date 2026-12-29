@@ -31,8 +31,8 @@ const cadastroEvidence = [
   { id: "E-049", ref: "tests/leg-m09-03-registry-db.test.ts:183", assertion: 'assert.equal(rawVehicle?.plate, "ABC1D23")' },
   { id: "usuarios-acesso-031", ref: "tests/leg-m09-03-registry-db.test.ts:271", assertion: "assert.equal(d.userId, undefined)" },
   { id: "E-035", ref: "tests/leg-m09-03-registry-db.test.ts:272", assertion: "?.user_id, null)" },
-  { id: "usuarios-acesso-018", ref: "tests/leg-m09-03-registry-db.test.ts:426", assertion: 'assert.equal(r1.status, 201' },
-  { id: "E-068", ref: "tests/leg-m09-03-registry-db.test.ts:430", assertion: "assert.equal(r1b.json.data.id, r1.json.data.id" },
+  { id: "usuarios-acesso-018", ref: "tests/leg-m09-03-registry-db.test.ts:427", assertion: 'assert.equal(r1.status, 201' },
+  { id: "E-068", ref: "tests/leg-m09-03-registry-db.test.ts:431", assertion: "assert.equal(r1b.json.data.id, r1.json.data.id" },
 ] as const;
 
 function checkCadastroEvidence(entry: { id: string; ref: string; assertion: string }) {
