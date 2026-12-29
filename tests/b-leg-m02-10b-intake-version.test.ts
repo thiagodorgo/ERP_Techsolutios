@@ -154,6 +154,30 @@ test("T-05b: correção cria versão 2 com motivo e autor e mantém a versão 1 
   });
 });
 
+test("T-05e: o DTO da versão devolve os 6 campos da Ficha de Avaliação (B-LEG-M02-13a)", async () => {
+  await withApi(async ({ baseUrl, seed }) => {
+    const gestor = headers(seed.tenantA, seed.managerA, "manager");
+    const corrigida = await call(baseUrl, "POST", VERSIONS(seed.processId), gestor, {
+      reason: "Conferência: completar a ficha de avaliação",
+      expected_version: 1,
+      door_count: 4,
+      manufacture_year: 2020,
+      plate_condition: "Placa preservada",
+      fuel_type: "gasolina",
+      fuel_quantity: "35.5",
+      has_key: true,
+    });
+    assert.equal(corrigida.status, 201, JSON.stringify(corrigida.body));
+    const { version } = corrigida.body.data as Json;
+    assert.equal(version.inspection.doorCount, 4);
+    assert.equal(version.inspection.manufactureYear, 2020);
+    assert.equal(version.inspection.plateCondition, "Placa preservada");
+    assert.equal(version.inspection.fuelType, "gasolina");
+    assert.equal(version.inspection.fuelQuantity, "35.5");
+    assert.equal(version.inspection.hasKey, true);
+  });
+});
+
 test("T-05c: GET histórico devolve original e correção com motivo, autor e data", async () => {
   await withApi(async ({ baseUrl, seed }) => {
     const gestor = headers(seed.tenantA, seed.managerA, "manager");
