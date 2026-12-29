@@ -90,7 +90,7 @@ async function click(el: MiniDomElement | undefined) {
 test("T-09 · sem a chave não há seção nem pedido; com proprietário não há ação nem pedido de saldo", async () => {
   const none = installServer();
   const page = await mount(["impound:update"]);
-  assert.ok(!button(page.container, /Buscar na base externa/));
+  assert.ok(!button(page.container, /Buscar na base externa/), "sem botão de consulta");
   assert.doesNotMatch(text(page.container), /Consultas externas/);
   assert.equal(none.of("external-lookups/me").length + none.of("external-owner-lookups").length + none.posts().length, 0, "zero requisição sem a chave");
   await page.unmount();
@@ -109,7 +109,7 @@ test("T-10 · indisponível, sem teto e sem saldo desligam o botão com o motivo
     const server = installServer({ availability });
     const page = await mount([KEY]);
     const action = button(page.container, /Buscar na base externa/);
-    assert.ok(action);
+    assert.ok(action, "action ausente");
     assert.equal(propsOf(action).disabled, true, availability);
     assert.match(text(page.container), reason);
     assert.equal(server.posts().length, 0);
@@ -128,7 +128,7 @@ test("T-11/T-13 · cancelar não faz POST; confirmar mostra saldo e teto, faz um
   const page = await mount([KEY]);
   await click(button(page.container, /Buscar na base externa/));
   const modal = dialog(page.container);
-  assert.ok(modal);
+  assert.ok(modal, "modal ausente");
   assert.match(text(modal), /consulta paga/);
   assert.match(text(modal), /Restam 7 de 10/);
   assert.match(text(modal), /TST1A23/);
@@ -188,7 +188,7 @@ test("histórico: linha abre o detalhe e 403 mostra acesso não permitido", asyn
   installServer({ calls: [{ id: "c9", occurredAt: "2026-12-29T13:00:00.000Z", status: "NOT_FOUND", application: null, contactsAdded: 0, performedBy: { userId: "u", name: "Operador Exemplo" } }] });
   const page = await mount([KEY]);
   const row = elements(page.container, (el) => el.localName === "tr" && /Não encontrado/.test(text(el)))[0];
-  assert.ok(row);
+  assert.ok(row, "row ausente");
   await click(row);
   assert.match(text(page.container), /Feita por: Operador Exemplo/);
   await page.unmount();
@@ -199,7 +199,7 @@ test("histórico: linha abre o detalhe e 403 mostra acesso não permitido", asyn
     String(input).includes("external-owner-lookups") ? json({ error: { code: "X", reason: "scope_forbidden" } }, 403) : original(input, init)) as typeof fetch;
   const denied = await mount([KEY]);
   assert.match(text(denied.container), /Acesso não permitido/);
-  assert.ok(!button(denied.container, /Buscar na base externa/));
+  assert.ok(!button(denied.container, /Buscar na base externa/), "sem botão de consulta");
   assert.equal(server.posts().length, 0);
   await denied.unmount();
 });

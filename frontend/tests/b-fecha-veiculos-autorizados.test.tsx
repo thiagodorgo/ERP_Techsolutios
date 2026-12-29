@@ -400,7 +400,7 @@ test("T-12 · CA-11: seletor de transportador só com a chave de tela do transpo
     await openRow(plain.container, "TST0001");
     await click(buttonWith(plain.container, /Editar/));
     assert.ok(!selectOf(plain.container, "reboque-transporter"), "sem a chave o seletor não existe");
-    assert.ok(!buttonWith(plain.container, /Novo transportador/));
+    assert.ok(!buttonWith(plain.container, /Novo transportador/), "sem a chave não há Novo transportador");
     assert.equal(transporterCalls(without).length, 0, "sem a chave, zero requisição");
   } finally {
     await plain.unmount();
