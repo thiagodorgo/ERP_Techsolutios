@@ -253,7 +253,9 @@ export class FiscalDocumentService {
     return this.documents.listPaginated(actor.tenantId, { ...query, searchPersonalName: actor.permissions.includes("parties:read_personal"), scopeYardIds, now: new Date() });
   }
 
-  async reportFiscalDocuments(actor: FiscalActor, rawQuery: unknown): Promise<FiscalDocumentListPage> {
+  async reportFiscalDocuments(actor: FiscalActor, rawQuery: unknown): Promise<FiscalDocumentListPage & {
+    readonly selectedYardId?: string;
+  }> {
     const query = parseFiscalDocumentListQuery(rawQuery);
     const scope = await this.yardAuthorizer.resolveAccessScope(actor);
     const result = await this.documents.listPaginated(actor.tenantId, {
@@ -262,7 +264,10 @@ export class FiscalDocumentService {
     if (result.pagination.totalItems > 100) {
       throw new FiscalDocumentError(422, "REPORT_LIMIT_EXCEEDED", "report_limit_exceeded", "Fiscal report exceeds the 100 document limit.");
     }
-    return result;
+    const selectedYardId = query.yardId && (scope.organizationWide || scope.yardIds.has(query.yardId))
+      ? query.yardId
+      : undefined;
+    return { ...result, selectedYardId };
   }
 
   /** As notas da lista por dia de emissão. Mesmo recorte e filtros; só o período tem padrão e teto próprios. */

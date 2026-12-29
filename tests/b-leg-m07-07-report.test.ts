@@ -31,3 +31,46 @@ test("T-IMP2 PDF A4 repete o cabeçalho e a marca, conserva as 100 linhas e impr
   assert.equal(pdf.split(encoded("Valor total")).length - 1, 1);
   assert.ok(pdf.includes(encoded("R$ 123,45")), "o PDF usa o total do servidor");
 });
+
+test("T-IMP2 A6/A9: PDF com pátio filtrado e zero notas incorpora a marca PNG cadastrada", async (t) => {
+  const [{ randomUUID }, { FiscalDocumentController }, { FiscalDocumentService }, branches, attachments, { ROLE_PERMISSIONS }, { FILIAL_COMPLETA }, { uploadFile }] = await Promise.all([
+    import("node:crypto"),
+    import("../src/modules/fiscal/fiscal-document.controller.js"),
+    import("../src/modules/fiscal/fiscal-document.service.js"),
+    import("../src/modules/branches/branch.service.js"),
+    import("../src/modules/attachments/attachment.service.js"),
+    import("../src/modules/core-saas/permissions/catalog.js"),
+    import("./helpers/filial-completa.js"),
+    import("./helpers/upload-fixtures.js"),
+  ]);
+  t.after(() => {
+    branches.resetBranchRuntimeForTests();
+    attachments.resetAttachmentRuntimeForTests();
+  });
+  const actor = { tenantId: randomUUID(), userId: randomUUID(), roles: ["manager"] as const, permissions: ROLE_PERMISSIONS.manager };
+  const yardId = randomUUID();
+  const branchService = branches.createMemoryBranchService();
+  const branch = await branchService.create(actor, { ...FILIAL_COMPLETA, name: "Filial do relatório", code: "DFE" });
+  branches.getMemoryBranchRepositoryForTests().registerYardForTests(actor.tenantId, yardId, branch.id);
+  const image = new Jimp({ width: 2, height: 3, color: 0x335577ff });
+  await branchService.uploadLogo(actor, branch.id, {
+    entityType: "branch", entityId: branch.id, file: uploadFile(await image.getBuffer("image/png"), "marca.png", "image/png"),
+  });
+  const service = new FiscalDocumentService(
+    { listPaginated: async () => ({ items: [], pagination: { totalItems: 0 }, totalAmountCents: 0 }) } as never,
+    {} as never, {} as never,
+    { resolveAccessScope: async () => ({ organizationWide: false, yardIds: new Set([yardId]) }) } as never,
+  );
+  const controller = new FiscalDocumentController(async () => service);
+  for (const filter of ["yard_id", "yardId"]) {
+    const request = { query: { [filter]: yardId }, tenantContext: actor } as unknown as import("express").Request;
+    const report = await controller.report(request, "pdf");
+    assert.equal(report.status, 200);
+    assert.equal(report.data.total_items, 0);
+    assert.deepEqual(report.data.items, []);
+    assert.ok(report.file);
+    const pdf = report.file.body.toString("ascii");
+    assert.ok(pdf.includes("/Logo Do"), "a marca precisa aparecer mesmo com zero notas");
+    assert.match(pdf, /\/Subtype \/Image \/Width 2 \/Height 3/);
+  }
+});

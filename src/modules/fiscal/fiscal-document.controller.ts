@@ -133,7 +133,7 @@ export class FiscalDocumentController {
       total_amount_cents: page.totalAmountCents,
       total_items: page.pagination.totalItems,
     };
-    const yardId = data.items[0]?.yardId;
+    const yardId = page.selectedYardId ?? data.items[0]?.yardId;
     const file = format === "pdf" ? {
       body: renderFiscalDocumentReport(data, yardId ? await loadFiscalReportLogo(requireTenantContext(request), yardId) : undefined),
       fileName: "documentos-fiscais.pdf",
