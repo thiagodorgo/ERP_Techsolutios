@@ -10080,8 +10080,10 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .fiscal-dias .ui-column-bars__label { min-height: 2lh; flex-shrink: 0; }
 .fiscal-kpis .pat-kpi__head { gap: 4px 8px; flex-wrap: wrap; }
 .fiscal-kpis .pat-kpi__tag { max-width: 100%; white-space: normal; }
-/* Cartão estreito jogava o selo para baixo do ícone e descia o número; a linha abre menos colunas antes disso. */
-.pat-kpi-row.fiscal-kpis { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+/* De 901 a 1180 px o selo desce para baixo do ícone: todos os cartões da linha reservam a mesma altura. */
+@media (min-width: 901px) and (max-width: 1180px) {
+  .fiscal-kpis:has(.pat-kpi__tag) .pat-kpi__head { min-height: 68px; align-content: flex-start; }
+}
 .sem-patio__search { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
 .sem-patio .sem-patio__search .ui-field { flex: 1 1 260px; margin-bottom: 0; }
 .sem-patio .sem-patio__search .ui-input { width: 100%; min-height: 44px; }

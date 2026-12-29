@@ -19,8 +19,8 @@ test("cartão de indicador: o conteúdo começa no topo, mesmo quando o cartão 
   assert.match(regra(".leiloes-incluir__cartoes .pat-kpi"), /flex-direction: row/);
 });
 
-test("notas fiscais: o cartão com selo não estreita a ponto de o selo descer o número", () => {
-  assert.match(regra(".pat-kpi-row.fiscal-kpis"), /minmax\(210px, 1fr\)/);
+test("notas fiscais: o selo que desce para baixo do ícone não desalinha o número", () => {
+  assert.match(regra(".fiscal-kpis:has(.pat-kpi__tag) .pat-kpi__head"), /min-height: 68px/);
 });
 
 test("botão principal tem uma cor só: a de ação, a mesma do .pat-btn--primary", () => {
