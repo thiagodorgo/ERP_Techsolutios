@@ -305,7 +305,7 @@ async function seed(admin: Db, suffix: string) {
   );
   const request = (tenantId: string, credentialId: string, workOrderId: string, plate: string) => one(
     `INSERT INTO authority_removal_requests (tenant_id, credential_id, work_order_id, plate, authority_unit_id, status)
-     VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5::uuid, 'DISPATCHED') RETURNING id::text`,
+     VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5::uuid, 'DISPATCHED') RETURNING photo_target_ref::text AS id`,
     tenantId, credentialId, workOrderId, plate, tenantId === tenantA ? unitA : unitB,
   );
   const requestA = await request(tenantA, credentialA, workOrderA, `P${suffix.slice(0, 6)}`);
