@@ -12,7 +12,7 @@ import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { STATUS_OPTIONS } from "../../patios/processes/processes.adapter";
 import { formatDate, formatDay, ProcessReportPrintPortal } from "../components/ProcessReportPrint";
-import { canExportProcessReport, movementFiltersFromSearch, periodRange, PRINT_MAX_ROWS, todayIso } from "../process-reports.service";
+import { canOutputMovements, movementFiltersFromSearch, periodRange, PRINT_MAX_ROWS, todayIso } from "../process-reports.service";
 import type { PeriodPreset, ProcessGroup, ProcessMovementsReport, ProcessReportRow, ProcessReportStatus, ReportActionState, ReportPeriod, ReportPlace, ReportScopeOption, ReportScopes } from "../process-reports.types";
 import { useProcessMovements, useReportFileActions, useReportScopes } from "../useProcessReport";
 
@@ -61,7 +61,7 @@ function ProcessMovements() {
   // Com um bloco escolhido, vale a data do bloco: o serviço não manda `date_type` junto de `group` (o servidor recusa).
   const filters = useMemo(() => ({ ...place, plate: plate || undefined, group: group ?? undefined, vehicleTypeId: vehicleTypeId ?? undefined, from: period.from, to: period.to, dateType: period.dateType, limit: 50, offset }), [group, offset, period, place, plate, vehicleTypeId]);
   const model = useProcessMovements(filters);
-  const actions = useReportFileActions("movements", filters);
+  const actions = useReportFileActions("movements", filters, canOutputMovements(permissions));
   const data = model.data ?? EMPTY;
   const vehicleTypeName = data.byVehicleType.find((item) => item.vehicleTypeId === vehicleTypeId)?.name ?? null;
   const onPrintDone = useCallback(() => actions.clearPrint(), [actions.clearPrint]);
@@ -77,7 +77,7 @@ function ProcessMovements() {
         onExpand={(id) => setExpandedId((current) => current === id ? null : id)} onRetry={() => void model.refresh()} onPage={setOffset}
         exportState={actions.exportState} onExport={(format) => void actions.runExport(format)} printState={actions.printState} onPrint={() => void actions.runPrint()}
       />
-      {actions.printRows ? <ProcessReportPrintPortal kind="movements" title="Entradas e saídas" rows={actions.printRows} byVehicleType={data.byVehicleType} totalVehicles={data.totalVehicles} periodLabel={[periodLabel(period, group), ...placeChips(place, scopes).map((chip) => chip.label)].join(" · ")} onDone={onPrintDone} /> : null}
+      {actions.printReport ? <ProcessReportPrintPortal kind="movements" title="Entradas e saídas" rows={actions.printReport.rows} byVehicleType={actions.printReport.byVehicleType} totalVehicles={actions.printReport.totalVehicles} periodLabel={[periodLabel(period, group), ...placeChips(place, scopes).map((chip) => chip.label)].join(" · ")} onDone={onPrintDone} /> : null}
     </>
   );
 }
@@ -112,8 +112,10 @@ export function ProcessMovementsContent(props: {
       <SearchBar value={props.search ?? ""} onChange={props.onSearch ?? (() => undefined)} placeholder="Buscar por placa…" />
       <FiltersButton open={Boolean(props.filtersOpen)} onToggle={props.onToggleFilters} />
       <ColumnSelector options={movementColumns().map((column) => ({ key: column.key, label: column.header, locked: column.key === "plate" }))} visible={visible} onToggle={(key) => setVisible((current) => current.includes(key) ? current.filter((item) => item !== key) : [...current, key])} />
-      {canExportProcessReport(props.permissions) ? <ExportButton total={props.data.totalVehicles} status={actionStatus} state={props.exportState ?? IDLE} onExport={props.onExport} /> : null}
-      <PrintButton total={props.data.totalVehicles} status={actionStatus} state={props.printState ?? IDLE} onPrint={props.onPrint} />
+      {canOutputMovements(props.permissions) ? <>
+        <ExportButton total={props.data.totalVehicles} status={actionStatus} state={props.exportState ?? IDLE} onExport={props.onExport} />
+        <PrintButton total={props.data.totalVehicles} status={actionStatus} state={props.printState ?? IDLE} onPrint={props.onPrint} />
+      </> : null}
     </div>
   );
   return (

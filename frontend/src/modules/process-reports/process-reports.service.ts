@@ -1,7 +1,7 @@
 import { apiBlobRequest, apiRequest } from "../../services/api/client";
 import { STATUS_OPTIONS } from "../patios/processes/processes.adapter";
 import { adaptProcessMovements, adaptRemovals, adaptRemovalScopes, adaptReportScopes } from "./process-reports.adapter";
-import type { PeriodPreset, ProcessMovementFilters, ProcessMovementsReport, ProcessReportKind, ProcessReportRow, RemovalFilters, RemovalScopeLists, RemovalsReport, ReportPlace, ReportScopes } from "./process-reports.types";
+import type { PeriodPreset, ProcessMovementFilters, ProcessMovementsReport, ProcessReportKind, RemovalFilters, RemovalScopeLists, RemovalsReport, ReportPlace, ReportScopes } from "./process-reports.types";
 
 export const PROCESS_REPORT_API = { movements: "/reports/process-movements", removals: "/reports/removals", scopes: "/reports/scopes" } as const;
 
@@ -50,6 +50,11 @@ export function buildExportJobPath(report: ProcessReportKind, id: string): strin
 
 export function canExportProcessReport(permissions: readonly string[]): boolean {
   return permissions.includes("reports:export");
+}
+
+/** Tirar Entradas e saídas da tela, em arquivo ou em papel: as DUAS chaves que a rota de exportação cobra. */
+export function canOutputMovements(permissions: readonly string[]): boolean {
+  return permissions.includes("reports:read") && canExportProcessReport(permissions);
 }
 
 export async function fetchProcessMovements(filters: ProcessMovementFilters): Promise<ProcessMovementsReport> {
@@ -132,12 +137,21 @@ export async function collectReportPages<T>(load: (offset: number, limit: number
   return rows.slice(0, PRINT_MAX_ROWS);
 }
 
-export function fetchAllProcessMovements(filters: ProcessMovementFilters): Promise<ProcessReportRow[]> {
-  return collectReportPages(async (offset, limit) => { const page = await fetchProcessMovements({ ...filters, offset, limit }); return { items: page.items, total: page.pagination.total }; });
+async function loadReportForPrint(load: (offset: number, limit: number) => Promise<ProcessMovementsReport | RemovalsReport>) {
+  const first = await load(0, PRINT_PAGE_LIMIT);
+  const rows = await collectReportPages(async (offset, limit) => {
+    const page = offset === 0 ? first : await load(offset, limit);
+    return { items: page.items, total: page.pagination.total };
+  });
+  return { rows, totalVehicles: first.totalVehicles, byVehicleType: "byVehicleType" in first ? first.byVehicleType : undefined };
 }
 
-export function fetchAllRemovals(filters: RemovalFilters): Promise<ProcessReportRow[]> {
-  return collectReportPages(async (offset, limit) => { const page = await fetchRemovals({ ...filters, offset, limit }); return { items: page.items, total: page.pagination.total }; });
+export function fetchAllProcessMovements(filters: ProcessMovementFilters) {
+  return loadReportForPrint((offset, limit) => fetchProcessMovements({ ...filters, offset, limit }));
+}
+
+export function fetchAllRemovals(filters: RemovalFilters) {
+  return loadReportForPrint((offset, limit) => fetchRemovals({ ...filters, offset, limit }));
 }
 
 const LINK_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
