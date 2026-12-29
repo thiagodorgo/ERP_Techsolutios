@@ -450,6 +450,7 @@ export type M04ArchivePlan = {
 
 export type M04ArchiveProjectionInput = M04ArchiveInput & LegacyImportBatchIdentity & {
   readonly prepared: M04ArchivePlan;
+  readonly financialMoney?: true;
   readonly retainMoneyConflict?: true;
 };
 
