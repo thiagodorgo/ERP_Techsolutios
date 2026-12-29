@@ -86,6 +86,51 @@ async function world() {
   return { tenantId, userId, impound, process, otherYard, yard, intents, intent, runner, resourceId };
 }
 
+function paidNotice(w: Awaited<ReturnType<typeof world>>) {
+  return {
+    tenantId: w.tenantId, intentId: w.intent.id, provider: "stripe", externalEventId: "evt_captura",
+    externalResourceId: w.resourceId, receivedAt: now, providerPaidAt: paidAt, paidCents: 1100, chargeStatus: "paid",
+    stripeCharge: {
+      intentId: w.resourceId, chargeId: "ch_" + w.intent.id, method: "pix",
+      ledgerReference: "pcl_" + w.intent.id, adjustmentPending: false,
+    },
+  } as const;
+}
+
+test("G1 · fonte ativa sem evidência deixa pendente e F3 desligada preserva applied", async () => {
+  const w = await world();
+  let sourceReads = 0;
+  let unitRuns = 0;
+  let applied = 0;
+  const deps = {
+    runner: {
+      run: (tenantId, work, reopenProcessId) => {
+        unitRuns++;
+        return w.runner.run(tenantId, work, reopenProcessId);
+      },
+    } satisfies Pick<typeof w.runner, "run">,
+    resolveReference: w.intents.resolveImpoundPaymentReference.bind(w.intents),
+    findIntent: w.intents.findById.bind(w.intents),
+    now: () => now,
+    onApplied: () => { applied++; },
+  };
+  const active = composePatioSettlement({
+    ...deps,
+    async readPayoutConfirmation() {
+      sourceReads++;
+      return undefined;
+    },
+  });
+  assert.equal(await active.reconcileTrustedImpoundPayment(paidNotice(w)), "pending_reconciliation");
+  assert.deepEqual({ sourceReads, unitRuns, applied }, { sourceReads: 1, unitRuns: 0, applied: 0 });
+  assert.deepEqual(await w.intents.findById(w.tenantId, w.intent.id), w.intent);
+
+  const disabled = composePatioSettlement(deps);
+  assert.equal(await disabled.reconcileTrustedImpoundPayment(paidNotice(w)), "applied");
+  assert.equal(applied, 1);
+  assert.equal((await w.intents.findById(w.tenantId, w.intent.id))?.appliedCents, 1000);
+});
+
 test("T-09 / T-2 · POST usa a baixa real e o worker reaplica o mesmo evt_ sem novo efeito", async () => {
   const w = await world();
   const event = {

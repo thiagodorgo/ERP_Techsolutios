@@ -325,8 +325,13 @@ export function composePatioSettlement(deps: PatioSettlementDeps) {
     apply: async notice => {
       const input = await boundInput(notice);
       if (!input) return "pending_reconciliation";
-      const facts = notice.chargeStatus === "paid" ? await deps.readPayoutConfirmation?.(notice) : undefined;
-      const result = await applyOnlinePayment(deps.runner, input, facts ? { notice, facts } : undefined);
+      let payout: Parameters<typeof applyOnlinePayment>[2];
+      if (notice.chargeStatus === "paid" && deps.readPayoutConfirmation) {
+        const facts = await deps.readPayoutConfirmation(notice);
+        if (!facts) return "pending_reconciliation";
+        payout = { notice, facts };
+      }
+      const result = await applyOnlinePayment(deps.runner, input, payout);
       if (result.outcome === "applied") {
         deps.onApplied?.();
         if (result.kind === "settled") {
