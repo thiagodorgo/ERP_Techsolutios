@@ -426,6 +426,12 @@ export const PERMISSION_CATALOG = [
   // super_admin/platform_admin (catálogo integral), tenant_admin (herança, filtro não-`platform:`) e manager
   // (gestão da operação). NÃO operator/field_dispatcher/finance/inventory/auditor/viewer/support.
   "checklist_runs:reopen",
+  // d15colsrv (D-DONO-2912-VISTORIA-DE-COLETA-PELA-WEB + TRES-REGRAS) — executar a vistoria de COLETA/ENTREGA
+  // pela web, do Gestor de unidade para cima, com justificativa obrigatória. É a chave da branch de exceção:
+  // super_admin/platform_admin (catálogo integral), tenant_admin (herança), manager e legacy_unit_manager
+  // (linhas explícitas). Supervisor de pátio só consulta — não recebe. Só a branch de coleta/entrega autoriza;
+  // as demais fases (custódia/genérica) continuam com a chave antiga da ação.
+  "checklist_runs:execute_collection_exception",
   // Ω4C PR-12 (D-Ω4C-TELE-PERM) — LEITURA do console de Telemetria (Acessos/Quilometragem/Rastreamento/
   // Recusas/Dispositivos do AutEM Mobile). Concedida a gestão/despacho/auditoria: tenant_admin [auto, filtro
   // não-`platform:`], manager, field_dispatcher, auditor (+ super/platform admins). NÃO field_technician
@@ -1065,6 +1071,15 @@ for (const role of ["legacy_yard_supervisor", "legacy_unit_manager", "legacy_uni
   legacyAccessRolePermissions[role] = [...legacyAccessRolePermissions[role], "impound:hold"];
 }
 
+// d15colsrv (D-DONO-2912-VISTORIA-COLETA-WEB-TRES-REGRAS regra 1) — o Gestor de unidade (`legacy_unit_manager`)
+// executa a vistoria de coleta/entrega pela web, com justificativa. Supervisor de pátio só consulta (NÃO
+// recebe — o guard novo barra 403) e o Gestor de unidade — autoridade fica de fora (rótulo distinto e escopo do
+// portal da autoridade, não do pátio; precedente RBAC_MATRIX.md:261).
+legacyAccessRolePermissions.legacy_unit_manager = [
+  ...legacyAccessRolePermissions.legacy_unit_manager,
+  "checklist_runs:execute_collection_exception",
+];
+
 // B-SEG-PERM-NOVA-BLOQUEADA — filtro de herança admin (R7.3).
 export type AdminRole = "super_admin" | "platform_admin" | "tenant_admin";
 
@@ -1479,6 +1494,10 @@ const BASE_ROLE_PERMISSIONS = {
     // CHECKLIST P1 PR-03 (D-CHK-P1-REOPEN-RBAC) — o GESTOR reabre a vistoria concluída (nova versão auditada).
     // É o único papel não-admin com a permissão: quem preenche no campo não destrava a própria assinatura.
     "checklist_runs:reopen",
+    // d15colsrv (D-DONO-2912-...) — o GESTOR executa a vistoria de coleta/entrega pela web com justificativa.
+    // É a exceção explícita: o manager não tem create/update/acknowledge, e esta chave só abre a branch de
+    // coleta/entrega — não as demais fases.
+    "checklist_runs:execute_collection_exception",
     // B-LEG-M12-08 — a main já publicou as chaves M11-03; FIN/GEST lê, cria e edita.
     "cost_centers:read",
     "cost_centers:create",

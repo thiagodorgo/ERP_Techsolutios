@@ -1594,6 +1594,17 @@ model ChecklistRun {
   // `unknown` e a tela de comparação recusaria comparar. CHECK do vocabulário (com `IS NULL OR`) na migração
   // 20260866000000; fonte única do conjunto: `CHECKLIST_APPLICABILITY_ROLES`.
   role                  String?
+  // d15colsrv (D-DONO-2912-VISTORIA-DE-COLETA-PELA-WEB, F1) — o TIPO DO MODELO congelado no ato da criação
+  // da execução (`checklist_templates.type` lido sob a mesma trava do version). É a evidência de classificação
+  // da vistoria LEGADA (a que nasceu antes de existir fase, `role = NULL`): sem backfill, NULL em toda run
+  // anterior a esta fatia (D-007 — não fabricar fase retroativa). Fase gravada (`role`) prevalece sobre o tipo.
+  execution_template_type String?
+  // d15colsrv (F1) — justificativa da vistoria de coleta/entrega feita pela WEB (por que não foi feita no
+  // local). Os três campos andam juntos (CHECK tudo-nulo ou tudo-preenchido) e, uma vez gravados, são imutáveis
+  // (trigger). Autor vem do ator autenticado, hora do servidor/banco — nunca do DTO de escrita.
+  collection_justification String?
+  collection_justified_by String?                       @db.Uuid
+  collection_justified_at DateTime?                     @db.Timestamptz(6)
   status                String                        @default("in_progress")
   started_by            String?                       @db.Uuid
   completed_by          String?                       @db.Uuid
