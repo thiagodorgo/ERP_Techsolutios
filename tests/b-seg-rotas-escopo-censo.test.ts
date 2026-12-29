@@ -210,6 +210,11 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     "GET /api/v1/payouts", // B-LEG-M05-10
     "GET /api/v1/payouts/:payoutId", // B-LEG-M05-10
     "GET /api/v1/payouts/summary", // B-LEG-M05-10
+    // B-LEG-M05-03 (F3): conferência do pagamento (tests/leg-m05-03-reconcile-db.test.ts).
+    "GET /api/v1/payouts/reconciliation/:intentId",
+    // B-LEG-M05-04a: repasse do sistema antigo (tests/b-leg-m05-04-payout-history-db.test.ts, T-16).
+    "GET /api/v1/legacy-archive/payouts",
+    "GET /api/v1/legacy-archive/payouts/:groupId",
     "GET /api/v1/payouts/yards/:yardId/rules/history", // B-LEG-M05-10
     "GET /api/v1/reports/monthly-authority-information", // B-LEG-M13-05: prestação mensal
     "GET /api/v1/reports/monthly-authority-information/export",

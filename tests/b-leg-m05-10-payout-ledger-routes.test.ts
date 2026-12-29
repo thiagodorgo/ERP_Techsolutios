@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import type { PersistentAuthorizationResolver } from "../src/modules/core-saas/middleware/persistent-rbac-context.middleware.js";
 import type { Permission, Role } from "../src/modules/core-saas/permissions/catalog.js";
 import type { PayoutLedgerFilter, PayoutLedgerReach, PayoutLedgerReader } from "../src/modules/payouts/payout-ledger.types.js";
@@ -11,7 +12,7 @@ process.env.CORE_SAAS_PERSISTENCE = "memory";
 
 type Scope = { scopeType: "ORGANIZATION" } | { scopeType: "YARD"; resourceId: string };
 
-async function setup(scopes: Scope[], resolveAuthorization?: PersistentAuthorizationResolver) {
+async function setup(scopes: Scope[], resolveAuthorization?: PersistentAuthorizationResolver, ledgerReader?: PayoutLedgerReader) {
   const [{ default: express }, { createPayoutRouter }, { PayoutLedgerService }, { EmptyPayoutLedgerReader }, { getMemoryUserAccessScopeStoreForTests }] = await Promise.all([
     import("express"), import("../src/modules/payouts/payout.routes.js"), import("../src/modules/payouts/payout-ledger.service.js"),
     import("../src/modules/payouts/payout-ledger.types.js"), import("../src/modules/core-saas/services/user-access-scope.service.js"),
@@ -20,7 +21,7 @@ async function setup(scopes: Scope[], resolveAuthorization?: PersistentAuthoriza
   if (scopes.length > 0) await getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId, actorUserId: userId, scopes: scopes as never });
   const empty = new EmptyPayoutLedgerReader();
   const reads: { reach: PayoutLedgerReach; filter?: PayoutLedgerFilter }[] = [];
-  const reader: PayoutLedgerReader = {
+  const reader: PayoutLedgerReader = ledgerReader ?? {
     list: async (reach, filter) => { reads.push({ reach, filter }); return empty.list(); },
     summary: async (reach) => { reads.push({ reach }); return empty.summary(); },
     find: async (reach) => { reads.push({ reach }); return empty.find(); },
@@ -106,6 +107,37 @@ test("B-LEG-M05-10 (G1): as três rotas exigem operação e tela na sessão mode
       }
     }
     assert.equal(h.reads.length, 6);
+  } finally { await h.close(); }
+});
+
+test("T-D15SOC-INTENT: lista e detalhe devolvem a referencia da conferencia", async () => {
+  const { RlsPrismaPayoutLedgerReader } = await import("../src/modules/payouts/payout-ledger.prisma.js");
+  const payoutId = randomUUID();
+  const intentId = randomUUID();
+  let frozenYardPercentage: string | null = "80.000000";
+  const payment = { intent_id: intentId, settled_at: new Date("2026-07-01T12:00:00Z"), paid_amount: "100.00" };
+  const tx = {
+    $executeRaw: async () => 0,
+    $queryRaw: async ({ text }: Prisma.Sql) => {
+      if (text.includes('AS "total"')) return [{ total: 1 }];
+      if (text.includes('AS "payout_id"')) return [{ ...payment, id: randomUUID(), payout_id: payoutId, kind: "share", status: "CALCULATED" }];
+      if (text.includes('AS "organization_net"')) return [{ ...payment, id: payoutId, yard_percentage: frozenYardPercentage }];
+      return [];
+    },
+  };
+  const prisma = { $transaction: async (work: (db: typeof tx) => Promise<unknown>) => work(tx) } as unknown as PrismaClient;
+  const h = await setup([{ scopeType: "ORGANIZATION" }], undefined, new RlsPrismaPayoutLedgerReader(prisma));
+  try {
+    const list = await h.get("finance");
+    const detail = await h.get("finance", `/${payoutId}`);
+    assert.deepEqual([list.status, detail.status], [200, 200]);
+    assert.deepEqual([list.body.items[0].payoutId, detail.body.id], [payoutId, payoutId]);
+    assert.deepEqual([list.body.items[0].intentId, detail.body.intentId], [intentId, intentId]);
+    assert.equal(detail.body.calculation.yardPercentage, "80.000000");
+    frozenYardPercentage = "0.000000";
+    assert.equal((await h.get("finance", `/${payoutId}`)).body.calculation.yardPercentage, "0.000000");
+    frozenYardPercentage = null;
+    assert.equal((await h.get("finance", `/${payoutId}`)).body.calculation.yardPercentage, null);
   } finally { await h.close(); }
 });
 

@@ -14,6 +14,8 @@ export class PrismaPayoutSettlementRepository implements PayoutCreditStore {
         intent: { select: {
           currency: true, provider: true, payment_connection_id: true,
           payment_group_id: true, payment_group_connection_id: true,
+          payment_ledgers: { where: { operation: { startsWith: "charge:" } },
+            orderBy: { operation: "asc" }, select: { amount_cents: true } },
         } },
         allocations: { select: {
           id: true, kind: true, recipient_id: true, payment_account_ref: true, amount: true, status: true,
@@ -31,7 +33,8 @@ export class PrismaPayoutSettlementRepository implements PayoutCreditStore {
       return;
     }
     return {
-      grossCents: moneyToCents(charge.gross_amount.toFixed(2)),
+      // O esperado da baixa é o total cobrado no livro (serviço + margem + tarifa). Sem livro, o bruto do repasse.
+      grossCents: charge.intent.payment_ledgers?.[0]?.amount_cents ?? moneyToCents(charge.gross_amount.toFixed(2)),
       currency: intent.currency,
       provider: intent.provider,
       account,

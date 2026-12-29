@@ -63,8 +63,8 @@ test("T-01/T-02 F1 / T-20 · parcial não distribui, quitação concorrente e re
         tenant_id: tenantId, kind: "PLATFORM", display_name: "Plataforma interna", effective_from: at, status: "ACTIVE",
         created_by: actor.id, updated_by: actor.id,
       } });
-      await tx.payoutPlatformMarginRule.create({ data: {
-        tenant_id: tenantId, version: 1, percentage: "2.50", status: "ACTIVE", effective_from: at,
+      await tx.platformPayoutShareRate.create({ data: {
+        tenant_id: tenantId, version: 1, rate_percent: "2.50", status: "ACTIVE", effective_from: at,
         reason: "Margem interna do cenário", contract_approved_at: at, contract_approved_by: actor.id,
         created_by: actor.id, updated_by: actor.id,
       } });
@@ -73,6 +73,29 @@ test("T-01/T-02 F1 / T-20 · parcial não distribui, quitação concorrente e re
         gross_amount: "102.50", service_due_amount: 100, platform_margin_amount: "2.50", gateway_fee_amount: 0,
         tax_invoice_amount: 5, tax_municipal_amount: 2, distributable_base_amount: 93, yard_active: true,
       } });
+      // O livro da cobrança grava o TOTAL cobrado do pagador: serviço 100 + margem 2,50 + tarifa Pix 2,50 = 105,00.
+      await tx.billingProviderConfig.upsert({
+        where: { provider: "stripe" },
+        create: { provider: "stripe", kind: "payment", environment: "sandbox" },
+        update: {},
+      });
+      const tariffId = randomUUID();
+      await tx.$executeRaw`
+        INSERT INTO billing_provider_tariffs
+          (id, provider, currency, payment_method, card_region, installment_count, fixed_fee_cents, percentage_rate_micros, calculation_rule, effective_from)
+        VALUES (${tariffId}::uuid, 'stripe', 'BRL', 'pix', 'not_applicable', 0, 250, 0, 'gross_up_minimum_net_v1', ${at})`;
+      await tx.$executeRaw`
+        INSERT INTO impound_payment_ledgers (
+          id, tenant_id, yard_id, intent_id, operation, provider, external_reference, status, currency,
+          service_due_cents, platform_margin_rate_micros, platform_margin_cents, provider_fee_cents, amount_cents,
+          tariff_id, tariff_effective_from, tariff_payment_method, tariff_card_region, tariff_installment_count,
+          tariff_fixed_fee_cents, tariff_percentage_rate_micros, tariff_calculation_rule, charge_business_at, request_fingerprint, created_by
+        ) VALUES (
+          ${randomUUID()}::uuid, ${tenantId}::uuid, ${yard.id}::uuid, ${intent.id}::uuid, 'charge:pix', 'stripe', 'ledger-fixture', 'PENDING', 'BRL',
+          10000, 2500000, 250, 250, 10500,
+          ${tariffId}::uuid, ${at}, 'pix', 'not_applicable', 0,
+          250, 0, 'gross_up_minimum_net_v1', ${at}, ${"ab".repeat(32)}, ${actor.id}::uuid
+        )`;
       const part = { tenant_id: tenantId, process_id: process.id, intent_id: intent.id, charge_id: charge.id };
       const allocation = await tx.payoutAllocation.create({ data: {
         ...part, kind: "RESIDUAL", recipient_id: recipient.id, payment_account_ref: "fixture-account", amount: 7,
@@ -97,7 +120,7 @@ test("T-01/T-02 F1 / T-20 · parcial não distribui, quitação concorrente e re
       creditedCents: 700, creditedAt: at.toISOString(),
     };
     const payment = {
-      ...binding, channel: "NEW", state: "PAID", currency: "BRL", expectedCents: 10250,
+      ...binding, channel: "NEW", state: "PAID", currency: "BRL", expectedCents: 10500,
       accumulatedCents: 10500, confirmedAt: at.toISOString(), evidenceRef: "requery-fixture", recipientCredits: [credit],
     } as const;
     const notice: TrustedImpoundPayment = {
@@ -116,7 +139,7 @@ test("T-01/T-02 F1 / T-20 · parcial não distribui, quitação concorrente e re
       receipts: await tx.payoutObligationReceipt.count({ where: { tenant_id: tenantId } }),
     }));
     const external = await withTenantRls(db, tenantId, tx => new PrismaPayoutSettlementRepository(tx).readCharge(binding));
-    assert.equal(external?.grossCents, 10_250);
+    assert.equal(external?.grossCents, 10_500);
     assert.deepEqual(external?.allocations.map(({ id }) => id), [seeded.allocation.id]);
     const initial = await snapshot();
     const partial = await withTenantRls(db, tenantId, tx => recordConfirmedImpoundPayoutCredits(
@@ -136,6 +159,20 @@ test("T-01/T-02 F1 / T-20 · parcial não distribui, quitação concorrente e re
     ));
     assert.deepEqual(insufficient, { status: "REVIEW", reason: "UNVERIFIED_PAYMENT" });
     assert.deepEqual(await snapshot(), initial, "rótulo pago não substitui o total esperado");
+
+    // GRAVE-3: um centavo a menos continua acusado; um centavo a mais não desaloja o esperado do livro (105,00).
+    const oneCentShort = await withTenantRls(db, tenantId, tx => recordConfirmedImpoundPayoutCredits(
+      tx, { ...notice, paidCents: 10_499 }, binding,
+      { ...payment, accumulatedCents: 10_499 }, position, noLegacy,
+    ));
+    assert.deepEqual(oneCentShort, { status: "REVIEW", reason: "UNVERIFIED_PAYMENT" });
+    assert.deepEqual(await snapshot(), initial, "um centavo a menos continua sem baixa");
+    const oneCentLong = await withTenantRls(db, tenantId, tx => recordConfirmedImpoundPayoutCredits(
+      tx, { ...notice, paidCents: 10_501 }, binding,
+      { ...payment, expectedCents: 10_501, accumulatedCents: 10_501 }, position, noLegacy,
+    ));
+    assert.deepEqual(oneCentLong, { status: "REVIEW", reason: "CONFLICTING_EVIDENCE" });
+    assert.deepEqual(await snapshot(), initial, "um centavo a mais não confirma o esperado do livro");
 
     const refused = await withTenantRls(db, tenantId, tx => recordConfirmedImpoundPayoutCredits(
       tx, notice, binding, { ...payment, recipientCredits: [{ ...credit, accountRef: "incompatible" }] }, position, noLegacy,

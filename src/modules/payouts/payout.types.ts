@@ -38,6 +38,7 @@ export type PayoutRule = {
   readonly profileId?: string;
   readonly recipientId?: string;
   readonly percentage?: string;
+  readonly yardPercentage?: string;
   readonly status: PayoutRuleStatus;
   readonly version: number;
   readonly supersedesRuleId?: string;
@@ -61,6 +62,8 @@ export type PayoutRuleView = PayoutRule & {
   readonly priceSheetItemName?: string;
   readonly vehicleCategory?: string;
   readonly confirmedByName?: string;
+  /** Só nos rascunhos históricos: por que ainda não valem. Com regra em vigor no escopo, não podem ser confirmados. */
+  readonly pendingReason?: "awaiting_confirmation" | "active_rule_exists";
 };
 
 export type PayoutScope = {

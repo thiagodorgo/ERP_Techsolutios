@@ -184,7 +184,8 @@ export async function decidePayoutObligationReceipt(
       existing.yardId !== yardId ||
       existing.expectedCents !== expectedCents ||
       (payment.channel === "NEW" &&
-        (payment.currency !== existing.currency ||
+        (!isVerifiedPaid(payment, expectedCents) ||
+          payment.currency !== existing.currency ||
           payment.accumulatedCents !== existing.accumulatedCents ||
           payment.state !== existing.state ||
           Date.parse(payment.confirmedAt) !== Date.parse(existing.confirmedAt)))

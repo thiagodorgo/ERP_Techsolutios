@@ -23,7 +23,7 @@ const money = (expression: Prisma.Sql) => Prisma.sql`(COALESCE(${expression}, 0)
 function paidCharges(reach: PayoutLedgerReach, now: Date): Prisma.Sql {
   const yards = reach.yardIds === undefined ? Prisma.empty : Prisma.sql`AND c."yard_id"::text = ANY(${[...reach.yardIds]}::text[])`;
   return Prisma.sql`
-    SELECT c."id", c."yard_id", y."name" AS "yard_name", y."timezone", p."vehicle_plate", p."removal_document_number",
+    SELECT c."id", c."intent_id", c."yard_id", y."name" AS "yard_name", y."timezone", p."vehicle_plate", p."removal_document_number",
            c."service_due_amount", c."platform_margin_amount", c."gross_amount", c."gateway_fee_amount",
            c."tax_invoice_amount", c."tax_municipal_amount", c."distributable_base_amount",
            c."tax_invoice_amount" + c."tax_municipal_amount" AS "taxes", c."rule_accounts", c."rule_snapshot",
@@ -67,7 +67,7 @@ type PartRecord = {
   amount: string; status: string; reason: PayoutHoldReason | null;
 };
 type RowRecord = PartRecord & {
-  payout_id: string; vehicle_plate: string | null; removal_document_number: string | null; yard_id: string; yard_name: string; timezone: string;
+  payout_id: string; intent_id: string; vehicle_plate: string | null; removal_document_number: string | null; yard_id: string; yard_name: string; timezone: string;
   payment_method: string | null; settled_at: Date; paid_amount: string; gateway_fee: string; taxes: string; platform_margin: string;
 };
 
@@ -100,7 +100,7 @@ export class RlsPrismaPayoutLedgerReader implements PayoutLedgerReader {
         SELECT part."id", part."kind", part."status", part."reason", r."display_name" AS "recipient_name",
                COALESCE(part."rate", (paid."rule_accounts" -> part."recipient_id"::text ->> 'percentage')::numeric)::numeric(9,6)::text AS "percentage",
                ${money(Prisma.sql`part."amount"`)} AS "amount",
-               paid."id" AS "payout_id", paid."vehicle_plate", paid."removal_document_number", paid."yard_id", paid."yard_name", paid."timezone",
+               paid."id" AS "payout_id", paid."intent_id", paid."vehicle_plate", paid."removal_document_number", paid."yard_id", paid."yard_name", paid."timezone",
                paid."payment_method", paid."settled_at",
                ${money(Prisma.sql`paid."paid_amount"`)} AS "paid_amount", ${money(Prisma.sql`paid."gateway_fee_amount"`)} AS "gateway_fee",
                ${money(Prisma.sql`paid."taxes"`)} AS "taxes", ${money(Prisma.sql`paid."platform_margin_amount"`)} AS "platform_margin"
@@ -164,12 +164,13 @@ export class RlsPrismaPayoutLedgerReader implements PayoutLedgerReader {
   async find(reach: PayoutLedgerReach, payoutId: string): Promise<PayoutLedgerDetail | null> {
     return withTenantRls(this.client, reach.tenantId, async (tx) => {
       const [charge] = await tx.$queryRaw<ChargeRecord[]>(Prisma.sql`
-        SELECT paid."id", paid."vehicle_plate", paid."removal_document_number", paid."yard_id", paid."yard_name", paid."timezone",
+        SELECT paid."id", paid."intent_id", paid."vehicle_plate", paid."removal_document_number", paid."yard_id", paid."yard_name", paid."timezone",
                paid."payment_method", paid."settled_at", ${money(Prisma.sql`paid."paid_amount"`)} AS "paid_amount",
                ${money(Prisma.sql`paid."gross_amount"`)} AS "gross", ${money(Prisma.sql`paid."platform_margin_amount"`)} AS "platform_margin",
                ${money(Prisma.sql`paid."service_due_amount"`)} AS "service_due", ${money(Prisma.sql`paid."gateway_fee_amount"`)} AS "gateway_fee",
                ${money(Prisma.sql`paid."tax_invoice_amount"`)} AS "invoice_tax", ${money(Prisma.sql`paid."tax_municipal_amount"`)} AS "municipal_tax",
                ${money(Prisma.sql`paid."distributable_base_amount"`)} AS "distributable_base",
+               (paid."rule_snapshot" ->> 'yardPercentage')::numeric(9,6)::text AS "yard_percentage",
                ${money(Prisma.sql`paid."service_due_amount" - paid."gateway_fee_amount" - paid."taxes" - (
                  SELECT COALESCE(SUM(part."amount"), 0) FROM (${partsOf(reach.tenantId)}) part WHERE part."charge_id" = paid."id" AND ${OPEN_PART})`)} AS "organization_net"
         FROM (${paidCharges(reach, new Date(0))}) paid WHERE paid."id" = ${payoutId}::uuid`);
@@ -193,18 +194,18 @@ export class RlsPrismaPayoutLedgerReader implements PayoutLedgerReader {
 }
 
 type ChargeRecord = {
-  id: string; vehicle_plate: string | null; removal_document_number: string | null; yard_id: string; yard_name: string; timezone: string;
+  id: string; intent_id: string; vehicle_plate: string | null; removal_document_number: string | null; yard_id: string; yard_name: string; timezone: string;
   payment_method: string | null; settled_at: Date; paid_amount: string; gross: string; platform_margin: string; service_due: string; gateway_fee: string;
-  invoice_tax: string; municipal_tax: string; distributable_base: string; organization_net: string;
+  invoice_tax: string; municipal_tax: string; distributable_base: string; yard_percentage: string | null; organization_net: string;
 };
 
 function mapDetail(row: ChargeRecord, parts: readonly PayoutLedgerPart[]): PayoutLedgerDetail {
   return {
-    id: row.id, vehiclePlate: row.vehicle_plate, removalDocumentNumber: row.removal_document_number, yardId: row.yard_id, yardName: row.yard_name,
+    id: row.id, intentId: row.intent_id, vehiclePlate: row.vehicle_plate, removalDocumentNumber: row.removal_document_number, yardId: row.yard_id, yardName: row.yard_name,
     timezone: row.timezone, paymentMethod: row.payment_method, paidAt: row.settled_at, paidAmount: row.paid_amount,
     calculation: {
       gross: row.gross, platformMargin: row.platform_margin, serviceDue: row.service_due, gatewayFee: row.gateway_fee, invoiceTax: row.invoice_tax,
-      municipalTax: row.municipal_tax, distributableBase: row.distributable_base, organizationNet: row.organization_net,
+      municipalTax: row.municipal_tax, distributableBase: row.distributable_base, yardPercentage: row.yard_percentage, organizationNet: row.organization_net,
     },
     parts,
   };
@@ -212,7 +213,7 @@ function mapDetail(row: ChargeRecord, parts: readonly PayoutLedgerPart[]): Payou
 
 function mapRow(row: RowRecord): PayoutLedgerRow {
   return {
-    id: row.id, payoutId: row.payout_id, kind: row.kind, vehiclePlate: row.vehicle_plate, removalDocumentNumber: row.removal_document_number,
+    id: row.id, payoutId: row.payout_id, intentId: row.intent_id, kind: row.kind, vehiclePlate: row.vehicle_plate, removalDocumentNumber: row.removal_document_number,
     yardId: row.yard_id, yardName: row.yard_name, timezone: row.timezone, recipientName: row.recipient_name, paymentMethod: row.payment_method,
     paidAt: row.settled_at, paidAmount: row.paid_amount, gatewayFee: row.gateway_fee, taxes: row.taxes, platformMargin: row.platform_margin,
     percentage: row.percentage, amount: row.amount, status: statusOf(row.status), holdReason: row.reason,

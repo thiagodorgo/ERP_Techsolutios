@@ -58,7 +58,8 @@ type TaxProfileInput = Pick<FiscalTaxRule,
   "scopeType" | "economicGroupId" | "yardId" | "taxLevel" | "taxCode" | "ratePercent" | "regime" | "incidenceMunicipalityCode"
 > & { readonly source: string; readonly supersedesRuleId?: string };
 
-type TaxProfileWriter = {
+type TaxProfileRepository = {
+  listYardTaxProfile(tenantId: string, authorizedYardId: string, now: Date): Promise<readonly FiscalTaxRule[] | undefined>;
   createTaxProfileDraft(actor: FiscalActor, draft: FiscalTaxProfileDraft): Promise<FiscalTaxRule>;
 };
 
@@ -70,6 +71,7 @@ type DraftRuleFromProfileInput = {
 };
 
 type ActivateRuleInput = {
+  readonly yardPercentage?: string;
   readonly reason: string;
   readonly effectiveFrom?: string | Date;
   /** Regra vigente que a pessoa viu; `null` = nenhuma; ausente = não declarada. */
@@ -78,10 +80,26 @@ type ActivateRuleInput = {
 
 export class PayoutService {
   constructor(
-    private readonly repository: PayoutRepository & Partial<TaxProfileWriter>,
+    private readonly repository: PayoutRepository & Partial<TaxProfileRepository>,
     private readonly clock: () => Date = () => new Date(),
     private readonly scopes?: UserAccessScopeReader,
   ) {}
+
+  async listYardTaxProfile(actor: FiscalActor, yardId: string): Promise<readonly FiscalTaxRule[]> {
+    if (!actor.permissions.includes("payouts:read") || isPayoutPlatformIdentity(actor.roles)) {
+      throw new PayoutError(403, "forbidden", "A leitura de regras de repasse exige autorização da organização.");
+    }
+    const authorizedYardId = requiredUuid(yardId, "yardId");
+    if (!canAccessScopedResource(await this.actorReach(actor), { yardId: authorizedYardId })) {
+      throw notFound("not_found");
+    }
+    if (!this.repository.listYardTaxProfile) {
+      throw new PayoutError(503, "tax_profile_unavailable", "Leitura de perfil fiscal indisponível.");
+    }
+    const rules = await this.repository.listYardTaxProfile(actor.tenantId, authorizedYardId, this.clock());
+    if (!rules) throw notFound("not_found");
+    return rules;
+  }
 
   async createTaxProfileDraft(actor: FiscalActor, input: TaxProfileInput): Promise<FiscalTaxRule> {
     if (!actor.permissions.includes("payouts:manage_rules") || isPayoutPlatformIdentity(actor.roles)) {
@@ -323,12 +341,20 @@ export class PayoutService {
     } else {
       await this.assertRecipientEligible(actor.tenantId, draft.yardId, draft.recipientId);
     }
+    if (draft.profileId && input.yardPercentage === undefined) {
+      throw new PayoutError(422, "payout_yard_percentage_required", "Informe o percentual do pátio.", ["yardPercentage"]);
+    }
+    if (!draft.profileId && input.yardPercentage !== undefined) {
+      throw new PayoutError(422, "payout_yard_percentage_profile_only", "O percentual do pátio se aplica somente à regra por perfil.");
+    }
+    const yardPercentage = input.yardPercentage === undefined ? undefined : normalizePercentage(input.yardPercentage);
     const active = await this.repository.activateDraftRule({
       tenantId: actor.tenantId,
       draftRuleId: id,
       reason: requiredText(input.reason, "reason", 500),
       actorId: actor.userId,
       expectedActiveRuleId,
+      yardPercentage,
       now: () => {
         // A troca é contemporânea à confirmação e continua serializada pela trava existente.
         const now = this.clock();
@@ -347,6 +373,9 @@ export class PayoutService {
     const reason = requiredText(input.reason, "reason", 500);
     const activated = await this.repository.findRule(actor.tenantId, activatedRuleId(draftRuleId));
     if (!activated || activated.confirmedBy !== actor.userId || activated.reason !== reason) throw notFound("draft_rule_not_found");
+    if (input.yardPercentage !== undefined && normalizePercentage(input.yardPercentage) !== activated.yardPercentage) {
+      throw new PayoutError(409, "payout_yard_percentage_changed", "A regra já foi publicada com outro percentual.");
+    }
     if (activated.status === "ACTIVE") return activated;
     if (input.expectedActiveRuleId === undefined) throw notFound("draft_rule_not_found");
     throw new PayoutError(409, "payout_rule_superseded", "A regra entrou em vigor e depois foi trocada por outra.");
@@ -368,7 +397,12 @@ export class PayoutService {
   async listDraftRulesMissingVigency(actor: PayoutActor, rawYardId: string): Promise<PayoutRuleView[]> {
     const yardId = requiredUuid(rawYardId, "yardId");
     if (!canAccessScopedResource(await this.actorReach(actor), { yardId })) throw notFound("not_found");
-    return this.repository.describeRules(actor.tenantId, await this.repository.listDraftRulesMissingVigency(actor.tenantId, yardId));
+    const drafts = await this.repository.describeRules(actor.tenantId, await this.repository.listDraftRulesMissingVigency(actor.tenantId, yardId));
+    if (drafts.length === 0) return drafts;
+    const history = await this.repository.listRuleHistory(actor.tenantId, yardId);
+    const scopeOf = (rule: PayoutRule) => JSON.stringify([rule.scope, rule.yardPriceSheetId ?? null, rule.priceSheetItemId ?? null]);
+    const inForce = new Set(history.filter((rule) => rule.status === "ACTIVE").map(scopeOf));
+    return drafts.map((draft) => ({ ...draft, pendingReason: inForce.has(scopeOf(draft)) ? "active_rule_exists" : "awaiting_confirmation" }));
   }
 
   /** Todas as versões da regra do pátio (e dos itens dele), com quem confirmou e por quê. Só leitura. */

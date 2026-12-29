@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m05-04-payout-history-db.test.ts",
+  "destination": "postgres",
+  "reason": "A leitura do repasse antigo é SQL sobre o arquivo histórico; exige PostgreSQL real e papel sem bypass de RLS para provar a união das linhas e o recorte por organização e por pátio."
+}

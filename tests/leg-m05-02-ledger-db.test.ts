@@ -202,7 +202,7 @@ async function seedProfile(base: Base, eligiblePartners = 1) {
     });
     const rule = await tx.payoutRule.create({
       data: {
-        tenant_id: base.tenantId, yard_id: base.yardId, scope: "YARD", profile_id: profile.id,
+        tenant_id: base.tenantId, yard_id: base.yardId, scope: "YARD", profile_id: profile.id, yard_percentage: "100",
         status: "ACTIVE", version: 1, reason: "Fixture do livro", confirmed_at: effectiveFrom,
         confirmed_by: base.actorId, effective_from: effectiveFrom, created_by: base.actorId, updated_by: base.actorId,
       },
@@ -693,9 +693,10 @@ async function assertStoredMotorPlan(
 }
 
 function seedMargin(base: Base, percentage: string, approved = true) {
-  return admin.payoutPlatformMarginRule.create({ data: {
-    tenant_id: base.tenantId, version: approved ? 1 : 2, percentage, status: "ACTIVE",
-    effective_from: effectiveFrom, reason: "Margem do teste",
+  return admin.platformPayoutShareRate.create({ data: {
+    tenant_id: base.tenantId, version: approved ? 1 : 2, rate_percent: percentage,
+    status: approved ? "ACTIVE" : "DRAFT",
+    effective_from: approved ? effectiveFrom : null, reason: "Margem do teste",
     contract_approved_at: approved ? effectiveFrom : null, contract_approved_by: approved ? base.actorId : null,
     created_by: base.actorId, updated_by: base.actorId,
   } });
@@ -795,7 +796,7 @@ test("T-E7 · livro conserva os fatos após alteração de pátio, tributos, mar
     await tx.yard.update({ where: { id: base.yardId }, data: { active: false } });
     await tx.tenantPayoutSetting.update({ where: { id: base.tax.id }, data: { valid_to: ruleBusinessAt } });
     await tx.yardPayoutTaxSetting.update({ where: { id: yardTax.id }, data: { valid_to: ruleBusinessAt } });
-    await tx.payoutPlatformMarginRule.update({
+    await tx.platformPayoutShareRate.update({
       where: { tenant_id_id: { tenant_id: base.tenantId, id: margin.id } },
       data: { status: "ARCHIVED", effective_to: ruleBusinessAt },
     });

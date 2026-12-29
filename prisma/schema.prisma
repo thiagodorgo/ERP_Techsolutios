@@ -5461,6 +5461,7 @@ model PayoutRule {
   profile_id          String?             @db.Uuid
   recipient_id        String?             @db.Uuid
   percentage          Decimal?            @db.Decimal(9, 6)
+  yard_percentage     Decimal?            @db.Decimal(9, 6)
   status              String              @default("DRAFT")
   version             Int                 @default(0)
   supersedes_rule_id  String?             @db.Uuid
