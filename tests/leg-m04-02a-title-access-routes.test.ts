@@ -48,6 +48,40 @@ test("07c: criação e prévia de parcelas vinculam a ação à subtela Pagament
   });
 });
 
+test("T-07A-02: 07a exige simultaneamente ação e subtela financeira", async () => {
+  await withTitleApi(async ({ baseUrl, tenantA }) => {
+    const receivable = await createTitle(baseUrl, tenantA, "receivable");
+    const payable = await createTitle(baseUrl, tenantA, "payable");
+    const read = (id: string, permissions: readonly Permission[], screen?: string) =>
+      requestJson(baseUrl, `/api/v1/financial-titles/${id}`, {
+        headers: { ...permissionHeaders(tenantA, "legacy_finance", permissions), ...(screen ? { "x-screen-path": screen } : {}) },
+      });
+    const rec = "screen:finance.receivables";
+    const pay = "screen:finance.payables";
+    const action = "financial_titles:read";
+    assert.equal((await read(receivable, [action], "/finance?aba=rec")).status, 403);
+    assert.equal((await read(receivable, [rec], "/finance?aba=rec")).status, 403);
+    assert.equal((await read(receivable, [rec, action], "/finance?aba=rec")).status, 200);
+    assert.equal((await read(payable, [rec, action])).status, 403);
+    assert.equal((await read(payable, [rec, pay, action], "/finance?aba=rec")).status, 403);
+    assert.equal((await read(payable, [pay, action], "/finance?aba=pag")).status, 200);
+  });
+});
+
+test("T-07A-02: a baixa exige a tela do lado da conta", async () => {
+  await withTitleApi(async ({ baseUrl, tenantA }) => {
+    const payable = await createTitle(baseUrl, tenantA, "payable");
+    const accountId = await seedMemoryTitleAccount(tenantA.id);
+    const settle = (screen: Permission) => requestJson(baseUrl, `/api/v1/financial-titles/${payable}/pay`, {
+      method: "POST",
+      headers: permissionHeaders(tenantA, "legacy_finance", [screen, "financial_entries:create", "financial_titles:read"]),
+      body: { account_id: accountId, amount: 100, payment_method: "pix", occurred_at: "2027-03-10" },
+    });
+    assert.equal((await settle("screen:finance.receivables")).status, 403);
+    assert.equal((await settle("screen:finance.payables")).status, 201);
+  });
+});
+
 test("T-A1: DELETE exige financial_titles:delete; só com financial_titles:update devolve 403", async () => {
   await withTitleApi(async ({ baseUrl, tenantA }) => {
     const created = await createTitle(baseUrl, tenantA, "receivable");

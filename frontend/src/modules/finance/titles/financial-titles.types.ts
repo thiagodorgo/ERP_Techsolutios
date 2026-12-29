@@ -69,6 +69,7 @@ export type FinancialTitlesData = {
 };
 
 export type FinancialTitlesApiContext = {
+  readonly screenPath?: import("../../../services/api/client").FinanceScreenPath;
   readonly token?: string;
   readonly tenantId?: string;
   readonly branchId?: string;

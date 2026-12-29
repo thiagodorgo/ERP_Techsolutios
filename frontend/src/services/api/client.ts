@@ -258,6 +258,8 @@ async function readErrorEnvelope(response: Response): Promise<{
   return {};
 }
 
+export type FinanceScreenPath = "/finance?aba=rec" | "/finance?aba=pag";
+
 export type ApiReadOptions = {
   /** Cancela a leitura em voo (atualização periódica que perdeu a vez ou troca de organização). */
   signal?: AbortSignal;
@@ -268,6 +270,7 @@ export type ApiReadOptions = {
 };
 
 type RequestOptions = ApiReadOptions & {
+  readonly screenPath?: FinanceScreenPath;
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
   token?: string;
@@ -389,7 +392,9 @@ function buildAuthHeaders(options: RequestOptions, forceStoredToken = false): Re
   const token = forceStoredToken ? getStoredToken() : options.token ?? getStoredToken();
 
   if (token) headers.Authorization = `Bearer ${token}`;
-  if (typeof window !== "undefined" && window.location?.pathname) {
+  if (options.screenPath) {
+    headers["X-Screen-Path"] = options.screenPath;
+  } else if (typeof window !== "undefined" && window.location?.pathname !== "/finance" && window.location?.pathname) {
     headers["X-Screen-Path"] = window.location.pathname;
   }
 

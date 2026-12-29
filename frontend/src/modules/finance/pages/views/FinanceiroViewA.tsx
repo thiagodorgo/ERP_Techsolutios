@@ -66,6 +66,7 @@ export type FinanceiroViewModel = {
   readonly onState: (next: FinanceState) => void;
   readonly summary: FinancialSummary;
   readonly summaryLoading: boolean;
+  readonly summaryAllowed?: boolean;
   readonly accounts: FinanceListState<FinancialAccount>;
   readonly balances: Readonly<Record<string, FinancialAccountBalance | null>>;
   readonly receivables: FinanceTitleListState;
@@ -334,6 +335,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
             onClick={() => go({ tab: "ext", target: competencia ? `mes:${competencia}:out` : null, accountId: null })}
             ariaLabel={`Saídas em ${mes}: ${formatBRL(summary.settledThisMonth.outflow)} — ver as saídas do mês`}
           />
+          {access.readReceivables ? (
           <KpiStatCard
             icon={AlertTriangle}
             iconColor="#DC2626"
@@ -346,6 +348,8 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
             onClick={() => go({ tab: "rec", target: "venc" })}
             ariaLabel={`A receber vencido: ${formatBRL(summary.receivable.overdueAmount)} — filtrar os títulos vencidos`}
           />
+          ) : null}
+          {access.readPayables ? (
           <KpiStatCard
             icon={Clock}
             iconColor="#B45309"
@@ -358,6 +362,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
             onClick={() => go({ tab: "pag", target: "venc" })}
             ariaLabel={`A pagar vencido: ${formatBRL(summary.payable.overdueAmount)} — filtrar os títulos vencidos`}
           />
+          ) : null}
           <KpiStatCard
             icon={CheckCircle2}
             iconColor="#2563EB"
@@ -464,8 +469,8 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
   const openRec = model.receivables.items.filter(isOpenTitle);
   const openPag = model.payables.items.filter(isOpenTitle);
   const tabs: readonly { readonly id: FinanceTab; readonly label: string; readonly count: number | null }[] = [
-    { id: "rec", label: "A receber", count: access.readTitles && !model.receivables.failed && !model.summaryLoading ? summary.receivable.openCount : null },
-    { id: "pag", label: "A pagar", count: access.readTitles && !model.payables.failed && !model.summaryLoading ? summary.payable.openCount : null },
+    { id: "rec", label: "A receber", count: access.readReceivables && !model.receivables.failed && !model.summaryLoading && model.summaryAllowed !== false ? summary.receivable.openCount : null },
+    { id: "pag", label: "A pagar", count: access.readPayables && !model.payables.failed && !model.summaryLoading && model.summaryAllowed !== false ? summary.payable.openCount : null },
     { id: "ext", label: "Contas e extrato", count: null },
     { id: "conc", label: "Conciliação", count: pendingCount },
   ];
@@ -523,7 +528,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
       const count = (target: string) => openBase.filter((title) => titleMatchesTarget(title, target, todayIso)).length;
       const complete = list.items.length >= list.total;
       // Com filtro de classificação o total da organização não vale para esta lista: conta só o que foi carregado.
-      const overdueCount = model.titleFilterActive ? (complete ? count("venc") : null) : model.summaryLoading ? null : receivable ? summary.receivable.overdueCount : summary.payable.overdueCount;
+      const overdueCount = model.titleFilterActive ? (complete ? count("venc") : null) : (model.summaryLoading || model.summaryAllowed === false) ? null : receivable ? summary.receivable.overdueCount : summary.payable.overdueCount;
       intro = (
         <>
           <div className="pat-os-toolbar">
@@ -832,9 +837,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
           )}
         </div>
       ) : null}
-      {kpis}
-      {faixa}
-      {meios}
+      {model.summaryAllowed !== false ? <>{kpis}{faixa}{meios}</> : null}
       <div className="pat-table">
         <div className="pat-table__topbar">
           <div className="pat-os-tabs" role="tablist" aria-label="Seções do Financeiro">

@@ -127,6 +127,9 @@ function hasPermission(
       && permissions.has("users.read")
     );
   }
+  if ((item.id === "finance.receivables" || item.id === "finance.payables")
+      && actorRoles.some((role) => role.startsWith("legacy_"))
+      && !permissions.has(`screen:${item.id}`)) return false;
   const hasPower = item.requiredPermissions.length === 0 || item.requiredPermissions.some((permission) => permissions.has(permission));
   const hasScreen = !item.requiredScreenPermissions?.length
     || item.requiredScreenPermissions.some((permission) => permissions.has(permission));

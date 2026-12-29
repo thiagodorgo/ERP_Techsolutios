@@ -165,7 +165,7 @@ export function buildFinancialTitleListInput(actor: FinancialTitleActorContext, 
   // lados que o ator pode (itens E total). Quem tem a chave geral continua vendo os dois.
   const directions = allowedTitleDirections(actor, "read");
   const requestedDirection = parseFilterToken(query.direction);
-  if (requestedDirection !== undefined && !(directions as readonly string[]).includes(requestedDirection)) {
+  if (actor.screenedDirections?.length === 0 || (requestedDirection !== undefined && !(directions as readonly string[]).includes(requestedDirection))) {
     throw directionForbiddenError();
   }
   const includeDeleted = readOptionalBoolean(query.include_deleted ?? query.includeDeleted, "includeDeleted") ?? false;

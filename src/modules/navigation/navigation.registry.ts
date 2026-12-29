@@ -1682,7 +1682,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "finance",
     order: 450,
     status: "implemented",
-    requiredPermissions: [],
+    requiredPermissions: ["financial_titles:read", "financial_receivables:read"],
     requiredModules: ["finance"],
     tenantOnly: true,
     relatedEndpoints: [
@@ -1701,7 +1701,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "finance",
     order: 455,
     status: "implemented",
-    requiredPermissions: [],
+    requiredPermissions: ["financial_titles:read", "financial_payables:read"],
     requiredModules: ["finance"],
     tenantOnly: true,
     relatedEndpoints: [

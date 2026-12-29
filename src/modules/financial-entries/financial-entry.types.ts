@@ -1,4 +1,5 @@
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
+import type { FinancialTitleDirection } from "../financial-titles/financial-title.types.js";
 
 // Ω4-4 — Lançamento de caixa (Caixa/Extrato) e LIQUIDAÇÃO de título. direction ∈ {in,out},
 // payment_method ∈ {cash,pix,boleto,card,transfer,check}, currency = moeda da conta (BRL no v1) — todos
@@ -27,6 +28,7 @@ export type FinancialEntryActorContext = {
   readonly roles: readonly Role[];
   readonly permissions: readonly Permission[];
   readonly deniedPermissions?: readonly Permission[];
+  readonly screenedDirections?: readonly FinancialTitleDirection[];
 };
 
 export type FinancialEntry = {

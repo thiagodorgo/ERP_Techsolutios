@@ -991,7 +991,7 @@ export function App() {
               element={
                 // Dashboard financeiro: gate REAL do backend (o /financial-summary exige financial_entries:read).
                 // finance:read fica como fallback de compat (permissão só-de-UI/demo; era órfã p/ não-admins).
-                <PermissionGuard permissions={["financial_entries:read", "finance:read"]}>
+                <PermissionGuard permissions={["financial_entries:read", "finance:read", "financial_titles:read", "financial_receivables:read", "financial_payables:read"]}>
                   <FinanceiroPage />
                 </PermissionGuard>
               }

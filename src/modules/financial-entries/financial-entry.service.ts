@@ -1210,7 +1210,7 @@ export class FinancialEntryService {
     titleId: string,
     requestedYardId: string | undefined,
   ): Promise<string | undefined> {
-    if (this.extras.yardAccess === undefined) return undefined;
+    if (this.extras.yardAccess === undefined && actor.screenedDirections === undefined) return undefined;
     // B-SEG-FINANCEIRO-PATIO (F2) — o alcance é do próprio título: `get` responde 404 fora dele, e título sem pátio só é de
     // quem vê a organização inteira. Aqui sobra comparar com o pátio pedido.
     const title = await (await this.resolveTitleService()).get(this.toTitleActor(actor), titleId);
@@ -1342,6 +1342,7 @@ export class FinancialEntryService {
       roles: actor.roles,
       permissions: actor.permissions,
       deniedPermissions: actor.deniedPermissions,
+      screenedDirections: actor.screenedDirections,
     };
   }
 }

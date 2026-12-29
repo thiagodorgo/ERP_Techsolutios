@@ -1,3 +1,4 @@
+import { FINANCE_TITLE_SCREENS, hasFinanceTitleScreen } from "../modules/finance/screen-access";
 import { BILLING_REPORT_NAVIGATION, NOTICE_EDICT_NAVIGATION, STOCK_CUSTODY_NAVIGATION, isReportNavigationVisible, reportNavigationItem, type ReportNavigationSession } from "../modules/navigation/report-navigation.access";
 import {
   KeyRound,
@@ -439,6 +440,12 @@ export function buildSidebarNav(
   const otherReports = [ESTOQUE_CUSTODIA, FATURAMENTO, EDITAL_NOTIFICACAO].filter((item) => !reportPathsInRole.has(item.path));
   const groups = [...roleGroups, { label: G_RELATORIOS.label, items: otherReports }];
   const isVisible = (item: NavItem) => {
+    const titleSide = item.path === COBRANCAS.path ? "receivable" : item.path === PAGAMENTOS.path ? "payable" : undefined;
+    if (titleSide && reportSession) {
+      const permissions = reportSession.permissions;
+      if (!hasFinanceTitleScreen(permissions, reportSession.backendRoles, titleSide)) return false;
+      if (!permissions.includes("financial_titles:read") && !permissions.includes(FINANCE_TITLE_SCREENS[titleSide].read)) return false;
+    }
     const report = reportNavigationItem(item.path);
     return MVP_NAV_PATHS.has(item.path) && (report
       ? isReportNavigationVisible(reportSession, report)

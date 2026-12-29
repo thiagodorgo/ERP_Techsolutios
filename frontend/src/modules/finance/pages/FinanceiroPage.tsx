@@ -15,6 +15,7 @@ import { getFinancialAccountBalance } from "../accounts/financial-accounts.servi
 import type { FinancialAccountBalance } from "../accounts/financial-accounts.types";
 import { useFinancialAccounts } from "../accounts/useFinancialAccounts";
 import { useFinancialSummary } from "../dashboard/useFinancialSummary";
+import { FINANCE_TITLE_SCREENS, hasFinanceTitleScreen } from "../screen-access";
 import { useFinancialCategories } from "../classifications/useFinancialCategories";
 import { BaixaForm } from "../entries/components/BaixaForm";
 import { ConciliarForm } from "../entries/components/ConciliarForm";
@@ -93,15 +94,18 @@ function FinanceiroTabs() {
   const navigate = useNavigate();
   const { session } = useAuth();
   const { can, permissions } = usePermissions();
-  const { appearance } = useScreenAppearance("financeiro");
+  const { appearance: preferredAppearance } = useScreenAppearance("financeiro");
   const [expensesOpen, setExpensesOpen] = useState(false);
   const canOpenExpenses = can("expense_policy:read") || can("expense_report:read") || can("expense_report:read_own") || can("expense_report:create");
   const state = readFinanceState(location.search);
 
   const canReadTitle = (direction: FinancialTitle["direction"]) =>
     can("financial_titles:read") || can(direction === "receivable" ? "financial_receivables:read" : "financial_payables:read");
-  let readReceivables = canReadTitle("receivable");
-  let readPayables = canReadTitle("payable");
+  const legacy = session?.user.backendRoles?.some((role) => role.startsWith("legacy_")) ?? false;
+  const canAccessReceivables = hasFinanceTitleScreen(permissions, session?.user.backendRoles, "receivable");
+  const canAccessPayables = hasFinanceTitleScreen(permissions, session?.user.backendRoles, "payable");
+  let readReceivables = canAccessReceivables && canReadTitle("receivable");
+  let readPayables = canAccessPayables && canReadTitle("payable");
   const access = {
     ...financeReadAccess(can),
     readTitles: readReceivables || readPayables,
@@ -122,7 +126,10 @@ function FinanceiroTabs() {
     deleteTitle: can("financial_titles:delete"),
   };
 
-  const summary = useFinancialSummary();
+  // As vistas de conta e conciliação pressupõem acesso a lançamentos. A lista A atende o recorte só de títulos.
+  const appearance = access.readTitles && !access.readEntries ? "A" : preferredAppearance;
+  const summaryAllowed = access.readEntries && (!legacy || can("screen:finance.dashboard"));
+  const summary = useFinancialSummary(summaryAllowed);
   const canOpenStatement = canOpenFinanceStatement(appearance, access);
   const accounts = useFinancialAccounts({
     enabled: access.readAccounts,
@@ -139,8 +146,14 @@ function FinanceiroTabs() {
     withoutCostCenter: state.withoutCostCenter,
   };
   const titleFilterActive = Boolean(titleFilters.costCenterId || titleFilters.originCategoryId || titleFilters.withoutCostCenter);
-  const receivables = useFinancialTitles("receivable", { focusTitleId: state.tab === "rec" ? focusTitleId : null, filters: titleFilters });
-  const payables = useFinancialTitles("payable", { focusTitleId: state.tab === "pag" ? focusTitleId : null, filters: titleFilters });
+  const receivables = useFinancialTitles("receivable", {
+    enabled: readReceivables, screenPath: FINANCE_TITLE_SCREENS.receivable.path,
+    focusTitleId: state.tab === "rec" ? focusTitleId : null, filters: titleFilters,
+  });
+  const payables = useFinancialTitles("payable", {
+    enabled: readPayables, screenPath: FINANCE_TITLE_SCREENS.payable.path,
+    focusTitleId: state.tab === "pag" ? focusTitleId : null, filters: titleFilters,
+  });
   // Lista carregando não é recusa: a tela mostra a carga. Quem espera a resposta para liberar a baixa é o `batchAccess`.
   readReceivables = readReceivables && !receivables.directionForbidden;
   readPayables = readPayables && !payables.directionForbidden;
@@ -155,7 +168,7 @@ function FinanceiroTabs() {
     },
   };
   const canOpenSettlementBatch = BATCH_SIDES.some((side) => canOpenBatch(batchAccess, side));
-  const canCreatePayable = can("financial_titles:create") || can("financial_payables:create");
+  const canCreatePayable = canAccessPayables && (can("financial_titles:create") || can("financial_payables:create"));
   // A escrita segue a chave geral ou a do lado do título (a mesma regra da rota); quem decide é o servidor.
   const canClassify = (direction: FinancialTitle["direction"]) =>
     can("financial_titles:update") || can(direction === "receivable" ? "financial_receivables:update" : "financial_payables:update");
@@ -250,6 +263,7 @@ function FinanceiroTabs() {
 
   const actions = useFinanceActions(accounts.context);
   const [payTitle, setPayTitle] = useState<FinancialTitle | null>(null);
+  const paymentActions = useFinanceActions(payTitle?.direction === "payable" ? payables.context : receivables.context);
   const [payInitialAccountId, setPayInitialAccountId] = useState<string | null>(null);
   const [reconcileOp, setReconcileOp] = useState<{ readonly entry: FinancialEntry; readonly done: (() => void) | null; readonly inline: boolean } | null>(null);
   const [newAccountOpen, setNewAccountOpen] = useState(false);
@@ -404,7 +418,7 @@ function FinanceiroTabs() {
       initialAccountId={payInitialAccountId}
       canUnlinkCheque={access.unlinkCheque}
       canCancelCheque={access.cancelCheque}
-      actions={actions}
+      actions={paymentActions}
       history={historyCategories}
       onDone={() => void refreshAll(true)}
       onClose={closePay}
@@ -452,12 +466,12 @@ function FinanceiroTabs() {
   }
   const classificationPanel = (title: FinancialTitle) => (
     <>
-      <TitleHistory key={`historico:${title.id}`} title={title} context={receivables.context} message={entryMessage?.entryId === `title:${title.id}` ? entryMessage.text : null} />
+      <TitleHistory key={`historico:${title.id}`} title={title} context={title.direction === "payable" ? payables.context : receivables.context} message={entryMessage?.entryId === `title:${title.id}` ? entryMessage.text : null} />
       {canClassify(title.direction) ? (
         <TitleClassification
           key={title.id}
           title={title}
-          context={receivables.context}
+          context={title.direction === "payable" ? payables.context : receivables.context}
           options={classificationOptions}
           onSaved={() => void Promise.all([refreshReceivables(true), refreshPayables(true)])}
         />
@@ -482,6 +496,7 @@ function FinanceiroTabs() {
     state: viewState,
     onState,
     summary: summaryView.value,
+    summaryAllowed,
     summaryLoading: summary.loading && !summaryView.stale,
     accounts: { items: accounts.items, loading: accounts.loading, failed: accountsFailed, total: accounts.pagination.total },
     balances: { ...inactiveBalances, ...accounts.balances },
@@ -587,7 +602,7 @@ function FinanceiroTabs() {
       {newPayableOpen ? (
         <NovoTituloModal
           key={JSON.stringify([accounts.context.tenantId, session?.user.id])}
-          context={accounts.context}
+          context={payables.context}
           personId={session?.user.id}
           accounts={accounts.items}
           options={classificationOptions}

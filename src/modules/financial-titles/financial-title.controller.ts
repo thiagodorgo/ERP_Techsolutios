@@ -12,6 +12,7 @@ import {
   toFinancialTitleListDto,
   toPartyBridgeDto,
 } from "./financial-title.dto.js";
+import { titleScreenDirections } from "./financial-title.access.js";
 import type { FinancialTitle } from "./financial-title.types.js";
 import type { FinancialTitleService } from "./financial-title.service.js";
 import { parseOptionalClientActionId } from "./financial-title.validators.js";
@@ -204,6 +205,8 @@ export class FinancialTitleController {
     const context = requireTenantContext(request);
     // B-LEG-M04-02a (§3.1) — o ator leva as negações vigentes para a regra por lado do serviço.
     const actor = { ...context, deniedPermissions: readDeniedPermissions(context) };
-    return [await this.resolveService(), actor] as const;
+    const screenedDirections = titleScreenDirections(actor, request.get("X-Screen-Path"),
+      request.method === "GET" || (request.method === "POST" && request.route?.path !== "/financial-titles/:financialTitleId/classification"));
+    return [await this.resolveService(), { ...actor, screenedDirections }] as const;
   }
 }

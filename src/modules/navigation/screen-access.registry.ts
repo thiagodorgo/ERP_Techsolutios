@@ -246,6 +246,10 @@ const screensByRouteTemplate = new Map<string, readonly ScreenAccessEntry[]>();
 export function screenMatchesPath(screen: ScreenAccessEntry, path: string): boolean {
   const patternSegments = normalizePath(screen.path).split("/").filter(Boolean);
   const pathSegments = normalizePath(path).split("/").filter(Boolean);
+  if (screen.path.startsWith("/finance?aba=")) {
+    const tabs = new URLSearchParams(path.split("?")[1]).getAll("aba");
+    if (tabs.length !== 1 || tabs[0] !== screen.path.split("=")[1]) return false;
+  }
   return patternSegments.length === pathSegments.length && patternSegments.every(
     (segment, index) => segment.startsWith(":") || segment === pathSegments[index],
   );
