@@ -115,7 +115,7 @@ if (!databaseUrl) {
     const profile = await admin.operatorProfile.create({
       data: { tenant_id: tenantId, user_id: driver.id, full_name: "Condutor de teste" },
     });
-    return { tenantId, vehicle, author, driver, profile };
+    return { tenantId, vehicle, author, driver, profile, seedActor };
   }
 
   function call(actor: Actor, path: string, method = "GET", body?: unknown) {
@@ -174,7 +174,12 @@ if (!databaseUrl) {
   });
 
   test("T-F4-MULTA-db — conta do órgão e recuperação separada, com rollback após tentativa de lançar a conta", async () => {
-    const { tenantId, vehicle, author, driver, profile } = await seedTenant();
+    const { tenantId, vehicle, author, driver, profile, seedActor } = await seedTenant();
+    const statementRead = ["professional_statements:read", "screen:fleet.statement", "screen:fleet.statementDetail"] as const;
+    const statementReader = await seedActor("Leitor do extrato", statementRead);
+    const fineReader = await seedActor("Leitor de multas", [...statementRead, "fines:read", "screen:fleet.fines"]);
+    await concederOrganizacao(admin, tenantId, statementReader.userId);
+    await concederOrganizacao(admin, tenantId, fineReader.userId);
     const input = {
       vehicle_id: vehicle.id, orgao: "Órgão de teste", valor: 132.51, pontos: 0,
       data_infracao: "2026-11-08T13:00:00Z", prazo_pagamento: "2026-12-08T13:00:00Z",
@@ -199,6 +204,18 @@ if (!databaseUrl) {
       const statement = await admin.professionalStatementEntry.findMany({ where: source });
       assert.deepEqual(statement.map((entry) => [entry.amount.toFixed(2), entry.direction]),
         body === withRecovery ? [["132.51", "debit"]] : []);
+      if (body === withRecovery) {
+        const groupPath = `/professional-statements/${statement[0]!.group_id}`;
+        const { items } = await json(200, call(statementReader, `/professional-statements?operatorProfileId=${profile.id}`));
+        assert.deepEqual(items.map(({ description, amount }: { description: string; amount: number }) =>
+          [description, amount]), [["Multa", 132.51]]);
+        const { data: limited } = await json(200, call(statementReader, groupPath));
+        const { data: complete } = await json(200, call(fineReader, groupPath));
+        assert.equal(limited.description, "Multa");
+        assert.equal(limited.installments[0]?.description, "Multa");
+        assert.equal(limited.totalAmount, complete.totalAmount);
+        assert.match(complete.description, /TESTE-2/);
+      }
 
       await json(200, call(author, `/fines/${fine.id}`, "PATCH", { orgao: "Órgão corrigido", prazo_pagamento: "2026-12-09T13:00:00Z" }));
       const corrected = await admin.financialTitle.findFirstOrThrow({ where: source });
