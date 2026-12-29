@@ -907,6 +907,7 @@
  "POST /api/v1/provider-connections/:connectionId/activate": "NUCLEO",
  "POST /api/v1/provider-connections/:connectionId/default": "NUCLEO",
  "POST /api/v1/provider-connections/:connectionId/retire": "NUCLEO",
+ "POST /api/v1/provider-connections/:connectionId/webhook-key": "NUCLEO",
  "POST /api/v1/provider-vehicles": "{patios}",
  "POST /api/v1/purchase-orders": "{vehicles}",
  "POST /api/v1/purchase-orders/:purchaseOrderId/approve": "{vehicles}",
