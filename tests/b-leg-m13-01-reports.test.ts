@@ -13,7 +13,7 @@ import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.
 import { buildReportExport, registerQueriedFinancialSpec } from "../src/modules/reports/report.export.js";
 import { ExportJobStore, type ExportExecutor } from "../src/modules/reports/report.export-jobs.js";
 import { InMemoryReportRepository } from "../src/modules/reports/report.repository.js";
-import { buildFinancialReportSpec, ReportService, resetReportRuntimeForTests, getMemoryReportRepositoryForTests } from "../src/modules/reports/report.service.js";
+import { buildFinancialReportSpec, ReportService, SYNC_EXPORT_LIMIT, resetReportRuntimeForTests, getMemoryReportRepositoryForTests } from "../src/modules/reports/report.service.js";
 import { FINANCIAL_VIEW_PROFILES, type FinancialReportFilters, type FinancialReportRow, type ReportActor } from "../src/modules/reports/report.types.js";
 import { ReportError } from "../src/modules/reports/report.types.js";
 import { parseFinancialReportFilters } from "../src/modules/reports/report.validators.js";
@@ -332,7 +332,7 @@ function close(server: Server): Promise<void> {
 
 test("07c: exportação em fila exige a mesma permissão pessoal ao baixar", async () => {
   const repository = new InMemoryReportRepository();
-  repository.setRows(TENANT_A, Array.from({ length: 2_001 }, (_, index) => row(String(index), "10.25")));
+  repository.setRows(TENANT_A, Array.from({ length: SYNC_EXPORT_LIMIT + 1 }, (_, index) => row(String(index), "10.25")));
   const executor = new ManualExecutor();
   const service = new ReportService(repository, undefined, undefined, executor);
   const personal: ReportActor = { ...actor, permissions: [...actor.permissions, "parties:read_personal"] };
