@@ -142,7 +142,14 @@ export function createImpoundPaymentRequery(deps: RequeryDeps): ImpoundPaymentRe
     if (received.kind !== "created" && received.kind !== "replay") return pending;
 
     const receipt = await deps.events.find(stripe, event.eventId);
-    if (!receipt || receipt.externalResourceId !== id) return pending;
+    if (!receipt) return pending;
+    const resourceIdOnReceipt = receipt.externalResourceId;
+    // A webhook can precede recovery and identify the same Checkout capture by PaymentIntent.
+    if (resourceIdOnReceipt !== id && !(id.startsWith("cs_") && charge.raw.id === id &&
+      charge.raw.providerSessionId === id && resourceIdOnReceipt === event.providerIntentId &&
+      charge.raw.providerIntentId === resourceIdOnReceipt && resourceIdOnReceipt?.startsWith("pi_") &&
+      receipt.externalReference === externalReference &&
+      (!receipt.resolvedTenantId || receipt.resolvedTenantId === intent.tenantId))) return pending;
     let applied = receipt.status === "processed" && receipt.resolvedTenantId === intent.tenantId;
     const impoundPayments = deps.composeSettlement(scopedRunner(deps.runner, intent, target, assertYard), () => { applied = true; });
     try {
@@ -151,10 +158,10 @@ export function createImpoundPaymentRequery(deps: RequeryDeps): ImpoundPaymentRe
         patioPorts: { [stripe]: {
           ...provider,
           async getCharge(resource, context) {
-            if (resource !== id || context?.externalReference !== externalReference || context.externalEventId !== event.eventId) {
+            if (resource !== resourceIdOnReceipt || context?.externalReference !== externalReference || context.externalEventId !== event.eventId) {
               throw new Error("Requery received an unrelated reconciliation request.");
             }
-            return charge;
+            return resource === id ? charge : { ...charge, raw: { ...charge.raw, id: resource } };
           },
         } },
         resolveImpoundPaymentReference: resolveReference,
