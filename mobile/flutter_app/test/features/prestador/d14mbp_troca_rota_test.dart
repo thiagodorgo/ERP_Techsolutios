@@ -230,6 +230,52 @@ void main() {
       'Diagnóstico válido',
     );
   });
+  testWidgets(
+    'roteador redireciona materiais para o detalhe sem leitura de OS',
+    (t) async {
+      const semLeitura = BootstrapSession(
+        activeTenant: TenantContext(
+          tenantId: _tenant,
+          displayName: 'Tenant D14',
+        ),
+        enabledModules: [],
+        permissions: PermissionSet({}),
+      );
+      final container = await _montarRoteador(
+        t,
+        _repo(),
+        '/work-orders/$_wo/materiais',
+        session: semLeitura,
+      );
+      expect(gateRoute(container), '/work-orders/$_wo');
+      expect(find.text('Acesso não permitido'), findsOneWidget);
+      expect(find.byType(MateriaisUsadosScreen), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'retenção de materiais segue a ação Diagnóstico e peças do detalhe',
+    (t) async {
+      const apenasLeitura = BootstrapSession(
+        activeTenant: TenantContext(
+          tenantId: _tenant,
+          displayName: 'Tenant D14',
+        ),
+        enabledModules: [],
+        permissions: PermissionSet({'work_orders:read'}),
+      );
+      final container = await _montarRoteador(
+        t,
+        _repo(),
+        '/work-orders/$_wo/materiais',
+        session: apenasLeitura,
+      );
+      expect(gateRoute(container), '/work-orders/$_wo');
+      expect(find.text('Acesso não permitido'), findsNothing);
+      expect(find.byType(MateriaisUsadosScreen), findsNothing);
+    },
+  );
+
   group('d14mbp · troca de rota', () {
     testWidgets(
       'as rotas /service, /technician-stock e /materiais abrem as telas novas',

@@ -7,8 +7,10 @@ import 'package:go_router/go_router.dart';
 import '../core/auth/auth_notifier.dart';
 import '../core/auth/session_renewal.dart';
 import '../core/bootstrap/app_entry_provider.dart';
+import '../core/bootstrap/bootstrap_repository.dart';
 import '../core/config/app_config.dart';
 import '../core/location/location_gate.dart';
+import '../core/permissions/permission_resolver.dart';
 import '../core/diagnostics/diagnostics_screen.dart';
 import '../features/auth/change_password_screen.dart';
 import '../features/auth/login_screen.dart';
@@ -44,9 +46,11 @@ import '../features/checklists/ui/yard_processes_screen.dart';
 import '../features/location/ui/location_consent_screen.dart';
 import '../features/location/ui/location_gate_screen.dart';
 import '../features/notifications/ui/notifications_screen.dart';
+import '../features/prestador/domain/prestador_flow.dart';
 import '../features/prestador/ui/estoque_tecnico_screen.dart';
 import '../features/prestador/ui/materiais_usados_screen.dart';
 import '../features/prestador/ui/prestador_atendimento_screen.dart';
+import '../features/work_orders/data/work_order_repository.dart';
 import '../features/work_orders/ui/field_dispatch_decision_screen.dart';
 import '../features/work_orders/ui/new_work_order_screen.dart';
 import '../features/work_orders/ui/work_order_approval_request_screen.dart';
@@ -353,6 +357,27 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/work-orders/:workOrderId/materiais',
+        redirect: (context, state) async {
+          final id = state.pathParameters['workOrderId']!;
+          final detail = '/work-orders/$id';
+          final result = await AsyncValue.guard(
+            () => ref.read(bootstrapSessionProvider.future),
+          );
+          final permissions = result.value?.permissions;
+          const resolver = PermissionResolver();
+          // Mesmas chaves usadas no detalhe e na ação Diagnóstico e peças.
+          if (permissions == null ||
+              !resolver.has(permissions, 'work_orders:read') ||
+              !resolver.has(permissions, 'work_orders:status')) {
+            return detail;
+          }
+          final orders = ref.read(workOrderRepositoryProvider);
+          await orders.load();
+          final order = orders.findById(id);
+          return order != null && showsProviderServiceDoor(order)
+              ? null
+              : detail;
+        },
         builder: (context, state) => MateriaisUsadosScreen(
           workOrderId: state.pathParameters['workOrderId']!,
         ),
