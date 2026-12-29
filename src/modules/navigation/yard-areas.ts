@@ -440,6 +440,8 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /impound-processes/:processId/yard-transfers/:transferId/receive",
     "POST /impound-processes/:processId/yard-transfers/:transferId/cancel",
   ]),
+  { method: "GET", pattern: "/impound-processes/spot-options", area: "processos", class: "SEPARA",
+    owner: null, reach: ["impound:allocate"], evidence: "tests/b-fecha-recepcao-acesso.test.ts" },
   { method: "GET", pattern: "/impound-processes/:processId/reception-documents", area: "processos", class: "SEPARA",
     owner: null, reach: ["impound:read"], evidence: "tests/b-app-ponta-f6-documentos-recepcao-db.test.ts" },
   { method: "POST", pattern: "/impound-processes/:processId/reception-documents/confirm", area: "processos", class: "SEPARA",

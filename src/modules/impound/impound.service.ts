@@ -93,6 +93,7 @@ import { runEntryCorrection, type EntryCorrectionFacts } from "./impound-entry-c
 import {
   createDefaultEntryOptionReaders,
   loadEntryOptions,
+  loadSpotOptions,
   type EntryChargeSuggestion,
   type EntryOptionReaders,
   type EntryOptions,
@@ -898,6 +899,11 @@ export class ImpoundService {
   async listEntryOptions(actor: ImpoundActorContext): Promise<EntryOptions> {
     const scope = await this.resolveScope(actor);
     return loadEntryOptions(actor.tenantId, scope, this.entryOptionReaders ?? (await createDefaultEntryOptionReaders()));
+  }
+
+  async listSpotOptions(actor: ImpoundActorContext, query: RawRecord) {
+    const yardId = parseOptionalUuid(query.yard_id, "yardId");
+    return loadSpotOptions(actor.tenantId, await this.resolveScope(actor), yardId);
   }
 
   // B-FECHA-RECEPCAO-TELA F0 — a MESMA conta da prévia, sem quantia nenhuma, para quem não vê preço. O recorte é mais

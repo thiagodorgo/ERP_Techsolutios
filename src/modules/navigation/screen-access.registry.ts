@@ -189,6 +189,7 @@ export const SCREEN_EMBEDDED_OPERATIONS: Readonly<Record<string, readonly string
   ],
   "patios.tariffs": ["GET /api/v1/price-tables/yard-sheets"],
   "patios.processDetail": [
+    "GET /api/v1/impound-processes/spot-options",
     "GET /api/v1/fiscal/documents",
     "GET /api/v1/impound-processes/:processId/legacy-inspection-confirmation",
     "GET /api/v1/impound-processes/:processId/yard-transfer-options",
@@ -197,6 +198,7 @@ export const SCREEN_EMBEDDED_OPERATIONS: Readonly<Record<string, readonly string
     "PATCH /api/v1/provider-vehicles/:vehicleId",
   ],
   "patios.yardDetail": [
+    "GET /api/v1/impound-processes/spot-options",
     "GET /api/v1/price-tables/yard-sheets",
     "GET /api/v1/impound-processes/:processId/inspection",
     "GET /api/v1/impound-processes/:processId/inspection/suggestion",
@@ -214,6 +216,7 @@ export const SCREEN_EMBEDDED_OPERATIONS: Readonly<Record<string, readonly string
 // regra de sempre, em que uma tela negada pode barrar as que dividem a operação com ela.
 const SCREENS_ANSWER_ALONE: ReadonlySet<string> = new Set([
   ...YARD_CASH_SHARED_OPERATIONS,
+  "GET /api/v1/impound-processes/spot-options",
   // B-LEG-M07-07: a tela Documentos fiscais e o painel da nota nas telas do processo leem a mesma lista.
   "GET /api/v1/fiscal/documents",
 ].map((operation) => {
