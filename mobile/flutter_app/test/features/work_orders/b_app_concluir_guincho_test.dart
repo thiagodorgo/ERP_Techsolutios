@@ -380,7 +380,7 @@ void main() {
     await queue.update(resolveStalledAction(action, StalledChoice.discard));
     drafts = InMemoryTowIntakeDraftStore();
     await abrir(t, inicio: _conclusao);
-    expect(find.text('Pré-entrada enviada'), findsNothing);
+    expect(find.byKey(const Key('tow-intake-sent')), findsNothing);
     expect(_formulario, findsOneWidget);
     expect(find.text('ABC1D23'), findsWidgets);
     expect(find.textContaining('não foi enviada'), findsWidgets);
@@ -420,7 +420,7 @@ void main() {
     await queue.update(resolveConflictAction(action, ConflictChoice.useServer));
     drafts = InMemoryTowIntakeDraftStore();
     await abrir(t, inicio: _conclusao);
-    expect(find.text('Pré-entrada enviada'), findsNothing);
+    expect(find.byKey(const Key('tow-intake-sent')), findsNothing);
     expect(find.text('ABC1D23'), findsWidgets);
     expect(find.textContaining('versão do gestor'), findsWidgets);
     await abrir(t);
@@ -435,7 +435,7 @@ void main() {
       await queue.update((await fila()).single.copyWith(status: status));
       drafts = InMemoryTowIntakeDraftStore();
       await abrir(t, inicio: _conclusao);
-      expect(find.text('Pré-entrada enviada'), findsNothing);
+      expect(find.byKey(const Key('tow-intake-sent')), findsNothing);
       expect(find.textContaining('não foi enviada'), findsWidgets);
       expect(find.text('ABC1D23'), findsWidgets);
       await abrir(t);
@@ -482,7 +482,7 @@ void main() {
       ),
     );
     await abrir(t, inicio: _conclusao);
-    expect(find.text('Pré-entrada enviada'), findsOneWidget);
+    expect(find.byKey(const Key('tow-intake-sent')), findsOneWidget);
     expect(find.textContaining('não foi enviada'), findsNothing);
   });
 
@@ -498,7 +498,7 @@ void main() {
       ),
     );
     await abrir(t, inicio: _conclusao);
-    expect(find.text('Pré-entrada enviada'), findsNothing);
+    expect(find.byKey(const Key('tow-intake-sent')), findsNothing);
     expect(find.textContaining('Pré-entrada na fila'), findsNothing);
     await abrir(t);
     expect(find.textContaining('Pré-entrada na fila'), findsNothing);
@@ -569,7 +569,7 @@ void main() {
       _app(_session, r2, cl, q2, inicio: _conclusao, semRede: false),
     );
     await t.pumpAndSettle();
-    expect(find.text('Pré-entrada enviada'), findsNothing);
+    expect(find.byKey(const Key('tow-intake-sent')), findsNothing);
     expect(find.text('ABC1D23'), findsWidgets);
     expect(find.textContaining('versão do gestor'), findsWidgets);
   });
@@ -782,7 +782,7 @@ void main() {
 
     expect(find.textContaining('Pré-entrada na fila'), findsOneWidget);
     // "Ela será enviada" é a promessa da fila; o que não pode é dizer que já foi.
-    expect(find.text('Pré-entrada enviada'), findsNothing);
+    expect(find.byKey(const Key('tow-intake-sent')), findsNothing);
     expect(find.textContaining('já chegou'), findsNothing);
 
     // Na tela de atendimento, o mesmo estado.
@@ -794,7 +794,7 @@ void main() {
     final acao = (await fila()).single;
     await queue.update(acao.copyWith(status: SyncStatus.synced));
     await abrir(t, inicio: _conclusao);
-    expect(find.text('Pré-entrada enviada'), findsOneWidget);
+    expect(find.byKey(const Key('tow-intake-sent')), findsOneWidget);
     expect(_formulario, findsNothing);
     await abrir(t);
     expect(find.text('Pré-entrada enviada'), findsOneWidget);

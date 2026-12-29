@@ -45,8 +45,24 @@ class AtendimentoConcluidoTela extends StatelessWidget {
     this.onVerTempo,
     this.onVerFila,
     this.onTentarDeNovo,
+    this.avisos = const [],
+    this.pecas,
+    this.filaNoRodape = true,
+    this.minutosAtualizado = 2,
     super.key,
   });
+
+  /// Faixas e cartões do aparelho (erro, comissão sem valor), no topo.
+  final List<Widget> avisos;
+
+  /// Quantidade de peças usadas; nulo esconde a linha.
+  final String? pecas;
+
+  /// Falso: o "OK" continua no rodapé mesmo com o envio na fila.
+  final bool filaNoRodape;
+
+  /// Nulo: o aparelho não sabe quando atualizou, e a linha some.
+  final int? minutosAtualizado;
 
   final TipoAtendimento tipo;
   final String codigoOs;
@@ -84,11 +100,11 @@ class AtendimentoConcluidoTela extends StatelessWidget {
       VoidCallback? onTap,
     ) => Expanded(
       child: Semantics(
-        button: true,
+        button: onTap != null,
         label: semantica,
         excludeSemantics: true,
         child: InkWell(
-          onTap: onTap ?? () {},
+          onTap: onTap,
           borderRadius: BorderRadius.circular(12),
           child: CampoCartao(
             margin: const EdgeInsets.symmetric(horizontal: 4),
@@ -100,7 +116,8 @@ class AtendimentoConcluidoTela extends StatelessWidget {
                     Icon(icone, size: 16),
                     const SizedBox(width: 6),
                     Expanded(child: Text(rotulo, style: t.labelMedium)),
-                    const Icon(Icons.chevron_right, size: 16),
+                    if (onTap != null)
+                      const Icon(Icons.chevron_right, size: 16),
                   ],
                 ),
                 Text(
@@ -126,13 +143,21 @@ class AtendimentoConcluidoTela extends StatelessWidget {
       rotuloCarregando: 'Carregando o resumo',
       onTentarDeNovo: onTentarDeNovo,
       onVerFila: onVerFila,
+      filaNoRodape: filaNoRodape,
       corpo: [
-        CampoTopoSituacao(
-          situacao: situacao,
-          textoSemRede:
-              'Sem conexão. A conclusão, as fotos e a assinatura ficam guardadas no aparelho e vão quando a internet voltar.',
-          textoDesatualizado: 'O valor da comissão pode ter mudado na central.',
-        ),
+        ...avisos,
+        if (minutosAtualizado != null ||
+            (situacao != CampoSituacao.normal &&
+                situacao != CampoSituacao.fila &&
+                situacao != CampoSituacao.falha))
+          CampoTopoSituacao(
+            minutos: minutosAtualizado ?? 0,
+            situacao: situacao,
+            textoSemRede:
+                'Sem conexão. A conclusão, as fotos e a assinatura ficam guardadas no aparelho e vão quando a internet voltar.',
+            textoDesatualizado:
+                'O valor da comissão pode ter mudado na central.',
+          ),
         if (falha)
           const CampoCartaoSituacao(
             tom: CampoTom.erro,
@@ -194,8 +219,12 @@ class AtendimentoConcluidoTela extends StatelessWidget {
                     Icons.schedule,
                     'Tempo',
                     tempo!,
-                    'porta a porta · detalhes',
-                    'Tempo $tempo porta a porta, ver detalhes',
+                    onVerTempo == null
+                        ? 'do atendimento'
+                        : 'porta a porta · detalhes',
+                    onVerTempo == null
+                        ? 'Tempo $tempo do atendimento'
+                        : 'Tempo $tempo porta a porta, ver detalhes',
                     onVerTempo,
                   ),
               ],
@@ -233,6 +262,12 @@ class AtendimentoConcluidoTela extends StatelessWidget {
                   icone: Icons.inventory_2_outlined,
                   rotulo: 'Equipamento',
                   valor: equipamento!,
+                ),
+              if (pecas != null)
+                CampoInfoLinha(
+                  icone: Icons.inventory_2_outlined,
+                  rotulo: 'Peças usadas',
+                  valor: pecas!,
                 ),
               if (finalizadoEm case final horario?)
                 CampoInfoLinha(
