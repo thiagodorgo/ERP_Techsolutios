@@ -116,7 +116,10 @@ class AuthorityWebTestTab {
     }
   }
 
-  Future<void> authenticate(String token) async {
+  Future<void> authenticate(
+    String token, {
+    bool canUploadPhotos = false,
+  }) async {
     await container
         .read(authoritySessionStorageProvider)
         .write(
@@ -126,6 +129,7 @@ class AuthorityWebTestTab {
             credentialKey: token,
             locationNoticeRequired: false,
             capabilities: const {'request_removal', 'my_requests'},
+            canUploadPhotos: canUploadPhotos,
           ),
         );
     container.invalidate(authorityAuthStateProvider);
@@ -142,25 +146,111 @@ DioException responseError(RequestOptions request, int status) =>
     );
 
 void main() {
-  test('pedido com foto é recusado antes de enviar ao servidor', () async {
-    final tab = AuthorityWebTestTab();
-    await tab.authenticate('sessao');
+  final photo = AuthorityRemovalPhotoInput(
+    Uint8List.fromList([1, 2, 3]),
+    'foto.jpg',
+    'image/jpeg',
+  );
 
-    final result = await tab.controller.submit(
+  test('F7: anexa ao recibo e conta apenas as fotos armazenadas', () async {
+    const target = '19f14dab-6af4-4879-855a-a03ea9a363b2';
+    const photoPath = '$kAuthorityRemovalsPath/$target/photos';
+    final tab = AuthorityWebTestTab();
+    await tab.authenticate('sessao', canUploadPhotos: true);
+    final photoKeys = <String>[];
+    tab.respond = (request) async {
+      if (request.method == 'GET') return {'items': []};
+      if (request.path == kAuthorityRemovalsPath) {
+        return {...received, 'photo_target_ref': target};
+      }
+      expect(request.path, photoPath);
+      expect(request.headers[kAuthoritySessionHeader], 'sessao');
+      final body = request.data as FormData;
+      expect(body.fields.single.key, 'photo_client_action_id');
+      photoKeys.add(body.fields.single.value);
+      expect(body.files.single.key, 'file');
+      expect(body.files.single.value.contentType.toString(), 'image/jpeg');
+      expect(
+        await body.files.single.value
+            .finalize()
+            .expand((bytes) => bytes)
+            .toList(),
+        [1, 2, 3],
+      );
+      return {'status': photoKeys.length == 1 ? 'rejected' : 'stored'};
+    };
+    final results = <int>[];
+    final id = await tab.controller.submit(
       draft,
-      photos: [
-        AuthorityRemovalPhotoInput(
-          Uint8List.fromList([1, 2, 3]),
-          'foto.jpg',
-          'image/jpeg',
-        ),
-      ],
+      photos: [photo, photo],
+      onPhotosNotSaved: results.add,
     );
 
-    expect(result, isNull);
-    expect(tab.state.failure, AuthoritySendFailure.rejected);
-    expect(tab.posts, isEmpty);
+    expect(id, isNotNull);
+    expect(tab.keys, [id]);
+    expect(photoKeys.toSet(), hasLength(2));
+    expect(photoKeys, isNot(contains(id)));
+    expect(results, [1]);
+    expect(tab.state.local, isEmpty);
   });
+
+  test('F7: sem concessão de foto o pedido segue sem anexos', () async {
+    final tab = AuthorityWebTestTab();
+    await tab.authenticate('sessao');
+    tab.respond = (request) => request.method == 'GET'
+        ? {'items': []}
+        : {
+            ...received,
+            'photo_target_ref': '19f14dab-6af4-4879-855a-a03ea9a363b2',
+          };
+    final results = <int>[];
+    final result = await tab.controller.submit(
+      draft,
+      photos: [photo],
+      onPhotosNotSaved: results.add,
+    );
+
+    expect(result, isNotNull);
+    expect(tab.keys, [result]);
+    expect(tab.calls.where((r) => r.path.endsWith('/photos')), isEmpty);
+    expect(results, [1]);
+  });
+
+  test(
+    'F7: troca de sessão encerra o envio das fotos da sessão anterior',
+    () async {
+      final tab = AuthorityWebTestTab();
+      await tab.authenticate('antiga', canUploadPhotos: true);
+      final firstPhoto = Completer<void>();
+      final photoResponse = Completer<Map<String, Object?>>();
+      tab.respond = (request) {
+        if (request.method == 'GET') return {'items': []};
+        if (request.path == kAuthorityRemovalsPath) {
+          return {
+            ...received,
+            'photo_target_ref': '19f14dab-6af4-4879-855a-a03ea9a363b2',
+          };
+        }
+        if (!firstPhoto.isCompleted) firstPhoto.complete();
+        return photoResponse.future;
+      };
+      final results = <int>[];
+      final sending = tab.controller.submit(
+        draft,
+        photos: [photo, photo],
+        onPhotosNotSaved: results.add,
+      );
+      await Future.any<void>([firstPhoto.future, sending.then<void>((_) {})]);
+      expect(firstPhoto.isCompleted, isTrue);
+
+      await tab.authenticate('nova', canUploadPhotos: true);
+      photoResponse.complete({'status': 'stored'});
+      expect(await sending, isNull);
+      final uploads = tab.calls.where((r) => r.path.endsWith('/photos'));
+      expect(uploads.single.headers[kAuthoritySessionHeader], 'antiga');
+      expect(results, isEmpty);
+    },
+  );
 
   test('sem internet nada sai, e a volta da internet só relê', () async {
     final tab = AuthorityWebTestTab(initial: NetworkStatus.offline);
@@ -325,6 +415,45 @@ void main() {
     response.complete(received);
     expect(await first, tab.keys.single);
     expect(tab.state.local, isEmpty);
+  });
+
+  test('POST em voo pertence à sessão que o iniciou', () async {
+    final tab = AuthorityWebTestTab();
+    await tab.authenticate('antiga');
+    final oldStarted = Completer<void>();
+    final newStarted = Completer<void>();
+    final oldResponse = Completer<Map<String, Object?>>();
+    final newResponse = Completer<Map<String, Object?>>();
+    tab.respond = (request) {
+      if (request.method == 'GET') return {'items': []};
+      if (request.headers[kAuthoritySessionHeader] == 'antiga') {
+        oldStarted.complete();
+        return oldResponse.future;
+      }
+      if (!newStarted.isCompleted) {
+        newStarted.complete();
+        return newResponse.future;
+      }
+      return received;
+    };
+
+    final oldSubmission = tab.controller.submit(draft);
+    await oldStarted.future;
+    await tab.authenticate('nova');
+    final newSubmission = tab.controller.submit(draft);
+    await Future.any<void>([
+      newStarted.future,
+      newSubmission.then<void>((_) {}),
+    ]);
+
+    oldResponse.complete(received);
+    expect(await oldSubmission, isNull);
+    expect(newStarted.isCompleted, isTrue);
+    expect(await tab.controller.submit(draft), isNull);
+    expect(tab.keys, hasLength(2));
+    expect(tab.keys.first, isNot(tab.keys.last));
+    newResponse.complete(received);
+    expect(await newSubmission, tab.keys.last);
   });
 
   for (final method in ['GET', 'POST']) {
