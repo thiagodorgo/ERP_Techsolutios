@@ -317,7 +317,7 @@ async function reverseSettlementEntry(
 
 async function cancelRestoredTitle(
   fin: FinancialUowContext,
-  actor: Pick<ChargeActorContext, "tenantId" | "userId">,
+  actor: { readonly tenantId: string; readonly userId?: string },
   title: FinancialTitle | undefined,
 ): Promise<void> {
   const { tenantId, userId } = actor;
@@ -330,6 +330,6 @@ async function cancelRestoredTitle(
     titleId: cancelled.id,
     kind: "status_changed",
     changes: { status: { from: "open", to: "cancelled" } },
-    actorUserId: userId,
+    actorUserId: userId ?? null,
   });
 }

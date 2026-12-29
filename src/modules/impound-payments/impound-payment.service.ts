@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-
 import type { PrismaClient } from "@prisma/client";
 
 import { env } from "../../config/env.js";
@@ -15,6 +14,7 @@ import { hasChargePaymentActivity, type ImpoundExpiryPort } from "./impound-paym
 import { applyHeldPayment, readOnlineIntentFacts } from "./impound-payment.online-apply.js";
 import { requeryUnavailable, type ImpoundPaymentRequery } from "./impound-payment.requery.js";
 import { ImpoundError, type ImpoundActorContext } from "../impound/impound.types.js";
+import { getMemoryProcessPartyRoleRepositoryForTests } from "../parties/process-party.service.js";
 import { getMemoryReleaseRepositoryForTests } from "../release/release.service.js";
 import type { TariffResolver } from "../tariffs/tariff-resolution.js";
 import { SplitAmountMismatchError, SplitDestinationInvalidError } from "../subscription-billing/providers/payment/payment-errors.js";
@@ -24,6 +24,7 @@ import { ImpoundPaymentLedgerError, buildLedgerSnapshot, type ImpoundPaymentLedg
 import {
   InMemoryImpoundPaymentRepository,
   type ImpoundPaymentRepository,
+  type IntentWriteScope,
   type MemoryImpoundPaymentSources,
 } from "./impound-payment.repository.js";
 import {
@@ -39,8 +40,11 @@ import {
   type OnlinePaymentChannelGate,
   type PaymentConnectionPort,
   type PaymentMethod,
+  type PublicPaymentAction,
+  type PublicPaymentMethod,
+  type PublicPaymentSession,
 } from "./impound-payment.types.js";
-import { assertIntentAccount, parseCreateIntentBody, parseHeldAction, parseHeldPagination, parseRequiredUuid } from "./impound-payment.validators.js";
+import { assertIntentAccount, parseClientActionId, parseCreateIntentBody, parsePayerDocument, parsePayerName, parseHeldAction, parseHeldPagination, parseRequiredUuid } from "./impound-payment.validators.js";
 
 // B-PATIO-REC-01 (plano v3 §5.2; emenda §3.1, §10.1) — a criação da intenção e as leituras. SEM REDE: a cobrança no
 // provedor nasce no REC-02a, pelo despachante da fila; aqui só se grava a intenção, a referência e a linha da fila.
@@ -167,6 +171,71 @@ export class ImpoundPaymentService {
     // toda escrita: processo fora do recorte nunca chega ao `tx`.
     await this.assertProcessInScope(processes, actor, normalizedId); // segrecorte:F01:create predicate
 
+    const { resolution, intentAccount } = await this.resolveAccount(tenantId);
+    return this.createIntent(tenantId, normalizedId, { actorId: actor.userId, body, reissue, resolution, intentAccount });
+  }
+
+  async createOrReplayPublic(session: PublicPaymentSession, action: PublicPaymentAction): Promise<ImpoundPaymentIntent> {
+    if (!(await this.gate.isEnabled(session.tenantId))) {
+      throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", "channel_disabled", "Online payment is not enabled.");
+    }
+    const clientActionId = parseClientActionId(action.clientActionId);
+    if (!clientActionId || !STRIPE_INTENT_METHODS.some(method => method === action.method)) {
+      throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_INVALID", "invalid_body", "A payment method and action are required.");
+    }
+    return this.createIntent(session.tenantId, session.processId, {
+      action: { method: action.method, clientActionId: clientActionId }, // M26 public replay
+    });
+  }
+
+  async projectPublicPayment(session: PublicPaymentSession, method: PublicPaymentMethod) {
+    const { tenantId, processId } = session;
+    if (!await this.gate.isEnabled(tenantId)) {
+      throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", "channel_disabled", "Online payment is not enabled.");
+    }
+    const result = await this.repository.withProcessLock(tenantId, processId, async scope => {
+      if (!await scope.findPublicPayer?.()) throw notFound();
+      const { resolution } = await this.resolveAccount(tenantId);
+      if (resolution.provider !== "stripe" || !STRIPE_INTENT_METHODS.some(value => value === method)
+        || !resolution.methods.includes(method)) throw ledgerUnavailable("provider_not_found");
+      const { state, due } = await this.loadChargeableDue(scope);
+      const account = await scope.findYardAccount();
+      if (!account || !account.isActive || account.status !== "active" || account.currency !== "BRL") {
+        throw ledgerUnavailable("ledger_yard_unset");
+      }
+      const [ledger] = await this.buildLedgers([method], {
+        tenantId, processId, yardId: state.yardId, serviceDueCents: due.dueCents, intentId: randomUUID(), at: this.clock(),
+      });
+      if (!ledger) throw ledgerUnavailable("ledger_inputs_unset");
+      return {
+        yardAmountCents: ledger.serviceDueCents,
+        platformFeeCents: ledger.platformMarginCents,
+        providerFeeCents: ledger.providerFeeCents,
+        totalPayableCents: ledger.amountCents,
+        currency: due.currency,
+      };
+    });
+    if (!result) throw notFound();
+    return result;
+  }
+
+  private async loadChargeableDue(scope: IntentWriteScope) {
+    const state = await scope.loadReleaseState();
+    if (!state || state.processStatus !== "RELEASE_IN_PROGRESS" || state.activeReleaseKind !== "STANDARD") {
+      throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_INVALID", "release_not_started", "The release of this process has not started.");
+    }
+    const due = await scope.settleableDue();
+    if (!due) throw notFound();
+    if (due.overAccruedUnreconciled) {
+      throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_INVALID", "reconciliation_pending", "The stay charges must be reconciled before charging online.");
+    }
+    if (due.dueCents <= 0) {
+      throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_INVALID", "nothing_due", "There is nothing due for this process.");
+    }
+    return { state, due };
+  }
+
+  private async resolveAccount(tenantId: string) {
     // (b) resolução da conta (fail-closed). A conta tem de ser a da organização ou a do grupo dela; nunca a da plataforma.
     const resolution = await this.connections.resolve(tenantId);
     if (!resolution.ok) {
@@ -186,23 +255,34 @@ export class ImpoundPaymentService {
     }
     const intentAccount: IntentAccount = { scope: "organization", connectionId: account.connectionId };
 
-    // O corpo (pagador e meios) só é lido com o canal ligado e a conta resolvida.
-    const stripe = resolution.provider === "stripe";
-    const requiredMethods = stripe ? STRIPE_INTENT_METHODS : PAYMENT_METHODS;
+    return { resolution, intentAccount };
+  }
+
+  private async createIntent(
+    tenantId: string, normalizedId: string,
+    request: { actorId: string; body: unknown; reissue: boolean } & Awaited<ReturnType<ImpoundPaymentService["resolveAccount"]>>
+      | { action: PublicPaymentAction },
+  ): Promise<ImpoundPaymentIntent> {
+    const publicAction = "action" in request ? request.action : undefined;
+    const internal = "actorId" in request ? request : undefined;
+    const reissue = internal?.reissue === true;
+    let body = internal?.body;
     let previousId: string | undefined;
     if (reissue) {
       const { intentId, ...fields } = (body ?? {}) as Record<string, unknown>;
       previousId = parseRequiredUuid(intentId, "intentId").toLowerCase();
       body = fields;
     }
-    const input = parseCreateIntentBody(body, requiredMethods);
-    if (reissue && !input.clientActionId) {
+    // Preserve a validação do corpo interno antes da trava.
+    const internalInput = internal && parseCreateIntentBody(body,
+      internal.resolution.provider === "stripe" ? STRIPE_INTENT_METHODS : PAYMENT_METHODS);
+    if (reissue && !internalInput?.clientActionId) {
       throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_INVALID", "client_action_id_invalid", "Reissue requires clientActionId.");
     }
-    if (reissue && (input.methods.length !== 1 || !STRIPE_INTENT_METHODS.some(method => method === input.methods[0]))) {
+    if (reissue && (internalInput?.methods.length !== 1 || !STRIPE_INTENT_METHODS.some(method => method === internalInput.methods[0]))) {
       throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", "payment_methods_insufficient", "Select Pix or credit for reissue.");
     }
-    if (stripe && input.methods.includes("debit_card")) {
+    if (internal?.resolution.provider === "stripe" && internalInput?.methods.includes("debit_card")) {
       throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", "payment_methods_insufficient", "Debit is not available for Stripe online payments.");
     }
     const now = this.clock();
@@ -211,31 +291,35 @@ export class ImpoundPaymentService {
       // (c0) idempotência (tenant, ator, client_action_id) — fluxo 017. A MESMA chave no MESMO processo devolve a
       // intenção original (replay, sem nova fila/referência); a mesma chave em OUTRO processo é recusada (409). A
       // UNIQUE parcial `impound_payment_intents_actor_action_client_key` é o backstop sob corrida cross-process.
-      if (input.clientActionId) {
-        const existing = await scope.findByClientAction(tenantId, actor.userId, input.clientActionId);
+      if (internal && internalInput?.clientActionId) {
+        const existing = await scope.findByClientAction(tenantId, internal.actorId, internalInput.clientActionId);
         if (existing) {
           if (existing.processId.toLowerCase() === normalizedId.toLowerCase() && existing.id !== previousId) return existing;
           throw new ImpoundPaymentError(409, "ONLINE_PAYMENT_CONFLICT", "client_action_id_reused", "This client_action_id was already used for another payment request.");
         }
       }
 
-      // (c) processo em liberação, com dossiê STANDARD ativo (L1/Q1: a cobrança on-line só nasce depois do Salto A).
-      const state = await scope.loadReleaseState();
-      if (!state || state.processStatus !== "RELEASE_IN_PROGRESS" || state.activeReleaseKind !== "STANDARD") {
-        throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_INVALID", "release_not_started", "The release of this process has not started.");
+      const payer = publicAction ? await scope.findPublicPayer?.() : undefined;
+      if (publicAction && !payer) throw notFound();
+      if (publicAction && payer) {
+        if (!scope.findPublicByAction) throw ledgerUnavailable("ledger_inputs_unset");
+        const existing = await scope.findPublicByAction(payer.id, publicAction.clientActionId);
+        if (existing) {
+          if (existing.methods.length === 1 && existing.methods[0] === publicAction.method) return existing;
+          throw new ImpoundPaymentError(409, "ONLINE_PAYMENT_CONFLICT", "duplicate_action", "This payment action has different data.");
+        }
       }
 
-      // (d) devido CAPADO ao teto (§5.1). Diária acima do teto não reconciliada → um único valor público por débito (L16).
-      const due = await scope.settleableDue();
-      if (!due) {
-        throw notFound();
-      }
-      if (due.overAccruedUnreconciled) {
-        throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_INVALID", "reconciliation_pending", "The stay charges must be reconciled before charging online.");
-      }
-      if (due.dueCents <= 0) {
-        throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_INVALID", "nothing_due", "There is nothing due for this process.");
-      }
+      const { resolution, intentAccount } = internal ?? await this.resolveAccount(tenantId);
+      const stripe = resolution.provider === "stripe";
+      if (publicAction && !stripe) throw ledgerUnavailable("provider_not_found");
+      const input = publicAction && payer
+        ? { methods: [publicAction.method], payerName: parsePayerName(payer.name), payerDocument: parsePayerDocument(payer.document) }
+        : internalInput!;
+      const requiredMethods = publicAction ? input.methods : stripe ? STRIPE_INTENT_METHODS : PAYMENT_METHODS;
+
+      // (c–d) dossiê STANDARD ativo e devido capado ao teto.
+      const { state, due } = await this.loadChargeableDue(scope);
 
       // (e) nenhuma intenção viva no processo (§4.2, §4.8). Regra da APLICAÇÃO, sob a trava; a UNIQUE do banco cobre só o
       // link aberto.
@@ -262,18 +346,17 @@ export class ImpoundPaymentService {
 
       // (g) intenção `pending` + referência global + linha da fila, no mesmo `tx`. Corpo da fila: só ids e a referência
       // tipada; nada de segredo nem de `split` (R-KEEP-5).
+      const actor = publicAction && payer
+        ? { publicPrincipalId: payer.id, clientActionId: publicAction.clientActionId }
+        : { actorId: internal!.actorId, clientActionId: internalInput?.clientActionId };
+      // A recusa financeira antecede a primeira escrita. Pedidos internos com vários meios mantêm a fila sem livro.
+      const id = randomUUID();
       const ledgerMethods = input.methods.length === 1 ? input.methods : [];
-      const buildIntentLedgers = (intentId: string) => this.buildLedgers(ledgerMethods, {
-        tenantId,
-        processId: normalizedId,
-        yardId: state.yardId,
-        serviceDueCents: due.dueCents,
-        intentId,
-        actorId: actor.userId,
-        at: now,
+      const ledgers = await this.buildLedgers(ledgerMethods, {
+        tenantId, processId: normalizedId, yardId: state.yardId, serviceDueCents: due.dueCents,
+        intentId: id, actorId: internal?.actorId, at: now,
       });
-      let nextIntentId: string | undefined;
-      let reissueLedgers: readonly ImpoundPaymentLedgerSnapshot[] | undefined;
+      if (publicAction && ledgers.length === 0) throw ledgerUnavailable("ledger_inputs_unset");
       if (reissue) {
         const prior = siblings.find(intent => intent.id === previousId);
         const expiry = scope.expiry;
@@ -285,8 +368,6 @@ export class ImpoundPaymentService {
             prior.account.scope !== "organization" || prior.account.connectionId !== intentAccount.connectionId ||
             !expiry || live.some(intent => intent.id !== prior.id) || !this.resolveCancellation) throw conflict;
         // Valida o livro antes de solicitar a expiração. Na retomada, recalcula o devido sob a mesma trava.
-        nextIntentId = randomUUID();
-        reissueLedgers = await buildIntentLedgers(nextIntentId);
         if (prior.status === "pending") {
           if (!prepareCancellation ||
               !(await checkReissueCancellation(this.resolveCancellation, prior, prior.externalChargeId, "preflight"))) throw conflict;
@@ -303,7 +384,7 @@ export class ImpoundPaymentService {
       }
 
       const intent = await scope.insertIntent({
-        id: nextIntentId,
+        id,
         tenantId,
         processId: normalizedId,
         amountCents: due.dueCents,
@@ -314,8 +395,7 @@ export class ImpoundPaymentService {
         provider: resolution.provider,
         account: intentAccount,
         expiresAt: new Date(now.getTime() + ONLINE_PAYMENT_TTL_MS),
-        actorId: actor.userId,
-        clientActionId: input.clientActionId,
+        ...actor,
         occurredAt: now,
       });
       await scope.insertRef({
@@ -326,7 +406,6 @@ export class ImpoundPaymentService {
         watch: "open",
         nextCheckAt: new Date(now.getTime() + OPEN_WATCH_INTERVAL_MS),
       });
-      const ledgers = reissueLedgers ?? await buildIntentLedgers(intent.id);
       await scope.enqueue({ kind: "patio_charge_create", tenantId, intentId: intent.id, reference: `patio:${intent.id}`, ledgers });
       return intent;
     });
@@ -347,6 +426,51 @@ export class ImpoundPaymentService {
     const intents = await this.readIntents(actor.tenantId, normalizedId);
     const live = intents.filter((intent) => (LIVE_INTENT_STATUSES as readonly string[]).includes(intent.status));
     return live.at(-1) ?? null;
+  }
+
+  private async findCurrentPublicIntent(scope: IntentWriteScope) {
+    const payer = await scope.findPublicPayer?.();
+    if (!payer) throw notFound();
+    const intents = (await scope.listByProcess()).filter(intent => intent.publicPrincipalId === payer.id);
+    return intents.filter(row => (LIVE_INTENT_STATUSES as readonly string[]).includes(row.status)).at(-1) ?? intents.at(-1);
+  }
+
+  async readPublicPayment(session: PublicPaymentSession) {
+    const { tenantId, processId } = session;
+    if (!await this.gate.isEnabled(tenantId)) throw requeryUnavailable();
+    const view = await this.repository.withProcessLock(tenantId, processId, async scope => {
+      const intent = await this.findCurrentPublicIntent(scope);
+      const method = intent?.methods[0];
+      if (!intent || intent.methods.length !== 1 || (method !== "pix" && method !== "credit_card")) throw notFound();
+      const amounts = await scope.readPublicAmounts?.(intent.id, method);
+      if (!amounts) throw ledgerUnavailable("ledger_inputs_unset");
+      return {
+        ...amounts, method, status: intent.status, expiresAt: intent.expiresAt.toISOString(),
+        checkoutAvailable: method === "credit_card" && intent.status === "pending" &&
+          intent.expiresAt > this.clock() && Boolean(intent.payUrl),
+      };
+    });
+    if (!view) throw notFound();
+    return view;
+  }
+
+  async requeryPublicPayment(session: PublicPaymentSession) {
+    const { tenantId, processId } = session;
+    if (!await this.gate.isEnabled(tenantId)) throw requeryUnavailable();
+    const readCurrent = () => this.repository.withProcessLock(tenantId, processId, async scope => {
+      const intent = await this.findCurrentPublicIntent(scope);
+      const state = await scope.loadReleaseState();
+      if (!intent || !state?.yardId) throw notFound();
+      return { intent, yardId: state.yardId };
+    });
+    const current = await readCurrent();
+    if (!current) throw notFound();
+    if (!this.requeryPayment) throw requeryUnavailable();
+    return this.requeryPayment(current.intent, async () => {
+      const fresh = await readCurrent();
+      if (!fresh || fresh.intent.id !== current.intent.id || fresh.yardId !== current.yardId) throw notFound();
+      return yardId => { if (yardId !== current.yardId) throw notFound(); };
+    });
   }
 
   async requery(actor: ImpoundPaymentActorContext, processId: string, body: unknown) {
@@ -457,7 +581,7 @@ export class ImpoundPaymentService {
       readonly yardId?: string;
       readonly serviceDueCents: number;
       readonly intentId: string;
-      readonly actorId: string;
+      readonly actorId?: string;
       readonly at: Date;
     },
   ): Promise<readonly ImpoundPaymentLedgerSnapshot[]> {
@@ -488,7 +612,7 @@ export class ImpoundPaymentService {
             intentId: context.intentId,
             operation: `charge:${method}`,
             serviceDueCents: context.serviceDueCents,
-            createdBy: context.actorId,
+            createdBy: context.actorId ?? null,
           }),
         );
       } catch (error) {
@@ -566,6 +690,11 @@ function memorySources(): MemoryImpoundPaymentSources {
       if (!process) return undefined;
       const view = await getMemoryReleaseRepositoryForTests().getActiveReleaseView(tenantId, processId);
       return { processStatus: process.status, activeReleaseKind: view?.release.kind, yardId: process.yardId };
+    },
+    findPublicPayer: async (tenantId, processId) => {
+      const [role, ...others] = await getMemoryProcessPartyRoleRepositoryForTests().findActiveByRole(tenantId, processId, "PAYER");
+      return role?.snapshot.documentKey && !others.length
+        ? { id: role.id, name: role.snapshot.displayName, document: role.snapshot.documentKey } : undefined;
     },
     settleableDue: (tenantId, processId) => charges.getSettleableDueCents(tenantId, processId),
     findYardAccount: async (tenantId, yardId) => {

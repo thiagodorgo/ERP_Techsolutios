@@ -1350,7 +1350,7 @@ export class InMemoryManualSettlementStore implements ManualSettlementStore {
   async insert(input: InsertManualSettlementInput): Promise<StoredManualSettlement> {
     if (
       this.rows.some(
-        (row) => row.tenantId === input.tenantId && row.actorUserId === input.actorUserId && row.clientActionId === input.clientActionId,
+        (row) => !!input.actorUserId && row.tenantId === input.tenantId && row.actorUserId === input.actorUserId && row.clientActionId === input.clientActionId,
       )
     ) {
       throw new ManualSettlementDuplicateActionError("impound_manual_settlements_actor_action_key");
@@ -1379,6 +1379,7 @@ export class InMemoryManualSettlementStore implements ManualSettlementStore {
       actNumber: input.origin === "online" ? input.actNumber : null,
       postingDate: input.origin === "online" ? input.postingDate : null,
       ...(input.origin === "online" && input.allocations ? { allocations: structuredClone(input.allocations) } : {}),
+      ...(input.publicPrincipalId ? { publicPrincipalId: input.publicPrincipalId } : {}),
       tenantId: input.tenantId,
       processId: input.processId,
       actorUserId: input.actorUserId,
