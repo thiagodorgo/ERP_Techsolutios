@@ -107,7 +107,7 @@ if (!connectionString) {
     const enteredAt = new Date(Date.now() - 60_000);
     const frozenAt = new Date();
     const yardId = options.timezone === null ? null : (await admin.yard.create({
-      data: { tenant_id: org.tenantId, name: `Pátio ${randomUUID().slice(0, 6)}`, address: "Rua A, 1", timezone: options.timezone ?? "America/Sao_Paulo" },
+      data: { tenant_id: org.tenantId, branch_id: await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, org.tenantId), name: `Pátio ${randomUUID().slice(0, 6)}`, address: "Rua A, 1", timezone: options.timezone ?? "America/Sao_Paulo" },
     })).id;
     const [processo] = await admin.$queryRaw`
       INSERT INTO impound_processes (tenant_id, profile_id, yard_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, frozen_at, custody_seq_head, custody_hash_head)

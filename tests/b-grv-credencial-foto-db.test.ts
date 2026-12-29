@@ -72,7 +72,7 @@ if (!connectionString) {
 
   // A unidade é escrita em texto no cadastro; aqui nasce só o pátio que ela atende.
   async function unidade(h: SessaoRealHarness, tenantId: string, tag: string): Promise<{ readonly name: string; readonly yardId: string }> {
-    const yard = await h.admin.yard.create({ data: { tenant_id: tenantId, name: `Pátio ${tag}`, address: `Endereço ${tag}` } });
+    const yard = await h.admin.yard.create({ data: { tenant_id: tenantId, branch_id: await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(h.admin, tenantId), name: `Pátio ${tag}`, address: `Endereço ${tag}` } });
     return { name: `Unidade ${tag}`, yardId: yard.id };
   }
   type Unidade = Awaited<ReturnType<typeof unidade>>;

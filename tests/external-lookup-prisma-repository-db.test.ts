@@ -14,6 +14,7 @@ import { PrismaExternalLookupRepository } from "../src/modules/parties/external-
 import { ExternalLookupService } from "../src/modules/parties/external-lookup/external-lookup.service.js";
 import { ExternalLookupError } from "../src/modules/parties/external-lookup/external-lookup.types.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-LEG-M08-10 · conserto A2 (VOLTA conf-pr711-seg-7-4, MÉDIA) — a bateria nominal só exercitava o
@@ -92,8 +93,9 @@ if (!connectionString) {
     return row!.id;
   }
   async function newYard(tenantId: string): Promise<string> {
+    const branchId = await insertFilialSql(db, tenantId);
     const [row] = await db.$queryRawUnsafe<Array<{ id: string }>>(
-      `INSERT INTO yards (tenant_id, name, address) VALUES ($1::uuid, 'Pátio Sintético', 'Endereço Sintético') RETURNING id::text`, tenantId);
+      `INSERT INTO yards (tenant_id, branch_id, name, address) VALUES ($1::uuid, $2::uuid, 'Pátio Sintético', 'Endereço Sintético') RETURNING id::text`, tenantId, branchId);
     return row!.id;
   }
   async function newProcess(tenantId: string, profileId: string, yardId: string | null, plate: string): Promise<string> {

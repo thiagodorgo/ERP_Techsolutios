@@ -111,9 +111,10 @@ async function seedFiscalFixture(db: PrismaClient) {
     userB, tenantB, "Gestor fiscal sintético B", `fiscal-b-${suffix}@example.test`,
     userC, tenantC, "Gestor fiscal sintético C", `fiscal-c-${suffix}@example.test`,
   );
+  const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(db, tenantA);
   await db.$executeRawUnsafe(
-    "INSERT INTO yards (id,tenant_id,name,address) VALUES ($1::uuid,$2::uuid,$3,$4),($5::uuid,$2::uuid,$6,$7)",
-    yardA, tenantA, "Pátio sintético A", "Endereço sintético A", yardB, "Pátio sintético B", "Endereço sintético B",
+    "INSERT INTO yards (id,tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,$8::uuid,$3,$4),($5::uuid,$2::uuid,$8::uuid,$6,$7)",
+    yardA, tenantA, "Pátio sintético A", "Endereço sintético A", yardB, "Pátio sintético B", "Endereço sintético B", branchId,
   );
   await db.$executeRawUnsafe(
     "INSERT INTO user_access_scopes (tenant_id,user_id,scope_type,yard_id,created_by,updated_by) VALUES ($1::uuid,$2::uuid,'YARD',$3::uuid,$2::uuid,$2::uuid)",

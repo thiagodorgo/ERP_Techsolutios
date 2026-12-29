@@ -7,6 +7,7 @@ import test, { after, before } from "node:test";
 
 import { closeServer, getBaseUrl } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import {
   desmontarSessaoReal, montarSessaoReal, novaOrganizacao, novoUsuario, portador,
   type SessaoRealHarness,
@@ -86,8 +87,9 @@ before(async () => {
   await h.admin.tenant.update({ where: { id: tenantId }, data: { modules: ["finance"] } });
   const other = await novaOrganizacao(h, "extrato-externo", { roleKey: "viewer" });
   foreign = await profile(other.tenantId, []);
-  const yardA = await h.admin.yard.create({ data: { tenant_id: tenantId, name: "A", address: "Rua A" } });
-  const yardB = await h.admin.yard.create({ data: { tenant_id: tenantId, name: "B", address: "Rua B" } });
+  const branchId = await insertFilialSql(h.admin, tenantId);
+  const yardA = await h.admin.yard.create({ data: { tenant_id: tenantId, branch_id: branchId, name: "A", address: "Rua A" } });
+  const yardB = await h.admin.yard.create({ data: { tenant_id: tenantId, branch_id: branchId, name: "B", address: "Rua B" } });
   a = await profile(tenantId, [yardA.id]);
   b = await profile(tenantId, [yardB.id]);
   ab = await profile(tenantId, [yardA.id, yardB.id]);

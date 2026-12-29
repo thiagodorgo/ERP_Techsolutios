@@ -241,7 +241,7 @@ if (!connectionString) {
       // A página funciona SÓ com o módulo de pátios ligado (mesmo princípio da CA-17).
       await h.admin.tenant.update({ where: { id: org.tenantId }, data: { modules: ["patios"] } });
       const yard = await h.admin.yard.create({
-        data: { tenant_id: org.tenantId, name: "Pátio Página", address: "Endereço 1" },
+        data: { tenant_id: org.tenantId, branch_id: await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(h.admin, org.tenantId), name: "Pátio Página", address: "Endereço 1" },
       });
       if (roleKey !== "tenant_admin") {
         await h.admin.userAccessScope.create({

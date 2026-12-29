@@ -186,12 +186,13 @@ if (!connectionString) {
 
   // B-LEG-M08-06b: o impresso lê o pátio do processo (ERRATA-R2 2) e o portão de escopo usa o pátio.
   async function makeYard(tenantId: string, name: string): Promise<string> {
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(prisma, tenantId);
     const rows = await query<{ id: string }>(
-      `INSERT INTO yards (tenant_id, name, address, street, address_number, address_neighborhood, address_city, address_state, phone, email)
-       VALUES ($1::uuid, $2, 'Endereço Sintético', 'Rua do Pátio Sintético', '100', 'Bairro Sintético', 'Cidade Sintética', 'SP',
+      `INSERT INTO yards (tenant_id, branch_id, name, address, street, address_number, address_neighborhood, address_city, address_state, phone, email)
+       VALUES ($1::uuid, $3::uuid, $2, 'Endereço Sintético', 'Rua do Pátio Sintético', '100', 'Bairro Sintético', 'Cidade Sintética', 'SP',
                '1130000000', 'patio.sintetico@example.invalid')
        RETURNING id`,
-      [tenantId, name],
+      [tenantId, name, branchId],
     );
     return rows[0]!.id;
   }
@@ -267,6 +268,7 @@ if (!connectionString) {
         await prisma.impoundProcess.deleteMany({ where: { tenant_id: tenantId } });
         await prisma.$executeRawUnsafe("DELETE FROM user_access_scopes WHERE tenant_id = $1::uuid", tenantId);
         await prisma.$executeRawUnsafe("DELETE FROM yards WHERE tenant_id = $1::uuid", tenantId);
+        await prisma.branch.deleteMany({ where: { tenant_id: tenantId } });
         await prisma.jurisdictionProfile.deleteMany({ where: { tenant_id: tenantId } });
         await prisma.partyKind.deleteMany({ where: { tenant_id: tenantId } });
         await prisma.partyContact.deleteMany({ where: { tenant_id: tenantId } });

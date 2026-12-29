@@ -23,6 +23,7 @@ import { applyLegacyM02Inspections } from "../src/modules/legacy-import/importer
 import { LEGACY_M02_TABLE_SPECS } from "../src/modules/legacy-import/importers/m02.js";
 import type { LegacyMediaObjectStore } from "../src/modules/legacy-import/media/ingest.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 const connectionString = process.env.DATABASE_URL;
 const SOURCE_SYSTEM = "legacy-synthetic";
@@ -102,8 +103,9 @@ async function seedProcess(ctx: Ctx, tag: string, yardId: string | null = null):
 }
 
 async function seedYard(ctx: Ctx, tag: string): Promise<string> {
+  const branchId = await insertFilialSql(ctx.admin, ctx.tenantId);
   return withTenantRls(ctx.admin, ctx.tenantId, async (tx) => {
-    const yard = await tx.yard.create({ data: { tenant_id: ctx.tenantId, name: `Patio sintetico ${tag}`, address: "Rua Sintetica, 1" } });
+    const yard = await tx.yard.create({ data: { tenant_id: ctx.tenantId, branch_id: branchId, name: `Patio sintetico ${tag}`, address: "Rua Sintetica, 1" } });
     return yard.id;
   });
 }
@@ -252,6 +254,7 @@ if (!connectionString) {
     await rig.admin.attachment.deleteMany({ where: { tenant_id: { in: all } } });
     await rig.admin.impoundProcess.deleteMany({ where: { tenant_id: { in: all } } });
     await rig.admin.yard.deleteMany({ where: { tenant_id: { in: all } } });
+    await rig.admin.branch.deleteMany({ where: { tenant_id: { in: all } } });
     await rig.admin.jurisdictionProfile.deleteMany({ where: { tenant_id: { in: all } } });
     await rig.admin.serviceCatalog.deleteMany({ where: { tenant_id: { in: all } } });
     await rig.admin.legacyImportBatch.deleteMany({ where: { tenant_id: { in: all } } });

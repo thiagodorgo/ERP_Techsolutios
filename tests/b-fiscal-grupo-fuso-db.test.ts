@@ -176,10 +176,12 @@ if (!connectionString) {
       const yardG1 = randomUUID();
       const yardG2 = randomUUID();
       const yardOnlyG2 = randomUUID();
+      const branchG = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantG);
+      const branchG2 = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantG2);
       await admin.$executeRawUnsafe(
-        "INSERT INTO yards (id,tenant_id,name,address) VALUES ($1::uuid,$2::uuid,$3,$4),($5::uuid,$2::uuid,$6,$7),($8::uuid,$9::uuid,$10,$11)",
+        "INSERT INTO yards (id,tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,$12::uuid,$3,$4),($5::uuid,$2::uuid,$12::uuid,$6,$7),($8::uuid,$9::uuid,$13::uuid,$10,$11)",
         yardG1, tenantG, "Pátio G1", "Rua G1", yardG2, "Pátio G2", "Rua G2",
-        yardOnlyG2, tenantG2, "Pátio apenas G2", "Rua G2 exclusiva",
+        yardOnlyG2, tenantG2, "Pátio apenas G2", "Rua G2 exclusiva", branchG, branchG2,
       );
       const clock = relogio("2026-12-18T12:00:00.000Z");
       const authorizer = new PrismaFiscalYardAuthorizer(
@@ -249,9 +251,10 @@ async function cenario(db: PrismaClient, role: EphemeralRole, options: { readonl
     const email = `fuso-${letra}-${sufixo}@example.test`;
     await db.$executeRawUnsafe("INSERT INTO tenants (id,name,slug) VALUES ($1::uuid,$2,$3)", tenant, `Organização fuso sintética ${letra}`, `fuso-${letra}-${sufixo}`);
     await db.$executeRawUnsafe("INSERT INTO users (id,tenant_id,name,email) VALUES ($1::uuid,$2::uuid,$3,$4)", user, tenant, `Gestor fuso sintético ${letra}`, email);
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(db, tenant);
     await db.$executeRawUnsafe(
-      "INSERT INTO yards (id,tenant_id,name,address) VALUES ($1::uuid,$2::uuid,$3,$4),($5::uuid,$2::uuid,$6,$7)",
-      patioNoAlcance, tenant, "Pátio sintético 1", "Endereço sintético 1", patioForaDoAlcance, "Pátio sintético 2", "Endereço sintético 2",
+      "INSERT INTO yards (id,tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,$8::uuid,$3,$4),($5::uuid,$2::uuid,$8::uuid,$6,$7)",
+      patioNoAlcance, tenant, "Pátio sintético 1", "Endereço sintético 1", patioForaDoAlcance, "Pátio sintético 2", "Endereço sintético 2", branchId,
     );
     await db.$executeRawUnsafe(
       "INSERT INTO user_access_scopes (tenant_id,user_id,scope_type,yard_id,created_by,updated_by) VALUES ($1::uuid,$2::uuid,'YARD',$3::uuid,$2::uuid,$2::uuid)",

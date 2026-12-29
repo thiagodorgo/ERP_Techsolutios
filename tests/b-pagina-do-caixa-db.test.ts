@@ -177,7 +177,7 @@ async function seedCounter(
     data: { modules: opts.modules ?? ["patios"] },
   });
   const yard = await h.admin.yard.create({
-    data: { tenant_id: org.tenantId, name: "Pátio Página", address: "Endereço 1" },
+    data: { tenant_id: org.tenantId, branch_id: await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(h.admin, org.tenantId), name: "Pátio Página", address: "Endereço 1" },
   });
   const account = await h.admin.financialAccount.create({
     data: { tenant_id: org.tenantId, name: "Caixa Página", is_active: true },
@@ -555,7 +555,7 @@ test("T-02: cada um so os patios dele, e o veiculo que mudou nao vaza", opcoes(1
 
   // O processo muda para OUTRO pátio da mesma organização, fora do escopo do atendente.
   const outroYard = await h.admin.yard.create({
-    data: { tenant_id: c.tenantId, name: "Pátio vizinho", address: "Endereço 2" },
+    data: { tenant_id: c.tenantId, branch_id: await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(h.admin, c.tenantId), name: "Pátio vizinho", address: "Endereço 2" },
   });
   await h.admin.impoundProcess.update({
     where: { id: processA },
@@ -742,7 +742,7 @@ test("T-05: excluido e patio vizinho da mesma conta ficam fora", opcoes(120_000)
 
   // Pátio vizinho da MESMA conta, com o próprio caixa aberto e movimento: fora do alcance do ator.
   const vizinho = await h.admin.yard.create({
-    data: { tenant_id: c.tenantId, name: "Vizinho mesma conta", address: "Endereço 3" },
+    data: { tenant_id: c.tenantId, branch_id: await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(h.admin, c.tenantId), name: "Vizinho mesma conta", address: "Endereço 3" },
   });
   await h.admin.yard.update({ where: { id: vizinho.id }, data: { financial_account_id: c.accountId } });
   const sViz = await h.admin.financialCashSession.create({
@@ -791,7 +791,7 @@ test("T-05: excluido e patio vizinho da mesma conta ficam fora", opcoes(120_000)
 test("T-F2-01: patio escolhido recorta movimento, total e recebido antes da pagina", opcoes(120_000), async () => {
   const h = await harness();
   const c = await seedCounter(h);
-  const yardB = await h.admin.yard.create({ data: { tenant_id: c.tenantId, name: "Pátio B", address: "Endereço B", financial_account_id: c.accountId } });
+  const yardB = await h.admin.yard.create({ data: { tenant_id: c.tenantId, branch_id: await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(h.admin, c.tenantId), name: "Pátio B", address: "Endereço B", financial_account_id: c.accountId } });
   await h.admin.userAccessScope.create({ data: { tenant_id: c.tenantId, user_id: c.userId, scope_type: "YARD", yard_id: yardB.id, created_by: c.userId, updated_by: c.userId } });
   for (const [yardId, plate, amountCents] of [[c.yardId, "AAA1A11", 10000], [yardB.id, "BBB2B22", 55500]] as const) {
     const processId = await seedProcess(h, c.tenantId, yardId, plate, "Modelo");
@@ -819,7 +819,7 @@ test("T-F2-02: people e toReview do historico respeitam o alcance por patio", op
   const h = await harness();
   const c = await seedCounter(h);
   const outsider = await seedExtraUser(h, c.tenantId, "Pessoa do pátio vizinho");
-  const yardB = await h.admin.yard.create({ data: { tenant_id: c.tenantId, name: "Pátio fora do alcance", address: "Endereço B", financial_account_id: c.accountId } });
+  const yardB = await h.admin.yard.create({ data: { tenant_id: c.tenantId, branch_id: await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(h.admin, c.tenantId), name: "Pátio fora do alcance", address: "Endereço B", financial_account_id: c.accountId } });
   for (const [yardId, userId, counted, difference] of [[c.yardId, c.userId, 90, -10], [yardB.id, outsider, 155, 55]] as const) {
     await h.admin.financialCashSession.create({ data: { tenant_id: c.tenantId, yard_id: yardId, account_id: c.accountId, status: "closed", opening_amount: 100, expected_amount: 100, counted_amount: counted, difference_amount: difference, difference_justification: "Conferência", opened_by: userId, closed_by: userId, opened_at: new Date(Date.now() - 3_600_000), closed_at: new Date() } });
   }

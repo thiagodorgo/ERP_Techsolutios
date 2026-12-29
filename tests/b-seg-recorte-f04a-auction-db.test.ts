@@ -28,7 +28,8 @@ test("T-F04a-DB/eligibility: a rota protege o processo antes da transição", as
     const branch = await one("INSERT INTO branches (tenant_id,name,code) VALUES ($1::uuid,'Filial F04a',$2) RETURNING id::text", tenant, `F${tag}`);
     const yardA = await one("INSERT INTO yards (tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,'Pátio A','Rua A') RETURNING id::text", tenant, branch);
     const yardB = await one("INSERT INTO yards (tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,'Pátio B','Rua B') RETURNING id::text", tenant, branch);
-    const yardOther = await one("INSERT INTO yards (tenant_id,name,address) VALUES ($1::uuid,'Pátio C','Rua C') RETURNING id::text", otherTenant);
+    const branchOther = await one("INSERT INTO branches (tenant_id,name,code) VALUES ($1::uuid,'Filial F04a',$2) RETURNING id::text", otherTenant, `F${tag}`);
+    const yardOther = await one("INSERT INTO yards (tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,'Pátio C','Rua C') RETURNING id::text", otherTenant, branchOther);
     const profile = await one("INSERT INTO jurisdiction_profiles (tenant_id,name,scope) VALUES ($1::uuid,'Perfil F04a','PUBLIC_AGREEMENT') RETURNING id::text", tenant);
     const profileOther = await one("INSERT INTO jurisdiction_profiles (tenant_id,name,scope) VALUES ($1::uuid,'Perfil F04a','PUBLIC_AGREEMENT') RETURNING id::text", otherTenant);
     const makeProcess = async (t: string, p: string, y: string, suffix: string) => one("INSERT INTO impound_processes (tenant_id,profile_id,yard_id,vehicle_plate,origin_authority,vehicle_unidentified,unidentified_reason,status,entered_at) VALUES ($1::uuid,$2::uuid,$3::uuid,$4,'Autoridade F04a',true,'Teste','ACTIVE_CUSTODY',now()) RETURNING id::text", t, p, y, `F04${suffix}${tag}`);

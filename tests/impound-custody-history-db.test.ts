@@ -137,9 +137,10 @@ async function seedIdentity(client: BootstrapClient, tenantId: string, plateKey:
 
 async function seedYard(client: BootstrapClient, tenantId: string, name: string): Promise<string> {
   const { withTenantRls } = await import("../src/database/rls.js");
+  const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(client, tenantId);
   return withTenantRls(client, tenantId, async (tx) => {
     const rows = await tx.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO yards (tenant_id, name, address) VALUES (${tenantId}::uuid, ${name}, 'Rua de Teste, 100') RETURNING id
+      INSERT INTO yards (tenant_id, branch_id, name, address) VALUES (${tenantId}::uuid, ${branchId}::uuid, ${name}, 'Rua de Teste, 100') RETURNING id
     `;
     return rows[0].id;
   });
@@ -172,6 +173,7 @@ async function teardown(client: BootstrapClient, tenantId: string): Promise<void
     await tx.$executeRawUnsafe(`DELETE FROM impound_processes WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM third_party_vehicle_identities WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM yards WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM branches WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM jurisdiction_profiles WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM tenants WHERE id = '${tenantId}'::uuid`);
   });

@@ -64,7 +64,7 @@ if (!url) {
     const profile = await admin.jurisdictionProfile.create({ data: {
       tenant_id: tenantId, name: "Perfil", scope: "PUBLIC_AGREEMENT", release_requirements: [], daily_service_catalog_id: catalog.id,
     } });
-    const yard = await admin.yard.create({ data: { tenant_id: tenantId, name: "Pátio A", address: "Endereço" } });
+    const yard = await admin.yard.create({ data: { tenant_id: tenantId, branch_id: await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantId), name: "Pátio A", address: "Endereço" } });
     const batch = await admin.legacyImportBatch.create({ data: {
       tenant_id: tenantId, source_snapshot: "pagou", extractor_version: "1", transformer_version: "1", dictionary_version: "1", scope: "archive",
     } });

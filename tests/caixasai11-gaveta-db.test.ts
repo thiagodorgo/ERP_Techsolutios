@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import { test, after } from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { createPrismaClient } from '../src/database/pg-connection.js';
@@ -17,7 +18,7 @@ test('não torna negativa a gaveta ao estornar entrada depois de saída paga', {
   const slug = `gaveta-${randomUUID()}`;
   const org = await createOrgWithUser(db,{name:'Operador',slug,email:`${slug}@example.test`,password:'SenhaForte#123',roleKey:'tenant_admin'});
   const account = await db.financialAccount.create({data:{tenant_id:org.tenantId,name:'Caixa'}});
-  const yard = await db.yard.create({data:{tenant_id:org.tenantId,name:'Pátio',address:'Endereço',financial_account_id:account.id}});
+  const yard = await db.yard.create({data:{tenant_id:org.tenantId, branch_id: await insertFilialSql(db, org.tenantId),name:'Pátio',address:'Endereço',financial_account_id:account.id}});
   await db.userAccessScope.create({data:{tenant_id:org.tenantId,user_id:org.userId,scope_type:'YARD',yard_id:yard.id,created_by:org.userId,updated_by:org.userId}});
   const session = await db.financialCashSession.create({data:{tenant_id:org.tenantId,yard_id:yard.id,account_id:account.id,opening_amount:0,opened_by:org.userId}});
   const actor={tenantId:org.tenantId,userId:org.userId,roles:[],permissions:[]};
@@ -41,7 +42,7 @@ test('estorno financeiro atualiza estado da saída e fechamento confere', {timeo
   const slug=`cancel-${randomUUID()}`;
   const org=await createOrgWithUser(db,{name:'Operador',slug,email:`${slug}@example.test`,password:'SenhaForte#123',roleKey:'tenant_admin'});
   const account=await db.financialAccount.create({data:{tenant_id:org.tenantId,name:'Caixa'}});
-  const yard=await db.yard.create({data:{tenant_id:org.tenantId,name:'Pátio',address:'Endereço',financial_account_id:account.id}});
+  const yard=await db.yard.create({data:{tenant_id:org.tenantId, branch_id: await insertFilialSql(db, org.tenantId),name:'Pátio',address:'Endereço',financial_account_id:account.id}});
   await db.userAccessScope.create({data:{tenant_id:org.tenantId,user_id:org.userId,scope_type:'YARD',yard_id:yard.id,created_by:org.userId,updated_by:org.userId}});
   const session=await db.financialCashSession.create({data:{tenant_id:org.tenantId,yard_id:yard.id,account_id:account.id,opening_amount:100,opened_by:org.userId}});
   const actor={tenantId:org.tenantId,userId:org.userId,roles:[],permissions:[]};
@@ -69,7 +70,7 @@ test('corrida entre saída e estorno de entrada não deixa gaveta negativa', { t
   const slug = `race-${randomUUID()}`;
   const org = await createOrgWithUser(db, { name: 'Operador', slug, email: `${slug}@example.test`, password: 'SenhaForte#123', roleKey: 'tenant_admin' });
   const account = await db.financialAccount.create({ data: { tenant_id: org.tenantId, name: 'Caixa' } });
-  const yard = await db.yard.create({ data: { tenant_id: org.tenantId, name: 'Pátio', address: 'Endereço', financial_account_id: account.id } });
+  const yard = await db.yard.create({ data: { tenant_id: org.tenantId, branch_id: await insertFilialSql(db, org.tenantId), name: 'Pátio', address: 'Endereço', financial_account_id: account.id } });
   await db.userAccessScope.create({ data: { tenant_id: org.tenantId, user_id: org.userId, scope_type: 'YARD', yard_id: yard.id, created_by: org.userId, updated_by: org.userId } });
   const session = await db.financialCashSession.create({ data: { tenant_id: org.tenantId, yard_id: yard.id, account_id: account.id, opening_amount: 0, opened_by: org.userId } });
   const actor = { tenantId: org.tenantId, userId: org.userId, roles: [], permissions: [] };

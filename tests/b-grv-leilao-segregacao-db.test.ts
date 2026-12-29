@@ -66,9 +66,10 @@ if (!connectionString) {
   }
 
   async function assignYard(ctx: Ctx): Promise<void> {
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(client, ctx.tenantId);
     await withTenantRls(client, ctx.tenantId, async (tx) => {
       const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
-        INSERT INTO yards (tenant_id, name, address, timezone) VALUES (${ctx.tenantId}::uuid, 'Pátio Central', 'Rua X, 1', 'America/Sao_Paulo') RETURNING id`;
+        INSERT INTO yards (tenant_id, branch_id, name, address, timezone) VALUES (${ctx.tenantId}::uuid, ${branchId}::uuid, 'Pátio Central', 'Rua X, 1', 'America/Sao_Paulo') RETURNING id`;
       await tx.$executeRaw`UPDATE impound_processes SET yard_id = ${yard.id}::uuid WHERE tenant_id = ${ctx.tenantId}::uuid AND id = ${ctx.processId}::uuid`;
       ctx.yardId = yard.id;
     });
@@ -950,9 +951,10 @@ if (!connectionString) {
     const auction = await createDefaultAuctionService();
     await auction.recordSale(actor(ctx) as never, ctx.processId, sale());
     await Reflect.apply(auction.closeAuction, auction, [actor(ctx), ctx.processId, { ...confirm(), same_person_reason: "Exceção justificada" }, true]);
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(client, ctx.tenantId);
     await withTenantRls(client, ctx.tenantId, async (tx) => {
       const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
-        INSERT INTO yards (tenant_id, name, address, timezone) VALUES (${ctx.tenantId}::uuid, 'Outro pátio', 'Rua Y, 1', 'America/Sao_Paulo') RETURNING id`;
+        INSERT INTO yards (tenant_id, branch_id, name, address, timezone) VALUES (${ctx.tenantId}::uuid, ${branchId}::uuid, 'Outro pátio', 'Rua Y, 1', 'America/Sao_Paulo') RETURNING id`;
       await tx.$executeRaw`DELETE FROM user_access_scopes WHERE tenant_id = ${ctx.tenantId}::uuid AND user_id = ${ctx.userId}::uuid`;
       await tx.$executeRaw`INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, yard_id, created_by, updated_by)
         VALUES (${ctx.tenantId}::uuid, ${ctx.userId}::uuid, 'YARD', ${yard!.id}::uuid, ${ctx.userId}::uuid, ${ctx.userId}::uuid)`;

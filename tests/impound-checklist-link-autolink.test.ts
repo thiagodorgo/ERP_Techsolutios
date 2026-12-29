@@ -130,7 +130,7 @@ async function seedTenant(client: BootstrapClient, suffix: string): Promise<Tena
     return rows[0].id;
   });
   // B-CADASTROS-COMPLETOS F2 — a varredura só abre OS com pátio (AND wo.yard_id IS NOT NULL); a semente dá um pátio.
-  const yard = await client.yard.create({ data: { tenant_id: tenant.id, name: `Pátio ${suffix}`, address: "Rua Sintética" }, select: { id: true } });
+  const yard = await client.yard.create({ data: { tenant_id: tenant.id, branch_id: await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(client, tenant.id), name: `Pátio ${suffix}`, address: "Rua Sintética" }, select: { id: true } });
   return { tenantId: tenant.id, profileId, catalogId, yardId: yard.id };
 }
 
@@ -209,6 +209,7 @@ async function teardown(client: BootstrapClient, tenantId: string): Promise<void
     await tx.$executeRawUnsafe(`DELETE FROM checklist_templates WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM work_orders WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM yards WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM branches WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM service_catalog WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM jurisdiction_profiles WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM audit_logs WHERE tenant_id = '${tenantId}'::uuid`);

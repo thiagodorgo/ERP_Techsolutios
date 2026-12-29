@@ -27,6 +27,7 @@ import {
   PROMOTION_TARGET_ENTITY_TYPE,
 } from "../src/modules/legacy-archive/legacy-archive-promotion.types.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import {
   assertApplicationNamePropagated,
   buildApplicationName,
@@ -69,6 +70,7 @@ if (!connectionString) {
           await tx.$executeRawUnsafe(`DELETE FROM historical_links WHERE tenant_id = ANY($1::uuid[])`, h.tenantIds);
           await tx.$executeRawUnsafe(`DELETE FROM historical_records WHERE tenant_id = ANY($1::uuid[])`, h.tenantIds);
           await tx.$executeRawUnsafe(`DELETE FROM yards WHERE tenant_id = ANY($1::uuid[])`, h.tenantIds);
+          await tx.$executeRawUnsafe(`DELETE FROM branches WHERE tenant_id = ANY($1::uuid[])`, h.tenantIds);
           await tx.$executeRawUnsafe(`DELETE FROM jurisdiction_profiles WHERE tenant_id = ANY($1::uuid[])`, h.tenantIds);
           await tx.$executeRawUnsafe(`DELETE FROM users WHERE tenant_id = ANY($1::uuid[])`, h.tenantIds);
           await tx.$executeRawUnsafe(`DELETE FROM tenants WHERE id = ANY($1::uuid[])`, h.tenantIds);
@@ -85,7 +87,7 @@ if (!connectionString) {
     const h = await getHarness();
     const a = await seedOrg(h, "yard-a");
     const b = await seedOrg(h, "yard-b");
-    const yard = await h.admin.yard.create({ data: { tenant_id: b.tenantId, name: "Pátio sintético", address: "Endereço sintético" } });
+    const yard = await h.admin.yard.create({ data: { tenant_id: b.tenantId, branch_id: await insertFilialSql(h.admin, b.tenantId), name: "Pátio sintético", address: "Endereço sintético" } });
     const repo = new PrismaLegacyArchivePromotionRepository(h.admin);
     assert.equal(await repo.yardExists(a.tenantId, randomUUID()), false);
     assert.equal(await repo.yardExists(a.tenantId, yard.id), false);

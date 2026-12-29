@@ -149,7 +149,8 @@ if (!connectionString) {
     try {
       const { withTenantRls } = await import("../src/database/rls.js");
       const profile = await seedProfile(client, tenant.id);
-      const yard = await client.yard.create({ data: { tenant_id: tenant.id, name: "Pátio Teste", address: "Rua Teste, 1" } });
+      const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(client, tenant.id);
+      const yard = await client.yard.create({ data: { tenant_id: tenant.id, branch_id: branchId, name: "Pátio Teste", address: "Rua Teste, 1" } });
 
       const enteredA = new Date("2026-02-01T08:00:00Z");
       const enteredB = new Date("2026-02-01T20:00:00Z"); // 12h depois — dentro da janela de 72h
@@ -370,6 +371,7 @@ async function teardown(client: BootstrapClient, tenantId: string): Promise<void
       await tx.$executeRawUnsafe(`DELETE FROM third_party_vehicle_identities WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM jurisdiction_profiles WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM yards WHERE tenant_id = '${tenantId}'::uuid`);
+      await tx.$executeRawUnsafe(`DELETE FROM branches WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM audit_logs WHERE tenant_id = '${tenantId}'::uuid`);
     });
     await client.tenant.deleteMany({ where: { id: tenantId } });

@@ -236,9 +236,10 @@ async function seed(admin: Db, suffix: string) {
      VALUES ($1::uuid, $2::uuid, $3, $4, '2026-12-19T20:00:00Z') RETURNING id::text`,
     tenantB, towVehicleB, `instance-b-${suffix}`, `device-b-${suffix}`,
   );
+  const branchA = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantA);
   const yardA = await one(
-    "INSERT INTO yards (tenant_id, name, address, latitude, longitude) VALUES ($1::uuid, 'Pátio A', 'Rua A', -23.5, -46.6) RETURNING id::text",
-    tenantA,
+    "INSERT INTO yards (tenant_id, branch_id, name, address, latitude, longitude) VALUES ($1::uuid, $2::uuid, 'Pátio A', 'Rua A', -23.5, -46.6) RETURNING id::text",
+    tenantA, branchA,
   );
   const unitA = await one(
     "INSERT INTO authority_units (tenant_id, kind, name, default_yard_id) VALUES ($1::uuid, 'ORGAO', 'Unidade A', $2::uuid) RETURNING id::text",

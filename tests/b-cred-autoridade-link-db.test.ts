@@ -42,7 +42,7 @@ if (!databaseUrl) {
     const org = async (tag: string): Promise<Org> => {
       const { tenantId } = await novaOrganizacao(h, `cred-link-${tag}`);
       await h.admin.tenant.update({ where: { id: tenantId }, data: { modules: ["patios"] } });
-      const yard = await h.admin.yard.create({ data: { tenant_id: tenantId, name: `Pátio ${tag}`, address: "Rua Sintética" } });
+      const yard = await h.admin.yard.create({ data: { tenant_id: tenantId, branch_id: await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(h.admin, tenantId), name: `Pátio ${tag}`, address: "Rua Sintética" } });
       return { id: tenantId, yard: yard.id, admin: await novaPessoa(h, tenantId, "tenant_admin", "empresa") };
     };
     const [a, b, c] = [await org("a"), await org("b"), await org("c")];
@@ -153,7 +153,7 @@ if (!databaseUrl) {
     const manager: Org = { ...w.a, admin: await novaPessoa(w.h, w.a.id, "manager", "empresa") };
     assert.equal((await post(w, manager, "", criteria(w.a))).status, 403);
     assert.equal((await post(w, manager, `/${one.id}/access-link`)).status, 403);
-    const second = await w.h.admin.yard.create({ data: { tenant_id: w.a.id, name: "Pátio dois", address: "Rua Sintética" } });
+    const second = await w.h.admin.yard.create({ data: { tenant_id: w.a.id, branch_id: await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(w.h.admin, w.a.id), name: "Pátio dois", address: "Rua Sintética" } });
     const restricted: Org = { ...w.a, admin: await novaPessoa(w.h, w.a.id, "tenant_admin", "empresa") };
     await w.h.admin.userAccessScope.updateMany({ where: { tenant_id: w.a.id, user_id: restricted.admin.userId }, data: { scope_type: "YARD", yard_id: w.a.yard } });
     const outside = await post(w, restricted, "", criteria(w.a, { yard_id: second.id }));

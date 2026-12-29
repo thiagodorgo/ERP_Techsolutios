@@ -476,7 +476,8 @@ if (!adminUrl) {
   test("T-06 · C-06: o pátio entra na comparação, e quem perdeu o acesso a ele recebe a mesma recusa opaca", async () => {
     const o = await semear();
     const accountId = await o.conta();
-    const patio = async () => (await admin.yard.create({ data: { tenant_id: o.tenantId, name: `Pátio ${randomUUID()}`, address: "Rua do teste" } })).id as string;
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, o.tenantId);
+    const patio = async () => (await admin.yard.create({ data: { tenant_id: o.tenantId, branch_id: branchId, name: `Pátio ${randomUUID()}`, address: "Rua do teste" } })).id as string;
     const [a, b] = [await patio(), await patio()];
     for (const yardId of [a, b]) await admin.financialAccountYard.create({ data: { tenant_id: o.tenantId, account_id: accountId, yard_id: yardId } });
     const chave = randomUUID();

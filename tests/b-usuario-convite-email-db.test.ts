@@ -151,8 +151,9 @@ if (!url) {
     // Organização X com dois pátios; organização Y à parte.
     X = (await novaOrganizacao(h, "convite-x")).tenantId;
     Y = (await novaOrganizacao(h, "convite-y")).tenantId;
+    const branchX = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(h.admin, X);
     const yardOf = async (name: string) => (await h.admin.yard.create({ data: {
-      tenant_id: X, name: `Pátio ${name} ${suffix}`, address: `Rua ${name}`, address_city: "Cidade", address_state: "SP",
+      tenant_id: X, branch_id: branchX, name: `Pátio ${name} ${suffix}`, address: `Rua ${name}`, address_city: "Cidade", address_state: "SP",
     } })).id;
     yardXA = await yardOf("XA");
     yardXB = await yardOf("XB");

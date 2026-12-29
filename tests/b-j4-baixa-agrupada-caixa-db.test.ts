@@ -140,7 +140,8 @@ if (!connectionString) {
       }
       return { tenantId, userId };
     };
-    const yard = async () => (await admin.yard.create({ data: { tenant_id: tenantId, name: `P ${randomUUID().slice(0, 6)}`, address: "x" } })).id;
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantId);
+    const yard = async () => (await admin.yard.create({ data: { tenant_id: tenantId, branch_id: branchId, name: `P ${randomUUID().slice(0, 6)}`, address: "x" } })).id;
     const account = async (yards: string[], extra: Record<string, unknown> = {}) => {
       const { id } = await admin.financialAccount.create({
         data: { tenant_id: tenantId, name: `C ${randomUUID()}`, kind: "cash", currency: "BRL", opening_balance: 0, is_active: true, ...extra },
