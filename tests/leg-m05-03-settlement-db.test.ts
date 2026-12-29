@@ -4,12 +4,127 @@ import test from "node:test";
 import { PrismaClient } from "@prisma/client";
 import { createPgAdapter } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
+import { recordConfirmedImpoundPayoutCredits } from "../src/modules/impound-payments/impound-payment.provider-event.js";
+import type { TrustedImpoundPayment } from "../src/modules/impound-payments/impound-payment.types.js";
 import { PrismaPayoutObligationRepository } from "../src/modules/payouts/payout-obligation-prisma.repository.js";
 import { persistPayoutObligationReceipt } from "../src/modules/payouts/payout-settlement.service.js";
 import type { LegacyObligationConfirmationPort } from "../src/modules/payouts/payout-legacy-confirmation.port.js";
 import type { PayoutObligationPaymentConfirmation } from "../src/modules/payouts/payout-obligation.types.js";
 
 const databaseUrl = process.env.DATABASE_URL;
+
+test("T-01/T-02 F1 · duas entregas simultâneas fazem uma baixa e o replay preserva o livro", {
+  skip: !databaseUrl && "DATABASE_URL ausente",
+}, async () => {
+  const db = new PrismaClient({ adapter: createPgAdapter(databaseUrl!) });
+  const tenantId = randomUUID();
+  const connectionId = randomUUID();
+  const at = new Date("2026-12-28T12:00:00Z");
+  try {
+    const seeded = await withTenantRls(db, tenantId, async tx => {
+      await tx.tenant.create({ data: { id: tenantId, name: "F1 fixture", slug: tenantId } });
+      const actor = await tx.user.create({
+        data: { tenant_id: tenantId, name: "Operador", email: `${tenantId}@example.invalid` },
+      });
+      const yard = await tx.yard.create({
+        data: { tenant_id: tenantId, name: "Pátio sintético", address: "Rua 1", active: true },
+      });
+      const profile = await tx.jurisdictionProfile.create({
+        data: { tenant_id: tenantId, name: "Perfil", scope: "PUBLIC_AGREEMENT" },
+      });
+      const process = await tx.impoundProcess.create({ data: {
+        tenant_id: tenantId, yard_id: yard.id, profile_id: profile.id, origin_authority: "Autoridade",
+        vehicle_plate: "ABC1D23", status: "ACTIVE_CUSTODY", entered_at: at,
+        regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 5, regime_notice_edict_day: 10,
+        regime_auction_eligible_day: 60, regime_auction_edict_business_days: 15,
+        regime_daily_model: "ROLLING_24H", regime_daily_cap: "SIX_MONTHS", regime_release_requirements: [],
+      } });
+      const intent = await tx.impoundPaymentIntent.create({ data: {
+        tenant_id: tenantId, process_id: process.id, amount: 100, methods: ["pix"], created_at: at,
+        payer_name: "Pagador sintético", payer_document: "00000000000", provider: "stripe",
+        payment_connection_id: connectionId, expires_at: new Date("2030-01-01T00:00:00Z"), settled_charge_ids: [],
+      } });
+      const recipient = await tx.payoutRecipient.create({ data: {
+        tenant_id: tenantId, kind: "ORGANIZATION", display_name: "Gestora", effective_from: at,
+        created_by: actor.id, updated_by: actor.id,
+      } });
+      await tx.tenantPayoutSetting.create({ data: {
+        tenant_id: tenantId, invoice_tax_rate: 5, municipal_tax_rate: 2, valid_from: at,
+      } });
+      const charge = await tx.payoutCharge.create({ data: {
+        tenant_id: tenantId, yard_id: yard.id, process_id: process.id, intent_id: intent.id, rule_business_at: at,
+        gross_amount: 100, service_due_amount: 100, platform_margin_amount: 0, gateway_fee_amount: 0,
+        tax_invoice_amount: 5, tax_municipal_amount: 2, distributable_base_amount: 93, yard_active: true,
+      } });
+      const part = { tenant_id: tenantId, process_id: process.id, intent_id: intent.id, charge_id: charge.id };
+      const allocation = await tx.payoutAllocation.create({ data: {
+        ...part, kind: "RESIDUAL", recipient_id: recipient.id, payment_account_ref: "fixture-account", amount: 7,
+      } });
+      await tx.payoutHold.create({ data: {
+        ...part, reason: "NO_RULE", amount: 93, remaining_amount: 93,
+      } });
+      await tx.payoutAllocation.update({ where: { id: allocation.id, tenant_id: tenantId }, data: { status: "SENT" } });
+      return { process, yard, intent, recipient, allocation };
+    });
+
+    const binding = {
+      tenantId, yardId: seeded.yard.id, processId: seeded.process.id, intentId: seeded.intent.id,
+      obligationKey: `${tenantId}:origem:fixture`, paymentRef: "ch_fixture", provider: "stripe",
+      account: { scope: "organization", connectionId },
+    } as const;
+    const credit = {
+      recipientRef: seeded.recipient.id, creditRef: "credit-fixture", accountRef: "fixture-account",
+      creditedCents: 700, creditedAt: at.toISOString(),
+    };
+    const payment = {
+      ...binding, channel: "NEW", state: "PAID", currency: "BRL", expectedCents: 10000,
+      accumulatedCents: 10500, confirmedAt: at.toISOString(), evidenceRef: "requery-fixture", recipientCredits: [credit],
+    } as const;
+    const notice: TrustedImpoundPayment = {
+      tenantId, intentId: binding.intentId, provider: "stripe", externalEventId: "evt_fixture",
+      externalResourceId: "ch_fixture", receivedAt: at, chargeStatus: "paid", paidCents: 10500,
+      stripeCharge: { chargeId: "ch_fixture", intentId: "pi_fixture", adjustmentPending: false },
+    };
+    const position = { state: "NO_LEGACY_CHARGE", obligationKey: binding.obligationKey, evidenceRef: "fixture" } as const;
+    const noLegacy = { async findBySource() { return undefined; } };
+    const snapshot = () => withTenantRls(db, tenantId, async tx => ({
+      part: await tx.payoutAllocation.findUniqueOrThrow({ where: { id: seeded.allocation.id, tenant_id: tenantId } }),
+      settlements: await tx.$queryRaw<Array<{ credit_ref: string; credited_cents: number }>>`
+        SELECT credit_ref, (credited_amount * 100)::integer AS credited_cents
+        FROM payout_settlements WHERE tenant_id = ${tenantId}::uuid
+      `,
+      receipts: await tx.payoutObligationReceipt.count({ where: { tenant_id: tenantId } }),
+    }));
+    const initial = await snapshot();
+    const refused = await withTenantRls(db, tenantId, tx => recordConfirmedImpoundPayoutCredits(
+      tx, notice, binding, { ...payment, recipientCredits: [{ ...credit, accountRef: "incompatible" }] }, position, noLegacy,
+    ));
+    assert.equal(refused.status, "REVIEW");
+    assert.deepEqual(await snapshot(), initial);
+
+    let arrived = 0;
+    let release: () => void = () => {};
+    const bothReady = new Promise<void>(resolve => { release = resolve; });
+    const confirm = (synchronize = false) => withTenantRls(db, tenantId, async tx => {
+      if (synchronize) {
+        arrived++;
+        if (arrived === 2) release();
+        await bothReady;
+      }
+      return recordConfirmedImpoundPayoutCredits(tx, notice, binding, payment, position, noLegacy);
+    });
+    const results = await Promise.all([confirm(true), confirm(true)]);
+    assert.deepEqual(results.map(result => result.status).sort(), ["NEW_RECEIPT", "REPLAY"]);
+    const after = await snapshot();
+    assert.deepEqual(after.part, { ...initial.part, status: "SETTLED" });
+    assert.deepEqual(after.settlements, [{ credit_ref: credit.creditRef, credited_cents: 700 }]);
+    assert.equal(after.receipts, 1);
+    assert.equal((await confirm()).status, "REPLAY");
+    assert.deepEqual(await snapshot(), after);
+  } finally {
+    await db.$disconnect();
+  }
+});
 
 test("T-27 confirma em ambas as ordens, consulta o extrato uma vez e preserva recibo e caso no replay", {
   skip: !databaseUrl && "DATABASE_URL ausente",
