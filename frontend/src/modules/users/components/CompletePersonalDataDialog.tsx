@@ -93,7 +93,7 @@ export function CompletePersonalDataDialog({
   }
 
   return (
-    <Modal title={`Completar dados de ${user.name}`} open onClose={onClose}>
+    <Modal title={`Completar dados de ${user.name}`} open onClose={onClose} size="lg">
       <form onSubmit={(event) => void submit(event)} noValidate>
         {formError ? (
           <div role="alert">
@@ -102,7 +102,7 @@ export function CompletePersonalDataDialog({
             </Alert>
           </div>
         ) : null}
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "var(--space-16)" }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-16)" }}>
           {pending.falta.map((field) => (
             <div key={field}>
               <Input

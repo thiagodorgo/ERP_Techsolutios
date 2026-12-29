@@ -9302,6 +9302,9 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 .users-sessions{display:flex;flex-direction:column;gap:5px}
 .users-sessions__item{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--tela-texto)}
 .users-sessions__item small{color:var(--tela-texto-4)}
+.users-sessions-note{font-size:12px;color:var(--tela-texto)}
+/* os cinco cartões alinham ícone, número e rótulo pelo topo (o botão centraliza por padrão) */
+.users-kpis > .pat-kpi{display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch}
 .users-detail-actions{justify-content:flex-end}.users-detail-actions .pat-btn{display:inline-flex;align-items:center;gap:6px;text-decoration:none}
 /* B-USUARIO-CONVITE-EMAIL F5 — com "Convites a resolver" são 6 cartões: em tela estreita, 3 por linha. */
 @media(max-width:1340px){.users-appearance .pat-kpi-row--6{grid-template-columns:repeat(3,minmax(0,1fr))}}

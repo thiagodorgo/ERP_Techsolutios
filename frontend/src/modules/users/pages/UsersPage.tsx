@@ -150,8 +150,8 @@ function LastAccessCell({ row, now }: { readonly row: UserAccessRow; readonly no
 }
 
 function SessionsList({ row, now }: { readonly row: UserAccessRow; readonly now: Date }) {
-  if (row.sessions === null) return <span className="pat-ab-detail-note">Seu perfil não vê as sessões.</span>;
-  if (row.sessions.length === 0) return <span className="pat-ab-detail-note">Nenhuma sessão aberta.</span>;
+  if (row.sessions === null) return <span className="pat-ab-detail-note users-sessions-note">Seu perfil não vê as sessões.</span>;
+  if (row.sessions.length === 0) return <span className="pat-ab-detail-note users-sessions-note">Nenhuma sessão aberta.</span>;
   return (
     <span className="users-sessions">
       {row.sessions.map((session) => {
