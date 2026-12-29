@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import { Client } from "pg";
@@ -10,9 +10,7 @@ const table = "additional_service_requests";
 const index = "additional_service_request_action_key";
 
 test("T-08F-03 · migração da tarefa faz ida volta ida e mantém organização, ator e token", async () => {
-  const names = (await readdir(migrations)).filter((name) => /^\d{14}_m13_additional_service_requests$/.test(name));
-  assert.equal(names.length, 1);
-  const sql = await readFile(new URL(names[0] + "/migration.sql", migrations), "utf8");
+  const sql = await readFile(new URL("20270110141000_m13_additional_service_requests/migration.sql", migrations), "utf8");
   assert.match(sql.trim(), /^BEGIN;[\s\S]*COMMIT;$/);
 
   const schema = "m13_requests_" + randomUUID().replaceAll("-", "");

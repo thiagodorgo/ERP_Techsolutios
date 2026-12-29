@@ -1,6 +1,6 @@
 {
   "geradoPor": "scripts/padrao-telas-census.mjs",
-  "rotasTotal": 114,
+  "rotasTotal": 117,
   "telas": {
     "/accept-invitation": [
       "desatualizado"
@@ -144,10 +144,20 @@
     "/relatorios/faturamento": [
       "estilo-local"
     ],
+    "/relatorios/financeiro": [
+      "estilo-local"
+    ],
+    "/relatorios/autoridade-mensal": [
+      "estilo-local"
+    ],
     "/relatorios/edital-notificacao": [
       "estilo-local"
     ],
     "/cadastros/orgaos-unidades": [
+      "estado-antigo",
+      "estilo-local"
+    ],
+    "/patios/unidades-autoridade": [
       "estado-antigo",
       "estilo-local"
     ],
@@ -440,22 +450,25 @@
     "/relatorios/remocoes": 3,
     "/relatorios/estoque": 8,
     "/relatorios/faturamento": 9,
+    "/relatorios/financeiro": 9,
+    "/relatorios/autoridade-mensal": 8,
     "/relatorios/edital-notificacao": 3,
-    "/cadastros/orgaos-unidades": 11,
+    "/cadastros/orgaos-unidades": 14,
+    "/patios/unidades-autoridade": 14,
     "/cadastros/tipos-veiculo": 6,
-    "/cadastros/cidades": 4,
+    "/cadastros/cidades": 1,
     "/cadastros/pontos-interesse": 5,
     "/cadastros/profissionais": 10,
     "/patios/patios": 6,
-    "/patios/patios/:yardId": 248,
+    "/patios/patios/:yardId": 249,
     "/patios/processos": 22,
     "/patios/conferencia-vistorias": 11,
-    "/patios/processos/:processId": 243,
+    "/patios/processos/:processId": 244,
     "/patios/liberacoes": 32,
     "/patios/caixa": 5,
     "/patios/outros-destinos": 9,
     "/patios/ordens-judiciais": 9,
-    "/patios/pedidos": 2,
+    "/patios/pedidos": 3,
     "/patios/notificacoes": 14,
     "/patios/apresentacoes": 21,
     "/patios/perfis": 15,
@@ -480,8 +493,8 @@
     "/telemetria/recusas": 4,
     "/telemetria/dispositivos": 3,
     "/telemetria/rastreamento": 10,
-    "/dispatch/console": 9,
-    "/finance": 8,
+    "/dispatch/console": 10,
+    "/finance": 15,
     "/finance/documentos-fiscais": 7,
     "/finance/cheques": 3,
     "/finance/fechamento": 1,

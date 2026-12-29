@@ -80,7 +80,7 @@ const FinancialInstitutionsPage = lazy(() => import("./modules/registry/financia
 const AuthorityCredentialsPage = lazy(() => import("./modules/registry/authority-credentials/pages/AuthorityCredentialsPage").then((m) => ({ default: m.AuthorityCredentialsPage })));
 const FornecedoresPage = lazy(() => import("./modules/registry/suppliers/pages/FornecedoresPage").then((m) => ({ default: m.FornecedoresPage })));
 const AuthorityUnitsPage = lazy(() => import("./modules/registry/authority-units/pages/AuthorityUnitsPage").then((m) => ({ default: m.AuthorityUnitsPage })));
-const AuthorityUnitYardsRoute = lazy(() => import("./modules/registry/authority-units/pages/AuthorityUnitsPage").then((m) => ({ default: m.AuthorityUnitYardsRoute })));
+const AuthorityUnitYardsPage = lazy(() => import("./modules/registry/authority-units/pages/AuthorityUnitsPage").then((m) => ({ default: m.AuthorityUnitYardsRoute })));
 const TagsPage = lazy(() => import("./modules/registry/tags/pages/TagsPage").then((m) => ({ default: m.TagsPage })));
 const FinancialClassificationsPage = lazy(() => import("./modules/registry/financial-classifications/pages/FinancialClassificationsPage").then((m) => ({ default: m.FinancialClassificationsPage })));
 const ProcessMovementsPage = lazy(() => import("./modules/process-reports/pages/ProcessMovementsPage").then((m) => ({ default: m.ProcessMovementsPage })));
@@ -618,7 +618,7 @@ export function App() {
               path="/patios/unidades-autoridade"
               element={
                 <PermissionGuard permissions={["authority_units:read"]}>
-                  <AuthorityUnitYardsRoute />
+                  <AuthorityUnitYardsPage />
                 </PermissionGuard>
               }
             />
