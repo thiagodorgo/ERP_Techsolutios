@@ -27,6 +27,14 @@ export type ReceitaConfig = {
   ttlHours?: number;
   timeoutMs?: number;
 };
+export function receitaConfig(env: NodeJS.ProcessEnv = process.env): ReceitaConfig {
+  return {
+    limit: Number(env.SERPRO_CNPJ_MONTHLY_LIMIT ?? 10),
+    ttlHours: Number(env.SERPRO_CNPJ_CACHE_TTL_HOURS ?? 0),
+    timeoutMs: Number(env.SERPRO_CNPJ_TIMEOUT_MS ?? 5000),
+  };
+}
+
 function error(status: number, code: string, reason: string) {
   return { status, body: { error: { code, reason } } };
 }
@@ -110,5 +118,5 @@ export async function lookupReceita(actor: Pick<BranchActorContext, "tenantId" |
   });
   if (result) return success(result,false);
   return status === "NOT_FOUND" ? error(404,"RECEITA_NOT_FOUND","not_found")
-    : error(503,"RECEITA_UNAVAILABLE","provider_error");
+    : error(503,"RECEITA_UNAVAILABLE","provider_unavailable");
 }

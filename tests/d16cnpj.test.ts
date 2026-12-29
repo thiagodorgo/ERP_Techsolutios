@@ -36,3 +36,13 @@ test("A14/A15 aplica somente FOUND do CNPJ gravado", async () => {
     await assert.rejects(apply(cnpj), { reason: "receita_lookup_mismatch" });
   }
 });
+
+import { receitaConfig } from "../src/modules/branches/branch-receita.js";
+
+test("configuração de consumo sem ativar provedor externo", () => {
+  const cfg = receitaConfig({ SERPRO_CNPJ_MONTHLY_LIMIT: "17", SERPRO_CNPJ_CACHE_TTL_HOURS: "6" });
+  assert.equal(cfg.limit, 17);
+  assert.equal(cfg.ttlHours, 6);
+  assert.equal(cfg.provider, undefined);
+  assert.equal(receitaConfig({}).ttlHours, 0);
+});
