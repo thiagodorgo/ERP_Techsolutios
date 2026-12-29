@@ -1841,8 +1841,8 @@ const NOVAS_APOS_CONVERSAO: ReadonlyMap<string, string> = new Map([
     "B-LEG-M03-CONFERENCIA-PERIODO F2: lê o processo por tenant_id e id (FOR UPDATE no registro); entrada register (l.437, withTenantRlsBudget) e entrada review (l.441, withTenantRls). Outra organização dá 404: teste \"isolamento por organizacao e patio\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
   ],
   [
-    k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.readQueueTx", "tx", "RAW-SQL($queryRaw) OPACO", "?", "PARAMETRO(tx)", "×3"),
-    "B-LEG-M03-CONFERENCIA-PERIODO F2: três consultas da fila sobre queueBaseSql, que filtra ip.tenant_id do ator e casa todo JOIN por tenant_id (fragmentos Prisma.sql, por isso OPACO); entrada queue (l.445, withTenantRls). Testes \"isolamento por organizacao e patio\" e \"fila e revisao\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
+    k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.readQueueTx", "tx", "RAW-SQL($queryRaw) OPACO", "?", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F2: a consulta da fila sobre queueBaseSql filtra ip.tenant_id do ator e casa todo JOIN por tenant_id (fragmentos Prisma.sql, por isso OPACO); entrada queue (withTenantRls). Testes \"isolamento por organizacao e patio\" e \"fila e revisao\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
   ],
   [
     k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.readReviewTx", "tx.legacyBilledPeriodCheck", "legacyBilledPeriodCheck.findMany", "legacy_billed_period_checks", "PARAMETRO(tx)", "×1"),
