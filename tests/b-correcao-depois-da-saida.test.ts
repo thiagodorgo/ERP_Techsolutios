@@ -200,7 +200,7 @@ const REOPENING_WRITES: Readonly<Record<string, number>> = {
   "src/modules/auction/auction-prisma.repository.ts → AUCTION_ELIGIBLE": 1, // ACTIVE_CUSTODY
   "src/modules/auction/auction-prisma.repository.ts → AUCTION_PREP": 1, // AUCTION_ELIGIBLE
   "src/modules/auction/auction-prisma.repository.ts → DIRECT_RECYCLING": 2, // AUCTION_ELIGIBLE; ACTIVE_CUSTODY
-  "src/modules/auction/auction-prisma.repository.ts → LOTTED": 2, // AUCTION_PREP; AUCTIONED (inadimplência)
+  "src/modules/auction/auction-prisma.repository.ts → LOTTED": 3, // lote e inadimplência; entrega L5 sob trava a partir de custódia aberta
   "src/modules/auction/auction-prisma.repository.ts → decision.to": 1, // AUCTION_CLOSED → TRANSFERRED_OUT (retirada)
   "src/modules/auction/auction-settled-withdrawal-prisma.ts → ACTIVE_CUSTODY": 1, // ELIGIBLE/PREP (quitado)
   "src/modules/charging/charge-prisma.repository.ts → ACTIVE_CUSTODY": 1, // RELEASED (estorno de saída indevida; solta a data presa)
