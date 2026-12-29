@@ -279,6 +279,6 @@ test("T-H2 Serviços mantém o valor vivo e mostra a revisão no mesmo XLSX", as
   const result = await service.requestExport(actor, query, "xlsx");
   assert.ok(result.file);
   const cells = readXlsx(result.file.body).rows.flatMap((row) => row.cells.map(({ text }) => text));
-  assert.ok(cells.some((value) => value.includes("Registros: 2")));
+  assert.equal(cells.some((value) => value.includes("Registros: 2")), true, "o XLSX informa os dois itens em revisão");
   assert.ok(cells.includes("15.00"));
 });
