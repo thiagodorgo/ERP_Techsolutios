@@ -36,6 +36,12 @@
   "GET /api/v1/auction-pickups": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/auction-pickups/export": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/auction-pickups/exports/:exportJobId": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/audit-events": {
     "classe": "NAO-ALCANCADA"
   },
@@ -327,6 +333,9 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/fiscal/documents/:id/print": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/fiscal/documents/daily-summary": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/fiscal/documents/report": {
@@ -1012,6 +1021,12 @@
   "GET /api/v1/platform/tenants/:tenantId/modules": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/platform/tenants/:tenantId/payout-share-rate": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/platform/tenants/:tenantId/payout-share-rate/versions": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/pois": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -1040,6 +1055,9 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/provider-assignments": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/provider-change-requests": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/provider-connections": {
@@ -1470,6 +1488,14 @@
     "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
   },
   "MIDDLEWARE /api/v1/provider-assignments · tenantContextMiddleware": {
+    "classe": "CAMADA-COM-CAMINHO",
+    "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
+  },
+  "MIDDLEWARE /api/v1/provider-change-requests · (anônima)": {
+    "classe": "CAMADA-COM-CAMINHO",
+    "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
+  },
+  "MIDDLEWARE /api/v1/provider-change-requests · tenantContextMiddleware": {
     "classe": "CAMADA-COM-CAMINHO",
     "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
   },
