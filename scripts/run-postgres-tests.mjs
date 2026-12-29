@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { discoverPostgresSuites } from "./discover-postgres-suites.mjs";
 import { findSilentTestFiles, parseTapSummary } from "./run-backend-tests.mjs";
-import { loadWeights, partitionFiles, resolvePartArg } from "./partition-tests.mjs";
+import { loadWeights, partitionFiles, resolvePartArg, weighFile } from "./partition-tests.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -59,7 +59,8 @@ export async function runPostgresSuites(destination = "postgres", part = null) {
   if (part && destination === "postgres") {
     const weights = loadWeights();
     const slices = partitionFiles(files, weights, part.total);
-    files = slices[part.index];
+    // Os mais longos começam primeiro: um arquivo de minutos no fim da fila corre sozinho e estoura o limite.
+    files = [...slices[part.index]].sort((a, b) => weighFile(b, weights) - weighFile(a, weights));
     console.log(`[postgres-suite] fatia ${part.index + 1}/${part.total}: ${files.length}/${slices.reduce((n, s) => n + s.length, 0)} arquivo(s)`);
     // Lista EXATA que esta fatia vai executar (e passar ao `node --test` arquivo a arquivo),
     // gravada no TAP para o agregador conferir cobertura por arquivo (sem contagem cravada).
