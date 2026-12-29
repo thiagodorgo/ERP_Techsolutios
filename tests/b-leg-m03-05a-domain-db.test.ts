@@ -204,7 +204,7 @@ if (!connectionString) {
     await insertIntentWithKey(h.admin, tenantId, p4, { createdBy: null, clientActionId: "shared" });
   });
 
-  test("T-04-db · erro na fila desfaz a troca e o pedido de cancelamento sobrevive", async () => {
+  test("T-04-db · recusa sem livro preserva a cobrança e a recuperação retoma um pedido durável", async () => {
     const h = await harness();
     const tenantId = await newTenant(h, "t04");
     const processId = await newProcess(h, tenantId);
@@ -273,7 +273,7 @@ if (!connectionString) {
     try {
       await once(server, "listening");
       const { port } = server.address() as AddressInfo;
-      // Sem porta de livro, a fila Prisma recusa depois de cancelar a anterior e escrever intenção e referência novas.
+      // A fila Prisma exige livro. A recusa deve anteceder qualquer efeito no Checkout.
       const userId = randomUUID();
       const issue = () => fetch(
         `http://127.0.0.1:${port}/api/v1/impound-processes/${processId}/online-payment/reissue`,
@@ -295,13 +295,22 @@ if (!connectionString) {
         assert.equal(response.status, 422);
         const body = await response.json() as { error: { reason: string } };
         assert.equal(body.error.reason, "channel_disabled");
-        assert.equal(providerStatus, "cancelled");
-        assert.deepEqual(await snapshots(), {
-          ...before,
-          intents: [{ ...before.intents[0], status: "cancel_requested", cancel_reason: "cancel", updated_at: now }],
-        });
+        assert.equal(providerStatus, "pending");
+        assert.equal(cancellations, 0);
+        assert.deepEqual(await snapshots(), before);
       }
 
+      // Simula a interrupção depois do pedido durável, antes de chamar o provedor.
+      await repo.withProcessLock(tenantId, processId, async scope => {
+        assert.ok(scope.expiry);
+        const prior = await scope.expiry.findIntent(first!.id);
+        assert.ok(prior);
+        await scope.expiry.requestCancellation({ ...prior, cancelReason: "cancel" }, now);
+      });
+      assert.deepEqual(await snapshots(), {
+        ...before,
+        intents: [{ ...before.intents[0], status: "cancel_requested", cancel_reason: "cancel", updated_at: now }],
+      });
       const { runImpoundPaymentExpiry } = await import("../src/modules/impound-payments/impound-payment.expiry.js");
       const recoveredAt = new Date(+now + 5 * 60_000);
       const recover = () => runImpoundPaymentExpiry({ repo, resolvePort: async () => provider }, tenantId, recoveredAt);

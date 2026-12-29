@@ -153,6 +153,51 @@ test("T-04 · Stripe confirma antes da troca, serializa pedidos e preserva hist�
   assert.deepEqual(repository.allRefsForTests().map(ref => ref.watch), ["none", "open"]);
 });
 
+test("T-04 · fila durável recusa a substituta sem livro antes do cancelamento", async () => {
+  const repository = fakeRepository(IN_RELEASE);
+  const actorContext = actor(randomUUID());
+  const processId = randomUUID();
+  const connectionId = randomUUID();
+  const { assertDurableLedger } = await import("../src/modules/impound-payments/impound-payment-prisma.repository.js");
+  const original = { ...BODY, methods: ["pix"] };
+  const connection: PaymentConnectionPort = {
+    resolve: async tenantId => ({
+      ok: true, provider: "stripe", methods: PAYMENT_METHODS,
+      account: { scope: "organization", ownerTenantId: tenantId, connectionId },
+    }),
+  };
+  let providerCalls = 0;
+  const service = new ImpoundPaymentService(
+    repository, connection, OPEN, undefined, ORGANIZATION_SCOPE_READER, ORG_PROCESS,
+    undefined, undefined, undefined, async () => {
+      providerCalls++;
+      return {
+        getCharge: async () => ({ status: "pending", raw: {} }),
+        cancelCharge: async chargeId => ({ chargeId, status: "cancelled" }),
+      };
+    },
+  );
+  const prior = { ...await service.create(actorContext, processId, original), externalChargeId: "cs_previous" };
+  repository.seedIntentForTests(prior);
+  const lock = repository.withProcessLock.bind(repository);
+  repository.withProcessLock = (tenant, process, work) => lock(tenant, process, scope => work({
+    ...scope,
+    validateEnqueue: assertDurableLedger,
+    async enqueue(line) {
+      assertDurableLedger(line.ledgers);
+      await scope.enqueue(line);
+    },
+  }));
+  const refs = repository.allRefsForTests();
+  await assert.rejects(service.create(actorContext, processId, {
+    ...original, intentId: prior.id, clientActionId: "missing-ledger",
+  }, true), { statusCode: 422, reason: "channel_disabled" });
+  assert.equal(providerCalls, 0);
+  assert.deepEqual(repository.allIntentsForTests(), [prior]);
+  assert.deepEqual(repository.allRefsForTests(), refs);
+  assert.equal(repository.outboxForTests().length, 1);
+});
+
 test("T-04 · livro recusado preserva a cobrança no provedor e no ERP", async () => {
   const repository = fakeRepository(IN_RELEASE);
   const user = actor(randomUUID());

@@ -367,7 +367,8 @@ export class ImpoundPaymentService {
             prior.refundedCents !== 0 || !prior.externalChargeId?.startsWith("cs_") || prior.provider !== "stripe" || resolution.provider !== "stripe" ||
             prior.account.scope !== "organization" || prior.account.connectionId !== intentAccount.connectionId ||
             !expiry || live.some(intent => intent.id !== prior.id) || !this.resolveCancellation) throw conflict;
-        // Valida o livro antes de solicitar a expiração. Na retomada, recalcula o devido sob a mesma trava.
+        // A recusa da fila deve preceder o pedido durável e a expiração irreversível no Stripe.
+        scope.validateEnqueue?.(ledgers);
         if (prior.status === "pending") {
           if (!prepareCancellation ||
               !(await checkReissueCancellation(this.resolveCancellation, prior, prior.externalChargeId, "preflight"))) throw conflict;

@@ -22,6 +22,7 @@ import {
   type IntentStatus,
   type NewIntentInput,
   type PaymentMethod,
+  type PatioOutboxLine,
   type ResolvedImpoundPayment,
 } from "./impound-payment.types.js";
 
@@ -30,6 +31,12 @@ type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 const INTENTS_TABLE = "impound_payment_intents";
 const PROCESSES_TABLE = "impound_processes";
 const owner = (row: { readonly tenant_id: string }) => ({ tenantId: row.tenant_id });
+
+export function assertDurableLedger(ledgers: PatioOutboxLine["ledgers"]): void {
+  if (ledgers.length === 0) {
+    throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", "channel_disabled", "Online payment is not enabled.");
+  }
+}
 
 // B-PATIO-REC-01 (v3 §5.2; emenda §10.1 R-ISO) — repositório de baixo nível sobre um executor de TRANSAÇÃO. Só é construído
 // dentro do callback de `withTenantRls` (o setter do GUC é a 1ª instrução da transação, `src/database/rls.ts`). Toda
@@ -287,13 +294,12 @@ export class RlsPrismaImpoundPaymentRepository implements ImpoundPaymentReposito
         insertIntent: (input) => repository.insertIntent(input),
         insertRef: (ref) => repository.insertRef(ref),
         expiry: prismaExpiryScope(tx, tenantId, processId),
+        validateEnqueue: assertDurableLedger,
         // Sem retrato do livro (2 ou 3 meios, PERGUNTA-DONO-05b-1 aberta; ou sem porta de entradas) não há onde gravar a
         // linha: falha FECHADA com a MESMA recusa de antes, e o `tx` desfaz a intenção e a referência. Com retrato (um meio
         // só, 05b-1-R2), o livro, as partes e a linha de `patio_charge_outbox` nascem neste MESMO `tx` (R2.4 item 4).
         enqueue: async (line) => {
-          if (line.ledgers.length === 0) {
-            throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", "channel_disabled", "Online payment is not enabled.");
-          }
+          assertDurableLedger(line.ledgers);
           assertRowsBelongToTenant(line.ledgers, tenantId, "impound_payment_ledgers");
           try {
             for (const ledger of line.ledgers) await writeLedgerInTx(tx, ledger);
