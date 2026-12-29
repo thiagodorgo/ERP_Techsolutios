@@ -9,7 +9,7 @@ import type {
 
 const location: FieldLocationItem = {
   id: "loc", operatorId: "operator", userId: "user", displayName: "Técnico",
-  latitude: -23.1, longitude: -46.1, capturedAt: "2026-12-20T12:00:00Z", isStale: false,
+  status: "available", latitude: -23.1, longitude: -46.1, capturedAt: "2026-12-20T12:00:00Z", isStale: false,
 };
 const pin: OperationsMapWorkOrderPin = {
   id: "active", code: "OS-1", title: "Reboque", status: "in_progress", priority: "high",
@@ -33,7 +33,7 @@ test('T-W04 road com N pontos → camada com N pontos e rótulo de carro com tr�
 });
 
 test("T-W05 20 OS → pedidos = em atendimento + 3", async (t) => {
-  t.mock.method(globalThis, "fetch", async (input, init) => {
+  const fetchStub = t.mock.method(globalThis, "fetch", async (input, init) => {
     assert.match(String(input), /operations\/map\/routes\?includeTolls=false$/);
     assert.equal(init?.method, "POST");
     const body = JSON.parse(String(init?.body));
@@ -49,5 +49,5 @@ test("T-W05 20 OS → pedidos = em atendimento + 3", async (t) => {
   }));
   const candidates = buildAllocationCandidates(technicians, { lat: pin.latitude, lng: pin.longitude }, new Map());
   await postOperationsMapRoutes({}, [...activeRoutePairs(pins, [location]), ...allocationRoutePairs("open-0", candidates)]);
-  assert.equal((globalThis.fetch as typeof fetch & { mock: { callCount(): number } }).mock.callCount(), 1);
+  assert.equal(fetchStub.mock.callCount(), 1);
 });
