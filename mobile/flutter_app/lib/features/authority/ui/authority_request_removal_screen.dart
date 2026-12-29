@@ -311,7 +311,13 @@ class _AuthorityRequestRemovalScreenState
                 'pátio completa depois.',
           ),
         // Na web as fotos ficam para o navegador (FP-9).
-        if (queue) _photoSection(context),
+        if (queue &&
+            ref.watch(
+              authorityAuthStateProvider.select(
+                (value) => value.asData?.value.session?.canUploadPhotos == true,
+              ),
+            ))
+          _photoSection(context),
         const SizedBox(height: 4),
         AuthorityKeyboardAction(
           onPressed: submit,

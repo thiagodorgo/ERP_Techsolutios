@@ -45,6 +45,60 @@ class _CofreComFalhaNaPrimeiraFoto extends InMemoryEvidenceBlobStore {
 }
 
 void main() {
+  testWidgets('CA-B2-02 · sem permissão de foto, o pedido pode ser enviado', (
+    t,
+  ) async {
+    fixarTela(t, const Size(390, 1600));
+    final servidor = Servidor();
+    await t.pumpWidget(
+      appAutoridade(
+        tela: const AuthorityRequestRemovalScreen(),
+        servidor: servidor,
+        cofre: Cofre(),
+        blobs: InMemoryEvidenceBlobStore(),
+        canUploadPhotos: false,
+      ),
+    );
+    await t.pumpAndSettle();
+
+    expect(find.text('Adicionar foto'), findsNothing);
+    await t.enterText(find.byKey(const Key('authority-plate')), 'ABC1D23');
+    await _toca(t, find.widgetWithText(PsPrimaryButton, 'Pedir remoção'));
+
+    expect(servidor.recibos.single['plate'], 'ABC1D23');
+    expect(servidor.fotos, isEmpty);
+    expect(find.text('Pedido enviado'), findsOneWidget);
+  });
+
+  testWidgets('CA-B2-02 · foto recusada fica no aparelho com aviso', (t) async {
+    fixarTela(t, const Size(390, 1600));
+    final servidor = Servidor()..recusarEnvioDeFoto = true;
+    final cofre = Cofre();
+    final blobs = InMemoryEvidenceBlobStore();
+    await t.pumpWidget(
+      appAutoridade(
+        tela: const AuthorityRequestRemovalScreen(),
+        servidor: servidor,
+        cofre: cofre,
+        blobs: blobs,
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.enterText(find.byKey(const Key('authority-plate')), 'ABC1D23');
+    await _foto(t);
+    await _toca(t, find.widgetWithText(PsPrimaryButton, 'Pedir remoção'));
+
+    expect(servidor.recibos, hasLength(1));
+    expect(servidor.fotos, isEmpty);
+    final foto = (await _fotosNoAparelho(cofre)).single;
+    expect(await blobs.load(foto.payload['blob_ref'] as String), isNotNull);
+    expect(find.text('Pedido enviado'), findsOneWidget);
+    expect(
+      find.text('O envio de foto foi recusado. A foto continua no aparelho.'),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('T-B2-03 · falha só no blob avisa e preserva o envio do pedido', (
     t,
   ) async {

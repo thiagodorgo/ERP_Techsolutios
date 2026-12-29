@@ -148,6 +148,7 @@ class AuthorityAuthNotifier extends AsyncNotifier<AuthorityAuthState> {
         locationNoticeRequired: bootstrap.locationNoticeRequired,
         unitId: bootstrap.unitId,
         capabilities: bootstrap.capabilities,
+        canUploadPhotos: bootstrap.canUploadPhotos,
         credentialKey: authorityCredentialKey(username),
       );
       await ref.read(authoritySessionStorageProvider).write(session);

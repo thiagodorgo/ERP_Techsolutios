@@ -423,6 +423,10 @@ void main() {
         server.uploadError = code;
         final failure = await server.drain(queue);
         if (code == 401) expect(failure, AuthoritySendFailure.sessionEnded);
+        if (code == 403) {
+          expect(failure, AuthoritySendFailure.rejected);
+          expect((await queue.actionsOf('a')).single.status, SyncStatus.synced);
+        }
         expect(await blobs.load(_blob(photo)), [1, 2, 3], reason: 'HTTP $code');
       }
       expect(blobs.deleted, isEmpty);
