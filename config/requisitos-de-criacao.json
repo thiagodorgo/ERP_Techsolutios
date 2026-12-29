@@ -136,7 +136,8 @@
       "classe": "CADASTRO",
       "exige": [
         "rate_percent",
-        "reason"
+        "reason",
+        "client_action_id"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/platform/platform-payout-share.controller.ts",
@@ -144,7 +145,7 @@
       },
       "tela": null,
       "teste": "tests/leg-m05-01-platform-share-input.test.ts",
-      "rotas": [],
+      "rotas": ["POST /api/v1/platform/tenants/:tenantId/payout-share-rate/versions"],
       "falta": null
     },
     "providerConnection": {
@@ -1407,6 +1408,84 @@
     }
   },
   "internos": {
+    "approvePlatformPayoutShareContract": {
+      "classe": "INTERNO",
+      "exige": [
+        "approval_reference",
+        "reason",
+        "client_action_id"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/platform/platform-payout-share.controller.ts",
+        "funcao": "parsePlatformPayoutShareContractApproveBody"
+      },
+      "tela": null,
+      "teste": "tests/leg-m05-01-platform-share-input.test.ts",
+      "rotas": [
+        "POST /api/v1/platform/tenants/:tenantId/payout-share-rate/versions/:rateId/contract-approval"
+      ],
+      "falta": null,
+      "motivo": "Registra a aprovação contratual de uma versão existente e o recibo da ação."
+    },
+    "activatePlatformPayoutShareVersion": {
+      "classe": "INTERNO",
+      "exige": [
+        "reason",
+        "client_action_id"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/platform/platform-payout-share.controller.ts",
+        "funcao": "parsePlatformPayoutShareActivateBody"
+      },
+      "tela": null,
+      "teste": "tests/leg-m05-01-platform-share-input.test.ts",
+      "rotas": [
+        "POST /api/v1/platform/tenants/:tenantId/payout-share-rate/versions/:rateId/activate"
+      ],
+      "falta": null,
+      "motivo": "Ativa uma versão existente com aprovação contratual e registra o recibo da ação."
+    },
+    "payoutSettlement": {
+      "classe": "INTERNO",
+      "exige": [
+        "tenant_id",
+        "allocation_id",
+        "receipt_id",
+        "credit_ref",
+        "credited_amount",
+        "credited_at"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/payouts/payout-settlement-prisma.repository.ts",
+        "funcao": "insertCredit"
+      },
+      "tela": null,
+      "teste": "tests/leg-m05-03-settlement-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "O servidor registra o crédito confirmado de uma alocação existente, ligado ao recibo primário da obrigação."
+    },
+    "impoundOnlinePaymentReissue": {
+      "classe": "INTERNO",
+      "exige": [
+        "intentId",
+        "clientActionId",
+        "payerName",
+        "payerDocument",
+        "methods"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/impound-payments/impound-payment.service.ts",
+        "funcao": "create"
+      },
+      "tela": null,
+      "teste": "tests/b-leg-m03-05a-domain-db.test.ts",
+      "rotas": [
+        "POST /api/v1/impound-processes/:processId/online-payment/reissue"
+      ],
+      "falta": null,
+      "motivo": "Substitui uma cobrança existente do mesmo processo após confirmar o cancelamento, preservando o histórico."
+    },
     "auctionLotsPreview": {
       "classe": "INTERNO",
       "exige": [
@@ -3124,7 +3203,6 @@
     "ROTA POST /api/v1/impound-processes/:processId/notifications/:notificationId/waive",
     "ROTA POST /api/v1/impound-processes/:processId/notifications/register-performed",
     "ROTA POST /api/v1/impound-processes/:processId/online-payment",
-    "ROTA POST /api/v1/impound-processes/:processId/online-payment/reissue",
     "ROTA POST /api/v1/impound-processes/:processId/parties",
     "ROTA POST /api/v1/impound-processes/:processId/parties/:roleId/end",
     "ROTA POST /api/v1/impound-processes/:processId/presentations",
