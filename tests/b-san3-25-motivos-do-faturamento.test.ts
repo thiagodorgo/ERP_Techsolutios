@@ -55,7 +55,6 @@ const INVOICE_PILHA: Record<string, { sem_resposta?: string; fonte?: string; def
   redactPurchaseQuoteSharePath: { sem_resposta: "só mascara originalUrl dos links públicos de cotação para diagnóstico e sempre chama next()" },
   helmet: { sem_resposta: "cabeçalhos de segurança; chama next()" },
   cors: { sem_resposta: "responde só ao preflight OPTIONS, sem corpo de erro" },
-  createSubscriptionBillingWebhookRouterForApp: { sem_resposta: "webhook em BILLING_WEBHOOK_MOUNT_PATH; fora desse caminho chama next() (app.ts:119-125)" },
   parseRequestJson: { sem_resposta: "erro de parse segue para rejectMalformedJson; os outros vão ao tratador padrão do Express, sem reason" },
   rejectMalformedJson: { fonte: "src/app.ts", definicao: "function rejectMalformedJson(" },
   logger: { sem_resposta: "pino-http; só registra" },
