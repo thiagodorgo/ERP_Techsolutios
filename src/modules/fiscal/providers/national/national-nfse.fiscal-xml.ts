@@ -305,12 +305,22 @@ function readAddress(address: XmlElement, locality: DanfseAddress["locality"]): 
   };
 }
 
+// IBGE: os dois primeiros dígitos do código do município identificam a UF.
+// https://www.ibge.gov.br/explica/codigos-dos-municipios.php
+const IBGE_STATE_BY_PREFIX: Readonly<Record<string, string | undefined>> = {
+  "11": "RO", "12": "AC", "13": "AM", "14": "RR", "15": "PA", "16": "AP", "17": "TO",
+  "21": "MA", "22": "PI", "23": "CE", "24": "RN", "25": "PB", "26": "PE", "27": "AL", "28": "SE", "29": "BA",
+  "31": "MG", "32": "ES", "33": "RJ", "35": "SP",
+  "41": "PR", "42": "SC", "43": "RS",
+  "50": "MS", "51": "MT", "52": "GO", "53": "DF",
+};
+
 function readDomesticLocality(address: XmlElement) {
-  return {
-    municipalityCode: requiredText(address, "cMun"),
-    state: optionalText(address, "UF"),
-    postalCode: requiredText(address, "CEP"),
-  };
+  const municipalityCode = requiredText(address, "cMun");
+  const state = optionalText(address, "UF");
+  if (state !== null && IBGE_STATE_BY_PREFIX[municipalityCode.slice(0, 2)] !== state) return invalidXml();
+
+  return { municipalityCode, state, postalCode: requiredText(address, "CEP") };
 }
 
 function readRecipientAddress(address: XmlElement): DanfseAddress {

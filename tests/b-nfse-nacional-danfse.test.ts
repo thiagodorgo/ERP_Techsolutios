@@ -231,6 +231,7 @@ for (const [name, input, message] of [
   ["namespace incorreto", fiscalInput(fiscalXml.replace("http://www.sped.fazenda.gov.br/nfse", "urn:outro")), "DANFSE_XML_INVALID"],
   ["XML truncado", fiscalInput(fiscalXml.replace("</NFSe>", "")), "DANFSE_XML_INVALID"],
   ["ISS duplicado", fiscalInput(fiscalXml.replace("</vISSQN>", "</vISSQN><vISSQN>12.34</vISSQN>")), "DANFSE_XML_INVALID"],
+  ["UF incompatível com o município", fiscalInput(fiscalXml.replace("<UF>SP</UF>", "<UF>RJ</UF>")), "DANFSE_XML_INVALID"],
   ["digest incorreto precede versão incorreta", {
     ...fiscalInput(fiscalXml.replace('versao="1.02"', 'versao="1.01"')),
     persistedSha256: fiscalInput().persistedSha256,
