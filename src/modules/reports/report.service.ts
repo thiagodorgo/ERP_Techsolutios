@@ -131,11 +131,11 @@ export class ReportService {
     const spec = this.spec(actor, filters, scope);
     const count = await this.repository.listFinancialTitles({ ...spec, spec, limit: 1, offset: 0 });
     if (count.total <= SYNC_EXPORT_LIMIT) {
-      const file = await this.generate(actor, spec, format, count.total, count.pendingReviewCount);
+      const file = await this.generate(actor, spec, format);
       return { status: 200, file };
     }
     const jobId = this.jobs.enqueue(actor.tenantId, actor.userId, "financial_titles", financialScopeKey(scope));
-    this.executor.schedule(() => this.finishJob(jobId, actor, spec, format, count.total, count.pendingReviewCount));
+    this.executor.schedule(() => this.finishJob(jobId, actor, spec, format));
     return { status: 202, jobId };
   }
 
@@ -148,23 +148,18 @@ export class ReportService {
     return job.status === "ready" && job.file ? { status: 200, file: job.file } : { status: 202, jobId };
   }
 
-  private async finishJob(jobId: string, actor: ReportActor, spec: FinancialReportSpec, format: ReportExportFormat, total: number, pendingReviewCount: number): Promise<void> {
+  private async finishJob(jobId: string, actor: ReportActor, spec: FinancialReportSpec, format: ReportExportFormat): Promise<void> {
     try {
-      const file = await this.generate(actor, spec, format, total, pendingReviewCount);
+      const file = await this.generate(actor, spec, format);
       this.jobs.markReady(jobId, file);
     } catch {
       this.jobs.markFailed(jobId);
     }
   }
 
-  private async generate(actor: ReportActor, spec: FinancialReportSpec, format: ReportExportFormat, total: number, pendingReviewCount: number): Promise<ReportExportFile> {
-    const filters = spec;
-    const rows = [];
-    for (let offset = 0; offset < total; offset += EXPORT_PAGE_SIZE) {
-      const page = await this.repository.listFinancialTitles({ ...spec, spec, limit: Math.min(EXPORT_PAGE_SIZE, total - offset), offset });
-      rows.push(...page.items);
-    }
-    const file = buildReportExport(format, spec, rows, pendingReviewCount);
+  private async generate(actor: ReportActor, spec: FinancialReportSpec, format: ReportExportFormat): Promise<ReportExportFile> {
+    const { items, pendingReviewCount } = await this.repository.readFinancialExport(spec, EXPORT_PAGE_SIZE);
+    const file = buildReportExport(format, spec, items, pendingReviewCount);
     const metadata = { report: "financial_titles", view: spec.view, date_type: spec.dateType, from: spec.from?.toISOString() ?? null, to_exclusive: spec.toExclusive?.toISOString() ?? null, branch_id: spec.branchId ?? null, yard_id: spec.yardId ?? null, uop_id: spec.teamId ?? null, authority_id: spec.authorityId ?? null, format, record_count: file.rowCount };
     await this.repository.recordExport(actor.tenantId, actor.userId, metadata); // AUDIT_BEFORE_READY
     return file;
