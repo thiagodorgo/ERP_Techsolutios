@@ -22,9 +22,9 @@ export async function loadLegacySnapshot(service, actor, input, receiptPath, { r
     if (diagnosis.blocksExtractionAcceptance) throw new Error("legacy_m03_json_money_numbers");
   }
 
-  if (m02 || (!input.targetYardLegacyId && !input.m02Projection && input.tables?.length)) {
+  if (!m02 && !input.targetYardLegacyId && !input.m02Projection && input.tables?.length) {
     const { LEGACY_M02_TABLE_SPECS } = await import("../../src/modules/legacy-import/importers/m02.js");
-    if (!m02 && input.tables.some(({ name }) => LEGACY_M02_TABLE_SPECS.some((spec) => spec.name === name))) {
+    if (input.tables.some(({ name }) => LEGACY_M02_TABLE_SPECS.some((spec) => spec.name === name))) {
       throw new Error("legacy_m02_cutover_source_required");
     }
   }

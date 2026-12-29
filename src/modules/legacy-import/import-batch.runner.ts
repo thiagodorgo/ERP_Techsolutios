@@ -59,6 +59,7 @@ import type { LegacyImportRunInput } from "./legacy-import-run-input.js";
 import { assertLegacyImportYardChannels, prepareLegacyImportYardWork } from "./legacy-import-yard-input.js";
 import { assertLegacyM02ProjectionInput, LEGACY_M02_TABLE_SPECS } from "./importers/m02.js";
 import type { ApplyLegacyM02MediaInput } from "./importers/m02-media.import.js";
+import { assertLegacyM02MediaPieces } from "./importers/m02-media.js";
 import { positiveLegacyId, selectLegacyImportYardTables, type LegacyUserYardScopeEvidence } from "./legacy-import-yard-selection.js";
 import { decideCutoverUser, reconcileLegacyUsers, type LegacyUserContext, type LegacyUserRow } from "./legacy-user-reconciliation.js";
 import { resolveLegacyPermissionMapping, type LegacyProfileMap } from "./legacy-permission-mapping.js";
@@ -308,8 +309,13 @@ export class LegacyImportBatchRunner {
       assertLegacyM02ProjectionInput(safeInput.m02Projection);
       if (!this.repository.projectM02Inspections) throw new Error("legacy_m02_projector_unavailable");
     }
-    if (mediaSource && (!safeInput.m02Projection || !this.repository.projectM02Media)) {
-      throw new Error("legacy_m02_media_target_unavailable");
+    if (mediaSource) {
+      if (!safeInput.m02Projection || !this.repository.projectM02Media) throw new Error("legacy_m02_media_target_unavailable");
+      if (!Array.isArray(mediaSource.pieces) || typeof mediaSource.copy?.readPiece !== "function" ||
+          typeof mediaSource.objects?.storeVerified !== "function") {
+        throw new Error("legacy_m02_private_media_manifest_invalid");
+      }
+      assertLegacyM02MediaPieces(mediaSource.pieces);
     }
     if (safeInput.yardProjection && safeInput.tables.some((table) => table.name === "patios" && table.rows.length)
       && !this.repository.projectYards) {

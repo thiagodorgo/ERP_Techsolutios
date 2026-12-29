@@ -174,6 +174,7 @@ if (!connectionString) {
   test("M02-M14 DB: foto sem patio fica em espera sem objeto ou vinculo, inclusive no replay", async () => {
     const ctx = await (await harness()).prepare("m14-sem-patio");
     const processId = await seedProcess(ctx, "sem-patio");
+    const historicalRecordId = await seedHistoricalRecord(ctx, "veiculos_fotos", "126");
     const sourceRef = "piece-1";
     const objects = fakeObjectStore();
     const input = {
@@ -183,18 +184,24 @@ if (!connectionString) {
         kind: "photo", stage: "ENTRY", position: "FRONT", custody: { kind: "open", processId },
         eventAt: "2019-01-01T12:00:00.000Z",
         episode: { sourceKey: "passagem-1", vehicleSourceKey: "125", enteredAt: null, exitedAt: null },
+      }, {
+        sourceRef: "piece-2", sourceTable: "veiculos_fotos", sourceKey: "126", sourceColumn: "vef_foto",
+        kind: "photo", stage: "ENTRY", position: "REAR", custody: { kind: "closed", historicalRecordId },
+        eventAt: "2019-01-01T12:00:00.000Z",
+        episode: { sourceKey: "passagem-2", vehicleSourceKey: "126", enteredAt: null, exitedAt: null },
       }] satisfies LegacyM02MediaPieceInput[],
-      copy: syntheticCopy(new Map([[sourceRef, JPEG]])),
+      copy: syntheticCopy(new Map([[sourceRef, JPEG], ["piece-2", JPEG]])),
       objects,
     };
     for (const pass of [1, 2]) {
       assert.deepEqual(await applyLegacyM02Media(ctx.admin, ctx.tenantId, input),
-        { total: 1, held: 1, absent: 0, stored: 0 }, `passada ${pass}`);
+        { total: 2, held: 2, absent: 0, stored: 0 }, `passada ${pass}`);
     }
     assert.deepEqual(objects.keys, []);
     const where = { tenant_id: ctx.tenantId, source_table: "veiculos_fotos" };
     assert.equal(await ctx.admin.historicalAttachment.count({ where }), 0);
-    assert.equal(await ctx.admin.legacyImportIssue.count({ where: { ...where, issue_code: "ORPHAN_PARENT" } }), 1);
+    assert.equal(await ctx.admin.historicalRecord.count({ where: { ...where, id: historicalRecordId } }), 1);
+    assert.equal(await ctx.admin.legacyImportIssue.count({ where: { ...where, issue_code: "ORPHAN_PARENT" } }), 2);
   });
 
   after(async () => {

@@ -726,7 +726,7 @@ async function hasExactHistoricalYard(tx: Prisma.TransactionClient, tenantId: st
     select: { target_entity_id: true },
     take: 2,
   });
-  return yards.length === 1;
+  return yards.length === 1 && await tx.yard.count({ where: { tenant_id: tenantId, id: yards[0]!.target_entity_id } }) === 1;
 }
 
 async function appendLegacyCustodyEvent(

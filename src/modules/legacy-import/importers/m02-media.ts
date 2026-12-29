@@ -210,15 +210,18 @@ function classify(
   return { status: "stored", issueClass: null };
 }
 
-export async function planLegacyM02Media(input: LegacyM02MediaPlanInput): Promise<LegacyM02MediaPlan> {
-  assertNonBlank(input.sourceSystem, "source_system");
+export function assertLegacyM02MediaPieces(pieces: readonly LegacyM02MediaPieceInput[]): void {
   const seenRefs = new Set<string>();
-  for (const piece of input.pieces) {
+  for (const piece of pieces) {
     validatePiece(piece);
     if (seenRefs.has(piece.sourceRef)) throw new Error("legacy_m02_media_duplicate_source_ref");
     seenRefs.add(piece.sourceRef);
   }
+}
 
+export async function planLegacyM02Media(input: LegacyM02MediaPlanInput): Promise<LegacyM02MediaPlan> {
+  assertNonBlank(input.sourceSystem, "source_system");
+  assertLegacyM02MediaPieces(input.pieces);
   const pieces: PlannedLegacyM02MediaPiece[] = [];
 
   // Devolve a custódia da primeira peça da mesma origem, ou null. Fechamento sobre `pieces` para manter

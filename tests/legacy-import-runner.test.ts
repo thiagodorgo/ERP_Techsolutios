@@ -133,6 +133,10 @@ test("M02-M14: carga autenticada encaminha seis tabelas e a copia privada; repla
     loadLegacySnapshot(service, actor, input, undefined, { m02: { ...m02, media: undefined } }),
     /legacy_m02_private_media_manifest_required/,
   );
+  await assert.rejects(
+    loadLegacySnapshot(service, actor, input, undefined, { m02: { ...m02, media: { ...media, pieces: [...pieces, ...pieces] } } }),
+    { message: "legacy_m02_media_duplicate_source_ref" },
+  );
   const missing = tables.filter(({ name }) => name !== "vistoriamoto");
   await assert.rejects(
     loadLegacySnapshot(service, actor, { ...input, tables: missing, manifest: syntheticManifest(missing) }, undefined, { m02 }),
