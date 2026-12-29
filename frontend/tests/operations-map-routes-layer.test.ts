@@ -58,6 +58,13 @@ test("par completo vira LineString técnico→OS na ordem [lng,lat]", () => {
     [-49.24, -25.496], // OS depois
   ]);
   assert.equal(feature.properties.workOrderId, "wo-96");
+
+  const geometry = [[-49.245, -25.493], [-49.249, -25.494], [-49.24, -25.496]] as const;
+  const road = buildWorkOrderRouteFeatureCollection([makePin()], [makeLocation()], new Map([
+    ["wo-96", { workOrderId: "wo-96", mode: "road", geometry, distanceMeters: 600, computedAt: "2026-12-20T12:00:00Z" }],
+  ])).features[0]!;
+  assert.deepEqual(road.geometry.coordinates, geometry);
+  assert.deepEqual(road.properties, feature.properties);
 });
 
 // 2 — lado faltando → SEM feature: sem técnico atribuído; técnico sem posição válida; OS sem coord.

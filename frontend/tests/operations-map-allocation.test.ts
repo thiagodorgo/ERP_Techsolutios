@@ -15,6 +15,7 @@ import {
   computeDistanceKm,
   estimateTravelMinutes,
   formatCompletionRate,
+  formatAllocationRoute,
   formatEstimatedMinutes,
   formatStraightLineKm,
   operatorUserIdOf,
@@ -204,8 +205,11 @@ test("useAllocateDispatch traduz 404/409/422/401-403 do backend (feedback real)"
 
 // 13 — TOAST honesto (D-MAPA-PIXEL div. 7): copy com estimativa ROTULADA; jamais "chegada estimada em".
 test("toast de alocação usa copy honesta (estimado, sem trânsito · linha reta); nunca 'chegada estimada'", () => {
-  assert.match(PAGE_SRC, /formatEstimatedMinutes\(km\)/);
-  assert.match(PAGE_SRC, /formatStraightLineKm\(km\)/);
+  assert.match(PAGE_SRC, /formatAllocationRoute\(km, candidateRoute\)/);
+  const km = 4;
+  const expected = [formatEstimatedMinutes(km), formatStraightLineKm(km)].join(" · ");
+  assert.equal(formatAllocationRoute(km), expected);
+  assert.match(formatAllocationRoute(km), /estimado, sem trânsito.*linha reta/);
   assert.match(PAGE_SRC, /✓ \$\{workOrder\.code\} alocada para \$\{location\.displayName\}/);
   assert.doesNotMatch(PAGE_SRC, /chegada estimada/i);
 });

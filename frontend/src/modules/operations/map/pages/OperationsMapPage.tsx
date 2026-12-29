@@ -15,7 +15,9 @@ import {
   resolveAssignedTechnicianName,
 } from "../operations-map.adapter";
 import type { FieldLocationItem, OperationsIncomingCall, OperationsInServiceCall } from "../operations-map.types";
-import { useOperationsMap } from "../useOperationsMap";
+import { useOperationsMap, useOperationsMapRoutes } from "../useOperationsMap";
+import { activeRoutePairs, allocationRoutePairs, backendRoutesEnabled } from "../operations-map-routes.service";
+import type { OperationsRoutePair, OperationsRouteResult } from "../operations-map.types";
 import { useNewWorkOrderAlert } from "../hooks/useNewWorkOrderAlert";
 import { useTechnicianPerformance } from "../hooks/useTechnicianPerformance";
 import { useLegendFilter } from "../hooks/useLegendFilter";
@@ -25,8 +27,9 @@ import { buildWorkOrderRouteFeatureCollection, findAssignedLocation } from "../m
 import {
   buildAllocationCandidates,
   computeDistanceKm,
-  formatEstimatedMinutes,
-  formatStraightLineKm,
+  formatAllocationRoute,
+  MAX_ALLOCATION_ROUTE_CANDIDATES,
+  rankAllocationCandidates,
   operatorUserIdOf,
   type Coordinate,
 } from "../allocation";
@@ -89,6 +92,8 @@ export function OperationsMapPage() {
   const [closePopupSignal, setClosePopupSignal] = useState(0);
   const [allocToast, setAllocToast] = useState<{ message: string; tone: "success" | "error" } | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [chosen, setChosen] = useState<{ tenantId?: string; pair: OperationsRoutePair }>();
+  const pendingPairRef = useRef<typeof chosen>(undefined);
   const pendingSuccessToastRef = useRef<string | null>(null);
 
   const workOrderContextId = searchParams.get("workOrderId")?.trim() || undefined;
@@ -140,14 +145,23 @@ export function OperationsMapPage() {
   // D6 — legenda-filtro page-level: contagens reais + arrays filtrados para QUALQUER canvas.
   const legend = useLegendFilter(workOrderContextLocations, visibleWorkOrderPins);
 
+  const canRequestRoutes = Boolean(activeContext && canReadWorkOrders && can("field_location:read") && backendRoutesEnabled());
+  const activeRoadRoutes = useOperationsMapRoutes(
+    dispatchContext, activeRoutePairs(visibleWorkOrderPins, workOrderContextLocations), canRequestRoutes, { periodic: true },
+  );
+  const routesByWorkOrder = useMemo(() => new Map(activeRoadRoutes.items.flatMap((item) =>
+    item && "mode" in item ? [[item.workOrderId, item] as const] : [],
+  )), [activeRoadRoutes.items]);
+
   // Rotas tracejadas técnico→OS: só pares completos e VISÍVEIS (a rota segue o grupo da OS).
   const routes = useMemo(
     () =>
       buildWorkOrderRouteFeatureCollection(
         legend.visibleWorkOrderPins.filter((pin) => isInServiceWorkOrderStatus(pin.status)),
         legend.visibleLocations,
+        routesByWorkOrder,
       ),
-    [legend.visibleWorkOrderPins, legend.visibleLocations],
+    [legend.visibleWorkOrderPins, legend.visibleLocations, routesByWorkOrder],
   );
 
   // D4 — memória da visão por tenant (câmera inicial salva > Brasil z4; savenote no moveend).
@@ -170,6 +184,42 @@ export function OperationsMapPage() {
     [incomingCalls, selectedWorkOrderId],
   );
   const selectedCallCoordinate = selectedCall ? callCoordinateById.get(selectedCall.id) ?? null : null;
+
+  const rankedPairs = useMemo(() => selectedCall ? allocationRoutePairs(selectedCall.id, buildAllocationCandidates(
+    workOrderContextLocations.filter((location) => isAllocatableFieldLocationStatus(location.status)),
+    selectedCallCoordinate,
+    technicianPerformance.byOperator,
+  )) : [], [selectedCall, selectedCallCoordinate, technicianPerformance.byOperator, workOrderContextLocations]);
+  const [candidateSelection, setCandidateSelection] = useState<{
+    context: typeof dispatchContext;
+    workOrderId: string;
+    pairs: readonly OperationsRoutePair[];
+  }>();
+  const selectedId = selectedCall?.id;
+  useEffect(() => {
+    if (!selectedId || !canRequestRoutes) {
+      setCandidateSelection(undefined);
+    } else if (rankedPairs.length) {
+      setCandidateSelection((previous) => previous?.context === dispatchContext && previous.workOrderId === selectedId
+        ? previous : { context: dispatchContext, workOrderId: selectedId, pairs: rankedPairs });
+    }
+  }, [selectedId, canRequestRoutes, dispatchContext, rankedPairs]);
+  const candidatePairs = candidateSelection?.context === dispatchContext && candidateSelection.workOrderId === selectedId
+    ? candidateSelection.pairs : [];
+  const candidateRoutes = useOperationsMapRoutes(dispatchContext, candidatePairs, canRequestRoutes);
+  const candidateRoutesByUser = useMemo(() => {
+    const results = new Map<string, OperationsRouteResult>();
+    // O lote responde na ordem do pedido, inclusive para itens com erro.
+    candidatePairs.forEach((pair, index) => {
+      const item = candidateRoutes.items[index];
+      if (item && "mode" in item) results.set(pair.fieldLocationUserId, item);
+    });
+    return results;
+  }, [candidatePairs, candidateRoutes.items]);
+  const chosenRoute = useOperationsMapRoutes(
+    dispatchContext, chosen && chosen.tenantId === dispatchContext.tenantId ? [chosen.pair] : [],
+    canRequestRoutes && allocToast?.tone === "success", { chosen: true },
+  ).items.find((item): item is OperationsRouteResult => !!item && "mode" in item);
 
   const detailLocation = detailId ? workOrderContextLocations.find((location) => location.id === detailId) : undefined;
   const detailCurrentWorkOrder = useMemo(() => {
@@ -213,18 +263,25 @@ export function OperationsMapPage() {
       if (!isAllocatableFieldLocationStatus(location.status)) return; // pausado/offline/bloqueado não recebe; sem status, o backend decide
       const coordinate = callCoordinateById.get(workOrder.id) ?? null;
       const km = coordinate ? computeDistanceKm(location, coordinate) : null;
+      const candidateRoute = workOrder.id === selectedCall?.id && location.userId
+        ? candidateRoutesByUser.get(location.userId)
+        : undefined;
+      pendingPairRef.current = location.userId ? {
+        tenantId: dispatchContext.tenantId,
+        pair: { workOrderId: workOrder.id, fieldLocationUserId: location.userId },
+      } : undefined;
       // Copy HONESTA (divergência 7): estimativa sempre rotulada; a frase de chegada do
       // protótipo é proibida pela regra ETA-honesto (J-MAPAS-7).
       pendingSuccessToastRef.current =
         km !== null
-          ? `✓ ${workOrder.code} alocada para ${location.displayName} — ${formatEstimatedMinutes(km)} · ${formatStraightLineKm(km)}`
+          ? `✓ ${workOrder.code} alocada para ${location.displayName} — ${formatAllocationRoute(km, candidateRoute)}`
           : `✓ ${workOrder.code} alocada para ${location.displayName}`;
       await allocation.allocate(
         { workOrderId: workOrder.id, operatorUserId: operatorUserIdOf(location) },
         location.displayName,
       );
     },
-    [allocation, callCoordinateById, canCreateDispatches],
+    [allocation, callCoordinateById, canCreateDispatches, candidateRoutesByUser, dispatchContext.tenantId, selectedCall?.id],
   );
 
   // Resultado REAL da alocação → toast (sucesso com a copy honesta; erro traduzido do backend).
@@ -232,6 +289,8 @@ export function OperationsMapPage() {
     if (!allocation.feedback) return;
     if (allocation.feedback.kind === "success") {
       showAllocationToast(pendingSuccessToastRef.current ?? allocation.feedback.message, "success");
+      setChosen(pendingPairRef.current);
+      pendingPairRef.current = undefined;
       pendingSuccessToastRef.current = null;
       setSelectedWorkOrderId(undefined); // protótipo: alocada → seleção limpa
       setClosePopupSignal((value) => value + 1);
@@ -335,23 +394,23 @@ export function OperationsMapPage() {
       const pin = visibleWorkOrderPins.find((item) => item.id === workOrderId);
       if (!pin) return null;
       const phase = isInServiceWorkOrderStatus(pin.status) ? "atd" : "rec";
-      const candidates =
+      const popupCandidates =
         phase === "rec"
-          ? buildAllocationCandidates(
+          ? rankAllocationCandidates(buildAllocationCandidates(
               workOrderContextLocations.filter((location) => isAllocatableFieldLocationStatus(location.status)),
               { lat: pin.latitude, lng: pin.longitude },
               technicianPerformance.byOperator,
-            )
+            ), "nearest", false)
               .filter((candidate) => candidate.distanceKm !== null)
-              .sort((a, b) => a.distanceKm! - b.distanceKm!)
-              .slice(0, 3)
+              .slice(0, MAX_ALLOCATION_ROUTE_CANDIDATES)
           : [];
       return (
         <OperationsOsMarkerPopup
           pin={pin}
           phase={phase}
           technicianName={phase === "atd" ? resolveAssignedTechnicianName(pin, workOrderContextLocations) : undefined}
-          candidates={candidates}
+          candidates={popupCandidates}
+          routesByUser={selectedCall?.id === pin.id ? candidateRoutesByUser : undefined}
           canAllocate={canCreateDispatches}
           pendingOperatorUserId={allocation.pendingOperatorUserId}
           onAllocate={(candidate) => void performAllocation({ id: pin.id, code: pin.code }, candidate.location)}
@@ -361,6 +420,8 @@ export function OperationsMapPage() {
     },
     [
       allocation.pendingOperatorUserId,
+      candidateRoutesByUser,
+      selectedCall?.id,
       canCreateDispatches,
       navigate,
       performAllocation,
@@ -450,6 +511,15 @@ export function OperationsMapPage() {
             <StaleDataBanner lastUpdatedAt={refreshedAt ?? null} onRetry={() => void refresh()} />
           </div>
         ) : null}
+        {canRequestRoutes && (activeRoadRoutes.status === "loading" || candidateRoutes.status === "loading") ? (
+          <div className="opmap-error-banner" role="status">{activeRoadRoutes.items.some(Boolean) && activeRoadRoutes.status === "loading"
+            ? "Atualizando rotas. O mapa ainda mostra o cálculo anterior."
+            : "Calculando rotas…"}</div>
+        ) : null}
+        {canRequestRoutes && (activeRoadRoutes.status === "error" || candidateRoutes.status === "error" ||
+          activeRoadRoutes.items.some((item) => item && ("error" in item || item.reason))) ? (
+          <div className="opmap-error-banner" role="status">Linha reta (rota indisponível).</div>
+        ) : null}
         {workOrderContextId ? (
           <div className="opmap-context-banner">
             <span>OS filtrada: {workOrderContextLabel}</span>
@@ -532,6 +602,7 @@ export function OperationsMapPage() {
                 locations={workOrderContextLocations}
                 selectedCallId={selectedCall?.id}
                 selectedCallCoordinate={selectedCallCoordinate}
+                routesByUser={candidateRoutesByUser}
                 canAllocate={canCreateDispatches}
                 completionByOperator={technicianPerformance.byOperator}
                 onAllocate={(location) =>
@@ -558,7 +629,7 @@ export function OperationsMapPage() {
         <OperationsMapLegendFooter entries={legend.entries} onToggle={legend.toggle} />
 
         {/* Toast de alocação bottom-center (copy honesta; erro real do backend em vermelho). */}
-        <OperationsAllocationToast message={allocToast?.message ?? null} tone={allocToast?.tone ?? "success"} />
+        <OperationsAllocationToast toll={chosenRoute?.toll} message={allocToast?.message ?? null} tone={allocToast?.tone ?? "success"} />
       </main>
     </div>
   );

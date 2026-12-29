@@ -6,6 +6,103 @@ import { useTenantContext } from "../../../providers/TenantProvider";
 import { getLatestFieldLocations, subscribeOperationsMapEvents } from "./operations-map.service";
 import type { OperationsMapData, OperationsMapRealtimeState, OperationsMapRealtimeStatus } from "./operations-map.types";
 
+import { OPERATIONS_ROUTE_REFRESH_MS, postOperationsMapRoutes } from "./operations-map-routes.service";
+import type { OperationsMapApiContext, OperationsRouteItem, OperationsRoutePair } from "./operations-map.types";
+
+type RouteEntry = {
+  readonly item?: OperationsRouteItem;
+  readonly nextAt?: number;
+  readonly failed?: boolean;
+};
+
+export function useOperationsMapRoutes(
+  context: OperationsMapApiContext,
+  pairs: readonly OperationsRoutePair[],
+  enabled: boolean,
+  options: { periodic?: boolean; chosen?: boolean } = {},
+) {
+  const { periodic, chosen } = options;
+  const key = enabled ? JSON.stringify(pairs) : "[]";
+  const requested = useMemo(() => (JSON.parse(key) as OperationsRoutePair[]).map((pair) => ({
+    pair,
+    routeKey: JSON.stringify([pair.workOrderId, pair.fieldLocationUserId]),
+  })), [key]);
+  const scope = useMemo(() => ({
+    context, chosen, enabled, entries: new Map<string, RouteEntry>(),
+  }), [context, chosen, enabled]);
+  const controllerRef = useRef<AbortController | undefined>(undefined);
+  const [snapshot, setSnapshot] = useState<{
+    scope: typeof scope;
+    entries: ReadonlyMap<string, RouteEntry>;
+  }>();
+
+  useEffect(() => {
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    return () => {
+      controller.abort();
+      scope.entries.clear();
+    };
+  }, [scope]);
+
+  useEffect(() => {
+    const controller = controllerRef.current;
+    if (!scope.enabled || !requested.length || !controller) return;
+    const { signal } = controller;
+    const { entries } = scope;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const publish = () => setSnapshot({ scope, entries: new Map(entries) });
+
+    async function refreshRoutes(due: typeof requested) {
+      for (const { routeKey } of due) entries.set(routeKey, { item: entries.get(routeKey)?.item });
+      publish();
+      let result: OperationsRouteItem[] | undefined;
+      try {
+        result = await postOperationsMapRoutes(scope.context, due.map(({ pair }) => pair), { signal, chosen: scope.chosen });
+      } catch {
+        // A tela mantém o fallback e a tentativa seguinte respeita a mesma cadência.
+      }
+      if (signal.aborted) return;
+      const nextAt = performance.now() + OPERATIONS_ROUTE_REFRESH_MS;
+      due.forEach(({ routeKey }, index) => {
+        entries.set(routeKey, { item: result?.[index], nextAt, failed: !result });
+      });
+      publish();
+    }
+
+    function schedule() {
+      const now = performance.now();
+      const activeKeys = new Set(requested.map(({ routeKey }) => routeKey));
+      for (const [routeKey, entry] of entries) {
+        if (!activeKeys.has(routeKey) && entry.nextAt !== undefined && entry.nextAt <= now) entries.delete(routeKey);
+      }
+      const due = requested.filter(({ routeKey }) => {
+        const entry = entries.get(routeKey);
+        return !entry || (entry.nextAt !== undefined && entry.nextAt <= now);
+      });
+      if (due.length) {
+        void refreshRoutes(due);
+      } else if (periodic) {
+        const nextAt = Math.min(...requested.map(({ routeKey }) => entries.get(routeKey)?.nextAt ?? Infinity));
+        if (Number.isFinite(nextAt)) timer = setTimeout(schedule, Math.ceil(nextAt - now));
+      }
+    }
+
+    schedule();
+    return () => clearTimeout(timer);
+  }, [periodic, requested, scope, snapshot]);
+
+  return useMemo(() => {
+    const entries = requested.map(({ routeKey }) =>
+      snapshot?.scope === scope ? snapshot.entries.get(routeKey) : undefined,
+    );
+    const items = entries.map((entry) => entry?.item);
+    if (!entries.length) return { items, status: "idle" as const };
+    if (entries.some((entry) => entry?.nextAt === undefined)) return { items, status: "loading" as const };
+    return { items, status: entries.some((entry) => entry?.failed) ? "error" as const : "ready" as const };
+  }, [requested, scope, snapshot]);
+}
+
 const POLL_INTERVAL_MS = 30_000;
 const REALTIME_RECONNECT_MS = 10_000;
 

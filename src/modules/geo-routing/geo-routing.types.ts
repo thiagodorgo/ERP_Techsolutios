@@ -37,6 +37,7 @@ export type RouteBatchResponse = readonly (RouteResult | RouteItemError)[];
 
 export type RouteEndpoints = {
   readonly start?: RoutePoint;
+  readonly finalDestination?: RoutePoint;
   readonly destination?: RoutePoint;
   readonly assignedFieldLocationUserId?: string;
 };

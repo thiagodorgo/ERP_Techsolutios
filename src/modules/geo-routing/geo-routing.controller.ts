@@ -23,7 +23,7 @@ export class GeoRoutingController {
     if (body.items.length === 0) throw new GeoRoutingError(400, "items_required", "items_required");
     const items = body.items.map(parseItem);
     const service = await this.resolveService();
-    return { data: { items: await service.batch(requireTenantContext(request), items) } };
+    return { data: { items: await service.batch(requireTenantContext(request), items, request.query.includeTolls !== "false") } };
   }
 
   async getForWorkOrder(request: Request) {

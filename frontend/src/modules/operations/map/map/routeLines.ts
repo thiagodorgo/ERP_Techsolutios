@@ -1,6 +1,6 @@
 import type { Feature, FeatureCollection, LineString } from "geojson";
 
-import type { FieldLocationItem, OperationsMapWorkOrderPin } from "../operations-map.types";
+import type { FieldLocationItem, OperationsMapWorkOrderPin, OperationsRouteResult } from "../operations-map.types";
 import { getWorkOrderLegendGroup, getWorkOrderPriorityColor, isValidMapCoordinate } from "./mapMarkers";
 
 /**
@@ -60,9 +60,15 @@ export function findAssignedLocation(
  * [posição do técnico, coordenada da OS]; pares incompletos (técnico sem posição válida, OS sem
  * coordenada, nenhum técnico atribuído) são simplesmente omitidos.
  */
+export function routeGeometryFromBackend(route: OperationsRouteResult | undefined): number[][] | undefined {
+  if (route?.mode !== "road") return undefined;
+  return route.geometry.map(([lng, lat]) => [lng, lat]);
+}
+
 export function buildWorkOrderRouteFeatureCollection(
   inServicePins: readonly OperationsMapWorkOrderPin[],
   locations: readonly FieldLocationItem[],
+  routesByWorkOrder?: ReadonlyMap<string, OperationsRouteResult>,
 ): WorkOrderRouteFeatureCollection {
   const features: Feature<LineString, WorkOrderRouteProps>[] = [];
 
@@ -76,7 +82,7 @@ export function buildWorkOrderRouteFeatureCollection(
       type: "Feature",
       geometry: {
         type: "LineString",
-        coordinates: [
+        coordinates: routeGeometryFromBackend(routesByWorkOrder?.get(pin.id)) ?? [
           [technician.longitude, technician.latitude],
           [pin.longitude, pin.latitude],
         ],
