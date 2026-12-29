@@ -28,6 +28,7 @@ const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, useLocation, useNavigate } = await import("react-router-dom");
 const { App } = await import("../src/App");
 const { mockSession } = await import("../src/mocks/auth/context");
+const { getMockNavigationMenu } = await import("../src/modules/navigation/navigation.mock");
 
 type Json = Record<string, any>;
 type ActFn = (callback: () => Promise<void> | void) => Promise<void>;
@@ -58,6 +59,8 @@ async function release(id: string) {
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const form = init?.body instanceof FormData ? Object.fromEntries(init.body.entries()) : undefined;
   const call: Call = { method: init?.method ?? "GET", path: String(input).replace(/^.*\/api\/v1/, ""), body: form ?? (typeof init?.body === "string" ? JSON.parse(init.body) : {}) };
+  // A tela só abre o que o servidor concede: o menu declara as mesmas telas da pessoa.
+  if (call.path.startsWith("/navigation/menu")) return json(200, { data: getMockNavigationMenu().data, metadata: { allowedScreenPermissions: permissions.filter((key) => key.startsWith("screen:")) } });
   if (call.method !== "GET") writes.push(call);
   else for (const [id, waiting] of held) if (call.path.includes(id)) await new Promise<void>((resolve) => void waiting.push(resolve));
   return answer(call) ?? json(200, { data: [], items: [] });
