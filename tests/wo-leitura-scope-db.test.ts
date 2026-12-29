@@ -10,6 +10,7 @@ import test from "node:test";
 import type { PrismaClient } from "@prisma/client";
 
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { clearFleetTrackingFixture, seedFleetTrackingFixture } from "./helpers/fleet-tracking-fixture.js";
 import {
   CANARIOS,
   CLASSE_LISTA,
@@ -101,6 +102,7 @@ if (!connectionString) {
       };
       const T = await novaOrg("a");
       const TX = await novaOrg("x");
+      await seedFleetTrackingFixture(admin, T);
       await garantirPatioDaOs(admin, T);
       const papeis = new Map<string, string>();
       const papelDaOrg = async (_tenantId: string, key: string): Promise<string> => {
@@ -474,7 +476,10 @@ if (!connectionString) {
       } catch {
         // sem uso de nuvem pendente
       }
-      for (const tenantId of tenants) await teardown(admin, tenantId);
+      for (const tenantId of tenants) {
+        await clearFleetTrackingFixture(admin, tenantId);
+        await teardown(admin, tenantId);
+      }
       await efemera.drop();
       await admin.$disconnect();
       fs.rmSync(dirAnexos, { recursive: true, force: true });

@@ -7,6 +7,7 @@ import type { PrismaClient } from "@prisma/client";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import type { GeoRoutingActor, RouteBatchResponse } from "../src/modules/geo-routing/geo-routing.types.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { clearFleetTrackingFixture, seedFleetTrackingFixture } from "./helpers/fleet-tracking-fixture.js";
 
 const connectionString = process.env.DATABASE_URL ?? "";
 const inheritedPersistence = process.env.CORE_SAAS_PERSISTENCE;
@@ -33,6 +34,7 @@ before(async () => {
     { id: tenantA, name: "Route A", slug: `route-a-${tenantA}` },
     { id: tenantB, name: "Route B", slug: `route-b-${tenantB}` },
   ] });
+  await seedFleetTrackingFixture(admin, tenantA);
   await admin.user.createMany({ data: [
     { id: assigned, tenant_id: tenantA, name: "Assigned", email: `${assigned}@example.invalid` },
     { id: other, tenant_id: tenantA, name: "Other", email: `${other}@example.invalid` },
@@ -55,6 +57,7 @@ before(async () => {
 
 after(async () => {
   if (admin) {
+    await clearFleetTrackingFixture(admin, tenantA);
     await admin.fieldOperatorLocation.deleteMany({ where: { tenant_id: { in: [tenantA, tenantB] } } });
     await admin.workOrder.deleteMany({ where: { tenant_id: { in: [tenantA, tenantB] } } });
     await admin.userAccessScope.deleteMany({ where: { tenant_id: { in: [tenantA, tenantB] } } });

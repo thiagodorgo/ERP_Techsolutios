@@ -8,6 +8,7 @@ import test, { after } from "node:test";
 
 import { closeServer, createEphemeralRole, getBaseUrl, requestJson, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { createBsan317AdminClient } from "./helpers/bsan317-db.js";
+import { clearFleetTrackingFixture, seedFleetTrackingFixture } from "./helpers/fleet-tracking-fixture.js";
 import { assertApplicationNamePropagated, buildApplicationName, withApplicationName } from "./helpers/pg-barrier.js";
 import { TODOS_OS_MODULOS } from "./helpers/san3-18-modulos.js";
 
@@ -211,6 +212,7 @@ if (!connectionString) {
 
   async function mundo(h: Harness, tag: string): Promise<Mundo> {
     const tenantId = await newTenant(h, tag);
+    await seedFleetTrackingFixture(h.admin, tenantId);
     const patio1 = await novoPatio(h, tenantId, `Pátio 1 ${tag}`);
     const patio2 = await novoPatio(h, tenantId, `Pátio 2 ${tag}`);
 
@@ -391,6 +393,7 @@ if (!connectionString) {
 
   async function teardownTenants(admin: Harness["admin"], tenants: readonly string[]): Promise<void> {
     for (const tenantId of tenants) {
+      await clearFleetTrackingFixture(admin, tenantId);
       for (const sql of [
         "DELETE FROM field_operator_locations WHERE tenant_id = $1::uuid",
         "DELETE FROM work_orders WHERE tenant_id = $1::uuid",
