@@ -152,8 +152,9 @@ export function createImpoundPaymentRequery(deps: RequeryDeps): ImpoundPaymentRe
       (!receipt.resolvedTenantId || receipt.resolvedTenantId === intent.tenantId))) return pending;
     let applied = receipt.status === "processed" && receipt.resolvedTenantId === intent.tenantId;
     const impoundPayments = deps.composeSettlement(scopedRunner(deps.runner, intent, target, assertYard), () => { applied = true; });
+    let reconciled = false;
     try {
-      const outcome = await reconcileWebhookEvent({
+      reconciled = (await reconcileWebhookEvent({
         events: deps.events, refs: deps.refs, settlement: deps.settlement, ports: {},
         patioPorts: { [stripe]: {
           ...provider,
@@ -166,13 +167,25 @@ export function createImpoundPaymentRequery(deps: RequeryDeps): ImpoundPaymentRe
         } },
         resolveImpoundPaymentReference: resolveReference,
         impoundPayments,
-      }, { provider: stripe, externalEventId: event.eventId }); // M-07: shared worker reconciliation
-      return outcome === "settled" || applied ? confirmed : pending;
+      }, { provider: stripe, externalEventId: event.eventId })) === "settled"; // M-07: shared worker reconciliation
     } catch (error) {
       if (!applied) throw error;
       // The global event can be replayed by the worker if projection or status recording failed.
-      logger.warn("Patio payment confirmed with webhook reconciliation still pending.");
-      return confirmed;
+      logger.warn("Patio payment applied with webhook reconciliation still pending.");
+    }
+
+    if (!reconciled && !applied) return pending;
+    if (!intent.publicPrincipalId) return confirmed;
+
+    // A processed capture can still be held without settling the underlying debt.
+    try {
+      const bindings = await readBindings();
+      const settled = bindings.some(({ intent: current }) =>
+        current.publicPrincipalId === intent.publicPrincipalId && current.status === "settled" && current.appliedCents > 0);
+      return settled ? confirmed : pending;
+    } catch {
+      logger.warn("Public patio payment status could not be read after reconciliation.");
+      return pending;
     }
   };
 }
