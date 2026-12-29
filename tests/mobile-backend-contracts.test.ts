@@ -1326,25 +1326,23 @@ test("[contrato checklist_run_role@2026-11.b-san3-14] sem roleAware a entrega n�
     const headers = authHeaders(seed.tenantA, seed.adminA, "tenant_admin");
     const { templateId } = await publishChecklistTemplateForSync(baseUrl, headers);
     const workOrderId = "11111111-2222-4333-8444-555555555555";
-    const { createMemoryChecklistService } = await import("../src/modules/checklists/checklist.service.js");
+    const { createMemoryChecklistService, getMemoryChecklistRepositoryForTests } = await import("../src/modules/checklists/checklist.service.js");
     const checklists = createMemoryChecklistService();
     const actor = { tenantId: seed.tenantA.id, userId: seed.adminA.id };
     // O despacho cria as duas do MESMO modelo (a chave de idempotência carrega a fase).
-    const coleta = await checklists.createRun(actor, {
+    const coleta = await checklists.provisionDispatchRun(actor, {
       checklistId: templateId,
       clientRunKey: `dispatch:${workOrderId}:${templateId}:collection`,
       relatedEntityType: "work_order",
       relatedEntityId: workOrderId,
       role: "collection",
-      answers: [],
     });
-    const entrega = await checklists.createRun(actor, {
+    const entrega = await checklists.provisionDispatchRun(actor, {
       checklistId: templateId,
       clientRunKey: `dispatch:${workOrderId}:${templateId}:delivery`,
       relatedEntityType: "work_order",
       relatedEntityId: workOrderId,
       role: "delivery",
-      answers: [],
     });
 
     // App antigo: a mesma chamada de hoje (com `checklistId`, sem `roleAware`).
@@ -1377,12 +1375,22 @@ test("[contrato checklist_run_role@2026-11.b-san3-14] sem roleAware a entrega n�
     assert.equal(porId.get(entrega.id), "delivery");
 
     // A vistoria sem fase (legada) sai com `role: null` para o app novo — nunca uma fase inventada.
-    const legada = await checklists.createRun(actor, {
-      checklistId: templateId,
-      relatedEntityType: "work_order",
-      relatedEntityId: workOrderId,
-      answers: [],
-    });
+    // A vistoria sem fase (legada) é um registro histórico: nasce direto no repositório (role nulo), porque
+    // hoje toda criação pública de coleta/entrega exige a exceção + justificativa e o despacho sempre carimba
+    // a fase — não há porta que "crie legada". O gate novo não muda como um registro legado se comporta.
+    const legacyRepo = getMemoryChecklistRepositoryForTests();
+    const legacyTemplate = await legacyRepo.getTemplate(seed.tenantA.id, templateId);
+    assert.ok(legacyTemplate, "modelo publicado do arnês sumiu do repositório em memória");
+    const legada = (
+      await legacyRepo.createRun({
+        tenantId: seed.tenantA.id,
+        actorUserId: seed.adminA.id,
+        checklistId: templateId,
+        relatedEntityType: "work_order",
+        relatedEntityId: workOrderId,
+        answers: [],
+      }, legacyTemplate)
+    ).run;
     const comLegada = await requestJson(
       baseUrl,
       `/api/v1/mobile/checklist-runs?workOrderId=${workOrderId}&roleAware=1`,
@@ -2282,7 +2290,7 @@ async function publishChecklistTemplateForSync(
     headers,
     body: {
       name: "Mobile checklist full-cycle template",
-      type: "towing_collection",
+      type: "custom",
       schema: { source: "p0a_full_cycle" },
       components: [
         {

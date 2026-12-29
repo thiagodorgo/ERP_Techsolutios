@@ -35,7 +35,7 @@ test("checklist routes cover tenant templates, runs, divergence and acknowledgem
         tenant_id: seed.tenantB.id,
         name: "Coleta guincho",
         description: "Checklist M10",
-        type: "towing_collection",
+        type: "custom",
         schema: {
           vehicleImage: "dynamic_by_type",
         },
@@ -117,7 +117,7 @@ test("checklist routes cover tenant templates, runs, divergence and acknowledgem
       headers: authHeaders(seed.tenantA, seed.adminA),
     });
     assert.equal(render.status, 200);
-    assert.equal(render.body.data.type, "towing_collection");
+    assert.equal(render.body.data.type, "custom");
     assert.equal(render.body.data.components.length, 5);
 
     const createRun = await requestJson(baseUrl, "/api/v1/mobile/checklist-runs", {
@@ -954,7 +954,7 @@ async function createFieldChecklist(
     headers: authHeaders(tenant, user),
     body: {
       name: `Vistoria de campo ${Math.random().toString(16).slice(2)}`,
-      type: "towing_collection",
+      type: "custom",
       schema: {},
       components: [
         { componentKey: "obs", type: "observation", label: "Observacao", required: false },

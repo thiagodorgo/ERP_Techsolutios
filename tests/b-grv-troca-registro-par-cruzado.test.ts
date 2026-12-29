@@ -103,7 +103,7 @@ test("T-07 o servidor recusa papel, resposta e vaga de outro processo e nada mud
         return { id: id as string, componentId: published.body.data.components[0].id as string };
       };
       const [a, b] = [await model("Modelo A"), await model("Modelo B")];
-      const run = await call("POST", "/mobile/checklist-runs", { checklistId: b.id });
+      const run = await call("POST", "/mobile/checklist-runs", { checklistId: b.id, collectionJustification: "Não foi possível concluir no local." });
       assert.equal(run.status, 201, JSON.stringify(run.body));
       const route = `/mobile/checklist-runs/${run.body.data.id}`;
       // O que está guardado, lido do próprio repositório da aplicação (não há leitura desta execução pela API).

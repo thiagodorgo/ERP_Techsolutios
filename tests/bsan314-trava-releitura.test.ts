@@ -86,13 +86,12 @@ async function montar() {
   };
 
   const abrirEntrega = (workOrderId: string) =>
-    checklistService.createRun(atorChecklist, {
+    checklistService.provisionDispatchRun(atorChecklist, {
       checklistId: template.id,
       clientRunKey: `dispatch:${workOrderId}:${template.id}:delivery`,
       relatedEntityType: "work_order",
       relatedEntityId: workOrderId,
       role: "delivery",
-      answers: [],
     });
 
   /** O serviço REAL sobre um Proxy do repositório: `before[n]`/`after[n]` rodam em volta da n-ésima `changeStatus`. */

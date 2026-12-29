@@ -65,9 +65,10 @@ const ENTRADAS_G = Object.entries(INSTANTANEO)
   .map(([chave, v]) => ({ chave, classe: v.classe }))
   .sort((a, b) => a.chave.localeCompare(b.chave));
 
-// 24 vias anteriores, a decisão do técnico e a etapa offline do despacho: 26 vias.
-test("laço G — o instantâneo tem as 26 vias de escopo (incluindo decisão e etapa offline do despacho) nas três classes (nunca vazio, nunca a menos)", () => {
-  assert.equal(ENTRADAS_G.length, 26, ENTRADAS_G.map((e) => e.chave).join("\n"));
+// 24 vias anteriores, a decisão do técnico e a etapa offline do despacho; a via da justificativa de
+// coleta/entrega (d15colsrv) junta-se a elas: 27 vias.
+test("laço G — o instantâneo tem as 27 vias de escopo (incluindo decisão e etapa offline do despacho) nas três classes (nunca vazio, nunca a menos)", () => {
+  assert.equal(ENTRADAS_G.length, 27, ENTRADAS_G.map((e) => e.chave).join("\n"));
   for (const classe of CLASSES_07CB1) {
     assert.ok(ENTRADAS_G.some((e) => e.classe === classe), `nenhuma entrada ${classe}`);
   }
@@ -1035,7 +1036,11 @@ async function executar(
       if (!valor) throw new Error(`laço G: parâmetro :${nome} sem semente em "${chave}" — o laço nunca pula uma entrada`);
       return valor;
     });
-    const corpo = url.includes("/dispatches/") ? { status: "accepted" } : {};
+    const corpo = url.includes("/dispatches/")
+      ? { status: "accepted" }
+      : url.includes("/collection-justification")
+        ? { reason: "Coleta/entrega sem vistoria no local." }
+        : {};
     const r = await ctx.req(url, { method: metodo, headers: h, body: corpo });
     return { lote: false, status: r.status, reason: r.body?.error?.reason };
   }
