@@ -113,7 +113,34 @@ test("T-C07 06c: a linha preserva o retirante projetado e só oferece a referên
     filters: NO_PICKUP_FILTERS, page: 1, sort: "released_at", dir: "desc",
   });
   assert.deepEqual(page.items.map(({ collectorName, releaseTerm }) => ({ collectorName, releaseTerm })), [
-    { collectorName: "P. S.", releaseTerm: { documentId: "doc-1", version: 1, issuedAt: term.issued_at } },
+    { collectorName: "P. S.", releaseTerm: { kind: "release", processId: "process-1", documentId: "doc-1", version: 1, issuedAt: term.issued_at } },
     { collectorName: null, releaseTerm: null },
   ]);
+});
+
+test("T-C07 06c: a referência da retirada abre a versão exata no leitor do 06b", async (t) => {
+  const { getAuctionTerm } = await import("../src/modules/patios/auction/auction-document.service");
+  const issuedAt = "2026-12-15T15:00:00Z";
+  const calls: string[] = [];
+  t.mock.method(globalThis, "fetch", async (input: string) => {
+    const { pathname } = new URL(input, "https://erp.example.test");
+    calls.push(pathname);
+    if (calls.length === 1) return json({
+      items: [{ id: "pickup-1", process_id: "process-1", release_term: {
+        document_id: "doc-1", version: 1, issued_at: issuedAt, available: true,
+      } }],
+      total: 1,
+    });
+    return json({
+      processId: "process-1", documentId: "doc-1", version: 1, issuedAt, documentType: "AUCTION_RELEASE_TERM",
+    });
+  });
+  const page = await pickups.listAuctionPickups(context, {
+    filters: NO_PICKUP_FILTERS, page: 1, sort: "released_at", dir: "desc",
+  });
+  const ref = page.items[0]?.releaseTerm;
+  assert.ok(ref);
+  const reading = await getAuctionTerm(context, ref);
+  assert.match(calls[1] ?? "", /\/impound-processes\/process-1\/documents\/doc-1\/versions\/1$/);
+  assert.deepEqual(reading, { status: "without_snapshot" });
 });

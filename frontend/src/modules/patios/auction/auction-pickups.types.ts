@@ -1,3 +1,5 @@
+import type { AuctionDocumentRef } from "./auction-document.types";
+
 // B-LEG-M06-06 (06c) — contrato da aba "Retirados" de Leilões: GET /auction-pickups. Uma linha é um veículo que o
 // arrematante já retirou do pátio. O servidor filtra, ordena, pagina e decide se o valor do arremate pode ser visto.
 
@@ -33,9 +35,8 @@ export type AuctionPickupInvoice = {
   readonly cancelled: boolean;
 };
 
-export type AuctionPickupReleaseTerm = {
-  readonly documentId: string;
-  readonly version: number;
+export type AuctionPickupReleaseTerm = AuctionDocumentRef & {
+  readonly kind: "release";
   readonly issuedAt: string;
 };
 

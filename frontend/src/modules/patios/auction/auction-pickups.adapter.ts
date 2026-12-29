@@ -35,18 +35,18 @@ function adaptTotalSold(value: unknown, restricted: boolean): string | null {
   return amount.kind === "value" ? amount.text : null;
 }
 
-function adaptReleaseTerm(value: unknown): AuctionPickupReleaseTerm | null {
+function adaptReleaseTerm(value: unknown, processId: string): AuctionPickupReleaseTerm | null {
   const term = asRecord(value);
   if (term?.available !== true) return null;
   const documentId = asText(term.document_id);
   const issuedAt = asText(term.issued_at);
   const version = term.version;
   return documentId && issuedAt && typeof version === "number" && Number.isSafeInteger(version) && version > 0
-    ? { documentId, version, issuedAt }
+    ? { kind: "release", processId, documentId, version, issuedAt }
     : null;
 }
 
-function adaptRow(item: Json, id: string, restricted: boolean): Omit<AuctionPickupRow, "processId"> {
+function adaptRow(item: Json, id: string, restricted: boolean): Omit<AuctionPickupRow, "processId" | "releaseTerm"> {
   const invoice = asRecord(item.dfe);
   const vehicle = [asText(item.vehicle_brand), asText(item.vehicle_model), asText(item.vehicle_color)].filter(Boolean).join(" ");
   return {
@@ -61,7 +61,6 @@ function adaptRow(item: Json, id: string, restricted: boolean): Omit<AuctionPick
     releasedAt: asText(item.released_at),
     transportLabel: TRANSPORT_LABELS[asText(asRecord(item.transport)?.modality) ?? ""] ?? null,
     collectorName: asText(item.collector_name),
-    releaseTerm: adaptReleaseTerm(item.release_term),
     invoice: invoice ? { number: asText(invoice.number), issuedAt: asText(invoice.issued_at), cancelled: invoice.status === "CANCELLED" } : null,
     amount: adaptAmount(item.sold_amount, restricted, asText(item.currency) ?? "BRL"),
   };
@@ -70,7 +69,11 @@ function adaptRow(item: Json, id: string, restricted: boolean): Omit<AuctionPick
 export function adaptAuctionPickupPage(response: unknown): AuctionPickupPage {
   return adaptPickupPage(response, (item, id, restricted) => {
     const processId = asText(item.process_id);
-    return processId ? { ...adaptRow(item, id, restricted), processId } : null;
+    return processId ? {
+      ...adaptRow(item, id, restricted),
+      processId,
+      releaseTerm: adaptReleaseTerm(item.release_term, processId),
+    } : null;
   });
 }
 
@@ -78,6 +81,7 @@ export function adaptLegacyAuctionPickupPage(response: unknown): LegacyAuctionPi
   return adaptPickupPage(response, (item, id, restricted) => item.source === "legacy" ? {
     ...adaptRow(item, id, restricted),
     processId: asText(item.process_id),
+    releaseTerm: null,
     buyer: asText(item.buyer),
     amountPendingReview: item.amount_pending_review === true,
   } : null);
