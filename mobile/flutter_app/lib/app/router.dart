@@ -44,8 +44,9 @@ import '../features/checklists/ui/yard_processes_screen.dart';
 import '../features/location/ui/location_consent_screen.dart';
 import '../features/location/ui/location_gate_screen.dart';
 import '../features/notifications/ui/notifications_screen.dart';
-import '../features/prestador/ui/prestador_service_screen.dart';
-import '../features/prestador/ui/technician_stock_screen.dart';
+import '../features/prestador/ui/estoque_tecnico_screen.dart';
+import '../features/prestador/ui/materiais_usados_screen.dart';
+import '../features/prestador/ui/prestador_atendimento_screen.dart';
 import '../features/work_orders/ui/field_dispatch_decision_screen.dart';
 import '../features/work_orders/ui/new_work_order_screen.dart';
 import '../features/work_orders/ui/work_order_approval_request_screen.dart';
@@ -334,7 +335,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/work-orders/:workOrderId/service',
-        builder: (context, state) => PrestadorServiceScreen(
+        builder: (context, state) => PrestadorAtendimentoScreen(
           workOrderId: state.pathParameters['workOrderId']!,
         ),
       ),
@@ -346,7 +347,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/work-orders/:workOrderId/technician-stock',
-        builder: (context, state) => TechnicianStockScreen(
+        builder: (context, state) => EstoqueTecnicoScreen(
+          workOrderId: state.pathParameters['workOrderId']!,
+        ),
+      ),
+      GoRoute(
+        path: '/work-orders/:workOrderId/materiais',
+        builder: (context, state) => MateriaisUsadosScreen(
           workOrderId: state.pathParameters['workOrderId']!,
         ),
       ),
@@ -544,7 +551,7 @@ final appRouter = GoRouter(
     ),
     GoRoute(
       path: '/work-orders/:workOrderId/service',
-      builder: (context, state) => PrestadorServiceScreen(
+      builder: (context, state) => PrestadorAtendimentoScreen(
         workOrderId: state.pathParameters['workOrderId']!,
       ),
     ),
@@ -556,7 +563,13 @@ final appRouter = GoRouter(
     ),
     GoRoute(
       path: '/work-orders/:workOrderId/technician-stock',
-      builder: (context, state) => TechnicianStockScreen(
+      builder: (context, state) => EstoqueTecnicoScreen(
+        workOrderId: state.pathParameters['workOrderId']!,
+      ),
+    ),
+    GoRoute(
+      path: '/work-orders/:workOrderId/materiais',
+      builder: (context, state) => MateriaisUsadosScreen(
         workOrderId: state.pathParameters['workOrderId']!,
       ),
     ),

@@ -128,13 +128,17 @@ class MateriaisUsadosTela extends StatelessWidget {
           onPressed: onAdicionar ?? () {},
         ),
       ),
-      const SizedBox(width: 8),
-      IconButton.outlined(
-        tooltip: 'Ler o código da peça com a câmera',
-        constraints: const BoxConstraints(minWidth: 52, minHeight: 52),
-        onPressed: onLerCodigo ?? () {},
-        icon: const Icon(Icons.photo_camera_outlined),
-      ),
+      // d14mbp: sem leitor de código de material no produto (escrita não
+      // existe), o atalho da câmera some — nenhum botão sem função.
+      if (onLerCodigo != null) ...[
+        const SizedBox(width: 8),
+        IconButton.outlined(
+          tooltip: 'Ler o código da peça com a câmera',
+          constraints: const BoxConstraints(minWidth: 52, minHeight: 52),
+          onPressed: onLerCodigo,
+          icon: const Icon(Icons.photo_camera_outlined),
+        ),
+      ],
     ],
   );
 

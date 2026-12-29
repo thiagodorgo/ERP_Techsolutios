@@ -10,7 +10,7 @@
 //   T-D5 — a purga da OS (B-SAN3-13, os dois caminhos) apaga as notas dela, de todos os usuários;
 //   T-D6 — u1 salva notas na OS; u2 no mesmo aparelho vê os campos vazios; u1 volta e vê as dele.
 //
-// Os testes são de caixa-preta pela tela: digitam no Atendimento (`PrestadorServiceScreen`), reabrem a tela sobre o
+// Os testes são de caixa-preta pela tela: digitam no Atendimento (`PrestadorAtendimentoScreen`), reabrem a tela sobre o
 // mesmo banco do aparelho e leem os campos, ou concluem pela tela de Conclusão e leem a fila. O repositório do
 // prestador é o da FIAÇÃO DE PRODUÇÃO (`prestadorRepositoryProvider`, montado sobre o `appDatabaseProvider` e a sessão
 // sobrepostos), e não um repositório de memória: é ele que liga as notas ao banco do aparelho. (F5a: o primeiro
@@ -34,7 +34,7 @@ import 'package:erp_techsolutions_mobile/core/sync/sync_action_factory.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_replay_service.dart';
-import 'package:erp_techsolutions_mobile/features/prestador/ui/prestador_service_screen.dart';
+import 'package:erp_techsolutions_mobile/features/prestador/ui/prestador_atendimento_screen.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_local_store.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_repository.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
@@ -131,11 +131,15 @@ Future<void> _abrirAtendimento(
   BootstrapSession sessao,
 ) async {
   _telaAlta(t);
+  // A tela aprovada de atendimento precisa da OS no aparelho (a antiga só lia
+  // as notas); a OS é semeada a cada abertura para a releitura achar a tela.
+  final db = aparelho.abrir();
+  await t.runAsync(() => DriftWorkOrderLocalStore(db).saveWorkOrder(_wo()));
   await t.pumpWidget(
     ProviderScope(
       key: UniqueKey(),
       overrides: [
-        appDatabaseProvider.overrideWithValue(aparelho.abrir()),
+        appDatabaseProvider.overrideWithValue(db),
         bootstrapSessionProvider.overrideWith((_) async => sessao),
       ],
       child: MaterialApp.router(
@@ -144,8 +148,9 @@ Future<void> _abrirAtendimento(
           routes: [
             GoRoute(
               path: '/work-orders/:id/service',
-              builder: (_, s) =>
-                  PrestadorServiceScreen(workOrderId: s.pathParameters['id']!),
+              builder: (_, s) => PrestadorAtendimentoScreen(
+                workOrderId: s.pathParameters['id']!,
+              ),
             ),
             GoRoute(
               path: '/work-orders/:id/conclusion',
@@ -178,11 +183,14 @@ Future<void> _digitarNotas(
   required String diagnostico,
   required String execucao,
 }) async {
-  await t.enterText(find.byKey(const Key('diagnosis-text')), diagnostico);
+  await t.enterText(
+    find.byKey(const Key('prestador-diagnostico')),
+    diagnostico,
+  );
   await t.pumpAndSettle();
-  await t.tap(find.byKey(const Key('diagnosis-next')));
+  await t.tap(find.widgetWithText(FilledButton, 'Avançar'));
   await t.pumpAndSettle();
-  await t.enterText(find.byKey(const Key('execution-text')), execucao);
+  await t.enterText(find.byKey(const Key('prestador-servico')), execucao);
   await t.pumpAndSettle();
 }
 
@@ -191,15 +199,13 @@ String _texto(WidgetTester t, String key) =>
 
 /// Lê os dois campos do Atendimento recém-aberto (o diagnóstico na 1ª fase, a execução na 2ª).
 Future<(String, String)> _lerNotas(WidgetTester t) async {
-  final diagnostico = _texto(t, 'diagnosis-text');
-  if (find.byKey(const Key('diagnosis-next')).evaluate().isNotEmpty &&
-      t
-              .widget<FilledButton>(find.byKey(const Key('diagnosis-next')))
-              .onPressed !=
-          null) {
-    await t.tap(find.byKey(const Key('diagnosis-next')));
+  final diagnostico = _texto(t, 'prestador-diagnostico');
+  final avancar = find.widgetWithText(FilledButton, 'Avançar');
+  if (avancar.evaluate().isNotEmpty &&
+      t.widget<FilledButton>(avancar).onPressed != null) {
+    await t.tap(avancar);
     await t.pumpAndSettle();
-    return (diagnostico, _texto(t, 'execution-text'));
+    return (diagnostico, _texto(t, 'prestador-servico'));
   }
   return (diagnostico, '');
 }
@@ -270,20 +276,20 @@ void main() {
     '''),
     );
     await _abrirAtendimento(t, aparelho, _u1);
-    await t.enterText(find.byKey(const Key('diagnosis-text')), _diag);
+    await t.enterText(find.byKey(const Key('prestador-diagnostico')), _diag);
     await t.pumpAndSettle();
-    expect(_texto(t, 'diagnosis-text'), _diag);
-    expect(find.byKey(const Key('service-notes-save-failed')), findsOneWidget);
+    expect(_texto(t, 'prestador-diagnostico'), _diag);
+    expect(find.text('Não foi possível salvar no aparelho.'), findsOneWidget);
     await t.runAsync(
       () => db.customStatement('DROP TRIGGER reject_service_notes'),
     );
     await t.tap(find.text('Tentar salvar novamente'));
     await t.pumpAndSettle();
-    expect(find.byKey(const Key('service-notes-save-failed')), findsNothing);
+    expect(find.text('Não foi possível salvar no aparelho.'), findsNothing);
     await _fecharTela(t);
     await aparelho.reiniciar(t);
     await _abrirAtendimento(t, aparelho, _u1);
-    expect(_texto(t, 'diagnosis-text'), _diag);
+    expect(_texto(t, 'prestador-diagnostico'), _diag);
   });
 
   group('B-SAN3-15b T-D1 — as notas sobrevivem a reinício', () {
@@ -387,7 +393,10 @@ void main() {
 
         // Pré-condição: as notas estão no aparelho antes da purga (sem isto o teste não mediria nada).
         await _abrirAtendimento(t, aparelho, _u1);
-        expect(_texto(t, 'diagnosis-text'), '$_diag (${_u1.user.userId})');
+        expect(
+          _texto(t, 'prestador-diagnostico'),
+          '$_diag (${_u1.user.userId})',
+        );
         await _fecharTela(t);
 
         await t.runAsync(() async {
@@ -401,7 +410,7 @@ void main() {
         for (final sessao in [_u1, _u2]) {
           await _abrirAtendimento(t, aparelho, sessao);
           expect(
-            _texto(t, 'diagnosis-text'),
+            _texto(t, 'prestador-diagnostico'),
             isEmpty,
             reason: sessao.user.userId,
           );
@@ -419,7 +428,7 @@ void main() {
       await _fecharTela(t);
 
       await _abrirAtendimento(t, aparelho, _u2);
-      expect(_texto(t, 'diagnosis-text'), isEmpty);
+      expect(_texto(t, 'prestador-diagnostico'), isEmpty);
       await _fecharTela(t);
 
       await _abrirAtendimento(t, aparelho, _u1);

@@ -33,7 +33,7 @@ import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_repo
 import 'package:erp_techsolutions_mobile/features/checklists/domain/checklist_models.dart';
 import 'package:erp_techsolutions_mobile/features/prestador/data/prestador_local_store.dart';
 import 'package:erp_techsolutions_mobile/features/prestador/data/prestador_repository.dart';
-import 'package:erp_techsolutions_mobile/features/prestador/ui/prestador_service_screen.dart';
+import 'package:erp_techsolutions_mobile/features/prestador/ui/prestador_atendimento_screen.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_local_store.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_repository.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
@@ -241,67 +241,92 @@ void main() {
   });
 
   group('B-SAN3-15b T-P3 — o fim do atendimento leva à conclusão', () {
-    testWidgets(
-      '"Concluir atendimento" vai para /work-orders/<id>/conclusion',
-      (t) async {
-        _telaAlta(t);
-        final session = _session();
-        final prestRepo = PrestadorRepository(
-          session: session,
-          syncQueue: InMemorySyncQueueRepository(),
-          actionFactory: SyncActionFactory(),
-          localStore: InMemoryPrestadorLocalStore(),
-        );
-        await t.pumpWidget(
-          ProviderScope(
-            overrides: [
-              appDatabaseProvider.overrideWithValue(_db()),
-              bootstrapSessionProvider.overrideWith((_) async => session),
-              prestadorRepositoryProvider.overrideWithValue(prestRepo),
-            ],
-            child: MaterialApp.router(
-              routerConfig: GoRouter(
-                initialLocation: '/work-orders/$_woId/service-real',
-                routes: [
-                  ..._destinos(),
-                  GoRoute(
-                    path: '/work-orders/:id/execute',
-                    builder: (_, s) => Scaffold(
-                      body: Text('Destino execute ${s.pathParameters['id']}'),
-                    ),
+    testWidgets('"Concluir" no resumo vai para /work-orders/<id>/conclusion', (
+      t,
+    ) async {
+      _telaAlta(t);
+      final session = _session();
+      final wo = _wo(type: WorkOrderServiceType.provider);
+      final woRepo = WorkOrderRepository(
+        session: session,
+        syncQueue: InMemorySyncQueueRepository(),
+        actionFactory: SyncActionFactory(),
+        localStore: InMemoryWorkOrderLocalStore([wo]),
+        seedWorkOrders: [wo],
+      );
+      final prestRepo = PrestadorRepository(
+        session: session,
+        syncQueue: InMemorySyncQueueRepository(),
+        actionFactory: SyncActionFactory(),
+        localStore: InMemoryPrestadorLocalStore(),
+      );
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(_db()),
+            bootstrapSessionProvider.overrideWith((_) async => session),
+            prestadorRepositoryProvider.overrideWithValue(prestRepo),
+            workOrderRepositoryProvider.overrideWithValue(woRepo),
+          ],
+          child: MaterialApp.router(
+            routerConfig: GoRouter(
+              initialLocation: '/work-orders/$_woId/service-real',
+              routes: [
+                ..._destinos(),
+                GoRoute(
+                  path: '/work-orders/:id/execute',
+                  builder: (_, s) => Scaffold(
+                    body: Text('Destino execute ${s.pathParameters['id']}'),
                   ),
-                  GoRoute(
-                    path: '/work-orders/:id/service-real',
-                    builder: (_, s) => PrestadorServiceScreen(
-                      workOrderId: s.pathParameters['id']!,
-                    ),
+                ),
+                GoRoute(
+                  path: '/work-orders/:id/service-real',
+                  builder: (_, s) => PrestadorAtendimentoScreen(
+                    workOrderId: s.pathParameters['id']!,
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
-        );
-        await t.pumpAndSettle();
+        ),
+      );
+      await t.pumpAndSettle();
 
-        await t.enterText(
-          find.byKey(const Key('diagnosis-text')),
-          'Disjuntor do quadro queimado',
-        );
-        await t.pumpAndSettle();
-        await t.tap(find.byKey(const Key('diagnosis-next')));
-        await t.pumpAndSettle();
-        await t.enterText(
-          find.byKey(const Key('execution-text')),
-          'Troca do disjuntor de 25 A',
-        );
-        await t.pumpAndSettle();
-        await t.tap(find.byKey(const Key('execution-complete')));
-        await t.pumpAndSettle();
+      await t.enterText(
+        find.byKey(const Key('prestador-diagnostico')),
+        'Disjuntor do quadro queimado',
+      );
+      await t.pumpAndSettle();
+      await t.tap(find.text('Avançar'));
+      await t.pumpAndSettle();
+      await t.enterText(
+        find.byKey(const Key('prestador-servico')),
+        'Troca do disjuntor de 25 A',
+      );
+      await t.pumpAndSettle();
+      await t.tap(find.text('Avançar'));
+      await t.pumpAndSettle();
 
-        expect(find.text('Destino conclusion $_woId'), findsOneWidget);
-        expect(find.text('Destino execute $_woId'), findsNothing);
-      },
-    );
+      // Resumo: a conclusão fica travada até a assinatura do cliente.
+      await t.tap(find.text('Adicionar assinatura do cliente'));
+      await t.pumpAndSettle();
+      await t.enterText(
+        find.byKey(const Key('assinatura-nome')),
+        'Cliente Portas',
+      );
+      await t.drag(
+        find.bySemanticsLabel('Quadro para assinar, vazio'),
+        const Offset(120, 20),
+      );
+      await t.pumpAndSettle();
+      await t.tap(find.text('Salvar assinatura'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Concluir'));
+      await t.pumpAndSettle();
+
+      expect(find.text('Destino conclusion $_woId'), findsOneWidget);
+      expect(find.text('Destino execute $_woId'), findsNothing);
+    });
   });
 
   group('B-SAN3-15b T-P4 — "Concluir OS" na tela Atendimento', () {

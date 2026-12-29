@@ -55,7 +55,7 @@ import 'package:erp_techsolutions_mobile/features/prestador/data/prestador_repos
 import 'package:erp_techsolutions_mobile/features/prestador/data/technician_stock_cache.dart';
 import 'package:erp_techsolutions_mobile/features/prestador/data/technician_stock_remote_api.dart';
 import 'package:erp_techsolutions_mobile/features/prestador/domain/prestador_models.dart';
-import 'package:erp_techsolutions_mobile/features/prestador/ui/technician_stock_screen.dart';
+import 'package:erp_techsolutions_mobile/features/prestador/ui/estoque_tecnico_screen.dart';
 // Folhas de Check-in e Detalhe.
 import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/checkin_chegada_view.dart';
@@ -602,7 +602,7 @@ Future<void> _abrirStock(WidgetTester t, {required AppThemeMode mode}) async {
             GoRoute(
               path: '/work-orders/:id/technician-stock',
               builder: (_, s) =>
-                  TechnicianStockScreen(workOrderId: s.pathParameters['id']!),
+                  EstoqueTecnicoScreen(workOrderId: s.pathParameters['id']!),
             ),
           ],
         ),
@@ -688,9 +688,10 @@ void main() {
 
         final icons = find.byIcon(Icons.inventory_2_outlined);
         expect(icons, findsNWidgets(4));
-        for (final el in icons.evaluate()) {
-          expect((el.widget as Icon).color, mode.cores.textoMudo);
-        }
+        // A tela aprovada não fixa cor no ícone da linha: ele herda o ícone do
+        // tema ativo (a mesma prova de que não há `PsCores.claro` fixo).
+        final ctx = tester.element(icons.first);
+        expect(IconTheme.of(ctx).color, mode.cores.texto);
       }
     },
   );

@@ -38,11 +38,14 @@ Widget _fotos(
   children: [
     for (var i = 0; i < fotos.length; i++)
       CampoFoto(rotulo: '$prefixo ${i + 1}', situacao: fotos[i]),
-    CampoFoto(
-      rotulo: 'Adicionar foto',
-      situacao: CampoFotoSituacao.adicionar,
-      onTap: onAdicionar,
-    ),
+    // d14mbp: sem captura de foto do prestador (MB-4g é de outro agente), o
+    // "Adicionar foto" some — nenhum botão sem função.
+    if (onAdicionar != null)
+      CampoFoto(
+        rotulo: 'Adicionar foto',
+        situacao: CampoFotoSituacao.adicionar,
+        onTap: onAdicionar,
+      ),
   ],
 );
 
@@ -122,6 +125,8 @@ class PrestadorDiagnosticoTela extends StatefulWidget {
     this.onVoltar,
     this.onTentarDeNovo,
     this.onAtualizar,
+    this.onMudou,
+    this.aviso,
     super.key,
   });
 
@@ -139,15 +144,24 @@ class PrestadorDiagnosticoTela extends StatefulWidget {
   final VoidCallback? onTentarDeNovo;
   final VoidCallback? onAtualizar;
 
+  /// d14mbp — a tela antiga gravava o diagnóstico a cada mudança; este gancho
+  /// preserva essa escrita sem reescrever o repositório.
+  final ValueChanged<String>? onMudou;
+
+  /// d14mbp — faixa de aviso no topo do corpo (ex.: falha ao salvar no aparelho).
+  final Widget? aviso;
+
   @override
   State<PrestadorDiagnosticoTela> createState() =>
       _PrestadorDiagnosticoTelaState();
 }
 
 class _PrestadorDiagnosticoTelaState extends State<PrestadorDiagnosticoTela> {
-  late final TextEditingController _texto = TextEditingController(
-    text: widget.diagnostico,
-  )..addListener(() => setState(() {}));
+  late final TextEditingController _texto =
+      TextEditingController(text: widget.diagnostico)..addListener(() {
+        setState(() {});
+        widget.onMudou?.call(_texto.text);
+      });
 
   @override
   void dispose() {
@@ -175,6 +189,7 @@ class _PrestadorDiagnosticoTelaState extends State<PrestadorDiagnosticoTela> {
       onTentarDeNovo: w.onTentarDeNovo,
       onVerFila: w.onVerFila,
       corpo: [
+        if (w.aviso != null) w.aviso!,
         CampoTopoSituacao(situacao: w.situacao, onAtualizar: w.onAtualizar),
         CampoCartaoEnvio(situacao: w.situacao, oQue: 'Diagnóstico'),
         CampoCartao(
@@ -190,7 +205,10 @@ class _PrestadorDiagnosticoTelaState extends State<PrestadorDiagnosticoTela> {
                 icone: Icons.handyman_outlined,
                 rotulo: w.equipamento.linha,
                 valor: w.equipamento.nome,
-                trailing: const CampoChip('do cadastro'),
+                // Flexível para não estourar a linha com texto grande: o selo
+                // encolhe com reticências antes de empurrar o nome do
+                // equipamento para fora do cartão.
+                trailing: const Flexible(child: CampoChip('do cadastro')),
               ),
               if (w.equipamento.serie != null)
                 Text('Nº série ${w.equipamento.serie}', style: t.bodySmall),
@@ -219,9 +237,13 @@ class _PrestadorDiagnosticoTelaState extends State<PrestadorDiagnosticoTela> {
                       color: at.frente,
                     ),
                     const SizedBox(width: 6),
-                    Text(
-                      'Defeito relatado',
-                      style: t.labelLarge?.copyWith(color: at.frente),
+                    Expanded(
+                      child: Text(
+                        'Defeito relatado',
+                        overflow: TextOverflow.ellipsis,
+                        maxLines: 1,
+                        style: t.labelLarge?.copyWith(color: at.frente),
+                      ),
                     ),
                   ],
                 ),
@@ -276,6 +298,9 @@ class PrestadorExecucaoTela extends StatefulWidget {
     this.onVoltar,
     this.onTentarDeNovo,
     this.onAtualizar,
+    this.onMudou,
+    this.aviso,
+    this.onVerMateriais,
     super.key,
   });
 
@@ -294,14 +319,25 @@ class PrestadorExecucaoTela extends StatefulWidget {
   final VoidCallback? onTentarDeNovo;
   final VoidCallback? onAtualizar;
 
+  /// d14mbp — a tela antiga gravava a execução a cada mudança.
+  final ValueChanged<String>? onMudou;
+
+  /// d14mbp — faixa de aviso no topo do corpo (ex.: falha ao salvar no aparelho).
+  final Widget? aviso;
+
+  /// d14mbp — abre a tela completa "Materiais usados" (MB-4d).
+  final VoidCallback? onVerMateriais;
+
   @override
   State<PrestadorExecucaoTela> createState() => _PrestadorExecucaoTelaState();
 }
 
 class _PrestadorExecucaoTelaState extends State<PrestadorExecucaoTela> {
-  late final TextEditingController _texto = TextEditingController(
-    text: widget.servico,
-  )..addListener(() => setState(() {}));
+  late final TextEditingController _texto =
+      TextEditingController(text: widget.servico)..addListener(() {
+        setState(() {});
+        widget.onMudou?.call(_texto.text);
+      });
 
   @override
   void dispose() {
@@ -327,6 +363,7 @@ class _PrestadorExecucaoTelaState extends State<PrestadorExecucaoTela> {
       onTentarDeNovo: w.onTentarDeNovo,
       onVerFila: w.onVerFila,
       corpo: [
+        if (w.aviso != null) w.aviso!,
         CampoTopoSituacao(situacao: w.situacao, onAtualizar: w.onAtualizar),
         CampoCartaoEnvio(situacao: w.situacao, oQue: 'Execução'),
         _textoObrigatorio(
@@ -376,6 +413,16 @@ class _PrestadorExecucaoTelaState extends State<PrestadorExecucaoTela> {
                     ),
                   ),
               ],
+            ),
+          ),
+        if (w.onVerMateriais != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: CampoBotaoPrincipal(
+              rotulo: 'Materiais usados',
+              icone: Icons.inventory_2_outlined,
+              secundario: true,
+              onPressed: w.onVerMateriais,
             ),
           ),
       ],
@@ -674,6 +721,7 @@ class PecaEstoque {
     required this.nome,
     required this.saldo,
     this.selecionada = 0,
+    this.codigo,
   });
 
   final String nome;
@@ -681,6 +729,9 @@ class PecaEstoque {
 
   /// Quantidade escolhida para a OS (0 = não escolhida).
   final int selecionada;
+
+  /// SKU da peça (não é desenhado; o host usa para gravar a seleção).
+  final String? codigo;
 }
 
 /// B-LEG-M10-07 — Estoque do técnico (prestador-estoque-tecnico.png
@@ -700,6 +751,7 @@ class EstoqueTecnicoTela extends StatelessWidget {
     this.onVoltar,
     this.onTentarDeNovo,
     this.onAtualizar,
+    this.semCustodia = false,
     super.key,
   });
 
@@ -707,6 +759,9 @@ class EstoqueTecnicoTela extends StatelessWidget {
   final List<PecaEstoque> pecas;
   final String busca;
   final CampoSituacao situacao;
+
+  /// d14mbp — o estoque veio sem custódia (nenhum profissional cadastrado).
+  final bool semCustodia;
   final ValueChanged<String>? onBuscar;
   final ValueChanged<PecaEstoque>? onAdicionar;
   final ValueChanged<PecaEstoque>? onMenos;
@@ -729,12 +784,19 @@ class EstoqueTecnicoTela extends StatelessWidget {
             'Não há "$busca" na $viatura. Confira o nome ou o código, ou peça a peça à central.',
       );
     } else if (pecas.isEmpty) {
-      lista = CampoVazio(
-        icone: Icons.inventory_2_outlined,
-        titulo: 'Sua viatura está sem peças',
-        descricao:
-            'O estoque da $viatura está zerado. Fale com a central para repor.',
-      );
+      lista = semCustodia
+          ? const CampoVazio(
+              icone: Icons.person_off_outlined,
+              titulo: 'Cadastro de profissional não encontrado',
+              descricao:
+                  'Peça ao administrador da sua organização para cadastrar você como profissional.',
+            )
+          : CampoVazio(
+              icone: Icons.inventory_2_outlined,
+              titulo: 'Sua viatura está sem peças',
+              descricao:
+                  'O estoque da $viatura está zerado. Fale com a central para repor.',
+            );
     } else {
       lista = CampoCartao(
         child: Column(
