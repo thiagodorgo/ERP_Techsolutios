@@ -7,3 +7,6 @@ export * from "./legacy-archive.routes.js";
 export * from "./legacy-archive.service.js";
 export * from "./legacy-archive.validators.js";
 export * from "./retention.service.js";
+export * from "./legacy-payout-history.controller.js";
+export * from "./legacy-payout-history.service.js";
+export * from "./legacy-payout-history.types.js";

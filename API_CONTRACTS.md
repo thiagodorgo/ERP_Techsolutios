@@ -2776,6 +2776,19 @@ A fonte financeira `conferencia_evidencia@1`, na tela `yard`, entrega `signals`,
   `profiles { total }`, `byProfile [{ company, level, name, users }]` (nome do perfil pelo par empresa + nível;
   perfil repetido no par = `name: null`), `destination` e `accessByMonth` (abaixo).
 - As fontes `vistoria`, `vistoria1`, `vistoriacarro`, `vistoriamoto`, `vistoriacaminhao` e `vistoriareboque` na tela de pátio usam o alcance de organização, filial concedida ou pátio vinculado ao registro. Listagem, contagem, cursor, detalhes, anexos e exportações aplicam o mesmo recorte. Os endpoints de anexos do registro também exigem `legacy_archive:read_media`. A indisponibilidade do leitor de alcance devolve 503.
+- **Repasse do sistema antigo (`B-LEG-M05-04a`, só leitura).** `GET /api/v1/legacy-archive/payouts` e
+  `GET /api/v1/legacy-archive/payouts/:groupId`. Exigem juntas `legacy_archive:read`, `legacy_archive:read_yard` e
+  `legacy_archive:read_financial`; identidade de plataforma → 403 `platform_identity_forbidden`. Um item por cobrança
+  antiga, com as linhas do pátio e do gestor em `parts`. Filtros da lista: `processId`, `from`, `to` (`AAAA-MM-DD`),
+  `status`, `limit` (1–200, padrão 50) e `cursor`; campo desconhecido, inclusive organização, → 400 `filter_unknown`.
+  Resposta `{ data: [{ id, processId, legacyChargeLabel, date, status, amountCents, taxCents, municipalTaxCents, parts,
+  incomplete, warning }], meta: { nextCursor, total } }`; cada parte traz `{ role: yard|manager|unknown, status,
+  amountCents, balanceCents, feeCents, taxCents, municipalTaxCents, issuedAt, dueAt, paidAt }`. Os valores saem como
+  foram gravados, em centavos: nada é recalculado, valor ilegível é `null` e valor ou imposto que diverge entre as
+  linhas é `null` no item. `incomplete: true` quando não há exatamente uma linha do pátio e uma do gestor com valor e
+  saldo. O alcance do usuário (organização, filial ou pátio) recorta a lista, o total e o detalhe; registro sem pátio
+  provado só aparece para quem vê a organização inteira, e o que está fora do alcance responde 404. Linhas de teste
+  não entram.
 - `GET /api/v1/legacy-archive/records` ganha `meta.total` (registros do mesmo filtro, sem o cursor) e, em
   `source_table=usuarios`, `legacyContext` em cada linha: `{ situation, profileName, lotation { yard, sector, uop,
   delegacia } }` (nomes pelo elo do importador dentro da organização; sem elo, mais de um elo ou outro modelo-alvo =
