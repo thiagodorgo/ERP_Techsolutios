@@ -242,7 +242,9 @@ class EvidenceBinaryUploadService {
             clearUploadErrorCode: true,
           );
           await _store.saveEvidence(next);
-          await _blobStore.delete(blobRef);
+          if (response.status == 'stored') {
+            await _blobStore.delete(blobRef);
+          }
           uploaded.add(next);
         } else {
           final next = item.copyWith(
