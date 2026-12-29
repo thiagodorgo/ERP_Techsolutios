@@ -3,7 +3,7 @@ import { isAutomaticallyManagedReleaseRequirement } from "../../../../../src/mod
 
 import type { ChargeStatementView } from "../charges/charges.types";
 import type { LegacyGate } from "../legacy-billing/legacy-billing.types";
-import type { ImpoundStatus, ProcessListItem } from "../processes/processes.types";
+import type { ImpoundStatus, ProcessAuctionLink, ProcessListItem } from "../processes/processes.types";
 import { YARD_TRANSFER_IN_TRANSIT_MESSAGE } from "../processes/yard-transfer.messages";
 import type {
   CarrierCheckDto,
@@ -522,6 +522,12 @@ export type ReleaseStage =
   | "for_repair_out" // RELEASED_FOR_REPAIR: retorno + selo de prazo + comprovante da saída
   | "completed" // RELEASED: comprovante da restituição definitiva
   | "unavailable"; // demais estados (não há ato de liberação disponível)
+
+export function releaseAuctionNotice(stage: ReleaseStage, link: ProcessAuctionLink | null | undefined) {
+  if ((stage !== "start" && stage !== "for_repair_prep") || !link) return null;
+  const eventName = link.name ?? "nome não informado";
+  return { link, eventName, title: `Veículo no leilão: ${eventName}` };
+}
 
 export function resolveReleaseStage(status: ImpoundStatus, release: ReleaseDto | null): ReleaseStage {
   if (status === "RELEASED") return "completed";

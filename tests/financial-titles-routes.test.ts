@@ -29,7 +29,7 @@ test("POST /financial-titles cria título com finance e retorna 201 (DTO omite t
     });
     assert.equal(created.status, 201);
     assert.equal(created.body.data.direction, "receivable");
-    assert.equal(created.body.data.partyName, "Cliente Alfa");
+    assert.equal(created.body.data.partyName, "C. A.");
     assert.equal(created.body.data.amount, 2500.75);
     assert.equal(created.body.data.currency, "BRL");
     assert.equal(created.body.data.paidAmount, 0);
@@ -98,7 +98,7 @@ test("ciclo completo: GET → PATCH → PATCH /status (open→scheduled) → DEL
     });
     assert.equal(patched.status, 200);
     assert.equal(patched.body.data.amount, 450.5);
-    assert.equal(patched.body.data.partyName, "Ciclo Editado");
+    assert.equal(patched.body.data.partyName, "C. E.");
 
     const statusChanged = await requestJson(baseUrl, `/api/v1/financial-titles/${id}/status`, {
       method: "PATCH",
@@ -107,6 +107,7 @@ test("ciclo completo: GET → PATCH → PATCH /status (open→scheduled) → DEL
     });
     assert.equal(statusChanged.status, 200);
     assert.equal(statusChanged.body.data.status, "scheduled");
+    assert.equal(statusChanged.body.data.partyName, "C. E.");
 
     const removed = await requestJson(baseUrl, `/api/v1/financial-titles/${id}`, {
       method: "DELETE",
@@ -502,5 +503,36 @@ test('POST /financial-titles: replay da chave de outro usuario cria titulo propr
     assert.equal(r2.status, 201, 'U2 cria titulo proprio com 201 (nao recebe replay do alheio)');
     assert.notEqual(r2.body.data.id, tituloU1Id, 'id diferente do titulo de U1');
     assert.notEqual(r2.body.data.partyName, 'SegredoU1', 'partyName nao vaza o nome do titulo de U1');
+  });
+});
+
+test("pesquisa de títulos sem dado pessoal preserva documento e protege linhas e totais", async () => {
+  await withFinancialTitleApi(async ({ baseUrl, seed }) => {
+    const headers = authHeaders(seed.tenantA, "finance");
+    const created = await requestJson(baseUrl, "/api/v1/financial-titles", {
+      method: "POST", headers,
+      body: {
+        account_id: await seedMemoryTitleAccount(seed.tenantA.id), direction: "receivable",
+        party_type: "customer", party_name: "Pessoa Sigilosa", document: "REF-123",
+        amount: 100, due_date: "2026-08-10",
+      },
+    });
+    assert.equal(created.status, 201);
+    const path = "/api/v1/financial-titles?view=receivable_open";
+    const name = await requestJson(baseUrl, `${path}&search=Sigilosa`, { headers });
+    assert.equal(name.status, 200);
+    assert.deepEqual(name.body.items, []);
+    assert.equal(name.body.aggregate.count, 0);
+    const explicitName = await requestJson(baseUrl, `${path}&party_name=Sigilosa`, { headers });
+    assert.equal(explicitName.status, 403);
+    const document = await requestJson(baseUrl, `${path}&search=REF-123`, { headers });
+    assert.equal(document.status, 200);
+    assert.equal(document.body.aggregate.count, 1);
+    assert.equal(document.body.items[0]?.partyName, "P. S.");
+    const allowed = await requestJson(baseUrl, `${path}&party_name=Sigilosa`, {
+      headers: authHeaders(seed.tenantA, "tenant_admin"),
+    });
+    assert.equal(allowed.status, 200);
+    assert.equal(allowed.body.items[0]?.partyName, "Pessoa Sigilosa");
   });
 });

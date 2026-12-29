@@ -418,6 +418,8 @@
  "GET /api/v1/reports/process-movements": "{patios}",
  "GET /api/v1/reports/process-movements/export": "{patios}",
  "GET /api/v1/reports/process-movements/exports/:exportJobId": "{patios}",
+ "GET /api/v1/reports/release-queue/export": "{patios}",
+ "GET /api/v1/reports/release-queue/exports/:exportJobId": "{patios}",
  "GET /api/v1/reports/removals": "{patios}",
  "GET /api/v1/reports/removals/export": "{patios}",
  "GET /api/v1/reports/removals/exports/:exportJobId": "{patios}",

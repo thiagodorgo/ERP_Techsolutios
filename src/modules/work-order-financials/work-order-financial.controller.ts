@@ -41,7 +41,7 @@ export class WorkOrderFinancialController {
     return {
       status: 201,
       body: {
-        data: toFinancialTitleDto(result.title),
+        data: toFinancialTitleDto(result.title, actor.permissions.includes("parties:read_personal")),
         invoicedTotal: result.totalAmount,
         currency: result.currency,
         invoicedItemCount: result.invoicedItemCount,

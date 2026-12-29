@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { toFinancialSummaryDto } from "../src/modules/financial-summary/financial-summary.dto.js";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
@@ -264,6 +265,8 @@ test("serviço: agrega título + conta + lançamento + cheque REAIS do tenant e 
   assert.equal(s.cheques.pendingReceivedAmount, 700);
   assert.equal(s.recentTitles.length, 1);
   assert.equal(s.recentTitles[0]?.partyName, "Cliente Alfa");
+  assert.equal(toFinancialSummaryDto(s, false).recentTitles[0]?.partyName, "C. A.");
+  assert.equal(toFinancialSummaryDto(s, true).recentTitles[0]?.partyName, "Cliente Alfa");
 
   // outro tenant não enxerga nada
   const otherSummary = await summary.getSummary(actor());

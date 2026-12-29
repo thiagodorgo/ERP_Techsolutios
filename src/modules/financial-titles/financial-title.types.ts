@@ -244,6 +244,7 @@ export type GuardedTitlePaymentInput = {
 };
 
 export type ListFinancialTitleInput = {
+  readonly searchDocumentOnly?: boolean;
   readonly tenantId: string;
   readonly includeDeleted: boolean;
   // B-LEG-M04-03a (§5.1) — vista da lista. Ausente = o comportamento de sempre (sem aggregate, datas

@@ -18,6 +18,6 @@ export class FinancialSettlementController {
     const actor = { ...context, deniedPermissions: readDeniedPermissions(context) };
     const service = await this.resolveService();
     const result = await service.list(actor, request.query as Record<string, unknown>);
-    return { body: toFinancialSettlementListDto(result) };
+    return { body: toFinancialSettlementListDto(result, actor.permissions.includes("parties:read_personal")) };
   }
 }

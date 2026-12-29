@@ -83,6 +83,7 @@ export type FinancialReportFilters = {
 };
 
 export type FinancialReportSpec = FinancialReportFilters & {
+  readonly searchDocumentOnly?: boolean;
   readonly tenantId: string;
   readonly generatedAt: Date;
   readonly allowedBranchIds?: readonly string[];

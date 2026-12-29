@@ -48,6 +48,7 @@ export type FinancialSettlementAggregate = {
 };
 
 export type ListFinancialSettlementInput = {
+  readonly searchDocumentOnly?: boolean;
   readonly tenantId: string;
   readonly view: FinancialSettlementListView;
   // B-LEG-M04-02a (§3.1) — recorte por lados permitidos: vale nas linhas E no total (M9). O serviço

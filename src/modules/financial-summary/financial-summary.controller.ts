@@ -13,6 +13,6 @@ export class FinancialSummaryController {
     const service = await this.resolveService();
     const actor = requireTenantContext(request);
     const summary = await service.getSummary(actor);
-    return { data: toFinancialSummaryDto(summary) };
+    return { data: toFinancialSummaryDto(summary, actor.permissions.includes("parties:read_personal")) };
   }
 }
