@@ -128,8 +128,8 @@ test("B-LEG-M05-10 (F1): o livro só conta o que foi pago, com organização e p
   assert.equal(all.total, 4);
   assert.deepEqual(all.rows.map((row) => [row.vehiclePlate, row.kind, row.recipientName, row.percentage, row.amount, row.status, row.holdReason]), [
     ["ABC1D23", "share", "Sócio 1", "50.000000", "46.50", "TO_PAY", null],
-    ["ABC1D23", "hold", "Sócio 2", null, "27.90", "RETAINED", "PENDING_ACCOUNT"],
-    ["ABC1D23", "hold", "Sócio 3", null, "18.60", "RETAINED", "PENDING_ACCOUNT"],
+    ["ABC1D23", "hold", "Sócio 2", "30.000000", "27.90", "RETAINED", "PENDING_ACCOUNT"],
+    ["ABC1D23", "hold", "Sócio 3", "20.000000", "18.60", "RETAINED", "PENDING_ACCOUNT"],
     ["XYZ9K88", "hold", null, null, "93.00", "RETAINED", "NO_RULE"],
   ]);
   assert.deepEqual([all.rows[0]!.paidAmount, all.rows[0]!.taxes, all.rows[0]!.gatewayFee, all.rows[0]!.paymentMethod], ["100.00", "7.00", "0.00", "pix"]);
@@ -156,7 +156,9 @@ test("B-LEG-M05-10 (F1): o livro só conta o que foi pago, com organização e p
   assert.deepEqual(detail?.calculation, {
     gross: "100.00", platformMargin: "0.00", serviceDue: "100.00", gatewayFee: "0.00", invoiceTax: "5.00", municipalTax: "2.00", distributableBase: "93.00", organizationNet: "0.00",
   });
-  assert.deepEqual(detail?.parts.map((part) => part.amount), ["46.50", "27.90", "18.60"]);
+  assert.deepEqual(detail?.parts.map((part) => [part.amount, part.percentage]), [
+    ["46.50", "50.000000"], ["27.90", "30.000000"], ["18.60", "20.000000"],
+  ]);
 
   // Quem só alcança um pátio não lista, não soma e não abre o do outro; pedir o outro pelo filtro também não abre.
   const onlySouth = { tenantId: org.tenantId, yardIds: [south] };
