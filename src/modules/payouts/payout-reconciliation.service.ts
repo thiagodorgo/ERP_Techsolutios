@@ -26,6 +26,8 @@ export type PayoutReconciliationFacts = {
   readonly settled: boolean;
   readonly paidAt: Date | null;
   readonly grossCents: bigint;
+  /** true quando há livro da cobrança (impound_payment_ledgers); o esperado passa a ser o total do livro. */
+  readonly hasBook: boolean;
   /** Partes a creditar fora da plataforma; a margem interna não entra. */
   readonly parts: { readonly total: number; readonly settled: number; readonly amountCents: bigint; readonly creditedCents: bigint };
   readonly retainedCents: bigint;
@@ -47,11 +49,16 @@ export class EmptyPayoutReconciliationReader implements PayoutReconciliationRead
   }
 }
 
-export function payoutDivergences({ settled, receipts }: Pick<PayoutReconciliationFacts, "settled" | "receipts">): PayoutDivergence[] {
+export function payoutDivergences(
+  { settled, receipts, grossCents, hasBook }: Pick<PayoutReconciliationFacts, "settled" | "receipts" | "grossCents" | "hasBook">,
+): PayoutDivergence[] {
   const own = receipts.filter((receipt) => receipt.ownPayment);
+  // Esperado da conciliação: o total do livro da cobrança (grossCents) quando há livro. Sem livro
+  // (cobrança antiga), o comportamento atual permanece: compara com o esperado do próprio recibo.
+  const expectedOf = (receipt: PayoutReceiptFact): bigint => (hasBook ? grossCents : receipt.expectedCents);
   const present: Readonly<Record<PayoutDivergence, boolean>> = {
     duplicate_payment: receipts.some((receipt) => receipt.kind === "DUPLICATE_HELD"),
-    paid_above_expected: own.some((receipt) => receipt.accumulatedCents > receipt.expectedCents),
+    paid_above_expected: own.some((receipt) => receipt.accumulatedCents > expectedOf(receipt)),
     receipt_without_settled_payment: !settled && own.length > 0,
   };
   return PAYOUT_DIVERGENCES.filter((code) => present[code]);

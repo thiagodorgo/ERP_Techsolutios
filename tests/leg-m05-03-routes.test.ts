@@ -16,7 +16,7 @@ const receipt = (changes: Partial<PayoutReceiptFact> = {}): PayoutReceiptFact =>
   confirmedAt: "2026-12-28T12:00:00Z", refundCase: null, ...changes,
 });
 const facts = (changes: Partial<PayoutReconciliationFacts> = {}): PayoutReconciliationFacts => ({
-  intentId, payoutId, settled: true, paidAt: new Date("2026-12-28T12:00:00Z"), grossCents: 10_250n,
+  intentId, payoutId, settled: true, paidAt: new Date("2026-12-28T12:00:00Z"), grossCents: 10_250n, hasBook: false,
   parts: { total: 2, settled: 2, amountCents: 10_000n, creditedCents: 10_000n }, retainedCents: 0n, receipts: [receipt()], ...changes,
 });
 
@@ -46,6 +46,27 @@ test("F3 · divergência sai só dos fatos gravados e nunca deixa o pagamento co
     const result = toPayoutReconciliation(facts(changes));
     assert.deepEqual([result.state, result.divergences], ["needs_review", divergences]);
   }
+});
+
+test("F3 · GR-03: o esperado é o total do livro da cobrança, não o recibo histórico", () => {
+  // Livro R$ 105,00; recibo histórico R$ 102,50. O veredito olha o livro, não o recibo.
+  const received = (accumulatedCents: bigint) => receipt({ expectedCents: 10_250n, accumulatedCents });
+  const book = { grossCents: 10_500n, hasBook: true };
+  const exact = toPayoutReconciliation(facts({ ...book, receipts: [received(10_500n)] }));
+  assert.deepEqual([exact.state, exact.divergences], ["reconciled", []], "receber exatamente o total do livro fecha sem divergência");
+  const lesser = toPayoutReconciliation(facts({ ...book, receipts: [received(10_499n)] }));
+  assert.deepEqual([lesser.state, lesser.divergences], ["reconciled", []], "um centavo a menos não é pagamento a maior");
+  const greater = toPayoutReconciliation(facts({ ...book, receipts: [received(10_501n)] }));
+  assert.deepEqual([greater.state, greater.divergences], ["needs_review", ["paid_above_expected"]], "um centavo a mais continua acusado");
+});
+
+test("F3 · GR-03: sem livro a conferência mantém o comportamento atual (recibo do próprio pagamento)", () => {
+  const legacy = toPayoutReconciliation(facts({
+    grossCents: 10_500n, hasBook: false,
+    receipts: [receipt({ expectedCents: 10_250n, accumulatedCents: 10_500n })],
+  }));
+  assert.deepEqual([legacy.state, legacy.divergences], ["needs_review", ["paid_above_expected"]],
+    "sem livro, receber 105,00 frente a recibo histórico de 102,50 continua a maior");
 });
 
 type Scope = { scopeType: "ORGANIZATION" } | { scopeType: "YARD"; resourceId: string };

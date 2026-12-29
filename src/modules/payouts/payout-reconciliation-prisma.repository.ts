@@ -5,7 +5,7 @@ import type { PayoutLedgerReach } from "./payout-ledger.types.js";
 import type { PayoutReceiptFact, PayoutReconciliationFacts, PayoutReconciliationReader } from "./payout-reconciliation.service.js";
 
 type ChargeRecord = {
-  id: string; process_id: string; settled: boolean; settled_at: Date | null; gross_cents: bigint;
+  id: string; process_id: string; settled: boolean; settled_at: Date | null; gross_cents: bigint; has_book: boolean;
   parts: number; settled_parts: number; amount_cents: bigint; credited_cents: bigint; retained_cents: bigint;
 };
 type ReceiptRecord = {
@@ -25,6 +25,7 @@ export class RlsPrismaPayoutReconciliationReader implements PayoutReconciliation
       const [charge] = await tx.$queryRaw<ChargeRecord[]>(Prisma.sql`
         SELECT c."id", c."process_id", i."status" = 'settled' AND i."settled_at" IS NOT NULL AS "settled", i."settled_at",
                COALESCE(ledger."amount_cents", ${cents(Prisma.sql`c."gross_amount"`)}) AS "gross_cents",
+               ledger."amount_cents" IS NOT NULL AS "has_book",
                part."parts", part."settled_parts", part."amount_cents", part."credited_cents", held."retained_cents"
         FROM "payout_charges" c
         JOIN "impound_payment_intents" i ON i."tenant_id" = c."tenant_id" AND i."id" = c."intent_id"
@@ -65,6 +66,7 @@ export class RlsPrismaPayoutReconciliationReader implements PayoutReconciliation
         ORDER BY r."kind" DESC, r."confirmed_at"::timestamptz, r."id"`);
       return {
         intentId, payoutId: charge.id, settled: charge.settled, paidAt: charge.settled_at, grossCents: charge.gross_cents,
+        hasBook: charge.has_book,
         parts: { total: charge.parts, settled: charge.settled_parts, amountCents: charge.amount_cents, creditedCents: charge.credited_cents },
         retainedCents: charge.retained_cents,
         receipts: receipts.map((row) => ({
