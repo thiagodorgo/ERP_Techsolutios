@@ -177,7 +177,7 @@ if (!connectionString) {
       env.BILLING_VAULT_KEY_VERSION = key.version;
       const kind = "api_token";
       const rowId = randomUUID();
-      const sealed = sealProviderCredential("synthetic-token", key, { tenantId: tenant.id, connectionId, kind, rowId });
+      const sealed = sealProviderCredential("synthetic-token-for-dispatch", key, { tenantId: tenant.id, connectionId, kind, rowId });
       await admin.providerConnectionCredential.create({ data: {
         id: rowId, tenant_id: tenant.id, connection_id: connectionId, kind,
         ciphertext: new Uint8Array(sealed.ciphertext), iv: new Uint8Array(sealed.iv),
