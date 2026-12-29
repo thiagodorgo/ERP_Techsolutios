@@ -10,6 +10,9 @@ export function reboqueChanges(next: ReboqueCreatePayload, original: ReboqueItem
     ...(next.isActive !== original.isActive ? { isActive: next.isActive } : {}),
     ...(nextSupplierId !== (original.supplierId ?? null) ? { supplierId: nextSupplierId } : {}),
     ...(nextYardId !== (original.yardId ?? null) && nextYardId !== null ? { yardId: nextYardId } : {}),
+    ...(next.transporterPartyId !== undefined && (next.transporterPartyId || null) !== (original.transporterPartyId ?? null)
+      ? { transporterPartyId: next.transporterPartyId || null }
+      : {}),
     ...(authorizationChanged ? { authorizedUntil: next.authorizedUntil ? next.authorizedUntil : null, expectedAuthorizedUntil: initialAuthorizedUntil || null } : {}),
   };
 }
