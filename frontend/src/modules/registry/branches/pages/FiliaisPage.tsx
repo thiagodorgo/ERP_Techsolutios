@@ -42,8 +42,8 @@ const SETOR_FILTERS: BranchesFilters = { ...FILIAL_FILTERS, kind: "SETOR" };
 const UOP_FILTERS: BranchesFilters = { ...FILIAL_FILTERS, kind: "UOP" };
 const FILTERS_BY_KIND: Record<BranchKind, BranchesFilters> = { FILIAL: FILIAL_FILTERS, SETOR: SETOR_FILTERS, UOP: UOP_FILTERS };
 
-// Bloco de tipo: ícone e tom por TOKEN (a catraca de telas não aceita hex novo); fundo = tom do token diluído em branco.
-const tint = (token: string) => `color-mix(in srgb, var(${token}) 14%, white)`;
+// Bloco de tipo: ícone e tom por TOKEN (a catraca de telas não aceita hex novo); o fundo mescla o mesmo tom com a superfície do painel.
+const tint = (token: string) => `color-mix(in srgb, var(${token}) 14%, var(--surface-panel))`;
 const KIND_BLOCKS: readonly { readonly kind: BranchKind; readonly icon: typeof Building2; readonly token: string; readonly hint: string }[] = [
   { kind: "FILIAL", icon: Building2, token: "--color-status-info", hint: "as empresas do grupo" },
   { kind: "SETOR", icon: Layers, token: "--color-status-success", hint: "divisões de cada filial" },

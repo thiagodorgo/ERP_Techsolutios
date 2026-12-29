@@ -38,18 +38,23 @@ export const READY_MODULES = [
   "modules/dispatch",
   "modules/events",
   "modules/finance",
+  "modules/financial-reports",
   "modules/fleet",
   "modules/group-panel",
   "modules/inventory",
   "modules/legacy-archive",
   "modules/logistics",
+  "modules/monthly-authority",
   "modules/navigation",
+  "modules/notification-edict",
   "modules/notifications",
+  "modules/operations/dispatches",
   "modules/patios",
   "modules/personal-data",
   PLATFORM,
   "modules/process-reports",
   "modules/registry",
+  "modules/report-common",
   "modules/sessions",
   "modules/settings",
   "modules/stock-custody",
@@ -158,6 +163,34 @@ test("F8: toda cor de conteúdo e de papel usada nas telas existe no tokens.css"
     .concat("styles/app.css")
     .flatMap((file) => [...read(file).matchAll(/var\((--(?:tela|impresso)-[a-z0-9-]+)/g)].filter((match) => !known.has(match[1])).map((match) => `${file}: ${match[1]}`));
   assert.deepEqual(unknown, []);
+});
+
+test("F8.11: Filiais usa o mesmo tom no ícone e no fundo do cartão de tipo", () => {
+  const page = read("modules/registry/branches/pages/FiliaisPage.tsx");
+  const card = read("components/patterns/KpiStatCard.tsx");
+  const css = read("styles/tokens/tokens.css");
+  // O painel é branco no claro. No F9, o fundo deve acompanhar tanto o painel quanto a cor do ícone.
+  assert.match(css, /--surface-panel:\s*#ffffff\s*;/i);
+  assert.match(page, /iconColor=\{\x60var\(\$\{block\.token\}\)\x60\}\s+iconBg=\{tint\(block\.token\)\}/);
+  assert.match(page, /color-mix\(in srgb, var\(\$\{token\}\) 14%, var\(--surface-panel\)\)/);
+  assert.match(card, /background:\s*iconBg,\s*color:\s*iconColor/);
+});
+
+test("F8.11: os estados sobre o mapa de Rastreamento usam cores do tema", () => {
+  const css = read("styles/tokens/tokens.css");
+  assert.match(css, /--surface-glass-navy-rgb:\s*15 23 34\s*;/);
+  assert.match(css, /--tela-fio-forte:\s*#cbd5e1\s*;/i);
+
+  const canvas = read("modules/telemetry/components/TrackMapCanvas.tsx");
+  const page = read("modules/telemetry/pages/RastreamentoPage.tsx");
+  const overlay = canvas.match(/const overlayStyle: CSSProperties = \{([^}]+)\}/)?.[1] ?? "";
+  const emptyOverlay = page.match(/const emptyOverlayStyle: CSSProperties = \{([^}]+)\}/)?.[1] ?? "";
+
+  assert.match(overlay, /color: "var\(--tela-fio-forte\)"/);
+  assert.match(emptyOverlay, /color: "var\(--text-inverse\)"/);
+  for (const style of [overlay, emptyOverlay]) {
+    assert.match(style, /background: "rgb\(var\(--surface-glass-navy-rgb\) \/ 55%\)"/);
+  }
 });
 
 /** O que na folha geral fica com cor própria: o desenho do mapa e as peças de vidro escuro sobre ele, a prévia do aparelho no
