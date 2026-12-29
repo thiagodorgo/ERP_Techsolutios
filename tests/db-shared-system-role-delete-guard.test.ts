@@ -93,6 +93,7 @@ const ESCRITAS_CONGELADAS: ReadonlyMap<string, { readonly count: number; readonl
   ["b-leg-m05-07-notice-edict-permission-migration-drill-db.test.ts", { count: 1, reason: "drill da migração real sobre TEMP TABLE roles própria da sessão (ON COMMIT DROP), nunca o roles compartilhado" }],
   [DRILL_EXPORTACAO_LEILAO, { count: 1, reason: "drill da migração de exportação: semeia roles em uma tabela temporária da própria conexão" }],
   ["b-leg-m02-06b-permissions-migration-drill-db.test.ts", { count: 1, reason: DRILL_INSERE_SE_FALTAR }],
+  ["b-leg-m02-13-ficha-permission-migration-drill-db.test.ts", { count: 1, reason: DRILL_EM_BASE_PROPRIA }],
   ["b-leg-m07-04-permissions-migration-drill-db.test.ts", { count: 1, reason: DRILL_INSERE_SE_FALTAR }],
   ["b-leg-m08-05p-permissions-migration-drill-db.test.ts", { count: 1, reason: DRILL_INSERE_SE_FALTAR }],
   ["b-leg-m10-01a-mobile-access-migration-drill-db.test.ts", { count: 1, reason: DRILL_INSERE_SE_FALTAR }],
