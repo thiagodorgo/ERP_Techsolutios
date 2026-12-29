@@ -491,4 +491,56 @@ test("T-P15: regua: furto bloqueio e processo judicial param em todo ato", async
     assert.equal(saved.process.status, "AUCTIONED");
     assert.deepEqual(saved.attempts.map(({ outcome }) => outcome), ["SOLD"]);
   });
+
+  await t.test("T-L14-SALDO · remoção recebida no antigo fica fora da prévia e das duas inclusões", async () => {
+    const { AuctionEventService } = await import("../src/modules/auction/auction.service.js");
+    const { RlsPrismaAuctionEventRepository } = await import("../src/modules/auction/auction-prisma.repository.js");
+    const { createPrismaAuctionEligibilityPorts } = await import("../src/modules/auction/auction-eligibility-prisma.ports.js");
+    const { RlsUserAccessScopeRepository } = await import("../src/modules/core-saas/repositories/user-access-scope.repository.js");
+    const ports = await createPrismaAuctionEligibilityPorts();
+    const service = new AuctionEventService(new RlsPrismaAuctionEventRepository(h.admin),
+      new RlsUserAccessScopeRepository(h.admin), ports.candidates, ports.balance);
+    const actor = { tenantId, userId, roles: ["manager"], permissions: ["charging:read", "charging:project"] };
+    const single = await seed("removal");
+    const batch = await seed("removal");
+    const saleEvent = await withTenantRls(h.admin, tenantId, async (tx) => {
+      const importBatch = await tx.legacyImportBatch.create({ data: {
+        tenant_id: tenantId, source_snapshot: "leilao-l14", extractor_version: "1", transformer_version: "1",
+        dictionary_version: "1", scope: "archive",
+      } });
+      for (const processId of [single, batch]) {
+        await tx.legacyRecordMap.create({ data: {
+          tenant_id: tenantId, source_system: "patio_legacy", source_table: "veiculos",
+          source_key: processId, source_key_normalized: processId, target_model: "ImpoundProcess",
+          target_id: processId, relation_type: "1:1", import_batch_id: importBatch.id,
+        } });
+        const other = await tx.processCharge.create({ data: {
+          tenant_id: tenantId, process_id: processId, kind: "ADDITIONAL",
+          description: "Outra cobrança em aberto", unit_amount: "40.00", total_amount: "40.00", created_by: userId,
+        } });
+        await tx.legacyBilledPeriodCheck.create({ data: {
+          tenant_id: tenantId, impound_process_id: processId, status: "confirmed",
+          legacy_billed_through: new Date(auctionOn), other_charges: "posted", other_charge_ids: [other.id],
+          checked_by: userId, checked_at: now,
+        } });
+      }
+      return tx.auctionEvent.create({ data: {
+        tenant_id: tenantId, name: "Leilão sem reboque em aberto", classification: "CONSERVED",
+        auction_on: new Date(auctionOn), client_action_id: randomUUID(), created_by: userId, updated_by: userId,
+      } });
+    });
+
+    assert.deepEqual(await service.previewLots(actor, saleEvent.id, { process_ids: [single, batch] }),
+      { count: 2, balance: "80.00" });
+    const individual = await service.addLot(actor, saleEvent.id, { process_id: single, classification: "CONSERVED" });
+    assert.equal(individual.lot.balanceSnapshot, "40.00");
+    const batchSelection = { process_ids: [batch], classification: "CONSERVED" };
+    const mass = await service.addLots(actor, saleEvent.id, batchSelection);
+    assert.equal(mass.created_count, 1);
+    assert.equal(mass.items[0]!.lot.balanceSnapshot, "40.00");
+    const ledger = await h.admin.processCharge.findMany({
+      where: { tenant_id: tenantId, process_id: { in: [single, batch] } }, select: { kind: true },
+    });
+    assert.deepEqual(ledger, [{ kind: "ADDITIONAL" }, { kind: "ADDITIONAL" }]);
+  });
 });
