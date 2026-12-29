@@ -156,6 +156,7 @@ const RemuneracoesPage = lazy(() => import("./modules/finance/commissions/pages/
 const ChequesPage = lazy(() => import("./modules/finance/cheques/ChequesPage").then((m) => ({ default: m.ChequesPage })));
 const FechamentoPage = lazy(() => import("./modules/finance/period-closes/FechamentoPage").then((m) => ({ default: m.FechamentoPage })));
 const PayoutsPage = lazy(() => import("./modules/finance/payouts/pages/PayoutsPage").then((m) => ({ default: m.PayoutsPage })));
+const IntegrationsPage = lazy(() => import("./modules/settings/integrations/IntegrationsPage").then((m) => ({ default: m.IntegrationsPage })));
 const FiscalConfigurationPage = lazy(() => import("./modules/finance/fiscal-configuration/pages/FiscalConfigurationPage"));
 const MySubscriptionPage = lazy(() => import("./modules/settings/subscription/MySubscriptionPage").then((m) => ({ default: m.MySubscriptionPage })));
 const LegacyArchivePage = lazy(() => import("./modules/legacy-archive/pages/LegacyArchivePage").then((m) => ({ default: m.LegacyArchivePage })));
@@ -1216,6 +1217,15 @@ export function App() {
               element={
                 <PermissionGuard permissions={["fiscal_config:manage"]}>
                   <FiscalConfigurationPage />
+                </PermissionGuard>
+              }
+            />
+            {/* B-PROVEDORES-POR-PATIO F5 — Configurações → Integrações de pagamento e de nota. */}
+            <Route
+              path="/administrator/settings/integrations"
+              element={
+                <PermissionGuard permissions={["provider_connections:read", "provider_connections:manage"]}>
+                  <IntegrationsPage />
                 </PermissionGuard>
               }
             />

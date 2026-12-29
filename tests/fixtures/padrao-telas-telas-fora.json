@@ -1,6 +1,6 @@
 {
   "geradoPor": "scripts/padrao-telas-census.mjs",
-  "rotasTotal": 119,
+  "rotasTotal": 120,
   "telas": {
     "/accept-invitation": [
       "desatualizado"

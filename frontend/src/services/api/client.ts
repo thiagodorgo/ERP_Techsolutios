@@ -245,6 +245,8 @@ async function readErrorEnvelope(response: Response): Promise<{
     const body: unknown = await response.json();
     if (body && typeof body === "object" && "error" in body) {
       const error = (body as { error?: unknown }).error;
+      // Rotas que respondem `{ error: "codigo" }` (integrações de pagamento e de nota): o código é o motivo estável.
+      if (typeof error === "string" && /^[a-z0-9_]{1,60}$/.test(error)) return { reason: error };
       if (error && typeof error === "object") {
         const code = (error as { code?: unknown }).code;
         const reason = (error as { reason?: unknown }).reason;
