@@ -12,3 +12,13 @@ export const FINANCIAL_COMPLEMENTS_MANIFEST = {
   ],
   cashFlowBalance: "projected_balance",
 } as const;
+
+
+/** Ordem estrutural da folha de auditoria definida no plano M13-07. */
+export const FINANCIAL_AUDIT_PRINT_MANIFEST = {
+  version: "financial_audit_print@1",
+  fields: [
+    "organization", "period", "collaborator", "date", "time", "description",
+    "group_count", "total_count",
+  ],
+} as const;

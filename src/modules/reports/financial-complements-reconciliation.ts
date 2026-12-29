@@ -1,6 +1,6 @@
 import type { LegacyReconciliationSnapshot } from "../legacy-import/reconciliation.types.js";
 import { parseCents } from "./billing/billing.money.js";
-import { FINANCIAL_COMPLEMENTS_MANIFEST as manifest } from "./financial-complements.manifest.js";
+import { FINANCIAL_AUDIT_PRINT_MANIFEST, FINANCIAL_COMPLEMENTS_MANIFEST as manifest } from "./financial-complements.manifest.js";
 import type { buildFinancialResult } from "./report.service.js";
 import type { CashFlowProjectionResult } from "./report.types.js";
 
@@ -62,4 +62,51 @@ function requireField(fields: TargetAmounts, code: string): string {
   const field = fields.get(code);
   if (field === undefined) throw new Error("financial_complements_fields_mismatch");
   return field;
+}
+
+
+type FinancialAuditPrintEvidence = {
+  readonly fields: readonly string[];
+  /** Ordinais da correspondência aprovada entre grupos, no mesmo período e recorte. */
+  readonly countByGroup: ReadonlyMap<number, number>;
+  readonly total: number;
+};
+
+/** Compara a estrutura e as contagens da folha sem publicar identificadores de colaborador. */
+export function reconcileFinancialAuditPrint(
+  source: FinancialAuditPrintEvidence,
+  target: FinancialAuditPrintEvidence,
+) {
+  validateFinancialAuditPrintCounts(source);
+  validateFinancialAuditPrintCounts(target);
+
+  const { version, fields } = FINANCIAL_AUDIT_PRINT_MANIFEST;
+  const fieldOrderMatches = [source, target].every((report) =>
+    report.fields.length === fields.length && fields.every((field, index) => report.fields[index] === field));
+  const groups = new Set([...source.countByGroup.keys(), ...target.countByGroup.keys()]);
+  let differentGroupCount = 0;
+  for (const group of groups) {
+    if (source.countByGroup.get(group) !== target.countByGroup.get(group)) differentGroupCount++;
+  }
+  const totalMatches = source.total === target.total;
+  return {
+    version,
+    matches: fieldOrderMatches && differentGroupCount === 0 && totalMatches,
+    fieldOrderMatches,
+    differentGroupCount,
+    totalMatches,
+  };
+}
+
+function validateFinancialAuditPrintCounts(evidence: FinancialAuditPrintEvidence): void {
+  let sum = 0;
+  for (const [group, count] of evidence.countByGroup) {
+    if (!Number.isSafeInteger(group) || group < 0 || !Number.isSafeInteger(count) || count < 1) {
+      throw new Error("financial_audit_print_invalid_count");
+    }
+    sum += count;
+  }
+  if (!Number.isSafeInteger(evidence.total) || evidence.total !== sum) {
+    throw new Error("financial_audit_print_invalid_count");
+  }
 }

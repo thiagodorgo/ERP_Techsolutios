@@ -4,7 +4,7 @@ import test from "node:test";
 import { reconcileLegacySnapshot } from "../src/modules/legacy-import/reconciliation.engine.js";
 import type { LegacyReconciliationSnapshot } from "../src/modules/legacy-import/reconciliation.types.js";
 import { buildFinancialResult, type CashFlowProjectionResult } from "../src/modules/reports/index.js";
-import { FINANCIAL_COMPLEMENTS_MANIFEST, appendFinancialComplementsParity } from "../src/modules/reports/index.js";
+import { FINANCIAL_COMPLEMENTS_MANIFEST, appendFinancialComplementsParity, reconcileFinancialAuditPrint } from "../src/modules/reports/index.js";
 
 const result = buildFinancialResult(
   { tenantId: "org-a", yardIds: new Set(["yard-a"]), competence: "2026-12", currency: "BRL" },
@@ -72,4 +72,52 @@ test("T-C04/T-C07 pendência e fonte incompleta não viram paridade publicada", 
   assert.throws(() => appendFinancialComplementsParity(snapshot, source(), result, {
     ...projection, days: [{ ...projection.days[0]!, projectedBalance: null }],
   }), /financial_complements_incomplete/);
+});
+
+
+const auditFields = ["organization", "period", "collaborator", "date", "time", "description", "group_count", "total_count"];
+const initialAudit = {
+  fields: auditFields,
+  countByGroup: new Map([[0, 3], [1, 2]]),
+  total: 5,
+};
+
+test("T-C06 reconcilia contagens do impresso de auditoria", () => {
+  assert.deepEqual(reconcileFinancialAuditPrint(initialAudit, initialAudit), {
+    version: "financial_audit_print@1",
+    matches: true,
+    fieldOrderMatches: true,
+    differentGroupCount: 0,
+    totalMatches: true,
+  });
+  const shifted = { ...initialAudit, countByGroup: new Map([[0, 2], [1, 3]]) };
+  assert.deepEqual(reconcileFinancialAuditPrint(initialAudit, shifted), {
+    version: "financial_audit_print@1",
+    matches: false,
+    fieldOrderMatches: true,
+    differentGroupCount: 2,
+    totalMatches: true,
+  });
+  const missing = { ...initialAudit, countByGroup: new Map([[0, 3]]), total: 3 };
+  assert.equal(reconcileFinancialAuditPrint(initialAudit, missing).differentGroupCount, 1);
+  assert.equal(reconcileFinancialAuditPrint(initialAudit, missing).totalMatches, false);
+});
+
+test("T-C02/T-C07 exige a ordem dos campos e não publica identidades", () => {
+  const swapped = { ...initialAudit, fields: [...auditFields.slice(0, 3), "time", "date", ...auditFields.slice(5)] };
+  assert.equal(reconcileFinancialAuditPrint(swapped, swapped).fieldOrderMatches, false);
+  assert.equal(reconcileFinancialAuditPrint(initialAudit, swapped).matches, false);
+  assert.throws(
+    () => reconcileFinancialAuditPrint(initialAudit, { ...initialAudit, total: 3 }),
+    /financial_audit_print_invalid_count/,
+  );
+  const extra = {
+    ...initialAudit,
+    countByGroup: new Map([[0, 3], [1, 2], [25, 1]]),
+    total: 6,
+    rawMetadata: "Dado fictício do colaborador",
+  };
+  const compared = reconcileFinancialAuditPrint(initialAudit, extra);
+  assert.equal(compared.differentGroupCount, 1);
+  assert.deepEqual(Object.keys(compared), ["version", "matches", "fieldOrderMatches", "differentGroupCount", "totalMatches"]);
 });
