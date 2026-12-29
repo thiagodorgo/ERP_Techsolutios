@@ -3375,6 +3375,8 @@ A lista, o relatório e o resumo diário aceitam `status` (`DRAFT|PROCESSING|UNK
 
 A auditoria do relatório registra os filtros estruturados, a contagem, o formato e se houve busca por texto. O conteúdo de `q` pode conter dados pessoais e fica fora da auditoria.
 
+Com `Accept: application/pdf`, a mesma operação entrega uma folha A4 com os filtros, o período, a data e a hora, as notas e o total fornecidos pela consulta do relatório. Quando disponível, a marca PNG ou JPEG da filial do primeiro pátio da lista compõe o cabeçalho. O JSON continua como formato padrão. A resposta inclui `Vary: Accept` e o mesmo recorte e permissões se aplicam aos dois formatos.
+
 `GET /api/v1/fiscal/documents/:id/print` exige `fiscal_documents:read` e `screen:finance.fiscalDocuments`; devolve o PDF verificado de documento confirmado ou cancelado. Documento inexistente ou fora da organização ou pátio acessível responde 404; outros estados respondem 409. As respostas de relatório e impressão não são armazenadas em cache.
 
 ## Configuração comercial da fatia da plataforma

@@ -219,6 +219,21 @@ test("T-07 rotas exigem tela e relatório também exige exportação", async () 
     assert.equal(reportCalls, 1);
     assert.equal(body.data.items[0]?.plate, "ABC1D23");
     assert.equal(body.data.items[0]?.partyName, "T. E.", "nome abreviado sem parties:read_personal");
+    const pdf = await fetch(`${base}/report?status=CONFIRMED&issued_from=2026-12-01T00:00:00Z&issued_to=2026-12-02T23:59:59Z`, {
+      headers: { Accept: "application/pdf" },
+    });
+    assert.equal(pdf.status, 200);
+    assert.equal(pdf.headers.get("content-type"), "application/pdf");
+    assert.equal(pdf.headers.get("cache-control"), "private, no-store");
+    assert.match(pdf.headers.get("vary") ?? "", /\bAccept\b/i);
+    const pdfBody = await pdf.text();
+    assert.match(pdfBody, /^%PDF-1\.4/);
+    assert.match(pdfBody, /\/MediaBox \[0 0 595 842\]/);
+    const fiscalColumns = ["Num. Nota", "Emissão", "Placa", "Nome", "Valor", "Status"];
+    const pdfHex = (value: string) => Buffer.from(value, "latin1").toString("hex");
+    const positions = [...fiscalColumns, "ABC1D23", "T. E.", "Valor total"].map((text) => pdfBody.indexOf(`<${pdfHex(text)}>`));
+    assert.ok(positions.every((position, index) => position > (positions[index - 1] ?? -1)), positions.join(","));
+    assert.doesNotMatch(pdfBody, new RegExp(pdfHex("Tomador Exemplo")));
     permissions = [...permissions, "parties:read_personal"];
     const personal = await (await fetch(`${base}/report`)).json() as typeof body;
     assert.equal(personal.data.items[0]?.partyName, "Tomador Exemplo");

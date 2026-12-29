@@ -132,18 +132,28 @@ export function drawNationalDanfsePdf(model: NationalDanfseFiscalDrawingModel): 
   return writePdf(pages);
 }
 
-export function writePdf(pages: readonly string[]): Buffer {
-  const pageIds = pages.map((_, index) => 5 + index * 2);
+export type PdfJpeg = { readonly bytes: Buffer; readonly width: number; readonly height: number };
+
+export function writePdf(pages: readonly string[], logo?: PdfJpeg): Buffer {
+  const pageIds = pages.map((_, index) => (logo ? 6 : 5) + index * 2);
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     `<< /Type /Pages /Count ${pages.length} /Kids [${pageIds.map((id) => `${id} 0 R`).join(" ")}] >>`,
     "<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>",
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>",
   ];
+  if (logo) {
+    const image = logo.bytes.toString("hex") + ">";
+    objects.push(
+      `<< /Type /XObject /Subtype /Image /Width ${logo.width} /Height ${logo.height}`
+        + ` /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter [/ASCIIHexDecode /DCTDecode] /Length ${image.length} >>\nstream\n${image}\nendstream`,
+    );
+  }
   for (const [index, content] of pages.entries()) {
     objects.push(
       "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842]"
-        + " /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >>"
+        + " /Resources << /Font << /F1 3 0 R /F2 4 0 R >>"
+        + (logo ? " /XObject << /Logo 5 0 R >>" : "") + " >>"
         + ` /Contents ${pageIds[index] + 1} 0 R >>`,
       `<< /Length ${Buffer.byteLength(content, "ascii")} >>\nstream\n${content}endstream`,
     );
