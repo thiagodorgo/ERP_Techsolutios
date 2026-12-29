@@ -590,7 +590,11 @@ export function App() {
             />
             <Route
               path="/relatorios/remocoes"
-              element={<FinancialSharedReadRoute screen="removals"><RemovalsPage /></FinancialSharedReadRoute>}
+              element={
+                <GovernedMenuRouteGuard path="/relatorios/remocoes">
+                  <FinancialSharedReadRoute screen="removals"><RemovalsPage /></FinancialSharedReadRoute>
+                </GovernedMenuRouteGuard>
+              }
             />
             <Route
               path="/relatorios/estoque"
