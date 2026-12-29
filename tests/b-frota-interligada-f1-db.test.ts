@@ -505,7 +505,13 @@ if (!databaseUrl) {
     const csv = await exported.text();
     assert.equal(exported.status, 200, csv);
     assert.match(exported.headers.get("content-type") ?? "", /text\/csv/);
-    assert.match(csv, /Abastecimento da frota/);
+    assert.match(csv, /;Título;312[.,]90;/);
+    assert.doesNotMatch(csv, /Abastecimento da frota/);
+    const identifiedExport = await call(identifiedReader, "/reports/financial-titles/export?view=payable_open&format=csv");
+    const identifiedCsv = await identifiedExport.text();
+    assert.equal(identifiedExport.status, 200, identifiedCsv);
+    assert.ok(identifiedExport.headers.get("content-type")?.startsWith("text/csv"));
+    assert.match(identifiedCsv, /Abastecimento da frota/);
     const audit = await json(200, call(reader, "/audit-events?action=fuel_log.created"));
     assert.deepEqual(audit.data.map(({ actor_user_id }: { actor_user_id: string }) => actor_user_id), [author.userId]);
     const notices = await json(200, call(reader, "/notifications"));
@@ -515,7 +521,7 @@ if (!databaseUrl) {
       const denied = await json(403, call(reader, route));
       assert.equal(denied.error.reason, "permission_required");
     }
-    for (const [surface, body] of Object.entries({ detail, list, history, summary, report, audit, notices, csv })) {
+    for (const [surface, body] of Object.entries({ detail, list, history, summary, report, audit, notices, csv, identifiedCsv })) {
       const text = typeof body === "string" ? body : JSON.stringify(body);
       for (const nonFinancialValue of [vehicle.plate, driverName, driver.userId, String(liters), "32,718291", String(odometer)]) {
         assert.ok(!text.includes(nonFinancialValue), `Detalhe de abastecimento em ${surface}: ${nonFinancialValue}`);

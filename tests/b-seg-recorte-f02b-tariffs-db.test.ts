@@ -54,7 +54,7 @@ if (!connectionString) {
   const grantY = (): Grant => ({ scope_type: "BRANCH", resource_id: branchY });
   const grantYard = (): Grant => ({ scope_type: "YARD", resource_id: yardA });
 
-  async function account(tag: string, roleKey: string, grants: readonly Grant[]): Promise<Account> {
+  async function account(tag: string, roleKey: string, grants: readonly Grant[]): Promise<Account & { entrarNovamente: () => Promise<Account> }> {
     const person = await novoUsuario(h(), tenantId, tag, roleKey);
     const assigned = await h().admin.role.findFirstOrThrow({ where: { tenant_id: tenantId, key: roleKey } });
     const { resolvePermissionsForRoles } = await import("../src/modules/core-saas/permissions/catalog.js");
@@ -77,8 +77,11 @@ if (!connectionString) {
         },
       });
     }
-    const session = await entrar(h(), { tenantId, email: person.email, password: person.password });
-    return { userId: person.userId, headers: portador(session.accessToken) };
+    const entrarNovamente = async (): Promise<Account> => {
+      const session = await entrar(h(), { tenantId, email: person.email, password: person.password });
+      return { userId: person.userId, headers: portador(session.accessToken) };
+    };
+    return { ...await entrarNovamente(), entrarNovamente };
   }
 
   async function parent(name: string, owner: string, branchId: string | null, active = true, status = "draft"): Promise<Parent> {
@@ -155,7 +158,8 @@ if (!connectionString) {
   const post = (owner: Account, table: string) => call(owner, "POST", "/tariffs", { ...input, price_table_id: table });
 
   test("Consulta gerencial vê Tarifas no menu e na API somente com ajuste individual", async () => {
-    const consultation = await account("consulta-gerencial", "legacy_management_consultation", [grantX()]);
+    const accountWithLogin = await account("consulta-gerencial", "legacy_management_consultation", [grantX()]);
+    let consultation: Account = accountWithLogin;
     const path = "/cadastros/tarifas";
     const hasMenu = async () => {
       const reply = await call(consultation, "GET", "/navigation/menu");
@@ -185,6 +189,8 @@ if (!connectionString) {
       permission: "screen:billing_catalog", effect: "allow", reason: "Conferir tarifas da filial",
       expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
     }), 200);
+    expect(await call(consultation, "GET", "/tariffs"), 401, "session_inactive");
+    consultation = await accountWithLogin.entrarNovamente();
     assert.equal(await hasMenu(), true);
     assert.deepEqual(await diagnose(), ["open", false]);
     assert.ok((await list(consultation)).ids.includes(x.tariff));

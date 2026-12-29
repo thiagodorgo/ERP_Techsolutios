@@ -99,7 +99,11 @@ test("CA-X1-3 · a virada lê as duas reconciliações persistidas e preserva as
   assert.equal(unlocked.status, "blocked");
   assert.equal(unlocked.reason, "write_lock_missing");
   assert.equal(unlocked.report.gates.gate_05.passed, false);
-  assert.equal(unlocked.report.summary, undefined);
+  assert.equal(unlocked.report.summary?.status, "blocked");
+  for (const key of ["source_count", "target_count", "held_count", "structure_only_count"] as const) {
+    assert.equal(unlocked.report.summary?.[key], undefined, key);
+  }
+  assert.deepEqual(unlocked.report.gates.gate_01, { passed: false, reason: "legacy_write_freeze_probe_missing" });
   assert.equal(reconciliationReads, 4);
   assert.equal(unlocked.report.gates.gate_03.passed, false);
   assert.equal(unlocked.report.gates.gate_04.passed, false);
@@ -165,7 +169,11 @@ test("J1-3 · o comando lê o estado na transação e bloqueia a leitura do lote
   assert.deepEqual(reads, ["contexto", "estado"]);
   assert.equal(report.status, "blocked");
   assert.equal(report.gates.gate_05.passed, false);
-  assert.equal(report.summary, undefined);
+  assert.equal(report.summary?.status, "blocked");
+  for (const key of ["source_count", "target_count", "held_count", "structure_only_count"] as const) {
+    assert.equal(report.summary?.[key], undefined, key);
+  }
+  assert.deepEqual(report.gates.gate_01, { passed: false, reason: "legacy_write_freeze_probe_missing" });
   for (const reason of ["write_lock_missing", "t0_missing", "rehearsal_measurement_missing"]) {
     assert.ok(report.blockers.includes(reason), reason);
   }

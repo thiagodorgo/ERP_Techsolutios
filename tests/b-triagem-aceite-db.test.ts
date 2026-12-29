@@ -70,7 +70,7 @@ if (!databaseUrl) {
   test("T-36' · admin nominal recebe e a concessão individual habilita Receber", async () => {
     const m = await mundo();
     const admin = await pessoa(m, "tenant_admin", "empresa");
-    const viewer = await pessoa(m, "viewer", "empresa");
+    const viewer = await novaPessoa(m.h, m.org, "viewer", "empresa");
     const adminCall = await entrar(m);
     const viewerCall = await entrar(m);
     const initialOrders = await totalDeOs(m);
@@ -94,7 +94,10 @@ if (!databaseUrl) {
       }),
     });
     assert.equal(grant.status, 200, await grant.text());
-    const received = await noConsole(m, viewer, "POST", `/${viewerCall.id}/receive`);
+    const revoked = await noConsole(m, viewer, "POST", `/${viewerCall.id}/receive`);
+    assert.equal(revoked.status, 401, JSON.stringify(revoked.body));
+    assert.equal(revoked.body.error.reason, "session_inactive");
+    const received = await noConsole(m, await viewer.entrarNovamente(), "POST", `/${viewerCall.id}/receive`);
     assert.equal(received.status, 200, JSON.stringify(received.body));
     for (const call of [adminCall, viewerCall]) {
       const stored = await linha(m, call.id);

@@ -1020,6 +1020,15 @@ test("T-NAC-08 servidor [CA-02/CA-03/CA-08] recupera DPS, consulta, imprime, can
           where: { tenant_id: tenant, cancel_action_id: { not: null } },
           data: { cancel_action_id: null },
         }));
+        // A imutabilidade das evidências fiscais vale durante a prova. Só a limpeza da semente usa o administrador.
+        await db.$transaction(async (tx) => {
+          await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
+          await tx.$executeRaw`DELETE FROM fiscal_document_events WHERE tenant_id = ${tenant}::uuid`;
+          await tx.$executeRaw`DELETE FROM fiscal_charge_uses WHERE tenant_id = ${tenant}::uuid`;
+          await tx.$executeRaw`DELETE FROM fiscal_open_occupancy WHERE tenant_id = ${tenant}::uuid`;
+          await tx.$executeRaw`DELETE FROM fiscal_documents WHERE tenant_id = ${tenant}::uuid`;
+          await tx.$executeRaw`DELETE FROM fiscal_tax_rules WHERE tenant_id = ${tenant}::uuid`;
+        });
         await sweepTenant(db, tenant, []);
       }
     } finally {
