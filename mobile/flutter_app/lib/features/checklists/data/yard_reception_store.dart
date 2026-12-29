@@ -95,6 +95,17 @@ final class YardReceptionStore {
     );
   }
 
+  /// A pessoa escolheu ficar com o que está no servidor: sai da fila o que este
+  /// titular digitou neste processo, e só nele.
+  Future<void> discard(String processId) {
+    if (!_isCurrentSession()) throw StateError('A sessão mudou.');
+    return _db.customStatement(
+      'DELETE FROM yard_reception_drafts '
+      'WHERE tenant_id = ? AND user_id = ? AND process_id = ?',
+      [tenantId, userId, processId],
+    );
+  }
+
   Future<void> flush(String activeTenantId) async {
     if (_flushing || activeTenantId != tenantId || !_isCurrentSession()) return;
     _flushing = true;
@@ -192,6 +203,13 @@ final class YardReceptionStore {
   }
 }
 
+/// O cliente da vistoria de recepção, preso à sessão ativa.
+final yardReceptionApiProvider = Provider<YardReceptionApi>(
+  (ref) => YardReceptionApi(
+    sessionHttpClient(ref, ref.watch(authenticatedApiConfigProvider)),
+  ),
+);
+
 final yardReceptionStoreProvider = Provider<YardReceptionStore?>((ref) {
   final sessionKey = ref.watch(sessionKeyProvider);
   final userId = ref.watch(currentSyncUserIdProvider);
@@ -210,7 +228,7 @@ final yardReceptionStoreProvider = Provider<YardReceptionStore?>((ref) {
   }
   return YardReceptionStore(
     ref.watch(appDatabaseProvider),
-    YardReceptionApi(sessionHttpClient(ref, config)),
+    ref.watch(yardReceptionApiProvider),
     tenantId: tenantId,
     userId: userId,
     isCurrentSession: () =>

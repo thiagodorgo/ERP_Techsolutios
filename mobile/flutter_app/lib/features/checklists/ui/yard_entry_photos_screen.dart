@@ -17,6 +17,7 @@ import '../../../shared/ui/mobile_kit.dart';
 import '../data/yard_entry_photo_upload.dart';
 import '../domain/yard_entry_photo.dart';
 import 'checklist_navigation.dart';
+import 'yard_reception_screen.dart' show yardReceptionLocation;
 import 'yard_processes_screen.dart' show scheduleYardProcessesAutoRefresh;
 
 String yardEntryPhotosLocation(String processId) =>
@@ -314,20 +315,44 @@ class _YardEntryPhotosScreenState extends ConsumerState<YardEntryPhotosScreen> {
     return 'Atualizado há ${age.inDays} dia(s)';
   }
 
-  Widget _bar(int missing) => MobileStickyBar(
-    children: [
-      Expanded(
-        child: FilledButton(
-          key: const Key('fotos-entrada-concluir'),
-          onPressed: () => _finish(missing),
-          style: FilledButton.styleFrom(
-            minimumSize: const Size.fromHeight(PsMedidas.botaoPrincipal),
-          ),
-          child: const Text('Concluir'),
+  Widget _bar(int missing) {
+    final reception = canOpenYardReception(
+      ref.read(bootstrapSessionProvider).asData?.value,
+    );
+    final size = const Size.fromHeight(PsMedidas.botaoPrincipal);
+    const key = Key('fotos-entrada-concluir');
+    return MobileStickyBar(
+      children: [
+        Expanded(
+          child: reception
+              ? OutlinedButton(
+                  key: key,
+                  onPressed: () => _finish(missing),
+                  style: OutlinedButton.styleFrom(minimumSize: size),
+                  child: const Text('Concluir'),
+                )
+              : FilledButton(
+                  key: key,
+                  onPressed: () => _finish(missing),
+                  style: FilledButton.styleFrom(minimumSize: size),
+                  child: const Text('Concluir'),
+                ),
         ),
-      ),
-    ],
-  );
+        if (reception) ...[
+          const SizedBox(width: PsMedidas.espaco8),
+          Expanded(
+            child: FilledButton(
+              key: const Key('fotos-entrada-recepcao'),
+              onPressed: () =>
+                  context.go(yardReceptionLocation(widget.processId)),
+              style: FilledButton.styleFrom(minimumSize: size),
+              child: const Text('Dados da recepção'),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
 
   Widget _frame(Widget body, {Widget? bar}) => ErpScaffold(
     key: const Key('fotos-entrada'),

@@ -41,6 +41,7 @@ import '../features/checklists/ui/checklist_damage_map_screen.dart';
 import '../features/checklists/ui/checklist_run_screen.dart';
 import '../features/checklists/ui/yard_entry_photos_screen.dart';
 import '../features/checklists/ui/yard_processes_screen.dart';
+import '../features/checklists/ui/yard_reception_screen.dart';
 import '../features/location/ui/location_consent_screen.dart';
 import '../features/location/ui/location_gate_screen.dart';
 import '../features/notifications/ui/notifications_screen.dart';
@@ -409,6 +410,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           processId: state.pathParameters['processId']!,
         ),
       ),
+      GoRoute(
+        path: '/yard-processes/:processId/reception',
+        builder: (context, state) =>
+            YardReceptionScreen(processId: state.pathParameters['processId']!),
+      ),
       GoRoute(path: fieldVehicleQrRoutePath, builder: _fieldVehicleQr),
       GoRoute(
         path: '/field-map',
@@ -615,6 +621,11 @@ final appRouter = GoRouter(
       path: '/yard-processes/:processId/entry-photos',
       builder: (context, state) =>
           YardEntryPhotosScreen(processId: state.pathParameters['processId']!),
+    ),
+    GoRoute(
+      path: '/yard-processes/:processId/reception',
+      builder: (context, state) =>
+          YardReceptionScreen(processId: state.pathParameters['processId']!),
     ),
     GoRoute(path: fieldVehicleQrRoutePath, builder: _fieldVehicleQr),
     GoRoute(

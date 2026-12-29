@@ -90,6 +90,15 @@ bool canOpenYardEntryPhotos(BootstrapSession? session) {
       (has('screen:patios:processo:fotos') && has('impound:inspect'));
 }
 
+// B-FECHA-RECEPCAO-TELA (F4) — quem preenche "Dados da recepção": lê a
+// custódia e grava a vistoria (as duas portas do PUT). Concluir exige
+// `impound:inspect`, conferido na própria tela.
+bool canOpenYardReception(BootstrapSession? session) {
+  if (!MobileGates.vistoriaPatio.permite(session)) return false;
+  final has = session!.permissions.contains;
+  return has('impound:inspect') || has('impound:record_entry_inspection');
+}
+
 // B-APP-AUTORIDADE-a (CA-02) — a porta de CAPACIDADE do principal autoridade.
 // FONTE: as capacidades do bootstrap móvel (a rota repete a decisão, 403),
 // NUNCA os módulos/chaves do catálogo do funcionário. Por isso NÃO é um
