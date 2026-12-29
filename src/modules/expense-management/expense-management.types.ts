@@ -171,6 +171,23 @@ export type ListResult<T> = {
   readonly offset: number;
 };
 
+export type ListFuelExpensesInput = {
+  readonly tenantId: string;
+  readonly userId: string;
+  readonly yardId?: string;
+  readonly limit: number;
+  readonly offset: number;
+};
+
+export type FuelExpenseRow = {
+  readonly id: string;
+  readonly reportId: string;
+  readonly spentAt: Date;
+  readonly amount: number;
+  readonly currency: string;
+  readonly yardId: string | null;
+};
+
 export type ListExpenseReportsInput = {
   readonly tenantId: string;
   readonly missingCostCenter?: boolean;

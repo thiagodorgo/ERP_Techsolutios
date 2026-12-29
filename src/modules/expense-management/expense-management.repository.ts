@@ -25,6 +25,8 @@ import type {
   ExpenseReport,
   FindExpenseEventInput,
   ListExpenseReportsInput,
+  ListFuelExpensesInput,
+  FuelExpenseRow,
   ListResult,
   MobileActionReceipt,
   UpdateExpenseReportInput,
@@ -80,6 +82,7 @@ export interface ExpenseSyncTransactionRepository extends ExpenseDomainRepositor
 }
 
 export interface ExpenseManagementRepository extends ExpenseDomainRepository {
+  listFuelExpenses(input: ListFuelExpensesInput): Promise<ListResult<FuelExpenseRow>>;
   /** Uma transação tenant-scoped por ação de sync; o callback recebe o repositório ligado a ela. Throw = rollback de tudo. */
   withSyncTransaction<T>(tenantId: string, work: (repository: ExpenseSyncTransactionRepository) => Promise<T>): Promise<T>;
   /**
@@ -168,6 +171,15 @@ export class InMemoryExpenseManagementRepository implements ExpenseManagementRep
       .filter((report) => !input.status || report.status === input.status)
       .filter((report) => !input.missingCostCenter || !report.costCenter?.trim());
 
+    return paginate(items, input.limit, input.offset);
+  }
+
+  async listFuelExpenses(input: ListFuelExpensesInput): Promise<ListResult<FuelExpenseRow>> {
+    // O repositório em memória não guarda vínculo de OS com pátio.
+    const items = input.yardId ? [] : [...this.items.values()]
+      .filter((item) => item.tenantId === input.tenantId && item.categoryKey === "fuel")
+      .sort((left, right) => right.spentAt.getTime() - left.spentAt.getTime() || left.id.localeCompare(right.id))
+      .map(({ id, reportId, spentAt, amount, currency }) => ({ id, reportId, spentAt, amount, currency, yardId: null }));
     return paginate(items, input.limit, input.offset);
   }
 

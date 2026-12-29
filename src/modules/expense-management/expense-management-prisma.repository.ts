@@ -2,8 +2,10 @@ import { randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
 import { canAccessScopedResource, resolveActorAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveUsersReach, type UsersReach } from "../core-saas/access-scope/user-target-reach.js";
+import { financialYardSlice } from "../financial-entries/financial-yard-scope.js";
 import { PrismaFuelLogRepository } from "../fuel-logs/fuel-log-prisma.repository.js";
 import { FuelLogService } from "../fuel-logs/fuel-log.service.js";
 import { FuelLogError } from "../fuel-logs/fuel-log.types.js";
@@ -33,6 +35,8 @@ import type {
   ExpenseReport,
   FindExpenseEventInput,
   ListExpenseReportsInput,
+  ListFuelExpensesInput,
+  FuelExpenseRow,
   ListResult,
   MobileActionReceipt,
   UpdateExpenseReportInput,
@@ -128,6 +132,40 @@ export class PrismaExpenseManagementRepository implements ExpenseSyncTransaction
     ]);
 
     return { items: items.map(mapReportRecord), total, limit: input.limit, offset: input.offset };
+  }
+
+  async listFuelExpenses(input: ListFuelExpensesInput): Promise<ListResult<FuelExpenseRow>> {
+    const { tenantId, userId, yardId, limit, offset } = input;
+    const scope = await readEffectiveReachInTx(this.client, { tenantId, userId });
+    const { yardIds } = financialYardSlice(scope);
+    const visibleYards = yardId === undefined ? yardIds : yardIds?.filter((id) => id === yardId) ?? [yardId];
+    const where: Prisma.ExpenseItemWhereInput = {
+      tenant_id: tenantId,
+      category_key: "fuel",
+      ...(visibleYards === undefined ? {} : {
+        report: { work_order: { yard_id: { in: [...visibleYards] } } },
+      }),
+    };
+    const [rows, total] = await Promise.all([
+      this.client.expenseItem.findMany({
+        where,
+        orderBy: [{ spent_at: "desc" }, { id: "asc" }],
+        skip: offset,
+        take: limit,
+        select: {
+          id: true, report_id: true, spent_at: true, amount: true, currency: true,
+          report: { select: { work_order: { select: { yard_id: true } } } },
+        },
+      }),
+      this.client.expenseItem.count({ where }),
+    ]);
+    return {
+      items: rows.map((row) => ({
+        id: row.id, reportId: row.report_id, spentAt: row.spent_at,
+        amount: row.amount.toNumber(), currency: row.currency, yardId: row.report.work_order?.yard_id ?? null,
+      })),
+      total, limit, offset,
+    };
   }
 
   async getReport(input: { readonly tenantId: string; readonly reportId: string }): Promise<ExpenseReport | undefined> {
@@ -498,6 +536,10 @@ export class RlsPrismaExpenseManagementRepository implements ExpenseManagementRe
 
   listReports(input: ListExpenseReportsInput) {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaExpenseManagementRepository(tx).listReports(input));
+  }
+
+  listFuelExpenses(input: ListFuelExpensesInput) {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaExpenseManagementRepository(tx).listFuelExpenses(input));
   }
 
   getReport(input: { readonly tenantId: string; readonly reportId: string }) {
