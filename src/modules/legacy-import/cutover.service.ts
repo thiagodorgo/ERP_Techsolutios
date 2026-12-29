@@ -26,7 +26,8 @@ function matchesIdentity(received: CutoverIdentity | undefined, expected: Cutove
 type EvidenceName = "phase" | "t0" | "write_lock" | "rehearsal_measurement";
 type EvidenceBlocker = `${EvidenceName}_${"missing" | "identity_mismatch"}`;
 type StateBlocker = EvidenceBlocker | "cutover_state_read_failed" | "phase_mismatch"
-  | "t0_invalid" | "write_lock_not_held" | "rehearsal_measurement_invalid";
+  | "t0_invalid" | "write_lock_not_held" | "rehearsal_measurement_invalid"
+  | "cutover_origins_identity_mismatch" | "origin_read_failed";
 
 type StateBlock = { readonly status: "blocked"; readonly reason: StateBlocker };
 type MeasuredState = {
@@ -163,12 +164,12 @@ export async function runCutoverDryRun<UnitOfWork>(
     const report = validateCutoverReadiness(request);
     return { ...evidence, report: { ...report, blockers: [evidence.reason, ...report.blockers] } };
   }
-  if (!isCutoverStage(stage)) return { ...result, report: validateCutoverReadiness(request) };
+  if (!isCutoverStage(input.stage)) return { ...measuredState(evidence), report: validateCutoverReadiness(request) };
 
   const { importBatchId: batchId } = evidence;
-  const originBlockers: string[] = [];
+  const originBlockers: StateBlocker[] = [];
   let origins: Awaited<ReturnType<CutoverDryRunOriginsPort<UnitOfWork>["readOrigins"]>> | undefined;
-  if (originSource && isCutoverStage(input.stage)) {
+  if (originSource) {
     try {
       const observed = await originSource.readOrigins(input.unitOfWork, input.tenantId, input.identity, input.stage);
       if (observed && !matchesIdentity(observed.identity, input.identity)) {
