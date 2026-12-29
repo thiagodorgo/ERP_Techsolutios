@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { APPEARANCE_SCREENS } from "../src/modules/appearance/appearance.registry";
+import { APPEARANCE_SCREENS, READY_SCREENS } from "../src/modules/appearance/appearance.registry";
 import { resolveAppearance, SCREEN_DEFAULT_APPEARANCE } from "../src/modules/appearance/appearance.storage";
 
 // B-CONFIGURACOES-USUARIO (F7) — CA-13: Credenciais da autoridade fica com um desenho só (os três eram a mesma tela) e nada
@@ -22,11 +22,12 @@ test("F7: Credenciais da autoridade não é oferecida no menu, não tem padrão 
   assert.deepEqual(readers, []);
 });
 
-test("F7: as outras telas seguem com as três opções e com a escolha que a pessoa já tinha", () => {
-  assert.equal(APPEARANCE_SCREENS.length, 23);
+// B-CONFIGURACOES-USUARIO (F5/D1): tela pronta sai da escolha; as demais seguem com as três e com a escolha de cada um.
+test("F7: telas prontas saíram da escolha; as outras seguem com as três opções e com a escolha que a pessoa já tinha", () => {
+  for (const key of Object.keys(READY_SCREENS)) assert.equal(APPEARANCE_SCREENS.some((screen) => screen.key === key), false, `${key}: pronta não se escolhe`);
+  assert.equal(APPEARANCE_SCREENS.length + Object.keys(READY_SCREENS).length, 23);
   for (const screen of APPEARANCE_SCREENS) {
     assert.deepEqual(screen.options.map((option) => option.value), ["A", "B", "C"], screen.key);
     assert.equal(resolveAppearance({ [screen.key]: "C", [GONE]: "A" }, screen.key), "C", `${screen.key}: escolha antiga mantida`);
   }
-  assert.equal(resolveAppearance({}, "patios"), "B");
 });

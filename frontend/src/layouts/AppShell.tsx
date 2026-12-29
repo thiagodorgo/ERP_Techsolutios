@@ -6,7 +6,6 @@ import { CommandPalette, useCommandPalette } from "../components/command-palette
 import { ScreenRefusalBanner } from "../components/patterns";
 import { RecordBoundary, Sidebar, activeSidebarPath, type SidebarCount } from "../components/shell";
 import { ACCOUNT_PATH, TextSizeFrame, useAccountShell } from "../modules/account";
-import { AppearanceMenu } from "../modules/appearance";
 import type { ReportNavigationOutletContext } from "../modules/navigation/report-navigation.access";
 import { useGroupPanelMenuScope } from "../modules/group-panel/useGroupPanelMenuScope";
 import { useNavigationMenu } from "../modules/navigation/useNavigationMenu";
@@ -123,7 +122,6 @@ export function AppShell() {
           }}
           onOpenSearch={openPalette}
           bell={notificationContext ? { href: "/notifications", unread } : null}
-          appearance={<AppearanceMenu />}
         />
         <div className="ps-conteudo">
           <div className="scrl ps-conteudo__rolagem">

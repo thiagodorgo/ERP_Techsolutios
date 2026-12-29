@@ -31,7 +31,7 @@ const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, Routes, Route, useLocation, useNavigate } = await import("react-router-dom");
 const { WorkOrdersPage } = await import("../src/modules/work-orders/pages/WorkOrdersPage");
-const { AppearanceChoices } = await import("../src/modules/appearance");
+const { AppearanceChoices } = await import("./helpers/appearance-choices");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
@@ -174,7 +174,6 @@ test("[L1] sem nada guardado abre na A (padrão); o menu oferece Ordens de Servi
     assert.equal(menuItem(container, "A · Padrão fiel")?.getAttribute("aria-checked"), "true");
     assert.ok(menuItem(container, "B · Analítica"), "B · Analítica no menu");
     assert.ok(menuItem(container, "C · Fila por agenda"), "C · Fila por agenda no menu");
-    assert.match(text(menuItem(container, "A · Padrão fiel")!), /padrão/);
     assert.equal(rows(container).length, 20);
     assert.equal(dom.storage.has(appearanceKey()), false, "abrir não grava nada");
   } finally {

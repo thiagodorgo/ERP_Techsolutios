@@ -175,17 +175,6 @@ export const APPEARANCE_SCREENS: readonly AppearanceScreen[] = [
       { value: "C", label: "Como o app vai ver" },
     ],
   },
-  // B-LEG-M08-05 (fatia 05b) — Notificações e AR (referência `screen-refs/notificacoes-ar-3opcoes.reference.html`, aprovada
-  // com as 3 opções em 11/12, D-CLAUDE-APROVA-MAQUETES-LOTE1-1112). Padrão A, sem entrada em SCREEN_DEFAULT_APPEARANCE.
-  {
-    key: "notificacoes-ar",
-    label: "Notificações e AR",
-    options: [
-      { value: "A", label: "Lista de hoje, com os envios no detalhe" },
-      { value: "B", label: "Painel analítico das cartas" },
-      { value: "C", label: "Fila de trabalho pelo próximo passo" },
-    ],
-  },
   // B-LEG-M02-10 (fatia 10d, EMENDA 10d-AP) — Correção de vistoria no dossiê do veículo (referência
   // `screen-refs/vistoria-correcao-3opcoes.reference.html`, D-CLAUDE-APROVA-MAQUETES-LOTE2-1112). Padrão A, sem entrada em
   // SCREEN_DEFAULT_APPEARANCE. Contêiner: `VehicleDossieModal.tsx`.
@@ -262,17 +251,6 @@ export const APPEARANCE_SCREENS: readonly AppearanceScreen[] = [
       { value: "C", label: "Conferência da migração" },
     ],
   },
-  // B-LEG-M13-08 (fatia 08b) — Estoque (referência `screen-refs/estoque-3opcoes.reference.html`).
-  // Padrão A. Contêiner: `modules/inventory/pages/EstoquePage.tsx`.
-  {
-    key: "estoque",
-    label: "Estoque",
-    options: [
-      { value: "A", label: "Padrão fiel com BI" },
-      { value: "B", label: "Analítica" },
-      { value: "C", label: "Mapa de custódia" },
-    ],
-  },
 ];
 
 /** O escopo da tela; tela fora do registro conta como da organização (o comportamento de antes do escopo). */
@@ -284,3 +262,13 @@ export function appearanceScopeOf(screenKey: string): AppearanceScope {
 export function appearanceScreensFor(scope: AppearanceScope): readonly AppearanceScreen[] {
   return APPEARANCE_SCREENS.filter((screen) => (screen.scope ?? "tenant") === scope);
 }
+
+/**
+ * B-CONFIGURACOES-USUARIO (F5/D1, plano §4) — telas PRONTAS: já saíram com um desenho só, com as funções dos outros dois
+ * levadas para ele. A letra é o desenho que ficou. Tela pronta sai de `APPEARANCE_SCREENS`; quem tinha outra escolha
+ * guardada vê uma vez o aviso "Esta tela agora tem um só desenho" (`SingleDesignNotice`).
+ */
+export const READY_SCREENS: Readonly<Record<string, Appearance>> = Object.freeze({
+  "estoque": "A",
+  "notificacoes-ar": "A",
+});

@@ -298,7 +298,7 @@ const { MemoryRouter } = await import("react-router-dom");
 const { PatiosPage } = await import("../src/modules/patios/yards/pages/PatiosPage");
 const { PatioDetailPage } = await import("../src/modules/patios/yards/pages/PatioDetailPage");
 const { Routes, Route } = await import("react-router-dom");
-const { AppearanceChoices } = await import("../src/modules/appearance");
+const { AppearanceChoices } = await import("./helpers/appearance-choices");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
@@ -525,13 +525,12 @@ async function mount(options: { readonly overrides?: FetchOverride[]; readonly p
 const menuItem = (container: MiniNode, label: string) =>
   elements(container, (el) => el.getAttribute("role") === "menuitemradio" && text(el).includes(label))[0];
 
-test("Pátios abre na B sem nada guardado; o menu marca a B como escolhida e como padrão", async () => {
+test("Pátios abre na B sem nada guardado; a escolha marcada é a B", async () => {
   const { container, unmount } = await mount();
   try {
     assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "B", serialize(container).slice(0, 400));
     assert.equal(menuItem(container, "B · Analítica")?.getAttribute("aria-checked"), "true");
     assert.equal(menuItem(container, "A · Padrão")?.getAttribute("aria-checked"), "false");
-    assert.match(text(menuItem(container, "B · Analítica")), /padrão/);
     assert.equal(dom.storage.has(appearanceKey()), false, "abrir não grava nada");
   } finally {
     await unmount();

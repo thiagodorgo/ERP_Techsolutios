@@ -17,7 +17,8 @@ export {
 export type { Appearance, AppearancePrefs } from "./appearance.storage";
 export { APPEARANCE_SCREENS, appearanceScopeOf, appearanceScreensFor } from "./appearance.registry";
 export type { AppearanceOption, AppearanceScope, AppearanceScreen } from "./appearance.registry";
-export { AppearanceChoices, AppearanceMenu } from "./AppearanceMenu";
+export { READY_SCREENS } from "./appearance.registry";
+export { SingleDesignNotice } from "./SingleDesignNotice";
 // B-MARCA-LOGIN-SIDEBAR (fatia L) — as 3 cores do sistema (Grafite, Branca e Preta), separadas da aparência A, B ou C de cada tela.
 export {
   DEFAULT_THEME_COLOR,

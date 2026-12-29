@@ -55,8 +55,8 @@ const PROCESSOS = { page: ProcessosPage, route: "/patios/processos", permissions
 const ROTULOS = { A: "A · Lista padrão com indicadores", B: "B · Lista com painel analítico", C: "C · Fila de trabalho por etapa" } as const;
 const listas = () => calls.filter((call) => call.path === "/impound-processes" && call.query.get("limit") !== "1");
 
-test("T-05C-01 as três telas estão registradas, a A é a de partida, e as aparências mostram as mesmas linhas e o mesmo detalhe", async () => {
-  for (const key of ["processos", "processo-dossie", "notificacoes-ar"]) {
+test("T-05C-01 Processos e Ficha registrados, a A é a de partida, e as aparências mostram as mesmas linhas e o mesmo detalhe", async () => {
+  for (const key of ["processos", "processo-dossie"]) {
     assert.deepEqual(APPEARANCE_SCREENS.find((screen) => screen.key === key)?.options.map((option) => option.value), ["A", "B", "C"], key);
     assert.equal((SCREEN_DEFAULT_APPEARANCE as Record<string, string>)[key] ?? "A", "A", key);
   }

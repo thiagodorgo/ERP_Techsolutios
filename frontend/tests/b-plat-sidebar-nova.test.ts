@@ -218,15 +218,7 @@ test("B-PLAT-SIDEBAR-NOVA T-04: recolher, sair, cartão e aparência", async () 
     assert.match(text(usuario), /Admin Plataforma/);
     assert.doesNotMatch(text(view.container), /Super-administrador/);
 
-    const triggers = elements(view.container, (el) => el.localName === "button" && el.getAttribute("aria-label") === "Aparência das telas");
-    assert.equal(triggers.length, 1, "um só gatilho de aparência");
-    await act(async () => {
-      triggers[0].click();
-    });
-    const panel = elements(view.container, (el) => el.getAttribute("role") === "menu" && el.getAttribute("aria-label") === "Aparência das telas");
-    assert.equal(panel.length, 1);
-    assert.match(text(panel[0]), /Custo da nuvem/, "as telas da plataforma");
-    assert.doesNotMatch(text(panel[0]), /Ordens de Serviço/, "sem as telas da organização");
+    assert.equal(elements(view.container, (el) => el.getAttribute("aria-label") === "Aparência das telas").length, 0, "o menu antigo saiu");
 
     assert.equal(elements(view.container, (el) => classOf(el).includes("ps-sb__busca")).length, 1, "a busca da sidebar existe (B-PLAT-SIDEBAR-BUSCA)");
     assert.equal(elements(view.container, (el) => classOf(el).includes("ps-sb__sino")).length, 0, "sem sino na sidebar do console");

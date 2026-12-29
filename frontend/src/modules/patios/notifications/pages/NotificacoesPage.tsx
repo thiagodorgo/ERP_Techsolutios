@@ -7,7 +7,6 @@ import { StatusPill } from "../../../../components/patterns";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { downloadCsv } from "../../../../lib/csv";
 import { usePermissions } from "../../../../providers/PermissionProvider";
-import { useScreenAppearance } from "../../../appearance/useScreenAppearance";
 import { DossieLink, NotificacoesView, NotificationAnomalyNotice, type NotificacoesViewModel } from "../components/NotificacoesView";
 import { NotificationActions } from "../components/NotificationActions";
 import { NotificationDispatchPanel } from "../components/NotificationDispatchPanel";
@@ -54,7 +53,6 @@ export function NotificacoesPage() {
   const { can } = usePermissions();
   const canNotify = can("impound:notify");
   const [sealsOpen, setSealsOpen] = useState(false);
-  const { appearance } = useScreenAppearance("notificacoes-ar");
 
   const target = readTarget(searchParams.get("bloco"));
   const plate = searchParams.get("placa") ?? "";
@@ -210,7 +208,7 @@ export function NotificacoesPage() {
           notificationId={item.id}
           canNotify={canNotify}
           delivery={item.delivery}
-          layout={appearance === "B" ? "linha-do-tempo" : "tabela"}
+          layout="tabela"
           properties={trailProperties(item)}
           onChanged={() => void refresh()}
         />
@@ -258,9 +256,6 @@ export function NotificacoesPage() {
     page,
     pageSize,
     openKey,
-    appearance,
-    // O agregado da B (resultado, faixas de espera, série semanal) nasce numa fatia de servidor própria: até lá, nada.
-    analytics: null,
     onTarget: (next) => write({ bloco: next }),
     onPlate: (next) => write({ placa: next }),
     onPage: (next) => write({ pagina: next }),
