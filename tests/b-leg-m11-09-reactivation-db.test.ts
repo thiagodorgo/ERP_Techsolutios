@@ -12,6 +12,8 @@ import { LEGACY_ACCESS_ROLE_PERMISSIONS } from "../src/modules/core-saas/permiss
 import { LEGACY_ARCHIVE_SOURCE_SYSTEM } from "../src/modules/legacy-archive/legacy-archive.types.js";
 import { LEGACY_PROFILE_CATEGORY_PERMISSIONS } from "../src/modules/legacy-import/legacy-permission-mapping.js";
 import { LegacyUserReactivationRepository } from "../src/modules/legacy-import/legacy-user-reactivation.repository.js";
+import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 const postgres = { skip: databaseUrl ? false : "Executado no backend-postgres do CI." };
@@ -40,6 +42,8 @@ test("T-REAT-DB · aprovação HTTP, escopo nominal, rollback e convite após co
       await client.$disconnect();
     }
   });
+  const adminRole = await ensureSharedGlobalRole(client, { key: "tenant_admin" });
+
   async function organization() {
     const tenant = await client.tenant.create({ data: { name: "Organização sintética", slug: randomUUID() } });
     const tenant_id = tenant.id;
@@ -55,11 +59,11 @@ test("T-REAT-DB · aprovação HTTP, escopo nominal, rollback e convite após co
         await tx.userAccessScope.deleteMany({ where });
         await tx.userRoleAssignment.deleteMany({ where });
         await tx.yard.deleteMany({ where });
+        await tx.branch.deleteMany({ where });
         await tx.user.deleteMany({ where });
         await tx.tenant.delete({ where: { id: tenant_id } });
       }));
     return withTenantRls(client, tenant_id, async (tx) => {
-      const adminRole = await tx.role.findFirstOrThrow({ where: { key: "tenant_admin", tenant_id: null } });
       const legacyRole = await tx.role.findFirstOrThrow({ where: { key: roleKey, tenant_id: null } });
       const admin = await tx.user.create({
         data: { tenant_id, name: "Admin sintético", email: `${randomUUID()}@example.invalid` },
@@ -75,9 +79,10 @@ test("T-REAT-DB · aprovação HTTP, escopo nominal, rollback e convite após co
           });
         }
       }
+      const branch_id = await insertFilialSql(tx, tenant_id);
       const yards = [];
       for (const name of ["Sintético A", "Sintético B", "Sintético C"]) {
-        yards.push(await tx.yard.create({ data: { tenant_id, name, address: "Endereço sintético" } }));
+        yards.push(await tx.yard.create({ data: { tenant_id, branch_id, name, address: "Endereço sintético" } }));
       }
       const batch = await tx.legacyImportBatch.create({
         data: {
