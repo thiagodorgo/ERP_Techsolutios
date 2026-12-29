@@ -96,6 +96,10 @@ async function mount(node: React.ReactElement) {
   });
   return {
     container,
+    rerender: async (node: React.ReactElement) => {
+      await act(async () => root.render(node));
+      await settle();
+    },
     unmount: async () => {
       await act(async () => root.unmount());
       dom.doc.body.removeChild(container);
@@ -284,8 +288,8 @@ function seed(permissions: readonly string[]) {
   );
 }
 
-const panelView = (processStatus = "ACTIVE_CUSTODY") =>
-  h(MemoryRouter, null, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(ExitDocumentsPanel, { processId: PID, processStatus, context: {} })))));
+const panelView = (processStatus = "ACTIVE_CUSTODY", processId = PID) =>
+  h(MemoryRouter, null, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(ExitDocumentsPanel, { processId, processStatus, context: {} })))));
 
 async function openPanel(view: { container: MiniDomNode }) {
   await press(buttonByText(view.container, "Abrir documentos"), "Abrir documentos");
@@ -1065,6 +1069,28 @@ test("histórico: termos emitidos só são lidos a pedido e a reimpressão manda
     await press(button(/Reimprimir/), "Reimprimir");
     await press(byAria(view.container, "Imprimir termo do condutor"), "Imprimir");
     assert.deepEqual(issueBodies, [{ documentId: "doc-antigo" }]);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("D-HISTORICO-POR-PROCESSO só abre o histórico do novo processo após nova ação", async () => {
+  seed(["impound:read", "release:process"]);
+  installFetch({ document: [200], print: [201], list: [200] });
+  const nextId = "550e8400-e29b-41d4-a716-446655440001";
+  const nextDocuments = "GET /impound-processes/" + nextId + "/documents";
+  const view = await mount(panelView());
+  try {
+    await openPanel(view);
+    await press(buttonByText(view.container, "Termos emitidos"), "Termos emitidos");
+    assert.equal(timeline.filter((entry) => entry === "GET " + DOCUMENTS).length, 1);
+
+    await view.rerender(panelView("ACTIVE_CUSTODY", nextId));
+    assert.equal(timeline.includes(nextDocuments), false, "o histórico do novo processo ainda não foi solicitado");
+    await openPanel(view);
+    assert.equal(timeline.includes(nextDocuments), false, "abrir o painel não consulta os termos");
+    await press(buttonByText(view.container, "Termos emitidos"), "Termos emitidos do novo processo");
+    assert.equal(timeline.filter((entry) => entry === nextDocuments).length, 1);
   } finally {
     await view.unmount();
   }
