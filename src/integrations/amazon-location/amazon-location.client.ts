@@ -70,6 +70,10 @@ export class AmazonLocationClient {
     return this.request("places", `/v2/place/${encodeURIComponent(placeId)}`, undefined, "GET");
   }
 
+  async reverseGeocode(payload: unknown): Promise<unknown> {
+    return this.request("places", "/v2/reverse-geocode", payload);
+  }
+
   async autocomplete(payload: unknown): Promise<unknown> {
     return this.request("places", "/v2/autocomplete", payload);
   }
