@@ -1686,12 +1686,18 @@ export type AuctionEligibilityCandidateData = AuctionReadinessCandidate & {
   readonly notificationTrailComplete: boolean;
   readonly chainOk: boolean;
   readonly hasActiveRelease: boolean;
+  readonly eventLots?: { readonly activeEventId?: string; readonly withdrawn: boolean };
 };
 // O recorte é aplicado à consulta de custódia antes do limite de candidatos.
+type AuctionCandidateSelection = { readonly processIds?: readonly string[]; readonly plate?: string; readonly eventId?: string };
+
 export type AuctionEligibilityCandidatesPort = (
-  tenantId: string,
-  scope?: EffectiveUserAccessScope,
+  tenantId: string, scope?: EffectiveUserAccessScope, selection?: AuctionCandidateSelection,
 ) => Promise<readonly AuctionEligibilityCandidateData[]>;
+
+export type AuctionEligibilityPagesPort = (
+  tenantId: string, scope?: EffectiveUserAccessScope, selection?: AuctionCandidateSelection,
+) => AsyncIterable<readonly AuctionEligibilityCandidateData[]>;
 // Port de fotografia do saldo na data do leilão (projection.balance do M03 getStatement com asOfDate=auctionOn).
 // O ator é a requisição REAL: a cobrança exige usuário real (anyUuid em charge.process-access.ts); sem ele,
 // a leitura falha e a massa recusaria tudo (ou gravaria 0,00 em silêncio).
@@ -1804,6 +1810,10 @@ async function resolveScope(reader: UserAccessScopeReader | undefined, actor: Au
   return resolveActorAccessScope(reader, actor);
 }
 
+export type AuctionEventBalancePagePort = (
+  actor: AuctionActorContext, processIds: readonly string[], asOf: string, now: Date,
+) => Promise<ReadonlyMap<string, Awaited<ReturnType<AuctionEventBalanceSnapshotPort>> | "as_of_in_past">>;
+
 export class AuctionEventService {
   constructor(
     private readonly repository: AuctionEventRepository,
@@ -1812,6 +1822,8 @@ export class AuctionEventService {
     private readonly balanceSnapshot?: AuctionEventBalanceSnapshotPort,
     private readonly yardBranches?: YardBranchReader,
     private readonly debtsSettled?: AuctionDebtsSettledPort,
+    private readonly balancePage?: AuctionEventBalancePagePort,
+    private readonly candidatePages?: AuctionEligibilityPagesPort,
   ) {}
 
   private resolveScope(actor: AuctionActorContext): Promise<EffectiveUserAccessScope> {
@@ -1960,21 +1972,29 @@ export class AuctionEventService {
     actor: AuctionActorContext & { permissions: readonly string[] },
     c: AuctionEligibilityCandidateData,
     context: Awaited<ReturnType<AuctionEventService["readEligibilityEvent"]>>,
+    projections?: Awaited<ReturnType<AuctionEventBalancePagePort>>,
   ) {
     const { mode, event, now, auctionOn, balancePort } = context;
-    const activeLot = await this.repository.findActiveLotForProcess(actor.tenantId, c.processId);
-    const lotReason = activeLotEligibilityReason(activeLot?.eventId, event.id)
-      ?? (!activeLot && await this.repository.hasWithdrawnLotInEvent?.(actor.tenantId, event.id, c.processId)
+    const activeEventId = c.eventLots
+      ? c.eventLots.activeEventId
+      : (await this.repository.findActiveLotForProcess(actor.tenantId, c.processId))?.eventId;
+    const lotReason = activeLotEligibilityReason(activeEventId, event.id)
+      ?? (!activeEventId && (c.eventLots?.withdrawn
+        ?? await this.repository.hasWithdrawnLotInEvent?.(actor.tenantId, event.id, c.processId))
         ? "lot_already_closed_in_event" : undefined);
-    const debtsSettled = await this.debtsSettled?.(actor.tenantId, c.processId);
+    const debtsSettled = c.debtsSettled ?? await this.debtsSettled?.(actor.tenantId, c.processId);
 
     // P-EM749: só a permissão de projeção autoriza devolver o saldo.
     const hasCharging = actor.permissions.includes("charging:project");
     let balanceFields: { balance?: string; balance_as_of?: string; balance_snapshot?: string; balance_restricted?: true } = {};
     let projectionReason: string | undefined;
     try {
-      const projection = await balancePort(actor.tenantId, c.processId, auctionOn, actor);
-      if (projection?.blocked === "no_current_tariff") {
+      const projection = projections
+        ? projections.get(c.processId)
+        : await balancePort(actor.tenantId, c.processId, auctionOn, actor);
+      if (projection === "as_of_in_past") {
+        projectionReason = AUCTION_ELIGIBILITY_REASONS.eventDateInPast;
+      } else if (projection?.blocked === "no_current_tariff") {
         // Na prévia a projeção bloqueada deixa o total indisponível. A lista continua exibindo o motivo.
         if (mode === "list") {
           projectionReason = projection.blockedBy === "legacy_billed_period_unconfirmed"
@@ -2007,45 +2027,47 @@ export class AuctionEventService {
   ): Promise<{ items: readonly EligibleProcessItem[]; total: number; offset: number; limit: number }> {
     const context = await this.readEligibilityEvent(actor, eventId, "list");
     const { scope, now, candidatesPort } = context;
-    const candidates = (await candidatesPort(actor.tenantId, scope))
-      .filter((candidate) => canAccessAuctionLotProcess(scope, candidate)); // segrecorte:F05b:listEligible predicate
-    const allItems: EligibleProcessItem[] = [];
-
-    for (const c of candidates) {
-      // filtros opcionais (plate / process_id single-mode)
-      if (query.plate !== undefined && c.plate?.toUpperCase() !== query.plate.toUpperCase()) continue;
-      if (query.process_id !== undefined && c.processId !== query.process_id) continue;
-
-      const { reasons, eligible_from, ...balanceFields } = await this.readEligibleCandidate(actor, c, context);
-      const daysInYard = c.enteredAt != null
-        ? Math.floor((now.getTime() - c.enteredAt.getTime()) / 86_400_000)
-        : 0;
-
-      const eligible = reasons.length === 0;
-      if (query.situation === "pending") {
-        if (eligible) continue;
-      } else if (!eligible && query.process_id === undefined) {
-        continue;
-      }
-
-      allItems.push({
-        process_id: c.processId,
-        vehicle_label: c.vehicleLabel,
-        plate: c.plate,
-        brand_model: c.vehicleLabel, // reutiliza o label como brand_model
-        entered_at: c.enteredAt?.toISOString() ?? null,
-        days_in_yard: daysInYard,
-        restriction_alerts: c.restrictionAlerts,
-        eligible,
-        eligible_from,
-        reasons,
-        ...balanceFields,
-      });
-    }
-
-    const total = allItems.length;
     const { offset, limit } = query;
-    return { items: allItems.slice(offset, offset + limit), total, offset, limit };
+    if (query.process_id !== undefined && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(query.process_id)) {
+      return { items: [], total: 0, offset, limit };
+    }
+    const selection = {
+      eventId: context.event.id, plate: query.plate, processIds: query.process_id ? [query.process_id] : undefined,
+    };
+    const pages = this.candidatePages?.(actor.tenantId, scope, selection)
+      ?? [await candidatesPort(actor.tenantId, scope, selection)];
+    const items: EligibleProcessItem[] = [];
+    let total = 0;
+
+    // A situação inclui a regra tarifária. Conte apenas as linhas que passam por ela, página a página.
+    for await (const page of pages) {
+      const visible = page.filter((candidate) => canAccessAuctionLotProcess(scope, candidate) // segrecorte:F05b:listEligible predicate
+        && (query.plate === undefined || candidate.plate?.toUpperCase() === query.plate.toUpperCase())
+        && (query.process_id === undefined || candidate.processId === query.process_id));
+      const projections = await this.balancePage?.(actor, visible.map((candidate) => candidate.processId), context.auctionOn, now);
+      for (const c of visible) {
+        const { reasons, eligible_from, ...balanceFields } = await this.readEligibleCandidate(actor, c, context, projections);
+        const eligible = reasons.length === 0;
+        if (query.situation === "pending" ? eligible : !eligible && query.process_id === undefined) continue;
+
+        const index = total++;
+        if (index < offset || items.length === limit) continue;
+        items.push({
+          process_id: c.processId,
+          vehicle_label: c.vehicleLabel,
+          plate: c.plate,
+          brand_model: c.vehicleLabel,
+          entered_at: c.enteredAt?.toISOString() ?? null,
+          days_in_yard: c.enteredAt != null ? Math.floor((now.getTime() - c.enteredAt.getTime()) / 86_400_000) : 0,
+          restriction_alerts: c.restrictionAlerts,
+          eligible,
+          eligible_from,
+          reasons,
+          ...balanceFields,
+        });
+      }
+    }
+    return { items, total, offset, limit };
   }
 
   async previewLots(
@@ -2056,7 +2078,7 @@ export class AuctionEventService {
     const context = await this.readEligibilityEvent(actor, eventId, "preview");
     const processIds = readLotSelection(body, "preview");
     const { scope, candidatesPort } = context;
-    const candidates = await candidatesPort(actor.tenantId, scope);
+    const candidates = await candidatesPort(actor.tenantId, scope, { processIds });
     const byId = new Map(candidates.map((candidate) => [candidate.processId, candidate]));
 
     const selected = processIds.map((id) => {
@@ -2117,7 +2139,7 @@ export class AuctionEventService {
     if (!this.eligibilityCandidates) {
       throw new AuctionError(500, "PORT_NOT_CONFIGURED", "port_not_configured", "Eligibility candidates port not configured.");
     }
-    const candidates = await this.eligibilityCandidates(actor.tenantId, scope);
+    const candidates = await this.eligibilityCandidates(actor.tenantId, scope, { processIds });
     const candidatesById = new Map(candidates.map((candidate) => [candidate.processId, candidate]));
     const expectedYards = new Map<string, string | null | undefined>();
     for (const pid of processIds) {
@@ -2357,6 +2379,8 @@ export async function createDefaultAuctionEventService(): Promise<AuctionEventSe
       eligibilityPorts.balance,
       new RlsYardBranchReader(prisma),
       eligibilityPorts.debtsSettled,
+      eligibilityPorts.balancePage,
+      eligibilityPorts.candidatePages,
     );
   })();
   return prismaEventService;

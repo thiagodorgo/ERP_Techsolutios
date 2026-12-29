@@ -17,19 +17,20 @@ import type { DailyCap, DailyModel, ProfileScope } from "../jurisdiction/jurisdi
 import { PROMOTION_LINK_RELATION, PROMOTION_TARGET_ENTITY_TYPE } from "../legacy-archive/legacy-archive-promotion.types.js";
 import { PrismaPriceTableRepository } from "../price-tables/price-table-prisma.repository.js";
 import { resolvePublishedPriceTableIdsScoped } from "../price-tables/price-table-resolution.js";
-import { PrismaTariffRepository } from "../tariffs/tariff-prisma.repository.js";
+import { mapTariffRecord, PrismaTariffRepository } from "../tariffs/tariff-prisma.repository.js";
+import { pickApplicableTariff } from "../tariffs/tariff.repository.js";
 import { PrismaYardRepository } from "../yard/yard-prisma.repository.js";
-import { resolveTariff } from "../tariffs/tariff-resolution.js";
+import { resolveTariff, type TariffResolver } from "../tariffs/tariff-resolution.js";
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
 import { buildAccrualParams, computeDuePeriods, effectiveAsOf, summarizeAccrual, type AccrualSuspension, type DuePeriod } from "./charge.accrual.js";
 import { centsToMoney, moneyToCents, toMoneyString } from "./charge.validators.js";
 import { applyItemTerms, capBaseFor } from "./charge.item-terms.js";
-import { assertChargeProcessInScopeInTx } from "./charge.process-access.js";
+import { assertChargeProcessesInScopeInTx, assertChargeProcessInScopeInTx, chargeProcessNotFoundError } from "./charge.process-access.js";
 import { assertFiscalRitoInTx } from "../fiscal/fiscal-reversal.guard.js";
 import { PrismaAttachmentRepository } from "../attachments/attachment-prisma.repository.js";
 import { PrismaBranchRepository } from "../branches/branch-prisma.repository.js";
 import { PrismaProcessPartyRoleRepository } from "../parties/process-party-prisma.repository.js";
-import { readLegacyChargeBasisTx, readLegacyRemovalStateTx } from "../release/release-legacy-billed-period.js";
+import { readLegacyAuctionFacts, readLegacyChargeBasisTx, readLegacyRemovalStateTx } from "../release/release-legacy-billed-period.js";
 import { validateEntryComposition } from "./charge.entry.js";
 import {
   assertSystemDailyReversalText,
@@ -1002,9 +1003,10 @@ export class PrismaChargeRepository implements ChargeRepository {
   }
 
   // B-GRV-ANULADO-GERA-DIARIA — anulado antigo, sem `frozen_at`, conta como congelado na data da anulação.
-  async loadAccrualContext(tenantId: string, processId: string): Promise<AccrualContext | undefined> {
-    const rows = await this.client.$queryRaw<
+  private listAccrualBases(tenantId: string, processIds: readonly string[]) {
+    return this.client.$queryRaw<
       Array<{
+        id: string;
         status: string;
         entered_at: Date | null;
         frozen_at: Date | null;
@@ -1023,7 +1025,7 @@ export class PrismaChargeRepository implements ChargeRepository {
         daily_paid_stop_at: Date | null;
       }>
     >`
-      SELECT ${BILLING_ENTRY_SQL} AS entered_at, COALESCE(ip.frozen_at, ip.voided_at) AS frozen_at, COALESCE(entry_y.timezone, 'America/Sao_Paulo') AS timezone,
+      SELECT ip.id, ${BILLING_ENTRY_SQL} AS entered_at, COALESCE(ip.frozen_at, ip.voided_at) AS frozen_at, COALESCE(entry_y.timezone, 'America/Sao_Paulo') AS timezone,
              ip.regime_scope AS scope, ip.regime_daily_model AS daily_model, ip.regime_daily_cap AS daily_cap,
              COALESCE(ip.regime_daily_service_catalog_id, jp.daily_service_catalog_id) AS daily_service_catalog_id,
              y.branch_id, entry_y.branch_id AS entry_branch_id, ip.vehicle_category,
@@ -1033,9 +1035,12 @@ export class PrismaChargeRepository implements ChargeRepository {
       JOIN jurisdiction_profiles jp ON jp.tenant_id = ip.tenant_id AND jp.id = ip.profile_id
       LEFT JOIN yards y ON y.tenant_id = ip.tenant_id AND y.id = ip.yard_id
       LEFT JOIN yards entry_y ON entry_y.tenant_id = ip.tenant_id AND entry_y.id = ${ENTRY_YARD_ID_SQL}
-      WHERE ip.tenant_id = ${tenantId}::uuid AND ip.id = ${processId}::uuid
+      WHERE ip.tenant_id = ${tenantId}::uuid AND ip.id = ANY(${processIds}::uuid[])
     `;
-    const row = rows[0];
+  }
+
+  async loadAccrualContext(tenantId: string, processId: string): Promise<AccrualContext | undefined> {
+    const [row] = await this.listAccrualBases(tenantId, [processId]);
     if (!row) return undefined;
     const suspensionRows = await this.client.$queryRaw<Array<{ started_at: Date; ended_at: Date | null }>>`
       SELECT started_at, ended_at
@@ -1045,9 +1050,59 @@ export class PrismaChargeRepository implements ChargeRepository {
     `;
     const legacyBasis = await readLegacyChargeBasisTx(this.client as Prisma.TransactionClient, tenantId, processId);
     const ledger = legacyBasis?.paidStopCandidate ? await this.listCharges({ tenantId, processId }) : []; // só quem pagou tudo no antigo
+    return this.mapAccrualContext(tenantId, row, suspensionRows, legacyBasis, ledger);
+  }
+
+  async projectAuctionStatements<T>(
+    actor: ChargeActorContext,
+    processIds: readonly string[],
+    project: (context: AccrualContext, lines: readonly ProcessCharge[], resolve: TariffResolver) => Promise<T>,
+  ): Promise<ReadonlyMap<string, T>> {
+    if (processIds.length === 0) return new Map();
+    const tx = this.client as Prisma.TransactionClient;
+    const { tenantId } = actor;
+    const locked = await tx.$queryRaw<Array<{ id: string; yard_id: string | null; profile_id: string }>>`
+      SELECT id, yard_id, profile_id FROM impound_processes
+      WHERE tenant_id = ${tenantId}::uuid AND id = ANY(${processIds}::uuid[])
+      ORDER BY id FOR SHARE
+    `;
+    if (locked.length !== processIds.length) throw chargeProcessNotFoundError();
+    await assertChargeProcessesInScopeInTx(tx, actor, locked, chargeProcessNotFoundError);
+    const [bases, suspensions, chargeRows, legacy] = await Promise.all([
+      this.listAccrualBases(tenantId, processIds),
+      tx.impoundDailySuspension.findMany({
+        where: { tenant_id: tenantId, process_id: { in: [...processIds] } },
+        orderBy: { started_at: "asc" },
+      }),
+      tx.processCharge.findMany({
+        where: { tenant_id: tenantId, process_id: { in: [...processIds] } },
+        orderBy: [{ kind: "asc" }, { period_seq: "asc" }, { created_at: "asc" }],
+      }),
+      readLegacyAuctionFacts(tx, tenantId, processIds, true),
+    ]);
+    if (bases.length !== processIds.length) throw chargeProcessNotFoundError();
+    const suspensionByProcess = groupChargeRows(suspensions);
+    const chargesByProcess = groupChargeRows(chargeRows);
+    const resolve = await loadAuctionTariffResolver(tx, tenantId, bases.flatMap((row) =>
+      row.daily_service_catalog_id === null ? [] : [row.daily_service_catalog_id]));
+    return new Map(await Promise.all(bases.map(async (row) => {
+      const lines = (chargesByProcess.get(row.id) ?? []).map(mapCharge);
+      const context = this.mapAccrualContext(tenantId, row, suspensionByProcess.get(row.id) ?? [],
+        legacy.get(row.id)?.basis ?? null, lines);
+      return [row.id, await project(context, lines, resolve)] as const;
+    })));
+  }
+
+  private mapAccrualContext(
+    tenantId: string,
+    row: Awaited<ReturnType<PrismaChargeRepository["listAccrualBases"]>>[number],
+    suspensionRows: readonly { started_at: Date; ended_at: Date | null }[],
+    legacyBasis: Awaited<ReturnType<typeof readLegacyChargeBasisTx>>,
+    ledger: readonly ProcessCharge[],
+  ): AccrualContext {
     return {
       tenantId,
-      processId,
+      processId: row.id,
       ...legacyAccrualFields(legacyBasis, ledger, row.timezone),
       processStatus: row.status,
       enteredAt: row.entered_at ?? undefined,
@@ -1309,6 +1364,41 @@ export class PrismaChargeRepository implements ChargeRepository {
     });
     await this.client.auditLog.createMany({ data: events.map(chargeEventAuditData) });
   }
+}
+
+function groupChargeRows<T extends { process_id: string }>(rows: readonly T[]): Map<string, T[]> {
+  const grouped = new Map<string, T[]>();
+  for (const row of rows) {
+    const group = grouped.get(row.process_id);
+    if (group) group.push(row);
+    else grouped.set(row.process_id, [row]);
+  }
+  return grouped;
+}
+
+async function loadAuctionTariffResolver(
+  tx: Prisma.TransactionClient, tenantId: string, serviceIds: readonly string[],
+): Promise<TariffResolver> {
+  const tables = await tx.priceTable.findMany({
+    where: { tenant_id: tenantId, status: "published", is_active: true },
+    select: { id: true, scope: true, vehicle_category: true, branch_id: true, valid_from: true, valid_to: true },
+  });
+  const tariffs = (await tx.tariff.findMany({
+    where: {
+      tenant_id: tenantId, is_active: true, billing_mode: "DAILY", customer_id: null,
+      price_table_id: { in: tables.map((table) => table.id) },
+      service_catalog_id: { in: [...new Set(serviceIds)] },
+    },
+  })).map(mapTariffRecord);
+  return (input) => resolveTariff({
+    findApplicable: async (_tenantId, serviceId, customerId, tableIds, date = input.date) =>
+      pickApplicableTariff(tariffs.filter((tariff) => tariff.serviceCatalogId === serviceId
+        && tariff.priceTableId !== undefined && tableIds.has(tariff.priceTableId)
+        && (!tariff.validFrom || tariff.validFrom <= date) && (!tariff.validTo || tariff.validTo >= date)), customerId),
+  }, async ({ branchId, scope, vehicleCategory, date }) => new Set(tables.filter((table) =>
+    table.branch_id === branchId && table.scope === scope && table.vehicle_category === vehicleCategory
+    && (!table.valid_from || table.valid_from <= date) && (!table.valid_to || table.valid_to >= date))
+    .map((table) => table.id)), input);
 }
 
 // Wrapper RLS: cada método abre uma tx com app.current_tenant_id. Os appends rodam TODO o fluxo (FOR UPDATE +

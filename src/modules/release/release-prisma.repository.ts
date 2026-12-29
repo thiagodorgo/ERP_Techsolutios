@@ -79,7 +79,7 @@ type LockedProcessRow = {
   readonly custody_hash_head: string | null;
 };
 
-const ACTIVE_STATUSES = ["IN_PROGRESS", "AUTHORIZED"];
+export const ACTIVE_STATUSES = ["IN_PROGRESS", "AUTHORIZED"];
 
 // F1 (G-02) — marcador que consumeReleaseAtomic devolve quando o reajuste do reboque é gravado mas há dívida.
 // O wrapper RLS espera a transação confirmar o reajuste e SÓ ENTÃO lança release_debts_unsettled.

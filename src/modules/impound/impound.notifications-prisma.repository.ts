@@ -105,6 +105,14 @@ export class PrismaNotificationRepository implements NotificationRepository {
     return rows.map((row) => ({ ...mapNotification(row), financialInstitutionName }));
   }
 
+  async listAuctionNotifications(tenantId: string, processIds: readonly string[]): Promise<readonly ProcessNotification[]> {
+    const rows = await this.client.processNotification.findMany({
+      where: { tenant_id: tenantId, process_id: { in: [...processIds] } },
+      orderBy: [{ due_at: "asc" }, { created_at: "asc" }],
+    });
+    return rows.map(mapNotification);
+  }
+
   async findNotificationById(tenantId: string, notificationId: string): Promise<ProcessNotification | undefined> {
     const row = await this.client.processNotification.findFirst({ where: { tenant_id: tenantId, id: notificationId } });
     return row ? mapNotification(row) : undefined;
