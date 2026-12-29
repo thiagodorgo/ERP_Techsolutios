@@ -70,7 +70,7 @@ export function createWorkOrderRouter(
 ): Router {
   const router = Router();
   const controller = new WorkOrderController(resolveService);
-  const approvalController = new ApprovalController(resolveApprovalService);
+  const approvalController = new ApprovalController(resolveApprovalService, resolveUserName);
   const attachmentController = new WorkOrderAttachmentController(createDefaultWorkOrderAttachmentService, resolveUserName);
   // B-EVIDENCIA-INDICE (§5.1) — a evidência do app de campo, lida por OS. Mesmo resolver de NOMES do anexo.
   const evidenceController = new WorkOrderEvidenceController(createDefaultWorkOrderEvidenceService, resolveUserName);
