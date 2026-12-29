@@ -11,11 +11,11 @@ import { StatePanel, StatePanelAction } from "../../../../components/patterns/St
 import { Alert, Button, Card, Chip, EmptyState, Modal, Select, Skeleton } from "../../../../components/ui";
 import { formatDateTime, getChecklistRunStatusLabel, getChecklistRunStatusTone } from "../processes.adapter";
 import type { ChecklistRunSummaryItem, InspectionVersionItem } from "../processes.types";
+import { CorrectionReasonField } from "./CorrectionReasonField";
 import { WebCollectionSeal } from "../../../checklists/components/WebCollectionSeal";
 import {
   changedLaudoFields,
   correctionReasonError,
-  CorrectionReasonField,
   INSPECTION_LAUDO_FIELDS,
   InspectionLaudoGrid,
   inspectionVersionAct,

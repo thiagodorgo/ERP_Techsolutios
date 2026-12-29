@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { Alert, Button, Modal } from "../../../components/ui";
-import { CorrectionReasonField } from "../../patios/processes/components/InspectionSection";
+import { CorrectionReasonField } from "../../patios/processes/components/CorrectionReasonField";
 import { justificationError } from "../checklist-collection";
 
 /** A justificativa é o primeiro passo: nenhuma resposta é escrita antes dela. */
