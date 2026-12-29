@@ -154,6 +154,27 @@
       "routeTemplate": "/api/v1/impound-processes/:processId/release/start",
       "sourceFile": "frontend/src/modules/patios/release/release.service.ts",
       "reason": "D-DONO-2612-TELA-DESLIGADA (screen-access.registry.ts:172-174): POST /api/v1/impound-processes/:processId/release/start pertence SÓ à tela Liberações (patios.releases), mesmo com o painel hospedado no Detalhe do pátio: PatioDetailPage.tsx:555 (import :16) renderiza VehicleDossieModal, que em :570 (import :23) renderiza LiberacaoPanel, chamando a operação em release.service.ts. Sem patios.releases ligada, o servidor recusa (F1, rbac.middleware.ts: tela conferida depois da permissão) e a F3 mostra o motivo na página; desligar o detalhe tira só aquela tela, e sem Liberações ninguém opera."
+    },
+    {
+      "screenId": "finance.payouts",
+      "method": "GET",
+      "routeTemplate": "/api/v1/approvals/pending",
+      "sourceFile": "frontend/src/modules/work-orders/approval.service.ts",
+      "reason": "Chamada da moldura, não da tela Repasse: contagem de pendências do selo Aprovações no menu lateral: AppShell.tsx:78-89 e :104-115 (listAllPendingApprovals). Só lê com work_orders:read; recusa vira zero no selo e não muda a tela."
+    },
+    {
+      "screenId": "finance.payouts",
+      "method": "GET",
+      "routeTemplate": "/api/v1/group-panel/scope",
+      "sourceFile": "frontend/src/modules/group-panel/group-panel.service.ts",
+      "reason": "Chamada da moldura, não da tela Repasse: número de pátios que decide se o item Painel do grupo entra no menu lateral: AppShell.tsx:42-54 (useGroupPanelMenuScope, B-GRUPO-GESTOR-1b Emenda 1b §2.3). Só lê com financial_entries:read; recusa deixa o item escondido."
+    },
+    {
+      "screenId": "finance.payouts",
+      "method": "GET",
+      "routeTemplate": "/api/v1/notifications/unread-count",
+      "sourceFile": "frontend/src/modules/notifications/notification.adapter.ts",
+      "reason": "Chamada da moldura, não da tela Repasse: contagem de não lidas do sino: AppShell.tsx:67-76 e :91-102 (getUnreadNotificationCount). Só lê com notifications:read; recusa vira zero no sino e não muda a tela."
     }
   ]
 }
