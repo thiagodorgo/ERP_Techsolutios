@@ -10365,3 +10365,19 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .cidade-janela__rodape { display: flex; justify-content: flex-end; gap: var(--space-8); margin-top: var(--space-16); }
 .cidade-janela__rodape button { min-height: 44px; }
 @media (max-width: 700px) { .cidade-janela__campos { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* M11 — "Acessos por tela": janela em paisagem; indicadores que filtram, lista com rolagem própria e ação na linha aberta. */
+.acessos-tela { display: grid; gap: var(--space-8); }
+.acessos-tela__indicadores { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-8); }
+.acessos-tela__indicadores .pat-kpi { padding: var(--space-8); }
+.acessos-tela__indicadores .pat-kpi__value { font-size: var(--text-xl); }
+.acessos-tela__filtros { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-12); }
+.acessos-tela__lista { max-height: 44vh; overflow: auto; border: 1px solid var(--border-subtle); border-radius: var(--radius-8); }
+.acessos-tela__lista .pat-ab-table > thead th { position: sticky; top: 0; z-index: 1; background: var(--surface-panel); }
+.acessos-tela__lista .pat-ab-row > td { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acessos-tela__detalhe { display: grid; gap: var(--space-8); padding: var(--space-8); }
+.acessos-tela__form, .acessos-tela__confirmar { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-8); }
+.acessos-tela__confirmar > p { flex: 1 1 100%; }
+.acessos-tela__erro { color: var(--tela-perigo); }
+.acessos-tela__salvo { color: var(--ps-ok); }
+.acessos-tela__vazio { padding: var(--space-12); text-align: center; color: var(--text-secondary); }
