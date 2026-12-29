@@ -602,12 +602,16 @@ export function canAccessExitQueue(
   return temFila && (!perfilLegado || temTela);
 }
 
-export function canAccessTariffs(menu: {
+export function canAccessGovernedMenuPath(menu: {
   readonly items: readonly { readonly path: string; readonly status?: string }[];
   readonly governedPaths: readonly string[];
-}): boolean {
-  return menu.governedPaths.includes(TARIFAS.path)
-    && menu.items.some((item) => item.path === TARIFAS.path && item.status !== "planned");
+}, path: string): boolean {
+  return menu.governedPaths.includes(path)
+    && menu.items.some((item) => item.path === path && item.status !== "planned");
+}
+
+export function canAccessTariffs(menu: Parameters<typeof canAccessGovernedMenuPath>[0]): boolean {
+  return canAccessGovernedMenuPath(menu, TARIFAS.path);
 }
 
 export function computeHiddenNavPaths(
@@ -621,7 +625,9 @@ export function computeHiddenNavPaths(
   for (const path of governedPaths) {
     if (!visible.has(path)) hidden.add(path);
   }
-  if (!canAccessTariffs({ items: menuItems, governedPaths })) hidden.add(TARIFAS.path);
+  const menu = { items: menuItems, governedPaths };
+  if (!canAccessTariffs(menu)) hidden.add(TARIFAS.path);
+  if (!canAccessGovernedMenuPath(menu, SERVICOS.path)) hidden.add(SERVICOS.path);
   if (permissions && !canAccessLeiloes(permissions, backendRoles)) {
     hidden.add(LEILOES.path);
   }

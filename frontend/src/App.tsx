@@ -1,6 +1,7 @@
 import { lazy, Suspense, type ReactNode } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 
+import { GovernedMenuRouteGuard } from "./guards/GovernedMenuRouteGuard";
 import { PermissionGuard } from "./guards/PermissionGuard";
 import { PersonalDataGate } from "./modules/personal-data/PersonalDataGate";
 import { AppProviders } from "./providers/AppProviders";
@@ -472,11 +473,9 @@ export function App() {
             <Route
               path="/cadastros/servicos"
               element={
-                <PermissionGuard permissions={["service_catalog:read"]}>
-                  <PermissionGuard permissions={["screen:billing_catalog"]}>
-                    <ServicosPage />
-                  </PermissionGuard>
-                </PermissionGuard>
+                <GovernedMenuRouteGuard path="/cadastros/servicos">
+                  <ServicosPage />
+                </GovernedMenuRouteGuard>
               }
             />
             <Route

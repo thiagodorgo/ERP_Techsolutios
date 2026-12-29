@@ -12,6 +12,7 @@ import { CoreSaasError, type AuthenticatedActor, type User, type UserPermissionG
 import { getMenuForCurrentUser } from "../src/modules/navigation/navigation.service.js";
 import { composeEffectiveScreenPermissions, getUserScreenPresentation, SCREEN_ACCESS_CATALOG } from "../src/modules/navigation/screen-access.registry.js";
 import { readUserScreenAccess } from "../src/modules/core-saas/routes/users-screen-access.js";
+import { NAVIGATION_REGISTRY } from "../src/modules/navigation/navigation.registry.js";
 import type { NavigationItem } from "../src/modules/navigation/navigation.types.js";
 import { CANONICAL_MODULE_KEYS } from "../src/modules/platform/platform-modules.service.js";
 import { STANDARD_ROLES, resolvePermissionsForRoles } from "../src/modules/core-saas/permissions/catalog.js";
@@ -113,12 +114,32 @@ test("G3 · diagnóstico e menu nas telas da organização, com a porta web de S
       if (!path) return [];
       const guards = [...declaration.matchAll(/<PermissionGuard permissions=\{\[([^\]]*)\]\}>/g)]
         .map(([, values]) => [...values!.matchAll(/"([^"]+)"/g)].map(([, key]) => key!));
-      return [[path, guards] as const];
+      const menuPath = declaration.match(/<GovernedMenuRouteGuard path="([^"]+)"/)?.[1]
+        ?? (/<TariffsRouteGuard>/.test(declaration) ? path : null);
+      const custom = [...declaration.matchAll(/<([A-Z]\w*(?:Guard|Gate))\b/g)]
+        .map(([, name]) => name)
+        .filter((name) => name !== "PermissionGuard");
+      return [[path, { guards, menuPath, custom, redirect: /<Navigate\b/.test(declaration) }] as const];
     }),
   );
   const services = screens.find(({ id }) => id === "registry.serviceCatalog")!;
-  const serviceGuards = routes.get(services.path);
-  assert.deepEqual(serviceGuards, [["service_catalog:read"], ["screen:billing_catalog"]]);
+  assert.equal(routes.get(services.path)?.menuPath, services.path);
+  const withoutWebRoute = new Map([
+    ["tenant.users", "planned"],
+    ["tenant.audit", "backend-ready"],
+    ["operations.fieldOperators", "planned"],
+    ["logistics.routes", "planned"],
+    ["logistics.map", "planned"],
+    ["registry.holidays", "backend-ready"],
+  ]);
+  assert.deepEqual(
+    screens.filter(({ path }) => !routes.has(path.split("?")[0]!)).map(({ id }) => id),
+    [...withoutWebRoute.keys()],
+    "toda entrada sem rota web deve ser classificada",
+  );
+  for (const [id, status] of withoutWebRoute) {
+    assert.equal(NAVIGATION_REGISTRY.find((item) => item.id === id)?.status, status);
+  }
 
   const differences = new Map<string, Set<string>>();
   const record = (screenId: string, contrast: string) => {
@@ -156,20 +177,26 @@ test("G3 · diagnóstico e menu nas telas da organização, com a porta web de S
         assert.equal(row.default, row.result, context);
         assert.equal(row.blockedByAction, individual && row.result === "closed", context);
 
-        const webGuards = routes.get(screen.path);
-        if (!webGuards) {
-          record(screen.id, "sem declaração literal correspondente em App.tsx");
+        const [routePath, query] = screen.path.split("?");
+        const route = routes.get(routePath!);
+        if (!route) {
+          record(screen.id, "sem rota web (" + withoutWebRoute.get(screen.id) + ")");
+        } else if (query) {
+          record(screen.id, "aba de " + routePath + " (" + query + ")");
+        } else if (route.menuPath) {
+          assert.equal(route.menuPath, screen.path, context);
+          assert.equal(visible, row.result === "open", context);
+        } else if (route.redirect || route.custom.length) {
+          record(screen.id, route.redirect ? "redirecionamento web" : "guarda própria: " + route.custom.join(", "));
         } else if (modules.length) {
-          // Confere os PermissionGuard do elemento da rota. Layouts, redirects e guardas
-          // específicos não são simulados por este censo.
-          const webOpen = webGuards.every((alternatives) => alternatives.some((key) => access.has(key)));
+          const webOpen = route.guards.every((alternatives) => alternatives.some((key) => access.has(key)));
           if (webOpen !== (row.result === "open")) record(screen.id, "diverge dos PermissionGuard declarados");
           if (listed && webOpen !== visible) record(screen.id, "menu diverge dos PermissionGuard declarados");
         }
 
         if (screen.id === services.id) {
-          const webOpen = serviceGuards.every((alternatives) => alternatives.some((key) => access.has(key)));
-          const expected = modules.includes("master_data") && individual && webOpen;
+          const expected = modules.includes("master_data") && individual
+            && access.has("service_catalog:read") && access.has("screen:billing_catalog");
           assert.equal(visible, expected, context);
           assert.equal(row.result, expected ? "open" : "closed", context);
           assert.equal(row.blockedByAction, individual && !expected, context);
