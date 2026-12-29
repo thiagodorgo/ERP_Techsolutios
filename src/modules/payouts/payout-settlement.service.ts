@@ -57,6 +57,7 @@ export async function settleConfirmedPayoutCredits(
     credits: PayoutCreditStore;
     legacyConfirmation: LegacyObligationConfirmationPort;
   },
+  mode: "validate" | "record" = "record",
 ): Promise<PayoutObligationReceiptDecision> {
   const review = { status: "REVIEW", reason: "CONFLICTING_EVIDENCE" } as const;
   if (!isCanonicalObligationKey(payment.obligationKey)) {
@@ -107,8 +108,10 @@ export async function settleConfirmedPayoutCredits(
       }
     }
   }
-  if (decision.status === "NEW_RECEIPT") await context.receipts.save(decision);
-  for (const [part, credit] of writes) await context.credits.insertCredit(binding, part, credit);
+  if (mode === "record") {
+    if (decision.status === "NEW_RECEIPT") await context.receipts.save(decision);
+    for (const [part, credit] of writes) await context.credits.insertCredit(binding, part, credit);
+  }
   return decision;
 }
 

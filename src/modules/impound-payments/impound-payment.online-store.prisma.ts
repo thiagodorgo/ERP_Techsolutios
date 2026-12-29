@@ -13,10 +13,10 @@ import { ledgerMethod, type HeldReason, type ImpoundPaymentIntent } from "./impo
 export class PrismaOnlinePaymentStore implements OnlinePaymentUnitStore {
   constructor(private readonly tx: Prisma.TransactionClient, private readonly tenantId: string) {}
 
-  recordPayoutCredits: RecordImpoundPayoutCredits = (notice, binding, facts) => {
+  recordPayoutCredits: RecordImpoundPayoutCredits = (notice, binding, facts, mode) => {
     if (binding.tenantId !== this.tenantId) throw new Error("Payout confirmation outside settlement unit.");
     return recordConfirmedImpoundPayoutCredits(
-      this.tx, notice, binding, facts.payment, facts.legacyChargePosition, facts.legacyConfirmation,
+      this.tx, notice, binding, facts.payment, facts.legacyChargePosition, facts.legacyConfirmation, mode,
     );
   };
 

@@ -147,6 +147,7 @@ function creditFixture() {
     payment: Parameters<typeof settleConfirmedPayoutCredits>[1],
     source = binding,
     position: LegacyChargePosition = finalPosition,
+    mode: "validate" | "record" = "record",
   ) => settleConfirmedPayoutCredits(source, payment, position, {
     ...fixture.context, credits, receipts: {
       ...fixture.context.receipts,
@@ -154,9 +155,33 @@ function creditFixture() {
         return fixture.context.receipts.lockObligation({ tenantId, yardId, obligationKey });
       },
     },
-  });
+  }, mode);
   return { ...fixture, parts, recorded, apply };
 }
+
+test("G2 · validação completa antes da baixa não registra recibo nem crédito", async () => {
+  const fixture = creditFixture();
+  const payment = { ...newPayment, recipientCredits: [firstCredit] };
+  const validate = (facts: typeof payment, source = binding) =>
+    fixture.apply(facts, source, finalPosition, "validate");
+  assert.equal((await validate(payment)).status, "NEW_RECEIPT");
+  for (const facts of [
+    { ...payment, currency: "USD" },
+    { ...payment, expectedCents: 9900 },
+    { ...payment, accumulatedCents: 9900 },
+    { ...payment, tenantId: "other-organization" },
+    { ...payment, recipientCredits: [{ ...firstCredit, recipientRef: "other-recipient" }] },
+    { ...payment, recipientCredits: [{ ...firstCredit, accountRef: "other-recipient-account" }] },
+  ]) {
+    assert.equal((await validate(facts)).status, "REVIEW");
+  }
+  assert.equal((await validate(payment, {
+    ...binding, account: { scope: "organization", connectionId: "other-connection" },
+  })).status, "REVIEW");
+  assert.deepEqual(fixture.receipts, []);
+  assert.equal(fixture.recorded.size, 0);
+  assert.deepEqual(fixture.parts.map(part => part.status), ["SENT", "SENT"]);
+});
 
 test("T-01/T-03 somente o crédito comprovado liquida sua parte e replay não recalcula", async () => {
   const fixture = creditFixture();

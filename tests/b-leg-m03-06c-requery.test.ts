@@ -32,7 +32,7 @@ const paidAt = new Date("2027-02-13T15:00:00Z");
 const now = new Date("2027-02-14T15:00:00Z");
 const permissions = [M03_POWER_PERMISSIONS.requeryPayment, M03_SCREEN_PERMISSIONS.onlinePayment];
 
-async function world() {
+async function world(chargeAmount = "10.00") {
   const tenantId = randomUUID();
   const userId = randomUUID();
   const impound = getMemoryImpoundRepositoryForTests();
@@ -54,7 +54,7 @@ async function world() {
   impound.seedProcessForTests({ ...process, status: "ACTIVE_CUSTODY" });
   await charges.createManualCharge({
     tenantId, actorId: userId, processId: process.id, kind: "ADDITIONAL", quantity: "1.00",
-    totalAmount: "10.00", unitAmount: "10.00", currency: "BRL", occurredAt: paidAt,
+    totalAmount: chargeAmount, unitAmount: chargeAmount, currency: "BRL", occurredAt: paidAt,
   });
   const intents = new InMemoryImpoundPaymentRepository({
     async processState(tenant, processId) {
@@ -166,8 +166,7 @@ test("T-09 / T-2 · POST usa a baixa real e o worker reaplica o mesmo evt_ sem n
   const settlementRunner: Pick<import("../src/modules/charging/charge.types.js").SettlementUnitRunner, "run"> = {
     run: (tenantId, work, reopenProcessId) => w.runner.run(tenantId, unit => {
       const onlinePayments: typeof unit.onlinePayments = Object.create(unit.onlinePayments);
-      onlinePayments.recordPayoutCredits = async (notice, binding, facts) => {
-        payoutCalls++;
+      onlinePayments.recordPayoutCredits = async (notice, binding, facts, mode) => {
         assert.equal(binding.tenantId, w.tenantId);
         assert.equal(binding.yardId, w.yard.id);
         assert.equal(binding.processId, w.process.id);
@@ -175,6 +174,9 @@ test("T-09 / T-2 · POST usa a baixa real e o worker reaplica o mesmo evt_ sem n
         assert.deepEqual(binding.account, w.intent.account);
         assert.equal(binding.paymentRef, event.providerChargeId);
         assert.equal(notice.externalEventId, event.eventId);
+        const replay = { status: "REPLAY", receipt: { ...facts.payment, obligationKey, kind: "PRIMARY", state: "PAID" } } as const;
+        if (mode === "validate") return replay;
+        payoutCalls++;
         const saved = await unit.onlinePayments.read({
           intentId: binding.intentId, provider: "stripe",
           chargeId: binding.paymentRef, providerIntentId: w.resourceId, reference: event.externalReference,
@@ -182,7 +184,7 @@ test("T-09 / T-2 · POST usa a baixa real e o worker reaplica o mesmo evt_ sem n
         }, false);
         assert.equal(saved?.intent.appliedCents, 1000);
         if (confirmation === "divergent") return { status: "REVIEW", reason: "CONFLICTING_EVIDENCE" };
-        return { status: "REPLAY", receipt: { ...facts.payment, obligationKey, kind: "PRIMARY", state: "PAID" } };
+        return replay;
       };
       return work({ ...unit, onlinePayments });
     }, reopenProcessId),
@@ -290,3 +292,52 @@ test("T-09 / T-2 · POST usa a baixa real e o worker reaplica o mesmo evt_ sem n
     await once(server, "close");
   }
 });
+
+for (const path of ["settled", "held"] as const) {
+  test(`G2 · moeda divergente é recusada antes da primeira escrita (${path})`, async () => {
+    const w = await world(path === "held" ? "11.00" : "10.00");
+    const notice = paidNotice(w);
+    const obligationKey = w.tenantId + ":origem:fixture";
+    const settlement = composePatioSettlement({
+      runner: w.runner,
+      resolveReference: w.intents.resolveImpoundPaymentReference.bind(w.intents),
+      findIntent: w.intents.findById.bind(w.intents),
+      now: () => now,
+    });
+    const receiptWrites: string[] = [];
+    const active = composePatioSettlement({
+      runner: {
+        run: (tenantId, work, reopenProcessId) => w.runner.run(tenantId, unit => {
+          const onlinePayments: typeof unit.onlinePayments = Object.create(unit.onlinePayments);
+          onlinePayments.saveReceipt = async (receipt, create) => {
+            receiptWrites.push(receipt.heldReason ?? "settled");
+            await unit.onlinePayments.saveReceipt(receipt, create);
+          };
+          onlinePayments.recordPayoutCredits = async () => ({ status: "REVIEW", reason: "CONFLICTING_EVIDENCE" });
+          return work({ ...unit, onlinePayments });
+        }, reopenProcessId),
+      },
+      resolveReference: w.intents.resolveImpoundPaymentReference.bind(w.intents),
+      findIntent: w.intents.findById.bind(w.intents),
+      now: () => now,
+      async readPayoutConfirmation() {
+        return {
+          payment: {
+            tenantId: w.tenantId, yardId: w.yard.id, obligationKey, channel: "NEW",
+            paymentRef: notice.stripeCharge.chargeId, expectedCents: 1100, accumulatedCents: notice.paidCents,
+            state: "PAID", confirmedAt: paidAt.toISOString(), evidenceRef: "fixture", currency: "USD",
+            recipientCredits: [],
+          },
+          legacyChargePosition: undefined,
+          legacyConfirmation: { async findBySource() { return undefined; } },
+        };
+      },
+    });
+    const outcome = await active.reconcileTrustedImpoundPayment(notice);
+    assert.deepEqual({ outcome, receiptWrites }, { outcome: "pending_reconciliation", receiptWrites: [] }, path);
+    assert.deepEqual(await w.intents.findById(w.tenantId, w.intent.id), w.intent, path);
+
+    assert.equal(await settlement.reconcileTrustedImpoundPayment(notice), "applied", path);
+    assert.equal((await w.intents.findById(w.tenantId, w.intent.id))?.status, path === "held" ? "funds_held" : "settled");
+  });
+}

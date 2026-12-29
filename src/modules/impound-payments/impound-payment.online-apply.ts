@@ -389,16 +389,24 @@ export async function applyOnlinePayment(
             },
           },
         };
-        const result = await applyUnderLocks(validatedUnit, input, fresh, plan, resolved.dates, process, yard.yardFinancialAccountId, registeredAt, forceHold, lockedMonths);
-        if (payout && result.outcome === "applied" && result.kind !== "held" &&
-            (result.kind === "settled" || fresh.receipts.some(receipt => receipt.id === result.receiptId && receipt.appliedCents > 0))) {
+        let recordPayoutCredits: ((mode: "validate" | "record") => ReturnType<RecordImpoundPayoutCredits>) | undefined;
+        if (payout) {
           const { obligationKey } = payout.facts.payment;
-          if (!process.yardId || !obligationKey || !unit.onlinePayments.recordPayoutCredits) throw new OnlinePayoutEvidenceRejected();
-          const decision = await unit.onlinePayments.recordPayoutCredits(payout.notice, {
+          const record = unit.onlinePayments.recordPayoutCredits?.bind(unit.onlinePayments);
+          if (!process.yardId || !obligationKey || !record) throw new OnlinePayoutEvidenceRejected();
+          const binding = {
             tenantId: input.tenantId, yardId: process.yardId, processId: fresh.intent.processId,
             intentId: fresh.intent.id, obligationKey, provider: input.provider, paymentRef: input.chargeId,
             account: fresh.intent.account,
-          }, payout.facts);
+          };
+          recordPayoutCredits = mode => record(payout.notice, binding, payout.facts, mode);
+          const decision = await recordPayoutCredits("validate");
+          if (decision.status === "REVIEW") throw new OnlinePayoutEvidenceRejected();
+        }
+        const result = await applyUnderLocks(validatedUnit, input, fresh, plan, resolved.dates, process, yard.yardFinancialAccountId, registeredAt, forceHold, lockedMonths);
+        if (recordPayoutCredits && result.outcome === "applied" && result.kind !== "held" &&
+            (result.kind === "settled" || fresh.receipts.some(receipt => receipt.id === result.receiptId && receipt.appliedCents > 0))) {
+          const decision = await recordPayoutCredits("record");
           if (decision.status === "REVIEW") throw new OnlinePayoutEvidenceRejected();
         }
         return result;

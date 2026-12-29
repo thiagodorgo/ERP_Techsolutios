@@ -66,6 +66,7 @@ export type RecordImpoundPayoutCredits = (
   notice: TrustedImpoundPayment,
   binding: Parameters<typeof settleConfirmedPayoutCredits>[0],
   facts: ImpoundPayoutConfirmation,
+  mode: "validate" | "record",
 ) => ReturnType<typeof settleConfirmedPayoutCredits>;
 
 /** Passo da baixa 05b com fatos obtidos na fonte oficial de crédito individual. */
@@ -76,6 +77,7 @@ export function recordConfirmedImpoundPayoutCredits(
   payment: Parameters<typeof settleConfirmedPayoutCredits>[1],
   legacyChargePosition: Parameters<typeof settleConfirmedPayoutCredits>[2],
   legacyConfirmation: LegacyObligationConfirmationPort,
+  mode: "validate" | "record" = "record",
 ): ReturnType<typeof settleConfirmedPayoutCredits> {
   if (notice.tenantId !== binding.tenantId || notice.intentId !== binding.intentId ||
       notice.provider !== binding.provider || notice.stripeCharge?.chargeId !== binding.paymentRef ||
@@ -87,5 +89,5 @@ export function recordConfirmedImpoundPayoutCredits(
     receipts: new PrismaPayoutObligationRepository(tx, binding.processId),
     credits: new PrismaPayoutSettlementRepository(tx),
     legacyConfirmation,
-  });
+  }, mode);
 }
