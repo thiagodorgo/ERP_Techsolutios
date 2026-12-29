@@ -307,7 +307,17 @@ if (!connectionString) {
     assert.equal(cargaPorPatio?.area, "importacao-do-antigo");
     const patiosDaConta = fechadas.find((linha) => linha.method === "PUT" && linha.pattern === "/financial-accounts/:financialAccountId/yards");
     assert.equal(patiosDaConta?.area, "financeiro");
-    assert.equal(fechadas.length, 118, "117 do trem Y e a escrita dos pátios da conta no trem Z");
+    const reativacao = fechadas
+      .filter((linha) => linha.area === "importacao-do-antigo" && linha.pattern.startsWith("/legacy-import/user-reactivation"))
+      .map((linha) => `${linha.method} ${linha.pattern}`).sort();
+    assert.deepEqual(reativacao, [
+      "GET /legacy-import/user-reactivation-acceptance/:batchId",
+      "GET /legacy-import/user-reactivations",
+      "GET /legacy-import/user-reactivations/:reconciliationId",
+      "POST /legacy-import/user-reactivations/:reconciliationId/approve",
+      "POST /legacy-import/user-reactivations/:reconciliationId/resend-invitation",
+    ]);
+    assert.equal(fechadas.length, 123, "118 rotas anteriores e cinco portas de reativação da M11-09b");
 
     await t.test("toda rota trancada dá a mesma recusa a pátio, filial e sem pátio, exista ou não o recurso, e nada é gravado", async () => {
       const antes = await retrato();
