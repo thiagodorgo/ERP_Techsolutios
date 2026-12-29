@@ -99,6 +99,7 @@ const ESCRITAS_CONGELADAS: ReadonlyMap<string, { readonly count: number; readonl
   ["b-leg-m10-05p-legacy-import-write-permission-migration-drill-db.test.ts", { count: 1, reason: DRILL_INSERE_SE_FALTAR }],
   ["leg-m09-04c-work-orders-claim-migration-drill-db.test.ts", { count: 1, reason: DRILL_EM_BASE_PROPRIA }],
   ["leg-m01-01b-grants-migration-drill-db.test.ts", { count: 1, reason: DRILL_INSERE_SE_FALTAR }],
+  ["leg-m04-07-screen-permissions-migration-drill-db.test.ts", { count: 1, reason: "drill M04-07: roles temporária local à sessão, criada antes do INSERT, com FKs em pg_temp" }],
   ["leg-m04-02a-permission-keys-migration-drill-db.test.ts", { count: 1, reason: DRILL_INSERE_SE_FALTAR }],
   ["b-leg-m03-01-migration-drill-db.test.ts", { count: 1, reason: "drill em esquema descartável próprio (id fixo), fora do banco compartilhado" }],
   ["leg-m05-01-permissions-migration-drill-db.test.ts", { count: 2, reason: "drill da migração real em esquema próprio (roles criada nele, search_path local), numa transação sempre desfeita; nunca escreve no roles compartilhado" }],
