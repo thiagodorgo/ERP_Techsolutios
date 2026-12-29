@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:dio/dio.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/evidence/evidence_blob_store.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
@@ -534,21 +535,81 @@ void main() {
       group(kind.name, () {
         setUp(() => savePhoto(kind));
 
-        for (final status in ['uploaded', 'stored']) {
-          test('$status → remove os bytes locais após o recibo', () async {
-            final result = await upload(_StatusUploadApi(status));
+        test('stored → remove os bytes locais após o recibo', () async {
+          final result = await upload(_StatusUploadApi('stored'));
 
-            expect(await blobStore.load(blobRef), isNull);
-            expect(result.uploaded, hasLength(1));
-            expect(result.failed, isEmpty);
-            final saved = (await store.loadAttachments(runId, fieldId)).single;
-            expect(saved.localBlobRef, isNull);
-            expect(saved.uploadStatus, SyncStatus.synced);
-            expect(saved.serverId, 'srv-att-1');
+          expect(await blobStore.load(blobRef), isNull);
+          expect(result.uploaded, hasLength(1));
+          expect(result.failed, isEmpty);
+          final saved = (await store.loadAttachments(runId, fieldId)).single;
+          expect(saved.localBlobRef, isNull);
+          expect(saved.uploadStatus, SyncStatus.synced);
+          expect(saved.serverId, 'srv-att-1');
+        });
+
+        test('recibo sem status preserva o arquivo até stored', () async {
+          final receipt = ChecklistAttachmentUploadResponse.fromBody({
+            'data': {'id': 'srv-att-1'},
           });
-        }
+          final result = await upload(_StatusUploadApi(receipt.status));
+          expect(await blobStore.load(blobRef), orderedEquals(photoBytes));
+          expect(result.uploaded, isEmpty);
+          expect(result.failed, hasLength(1));
+
+          final retry = await upload(_StatusUploadApi('stored'));
+          expect(retry.uploaded, hasLength(1));
+          expect(await blobStore.load(blobRef), isNull);
+        });
+
+        test('HTTP 201 legado aceita uma vez e preserva os bytes', () async {
+          final client = Dio();
+          addTearDown(client.close);
+          var requests = 0;
+          client.interceptors.add(
+            InterceptorsWrapper(
+              onRequest: (options, handler) {
+                requests++;
+                handler.resolve(
+                  Response(
+                    requestOptions: options,
+                    statusCode: 201,
+                    data: {
+                      'data': {
+                        'id': 'srv-att-1',
+                        'runId': 'srv-run-1',
+                        'componentId': fieldId,
+                      },
+                    },
+                  ),
+                );
+              },
+            ),
+          );
+          final uploader = ChecklistAttachmentUploadService(
+            store: store,
+            blobStore: blobStore,
+            api: DioChecklistAttachmentUploadApi(client),
+          );
+
+          final result = await uploader.uploadTenant(_tenant);
+          expect(result.failed, isEmpty);
+          final saved = result.uploaded.single;
+          expect(saved.uploadStatus, SyncStatus.synced);
+          expect(saved.serverId, 'srv-att-1');
+          expect(saved.localBlobRef, blobRef);
+          expect(await blobStore.load(blobRef), orderedEquals(photoBytes));
+          expect(await store.loadAttachmentsPendingUpload(), isEmpty);
+
+          await uploader.uploadTenant(_tenant);
+          expect(requests, 1);
+        });
 
         final failures = [
+          (
+            name: 'uploaded',
+            api: _StatusUploadApi('uploaded'),
+            code: 'UPLOAD_FAILED',
+          ),
           (
             name: 'rejected',
             api: _StatusUploadApi('rejected'),

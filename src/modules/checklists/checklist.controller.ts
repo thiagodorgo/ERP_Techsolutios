@@ -262,7 +262,7 @@ export class ChecklistController {
       return {
         status: 201,
         body: {
-          data: toChecklistAttachmentDto(attachment),
+          data: { ...toChecklistAttachmentDto(attachment), status: "stored" },
         },
       };
     }

@@ -558,7 +558,7 @@ class _FakeEvidenceUploadApi implements EvidenceUploadApi {
     return EvidenceUploadResponse(
       evidenceId: request.evidenceId,
       fileId: 'file-104',
-      status: 'uploaded',
+      status: 'stored',
       sizeBytes: request.sizeBytes,
       contentType: request.contentType,
       sha256: request.sha256,

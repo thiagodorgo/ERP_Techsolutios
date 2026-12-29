@@ -306,8 +306,7 @@ String _uploadErrorCode(ApiError error) {
   };
 }
 
-bool _isStoredStatus(String status) =>
-    status == 'stored' || status == 'uploaded';
+bool _isStoredStatus(String status) => status == 'stored';
 
 String _remoteUploadStatusCode(String status) {
   return switch (status) {

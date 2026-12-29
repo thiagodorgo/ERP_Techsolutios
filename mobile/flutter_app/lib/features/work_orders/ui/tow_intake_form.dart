@@ -21,6 +21,7 @@ class TowIntakeForm extends StatefulWidget {
     required this.pendingSync,
     required this.busy,
     this.safeError,
+    this.onReturnAfterAcceptance,
     super.key,
   });
 
@@ -32,6 +33,7 @@ class TowIntakeForm extends StatefulWidget {
   final bool pendingSync;
   final bool busy;
   final String? safeError;
+  final VoidCallback? onReturnAfterAcceptance;
 
   @override
   State<TowIntakeForm> createState() => _TowIntakeFormState();
@@ -97,7 +99,8 @@ class _TowIntakeFormState extends State<TowIntakeForm> {
     final textTheme = Theme.of(context).textTheme;
     final missing = widget.draft.missingFields;
     // Com envio pendente, o que está na fila não muda mais: não se edita.
-    final locked = widget.busy || widget.pendingSync;
+    final closed = widget.onReturnAfterAcceptance != null;
+    final locked = widget.busy || widget.pendingSync || closed;
     final canSubmit = !locked && missing.isEmpty;
 
     void emitVehicle({
@@ -137,12 +140,25 @@ class _TowIntakeFormState extends State<TowIntakeForm> {
           ),
         ),
         const SizedBox(height: 4),
-        Text(
-          'Dados do veículo rebocado e dos envolvidos. Fica salvo no aparelho '
-          'e é enviado quando houver conexão.',
-          style: textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-        ),
-        if (widget.offline) ...[
+        if (closed)
+          const MobileNoticeBanner(
+            key: Key('tow-intake-retained-revision'),
+            icon: Icons.info_outline,
+            message:
+                'A organização aceitou a pré-entrada e a OS foi '
+                'concluída. A revisão abaixo ficou salva neste aparelho '
+                'e não foi enviada.',
+            tone: PillTone.warning,
+          )
+        else
+          Text(
+            'Dados do veículo rebocado e dos envolvidos. Fica salvo no aparelho '
+            'e é enviado quando houver conexão.',
+            style: textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        if (widget.offline && !closed) ...[
           const SizedBox(height: 12),
           const NetworkStatusBanner(
             key: ValueKey('tow-intake-offline'),
@@ -171,8 +187,10 @@ class _TowIntakeFormState extends State<TowIntakeForm> {
             message: widget.safeError!,
           ),
         ],
-        const SizedBox(height: 12),
-        _RequiredHint(missing: missing),
+        if (!closed) ...[
+          const SizedBox(height: 12),
+          _RequiredHint(missing: missing),
+        ],
         const SizedBox(height: 12),
         _SectionTitle(title: 'Veículo rebocado'),
         _IntakeTextField(
@@ -297,27 +315,36 @@ class _TowIntakeFormState extends State<TowIntakeForm> {
           ),
         ),
         const SizedBox(height: 16),
-        SizedBox(
-          width: double.infinity,
-          child: FilledButton.icon(
-            key: const Key('tow-intake-submit'),
+        if (closed)
+          FilledButton(
             style: FilledButton.styleFrom(
-              backgroundColor: scheme.primary,
-              foregroundColor: scheme.onPrimary,
               minimumSize: const Size.fromHeight(48),
             ),
-            onPressed: canSubmit ? widget.onSubmit : null,
-            icon: widget.busy
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator.adaptive(strokeWidth: 2),
-                  )
-                : const Icon(Icons.cloud_upload_outlined),
-            label: Text(widget.busy ? 'Enviando…' : 'Enviar pré-entrada'),
+            onPressed: widget.onReturnAfterAcceptance,
+            child: const Text('Voltar à OS'),
+          )
+        else
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              key: const Key('tow-intake-submit'),
+              style: FilledButton.styleFrom(
+                backgroundColor: scheme.primary,
+                foregroundColor: scheme.onPrimary,
+                minimumSize: const Size.fromHeight(48),
+              ),
+              onPressed: canSubmit ? widget.onSubmit : null,
+              icon: widget.busy
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator.adaptive(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.cloud_upload_outlined),
+              label: Text(widget.busy ? 'Enviando…' : 'Enviar pré-entrada'),
+            ),
           ),
-        ),
-        if (missing.isNotEmpty) ...[
+        if (!closed && missing.isNotEmpty) ...[
           const SizedBox(height: 8),
           Text(
             'Faltam campos obrigatórios para enviar.',

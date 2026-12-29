@@ -80,7 +80,7 @@ class _UploadApi implements EvidenceUploadApi {
     return EvidenceUploadResponse(
       evidenceId: r.evidenceId,
       fileId: 'f',
-      status: 'uploaded',
+      status: 'stored',
       sizeBytes: r.sizeBytes,
       contentType: r.contentType,
       sha256: r.sha256,
