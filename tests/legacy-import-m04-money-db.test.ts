@@ -8,8 +8,10 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 import type { AuthenticatedActor } from "../src/modules/core-saas/types/core-saas.types.js";
 import { LegacyImportBatchRunner, type RunLegacyImportInput } from "../src/modules/legacy-import/import-batch.runner.js";
 import { M04OriginClaimConflict, m04CheckpointOf, type M04ProveSource, type M04SourceRow } from "../src/modules/legacy-import/importers/m04.import.js";
+import { legacyIssueKeyRef } from "../src/modules/legacy-import/legacy-import-issues.service.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import { LegacyImportService } from "../src/modules/legacy-import/legacy-import.service.js";
+import { sumLegacyM04ByTable } from "../src/modules/legacy-import/importers/m04.js";
 import { M04_FINANCIAL_REPORT_CONTRACT, m04ReportDecimalToCents } from "../src/modules/legacy-import/m04-financial-report.contract.js";
 import { PrismaReportRepository } from "../src/modules/reports/report.repository.js";
 import { ReportService } from "../src/modules/reports/report.service.js";
@@ -113,21 +115,52 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
     admin.historicalRecord.count({ where }), admin.legacyRecordMap.count({ where }),
   ]);
   const initial = await countsBefore();
-  const faultClient = role.client.$extends({ query: { financialEntry: { async create({ args, query }) {
-    await query(args);
-    throw new Error("synthetic_m04_after_entry");
-  } } } });
-  const faultRepository = new PrismaLegacyImportRepository(faultClient as unknown as PrismaClient,
-    undefined, undefined, undefined, undefined, undefined, prove);
   const onlyPayment = { ...rows, contas: [row("receive", "R", true)] };
-  await assert.rejects(new LegacyImportService(new LegacyImportBatchRunner(faultRepository)).run(actor(operator.id), {
-    ...input, sourceSnapshot: "rollback",
-    m04Projection: { ...input.m04Projection, rows: onlyPayment, manifest: { ...input.m04Projection.manifest, contas: 1 } },
-  }), /synthetic_m04_after_entry/);
-  assert.deepEqual(await countsBefore(), initial, "T-29/T-33: falha após entrada reverte todos os fatos da unidade");
-  const failedBatch = await admin.legacyImportBatch.findFirstOrThrow({ where: { ...where, source_snapshot: "rollback" } });
-  assert.equal(failedBatch.rows_read, 0n);
-  assert.equal(m04CheckpointOf(failedBatch.checkpoint)?.nextUnitIndex, 0);
+  await t.test("T-29/T-33: falhas após acervo, mapa, título, entrada e cursor revertem a unidade real", async () => {
+    for (const stage of ["archive", "map", "title", "entry", "cursor"] as const) {
+      const error = new Error("synthetic_m04_after_" + stage);
+      const faultClient = role.client.$extends({ query: {
+        historicalRecord: { async create({ args, query }) {
+          const result = await query(args);
+          if (stage === "archive") throw error;
+          return result;
+        } },
+        legacyRecordMap: { async create({ args, query }) {
+          const result = await query(args);
+          if (stage === "map" && args.data.target_model === "HistoricalRecord") throw error;
+          return result;
+        } },
+        financialTitle: { async create({ args, query }) {
+          const result = await query(args);
+          if (stage === "title") throw error;
+          return result;
+        } },
+        financialEntry: { async create({ args, query }) {
+          const result = await query(args);
+          if (stage === "entry") throw error;
+          return result;
+        } },
+        legacyImportBatch: { async update({ args, query }) {
+          const result = await query(args);
+          if (stage === "cursor" && args.data.state === "running"
+            && m04CheckpointOf(args.data.checkpoint)?.nextUnitIndex === 1) throw error;
+          return result;
+        } },
+      } });
+      const faultRepository = new PrismaLegacyImportRepository(faultClient as unknown as PrismaClient,
+        undefined, undefined, undefined, undefined, undefined, prove);
+      const sourceSnapshot = "rollback-" + stage;
+      await assert.rejects(new LegacyImportService(new LegacyImportBatchRunner(faultRepository)).run(actor(operator.id), {
+        ...input, sourceSnapshot,
+        m04Projection: { ...input.m04Projection, rows: onlyPayment, manifest: { ...input.m04Projection.manifest, contas: 1 } },
+      }), { message: error.message });
+      assert.deepEqual(await countsBefore(), initial, stage);
+      const failedBatch = await admin.legacyImportBatch.findFirstOrThrow({ where: { ...where, source_snapshot: sourceSnapshot } });
+      assert.equal(failedBatch.rows_read, 0n, stage);
+      assert.equal(m04CheckpointOf(failedBatch.checkpoint)?.nextUnitIndex, 0, stage);
+      assert.equal(await admin.legacyImportIssue.count({ where: { ...where, import_batch_id: failedBatch.id } }), 0, stage);
+    }
+  });
   const conflictClient = role.client.$extends({ query: { financialTitle: { async create({ args, query }) {
     await query(args);
     throw new M04OriginClaimConflict();
@@ -172,8 +205,41 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
   for (const reason of ["sobrepagamento", "periodo_fechado", "valor_invalido", "linha_de_teste", "autor_baixa_ausente"]) {
     assert.ok(holds.some((hold) => hold.reason === "m04_" + reason), reason);
   }
-  const originals = await admin.historicalRecord.findMany({ where, select: { payload: true } });
-  assert.ok(originals.some(({ payload }) => (payload as { ct_valor?: string }).ct_valor === "90071992547409,93"));
+  const archivedAccount = async (key: string, reason: string) => {
+    const sourceTable = "m04fin__contas";
+    const links = await admin.legacyRecordMap.findMany({
+      where: { ...where, source_system: input.sourceSystem, source_table: sourceTable, source_key: key },
+    });
+    assert.equal(links.length, 1);
+    const link = links[0]!;
+    assert.equal(link.target_model, "HistoricalRecord");
+    const record = await admin.historicalRecord.findUniqueOrThrow({
+      where: { tenant_id_id: { ...where, id: link.target_id } },
+    });
+    const issues = await admin.legacyImportIssue.findMany({
+      where: { ...where, source_table: sourceTable,
+        source_key_ref: legacyIssueKeyRef(input.sourceSystem, sourceTable, record.source_key) },
+      select: { reason: true, issue_code: true },
+    });
+    assert.deepEqual(issues.map(({ reason }) => reason), [reason]);
+    assert.equal(record.record_class, "historical");
+    return { table: "contas", amount: (record.payload as { ct_valor: string }).ct_valor,
+      isTest: issues.some(({ issue_code }) => issue_code === "TEST_ROW") };
+  };
+  await t.test("T-26/T-27: acervo e total histórico preservam centavos e excluem linha de teste", async () => {
+    const huge = await archivedAccount("above-binary-precision", "m04_valor_invalido");
+    const testRecord = await archivedAccount("test-marker", "m04_linha_de_teste");
+    assert.deepEqual(huge, { table: "contas", amount: "90071992547409,93", isTest: false });
+    assert.deepEqual(testRecord, { table: "contas", amount: "125,12", isTest: true });
+    assert.deepEqual(sumLegacyM04ByTable([huge, testRecord]), { contas: "9007199254740993" });
+  });
+  await t.test("T-28: período fechado conserva apenas acervo e espera para a origem", async () => {
+    assert.deepEqual(await archivedAccount("closed-period", "m04_periodo_fechado"),
+      { table: "contas", amount: "125,12", isTest: false });
+    assert.deepEqual(await admin.financialPeriodClose.findMany({
+      where: { ...where, period: "2020-03" }, select: { status: true, closed_by: true },
+    }), [{ status: "closed", closed_by: operator.id }]);
+  });
   assert.deepEqual(entries.map(({ direction }) => direction).sort(), ["in", "out"]);
   assert.ok(entries.every((entry) => entry.created_by === historicalAuthor.id && entry.account_id === account.id
     && entry.amount.toFixed(2) === "125.12" && titles.some((title) => title.id === entry.title_id)));
