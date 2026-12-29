@@ -128,9 +128,8 @@ const LABEL_BY_BACKEND_ROLE: Record<string, string> = {};
 
 // Guards de rota do App.tsx: `path="..."` → primeiro <PermissionGuard permissions={[...]}> que se segue.
 const ROUTE_GUARD: Record<string, string[]> = {};
-for (const m of appText.matchAll(/path="([^"]+)"([\s\S]{0,400}?)<PermissionGuard permissions=\{\[([^\]]*)\]\}/g)) {
-  if (m[2].includes("<Route")) continue;
-  ROUTE_GUARD[m[1]] = [...m[3].matchAll(/"([^"]+)"/g)].map((x) => x[1]);
+for (const m of appText.matchAll(/path="([^"]+)"(?:(?!<Route\b)[\s\S]){0,400}?<PermissionGuard permissions=\{\[([^\]]*)\]\}/g)) {
+  ROUTE_GUARD[m[1]] = [...m[2].matchAll(/"([^"]+)"/g)].map((x) => x[1]);
 }
 
 // ---------- composição: menu do backend (registro × catálogo × módulos demo) → esconde-fino → sidebar ----------
@@ -228,10 +227,13 @@ test("[mutação] devolver AUDITORIA ao finance → item visível negado pelo gu
   assert.deepEqual(negados, ["Auditoria"]);
 });
 
-test("[mutação] tirar o ramo Estoque de roleKindFor → inventory cai em gestor com dezenas de itens negados (vermelho)", () => {
+test("[mutação] tirar o ramo Estoque de roleKindFor → inventory cai em gestor e encontra itens negados", () => {
   const semEstoque = { ...ROLE_KIND_FOR, rules: ROLE_KIND_FOR.rules.filter((r) => !r.terms.some((and) => and.some((a) => a.atom === "Estoque"))) };
   const { kind, negados } = sidebarFor("inventory", NAV_BY_ROLE, (roles) => roleKindFor(roles, semEstoque));
   assert.equal(kind, "gestor");
-  assert.ok(negados.length >= 14, `esperava ≥ 14 negados; veio ${negados.length}: ${negados.join(", ")}`);
+  assert.deepEqual(negados.sort(), [
+    "Acessos", "Aprovações", "Auditoria", "Clientes", "Equipes", "Filiais", "Fornecedores", "Pontos de Interesse",
+    "Profissionais", "Remunerações", "Sessões", "Tabela de Valores", "Tags", "Tipos de Veículo",
+  ]);
   assert.equal(negados.includes("Viaturas"), false, "Viaturas sem tela nominal permanece oculta mesmo na mutacao");
 });
