@@ -3,7 +3,9 @@ import { randomBytes, randomUUID } from "node:crypto";
 import test from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
-import { PrismaImpoundPaymentRepository } from "../src/modules/impound-payments/impound-payment-prisma.repository.js";
+import { PrismaImpoundPaymentRepository, RlsPrismaImpoundPaymentRepository } from "../src/modules/impound-payments/impound-payment-prisma.repository.js";
+import { ImpoundPaymentService, ORGANIZATION_SCOPE_READER } from "../src/modules/impound-payments/impound-payment.service.js";
+import { YardPaymentConnectionPort } from "../src/modules/provider-connections/yard-payment-connection.port.js";
 import { sealProviderCredential } from "../src/modules/provider-connections/provider-connections.vault.js";
 import { createPrismaProviderResolverReader } from "../src/modules/provider-connections/provider-resolver-prisma.reader.js";
 import { resolveProviderForYard } from "../src/modules/provider-connections/provider-resolver.js";
@@ -99,9 +101,28 @@ test("F4a leitor Prisma aplica tipo e ambiente, preserva a atribuição e exige 
         connection_id: defaultId, assigned_by: actorId, reason: "Troca de teste",
       } });
       assert.equal((await reader.findAssignedConnection(yardId))?.id, defaultId);
+      await tx.providerConnection.update({
+        where: { id: assignedId },
+        data: { status: "retired", retired_at: now },
+      });
+
+      // Keep the service and the credential lookup on the seeded transaction so the fixture can roll back.
+      const client = { $transaction: (work: (executor: typeof tx) => unknown) => work(tx) } as unknown as typeof db;
+      const service = new ImpoundPaymentService(
+        new RlsPrismaImpoundPaymentRepository(client), undefined, undefined, undefined,
+        ORGANIZATION_SCOPE_READER, { get: async () => ({ yardId }) },
+      );
+      const [historical] = await service.list({ tenantId, userId: actorId, roles: ["manager"], permissions: [] }, process.id);
+      assert.ok(historical);
+      assert.deepEqual(
+        { id: historical.id, account: historical.account, provider: historical.provider, source: historical.providerSource },
+        { id: intent.id, account, provider: "stripe", source: "yard" },
+      );
+      const recorded = await new YardPaymentConnectionPort(client, keys).readRecordedStripeConnection(historical);
+      assert.equal(recorded?.environment, "sandbox");
+
       const select = { payment_connection_id: true, provider: true, provider_source: true } as const;
       const expected = { payment_connection_id: assignedId, provider: "stripe", provider_source: "yard" };
-      assert.deepEqual(await tx.impoundPaymentIntent.findUnique({ where: { id: intent.id }, select }), expected);
       assert.deepEqual(await tx.impoundPaymentRef.findUnique({ where: { intent_id: intent.id }, select }), expected);
     });
     await tx.$executeRaw`ROLLBACK TO SAVEPOINT payment_history`;

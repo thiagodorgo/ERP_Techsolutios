@@ -159,6 +159,7 @@ export type ImpoundPaymentIntent = {
   readonly payerName: string;
   readonly payerDocument: string;
   readonly provider: string;
+  readonly providerSource?: PaymentProviderSource;
   readonly account: IntentAccount;
   readonly externalChargeId?: string;
   readonly payUrl?: string;

@@ -21,6 +21,7 @@ import {
   type IntentStatus,
   type NewIntentInput,
   type PaymentMethod,
+  type PaymentProviderSource,
   type ResolvedImpoundPayment,
 } from "./impound-payment.types.js";
 
@@ -401,6 +402,7 @@ type IntentRecord = {
   readonly payer_name: string;
   readonly payer_document: string;
   readonly provider: string;
+  readonly provider_source: string | null;
   readonly payment_connection_id: string | null;
   readonly payment_group_id: string | null;
   readonly payment_group_connection_id: string | null;
@@ -438,6 +440,7 @@ export function mapIntent(row: IntentRecord): ImpoundPaymentIntent {
     payerName: row.payer_name,
     payerDocument: row.payer_document,
     provider: row.provider,
+    ...(row.provider_source && { providerSource: row.provider_source as PaymentProviderSource }),
     account: mapAccount(row),
     externalChargeId: row.external_charge_id ?? undefined,
     payUrl: row.pay_url ?? undefined,

@@ -88,3 +88,144 @@ test("T-F4A-07 adaptador indisponível e credencial ilegível recusam", async ()
     code: "credential_unreadable",
   });
 });
+
+test("T-F4A-09 histórico de produto lê a origem e a conexão gravadas", async () => {
+  const { randomUUID } = await import("node:crypto");
+  const { Prisma } = await import("@prisma/client");
+  const { RlsPrismaImpoundPaymentRepository } = await import("../src/modules/impound-payments/impound-payment-prisma.repository.js");
+  const { ImpoundPaymentService, ORGANIZATION_SCOPE_READER } = await import("../src/modules/impound-payments/impound-payment.service.js");
+  const tenantId = randomUUID();
+  const processId = randomUUID();
+  const assignedId = randomUUID();
+  const now = new Date();
+  const zero = new Prisma.Decimal(0);
+  const row = {
+    id: randomUUID(), tenant_id: tenantId, process_id: processId, status: "pending", currency: "BRL",
+    amount: new Prisma.Decimal(350), paid_amount: zero, applied_amount: zero, held_amount: zero, refunded_amount: zero,
+    methods: ["pix"], payer_name: "Pagador", payer_document: "00000000000", provider: "stripe",
+    provider_source: "yard", payment_connection_id: assignedId, payment_group_id: null, payment_group_connection_id: null,
+    expires_at: now, settled_charge_ids: [], created_at: now, updated_at: now,
+  };
+  const tx = {
+    $executeRaw: async () => undefined,
+    $queryRaw: async () => [{ id: processId, tenant_id: tenantId }],
+    impoundPaymentIntent: { findMany: async () => [row] },
+  };
+  const client = { $transaction: async (work: (value: typeof tx) => unknown) => work(tx) };
+  const repository = new RlsPrismaImpoundPaymentRepository(client as unknown as import("@prisma/client").PrismaClient);
+  const service = new ImpoundPaymentService(
+    repository, undefined, undefined, undefined, ORGANIZATION_SCOPE_READER, { get: async () => ({}) },
+  );
+  const [historical] = await service.list({ tenantId, userId: randomUUID(), roles: ["manager"], permissions: [] }, processId);
+  assert.deepEqual(
+    { provider: historical?.provider, source: historical?.providerSource, account: historical?.account },
+    { provider: "stripe", source: "yard", account: { scope: "organization", connectionId: assignedId } },
+  );
+});
+
+test("T-F4A-09 consulta, cancelamento e estorno usam a credencial da conexão gravada", async (t) => {
+  const { randomBytes, randomUUID } = await import("node:crypto");
+  const { env } = await import("../src/config/env.js");
+  const { sealProviderCredential } = await import("../src/modules/provider-connections/provider-connections.vault.js");
+  const { composePatioRecovery, createRecordedPatioPaymentPortResolver } = await import("../src/modules/subscription-billing/outbox/channel.runtime.js");
+  const tenantId = randomUUID();
+  const assignedId = randomUUID();
+  const newDefaultId = randomUUID();
+  const intentId = randomUUID();
+  const externalReference = "patio:" + intentId;
+  const key = { key: randomBytes(32), version: 1 };
+  const token = randomBytes(32).toString("hex");
+  const previousGate = env.BILLING_PROVIDERS_ENABLED;
+  env.BILLING_PROVIDERS_ENABLED = true;
+  t.after(() => { env.BILLING_PROVIDERS_ENABLED = previousGate; });
+  const credentials = new Map([assignedId, newDefaultId].map(connectionId => {
+    const rowId = randomUUID();
+    const saved = sealProviderCredential(connectionId === assignedId ? token : randomBytes(32).toString("hex"), key, {
+      tenantId, connectionId, kind: "api_token", rowId,
+    });
+    return [connectionId, {
+      id: rowId, ciphertext: saved.ciphertext, iv: saved.iv,
+      auth_tag: saved.authTag, key_version: saved.keyVersion,
+    }] as const;
+  }));
+  const tx = {
+    $executeRaw: async () => undefined,
+    providerConnection: {
+      async findFirst({ where }: { where: { id?: string; is_default?: boolean; status?: { in: string[] } } }) {
+        if (where.id === assignedId && where.status?.in.includes("retired")) return { id: assignedId };
+        return where.is_default || where.id === newDefaultId ? { id: newDefaultId } : null;
+      },
+    },
+    providerConnectionCredential: {
+      async findFirst({ where }: { where: { connection_id: string } }) {
+        return credentials.get(where.connection_id) ?? null;
+      },
+    },
+  };
+  const prisma = { $transaction: async (work: (value: typeof tx) => unknown) => work(tx) };
+  const client = prisma as unknown as import("@prisma/client").PrismaClient;
+  const resolve = createRecordedPatioPaymentPortResolver(
+    client,
+    { current: () => key, previous: () => null },
+  );
+  const birth = { tenantId, provider: "stripe", account: { scope: "organization", connectionId: assignedId } } as const;
+  const calls: string[] = [];
+  t.mock.method(globalThis, "fetch", async (input: URL | string, init?: RequestInit) => {
+    assert.ok(new Headers(init?.headers).get("authorization") === "Bearer " + token, "Conta Stripe de origem esperada");
+    const endpoint = new URL(String(input)).pathname.split("/").slice(-2).join("/");
+    calls.push(init?.method + " " + endpoint);
+    if (endpoint.endsWith("/cancel")) return Response.json({ id: "pi_open", status: "canceled" });
+    if (endpoint.endsWith("/refunds")) {
+      return Response.json(init?.method === "POST"
+        ? { payment_intent: "pi_paid", status: "succeeded", amount: 35000, charge: { id: "ch_paid", amount_refunded: 35000 } }
+        : { data: [], has_more: false });
+    }
+    if (endpoint.endsWith("/events")) return Response.json({ data: [], has_more: false });
+    if (endpoint === "payment_intents/pi_paid") {
+      return Response.json({
+        id: "pi_paid", currency: "brl", status: "succeeded", amount_received: 35000,
+        metadata: { external_reference: externalReference },
+        latest_charge: { id: "ch_paid", amount_refunded: 0, disputed: false },
+      });
+    }
+    assert.equal(endpoint, "payment_intents/pi_open");
+    return Response.json({ id: "pi_open", status: "requires_payment_method" });
+  });
+
+  await t.test("consulta da cobrança", async () => {
+    const port = await resolve(birth);
+    assert.ok(port, "Conexão histórica disponível para consulta");
+    assert.equal((await port.getCharge("pi_open")).status, "pending");
+  });
+  await t.test("cancelamento da cobrança", async () => {
+    const port = await resolve(birth);
+    assert.ok(port, "Conexão histórica disponível para cancelamento");
+    assert.equal((await port.cancelCharge("pi_open")).status, "cancelled");
+  });
+  await t.test("estorno da cobrança", async () => {
+    const port = await resolve(birth);
+    assert.ok(port, "Conexão histórica disponível para estorno");
+    assert.equal((await port.refund("pi_paid")).status, "refunded");
+  });
+  await t.test("busca de eventos para conciliação", async () => {
+    const recovery = composePatioRecovery({
+      db: client,
+      events: { insertIfAbsent: async () => { throw new Error("A busca vazia não insere eventos"); } },
+      resolveReference: async reference => reference === externalReference ? { intentId, tenantId } : null,
+      resolvePort: payment => {
+        assert.deepEqual(payment, { intentId, tenantId });
+        return resolve(birth);
+      },
+    });
+    const through = new Date();
+    assert.ok(recovery);
+    const page = await recovery.listEvents({ externalReference, resourceId: "pi_paid", from: new Date(+through - 60000), through });
+    assert.deepEqual(page.events, []);
+  });
+  assert.deepEqual(calls, [
+    "GET payment_intents/pi_open", "POST pi_open/cancel",
+    "GET payment_intents/pi_paid", "GET v1/refunds", "POST v1/refunds",
+    "GET payment_intents/pi_paid", "GET v1/events",
+  ]);
+  assert.equal(await resolve({ ...birth, account: { scope: "organization", connectionId: randomUUID() } }), undefined);
+});

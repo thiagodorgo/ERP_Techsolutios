@@ -339,6 +339,7 @@ export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepositor
           payerName: input.payerName,
           payerDocument: input.payerDocument,
           provider: input.provider,
+          ...(input.providerSource && { providerSource: input.providerSource }),
           account: input.account,
           expiresAt: input.expiresAt,
           settledChargeIds: [],
