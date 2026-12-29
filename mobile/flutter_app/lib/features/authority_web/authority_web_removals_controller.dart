@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../core/network/connectivity_bridge.dart';
 import '../../core/network/connectivity_repository.dart';
+import '../authority/data/authority_photo_upload.dart';
 import '../authority/domain/authority_removal.dart';
 import '../authority/domain/authority_session.dart';
 import '../authority/state/authority_auth_notifier.dart';
@@ -78,11 +79,6 @@ class AuthorityWebRemovalsController extends AuthorityRemovalsController {
     void Function(int count)? onPhotosNotSaved,
     List<AuthorityRemovalPhotoInput> photos = const [],
   }) async {
-    // O navegador ainda não envia fotos: recusa em vez de perdê-las calado.
-    if (photos.isNotEmpty) {
-      state = state.copyWith(failure: AuthoritySendFailure.rejected);
-      return null;
-    }
     final session = _session;
     final generation = _generation;
     if (session == null ||
@@ -91,7 +87,15 @@ class AuthorityWebRemovalsController extends AuthorityRemovalsController {
         !_current(generation)) {
       return null;
     }
+    if (photos.length > 4) {
+      state = state.copyWith(failure: AuthoritySendFailure.rejected);
+      return null;
+    }
 
+    final captured = List<AuthorityRemovalPhotoInput>.of(
+      photos,
+      growable: false,
+    );
     final id = _sameDraft(draft) ? _lastId! : _uuid.v4();
     _lastDraft = draft;
     _lastId = id;
@@ -99,22 +103,31 @@ class AuthorityWebRemovalsController extends AuthorityRemovalsController {
     try {
       final repository = ref.read(authorityRepositoryProvider);
       final submission =
-          AuthorityWebOnlineSubmission<Map<String, Object?>, void>(
-            ref.read(connectivitySourceProvider),
-            (body) async {
-              if (_current(generation)) {
-                await repository.sendRemoval(session.token, body);
-              }
-            },
-          );
+          AuthorityWebOnlineSubmission<
+            Map<String, Object?>,
+            AuthorityRemovalReceipt?
+          >(ref.read(connectivitySourceProvider), (body) async {
+            if (!_current(generation)) return null;
+            return repository.sendRemoval(session.token, body);
+          });
       final result = await submission.submit({
         ...draft.toPayload(),
         'client_action_id': id,
       });
       if (!_current(generation)) return null;
-      if (result is SubmissionSent<void>) {
+      if (result case SubmissionSent<AuthorityRemovalReceipt?>(
+        value: final receipt?,
+      )) {
         _clearPendingSubmission();
         state = state.copyWith(clearFailure: true);
+        final stored = await _uploadPhotos(
+          session,
+          generation,
+          receipt.photoTargetRef,
+          captured,
+        );
+        if (!_current(generation)) return null;
+        onPhotosNotSaved?.call(captured.length - stored);
         return id;
       }
       state = state.copyWith(failure: AuthoritySendFailure.transient);
@@ -135,6 +148,45 @@ class AuthorityWebRemovalsController extends AuthorityRemovalsController {
       if (_submittingGeneration == generation) _submittingGeneration = null;
     }
     return null; // sem confirmação
+  }
+
+  /// Os anexos só vivem nesta tentativa explícita de envio.
+  Future<int> _uploadPhotos(
+    AuthoritySession session,
+    int generation,
+    String? target,
+    List<AuthorityRemovalPhotoInput> photos,
+  ) async {
+    if (photos.isEmpty || !session.canUploadPhotos || target == null) return 0;
+
+    final connectivity = ref.read(connectivitySourceProvider);
+    final repository = ref.read(authorityRepositoryProvider);
+    var stored = 0;
+    for (final photo in photos) {
+      if (!_current(generation)) break;
+      try {
+        if (await connectivity.fetchCurrent() != NetworkStatus.online ||
+            !_current(generation)) {
+          break;
+        }
+        final status = await repository.sendRemovalPhoto(
+          session.token,
+          target,
+          _uuid.v4(),
+          photo,
+        );
+        if (authorityPhotoStored(status)) stored++;
+      } on AuthoritySendError catch (error) {
+        if (error.failure == AuthoritySendFailure.sessionEnded &&
+            _current(generation)) {
+          await _expireSession();
+        }
+        if (error.failure != AuthoritySendFailure.rejected) break;
+      } catch (_) {
+        break;
+      }
+    }
+    return stored;
   }
 
   /// A web só envia pelo formulário. A lista não tem ações de fila para repetir.
