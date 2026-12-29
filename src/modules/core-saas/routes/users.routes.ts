@@ -358,7 +358,7 @@ export function createUsersRouter(
     handleAsyncRoute(async (request, response) => {
       const actor = requireTenantContext(request);
       const requestedId = readRouteParam(request.params.userId);
-      const target = await service.getUserForTenant(requestedId, actor.tenantId);
+      const target = await requireUserInTenant(service, requestedId, actor.tenantId);
       await assertSees(actor, target, requestedId); // USR-PATIO:liberacoes-le
       response.status(200).json({
         data: await service.listUserPermissionGrants(target.id, actor.tenantId),
