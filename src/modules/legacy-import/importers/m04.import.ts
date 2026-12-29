@@ -707,7 +707,13 @@ function projectM04Row(
   table: string,
   source: M04SourceRow,
 ): { issues: readonly LegacyImportIssueDraft[]; missingReferences: readonly string[]; amount: string | null } {
-  const read = readLegacyM04Columns(plan, table, source.row);
+  // O catálogo aceita fn_id inteiro seguro. Valide a mesma representação textual
+  // que o arquivo privado conserva, sem normalizar zeros de chaves textuais.
+  const id = source.row.fn_id;
+  const row = table === "financeiras" && typeof id === "number" && Number.isSafeInteger(id)
+    ? { ...source.row, fn_id: String(id) }
+    : source.row;
+  const read = readLegacyM04Columns(plan, table, row);
   const motives: string[] = [];
   let amount: string | null = null;
   if (read.kind === "hold") {
