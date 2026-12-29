@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -33,7 +34,65 @@ Future<List<SyncAction>> _fotosNoAparelho(Cofre cofre) async => [
     if (a.type == kAuthorityRemovalPhotoActionType) a,
 ];
 
+class _CofreComFalhaNaPrimeiraFoto extends InMemoryEvidenceBlobStore {
+  int tentativas = 0;
+
+  @override
+  Future<String> save(Uint8List bytes, {required String contentType}) async {
+    if (++tentativas == 1) throw const FileSystemException('Falha no blob');
+    return super.save(bytes, contentType: contentType);
+  }
+}
+
 void main() {
+  testWidgets('T-B2-03 · falha só no blob avisa e preserva o envio do pedido', (
+    t,
+  ) async {
+    fixarTela(t, const Size(390, 1600));
+    final servidor = Servidor()..offline = true;
+    final cofre = Cofre();
+    await t.pumpWidget(
+      appAutoridade(
+        tela: const AuthorityRequestRemovalScreen(),
+        servidor: servidor,
+        cofre: cofre,
+        blobs: _CofreComFalhaNaPrimeiraFoto(),
+        offline: true,
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.enterText(find.byKey(const Key('authority-plate')), 'ABC1D23');
+    await _foto(t);
+    await _foto(t);
+    await _toca(t, find.widgetWithText(PsPrimaryButton, 'Pedir remoção'));
+
+    final fila = await cofre.loadQueue();
+    final pedidos = fila.where((a) => a.type == kAuthorityRemovalActionType);
+    expect(pedidos, hasLength(1), reason: 'o pedido deve ficar na fila');
+    final pedido = pedidos.single;
+    expect(pedido.payload['plate'], 'ABC1D23');
+    expect(
+      (await _fotosNoAparelho(cofre)).single.payload['parent_action_id'],
+      pedido.clientActionId,
+    );
+    expect(find.text('1 foto não foi incluída no pedido.'), findsOneWidget);
+    expect(
+      find.text('1 foto guardada no aparelho, ainda para enviar.'),
+      findsOneWidget,
+    );
+
+    servidor.offline = false;
+    final container = ProviderScope.containerOf(
+      t.element(find.byType(AuthorityRequestRemovalScreen)),
+    );
+    await container.read(authorityRemovalsProvider.notifier).sync();
+    await t.pumpAndSettle();
+    expect(servidor.recibos.single['client_action_id'], pedido.clientActionId);
+    expect(servidor.fotos, hasLength(1));
+    expect(find.text('Pedido enviado'), findsOneWidget);
+    expect(find.text('1 foto enviada.'), findsOneWidget);
+  });
+
   testWidgets(
     'T-B2-03 sem internet, o pedido guarda a foto no aparelho e envia uma vez',
     (t) async {

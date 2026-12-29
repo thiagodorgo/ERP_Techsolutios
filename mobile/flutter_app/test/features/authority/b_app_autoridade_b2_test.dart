@@ -517,7 +517,7 @@ void main() {
   );
 
   test(
-    'C-63: submit grava antes da chave, respeita o teto e devolve null se falhar',
+    'C-63: submit grava antes da chave, respeita o teto e distingue falha da fila e da foto',
     () async {
       final server = _Server()..parentOffline = true;
       final store = _FailingQueueStore();
@@ -538,11 +538,6 @@ void main() {
       expect(blobs.saved, 0);
 
       final capture = _capture();
-      blobs.failSave = true;
-      expect(await controller.submit(_draft, photos: [capture]), isNull);
-      expect(await store.loadQueue(), isEmpty);
-
-      blobs.failSave = false;
       store.fail = (actions) => actions.isNotEmpty;
       expect(await controller.submit(_draft, photos: [capture]), isNull);
       expect(await store.loadQueue(), isEmpty);
@@ -565,6 +560,23 @@ void main() {
         expect(await blobs.load(_blob(entry)), [index + 1, 2, 3]);
       }
       expect(container.read(authorityRemovalsProvider).items, hasLength(1));
+
+      blobs.failSave = true;
+      int? photosNotSaved;
+      final withoutPhoto = await controller.submit(
+        _draft,
+        photos: [capture],
+        onPhotosNotSaved: (count) => photosNotSaved = count,
+      );
+      expect(withoutPhoto, isNotNull);
+      expect(photosNotSaved, 1);
+      expect(
+        (await store.loadQueue())
+            .singleWhere((action) => action.clientActionId == withoutPhoto)
+            .type,
+        kAuthorityRemovalActionType,
+      );
+      expect(await _photoEntries(store), hasLength(4));
       await controller.sync();
     },
   );
