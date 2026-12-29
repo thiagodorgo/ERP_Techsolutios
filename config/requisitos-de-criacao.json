@@ -2118,7 +2118,7 @@
       "conferidoEm": { "arquivo": "src/modules/provider-connections/provider-store.ts", "funcao": "rotateWebhookKey" },
       "tela": null, "teste": "tests/b-prov-f4c-webhook-db.test.ts",
       "rotas": ["POST /api/v1/provider-connections/:connectionId/webhook-key"], "falta": null,
-      "motivo": "Gera uma chave para uma conexão de pagamento Stripe existente e ativa sob a organização autenticada."
+      "motivo": "Gera uma chave para uma conexão de pagamento Stripe existente e não aposentada sob a organização autenticada."
     },
     "providerWebhookEvent": {
       "classe": "INTERNO",

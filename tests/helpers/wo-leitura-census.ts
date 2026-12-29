@@ -44,7 +44,7 @@ export const CANARIOS = [
   "DESCANX", // descrição
   "ENDCANX", // endereço
   "SENHAX77", // access_code
-  "PLACANX1", // placa
+  "CAN1A23", // placa
   "COMCANX", // comentário
   "MOTCANX", // motivo da aprovação
   "ITEMCANX", // item financeiro
@@ -270,6 +270,16 @@ export async function semear(http: Http, h: Cabecalhos, u: Usuarios, opcoes: { r
   ).data;
   exigir(await http("POST", `/api/v1/tenant/checklists/${tpl.id}/publish`, G, { expectedUpdatedAt: tpl.updatedAt, applicability: regraSemEfeito() }), 200, "publicar");
   const componentId = tpl.components[0].id as string;
+  const tenantId = G["x-tenant-id"];
+  let yardId: string | undefined;
+  if (tenantId) {
+    const { createMemoryYardService } = await import("../../src/modules/yard/yard.service.js");
+    const { criarPatioComFilial } = await import("./yard-branch-memory-seed.js");
+    const yard = await criarPatioComFilial(createMemoryYardService(), {
+      tenantId, userId: u.gestor, roles: ["tenant_admin"], permissions: [],
+    }, { name: "Pátio do censo", address: "Rua Sintética, 1" });
+    yardId = yard.id;
+  }
   const os1 = exigir(
     await http("POST", "/api/v1/work-orders", G, {
       title: "TITCANX",
@@ -279,7 +289,8 @@ export async function semear(http: Http, h: Cabecalhos, u: Usuarios, opcoes: { r
       serviceLatitude: -23.5123456,
       serviceLongitude: -46.6123456,
       priority: "urgent",
-      serviceDetails: { access_code: "SENHAX77", plate: "PLACANX1" },
+      serviceDetails: { is_vehicle: true, access_code: "SENHAX77", plate: "CAN1A23" },
+      ...(yardId && { yard_id: yardId }),
       checklistId: tpl.id,
     }),
     201,
