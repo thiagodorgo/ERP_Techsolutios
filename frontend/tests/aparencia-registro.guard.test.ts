@@ -15,8 +15,7 @@ import { APPEARANCE_SCREENS } from "../src/modules/appearance/appearance.registr
 //   (iii) os rótulos do registro são IGUAIS aos do seletor da referência aprovada (`>A · …<` no HTML de `screen-refs/`).
 // Tela registrada sem referência no mapa abaixo reprova (é tela que entrou no menu sem as 3 aprovadas).
 //
-// Exceções NOMINAIS (registradas, não silenciosas):
-//   - `patios`, opção A: o registro diz "Padrão" e a referência "Padrão fiel" (P-APAR-PATIOS-ROTULO-A, pergunta Q-APAR-1);
+// Sem exceção nominal de rótulo hoje (a de Pátios saiu com o desenho único).
 // O editor de modelo de checklist (B-SAN3-22) desenha as 3 aparências por ramos dentro da própria página; a Emenda 1 do
 // orquestrador ao plano B-APAR-3 (A9) autorizou UMA linha na raiz dele, `data-aparencia={appearance}`, e o guard não ganha
 // exceção: uma raiz `data-aparencia={appearance}` no arquivo que lê `useScreenAppearance` vale pelas 3 letras, porque o
@@ -30,7 +29,6 @@ const APPEARANCE_MODULE = join(SRC, "modules", "appearance");
 /** Tela → referência aprovada das 3 opções. */
 export const SCREEN_REFERENCES: Readonly<Record<string, string>> = {
   "credenciais-autoridade": "credenciais-autoridade-3opcoes.reference.html",
-  patios: "patios-3opcoes.reference.html",
   "checklist-editor": "checklist-editor-estados-3opcoes.reference.html",
   financeiro: "financeiro-baixa-conta-conciliacao-3opcoes.reference.html",
   "ordens-de-servico": "ordens-de-servico-3opcoes.reference.html",
@@ -57,7 +55,7 @@ export const SCREEN_REFERENCES: Readonly<Record<string, string>> = {
   "ordens-judiciais": "outros-destinos-ordens-judiciais-3opcoes.reference.html",
 };
 
-const LABEL_EXCEPTIONS: ReadonlySet<string> = new Set(["patios:A"]);
+const LABEL_EXCEPTIONS: ReadonlySet<string> = new Set<string>();
 
 function sourceFiles(dir: string, acc: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
@@ -179,10 +177,3 @@ for (const screen of APPEARANCE_SCREENS) {
   });
 }
 
-test("a exceção nominal de rótulo continua sendo exceção (se a referência e o registro se igualarem, ela sai)", () => {
-  const patios = APPEARANCE_SCREENS.find((screen) => screen.key === "patios");
-  assert.ok(patios, "pátios está no registro");
-  const labels = referenceLabels(SCREEN_REFERENCES.patios);
-  const optionA = patios.options.find((option) => option.value === "A");
-  assert.notEqual(optionA?.label, labels.A, "P-APAR-PATIOS-ROTULO-A resolvida: tire a exceção nominal deste guard");
-});

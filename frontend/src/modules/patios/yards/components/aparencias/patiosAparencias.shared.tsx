@@ -248,7 +248,7 @@ export function rowKeyToggle(event: { key: string; preventDefault: () => void },
   }
 }
 
-export type YardRowSortKey = "name" | "occupancy" | "active";
+export type YardRowSortKey = "name" | "address" | "timezone" | "occupancy" | "active";
 export type YardRowSort = { readonly key: YardRowSortKey; readonly dir: "asc" | "desc" };
 
 function normalize(value: string): string {
@@ -262,6 +262,8 @@ function normalize(value: string): string {
 function compareRows(a: YardRow, b: YardRow, key: YardRowSortKey): number {
   if (key === "occupancy") return (a.pct ?? -1) - (b.pct ?? -1);
   if (key === "active") return Number(b.yard.active) - Number(a.yard.active);
+  if (key === "address") return a.yard.address.localeCompare(b.yard.address, "pt-BR");
+  if (key === "timezone") return timezoneLabel(a.yard.timezone).localeCompare(timezoneLabel(b.yard.timezone), "pt-BR");
   return a.yard.name.localeCompare(b.yard.name, "pt-BR");
 }
 

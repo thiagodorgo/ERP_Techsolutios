@@ -24,16 +24,6 @@ export type AppearanceScreen = {
 };
 
 export const APPEARANCE_SCREENS: readonly AppearanceScreen[] = [
-  // B-CONFIGURACOES-USUARIO (F7): Credenciais da autoridade saiu daqui. Os três desenhos dela eram a mesma tela; ficou uma.
-  {
-    key: "patios",
-    label: "Pátios",
-    options: [
-      { value: "A", label: "Padrão" },
-      { value: "B", label: "Analítica" },
-      { value: "C", label: "Mesa de pátio" },
-    ],
-  },
   // B-LEG-M11-06 — referência aprovada `usuarios-3opcoes.reference.html`.
   {
     key: "usuarios",
@@ -271,4 +261,5 @@ export function appearanceScreensFor(scope: AppearanceScope): readonly Appearanc
 export const READY_SCREENS: Readonly<Record<string, Appearance>> = Object.freeze({
   "estoque": "A",
   "notificacoes-ar": "A",
+  "patios": "B",
 });

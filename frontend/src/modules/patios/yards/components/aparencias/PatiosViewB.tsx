@@ -1,8 +1,10 @@
-import { AlertTriangle, ArrowRight, Ban, ChevronDown, Gauge, MapPin, Pencil, PowerOff, Truck, Unlock } from "lucide-react";
+import { AlertTriangle, ArrowRight, Ban, ChevronDown, Gauge, MapPin, Pencil, Plus, PowerOff, Truck, Unlock } from "lucide-react";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { KpiStatCard, PageHeader, StatusPill, TablePager } from "../../../../../components/patterns";
+import { Select } from "../../../../../components/ui";
+import { SingleDesignNotice } from "../../../../appearance";
 import type { PatiosDashboardSummary } from "../../../dashboard/dashboard.types";
 import { getYardActiveLabel } from "../../yards.adapter";
 import {
@@ -20,6 +22,7 @@ import {
   occupancyBandTag,
   occupancyTone,
   rowKeyToggle,
+  shouldShowInvite,
   sortLabel,
   timezoneLabel,
   useYardRowList,
@@ -27,6 +30,7 @@ import {
   type OccupancyBand,
   type PatiosViewProps,
   type YardRow,
+  type YardRowSortKey,
 } from "./patiosAparencias.shared";
 import { YardSpotMiniMap } from "./YardSpotBoard";
 
@@ -62,6 +66,15 @@ const TARGET_LABEL: Readonly<Record<Target, string>> = {
   bloqueadas: "Com vagas bloqueadas",
   "sem-dado-fiscal": "Pátios sem dado fiscal",
 };
+
+// F7: a ordenação por endereço e fuso veio da antiga aparência A (a tabela desta não tem essas colunas).
+const SORT_OPTIONS: readonly { value: YardRowSortKey; label: string }[] = [
+  { value: "name", label: "Nome" },
+  { value: "address", label: "Endereço" },
+  { value: "timezone", label: "Fuso horário" },
+  { value: "occupancy", label: "Ocupação" },
+  { value: "active", label: "Situação" },
+];
 
 function applyTab(rows: readonly YardRow[], tab: BandTab): YardRow[] {
   if (tab === "todos") return [...rows];
@@ -117,6 +130,9 @@ export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, mis
   };
   const fiscalValue = missingFiscalError ? "—" : kpis.semDadoFiscal;
   const fiscalOnly = missingOnly && missingFiscalError;
+  const custodia = summary?.processesByPhase?.CUSTODY ?? null;
+  const hasActiveFilters = Boolean(list.search) || effectiveTab !== "todos" || target !== null || missingOnly || completingOn;
+  const showInvite = shouldShowInvite({ canCreate, loading, error, serverTotal, hasActiveFilters });
 
   return (
     <div style={{ color: "var(--text-strong)" }} data-aparencia="B">
@@ -126,6 +142,8 @@ export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, mis
         subtitle="Locais de guarda da organização — ocupação da rede, pátios sob pressão e o que está em cada vaga, sem sair da lista."
         actions={<PatiosHeaderActions search={list.search} onSearch={list.setSearch} canCreate={canCreate} onCreate={onCreate} />}
       />
+
+      <SingleDesignNotice screenKey="patios" />
 
       {error ? (
         <div role="alert" className="pat-banner pat-banner--warning">
@@ -180,10 +198,14 @@ export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, mis
               icon={Truck}
               iconColor="var(--tela-ceu)"
               iconBg="var(--tela-ceu-fundo)"
-              value={kpis.capacidadePrevista}
-              label="Capacidade prevista"
-              hint={`referência informada no cadastro${windowNote}`}
-              tag={{ label: summaryDenied ? "sem acesso à custódia" : "cadastro", bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-2)" }}
+              value={custodia ?? kpis.capacidadePrevista}
+              label={custodia !== null ? "Veículos em custódia" : "Capacidade prevista"}
+              hint={custodia !== null ? "sob responsabilidade da organização" : `referência informada no cadastro${windowNote}`}
+              tag={
+                custodia !== null
+                  ? { label: "em guarda", bg: "var(--tela-ok-fundo-2)", fg: "var(--tela-ok)" }
+                  : { label: summaryDenied ? "sem acesso à custódia" : "cadastro", bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-2)" }
+              }
             />
             <KpiStatCard
               icon={Gauge}
@@ -250,6 +272,21 @@ export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, mis
               </button>
             ))}
           </div>
+          <Select
+            id="patios-ordenar"
+            label="Ordenar por"
+            value={list.sort.key}
+            onChange={(event) => {
+              const key = event.target.value as YardRowSortKey;
+              list.setSort({ key, dir: key === "occupancy" ? "desc" : "asc" });
+            }}
+          >
+            {SORT_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </Select>
           <span className="pat-table__count">
             {loading && items.length === 0 ? (
               <span className="pat-skel" style={{ display: "inline-block", width: 110, height: 12 }} aria-hidden="true" />
@@ -442,6 +479,22 @@ export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, mis
           />
         ) : null}
       </div>
+
+      {/* Convite (F7, veio da antiga A): só com 1 pátio real no servidor, sem filtro e para quem pode criar. */}
+      {showInvite ? (
+        <div className="pat-invite">
+          <span className="pat-invite__icon" aria-hidden="true">
+            <MapPin size={20} />
+          </span>
+          <div className="pat-invite__body">
+            <strong>Sua organização tem apenas 1 pátio cadastrado</strong>
+            <p>Cadastre os demais locais de guarda para distribuir a custódia e acompanhar a ocupação por unidade.</p>
+          </div>
+          <button type="button" className="pat-btn pat-btn--primary" onClick={onCreate}>
+            <Plus size={14} aria-hidden="true" /> Novo pátio
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -690,7 +743,7 @@ function PhasePanel({ summary, rows }: { readonly summary: PatiosDashboardSummar
     <div className="pat-an-card">
       <div className="pat-an-card__title">
         <span>Processos por fase</span>
-        <small>{`${total} veículos nos pátios`}</small>
+        <small>{`${summary.processesByPhase.CUSTODY ?? 0} em custódia · ${total} veículos nos pátios`}</small>
       </div>
       <div className="pat-fase-bar" role="img" aria-label={phases.map((phase) => `${phase.label}: ${phase.value}`).join(", ")}>
         {total > 0

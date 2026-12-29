@@ -201,8 +201,8 @@ test("cada recusa do servidor vira frase no campo certo", async () => {
   }
 });
 
-test("a lista tem o filtro Falta completar, com chip que sai num clique, nas três aparências", async () => {
-  for (const appearance of ["A", "B", "C"]) {
+test("a lista tem o filtro Falta completar, com chip que sai num clique, com o desenho único", async () => {
+  for (const appearance of ["B"]) {
     const view = await mount(h(PatiosPage), ["yard:read"], appearance);
     const root = view.container;
     const shown = all(root, (el) => el.getAttribute("data-aparencia") !== null).map((el) => el.getAttribute("data-aparencia"));
