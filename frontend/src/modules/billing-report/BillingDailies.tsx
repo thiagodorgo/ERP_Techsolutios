@@ -180,4 +180,3 @@ function cellText(row: BillingItem, key: string, list: BillingReport): string {
     default: return formatMoney(row.amount, list.currency);
   }
 }
-
