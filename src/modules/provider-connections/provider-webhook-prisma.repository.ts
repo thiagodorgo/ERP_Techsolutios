@@ -51,7 +51,7 @@ export function createProviderWebhookRepository(
           authTag: Buffer.from(credential.auth_tag),
           keyVersion: credential.key_version,
         }, key, { tenantId, connectionId, kind, rowId: credential.id });
-        const event = verifyStripeConnectionWebhook(raw, signature, secret, connection.environment, new Date());
+        const event = verifyStripeConnectionWebhook(raw, signature, secret.reveal(), connection.environment, new Date());
         if (!event) return 401;
 
         const intentId = uuidReference.exec(event.externalReference ?? "")?.[1];
@@ -60,7 +60,12 @@ export function createProviderWebhookRepository(
           select: { tenant_id: true, intent_id: true, payment_connection_id: true, provider: true },
         }) : null;
         if (ref && ref.tenant_id !== tenantId) logger.warn("provider_webhook_foreign_reference");
-        const intent = ref?.tenant_id === tenantId ? ref : undefined;
+        const matchingRef = ref?.tenant_id === tenantId ? ref : undefined;
+        const matchingIntent = matchingRef ? await tx.impoundPaymentIntent.findFirst({
+          where: { tenant_id: tenantId, id: matchingRef.intent_id },
+          select: { id: true },
+        }) : null;
+        const intent = matchingIntent ? matchingRef : undefined;
         const crossConnection = intent !== undefined &&
           (intent.payment_connection_id !== connectionId || intent.provider !== "stripe");
 
