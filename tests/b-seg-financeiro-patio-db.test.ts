@@ -1089,6 +1089,8 @@ if (!connectionString) {
     "GET /api/v1/payouts": listProbe("/payouts", otherPayout),
     "GET /api/v1/payouts/summary": listProbe("/payouts/summary", otherPayout),
     "GET /api/v1/payouts/:payoutId": byId("GET", (id) => `/payouts/${id}`, otherPayout),
+    "GET /api/v1/payouts/reconciliation/:intentId": byId("GET", (id) => `/payouts/reconciliation/${id}`, async (w) =>
+      (await admin.payoutCharge.findUniqueOrThrow({ where: { id: await otherPayout(w) } })).intent_id),
     "GET /api/v1/financial-title-settlement-batches": async (w) => {
       const missing = await call(w.only1, "GET", batchesRoute);
       const batchId = await seedBatch(w);

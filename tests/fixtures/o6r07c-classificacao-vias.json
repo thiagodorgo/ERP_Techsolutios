@@ -1191,6 +1191,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/legacy-archive/payouts": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/legacy-archive/payouts/:groupId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/legacy-archive/processes/:processId/inspections": {
   "classe": "LEITURA",
   "n": 1
@@ -1484,6 +1492,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/payouts/:payoutId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/payouts/reconciliation/:intentId": {
   "classe": "LEITURA",
   "n": 1
  },
