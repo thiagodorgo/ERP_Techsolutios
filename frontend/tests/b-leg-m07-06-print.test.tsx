@@ -1,3 +1,4 @@
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
@@ -85,6 +86,8 @@ const pdfOk = () => new Response(PDF, { status: 200, headers: { "content-type": 
 
 function installFetch() {
   globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const menuResponse = fixtureMenuResponse(input);
+    if (menuResponse) return menuResponse;
     const url = String(input).replace(/^.*\/api\/v1/, "");
     calls.push(url);
     const { pathname } = new URL(`http://x${url}`);

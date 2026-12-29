@@ -1,3 +1,4 @@
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -35,6 +36,8 @@ const paths: string[] = [];
 let vehicles: Reply = () => page([]);
 
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  const menuResponse = fixtureMenuResponse(input, init?.method);
+  if (menuResponse) return menuResponse;
   const url = new URL(String(input).replace(/^.*\/api\/v1/, ""), "http://localhost");
   paths.push(url.pathname);
   if (url.pathname === "/yards") return page([{ id: "patio-1", name: "Pátio Central", active: true }]);

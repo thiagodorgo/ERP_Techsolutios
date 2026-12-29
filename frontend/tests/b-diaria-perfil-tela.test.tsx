@@ -1,3 +1,4 @@
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
@@ -68,6 +69,8 @@ let options: Json[] | "erro" = [DAILY];
 let writes: { method: string; path: string; body: Json }[] = [];
 let onWrite: (path: string, sent: Json) => Response = () => refusal(500, "x");
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  const menuResponse = fixtureMenuResponse(input, init?.method);
+  if (menuResponse) return menuResponse;
   const url = new URL(String(input).replace(/^.*\/api\/v1/, ""), "http://x");
   const path = url.pathname;
   if (init?.method && init.method !== "GET") {

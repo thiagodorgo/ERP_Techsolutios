@@ -1,3 +1,4 @@
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -27,6 +28,8 @@ const account = (id: string, name: string, isActive = true) => ({ id, name, kind
 const page = (items: unknown[]) => ({ items, pagination: { limit: 100, offset: 0, total: items.length } });
 
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  const menuResponse = fixtureMenuResponse(input, init?.method);
+  if (menuResponse) return menuResponse;
   const url = new URL(String(input).replace(/^.*\/api\/v1/, ""), "http://x");
   const method = init?.method ?? "GET";
   calls.push({ method, path: url.pathname, search: url.search, body: init?.body ? JSON.parse(String(init.body)) : null });

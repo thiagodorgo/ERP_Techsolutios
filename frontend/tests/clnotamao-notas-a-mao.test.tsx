@@ -1,3 +1,4 @@
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
@@ -74,6 +75,8 @@ function register(call: Call): Note {
   return created;
 }
 globalThis.fetch = (async (input: unknown, init: RequestInit = {}) => {
+  const menuResponse = fixtureMenuResponse(input, init?.method);
+  if (menuResponse) return menuResponse;
   const url = new URL(String(input instanceof Request ? input.url : input), "http://localhost");
   const body = init.body instanceof FormData ? Object.fromEntries(init.body.entries()) : typeof init.body === "string" ? JSON.parse(init.body) : {};
   const call: Call = { method: init.method ?? "GET", path: url.pathname.replace(/^.*\/api\/v1/, ""), body };

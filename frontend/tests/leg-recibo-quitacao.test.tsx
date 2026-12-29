@@ -1,3 +1,4 @@
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 // B-LEG-M03-04c — o recibo de quitação: cartão no painel, janela e folha impressa. Painel REAL com os provedores; só o fetch
 // é dublê, no contrato de charge.dto.ts. Dados fictícios.
 import assert from "node:assert/strict";
@@ -68,6 +69,8 @@ type Server = { list: unknown; listStatus: number; receipt: unknown; receiptStat
 function serve(options: Partial<Server> = {}): Server {
   const server: Server = { list: [], listStatus: 200, receipt: V2, receiptStatus: 200, logoStatus: 200, release: RELEASE, calls: [], ...options };
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const menuResponse = fixtureMenuResponse(input, init?.method);
+    if (menuResponse) return menuResponse;
     const path = String(input).replace(/^.*\/api\/v1/, "").split("?")[0];
     server.calls.push(`${init?.method ?? "GET"} ${path}`);
     if (path.endsWith("/settlement-receipts")) return server.listStatus === 200 ? json(200, { data: server.list }) : refuse(server.listStatus, "x");

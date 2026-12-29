@@ -1,3 +1,4 @@
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 // B-LEG-M03-08c — T-10: estornar a quitação pela janela do recibo. Painel REAL com os provedores; só o fetch é dublê, no
 // contrato de charge.controller.ts (`POST …/settlement-receipt/:id/reverse`). Dados fictícios.
 import assert from "node:assert/strict";
@@ -63,6 +64,8 @@ function serve(options: Partial<Server> = {}): Server {
     ...options,
   };
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const menuResponse = fixtureMenuResponse(input, init?.method);
+    if (menuResponse) return menuResponse;
     const path = String(input).replace(/^.*\/api\/v1/, "").split("?")[0];
     server.calls.push(`${init?.method ?? "GET"} ${path}`);
     if (path.endsWith("/reverse")) {

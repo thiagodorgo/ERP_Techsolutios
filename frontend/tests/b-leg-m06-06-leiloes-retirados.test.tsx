@@ -1,3 +1,4 @@
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
@@ -98,6 +99,8 @@ const countsAsked = () => queries.filter((params) => params.get("limit") === "1"
 function installFetch() {
   queries = [];
   globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const menuResponse = fixtureMenuResponse(input);
+    if (menuResponse) return menuResponse;
     const url = String(input).replace(/^.*\/api\/v1/, "");
     if (url.startsWith("/auction-pickups?")) {
       const params = new URL(url, "http://x").searchParams;

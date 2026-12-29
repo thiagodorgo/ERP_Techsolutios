@@ -1,3 +1,4 @@
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
@@ -77,6 +78,8 @@ let settles: Reply[] = [];
 let calls: string[] = [];
 
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  const menuResponse = fixtureMenuResponse(input, init?.method);
+  if (menuResponse) return menuResponse;
   const method = init?.method ?? "GET";
   const path = new URL(String(input).replace(/^.*\/api\/v1/, ""), "http://x").pathname;
   calls.push(`${method} ${path}`);

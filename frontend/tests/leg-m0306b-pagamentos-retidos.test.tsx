@@ -1,3 +1,4 @@
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 // B-LEG-M03-06b (tela) — aba "Pagamentos pela internet" de Liberações e o gesto de aplicar o valor retido. Página REAL com os
 // provedores; só o fetch é dublê, no contrato de impound-payment.controller.ts e de charge.controller.ts. Dados fictícios.
 import assert from "node:assert/strict";
@@ -62,6 +63,8 @@ function serve(options: Partial<Server> = {}): Server {
     ...options,
   };
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const menuResponse = fixtureMenuResponse(input, init?.method);
+    if (menuResponse) return menuResponse;
     const path = String(input).replace(/^.*\/api\/v1/, "");
     server.calls.push(`${init?.method ?? "GET"} ${path}`);
     if (path.startsWith("/impound-payments/held")) return server.list();

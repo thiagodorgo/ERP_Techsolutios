@@ -1,3 +1,4 @@
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
@@ -99,6 +100,8 @@ const sent = () => calls.filter((call) => call.method === "POST" && call.path.en
 const previewReads = () => calls.filter((call) => call.path.endsWith("/settlement-preview")).length;
 
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  const menuResponse = fixtureMenuResponse(input, init?.method);
+  if (menuResponse) return menuResponse;
   const method = init?.method ?? "GET";
   const path = new URL(String(input).replace(/^.*\/api\/v1/, ""), "http://x").pathname;
   calls.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : null });
