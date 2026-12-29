@@ -372,7 +372,13 @@ function extrairRetrato(root: string): Retrato {
       caminho = strLit(args[0]);
       comps = args.slice(1);
     } else if (args.length >= 2 && isPathConst(args[0])) {
-      caminho = resolveConst(app, args[0]) ?? "?" + args[0];
+      const nome = args[0];
+      const webhookFonte = "src/modules/provider-connections/provider-webhook.routes.ts";
+      const webhookImportado = nome === "PROVIDER_WEBHOOK_MOUNT_PATH"
+        && /import\s*\{[^}]*PROVIDER_WEBHOOK_MOUNT_PATH[^}]*\}\s*from\s*"\.\/modules\/provider-connections\/provider-webhook\.routes\.js"/.test(app);
+      caminho = resolveConst(app, nome)
+        ?? (webhookImportado ? resolveConst(rd(webhookFonte), nome) : undefined)
+        ?? "?" + nome;
       comps = args.slice(1);
     }
     const alcanca = caminho === undefined || caminho.startsWith("?") || reachesPrefix(caminho, INVOICE_PATH);
