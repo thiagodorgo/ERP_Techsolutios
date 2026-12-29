@@ -1246,6 +1246,19 @@ Fontes: `customers/`, `vehicles/`, `suppliers/`, `service-catalog/`, `price-tabl
 
 ### 3.9 Frota
 
+Conferência de despesas antigas de frota (B-FROTA-INTERLIGADA).
+
+| Rotas | Permissões comuns a GET e POST |
+|---|---|
+| `GET` e `POST /api/v1/fines/payable-review` | `fines:read` + `screen:fleet.fines` |
+| `GET` e `POST /api/v1/fuel-logs/payable-review` | `fuel_logs:read` + `screen:fleet.fuel` |
+| `GET` e `POST /api/v1/maintenance-orders/payable-review` | `maintenance_orders:read` + `screen:fleet.maintenance` |
+
+As seis rotas exigem Financeiro habilitado e alcance de organização inteira. GET lista os custos pendentes com `limit` e `offset` e devolve `{data:{items,nextOffset}}`. POST também exige `financial_titles:create` e recebe `{items}` com 1 a 100 itens distintos, mantidos exatamente como na conferência. O retorno é `{data:[{id,titleId}]}`. Alteração do custo ou divergência do título já vinculado retorna 409.
+
+`POST /api/v1/expense-reports/:reportId/manager-approval` exige `expense_report:read` e `expense_report:approve_manager`. Só aprova relatório enviado de outra pessoa que o gestor pode administrar. Repetição da aprovação devolve o mesmo relatório em `data`. Fora do alcance recebe 404, aprovação própria recebe 403 e outro estado recebe 409.
+
+
 Fontes: `fuel-logs/`, `maintenance-orders/`, `fines/`, `insurance-policies/`, `damages/`.
 
 Em `GET /financial-titles`, o filtro opcional `source_group=fleet` seleciona as origens `fuel_log`, `maintenance_order`, `fine` e `insurance_policy`. Combina-se com os outros filtros e com `view`, antes da paginação e dos totais. Um grupo textual desconhecido devolve recorte vazio.
