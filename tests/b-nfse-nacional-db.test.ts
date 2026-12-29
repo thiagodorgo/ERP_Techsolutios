@@ -977,14 +977,28 @@ test("T-NAC-08 servidor [CA-02/CA-03/CA-08] recupera DPS, consulta, imprime, can
     assert.equal((await issue()).id, document.id);
     assert.deepEqual(fake.recorded, []);
 
+    // T-04f: a nota ainda sem emissão entra em Todos e Em Processamento.
+    const documentsUrl = apiUrl + "/fiscal/documents";
+    async function assertPendingInFiscalList() {
+      for (const query of ["", "?status=PROCESSING"]) {
+        const list = await readData(documentsUrl + query);
+        assert.deepEqual(list.items.map(({ id, status }: { id: string; status: string }) => [id, status]),
+          [[document.id, "PROCESSING"]]);
+        assert.equal(list.pagination.totalItems, 1);
+        assert.equal(list.summary.byStatus.PROCESSING, 1);
+        assert.equal(list.total_amount_cents, 1001);
+      }
+    }
+    await assertPendingInFiscalList();
+
     const lookupAt = new Date(document.createdAt.getTime() + 120_000);
     assert.deepEqual(await service.dispatchNextPending(tenantId, { now: document.createdAt, providerCode: "NATIONAL" }),
       { documentId: document.id, outcome: "unknown" });
+    await assertPendingInFiscalList();
     assert.deepEqual(await service.resolveStalledDispatch(tenantId, { now: lookupAt, providerCode: "NATIONAL" }),
       { documentId: document.id, outcome: "confirmed" });
     assert.equal((await repository.findById(tenantId, document.id))?.accessKey, accessKey);
 
-    const documentsUrl = apiUrl + "/fiscal/documents";
     const documentUrl = documentsUrl + "/" + document.id;
     async function assertDanfse(text: string) {
       const response = await fetch(documentUrl + "/print");
