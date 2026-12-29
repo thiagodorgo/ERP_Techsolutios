@@ -26,6 +26,7 @@ function checklist(batchId: string, cutoverReceiptSha256 = DIGEST): LegacyCloseo
     cutoverReceiptSha256,
     openedAt: "2027-01-05T00:00:00.000Z",
     businessDayReceipts: ["2027-01-06", "2027-01-07", "2027-01-08", "2027-01-09", "2027-01-12"].map((businessDayUtc) => ({
+      approvedHead: "b".repeat(40), cutoverReceiptSha256,
       businessDayUtc, domains: { ...domain },
     })),
     finalConfirmations: (["group_admin", "operations_lead", "finance_lead"] as const).map((role) => ({
@@ -60,12 +61,17 @@ async function seedBatch(
     openIssue?: boolean;
     reconciliation?: "ready" | "blocked";
   },
-): Promise<void> {
+): Promise<string> {
+  const actorId = randomUUID();
   const counters = opts.counters ?? { read: 10, written: 5, held: 3, skipped: 2 };
   await withTenantRls(db, opts.tenantId, async (tx) => {
     await tx.$executeRaw`
       INSERT INTO public.tenants (id, name, slug) VALUES (${opts.tenantId}::uuid, 'Closeout fixture', ${`closeout-${opts.batchId}`})
       ON CONFLICT DO NOTHING
+    `;
+    await tx.$executeRaw`
+      INSERT INTO public.users (id, tenant_id, name, email)
+      VALUES (${actorId}::uuid, ${opts.tenantId}::uuid, 'Closeout actor', ${`actor-${actorId}@example.invalid`})
     `;
     await tx.$executeRaw`
       INSERT INTO public.legacy_import_batches
@@ -94,6 +100,7 @@ async function seedBatch(
       }
     }
   });
+  return actorId;
 }
 
 test("closeout transaction rechecks counters issues and reconciliation", {
@@ -111,11 +118,11 @@ test("closeout transaction rechecks counters issues and reconciliation", {
   ] as const) {
     const tenantId = randomUUID();
     const evaluation = evaluateLegacyCloseout(checklist(randomUUID()), now);
-    await seedBatch(db, { tenantId, batchId: evaluation.batchId, counters, openIssue, reconciliation });
+    const actorId = await seedBatch(db, { tenantId, batchId: evaluation.batchId, counters, openIssue, reconciliation });
     const expected = scenario === "counters" ? "legacy_import_rows_not_reconciled"
       : scenario === "issues" ? "legacy_import_blocking_issues_open" : "reconciliation_not_ready";
     await assert.rejects(
-      repo.closeAtomically(tenantId, randomUUID(), evaluation),
+      repo.closeAtomically(tenantId, actorId, evaluation),
       (error: unknown) => error instanceof LegacyCloseoutHttpError && error.reason === expected,
       `cenário ${scenario}`,
     );
@@ -131,7 +138,7 @@ test("closeout audit failure leaves no closeout record and retry succeeds once",
   const db = createPrismaClient(process.env.DATABASE_URL);
   const tenantId = randomUUID();
   const evaluation = evaluateLegacyCloseout(checklist(randomUUID()), new Date("2027-01-12T10:00:00.000Z"));
-  await seedBatch(db, { tenantId, batchId: evaluation.batchId, reconciliation: "ready" });
+  const actorId = await seedBatch(db, { tenantId, batchId: evaluation.batchId, reconciliation: "ready" });
 
   class FailingOnce extends PrismaLegacyCloseoutRepository {
     failures = 1;
@@ -141,13 +148,13 @@ test("closeout audit failure leaves no closeout record and retry succeeds once",
     }
   }
   const repo = new FailingOnce(db);
-  await assert.rejects(repo.closeAtomically(tenantId, randomUUID(), evaluation), /fixture: audit write failed/);
+  await assert.rejects(repo.closeAtomically(tenantId, actorId, evaluation), /fixture: audit write failed/);
 
   const auditCountAfterFailure = await withTenantRls(db, tenantId, async (tx) =>
     tx.auditLog.count({ where: { tenant_id: tenantId, action: "legacy_import.closeout_completed" } }));
   assert.equal(auditCountAfterFailure, 0);
 
-  const receipt = await repo.closeAtomically(tenantId, randomUUID(), evaluation);
+  const receipt = await repo.closeAtomically(tenantId, actorId, evaluation);
   assert.equal(receipt.status, "closed");
   assert.equal(receipt.idempotentReplay, false);
 
@@ -167,12 +174,12 @@ test("closeout replay returns same receipt and divergent digest conflicts", {
   const tenantId = randomUUID();
   const firstInput = checklist(randomUUID());
   const first = evaluateLegacyCloseout(firstInput, new Date("2027-01-12T10:00:00.000Z"));
-  await seedBatch(db, { tenantId, batchId: first.batchId, reconciliation: "ready" });
+  const actorId = await seedBatch(db, { tenantId, batchId: first.batchId, reconciliation: "ready" });
 
-  const receipt = await repo.closeAtomically(tenantId, randomUUID(), first);
+  const receipt = await repo.closeAtomically(tenantId, actorId, first);
   assert.equal(receipt.idempotentReplay, false);
 
-  const replay = await repo.closeAtomically(tenantId, randomUUID(), first);
+  const replay = await repo.closeAtomically(tenantId, actorId, first);
   assert.equal(replay.idempotentReplay, true);
   assert.equal(replay.evidenceSha256, receipt.evidenceSha256);
   assert.equal(replay.closedAt, receipt.closedAt);
@@ -180,7 +187,7 @@ test("closeout replay returns same receipt and divergent digest conflicts", {
   const divergentInput = checklist(firstInput.batchId, "b".repeat(64));
   const divergent = evaluateLegacyCloseout(divergentInput, new Date("2027-01-12T10:00:00.000Z"));
   await assert.rejects(
-    repo.closeAtomically(tenantId, randomUUID(), divergent),
+    repo.closeAtomically(tenantId, actorId, divergent),
     (error: unknown) => error instanceof LegacyCloseoutHttpError && error.reason === "closeout_idempotency_conflict",
   );
 
@@ -212,15 +219,15 @@ test("closeout sees only the authenticated tenant batch", {
     `;
   });
   const evaluationA = evaluateLegacyCloseout(checklist(randomUUID()), new Date("2027-01-12T10:00:00.000Z"));
-  await seedBatch(db, { tenantId: tenantA, batchId: evaluationA.batchId, reconciliation: "ready" });
+  const actorId = await seedBatch(db, { tenantId: tenantA, batchId: evaluationA.batchId, reconciliation: "ready" });
 
-  const receipt = await repo.closeAtomically(tenantA, randomUUID(), evaluationA);
+  const receipt = await repo.closeAtomically(tenantA, actorId, evaluationA);
   assert.equal(receipt.status, "closed");
 
   // O lote da organização B não pode fechar pela organização A.
   const bInA = evaluateLegacyCloseout(checklist(batchB), new Date("2027-01-12T10:00:00.000Z"));
   await assert.rejects(
-    repo.closeAtomically(tenantA, randomUUID(), bInA),
+    repo.closeAtomically(tenantA, actorId, bInA),
     (error: unknown) => error instanceof LegacyCloseoutHttpError && error.reason === "batch_not_found",
   );
 

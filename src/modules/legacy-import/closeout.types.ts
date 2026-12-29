@@ -8,6 +8,8 @@ export type CloseoutPostCutoverDomain = (typeof CLOSEOUT_POST_CUTOVER_DOMAINS)[n
 export type CloseoutDomainState = "passed" | "accepted_pending";
 
 export type CloseoutDailyReceipt = {
+  readonly approvedHead: string;
+  readonly cutoverReceiptSha256: string;
   /** Data útil já classificada pelo contrato do corte; ISO date `YYYY-MM-DD`. */
   readonly businessDayUtc: string;
   readonly domains: Readonly<Record<CloseoutPostCutoverDomain, CloseoutDomainState>>;

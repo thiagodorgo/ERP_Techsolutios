@@ -67,13 +67,19 @@ export class CloseoutValidationError extends Error {
   }
 }
 
-function verifyDailyReceipts(receipts: readonly LegacyCloseoutChecklistInput["businessDayReceipts"][number][], openedAtMs: number, blockers: CloseoutBlockCode[]) {
+function verifyDailyReceipts(input: LegacyCloseoutChecklistInput, openedAtMs: number, blockers: CloseoutBlockCode[]) {
+  const receipts = input.businessDayReceipts;
   if (receipts.length !== FOLLOWUP_REQUIRED_DAYS) {
     blockers.push("followup_days");
     return;
   }
   let previous = -Infinity;
   for (const receipt of receipts) {
+    if (receipt.approvedHead !== input.approvedHead
+      || receipt.cutoverReceiptSha256 !== input.cutoverReceiptSha256) {
+      blockers.push("followup_days");
+      return;
+    }
     const dayMs = Date.parse(`${receipt.businessDayUtc}T00:00:00.000Z`);
     if (!ISO_DATE.test(receipt.businessDayUtc) || !Number.isFinite(dayMs) || dayMs <= openedAtMs) {
       blockers.push("followup_days");
@@ -180,7 +186,7 @@ export function evaluateLegacyCloseout(input: LegacyCloseoutChecklistInput, now:
   const openedAtMs = Date.parse(input.openedAt);
   const blockers: CloseoutBlockCode[] = [];
 
-  verifyDailyReceipts(input.businessDayReceipts, openedAtMs, blockers);
+  verifyDailyReceipts(input, openedAtMs, blockers);
   verifyConfirmations(input.finalConfirmations, blockers);
   verifyProofs(input.proofs, blockers);
   verifyAccessProbes(input.accessProbes, blockers);
