@@ -12,7 +12,7 @@ import {
   geocodeWorkOrderOrigin,
   type WorkOrderMapStartPoints,
 } from "../../map/mapStartPoints.service";
-import { createRouteProvider, type RoutePoint } from "../../map/routeProvider";
+import { BackendRouteProvider, computeStraightLineRoute, createRouteProvider, type RouteResult, type RoutePoint } from "../../map/routeProvider";
 import type { WorkOrderDetail, WorkOrdersApiContext } from "../../work-orders.types";
 
 // Ω3F-8b (J-MAPAS-5) — aba "Mapa" do Hub da OS. Marcadores + polyline RETA + distância HAVERSINE sobre a
@@ -42,7 +42,22 @@ type StartOption = {
   readonly point: RoutePoint | null;
 };
 
-export function MapTab({
+type MapTabProps = {
+  workOrder: WorkOrderDetail;
+  context: WorkOrdersApiContext;
+  permissions: readonly string[];
+  initialData?: WorkOrderMapStartPoints;
+};
+
+export function MapTab(props: MapTabProps) {
+  const { context, workOrder, permissions } = props;
+  if (!permissions.includes("work_orders:read")) {
+    return <div role="status">Você não tem permissão para consultar o mapa desta OS.</div>;
+  }
+  return <WorkOrderMap key={JSON.stringify([context.tenantId, context.branchId, workOrder.id])} {...props} />;
+}
+
+function WorkOrderMap({
   workOrder,
   context,
   permissions,
@@ -132,8 +147,29 @@ export function MapTab({
   const selected = startOptions.find((option) => option.key === selectedKey) ?? startOptions[0];
   const startPoint = selected && selected.kind !== "origin" ? selected.point : null;
 
-  const provider = useMemo(() => createRouteProvider(), []);
-  const route = provider.computeRoute(startPoint, originPoint, destinationPoint);
+  const provider = useMemo(() => createRouteProvider(context, workOrder.id), [context, workOrder.id]);
+  const straightLine = useMemo(
+    () => computeStraightLineRoute(startPoint, originPoint, destinationPoint),
+    [startPoint, originPoint, destinationPoint],
+  );
+  const routeRequest = useMemo(() => {
+    // The server resolves the assigned technician from the OS. A manually selected
+    // departure uses the existing local calculation for that selection.
+    if (!(provider instanceof BackendRouteProvider) || selected?.kind !== "real" || !originPoint) return null;
+    return { provider, startPoint, originPoint, destinationPoint };
+  }, [provider, selected?.kind, startPoint, originPoint, destinationPoint]);
+  const [resolved, setResolved] = useState<{ request: NonNullable<typeof routeRequest>; route: RouteResult }>();
+  useEffect(() => {
+    if (!routeRequest) return;
+    const controller = new AbortController();
+    const { provider, startPoint, originPoint, destinationPoint } = routeRequest;
+    void provider.computeRoute(startPoint, originPoint, destinationPoint, controller.signal).then((route) => {
+      if (!controller.signal.aborted) setResolved({ request: routeRequest, route });
+    });
+    return () => controller.abort();
+  }, [routeRequest]);
+  const route = resolved && resolved.request === routeRequest ? resolved.route : straightLine;
+  const routeLoading = routeRequest !== null && resolved?.request !== routeRequest;
 
   const markers = useMemo<MapRouteMarker[]>(() => {
     const list: MapRouteMarker[] = [];
@@ -217,7 +253,14 @@ export function MapTab({
             )}
 
             {/* Distância estimada — rótulo HONESTO obrigatório */}
-            <DistanceCard km={route.km} legs={route.geometry.length} label={route.label} mode={route.mode} />
+            {routeLoading ? <div role="status">Calculando rota pela rua…</div> : null}
+            {route.status === "unavailable" ? <div role="status">Linha reta (rota indisponível).</div> : null}
+            {route.status === "disabled" ? <div role="status">Serviço de rotas desligado.</div> : null}
+            {route.status === "forbidden" ? <div role="status">Você não tem permissão para consultar a rota desta OS.</div> : null}
+            <DistanceCard route={route} />
+            {route.mode === "road" && route.toll ? (
+              <div>Pedágio estimado · {route.toll.amount.toLocaleString("pt-BR")} {route.toll.currency}</div>
+            ) : null}
 
             {/* Lista legível dos pontos (sem coordenada crua) */}
             <PointsList
@@ -238,8 +281,9 @@ export function MapTab({
 }
 
 // --- distância estimada (rótulo honesto + modo reta) ---
-function DistanceCard({ km, legs, label, mode }: { km: number; legs: number; label: string; mode: string }) {
-  if (legs < 2) {
+function DistanceCard({ route }: { route: RouteResult }) {
+  const { km, geometry, label, mode, durationSeconds } = route;
+  if (geometry.length < 2) {
     return (
       <div style={{ padding: "12px 16px", background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: 12, fontSize: 12.5, color: "#64748B" }}>
         Informe origem e destino para estimar a distância do trajeto.
@@ -254,10 +298,12 @@ function DistanceCard({ km, legs, label, mode }: { km: number; legs: number; lab
       <Navigation size={20} aria-hidden style={{ color: "#2563EB" }} />
       <div>
         <div style={{ fontSize: 18, fontWeight: 800, color: "#1D4ED8" }}>≈ {formatKm(km)}</div>
-        <div style={{ fontSize: 12, color: "#3B82F6", fontWeight: 600 }}>{label}</div>
-        <div style={{ fontSize: 11.5, color: "#64748B", marginTop: 2 }}>
-          A rota por vias reais costuma ser maior que a linha reta.
-        </div>
+        <div style={{ fontSize: 12, color: "#3B82F6", fontWeight: 600 }}>{durationSeconds !== undefined ? `${Math.max(1, Math.round(durationSeconds / 60))} min — ` : ""}{label}</div>
+        {mode === "straight-line" ? (
+          <div style={{ fontSize: 11.5, color: "#64748B", marginTop: 2 }}>
+            A rota por vias reais costuma ser maior que a linha reta.
+          </div>
+        ) : null}
       </div>
     </div>
   );
