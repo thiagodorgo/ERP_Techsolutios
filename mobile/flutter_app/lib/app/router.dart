@@ -7,9 +7,11 @@ import 'package:go_router/go_router.dart';
 import '../core/auth/auth_notifier.dart';
 import '../core/auth/session_renewal.dart';
 import '../core/bootstrap/app_entry_provider.dart';
+import '../core/bootstrap/bootstrap_repository.dart';
 import '../core/bootstrap/bootstrap_session.dart';
 import '../core/config/app_config.dart';
 import '../core/location/location_gate.dart';
+import '../core/permissions/permission_resolver.dart';
 import '../core/diagnostics/diagnostics_screen.dart';
 import '../features/auth/change_password_screen.dart';
 import '../features/auth/login_screen.dart';
@@ -43,8 +45,11 @@ import '../features/checklists/ui/checklist_run_screen.dart';
 import '../features/location/ui/location_consent_screen.dart';
 import '../features/location/ui/location_gate_screen.dart';
 import '../features/notifications/ui/notifications_screen.dart';
-import '../features/prestador/ui/prestador_service_screen.dart';
-import '../features/prestador/ui/technician_stock_screen.dart';
+import '../features/prestador/domain/prestador_flow.dart';
+import '../features/prestador/ui/estoque_tecnico_screen.dart';
+import '../features/prestador/ui/materiais_usados_screen.dart';
+import '../features/prestador/ui/prestador_atendimento_screen.dart';
+import '../features/work_orders/data/work_order_repository.dart';
 import '../features/work_orders/ui/field_dispatch_decision_screen.dart';
 import '../features/work_orders/ui/new_work_order_screen.dart';
 import '../features/work_orders/ui/work_order_approval_request_screen.dart';
@@ -82,6 +87,7 @@ const _mobileScreensByRoute = {
   '/work-orders/:workOrderId': MobileScreen.workOrders,
   '/received-work-orders/:dispatchId': MobileScreen.workOrders,
   '/work-orders/:workOrderId/technician-stock': MobileScreen.workOrders,
+  '/work-orders/:workOrderId/materiais': MobileScreen.workOrders,
   '/work-orders/:workOrderId/approval-request': MobileScreen.workOrders,
   fieldVehicleQrRoutePath: MobileScreen.workOrders,
   '/field-map': MobileScreen.workOrders,
@@ -412,7 +418,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/work-orders/:workOrderId/service',
         builder: _mobileScreenBuilder(
-          (context, state) => PrestadorServiceScreen(
+          (context, state) => PrestadorAtendimentoScreen(
             workOrderId: state.pathParameters['workOrderId']!,
           ),
         ),
@@ -428,7 +434,36 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/work-orders/:workOrderId/technician-stock',
         builder: _mobileScreenBuilder(
-          (context, state) => TechnicianStockScreen(
+          (context, state) => EstoqueTecnicoScreen(
+            workOrderId: state.pathParameters['workOrderId']!,
+          ),
+        ),
+      ),
+      GoRoute(
+        path: '/work-orders/:workOrderId/materiais',
+        redirect: (context, state) async {
+          final id = state.pathParameters['workOrderId']!;
+          final detail = '/work-orders/$id';
+          final result = await AsyncValue.guard(
+            () => ref.read(bootstrapSessionProvider.future),
+          );
+          final permissions = result.value?.permissions;
+          const resolver = PermissionResolver();
+          // Mesmas chaves usadas no detalhe e na ação Diagnóstico e peças.
+          if (permissions == null ||
+              !resolver.has(permissions, 'work_orders:read') ||
+              !resolver.has(permissions, 'work_orders:status')) {
+            return detail;
+          }
+          final orders = ref.read(workOrderRepositoryProvider);
+          await orders.load();
+          final order = orders.findById(id);
+          return order != null && showsProviderServiceDoor(order)
+              ? null
+              : detail;
+        },
+        builder: _mobileScreenBuilder(
+          (context, state) => MateriaisUsadosScreen(
             workOrderId: state.pathParameters['workOrderId']!,
           ),
         ),
@@ -634,7 +669,7 @@ final appRouter = GoRouter(
     ),
     GoRoute(
       path: '/work-orders/:workOrderId/service',
-      builder: (context, state) => PrestadorServiceScreen(
+      builder: (context, state) => PrestadorAtendimentoScreen(
         workOrderId: state.pathParameters['workOrderId']!,
       ),
     ),
@@ -646,7 +681,13 @@ final appRouter = GoRouter(
     ),
     GoRoute(
       path: '/work-orders/:workOrderId/technician-stock',
-      builder: (context, state) => TechnicianStockScreen(
+      builder: (context, state) => EstoqueTecnicoScreen(
+        workOrderId: state.pathParameters['workOrderId']!,
+      ),
+    ),
+    GoRoute(
+      path: '/work-orders/:workOrderId/materiais',
+      builder: (context, state) => MateriaisUsadosScreen(
         workOrderId: state.pathParameters['workOrderId']!,
       ),
     ),
