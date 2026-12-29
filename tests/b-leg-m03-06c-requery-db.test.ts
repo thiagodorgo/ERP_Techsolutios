@@ -128,18 +128,18 @@ async function fixture(chargeAmount = 10, seedPayoutCharge = false) {
         process_id: process.id,
         intent_id: intent.id,
         rule_business_at: paidAt,
-        service_due_amount: "11.00",
+        service_due_amount: "10.00",
         platform_margin_amount: "0.00",
-        gross_amount: "11.00",
+        gross_amount: "10.00",
         gateway_fee_amount: "0.00",
         tax_invoice_amount: "0.00",
         tax_municipal_amount: "0.00",
-        distributable_base_amount: "11.00",
+        distributable_base_amount: "10.00",
         yard_active: true,
       } });
       const part = { tenant_id: tenantId, charge_id: charge.id, process_id: process.id, intent_id: intent.id };
       await tx.payoutAllocation.create({ data: { ...part, kind: "RESIDUAL", recipient_id: recipient.id, amount: "0.00" } });
-      await tx.payoutHold.create({ data: { ...part, reason: "NO_RULE", amount: "11.00", remaining_amount: "11.00" } });
+      await tx.payoutHold.create({ data: { ...part, reason: "NO_RULE", amount: "10.00", remaining_amount: "10.00" } });
     }
     return { actor, account, branch, yard, process, connection, intent, ledgerReference };
   });
