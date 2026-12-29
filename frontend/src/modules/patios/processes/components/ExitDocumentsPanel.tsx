@@ -17,7 +17,17 @@ import { ExitDocumentPrint } from "./documents/ExitDocumentPrint";
 // botão); a lista é leitura do processo. Lista no padrão D-PADRAO-BLOCOS-CLICAVEIS (`DenseExpandableRow`): linha de uma
 // altura, sem botão, clique/Enter/Espaço abrem o detalhe logo abaixo, um aberto por vez.
 
-export function ExitDocumentsPanel({ processId, processStatus, context }: { readonly processId: string; readonly processStatus: string; readonly context: ExitDocumentsApiContext | undefined }) {
+type ExitDocumentsPanelProps = {
+  readonly processId: string;
+  readonly processStatus: string;
+  readonly context: ExitDocumentsApiContext | undefined;
+};
+
+export function ExitDocumentsPanel(props: ExitDocumentsPanelProps) {
+  return <ProcessExitDocumentsPanel key={JSON.stringify([props.context?.tenantId, props.processId])} {...props} />;
+}
+
+function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDocumentsPanelProps) {
   const { permissions } = usePermissions();
   const { session } = useAuth();
   const canIssue = permissions.includes("release:process");
