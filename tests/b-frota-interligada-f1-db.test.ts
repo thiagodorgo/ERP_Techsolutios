@@ -106,7 +106,8 @@ if (!databaseUrl) {
       };
     }
 
-    return { tenantId, vehicle, seedActor };
+    const branch = await admin.branch.create({ data: { tenant_id: tenantId, name: "Filial", code: "F1" } });
+    return { tenantId, vehicle, seedActor, branchId: branch.id };
   }
 
   function call(actor: Actor, path: string, method = "GET", body?: unknown) {
@@ -137,11 +138,11 @@ if (!databaseUrl) {
 
   test("[F3-PATIO-db] títulos automáticos preservam o pátio do lançamento", async (t) => {
     t.mock.timers.enable({ apis: ["Date"], now: new Date() });
-    const { tenantId, vehicle, seedActor } = await seedTenant();
+    const { tenantId, vehicle, seedActor, branchId } = await seedTenant();
     const author = await seedActor("Autor", FROTA);
     await concederOrganizacao(admin, tenantId, author.userId);
-    const firstYard = await admin.yard.create({ data: { tenant_id: tenantId, name: "Primeiro pátio", address: "Endereço de teste" } });
-    const secondYard = await admin.yard.create({ data: { tenant_id: tenantId, name: "Segundo pátio", address: "Endereço de teste" } });
+    const firstYard = await admin.yard.create({ data: { tenant_id: tenantId, branch_id: branchId, name: "Primeiro pátio", address: "Endereço de teste" } });
+    const secondYard = await admin.yard.create({ data: { tenant_id: tenantId, branch_id: branchId, name: "Segundo pátio", address: "Endereço de teste" } });
     const setVehicleYard = (yardId: string) => admin.vehicle.update({ where: { id: vehicle.id }, data: { base_yard_id: yardId } });
     const title = (id: string) => admin.financialTitle.findFirstOrThrow({ where: { ...fuelTitles(tenantId), source_id: id } });
     const input = { ...fuelInput(vehicle.id, author.userId), fueled_at: new Date().toISOString() };
@@ -311,7 +312,7 @@ if (!databaseUrl) {
   });
 
   test("T-F5-RDV-db — aprovação usa sessão persistida, respeita pátio e registra um único ato", async () => {
-    const { tenantId, seedActor } = await seedTenant(["expense_management"]);
+    const { tenantId, seedActor, branchId } = await seedTenant(["expense_management"]);
     const approve = ["expense_report:read", "expense_report:approve_manager"] as const;
     const author = await seedActor("Autor RDV", [
       ...approve, "expense_report:create", "expense_report:update", "expense_report:submit",
@@ -322,7 +323,7 @@ if (!databaseUrl) {
     await concederOrganizacao(admin, tenantId, reader.userId);
 
     for (const [label, actors] of [["Norte", [author, manager]], ["Sul", [outsider]]] as const) {
-      const yard = await admin.yard.create({ data: { tenant_id: tenantId, name: label, address: label } });
+      const yard = await admin.yard.create({ data: { tenant_id: tenantId, branch_id: branchId, name: label, address: label } });
       for (const actor of actors) {
         await admin.userAccessScope.create({
           data: {
