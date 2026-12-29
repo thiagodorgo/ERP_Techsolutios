@@ -10,18 +10,37 @@ import '../domain/prestador_models.dart';
 enum _Phase { diagnosis, execution }
 
 /// Atendimento do prestador: Diagnóstico → Execução (com materiais do estoque).
-class PrestadorServiceScreen extends ConsumerStatefulWidget {
+class PrestadorServiceScreen extends ConsumerWidget {
   const PrestadorServiceScreen({required this.workOrderId, super.key});
 
   final String workOrderId;
 
   @override
-  ConsumerState<PrestadorServiceScreen> createState() =>
-      _PrestadorServiceScreenState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    final repository = ref.watch(prestadorRepositoryProvider);
+    return _PrestadorServiceForm(
+      key: ValueKey((repository.serviceNotesOwner, workOrderId)),
+      workOrderId: workOrderId,
+      repository: repository,
+    );
+  }
 }
 
-class _PrestadorServiceScreenState
-    extends ConsumerState<PrestadorServiceScreen> {
+class _PrestadorServiceForm extends StatefulWidget {
+  const _PrestadorServiceForm({
+    required this.workOrderId,
+    required this.repository,
+    super.key,
+  });
+
+  final String workOrderId;
+  final PrestadorRepository repository;
+
+  @override
+  State<_PrestadorServiceForm> createState() => _PrestadorServiceFormState();
+}
+
+class _PrestadorServiceFormState extends State<_PrestadorServiceForm> {
   _Phase _phase = _Phase.diagnosis;
   final _diagCtrl = TextEditingController();
   final _execCtrl = TextEditingController();
@@ -31,6 +50,7 @@ class _PrestadorServiceScreenState
   Future<void> _notesTail = Future<void>.value();
   bool _notesTouched = false;
   bool _notesSaveFailed = false;
+  bool _retryingNotes = false;
 
   static const _minDiagnosis = 8;
 
@@ -58,14 +78,19 @@ class _PrestadorServiceScreenState
   void _onNotesChanged() {
     _notesTouched = true;
     setState(() {});
+    _saveNotes();
+  }
+
+  Future<void> _saveNotes() {
     final repo = _repo;
-    if (repo == null) return;
+    if (repo == null) return Future<void>.value();
+    final workOrderId = widget.workOrderId;
     final notes = ServiceNotes(
       diagnosis: _diagCtrl.text,
       execution: _execCtrl.text,
     );
     _notesTail = _notesTail
-        .then((_) => repo.saveServiceNotes(widget.workOrderId, notes))
+        .then((_) => repo.saveServiceNotes(workOrderId, notes))
         .then(
           (_) {
             if (mounted && _notesSaveFailed) {
@@ -76,6 +101,13 @@ class _PrestadorServiceScreenState
             if (mounted) setState(() => _notesSaveFailed = true);
           },
         );
+    return _notesTail;
+  }
+
+  Future<void> _retryNotes() async {
+    setState(() => _retryingNotes = true);
+    await _saveNotes();
+    if (mounted) setState(() => _retryingNotes = false);
   }
 
   @override
@@ -107,20 +139,28 @@ class _PrestadorServiceScreenState
   @override
   Widget build(BuildContext context) {
     // Mantém o repo observado: quando a sessão chega, materiais e notas são relidos.
-    _bindRepo(ref.watch(prestadorRepositoryProvider));
+    _bindRepo(widget.repository);
     return ErpScaffold(
       title: 'Atendimento',
       body: _phase == _Phase.diagnosis ? _buildDiagnosis() : _buildExecution(),
     );
   }
 
-  /// B-SAN3-15b (P9) — a gravação no aparelho falhou: o texto continua na tela e a próxima alteração tenta de novo.
   Widget _notesSaveWarning() => Padding(
     key: const Key('service-notes-save-failed'),
     padding: const EdgeInsets.only(top: 6),
-    child: Text(
-      'Não foi possível salvar no aparelho. A próxima alteração tenta de novo.',
-      style: TextStyle(color: Theme.of(context).colorScheme.error),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Não foi possível salvar no aparelho.',
+          style: TextStyle(color: Theme.of(context).colorScheme.error),
+        ),
+        TextButton(
+          onPressed: _retryingNotes ? null : _retryNotes,
+          child: const Text('Tentar salvar novamente'),
+        ),
+      ],
     ),
   );
 
