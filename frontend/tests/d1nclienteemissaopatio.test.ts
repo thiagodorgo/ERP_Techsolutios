@@ -5,6 +5,8 @@ import {
   createImpoundPayment,
   getCurrentImpoundPayment,
   getImpoundPaymentHistory,
+  reissueImpoundPayment,
+  requeryImpoundPayment,
 } from "../src/modules/patios/payments/impound-payments.service";
 import { ApiError } from "../src/services/api/client";
 
@@ -69,7 +71,11 @@ for (const { status, code, reason } of [
       const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
       const window = Object.assign(new EventTarget(), {
         localStorage: {
-          getItem: () => JSON.stringify({ accessToken: "test-session", refreshToken: "test-refresh" }),
+          getItem: () => JSON.stringify({
+            accessToken: "test-session",
+            refreshToken: "test-refresh",
+            user: { id: "test-user" },
+          }),
           removeItem: () => {},
         },
       });
@@ -100,6 +106,45 @@ test("T-1 consultar cobrança e histórico só envia GET", async (t) => {
     [paymentUrl, "GET"],
     [`${paymentUrl}s`, "GET"],
   ]);
+});
+
+test("T-CA4-REEMITIR usa a rota de troca, mantém a chave e devolve a nova intenção", async (t) => {
+  const input = { payerName, payerDocument, method: "credit_card" as const, clientActionId: "troca-1", amountCents: 1 };
+  const intent = { id: "nova", status: "pending", amountCents: 12345, currency: "BRL", methods: [input.method] };
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ intent }, { status: 202 }));
+
+  const payment = await reissueImpoundPayment(context, processId, input);
+  assert.equal(payment.id, "nova");
+  assert.equal(payment.amountCents, 12345);
+  assert.deepEqual(await reissueImpoundPayment(context, processId, input), payment);
+  assert.equal(fetch.mock.callCount(), 2);
+  for (const { arguments: [url, request] } of fetch.mock.calls) {
+    assert.equal(url, `${paymentUrl}/reissue`);
+    assert.equal(request.method, "POST");
+    assert.equal(new Headers(request.headers).get("Authorization"), "Bearer test-session");
+    assert.deepEqual(JSON.parse(request.body), { payerName, payerDocument, methods: [input.method], clientActionId: "troca-1" });
+  }
+});
+
+test("T-CA4-RECONSULTAR chama o reconciliador sem corpo e devolve a situação do servidor", async (t) => {
+  const responses = ["pending_reconciliation", "confirmed"];
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ data: { status: responses.shift() } }));
+
+  assert.deepEqual(await requeryImpoundPayment(context, processId), { status: "pending_reconciliation" });
+  assert.deepEqual(await requeryImpoundPayment(context, processId), { status: "confirmed" });
+  assert.equal(fetch.mock.callCount(), 2);
+  for (const { arguments: [url, request] } of fetch.mock.calls) {
+    assert.equal(url, `${paymentUrl}/requery`);
+    assert.equal(request.method, "POST");
+    assert.equal(request.body, undefined);
+    assert.equal(new Headers(request.headers).get("Authorization"), "Bearer test-session");
+  }
+});
+
+test("T-CA4-RECONSULTAR propaga a recusa da API e não converte em estado pendente", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ error: { code: "FORBIDDEN" } }, { status: 403 }));
+  await assert.rejects(requeryImpoundPayment(context, processId), (error) => error instanceof ApiError && error.status === 403);
+  assert.equal(fetch.mock.callCount(), 1);
 });
 
 test("T-1 rejeita emissão em modo mock sem fabricar intenção", async (t) => {
