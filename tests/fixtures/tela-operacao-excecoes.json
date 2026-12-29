@@ -128,55 +128,6 @@
       "reason": "AuthorityUnitsPage.tsx:38,46–51 consulta nomes de pátios somente com yard:read, inclusive pelo alias."
     },
     {
-      "screenId": "rota:/relatorios/autoridade-mensal",
-      "method": "GET",
-      "routeTemplate": "/api/v1/approvals/pending",
-      "sourceFile": "frontend/src/modules/work-orders/approval.service.ts",
-      "reason": "AppShell.tsx:77–92 atualiza o contador do menu Aprovações com work_orders:read."
-    },
-    {
-      "screenId": "rota:/relatorios/autoridade-mensal",
-      "method": "GET",
-      "routeTemplate": "/api/v1/group-panel/scope",
-      "sourceFile": "frontend/src/modules/group-panel/group-panel.service.ts",
-      "reason": "AppShell.tsx:40–63 consulta o escopo do menu do grupo com financial_entries:read."
-    },
-    {
-      "screenId": "rota:/relatorios/autoridade-mensal",
-      "method": "GET",
-      "routeTemplate": "/api/v1/notifications/unread-count",
-      "sourceFile": "frontend/src/modules/notifications/notification.adapter.ts",
-      "reason": "AppShell.tsx:66–91 atualiza o sino e o contador de notificações com notifications:read."
-    },
-    {
-      "screenId": "rota:/relatorios/financeiro",
-      "method": "GET",
-      "routeTemplate": "/api/v1/approvals/pending",
-      "sourceFile": "frontend/src/modules/work-orders/approval.service.ts",
-      "reason": "AppShell.tsx:77–92 atualiza o contador do menu Aprovações com work_orders:read."
-    },
-    {
-      "screenId": "rota:/relatorios/financeiro",
-      "method": "GET",
-      "routeTemplate": "/api/v1/group-panel/scope",
-      "sourceFile": "frontend/src/modules/group-panel/group-panel.service.ts",
-      "reason": "AppShell.tsx:40–63 consulta o escopo do menu do grupo com financial_entries:read."
-    },
-    {
-      "screenId": "rota:/relatorios/financeiro",
-      "method": "GET",
-      "routeTemplate": "/api/v1/notifications/unread-count",
-      "sourceFile": "frontend/src/modules/notifications/notification.adapter.ts",
-      "reason": "AppShell.tsx:66–91 atualiza o sino e o contador de notificações com notifications:read."
-    },
-    {
-      "screenId": "rota:/relatorios/financeiro",
-      "method": "GET",
-      "routeTemplate": "/api/v1/cost-centers",
-      "sourceFile": "frontend/src/modules/registry/financial-classifications/financial-classifications.service.ts",
-      "reason": "useFinancialReport.ts:95–101 lê os centros de custo disponíveis para compor o filtro de FinancialReportPage.tsx:157. A leitura conserva a autorização do cadastro."
-    },
-    {
       "screenId": "operations.dispatches",
       "method": "GET",
       "routeTemplate": "/api/v1/field-locations/latest",
