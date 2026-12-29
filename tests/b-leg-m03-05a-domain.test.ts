@@ -272,7 +272,7 @@ test("T-01 · total BRL ignora body: campos forjados (valor, moeda, organizaçã
 test("T-02 · replay idempotente: mesma chave no mesmo processo devolve a intenção original com 1 linha de fila; outro ator gera nova; outra chave em outro processo → 409", async () => {
   resetAll();
   const tenantId = randomUUID();
-  const processId = randomUUID();
+  const processId = "f1221608-abcd-4ab2-87ef-5b7134027cad";
   const repository = fakeRepository(IN_RELEASE);
   const service = ownedService(repository);
   const theActor = actor(tenantId);

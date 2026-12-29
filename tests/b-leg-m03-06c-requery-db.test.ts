@@ -26,6 +26,7 @@ import { reconcileWebhookEvent } from "../src/modules/subscription-billing/webho
 import { InMemoryStatementRefRepository } from "../src/modules/subscription-billing/webhooks/statement-refs.repository.js";
 import { PrismaWebhookEventRepository } from "../src/modules/subscription-billing/webhooks/webhook-events.prisma.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { withSignedF1Webhook } from "./helpers/m05-03-signed-webhook.js";
 import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 let db = admin;
