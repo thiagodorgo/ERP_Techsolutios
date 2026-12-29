@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 
+import { toExpenseReportDto } from "../src/modules/expense-management/expense-management.dto.js";
+import type { ExpenseReport, FuelExpenseRow, ListResult } from "../src/modules/expense-management/expense-management.types.js";
+
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { assertApplicationNamePropagated, buildApplicationName, withApplicationName } from "./helpers/pg-barrier.js";
 
@@ -71,6 +74,15 @@ if (!connectionString) {
     assert.equal(await h.admin.financialTitle.count({ where: { tenant_id: t.tenantId, source_type: "fuel_log", source_id: logs[0].id, deleted_at: null } }), 0);
     assert.equal(item.fuel_liters?.toString(), "20.5", "litros como decimal, nunca float");
     assert.equal(await h.admin.damage.count({ where: { tenant_id: t.tenantId } }), 0);
+
+    const financeReader = { ...t.tech2, permissions: ["expense_report:read"] };
+    const report: ExpenseReport = await h.service.getReport(financeReader, reportId);
+    const expenses = toExpenseReportDto(report);
+    assert.equal(expenses.totalAmount, 150);
+    assert.equal(expenses.items.length, 1);
+    assert.equal(expenses.items[0].id, item.id);
+    assert.equal(expenses.items[0].categoryKey, "fuel");
+    assert.equal(expenses.items[0].amount, 150);
   });
 
   test("[J1-2] RDV REST e sync recusam autor inativo sem gravar item ou efeito", async () => {
@@ -121,6 +133,46 @@ if (!connectionString) {
     assert.deepEqual(items.map((i: { fleet_effect_kind: string | null }) => i.fleet_effect_kind), [null, null]);
     assert.equal(await h.admin.fuelLog.count({ where: { tenant_id: t.tenantId } }), 0, "nenhum FuelLog com o módulo desligado");
     assert.equal(await h.admin.damage.count({ where: { tenant_id: t.tenantId } }), 0, "nenhum Damage com o módulo desligado");
+
+    const financeReader = { ...t.tech2, permissions: ["expense_report:read"] };
+    const report: ExpenseReport = await h.service.getReport(financeReader, reportId);
+    const fuel = toExpenseReportDto(report).items.filter(({ categoryKey }) => categoryKey === "fuel");
+    assert.equal(fuel.length, 1);
+    assert.equal(fuel[0].amount, 90);
+    assert.equal(fuel[0].fleetEffect, null);
+    assert.equal("elapsedHours" in fuel[0], false);
+  });
+
+  test("Financeiro recorta abastecimentos pelo pátio gravado na OS, com ou sem Frota", async () => {
+    for (const modules of [["vehicles"], []]) {
+      const t = await h.seedTenant("fuel-finance-yard", modules);
+      const scope = await h.admin.userAccessScope.findFirstOrThrow({
+        where: { tenant_id: t.tenantId, user_id: t.tech.userId }, select: { branch_id: true },
+      });
+      const yard = await h.admin.yard.create({
+        data: { tenant_id: t.tenantId, branch_id: scope.branch_id, name: "Pátio do RDV", address: "Endereço sintético" },
+      });
+      await h.admin.workOrder.update({ where: { id: t.workOrderAllowed }, data: { yard_id: yard.id } });
+      await h.admin.userAccessScope.updateMany({
+        where: { tenant_id: t.tenantId, user_id: t.tech2.userId },
+        data: { scope_type: "YARD", branch_id: null, yard_id: yard.id },
+      });
+      const fuel = { categoryKey: "fuel", amount: 125, vehicleId: t.vehicleId, fuelLiters: "20", odometerKm: "2000" };
+      const linkedReport = await h.createReport(t, t.tech, t.workOrderAllowed);
+      const linked = await h.sync(t.tech, [h.itemAction(randomUUID(), linkedReport, fuel)]);
+      assert.equal(linked[0]?.status, "processed");
+      const standalone = await h.createReport(t, t.tech);
+      const other = await h.sync(t.tech, [h.itemAction(randomUUID(), standalone, { ...fuel, odometerKm: "2100" })]);
+      assert.equal(other[0]?.status, "processed");
+
+      const finance = { ...t.tech2, permissions: ["expense_report:read"] };
+      const expected = [{ id: linked[0]?.resultRef, reportId: linkedReport, yardId: yard.id, amount: 125 }];
+      for (const query of [{}, { yard_id: yard.id }]) {
+        const result: ListResult<FuelExpenseRow> = await h.service.listFuelExpenses(finance, query);
+        assert.equal(result.total, 1);
+        assert.deepEqual(result.items.map(({ id, reportId, yardId, amount }) => ({ id, reportId, yardId, amount })), expected);
+      }
+    }
   });
 
   test("[CA-04] damage cria Damage e anexo sem tocar avaria de vistoria", async () => {
@@ -413,7 +465,7 @@ async function bootstrap(connection: string) {
         for (const tenantId of tenantIds) {
           for (const table of [
             "damage_attachments", "expense_receipts", "expense_events", "mobile_action_receipts", "expense_items", "expense_reports",
-            "fuel_logs", "damages", "impound_processes", "user_access_scopes", "work_orders", "jurisdiction_profiles", "branches",
+            "fuel_logs", "damages", "impound_processes", "user_access_scopes", "work_orders", "jurisdiction_profiles", "yards", "branches",
             "vehicles", "expense_policies", "users",
           ]) {
             await admin.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);

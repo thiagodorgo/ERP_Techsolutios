@@ -170,6 +170,17 @@ test("expense reports create draft, list by tenant, add item and submit", async 
     assert.equal(itemResponse.status, 201);
     assert.equal(itemBody.data?.amount, 120);
 
+    const financeResponse = await fetch(`${baseUrl}/api/v1/expense-reports?view=fuel`, {
+      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin"),
+    });
+    const financeBody = await readJson(financeResponse);
+    assert.equal(financeResponse.status, 200);
+    assert.deepEqual(financeBody.items, [{
+      id: itemBody.data?.id, reportId: created.id, spentAt: "2026-06-11T10:00:00.000Z",
+      amount: 120, currency: "BRL", yardId: null,
+    }]);
+    assert.equal(financeBody.pagination?.total, 1);
+
     const detailResponse = await fetch(`${baseUrl}/api/v1/expense-reports/${created.id}`, {
       headers: authHeaders(seed.tenantA, seed.technicianA, "technician"),
     });
