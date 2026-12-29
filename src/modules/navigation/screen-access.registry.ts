@@ -230,8 +230,12 @@ export function composeEffectiveScreenPermissions(
 ): readonly string[] {
   // O resolvedor já aplica os denies à base. Aqui eles impedem que a derivação reponha um gate.
   const denied = new Set(deniedPermissions);
+  const financeEnabled = normalizeModuleKeys(activeModules).includes("finance");
+  // O menu publica acesso efetivo; a concessão nominal da subtela permanece armazenada.
+  const effectiveBase = financeEnabled ? basePermissions
+    : basePermissions.filter((key) => !Object.hasOwn(FINANCE_SUBSCREEN_READ, key));
   return [...new Set([
-    ...basePermissions,
+    ...effectiveBase,
     ...deriveScreenPermissions(basePermissions, activeModules)
       .filter((gate) => !denied.has(gate)),
   ])];

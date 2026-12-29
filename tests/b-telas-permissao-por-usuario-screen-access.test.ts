@@ -276,7 +276,7 @@ function compileRouteGuards(app: string, sidebar: string, permissionGuard: strin
   const Fragment = (_: unknown, child: unknown) => child;
   const element = (component: (props: object, child?: unknown) => unknown, props: object, child: unknown) =>
     component({ ...props, children: child }, child);
-  const instantiate = new Function("element", "Fragment", "useAuth", "usePermissions", "ErrorState", "Navigate",
+  const instantiate = new Function("element", "Fragment", "useAuth", "usePermissions", "useState", "ErrorState", "Navigate",
     `return ${outputText}`,
   ) as (...scope: unknown[]) => Record<string, (props: object) => unknown>;
   return (session: RouteSession) => {
@@ -284,7 +284,7 @@ function compileRouteGuards(app: string, sidebar: string, permissionGuard: strin
     const guards = instantiate(element, Fragment,
       () => ({ isAuthenticated: true, isLoading: false, session: { user: { backendRoles: session.roles } } }),
       () => ({ permissions: session.permissions, can, hasAny: (permissions: string[]) => permissions.some(can) }),
-      () => null, () => null,
+      (initial: unknown) => [initial, () => {}], () => null, () => null,
     );
     return (name: string, props: object) => {
       assert.ok(guards[name], `guarda sem execução: ${name}`);
@@ -354,6 +354,7 @@ test("G3 · diagnóstico, menu e autorização da rota web nas telas da organiza
     else if (!route.menuPath && route.custom.length) structuralCases.set(id, route.custom.join(", "));
   }
   assert.deepEqual(Object.fromEntries(structuralCases), {
+    "tenant.checklists": "redireciona para /operations/checklists?aba=montagem",
     "tenant.legacyArchive": "LegacyArchiveRouteGuard",
     "finance.charges": "redireciona para /finance?aba=rec",
     "finance.invoices": "redireciona para /finance/documentos-fiscais",
@@ -363,6 +364,10 @@ test("G3 · diagnóstico, menu e autorização da rota web nas telas da organiza
     "patios.auctions": "LeiloesRouteGuard",
     "finance.receivables": "/finance?aba=rec",
     "finance.payables": "/finance?aba=pag",
+    "finance.accounts": "/finance?aba=contas",
+    "finance.statement": "/finance?aba=extrato",
+    "finance.reconciliation": "/finance?aba=conc",
+    "finance.archive": "/finance?aba=arquivo",
   }, "classificação das telas cuja entrada não é um PermissionGuard inline");
   const governedPaths = getGovernedNavigationPaths();
   const roles = [...new Set([...STANDARD_ROLES.filter((role) => role !== "super_admin"), "field_technician", "legacy_management_consultation"] as const)];
