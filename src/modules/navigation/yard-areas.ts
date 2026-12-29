@@ -1952,7 +1952,9 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
   // A justificativa usa a guarda de escrita da execução, que confere a custódia ou a OS vinculada.
   { method: "POST", pattern: "/mobile/checklist-runs/:runId/collection-justification", area: "vistorias", class: "SEPARA", owner: null,
-    reach: ["checklist_runs:update", "checklist_runs:execute_collection_exception"], evidence: "tests/o6r07c-b-scope-db.test.ts" },
+    reach: ["checklist_runs:update", "checklist_runs:execute_collection_exception"],
+    // A guarda HTTP aceita update; o serviço exige a chave de exceção para gravar.
+    reachAlternatives: [["checklist_runs:execute_collection_exception"]], evidence: "tests/o6r07c-b-scope-db.test.ts" },
   attachmentArea("GET", "/attachments"),
   attachmentArea("POST", "/attachments"),
   attachmentArea("DELETE", "/attachments/:attachmentId"),
