@@ -101,6 +101,12 @@ test("T-01/T-02 F1 · duas entregas simultâneas fazem uma baixa e o replay pres
     ));
     assert.equal(refused.status, "REVIEW");
     assert.deepEqual(await snapshot(), initial);
+    await assert.rejects(withTenantRls(db, tenantId, async tx => {
+      const result = await recordConfirmedImpoundPayoutCredits(tx, notice, binding, payment, position, noLegacy);
+      assert.equal(result.status, "NEW_RECEIPT");
+      throw new Error("fixture: falha na unidade da baixa");
+    }), /falha na unidade da baixa/);
+    assert.deepEqual(await snapshot(), initial);
 
     let arrived = 0;
     let release: () => void = () => {};
@@ -120,6 +126,10 @@ test("T-01/T-02 F1 · duas entregas simultâneas fazem uma baixa e o replay pres
     assert.deepEqual(after.settlements, [{ credit_ref: credit.creditRef, credited_cents: 700 }]);
     assert.equal(after.receipts, 1);
     assert.equal((await confirm()).status, "REPLAY");
+    assert.deepEqual(await snapshot(), after);
+    await assert.rejects(withTenantRls(db, tenantId, tx => tx.$executeRaw`
+      UPDATE payout_settlements SET credited_amount = 8 WHERE tenant_id = ${tenantId}::uuid
+    `), /payout_settlement_history_immutable/);
     assert.deepEqual(await snapshot(), after);
   } finally {
     await db.$disconnect();
