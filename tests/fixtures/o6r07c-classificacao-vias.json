@@ -2747,6 +2747,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/branches/receita-lookup": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/cheques": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2864,7 +2868,7 @@
   "n": 1
  },
  "ROTA POST /api/v1/financial-cash-sessions/:cashSessionId/close": {
-  "classe": "SEM-ALCANCE-CAMPO",
+  "classe": "OS·SEM-ALCANCE",
   "n": 1
  },
  "ROTA POST /api/v1/financial-cash-sessions/open": {

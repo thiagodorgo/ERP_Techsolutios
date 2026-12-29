@@ -1,3 +1,4 @@
+import { receitaInput } from './branch-receita-apply.js';
 import { env } from "../../config/env.js";
 import { inspectSafeSvg, SAFE_SVG_MIME_TYPE } from "../evidence/safe-svg.js";
 import {
@@ -106,6 +107,7 @@ export class BranchService {
       status: parseOptionalStatus(body.status) ?? "active",
       letterheadGeometry: parseLetterheadGeometry(body.letterhead_geometry ?? body.letterheadGeometry) ?? "letterhead_70x70_120x70",
       termTemplate: parseTermTemplate(body.term_template !== undefined ? body.term_template : body.termTemplate),
+      receitaLookupId: receitaInput(body),
       cnpj: company.cnpj ?? null,
       tradeName: company.tradeName ?? null,
       stateRegistration: company.stateRegistration ?? null,
@@ -174,6 +176,7 @@ export class BranchService {
       status: parseOptionalStatus(body.status),
       letterheadGeometry: parseLetterheadGeometry(body.letterhead_geometry ?? body.letterheadGeometry),
       termTemplate: parseTermTemplate(body.term_template !== undefined ? body.term_template : body.termTemplate),
+      receitaLookupId: receitaInput(body),
       ...company,
     };
     const updated = await this.repository.update(input);

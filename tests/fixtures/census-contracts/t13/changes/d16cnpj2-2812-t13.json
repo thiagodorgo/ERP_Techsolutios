@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "d16cnpj2-2812-t13",
+  "reason": "Acesso T13 do bloco B-LEG-M12-11R (consulta de CNPJ na Receita): leitura da lookup gravada para aplicar a situação na filial.",
+  "decisionRef": "ORQ-2812-D16CNPJ2 (ACESSO T13 AUTORIZADO pelo orquestrador)",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/branches/branch-receita-apply.ts\t-.receitaFields\tclient\tRAW-SQL($queryRaw)\tbranch_receita_lookups\tPARAMETRO(client)\t×1",
+      "reason": "receitaFields lê a branch_receita_lookups por tenant_id do ator e id da consulta, dentro da transação withTenantRls de criação/alteração de filial (RlsPrismaBranchRepository); o campo vem da lookup gravada, nunca do body. T13 autorizado pelo orquestrador no mandato d16cnpj2-2812."
+    }
+  ]
+}

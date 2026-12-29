@@ -343,6 +343,10 @@ model Branch {
   // B-LEG-M12-11b — CNPJ da filial (14 dígitos; dígitos verificadores validados no servidor), e-mail da
   // empresa e vínculo do logo: id do anexo entity_type 'branch' no storage único. A coluna guarda só o
   // id do anexo do tenant — nunca storage key, binário ou segredo (AGENTS.md Parte B §2 item 8).
+  receita_status       String?
+  receita_status_date  DateTime? @db.Date
+  receita_checked_at   DateTime? @db.Timestamptz(6)
+  receita_lookup_id    String? @db.Uuid
   cnpj                 String?
   company_email        String?
   logo_attachment_id   String?              @db.Uuid

@@ -79,6 +79,7 @@ import { createServiceQuoteItemRouter } from "./modules/service-quote-items/inde
 import { createWorkOrderFinancialRouter } from "./modules/work-order-financials/index.js";
 import { createWorkOrderCommentRouter } from "./modules/work-order-comments/index.js";
 import { createWorkOrderAuditLogRouter } from "./modules/work-order-audit-logs/index.js";
+import { receitaConfig, type ReceitaConfig } from "./modules/branches/branch-receita.js";
 import { createBranchRouter } from "./modules/branches/index.js";
 import { createProviderVehicleRouter } from "./modules/provider-vehicles/index.js";
 import { createTowDriverRouter } from "./modules/tow-drivers/index.js";
@@ -145,6 +146,7 @@ import { healthRouter } from "./routes/health.routes.js";
 // no serviço de identidade e ESTE app o serve — a única configuração em que o RLS das transações
 // centrais existe de verdade.
 export type CreateAppOptions = {
+  readonly receita?: ReceitaConfig;
   readonly resolvePayoutService?: PayoutServiceResolver;
   readonly resolveBillingReportService?: BillingReportServiceResolver;
   readonly getIdentityLinkService?: Parameters<typeof createIdentityLinkRouter>[0];
@@ -429,7 +431,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // Ω3F-8a — Logs da OS (/work-orders/:id/audit-logs) em router próprio: leitura da auditoria filtrada
   // pela OS. Path não colide com o work-orders router; módulo separado evita o ciclo audit↔work-orders.
   app.use("/api/v1", attachAuthenticatedActor(), createWorkOrderAuditLogRouter(undefined, resolveUserName));
-  app.use("/api/v1", attachAuthenticatedActor(), createBranchRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createBranchRouter(undefined, { ...receitaConfig(), ...options.receita }));
   app.use("/api/v1", attachAuthenticatedActor(), createSupplierRouter());
   // B-FROTA-COMPRAS fatia (b) — cotação de compra (chaves bloqueadas; 403 a quem não as tem).
   app.use("/api/v1", attachAuthenticatedActor(), createPurchaseQuoteRouter());
