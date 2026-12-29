@@ -198,7 +198,7 @@ if (!databaseUrl) {
     const period = await admin.financialPeriodClose.create({
       data: { tenant_id: tenantId, period: "2026-11", status: "closed", closed_at: new Date(), closed_by: actor.userId, snapshot },
     });
-    const body = { vehicle_id: vehicle.id, damage_id: damage.id, type: "corretiva", description: "Conserto" };
+    const body = { vehicle_id: vehicle.id, damage_id: damage.id, type: "corretiva", supplier: "Oficina de teste", description: "Conserto" };
     const { data: created } = await json(201, call(actor, "/maintenance-orders", "POST", body));
     assert.equal(created.damageId, damage.id);
     const path = `/maintenance-orders/${created.id}`;
