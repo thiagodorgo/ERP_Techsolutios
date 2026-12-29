@@ -8129,6 +8129,7 @@ button.opmap-os--atd {
 @media (width < 924px) {
   .pat-kpi-row--auto { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
   [data-aparencia="B"] > .pat-kpi-row--auto { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+  .pat-kpi-row[data-kpi-duplicadas] { display: block; margin-bottom: 0; }
 }
 
 /* B-PADRAO-TRAVA-a: linhas de indicadores de 924 px para cima. */
@@ -8147,6 +8148,9 @@ button.opmap-os--atd {
   .pat-kpi-row--auto { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); max-width: none; }
   .pat-kpi-row--auto > * { width: 100%; max-width: var(--pat-kpi-max); }
 
+  @media (max-width: 1340px) {
+    .users-appearance .pat-kpi-row--6 { --pat-kpi-cols: 3; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
   @media (max-width: 1180px) {
     .pat-kpi-row--5, .pat-kpi-row--6 { --pat-kpi-cols: 3; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   }
@@ -9331,7 +9335,7 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 .users-sessions__item small{color:var(--tela-texto-4)}
 .users-detail-actions{justify-content:flex-end}.users-detail-actions .pat-btn{display:inline-flex;align-items:center;gap:6px;text-decoration:none}
 /* B-USUARIO-CONVITE-EMAIL F5 — com "Convites a resolver" são 6 cartões: em tela estreita, 3 por linha. */
-@media(max-width:1340px){.users-appearance .pat-kpi-row--6{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (width < 924px) { .users-appearance .pat-kpi-row--6 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media(max-width:1100px){.users-comp,.users-analytics,.users-health__checks{grid-template-columns:minmax(0,1fr)}.users-health__body{grid-template-columns:minmax(0,1fr)}}
 /* B-PLAT-ORG-REAL PR-b — composição aprovada da lista de organizações. Cores somente por tokens. */
 .platform-organizations{color:var(--text-primary)}

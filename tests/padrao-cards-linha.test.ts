@@ -71,3 +71,18 @@ test("G3 Pátios A e B usam a grade automática da biblioteca", () => {
   assert.match(css, /\.pat-kpi-row--auto \{ grid-template-columns: repeat\(auto-fill, minmax\(170px, 1fr\)\); max-width: none; \}/);
   assert.match(css, /\.pat-kpi-row--auto > \* \{ width: 100%; max-width: var\(--pat-kpi-max\); \}/);
 });
+
+test("G3/G4 Duplicadas e Auditoria usam o modificador canônico de quatro cartões", () => {
+  const fields = [
+    ["registry/parties/pages/DuplicadasPage.tsx", /className="pat-kpi-row pat-kpi-row--4" data-kpi-duplicadas/],
+    ["audit/pages/AuditTenantPage.tsx", /className="pat-kpi-row pat-kpi-row--4" aria-live="polite"/],
+  ] as const;
+  for (const [file, marker] of fields) {
+    assert.ok(marker.test(ler(`frontend/src/modules/${file}`)), file);
+  }
+});
+
+test("G5 a grade de Usuários atualiza o teto quando passa de seis para três colunas", () => {
+  const css = ler("frontend/src/styles/app.css");
+  assert.match(css, /\.users-appearance \.pat-kpi-row--6 \{ --pat-kpi-cols: 3; grid-template-columns: repeat\(3, minmax\(0, 1fr\)\); \}/);
+});
