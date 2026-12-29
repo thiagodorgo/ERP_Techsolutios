@@ -233,7 +233,7 @@ test("[mutação] tirar o ramo Estoque de roleKindFor → inventory cai em gesto
   assert.equal(kind, "gestor");
   assert.deepEqual(negados.sort(), [
     "Acessos", "Aprovações", "Auditoria", "Clientes", "Equipes", "Filiais", "Fornecedores", "Pontos de Interesse",
-    "Profissionais", "Remunerações", "Sessões", "Tabela de Valores", "Tags", "Tipos de Veículo",
+    "Profissionais", "Remunerações", "Sessões", "Tabela de Valores", "Tags", "Tipos de Veículo", "Usuários",
   ]);
   assert.equal(negados.includes("Viaturas"), false, "Viaturas sem tela nominal permanece oculta mesmo na mutacao");
 });
