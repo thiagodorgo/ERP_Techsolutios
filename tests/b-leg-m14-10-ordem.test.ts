@@ -306,7 +306,7 @@ function coverageHarness(stage: "novo" | "arquivado" | "retomado", hasFiche: boo
     checkpoint: stage === "novo" ? null : { nextTableIndex: 27 },
     rows_read: 0n, rows_written: 0n, rows_held: 0n, rows_skipped_structure_only: 0n,
   } as LegacyImportBatch;
-  type Issue = { source_table: string; source_key_ref: string; issue_code: string; reason: string; state?: string; import_batch_id?: string };
+  type Issue = { source_table: string; source_key_ref: string; issue_code: string; reason: string; severity: string; state?: string; import_batch_id?: string };
   const issues: Issue[] = [];
   let persistFallback = true;
   let leased = false;
@@ -489,7 +489,7 @@ function coverageHarness(stage: "novo" | "arquivado" | "retomado", hasFiche: boo
       m01Holds.set(key, hold);
       issues.push({
         source_table: "veiculos", source_key_ref: legacyIssueKeyRef("patio_legacy", "veiculos", key),
-        issue_code: hold.issueCode, reason: hold.reason,
+        issue_code: hold.issueCode, reason: hold.reason, severity: "review", state: "open",
       });
     },
     useRealLinks: () => { useRealLinks = true; },
@@ -663,7 +663,7 @@ test("ordem: CA-46 reaproveita a pendência nominal aberta da ficha adicional", 
   h.addArchivedFiche("veiculos_adicional", "11", { vea_id_veic: "20" });
   h.setFicheOrigin("veiculos_adicional", "11", "lote anterior concluído");
   const [source_table, source_key_ref, issue_code, reason] = orphanAdditionalIssue("11");
-  h.issues.push({ source_table, source_key_ref, issue_code, reason, import_batch_id: "previous-done" });
+  h.issues.push({ source_table, source_key_ref, issue_code, reason, severity: "review", state: "open", import_batch_id: "previous-done" });
   assert.equal((await h.service.run(actor, { ...h.input, m08People: m08Input() })).state, "done");
   assert.deepEqual(h.issues.map(issueIdentity), [orphanAdditionalIssue("11")]);
 });
@@ -716,6 +716,8 @@ test("ordem: G-1 aceita só a pendência nominal da própria ficha e do próprio
     source_key_ref: legacyIssueKeyRef("patio_legacy", "veiculos_adicional", "11"),
     issue_code: "PESSOA_SEM_NOME",
     reason: "pessoa_sem_nome_no_legado (vea_comprador_nome)",
+    severity: "review",
+    state: "open",
   };
   const candidates = [
     { ...issue, source_key_ref: legacyIssueKeyRef("patio_legacy", "veiculos_adicional", "12") },
@@ -833,7 +835,7 @@ test("ordem: G-2 registra a ficha com pessoa sem processo no snapshot antes de d
       h.setFicheOrigin(table, "11", origin);
       const m01Issue = {
         source_table: "veiculos", source_key_ref: legacyIssueKeyRef("patio_legacy", "veiculos", "10"),
-        issue_code: "ORPHAN_PARENT", reason: "perfil_nao_mapeado",
+        issue_code: "ORPHAN_PARENT", reason: "perfil_nao_mapeado", severity: "review", state: "open",
       };
       if (vehicleKey === "10") h.issues.push(m01Issue);
       const originalIssues = h.issues.map(issueIdentity);
@@ -861,7 +863,7 @@ test("ordem: G-1 falha se a pendência não estiver persistida antes do done", a
     if (decided) {
       h.issues.push({
         source_table: "veiculos", source_key_ref: legacyIssueKeyRef("patio_legacy", "veiculos", "10"),
-        issue_code: "UNKNOWN_CODE", reason: "papel_pessoa_nao_classificado_no_legado (OWNER)", state: "resolved",
+        issue_code: "UNKNOWN_CODE", reason: "papel_pessoa_nao_classificado_no_legado (OWNER)", severity: "review", state: "resolved",
       });
     } else {
       h.discardFallback();
