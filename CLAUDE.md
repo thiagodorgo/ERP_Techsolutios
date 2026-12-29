@@ -334,6 +334,24 @@ Detalhe da Organização · Console Dispatcher · Cobranças.
    É UM componente da biblioteca, sem dependência nova. **Leitura do orquestrador, declarada (§A6):** vale para tela nova
    e para tela que for refeita ou tocada de novo; no aplicativo, vale o mesmo gesto com o componente do próprio app.
 
+10. **Busca: na barra lateral, resultado que desce do próprio campo** (decisão do dono, 2026-12-29, `D-BUSCA-PADRAO`).
+   Nas palavras do dono: *"Essa pesquisa já foi aprovada para ficar na sidebar"*, *"para baixo... Não ficar no meio da
+   janela"*, *"Mais compacto. Mas que não deixe faltar detalhes"*, *"Mostra só o que ele está procurando"* e, sobre o
+   que a pessoa não pode acessar, *"nem mostra na busca"*. Vale para todo o sistema web:
+   - há UM lugar de busca, na barra lateral (inclusive pelo atalho Ctrl+K). Tela nenhuma cria campo de busca próprio: o
+     que se procura nela, como uma vistoria ou uma ordem de serviço, sai na mesma busca. Filtro de lista não é busca;
+   - o resultado abre para baixo, colado no campo, sem janela no meio da tela e sem escurecer o fundo;
+   - a lista é compacta, um pouco mais larga que o campo, e o nome aparece inteiro, sem corte;
+   - só o que foi procurado: sem título de grupo e sem o nome do módulo ao lado. O módulo aparece apenas quando dois
+     resultados têm o mesmo nome, para a pessoa saber qual é qual;
+   - o que a pessoa não pode abrir ou ver não aparece: nem com cadeado, nem levando a "acesso não permitido". Registro
+     vem do servidor já recortado pela permissão, pela organização e pelo pátio;
+   - setas, Enter e Esc funcionam, e clicar fora fecha.
+
+   É UM componente da biblioteca (`CommandPalette`); não se cria outro. **Leitura do orquestrador, declarada (§A6):**
+   campo de busca próprio que já existe numa tela sai quando ela for refeita ou tocada de novo; escolher um valor dentro
+   de um formulário (cliente, veículo) não é busca do sistema; o aplicativo segue o padrão dele.
+
 ## 5. Mobile (Flutter em `mobile/flutter_app/`)
 
 Siga a estrutura do app existente (test/features já usa a convenção `bNNN_<slug>_test.dart`). A regra de

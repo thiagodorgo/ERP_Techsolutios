@@ -8130,3 +8130,11 @@ Registro diário `B-REG-1112` (redator `reg-1112-cl`, Claude Opus 5.5, nível me
 - **Componente:** único, na biblioteca, sem dependência nova. Nasce no bloco da tela de Checklists, que o registra em `COMPONENT_LIBRARY.md`.
 - **Onde aplicar depois:** painel de fotos do processo no pátio, dossiê do veículo, evidências da OS, fotos do reparo e danos da frota, cada um quando a tela for tocada de novo.
 - **Onde ficou:** `CLAUDE.md` e `AGENTS.md`, §4.
+
+## D-BUSCA-PADRAO (2026-12-29) — a busca fica na barra lateral e o resultado desce do próprio campo
+
+- **Fonte:** dono, por escrito, 29/12, ao rever a maquete de Checklists (lugar, tamanho, sem módulo, sem título de grupo e só o que a pessoa enxerga), com "Perfeito" no resultado; e, depois: "Colocou no padrão do sistema para a gente sempre usar daquele jeito."
+- **Regra:** um só lugar de busca, na barra lateral; resultado compacto que desce do campo, com o nome inteiro; o que a pessoa não pode ver não aparece.
+- **Componente:** `CommandPalette`, único. O registro em `COMPONENT_LIBRARY.md` entra junto do código da busca.
+- **Exceção declarada:** quando dois resultados têm o mesmo nome, o módulo aparece embaixo para diferenciar.
+- **Onde ficou:** `CLAUDE.md` e `AGENTS.md`, §4.
