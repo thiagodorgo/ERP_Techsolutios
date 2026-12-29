@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-ab-vistoria-coleta-web",
+  "reason": "A execução de coleta e entrega pela web com justificativa segue os cinco papéis já declarados no catálogo e na migração de vistoria.",
+  "decisionRef": "D-DONO-2912-VISTORIA-COLETA-WEB-TRES-REGRAS",
+  "operations": [
+    {
+      "kind": "grant",
+      "role": "super_admin",
+      "permission": "checklist_runs:execute_collection_exception",
+      "after": "checklist_runs:reopen"
+    },
+    {
+      "kind": "grant",
+      "role": "platform_admin",
+      "permission": "checklist_runs:execute_collection_exception",
+      "after": "checklist_runs:reopen"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "checklist_runs:execute_collection_exception",
+      "after": "checklist_runs:reopen"
+    },
+    {
+      "kind": "grant",
+      "role": "manager",
+      "permission": "checklist_runs:execute_collection_exception",
+      "after": "checklist_runs:reopen"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_manager",
+      "permission": "checklist_runs:execute_collection_exception",
+      "after": "impound:hold"
+    }
+  ]
+}
