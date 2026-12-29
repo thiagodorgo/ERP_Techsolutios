@@ -74,6 +74,7 @@ function FiscalDocumentsContext({ processId, invalid, search }: { readonly proce
   const { can } = usePermissions();
   const { appearance } = useScreenAppearance(FISCAL_DOCUMENTS_APPEARANCE_KEY);
   const canRead = canReadFiscalDocuments({ has: can });
+  const canExport = canRead && canExportFiscalReport({ has: can });
 
   const navigate = useNavigate();
   const { activeContext } = useTenantContext();
@@ -147,6 +148,7 @@ function FiscalDocumentsContext({ processId, invalid, search }: { readonly proce
   const daily = useFiscalDaily(context, chart && { ...fiscalFilterQuery({ ...filter, ...chart }, processId), sort: undefined }, list.lastUpdatedAt);
 
   const report = useFiscalReport({
+    enabled: canExport,
     context,
     query: filterQuery,
     list,
@@ -190,7 +192,7 @@ function FiscalDocumentsContext({ processId, invalid, search }: { readonly proce
     notice,
     onNotice: setNotice,
     onDialog: setDialog,
-    report: canExportFiscalReport({ has: can }) ? report : null,
+    report: canExport ? report : null,
     daily,
     print,
     searchesNames: can("parties:read_personal"),
@@ -199,7 +201,7 @@ function FiscalDocumentsContext({ processId, invalid, search }: { readonly proce
   return (
     <>
       {appearance === "B" ? <FiscalDocumentsViewB {...model} /> : appearance === "C" ? <FiscalDocumentsViewC {...model} /> : <FiscalDocumentsViewA {...model} />}
-      {report.printing ? <FiscalReportPrintPortal {...report.printing} onDone={report.printed} /> : null}
+      {canExport && report.printing ? <FiscalReportPrintPortal {...report.printing} onDone={report.printed} /> : null}
       {dialog ? <FiscalActionDialog key={`${dialog.kind}:${dialog.document.id}`} host={model} dialog={dialog} /> : null}
     </>
   );

@@ -129,6 +129,7 @@ const PAGAMENTOS: NavItem = { label: "Pagamentos", path: "/finance?aba=pag", ico
 const CHEQUES: NavItem = { label: "Cheques", path: "/finance/cheques", icon: Banknote };
 // B-SAN3-24 (24b) — Fechamento do mês (`/finance/fechamento`, gate `financial_period:read`).
 const FECHAMENTO: NavItem = { label: "Fechamento do mês", path: "/finance/fechamento", icon: CalendarCheck };
+const DOCUMENTOS_FISCAIS: NavItem = { label: "Documentos fiscais", path: "/finance/documentos-fiscais", icon: ReceiptText };
 
 const USUARIOS: NavItem = { label: "Usuários", path: "/users", icon: Users };
 const PERFIS_ACESSO: NavItem = { label: "Perfis de acesso", path: "/controle/usuarios/perfis", icon: KeyRound };
@@ -215,7 +216,7 @@ const G_FROTA_OPERACIONAL: NavGroup = {
 };
 const G_GESTAO_FULL: NavGroup = {
   label: "GESTÃO",
-  items: [PESSOAS, CLIENTES, FILIAIS, FORNECEDORES, EQUIPES, PROFISSIONAIS, SERVICOS, TABELAS_VALORES, TARIFAS, TAGS, CLASSIFICACOES_FINANCEIRAS, TIPOS_VEICULO, PONTOS_INTERESSE, CIDADES, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, FINANCEIRAS],
+  items: [PESSOAS, CLIENTES, FILIAIS, FORNECEDORES, EQUIPES, PROFISSIONAIS, SERVICOS, TABELAS_VALORES, TARIFAS, TAGS, CLASSIFICACOES_FINANCEIRAS, TIPOS_VEICULO, PONTOS_INTERESSE, CIDADES, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, DOCUMENTOS_FISCAIS, FINANCEIRAS],
 };
 const G_ADMIN_FULL: NavGroup = {
   label: "ADMINISTRAÇÃO",
@@ -288,7 +289,7 @@ export const NAV_BY_ROLE: Record<RoleKind, readonly NavGroup[]> = {
     // levava ao 403. O backend é a autoridade; esta camada só molda o menu.
     { label: "OPERAÇÃO", items: [OS, ORCAMENTOS, APROVACOES, CHECKLISTS] },
     { label: "FROTA", items: [ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS, EXTRATO_PROFISSIONAL] },
-    { label: "GESTÃO", items: [PESSOAS, CLIENTES, SERVICOS, CLASSIFICACOES_FINANCEIRAS, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, ESTOQUE_CUSTODIA, FATURAMENTO] },
+    { label: "GESTÃO", items: [PESSOAS, CLIENTES, SERVICOS, CLASSIFICACOES_FINANCEIRAS, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, DOCUMENTOS_FISCAIS, ESTOQUE_CUSTODIA, FATURAMENTO] },
     { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES, MODELOS_CHECKLIST, CONFIGURACAO_FISCAL, MINHA_ASSINATURA] },
   ],
   // B-SAN3-04a (item 38, P-026) — Estoque (inventory): menu PRÓPRIO. Antes o papel não tinha rótulo, caía em "gestor"
@@ -379,6 +380,7 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/finance?aba=pag",
   "/finance/cheques",
   "/finance/fechamento",
+  DOCUMENTOS_FISCAIS.path,
   "/users",
   "/audit",
   "/controle/usuarios/acessos",
@@ -439,6 +441,11 @@ export function buildSidebarNav(
   const otherReports = [ESTOQUE_CUSTODIA, FATURAMENTO, EDITAL_NOTIFICACAO].filter((item) => !reportPathsInRole.has(item.path));
   const groups = [...roleGroups, { label: G_RELATORIOS.label, items: otherReports }];
   const isVisible = (item: NavItem) => {
+    if (item === DOCUMENTOS_FISCAIS && reportSession) {
+      return !hidden.has(item.path)
+        && reportSession.permissions.includes("fiscal_documents:read")
+        && (reportSession.menu?.items.some((entry) => entry.path === item.path && entry.status === "implemented") ?? false);
+    }
     const report = reportNavigationItem(item.path);
     return MVP_NAV_PATHS.has(item.path) && (report
       ? isReportNavigationVisible(reportSession, report)
@@ -604,6 +611,9 @@ export function computeHiddenNavPaths(
   }
   if (permissions && !canAccessGuincheiros(permissions)) {
     hidden.add(GUINCHEIROS.path);
+  }
+  if (permissions && !permissions.includes("fiscal_documents:read")) {
+    hidden.add(DOCUMENTOS_FISCAIS.path);
   }
   if (permissions && !canAccessFiscalConfiguration(permissions)) {
     hidden.add(CONFIGURACAO_FISCAL.path);

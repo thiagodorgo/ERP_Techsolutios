@@ -27,6 +27,9 @@ const { mockSession } = await import("../src/mocks/auth/context");
 const { chartPeriod, fiscalFilterQuery, readFiscalFilter, writeFiscalFilter } = await import("../src/modules/finance/fiscal-documents/fiscal-filter");
 const { fiscalReportCsvRows } = await import("../src/modules/finance/fiscal-documents/fiscal-report");
 const { adaptFiscalReport } = await import("../src/modules/finance/fiscal-documents/fiscal-documents.adapter");
+const { mostraAvisoForaDasConfirmadas } = await import("../src/modules/finance/fiscal-documents/components/fiscal-documents.shared");
+const { buildSidebarNav, computeHiddenNavPaths } = await import("../src/layouts/appSidebarNav");
+const { buildCommandDestinations } = await import("../src/components/command-palette/logic");
 
 const h = React.createElement;
 const act = (React as unknown as { act: (callback: () => Promise<void> | void) => Promise<void> }).act;
@@ -159,6 +162,7 @@ async function mount(query = "", permissions: readonly string[] = EXPORT) {
     go: async (next: string) => { await act(async () => navigate(`/finance/documentos-fiscais${next}`)); await settle(); },
     toOrganization: (id: string) => act(async () => setOrganization(organization(id, permissions) as never)),
     toPerson: (id: string) => act(async () => { setStoredAuthSession(session(id, permissions)); }),
+    toPermissions: (next: readonly string[]) => act(async () => { setStoredAuthSession(session("pessoa-1", next)); }),
     unmount: async () => { await act(async () => root.unmount()); if (container.parentNode) dom.doc.body.removeChild(container); },
   };
 }
@@ -202,6 +206,9 @@ test("T-V1 12 por página, colunas do sistema anterior e total do servidor para 
       await act(async () => void writeScreenAppearance(appearanceStorageKey("org-1", "pessoa-1"), "documentos-fiscais", appearance));
       await settle();
       assert.equal(rows(view.container).length, 12, appearance);
+      const pager = elements(view.container, (el) => el.getAttribute("aria-label") === "Paginação da lista")[0]!;
+      assert.deepEqual(elements(pager, (el) => el.localName === "option").map((el) => text(el).trim()), ["12"]);
+      assert.match(text(pager), /1–12 de 13 notas/);
       assert.equal(total(view.container), "R$ 131,30", `${appearance}: 13 notas, não as 12 da página`);
       assert.deepEqual(elements(view.container, (el) => el.localName === "th").map((el) => text(el).trim()), ["NÚMERO", "EMISSÃO", "PLACA", "NOME", "PÁTIO", "VALOR", "SITUAÇÃO"]);
       assert.match(text(view.container), /Emissões por dia/);
@@ -220,6 +227,50 @@ test("T-V1 12 por página, colunas do sistema anterior e total do servidor para 
   } finally {
     await view.unmount();
   }
+});
+
+test("T-V1e e T-V1i: Todos inclui rejeitadas e o aviso depende da contagem do servidor", async () => {
+  docs = [doc("1"), doc("2", { status: "REJECTED", cents: 6789 })];
+  const view = await mount();
+  try {
+    const aviso = () => elements(view.container, (el) => el.hasAttribute("data-aviso-total")).map(text).join();
+    assert.equal(at("")[0]!.searchParams.has("status"), false);
+    assert.equal(rows(view.container).length, 2);
+    assert.match(aviso(), /O total inclui canceladas, rejeitadas e em processamento/);
+    assert.doesNotMatch(aviso(), /R\$/);
+    await view.go("?situacao=emitidas");
+    assert.equal(aviso(), "");
+    assert.equal(at("").at(-1)!.searchParams.get("status"), "CONFIRMED");
+    docs = [doc("1")];
+    await view.go("");
+    assert.equal(aviso(), "");
+    assert.equal(mostraAvisoForaDasConfirmadas(null), true);
+    assert.equal(mostraAvisoForaDasConfirmadas({ DRAFT: 0, UNKNOWN: 0, PROCESSING: 0, CONFIRMED: 2, REJECTED: 0, CANCELLING: 0, CANCELLED: 1 }), true);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("T-V3b: a sidebar de produção põe Documentos fiscais em Gestão e usa a permissão da sessão", () => {
+  const path = "/finance/documentos-fiscais";
+  const visible = [{ path, status: "implemented" }];
+  const hidden = computeHiddenNavPaths(visible, [path], READ);
+  for (const role of ["Administrador", "Gestor Operacional", "Financeiro"]) {
+    const items = buildSidebarNav([role], hidden).find((group) => group.label === "GESTÃO")!.items;
+    assert.equal(items[items.findIndex((item) => item.path === "/finance/fechamento") + 1]?.path, path);
+    const denied = computeHiddenNavPaths([], [path], READ);
+    assert.ok(buildSidebarNav([role], denied).every((group) => group.items.every((item) => item.path !== path)));
+  }
+  for (const role of ["Estoque", "Supervisor", "Operação de Campo"]) {
+    assert.ok(buildSidebarNav([role], hidden).every((group) => group.items.every((item) => item.path !== path)));
+  }
+  assert.ok(computeHiddenNavPaths(visible, [path], []).has(path));
+  const destinations = (items: typeof visible) => buildCommandDestinations(
+    ["Financeiro"], (permission) => READ.includes(permission),
+    { permissions: READ, menu: { items, governedPaths: [path], enabledModules: ["finance"] } },
+  );
+  assert.ok(destinations(visible).some((item) => item.path === path));
+  assert.ok(destinations([]).every((item) => item.path !== path));
 });
 
 test("T-V1 o filtro mora no endereço: recarregar mantém, valor desconhecido não chega ao servidor", async () => {
@@ -335,6 +386,24 @@ test("T-V3 Exportar e Imprimir travam durante leitura, depois de falha, com a li
     assert.equal(byLabel(reader.container, /^Exportar a lista|^Imprimir o relatório/), undefined);
   } finally {
     await reader.unmount();
+  }
+});
+
+test("T-V3 revogar exportação com o relatório pendente descarta a resposta", async () => {
+  docs = [doc("1")];
+  const view = await mount();
+  try {
+    let release!: () => void;
+    override = (url) => url.pathname === "/fiscal/documents/report" ? new Promise((resolve) => { release = () => resolve(answer(url)); }) : null;
+    await click(byLabel(view.container, /^Exportar a lista/), false);
+    assert.equal(at("/report").length, 1);
+    await view.toPermissions(READ);
+    await act(async () => release());
+    await settle();
+    assert.equal(downloads.length, 0);
+    assert.equal(byLabel(view.container, /^Exportar a lista/), undefined);
+  } finally {
+    await view.unmount();
   }
 });
 

@@ -16,6 +16,7 @@ export type FiscalReportKind = "print" | "export";
 export type FiscalReportPrint = { readonly sheet: FiscalReportSheet; readonly logoUrl: string | null };
 
 export function useFiscalReport(input: {
+  readonly enabled: boolean;
   readonly context: FiscalApiContext;
   readonly query: FiscalDocumentsFilterQuery;
   readonly list: FiscalDocumentsState;
@@ -24,7 +25,7 @@ export function useFiscalReport(input: {
 }) {
   const latest = useRef(input);
   latest.current = input;
-  const key = JSON.stringify([input.context.tenantId, input.query]);
+  const key = JSON.stringify([input.enabled, input.context.tenantId, input.query]);
   const [busy, setBusy] = useState<FiscalReportKind | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [printing, setPrinting] = useState<FiscalReportPrint | null>(null);
@@ -42,14 +43,14 @@ export function useFiscalReport(input: {
   }, [key]);
 
   const { data, loading, failed, forbidden, stale } = input.list;
-  const locked = busy !== null || printing !== null || loading || failed || forbidden || stale || !data || data.pagination.totalItems === 0;
+  const locked = !input.enabled || busy !== null || printing !== null || loading || failed || forbidden || stale || !data || data.pagination.totalItems === 0;
 
   const start = useCallback(
     async (kind: FiscalReportKind) => {
       const { context, query, list, refresh, toSheet } = latest.current;
-      if (locked || !list.data) return;
+      if (locked || !latest.current.enabled || !list.data) return;
       const mine = ++run.current;
-      const current = () => run.current === mine;
+      const current = () => run.current === mine && latest.current.enabled;
       setBusy(kind);
       setError(null);
       try {
@@ -57,7 +58,7 @@ export function useFiscalReport(input: {
         const report = reuse ?? (await getFiscalReport(context, query));
         if (!current()) return;
         const shown = latest.current.list.data;
-        if (!shown || shown.pagination.totalItems !== report.totalItems || shown.totalAmountCents !== report.totalAmountCents) {
+        if (shown !== list.data || latest.current.list.stale || shown.pagination.totalItems !== report.totalItems || shown.totalAmountCents !== report.totalAmountCents) {
           setError(REPORT_CHANGED);
           void refresh(true);
           return;
@@ -72,8 +73,12 @@ export function useFiscalReport(input: {
         const yardId = query.yardId ?? report.items[0]?.yardId;
         const logo = yardId ? await loadIssuingLogo(context, yardId) : null;
         const logoUrl = logo?.status === "ready" ? logo.logoUrl : null;
-        if (current()) setPrinting({ sheet, logoUrl });
-        else if (logoUrl) URL.revokeObjectURL(logoUrl);
+        if (current() && latest.current.list.data === shown && !latest.current.list.stale) {
+          setPrinting({ sheet, logoUrl });
+        } else {
+          if (logoUrl) URL.revokeObjectURL(logoUrl);
+          if (current()) setError(REPORT_CHANGED);
+        }
       } catch (failure) {
         if (current()) setError(fiscalReportRefusal(failure));
       } finally {

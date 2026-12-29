@@ -169,9 +169,9 @@ export function FiscalKpis({ model, columns = 4 }: { readonly model: FiscalDocum
     );
   }
   const go = (status: FiscalDocumentStatus | null) => model.onFilter({ ...model.filter, status: model.filter.status === status ? null : status });
-  const count = (status: FiscalDocumentStatus) => summary?.byStatus[status] ?? 0;
+  const count = (status: FiscalDocumentStatus) => summary?.byStatus[status];
   return (
-    <div className={`pat-kpi-row pat-kpi-row--${columns}`}>
+    <div className={`pat-kpi-row pat-kpi-row--${columns} fiscal-kpis`}>
       <KpiStatCard
         icon={ReceiptText}
         iconColor="var(--color-status-info)"
@@ -187,50 +187,50 @@ export function FiscalKpis({ model, columns = 4 }: { readonly model: FiscalDocum
         icon={CheckCircle2}
         iconColor="var(--color-status-success)"
         iconBg="color-mix(in srgb, var(--color-status-success) 12%, var(--surface-panel))"
-        value={count("CONFIRMED")}
+        value={count("CONFIRMED") ?? "Indisponível"}
         label="Emitidas"
         hint="confirmadas pela prefeitura"
         pressed={model.filter.status === "CONFIRMED"}
         onClick={() => go("CONFIRMED")}
-        ariaLabel={`Emitidas: ${count("CONFIRMED")} — filtrar a lista`}
+        ariaLabel={`Emitidas: ${count("CONFIRMED") ?? "indisponível"} — filtrar a lista`}
       />
       <KpiStatCard
         icon={Hourglass}
         iconColor="var(--color-status-service)"
         iconBg="color-mix(in srgb, var(--color-status-service) 12%, var(--surface-panel))"
-        value={count("PROCESSING")}
+        value={count("PROCESSING") ?? "Indisponível"}
         label="Em processamento"
-        hint={summary && summary.stuck > 0 ? `${plural(summary.stuck, "parada", "paradas")} na prefeitura há 2 dias ou mais` : "nenhuma parada na prefeitura"}
+        hint={summary ? `${plural(summary.stuck, "parada", "paradas")} na prefeitura há 2 dias ou mais` : "Não foi possível carregar"}
         tag={summary && summary.stuck > 0 ? { label: "trava o cálculo do pátio", bg: "color-mix(in srgb, var(--color-status-service) 12%, var(--surface-panel))", fg: "var(--color-status-service)" } : undefined}
         border={summary && summary.stuck > 0 ? "color-mix(in srgb, var(--color-status-service) 40%, var(--surface-panel))" : undefined}
         pressed={model.filter.status === "PROCESSING"}
         onClick={() => go("PROCESSING")}
-        ariaLabel={`Em processamento: ${count("PROCESSING")}, ${summary?.stuck ?? 0} paradas — filtrar a lista`}
+        ariaLabel={`Em processamento: ${count("PROCESSING") ?? "indisponível"}, ${summary?.stuck ?? "quantidade indisponível"} paradas — filtrar a lista`}
       />
       {columns === 5 ? (
         <KpiStatCard
           icon={Ban}
           iconColor="var(--color-status-audit)"
           iconBg="var(--color-neutral-50)"
-          value={count("CANCELLED")}
+          value={count("CANCELLED") ?? "Indisponível"}
           label="Canceladas"
           hint="cancelamento confirmado"
           pressed={model.filter.status === "CANCELLED"}
           onClick={() => go("CANCELLED")}
-          ariaLabel={`Canceladas: ${count("CANCELLED")} — filtrar a lista`}
+          ariaLabel={`Canceladas: ${count("CANCELLED") ?? "indisponível"} — filtrar a lista`}
         />
       ) : null}
       <KpiStatCard
         icon={XCircle}
         iconColor="var(--color-status-danger)"
         iconBg="color-mix(in srgb, var(--color-status-danger) 12%, var(--surface-panel))"
-        value={count("REJECTED")}
+        value={count("REJECTED") ?? "Indisponível"}
         label="Rejeitadas"
         hint="a prefeitura recusou"
-        border={count("REJECTED") > 0 ? "color-mix(in srgb, var(--color-status-danger) 40%, var(--surface-panel))" : undefined}
+        border={(count("REJECTED") ?? 0) > 0 ? "color-mix(in srgb, var(--color-status-danger) 40%, var(--surface-panel))" : undefined}
         pressed={model.filter.status === "REJECTED"}
         onClick={() => go("REJECTED")}
-        ariaLabel={`Rejeitadas: ${count("REJECTED")} — filtrar a lista`}
+        ariaLabel={`Rejeitadas: ${count("REJECTED") ?? "indisponível"} — filtrar a lista`}
       />
     </div>
   );
@@ -525,7 +525,7 @@ export function FiscalPager({ model }: { readonly model: FiscalDocumentsViewMode
     <TablePager
       pageSize={model.pageSize}
       onPageSize={() => model.onPage(1)}
-      pageSizeOptions={[model.pageSize]}
+      pageSizeOptions={[12]}
       rangeLabel={`${start}–${end} de ${plural(pagination.totalItems, "nota", "notas")}`}
       onPrev={() => model.onPage(Math.max(1, pagination.page - 1))}
       onNext={() => model.onPage(pagination.page + 1)}
@@ -535,11 +535,18 @@ export function FiscalPager({ model }: { readonly model: FiscalDocumentsViewMode
   );
 }
 
+const FORA_DAS_CONFIRMADAS = ["CANCELLED", "REJECTED", "PROCESSING"] as const;
+
+export function mostraAvisoForaDasConfirmadas(resumo: Readonly<Record<FiscalDocumentStatus, number>> | null): boolean {
+  if (resumo === null) return true;
+  return FORA_DAS_CONFIRMADAS.some((situacao) => resumo[situacao] > 0);
+}
+
 export function FiscalListPanel({ model, title, withBlocks = true, withProgress = false }: { readonly model: FiscalDocumentsViewModel; readonly title?: string; readonly withBlocks?: boolean; readonly withProgress?: boolean }) {
   const total = model.list.data?.pagination.totalItems;
   const summary = model.list.data?.summary;
   const problem = fiscalPeriodProblem(model.filter);
-  const beyondIssued = model.filter.status === null && summary !== undefined && summary.total > summary.byStatus.CONFIRMED;
+  const beyondIssued = model.filter.status === null && mostraAvisoForaDasConfirmadas(summary?.byStatus ?? null);
   return (
     <section className="financeiro-bc__panel" aria-label={title ?? "Lista de notas fiscais"}>
       <div className="financeiro-bc__toolbar">
