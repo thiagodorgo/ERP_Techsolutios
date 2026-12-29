@@ -450,7 +450,7 @@ if (!connectionString) {
       });
 
       // ------------------------------------------------------------------ B-LEG-M05-11 F3
-      await t.test("T-F3-OUTBOX-LAST falha na fila desfaz ambos os livros com 500 sanitizado", async (subtest) => {
+      await t.test("T-F3-OUTBOX-LAST / T-02B-ROLL falha na fila desfaz ambos os livros com 500 sanitizado", async (subtest) => {
         subtest.after(() => { payout = undefined; });
         const tenant = await newTenant("outbox-last");
         const yardId = await newYard(tenant.id, await newBranch(tenant.id, "Outbox"), "Outbox");
@@ -543,7 +543,7 @@ if (!connectionString) {
           patio_charge_outbox: 1,
         });
 
-        await subtest.test("T-REISSUE-DB · saldo antes do provedor, recusa atômica e uma única reserva viva", async () => {
+        await subtest.test("T-REISSUE-DB · saldo antes do provedor, cancelamento retomável e uma única reserva viva", async () => {
           const originalPayout = payout!;
           const checkoutId = "cs_" + randomUUID();
           await admin.impoundPaymentIntent.update({ where: { id: intentId }, data: { external_charge_id: checkoutId } });
@@ -582,7 +582,13 @@ if (!connectionString) {
           assert.equal(unconfirmed.status, 409, unconfirmed.text);
           assert.equal(unconfirmed.body.error?.reason, "cancellation_unconfirmed");
           assert.deepEqual(providerCalls, ["get:" + checkoutId, "cancel:" + checkoutId]);
-          assert.deepEqual(await snapshot(), original);
+          const waiting = await snapshot();
+          assert.deepEqual(waiting.slice(2), original.slice(2));
+          assert.deepEqual(waiting[0], original[0]);
+          assert.deepEqual(await admin.impoundPaymentIntent.findMany({
+            where: { tenant_id: tenant.id, process_id: processId },
+            select: { id: true, status: true, cancel_reason: true, updated_by: true },
+          }), [{ id: intentId, status: "cancel_requested", cancel_reason: "cancel", updated_by: actor.userId }]);
 
           providerConfirms = true;
           useRuntimeInputs = true;
@@ -612,6 +618,54 @@ if (!connectionString) {
           }), [{ intent_id: newId }]);
           assert.equal(await admin.patioChargeOutbox.count({
             where: { tenant_id: tenant.id, ledger: { intent_id: newId }, kind: "patio_charge_create", status: "PENDING" },
+          }), 1);
+        });
+
+        await subtest.test("T-15 · dois POSTs concorrentes deixam uma intenção, um plano e uma fila", async () => {
+          const concurrentProcessId = await newProcess(tenant, yardId);
+          const scope = { tenant_id: tenant.id, process_id: concurrentProcessId };
+          const responses = await Promise.all([
+            post(actor.token, concurrentProcessId, { ...PIX, clientActionId: "concurrent-first" }),
+            post(actor.token, concurrentProcessId, { ...PIX, clientActionId: "concurrent-second" }),
+          ]);
+          assert.deepEqual(responses.map(({ status }) => status).sort(), [202, 409]);
+          const success = responses.find(({ status }) => status === 202);
+          const createdId = success?.body.intent?.id;
+          assert.ok(createdId);
+          assert.equal(responses.find(({ status }) => status === 409)?.body.error?.reason, "payment_already_pending");
+          assert.deepEqual(await admin.impoundPaymentIntent.findMany({ where: scope, select: { id: true } }), [{ id: createdId }]);
+          assert.deepEqual(await admin.payoutCharge.findMany({ where: scope, select: { intent_id: true } }), [{ intent_id: createdId }]);
+          assert.equal(await admin.impoundPaymentRef.count({ where: { tenant_id: tenant.id, intent_id: createdId } }), 1);
+          assert.equal(await admin.impoundPaymentLedger.count({ where: { tenant_id: tenant.id, intent_id: createdId } }), 1);
+          assert.equal(await admin.payoutAllocation.count({ where: { ...scope, intent_id: createdId } }), 2);
+          assert.equal(await admin.payoutHold.count({ where: { ...scope, intent_id: createdId } }), 1);
+          assert.equal(await admin.patioChargeOutbox.count({
+            where: { tenant_id: tenant.id, ledger: { intent_id: createdId }, kind: "patio_charge_create" },
+          }), 1);
+        });
+
+        await subtest.test("T-02B-GATE · pátio de maquininha continua com cobrança online pela plataforma", async () => {
+          await admin.yardPayoutProfile.create({ data: {
+            tenant_id: tenant.id, yard_id: yardId, receipt_mode: "CARD_MACHINE_MANUAL", status: "ACTIVE",
+            version: 1, created_by: tenant.ownerId, updated_by: tenant.ownerId,
+          } });
+          const manualYardProcess = await newProcess(tenant, yardId);
+          useRuntimeInputs = true;
+          const response = await post(actor.token, manualYardProcess, PIX).finally(() => { useRuntimeInputs = false; });
+          assert.equal(response.status, 202, response.text);
+          const createdId = response.body.intent?.id;
+          assert.ok(createdId);
+          const online = await admin.impoundPaymentIntent.findUniqueOrThrow({ where: { id: createdId } });
+          assert.equal(online.provider, "stripe");
+          assert.equal(online.payment_connection_id, checkoutConnectionId);
+          assert.equal(online.payment_group_connection_id, null);
+          const book = await admin.payoutCharge.findFirstOrThrow({
+            where: { tenant_id: tenant.id, process_id: manualYardProcess, intent_id: createdId },
+          });
+          assert.equal(book.yard_id, yardId);
+          assert.equal(book.gross_amount.toFixed(2), "102.50");
+          assert.equal(await admin.patioChargeOutbox.count({
+            where: { tenant_id: tenant.id, ledger: { intent_id: createdId }, kind: "patio_charge_create" },
           }), 1);
         });
 

@@ -15,7 +15,7 @@ import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 
-test("T-01/T-02 F1 · duas entregas simultâneas fazem uma baixa e o replay preserva o livro", {
+test("T-01/T-02 F1 / T-20 · parcial não distribui, quitação concorrente e replay gravam um repasse", {
   skip: !databaseUrl && "DATABASE_URL ausente",
 }, async () => {
   const db = new PrismaClient({ adapter: createPgAdapter(databaseUrl!) });
@@ -28,8 +28,9 @@ test("T-01/T-02 F1 · duas entregas simultâneas fazem uma baixa e o replay pres
       const actor = await tx.user.create({
         data: { tenant_id: tenantId, name: "Operador", email: `${tenantId}@example.invalid` },
       });
+      const branchId = await insertFilialSql(tx, tenantId);
       const yard = await tx.yard.create({
-        data: { tenant_id: tenantId, name: "Pátio sintético", address: "Rua 1", active: true },
+        data: { tenant_id: tenantId, branch_id: branchId, name: "Pátio sintético", address: "Rua 1", active: true },
       });
       const profile = await tx.jurisdictionProfile.create({
         data: { tenant_id: tenantId, name: "Perfil", scope: "PUBLIC_AGREEMENT" },
@@ -114,6 +115,19 @@ test("T-01/T-02 F1 · duas entregas simultâneas fazem uma baixa e o replay pres
     assert.equal(external?.grossCents, 10_250);
     assert.deepEqual(external?.allocations.map(({ id }) => id), [seeded.allocation.id]);
     const initial = await snapshot();
+    const partial = await withTenantRls(db, tenantId, tx => recordConfirmedImpoundPayoutCredits(
+      tx, { ...notice, chargeStatus: "partially_paid", paidCents: 10_000 }, binding,
+      { ...payment, accumulatedCents: 10_000 }, position, noLegacy,
+    ));
+    assert.deepEqual(partial, { status: "REVIEW", reason: "UNVERIFIED_PAYMENT" });
+    assert.deepEqual(await snapshot(), initial, "parcial não baixa a alocação nem grava recibo ou repasse");
+    const insufficient = await withTenantRls(db, tenantId, tx => recordConfirmedImpoundPayoutCredits(
+      tx, { ...notice, paidCents: 10_000 }, binding,
+      { ...payment, accumulatedCents: 10_000 }, position, noLegacy,
+    ));
+    assert.deepEqual(insufficient, { status: "REVIEW", reason: "UNVERIFIED_PAYMENT" });
+    assert.deepEqual(await snapshot(), initial, "rótulo pago não substitui o total esperado");
+
     const refused = await withTenantRls(db, tenantId, tx => recordConfirmedImpoundPayoutCredits(
       tx, notice, binding, { ...payment, recipientCredits: [{ ...credit, accountRef: "incompatible" }] }, position, noLegacy,
     ));
