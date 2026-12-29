@@ -54,7 +54,7 @@ export class PrismaReportRepository implements ReportRepository {
         listFinancialRows(tx, input, where),
         tx.financialTitle.count({ where }),
         tx.financialTitle.aggregate({ where, _sum: { amount: true, paid_amount: true } }),
-        countPendingFinancialTitles(tx, pendingWhere),
+        pendingWhere ? tx.financialTitle.count({ where: pendingWhere }) : 0,
       ]);
       return {
         items: rows.map(financialReportRow),
@@ -76,7 +76,7 @@ export class PrismaReportRepository implements ReportRepository {
       const { where, pendingWhere } = await financialVisibility(tx, input);
       const [total, pendingReviewCount] = await Promise.all([
         tx.financialTitle.count({ where }),
-        countPendingFinancialTitles(tx, pendingWhere),
+        pendingWhere ? tx.financialTitle.count({ where: pendingWhere }) : 0,
       ]);
       const items: FinancialReportRow[] = [];
       for (let offset = 0; offset < total; offset += pageSize) {
@@ -326,10 +326,6 @@ async function financialVisibility(tx: Prisma.TransactionClient, input: Financia
     where: { AND: [filtered, { id: { notIn: unconfirmedIds } }] },
     pendingWhere: { AND: [filtered, { id: { in: unconfirmedIds } }] },
   };
-}
-
-function countPendingFinancialTitles(tx: Prisma.TransactionClient, where?: Prisma.FinancialTitleWhereInput) {
-  return where ? tx.financialTitle.count({ where }) : 0;
 }
 
 function financialWhere(input: FinancialReportQuery): Prisma.FinancialTitleWhereInput {
