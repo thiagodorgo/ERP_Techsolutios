@@ -60,6 +60,7 @@ export type CreateAuthorityRemovalInput = {
   readonly vehicleModel?: string;
   readonly vehicleColor?: string;
   readonly clientActionId?: string; // o mesmo envio repetido pelo portal tem um efeito só
+  readonly requestedLinkedYardId?: string;
   readonly rawInput?: RemovalRawInput;
   readonly authorityUnitId?: string | null; // coluna authority_unit_id (server-side, da credencial)
   // Pátio informado na abertura. Inexistente, desativado ou de outra organização: vale o padrão ativo da unidade; sem ele,

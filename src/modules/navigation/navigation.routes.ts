@@ -1,5 +1,6 @@
 import { Router } from "express";
 
+import { createDefaultAuthorityUnitService } from "../authority/authority-unit.service.js";
 import { resolveRequestActor } from "../auth/middleware/authenticated-actor.middleware.js";
 import {
   createPersistentRbacContextMiddleware,
@@ -56,7 +57,13 @@ export function createNavigationRouter(
         enabledModules,
         readDeniedPermissions(tenantContext),
       );
+      const organizationWide = tenantId && permissions.includes("authority_units:read")
+        ? await createDefaultAuthorityUnitService()
+          .then((units) => units.canConfigureYards({ tenantId, userId: actor.userId }))
+          .catch(() => false)
+        : false;
       const menu = getMenuForCurrentUser({
+        organizationWide,
         userId: actor.userId,
         tenantId,
         roles,

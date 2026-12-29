@@ -245,6 +245,49 @@ if (!databaseUrl) {
     assert.equal(await contar(m), antes + 1, "o pedido seguinte não cria outra");
   });
 
+  test("T-53/T-54: troca os vínculos, audita a configuração e usa a seleção da sessão no pedido", async () => {
+    const m = await mundo();
+    const second = await patio(m, "Pátio auxiliar da unidade");
+    const id = await unidade(m, m.p1);
+    const url = "/authority-units/" + id + "/yards";
+    const updated = await chamar(m, "PUT", url, { yardIds: [m.p1, second] });
+    assert.equal(updated.status, 200);
+    assert.deepEqual(updated.body.data.items.filter((yard: { selected: boolean }) => yard.selected)
+      .map((yard: { id: string }) => yard.id).sort(), [m.p1, second].sort());
+    const audit = () => m.h.admin.auditLog.count({
+      where: { tenant_id: m.org, entity_id: id, action: "authority_unit.yards_replaced" },
+    });
+    assert.equal(await audit(), 1);
+    assert.equal((await chamar(m, "PUT", url, { yardIds: [m.p1, m.inativo] })).status, 422);
+    assert.equal(await audit(), 1);
+    assert.deepEqual((await chamar(m, "GET", url)).body, updated.body);
+
+    const credentialId = await credencial(m, id);
+    const { signAuthoritySession } = await import("../src/modules/portal-shared/index.js");
+    const { env } = await import("../src/config/env.js");
+    const session = await signAuthoritySession({ credentialId }, { secret: env.PORTAL_AUTHORITY_SESSION_SECRET });
+    const response = await fetch(m.portal + "/portal/v1/authority/yards", {
+      headers: { authorization: "Bearer " + session },
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { data: {
+      items: [{ id: m.p1, name: "Pátio 1" }, { id: second, name: "Pátio auxiliar da unidade" }],
+      defaultYardId: m.p1,
+    } });
+
+    const selected = placa();
+    assert.deepEqual(await pedir(m, credentialId, selected, { yardId: second }), RECEBIDO);
+    assert.deepEqual(await chamados(m, selected), [{ status: "OPEN", os: null, patio: second }]);
+    assert.equal((await chamar(m, "PUT", url, { yardIds: [m.p1] })).status, 200);
+    const oldLink = await m.h.admin.authorityUnitYard.findFirstOrThrow({
+      where: { tenant_id: m.org, unit_id: id, yard_id: second },
+    });
+    assert.equal(oldLink.is_active, false);
+    const stale = placa();
+    assert.deepEqual(await pedir(m, credentialId, stale, { yardId: second }), RECEBIDO);
+    assert.deepEqual(await chamados(m, stale), [{ status: "OPEN", os: null, patio: null }]);
+  });
+
   test("T-19 órgão ativo não fica sem pátio pela porta da frente", async () => {
     const m = await mundo();
     const ativo = async (id: string) => (await m.h.admin.yard.findUniqueOrThrow({ where: { id }, select: { active: true } })).active;
