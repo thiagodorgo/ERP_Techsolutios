@@ -254,3 +254,11 @@ test("T-E3 · seleção só YARD recusa ambiguidade e desconsidera regra de item
   assert.equal(resolveEffectivePayoutRule([item, selectedRule], "yard", null, businessAt)?.id, selectedRule.id);
   assert.equal(resolveEffectivePayoutRule([item], "yard", null, businessAt), null);
 });
+
+test("T-G1-DESTINOS · captura exige conta do residual e plataforma interna", () => {
+  const capture = migration.match(/CREATE FUNCTION "payout_capture_part_basis"\(\)[\s\S]*?\$\$;/)?.[0] ?? "";
+  assert.ok(capture.includes('NEW."payment_account_ref" IS DISTINCT FROM destination."payment_account_ref"'),
+    "RESIDUAL deve conferir a referência congelada com o cadastro");
+  assert.ok(capture.includes('NEW."payment_account_ref" IS NOT NULL'),
+    "PLATFORM_MARGIN deve recusar referência na parcela");
+});

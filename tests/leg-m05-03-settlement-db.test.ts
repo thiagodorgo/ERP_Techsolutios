@@ -47,13 +47,14 @@ test("T-01/T-02 F1 · duas entregas simultâneas fazem uma baixa e o replay pres
       } });
       const recipient = await tx.payoutRecipient.create({ data: {
         tenant_id: tenantId, kind: "ORGANIZATION", display_name: "Gestora", effective_from: at,
+        status: "ACTIVE", payment_account_ref: "fixture-account", account_confirmed_at: at,
         created_by: actor.id, updated_by: actor.id,
       } });
       await tx.tenantPayoutSetting.create({ data: {
         tenant_id: tenantId, invoice_tax_rate: 5, municipal_tax_rate: 2, valid_from: at,
       } });
       const platform = await tx.payoutRecipient.create({ data: {
-        tenant_id: tenantId, kind: "PLATFORM", display_name: "Plataforma interna", effective_from: at,
+        tenant_id: tenantId, kind: "PLATFORM", display_name: "Plataforma interna", effective_from: at, status: "ACTIVE",
         created_by: actor.id, updated_by: actor.id,
       } });
       await tx.payoutPlatformMarginRule.create({ data: {
