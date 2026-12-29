@@ -15,7 +15,7 @@ export async function createImpoundPayment(
 ): Promise<ImpoundPayment> {
   if (isMockMode()) throw new Error("A emissão de cobrança on-line exige a API.");
 
-  const { intent } = await apiRequest<{ readonly intent: unknown }>(paymentPath(processId), {
+  const { intent } = await apiRequest<{ readonly intent: unknown }>(`/impound-processes/${encodeURIComponent(processId)}/online-payment`, {
     ...context,
     method: "POST",
     retryOnUnauthorized: false,
@@ -27,6 +27,37 @@ export async function createImpoundPayment(
     },
   });
   return adaptImpoundPayment(intent);
+}
+
+/** Troca a cobrança pendente por outra: o servidor cancela a anterior no provedor antes de criar a nova. */
+export async function reissueImpoundPayment(
+  context: ImpoundPaymentApiContext,
+  processId: string,
+  previousIntentId: string,
+  input: CreateImpoundPaymentInput,
+): Promise<ImpoundPayment> {
+  if (isMockMode()) throw new Error("A emissão de cobrança on-line exige a API.");
+  const { intent } = await apiRequest<{ readonly intent: unknown }>(`/impound-processes/${encodeURIComponent(processId)}/online-payment/reissue`, {
+    ...context,
+    method: "POST",
+    retryOnUnauthorized: false,
+    body: {
+      intentId: previousIntentId,
+      payerName: input.payerName,
+      payerDocument: input.payerDocument,
+      methods: [input.method],
+      clientActionId: input.clientActionId,
+    },
+  });
+  return adaptImpoundPayment(intent);
+}
+
+export async function requeryImpoundPayment(
+  context: ImpoundPaymentApiContext,
+  processId: string,
+): Promise<{ readonly status: "confirmed" | "pending_reconciliation" }> {
+  if (isMockMode()) throw new Error("A consulta de cobrança on-line exige a API.");
+  return apiData(`/impound-processes/${encodeURIComponent(processId)}/online-payment/requery`, { ...context, method: "POST", retryOnUnauthorized: false });
 }
 
 export async function getCurrentImpoundPayment(

@@ -1,10 +1,12 @@
 import { Check, Clipboard, ExternalLink, RefreshCw } from "lucide-react";
-import { useState, type CSSProperties } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 
 import { Alert, Badge, Button, Card, Skeleton } from "../../../components/ui";
+import { usePermissions } from "../../../providers/PermissionProvider";
 import { formatDateTime } from "../processes/processes.adapter";
 import { impoundPaymentHeldReasonLabel, impoundPaymentStatusLabel } from "./impound-payments.adapter";
 import { formatCents } from "./impound-payments.format";
+import { OnlinePaymentActions } from "./OnlinePaymentActions";
 import type { ImpoundPayment, ImpoundPaymentReadError, ImpoundPaymentStatus } from "./impound-payments.types";
 import { useImpoundPayment } from "./useImpoundPayment";
 
@@ -116,6 +118,7 @@ export function OnlinePaymentView({
   loaded,
   error,
   reload,
+  actions = null,
 }: {
   readonly payment: ImpoundPayment | null;
   readonly history: readonly ImpoundPayment[];
@@ -123,6 +126,7 @@ export function OnlinePaymentView({
   readonly loaded: boolean;
   readonly error: ImpoundPaymentReadError | null;
   readonly reload: () => void | Promise<void>;
+  readonly actions?: ReactNode;
 }) {
   const showNoChargeNotice = !loading && error === null && payment === null;
   return (
@@ -151,6 +155,7 @@ export function OnlinePaymentView({
         </Alert>
       ) : null}
       {payment ? <PaymentDetails payment={payment} /> : null}
+      {actions}
       {history.length > 0 ? (
         <details style={{ marginTop: 12 }}>
           <summary style={{ cursor: "pointer", fontWeight: 700 }}>Histórico ({history.length})</summary>
@@ -169,7 +174,21 @@ export function OnlinePaymentView({
 
 export function OnlinePaymentPanel({ processId }: { readonly processId: string }) {
   const view = useImpoundPayment(processId, true);
-  return <OnlinePaymentView {...view} />;
+  const { can } = usePermissions();
+  const screen = can("screen:impound_online_payment");
+  // Só com a leitura boa em mãos: sem saber se há cobrança, não se oferece gerar outra.
+  const actions = view.loaded && !view.error ? (
+    <OnlinePaymentActions
+      key={`${view.tenantId}:${processId}`}
+      context={view.context}
+      processId={processId}
+      payment={view.payment}
+      canCreate={screen && can("charging:online_payment")}
+      canRequery={screen && can("impound_payments:requery")}
+      onChanged={view.reload}
+    />
+  ) : null;
+  return <OnlinePaymentView {...view} actions={actions} />;
 }
 
 export default OnlinePaymentPanel;
