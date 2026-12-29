@@ -30,11 +30,15 @@ async function carregarRotas(): Promise<{ readonly todas: readonly RotaComPortoe
   process.env.LOG_LEVEL = "silent";
   process.env.CORE_SAAS_PERSISTENCE = "memory";
   instalarRegistroDeCaminhos();
-  const [{ createApp }, { screensForOperation }] = await Promise.all([
+  const [{ createApp }, { screensForOperation }, { CoreSaasRegistry },
+    { MemoryCoreSaasAdapter }, { InMemoryCoreSaasStore }] = await Promise.all([
     import("../src/app.js"),
     import("../src/modules/navigation/screen-access.registry.js"),
+    import("../src/modules/core-saas/services/core-saas.service.js"),
+    import("../src/modules/core-saas/services/memory-core-saas.adapter.js"),
+    import("../src/modules/core-saas/store/core-saas.store.js"),
   ]);
-  const percurso = percorrerApp(createApp());
+  const percurso = percorrerApp(createApp(new MemoryCoreSaasAdapter(new CoreSaasRegistry(new InMemoryCoreSaasStore()))));
   const sondados = new Map<unknown, readonly string[] | null>();
   const todas: RotaComPortoes[] = [];
   for (const rota of percurso.rotas) {
@@ -289,6 +293,10 @@ test("T-TOP-02 cabeçalho não decide; sem nenhuma tela ligada é 403; perfil so
   // que a regra antiga recusasse, e nada fecha; com todas desligadas, 403 da tela, com qualquer cabeçalho.
   const abriu: string[] = [];
   const abriuNoCaixa = new Set<string>();
+  const abriuNoPortaoDeTitulos = new Map([
+    ["GET /api/v1/financial-titles", 0],
+    ["GET /api/v1/financial-titles/:financialTitleId", 0],
+  ]);
   const fechou: string[] = [];
   let combinacoes = 0;
   const seguemRecusadas = new Set<string>();
@@ -301,14 +309,13 @@ test("T-TOP-02 cabeçalho não decide; sem nenhuma tela ligada é 403; perfil so
         const quem = ator(papeis, negadas);
         if (!temAsPermissoes(rota, quem)) continue;
         combinacoes += 1;
-        const projecaoFinanceira = rota.metodo === "GET"
-          && ["/api/v1/legacy-archive/records", "/api/v1/legacy-archive/summary"].includes(rota.caminho)
-          && negadas.includes("screen:finance.archive");
-        if (projecaoFinanceira) {
+        const leituraDoAcervo = rota.metodo === "GET"
+          && ["/api/v1/legacy-archive/records", "/api/v1/legacy-archive/summary"].includes(rota.caminho);
+        if (leituraDoAcervo && negadas.includes("screen:finance.archive")) {
           // Main e0ed6053d: com a permissão da rota, a leitura do Acervo sem screen continua permitida.
           const contexto = quem.nome + " " + rota.operacao;
-          const leituraDoAcervo = ator(papeis, ["screen:finance.archive"]);
-          assert.equal(await respostaDaRota(rota, leituraDoAcervo), null, contexto + " leitura do Acervo");
+          const leitorDoAcervo = ator(papeis, ["screen:finance.archive"]);
+          assert.equal(await respostaDaRota(rota, leitorDoAcervo), null, contexto + " leitura do Acervo");
           assert.equal(await respostaDaRota(rota, quem, undefined, { screen: "finance" }), "screen_permission_required", contexto);
           assert.equal(await respostaDaRota(rota, quem, "/finance?aba=arquivo", { screen: "finance" }), "screen_permission_required", contexto);
           continue;
@@ -325,14 +332,27 @@ test("T-TOP-02 cabeçalho não decide; sem nenhuma tela ligada é 403; perfil so
           assert.equal(await respostaDaRota(rota, quem, rota.telasDepois[0]!.path), esperado, `${rotulo}, cabeçalho forjado`);
         }
         const mudouLigacao = rota.telasAntes.map((tela) => tela.id).join() !== rota.telasDepois.map((tela) => tela.id).join();
-        if (depois === null && !passavaAntes(rota, quem) && !mudouLigacao) {
+        // A main não tinha a tela da projeção financeira. Na chamada sem screen=finance,
+        // o melhor cabeçalho antigo podia escolher apenas as telas próprias do Acervo.
+        const antes = passavaAntes(leituraDoAcervo
+          ? { ...rota, telasAntes: rota.telasAntes.filter(tela => tela.id !== "finance.archive") }
+          : rota, quem);
+        if (depois === null && !antes && !mudouLigacao) {
           // B-PAGINA-DO-CAIXA — no caixa do balcão cada tela responde sozinha; só essas operações, e só com a outra ligada.
           if (CAIXA_DO_BALCAO.includes(rota.operacao)) {
             assert.ok(negadas.length < chaves.length, rotulo);
             abriuNoCaixa.add(rota.operacao);
-          } else abriu.push(rotulo);
+          } else {
+            const aberturas = abriuNoPortaoDeTitulos.get(rota.operacao);
+            if (aberturas !== undefined && negadas.length === 1 && negadas[0] === "screen:finance.receivables"
+              && quem.permissoes.has("screen:finance.payables")) {
+              abriuNoPortaoDeTitulos.set(rota.operacao, aberturas + 1);
+            } else {
+              abriu.push(rotulo);
+            }
+          }
         }
-        if (depois !== null && passavaAntes(rota, quem) && !mudouLigacao) fechou.push(rotulo);
+        if (depois !== null && antes && !mudouLigacao) fechou.push(rotulo);
         if (papeis.length === 1 && negadas.length === 1 && depois !== null && rota.telasDepois.some((tela) => quem.permissoes.has(tela.permission))) {
           seguemRecusadas.add(`${negadas[0]} :: ${rota.operacao}`);
         }
@@ -342,6 +362,36 @@ test("T-TOP-02 cabeçalho não decide; sem nenhuma tela ligada é 403; perfil so
   assert.deepEqual(abriu, []);
   assert.deepEqual([...abriuNoCaixa].sort(), [...CAIXA_DO_BALCAO].sort());
   assert.deepEqual(fechou, []);
+  assert.equal(abriuNoPortaoDeTitulos.get("GET /api/v1/financial-titles"), 94);
+  assert.equal(abriuNoPortaoDeTitulos.get("GET /api/v1/financial-titles/:financialTitleId"), 94);
+
+  // O portão genérico deixa a leitura chegar ao serviço. No detalhe, T-TOP-03 (-db) prova a recusa
+  // do título real a receber, o sucesso do título a pagar e o erro para o id desconhecido.
+  const [{ FinancialTitleController }, { FinancialTitleService },
+    { InMemoryFinancialTitleRepository, InMemoryFinancialPeriodCloseRepository }] = await Promise.all([
+    import("../src/modules/financial-titles/financial-title.controller.js"),
+    import("../src/modules/financial-titles/financial-title.service.js"),
+    import("../src/modules/financial-titles/financial-title.repository.js"),
+  ]);
+  const repositorio = new InMemoryFinancialTitleRepository();
+  const consultas = t.mock.method(repositorio, "list");
+  const servico = new FinancialTitleService(repositorio, new InMemoryFinancialPeriodCloseRepository(), async () => true);
+  const controlador = new FinancialTitleController(async () => servico);
+  const listarSemView = (quem: Ator) => controlador.list({
+    tenantContext: contextoDe(quem),
+    method: "GET",
+    get: () => undefined,
+    query: {},
+  } as unknown as Parameters<typeof controlador.list>[0]);
+
+  const soPagar = ator(["legacy_finance"], ["screen:finance.receivables"]);
+  await listarSemView(soPagar);
+  assert.equal(consultas.mock.callCount(), 1);
+  assert.deepEqual(consultas.mock.calls[0]?.arguments[0].directions, ["payable"]);
+
+  const ambasNegadas = ator(["legacy_finance"], ["screen:finance.receivables", "screen:finance.payables"]);
+  await assert.rejects(() => listarSemView(ambasNegadas), { statusCode: 403, reason: "direction_forbidden" });
+  assert.equal(consultas.mock.callCount(), 1, "nenhuma consulta com as duas telas negadas");
   // Os casos em que outra tela ligada existe e, mesmo assim, desligar UMA continua recusando (o alcance é pergunta do dono).
   assert.deepEqual([...seguemRecusadas].sort(), congelado.telaDesligadaSegueRecusando);
 

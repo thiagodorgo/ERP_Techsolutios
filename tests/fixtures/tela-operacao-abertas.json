@@ -571,8 +571,9 @@
     "POST /api/v1/yards/:yardId/areas"
   ],
   "telaDesligadaSegueRecusando": [
-    "screen:finance.receivables :: GET /api/v1/financial-titles",
-    "screen:finance.receivables :: GET /api/v1/financial-titles/:financialTitleId",
+    "screen:finance.payables :: GET /api/v1/financial-titles/next-document",
+    "screen:finance.payables :: POST /api/v1/financial-titles",
+    "screen:finance.payables :: POST /api/v1/financial-titles/:financialTitleId/pay",
     "screen:finance.receivables :: GET /api/v1/financial-titles/next-document",
     "screen:finance.receivables :: POST /api/v1/financial-titles",
     "screen:finance.receivables :: POST /api/v1/financial-titles/:financialTitleId/pay",
