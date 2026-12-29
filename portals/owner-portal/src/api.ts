@@ -101,6 +101,8 @@ export type OwnerPayerOutcome =
   | { readonly kind: "ok" }
   | { readonly kind: "session_invalid" }
   | { readonly kind: "rate_limited" }
+  | { readonly kind: "invalid" }
+  | { readonly kind: "conflict" }
   | { readonly kind: "error" };
 
 function authHeader(session: string): Record<string, string> {
@@ -156,6 +158,8 @@ export async function submitPayer(session: string, payer: OwnerPayerInput): Prom
 
     if (response.status === 401) return { kind: "session_invalid" };
     if (response.status === 429) return { kind: "rate_limited" };
+    if (response.status === 400) return { kind: "invalid" };
+    if (response.status === 409) return { kind: "conflict" };
     if (!response.ok) return { kind: "error" };
     const payload = (await response.json()) as { data?: { received?: boolean } };
     return payload.data?.received === true ? { kind: "ok" } : { kind: "error" };
