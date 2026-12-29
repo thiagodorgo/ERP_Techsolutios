@@ -56,8 +56,8 @@ function attachmentArea(
     return [[action, ...(descriptor.additionalWritePermissions ?? [])]];
   });
   return {
-    method: verb, pattern, area: "anexos", class: "ABERTA", owner: "B-SEG-RECORTE-PATIO F11",
-    reach: [...new Set(reachAlternatives.flat())], reachAlternatives, evidence: null,
+    method: verb, pattern, area: "anexos", class: "SEPARA", owner: null,
+    reach: [...new Set(reachAlternatives.flat())], reachAlternatives, evidence: "tests/b-seg-anexo-posse-db.test.ts",
   };
 }
 
@@ -94,7 +94,8 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /payouts/yards/:yardId/rules/history",
   ]),
   // B-LEG-M05-10 (F1): lista, somas e detalhe recortam os pátios da pessoa no banco.
-  ...area({ area: "repasses-da-organizacao", class: "SEPARA", owner: null, reach: ["payouts:read"],
+  ...area({ area: "repasses-da-organizacao", class: "SEPARA", owner: null, reach: ["payouts:read", "screen:finance.payouts"],
+    reachAlternatives: [["payouts:read", "screen:finance.payouts"]],
     evidence: "tests/b-leg-m05-10-payout-ledger-db.test.ts" }, [
     "GET /payouts",
     "GET /payouts/summary",
@@ -1547,20 +1548,33 @@ export const YARD_AREAS: readonly YardArea[] = [
     "PATCH /letter-cadastros/auctioneers/:id",
     "DELETE /letter-cadastros/auctioneers/:id",
     "PUT /letter-cadastros/auctioneers/assignments/by-edict",
-    "GET /letter-cadastros/authority-seals",
-    "POST /letter-cadastros/authority-seals",
-    "PATCH /letter-cadastros/authority-seals/:id",
-    "DELETE /letter-cadastros/authority-seals/:id",
-    "GET /letter-cadastros/signatories",
-    "POST /letter-cadastros/signatories",
-    "PATCH /letter-cadastros/signatories/:id",
-    "DELETE /letter-cadastros/signatories/:id",
     "GET /vehicle-identities",
     "POST /vehicle-identities",
     "GET /vehicle-identities/:identityId",
     "PATCH /vehicle-identities/:identityId",
     "POST /vehicle-identities/:identityId/unmerge-admin",
     "POST /vehicle-identities/:targetId/merge",
+  ]),
+  ...area({
+    area: "signatarios-por-filial", class: "SEPARA", owner: null,
+    reach: ["authority_credentials:manage"], evidence: "tests/n9-leiloeiro-anexos-db.test.ts",
+  }, [
+    "GET /letter-cadastros/signatories",
+    "POST /letter-cadastros/signatories",
+    "PATCH /letter-cadastros/signatories/:id",
+    "DELETE /letter-cadastros/signatories/:id",
+  ]),
+  ...area({
+    area: "selos-da-autoridade-por-filial", class: "SEPARA", owner: null,
+    reach: ["impound:read"], evidence: "tests/n9-leiloeiro-anexos-db.test.ts",
+  }, ["GET /letter-cadastros/authority-seals"]),
+  ...area({
+    area: "selos-da-autoridade-por-filial", class: "SEPARA", owner: null,
+    reach: ["impound:update"], evidence: "tests/n9-leiloeiro-anexos-db.test.ts",
+  }, [
+    "POST /letter-cadastros/authority-seals",
+    "PATCH /letter-cadastros/authority-seals/:id",
+    "DELETE /letter-cadastros/authority-seals/:id",
   ]),
   ...area({
     area: "proprios-avisos", class: "DA_ORGANIZACAO", owner: null,

@@ -29,6 +29,14 @@ export const SIMBOLOS_PROVA = ["canAccessScopedResource", "canAccessRequiredYard
 const PROVA_ALCANCE_USUARIOS = "src/modules/core-saas/access-scope/user-target-reach.ts#resolveUsersReach";
 // Provedor por pátio: a leitura do alcance é na própria transação (FOR SHARE em user_access_scopes) e fora dele é 404.
 const PROVA_PROVEDOR_POR_PATIO = "src/modules/provider-connections/provider-assignments-prisma.repository.ts#scopeFromPersistedRows";
+// R3-C: anexos delegam ao descriptor do dono; selos e signatários usam o alcance da filial.
+const PROVAS_ANEXOS_E_CARTA = new Set([
+  "src/modules/attachments/attachment.service.ts#assertOwnership",
+  "src/modules/attachments/attachment.service.ts#loadOwnedAttachment",
+  "src/modules/letter-cadastros/letter-cadastros.service.ts#canReadBranchResource",
+  "src/modules/letter-cadastros/letter-cadastros.service.ts#requireLetterArtifactWrite",
+  "src/modules/letter-cadastros/letter-cadastros.service.ts#requireReadableLetterArtifact",
+]);
 const MOTIVO_LONGO = /^(REVISADO|PUBLICA|SESSAO_PROPRIA): (.{20,})$/s;
 
 export function chaveDaRota(rota) {
@@ -47,7 +55,7 @@ export function erroDeForma(valor) {
     if (chaves !== "escopo,prova") return "PATIO exige só escopo,prova";
     const [arquivo, simbolo, ...resto] = String(valor.prova).split("#");
     if (!arquivo || !simbolo || resto.length) return "prova fora de <arquivo>#<símbolo>";
-    if (!SIMBOLOS_PROVA.includes(simbolo) && valor.prova !== PROVA_ALCANCE_USUARIOS && valor.prova !== PROVA_PROVEDOR_POR_PATIO) return "símbolo de prova não aceito";
+    if (!SIMBOLOS_PROVA.includes(simbolo) && valor.prova !== PROVA_ALCANCE_USUARIOS && valor.prova !== PROVA_PROVEDOR_POR_PATIO && !PROVAS_ANEXOS_E_CARTA.has(valor.prova)) return "símbolo de prova não aceito";
     return null;
   }
   if (chaves !== "escopo,motivo" || typeof valor.motivo !== "string") return "exige só escopo,motivo";
