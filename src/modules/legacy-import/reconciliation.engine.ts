@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import { FINANCIAL_TITLE_STATUSES } from "../financial-titles/financial-title.types.js";
 import { legacyM04OriginActionId, legacyM04PairOrigin, legacyM04RowOrigin } from "./importers/m04.js";
+import { isM03StatementCurrency } from "./m03-payment-statement.service.js";
 import {
   LEGACY_RECONCILIATION_M06_VERSION,
   LEGACY_RECONCILIATION_MONEY_FIELDS,
@@ -250,7 +251,7 @@ function indexM03Money(rows: readonly M03ReconciliationMoneyFact[]) {
   let duplicates = 0;
   let incomplete = 0;
   for (const row of rows) {
-    if (!/^[A-Z]{3}$/.test(row.currency) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(row.month)
+    if (!isM03StatementCurrency(row.currency) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(row.month)
       || ![row.obligationKey, row.settlementKey, row.process, row.account, row.beneficiary, row.state]
         .every((part) => typeof part === "string" && part.trim())) {
       incomplete++;
