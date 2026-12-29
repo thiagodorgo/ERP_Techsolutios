@@ -25,6 +25,10 @@ async function seedIntent(
   const connection = await client.paymentConnection.create({
     data: { tenant_id: tenantId, provider: "stripe", scope: "organization", methods: ["pix"] },
   });
+  await client.providerConnection.create({ data: {
+    id: connection.id, tenant_id: tenantId, provider: "stripe", kind: "payment", environment: "sandbox",
+    label: "Stripe teste", status: "active", created_by: randomUUID(),
+  } });
   const fundsHeld = status === "funds_held" || status === "disputed";
   await client.impoundPaymentIntent.create({
     data: {
@@ -59,6 +63,7 @@ async function withReadyDispatch(
       await client.$transaction(async (tx) => {
         await tx.$executeRaw`SET LOCAL session_replication_role = 'replica'`;
         await tx.impoundPaymentIntent.deleteMany({ where });
+        await tx.providerConnection.deleteMany({ where });
         await tx.paymentConnection.deleteMany({ where });
         await tx.processCharge.deleteMany({ where });
         await tx.custodyEvent.deleteMany({ where });
