@@ -63,6 +63,10 @@ async function fixture(t: TestContext) {
       VALUES (${tenantId}::uuid, 'stripe', 'organization', ARRAY['pix']) RETURNING id
     `;
     await tx.$executeRaw`
+      INSERT INTO provider_connections (id, tenant_id, kind, provider, environment, label, status, created_by)
+      VALUES (${connection.id}::uuid, ${tenantId}::uuid, 'payment', 'stripe', 'sandbox', 'Stripe teste', 'active', gen_random_uuid())
+    `;
+    await tx.$executeRaw`
       INSERT INTO billing_provider_configs (provider, kind)
       VALUES ('stripe', 'payment') ON CONFLICT (provider) DO NOTHING
     `;
