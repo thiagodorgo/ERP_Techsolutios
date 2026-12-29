@@ -322,8 +322,10 @@ test("T04B-05 job de cancelamento resolve CT-e incerto sem replay HTTP", async (
   const workerOptions = {
     ...options,
     resolveFiscalDocumentService: async () => ({
-      resolveStalledCteCancel: (id: string, _now?: Date, limit?: number) =>
-        cancellation.reconcile(id, afterLease, limit ?? 20),
+      resolveStalledCteCancel: (id: string, _now?: Date, limit?: number) => {
+        assert.equal(limit, 1);
+        return cancellation.reconcile(id, afterLease, limit);
+      },
     }),
   };
   const { worker } = await startJobWorkerIfEnabled(workerOptions);

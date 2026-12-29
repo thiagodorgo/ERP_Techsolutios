@@ -71,8 +71,8 @@ export async function runNationalNfseCancelCycle(
       let cteFailed = false;
       if (ports.reconcileStalledCteCancel) {
         try {
-          const cteLimit = Math.min(20, limit - processed - failedOrganizations);
-          const cte = await ports.reconcileStalledCteCancel(tenantId, cteLimit);
+          // Uma intenção por organização mantém espaço no ciclo para o canal nacional.
+          const cte = await ports.reconcileStalledCteCancel(tenantId, 1);
           processed += cte.processed;
           pending += cte.pending;
         } catch {
