@@ -185,4 +185,4 @@ test("B-LEG-M01-10 · A5: controller entrega bancários/CPF só para quem gerenc
   assert.equal(manage.bankAccount, "123456");
   assert.equal(manage.managerDocument, "52998224725");
 });
-import { criarPatioComFilial } from "./helpers/yard-branch-seed.js";
+import { criarPatioComFilial } from "./helpers/yard-branch-memory-seed.js";

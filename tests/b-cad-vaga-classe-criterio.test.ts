@@ -7,7 +7,7 @@ import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-
 import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
 import type { YardActorContext } from "../src/modules/yard/yard.types.js";
 import { createMemoryYardService, resetYardRuntimeForTests } from "../src/modules/yard/yard.service.js";
-import { exigenciasDoPatio, seedMemoryFilial } from "./helpers/yard-branch-seed.js";
+import { exigenciasDoPatio, seedMemoryFilial } from "./helpers/yard-branch-memory-seed.js";
 
 test("F13 rota exige classe explícita antes de gravar e aceita ANY e classe específica", async () => {
   process.env.LOG_LEVEL = "silent";
