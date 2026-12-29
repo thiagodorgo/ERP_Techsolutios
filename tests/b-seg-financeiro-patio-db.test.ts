@@ -1173,6 +1173,9 @@ if (!connectionString) {
     "GET /api/v1/financial-accounts": listProbe("/financial-accounts", (w) => w.account([w.y2])),
     "GET /api/v1/financial-accounts/:financialAccountId": byId("GET", (id) => `/financial-accounts/${id}`, (w) => w.account([w.y2])),
     "PATCH /api/v1/financial-accounts/:financialAccountId": byId("PATCH", (id) => `/financial-accounts/${id}`, (w) => w.account([w.y2]), () => ({ name: "x" })),
+    "PUT /api/v1/financial-accounts/:financialAccountId/yards": byId(
+      "PUT", (id) => `/financial-accounts/${id}/yards`, (w) => w.account([w.y2]), (w) => ({ yardIds: [w.y1] }),
+    ),
     "DELETE /api/v1/financial-accounts/:financialAccountId": byId("DELETE", (id) => `/financial-accounts/${id}`, (w) => w.account([w.y2])),
     ...Object.fromEntries(
       SOURCES.flatMap((source): Array<[string, Probe]> => [
