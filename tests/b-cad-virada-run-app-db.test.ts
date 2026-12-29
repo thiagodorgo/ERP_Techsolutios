@@ -44,6 +44,7 @@ test("T-15/T-19/T-20 DB: POST recorta, ensaia sem gravar e retoma o lote Prisma"
         await tx.userRoleAssignment.deleteMany({ where });
         await tx.rolePermission.deleteMany({ where: { role: { tenant_id: tenantId } } });
         await tx.role.deleteMany({ where });
+        await tx.userAccessScope.deleteMany({ where });
         await tx.user.deleteMany({ where });
       });
       await db.tenant.delete({ where: { id: tenantId } });
@@ -62,6 +63,9 @@ test("T-15/T-19/T-20 DB: POST recorta, ensaia sem gravar e retoma o lote Prisma"
     const branch = await tx.branch.create({ data: { ...where, code: "F01", name: "Filial", kind: "FILIAL", status: "active" } });
     const group = await tx.yardGroup.create({ data: { ...where, name: "Grupo" } });
     const account = await tx.financialAccount.create({ data: { ...where, name: "Conta" } });
+    await tx.userAccessScope.create({ data: {
+      ...where, user_id: actor.id, scope_type: "ORGANIZATION", created_by: actor.id, updated_by: actor.id,
+    } });
     return { actor, role, branch, group, account };
   });
   const identity = {
@@ -178,7 +182,7 @@ test("T-15/T-19/T-20 DB: POST recorta, ensaia sem gravar e retoma o lote Prisma"
   assert.equal(conflict.status, 409);
   assert.equal(conflict.body.error.reason, "legacy_import_selection_conflict");
   const resumed = await post({ dryRun: false });
-  assert.equal(resumed.status, 200);
+  assert.equal(resumed.status, 200, JSON.stringify(resumed.body));
   assert.equal(resumed.body.data.batchId, previous.id);
   assert.equal(resumed.body.data.state, "done");
   assert.equal(resumed.body.data.rowsRead, "2");
