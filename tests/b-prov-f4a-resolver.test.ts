@@ -229,3 +229,47 @@ test("T-F4A-09 consulta, cancelamento e estorno usam a credencial da conexão gr
   ]);
   assert.equal(await resolve({ ...birth, account: { scope: "organization", connectionId: randomUUID() } }), undefined);
 });
+
+test("T-F4A-09 o poll concilia pelo vínculo gravado mesmo com uma porta padrão disponível", async () => {
+  const { reconcileWebhookEvent } = await import("../src/modules/subscription-billing/webhooks/reconcile.service.js");
+  const { InMemoryWebhookEventRepository } = await import("../src/modules/subscription-billing/webhooks/webhook-events.repository.js");
+  const events = new InMemoryWebhookEventRepository();
+  const reference = "patio:intent";
+  await events.insertIfAbsent({
+    provider: "stripe", externalEventId: "evt_history", externalReference: reference,
+    externalResourceId: "pi_history", bodyDigest: "history", signatureOk: false,
+  }, new Date());
+  const calls: string[] = [];
+  const port = (account: string) => ({
+    async getCharge() {
+      calls.push(account);
+      return { status: "pending", raw: {} } as const;
+    },
+  }) as import("../src/modules/subscription-billing/providers/payment/payment-provider.port.js").PaymentProviderPort;
+  const binding = { tenantId: "organization", intentId: "intent" };
+  const deps = {
+    events,
+    refs: {} as import("../src/modules/subscription-billing/webhooks/statement-refs.repository.js").StatementRefRepository,
+    settlement: {} as import("../src/modules/subscription-billing/statements/statement-settlement.service.js").StatementSettlementService,
+    ports: {},
+    patioPorts: { stripe: port("default") },
+    impoundPayments: { async reconcileTrustedImpoundPayment() { return "pending_reconciliation" as const; } },
+    resolveImpoundPaymentReference: async () => binding,
+    resolvePatioPort: async (payment: typeof binding, provider: string) => {
+      assert.deepEqual(payment, binding);
+      assert.equal(provider, "stripe");
+      return port("recorded");
+    },
+  };
+  assert.equal(await reconcileWebhookEvent(deps, { provider: "stripe", externalEventId: "evt_history" }), "pending_reconciliation");
+  assert.deepEqual(calls, ["recorded"]);
+  await events.insertIfAbsent({
+    provider: "stripe", externalEventId: "evt_missing", externalReference: reference,
+    externalResourceId: "pi_history", bodyDigest: "missing", signatureOk: false,
+  }, new Date());
+  assert.equal(await reconcileWebhookEvent(
+    { ...deps, resolvePatioPort: async () => undefined },
+    { provider: "stripe", externalEventId: "evt_missing" },
+  ), "pending_reconciliation");
+  assert.deepEqual(calls, ["recorded"]);
+});

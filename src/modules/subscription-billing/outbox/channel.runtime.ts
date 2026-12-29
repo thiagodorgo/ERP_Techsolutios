@@ -233,14 +233,12 @@ async function listPlatformTenantIds(statements: StatementRepository): Promise<r
   return tenants.filter((tenant) => (tenant.slug ?? "").toLowerCase() !== "platform").map((tenant) => tenant.id);
 }
 
-async function createPatioDispatch(vault: VaultRuntime): Promise<ChannelDeps["patioDispatch"]> {
-  if (env.CORE_SAAS_PERSISTENCE !== "prisma") return undefined;
-  const [{ prisma }, { PrismaPatioChargeRepository }, ports] = await Promise.all([
-    import("../../../database/prisma.js"),
-    import("../../impound-payments/patio-charge.prisma.js"),
-    enabledPatioPaymentPorts(vault),
-  ]);
-  return { repo: new PrismaPatioChargeRepository(prisma), ports };
+async function createPatioDispatch(
+  prisma: PrismaClient,
+  resolvePort: ChannelDeps["resolvePatioPort"],
+): Promise<ChannelDeps["patioDispatch"]> {
+  const { PrismaPatioChargeRepository } = await import("../../impound-payments/patio-charge.prisma.js");
+  return { repo: new PrismaPatioChargeRepository(prisma), ports: {}, resolvePort };
 }
 
 /** Monta as dependências de UMA rodada de job (as portas refletem os provedores ligados AGORA). */
@@ -513,7 +511,6 @@ export async function createChannelRuntime(options: {
 } = {}): Promise<ChannelDeps> {
   const [vault, statements] = await Promise.all([createDefaultVaultRuntime(), createDefaultStatementRuntime()]);
   const repos = await repositories(statements.repository);
-  const patioDispatch = await createPatioDispatch(vault);
   const [ports, invoicePorts, invoiceIntents] = await Promise.all([enabledPaymentPorts(vault), enabledInvoicePorts(vault), invoiceIntentsNow(vault)]);
   const impoundClient = env.CORE_SAAS_PERSISTENCE === "prisma" ? (await import("../../../database/prisma.js")).prisma : undefined;
   const impoundRepository = impoundClient ? new RlsPrismaImpoundPaymentRepository(impoundClient) : undefined;
@@ -529,16 +526,18 @@ export async function createChannelRuntime(options: {
       })
     : undefined;
   const resolveStoredPatioPort = impoundRepository && resolvePatioPort
-    ? async ({ tenantId, intentId }: ResolvedImpoundPayment) => {
+    ? async ({ tenantId, intentId }: ResolvedImpoundPayment, provider: string = PATIO_CHARGE_PROVIDER) => {
         const intent = await impoundRepository.findById(tenantId, intentId);
-        return intent ? resolvePatioPort(intent) : undefined;
+        return intent?.provider === provider ? resolvePatioPort(intent) : undefined;
       }
     : undefined;
-  const patioRecovery = env.BILLING_PROVIDERS_ENABLED && impoundClient && resolveStoredPatioPort && resolveImpoundPaymentReference
+  const recordedPort = env.BILLING_PROVIDERS_ENABLED ? resolveStoredPatioPort : undefined;
+  const patioDispatch = impoundClient ? await createPatioDispatch(impoundClient, recordedPort) : undefined;
+  const patioRecovery = impoundClient && recordedPort && resolveImpoundPaymentReference
     ? composePatioRecovery({
         db: impoundClient,
         events: repos.events,
-        resolvePort: resolveStoredPatioPort,
+        resolvePort: recordedPort,
         resolveReference: resolveImpoundPaymentReference,
       })
     : undefined;
@@ -548,6 +547,7 @@ export async function createChannelRuntime(options: {
   return {
     ...repos,
     ...(patioDispatch ? { patioDispatch } : {}),
+    ...(recordedPort ? { resolvePatioPort: recordedPort } : {}),
     ...(patioRecovery ? { patioRecovery } : {}),
     ports,
     invoicePorts,
