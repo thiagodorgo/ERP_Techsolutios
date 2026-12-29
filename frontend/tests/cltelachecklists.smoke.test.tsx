@@ -69,7 +69,8 @@ async function montar(cenario: Cenario) {
     if (/\/checklist-runs\/[^/]+\/overview$/.test(url)) return json({ data: DETAIL });
     if (url.includes("/mobile/checklists/available")) return json({ data: cenario.empty ? [] : AVAILABLE });
     if (url.includes("/render")) {
-      return json({ data: { id: "a1", name: "Coleta leve", type: "towing_delivery", version: 3, schema: {}, components: [
+      // Vistoria comum: coleta e entrega pela web pedem justificativa antes (tests/vistoria-coleta-web).
+      return json({ data: { id: "a1", name: "Coleta leve", type: "technical_evidence", version: 3, schema: {}, components: [
         { id: "obs", type: "observation", label: "Observações", required: false, orderIndex: 0, config: {} },
         { id: "cmp", type: "comparison", label: "Comparação", required: false, orderIndex: 1, config: {} },
       ] } });

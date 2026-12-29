@@ -25,6 +25,7 @@ import {
   type OverviewQuery,
   type OverviewStatus,
 } from "../checklist-overview";
+import { COLLECTION_EXCEPTION_PERMISSION } from "../checklist-collection";
 import { ChecklistRunDetail, type RunDetailState } from "../components/ChecklistRunDetail";
 import { StartChecklistModal } from "../components/StartChecklistModal";
 import type { ChecklistApiContext } from "../types";
@@ -102,7 +103,10 @@ export function ChecklistRunsPage({ tabs = null }: { readonly tabs?: ReactNode }
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
   // RBAC (§2.4) — só quem pode INICIAR uma execução vê o botão (o backend valida checklist_runs:create).
-  const canStartRun = can("checklist_runs:create");
+  const canCreateRun = can("checklist_runs:create");
+  // Gestor de unidade para cima também inicia a coleta/entrega pela web (só esses checklists).
+  const canRunCollection = can(COLLECTION_EXCEPTION_PERMISSION);
+  const canStartRun = canCreateRun || canRunCollection;
   const canSeeWorkOrder = can("work_orders:read");
   const context = useMemo(() => buildChecklistContext(session?.accessToken, activeContext), [activeContext, session?.accessToken]);
   const scope = `${activeContext?.tenantId ?? ""}|${activeContext?.branchId ?? ""}`;
@@ -433,7 +437,8 @@ export function ChecklistRunsPage({ tabs = null }: { readonly tabs?: ReactNode }
                       context={context}
                       item={item}
                       state={details[item.runId]}
-                      canRun={canStartRun}
+                      canRun={canCreateRun}
+                      canRunCollection={canRunCollection}
                       canSeeWorkOrder={canSeeWorkOrder}
                       onRetry={() => void loadDetail(item.runId)}
                     />
@@ -454,7 +459,7 @@ export function ChecklistRunsPage({ tabs = null }: { readonly tabs?: ReactNode }
         </>
       )}
 
-      {canStartRun ? <StartChecklistModal context={context} open={starting} onClose={() => setStarting(false)} /> : null}
+      {canStartRun ? <StartChecklistModal context={context} open={starting} onClose={() => setStarting(false)} collectionOnly={!canCreateRun} /> : null}
     </div>
   );
 }

@@ -1402,7 +1402,16 @@ function adaptChecklistRun(input: unknown): ChecklistRunSummaryItem | null {
     supersededByRunId: readVersionRef(record, ["supersededByRunId", "superseded_by_run_id"]),
     currentRunId: readVersionRef(record, ["currentRunId", "current_run_id"]),
     historical: record["historical"] === true,
+    collectionJustification: adaptCollectionJustification(record["collectionJustification"]),
   };
+}
+
+function adaptCollectionJustification(value: unknown): ChecklistRunSummaryItem["collectionJustification"] {
+  const record = readRecord(value);
+  const reason = record ? readString(record, ["reason"]) : undefined;
+  const justifiedAt = record ? readString(record, ["justifiedAt"]) : undefined;
+  if (!record || !reason || !justifiedAt) return null;
+  return { reason, justifiedBy: readString(record, ["justifiedBy"]) ?? null, justifiedAt };
 }
 
 export function adaptChecklistRunsResponse(response: unknown): ChecklistRunSummaryItem[] {

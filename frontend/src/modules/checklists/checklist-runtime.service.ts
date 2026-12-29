@@ -6,6 +6,7 @@ import {
   createChecklistRunFromApi,
   getChecklistRunComparisonFromApi,
   listAvailableChecklistsFromApi,
+  recordCollectionJustificationFromApi,
   reopenChecklistRunFromApi,
   renderChecklistFromApi,
   reportChecklistDivergenceFromApi,
@@ -19,6 +20,7 @@ import {
   createMockChecklistRun,
   getMockChecklistRunComparison,
   listMockAvailableChecklists,
+  recordMockCollectionJustification,
   renderMockChecklist,
   reopenMockChecklistRun,
   reportMockChecklistDivergence,
@@ -52,6 +54,11 @@ export function renderChecklist(context: ChecklistApiContext, checklistId: strin
 export function createChecklistRun(context: ChecklistApiContext, input: CreateChecklistRunInput): Promise<ChecklistRun> {
   if (isMockMode()) return createMockChecklistRun(context, input);
   return createChecklistRunFromApi(context, input);
+}
+
+export function recordCollectionJustification(context: ChecklistApiContext, runId: string, reason: string): Promise<ChecklistRun> {
+  if (isMockMode()) return recordMockCollectionJustification(runId, reason);
+  return recordCollectionJustificationFromApi(context, runId, reason);
 }
 
 export function updateChecklistRun(
