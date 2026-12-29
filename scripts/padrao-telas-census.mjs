@@ -400,15 +400,25 @@ export function mapearRotas(fonteApp, existentes) {
     const alvo = resolverImportacao("frontend/src/App.tsx", m[2], existentes);
     if (alvo) importacoes.set(m[1], alvo);
   }
+  const paginasDeRotas = new Map(importacoes);
+  for (const declaracao of fonte("App.tsx", fonteApp).statements) {
+    if (!ts.isFunctionDeclaration(declaracao) || !declaracao.name?.text.endsWith("Route") || !declaracao.body) continue;
+    for (const [, nome] of declaracao.body.getText().matchAll(/<([A-Z]\w*Page)\b/g)) {
+      if (!importacoes.has(nome)) continue;
+      paginasDeRotas.set(declaracao.name.text, importacoes.get(nome));
+      break;
+    }
+  }
   const rotas = [];
   for (const pedaco of fonteApp.split(/<Route\b/).slice(1)) {
     const rota = pedaco.match(/path="([^"]+)"/);
     if (!rota || rota[1] === "*" || /<Navigate\b/.test(pedaco)) continue;
     let pagina = null;
-    for (const m of pedaco.matchAll(/\b([A-Z]\w*Page)\b/g)) {
-      if (importacoes.has(m[1])) { pagina = importacoes.get(m[1]); break; }
+    for (const m of pedaco.matchAll(/<([A-Z]\w*(?:Page|Route))\b/g)) {
+      if (paginasDeRotas.has(m[1])) { pagina = paginasDeRotas.get(m[1]); break; }
     }
-    rotas.push({ rota: rota[1], pagina });
+    const destino = pedaco.match(/\{\/\* destino: ([A-Z]\w*Page) \*\/\}/)?.[1];
+    rotas.push({ rota: rota[1], pagina: pagina ?? paginasDeRotas.get(destino) ?? null });
   }
   return rotas;
 }

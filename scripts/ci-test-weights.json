@@ -739,6 +739,21 @@
     "tests/repasseconfirmagestao-db.test.ts": 12000,
     "tests/repasseindices-db.test.ts": 12000,
     "tests/repassereverte-db.test.ts": 12000,
-    "tests/repasseversao-db.test.ts": 12000
+    "tests/repasseversao-db.test.ts": 12000,
+    "tests/authority-repair-photos-prisma-db.test.ts": 12000,
+    "tests/b-cadsem-os-placa-db.test.ts": 12000,
+    "tests/b-deploy-leituras-previas-db.test.ts": 12000,
+    "tests/b-leg-m03-11d-reconciliation-db.test.ts": 12000,
+    "tests/b-leg-m06-02-portas-db.test.ts": 12000,
+    "tests/b-prov-f4a-migration-drill-db.test.ts": 12000,
+    "tests/b-prov-f4a-payment-db.test.ts": 12000,
+    "tests/b-prov-f4b-migration-drill-db.test.ts": 12000,
+    "tests/b-prov-f4c-webhook-db.test.ts": 12000,
+    "tests/checklist-overview-db.test.ts": 12000,
+    "tests/checklist-runs-completed-index-migration-drill-db.test.ts": 12000,
+    "tests/leg-m05-02-allocation-db.test.ts": 12000,
+    "tests/leg-m05-02-platform-recipient-migration-drill-db.test.ts": 12000,
+    "tests/payout-reservation-reissue-migration-drill-db.test.ts": 12000,
+    "tests/term-template-user-selected-migration-drill-db.test.ts": 12000
   }
 }
