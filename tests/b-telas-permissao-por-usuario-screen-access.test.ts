@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import express from "express";
+import ts from "typescript";
 
 import { createUsersRouter } from "../src/modules/core-saas/routes/users.routes.js";
 import type { ICoreSaasService } from "../src/modules/core-saas/services/core-saas-service.interface.js";
@@ -152,26 +153,173 @@ const knownInlineDifferences: Readonly<Record<string, Readonly<Record<string, st
   "registry.pois": { 110: "legacy_management_consultation" },
 };
 
-test("G3 · diagnóstico e menu nas telas da organização, com a porta web de Serviços", async (t) => {
+// Mesmo código de produção de 8d17f6912. Cada chave informa a configuração de módulos e o trio
+// diagnóstico/menu/rota. Os caminhos com query e os aliases medem a autorização de entrar na página.
+const knownAdditionalDifferences: typeof knownInlineDifferences = {
+  "tenant.checklists": { "sem:001": "field_technician manager tenant_admin viewer" },
+  "tenant.legacyArchive": { "sem:001": "manager tenant_admin" },
+  "tenant.legacyHolds": { "sem:001": "tenant_admin" },
+  "tenant.notifications": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
+  "tenant.notificationsCentral": { "sem:001": "field_dispatcher manager tenant_admin" },
+  "operations.checklists": { "sem:001": "field_technician manager technician tenant_admin viewer" },
+  "operations.checklistRun": { "sem:001": "tenant_admin" },
+  "operations.workOrders": { "sem:001": "field_dispatcher field_technician manager technician tenant_admin viewer" },
+  "operations.map": { "sem:001": "field_dispatcher manager tenant_admin viewer" },
+  "operations.quotes": { "sem:001": "field_dispatcher field_technician manager technician tenant_admin viewer" },
+  "operations.dispatches": { "sem:001": "field_dispatcher field_technician manager tenant_admin viewer" },
+  "finance.dashboard": { "sem:001": "manager tenant_admin viewer" },
+  "finance.charges": { "sem:001": "manager tenant_admin viewer" },
+  "finance.invoices": { "sem:001": "tenant_admin", "todos:110": "viewer" },
+  "finance.fiscalDocuments": { "sem:001": "tenant_admin" },
+  "tenant.fiscalConfiguration": { "sem:001": "manager tenant_admin" },
+  "finance.payments": { "sem:001": "manager tenant_admin viewer" },
+  "finance.cheques": { "sem:001": "manager tenant_admin viewer" },
+  "finance.period_closes": { "sem:001": "manager tenant_admin viewer" },
+  "finance.payouts": { "sem:001": "manager tenant_admin" },
+  "group.panel": { "sem:001": "manager tenant_admin viewer" },
+  "telemetry.quilometragem": { "sem:001": "field_dispatcher manager tenant_admin" },
+  "telemetry.acessos": { "sem:001": "field_dispatcher manager tenant_admin" },
+  "telemetry.recusas": { "sem:001": "field_dispatcher manager tenant_admin" },
+  "telemetry.dispositivos": { "sem:001": "field_dispatcher manager tenant_admin" },
+  "telemetry.rastreamento": { "sem:001": "field_dispatcher manager tenant_admin" },
+  "patios.yards": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
+  "patios.processes": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
+  "patios.inspectionReview": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
+  "patios.authorityRemovals": { "sem:001": "field_dispatcher legacy_management_consultation manager tenant_admin viewer" },
+  "patios.releases": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
+  "patios.cash": { "sem:001": "manager tenant_admin" },
+  "patios.otherDestinations": { "sem:001": "manager tenant_admin", "todos:110": "field_dispatcher field_technician legacy_management_consultation technician viewer" },
+  "patios.judicialRemovals": { "sem:001": "manager tenant_admin", "todos:110": "field_dispatcher field_technician legacy_management_consultation technician viewer" },
+  "reports.processMovements": { "sem:001": "legacy_management_consultation manager tenant_admin" },
+  "reports.removals": { "sem:001": "legacy_management_consultation manager tenant_admin" },
+  "reports.stock": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
+  "reports.billing": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
+  "reports.noticeEdict": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
+  "patios.auctions": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
+  "patios.notifications": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
+  "patios.profiles": { "sem:001": "field_dispatcher field_technician manager technician tenant_admin viewer" },
+  "patios.tariffs": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
+  "patios.presentations": { "sem:001": "legacy_management_consultation manager tenant_admin" },
+  "operations.approvals": { "sem:001": "field_dispatcher field_technician manager technician tenant_admin viewer" },
+  "registry.parties": { "sem:001": "legacy_management_consultation manager tenant_admin" },
+  "registry.customers": { "sem:001": "field_dispatcher field_technician manager technician tenant_admin viewer" },
+  "registry.branches": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
+  "registry.suppliers": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
+  "registry.financialInstitutions": { "sem:001": "tenant_admin" },
+  "registry.authorityCredentials": { "sem:001": "tenant_admin" },
+  "registry.authorityUnits": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
+  "registry.providerVehicles": { "sem:001": "legacy_management_consultation tenant_admin" },
+  "registry.guincheiros": { "sem:001": "legacy_management_consultation tenant_admin" },
+  "registry.teams": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
+  "registry.operatorProfiles": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
+  "registry.priceTables": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
+  "registry.tags": { "sem:001": "field_dispatcher field_technician manager technician tenant_admin viewer" },
+  "registry.financialClassifications": { "sem:001": "tenant_admin" },
+  "registry.vehicleTypes": { "sem:001": "field_dispatcher field_technician manager technician tenant_admin viewer" },
+  "registry.cities": { "sem:001": "field_dispatcher field_technician manager technician tenant_admin viewer" },
+  "registry.pois": { "sem:001": "field_dispatcher field_technician manager technician tenant_admin viewer" },
+  "patios.dashboard": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
+  "inventory.items": { "sem:001": "manager tenant_admin viewer" },
+  "finance.commissions": { "sem:001": "field_technician manager technician tenant_admin" },
+  "finance.receivables": { "sem:001": "manager tenant_admin viewer", "todos:110": "field_dispatcher field_technician legacy_management_consultation technician" },
+  "finance.payables": { "sem:001": "manager tenant_admin viewer", "todos:110": "field_dispatcher field_technician legacy_management_consultation technician" },
+  "tenant.auditWeb": { "sem:001": "manager tenant_admin" },
+  "operations.approvalDetail": { "sem:0-1": "field_dispatcher field_technician manager technician tenant_admin viewer" },
+  "patios.yardDetail": { "sem:0-1": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
+  "patios.processDetail": { "sem:0-1": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
+  "inventory.itemDetail": { "sem:0-1": "manager tenant_admin viewer" },
+  "tenant.userLogs": { "sem:0-1": "manager tenant_admin" },
+  "operations.fieldOperatorsWeb": { "sem:0-1": "field_dispatcher field_technician manager tenant_admin viewer" },
+  "operations.dispatchConsole": { "sem:0-1": "field_dispatcher field_technician manager tenant_admin viewer" },
+  "tenant.checklistEditor": { "sem:0-1": "field_technician manager tenant_admin viewer" },
+  "operations.workOrderCreate": { "sem:0-1": "field_dispatcher manager tenant_admin" },
+  "operations.workOrderDetail": { "sem:0-1": "field_dispatcher field_technician manager technician tenant_admin viewer" },
+  "tenant.dashboard": { "sem:011": "field_dispatcher field_technician manager technician viewer" },
+  "tenant.settings": { "sem:011": "manager" },
+  "tenant.billing": { "sem:011": "manager" },
+  "tenant.usersWeb": { "sem:011": "manager viewer", "sem:010": "field_dispatcher field_technician technician" },
+  "tenant.userAccess": { "sem:011": "manager", "sem:010": "field_dispatcher field_technician technician viewer", "sem:110": "legacy_management_consultation" },
+  "tenant.userSessions": { "sem:010": "field_dispatcher field_technician manager technician viewer", "sem:110": "legacy_management_consultation" },
+  "tenant.legacyArchiveMedia": { "sem:0-1": "manager" },
+};
+
+type RouteSession = {
+  readonly permissions: readonly string[];
+  readonly roles: readonly string[];
+};
+
+// Executa os corpos das guardas declaradas pelo App com uma sessão carregada, sem montar as páginas.
+// O marcador representa o conteúdo da rota: uma guarda que devolve ErrorState ou Navigate não o entrega.
+function compileRouteGuards(app: string, sidebar: string, permissionGuard: string) {
+  const declarations = (source: string, file: string, names: readonly string[]) => {
+    const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    return names.map((name) => {
+      const declaration = parsed.statements.find((node): node is ts.FunctionDeclaration =>
+        ts.isFunctionDeclaration(node) && node.name?.text === name,
+      );
+      assert.ok(declaration, `${file}: guarda ou predicado ausente: ${name}`);
+      return declaration.getText(parsed).replace(/^export\s+/, "");
+    });
+  };
+  const guardNames = ["LegacyArchiveRouteGuard", "ExitQueueRouteGuard", "LeiloesRouteGuard"];
+  const source = [
+    ...declarations(app, "App.tsx", guardNames),
+    ...declarations(sidebar, "appSidebarNav.ts", ["canAccessExitQueue", "canAccessLeiloes"]),
+    ...declarations(permissionGuard, "PermissionGuard.tsx", ["PermissionGuard"]),
+    `return { PermissionGuard, ${guardNames.join(", ")} };`,
+  ].join("\n");
+  const { outputText } = ts.transpileModule(`(function () {\n${source}\n})()`, {
+    fileName: "route-guards.tsx",
+    compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React, jsxFactory: "element", jsxFragmentFactory: "Fragment" },
+  });
+  const content = Symbol("conteúdo da rota");
+  const Fragment = (_: unknown, child: unknown) => child;
+  const element = (component: (props: object, child?: unknown) => unknown, props: object, child: unknown) =>
+    component({ ...props, children: child }, child);
+  const instantiate = new Function("element", "Fragment", "useAuth", "usePermissions", "ErrorState", "Navigate",
+    `return ${outputText}`,
+  ) as (...scope: unknown[]) => Record<string, (props: object) => unknown>;
+  return (session: RouteSession) => {
+    const can = (permission: string) => session.permissions.includes(permission);
+    const guards = instantiate(element, Fragment,
+      () => ({ isAuthenticated: true, isLoading: false, session: { user: { backendRoles: session.roles } } }),
+      () => ({ permissions: session.permissions, can, hasAny: (permissions: string[]) => permissions.some(can) }),
+      () => null, () => null,
+    );
+    return (name: string, props: object) => {
+      assert.ok(guards[name], `guarda sem execução: ${name}`);
+      return guards[name]({ ...props, children: content }) === content;
+    };
+  };
+}
+
+test("G3 · diagnóstico, menu e autorização da rota web nas telas da organização", async (t) => {
   const tenantId = "org";
   const userId = "user";
   const screens = SCREEN_ACCESS_CATALOG.filter(({ id }) => !id.startsWith("platform."));
   const app = await readFile(new URL("../frontend/src/App.tsx", import.meta.url), "utf8");
   const tariffsGuard = await readFile(new URL("../frontend/src/guards/TariffsRouteGuard.tsx", import.meta.url), "utf8");
+  const sidebar = await readFile(new URL("../frontend/src/layouts/appSidebarNav.ts", import.meta.url), "utf8");
+  const permissionGuard = await readFile(new URL("../frontend/src/guards/PermissionGuard.tsx", import.meta.url), "utf8");
+  const guardsForSession = compileRouteGuards(app, sidebar, permissionGuard);
   const governedPath = (source: string) => source.match(/<GovernedMenuRouteGuard\s+path="([^"]+)"/)?.[1];
+  const permissionKeys = (source: string) => [...source.matchAll(/"([^"]+)"/g)].map(([, key]) => key!);
   const routes = new Map(
     app.split(/<Route\b/).flatMap((declaration) => {
       const path = declaration.match(/^\s+path="([^"]+)"/)?.[1];
       if (!path) return [];
       const guards = [...declaration.matchAll(/<PermissionGuard\s+permissions\s*=\s*\{\s*\[([^\]]*)\]\s*\}\s*>/g)]
-        .map(([, values]) => [...values!.matchAll(/"([^"]+)"/g)].map(([, key]) => key!));
+        .map(([, values]) => permissionKeys(values!));
       const menuPath = governedPath(declaration)
         ?? (/<TariffsRouteGuard\b/.test(declaration) ? governedPath(tariffsGuard) : undefined);
       const custom = [...declaration.matchAll(/<([A-Z]\w*(?:Guard|Gate))\b/g)]
         .map(([, name]) => name)
         .filter((name) => name !== "PermissionGuard");
       const redirect = declaration.match(/<Navigate\s+to="([^"]+)"/)?.[1];
-      return [[path, { guards, menuPath, custom, redirect }] as const];
+      const exitQueue = declaration.match(/<ExitQueueRouteGuard\s+permissions=\{\[([^\]]*)\]\}\s+screenPermission="([^"]+)"/);
+      const customProps = exitQueue ? { permissions: permissionKeys(exitQueue[1]!), screenPermission: exitQueue[2] } : {};
+      assert.ok(!custom.includes("ExitQueueRouteGuard") || exitQueue, `${path}: propriedades da guarda de fila ausentes`);
+      return [[path, { guards, menuPath, custom, customProps, redirect }] as const];
     }),
   );
   const services = screens.find(({ id }) => id === "registry.serviceCatalog")!;
@@ -194,7 +342,8 @@ test("G3 · diagnóstico e menu nas telas da organização, com a porta web de S
   }
 
   const inlineDifferences = new Map<string, Map<string, string[]>>();
-  // Abas, redirecionamentos e guardas próprias têm cálculo fora dos PermissionGuard inline de App.tsx.
+  const additionalDifferences = new Map<string, Map<string, string[]>>();
+  // As abas usam a entrada da página, os redirecionamentos seguem até o destino e as guardas próprias são executadas.
   const structuralCases = new Map<string, string>();
   for (const { id, path } of screens) {
     const [routePath, query] = path.split("?");
@@ -233,6 +382,17 @@ test("G3 · diagnóstico e menu nas telas da organização, com a porta web de S
       const flattenedMenu = flatten(menu);
       const menuIds = new Set(flattenedMenu.map(({ id }) => id));
       const canAccessGovernedPath = (path: string) => canAccessGovernedMenuPath({ items: flattenedMenu, governedPaths }, path);
+      const guardOpen = guardsForSession({ permissions, roles: target.roles });
+      const routeOpen = (path: string, redirects = new Set<string>()): boolean => {
+        const routePath = path.split("?")[0]!;
+        assert.ok(!redirects.has(routePath), `redirecionamento circular: ${path}`);
+        const route = routes.get(routePath);
+        assert.ok(route, `destino sem rota: ${path}`);
+        if (!route.guards.every((permissions) => guardOpen("PermissionGuard", { permissions }))) return false;
+        if (route.menuPath) return canAccessGovernedPath(route.menuPath);
+        if (!route.custom.every((name) => guardOpen(name, route.customProps))) return false;
+        return !route.redirect || routeOpen(route.redirect, new Set([...redirects, routePath]));
+      };
       const diagnosis = await readUserScreenAccess(service, target);
       assert.deepEqual(diagnosis.screens.map(({ screenId }) => screenId), screens.map(({ id }) => id));
 
@@ -249,23 +409,25 @@ test("G3 · diagnóstico e menu nas telas da organização, com a porta web de S
         assert.equal(row.blockedByAction, individual && row.result === "closed", context);
 
         const route = routes.get(screen.path);
-        const inlineOpen = route?.guards.every((alternatives) => alternatives.some((key) => access.has(key)));
         if (route?.menuPath) {
           assert.equal(route.menuPath, screen.path, context);
-          const webOpen = inlineOpen && canAccessGovernedPath(route.menuPath);
+          const webOpen = routeOpen(screen.path);
           assert.equal(webOpen, visible, context);
           assert.equal(webOpen, row.result === "open", context);
-        } else if (route && !structuralCases.has(screen.id) && modules.length) {
-          const webOpen = inlineOpen;
+        } else if (routes.has(screen.path.split("?")[0]!)) {
+          const webOpen = routeOpen(screen.path);
           const diagnosed = row.result === "open";
           if (webOpen !== diagnosed || (listed && webOpen !== visible)) {
             const state = [diagnosed, listed ? visible : null, webOpen]
               .map((open) => open === null ? "-" : open ? "1" : "0").join("");
-            const states = inlineDifferences.get(screen.id) ?? new Map<string, string[]>();
-            const affectedRoles = states.get(state) ?? [];
+            const additional = !modules.length || structuralCases.has(screen.id);
+            const differences = additional ? additionalDifferences : inlineDifferences;
+            const stateKey = additional ? `${modules.length ? "todos" : "sem"}:${state}` : state;
+            const states = differences.get(screen.id) ?? new Map<string, string[]>();
+            const affectedRoles = states.get(stateKey) ?? [];
             affectedRoles.push(role);
-            states.set(state, affectedRoles);
-            inlineDifferences.set(screen.id, states);
+            states.set(stateKey, affectedRoles);
+            differences.set(screen.id, states);
           }
         }
 
@@ -285,18 +447,24 @@ test("G3 · diagnóstico e menu nas telas da organização, com a porta web de S
     }
   }
   t.diagnostic(screens.length + " telas × " + roles.length + " papéis × 2 configurações de módulos");
-  const actualInlineDifferences = Object.fromEntries(
-    [...inlineDifferences].map(([id, states]) => [
+  const summarizeDifferences = (differences: typeof inlineDifferences) => Object.fromEntries(
+    [...differences].map(([id, states]) => [
       id, Object.fromEntries([...states].map(([state, affectedRoles]) => [state, affectedRoles.sort().join(" ")])),
     ]),
   );
-  for (const id of new Set([...Object.keys(knownInlineDifferences), ...Object.keys(actualInlineDifferences)])) {
-    assert.deepEqual(
-      actualInlineDifferences[id],
-      knownInlineDifferences[id],
-      "mudou a paridade diagnóstico × menu × rota inline: " + id,
-    );
+  const assertDifferences = (differences: typeof inlineDifferences, expected: typeof knownInlineDifferences, context: string) => {
+    const actual = summarizeDifferences(differences);
+    for (const id of new Set([...Object.keys(expected), ...Object.keys(actual)])) {
+      assert.deepEqual(actual[id], expected[id], "mudou a paridade diagnóstico × menu × rota " + context + ": " + id);
+    }
+  };
+  assertDifferences(additionalDifferences, knownAdditionalDifferences, "com guarda própria, alias, aba ou sem módulos");
+  assertDifferences(inlineDifferences, knownInlineDifferences, "inline com todos os módulos");
+  for (const [description, expected] of [
+    ["inline com todos os módulos", knownInlineDifferences],
+    ["com guarda própria, alias, aba ou sem módulos", knownAdditionalDifferences],
+  ] as const) {
+    t.diagnostic(Object.keys(expected).length + " telas com diferenças herdadas " + description + ", com estados e papéis fixados");
   }
-  t.diagnostic(Object.keys(knownInlineDifferences).length + " diferenças inline herdadas, com estados e papéis fixados");
 
 });
