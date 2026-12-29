@@ -230,6 +230,55 @@ test("T-NAC-02 PostgreSQL | versão nova do emissor conserva a sequência fiscal
   }
 });
 
+test("T-NAC-05 PostgreSQL | seleção NATIONAL precede a aquisição do lease", {
+  skip: !connectionString && "Roda no job backend-postgres.",
+}, async () => {
+  assert.ok(connectionString);
+  const db = createPrismaClient(connectionString);
+  const tenants: string[] = [];
+  try {
+    const [older, newer] = await seed(db, tenants, 2);
+    assert.ok(older && newer);
+    const { tenantId } = older;
+    const repository = new PrismaFiscalDocumentRepository(db);
+    const reserve = (input: ReserveFiscalDocumentInput) => repository.reserve({
+      ...input, classification: { ...input.classification, municipalServiceCode: "0604" },
+    });
+    const { document: municipal } = await reserve(older);
+    const { document: national } = await reserve(newer);
+    await withTenantRls(db, tenantId, (tx) => tx.fiscalDocument.update({
+      where: { id: municipal.id }, data: {
+        provider_code: null, provider_contract_version: null, dps_id: null, dps_series: null, dps_number: null,
+        created_at: new Date(now.getTime() - 1_000),
+      },
+    }));
+    for (const mode of ["pendente", "recuperação", "consulta"] as const) {
+      await withTenantRls(db, tenantId, (tx) => tx.fiscalDocument.updateMany({
+        where: { tenant_id: tenantId, id: { in: [municipal.id, national.id] } },
+        data: {
+          status: mode === "consulta" ? "PROCESSING" : "DRAFT",
+          dispatch_state: mode === "pendente" ? "PENDING" : mode === "recuperação" ? "UNKNOWN" : "DONE",
+          dispatch_lease_until: null, refresh_lease_until: null,
+        },
+      }));
+      const select = mode === "pendente" ? repository.leaseNextPending
+        : mode === "recuperação" ? repository.leaseForResolution : repository.claimNextDueRefresh;
+      const selected = await select.call(repository, tenantId, now, 30_000, "NATIONAL");
+      assert.equal(selected?.id, national.id, mode);
+      const untouched = await repository.findById(tenantId, municipal.id);
+      assert.ok(untouched);
+      assert.equal(untouched.dispatchLeaseUntil, null, mode);
+      assert.equal(untouched.refreshLeaseUntil, null, mode);
+    }
+  } finally {
+    try {
+      for (const tenant of tenants) await sweepTenant(db, tenant, []);
+    } finally {
+      await db.$disconnect();
+    }
+  }
+});
+
 test("T-NAC-02 PostgreSQL | consulta a DPS persistida após resposta de emissão incerta", {
   skip: !connectionString && "Roda no job backend-postgres.",
 }, async () => {

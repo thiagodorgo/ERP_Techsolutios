@@ -40,7 +40,7 @@ import {
   type NfseDispatchOptions,
   type NfseDispatchRunResult,
 } from "./nfse-dispatch.jobs.js";
-import { refreshNextFiscalDocument, type FiscalStatusJobResult } from "./fiscal-status.jobs.js";
+import { refreshNextFiscalDocument, type FiscalStatusJobOptions, type FiscalStatusJobResult } from "./fiscal-status.jobs.js";
 import { resolveStalledNfseCancel, type FiscalCancelJobOptions, type FiscalCancelJobResult } from "./fiscal-cancel.jobs.js";
 import { ClosedNfseIssuer, NfseDispatchClosedError, type NfseIssueRequest, type NfseIssuerPort, type NfseStatusResult, type NfseStatusTarget } from "./nfse-issuer.port.js";
 import { renderNationalDanfsePdf } from "./providers/national/national-danfse.renderer.js";
@@ -365,7 +365,7 @@ export class FiscalDocumentService {
     return this.refreshClaimed(actor.tenantId, claimed, actor.userId);
   }
 
-  refreshNextDue(tenantId: string, options: { now?: Date; leaseMs?: number } = {}): Promise<FiscalStatusJobResult> {
+  refreshNextDue(tenantId: string, options: FiscalStatusJobOptions = {}): Promise<FiscalStatusJobResult> {
     return refreshNextFiscalDocument(tenantId, {
       repository: this.documents,
       refreshClaimed: (claimed) => this.refreshClaimed(tenantId, claimed, null),

@@ -74,7 +74,7 @@ export interface FiscalDocumentRepository {
   /** Uso interno após o serviço resolver e autorizar o documento para impressão. */
   readNationalDanfseSource(document: NationalDanfseDocumentScope): Promise<NationalDanfseSource | undefined>;
   claimRefresh(tenantId: string, documentId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined>;
-  claimNextDueRefresh(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined>;
+  claimNextDueRefresh(tenantId: string, now: Date, leaseMs: number, providerCode?: "NATIONAL"): Promise<FiscalDocument | undefined>;
   finishRefresh(tenantId: string, documentId: string, generation: number, next: FiscalDocument, event: FiscalDocumentTransitionEvent | null): Promise<FiscalDocument | undefined>;
   releaseRefresh(tenantId: string, documentId: string, generation: number): Promise<void>;
   listByProcessIds(tenantId: string, processIds: readonly string[]): Promise<readonly FiscalDocumentProjection[]>;
@@ -83,8 +83,8 @@ export interface FiscalDocumentRepository {
   executeIssue(input: ScopedNfseIssue, write: boolean): Promise<ReserveFiscalDocumentResult | undefined>;
   findByCharge(tenantId: string, processId: string, chargeId: string): Promise<FiscalDocument | undefined>;
   findLatestTerminalByCharge(tenantId: string, processId: string, chargeId: string): Promise<FiscalDocument | undefined>;
-  leaseNextPending(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined>;
-  leaseForResolution(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined>;
+  leaseNextPending(tenantId: string, now: Date, leaseMs: number, providerCode?: "NATIONAL"): Promise<FiscalDocument | undefined>;
+  leaseForResolution(tenantId: string, now: Date, leaseMs: number, providerCode?: "NATIONAL"): Promise<FiscalDocument | undefined>;
   markSent(tenantId: string, documentId: string, now: Date, leaseMs: number, expectedGeneration: number): Promise<boolean>;
   markProcessing(tenantId: string, documentId: string, externalId: string, at: Date, expectedGeneration: number): Promise<FiscalDocument | undefined>;
   markNationalConfirmed(tenantId: string, documentId: string, confirmation: NationalFiscalDocumentConfirmation): Promise<FiscalDocument | undefined>;
@@ -608,8 +608,9 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
     return claimed;
   }
 
-  async claimNextDueRefresh(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined> {
+  async claimNextDueRefresh(tenantId: string, now: Date, leaseMs: number, providerCode?: "NATIONAL"): Promise<FiscalDocument | undefined> {
     const candidate = this.rows.find((row) => row.tenantId === tenantId && !row.archivedAt &&
+      (providerCode === undefined || row.providerCode === providerCode) &&
       ["PROCESSING", "UNKNOWN", "CANCELLING"].includes(row.status) &&
       (!row.nextRefreshAt || row.nextRefreshAt <= now) &&
       (!row.refreshLeaseUntil || row.refreshLeaseUntil <= now) &&
@@ -769,10 +770,11 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
       .sort((left, right) => stamp(right) - stamp(left) || right.id.localeCompare(left.id))[0];
   }
 
-  async leaseNextPending(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined> {
+  async leaseNextPending(tenantId: string, now: Date, leaseMs: number, providerCode?: "NATIONAL"): Promise<FiscalDocument | undefined> {
     const candidate = this.rows.find(
       (row) =>
         row.tenantId === tenantId &&
+        (providerCode === undefined || row.providerCode === providerCode) &&
         row.dispatchState === "PENDING" && ["DRAFT", "PROCESSING", "UNKNOWN"].includes(row.status) &&
         typeof row.serviceSnapshot.municipalServiceCode === "string" && !!row.serviceSnapshot.municipalServiceCode.trim() &&
         (!row.refreshLeaseUntil || row.refreshLeaseUntil <= now) &&
@@ -781,10 +783,11 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
     return candidate ? this.lease(candidate, now, leaseMs) : undefined;
   }
 
-  async leaseForResolution(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined> {
+  async leaseForResolution(tenantId: string, now: Date, leaseMs: number, providerCode?: "NATIONAL"): Promise<FiscalDocument | undefined> {
     const candidate = this.rows.filter(
       (row) =>
         row.tenantId === tenantId &&
+        (providerCode === undefined || row.providerCode === providerCode) &&
         (row.dispatchState === "SENT" || row.dispatchState === "UNKNOWN") && ["DRAFT", "PROCESSING", "UNKNOWN"].includes(row.status) &&
         (!row.refreshLeaseUntil || row.refreshLeaseUntil <= now) &&
         (!row.dispatchLeaseUntil || row.dispatchLeaseUntil.getTime() <= now.getTime()),
