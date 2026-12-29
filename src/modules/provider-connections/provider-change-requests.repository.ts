@@ -68,7 +68,8 @@ export interface NewProviderChangeRequest extends ProviderChangeTarget {
 export type ProviderChangeClosing =
   | { readonly status: "applied"; readonly approvalBasis: ProviderApprovalBasis; readonly decidedBy: string; readonly decisionReason: string }
   | { readonly status: "cancelled"; readonly decidedBy: string; readonly decisionReason: string }
-  | { readonly status: "stale" | "expired" };
+  | { readonly status: "stale" }
+  | { readonly status: "expired" };
 
 export interface ChangeTargetConnection {
   readonly id: string;
