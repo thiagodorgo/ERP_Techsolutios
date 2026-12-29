@@ -5,9 +5,20 @@ import {
   type CutoverPhase,
 } from "./cutover-events.js";
 
-type RollbackLedgerEvent = {
+type RollbackScope = {
+  readonly tenantId: string;
+  readonly importBatchId: string;
+  readonly rollbackId: string;
+};
+
+type RollbackLedgerEvent = Partial<RollbackScope> & {
   readonly eventType: string;
   readonly metadata?: unknown;
+};
+
+export type RollbackCapture = RollbackScope & {
+  readonly captureRef: string;
+  readonly factRefs: readonly string[];
 };
 
 type RollbackStatus = "NOT_REQUESTED" | CutoverEventType;
@@ -36,17 +47,25 @@ function invalidTransition(): never {
   throw new Error("legacy_rollback_invalid_transition");
 }
 
-/** Folds events in persisted sequence order. Live authority and reconciliation provenance
- * belong to the caller that appends events in the cutover unit of work.
+/** Folds events in persisted sequence order. For a captured rollback, the caller
+ * supplies the authoritative package and the persisted identity of each event.
+ * Live authority and reconciliation provenance belong to the cutover unit of work.
  */
-export function foldRollbackState(phase: CutoverPhase, events: readonly RollbackLedgerEvent[]): LegacyRollbackState {
+export function foldRollbackState(
+  phase: CutoverPhase,
+  events: readonly RollbackLedgerEvent[],
+  capture?: RollbackCapture,
+): LegacyRollbackState {
   let status: RollbackStatus = "NOT_REQUESTED";
-  let captured = 0;
+  let capturedFacts = new Set<string>();
   const pending = new Map<string, string>();
   const confirmed = new Set<string>();
 
-  for (const { eventType, metadata = {} } of events) {
+  for (const { eventType, metadata = {}, tenantId, importBatchId, rollbackId } of events) {
     if (!isCutoverEventType(phase, eventType)) invalidTransition();
+    if (capture && (
+      tenantId !== capture.tenantId || importBatchId !== capture.importBatchId || rollbackId !== capture.rollbackId
+    )) invalidTransition();
     const data = validateCutoverEventMetadata(eventType, metadata);
 
     const initial: CutoverEventType | undefined = initialTransitions[status];
@@ -60,26 +79,29 @@ export function foldRollbackState(phase: CutoverPhase, events: readonly Rollback
       if (eventType !== beforeOpenTransitions[status]) invalidTransition();
     } else {
       switch (eventType) {
-        case "EVENTS_CAPTURED":
-          if (status !== "WRITES_FROZEN" || typeof data.eventCount !== "number") invalidTransition();
-          captured = data.eventCount;
+        case "EVENTS_CAPTURED": {
+          if (status !== "WRITES_FROZEN" || !capture || typeof data.captureRef !== "string"
+            || data.captureRef !== capture.captureRef) invalidTransition();
+          capturedFacts = new Set(capture.factRefs);
+          if (data.eventCount !== capturedFacts.size || capturedFacts.size !== capture.factRefs.length) invalidTransition();
           break;
+        }
         case "REENTRY_PENDING":
           if ((status !== "EVENTS_CAPTURED" && status !== "REENTRY_PENDING")
             || typeof data.factRef !== "string" || typeof data.decisionCode !== "string"
-            || pending.size >= captured || pending.has(data.factRef)) invalidTransition();
+            || !capturedFacts.has(data.factRef) || pending.has(data.factRef)) invalidTransition();
           pending.set(data.factRef, data.decisionCode);
           break;
         case "REENTRY_CONFIRMED":
           if ((status !== "REENTRY_PENDING" && status !== "REENTRY_CONFIRMED")
-            || pending.size !== captured || typeof data.factRef !== "string"
+            || pending.size !== capturedFacts.size || typeof data.factRef !== "string"
             || typeof data.destinationRef !== "string" || typeof data.decisionCode !== "string"
             || pending.get(data.factRef) !== data.decisionCode || confirmed.has(data.factRef)) invalidTransition();
           confirmed.add(data.factRef);
           break;
         case "RECONCILED": {
-          const expected = captured === 0 ? "EVENTS_CAPTURED" : "REENTRY_CONFIRMED";
-          if (status !== expected || confirmed.size !== captured || data.blockerCount !== 0) invalidTransition();
+          const expected = capturedFacts.size === 0 ? "EVENTS_CAPTURED" : "REENTRY_CONFIRMED";
+          if (status !== expected || confirmed.size !== capturedFacts.size || data.blockerCount !== 0) invalidTransition();
           break;
         }
         case "FINALIZED":
@@ -92,5 +114,5 @@ export function foldRollbackState(phase: CutoverPhase, events: readonly Rollback
     status = eventType;
   }
 
-  return { phase, status, captured, confirmed: confirmed.size };
+  return { phase, status, captured: capturedFacts.size, confirmed: confirmed.size };
 }
