@@ -9,12 +9,13 @@ import type { SuppliersFilters } from "../../../registry/suppliers/suppliers.typ
 import { useSuppliers } from "../../../registry/suppliers/useSuppliers";
 import type { FinancialAccount } from "../../accounts/financial-accounts.types";
 import type { HistoryCategory } from "../../classifications/financial-categories.types";
-import { financeErrorMessage, isNetworkError } from "../../entries/finance-errors";
+import { financeErrorMessage } from "../../entries/finance-errors";
 import { newClientActionId, parseMoneyInput } from "../../entries/useFinanceActions";
 import { localIsoDate } from "../../pages/financeiro.state";
 import { formatBRL } from "../financial-titles.adapter";
 import { createFinancialTitle, createTitleInstallments, getClassificationSuggestion, getNextTitleDocument, previewTitleInstallments } from "../financial-titles.service";
 import type { ClassificationSuggestion, CreateTitleBase, FinancialTitlesApiContext, InstallmentPreview } from "../financial-titles.types";
+import { dropTitleAttempt, keepTitleAttempt, readTitleAttempts, titleAttemptsKey, type TitleAttempt } from "../title-attempts";
 import type { TitleClassificationOption, TitleClassificationOptions } from "../useFinancialTitles";
 
 // B-LEG-M04-07 (07c) — NOVA CONTA A PAGAR, à vista ou em parcelas (telas antigas cobranca-1-010, 1-011, 2-003 e 2-004 numa
@@ -22,6 +23,8 @@ import type { TitleClassificationOption, TitleClassificationOptions } from "../u
 //   • Quem divide o valor é o servidor: com mais de uma parcela, a tela pede a prévia, mostra e envia a MESMA grade.
 //   • A sugestão (número do documento, centro de custo e origem) só entra com o clique de quem está lançando.
 //   • "Salvar e lançar outra" é o modo rápido: a conta, as datas e a classificação ficam para a próxima.
+//   • Envio sem resposta fica guardado neste navegador, por organização e pessoa. Enquanto houver um, a janela só confere:
+//     reenvia o MESMO conteúdo com a MESMA chave. Conta diferente só sai depois que o servidor disser o que houve com ele.
 
 const MAX_INSTALLMENTS = 99;
 const YARD_FILTERS: YardsFilters = { search: "", isActive: "active", limit: 100 };
@@ -46,16 +49,28 @@ const MESSAGES: Readonly<Record<string, string>> = {
   period_closed: "O mês da emissão está fechado. Mude a data de emissão ou peça a reabertura.",
   client_action_conflict: "Este envio já foi registrado com outros dados. Confira a lista A pagar antes de lançar de novo.",
 };
-const UNCERTAIN = "Não deu para confirmar se a conta a pagar foi gravada. Envie de novo aqui, sem mudar nada: ela não será gravada duas vezes.";
+const NOT_KEPT = "Este navegador não guardou o registro do envio, por isso a conta não foi enviada. Libere espaço no navegador e tente de novo.";
+// Na conferência, só estas recusas provam que nada foi gravado: ou dependem apenas do conteúdo, que não mudou, ou o servidor
+// só as dá depois de procurar o envio. As outras (acesso, cadastro desativado) vêm antes da busca e não respondem a dúvida.
+const NOTHING_SAVED: ReadonlySet<string> = new Set([
+  "yard_id_required", "account_not_linked_to_yard", "period_closed", "client_action_conflict", "invalid_amount_precision", "invalid_installments",
+  "installment_amount_too_small", "installment_sum_mismatch", "invalid_due_date", "due_date_required", "party_name_required",
+]);
 
-const isUncertain = (error: unknown) => isNetworkError(error) || (error instanceof ApiError && error.status >= 500);
+/** Rede, tempo esgotado, erro do servidor ou resposta ilegível: a conta pode ter sido gravada. */
+const isUncertain = (error: unknown) => !(error instanceof ApiError) || error.status === 408 || error.status >= 500;
 const errorText = (error: unknown) => (error instanceof ApiError && error.reason && MESSAGES[error.reason]) || financeErrorMessage(error);
 const dayLabel = (iso: string) => iso.slice(0, 10).split("-").reverse().join("/");
+const attemptLabel = (attempt: TitleAttempt) =>
+  attempt.kind === "single"
+    ? `${attempt.body.party_name} · ${formatBRL(attempt.body.amount)} · vence em ${dayLabel(attempt.body.due_date)}`
+    : `${attempt.body.party_name} · ${formatBRL(attempt.body.total_amount)} em ${attempt.body.installments.length} parcelas`;
 
 type Payee = { readonly id: string; readonly name: string };
 
 export function NovoTituloModal({
   context,
+  personId,
   accounts,
   options,
   history,
@@ -65,6 +80,8 @@ export function NovoTituloModal({
   onClose,
 }: {
   readonly context: FinancialTitlesApiContext;
+  /** De quem é o envio guardado: outra pessoa neste navegador não o vê. */
+  readonly personId: string | undefined;
   readonly accounts: readonly FinancialAccount[];
   readonly options: TitleClassificationOptions;
   readonly history: readonly HistoryCategory[];
@@ -75,6 +92,8 @@ export function NovoTituloModal({
   readonly onUncertain: () => void;
   readonly onClose: () => void;
 }) {
+  const attemptsKey = titleAttemptsKey(context.tenantId, personId);
+  const [pending, setPending] = useState(() => readTitleAttempts(attemptsKey));
   const [clientActionId, setClientActionId] = useState(newClientActionId);
   const [payee, setPayee] = useState<Payee | null>(null);
   const [otherName, setOtherName] = useState("");
@@ -163,10 +182,50 @@ export function NovoTituloModal({
     };
   }
 
-  function fail(caught: unknown) {
-    const uncertain = isUncertain(caught);
-    if (uncertain || (caught instanceof ApiError && caught.reason === "client_action_conflict")) onUncertain();
-    setError(uncertain ? UNCERTAIN : errorText(caught));
+  function startNext() {
+    setClientActionId(newClientActionId());
+    setLaunched((value) => value + 1);
+    setPayee(null);
+    setOtherName("");
+    setDocument("");
+    setDescription("");
+    setAmountText("");
+    setCountText("1");
+    setPreview(null);
+  }
+
+  const post = (attempt: TitleAttempt) => (attempt.kind === "single" ? createFinancialTitle(context, attempt.body) : createTitleInstallments(context, attempt.body));
+
+  /** Envio em dúvida: repete o mesmo conteúdo com a mesma chave. Se já foi gravado, o servidor devolve a conta que existe. */
+  async function check(attempt: TitleAttempt) {
+    if (busy) return;
+    const actionId = attempt.body.client_action_id;
+    setBusy(true);
+    setError(null);
+    setDone(null);
+    try {
+      await post(attempt);
+      dropTitleAttempt(attemptsKey, actionId);
+      onCreated();
+      setDone(`Confirmado: a conta a pagar de ${attempt.body.party_name} está gravada, uma vez só. Pode lançar a próxima.`);
+      startNext();
+    } catch (caught) {
+      const reason = caught instanceof ApiError ? caught.reason : undefined;
+      if (!isUncertain(caught) && reason && NOTHING_SAVED.has(reason)) {
+        dropTitleAttempt(attemptsKey, actionId);
+        if (reason === "client_action_conflict") {
+          setClientActionId(newClientActionId());
+          onUncertain();
+        }
+        setError(reason === "client_action_conflict" ? errorText(caught) : `A conta de ${attempt.body.party_name} não foi gravada. ${errorText(caught)}`);
+      } else {
+        onUncertain();
+        setError(isUncertain(caught) ? "O servidor ainda não respondeu. Tente conferir de novo daqui a pouco." : `Ainda não deu para conferir. ${errorText(caught)}`);
+      }
+    } finally {
+      setPending(readTitleAttempts(attemptsKey));
+      setBusy(false);
+    }
   }
 
   async function askPreview() {
@@ -193,32 +252,43 @@ export function NovoTituloModal({
     setError(missing);
     if (missing) return;
     if (parcelled && !grid) return void askPreview();
+    // Outra aba da mesma pessoa pode ter deixado um envio em dúvida: ele vem antes de qualquer conta nova.
+    const waiting = readTitleAttempts(attemptsKey);
+    if (waiting.length > 0) return setPending(waiting);
+    const attempt: TitleAttempt =
+      parcelled && grid
+        ? {
+            kind: "installments",
+            body: {
+              ...base(),
+              total_amount: grid.totalAmount,
+              installments: grid.installments.map((item) => ({ due_date: item.dueDate.slice(0, 10), amount: item.amount })),
+              client_action_id: clientActionId,
+            },
+          }
+        : { kind: "single", body: { ...base(), amount, due_date: dueDate, client_action_id: clientActionId } };
+    // Guarda ANTES de enviar: se a página cair no meio, a dúvida não se perde.
+    if (!keepTitleAttempt(attemptsKey, attempt)) return setError(NOT_KEPT);
     setBusy(true);
     try {
-      if (parcelled && grid) {
-        await createTitleInstallments(context, {
-          ...base(),
-          total_amount: grid.totalAmount,
-          installments: grid.installments.map((item) => ({ due_date: item.dueDate.slice(0, 10), amount: item.amount })),
-          client_action_id: clientActionId,
-        });
-      } else {
-        await createFinancialTitle(context, { ...base(), amount, due_date: dueDate, client_action_id: clientActionId });
-      }
+      await post(attempt);
+      dropTitleAttempt(attemptsKey, clientActionId);
       onCreated();
       if (!another) return onClose();
-      setDone(parcelled ? `${count} parcelas de ${payee?.name ?? otherName.trim()} lançadas. Pode lançar a próxima.` : `Conta de ${payee?.name ?? otherName.trim()} lançada. Pode lançar a próxima.`);
-      setClientActionId(newClientActionId());
-      setLaunched((value) => value + 1);
-      setPayee(null);
-      setOtherName("");
-      setDocument("");
-      setDescription("");
-      setAmountText("");
-      setCountText("1");
-      setPreview(null);
+      setDone(parcelled ? `${count} parcelas de ${attempt.body.party_name} lançadas. Pode lançar a próxima.` : `Conta de ${attempt.body.party_name} lançada. Pode lançar a próxima.`);
+      startNext();
     } catch (caught) {
-      fail(caught);
+      if (isUncertain(caught)) {
+        onUncertain();
+        return setPending(readTitleAttempts(attemptsKey));
+      }
+      // Recusa no primeiro envio: nada foi gravado, e a mesma chave serve para a conta corrigida.
+      dropTitleAttempt(attemptsKey, clientActionId);
+      if (caught instanceof ApiError && caught.reason === "client_action_conflict") {
+        setClientActionId(newClientActionId());
+        onUncertain();
+      }
+      setError(errorText(caught));
     } finally {
       setBusy(false);
     }
@@ -237,6 +307,48 @@ export function NovoTituloModal({
       </select>
     </label>
   );
+
+  const waiting = pending[0];
+  if (waiting) {
+    return (
+      <Modal title="Nova conta a pagar" open onClose={busy ? () => {} : onClose} size="lg">
+        <form
+          aria-label="Nova conta a pagar"
+          onSubmit={(event: FormEvent) => {
+            event.preventDefault();
+            void check(waiting);
+          }}
+        >
+          <div className="ui-alert ui-alert--warning" role="alert">
+            <b>Não deu para confirmar se a conta a pagar foi gravada.</b>
+            <p style={{ margin: "8px 0 0" }}>{attemptLabel(waiting)}</p>
+          </div>
+          <p>
+            Confira antes de lançar outra conta ou de mudar esta. A conferência repete o mesmo envio: se a conta já estiver gravada, ela não é lançada de novo; se não estiver, é gravada agora.
+          </p>
+          {pending.length > 1 ? <p>{`Há ${pending.length} envios para conferir, um de cada vez.`}</p> : null}
+          {done ? (
+            <div className="ui-alert ui-alert--info" role="status" style={{ marginTop: 12 }}>
+              {done}
+            </div>
+          ) : null}
+          {error ? (
+            <div className="ui-alert ui-alert--danger" role="alert" style={{ marginTop: 12 }}>
+              {error}
+            </div>
+          ) : null}
+          <div className="pat-ab-detail-actions" style={{ justifyContent: "flex-end" }}>
+            <button type="button" className="pat-btn" onClick={onClose} disabled={busy}>
+              Deixar para depois
+            </button>
+            <button type="submit" className="pat-btn pat-btn--primary" disabled={busy}>
+              {busy ? "Conferindo…" : "Conferir e concluir"}
+            </button>
+          </div>
+        </form>
+      </Modal>
+    );
+  }
 
   return (
     <>

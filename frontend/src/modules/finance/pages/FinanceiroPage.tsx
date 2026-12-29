@@ -588,6 +588,7 @@ function FinanceiroTabs() {
         <NovoTituloModal
           key={JSON.stringify([accounts.context.tenantId, session?.user.id])}
           context={accounts.context}
+          personId={session?.user.id}
           accounts={accounts.items}
           options={classificationOptions}
           history={historyCategories.items}
