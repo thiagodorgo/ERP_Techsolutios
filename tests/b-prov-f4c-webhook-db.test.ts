@@ -264,6 +264,26 @@ test("T-F4C-08-db evento Stripe sem cobrança é persistido uma vez após valida
     });
   });
 
+  await t.test("F4c falha do consumidor desfaz o registro e permite nova entrega", async () => {
+    const initial = await snapshot(tenantId);
+    const failure = new Error("consumer_unavailable");
+    const unavailable = createProviderWebhookRepository(db, keys, {
+      async deliver() { throw failure; },
+    });
+    const { raw, signature } = sign("evt_Retry", matchedId, tenantId);
+    await assert.rejects(unavailable.record(route, routeKey, raw, signature), error => error === failure);
+    assert.deepEqual(await snapshot(tenantId), initial);
+
+    const retried: Parameters<ProviderWebhookSink["deliver"]>[0][] = [];
+    const recovered = createProviderWebhookRepository(db, keys, {
+      async deliver(event) { retried.push(event); },
+    });
+    assert.equal(await recovered.record(route, routeKey, raw, signature), 200);
+    assert.equal(await recovered.record(route, routeKey, raw, signature), 200);
+    assert.deepEqual(retried, [{ tenantId, connectionId, intentId: matchedId, providerEventId: "evt_Retry" }]);
+    assert.equal((await snapshot(tenantId)).events.filter(event => event.provider_event_id === "evt_Retry").length, 1);
+  });
+
   await t.test("T-F4C-14 referência alheia e desconhecida têm resposta e registro iguais", async () => {
     const initial = await snapshot(tenantId);
     const unknown = await send("evt_Unknown", randomUUID(), otherTenantId);
