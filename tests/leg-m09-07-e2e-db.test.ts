@@ -414,11 +414,13 @@ test("B-LEG-M09-07c · chamado importado chega à custódia e à liberação; re
       select: { status: true, entered_at: true, frozen_at: true, yard_id: true, vehicle_plate: true } });
     const revoker = await novoUsuario(h, org.tenantId, "m09-revogacao", "manager");
     const managerRole = await admin.role.findFirstOrThrow({ where: { tenant_id: org.tenantId, key: "manager" } });
-    const transition = await ensurePermission(admin, "impound:transition");
-    await admin.rolePermission.upsert({
-      where: { role_id_permission_id: { role_id: managerRole.id, permission_id: transition.id } },
-      create: { role_id: managerRole.id, permission_id: transition.id }, update: {},
-    });
+    for (const key of ["impound:transition", "impound:create"] as const) {
+      const permission = await ensurePermission(admin, key);
+      await admin.rolePermission.upsert({
+        where: { role_id_permission_id: { role_id: managerRole.id, permission_id: permission.id } },
+        create: { role_id: managerRole.id, permission_id: permission.id }, update: {},
+      });
+    }
     await admin.userAccessScope.create({ data: {
       tenant_id: org.tenantId, user_id: revoker.userId, scope_type: "ORGANIZATION",
       created_by: org.userId, updated_by: org.userId,
@@ -548,7 +550,7 @@ test("B-LEG-M09-07c · chamado importado chega à custódia e à liberação; re
       assert.deepEqual(after.money, before.money, "nenhuma cobrança/baixa nova nem duplicada");
       assert.equal(reversals.length, 1, "um ato novo, acrescentado");
       assert.deepEqual(reversals.map(({ decision, actor_user_id, reason, reference }) => ({ decision, actor_user_id, reason, reference })),
-        [{ decision: "REVOKED", actor_user_id: org.userId, reason: revertBody.reason, reference: revertBody.reference }]);
+        [{ decision: "REVOKED", actor_user_id: revoker.userId, reason: revertBody.reason, reference: revertBody.reference }]);
       assert.deepEqual((after.events as unknown[]).slice(0, (before.events as unknown[]).length), before.events as unknown[],
         "a cadeia de custódia do processo de origem só acrescenta: nada é reescrito");
       assert.ok(eventsAfterCount > eventsBeforeCount || (after.events as unknown[]).length > (before.events as unknown[]).length,

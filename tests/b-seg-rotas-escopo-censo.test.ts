@@ -209,6 +209,11 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     "GET /api/v1/payouts/:payoutId", // B-LEG-M05-10
     "GET /api/v1/payouts/summary", // B-LEG-M05-10
     "GET /api/v1/payouts/yards/:yardId/rules/history", // B-LEG-M05-10
+    "GET /api/v1/reports/monthly-authority-information", // B-LEG-M13-05: prestação mensal
+    "GET /api/v1/reports/monthly-authority-information/export",
+    "GET /api/v1/reports/monthly-authority-information/exports/:exportJobId",
+    "GET /api/v1/impound-processes/spot-options", // B-FECHA-RECEPCAO: alcance do pátio para alocação
+    "POST /api/v1/expense-reports/:reportId/manager-approval", // alcance do gestor sobre o solicitante
   ];
   for (const rota of rotasPatioDosTrens) assert.equal(instantaneo[rota]?.escopo, "PATIO", `${rota}: escopo de pátio`);
   const patio = Object.values(instantaneo).filter((valor) => valor.escopo === "PATIO");

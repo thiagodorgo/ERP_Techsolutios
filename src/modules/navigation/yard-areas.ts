@@ -551,6 +551,12 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /impound-processes/:processId/external-owner-lookup",
     "GET /impound-processes/:processId/external-owner-lookups",
     "POST /impound-processes/:processId/external-vehicle-lookup",
+  ]),
+  ...area({
+    area: "consulta-externa-do-processo", class: "SEPARA", owner: null,
+    reach: ["impound:read"],
+    evidence: "tests/external-vehicle-lookup-db.test.ts",
+  }, [
     "GET /impound-processes/:processId/external-vehicle-lookups",
   ]),
   ...area({
@@ -960,6 +966,21 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
   ...area({
     area: "relatorios-do-patio", class: "SEPARA", owner: null,
+    reach: ["reports:money:read", "reports:read"],
+    evidence: "tests/leg-m13-05-monthly-console-permissions-db.test.ts",
+  }, [
+    "GET /reports/monthly-authority-information",
+  ]),
+  ...area({
+    area: "relatorios-do-patio", class: "SEPARA", owner: null,
+    reach: ["reports:export", "reports:money:read", "reports:read"],
+    evidence: "tests/leg-m13-05-monthly-authority.test.ts",
+  }, [
+    "GET /reports/monthly-authority-information/export",
+    "GET /reports/monthly-authority-information/exports/:exportJobId",
+  ]),
+  ...area({
+    area: "relatorios-do-patio", class: "SEPARA", owner: null,
     reach: ["impound:notice_edict", "reports:export", "reports:read"],
     evidence: "tests/leg-m13-05-edicts-db.test.ts",
   }, [
@@ -1144,24 +1165,39 @@ export const YARD_AREAS: readonly YardArea[] = [
     "PATCH /work-orders/:workOrderId/financial-items/:itemId",
     "DELETE /work-orders/:workOrderId/financial-items/:itemId",
     "POST /work-orders/:workOrderId/invoice",
-    "GET /fuel-logs/payable-review",
-    "POST /fuel-logs/payable-review",
     "GET /fuel-logs/:id/payable",
     "POST /fuel-logs/:id/payable",
     "DELETE /fuel-logs/:id/payable",
-    "GET /maintenance-orders/payable-review",
-    "POST /maintenance-orders/payable-review",
     "GET /maintenance-orders/:id/payable",
     "POST /maintenance-orders/:id/payable",
     "DELETE /maintenance-orders/:id/payable",
-    "GET /fines/payable-review",
-    "POST /fines/payable-review",
     "GET /fines/:id/payable",
     "POST /fines/:id/payable",
     "DELETE /fines/:id/payable",
     "GET /insurance-policies/:id/payable",
     "POST /insurance-policies/:id/payable",
     "DELETE /insurance-policies/:id/payable",
+  ]),
+  ...area({
+    area: "valores-da-os-e-da-frota", class: "FECHADA", owner: "B-SEG-FINANCEIRO-PATIO",
+    reach: ["financial_titles:create", "fuel_logs:read", "screen:fleet.fuel"], evidence: null,
+  }, [
+    "GET /fuel-logs/payable-review",
+    "POST /fuel-logs/payable-review",
+  ]),
+  ...area({
+    area: "valores-da-os-e-da-frota", class: "FECHADA", owner: "B-SEG-FINANCEIRO-PATIO",
+    reach: ["financial_titles:create", "maintenance_orders:read", "screen:fleet.maintenance"], evidence: null,
+  }, [
+    "GET /maintenance-orders/payable-review",
+    "POST /maintenance-orders/payable-review",
+  ]),
+  ...area({
+    area: "valores-da-os-e-da-frota", class: "FECHADA", owner: "B-SEG-FINANCEIRO-PATIO",
+    reach: ["financial_titles:create", "fines:read", "screen:fleet.fines"], evidence: null,
+  }, [
+    "GET /fines/payable-review",
+    "POST /fines/payable-review",
   ]),
   ...area({
     area: "tarifas", class: "SEPARA", owner: null,
@@ -1572,6 +1608,18 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /vehicle-identities/:targetId/merge",
   ]),
   ...area({
+    area: "cadastros-do-patio-da-organizacao", class: "DA_ORGANIZACAO", owner: null,
+    reach: ["authority_units:read"], evidence: null,
+  }, [
+    "GET /authority-units/:unitId/yards",
+  ]),
+  ...area({
+    area: "cadastros-do-patio-da-organizacao", class: "DA_ORGANIZACAO", owner: null,
+    reach: ["authority_units:update"], evidence: null,
+  }, [
+    "PUT /authority-units/:unitId/yards",
+  ]),
+  ...area({
     area: "signatarios-por-filial", class: "SEPARA", owner: null,
     reach: ["authority_credentials:manage"], evidence: "tests/b-seg-anexo-posse-db.test.ts",
   }, [
@@ -1881,7 +1929,7 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
   ...area({
     area: "aprovacao-de-despesas", class: "SEPARA", owner: null,
-    reach: ["expense_report:approve_manager"], evidence: "tests/b-frota-interligada-f1-db.test.ts",
+    reach: ["expense_report:approve_manager", "expense_report:read"], evidence: "tests/b-frota-interligada-f1-db.test.ts",
   }, [
     "POST /expense-reports/:reportId/manager-approval",
   ]),

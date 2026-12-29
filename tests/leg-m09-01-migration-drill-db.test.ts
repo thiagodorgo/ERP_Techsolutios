@@ -373,7 +373,7 @@ if (!connectionString) {
     assert.equal(unchangedHold.resolved_at, null);
     assert.equal((await db.workOrder.findUniqueOrThrow({ where: { id: veiculoWorkOrder.id } })).yard_id, null);
 
-    const currentYard = await db.yard.create({ data: { tenant_id: t, name: `Pátio corrigido ${suffix}`, address: "Endereço sintético" } });
+    const currentYard = await db.yard.create({ data: { tenant_id: t, branch_id: branch.id, name: `Pátio corrigido ${suffix}`, address: "Endereço sintético" } });
     const uop = await db.authorityUnit.findFirstOrThrow({ where: { tenant_id: t, kind: "UOP" } });
     await db.authorityUnit.update({ where: { id: uop.id }, data: { default_yard_id: currentYard.id, updated_by: user.id } });
     await repository.projectM09Foundation!(t, { ...input, actorUserId: user.id });

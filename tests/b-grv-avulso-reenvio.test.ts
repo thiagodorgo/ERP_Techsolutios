@@ -374,8 +374,9 @@ function capturarConstraintsInline(sqlLimpo: string, arquivo: string): Map<strin
 }
 
 /** As migrações são a autoridade do que está VIVO (CREATE/DROP de índice e de constraint, em ordem). */
-function lerMigracoes(dir: string): Map<string, Indice> {
+function lerMigracoes(dir: string) {
   const vivos = new Map<string, Indice>();
+  const checks = new Map<string, string>();
   const pastas = readdirSync(dir)
     .filter((p) => /^\d+_/.test(p))
     .sort();
@@ -387,6 +388,11 @@ function lerMigracoes(dir: string): Map<string, Indice> {
       continue;
     }
     const limpo = limparSql(sql);
+    for (const [, nome, predicado] of limpo.matchAll(
+      /ADD\s+CONSTRAINT\s+"?(\w+)"?\s+CHECK\s*([\s\S]*?)(?=,\s*ADD\s|;)/gi,
+    )) {
+      if (nome && predicado) checks.set(nome, normalizarPredicado(predicado));
+    }
     for (const m of limpo.matchAll(
       /CREATE\s+UNIQUE\s+INDEX\s+(?:CONCURRENTLY\s+)?(?:IF\s+NOT\s+EXISTS\s+)?"?([\w.]+)"?\s+ON\s+(?:"?public"?\s*\.\s*)?"?(\w+)"?\s*\(([^)]*)\)([\s\S]*?);/gi,
     )) {
@@ -402,10 +408,13 @@ function lerMigracoes(dir: string): Map<string, Indice> {
         arquivo: pasta,
       });
     }
-    for (const m of limpo.matchAll(
-      /ALTER\s+TABLE\s+(?:ONLY\s+)?(?:"?public"?\s*\.\s*)?"?(\w+)"?\s+ADD\s+CONSTRAINT\s+"?([\w.]+)"?\s+UNIQUE\s*\(([^)]*)\)/gi,
+    for (const [, tabela, acoes] of limpo.matchAll(
+      /ALTER\s+TABLE\s+(?:ONLY\s+)?(?:"?public"?\s*\.\s*)?"?(\w+)"?\s+([^;]+);/gi,
     )) {
-      if (m[1] && m[2]) vivos.set(m[2], { tabela: m[1], cols: colunasDoIndice(m[3] ?? ""), where: "", arquivo: pasta });
+      if (!tabela || !acoes) continue;
+      for (const [, nome, colunas] of acoes.matchAll(/ADD\s+CONSTRAINT\s+"?([\w.]+)"?\s+UNIQUE\s*\(([^)]*)\)/gi)) {
+        if (nome && colunas) vivos.set(nome, { tabela, cols: colunasDoIndice(colunas), where: "", arquivo: pasta });
+      }
     }
     for (const [nome, v] of capturarConstraintsInline(limpo, pasta)) vivos.set(nome, v);
     for (const m of limpo.matchAll(/DROP\s+INDEX\s+(?:CONCURRENTLY\s+)?(?:IF\s+EXISTS\s+)?"?(?:public\s*\.\s*)?"?(\w+)"?/gi)) {
@@ -414,10 +423,62 @@ function lerMigracoes(dir: string): Map<string, Indice> {
     for (const m of limpo.matchAll(
       /ALTER\s+TABLE\s+(?:ONLY\s+)?(?:"?public"?\s*\.\s*)?"?(\w+)"?\s+DROP\s+CONSTRAINT\s+(?:IF\s+EXISTS\s+)?"?(\w+)"?/gi,
     )) {
-      if (m[2]) vivos.delete(m[2]);
+      if (m[2]) {
+        vivos.delete(m[2]);
+        checks.delete(m[2]);
+      }
     }
   }
-  return vivos;
+  return { vivos, checks };
+}
+
+function normalizarPredicado(sql: string): string {
+  return sql.replace(/"/g, "").replace(/\s+/g, " ").replace(/\(\s+/g, "(").replace(/\s+\)/g, ")").trim();
+}
+
+// A chave de ator cobre o balcão, e a chave de recibo/ato cobre a baixa pública online.
+function provarChavesDePagamento(
+  tabelas: Map<string, Tabela>,
+  vivos: Map<string, Indice>,
+  checks: Map<string, string>,
+): ReadonlySet<Indice> {
+  const conferirIndice = (nome: string, tabela: string, cols: string[], where: string): Indice => {
+    const indice = vivos.get(nome);
+    assert.ok(indice, nome);
+    assert.deepEqual({ tabela: indice.tabela, cols: indice.cols, where: normalizarPredicado(indice.where) },
+      { tabela, cols, where }, nome);
+    return indice;
+  };
+  const conferirCheck = (nome: string, predicado: string) => {
+    assert.equal(checks.get(nome), normalizarPredicado(predicado), nome);
+  };
+  const conferirObrigatorias = (tabela: string, campos: string[]) => {
+    for (const campo of campos) assert.equal(tabelas.get(tabela)?.campos.get(campo)?.nullable, false, `${tabela}.${campo}`);
+  };
+
+  const intencoes = "impound_payment_intents";
+  const chavePublica = conferirIndice("impound_payment_intents_public_action_key", intencoes,
+    ["tenant_id", "process_id", "public_principal_id", "client_action_id"], "public_principal_id IS NOT NULL");
+  conferirObrigatorias(intencoes, ["tenant_id", "process_id"]);
+  conferirCheck("impound_payment_intents_public_author_chk",
+    "(public_principal_id IS NULL OR (created_by IS NULL AND client_action_id IS NOT NULL))");
+
+  const quitacoes = "impound_manual_settlements";
+  const chaveDoAtor = conferirIndice("impound_manual_settlements_actor_action_key", quitacoes,
+    ["tenant_id", "actor_user_id", "client_action_id"], "");
+  conferirObrigatorias(quitacoes, ["tenant_id", "client_action_id", "origin"]);
+  conferirCheck("impound_manual_settlements_author_chk", `(
+    (public_principal_id IS NULL AND actor_user_id IS NOT NULL AND created_by IS NOT NULL)
+    OR (public_principal_id IS NOT NULL AND actor_user_id IS NULL AND created_by IS NULL
+      AND origin = 'online' AND payment_intent_id IS NOT NULL)
+  )`);
+  conferirIndice("impound_manual_settlements_online_act_key", quitacoes, ["tenant_id", "receipt_id", "act_n"], "");
+  conferirCheck("impound_manual_settlements_online_chk", `(
+    (origin = 'counter' AND payment_intent_id IS NULL AND receipt_id IS NULL AND act_n IS NULL AND posting_date IS NULL)
+    OR (origin = 'online' AND payment_intent_id IS NOT NULL AND receipt_id IS NOT NULL
+      AND act_n IS NOT NULL AND act_n >= 1 AND posting_date IS NOT NULL)
+  )`);
+  return new Set([chavePublica, chaveDoAtor]);
 }
 
 /** A coluna está pinçada no WHERE do índice parcial (`IS NULL` ou `IS NOT NULL`), sem ligar para aspas? */
@@ -437,7 +498,11 @@ function furos(indice: Indice, tabelas: Map<string, Tabela>): string[] {
  * tem cobertura furada (mesmo que exista um índice sólido ao lado — caso do financial_entries, cujo
  * índice do título não pinca title_id) ou não tem cobertura nenhuma.
  */
-function classificar(tabelas: Map<string, Tabela>, vivos: Map<string, Indice>): Censo {
+function classificar(
+  tabelas: Map<string, Tabela>,
+  vivos: Map<string, Indice>,
+  chavesComDominioComprovado: ReadonlySet<Indice>,
+): Censo {
   const protegidas: string[] = [];
   const furadas: string[] = [];
   const semIndice: string[] = [];
@@ -452,7 +517,7 @@ function classificar(tabelas: Map<string, Tabela>, vivos: Map<string, Indice>): 
     for (const v of vivos.values()) {
       if (v.tabela !== tabela) continue;
       if (!v.cols.some((c) => chaves.includes(c))) continue;
-      if (furos(v, tabelas).length) temFurado = true;
+      if (!chavesComDominioComprovado.has(v) && furos(v, tabelas).length) temFurado = true;
       else temSolido = true;
     }
     if (temFurado) furadas.push(tabela);
@@ -465,8 +530,26 @@ function classificar(tabelas: Map<string, Tabela>, vivos: Map<string, Indice>): 
 test("T-12 toda chave de repetição tem índice sem coluna que pode ser nula", () => {
   const root = raizDoRepo();
   const tabelas = lerSchema(readFileSync(path.join(root, "prisma/schema.prisma"), "utf8"));
-  const vivos = lerMigracoes(path.join(root, "prisma/migrations"));
-  const censo = classificar(tabelas, vivos);
+  const { vivos, checks } = lerMigracoes(path.join(root, "prisma/migrations"));
+  const chavesComDominioComprovado = provarChavesDePagamento(tabelas, vivos, checks);
+  const censo = classificar(tabelas, vivos, chavesComDominioComprovado);
+
+  const predicadosAlterados = [
+    ["impound_payment_intents_public_author_chk", " AND client_action_id IS NOT NULL"],
+    ["impound_manual_settlements_author_chk", " AND origin = 'online'"],
+    ["impound_manual_settlements_online_chk", " AND receipt_id IS NOT NULL"],
+  ] as const;
+  for (const [nome, trecho] of predicadosAlterados) {
+    const mutado = new Map(checks);
+    const original = mutado.get(nome);
+    assert.ok(original?.includes(trecho), nome);
+    mutado.set(nome, original!.replace(trecho, ""));
+    assert.throws(() => provarChavesDePagamento(tabelas, vivos, mutado), { message: new RegExp(nome) });
+  }
+  const semChaveDeAto = new Map(vivos);
+  semChaveDeAto.delete("impound_manual_settlements_online_act_key");
+  assert.throws(() => provarChavesDePagamento(tabelas, semChaveDeAto, checks),
+    { message: /impound_manual_settlements_online_act_key/ });
   const uniao = [...new Set([...censo.furadas, ...censo.semIndice])].sort();
 
   // 1) A lista viva é EXATAMENTE a exceção razonada (C-08 + §5). Tabela nova furada, ou chave nova
