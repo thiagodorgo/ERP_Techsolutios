@@ -385,7 +385,10 @@ if (!connectionString) {
         if (key !== "super_admin") continue;
         // As escritas de grupo, gestor e reconciliação conferem a permissão persistida.
         // A suíte semeia as concessões do mesmo ator para os dois papéis do banco.
-        for (const permissionKey of ["platform:billing:manage", "platform:billing:settle", "platform:users:create_admin"]) {
+        for (const permissionKey of [
+          "platform:billing:manage", "platform:billing:settle", "platform:users:create_admin",
+          "platform:tenants:read", "platform:modules:manage",
+        ]) {
           const permission = await ensurePermission(admin, permissionKey);
           await admin.rolePermission.upsert({
             where: { role_id_permission_id: { role_id: role.id, permission_id: permission.id } },
@@ -406,7 +409,10 @@ if (!connectionString) {
           headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
           ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         });
-        return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+        return {
+          status: response.status,
+          body: response.status === 204 ? {} : (await response.json()) as Record<string, unknown>,
+        };
       };
       resetDefaultJobRegistryForTests();
       const registry = getDefaultJobRegistry();
@@ -1442,6 +1448,67 @@ if (!connectionString) {
           });
           assert.deepEqual(gravada, { note, actor_id: atorPlataforma.id });
           registrarRota(`POST ${fila}/:id/decision`, { ...projetar(decisaoData), note: gravada.note });
+        }
+
+        {
+          const tenantId = cenario.tenantA;
+          const nome = "Pessoa da Frota SAN3-05";
+          const alvoFrota = await admin.user.create({
+            data: { tenant_id: tenantId, name: nome, email: `frota-${papel}-${suffix}@san3-05.test`, status: "active" },
+          });
+          const pessoa = { tenant_id: tenantId, user_id: alvoFrota.id };
+          const trilha = { tenant_id: tenantId, entity: "user", entity_id: alvoFrota.id };
+          const tela = "screen:fleet.fuel";
+          const rota = `${P}/tenants/${tenantId}/fleet-access`;
+          const entidade = `${rota}/${alvoFrota.id}`;
+          const pedido = { screens: [tela], reason: "Abastecimento no plantão" };
+          try {
+            const permissao = await ensurePermission(admin, tela);
+            const leitura = await http("GET", rota);
+            assert.equal(leitura.status, 200, JSON.stringify(leitura.body));
+            const pessoas = leitura.body.data as Array<{ userId: string; name: string; grantedScreens: string[] }>;
+            const resultado = pessoas.filter(({ userId }) => userId === alvoFrota.id)
+              .map(({ name, grantedScreens }) => ({ name, grantedScreens }));
+            assert.deepEqual(resultado, [{ name: nome, grantedScreens: [] }]);
+            registrarRota(`GET ${P}/tenants/:tenantId/fleet-access`, resultado);
+
+            const novaSessao = () => admin.authSession.create({
+              data: { ...pessoa, refresh_token_hash: randomUUID(), expires_at: new Date(Date.now() + 3_600_000) },
+            });
+            const concessao = () => admin.userPermissionGrant.findFirstOrThrow({
+              where: { ...pessoa, permission_id: permissao.id, effect: "allow" },
+            });
+            const efeito = async (action: string, sessionId: string, revogada: boolean) => {
+              const row = await concessao();
+              assert.equal(row.created_by_platform, atorPlataforma.id);
+              assert.equal(row.updated_by_platform, atorPlataforma.id);
+              assert.equal(row.revoked_at !== null, revogada);
+              const sessao = await admin.authSession.findUniqueOrThrow({ where: { id: sessionId } });
+              assert.ok(sessao.revoked_at);
+              const audit = await admin.auditLog.findFirstOrThrow({ where: { ...trilha, action } });
+              assert.equal(audit.actor_user_id, atorPlataforma.id);
+              const { screens, reason, changed, revoked_sessions } = audit.metadata as {
+                screens: string[]; reason: string; changed: number; revoked_sessions: number;
+              };
+              assert.deepEqual({ screens, reason, changed, revoked_sessions }, { ...pedido, changed: 1, revoked_sessions: 1 });
+              return { action, screens, reason, changed, revoked_sessions, revogada };
+            };
+
+            const primeira = await novaSessao();
+            const concedida = await http("PUT", entidade, pedido);
+            assert.equal(concedida.status, 204, JSON.stringify(concedida.body));
+            registrarRota(`PUT ${P}/tenants/:tenantId/fleet-access/:userId`, await efeito("fleet_access.granted", primeira.id, false));
+
+            const segunda = await novaSessao();
+            const revogada = await http("DELETE", entidade, pedido);
+            assert.equal(revogada.status, 204, JSON.stringify(revogada.body));
+            registrarRota(`DELETE ${P}/tenants/:tenantId/fleet-access/:userId`, await efeito("fleet_access.revoked", segunda.id, true));
+          } finally {
+            await admin.auditLog.deleteMany({ where: trilha });
+            await admin.authSession.deleteMany({ where: pessoa });
+            await admin.userPermissionGrant.deleteMany({ where: pessoa });
+            await admin.user.delete({ where: { id: alvoFrota.id } });
+          }
         }
 
         medidas.set(papel, {
