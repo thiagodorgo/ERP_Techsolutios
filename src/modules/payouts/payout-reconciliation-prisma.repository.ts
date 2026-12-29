@@ -109,14 +109,18 @@ export class RlsPrismaPayoutReconciliationWriter {
 
   async findCharge(reach: PayoutLedgerReach, intentId: string): Promise<PayoutReconciliationTarget | null> {
     const yards = reach.yardIds === undefined ? Prisma.empty : Prisma.sql`AND c."yard_id"::text = ANY(${[...reach.yardIds]}::text[])`;
-    const rows = await this.client.$queryRaw<Array<{ process_id: string; yard_id: string; currency: string; provider: string }>>(Prisma.sql`
-      SELECT c."process_id", c."yard_id", i."currency", i."provider"
-      FROM "payout_charges" c
-      JOIN "impound_payment_intents" i ON i."tenant_id" = c."tenant_id" AND i."id" = c."intent_id"
-      WHERE c."tenant_id" = ${reach.tenantId}::uuid AND c."intent_id" = ${intentId}::uuid ${yards}`);
-    const row = rows[0];
-    if (!row) return null;
-    return { processId: row.process_id, yardId: row.yard_id, currency: row.currency, provider: row.provider };
+    // N1: a leitura sobre payout_charges/impound_payment_intents (FORCE RLS) precisa do GUC de
+    // tenant — sem withTenantRls o papel NOBYPASSRLS devolve zero linhas e a rota responderia 404.
+    return withTenantRls(this.client, reach.tenantId, async (tx) => {
+      const rows = await tx.$queryRaw<Array<{ process_id: string; yard_id: string; currency: string; provider: string }>>(Prisma.sql`
+        SELECT c."process_id", c."yard_id", i."currency", i."provider"
+        FROM "payout_charges" c
+        JOIN "impound_payment_intents" i ON i."tenant_id" = c."tenant_id" AND i."id" = c."intent_id"
+        WHERE c."tenant_id" = ${reach.tenantId}::uuid AND c."intent_id" = ${intentId}::uuid ${yards}`);
+      const row = rows[0];
+      if (!row) return null;
+      return { processId: row.process_id, yardId: row.yard_id, currency: row.currency, provider: row.provider };
+    });
   }
 
   async record(tenantId: string, processId: string, payment: NewObligationPaymentConfirmation): Promise<PayoutObligationReceiptDecision> {
