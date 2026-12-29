@@ -2,6 +2,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { findMobileStageReceipt, withMobileStageReceipt, type MobileStageReceiptInput, type MobileStageResult } from "./mobile-stage-receipt.js";
 
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
+import { PrismaAuthorityRemovalTrackingRepository } from "../authority/authority-removal-tracking.repository.js";
 import { markDispatchedByWorkOrder } from "../authority/authority-removal-queue.repository.js";
 import { workOrderAssignRepositoryForTx } from "../work-orders/work-order-scope.js";
 import { isUniqueViolationOf } from "../inventory/inventory-prisma.repository.js";
@@ -422,6 +423,38 @@ export class PrismaFieldDispatchRepository implements FieldDispatchRepository {
 
 export class RlsPrismaFieldDispatchRepository implements FieldDispatchRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
+
+  async readOwnTowTracking(tenantId: string, dispatchId: string, operatorUserId: string) {
+    const [snapshot] = await withTenantRls(this.prismaClient, tenantId, (tx) =>
+      tx.$queryRaw<Array<{ terminal: boolean; capturedAt: Date | null }>>`
+        SELECT (d.status IN ('completed', 'cancelled', 'failed') OR EXISTS (
+                 SELECT 1 FROM work_order_events e
+                  WHERE e.tenant_id = d.tenant_id
+                    AND e.work_order_id = d.work_order_id
+                    AND e.event_type = 'work_order_yard_arrival'
+               )) AS terminal,
+               (
+                 SELECT MAX(receipt.fix_time)
+                   FROM traccar_ingress_receipts receipt
+                   JOIN field_operator_locations location
+                     ON location.tenant_id = receipt.tenant_id AND location.id = receipt.location_id
+                  WHERE receipt.tenant_id = d.tenant_id
+                    AND receipt.vehicle_id = d.tow_vehicle_id
+                    AND location.operator_user_id = d.operator_user_id
+                    AND receipt.fix_time >= d.accepted_at
+                    AND receipt.fix_time >= d.operator_assigned_at
+               ) AS "capturedAt"
+          FROM field_dispatches d
+         WHERE d.tenant_id = ${tenantId}::uuid
+           AND d.id = ${dispatchId}::uuid
+           AND d.operator_user_id = ${operatorUserId}::uuid
+      `,
+    );
+    if (!snapshot || snapshot.terminal || !snapshot.capturedAt) return snapshot;
+    const allowed = await new PrismaAuthorityRemovalTrackingRepository(this.prismaClient)
+      .canShowTracking(tenantId, new Date());
+    return allowed ? snapshot : { terminal: false, capturedAt: null };
+  }
 
   // A transação-mãe da criação: `$transaction` com `timeout` explícito e o GUC da organização como 1ª instrução.
   async createWithEvent(

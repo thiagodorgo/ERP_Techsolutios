@@ -17,6 +17,22 @@ const fieldDispatchAssignmentChangedCode = 'assignment_changed_pending_review';
 
 enum FieldDispatchDecision { accept, decline }
 
+enum FieldDispatchTrackingStatus {
+  active,
+  stale,
+  unavailable,
+  finished;
+
+  static FieldDispatchTrackingStatus? fromWire(Object? value) =>
+      switch (value) {
+        'active' => active,
+        'stale' => stale,
+        'unavailable' => unavailable,
+        'finished' => finished,
+        _ => null,
+      };
+}
+
 extension FieldDispatchDecisionWire on FieldDispatchDecision {
   String get wire =>
       this == FieldDispatchDecision.accept ? 'accept' : 'decline';
@@ -40,6 +56,7 @@ class FieldDispatchSummary {
     this.observation,
     this.acceptedAt,
     this.failedAt,
+    this.trackingStatus,
   });
 
   final String id;
@@ -51,6 +68,7 @@ class FieldDispatchSummary {
   final String? observation;
   final DateTime? acceptedAt;
   final DateTime? failedAt;
+  final FieldDispatchTrackingStatus? trackingStatus;
 
   bool get awaitsDecision => fieldDispatchDecidableStatuses.contains(status);
 
@@ -73,6 +91,9 @@ class FieldDispatchSummary {
       observation: _string(json['observation']),
       acceptedAt: _date(json['acceptedAt']),
       failedAt: _date(json['failedAt']),
+      trackingStatus: FieldDispatchTrackingStatus.fromWire(
+        json['trackingStatus'],
+      ),
     );
   }
 }

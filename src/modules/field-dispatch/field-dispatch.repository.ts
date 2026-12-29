@@ -79,6 +79,8 @@ export interface FieldDispatchRepository {
   ): Promise<{ readonly dispatch: FieldDispatch; readonly event: FieldDispatchEvent }>;
   list(input: ListFieldDispatchesInput): Promise<ListFieldDispatchesResult>;
   findById(tenantId: string, dispatchId: string): Promise<FieldDispatch | undefined>;
+  readOwnTowTracking?(tenantId: string, dispatchId: string, operatorUserId: string):
+    Promise<{ terminal: boolean; capturedAt: Date | null } | undefined>;
   /** B-O6R-09 (P3) — o despacho de uma chave de repetição e o pedido ORIGINAL dele (do evento de criação). */
   findByIdempotencyKey(input: FindFieldDispatchByIdempotencyKeyInput): Promise<FieldDispatchIdempotencyMatch | undefined>;
   /**

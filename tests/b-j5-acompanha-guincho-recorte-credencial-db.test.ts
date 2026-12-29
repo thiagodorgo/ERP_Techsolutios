@@ -188,7 +188,7 @@ if (!connectionString) {
       await repo(a.tenantId, (r) => r.changeStatus({ tenantId: a.tenantId, dispatchId: dA, status: "completed" }));
       await pause(60);
       // 2. o MESMO guincho e motorista atendem rA2 (credencial cA2, Pátio A2); fix durante esse serviço.
-      await dispatch(a.tenantId, rA2.workOrder, a.operator, a.vehicle, true);
+      const dA2 = await dispatch(a.tenantId, rA2.workOrder, a.operator, a.vehicle, true);
       assert.deepEqual(await fix(a.device, await fixNow(), -23.79, -46.79), { kind: "stored" });
       // 3. rA3 (credencial cA3) tem despacho do mesmo guincho ainda só "assigned".
       await dispatch(a.tenantId, rA3.workOrder, a.operator, a.vehicle, false);
@@ -240,6 +240,15 @@ if (!connectionString) {
         assert.equal(own.data.terminal, false);
         assert.deepEqual(own.data.position, { latitude: -23.79, longitude: -46.79 });
         assert.ok(own.data.travel, "distância/tempo seguem para o serviço em andamento");
+      });
+
+      await t.test("T-J5-08 · projeção do técnico usa o último fix do serviço próprio", async () => {
+        const dispatches = new fd.RlsPrismaFieldDispatchRepository(role);
+        const active = await dispatches.readOwnTowTracking(a.tenantId, dA2, a.operator);
+        assert.equal(active?.terminal, false);
+        assert.ok(active?.capturedAt instanceof Date);
+        const complete = await dispatches.readOwnTowTracking(a.tenantId, dA, a.operator);
+        assert.equal(complete?.terminal, true);
       });
 
       await t.test("janela · o registro de rA só enxerga fix até o fim do próprio despacho", async () => {
