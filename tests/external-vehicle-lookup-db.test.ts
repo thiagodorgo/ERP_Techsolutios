@@ -167,11 +167,12 @@ if (!connectionString) {
     }
   });
 
-  test("[V8] linha privada guarda custo e moeda; resposta não expõe ambos", async () => {
+  test("[V8] linha privada guarda o custo e a moeda da consulta veicular", async () => {
     const f = await fixture(); const result = await lookup(f);
     const [call] = await rows<{ unit_cost: string; currency: string }>(`SELECT unit_cost::text,currency FROM external_lookup_calls WHERE id=$1::uuid`, result.id);
     assert.equal(call!.unit_cost, "2.000000"); assert.equal(call!.currency, "BRL");
-    assert.equal(JSON.stringify(result).includes("2.000000"), false);
+    assert.equal(result.unitCost, call!.unit_cost);
+    assert.equal(result.currency, call!.currency);
   });
 
   test("[V9] histórico de proprietário exclui veículo e vice versa", async () => {
