@@ -1,3 +1,4 @@
+import 'package:erp_techsolutions_mobile/core/bootstrap/app_entry_provider.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/permissions/permission_resolver.dart';
@@ -184,6 +185,19 @@ Future<void> _abrirAtendimento(
     ProviderScope(
       overrides: [
         bootstrapSessionProvider.overrideWith((_) async => sessao),
+        mobileScreenAccessProvider.overrideWithValue(
+          MobileScreenAccess.fromFields(
+            towAllowed: true,
+            home: 'mobile.workOrders',
+            screens: [
+              'mobile.workOrders',
+              if (podeAtender) ...[
+                'mobile.towExecution',
+                'mobile.towInspection',
+              ],
+            ],
+          ),
+        ),
         workOrderRepositoryProvider.overrideWithValue(ordens),
         checklistRepositoryProvider.overrideWithValue(vistorias),
       ],
