@@ -263,6 +263,16 @@
       "kind": "add",
       "key": "L1\tsrc/modules/fiscal/fiscal-sequence.repository.ts\t-.reserveCteNumberInTx\ttx\tRAW-SQL($queryRaw)\tfiscal_sequences\tPARAMETRO(tx)\t×1",
       "reason": "CT-e M07 autorizado em 01:39 e 03:35: -.reserveCteNumberInTx aplica tenant_id no executor da transação em fiscal_sequences."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/cte-reservation.repository.ts\tPrismaCteReservationRepository.replay\ttx.fiscalCteDocument\tfiscalCteDocument.findUnique\tfiscal_cte_documents\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização de 29/12 04:21: replay do CT-e na transação da organização por tenant_id_actor_id_client_action_id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.money.ts\t-.readMonthlyAuthorityMoney\ttx.impoundPaymentReceipt\timpoundPaymentReceipt.findMany.where.intent.is.process\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização de 29/12 01:26 para readMonthlyAuthorityMoney em dbd1ae74d: filtro de recibos com organização explícita no recibo, na intenção e no processo e recortes de unidade e pátio preservados em a7b5a0949."
     }
   ]
 }
