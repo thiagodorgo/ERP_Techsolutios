@@ -122,7 +122,7 @@ export type PaymentConnectionResolution =
 // Porta da conexão (REC-04 injeta a real). PADRÃO FAIL-CLOSED: recusa com `payment_mode_unset` (LO-5/Q8b: sem modo, só
 // baixa manual). Não é "noop": o padrão RECUSA.
 export interface PaymentConnectionPort {
-  resolve(tenantId: string): Promise<PaymentConnectionResolution>;
+  resolve(tenantId: string, yardId?: string): Promise<PaymentConnectionResolution>;
 }
 
 // Portão do canal (REC-02a injeta o real). PADRÃO FAIL-CLOSED: desligado → 422 `channel_disabled`, nada chama fora.

@@ -127,10 +127,12 @@ export class ImpoundPaymentService {
 
     // F01 — o portão de pátio do processo vem antes da conta, do corpo, da trava, do devido, das irmãs (idempotência) e de
     // toda escrita: processo fora do recorte nunca chega ao `tx`.
-    await this.assertProcessInScope(processes, actor, normalizedId); // segrecorte:F01:create predicate
+    const process = await this.assertProcessInScope(processes, actor, normalizedId); // segrecorte:F01:create predicate
+    const initialYard = process && typeof process === "object" && "yardId" in process ? process.yardId : undefined;
+    const resolvedYardId = typeof initialYard === "string" ? initialYard : undefined;
 
     // (b) resolução da conta (fail-closed). A conta tem de ser a da organização ou a do grupo dela; nunca a da plataforma.
-    const resolution = await this.connections.resolve(tenantId);
+    const resolution = await this.connections.resolve(tenantId, resolvedYardId);
     if (!resolution.ok) {
       throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", resolution.reason, "Online payment is not available for this organization.");
     }
@@ -172,6 +174,10 @@ export class ImpoundPaymentService {
       const state = await scope.loadReleaseState();
       if (!state || state.processStatus !== "RELEASE_IN_PROGRESS" || state.activeReleaseKind !== "STANDARD") {
         throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_INVALID", "release_not_started", "The release of this process has not started.");
+      }
+
+      if (resolvedYardId !== undefined && state.yardId !== resolvedYardId) {
+        throw new ImpoundPaymentError(409, "ONLINE_PAYMENT_CONFLICT", "yard_changed", "The process yard changed before creating the payment.");
       }
 
       // (d) devido CAPADO ao teto (§5.1). Diária acima do teto não reconciliada → um único valor público por débito (L16).
