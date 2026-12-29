@@ -161,7 +161,30 @@ export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepositor
       const state = await this.sources.processState(tenantId, processId);
       if (!state) return undefined;
       const scope = this.scopeFor(tenantId, processId, state.yardId);
-      return state.yardId ? withMemoryYardLock(tenantId, state.yardId, () => work(scope)) : work(scope);
+      const runAtomic = async () => {
+        const originals = await scope.listByProcess();
+        const refs = new Map(originals.map(intent => [intent.id, this.refs.get(intent.id)]));
+        try {
+          return await work(scope);
+        } catch (error) {
+          // Só este processo está sob a trava. Não reverta filas de outras organizações.
+          for (const intent of await scope.listByProcess()) {
+            if (refs.has(intent.id)) continue;
+            this.intents.delete(intent.id);
+            this.refs.delete(intent.id);
+            this.outboxExpiry.delete(intent.id);
+            const index = this.outbox.findIndex(line => line.intentId === intent.id);
+            if (index >= 0) this.outbox.splice(index, 1);
+          }
+          for (const intent of originals) {
+            this.intents.set(intent.id, intent);
+            const ref = refs.get(intent.id);
+            if (ref) this.refs.set(intent.id, ref);
+          }
+          throw error;
+        }
+      };
+      return state.yardId ? withMemoryYardLock(tenantId, state.yardId, runAtomic) : runAtomic();
     });
     this.locks.set(key, run);
     return run;

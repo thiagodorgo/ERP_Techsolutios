@@ -1,3 +1,4 @@
+import type { ChargeLookup } from "../subscription-billing/providers/payment/payment-provider.port.js";
 import type { PrismaClient } from "@prisma/client";
 
 import { env } from "../../config/env.js";
@@ -9,6 +10,7 @@ import { getMemoryFinancialAccountRepositoryForTests } from "../financial-accoun
 import { ImpoundService, getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
 import { createMemorySettlementUnitRunner } from "../charging/charge.repository.js";
 import type { SettlementUnitRunner } from "../charging/charge.types.js";
+import type { ImpoundExpiryPort } from "./impound-payment.expiry.js";
 import { applyHeldPayment, readOnlineIntentFacts } from "./impound-payment.online-apply.js";
 import { requeryUnavailable, type ImpoundPaymentRequery } from "./impound-payment.requery.js";
 import { ImpoundError, type ImpoundActorContext } from "../impound/impound.types.js";
@@ -95,6 +97,42 @@ export type ImpoundProcessScopePort = {
   get(actor: ImpoundActorContext, processId: string): Promise<unknown>;
 };
 
+type ResolveReissueCancellation = (intent: ImpoundPaymentIntent) => Promise<ImpoundExpiryPort | undefined>;
+
+// Reserva tempo para gravar dentro da transação interativa depois da confirmação do dublê.
+const REISSUE_CONFIRMATION_TIMEOUT_MS = 2_000;
+
+function chargeHasPaymentActivity(charge: ChargeLookup): boolean {
+  return Boolean(charge.paidAt || (charge.paidCents !== undefined && charge.paidCents !== 0) ||
+    charge.refundedCents || charge.refunds?.length || charge.disputed || charge.disputeWonPending ||
+    charge.disputeId || charge.disputedCents || charge.disputeMovements?.length);
+}
+
+async function confirmedCancellation(resolvePort: ResolveReissueCancellation, intent: ImpoundPaymentIntent, id: string): Promise<boolean> {
+  const signal = AbortSignal.timeout(REISSUE_CONFIRMATION_TIMEOUT_MS);
+  const deadline = new Promise<boolean>(resolve => {
+    signal.addEventListener("abort", () => resolve(false), { once: true });
+  });
+  const confirm = async () => {
+    const port = await resolvePort(intent);
+    signal.throwIfAborted();
+    if (!port) return false;
+    const before = await port.getCharge(id);
+    signal.throwIfAborted();
+    if (chargeHasPaymentActivity(before)) return false;
+    if (before.status === "pending" || before.status === "overdue") {
+      const result = await port.cancelCharge(id);
+      signal.throwIfAborted();
+      if (result.chargeId !== id || result.status !== "cancelled") return false;
+    } else if (before.status !== "cancelled") {
+      return false;
+    }
+    const after = await port.getCharge(id);
+    return after.status === "cancelled" && !chargeHasPaymentActivity(after);
+  };
+  return Promise.race([deadline, confirm().catch(() => false)]);
+}
+
 export class ImpoundPaymentService {
   constructor(
     private readonly repository: ImpoundPaymentRepository,
@@ -110,11 +148,12 @@ export class ImpoundPaymentService {
     private readonly ledgerInputs?: ImpoundLedgerInputsPort,
     private readonly settlementUnit?: SettlementUnitRunner,
     private readonly requeryPayment?: ImpoundPaymentRequery,
+    private readonly resolveCancellation?: ResolveReissueCancellation,
   ) {}
 
   // POST /impound-processes/:id/online-payment — v3 §5.2, em ordem. (a) e (b) fora da trava; (c) a (g) sob a trava do
   // processo, no mesmo `tx`. A organização vem SÓ do ator autenticado (R-ISO).
-  async create(actor: ImpoundPaymentActorContext, processId: string, body: unknown): Promise<ImpoundPaymentIntent> {
+  async create(actor: ImpoundPaymentActorContext, processId: string, body: unknown, reissue = false): Promise<ImpoundPaymentIntent> {
     const processes = this.requireScope();
     const tenantId = actor.tenantId;
     const normalizedId = parseRequiredUuid(processId, "processId");
@@ -151,7 +190,19 @@ export class ImpoundPaymentService {
     // O corpo (pagador e meios) só é lido com o canal ligado e a conta resolvida.
     const stripe = resolution.provider === "stripe";
     const requiredMethods = stripe ? STRIPE_INTENT_METHODS : PAYMENT_METHODS;
+    let previousId: string | undefined;
+    if (reissue) {
+      const { intentId, ...fields } = (body ?? {}) as Record<string, unknown>;
+      previousId = parseRequiredUuid(intentId, "intentId").toLowerCase();
+      body = fields;
+    }
     const input = parseCreateIntentBody(body, requiredMethods);
+    if (reissue && !input.clientActionId) {
+      throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_INVALID", "client_action_id_invalid", "Reissue requires clientActionId.");
+    }
+    if (reissue && input.methods.some(method => !STRIPE_INTENT_METHODS.some(available => available === method))) {
+      throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", "payment_methods_insufficient", "Reissue supports Pix and credit.");
+    }
     if (stripe && input.methods.includes("debit_card")) {
       throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", "payment_methods_insufficient", "Debit is not available for Stripe online payments.");
     }
@@ -163,8 +214,8 @@ export class ImpoundPaymentService {
       if (input.clientActionId) {
         const existing = await scope.findByClientAction(tenantId, actor.userId, input.clientActionId);
         if (existing) {
-          if (existing.processId === normalizedId) return existing;
-          throw new ImpoundPaymentError(409, "ONLINE_PAYMENT_CONFLICT", "client_action_id_reused", "This client_action_id was already used for another process.");
+          if (existing.processId === normalizedId && existing.id !== previousId) return existing;
+          throw new ImpoundPaymentError(409, "ONLINE_PAYMENT_CONFLICT", "client_action_id_reused", "This client_action_id was already used for another payment request.");
         }
       }
 
@@ -191,7 +242,7 @@ export class ImpoundPaymentService {
       const siblings = await scope.listByProcess();
       assertRowsBelongToTenant(siblings, tenantId, INTENTS_TABLE);
       const live = siblings.filter((intent) => (LIVE_INTENT_STATUSES as readonly string[]).includes(intent.status));
-      if (live.some((intent) => (LIVE_LINK_STATUSES as readonly string[]).includes(intent.status))) {
+      if (!reissue && live.some((intent) => (LIVE_LINK_STATUSES as readonly string[]).includes(intent.status))) {
         throw new ImpoundPaymentError(409, "ONLINE_PAYMENT_CONFLICT", "payment_already_pending", "There is already an open payment link for this process.");
       }
       if (live.some((intent) => (HELD_FUNDS_STATUSES as readonly string[]).includes(intent.status))) {
@@ -211,6 +262,21 @@ export class ImpoundPaymentService {
 
       // (g) intenção `pending` + referência global + linha da fila, no mesmo `tx`. Corpo da fila: só ids e a referência
       // tipada; nada de segredo nem de `split` (R-KEEP-5).
+      if (reissue) {
+        const prior = live.find(intent => intent.id === previousId);
+        const expiry = scope.expiry;
+        const conflict = new ImpoundPaymentError(409, "ONLINE_PAYMENT_CONFLICT", "cancellation_unconfirmed", "Cancellation was not confirmed.");
+        if (!prior || prior.status !== "pending" || prior.paidCents !== 0 || prior.heldCents !== 0 || prior.refundedCents !== 0 ||
+            !prior.externalChargeId || prior.provider !== "stripe" || resolution.provider !== "stripe" ||
+            prior.account.scope !== "organization" || prior.account.connectionId !== intentAccount.connectionId ||
+            !expiry || live.length !== 1) throw conflict;
+        if (!this.resolveCancellation ||
+            !(await confirmedCancellation(this.resolveCancellation, prior, prior.externalChargeId))) throw conflict;
+        const claimed = await expiry.requestCancellation({ ...prior, cancelReason: "cancel" }, now);
+        await expiry.confirmCancellation(claimed, now);
+        if ((await expiry.findIntent(prior.id))?.status !== "cancelled") throw conflict;
+      }
+
       const intent = await scope.insertIntent({
         tenantId,
         processId: normalizedId,
@@ -472,6 +538,7 @@ export type ImpoundPaymentPorts = {
   readonly clock?: () => Date;
   readonly ledgerInputs?: ImpoundLedgerInputsPort;
   readonly requery?: ImpoundPaymentRequery;
+  readonly resolveCancellation?: ResolveReissueCancellation;
 };
 
 function memorySources(): MemoryImpoundPaymentSources {
@@ -510,7 +577,7 @@ export function createMemoryImpoundPaymentService(ports: ImpoundPaymentPorts = {
     (tenantId, processId, now, actorId) => charges.accrueProcess(tenantId, processId, now, actorId),
     undefined, getMemoryYardRepositoryForTests(),
   );
-  return new ImpoundPaymentService(memoryRepository, ports.connections, ports.gate, ports.clock, scopeReader, processes, ports.ledgerInputs, runner, ports.requery);
+  return new ImpoundPaymentService(memoryRepository, ports.connections, ports.gate, ports.clock, scopeReader, processes, ports.ledgerInputs, runner, ports.requery, ports.resolveCancellation);
 }
 
 export function getMemoryImpoundPaymentRepositoryForTests(): InMemoryImpoundPaymentRepository {
@@ -565,5 +632,6 @@ export async function buildPrismaImpoundPaymentService(client: PrismaClient, por
     ports.ledgerInputs ?? REFUSING_LEDGER_INPUTS_PORT,
     new PrismaSettlementUnitRunner(client),
     ports.requery,
+    ports.resolveCancellation,
   );
 }

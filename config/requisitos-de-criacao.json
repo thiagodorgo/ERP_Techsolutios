@@ -3048,6 +3048,7 @@
     "ROTA POST /api/v1/impound-processes/:processId/notifications/:notificationId/waive",
     "ROTA POST /api/v1/impound-processes/:processId/notifications/register-performed",
     "ROTA POST /api/v1/impound-processes/:processId/online-payment",
+    "ROTA POST /api/v1/impound-processes/:processId/online-payment/reissue",
     "ROTA POST /api/v1/impound-processes/:processId/parties",
     "ROTA POST /api/v1/impound-processes/:processId/parties/:roleId/end",
     "ROTA POST /api/v1/impound-processes/:processId/presentations",
