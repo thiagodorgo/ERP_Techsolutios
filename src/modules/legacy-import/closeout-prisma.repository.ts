@@ -5,7 +5,7 @@ import { AuditLogRepository } from "../core-saas/repositories/audit-log.reposito
 import { legacyCloseoutAuditMetadata, LegacyCloseoutHttpError } from "./closeout.service.js";
 import type { LegacyCloseoutRepository } from "./closeout.repository.js";
 import type { LegacyCloseoutEvaluation, LegacyCloseoutReceipt } from "./closeout.types.js";
-import { reconcileLegacyImportCounters } from "./legacy-import-issues.service.js";
+import { LegacyImportIssueError, reconcileLegacyImportCounters } from "./legacy-import-issues.service.js";
 
 const CLOSEOUT_AUDIT_ACTION = "legacy_import.closeout_completed";
 const CLOSEOUT_AUDIT_ENTITY = "LegacyImportBatch";
@@ -69,12 +69,21 @@ export class PrismaLegacyCloseoutRepository implements LegacyCloseoutRepository 
       if (!batch) throw new LegacyCloseoutHttpError(404, "batch_not_found");
       if (batch.state !== "done") throw new LegacyCloseoutHttpError(409, "batch_not_done");
 
-      reconcileLegacyImportCounters({
-        rowsRead: batch.rows_read,
-        rowsWritten: batch.rows_written,
-        rowsHeld: batch.rows_held,
-        rowsSkippedStructureOnly: batch.rows_skipped_structure_only,
-      });
+      try {
+        reconcileLegacyImportCounters({
+          rowsRead: batch.rows_read,
+          rowsWritten: batch.rows_written,
+          rowsHeld: batch.rows_held,
+          rowsSkippedStructureOnly: batch.rows_skipped_structure_only,
+        });
+      } catch (error) {
+        // A função compartilhada da área de espera lança LegacyImportIssueError;
+        // o fechamento devolve o seu próprio erro HTTP para os consumidores.
+        if (error instanceof LegacyImportIssueError) {
+          throw new LegacyCloseoutHttpError(error.statusCode, error.reason);
+        }
+        throw error;
+      }
 
       const openIssues = await tx.legacyImportIssue.count({
         where: { tenant_id: tenantId, import_batch_id: evaluation.batchId, state: "open" },
