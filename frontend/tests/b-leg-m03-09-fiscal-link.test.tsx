@@ -264,7 +264,7 @@ test("com a leitura fiscal e sem a tela, a guia oculta o destino fiscal", async 
 });
 
 test("T-M03-10-04-PROJECAO · trocar de processo descarta a data de simulação", async t => {
-  const { container, go, statements } = await mount(t, dossier, "A", [...permissions, "charging:project"]);
+  const { container, go, statements } = await openGuide(t, "C", [...permissions, "charging:project"]);
   const input = () => elements(container, el => el.getAttribute("id") === "m03-guia-retirar-em")[0]!;
   const asOf = "2099-01-02";
   const change = propsOf(input()).onChange as (event: { currentTarget: { value: string } }) => void;

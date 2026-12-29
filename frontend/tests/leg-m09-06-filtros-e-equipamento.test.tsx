@@ -327,7 +327,7 @@ test("M09-06 Guincheiros: a recusa do servidor sobre o equipamento vira texto cl
   } finally { await page.unmount(); }
 });
 
-test("06a: Processos nas três aparências (A, B, C) mantém indicadores, detalhe da linha e filtros em Imprimir ou exportar", async () => {
+test("06a: Processos tem um desenho só (B), com qualquer preferência antiga gravada, e mantém indicadores, detalhe da linha e filtros em Imprimir ou exportar", async () => {
   const proc = {
     id: "proc-1",
     vehiclePlate: "ABC1D23",
@@ -359,8 +359,9 @@ test("06a: Processos nas três aparências (A, B, C) mantém indicadores, detalh
       processes: [proc],
     });
     try {
-      const root = elements(page.container, (el) => el.getAttribute("data-aparencia") === appearance)[0];
-      assert.ok(root, `Processos aparência ${appearance} montada`);
+      assert.deepEqual(elements(page.container, (el) => el.getAttribute("data-aparencia") !== null).map((el) => el.getAttribute("data-aparencia")), ["B"], `${appearance}: só o desenho único`);
+      const root = elements(page.container, (el) => el.getAttribute("data-aparencia") === "B")[0];
+      assert.ok(root, `Processos montada com a preferência ${appearance}`);
       assert.match(text(root!), /1 registro\(s\)/, `${appearance}: total da lista visível`);
       const kpis = elements(root!, (el) => (el.getAttribute("class") ?? "").includes("pat-kpi"));
       assert.ok(kpis.length >= 5, `${appearance}: indicadores renderizados`);
