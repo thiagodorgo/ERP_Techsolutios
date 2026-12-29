@@ -593,6 +593,7 @@ export const DELEGATED_ONLY_PERMISSIONS = [
   "fiscal_documents:refresh",
   "fiscal_documents:cancel",
   "fiscal_documents:archive_rejected",
+  "fiscal_documents:manual_entry",
 ] as const;
 
 // B-LEG-M10-04b (D-DONO 12/12) e B-LEG-M02-12 (12a) — chaves DELEGATED_ONLY não são herdadas por
@@ -1096,7 +1097,7 @@ export type AdminExplicitGrant = {
   decisionRef: string;
 };
 
-const ADMIN_GRANT_REF_REGEX = /^(?:B-PROVEDORES-POR-PATIO-P3|B-LEG-M04-07a|8e01d80f6|decisoes-dono\.md:(491|3767|1186|1206|1212|1216|1217|1393|1437|1579|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631|2834|2916|2996|3424|3429))$/;
+const ADMIN_GRANT_REF_REGEX = /^(?:B-PROVEDORES-POR-PATIO-P3|B-LEG-M04-07a|8e01d80f6|decisoes-dono\.md:(491|3767|1186|1206|1212|1216|1217|1393|1386|1437|1579|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631|2834|2916|2996|3424|3429))$/;
 
 export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "platform:payout-share:manage", roles: ["super_admin", "platform_admin"], decisionRef: "decisoes-dono.md:491" },
@@ -1138,6 +1139,8 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "screen:patios.judicialRemovals", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
   { permission: "screen:patios.otherDestinations", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
   { permission: "screen:patios:processo:nfse", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
+  // B-LEG-M07-03 (03a-2) — tela CT-e: admins por herança; manager/finance por ROLE_PERMISSIONS + migração (P-03-2).
+  { permission: "screen:patios:processo:cte", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1386" },
   // B-LEG-M02-13 (13b) — D-DONO-1412-RESPOSTAS: a seção Ficha de Avaliação NÃO nasce bloqueada; os três admins veem.
   { permission: "screen:patios:processo:ficha-avaliacao", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1437" },
   { permission: "screen:reports.processMovements", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
@@ -1295,6 +1298,7 @@ const BASE_ROLE_PERMISSIONS = {
     "fiscal_documents:read",
     "fiscal_documents:issue",
     "screen:patios:processo:nfse",
+    "screen:patios:processo:cte",
     "fiscal_config:manage",
     "notifications:read",
     "notifications:update",
@@ -1840,6 +1844,7 @@ const BASE_ROLE_PERMISSIONS = {
     "fiscal_documents:read",
     "fiscal_documents:issue",
     "screen:patios:processo:nfse",
+    "screen:patios:processo:cte",
     // B-LEG-M03-01 — preserva a tela de Serviços já concedida ao Financeiro; o novo gate exige poder + tela.
     "screen:billing_catalog",
     "screen:financial_receipt_detail",
