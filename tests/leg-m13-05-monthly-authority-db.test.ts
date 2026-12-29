@@ -34,7 +34,7 @@ test("T-MO-12-db console mantém snapshot entre páginas síncronas e do job", a
       vehicle_unidentified: true, unidentified_reason: "Veículo sintético",
       regime_scope: profile.scope, regime_owner_notif_days: profile.owner_notif_days,
       regime_notice_edict_day: profile.notice_edict_day, regime_auction_eligible_day: profile.auction_eligible_day,
-      regime_auction_edict_business_days: profile.auction_eligible_business_days, regime_daily_model: profile.daily_model,
+      regime_auction_edict_business_days: profile.auction_edict_business_days, regime_daily_model: profile.daily_model,
       regime_daily_cap: profile.daily_cap, regime_release_requirements: [],
     };
   });

@@ -1,4 +1,3 @@
-import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -94,7 +93,7 @@ test("F3b pedidos de mudança da conta de pagamento em banco migrado sem semente
       const session = await owner.authSession.create({ data: {
         tenant_id, user_id: id, refresh_token_hash: randomUUID(), expires_at: new Date(Date.now() + 1_800_000),
       } });
-      return { id, identity, token: signAccessToken({ tenant_id, user_id: id, email, session_id: session.id, roles: [] }) };
+      return { id, identity, token: await signAccessToken({ tenant_id, user_id: id, email, session_id: session.id, roles: [] }) };
     }
     const admin = await person("admin", "tenant_admin");
     const otherAdmin = await person("outro admin", "tenant_admin");
