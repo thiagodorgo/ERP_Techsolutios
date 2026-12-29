@@ -18,17 +18,18 @@ const base = {
   candidates: [{ reference: "tmp-object-1", role: "temporary" as const, checksumSha256: "a".repeat(64), sizeBytes: 7n }],
 };
 
-test("B-LEG-M14-12: temporário gera ordem e manifesto sem expor caminho", async () => {
+test("retention indefinite rejects before repository and remover effects", async () => {
   const events: string[] = [];
   const repository: LegacyRetentionOrderRepository = {
     async createPlanned(input) { events.push(`planned:${input.tenantId}`); return { id: "order-1" }; },
     async markExecuted(input) { events.push(`executed:${input.manifest.length}`); },
   };
   const remover: LegacyTemporaryObjectRemover = { async removeTemporary(reference) { events.push(`removed:${reference}`); } };
-  const result = await new LegacyRetentionService(repository, remover, () => new Date("2026-12-01T11:00:00Z")).execute(base);
-  assert.deepEqual(events, [`planned:${base.tenantId}`, "removed:tmp-object-1", "executed:1"]);
-  assert.equal(result.manifest[0]?.checksumSha256, "a".repeat(64));
-  assert.equal(JSON.stringify(result).includes("tenantId"), false);
+  await assert.rejects(
+    new LegacyRetentionService(repository, remover).execute(base),
+    (error: unknown) => error instanceof LegacyRetentionError && error.reason === "retention_indefinite",
+  );
+  assert.deepEqual(events, []);
 });
 
 test("B-LEG-M14-12: original, backup e arquivo são recusados antes do removedor", async () => {
