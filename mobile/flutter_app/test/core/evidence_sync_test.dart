@@ -5,10 +5,13 @@ import 'package:dio/dio.dart';
 import 'package:erp_techsolutions_mobile/core/auth/auth_notifier.dart';
 import 'package:erp_techsolutions_mobile/core/evidence/evidence_blob_store.dart';
 import 'package:erp_techsolutions_mobile/core/evidence/evidence_sync.dart';
+import 'package:erp_techsolutions_mobile/core/evidence/evidence_upload.dart';
+import 'package:erp_techsolutions_mobile/core/evidence/evidence_upload_gate.dart';
 import 'package:erp_techsolutions_mobile/core/local_db/app_database.dart';
 import 'package:erp_techsolutions_mobile/core/local_db/database_provider.dart';
 import 'package:erp_techsolutions_mobile/core/local_db/drift_work_order_local_store.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_action_store.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_interrupted_reclaim.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
@@ -531,17 +534,40 @@ class _SessionAuth extends AuthNotifier {
   void renew() => state = AsyncData(_session('renewed-token'));
 }
 
-class _ObservedQueue extends InMemorySyncQueueRepository {
+class _ObservedQueue extends PersistentSyncQueueRepository {
+  _ObservedQueue() : super(InMemorySyncActionStore());
+
   Future<void> Function(SyncAction)? afterMark;
+  void Function()? afterAck;
   final marked = <String>[];
 
   @override
   Future<void> update(SyncAction action) async {
     await super.update(action);
+    if (action.status == SyncStatus.synced) afterAck?.call();
     if (action.status == SyncStatus.syncing) {
       marked.add(action.clientActionId);
       await afterMark?.call(action);
     }
+  }
+}
+
+class _PhotoUploadApi implements EvidenceUploadApi {
+  final uploaded = <String>[];
+  String status = 'pending_review';
+
+  @override
+  Future<EvidenceUploadResponse> upload(EvidenceUploadRequest request) async {
+    uploaded.add(request.evidenceId);
+    return EvidenceUploadResponse(
+      evidenceId: request.evidenceId,
+      fileId: 'file',
+      status: status,
+      sizeBytes: request.sizeBytes,
+      contentType: request.contentType,
+      sha256: request.sha256,
+      uploadedAt: DateTime.utc(2026),
+    );
   }
 }
 
@@ -665,10 +691,92 @@ void _sessionReplayTests() {
             syncStatus: SyncStatus.pending,
             createdAt: owned.createdAt,
             localBlobRef: blob,
+            checksum: 'fixture-checksum',
           ),
         );
       }
     });
+
+    test('G1 recupera o recibo gravado e envia as duas fotos', () async {
+      queue.afterAck = () {
+        queue.afterAck = null;
+        auth.leave();
+      };
+      api.released.complete();
+      expect((await replay()).synced, isEmpty);
+      final saved = await queue.actionsForTenant(_tenant);
+      expect(saved.first.status, SyncStatus.synced);
+      expect(saved.first.payload['evidence_id'], 'server-photo-1');
+      expect(saved.last, actions.last);
+      expect((await store.findEvidence(ids.first))!.serverId, isNull);
+      await replay();
+      expect((await store.findEvidence(ids.first))!.serverId, isNull);
+
+      auth.enter();
+      await replay();
+      expect(api.sent, [
+        ids,
+        [ids.last],
+      ]);
+      final upload = _PhotoUploadApi();
+      final uploader = EvidenceBinaryUploadService(
+        store: store,
+        blobStore: blobs,
+        api: upload,
+        canUpload: (item) async =>
+            photoUploadBlockReason(
+              item,
+              await queue.actionsForTenant(_tenant),
+              'evidence-owner',
+            ) ==
+            null,
+      );
+      await uploader.uploadTenant(_tenant);
+      expect(
+        upload.uploaded,
+        unorderedEquals(['server-photo-1', 'server-photo-2']),
+      );
+      await expectConfirmed();
+      upload.status = 'stored';
+      await uploader.uploadTenant(_tenant);
+      await replay();
+      await uploader.uploadTenant(_tenant);
+      expect(upload.uploaded, hasLength(4));
+      for (final id in ids) {
+        expect(await blobs.load(blobRefs[id]!), isNull);
+        expect((await store.findEvidence(id))!.uploadStatus, SyncStatus.synced);
+      }
+    });
+
+    test(
+      'G1 preserva foto de outro titular e decisão local mais nova',
+      () async {
+        await queue.update(
+          actions.first.copyWith(
+            userId: 'other-owner',
+            status: SyncStatus.synced,
+            payload: {...actions.first.payload, 'evidence_id': 'remote-1'},
+          ),
+        );
+        await queue.update(
+          actions.last.copyWith(
+            status: SyncStatus.synced,
+            payload: {...actions.last.payload, 'evidence_id': 'remote-2'},
+          ),
+        );
+        final photo = (await store.findEvidence(ids.last))!;
+        await store.saveEvidence(
+          photo.copyWith(syncStatus: SyncStatus.conflict),
+        );
+        await replay();
+        expect(api.sent, isEmpty);
+        expect((await store.findEvidence(ids.first))!.serverId, isNull);
+        expect(
+          (await store.findEvidence(ids.last))!.syncStatus,
+          SyncStatus.conflict,
+        );
+      },
+    );
 
     test('Sair na preparação restaura só o item marcado, sem enviar', () async {
       queue.afterMark = (action) async {

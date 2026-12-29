@@ -273,8 +273,9 @@ typedef EvidenceSyncEntityUpdater =
     Future<void> Function(
       SyncAction action,
       EvidenceSyncItemResult? result,
-      SyncStatus status,
-    );
+      SyncStatus status, {
+      bool Function()? alive,
+    });
 
 class EvidenceSyncReplayService {
   EvidenceSyncReplayService({
@@ -334,11 +335,44 @@ class EvidenceSyncReplayService {
     return _empty;
   }
 
+  // A fila pode ter confirmado o recibo antes de a sessão terminar. Reaplica
+  // somente o ID já persistido, sem reenviar os metadados.
+  Future<void> _recoverReceipts(String tenantId, bool Function() alive) async {
+    final update = _entityUpdater;
+    if (update == null) return;
+    final queue = _queue;
+    final actions = queue is UserScopedSyncQueueRepository
+        ? await queue.ownedActionsForTenant(tenantId)
+        : await queue.actionsForTenant(tenantId);
+    for (final action in actions) {
+      if (!alive()) return;
+      if (action.status != SyncStatus.synced ||
+          action.lastErrorCode != null ||
+          !EvidenceSyncActionTypes.supported.contains(action.type)) {
+        continue;
+      }
+      final id = action.payload['evidence_id'];
+      if (id is! String || id.trim().isEmpty) continue;
+      await update(
+        action,
+        EvidenceSyncItemResult(
+          clientEvidenceId: action.clientActionId,
+          status: EvidenceSyncItemStatus.alreadyApplied,
+          evidenceId: id,
+        ),
+        SyncStatus.synced,
+        alive: alive,
+      );
+    }
+  }
+
   Future<SyncReplayResult> _replay(
     String tenantId,
     bool Function() alive,
     List<SyncAction> marked,
   ) async {
+    await _recoverReceipts(tenantId, alive);
+    if (!alive()) return _empty;
     final eligible = (await _queue.pendingForTenant(tenantId))
         .where(
           (action) => EvidenceSyncActionTypes.supported.contains(action.type),
@@ -431,7 +465,7 @@ class EvidenceSyncReplayService {
       await _queue.update(next);
       if (!alive()) return _defer(marked);
       if (response != null) {
-        await _entityUpdater?.call(action, result, next.status);
+        await _entityUpdater?.call(action, result, next.status, alive: alive);
       }
       switch (next.status) {
         case SyncStatus.synced:

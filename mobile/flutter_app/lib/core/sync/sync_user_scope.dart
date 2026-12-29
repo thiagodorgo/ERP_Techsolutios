@@ -215,6 +215,13 @@ class UserScopedSyncQueueRepository implements SyncQueueRepository {
   Future<List<SyncAction>> actionsForTenant(String tenantId) =>
       _queue.actionsForTenant(tenantId);
 
+  Future<List<SyncAction>> ownedActionsForTenant(String tenantId) async {
+    final uid = _normalizeUserId(_currentUserId());
+    if (uid == null) return const [];
+    final actions = await _queue.actionsForTenant(tenantId);
+    return actions.where((action) => isOwnedBy(action, uid)).toList();
+  }
+
   @override
   Future<void> update(SyncAction action) async {
     final uid = _normalizeUserId(_currentUserId());

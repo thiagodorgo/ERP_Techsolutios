@@ -486,7 +486,7 @@ class _EvidenceBatchSender implements EvidenceSyncBatchApi {
 EvidenceSyncEntityUpdater buildEvidenceSyncEntityUpdater(
   WorkOrderLocalStore store,
 ) {
-  return (action, result, status) async {
+  return (action, result, status, {alive}) async {
     final rawLocalEvidenceId =
         action.payload['local_evidence_id'] ?? action.clientActionId;
     if (rawLocalEvidenceId is! String || rawLocalEvidenceId.trim().isEmpty) {
@@ -494,7 +494,17 @@ EvidenceSyncEntityUpdater buildEvidenceSyncEntityUpdater(
     }
 
     final current = await store.findEvidence(rawLocalEvidenceId.trim());
-    if (current == null) return;
+    if (alive?.call() == false ||
+        current == null ||
+        current.tenantId != action.tenantId) {
+      return;
+    }
+    if (action.status == SyncStatus.synced &&
+        (current.serverId != null ||
+            current.syncStatus != SyncStatus.pending ||
+            current.uploadStatus != SyncStatus.pending)) {
+      return;
+    }
 
     final next = switch (status) {
       SyncStatus.synced => current.copyWith(
