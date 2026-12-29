@@ -94,6 +94,8 @@ export type ProcessListItem = {
   readonly delivery?: ProcessDelivery | null;
   // FP-7 — a última pendência registrada no recebimento. Só a fila "Chegou, aguardando recebimento" traz.
   readonly receptionPending?: ProcessReceptionPending | null;
+  // B-LEG-M07-02 (02c) — resumo da nota de serviço que a lista do servidor traz para liberados.
+  readonly nfse?: import("./nfse-list").ProcessNfse | null;
 };
 
 /** Informativo: não bloqueia o recebimento, não é situação nova e não substitui documento. */
@@ -527,6 +529,8 @@ export type ProcessesFilters = {
   // B-LEG-M01-04 (04b) — filtro de restrição ativa (restriction_type) e o campo de data do período (period_field).
   readonly restrictionType?: ProcessRestrictionFilter;
   readonly periodField?: "entry" | "exit";
+  // B-LEG-M07-05 (05c) — situação da nota (nfse_situation); o servidor restringe aos liberados.
+  readonly nfseSituation?: import("./nfse-list").NfseListFilter;
   // B-LEG-M01-01 (fatia 01c) — filtros das filas de saída (só valem com queue other_destinations/judicial).
   readonly exitKind?: ProcessExitKind;
   readonly destinationType?: ProcessExitDestinationType;

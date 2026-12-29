@@ -637,6 +637,7 @@ export function buildQuery(params: Partial<ProcessesFilters>): string {
   if (params.periodStart?.trim()) query.set("period_start", params.periodStart.trim());
   if (params.periodEnd?.trim()) query.set("period_end", params.periodEnd.trim());
   // B-LEG-M01-04 (04b) — campo de data do período (entrada/saída) e filtro de restrição ativa (um tipo ou ANY).
+  if (params.nfseSituation) query.set("nfse_situation", params.nfseSituation);
   if (params.periodField) query.set("period_field", params.periodField);
   if (params.restrictionType) query.set("restriction_type", params.restrictionType);
   if (params.missingRequiredEntryPhotos === true) query.set("missing_required_entry_photos", "true");

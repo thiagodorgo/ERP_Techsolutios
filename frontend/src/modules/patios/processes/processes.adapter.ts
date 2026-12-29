@@ -1,3 +1,4 @@
+import { adaptProcessNfse } from "./nfse-list";
 import type {
   ActiveHold,
   ExitAggregateBucket,
@@ -748,6 +749,7 @@ function adaptListItem(input: unknown): ProcessListItem | null {
     originProcessId: readString(item, ["originProcessId", "origin_process_id"]) ?? null,
     delivery: adaptDelivery(readRecord(item.delivery)),
     receptionPending: adaptReceptionPending(readRecord(item.receptionPending)),
+    nfse: adaptProcessNfse(item.nfse),
   };
 }
 
