@@ -329,6 +329,14 @@ void main() {
 
       expect(_escrito(t), endereco);
     });
+
+    testWidgets('na web o pedido não lê a posição', (t) async {
+      final mundo = Mundo(fila: false);
+      await _abre(t, mundo, const AuthorityRequestRemovalScreen());
+
+      expect(mundo.gps.leituras, isEmpty);
+      expect(_escrito(t), isEmpty);
+    });
   });
 
   group('endereço no servidor', () {
