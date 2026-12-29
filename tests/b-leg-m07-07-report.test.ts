@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { Jimp } from "jimp";
 import { renderFiscalDocumentReport } from "../src/modules/fiscal/fiscal-document-report.js";
@@ -33,6 +35,19 @@ test("T-IMP2 PDF A4 repete o cabeçalho e a marca, conserva as 100 linhas e impr
 });
 
 test("T-IMP2 A6/A9: PDF com pátio filtrado e zero notas incorpora a marca PNG cadastrada", async (t) => {
+  const { env } = await import("../src/config/env.js");
+  const { resetChecklistStorageProviderForTests } = await import("../src/modules/checklists/storage/checklist-storage.factory.js");
+  const previousStorageDir = env.CHECKLIST_STORAGE_LOCAL_DIR;
+  const previousStorageProvider = env.CHECKLIST_STORAGE_PROVIDER;
+  env.CHECKLIST_STORAGE_LOCAL_DIR = join(tmpdir(), "fiscal-report-logos");
+  env.CHECKLIST_STORAGE_PROVIDER = "local";
+  resetChecklistStorageProviderForTests();
+  t.after(() => {
+    env.CHECKLIST_STORAGE_LOCAL_DIR = previousStorageDir;
+    env.CHECKLIST_STORAGE_PROVIDER = previousStorageProvider;
+    resetChecklistStorageProviderForTests();
+  });
+
   const [{ randomUUID }, { FiscalDocumentController }, { FiscalDocumentService }, branches, attachments, { ROLE_PERMISSIONS }, { FILIAL_COMPLETA }, { uploadFile }] = await Promise.all([
     import("node:crypto"),
     import("../src/modules/fiscal/fiscal-document.controller.js"),
@@ -62,8 +77,8 @@ test("T-IMP2 A6/A9: PDF com pátio filtrado e zero notas incorpora a marca PNG c
     { resolveAccessScope: async () => ({ organizationWide: false, yardIds: new Set([yardId]) }) } as never,
   );
   const controller = new FiscalDocumentController(async () => service);
-  for (const filter of ["yard_id", "yardId"]) {
-    const request = { query: { [filter]: yardId }, tenantContext: actor } as unknown as import("express").Request;
+  for (const query of [{ yard_id: yardId }, { yardId: yardId.toUpperCase() }]) {
+    const request = { query, tenantContext: actor } as unknown as import("express").Request;
     const report = await controller.report(request, "pdf");
     assert.equal(report.status, 200);
     assert.equal(report.data.total_items, 0);

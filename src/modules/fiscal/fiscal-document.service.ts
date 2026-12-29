@@ -264,8 +264,9 @@ export class FiscalDocumentService {
     if (result.pagination.totalItems > 100) {
       throw new FiscalDocumentError(422, "REPORT_LIMIT_EXCEEDED", "report_limit_exceeded", "Fiscal report exceeds the 100 document limit.");
     }
-    const selectedYardId = query.yardId && (scope.organizationWide || scope.yardIds.has(query.yardId))
-      ? query.yardId
+    const requestedYardId = query.yardId?.toLowerCase();
+    const selectedYardId = requestedYardId && (scope.organizationWide || scope.yardIds.has(requestedYardId))
+      ? requestedYardId
       : undefined;
     return { ...result, selectedYardId };
   }
