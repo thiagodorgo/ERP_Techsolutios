@@ -23,6 +23,9 @@ abstract interface class AuthorityPositionSource {
   /// [ask] pede a permissão de novo mesmo que já tenha sido pedida.
   Future<AuthorityPositionReading> read({required bool ask});
 
+  /// Posições do aparelho após uma leitura autorizada.
+  Stream<AuthorityFix> updates();
+
   /// Abre os ajustes do aparelho: os do app ([app]) ou os de localização.
   Future<void> openSettings({required bool app});
 }

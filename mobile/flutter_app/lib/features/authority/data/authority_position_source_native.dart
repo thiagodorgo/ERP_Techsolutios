@@ -8,8 +8,7 @@ import 'authority_position_source.dart';
 AuthorityPositionSource createAuthorityPositionSource(Ref ref) =>
     DeviceAuthorityPositionSource(const NativeGeolocatorLocationPort());
 
-/// A posição pelo mesmo acesso ao GPS que o app já usa. Uma leitura por vez,
-/// sem rastrear.
+/// A posição pelo mesmo acesso ao GPS que o app já usa.
 class DeviceAuthorityPositionSource implements AuthorityPositionSource {
   DeviceAuthorityPositionSource(this._port);
 
@@ -47,18 +46,29 @@ class DeviceAuthorityPositionSource implements AuthorityPositionSource {
           timeLimit: Duration(seconds: 12),
         ),
       );
-      return AuthorityPositionReading.at(
-        AuthorityFix(
-          latitude: position.latitude,
-          longitude: position.longitude,
-          accuracy: position.accuracy,
-        ),
-      );
+      return AuthorityPositionReading.at(_fix(position));
     } catch (_) {
       return const AuthorityPositionReading.no(
         AuthorityPositionProblem.unavailable,
       );
     }
+  }
+
+  static AuthorityFix _fix(geo.Position position) => AuthorityFix(
+    latitude: position.latitude,
+    longitude: position.longitude,
+    accuracy: position.accuracy,
+  );
+
+  @override
+  Stream<AuthorityFix> updates() {
+    final port = _port;
+    if (port is! LocationUpdatesGeolocatorPort) return const Stream.empty();
+    return (port as LocationUpdatesGeolocatorPort)
+        .positionUpdates(
+          const geo.LocationSettings(accuracy: geo.LocationAccuracy.high),
+        )
+        .map(_fix);
   }
 
   @override

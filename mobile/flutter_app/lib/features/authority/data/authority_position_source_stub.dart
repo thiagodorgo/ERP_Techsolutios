@@ -15,5 +15,8 @@ class _NoPositionSource implements AuthorityPositionSource {
       const AuthorityPositionReading.no(AuthorityPositionProblem.unsupported);
 
   @override
+  Stream<AuthorityFix> updates() => const Stream.empty();
+
+  @override
   Future<void> openSettings({required bool app}) async {}
 }

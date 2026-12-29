@@ -33,6 +33,9 @@ class _AuthorityLocationCardState extends ConsumerState<AuthorityLocationCard>
     with WidgetsBindingObserver {
   int _recenter = 0;
   bool _mapFailed = false;
+  bool _foreground = true;
+  AuthorityFix? _initialCenter;
+  AuthorityFix? _loadedCenter;
 
   @override
   void initState() {
@@ -50,8 +53,11 @@ class _AuthorityLocationCardState extends ConsumerState<AuthorityLocationCard>
   /// Voltando dos ajustes do aparelho, lê de novo.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed &&
-        !ref.read(authorityPositionProvider).hasPosition) {
+    final foreground = state == AppLifecycleState.resumed;
+    if (_foreground != foreground) {
+      setState(() => _foreground = foreground);
+    }
+    if (foreground && !ref.read(authorityPositionProvider).hasPosition) {
       _refresh();
     }
   }
@@ -62,10 +68,12 @@ class _AuthorityLocationCardState extends ConsumerState<AuthorityLocationCard>
   }
 
   void _center() {
-    setState(() {
-      _recenter++;
-      _mapFailed = false;
-    });
+    if (ref.read(networkStatusProvider) != NetworkStatus.offline) {
+      setState(() {
+        _recenter++;
+        _mapFailed = false;
+      });
+    }
     _refresh(ask: true);
   }
 
@@ -85,13 +93,32 @@ class _AuthorityLocationCardState extends ConsumerState<AuthorityLocationCard>
   Widget build(BuildContext context) {
     final c = context.psCores;
     final position = ref.watch(authorityPositionProvider);
+    final offline = ref.watch(networkStatusProvider) == NetworkStatus.offline;
+    ref.listen(networkStatusProvider, (previous, next) {
+      if (previous == NetworkStatus.offline &&
+          next == NetworkStatus.online &&
+          _mapFailed) {
+        setState(() => _mapFailed = false);
+      }
+    });
+    if (_foreground && offline && position.hasPosition) {
+      ref.listen(authorityOfflinePositionUpdatesProvider, (_, next) {
+        final fix = next.asData?.value;
+        if (fix != null) {
+          ref.read(authorityPositionProvider.notifier).updateOfflineFix(fix);
+        }
+      });
+    }
     return PsCard(
       child: ClipRRect(
         borderRadius: BorderRadius.circular(PsMedidas.cantoBotao),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            SizedBox(height: kAuthorityMapHeight, child: _map(c, position)),
+            SizedBox(
+              height: kAuthorityMapHeight,
+              child: _map(c, position, offline: offline),
+            ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               child: _caption(c, position),
@@ -102,8 +129,19 @@ class _AuthorityLocationCardState extends ConsumerState<AuthorityLocationCard>
     );
   }
 
-  Widget _map(PsCores c, AuthorityPositionState position) {
-    final fix = position.fix;
+  Widget _map(
+    PsCores c,
+    AuthorityPositionState position, {
+    required bool offline,
+  }) {
+    final fix = position.noticeRequired ? null : position.fix;
+    if (fix == null) {
+      _loadedCenter = null;
+      _initialCenter = null;
+    } else {
+      _initialCenter ??= fix;
+    }
+    final center = offline ? _loadedCenter ?? _initialCenter : fix;
     final theme = c.altoContraste
         ? AuthorityMapTheme.highContrast
         : Theme.of(context).brightness == Brightness.dark
@@ -122,7 +160,7 @@ class _AuthorityLocationCardState extends ConsumerState<AuthorityLocationCard>
     return Stack(
       fit: StackFit.expand,
       children: [
-        if (fix == null || position.noticeRequired)
+        if (fix == null)
           empty('O mapa aparece com a posição do celular.')
         else if (_mapFailed)
           empty('O mapa não carregou. O pedido funciona normalmente.')
@@ -131,17 +169,20 @@ class _AuthorityLocationCardState extends ConsumerState<AuthorityLocationCard>
             label: 'Mapa com a posição do celular',
             child: ref.watch(authorityMapBuilderProvider)(
               AuthorityMapSpec(
-                center: fix,
+                center: center!,
+                position: fix,
+                offline: offline,
                 showPosition: position.hasPosition,
                 theme: theme,
                 recenter: _recenter,
+                onAreaLoaded: (loaded) => _loadedCenter = loaded,
                 onFailed: () {
                   if (mounted) setState(() => _mapFailed = true);
                 },
               ),
             ),
           ),
-        if (fix != null && !position.noticeRequired && !_mapFailed)
+        if (fix != null && !_mapFailed)
           Positioned(
             left: 6,
             bottom: 4,

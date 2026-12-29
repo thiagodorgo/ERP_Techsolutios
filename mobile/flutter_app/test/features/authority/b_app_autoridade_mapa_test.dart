@@ -7,19 +7,22 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:maplibre_gl/maplibre_gl.dart';
 
 import 'package:erp_techsolutions_mobile/core/network/connectivity_repository.dart';
 import 'package:erp_techsolutions_mobile/features/authority/data/authority_position_source.dart';
 import 'package:erp_techsolutions_mobile/features/authority/data/authority_repository.dart';
 import 'package:erp_techsolutions_mobile/features/authority/domain/authority_position.dart';
+import 'package:erp_techsolutions_mobile/features/authority/state/authority_auth_notifier.dart';
 import 'package:erp_techsolutions_mobile/features/authority/state/authority_position_controller.dart';
 import 'package:erp_techsolutions_mobile/features/authority/ui/authority_home_screen.dart';
+import 'package:erp_techsolutions_mobile/features/authority/ui/authority_map_native.dart';
 import 'package:erp_techsolutions_mobile/features/authority/ui/authority_map_style.dart';
 import 'package:erp_techsolutions_mobile/features/authority/ui/authority_request_removal_screen.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/ps_componentes.dart';
 
-import 'b_app_autoridade_b2_telas_support.dart' show sessao;
+import 'b_app_autoridade_b2_telas_support.dart' show Sessao, sessao;
 import 'b_app_autoridade_mapa_support.dart';
 
 Future<void> _abre(WidgetTester t, Mundo mundo, Widget tela) async {
@@ -163,6 +166,60 @@ void main() {
       expect(find.text(endereco), findsOneWidget);
     });
 
+    testWidgets('mantém o centro offline quando o GPS muda e recentra online', (
+      t,
+    ) async {
+      final mundo = Mundo();
+      await _abre(t, mundo, _inicio());
+      final center = mundo.mapa.ultimo!.center;
+      mundo.mapa.ultimo!.onAreaLoaded(center);
+      addTearDown(mundo.gps.posicoes.close);
+
+      // A próxima área foi pedida, mas ainda não terminou de carregar.
+      const emCarga = AuthorityFix(
+        latitude: -23.57,
+        longitude: -46.65,
+        accuracy: 12,
+      );
+      mundo.gps.leitura = const AuthorityPositionReading.at(emCarga);
+      await _le(t, AuthorityHomeScreen);
+      expect(mundo.mapa.ultimo!.center, emCarga);
+
+      final rede =
+          _container(
+                t,
+                AuthorityHomeScreen,
+              ).read(networkStatusProvider.notifier)
+              as Rede;
+      rede.mudar(NetworkStatus.offline);
+      await t.pumpAndSettle();
+
+      const outroLocal = AuthorityFix(
+        latitude: -23.96,
+        longitude: -46.33,
+        accuracy: 9,
+      );
+      expect(mundo.gps.posicoes.hasListener, isTrue);
+      mundo.gps.posicoes.add(outroLocal);
+      await t.pumpAndSettle();
+      expect(mundo.mapa.ultimo!.center.latitude, center.latitude);
+      expect(mundo.mapa.ultimo!.center.longitude, center.longitude);
+      expect(mundo.mapa.ultimo!.position, outroLocal);
+      expect(mundo.mapa.ultimo!.showPosition, isTrue);
+      expect(mundo.servidor.consultas, hasLength(2));
+
+      mundo.gps.leitura = const AuthorityPositionReading.at(outroLocal);
+      await t.tap(find.byTooltip('Centralizar na minha posição'));
+      await t.pumpAndSettle();
+      expect(mundo.mapa.ultimo!.recenter, 0);
+      expect(mundo.mapa.ultimo!.center.latitude, center.latitude);
+
+      rede.mudar(NetworkStatus.online);
+      await t.pumpAndSettle();
+      expect(mundo.mapa.ultimo!.center, outroLocal);
+      expect(mundo.gps.posicoes.hasListener, isFalse);
+    });
+
     testWidgets('localização desligada: botão abre o ajuste do aparelho', (
       t,
     ) async {
@@ -221,6 +278,39 @@ void main() {
       expect(find.text('Pedir remoção aqui'), findsOneWidget);
     });
 
+    testWidgets('estilo pronto sem renderização cai no estado de falha', (
+      t,
+    ) async {
+      late MapLibreMap map;
+      final mundo = Mundo(
+        mapBuilder: (spec) => buildAuthorityMap(
+          spec,
+          platformView: (widget) {
+            map = widget;
+            return const SizedBox.expand();
+          },
+        ),
+      );
+      await _abre(t, mundo, _inicio());
+
+      const falha = 'O mapa não carregou. O pedido funciona normalmente.';
+      map.onStyleLoadedCallback!();
+      await t.pump(const Duration(seconds: 5));
+      expect(find.text(falha), findsNothing);
+
+      await t.pump(const Duration(seconds: 6));
+      await t.pump();
+      expect(find.text(falha), findsOneWidget);
+      expect(find.text('Pedir remoção aqui'), findsOneWidget);
+
+      await t.tap(find.byTooltip('Centralizar na minha posição'));
+      await t.pumpAndSettle();
+      map.onStyleLoadedCallback!();
+      map.onMapIdle!();
+      await t.pump(const Duration(seconds: 11));
+      expect(find.text(falha), findsNothing);
+    });
+
     testWidgets('aviso de localização pendente: nada é lido nem enviado', (
       t,
     ) async {
@@ -231,10 +321,22 @@ void main() {
       expect(mundo.gps.leituras, isEmpty);
       expect(mundo.servidor.consultas, isEmpty);
       expect(mundo.mapa.ultimo, isNull);
+      expect(mundo.gps.posicoes.hasListener, isFalse);
       expect(
         find.widgetWithText(PsPrimaryButton, 'Pedir remoção'),
         findsOneWidget,
       );
+
+      final sessao =
+          _container(
+                t,
+                AuthorityHomeScreen,
+              ).read(authorityAuthStateProvider.notifier)
+              as Sessao;
+      sessao.trocar('a');
+      await t.pumpAndSettle();
+      expect(mundo.mapa.ultimo!.center, aqui);
+      expect(mundo.gps.leituras, isNotEmpty);
     });
 
     testWidgets('na web não há mapa nem leitura de posição', (t) async {
@@ -398,11 +500,20 @@ void main() {
     for (final tema in AuthorityMapTheme.values) {
       final estilo =
           jsonDecode(authorityMapStyle(tema)) as Map<String, Object?>;
-      expect((estilo['sources'] as Map)['openmaptiles'], {
-        'type': 'vector',
-        'url': 'https://tiles.openfreemap.org/planet',
+      expect(
+        estilo.keys,
+        unorderedEquals(['version', 'name', 'glyphs', 'sources', 'layers']),
+      );
+      expect(estilo['sources'], {
+        'openmaptiles': {
+          'type': 'vector',
+          'url': 'https://tiles.openfreemap.org/planet',
+        },
       });
-      expect(authorityMapStyle(tema), isNot(contains('key=')));
+      expect(
+        estilo['glyphs'],
+        'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
+      );
       expect(
         (estilo['layers'] as List).first,
         containsPair('id', 'background'),

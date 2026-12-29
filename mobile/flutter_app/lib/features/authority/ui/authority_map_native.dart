@@ -8,17 +8,24 @@ import '../domain/authority_position.dart';
 import 'authority_map.dart';
 import 'authority_map_style.dart';
 
-Widget buildAuthorityMap(AuthorityMapSpec spec) =>
-    _NativeAuthorityMap(key: ValueKey(spec.theme), spec: spec);
+Widget buildAuthorityMap(
+  AuthorityMapSpec spec, {
+  Widget Function(MapLibreMap)? platformView,
+}) => _NativeAuthorityMap(
+  key: ValueKey(spec.theme),
+  spec: spec,
+  platformView: platformView,
+);
 
 /// Quanto esperar pelo desenho antes de dizer que o mapa não carregou.
 const Duration _loadLimit = Duration(seconds: 10);
 const double _zoom = 16;
 
 class _NativeAuthorityMap extends StatefulWidget {
-  const _NativeAuthorityMap({required this.spec, super.key});
+  const _NativeAuthorityMap({required this.spec, this.platformView, super.key});
 
   final AuthorityMapSpec spec;
+  final Widget Function(MapLibreMap)? platformView;
 
   @override
   State<_NativeAuthorityMap> createState() => _NativeAuthorityMapState();
@@ -26,15 +33,48 @@ class _NativeAuthorityMap extends StatefulWidget {
 
 class _NativeAuthorityMapState extends State<_NativeAuthorityMap> {
   MapLibreMapController? _map;
-  bool _loaded = false;
+  bool _styleLoaded = false;
+  bool _failed = false;
   Timer? _timeout;
+  late final CameraPosition _initialCamera;
+  CameraPosition? _loadedCamera;
+  Future<void> _drawing = Future.value();
 
   @override
   void initState() {
     super.initState();
-    _timeout = Timer(_loadLimit, () {
-      if (mounted && !_loaded) widget.spec.onFailed();
-    });
+    _initialCamera = CameraPosition(target: _target, zoom: _zoom);
+    _watchRender();
+  }
+
+  void _watchRender() {
+    _timeout ??= Timer(_loadLimit, _fail);
+  }
+
+  void _fail() {
+    if (!mounted || _failed) return;
+    _failed = true;
+    _timeout?.cancel();
+    widget.spec.onFailed();
+  }
+
+  void _mapIdle() {
+    if (!_styleLoaded || _failed) return;
+    _timeout?.cancel();
+    _timeout = null;
+
+    final camera = _map?.cameraPosition;
+    if (camera == null || (widget.spec.offline && _loadedCamera != null)) {
+      return;
+    }
+    _loadedCamera = camera;
+    widget.spec.onAreaLoaded(
+      AuthorityFix(
+        latitude: camera.target.latitude,
+        longitude: camera.target.longitude,
+        accuracy: 0,
+      ),
+    );
   }
 
   @override
@@ -51,29 +91,60 @@ class _NativeAuthorityMapState extends State<_NativeAuthorityMap> {
     final moved =
         before.center.latitude != now.center.latitude ||
         before.center.longitude != now.center.longitude;
-    if (!_loaded) return;
-    if (moved || before.recenter != now.recenter) {
-      unawaited(_map?.animateCamera(CameraUpdate.newLatLng(_target)));
+    if (!_styleLoaded || _failed) return;
+    if (!before.offline && now.offline) {
+      final frozen = _loadedCamera ?? _initialCamera;
+      if (_loadedCamera != null) {
+        _timeout?.cancel();
+        _timeout = null;
+      }
+      if (_map?.cameraPosition != frozen) {
+        unawaited(
+          _moveCamera(CameraUpdate.newCameraPosition(frozen), animate: false),
+        );
+      }
+    } else if (!now.offline &&
+        (moved || before.offline || before.recenter != now.recenter)) {
+      unawaited(_moveCamera(CameraUpdate.newLatLng(_target)));
     }
-    if (moved ||
-        before.showPosition != now.showPosition ||
-        before.center.accuracy != now.center.accuracy) {
-      unawaited(_draw());
+    if (before.showPosition != now.showPosition ||
+        !identical(before.position, now.position)) {
+      _queueDraw();
     }
   }
 
   LatLng get _target =>
       LatLng(widget.spec.center.latitude, widget.spec.center.longitude);
 
+  Future<void> _moveCamera(CameraUpdate update, {bool animate = true}) async {
+    final map = _map;
+    if (map == null) return;
+    try {
+      if (animate) {
+        await map.animateCamera(update);
+      } else {
+        await map.moveCamera(update);
+      }
+    } catch (_) {
+      if (!widget.spec.offline) _fail();
+    }
+  }
+
+  void _queueDraw() {
+    _drawing = _drawing.then((_) => _draw());
+  }
+
   Future<void> _draw() async {
     final map = _map;
-    if (map == null || !mounted) return;
-    final style = authorityMapTokens(widget.spec.theme);
+    if (map == null || !mounted || _failed) return;
+    final spec = widget.spec;
+    final position = spec.position;
+    final style = authorityMapTokens(spec.theme);
     try {
       await map.clearFills();
       await map.clearCircles();
-      if (!widget.spec.showPosition) return;
-      final ring = _accuracyRing(widget.spec.center);
+      if (!mounted || !spec.showPosition) return;
+      final ring = _accuracyRing(position);
       if (ring != null) {
         await map.addFill(
           FillOptions(
@@ -83,9 +154,10 @@ class _NativeAuthorityMapState extends State<_NativeAuthorityMap> {
           ),
         );
       }
+      if (!mounted) return;
       await map.addCircle(
         CircleOptions(
-          geometry: _target,
+          geometry: LatLng(position.latitude, position.longitude),
           circleRadius: 8.5,
           circleColor: style.position,
           circleStrokeColor: '#ffffff',
@@ -93,7 +165,7 @@ class _NativeAuthorityMapState extends State<_NativeAuthorityMap> {
         ),
       );
     } catch (_) {
-      // Sem o desenho do ponto, o mapa continua centrado na posição.
+      _fail();
     }
   }
 
@@ -112,19 +184,34 @@ class _NativeAuthorityMapState extends State<_NativeAuthorityMap> {
   }
 
   @override
-  Widget build(BuildContext context) => MapLibreMap(
-    styleString: authorityMapStyle(widget.spec.theme),
-    initialCameraPosition: CameraPosition(target: _target, zoom: _zoom),
-    compassEnabled: false,
-    rotateGesturesEnabled: false,
-    tiltGesturesEnabled: false,
-    // A atribuição aparece sempre, em texto, por cima do mapa.
-    attributionButtonPosition: null,
-    onMapCreated: (map) => _map = map,
-    onStyleLoadedCallback: () {
-      _loaded = true;
-      _timeout?.cancel();
-      unawaited(_draw());
-    },
-  );
+  Widget build(BuildContext context) {
+    final offline = widget.spec.offline;
+    final map = MapLibreMap(
+      styleString: authorityMapStyle(widget.spec.theme),
+      initialCameraPosition: _initialCamera,
+      trackCameraPosition: true,
+      compassEnabled: false,
+      rotateGesturesEnabled: false,
+      tiltGesturesEnabled: false,
+      scrollGesturesEnabled: !offline,
+      zoomGesturesEnabled: !offline,
+      doubleClickZoomEnabled: !offline,
+      // A atribuição aparece sempre, em texto, por cima do mapa.
+      attributionButtonPosition: null,
+      onMapCreated: (map) => _map = map,
+      onStyleLoadedCallback: () {
+        _styleLoaded = true;
+        if (!widget.spec.offline && _map?.cameraPosition?.target != _target) {
+          unawaited(_moveCamera(CameraUpdate.newLatLng(_target)));
+        }
+        _queueDraw();
+      },
+      onCameraMoveStarted: (_) {
+        if (!widget.spec.offline) _watchRender();
+      },
+      // O estilo sozinho ainda não confirma que os tiles foram renderizados.
+      onMapIdle: _mapIdle,
+    );
+    return widget.platformView?.call(map) ?? map;
+  }
 }

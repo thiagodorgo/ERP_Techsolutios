@@ -35,12 +35,23 @@ class AuthorityPositionState {
 }
 
 /// A posição do celular para o Início e o pedido. Só existe na memória, é lida
-/// apenas por quem pode pedir remoção e sai do aparelho só para achar o
-/// endereço (e dentro do pedido que a pessoa envia).
+/// apenas por quem pode pedir remoção após o aviso e pode ser usada para
+/// achar o endereço, centralizar o mapa e preencher o pedido.
 final authorityPositionProvider =
     NotifierProvider<AuthorityPositionController, AuthorityPositionState>(
       AuthorityPositionController.new,
     );
+
+/// Enquanto o cartão do Início está visível e sem rede, acompanha apenas o GPS.
+final authorityOfflinePositionUpdatesProvider =
+    StreamProvider.autoDispose<AuthorityFix>((ref) {
+      final offline = ref.watch(networkStatusProvider) == NetworkStatus.offline;
+      final allowed = ref.watch(
+        authorityPositionProvider.select((position) => position.hasPosition),
+      );
+      if (!offline || !allowed) return const Stream.empty();
+      return ref.watch(authorityPositionSourceProvider).updates();
+    });
 
 class AuthorityPositionController extends Notifier<AuthorityPositionState> {
   AuthoritySession? _session;
@@ -101,6 +112,19 @@ class AuthorityPositionController extends Notifier<AuthorityPositionState> {
       _addressed = null;
       return;
     }
+    _acceptFix(fix);
+    await _lookup();
+  }
+
+  void updateOfflineFix(AuthorityFix fix) {
+    if (!state.hasPosition ||
+        ref.read(networkStatusProvider) != NetworkStatus.offline) {
+      return;
+    }
+    _acceptFix(fix);
+  }
+
+  void _acceptFix(AuthorityFix fix) {
     final addressed = _addressed;
     final samePlace =
         addressed != null &&
@@ -110,7 +134,6 @@ class AuthorityPositionController extends Notifier<AuthorityPositionState> {
       fix: fix,
       address: samePlace ? state.address : null,
     );
-    await _lookup();
   }
 
   Future<void> _lookup() async {

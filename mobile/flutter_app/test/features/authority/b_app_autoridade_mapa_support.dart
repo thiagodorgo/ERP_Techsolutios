@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -30,12 +32,16 @@ class Gps implements AuthorityPositionSource {
   AuthorityPositionReading leitura;
   final leituras = <bool>[];
   final ajustes = <bool>[];
+  final posicoes = StreamController<AuthorityFix>.broadcast();
 
   @override
   Future<AuthorityPositionReading> read({required bool ask}) async {
     leituras.add(ask);
     return leitura;
   }
+
+  @override
+  Stream<AuthorityFix> updates() => posicoes.stream;
 
   @override
   Future<void> openSettings({required bool app}) async => ajustes.add(app);
@@ -151,6 +157,7 @@ class Mundo {
     this.aviso = false,
     this.fila = true,
     this.tema,
+    this.mapBuilder,
   }) : gps = gps ?? Gps();
 
   final Gps gps;
@@ -160,6 +167,7 @@ class Mundo {
   final bool aviso;
   final bool fila;
   final ThemeData? tema;
+  final AuthorityMapBuilder? mapBuilder;
 
   Widget app(Widget tela) => ProviderScope(
     overrides: [
@@ -172,7 +180,7 @@ class Mundo {
       evidencePickerProvider.overrideWithValue(Galeria()),
       authorityOfflineQueueProvider.overrideWithValue(fila),
       authorityPositionSourceProvider.overrideWithValue(gps),
-      authorityMapBuilderProvider.overrideWithValue(mapa.build),
+      authorityMapBuilderProvider.overrideWithValue(mapBuilder ?? mapa.build),
       networkStatusProvider.overrideWith(
         () => Rede(offline ? NetworkStatus.offline : NetworkStatus.online),
       ),
