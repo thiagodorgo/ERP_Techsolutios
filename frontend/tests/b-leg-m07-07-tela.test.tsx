@@ -251,12 +251,12 @@ test("T-V1e e T-V1i: Todos inclui rejeitadas e o aviso depende da contagem do se
     await view.go(`?situacao=emitidas&busca=2026%2F1&patio=${YARD_1}`);
     assert.equal(rows(view.container).length, 1);
     assert.equal(total(view.container), "R$ 250,00");
-    const all = byLabel(view.container, /^Notas fiscais: 1 —/);
-    const confirmed = byLabel(view.container, /^Emitidas: 1 —/);
-    assert.ok(all);
-    assert.ok(confirmed);
-    assert.match(text(all), /R\$\s250,00/);
-    assert.match(text(confirmed), /R\$\s250,00/);
+    const all = byLabel(view.container, /^Notas fiscais:/);
+    const confirmed = byLabel(view.container, /^Emitidas:/);
+    assert.match(all?.getAttribute("aria-label") ?? "", /^Notas fiscais: 1 —/, "total do recorte combinado");
+    assert.match(confirmed?.getAttribute("aria-label") ?? "", /^Emitidas: 1 —/, "emitidas no recorte combinado");
+    assert.match(text(all!), /R\$\s250,00/);
+    assert.match(text(confirmed!), /R\$\s250,00/);
     assert.ok(byLabel(view.container, /^Rejeitadas: 0 —/));
     assert.equal(aviso(), "");
     assert.equal(at("").at(-1)!.searchParams.get("status"), "CONFIRMED");
