@@ -110,6 +110,7 @@ WorkOrder patioOrder(String localId, {SyncStatus sync = SyncStatus.conflict}) =>
 
 /// O servidor do contrato. [reach] = os pátios da pessoa.
 class PatioServer implements HttpClientAdapter {
+  bool requireVehicle = false;
   PatioServer(this.reach);
 
   Set<String> reach;
@@ -168,7 +169,11 @@ class PatioServer implements HttpClientAdapter {
         }
         continue;
       }
-      final asked = payload['yard_id'] as String?;
+    if (requireVehicle && payload['service_details'] == null) {
+        conflicts.add(_conflict(id, 'work_order_vehicle_flag_required'));
+        continue;
+      }
+        final asked = payload['yard_id'] as String?;
       if (asked != null && !reach.contains(asked)) {
         conflicts.add(_conflict(id, 'yard_not_available'));
         continue;
@@ -563,6 +568,30 @@ void main() {
       expect(payload['service_details'], {
         'is_vehicle': true,
         'plate': 'ABC1D23',
+      });
+    });
+
+    test('V3 criação antiga sobrevive à atualização e à correção', () async {
+      final server = PatioServer({patioNorte.id})..requireVehicle = true;
+      final device = await _device(server);
+      await device.criar(patioNorte);
+      await device.reopen();
+      await device.enviar();
+      final action = await device.acao();
+      expect(action.status, SyncStatus.conflict);
+      await device.reopen();
+      final corrected = await device.conflicts.answerVehicleAndRetry(
+        tenantId: patioTenant,
+        clientActionId: action.clientActionId,
+        isVehicle: true,
+        plate: 'ABC1D23',
+      );
+      expect(corrected, isTrue);
+      await device.enviar();
+      expect(server.orders, hasLength(1));
+      expect((await device.os()).syncStatus, SyncStatus.synced);
+      expect(server.sent.map((a) => a['client_action_id']).toSet(), {
+        action.clientActionId,
       });
     });
 
