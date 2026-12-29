@@ -84,6 +84,38 @@ test("T-M03-10-03: o mesmo serviço usa a tarifa vigente na entrada e aplica fra
   });
 });
 
+test("T-M03-10-03-EXEMPLO: detalhe da tarifa compara o mesmo item sem abrir um processo", async () => {
+  await withChargeApi(async (api) => {
+    const tenant = api.tenantA;
+    const item = await api.addItem(tenant, { mode: "DISTANCE", unitPrice: 2.5, freeAllowance: 10, quantityCap: 15 });
+    const url = `/api/v1/tariffs/${api.tariffIdOf(item)}`;
+    const readHeaders = headers(tenant, ["tariffs:read", "service_catalog:read", "screen:billing_catalog"]);
+
+    const plain = await requestJson(api.baseUrl, url, { headers: readHeaders });
+    assert.equal(plain.status, 200, JSON.stringify(plain.body));
+    assert.equal(Object.hasOwn(plain.body.data, "example"), false);
+
+    const first = await requestJson(api.baseUrl, `${url}?example_quantity=12`, { headers: readHeaders });
+    const second = await requestJson(api.baseUrl, `${url}?example_quantity=30`, { headers: readHeaders });
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    assert.equal(second.status, 200, JSON.stringify(second.body));
+    assert.deepEqual([first.body.data.example, second.body.data.example], [
+      { informedQuantity: "12.00", chargedQuantity: "2.00", franchiseApplied: "10.00", capApplied: "0.00", capReached: false, unitAmount: "2.50", totalAmount: "5.00" },
+      { informedQuantity: "30.00", chargedQuantity: "15.00", franchiseApplied: "10.00", capApplied: "5.00", capReached: true, unitAmount: "2.50", totalAmount: "37.50" },
+    ]);
+
+    const invalid = await requestJson(api.baseUrl, `${url}?example_quantity=1&example_quantity=30`, { headers: readHeaders });
+    assert.equal(invalid.status, 400);
+    assert.equal(invalid.body.error.reason, "invalid_quantity");
+
+    const manual = await api.addItem(tenant, { mode: "AMOUNT", unitPrice: 99 });
+    const manualUrl = `/api/v1/tariffs/${api.tariffIdOf(manual)}?example_quantity=1`;
+    const noExample = await requestJson(api.baseUrl, manualUrl, { headers: readHeaders });
+    assert.equal(noExample.status, 200, JSON.stringify(noExample.body));
+    assert.equal(noExample.body.data.example, null);
+  });
+});
+
 test("T-13/M-19 (R-3): unitAmount no corpo fora de AMOUNT → 422 unit_amount_not_allowed, nada gravado", async () => {
   await withChargeApi(async (api) => {
     const processId = await api.openProcess(api.tenantA);
@@ -321,6 +353,7 @@ type ChargeApi = {
   readonly tenantB: Tenant;
   openProcess(tenant: Tenant, options?: { t0?: Date; dailyTariff?: number }): Promise<string>;
   dailyServiceOf(processId: string): string;
+  tariffIdOf(serviceCatalogId: string): string;
   addItem(tenant: Tenant, spec: ItemSpec): Promise<string>;
   addCatalogOnly(tenant: Tenant, spec: { freeAllowance?: number; quantityCap?: number }): Promise<string>;
   reajust(tenant: Tenant, serviceCatalogId: string, unitPrice: number): Promise<void>;
@@ -450,6 +483,11 @@ async function withChargeApi(callback: (api: ChargeApi) => Promise<void>): Promi
     },
     dailyServiceOf(processId) {
       return dailyServices.get(processId) as string;
+    },
+    tariffIdOf(serviceCatalogId) {
+      const tariffId = tariffs.get(serviceCatalogId);
+      assert.ok(tariffId);
+      return tariffId;
     },
     addItem,
     addCatalogOnly,
