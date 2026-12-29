@@ -45,6 +45,10 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
   const prove: M04ProveSource = ({ origin, row: source }) => ({
     accountState: { state: origin.sourceKey === "historical" ? "closed" : "open", isTest: origin.sourceKey === "test-marker" },
     accountProducer: { table: "bancos", sourceKey: "001" },
+    ...(origin.table === "conta_corrente" && {
+      pairParty: { table: "pessoas", sourceKey: "cliente" },
+      settlementProof: { author: { table: "usuarios", sourceKey: "autor-7" }, paymentMethod: "pix" },
+    }),
     ...(origin.sourceKey === "open" && source.ct_valor === "150,00" && {
       revisionProof: { id: "retificacao-confirmada-1", previousCents: "12512" },
     }),
@@ -354,5 +358,44 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
       /synthetic_m04_report_read_failure/);
     await assert.rejects(failedReports.requestExport(viewer, filters, "csv"), /synthetic_m04_report_read_failure/);
 
+  });
+  await t.test("T-24/T-25 par Pátio/Gestor compõe C e repete sem segundo título ou entrada", async () => {
+    const pair = { patioSourceKey: "par-patio", gestorSourceKey: "par-gestor" };
+    const accountRows = [pair.patioSourceKey, pair.gestorSourceKey].map((sourceKey) => ({
+      sourceKey, pair,
+      row: {
+        cc_nome_pessoa: "Contraparte sintética", cc_emissao: "2020-01-01", cc_vencto: "2020-02-01",
+        cc_valor: "125,12", cc_pago: "S", cc_pagto: "2020-02-01",
+      },
+    }));
+    const before = await countsBefore();
+    const runPair = (sourceSnapshot: string, items: M04SourceRow[]) =>
+      service.run(actor(operator.id), {
+        ...input, sourceSnapshot,
+        m04Projection: {
+          ...input.m04Projection, rows: { ...rows, contas: [], conta_corrente: items },
+          manifest: { ...input.m04Projection.manifest, contas: 0, conta_corrente: items.length },
+        },
+      });
+    await runPair("par-contas-primeiro", accountRows);
+    const after = await countsBefore();
+    assert.equal(after[0], before[0]! + 1);
+    assert.equal(after[1], before[1]! + 1);
+    assert.equal(after[3], before[3]! + 1);
+    const maps = await admin.legacyRecordMap.findMany({
+      where: {
+        ...where, source_system: inputBase.sourceSystem, source_table: "m04fin__conta_corrente",
+        source_key: { in: [pair.patioSourceKey, pair.gestorSourceKey] },
+        target_model: "FinancialTitle",
+      },
+    });
+    assert.equal(maps.length, 2);
+    assert.equal(maps[0]?.target_id, maps[1]?.target_id);
+    const entry = await admin.financialEntry.findFirstOrThrow({ where: { ...where, title_id: maps[0]!.target_id } });
+    assert.equal(entry.amount.toString(), "125.12");
+    assert.equal(entry.account_id, account.id);
+    assert.equal(entry.created_by, historicalAuthor.id);
+    await runPair("par-contas-replay", [...accountRows].reverse());
+    assert.deepEqual(await countsBefore(), after);
   });
 });

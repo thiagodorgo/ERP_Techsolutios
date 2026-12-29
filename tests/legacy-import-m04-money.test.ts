@@ -784,8 +784,8 @@ test("T-08D-PAR planner monetário arquiva o par fechado comprovado sem espera b
   const { units } = prepare(tenantPar, "synthetic-m04-par", lotePar, pacote,
     () => ({ accountState: { state: "closed", isTest: false } }));
   assert.deepEqual(units.map((unit) => unit.map(({ origin, record, money, issues }) =>
-    [origin.sourceKey, record.recordClass, money, issues.filter(({ severity }) => severity === "blocking").map(({ reason }) => reason)])),
-  [[["7", "historical", undefined, []], ["9", "historical", undefined, []]]]);
+    [origin.sourceKey, record.recordClass, money?.kind, issues.filter(({ severity }) => severity === "blocking").map(({ reason }) => reason)])),
+  [[["7", "historical", "history", []], ["9", "historical", undefined, []]]]);
 
   const mixed = prepare(tenantPar, "synthetic-m04-par", lotePar, pacote, ({ origin }) =>
     ({ accountState: { state: origin.sourceKey === "7" ? "closed" : "open", isTest: false } }));
@@ -815,4 +815,54 @@ test("T-53/T-54: atendimento e custo sem prova de situação ficam no acervo e e
     assert.deepEqual(entry?.money, { kind: "hold", motive: "status_desconhecido" }, table);
     assert.equal(archive.units[0]?.[0]?.money, undefined, table);
   }
+});
+test("T-24/T-23 D: par com conta e contraparte comprovadas prepara um único efeito C", async () => {
+  const { prepare } = await portaPar();
+  const pacote = {
+    ...pacotePar(["9", "7"].map((sourceKey) => ({
+      sourceKey, row: linhaCorrente(), pair: vinculoPar,
+    }))),
+    financialMoney: true,
+  };
+  const proof = {
+    accountState: { state: "open", isTest: false },
+    accountProducer: { table: "bancos", sourceKey: "banco-01" },
+    pairParty: { table: "pessoas", sourceKey: "pagador-01" },
+  };
+  const read = () => proof;
+  const { units } = prepare(tenantPar, "synthetic-m04-par", lotePar, pacote, read);
+  assert.equal(units.length, 1);
+  assert.equal(units[0]?.length, 2);
+  assert.equal(units[0]?.flatMap(({ issues }) => issues).length, 0);
+  const ready = units[0]?.flatMap(({ money }) => money?.kind === "ready" ? [money] : []);
+  assert.deepEqual(ready, [{
+    kind: "ready",
+    confirmedPair: [{ table: "conta_corrente", sourceKey: "7" }, { table: "conta_corrente", sourceKey: "9" }],
+    projection: {
+      direction: "receivable", cents: 10000n, accountSourceKey: "banco-01", partySourceKey: "pagador-01",
+      issueDate: "2020-01-01", dueDate: "2020-02-01",
+    },
+  }]);
+
+  const conflicting = prepare(tenantPar, "synthetic-m04-par", lotePar, pacote, ({ origin }) => ({
+    ...proof, accountProducer: { table: "bancos", sourceKey: origin.sourceKey },
+  }));
+  assert.equal(conflicting.units[0]?.filter(({ money }) => money?.kind === "ready").length, 0);
+  assert.equal(conflicting.units[0]?.every(({ issues }) => issues.some(({ reason }) => reason === "m04_par_incompleto")), true);
+
+  const paid = {
+    ...pacotePar(["9", "7"].map((sourceKey) => ({
+      sourceKey, row: linhaCorrente({ cc_pago: "S", cc_pagto: "2020-01-03" }), pair: vinculoPar,
+    }))),
+    financialMoney: true,
+  };
+  const noAuthor = prepare(tenantPar, "synthetic-m04-par", lotePar, paid, read);
+  assert.equal(noAuthor.units[0]?.some(({ money }) => money?.kind === "ready"), false);
+  const paidProof = {
+    ...proof,
+    settlementProof: { author: { table: "usuarios", sourceKey: "autor-01" }, paymentMethod: "pix" as const },
+  };
+  const settled = prepare(tenantPar, "synthetic-m04-par", lotePar, paid, () => paidProof);
+  const settlement = settled.units[0]?.flatMap(({ money }) => money?.kind === "ready" ? [money.settlement] : []);
+  assert.deepEqual(settlement, [{ ...paidProof.settlementProof, cents: 10000n, paidOn: "2020-01-03" }]);
 });
