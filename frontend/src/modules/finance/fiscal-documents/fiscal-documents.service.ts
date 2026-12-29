@@ -1,6 +1,6 @@
 import { isMockMode } from "../../../config/env";
 import { ApiError, apiBlobRequest, apiRequest } from "../../../services/api/client";
-import { FiscalContractError, adaptFiscalActionResult, adaptFiscalDaily, adaptFiscalDocumentDetail, adaptFiscalDocumentsPage, adaptFiscalProcessSummaries, adaptFiscalReport, adaptIssuedDocument, adaptNfseEligibility, type FiscalProcessSummary } from "./fiscal-documents.adapter";
+import { FiscalContractError, adaptFiscalActionResult, adaptFiscalDaily, adaptFiscalDocumentDetail, adaptFiscalDocumentsPage, adaptFiscalProcessSummaries, adaptFiscalReport, adaptIssuedDocument, adaptNfseEligibility, adaptNfseProcessTotals, type FiscalProcessSummary, type NfseProcessTotals } from "./fiscal-documents.adapter";
 import { isFiscalServicePending } from "./fiscal-documents.labels";
 import type { FiscalActionResult, FiscalApiContext, FiscalDaily, FiscalDocumentDetail, FiscalDocumentsPage, FiscalDocumentsQuery, FiscalDocumentStatus, FiscalRecipientRole, FiscalReport, NfseAttempt, NfseEligibility } from "./fiscal-documents.types";
 
@@ -153,4 +153,10 @@ export async function listFiscalProcessSummaries(context: FiscalApiContext, proc
   const ids = [...new Set(processIds)].slice(0, FISCAL_SUMMARY_MAX);
   if (ids.length === 0 || isMockMode()) return [];
   return adaptFiscalProcessSummaries(await apiRequest<unknown>(`/fiscal/process-summaries?processIds=${ids.map(encodeURIComponent).join(",")}`, context));
+}
+
+/** O fechamento das notas do processo, somado no servidor. Sem dado no ambiente de demonstração: `null`. */
+export async function getNfseProcessTotals(context: FiscalApiContext, processId: string): Promise<NfseProcessTotals | null> {
+  if (isMockMode()) return null;
+  return adaptNfseProcessTotals(await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/nfse`, context));
 }

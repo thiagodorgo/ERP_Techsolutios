@@ -12,6 +12,7 @@ import { cashScope } from "../../dashboard/cash-scope";
 import { formatBRL, formatCompactBRL } from "../../titles/financial-titles.adapter";
 import { canOpenFinanceStatement } from "../financeiro.access";
 import { isOpenTitle, isTitleFocusTarget, monthName, sixMonthCompetencias, targetLabel, titleMatchesTarget } from "../financeiro.state";
+import { FinanceiroReportButton } from "./FinanceiroReportButton";
 import { AGGREGATE_KEYS, EntriesTable, FilterChips, TitlesTable, entryMatchesSearch, titleMatchesSearch, type FilterChipItem, type FinanceiroViewModel } from "./FinanceiroViewA";
 import { AnalyticCard, ClassificationNotice, EntryPanel, FilterBlock, FinanceToolbar, PagedRows, PaymentMethodSettlementBlocks } from "./financeiro.shared";
 import { YardStampsEntryLink, useYardStampsEntry } from "../../yard-stamps/YardStampsAccess";
@@ -66,8 +67,9 @@ export function FinanceiroViewB(model: FinanceiroViewModel) {
     model.onCloseReconcile?.();
     model.onState({ ...model.state, ...next });
   };
-  const header = <><PageHeader kicker="FINANCEIRO · CONTAS" title="Contas e caixa" subtitle="Uma conta por vez: saldo, extrato, baixas e conciliação no mesmo lugar." actions={stampsEntry || model.onExpenses || model.access.createEntry ? <>
+  const header = <><PageHeader kicker="FINANCEIRO · CONTAS" title="Contas e caixa" subtitle="Uma conta por vez: saldo, extrato, baixas e conciliação no mesmo lugar." actions={stampsEntry || model.onExpenses || model.access.createEntry || model.report ? <>
           {model.onExpenses ? <button type="button" className="pat-btn" onClick={model.onExpenses}>Despesas</button> : null}
+          {model.report ? <FinanceiroReportButton link={model.report.link(search)} onOpen={model.report.open} /> : null}
           <YardStampsEntryLink />
           {model.access.createEntry ? <button type="button" className="pat-btn pat-btn--primary" onClick={model.onNewEntry}><Plus size={15} aria-hidden="true" />Lançamento avulso</button> : null}
         </> : undefined} />{model.shortcuts}</>;

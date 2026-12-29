@@ -217,6 +217,24 @@ export function adaptIssuedDocument(body: unknown): { readonly id: string; reado
   return { id: str(data.id, "id"), status: adaptStatus(data.status) };
 }
 
+/** `GET /impound-processes/:id/nfse` → o fechamento do processo, somado no servidor (B-LEG-M07-02, 02c). */
+export type NfseProcessTotals = {
+  readonly withNote: number;
+  readonly withNoteTotal: string;
+  /** `null` quando o servidor não fecha "com nota + sem nota = quitado": a tela então não afirma o quitado. */
+  readonly settledTotal: string | null;
+};
+
+export function adaptNfseProcessTotals(body: unknown): NfseProcessTotals {
+  const data = record(unwrap(body), "notas do processo");
+  if (!Array.isArray(data.lines)) throw new FiscalContractError("notas do processo inválidas");
+  return {
+    withNote: data.lines.filter((line) => record(line, "linha da nota").situation !== "none").length,
+    withNoteTotal: str(data.withNoteTotal, "total com nota"),
+    settledTotal: data.reconciled === true ? str(data.settledTotal, "total quitado") : null,
+  };
+}
+
 /** Resumo fiscal de um processo na lista de Processos: só "tem nota que abre" e "tem nota em andamento". */
 export type FiscalProcessSummary = { readonly processId: string; readonly hasNfse: boolean; readonly canOpen: boolean };
 

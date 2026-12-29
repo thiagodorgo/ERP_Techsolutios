@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { ColumnBars, DayBars, type ColumnBarTone, type DayBar } from "../../../../components/charts";
 import { KpiStatCard, PageHeader } from "../../../../components/patterns";
+import { FinanceiroReportButton } from "./FinanceiroReportButton";
 import { StaleDataBanner } from "../../../../components/patterns/StaleDataBanner";
 import { canOpenFinanceStatement } from "../financeiro.access";
 import { StatePanel, StatePanelAction } from "../../../../components/patterns/StatePanel";
@@ -191,6 +192,7 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
       actions={
         <>
           {model.onExpenses ? <button type="button" className="pat-btn" onClick={model.onExpenses}>Despesas</button> : null}
+          {model.report ? <FinanceiroReportButton link={model.report.link(search, "rotina")} onOpen={model.report.open} /> : null}
           <YardStampsEntryLink />
           {canStart && !model.failed && model.access.readEntries && model.access.readTitles ? (
             <button type="button" className="pat-btn pat-btn--primary" onClick={startConference}>

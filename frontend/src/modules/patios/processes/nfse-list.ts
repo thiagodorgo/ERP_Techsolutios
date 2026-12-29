@@ -26,6 +26,28 @@ export const NFSE_WORST_LABELS: Readonly<Record<NfseWorst, string>> = {
   cancelled: "Cancelada",
 };
 
+export type NfseLineSituation = NfseWorst | "none";
+
+export const NFSE_LINE_LABELS: Readonly<Record<NfseLineSituation, string>> = {
+  none: "Não gera nota",
+  to_issue: "A emitir",
+  processing: "Em processamento",
+  stuck: "Parada na prefeitura",
+  unknown: "Sem confirmação",
+  confirmed: "Emitida",
+  rejected: "Rejeitada",
+  cancelled: "Cancelada",
+};
+
+export type ProcessNfseLine = {
+  readonly chargeId: string;
+  readonly description: string | null;
+  readonly amount: string;
+  readonly situation: NfseLineSituation;
+  readonly number: string | null;
+  readonly daysInProcessing: number | null;
+};
+
 export type ProcessNfse = {
   readonly worst: NfseWorst | null;
   readonly withNote: number;
@@ -33,7 +55,26 @@ export type ProcessNfse = {
   readonly stuckDays: number | null;
   readonly noNoteReason: "no_eligible_charges" | "no_settled_charges" | null;
   readonly rejectionReason: string | null;
+  /** Soma das linhas com nota, já feita no servidor; `null` quando ele não mandou. */
+  readonly withNoteAmount: string | null;
+  readonly lines: readonly ProcessNfseLine[];
 };
+
+const asAmount = (value: unknown): string | null => (typeof value === "string" && /^-?\d+\.\d{2}$/.test(value) ? value : null);
+
+function adaptProcessNfseLine(input: unknown): readonly ProcessNfseLine[] {
+  const line = asRecord(input);
+  const amount = asAmount(line?.amount);
+  if (!line || amount === null || typeof line.chargeId !== "string" || typeof line.situation !== "string" || !Object.hasOwn(NFSE_LINE_LABELS, line.situation)) return [];
+  return [{
+    chargeId: line.chargeId,
+    description: typeof line.description === "string" && line.description ? line.description : null,
+    amount,
+    situation: line.situation as NfseLineSituation,
+    number: typeof line.number === "string" && line.number ? line.number : null,
+    daysInProcessing: asCount(line.daysInProcessing),
+  }];
+}
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
@@ -54,6 +95,8 @@ export function adaptProcessNfse(input: unknown): ProcessNfse | null {
     stuckDays: asCount(row.stuckDays),
     noNoteReason: reason === "no_eligible_charges" || reason === "no_settled_charges" ? reason : null,
     rejectionReason: typeof row.rejectionReason === "string" && row.rejectionReason ? row.rejectionReason : null,
+    withNoteAmount: asAmount(row.withNoteAmount),
+    lines: Array.isArray(row.lines) ? row.lines.flatMap(adaptProcessNfseLine) : [],
   };
 }
 
