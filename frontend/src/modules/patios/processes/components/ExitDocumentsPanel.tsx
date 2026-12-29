@@ -8,7 +8,7 @@ import { usePermissions } from "../../../../providers/PermissionProvider";
 import { EXIT_DOCUMENT_LABELS, EXIT_DOCUMENT_TYPES, exitDocumentOffered } from "../exit-documents.adapter";
 import type { ExitDocumentPrintRecord, ExitDocumentType, ExitDocumentsApiContext } from "../exit-documents.types";
 import { formatDateTime } from "../processes.adapter";
-import { useExitDocumentPrints } from "../useExitDocuments";
+import { useExitDocumentPrints, useTermHistory } from "../useExitDocuments";
 import { ExitDocumentPrint } from "./documents/ExitDocumentPrint";
 
 // B-LEG-M08-06b — painel "Documentos de saída" do dossiê, logo depois da Liberação. Emite a Autorização de Transporte,
@@ -28,6 +28,11 @@ export function ExitDocumentsPanel({ processId, processStatus, context }: { read
   const [openPrintId, setOpenPrintId] = useState<string | null>(null);
   const { load, reload } = useExitDocumentPrints(context, processId, open);
   const currentUserId = session?.user.id ?? null;
+  // O histórico só é lido quando a pessoa pede (o painel continua abrindo só com as impressões).
+  const [showTerms, setShowTerms] = useState(false);
+  const terms = useTermHistory(context, processId, open && showTerms);
+  const [openTermId, setOpenTermId] = useState<string | null>(null);
+  const [termId, setTermId] = useState<string | null>(null);
 
   const toggleRow = (id: string) => setOpenPrintId((current) => (current === id ? null : id));
   const printedByLabel = (record: ExitDocumentPrintRecord) => (currentUserId && record.printedBy === currentUserId ? "Você" : "Outro usuário");
@@ -48,12 +53,75 @@ export function ExitDocumentsPanel({ processId, processStatus, context }: { read
           {canIssue ? (
             <div className="work-orders-actions" data-acoes="documentos-de-saida">
               {EXIT_DOCUMENT_TYPES.filter((type) => exitDocumentOffered(type, processStatus)).map((type) => (
-                <Button key={type} type="button" variant="secondary" size="sm" onClick={() => setPrinting(type)} aria-label={`Emitir ${EXIT_DOCUMENT_LABELS[type].toLowerCase()}`}>
+                <Button key={type} type="button" variant="secondary" size="sm" onClick={() => { setTermId(null); setPrinting(type); }} aria-label={`Emitir ${EXIT_DOCUMENT_LABELS[type].toLowerCase()}`}>
                   <Printer size={14} aria-hidden /> {EXIT_DOCUMENT_LABELS[type]}
                 </Button>
               ))}
             </div>
           ) : null}
+
+          <section aria-label="Termos emitidos" data-termos-emitidos="">
+            <Button type="button" variant="ghost" size="sm" aria-expanded={showTerms} onClick={() => setShowTerms((current) => !current)}>
+              <FileText size={14} aria-hidden /> Termos emitidos
+            </Button>
+            {!showTerms ? null : (
+              <>
+            {terms.load.status === "loading" || terms.load.status === "idle" ? <p className="exit-documents-hint" role="status">Carregando os termos emitidos…</p> : null}
+            {terms.load.status === "forbidden" ? <p className="exit-documents-hint" role="note">Acesso não permitido: o seu perfil não consulta os termos deste processo.</p> : null}
+            {terms.load.status === "error" ? (
+              <p className="exit-documents-hint" role="alert">
+                Não foi possível carregar os termos emitidos.{" "}
+                <button type="button" className="pat-link" onClick={terms.reload}>Tentar de novo</button>
+              </p>
+            ) : null}
+            {terms.load.status === "ready" && terms.load.items.length === 0 ? <p className="exit-documents-hint">Nenhum termo emitido.</p> : null}
+            {terms.load.status === "ready" && terms.load.items.length > 0 ? (
+              <table className="pat-ab-table" data-lista="termos">
+                <colgroup>
+                  <col />
+                  <col style={{ width: 90 }} />
+                  <col style={{ width: 160 }} />
+                  <col style={{ width: 40 }} />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th scope="col">Termo</th>
+                    <th scope="col">Versão</th>
+                    <th scope="col">Emitido em</th>
+                    <th scope="col" aria-label="Abrir detalhe" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {terms.load.items.map((term) => (
+                    <DenseExpandableRow
+                      key={term.documentId}
+                      rowKey={term.documentId}
+                      expanded={openTermId === term.documentId}
+                      colSpan={4}
+                      onToggle={() => setOpenTermId((current) => (current === term.documentId ? null : term.documentId))}
+                      cells={[
+                        { key: "termo", content: EXIT_DOCUMENT_LABELS[term.documentType], title: EXIT_DOCUMENT_LABELS[term.documentType] },
+                        { key: "versao", content: term.version ?? "—", className: "dense-col-tabular" },
+                        { key: "data", content: formatDateTime(term.issuedAt), className: "dense-col-tabular" },
+                      ]}
+                      detail={
+                        <div className="exit-documents-detail">
+                          <p className="exit-documents-hint">A reimpressão repete os dados guardados nesta emissão.</p>
+                          {canIssue && (term.documentType !== "TRANSPORT_AUTHORIZATION" || canVersionTransport) ? (
+                            <Button type="button" variant="secondary" size="sm" onClick={() => { setTermId(term.documentId); setPrinting(term.documentType); }}>
+                              <Printer size={14} aria-hidden /> Reimprimir
+                            </Button>
+                          ) : null}
+                        </div>
+                      }
+                    />
+                  ))}
+                </tbody>
+              </table>
+            ) : null}
+              </>
+            )}
+          </section>
 
           {load.status === "loading" || load.status === "idle" ? (
             <div role="status" aria-label="Carregando as impressões registradas">
@@ -126,7 +194,7 @@ export function ExitDocumentsPanel({ processId, processStatus, context }: { read
                           </div>
                         </dl>
                         {canIssue ? (
-                          <Button type="button" variant="secondary" size="sm" onClick={() => setPrinting(record.documentType)}>
+                          <Button type="button" variant="secondary" size="sm" onClick={() => { setTermId(null); setPrinting(record.documentType); }}>
                             <Printer size={14} aria-hidden /> Imprimir de novo
                           </Button>
                         ) : null}
@@ -142,14 +210,15 @@ export function ExitDocumentsPanel({ processId, processStatus, context }: { read
 
       {printing && canIssue ? (
         <ExitDocumentPrint
-          key={`${printing}:${printing === "TRANSPORT_AUTHORIZATION" && canVersionTransport}`}
+          key={`${printing}:${termId ?? ""}:${printing === "TRANSPORT_AUTHORIZATION" && canVersionTransport}`}
+          initialDocumentId={termId}
           processId={processId}
           documentType={printing}
           canVersionTransport={canVersionTransport}
           canIssueNew={exitDocumentOffered(printing, processStatus)}
           context={context}
           onClose={() => setPrinting(null)}
-          onPrinted={() => reload()}
+          onPrinted={() => { reload(); if (showTerms) terms.reload(); }}
         />
       ) : null}
     </Card>

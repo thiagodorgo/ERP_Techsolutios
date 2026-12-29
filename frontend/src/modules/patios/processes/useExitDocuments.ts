@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
-import { ExitDocumentError, getExitDocument, listExitDocumentPrints, listIssuedExitDocuments } from "./exit-documents.service";
+import type { TermHistoryItem } from "./exit-documents.adapter";
+import { ExitDocumentError, getExitDocument, listExitDocumentPrints, listIssuedExitDocuments, listTermHistory } from "./exit-documents.service";
 import { listProcessParties } from "./processes.service";
 import type { ExitDocumentIssue, ExitDocumentPayload, ExitDocumentPrintRecord, ExitDocumentType, ExitDocumentsApiContext } from "./exit-documents.types";
 
@@ -145,4 +146,34 @@ export function useTransporterChoices(context: ExitDocumentsApiContext | undefin
 
   const retry = useCallback(() => setAttempt((current) => current + 1), []);
   return { load, retry };
+}
+
+export type TermHistoryLoad =
+  | { readonly status: "idle" | "loading" | "forbidden" | "error" }
+  | { readonly status: "ready"; readonly items: readonly TermHistoryItem[] };
+
+/** Termos já emitidos. A leitura vale para UM processo e UMA organização: trocar recomeça e descarta a resposta antiga. */
+export function useTermHistory(context: ExitDocumentsApiContext | undefined, processId: string, enabled: boolean) {
+  const key = `${context?.tenantId ?? ""}|${context?.token ?? ""}|${processId}`;
+  const [state, setState] = useState<{ readonly key: string; readonly load: TermHistoryLoad }>({ key: "", load: { status: "idle" } });
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    if (!enabled || !context) return;
+    let cancelled = false;
+    setState((current) => (current.key === key && current.load.status === "ready" ? current : { key, load: { status: "loading" } }));
+    listTermHistory(context, processId)
+      .then((items) => {
+        if (!cancelled) setState({ key, load: { status: "ready", items } });
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) setState({ key, load: { status: error instanceof ExitDocumentError && error.status === 403 ? "forbidden" : "error" } });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [context, processId, key, enabled, attempt]);
+
+  const reload = useCallback(() => setAttempt((current) => current + 1), []);
+  return { load: state.key === key ? state.load : ({ status: "loading" } as const), reload };
 }

@@ -6,6 +6,8 @@ import {
   adaptIssuedPrint,
   adaptPrintList,
   adaptPrintRecord,
+  adaptTermHistory,
+  type TermHistoryItem,
   exitDocumentErrorMessage,
   exitDocumentSlug,
 } from "./exit-documents.adapter";
@@ -143,6 +145,19 @@ export async function listExitDocumentPrints(
     const list = adaptPrintList(response);
     if (!list) throw new ExitDocumentError(502, "print_list_contract_invalid");
     return list;
+  } catch (error) {
+    rethrow(error);
+  }
+}
+
+// GET …/documents (impound:read) — o histórico dos termos de saída do processo. Reimprimir é o issue-and-print com o
+// `documentId` escolhido.
+export async function listTermHistory(context: ExitDocumentsApiContext, processId: string): Promise<readonly TermHistoryItem[]> {
+  if (isMockMode()) return [];
+  try {
+    const history = adaptTermHistory(await apiRequest<unknown>(documentsPath(processId), context));
+    if (!history) throw new ExitDocumentError(502, "issued_contract_invalid");
+    return history;
   } catch (error) {
     rethrow(error);
   }

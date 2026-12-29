@@ -84,6 +84,8 @@ type ExitDocumentPrintProps = {
   readonly onClose: () => void;
   /** Chamado depois do registro e da impressão (o painel relê a lista). */
   readonly onPrinted?: (record: ExitDocumentPrintRecord) => void;
+  /** Emissão escolhida no histórico: a janela já abre nela. */
+  readonly initialDocumentId?: string | null;
 };
 
 /** Outra organização, outro processo ou outro documento é outra folha: nada do anterior fica, e a resposta atrasada é descartada. */
@@ -99,11 +101,12 @@ function ExitDocumentPrintShell({
   context,
   onClose,
   onPrinted,
+  initialDocumentId = null,
 }: ExitDocumentPrintProps) {
   const versioned = documentType !== "TRANSPORT_AUTHORIZATION" || canVersionTransport;
   const { load, retry } = useExitDocumentLoad(context, processId, documentType, versioned);
   const [returned, setReturned] = useState<readonly ExitDocumentIssue[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialDocumentId);
   const [pendingPrint, setPendingPrint] = useState<ExitDocumentPrintRecord | null>(null);
   const loadedIssues = load.status === "ready" ? load.issues : [];
   // O retrato devolvido pelo servidor vale sobre o que a lista trouxe: na reimpressão ele é a última versão do termo.
