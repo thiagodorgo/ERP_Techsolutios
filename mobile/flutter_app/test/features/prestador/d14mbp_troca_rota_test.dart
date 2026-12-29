@@ -6,9 +6,11 @@
 // e a remoção de material continua enfileirando a MESMA ação de sempre
 // (materialAdd descartada com o mesmo id e conteúdo).
 import 'package:erp_techsolutions_mobile/app/router.dart';
+import 'package:erp_techsolutions_mobile/core/auth/auth_notifier.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
+import 'package:erp_techsolutions_mobile/core/network/connectivity_repository.dart';
 import 'package:erp_techsolutions_mobile/core/permissions/permission_resolver.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_action_factory.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_action_store.dart';
@@ -29,13 +31,22 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-const _tenant = 'tenant-d14rot';
+import '../../support/location_gate_test_support.dart';
+
+const _tenant = gateTenant;
 const _wo = 'wo-d14rot';
 
 const _session = BootstrapSession(
   activeTenant: TenantContext(tenantId: _tenant, displayName: 'Tenant D14'),
   enabledModules: [],
-  permissions: PermissionSet({'work_orders:read'}),
+  permissions: PermissionSet({'work_orders:read', 'work_orders:status'}),
+  user: AuthenticatedUser(
+    userId: gateUser,
+    email: '',
+    tenantRole: 'field_technician',
+    tenantRoles: ['field_technician'],
+    scope: 'tenant',
+  ),
 );
 
 const _catalog = [
@@ -82,7 +93,7 @@ PrestadorRepository _repo({
   syncQueue: PersistentSyncQueueRepository(
     actionStore ?? InMemorySyncActionStore([]),
   ),
-  actionFactory: SyncActionFactory(),
+  actionFactory: SyncActionFactory(currentUserId: () => gateUser),
   localStore: store ?? InMemoryPrestadorLocalStore(),
 );
 
@@ -95,7 +106,119 @@ Widget _seguro(Widget child, PrestadorRepository repo) => ProviderScope(
   child: child,
 );
 
+Future<ProviderContainer> _montarRoteador(
+  WidgetTester t,
+  PrestadorRepository repo,
+  String path, {
+  BootstrapSession session = _session,
+  bool offline = false,
+}) async {
+  final world = GateWorld(accepted: true);
+  world.auth.complete(gateAuthState());
+  world.bootstrap.complete(session);
+  final container = ProviderContainer(
+    overrides: [
+      ...world.overrides,
+      ...locationGateOpenOverrides,
+      prestadorRepositoryProvider.overrideWithValue(repo),
+      workOrderRepositoryProvider.overrideWithValue(_woRepo()),
+    ],
+  );
+  addTearDown(container.dispose);
+  await container.read(authStateProvider.future);
+  await container.read(bootstrapSessionProvider.future);
+  if (offline) container.read(networkStatusProvider.notifier).setOffline();
+  final router = container.read(appRouterProvider);
+  router.go(path);
+  await t.pumpWidget(
+    UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp.router(routerConfig: router),
+    ),
+  );
+  await t.pumpAndSettle();
+  return container;
+}
+
+Future<void> _preencher(WidgetTester t, String campo, String texto) async {
+  final field = find.byKey(Key(campo));
+  await t.scrollUntilVisible(
+    field,
+    120,
+    scrollable: find.byType(Scrollable).first,
+  );
+  await t.enterText(field, texto);
+  await t.pumpAndSettle();
+}
+
+Future<ProviderContainer> _abrirExecucao(
+  WidgetTester t,
+  PrestadorRepository repo, {
+  bool offline = false,
+}) async {
+  final container = await _montarRoteador(
+    t,
+    repo,
+    '/work-orders/$_wo/service',
+    offline: offline,
+  );
+  await _preencher(t, 'prestador-diagnostico', 'Diagnóstico válido');
+  await t.tap(find.widgetWithText(FilledButton, 'Avançar'));
+  await t.pumpAndSettle();
+  return container;
+}
+
 void main() {
+  for (final offline in [false, true]) {
+    testWidgets('material pendente permite avançar (offline: $offline)', (
+      t,
+    ) async {
+      final repo = _repo();
+      await repo.addSelection(
+        workOrderLocalId: _wo,
+        selection: {'ELE-0031': 2},
+        catalog: _catalog,
+      );
+      final container = await _abrirExecucao(t, repo, offline: offline);
+      await _preencher(t, 'prestador-servico', 'Peça substituída');
+
+      final avancar = find.widgetWithText(FilledButton, 'Avançar');
+      expect(avancar, findsOneWidget);
+      expect(find.text('Ver fila de envio'), findsOneWidget);
+      await t.tap(avancar);
+      await t.pumpAndSettle();
+      final assinatura = find.text('Adicionar assinatura do cliente');
+      await t.scrollUntilVisible(
+        assinatura,
+        120,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await t.tap(assinatura);
+      await t.pumpAndSettle();
+      await t.enterText(find.byKey(const Key('assinatura-nome')), 'Cliente');
+      await t.drag(
+        find.bySemanticsLabel('Quadro para assinar, vazio'),
+        const Offset(120, 20),
+      );
+      await t.pumpAndSettle();
+      expect(
+        t
+            .widget<FilledButton>(
+              find.widgetWithText(FilledButton, 'Confirmar assinatura'),
+            )
+            .onPressed,
+        isNotNull,
+      );
+      await t.tap(find.text('Confirmar assinatura'));
+      await t.pumpAndSettle();
+      final concluir = find.widgetWithText(FilledButton, 'Concluir');
+      expect(t.widget<FilledButton>(concluir).onPressed, isNotNull);
+      await t.tap(concluir);
+      await t.pumpAndSettle();
+      expect(gateRoute(container), '/work-orders/$_wo/conclusion');
+    });
+  }
+
   group('d14mbp · troca de rota', () {
     testWidgets(
       'as rotas /service, /technician-stock e /materiais abrem as telas novas',

@@ -218,6 +218,7 @@ class _PrestadorAtendimentoScreenState
         fotos: const [],
         materiais: _materiais.map(materialPrestadorOf).toList(),
         situacao: _situacao(_Fase.execucao),
+        situacaoMateriais: materiaisSituacao(_materiais, offline: false),
         aviso: _aviso(),
         onMudou: (t) {
           _execucao = t;

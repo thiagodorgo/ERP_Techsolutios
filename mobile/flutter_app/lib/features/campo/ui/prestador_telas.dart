@@ -82,7 +82,9 @@ Widget _rodapeAvancar({
   required String rotulo,
   required VoidCallback? onPressed,
   IconData? icone,
+  Widget? extra,
 }) => CampoRodape(
+  extra: extra,
   nota: !completo
       ? faltando
       : (situacao == CampoSituacao.offline ? semRede : null),
@@ -298,6 +300,7 @@ class PrestadorExecucaoTela extends StatefulWidget {
     this.onTirarMaterial,
     this.onAdicionarFoto,
     this.onVerFila,
+    this.situacaoMateriais,
     this.onVoltar,
     this.onTentarDeNovo,
     this.onAtualizar,
@@ -318,6 +321,7 @@ class PrestadorExecucaoTela extends StatefulWidget {
   final ValueChanged<MaterialPrestador>? onTirarMaterial;
   final VoidCallback? onAdicionarFoto;
   final VoidCallback? onVerFila;
+  final CampoSituacao? situacaoMateriais;
   final VoidCallback? onVoltar;
   final VoidCallback? onTentarDeNovo;
   final VoidCallback? onAtualizar;
@@ -352,6 +356,7 @@ class _PrestadorExecucaoTelaState extends State<PrestadorExecucaoTela> {
   Widget build(BuildContext context) {
     final w = widget;
     final completo = _texto.text.trim().isNotEmpty;
+    final envioMateriais = w.situacaoMateriais ?? w.situacao;
     return CampoTela(
       situacao: w.situacao,
       cabecalho: _cabecalho(
@@ -364,7 +369,7 @@ class _PrestadorExecucaoTelaState extends State<PrestadorExecucaoTela> {
       passos: CampoPassos(nomes: CampoPassos.prestador, atual: 2),
       rotuloCarregando: 'Carregando o atendimento',
       onTentarDeNovo: w.onTentarDeNovo,
-      onVerFila: w.onVerFila,
+      filaNoRodape: false,
       corpo: [
         if (w.aviso != null) w.aviso!,
         CampoTopoSituacao(situacao: w.situacao, onAtualizar: w.onAtualizar),
@@ -436,10 +441,31 @@ class _PrestadorExecucaoTelaState extends State<PrestadorExecucaoTela> {
         semRede:
             'Sem conexão: a execução e as fotos ficam no aparelho até a central receber.',
         rotulo: 'Avançar',
+        extra: _faixaFilaMateriais(envioMateriais, w.onVerFila),
         onPressed: () => w.onAvancar?.call(_texto.text.trim()),
       ),
     );
   }
+}
+
+Widget? _faixaFilaMateriais(CampoSituacao situacao, VoidCallback? onVerFila) {
+  if (!situacao.mostraFila || onVerFila == null) return null;
+  final falha = situacao == CampoSituacao.falha;
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      CampoFaixa(
+        tom: falha ? CampoTom.erro : CampoTom.pendente,
+        icone: Icons.pending_actions_outlined,
+        texto: falha ? 'Falha no envio' : 'Materiais na fila',
+      ),
+      CampoBotaoPrincipal(
+        rotulo: 'Ver fila de envio',
+        secundario: true,
+        onPressed: onVerFila,
+      ),
+    ],
+  );
 }
 
 /// Assinatura já coletada: o nome de quem assinou e os traços, no formato
@@ -538,7 +564,7 @@ class PrestadorResumoTela extends StatelessWidget {
       passos: CampoPassos(nomes: CampoPassos.prestador, atual: 3),
       rotuloCarregando: 'Carregando o resumo',
       onTentarDeNovo: onTentarDeNovo,
-      onVerFila: onVerFila,
+      filaNoRodape: false,
       corpo: [
         CampoTopoSituacao(
           situacao: situacao,
@@ -627,6 +653,7 @@ class PrestadorResumoTela extends StatelessWidget {
         semRede:
             'Sem conexão: a conclusão fica no aparelho até a central receber.',
         rotulo: 'Concluir',
+        extra: _faixaFilaMateriais(situacao, onVerFila),
         icone: Icons.check,
         onPressed: onConcluir,
       ),
