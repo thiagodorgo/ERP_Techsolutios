@@ -86,6 +86,7 @@ export const LEDGER_REFUSAL_REASONS = [
   "provider_tariff_not_configured",
   "provider_tariff_invalid",
   "provider_tariff_overflow",
+  "amount_above_provider_limit",
   "provider_tariff_dimensions_unresolved",
   "provider_not_found",
   "ledger_amount_mismatch",

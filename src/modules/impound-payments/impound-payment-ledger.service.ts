@@ -4,6 +4,8 @@ import { assertValidSplitChargeInput, calculatePlatformMarginCents, type SplitDe
 import type { ProviderTariff } from "../subscription-billing/providers/provider-tariff.repository.js";
 import { calculateStripeGrossUp } from "../subscription-billing/providers/provider-tariff.service.js";
 
+const STRIPE_MAX_CHARGE_CENTS = 99_999_999;
+
 export type LedgerPart = Readonly<{ kind: "YARD" | "MANAGER" | "PLATFORM_MARGIN"; amountCents: number; recipientRef: string }>;
 
 export type ImpoundPaymentLedgerSnapshot = Readonly<{
@@ -92,6 +94,9 @@ export function buildLedgerSnapshot(input: CreateLedgerInput): ImpoundPaymentLed
     fixedFeeCents: input.tariff.fixedFeeCents,
     percentageRateMicros: input.tariff.percentageRateMicros,
   });
+  if (gross.amountCents > STRIPE_MAX_CHARGE_CENTS) {
+    throw new ImpoundPaymentLedgerError(422, "amount_above_provider_limit", "The gross amount exceeds the Stripe charge limit.");
+  }
   const parts: LedgerPart[] = [];
   if (yardAmountCents > 0) {
     parts.push({ kind: "YARD", amountCents: yardAmountCents, recipientRef: requiredServerRef(input.yardRecipientRef) });
