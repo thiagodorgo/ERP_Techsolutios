@@ -240,7 +240,7 @@ export function LegacyHoldsPage() {
       {archive ? (
         <Modal title="Registro no arquivo" open onClose={() => setArchive(null)}>
           {archive.lookup === null ? <Skeleton lines={4} /> : null}
-          {archive.lookup?.source === "api" ? <LegacyArchiveDetail record={archive.lookup.record} /> : null}
+          {archive.lookup?.source === "api" ? <LegacyArchiveDetail key={archive.lookup.record.id} record={archive.lookup.record} /> : null}
           {archive.lookup !== null && archive.lookup.source === "forbidden" ? (
             <ErrorState title="Acesso não permitido" detail="Seu perfil não tem permissão para ler este registro no arquivo do sistema antigo." />
           ) : null}
