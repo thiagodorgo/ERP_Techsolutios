@@ -193,7 +193,7 @@ for (const { label, overrides, availabilityCalls } of [
   { label: "OFF", overrides: { nationalNfseEnabled: false }, availabilityCalls: [] },
   { label: "memória", overrides: { coreSaasPersistence: "memory" }, availabilityCalls: [] },
   { label: "worker desligado", overrides: { jobsWorkerEnabled: false }, availabilityCalls: [] },
-  { label: "sem porta", overrides: { nationalNfseCancel: undefined }, availabilityCalls: [] },
+  { label: "sem porta", overrides: { nationalNfseCancel: null }, availabilityCalls: [] },
   { label: "inapto", overrides: {}, availabilityCalls: ["availability"] },
 ]) {
   test(`T-NAC-05 · cancelamento ${label} não registra, enumera nem enfileira`, async (t) => {
@@ -344,3 +344,21 @@ test("T04B-05 job de cancelamento resolve CT-e incerto sem replay HTTP", async (
   assert.equal(nextTick.status, "retrying");
   assert.equal(Date.parse(nextTick.runAfter) - Date.parse(nextTick.createdAt), NATIONAL_NFSE_CANCEL_INTERVAL_MS);
 });
+
+for (const enabled of [true, false]) {
+  test(`CA-04B-08 · boot padrão do cancelamento fiscal com flag ${enabled}`, async () => {
+    const { options, starts, redis } = setup();
+    const result = await startJobWorkerIfEnabled({
+      jobsWorkerEnabled: options.jobsWorkerEnabled,
+      coreSaasPersistence: options.coreSaasPersistence,
+      nationalNfseEnabled: enabled,
+      modules: options.modules,
+      queue: options.queue,
+      startHeartbeat: false,
+    });
+
+    assert.equal(result.started, true);
+    assert.equal(typeof starts[0]?.registry?.get(NATIONAL_NFSE_CANCEL_JOB_NAME), enabled ? "function" : "undefined");
+    assert.equal(redis.jobs.filter(({ name }) => name === NATIONAL_NFSE_CANCEL_JOB_NAME).length, enabled ? 1 : 0);
+  });
+}

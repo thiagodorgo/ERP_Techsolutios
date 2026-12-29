@@ -343,6 +343,12 @@ export class FiscalDocumentService {
     return resolveStalledNfseCancel(tenantId, { actions: this.actions, fiscal: this.fiscal, issuer: this.issuer }, options);
   }
 
+  async reconcileNextNationalCancel(tenantId: string): Promise<FiscalCancelJobResult> {
+    // A porta padrão lança em lookupCancel. Com ela fechada, não devemos tocar no lease.
+    if (this.issuer instanceof ClosedNfseIssuer || !this.issuer.lookupCancel) return { outcome: "idle" };
+    return this.resolveStalledCancel(tenantId, { providerCode: "NATIONAL" });
+  }
+
   async refresh(actor: FiscalActor, documentId: string): Promise<FiscalDocument> {
     const document = await this.loadDocumentInScope(actor, documentId, "action");
     if (document.archivedAt || document.status === "REJECTED" || document.status === "CANCELLED") {
