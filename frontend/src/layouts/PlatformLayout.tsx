@@ -63,6 +63,7 @@ export function PlatformLayout() {
             collapsed={collapsed}
             onToggleCollapsed={() => setCollapsed((value) => !value)}
             onOpenSearch={openPalette}
+            searchPanel={<CommandPalette open={paletteOpen} onClose={closePalette} destinations={destinations} />}
             onSignOut={() => {
               clearContext();
               signOut();
@@ -103,7 +104,6 @@ export function PlatformLayout() {
           </div>
         </div>
       </TextSizeFrame>
-      <CommandPalette open={paletteOpen} onClose={closePalette} destinations={destinations} />
     </PlatformGuard>
   );
 }

@@ -101,15 +101,14 @@ test("paleta: sem match retorna vazio e a view mostra 'Nenhum resultado'", () =>
       onQueryChange={() => {}}
       onKeyDown={() => {}}
       onSelect={() => {}}
-      onClose={() => {}}
     />,
   );
   assert.match(html, /Nenhum resultado/);
   assert.doesNotMatch(html, /role="option"/);
 });
 
-// ── 7. a11y: role=dialog + listbox/option + aria-selected/activedescendant ──
-test("paleta: a11y (dialog, listbox, option ativo) e rótulos PT-BR permitidos", () => {
+// ── 7. a11y: campo ancorado (sem diálogo, sem véu) + listbox/option + aria-selected/activedescendant ──
+test("paleta: a11y (combobox, listbox, option ativo) e rótulos PT-BR permitidos", () => {
   const results = buildCommandDestinations(GESTOR_ROLES, canGranted);
   const html = renderToString(
     <CommandPaletteView
@@ -119,11 +118,14 @@ test("paleta: a11y (dialog, listbox, option ativo) e rótulos PT-BR permitidos",
       onQueryChange={() => {}}
       onKeyDown={() => {}}
       onSelect={() => {}}
-      onClose={() => {}}
     />,
   );
 
-  assert.match(html, /role="dialog"/);
+  assert.match(html, /role="search"/);
+  assert.match(html, /role="combobox"/);
+  assert.match(html, /aria-expanded="true"/);
+  assert.match(html, /aria-controls="command-palette-list"/);
+  assert.doesNotMatch(html, /role="dialog"|aria-modal|ui-overlay/);
   assert.match(html, /aria-label="Ir para"/);
   assert.match(html, /role="listbox"/);
   assert.match(html, /role="option"/);

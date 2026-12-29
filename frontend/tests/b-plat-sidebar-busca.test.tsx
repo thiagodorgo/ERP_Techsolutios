@@ -94,7 +94,8 @@ async function mount(path = "/platform/overview") {
 
 const classOf = (el: MiniDomElement) => (el.getAttribute("class") ?? "").split(/\s+/);
 const botao = (root: MiniDomElement) => elements(root, (el) => classOf(el).includes("ps-sb__busca"))[0];
-const dialogo = (root: MiniDomElement) => elements(root, (el) => el.getAttribute("role") === "dialog");
+const dialogo = (root: MiniDomElement) => elements(root, (el) => el.getAttribute("role") === "search");
+const veus = (root: MiniDomElement) => elements(root, (el) => classOf(el).includes("ui-overlay") || el.getAttribute("role") === "dialog" || el.getAttribute("aria-modal") === "true");
 const opcoes = (root: MiniDomElement) => elements(root, (el) => el.getAttribute("role") === "option").map((el) => text(el).trim());
 const campo = (root: MiniDomElement) => elements(root, (el) => el.localName === "input" && el.getAttribute("role") === "combobox")[0];
 const ctrlK = () => (globalThis.window as unknown as { dispatchEvent: (e: unknown) => boolean }).dispatchEvent({ type: "keydown", key: "k", ctrlKey: true, preventDefault() {} });
@@ -112,6 +113,8 @@ test("B-PLAT-SIDEBAR-BUSCA T-01: botão e Ctrl+K abrem a busca com os destinos d
     assert.equal(dialogo(view.container).length, 0, "fechada ao montar");
     await act(async () => botao(view.container).click());
     assert.equal(dialogo(view.container).length, 1, "o botão abre a busca");
+    assert.equal(veus(view.container).length, 0, "sem véu e sem diálogo no meio da tela");
+    assert.ok(botao(view.container).parentNode === dialogo(view.container)[0]!.parentNode, "a lista é ancorada no próprio campo da barra");
     const lista = opcoes(view.container).map((o) => o.replace(/(PRINCIPAL|PLATAFORMA)$/, "").trim());
     assert.deepEqual(lista, esperados(), "destinos = itens do menu do console");
     assert.ok(!lista.includes("Ordens de Serviço") && !lista.includes("Dashboard"), "nenhum destino da organização");
@@ -149,6 +152,21 @@ test("B-PLAT-SIDEBAR-BUSCA T-02: Enter e clique navegam; Esc fecha e devolve o f
     await act(async () => tecla(campo(view.container), "Escape"));
     assert.equal(dialogo(view.container).length, 0, "Esc fecha");
     assert.equal(dom.doc.activeElement, botao(view.container), "o foco volta ao botão");
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("B-PLAT-SIDEBAR-BUSCA T-06: Tab sai e fecha a busca, sem prender o foco", async () => {
+  seed();
+  const view = await mount();
+  try {
+    botao(view.container).focus();
+    await act(async () => botao(view.container).click());
+    let preso = false;
+    await act(async () => (propsOf(campo(view.container)).onKeyDown as (e: unknown) => void)({ key: "Tab", preventDefault() { preso = true; } }));
+    assert.equal(preso, false, "o Tab segue");
+    assert.equal(dialogo(view.container).length, 0, "fecha");
   } finally {
     await view.unmount();
   }

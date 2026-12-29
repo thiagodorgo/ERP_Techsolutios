@@ -307,13 +307,15 @@ test("T-S11 a busca, na sidebar, abre a paleta de comandos", async () => {
     assert.equal(search.length, 1, "um botão de busca");
     assert.match(text(search[0]), /Buscar ou ir para…/);
     assert.equal(search[0].closest("nav"), null, "a busca fica fora do nav");
-    assert.equal(elements(view.container, (el) => el.getAttribute("role") === "dialog").length, 0, "fechada no início");
+    assert.equal(elements(view.container, (el) => el.getAttribute("role") === "search").length, 0, "fechada no início");
     await act(async () => {
       search[0].click();
     });
-    const dialog = elements(view.container, (el) => el.getAttribute("role") === "dialog");
-    assert.equal(dialog.length, 1, "a paleta abre");
-    assert.equal(dialog[0].getAttribute("aria-label"), "Ir para");
+    const panel = elements(view.container, (el) => el.getAttribute("role") === "search");
+    assert.equal(panel.length, 1, "a paleta abre");
+    assert.equal(panel[0].getAttribute("aria-label"), "Ir para");
+    assert.ok(panel[0].parentNode === search[0].parentNode, "ancorada no próprio campo da barra");
+    assert.equal(elements(view.container, (el) => el.getAttribute("role") === "dialog" || (el.getAttribute("class") ?? "").includes("ui-overlay")).length, 0, "sem véu e sem janela no meio");
   } finally {
     await view.unmount();
   }

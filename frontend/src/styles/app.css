@@ -2860,22 +2860,93 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
   font-variant-numeric: tabular-nums;
 }
 
-/* ── F12 — Paleta de comandos (Ctrl+K). Reaproveita .ui-overlay/tokens do DS,
-   sem hex novo; microinterações 150–300ms. ── */
-.ui-overlay--top {
-  align-items: flex-start;
-  justify-content: center;
-}
+/* ── F12 — busca "ir para" (Ctrl+K), D-DONO-2912-BUSCA-NA-BARRA-LATERAL: o próprio campo da barra vira o campo de
+   digitação e a lista desce ancorada nele, sem véu. Só tokens. ── */
+.ps-sb__busca-ancora { position: relative; flex: 1; min-width: 0; display: flex; }
+/* o botão continua lá (recebe o foco de volta), só não é visto embaixo do campo */
+.ps-sb__busca-ancora:has(.command-palette) > .ps-sb__busca { opacity: 0; }
+.ps-sb[data-estado="recolhida"] .ps-sb__busca-ancora { flex: none; }
 
 .command-palette {
-  width: min(560px, 92vw);
-  margin-top: 12vh;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  color: var(--text-primary);
+}
+
+.command-palette__search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  height: 36px;
+  padding: 0 var(--space-10);
+  border: 2px solid var(--ps-sb-foco);
+  border-radius: var(--radius-8);
+  background: var(--ps-sb-solido);
+  color: var(--ps-sb-campo-texto);
+}
+
+.command-palette__search svg {
+  flex-shrink: 0;
+}
+
+.command-palette__search input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none !important;
+  background: transparent;
+  font: 500 12.5px/1.2 var(--font-sans);
+  color: var(--ps-sb-texto-forte);
+}
+
+.command-palette__popup {
+  position: absolute;
+  top: calc(100% + var(--space-6));
+  left: 0;
+  width: min(380px, calc(100vw - 48px));
   background: var(--surface-panel);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-8);
   box-shadow: var(--shadow-overlay);
   overflow: hidden;
   animation: command-palette-in 180ms ease;
+}
+
+/* barra recolhida ou tela estreita: desce do ícone e o campo vem no topo da lista */
+.ps-sb[data-estado="recolhida"] .command-palette {
+  right: auto;
+  width: min(380px, calc(100vw - 48px));
+  background: var(--surface-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-8);
+  box-shadow: var(--shadow-overlay);
+}
+
+.ps-sb[data-estado="recolhida"] .command-palette__search {
+  margin: var(--space-8);
+  background: var(--surface-panel);
+  border-color: var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+.ps-sb[data-estado="recolhida"] .command-palette__search input {
+  color: var(--text-primary);
+}
+
+.ps-sb[data-estado="recolhida"] .command-palette__list {
+  max-height: min(48vh, calc(100vh - 320px));
+}
+
+.ps-sb[data-estado="recolhida"] .command-palette__popup {
+  position: static;
+  width: auto;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 0;
+  box-shadow: none;
 }
 
 @keyframes command-palette-in {
@@ -2891,7 +2962,7 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .command-palette {
+  .command-palette__popup {
     animation: none;
   }
 
@@ -2900,30 +2971,11 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
   }
 }
 
-.command-palette__search {
-  display: flex;
-  align-items: center;
-  gap: var(--space-10);
-  padding: var(--space-12) var(--space-16);
-  border-bottom: 1px solid var(--border-subtle);
-  color: var(--text-secondary);
-}
-
-.command-palette__search input {
-  flex: 1;
-  min-width: 0;
-  border: none;
-  outline: none;
-  background: transparent;
-  font-size: var(--text-md);
-  color: var(--text-primary);
-}
-
 .command-palette__list {
   list-style: none;
   margin: 0;
   padding: var(--space-8);
-  max-height: 48vh;
+  max-height: min(48vh, calc(100vh - 260px));
   overflow-y: auto;
 }
 

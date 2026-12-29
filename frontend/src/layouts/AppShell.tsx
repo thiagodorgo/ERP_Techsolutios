@@ -122,6 +122,7 @@ export function AppShell() {
             navigate("/login", { replace: true });
           }}
           onOpenSearch={openPalette}
+          searchPanel={<CommandPalette open={paletteOpen} onClose={closePalette} reportSession={reportSession} />}
           bell={notificationContext ? { href: "/notifications", unread } : null}
           appearance={<AppearanceMenu />}
         />
@@ -132,8 +133,6 @@ export function AppShell() {
           </div>
         </div>
       </div>
-
-      <CommandPalette open={paletteOpen} onClose={closePalette} reportSession={reportSession} />
     </TextSizeFrame>
   );
 }

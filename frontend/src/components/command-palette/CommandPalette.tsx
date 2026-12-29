@@ -14,7 +14,8 @@ import {
 
 const LIST_ID = "command-palette-list";
 
-// Apresentação pura (testável em SSR): overlay + diálogo + input + listbox.
+// Apresentação pura (testável em SSR): campo + listbox ancorados na busca da barra lateral. Sem véu e sem diálogo modal
+// (D-DONO-2912-BUSCA-NA-BARRA-LATERAL): a tela continua visível e usável.
 // Sem estado próprio — recebe tudo por props, o que permite validar a11y e o
 // estado "Nenhum resultado" sem depender de efeitos de teclado.
 export function CommandPaletteView({
@@ -22,48 +23,42 @@ export function CommandPaletteView({
   results,
   activeIndex,
   inputRef,
+  panelRef,
   onQueryChange,
   onKeyDown,
   onSelect,
-  onClose,
 }: {
   query: string;
   results: readonly CommandDestination[];
   activeIndex: number;
   inputRef?: RefObject<HTMLInputElement | null>;
+  panelRef?: RefObject<HTMLDivElement | null>;
   onQueryChange: (value: string) => void;
   onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void;
   onSelect: (destination: CommandDestination) => void;
-  onClose: () => void;
 }) {
   const activeDescendant = results.length > 0 ? optionId(LIST_ID, activeIndex) : undefined;
 
   return (
-    <div
-      className="ui-overlay ui-overlay--top"
-      role="presentation"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      <section className="command-palette" role="dialog" aria-modal="true" aria-label="Ir para">
+    <div ref={panelRef} className="command-palette" role="search" aria-label="Ir para">
         <div className="command-palette__search">
           <Search size={18} aria-hidden />
           <input
             ref={inputRef}
             type="text"
             role="combobox"
-            aria-expanded
+            aria-expanded={results.length > 0}
             aria-controls={LIST_ID}
             aria-activedescendant={activeDescendant}
             aria-label="Buscar destino"
-            placeholder="Ir para… (páginas que você pode acessar)"
+            placeholder="Buscar ou ir para…"
             value={query}
             onChange={(event) => onQueryChange(event.target.value)}
             onKeyDown={onKeyDown}
           />
         </div>
 
+        <div className="command-palette__popup">
         {results.length > 0 ? (
           <ul className="command-palette__list" id={LIST_ID} role="listbox" aria-label="Destinos">
             {results.map((destination, index) => {
@@ -98,7 +93,7 @@ export function CommandPaletteView({
           <span className="command-kbd">Esc</span>
           <span>para fechar</span>
         </div>
-      </section>
+        </div>
     </div>
   );
 }
@@ -122,6 +117,7 @@ export function CommandPalette({
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
 
   const destinations = useMemo(() => provided ?? buildCommandDestinations(roles, can, reportSession), [provided, roles, can, reportSession]);
   const results = useMemo(() => filterDestinations(destinations, query), [destinations, query]);
@@ -136,11 +132,26 @@ export function CommandPalette({
   }, [open]);
 
   // Ao fechar, devolve o foco a quem estava com ele ao abrir (botão da sidebar ou o que tinha o foco).
+  // Se o clique fora já levou o foco a outro controle, ele fica onde a pessoa clicou.
   useEffect(() => {
     if (!open) return;
     const previous = document.activeElement as HTMLElement | null;
-    return () => previous?.focus?.();
+    return () => {
+      const active = document.activeElement as HTMLElement | null;
+      if (!active || active === document.body || active === inputRef.current || active === previous || !active.isConnected) previous?.focus?.();
+    };
   }, [open]);
+
+  // Clique fora fecha. A âncora (o botão da busca e este painel) não conta como fora.
+  useEffect(() => {
+    if (!open) return;
+    function onClickOutside(event: Event) {
+      const anchor = panelRef.current?.parentElement;
+      if (anchor && !anchor.contains?.(event.target as Node)) onClose();
+    }
+    document.addEventListener?.("click", onClickOutside, true);
+    return () => document.removeEventListener?.("click", onClickOutside, true);
+  }, [open, onClose]);
 
   // Mantém a seleção dentro do range quando a lista filtrada encolhe.
   useEffect(() => {
@@ -155,10 +166,9 @@ export function CommandPalette({
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    // Foco preso: Tab não sai do diálogo (input é o único elemento focável;
-    // as opções são navegadas por seta via aria-activedescendant).
+    // Não é diálogo modal: Tab fecha e segue. O foco volta a quem abriu antes de o navegador andar.
     if (event.key === "Tab") {
-      event.preventDefault();
+      onClose();
       return;
     }
     const action = resolvePaletteKey(event.key, results, activeIndex);
@@ -178,10 +188,10 @@ export function CommandPalette({
       results={results}
       activeIndex={activeIndex}
       inputRef={inputRef}
+      panelRef={panelRef}
       onQueryChange={setQuery}
       onKeyDown={onKeyDown}
       onSelect={go}
-      onClose={onClose}
     />
   );
 }
