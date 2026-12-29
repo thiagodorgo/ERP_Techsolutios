@@ -261,17 +261,14 @@ export function classifyM03WorkRow(
     const mark = row.payload?.[M03_CATALOG_DELETION_MARK.column];
     return M03_CATALOG_DELETION_MARK.alive.some((alive) => mark === alive) ? "catalog" : "archive";
   }
-  if (row.sourceTable === M03_TARIFF_DELETION_MARK.table && row.payload) {
-    const mark = row.payload[M03_TARIFF_DELETION_MARK.column];
+  if (row.sourceTable === M03_TARIFF_DELETION_MARK.table) {
+    const mark = row.payload?.[M03_TARIFF_DELETION_MARK.column];
     return row.periodState !== "closed" && row.periodState !== "historical"
       && M03_TARIFF_DELETION_MARK.alive.some((alive) => mark === alive) ? "tariff" : "archive";
   }
   if (destination !== "work") return destination;
 
   switch (row.sourceTable) {
-    case "auto_socorro_planilha":
-    case "itens_planilha_setor":
-      return "tariff";
     case "patios_planilha":
       return "tariff-scope";
     case "veiculos_itens":

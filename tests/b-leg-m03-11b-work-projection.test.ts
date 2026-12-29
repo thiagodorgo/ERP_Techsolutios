@@ -124,14 +124,24 @@ test("T-11B-AVISO third-party debt notice stays in the archive with exact cents"
 });
 
 test("F11b open rows follow the source matrix and leave payments and vehicle mappings in the archive", () => {
-  assert.equal(m03.classifyM03WorkRow({ ...open, sourceTable: "auto_socorro_planilha" }), "tariff");
-  assert.equal(m03.classifyM03WorkRow({ ...open, sourceTable: "itens_planilha_setor" }), "tariff");
   assert.equal(m03.classifyM03WorkRow({ ...open, sourceTable: "patios_planilha" }), "tariff-scope");
   assert.equal(m03.classifyM03WorkRow({ ...open, sourceTable: "veiculos_itens" }), "ledger");
   assert.equal(m03.classifyM03WorkRow({ ...open, sourceTable: "conta_corrente" }), "archive");
   assert.equal(m03.classifyM03WorkRow({ ...open, sourceTable: "contas" }), "archive");
   assert.equal(m03.classifyM03WorkRow({ ...open, sourceTable: "veiculos" }), "archive");
   assert.equal(m03.classifyM03WorkRow({ ...open, sourceTable: "tipo_veiculo" }), "archive");
+});
+
+test("T-11B-02A só a origem com marca viva do setor pode virar tarifa, inclusive em período aberto", () => {
+  assert.equal(m03.classifyM03WorkRow({
+    ...open, sourceTable: "auto_socorro_planilha", payload: { asp_apagado: "N" },
+  }), "archive");
+  const sectorPrice = { ...open, sourceTable: "itens_planilha_setor" } as const;
+  for (const mark of ["S", null, "desconhecida"] as const) {
+    assert.equal(m03.classifyM03WorkRow({ ...sectorPrice, payload: { its_apagado: mark } }), "archive");
+  }
+  assert.equal(m03.classifyM03WorkRow(sectorPrice), "archive");
+  assert.equal(m03.classifyM03WorkRow({ ...sectorPrice, payload: { its_apagado: "N" } }), "tariff");
 });
 
 function sectorPrice(id: string, sector: string, overrides: Record<string, string | null> = {}) {
