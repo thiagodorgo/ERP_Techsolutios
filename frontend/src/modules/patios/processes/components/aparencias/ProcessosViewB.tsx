@@ -3,7 +3,7 @@ import { useMemo } from "react";
 
 import { ColumnBars, ProportionBars } from "../../../../../components/charts";
 import type { ColumnBarTone } from "../../../../../components/charts";
-import { KpiStatCard, PageHeader } from "../../../../../components/patterns";
+import { KpiStatCard, kpiRowClass, PageHeader } from "../../../../../components/patterns";
 import { SingleDesignNotice } from "../../../../appearance";
 import { usePatiosDashboardSummary } from "../../../dashboard/usePatiosDashboardSummary";
 import { ageBandFilters, lastSevenDaysFilters, NO_SERVER_DATA, PROCESS_INDICATOR_LABELS, RESTRICTION_TYPE_OPTIONS, YARD_AGE_BANDS } from "../../processes.list";
@@ -12,7 +12,7 @@ import { useProcessCounts } from "../../useProcesses";
 import {
   formatCount,
   IndicatorCard,
-  indicatorRowClass,
+  indicatorColumns,
   LIST_INDICATORS,
   listIndicatorCounts,
   PROCESSOS_SUBTITLE,
@@ -69,7 +69,7 @@ export function ProcessosViewB(props: ProcessosViewProps) {
       <PageHeader kicker="PÁTIOS" title={PROCESSOS_TITLE} subtitle={PROCESSOS_SUBTITLE} actions={headerActions} />
       <SingleDesignNotice screenKey="processos" />
       <ProcessosBanners {...props} />
-      <div className={indicatorRowClass(6, props)} aria-live="polite">
+      <div className={kpiRowClass(indicatorColumns(6, props))} aria-live="polite">
         {props.leadIndicator}
         {LIST_INDICATORS.map((indicator) => (
           <IndicatorCard

@@ -5,7 +5,8 @@ import { Link } from "react-router-dom";
 
 import type { DenseColumn, DenseListSort } from "../../../../../components/dense-list";
 import { DenseTable } from "../../../../../components/dense-list";
-import { KpiStatCard, PageHeader, StatePanel } from "../../../../../components/patterns";
+import { KpiStatCard, PageHeader, StatePanel, kpiRowClass } from "../../../../../components/patterns";
+import type { KpiRowColumns } from "../../../../../components/patterns/kpiRow";
 import { Card, Skeleton } from "../../../../../components/ui";
 import { formatCount } from "../../processes.adapter";
 import { EXIT_INDICATOR_LABELS, exitIndicatorFilters, NO_SERVER_DATA } from "../../exit-queue.list";
@@ -133,7 +134,7 @@ export function ExitIndicatorRow({ queue, indicators, counts, focus, onFocus, on
   readonly disabled: boolean;
 }) {
   return (
-    <div className={`pat-kpi-row pat-kpi-row--${indicators.length}`} aria-live="polite">
+    <div className={kpiRowClass(indicators.length as KpiRowColumns)} aria-live="polite">
       {indicators.map((indicator) => {
         if (indicator.key === "termPending" || indicator.key === "newPassage") {
           return <NoServerIndicator key={indicator.key} label={indicator.key === "termPending" ? TERM_PENDING_LABEL : NEW_PASSAGE_LABEL} icon={indicator.icon} tone={indicator.tone} />;

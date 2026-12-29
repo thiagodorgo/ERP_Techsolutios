@@ -48,7 +48,7 @@ export function LegacyPayoutHistoryContent(props: LegacyPayoutHistoryContentProp
     <div data-repasse-antigo="" className="page-stack">
       {embedded ? <h3 style={{ margin: 0, fontSize: 13 }}>Repasse do sistema antigo</h3> : (
         <>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 280px))", gap: "var(--space-12)" }}>
+          <div className="pat-kpi-row pat-kpi-row--auto">
             <KpiStatCard
               icon={Archive} iconColor="var(--color-core-primary)" iconBg="var(--surface-subtle)" value={page ? page.total.toLocaleString("pt-BR") : "—"} label="Repasses gravados"
               hint={filtered ? "Ver todos" : "Como o sistema antigo gravou"} pressed={filtered ? false : undefined} ariaLabel="Repasses gravados: ver todos"

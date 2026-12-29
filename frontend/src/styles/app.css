@@ -8004,7 +8004,6 @@ button.opmap-os--atd {
 .pat-kpi-row--7 { grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .pat-kpi-row--7 .pat-kpi { min-width: 0; padding-inline: 12px; display: flex; flex-direction: column; justify-content: flex-start; }
 .pat-kpi-row--7 .pat-kpi__head { align-self: stretch; min-height: 30px; }
-.pat-kpi-row--8 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 @media (max-width: 1240px) { .pat-kpi-row--7 { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (max-width: 1340px) { .pat-kpi-row--6 .pat-kpi__value { font-size: 15.5px; letter-spacing: -0.4px; } }
 
@@ -8040,7 +8039,7 @@ button.opmap-os--atd {
   .nt-toolbar, .nt-next, .nt-weeks__head { align-items: stretch; flex-direction: column; }
   .nt-refresh { white-space: normal; }
   .nt-weeks__bars button { grid-template-columns: 90px minmax(0, 1fr) 24px; }
-  .pat-kpi-row--6, .pat-kpi-row--7, .pat-kpi-row--8 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pat-kpi-row--6, .pat-kpi-row--7 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pat-kpi-row--3 { grid-template-columns: minmax(0, 1fr); }
 }
 
@@ -10059,8 +10058,6 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .fiscal-dias .ui-column-bars__label { min-height: 2lh; flex-shrink: 0; }
 .fiscal-kpis .pat-kpi__head { gap: 4px 8px; flex-wrap: wrap; }
 .fiscal-kpis .pat-kpi__tag { max-width: 100%; white-space: normal; }
-@media (max-width: 1100px) { .pat-kpi-row.painel-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-@media (max-width: 900px) { .pat-kpi-row.fiscal-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .sem-patio__search { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
 .sem-patio .sem-patio__search .ui-field { flex: 1 1 260px; margin-bottom: 0; }
 .sem-patio .sem-patio__search .ui-input { width: 100%; min-height: 44px; }
