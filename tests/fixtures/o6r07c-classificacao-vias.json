@@ -135,6 +135,14 @@
   "classe": "MIDDLEWARE",
   "n": 1
  },
+ "MIDDLEWARE /api/v1/provider-change-requests · (anônima)": {
+  "classe": "MIDDLEWARE",
+  "n": 2
+ },
+ "MIDDLEWARE /api/v1/provider-change-requests · tenantContextMiddleware": {
+  "classe": "MIDDLEWARE",
+  "n": 1
+ },
  "MIDDLEWARE /api/v1/provider-connections · (anônima)": {
   "classe": "MIDDLEWARE",
   "n": 2
@@ -1636,6 +1644,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/provider-assignments": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/provider-change-requests": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -3596,6 +3608,18 @@
   "n": 1
  },
  "ROTA POST /api/v1/provider-assignments/end": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/provider-change-requests": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/provider-change-requests/:requestId/cancel": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/provider-change-requests/:requestId/confirm": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

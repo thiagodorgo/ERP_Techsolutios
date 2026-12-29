@@ -36,6 +36,7 @@ Define baseline approval, escalation, and exception patterns for the ERP Techsol
 - Should act as the highest normal approver for tenant governance matters that do not require platform intervention
 - Can delegate undo-reconciliation to finance via tenant policy (`finance.unreconcile_delegated_to_finance`); owns cheque-link swaps (`cheques:unlink_title`, justification required, critical audit) — B-SAN3-12a
 - É o aprovador do desconto de danos de frota (`damages:approve_discount`): decide "cobrar" ou "não cobrar" o motorista. `super_admin`/`platform_admin` NÃO derivam a chave (nasce bloqueada), quem registrou o dano não decide o desconto (auto-aprovação recusada) e o responsável indicado não aprova o próprio débito — B-FROTA-DANO-APROVACAO
+- Mudança da conta de pagamento de produção (ativar, tornar padrão, trocar a credencial em uso, trocar ou encerrar a conta de um pátio) nunca é ato de uma pessoa só da organização: vira pedido com motivo, e quem pediu não confirma. A confirmação vale por 24 horas e exige outra pessoa, com permissão de gerir, conferida no momento de confirmar. Hoje só o gestor do grupo, marcado pela plataforma, confirma; ele também pode aplicar sozinho, com trilha e aviso aos administradores — B-PROVEDORES-POR-PATIO
 
 ### manager
 - Can approve operational and service workflow actions within policy limits
