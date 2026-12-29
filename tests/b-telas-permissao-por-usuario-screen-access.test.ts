@@ -17,6 +17,7 @@ import { NAVIGATION_REGISTRY } from "../src/modules/navigation/navigation.regist
 import type { NavigationItem } from "../src/modules/navigation/navigation.types.js";
 import { CANONICAL_MODULE_KEYS } from "../src/modules/platform/platform-modules.service.js";
 import { STANDARD_ROLES, resolvePermissionsForRoles } from "../src/modules/core-saas/permissions/catalog.js";
+import { canOpenFinanceSubscreen, FINANCE_SUBSCREENS } from "../frontend/src/modules/finance/screen-access.js";
 import { canAccessGovernedMenuPath } from "../frontend/src/modules/navigation/report-navigation.access.js";
 import { buildDashboardKpiDetail } from "../frontend/src/modules/dashboard/dashboard-kpi-detail.js";
 import { emptyTimeseries } from "../frontend/src/modules/dashboard/work-order-timeseries.types.js";
@@ -191,7 +192,6 @@ const knownAdditionalDifferences: typeof knownInlineDifferences = {
   "patios.otherDestinations": { "sem:001": "manager tenant_admin", "todos:110": "field_dispatcher field_technician legacy_management_consultation technician viewer" },
   "patios.judicialRemovals": { "sem:001": "manager tenant_admin", "todos:110": "field_dispatcher field_technician legacy_management_consultation technician viewer" },
   "reports.processMovements": { "sem:001": "legacy_management_consultation manager tenant_admin" },
-  "reports.removals": { "sem:001": "legacy_management_consultation manager tenant_admin" },
   "reports.stock": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
   "reports.billing": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
   "reports.noticeEdict": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
@@ -221,8 +221,8 @@ const knownAdditionalDifferences: typeof knownInlineDifferences = {
   "patios.dashboard": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
   "inventory.items": { "sem:001": "manager tenant_admin viewer" },
   "finance.commissions": { "sem:001": "field_technician manager technician tenant_admin" },
-  "finance.receivables": { "sem:001": "manager tenant_admin viewer", "todos:110": "field_dispatcher field_technician legacy_management_consultation technician" },
-  "finance.payables": { "sem:001": "manager tenant_admin viewer", "todos:110": "field_dispatcher field_technician legacy_management_consultation technician" },
+  "finance.receivables": { "sem:001": "manager tenant_admin viewer" },
+  "finance.payables": { "sem:001": "manager tenant_admin viewer" },
   "tenant.auditWeb": { "sem:001": "manager tenant_admin" },
   "operations.approvalDetail": { "sem:0-1": "field_dispatcher field_technician manager technician tenant_admin viewer" },
   "patios.yardDetail": { "sem:0-1": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
@@ -254,17 +254,26 @@ function compileRouteGuards(app: string, sidebar: string, permissionGuard: strin
   const declarations = (source: string, file: string, names: readonly string[]) => {
     const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
     return names.map((name) => {
-      const declaration = parsed.statements.find((node): node is ts.FunctionDeclaration =>
-        ts.isFunctionDeclaration(node) && node.name?.text === name,
+      const declaration = parsed.statements.find((node) =>
+        (ts.isFunctionDeclaration(node) && node.name?.text === name) ||
+        (ts.isVariableStatement(node) && node.declarationList.declarations.some(
+          (entry) => ts.isIdentifier(entry.name) && entry.name.text === name,
+        )),
       );
       assert.ok(declaration, `${file}: guarda ou predicado ausente: ${name}`);
       return declaration.getText(parsed).replace(/^export\s+/, "");
     });
   };
-  const guardNames = ["LegacyArchiveRouteGuard", "ExitQueueRouteGuard", "LeiloesRouteGuard"];
+  const guardNames = ["LegacyArchiveRouteGuard", "ExitQueueRouteGuard", "LeiloesRouteGuard", "FinancialSharedReadRoute"];
   const source = [
     ...declarations(app, "App.tsx", guardNames),
-    ...declarations(sidebar, "appSidebarNav.ts", ["canAccessExitQueue", "canAccessLeiloes"]),
+    // O predicado dos relatórios só lê permissões. Os caminhos inicializam a configuração.
+    'const ENTRADAS_SAIDAS = { path: "/relatorios/entradas-saidas" };',
+    'const REMOCOES_GUARDA = { path: "/relatorios/remocoes" };',
+    ...declarations(sidebar, "appSidebarNav.ts", [
+      "canAccessExitQueue", "canAccessLeiloes", "canAccessFinancialClassifications",
+      "PROCESS_REPORT_ACCESS", "canAccessProcessReport",
+    ]),
     ...declarations(permissionGuard, "PermissionGuard.tsx", ["PermissionGuard"]),
     `return { PermissionGuard, ${guardNames.join(", ")} };`,
   ].join("\n");
@@ -276,7 +285,7 @@ function compileRouteGuards(app: string, sidebar: string, permissionGuard: strin
   const Fragment = (_: unknown, child: unknown) => child;
   const element = (component: (props: object, child?: unknown) => unknown, props: object, child: unknown) =>
     component({ ...props, children: child }, child);
-  const instantiate = new Function("element", "Fragment", "useAuth", "usePermissions", "ErrorState", "Navigate",
+  const instantiate = new Function("element", "Fragment", "useAuth", "usePermissions", "useState", "ErrorState", "Navigate",
     `return ${outputText}`,
   ) as (...scope: unknown[]) => Record<string, (props: object) => unknown>;
   return (session: RouteSession) => {
@@ -284,7 +293,7 @@ function compileRouteGuards(app: string, sidebar: string, permissionGuard: strin
     const guards = instantiate(element, Fragment,
       () => ({ isAuthenticated: true, isLoading: false, session: { user: { backendRoles: session.roles } } }),
       () => ({ permissions: session.permissions, can, hasAny: (permissions: string[]) => permissions.some(can) }),
-      () => null, () => null,
+      (initial: unknown) => [initial, () => {}], () => null, () => null,
     );
     return (name: string, props: object) => {
       assert.ok(guards[name], `guarda sem execução: ${name}`);
@@ -292,6 +301,17 @@ function compileRouteGuards(app: string, sidebar: string, permissionGuard: strin
     };
   };
 }
+
+test("T-G3-FIN · chave nominal da subtela só chega à web com o módulo Financeiro", () => {
+  for (const [name, screen] of Object.entries(FINANCE_SUBSCREENS)) {
+    const key = name as keyof typeof FINANCE_SUBSCREENS;
+    const permissions = [screen.permission, ...screen.read];
+    for (const enabled of [false, true]) {
+      const effective = composeEffectiveScreenPermissions(permissions, enabled ? ["finance"] : [], []);
+      assert.equal(canOpenFinanceSubscreen(effective, key), enabled, screen.tab);
+    }
+  }
+});
 
 test("G3 · diagnóstico, menu e autorização da rota web nas telas da organização", async (t) => {
   const tenantId = "org";
@@ -310,14 +330,21 @@ test("G3 · diagnóstico, menu e autorização da rota web nas telas da organiza
       if (!path) return [];
       const guards = [...declaration.matchAll(/<PermissionGuard\s+permissions\s*=\s*\{\s*\[([^\]]*)\]\s*\}\s*>/g)]
         .map(([, values]) => permissionKeys(values!));
+      assert.equal(
+        guards.length,
+        [...declaration.matchAll(/<PermissionGuard\b/g)].length,
+        `${path}: expressão de PermissionGuard não reconhecida pelo G3`,
+      );
       const menuPath = governedPath(declaration)
         ?? (/<TariffsRouteGuard\b/.test(declaration) ? governedPath(tariffsGuard) : undefined);
       const custom = [...declaration.matchAll(/<([A-Z]\w*(?:Guard|Gate))\b/g)]
         .map(([, name]) => name)
-        .filter((name) => name !== "PermissionGuard");
+        .filter((name) => !["PermissionGuard", "GovernedMenuRouteGuard", "TariffsRouteGuard"].includes(name));
+      const sharedReadScreen = declaration.match(/<FinancialSharedReadRoute\s+screen="([^"]+)"/)?.[1];
+      if (sharedReadScreen) custom.push("FinancialSharedReadRoute");
       const redirect = declaration.match(/<Navigate\s+to="([^"]+)"/)?.[1];
       const exitQueue = declaration.match(/<ExitQueueRouteGuard\s+permissions=\{\[([^\]]*)\]\}\s+screenPermission="([^"]+)"/);
-      const customProps = exitQueue ? { permissions: permissionKeys(exitQueue[1]!), screenPermission: exitQueue[2] } : {};
+      const customProps = exitQueue ? { permissions: permissionKeys(exitQueue[1]!), screenPermission: exitQueue[2] } : { screen: sharedReadScreen };
       assert.ok(!custom.includes("ExitQueueRouteGuard") || exitQueue, `${path}: propriedades da guarda de fila ausentes`);
       return [[path, { guards, menuPath, custom, customProps, redirect }] as const];
     }),
@@ -354,7 +381,9 @@ test("G3 · diagnóstico, menu e autorização da rota web nas telas da organiza
     else if (!route.menuPath && route.custom.length) structuralCases.set(id, route.custom.join(", "));
   }
   assert.deepEqual(Object.fromEntries(structuralCases), {
+    "tenant.checklists": "redireciona para /operations/checklists?aba=montagem",
     "tenant.legacyArchive": "LegacyArchiveRouteGuard",
+    "registry.financialClassifications": "FinancialSharedReadRoute",
     "finance.charges": "redireciona para /finance?aba=rec",
     "finance.invoices": "redireciona para /finance/documentos-fiscais",
     "finance.payments": "redireciona para /finance?aba=pag",
@@ -363,6 +392,10 @@ test("G3 · diagnóstico, menu e autorização da rota web nas telas da organiza
     "patios.auctions": "LeiloesRouteGuard",
     "finance.receivables": "/finance?aba=rec",
     "finance.payables": "/finance?aba=pag",
+    "finance.accounts": "/finance?aba=contas",
+    "finance.statement": "/finance?aba=extrato",
+    "finance.reconciliation": "/finance?aba=conc",
+    "finance.archive": "/finance?aba=arquivo",
   }, "classificação das telas cuja entrada não é um PermissionGuard inline");
   const governedPaths = getGovernedNavigationPaths();
   const roles = [...new Set([...STANDARD_ROLES.filter((role) => role !== "super_admin"), "field_technician", "legacy_management_consultation"] as const)];
@@ -384,12 +417,18 @@ test("G3 · diagnóstico, menu e autorização da rota web nas telas da organiza
       const canAccessGovernedPath = (path: string) => canAccessGovernedMenuPath({ items: flattenedMenu, governedPaths }, path);
       const guardOpen = guardsForSession({ permissions, roles: target.roles });
       const routeOpen = (path: string, redirects = new Set<string>()): boolean => {
-        const routePath = path.split("?")[0]!;
+        const [routePath = "", query] = path.split("?");
+        if (routePath === "/finance" && query) {
+          const tab = new URLSearchParams(query).get("aba");
+          const entry = (Object.keys(FINANCE_SUBSCREENS) as (keyof typeof FINANCE_SUBSCREENS)[])
+            .find((screen) => FINANCE_SUBSCREENS[screen].tab === tab);
+          if (entry && !canOpenFinanceSubscreen(permissions, entry)) return false;
+        }
         assert.ok(!redirects.has(routePath), `redirecionamento circular: ${path}`);
         const route = routes.get(routePath);
         assert.ok(route, `destino sem rota: ${path}`);
         if (!route.guards.every((permissions) => guardOpen("PermissionGuard", { permissions }))) return false;
-        if (route.menuPath) return canAccessGovernedPath(route.menuPath);
+        if (route.menuPath && !canAccessGovernedPath(route.menuPath)) return false;
         if (!route.custom.every((name) => guardOpen(name, route.customProps))) return false;
         return !route.redirect || routeOpen(route.redirect, new Set([...redirects, routePath]));
       };
@@ -453,10 +492,7 @@ test("G3 · diagnóstico, menu e autorização da rota web nas telas da organiza
     ]),
   );
   const assertDifferences = (differences: typeof inlineDifferences, expected: typeof knownInlineDifferences, context: string) => {
-    const actual = summarizeDifferences(differences);
-    for (const id of new Set([...Object.keys(expected), ...Object.keys(actual)])) {
-      assert.deepEqual(actual[id], expected[id], "mudou a paridade diagnóstico × menu × rota " + context + ": " + id);
-    }
+    assert.deepEqual(summarizeDifferences(differences), expected, "mudou a paridade diagnóstico × menu × rota " + context);
   };
   assertDifferences(additionalDifferences, knownAdditionalDifferences, "com guarda própria, alias, aba ou sem módulos");
   assertDifferences(inlineDifferences, knownInlineDifferences, "inline com todos os módulos");

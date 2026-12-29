@@ -1418,6 +1418,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     reach: ["provider_connections:manage"],
     evidence: null,
   }, [
+    "POST /provider-connections/:connectionId/webhook-key",
     "POST /provider-connections/:connectionId/activate",
     "POST /provider-connections/:connectionId/default",
     "POST /provider-connections/:connectionId/retire",
