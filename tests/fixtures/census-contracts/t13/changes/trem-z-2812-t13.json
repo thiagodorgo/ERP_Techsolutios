@@ -264,6 +264,56 @@
       "kind": "add",
       "key": "L1\tsrc/modules/provider-connections/provider-connection-writes.ts\t-.replaceCredential\ttx\tRAW-SQL($queryRaw)\tprovider_connection_credentials\tPARAMETRO(tx)\t×1",
       "reason": "29/12 00:31, M10-01 F3b. Ponto autorizado no voto j1d3provf3bfix2, em transação da organização com filtro tenant_id. Revogação por tenant_id e id da credencial, e criação com tenant_id da mesma organização."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/payouts/payout-obligation-prisma.repository.ts\tPrismaPayoutObligationRepository.find\tthis.tx\tRAW-SQL($queryRaw)\tduplicate_payment_refund_cases\tINJETADO\t×1",
+      "reason": "Baixa autorizada no registro do Trem Z de 29/12. A consulta saiu do ponto antigo com o mesmo filtro de organização."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/payouts/payout-obligation-prisma.repository.ts\tPrismaPayoutObligationRepository.find\tthis.tx\tRAW-SQL($queryRaw)\tpayout_obligation_receipts\tINJETADO\t×2",
+      "reason": "Baixa autorizada no registro do Trem Z de 29/12. A consulta saiu do ponto antigo com o mesmo filtro de organização."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/payouts/payout-obligation-prisma.repository.ts\tPrismaPayoutObligationRepository.save\tthis.tx\tRAW-SQL($executeRaw)\tduplicate_payment_refund_cases\tINJETADO\t×1",
+      "reason": "Baixa autorizada no registro do Trem Z de 29/12. A consulta saiu do ponto antigo com o mesmo filtro de organização."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/payouts/payout-obligation-prisma.repository.ts\tPrismaPayoutObligationRepository.save\tthis.tx\tRAW-SQL($queryRaw)\tpayout_obligation_receipts\tINJETADO\t×1",
+      "reason": "Baixa autorizada no registro do Trem Z de 29/12. A consulta saiu do ponto antigo com o mesmo filtro de organização."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/provider-connections/provider-store.ts\tProviderStore.audit\ttx.auditLog\tauditLog.create\taudit_logs\tPARAMETRO(tx)\t×1",
+      "reason": "Baixa autorizada no registro do Trem Z de 29/12. A consulta saiu do ponto antigo com o mesmo filtro de organização."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/provider-connections/provider-store.ts\tProviderStore.rotate\ttx\tRAW-SQL($executeRaw)\tprovider_connection_credentials\tPARAMETRO(tx de callback de run)\t×1",
+      "reason": "Baixa autorizada no registro do Trem Z de 29/12. A consulta saiu do ponto antigo com o mesmo filtro de organização."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/provider-connections/provider-store.ts\tProviderStore.rotate\ttx\tRAW-SQL($queryRaw)\tprovider_connection_credentials\tPARAMETRO(tx de callback de run)\t×2",
+      "reason": "Baixa autorizada no registro do Trem Z de 29/12. A consulta saiu do ponto antigo com o mesmo filtro de organização."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/payouts/payout-obligation-prisma.repository.ts\tnew PrismaImpoundPaymentRepository(this.tx)\tINJETADO-TRANSITIVO:SEM-INSTANCIACAO-EM-SRC\t×1",
+      "reason": "Baixa autorizada no registro do Trem Z de 29/12. A consulta saiu do ponto antigo com o mesmo filtro de organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-store.ts\tProviderStore.authorize\ttx.user\tuser.findFirst.where.role_assignments\tuser_role_assignments\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização do Trem Z de 29/12. Usuário ativo e vínculo pela mesma organização em provider-store.ts, na transação da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/payouts/payout-obligation-prisma.repository.ts\tnew PrismaImpoundPaymentRepository(this.tx)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound-payments/impound-payment.provider-event.ts:new PrismaPayoutObligationRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "Autorização do Trem Z de 29/12. Reusa o cliente da transação, com trava por tenant_id e id do processo e validação do pátio."
     }
   ]
 }
