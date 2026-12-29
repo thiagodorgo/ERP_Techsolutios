@@ -53,6 +53,7 @@ type Server = {
   consume: () => Response;
   holdCheck: Map<string, Promise<void>>;
 };
+let allowedScreens: string[] = [];
 function serve(release: Record<string, unknown> = {}, vehicles: Vehicle[] = []): Server {
   const server: Server = {
     release: { ...RELEASE, ...release },
@@ -77,6 +78,7 @@ function serve(release: Record<string, unknown> = {}, vehicles: Vehicle[] = []):
     const method = init?.method ?? "GET";
     const url = new URL(String(input).replace(/^.*\/api\/v1/, ""), "http://x");
     const path = url.pathname;
+    if (method === "GET" && path === "/navigation/menu") return json(200, { data: [], metadata: { allowedScreenPermissions: allowedScreens } });
     const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
     server.calls.push(`${method} ${path}${url.search}`);
     if (method !== "GET") server.bodies.push({ path, body });
@@ -143,6 +145,7 @@ async function mount(permissions: readonly string[], options: { process?: Record
     "erp-techsolutions.active-context",
     JSON.stringify({ tenantId: "org-1", tenantName: "Organização de Teste", tenantStatus: "active", role: "operator", permissions, enabledModules: [], scope: "tenant" }),
   );
+  allowedScreens = permissions.filter((key) => key.startsWith("screen:"));
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(container as unknown as Element);
   const statement = ("statement" in options ? options.statement : PAID) as never;
@@ -195,9 +198,11 @@ async function key(el: MiniDomElement, name: string) {
   return prevented;
 }
 
+const WITH_AMOUNTS = [...OPERATOR, "charging:read", "screen:impound_charges"];
+
 test("T-31 cards da liberação mostram o estado do checklist e levam à seção", async () => {
   serve({ recipientPhone: null, transportMode: "THIRD_PARTY", carrierPlate: "SEM0A00" }, [vehicle("SEM0A00", null)]);
-  const view = await mount(OPERATOR, { statement: statementWith(null) });
+  const view = await mount(WITH_AMOUNTS, { statement: statementWith(null) });
   const pending = rows(view.container).filter((row) => text(row).includes("Pendente")).length;
   assert.equal(pending, 4, "débitos, autoridade, contato e reboque");
   assert.match(text(card(view.container, "Pendências")), /^4/);
@@ -224,7 +229,7 @@ test("T-31 cards da liberação mostram o estado do checklist e levam à seção
   // Guia de débitos indisponível nunca aparece como quitada.
   // D-DONO-2212-RODADA-1: operador de pátio com acesso de leitura vê os débitos na liberação.
   serve();
-  const noStatement = await mount([...OPERATOR, "charging:read", "screen:impound_charges"], { statement: null });
+  const noStatement = await mount(WITH_AMOUNTS, { statement: null });
   assert.match(text(card(noStatement.container, "Débitos")), /Pendentes/);
   await noStatement.unmount();
 
@@ -242,7 +247,7 @@ test("T-31 cards da liberação mostram o estado do checklist e levam à seção
 
 test("T-32 linha do checklist abre o detalhe e o filtro não libera a conclusão", async () => {
   const server = serve({}, [vehicle("BOA0A00", "2027-01-31")]);
-  const view = await mount(OPERATOR);
+  const view = await mount(WITH_AMOUNTS);
   const authority = () => gateRow(view.container, "authority_missing");
   assert.equal(details(view.container).length, 0);
   await click(authority(), "linha da autoridade");
