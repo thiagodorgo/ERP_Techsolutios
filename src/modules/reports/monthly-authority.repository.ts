@@ -244,7 +244,9 @@ export class PrismaMonthlyAuthorityRepository {
         ...(voidedAt === null ? {} : { voidedAt }),
         ...(legacyRecyclingAt === undefined ? {} : { legacyRecyclingAt }),
       }, window, { allowedYardIds });
-      if (position.entry === null && position.exit === null && position.inYardId === null) return [];
+      const hasVisibleFact = position.entry !== null || position.exit !== null || position.inYardId !== null;
+      const hasUnverifiedRecycling = position.coverage.includes("legacy_recycling_exit_unverified");
+      if (!hasVisibleFact && !hasUnverifiedRecycling) return [];
       return [{ processId: process.id, position }];
     });
     const history = await readMonthlyAuthorityHistory(
