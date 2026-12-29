@@ -1503,6 +1503,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     "PUT /tenant-settings/:key",
     "GET /billing/subscription",
     "GET /billing/subscription/additional-services",
+    "POST /billing/subscription/additional-service-requests",
     "GET /reports/scopes",
     "GET /tenant/checklist-components",
     "GET /tenant/checklists",
