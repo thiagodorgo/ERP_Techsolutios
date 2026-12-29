@@ -216,6 +216,34 @@ test("repositório de projeção requisita snapshot repetível", async () => {
   assert.deepEqual(observed, { isolationLevel: "RepeatableRead" });
 });
 
+test("T-17 saldo com lançamento anterior em outra moeda recusa série e detalhe", async () => {
+  const { Prisma } = await import("@prisma/client");
+  const { queryCashFlowProjection, queryCashFlowProjectionItems } = await import("../src/modules/reports/report.cash-flow.repository.js");
+  const amount = new Prisma.Decimal("5.00");
+  const input = {
+    tenantId: tenant, today: "2026-12-26", from: "2026-12-27", to: "2026-12-27",
+    currency: "BRL", organizationWide: true, allowedBranchIds: [], allowedYardIds: [],
+  };
+  const tx = {
+    $executeRaw: async () => 1,
+    $queryRaw: async () => [],
+    yard: { findMany: async () => [{ id: yardA, branch_id: branch, financial_account_id: "account" }] },
+    financialAccount: { findMany: async () => [{
+      id: "account", currency: "BRL", opening_balance: amount, yard_links: [{ yard_id: yardA }],
+    }] },
+    financialEntry: {
+      groupBy: async (query: { by: string[] }) => query.by.includes("direction")
+        ? [{ account_id: "account", direction: "in", currency: "USD", _sum: { amount } }]
+        : [{ account_id: "account", yard_id: yardA, currency: "USD" }],
+    },
+  };
+  const client = { async $transaction(work: (value: unknown) => Promise<unknown>) { return work(tx); } };
+  const expected = { statusCode: 409, code: "REPORT_CURRENCY_MISMATCH", reason: "currency_mismatch" };
+
+  await assert.rejects(queryCashFlowProjection(client as never, input), expected);
+  await assert.rejects(queryCashFlowProjectionItems(client as never, { ...input, limit: 50, offset: 0 }), expected);
+});
+
 test("nova rota pertence ao módulo financeiro", async () => {
   const { classifyApiRoute, formatRouteModuleClass } = await import("../src/modules/navigation/route-modules.js");
   assert.equal(formatRouteModuleClass(classifyApiRoute("GET", "/api/v1/reports/cash-flow-projection")), "{finance}");
