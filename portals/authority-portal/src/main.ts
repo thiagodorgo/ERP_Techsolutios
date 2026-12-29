@@ -6,6 +6,7 @@ import {
   decideApproval,
   getDashboard,
   getLocationNotice,
+  getRemovalTracking,
   listApprovals,
   listPresentations,
   listQueue,
@@ -26,6 +27,7 @@ import {
   type PortalQueueItem,
   type PortalQueueMeta,
   type ReadOutcome,
+  type TrackingView,
   type RemovalInput,
 } from "./api.js";
 
@@ -82,6 +84,7 @@ function navTab(label: string, key: NavKey, active: NavKey, onclick: () => void)
 }
 
 function nav(active: NavKey): HTMLElement {
+  if (active !== "calls") stopTracking(); // saiu dos chamados: a consulta do guincho para
   const tabs = [
     navTab("Solicitar remoção", "removal", active, () => renderRemovalForm()),
     navTab("Meus chamados", "calls", active, () => renderRemovalCalls()),
@@ -1076,6 +1079,7 @@ function isOffline(): boolean {
 // 401 em qualquer leitura: a JWE em memória não vale mais → limpa a sessão e as filas e volta ao login (nenhum dado
 // antigo fica na tela).
 function expireSession(): void {
+  forgetTracking();
   authoritySession = null;
   authorityName = null;
   portalQueues = null;
@@ -1513,6 +1517,7 @@ function etaText(call: PortalCall): string {
 
 function renderCallsPage(view: CallsView, page: PortalCallsPage): void {
   const seq = ++viewSeq; // o que a tela anterior ainda tinha em voo é descartado
+  stopTracking();
   const loadedAt = nowLabel();
   let openCall = view.openCall ?? null;
   const go = (next: Partial<CallsView>): void => renderRemovalCalls({ situation: view.situation, offset: view.offset, openCall, ...next });
@@ -1575,9 +1580,16 @@ function renderCallsPage(view: CallsView, page: PortalCallsPage): void {
         : el("button", { class: "btn-secondary", type: "button", onclick: () => refresh(false) }, ["Atualizar"]),
     );
   } else {
-    const rows = page.items.map((call) => callRow(call, call.callId === openCall, (open) => {
-      openCall = open ? call.callId : openCall === call.callId ? null : openCall;
-    }, (notice) => go({ openCall: call.callId, notice })));
+    const rows = page.items.map((call) => {
+      const tracking = trackingBlock(call, seq);
+      const row = callRow(call, call.callId === openCall, (open) => {
+        openCall = open ? call.callId : openCall === call.callId ? null : openCall;
+        if (open) tracking?.start();
+        else stopTracking();
+      }, (notice) => go({ openCall: call.callId, notice }), tracking?.node);
+      if (call.callId === openCall) tracking?.start();
+      return row;
+    });
     content.push(
       rowList("grid-calls", ["Placa", "Pedido", "Previsão", "Situação"], rows),
       pager(page, (offset) => (offset === page.offset ? refresh(false) : go({ offset, openCall: null }))),
@@ -1593,11 +1605,132 @@ function renderCallsPage(view: CallsView, page: PortalCallsPage): void {
   schedule();
 }
 
-function callRow(call: PortalCall, startOpen: boolean, onToggle: (open: boolean) => void, onConfirmed: (notice?: string) => void): RowSpec {
+// ── ACOMPANHAR O GUINCHO (B-J5 F3) ──────────────────────────────────────────────────────────────────────────────
+// Só o chamado aberto na lista consulta, a cada 30 s. Posição só enquanto o guincho está a caminho (regra do servidor); quando
+// o servidor diz que acabou, a consulta para. Fechar a linha, trocar de tela ou sair também param. Sem mapa: a tela mostra
+// situação, motorista, guincho, pátio, distância em linha reta, minutos estimados e o horário da posição.
+const TRACKING_REFRESH_MS = 30_000;
+const TRACKING_STATUS: Readonly<Record<string, string>> = {
+  under_review: "Pedido recebido, em análise",
+  assigned: "Guincho designado",
+  accepted: "Guincho confirmado",
+  on_route: "Guincho a caminho",
+  arrived: "Guincho no local",
+  in_service: "Guincho em atendimento",
+  completed: "Atendimento concluído",
+  cancelled: "Atendimento cancelado",
+  failed: "Atendimento não concluído",
+  reassigned: "Guincho trocado",
+};
+let trackingTimer: ReturnType<typeof setTimeout> | undefined;
+let trackingRun = 0;
+// A última leitura de cada chamado desta sessão: a lista se redesenha sozinha e o detalhe não pisca nem perde o que já tinha.
+const trackingSeen = new Map<string, { readonly view: TrackingView; readonly at: string }>();
+
+function stopTracking(): void {
+  trackingRun += 1;
+  if (trackingTimer !== undefined) clearTimeout(trackingTimer);
+  trackingTimer = undefined;
+}
+
+function forgetTracking(): void {
+  stopTracking();
+  trackingSeen.clear();
+}
+
+function trackingFacts(view: TrackingView): (readonly [string, string])[] {
+  const facts: (readonly [string, string])[] = [["Acompanhamento", TRACKING_STATUS[view.status] ?? "Situação atualizada"]];
+  if (view.kind === "status_only" || view.status === "under_review") return facts;
+  if (view.driverLabel) facts.push(["Motorista", view.driverLabel]);
+  if (view.towVehicleLabel) facts.push(["Guincho", view.towVehicleLabel]);
+  if (view.yardLabel) facts.push(["Pátio de destino", view.yardLabel]);
+  if (view.status !== "on_route" || view.terminal) return facts;
+  if (!view.hasPosition) {
+    facts.push(["Posição", "Posição indisponível"]);
+    return facts;
+  }
+  facts.push(["Distância até o pátio", view.distanceLabel ?? "Indisponível"]);
+  facts.push(["Tempo até o pátio", view.durationLabel ?? "Indisponível"]);
+  facts.push(["Posição enviada em", formatDate(view.capturedAt, true)]);
+  return facts;
+}
+
+/** Só o chamado em aberto e com guincho a caminho tem o bloco; o resto já diz tudo na linha. */
+function trackingBlock(call: PortalCall, seq: number): { readonly node: HTMLElement; readonly start: () => void } | null {
+  if (call.cancelled || (call.situation !== "waiting" && call.situation !== "on_the_way")) return null;
+  const facts = el("dl", { class: "detail-list" });
+  const note = el("p", { class: "calls-status", role: "status" });
+  const node = el("section", { class: "call-tracking", ariaLabel: "Acompanhar o guincho" }, [
+    el("h2", { class: "call-steps-title" }, ["Acompanhar o guincho"]),
+    facts,
+    note,
+  ]);
+  const show = (view: TrackingView): void => {
+    facts.replaceChildren(...trackingFacts(view).flatMap(([term, value]) => [el("dt", {}, [term]), el("dd", {}, [value])]));
+    if (view.kind === "full" && view.status === "on_route" && !view.terminal && view.isStale) {
+      note.className = "calls-status calls-status-stale";
+      note.textContent = "Posição sem atualização há mais de 15 minutos.";
+    } else {
+      note.className = "calls-status";
+      note.textContent = view.terminal ? "O acompanhamento terminou." : "";
+    }
+  };
+  const warn = (text: string): void => {
+    note.className = "calls-status calls-status-stale";
+    note.textContent = text;
+  };
+  const load = (run: number): void => {
+    if (!authoritySession || seq !== viewSeq || run !== trackingRun) return;
+    clearTimeout(trackingTimer);
+    const next = (): void => {
+      trackingTimer = setTimeout(() => load(run), TRACKING_REFRESH_MS);
+    };
+    const seen = trackingSeen.get(call.callId);
+    const since = seen ? ` Estes dados são das ${seen.at}.` : "";
+    if (isOffline()) {
+      warn(`Você está offline.${since}`);
+      next();
+      return;
+    }
+    if (!seen) note.textContent = "Consultando o guincho…";
+    void getRemovalTracking(authoritySession, call.callId).then((outcome) => {
+      if (seq !== viewSeq || run !== trackingRun) return; // resposta de outra tela, outra linha ou outra pessoa
+      if (outcome.kind === "session_expired") return expireSession();
+      if (outcome.kind === "notice_required") return evaluateLocationGate();
+      if (outcome.kind === "unavailable") {
+        trackingSeen.delete(call.callId);
+        facts.replaceChildren();
+        note.className = "calls-status";
+        note.textContent = "Acompanhamento não disponível para a sua credencial.";
+        return;
+      }
+      if (outcome.kind !== "ok") {
+        warn(outcome.kind === "rate_limited" ? `Muitas consultas em pouco tempo.${since}` : `Não foi possível consultar o guincho.${since}`);
+        next();
+        return;
+      }
+      trackingSeen.set(call.callId, { view: outcome.value, at: nowLabel() });
+      show(outcome.value);
+      if (!outcome.value.terminal) next();
+    });
+  };
+  return {
+    node,
+    start: () => {
+      stopTracking();
+      const seen = trackingSeen.get(call.callId);
+      if (seen) show(seen.view);
+      if (seen?.view.terminal) return;
+      load(trackingRun);
+    },
+  };
+}
+
+function callRow(call: PortalCall, startOpen: boolean, onToggle: (open: boolean) => void, onConfirmed: (notice?: string) => void, tracking?: HTMLElement): RowSpec {
   const plate = plateLabel(call.plate);
   const situation = callSituation(call);
   const eta = etaText(call);
-  const extra: Node[] = [];
+  const extra: Node[] = tracking ? [tracking] : [];
   if (call.timeline.length > 0) {
     extra.push(
       el("h2", { class: "call-steps-title" }, ["Andamento"]),
@@ -1738,6 +1871,7 @@ function openArrivalModal(call: PortalCall, opener: HTMLElement, onDone: (notice
 }
 
 function signOut(): void {
+  forgetTracking();
   authoritySession = null;
   authorityName = null;
   portalQueues = null;

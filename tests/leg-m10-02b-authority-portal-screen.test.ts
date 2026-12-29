@@ -83,7 +83,8 @@ async function abrirChamados(prepare: (state: ReturnType<typeof world>["state"])
     abrirLinha: (plate: string) => { chamada(plate).click(); },
     linha: chamada,
     abrirConfirmacao: async (plate: string) => { chamada(plate).click(); await tela.press("Confirmar chegada do guincho"); },
-    leituras: () => tela.calls.filter((call) => call.method === "GET" && call.path.startsWith("/portal/v1/authority/removals")),
+    // B-J5 F3: a linha aberta consulta também o acompanhamento (/tracking); aqui contam só as leituras da LISTA.
+    leituras: () => tela.calls.filter((call) => call.method === "GET" && call.path.startsWith("/portal/v1/authority/removals") && !call.path.endsWith("/tracking")),
   };
 }
 
@@ -255,7 +256,7 @@ test("T-02B-05 só o 200 vira sucesso; o erro mantém o quadro, e o clique duplo
   assert.equal(tela.modal(), null);
   assert.match(tela.root.visible, /Chegada confirmada em 10\/01\/2027/);
   assert.equal(tela.details()[0]!.all((el) => el.tag === "button").length, 0, "o detalhe segue aberto, já sem o botão");
-  const sent = tela.calls.at(-2)!;
+  const sent = tela.calls.filter((call) => call.method === "POST").at(-1)!; // depois dela vêm a lista e o /tracking
   assert.deepEqual([sent.method, sent.path, sent.body], ["POST", `/portal/v1/authority/removals/${ref(2)}/arrival-confirmation`, undefined]);
 });
 
