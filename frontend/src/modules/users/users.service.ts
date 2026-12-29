@@ -1,5 +1,6 @@
 import { isMockMode } from "../../config/env";
 import { ApiError, apiData, apiRequest } from "../../services/api/client";
+import { parseScreenAccess, type UserScreenAccess } from "./screen-access.view-model";
 import { adaptCreatedUserResponse, adaptPasswordResetResponse, adaptSecondFactorResetResponse, adaptUserOptionsResponse, adaptUserResponse, adaptUsersResponse } from "./users.adapter";
 import { adaptUserPersonalPending, type UserPersonalPending } from "./personal-data-status";
 import type { PersonalValues } from "../personal-data/personal-data";
@@ -78,6 +79,24 @@ export async function setWorkOrderCreateGrant(context: UsersApiContext, userId: 
   if (oppositeId) await apiRequest(`${path}/${encodeURIComponent(oppositeId)}`, { ...context, method: "DELETE", body: { reason } });
   if (!stillCurrent()) throw new Error("Context changed");
   return listWorkOrderCreateGrants(context, userId);
+}
+
+// M11 — "Acessos por tela": o servidor calcula padrão do perfil, ajuste vigente e resultado; a tela só mostra e ajusta.
+export async function readUserScreenAccess(context: UsersApiContext, userId: string): Promise<UserScreenAccess> {
+  return parseScreenAccess(await apiData<unknown>(`/users/${encodeURIComponent(userId)}/screen-access`, context));
+}
+
+export async function setUserScreenGrant(context: UsersApiContext, userId: string, screenId: string,
+  effect: "allow" | "deny", reason: string, expiresAt: string | null): Promise<void> {
+  await apiRequest(`/users/${encodeURIComponent(userId)}/permission-grants`, {
+    ...context, method: "POST", body: { permission: `screen:${screenId}`, effect, reason, expiresAt },
+  });
+}
+
+export async function restoreUserScreenGrant(context: UsersApiContext, userId: string, grantId: string, reason: string): Promise<void> {
+  await apiRequest(`/users/${encodeURIComponent(userId)}/permission-grants/${encodeURIComponent(grantId)}`, {
+    ...context, method: "DELETE", body: { reason },
+  });
 }
 
 // B-LEG-M09-06d — POST /impound-late-entry-grants (perm late_entry:grant). Só a pessoa e o motivo: o dia é do servidor,

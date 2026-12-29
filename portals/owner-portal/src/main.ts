@@ -2,11 +2,14 @@ import "./styles.css";
 import {
   fetchDossier,
   lookupVehicle,
+  submitPayer,
   submitReleaseRequest,
   type DossierOutcome,
   type LookupOutcome,
   type OwnerDossier,
+  type OwnerPayerInput,
 } from "./api.js";
+import { BRAZILIAN_STATES, PAYER_FIELDS, payerFailureMessage, payerProblem } from "./payer-view-model.js";
 
 // Ω5P PR-16/17 — shell do owner-portal (PWA mobile-first, white-label, PT-BR). Fluxo: consulta (placa + documento do proprietário +
 // PoW) → dossiê detalhado minimizado (situação · veículo · débitos itemizados · prazos · exigências · fotos-
@@ -330,6 +333,7 @@ function renderDossier(dossier: OwnerDossier): void {
       requirementsCard(dossier.requirements),
       photosCard(dossier.photos),
       el("button", { class: "btn-primary", type: "button", onclick: () => renderReleaseForm() }, ["Solicitar liberação"]),
+      el("button", { class: "btn-secondary", type: "button", onclick: () => renderPayerForm() }, ["Informar quem vai pagar"]),
       el("button", { class: "btn-secondary", type: "button", onclick: () => renderConsulta() }, ["Nova consulta"]),
     ]),
   );
@@ -406,6 +410,94 @@ function renderReleaseConfirmation(): void {
       ]),
       el("button", { class: "btn-primary", type: "button", onclick: () => loadDossier() }, ["Voltar aos dados"]),
       el("button", { class: "btn-secondary", type: "button", onclick: () => renderConsulta() }, ["Nova consulta"]),
+    ]),
+  );
+}
+
+// ── QUEM VAI PAGAR (M08-09b) ─────────────────────────────────────────────────────────────────────────────────────
+function renderPayerForm(): void {
+  const session = ownerSession;
+  if (!root || !session) {
+    renderExpired();
+    return;
+  }
+  const controls = new Map<keyof OwnerPayerInput, HTMLInputElement | HTMLSelectElement>();
+  const fields = PAYER_FIELDS.flatMap((field) => {
+    const id = `payer-${field.name}`;
+    const control =
+      field.name === "state"
+        ? el("select", { class: "field-input", id, name: field.name }, [
+            el("option", { value: "" }, ["Escolha"]),
+            ...BRAZILIAN_STATES.map((uf) => el("option", { value: uf }, [uf])),
+          ])
+        : el("input", { class: "field-input", id, name: field.name, type: "text", maxLength: field.maxLength, inputMode: field.inputMode ?? "text" });
+    control.setAttribute("autocomplete", field.autocomplete);
+    controls.set(field.name, control);
+    return [el("label", { class: "field-label", htmlFor: id }, [field.label]), control];
+  });
+  const error = el("p", { class: "form-error", role: "alert" });
+  const submit = el("button", { class: "btn-primary", type: "submit" }, ["Salvar dados do pagador"]);
+  const form = el("form", { class: "card form", noValidate: true }, [
+    sectionTitle("Quem vai pagar"),
+    el("p", { class: "field-hint" }, ["Identificação e contato de quem paga os débitos deste veículo."]),
+    ...fields,
+    error,
+    submit,
+  ]);
+
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const payer = Object.fromEntries([...controls].map(([name, control]) => [name, control.value.trim()])) as unknown as OwnerPayerInput;
+    const problem = payerProblem(payer);
+    controls.forEach((control) => control.removeAttribute("aria-invalid"));
+    if (problem) {
+      error.textContent = problem.message;
+      controls.get(problem.field)?.setAttribute("aria-invalid", "true");
+      controls.get(problem.field)?.focus();
+      return;
+    }
+    error.textContent = "";
+    submit.disabled = true;
+    submit.textContent = "Enviando…";
+    let conflict = false;
+    void submitPayer(session, payer, () => { conflict = true; }).then((outcome) => {
+      // A pessoa saiu da tela ou refez a consulta: a resposta antiga não muda nada.
+      if (!form.isConnected || ownerSession !== session) return;
+      if (outcome.kind === "ok") {
+        renderPayerConfirmation();
+        return;
+      }
+      if (outcome.kind === "session_invalid") {
+        renderExpired();
+        return;
+      }
+      submit.disabled = false;
+      submit.textContent = "Salvar dados do pagador";
+      error.textContent = payerFailureMessage(conflict ? "conflict" : outcome.kind, navigator.onLine !== false);
+    });
+  });
+
+  root.replaceChildren(
+    header(),
+    el("main", { class: "screen" }, [
+      form,
+      el("button", { class: "btn-secondary", type: "button", onclick: () => loadDossier() }, ["Voltar aos dados"]),
+    ]),
+  );
+  window.scrollTo(0, 0);
+}
+
+function renderPayerConfirmation(): void {
+  if (!root) return;
+  root.replaceChildren(
+    header(),
+    el("main", { class: "screen" }, [
+      el("div", { class: "card message", role: "status" }, [
+        el("span", { class: "confirm-icon", ariaHidden: "true" }, ["✓"]),
+        el("h2", { class: "message-title" }, ["Dados do pagador salvos"]),
+        el("p", { class: "message-body" }, ["O pátio já tem a identificação e o contato de quem vai pagar."]),
+      ]),
+      el("button", { class: "btn-primary", type: "button", onclick: () => loadDossier() }, ["Voltar aos dados"]),
     ]),
   );
 }

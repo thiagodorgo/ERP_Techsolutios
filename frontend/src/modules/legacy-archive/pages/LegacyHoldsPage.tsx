@@ -1,14 +1,17 @@
 import { AlertTriangle, Archive, Car, CheckCircle2, Eye, HelpCircle, Hourglass, Inbox } from "lucide-react";
 import { useCallback, useMemo, useRef, useState } from "react";
+import { Link, useInRouterContext } from "react-router-dom";
 
 import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../components/patterns";
 import { Alert, Button, ErrorState, Modal, Skeleton } from "../../../components/ui";
 import { resolveFrontendRoles } from "../../auth/auth.adapter";
+import { ApiError } from "../../../services/api/client";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
+import { ReactivationDialog } from "../components/ReactivationDialog";
 import { LegacyArchiveDetail } from "../components/LegacyArchiveDetail";
 import { LegacyHoldsTable, type LegacyHoldDecision } from "../components/LegacyHoldsTable";
-import { legacyHoldIssueLabel } from "../legacy-archive.labels";
+import { legacyHoldIssueLabel, legacyHoldRefusal } from "../legacy-archive.labels";
 import { getLegacyArchiveRecord, resolveLegacyImportIssue, type LegacyArchiveRecordLookup } from "../legacy-archive.service";
 import type { LegacyHoldsFilter, LegacyImportIssue, LegacyImportIssueSummary } from "../legacy-archive.types";
 import { legacyScreenOfSource } from "../legacy-archive.types";
@@ -45,6 +48,12 @@ export function LegacyHoldsPage() {
   const canReconcile = permissions.includes("payouts:reconcile") && !roles?.includes("Super Admin");
   const canResolve = (issue: LegacyImportIssue) =>
     canResolveHolds && (issue.issueCode !== "M05_E02" || canReconcile);
+  // M11-09b — contas antigas: as mesmas chaves da rota e só o administrador da empresa. O servidor decide de novo.
+  const canSeeAccounts = session?.user.backendRoles?.includes("tenant_admin") === true
+    && permissions.includes("legacy_import:read") && permissions.includes("legacy_import:read_holds");
+  const canSeeAudit = permissions.includes("audit.read") || permissions.includes("audit:read");
+  const inRouter = useInRouterContext();
+  const [accountsOpen, setAccountsOpen] = useState(false);
   const [activeIssueCode, setActiveIssueCode] = useState<string | null>(null);
   const holdsFilter = useMemo<LegacyHoldsFilter>(() => (activeIssueCode ? { issueCode: activeIssueCode } : {}), [activeIssueCode]);
   const { data, loading, refresh, context } = useLegacyHolds(holdsFilter);
@@ -111,8 +120,8 @@ export function LegacyHoldsPage() {
       setNote("");
       setExpandedId(null);
       await refresh();
-    } catch {
-      setMessage("Não foi possível registrar a decisão. Recarregue e tente novamente.");
+    } catch (failure) {
+      setMessage(legacyHoldRefusal(failure instanceof ApiError ? failure.reason : undefined));
     } finally {
       setBusy(false);
     }
@@ -135,7 +144,8 @@ export function LegacyHoldsPage() {
 
   return (
     <section className="page-stack">
-      <PageHeader kicker="MIGRAÇÃO" title="Área de espera" subtitle="Itens da migração que esperam uma decisão: nada é descartado, e cada decisão leva um motivo." />
+      <PageHeader kicker="MIGRAÇÃO" title="Área de espera" subtitle="Itens da migração que esperam uma decisão: nada é descartado, e cada decisão leva um motivo."
+        actions={canSeeAccounts ? <button type="button" className="pat-btn" onClick={() => setAccountsOpen(true)}>Contas antigas</button> : undefined} />
 
       {stale ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
 
@@ -230,6 +240,9 @@ export function LegacyHoldsPage() {
               onDecide={onDecide}
               onOpenArchive={(issue) => void openArchive(issue)}
               canOpenArchive={canOpenArchive}
+              renderAudit={canSeeAudit && inRouter ? (issue) => (issue.resolvedBy
+                ? <Link className="pat-link" to={`/audit?actorId=${encodeURIComponent(issue.resolvedBy)}`}>Ver o histórico de quem decidiu</Link>
+                : "Sem autor registrado") : undefined}
             />
           )}
         </>
@@ -245,6 +258,10 @@ export function LegacyHoldsPage() {
             <Button type="button" onClick={() => void submit()} disabled={busy || !note.trim()}>{busy ? "Registrando…" : "Registrar decisão"}</Button>
           </div>
         </Modal>
+      ) : null}
+
+      {accountsOpen && canSeeAccounts && session ? (
+        <ReactivationDialog context={context} actorId={session.user.id} canApprove={canResolveHolds} onClose={() => setAccountsOpen(false)} />
       ) : null}
 
       {archive ? (

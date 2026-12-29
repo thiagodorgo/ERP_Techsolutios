@@ -1,4 +1,4 @@
-import { Badge } from "../../../components/ui";
+import { StatusPill } from "../../../components/patterns";
 import type { NotificationStatus } from "../notification.types";
 
 const labels: Record<NotificationStatus, string> = {
@@ -7,12 +7,13 @@ const labels: Record<NotificationStatus, string> = {
   archived: "Arquivada",
 };
 
-const tones: Record<NotificationStatus, "pending" | "success" | "default"> = {
-  unread: "pending",
-  read: "success",
-  archived: "default",
+const tones: Record<NotificationStatus, readonly [string, string]> = {
+  unread: ["var(--tela-info-fundo)", "var(--tela-info)"],
+  read: ["var(--tela-ok-fundo)", "var(--tela-ok)"],
+  archived: ["var(--tela-neutro-fundo)", "var(--ps-texto-mudo)"],
 };
 
 export function NotificationStatusBadge({ status }: { status: NotificationStatus }) {
-  return <Badge tone={tones[status]}>{labels[status]}</Badge>;
+  const [bg, fg] = tones[status];
+  return <StatusPill sm label={labels[status]} bg={bg} fg={fg} />;
 }

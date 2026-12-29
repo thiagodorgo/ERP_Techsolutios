@@ -362,3 +362,20 @@ test("seleção de organização: estados do padrão, sem cartão nem gráfico, 
   assert.equal(antiga.state("stale").length, 1, "5xx mantém a organização da sessão com o aviso");
   await antiga.fechar();
 });
+
+test("notificações: uma fileira de abas (assunto); a situação filtra, aparece acima da lista e sai com um clique", async () => {
+  const tela = await montar("inbox");
+  assert.equal(tela.byClass("ui-tabs").length, 0);
+  assert.equal(tela.byClass("pat-os-tabs").length, 1);
+  assert.equal(tela.byClass("pat-btn--primary").length, 1);
+  const select = tela.all((el) => el.localName === "select")[0]!;
+  const mudar = propsOf(select).onChange as (e: unknown) => void;
+  const { act } = await import("react");
+  await act(async () => { mudar({ target: { value: "read" } }); });
+  await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  assert.equal(tela.pedidos.some((p) => p.includes("status=read")), true);
+  assert.match(tela.texto(), /Filtro: Situação: Lidas/);
+  await tela.clicar(tela.all((el) => el.getAttribute("aria-label") === "Limpar situação")[0]!);
+  assert.doesNotMatch(tela.texto(), /Filtro: Situação/);
+  await tela.fechar();
+});

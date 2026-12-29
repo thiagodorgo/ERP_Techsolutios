@@ -243,6 +243,17 @@ export type AuctionLotRow = {
   readonly withdrawReason: string | null;
 };
 
+// Um resultado registrado pela tela do leilão (POST /auction-events/:eventId/results).
+export type EventLotResultInput = {
+  readonly lotId: string;
+  readonly roundNumber: number;
+  readonly outcome: AuctionOutcome;
+  readonly winnerRef?: string;
+  readonly soldAmount?: string;
+  readonly saleNoteReference?: string;
+  readonly clientActionId: string;
+};
+
 // Resumo do servidor (GET /auction-events/summary). Espelha AuctionEventSummary; null em qualquer número = "—".
 export type AuctionEventSummary = {
   readonly today: string;

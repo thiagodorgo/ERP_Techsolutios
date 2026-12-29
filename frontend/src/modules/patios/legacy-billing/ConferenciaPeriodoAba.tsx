@@ -37,7 +37,7 @@ const FILTER_LABEL: Readonly<Record<LegacyCheckStatus, string>> = {
   pending: "Aguardando conferência",
   divergent: "Divergentes",
   confirmed: "Conferidos",
-  promoted: "Promovidos: aguardando decisão",
+  promoted: "Do arquivo antigo",
 };
 
 const toolbar: CSSProperties = { display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "var(--space-12)" };
@@ -66,7 +66,7 @@ const yardKey = (slice: Pick<LegacyQueueYard, "yardId">) => slice.yardId ?? "sem
 function statusPill(row: LegacyQueueRow) {
   if (row.status === "confirmed") return <StatusPill label={row.billedThrough ? `Até ${formatDay(row.billedThrough)}` : "Nada cobrado"} bg={OK.bg} fg={OK.fg} sm />;
   if (row.status === "divergent") return <StatusPill label="Divergente" bg={DANGER.bg} fg={DANGER.fg} sm />;
-  if (row.status === "promoted") return <StatusPill label="Aguarda decisão" bg={INFO.bg} fg={INFO.fg} sm />;
+  if (row.status === "promoted") return <StatusPill label="Arquivo antigo" bg={INFO.bg} fg={INFO.fg} sm />;
   return <StatusPill label="Aguardando" bg={WARN.bg} fg={WARN.fg} sm />;
 }
 
@@ -168,12 +168,12 @@ function ConferenciaPeriodoFila() {
       color: WARN.fg,
       ariaLabel: `${slice.yardName ?? "Sem pátio"}: ${plural(slice.pending, "veículo aguardando", "veículos aguardando")}. Filtrar a lista`,
     }));
-  const cards = [
+  const cards = ([
     { key: "pending", icon: Hourglass, tone: WARN, hint: "a saída está bloqueada" },
     { key: "divergent", icon: AlertTriangle, tone: DANGER, hint: "falta acertar com o financeiro" },
     { key: "confirmed", icon: CheckCircle2, tone: OK, hint: "a conferência não bloqueia a saída" },
     { key: "promoted", icon: ClipboardCheck, tone: INFO, hint: "vieram do arquivo antigo" },
-  ] as const;
+  ] as const).filter((card) => card.key !== "promoted" || summary.promoted > 0);
   const listed = rows === "ready" ? data.items : [];
   const start = data.total === 0 ? 0 : data.offset + 1;
   const end = Math.min(data.offset + listed.length, data.total);
@@ -195,7 +195,7 @@ function ConferenciaPeriodoFila() {
 
       {stale ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} /> : null}
 
-      <div className="pat-kpi-row pat-kpi-row--4" aria-busy={hasData ? undefined : true}>
+      <div className={`pat-kpi-row pat-kpi-row--${cards.length}`} aria-busy={hasData ? undefined : true}>
         {hasData
           ? cards.map((card) => (
               <KpiStatCard
@@ -378,7 +378,7 @@ function ConferenciaDetalhe({
             <div className="pat-ab-detail-col">
               <h3 style={detailTitle}>O que o ERP vai cobrar</h3>
               {promoted ? (
-                <p style={muted}>As diárias seguem como estão. Este veículo veio do arquivo antigo e ainda aguarda a decisão sobre a conferência.</p>
+                <p style={muted}>As diárias seguem como estão. Este veículo veio do arquivo antigo e a conferência dele ainda não está liberada.</p>
               ) : row.status === "confirmed" ? (
                 <div style={{ fontSize: "var(--text-sm)" }}>
                   {/* A parada é a do registro atual, não a de uma resposta em edição. */}

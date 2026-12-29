@@ -20,6 +20,7 @@ import { NotificationsPage } from "./modules/notifications/pages/NotificationsPa
 import { QrLabelResolvePage } from "./modules/patios/processes/qr-label/QrLabelResolvePage";
 import { TenantSettingsPage } from "./modules/settings/pages/TenantSettingsPage";
 import { AccountLinkPage } from "./pages/AccountLinkPage";
+import { SharedQuotePage } from "./pages/SharedQuotePage";
 import { ChangePasswordPage } from "./pages/ChangePasswordPage";
 import { ContextSelectionPage } from "./pages/ContextSelectionPage";
 import { DashboardPage } from "./pages/DashboardPage";
@@ -333,6 +334,8 @@ export function App() {
           <Route path="/accept-invitation" element={<AccountLinkPage kind="invitation" />} />
           <Route path="/reset-password" element={<AccountLinkPage kind="recovery" />} />
           <Route path="/confirm-email-change" element={<AccountLinkPage kind="email-change" />} />
+          {/* Página pública do fornecedor, aberta pelo link da cotação: sem sessão e fora do shell. */}
+          <Route path="/cotacao" element={<SharedQuotePage />} />
           <Route path="/select-context" element={<ContextSelectionPage />} />
           <Route element={<PlatformLayout />}>
             <Route path="/platform/minhas-configuracoes" element={<PlatformAccountSettingsPage scope="platform" />} />

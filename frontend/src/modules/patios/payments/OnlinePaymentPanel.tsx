@@ -1,4 +1,4 @@
-import { Check, Clipboard, ExternalLink, RefreshCw } from "lucide-react";
+import { Check, Clipboard, ExternalLink, RefreshCw, Search } from "lucide-react";
 import { useState, type CSSProperties, type ReactNode } from "react";
 
 import { Alert, Badge, Button, Card, Skeleton } from "../../../components/ui";
@@ -8,10 +8,18 @@ import { impoundPaymentHeldReasonLabel, impoundPaymentStatusLabel } from "./impo
 import { formatCents } from "./impound-payments.format";
 import { OnlinePaymentActions } from "./OnlinePaymentActions";
 import type { ImpoundPayment, ImpoundPaymentReadError, ImpoundPaymentStatus } from "./impound-payments.types";
-import { useImpoundPayment } from "./useImpoundPayment";
+import { useImpoundPayment, type PaymentRequery } from "./useImpoundPayment";
 
 export const NO_CHARGE_NOTICE = "Nenhuma cobrança on-line foi encontrada para este processo.";
 export const PENDING_NO_CODE_NOTICE = "Cobrança registrada. O código PIX ainda não está disponível.";
+
+// Situações em que o dinheiro pode ter chegado sem o sistema saber: só nelas vale perguntar ao banco.
+const CONSULTABLE: readonly ImpoundPaymentStatus[] = ["pending", "cancel_requested", "cancelled", "expired", "unknown"];
+export const REQUERY_NOTICE = {
+  confirmed: { title: "Pagamento confirmado", tone: "info", message: "O pagamento foi confirmado e a situação do veículo foi relida." },
+  pending_reconciliation: { title: "Pagamento ainda pendente", tone: "info", message: "O banco ainda não confirmou o pagamento. Consulte de novo em alguns minutos." },
+  unavailable: { title: "Consulta indisponível", tone: "warning", message: "Não foi possível consultar o pagamento agora. Nada foi alterado." },
+} as const;
 
 const detailGrid: CSSProperties = {
   display: "grid",
@@ -119,7 +127,11 @@ export function OnlinePaymentView({
   error,
   reload,
   actions = null,
+  requery,
+  onConsult,
 }: {
+  readonly requery?: PaymentRequery;
+  readonly onConsult?: () => void;
   readonly payment: ImpoundPayment | null;
   readonly history: readonly ImpoundPayment[];
   readonly loading: boolean;
@@ -133,9 +145,16 @@ export function OnlinePaymentView({
     <Card
       title="Pagamento on-line"
       action={
-        <Button type="button" variant="secondary" size="sm" style={{ minHeight: 44 }} onClick={() => void reload()} disabled={loading} aria-label="Atualizar situação do pagamento on-line">
-          <RefreshCw size={15} aria-hidden /> {loading && loaded ? "Atualizando…" : "Atualizar situação"}
-        </Button>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          {onConsult && payment && CONSULTABLE.includes(payment.status) ? (
+            <Button type="button" size="sm" style={{ minHeight: 44 }} onClick={onConsult} disabled={requery?.busy || loading}>
+              <Search size={15} aria-hidden /> {requery?.busy ? "Consultando…" : "Consultar pagamento"}
+            </Button>
+          ) : null}
+          <Button type="button" variant="secondary" size="sm" style={{ minHeight: 44 }} onClick={() => void reload()} disabled={loading} aria-label="Atualizar situação do pagamento on-line">
+            <RefreshCw size={15} aria-hidden /> {loading && loaded ? "Atualizando…" : "Atualizar situação"}
+          </Button>
+        </div>
       }
     >
       {loading && !loaded ? <Skeleton lines={4} /> : null}
@@ -147,6 +166,11 @@ export function OnlinePaymentView({
               Tentar de novo
             </Button>
           ) : null}
+        </Alert>
+      ) : null}
+      {requery?.outcome ? (
+        <Alert title={REQUERY_NOTICE[requery.outcome].title} tone={REQUERY_NOTICE[requery.outcome].tone}>
+          {REQUERY_NOTICE[requery.outcome].message}
         </Alert>
       ) : null}
       {showNoChargeNotice ? (
@@ -172,10 +196,15 @@ export function OnlinePaymentView({
   );
 }
 
-export function OnlinePaymentPanel({ processId }: { readonly processId: string }) {
+export function OnlinePaymentPanel({ processId, onConfirmed }: { readonly processId: string; readonly onConfirmed?: () => void }) {
   const view = useImpoundPayment(processId, true);
   const { can } = usePermissions();
   const screen = can("screen:impound_online_payment");
+  const allowed = screen && can("impound_payments:requery");
+  const consultInHeader = allowed && view.payment !== null && CONSULTABLE.includes(view.payment.status);
+  async function consultAndRefresh(): Promise<void> {
+    if ((await view.consult()) === "confirmed") onConfirmed?.();
+  }
   // Só com a leitura boa em mãos: sem saber se há cobrança, não se oferece gerar outra.
   const actions = view.loaded && !view.error ? (
     <OnlinePaymentActions
@@ -185,11 +214,11 @@ export function OnlinePaymentPanel({ processId }: { readonly processId: string }
       payment={view.payment}
       history={view.history}
       canCreate={screen && can("charging:online_payment")}
-      canRequery={screen && can("impound_payments:requery")}
+      canRequery={allowed && !consultInHeader}
       onChanged={view.reload}
     />
   ) : null;
-  return <OnlinePaymentView {...view} actions={actions} />;
+  return <OnlinePaymentView {...view} actions={actions} onConsult={consultInHeader ? () => void consultAndRefresh() : undefined} />;
 }
 
 export default OnlinePaymentPanel;

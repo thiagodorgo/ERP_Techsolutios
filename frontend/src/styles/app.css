@@ -2526,88 +2526,18 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
   line-height: 1;
 }
 
-.notifications-page .ui-tabs {
-  justify-content: flex-start;
-}
-
-.notification-page-actions,
-.notification-card__badges,
-.notification-card footer {
-  display: flex;
-  align-items: center;
-  gap: var(--space-8);
-  flex-wrap: wrap;
-}
-
-.notification-category-filter {
-  display: flex;
-  align-items: center;
-  gap: var(--space-6);
-  flex-wrap: wrap;
-}
-
-.notification-summary {
-  display: flex;
-  align-items: center;
-  gap: var(--space-12);
-}
-
-.notification-summary svg {
-  color: var(--color-core-primary);
-}
-
-.notification-summary strong,
-.notification-summary span {
-  display: block;
-}
-
-.notification-summary span {
-  margin-top: var(--space-4);
-  color: var(--text-secondary);
-  font-size: var(--text-sm);
-}
-
-.notification-list {
-  display: grid;
-  gap: var(--space-12);
-}
-
-.notification-card {
-  display: grid;
-  gap: var(--space-12);
-  border-left: 4px solid transparent;
-}
-
-.notification-card.is-unread {
-  border-left-color: var(--color-core-primary);
-  padding-left: var(--space-12);
-}
-
-.notification-card header {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--space-16);
-  align-items: flex-start;
-}
-
-.notification-card h2 {
-  margin: var(--space-8) 0 0;
-  font-size: var(--text-lg);
-  letter-spacing: 0;
-}
-
-.notification-card p {
-  margin: 0;
-  color: var(--text-secondary);
-  line-height: 1.5;
-}
-
-.notification-card time {
-  white-space: nowrap;
-  color: var(--text-muted);
-  font-size: var(--text-sm);
-  font-weight: 700;
-}
+/* Notificações no padrão das listas (lista-modelo: Ordens de Serviço). */
+.notificacoes-lista { background: var(--surface-panel); border: 1px solid var(--tela-fio); border-radius: 14px; overflow: hidden; margin-bottom: 14px; }
+.notificacoes-lista .pat-os-toolbar { flex-wrap: wrap; }
+.notificacoes-lista .pat-ab-row > td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.notificacoes-bloco { background: var(--surface-panel); border: 1px solid var(--tela-fio); border-radius: 14px; padding: 12px 18px; margin-bottom: 14px; }
+.notificacoes-bloco__titulo { margin: 0; font-size: 14.5px; font-weight: 800; }
+.notificacoes-bloco .ui-proportion-bars { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 2px 16px; }
+.notificacoes-bloco .ui-proportion-bars__value { min-width: 24px; }
+.notificacoes-situacao { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: var(--tela-texto-3); }
+.notificacoes-situacao select { padding: 6px 10px; border: 1px solid var(--tela-fio); border-radius: 9px; background: var(--surface-panel); color: var(--tela-texto-2); font: inherit; }
+.notificacoes-vazio { margin: 0; padding: 18px; text-align: center; font-size: 12.5px; color: var(--tela-texto-3); }
+.notificacoes-vazio strong { display: block; color: var(--tela-texto); }
 
 @media (max-width: 1024px) {
   .dashboard-grid,
@@ -2682,14 +2612,9 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
 
   .page-heading--row,
   .erp-work-order-header,
-  .erp-sticky-action-bar,
-  .notification-card header {
+  .erp-sticky-action-bar {
     align-items: stretch;
     flex-direction: column;
-  }
-
-  .notification-page-actions {
-    display: grid;
   }
 
   .context-grid,
@@ -6217,13 +6142,15 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
 .opmap-page {
   display: flex;
   flex-direction: column;
-  height: 100%;
+  /* A margem negativa anula o respiro do cartão nos quatro lados: a altura soma os dois que ela anula, senão sobra
+     uma faixa vazia sob a legenda. */
+  height: calc(100% + var(--space-24) * 2);
   min-height: 0;
   margin: calc(var(--space-24) * -1);
 }
 
 @media (max-width: 860px) {
-  .opmap-page { margin: calc(var(--space-16) * -1); }
+  .opmap-page { margin: calc(var(--space-16) * -1); height: calc(100% + var(--space-16) * 2); }
 }
 
 .opmap-stage__map {
@@ -7250,35 +7177,30 @@ button.opmap-os--atd {
 
 /* ── Overlay de estado vazio (empties honestos sobre o mapa no default Brasil) ── */
 .opmap-empty-overlay {
+  /* Área livre do mapa: desconta o painel da direita (348 + 2 × 12) e a legenda. Sem moldura: o cartão já é o estado. */
   position: absolute;
-  left: 50%;
-  top: 38%;
-  transform: translate(-50%, -50%);
+  top: 12px;
+  left: 12px;
+  right: 372px;
+  bottom: 38px;
   z-index: 600;
   display: flex;
-  flex-direction: column;
-  gap: 8px;
   align-items: center;
-  max-width: 440px;
-  padding: 16px;
-  border: 1px solid rgb(148 163 184 / 18%);
-  border-radius: 12px;
-  background: rgb(13 21 38 / 82%);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
-  color: #e2e8f0;
-  text-align: center;
+  justify-content: center;
+  pointer-events: none;
 }
 
-.opmap-empty-overlay p {
-  margin: 0;
-  color: #94a3b8;
-  font-size: 12px;
+.opmap-empty-overlay > * {
+  pointer-events: auto;
+  max-width: 440px;
+  max-height: 100%;
+  overflow: auto;
 }
 
 /* ── Responsividade: o stack encolhe; no mobile os painéis empilham abaixo do mapa ── */
 @media (max-width: 1100px) {
   .opmap-stack { width: 300px; }
+  .opmap-empty-overlay { right: 324px; }
   .opmap-chips { right: 330px; }
   .opmap-savenote { right: 328px; }
   .opmap-detail { right: 324px; }
@@ -7307,6 +7229,8 @@ button.opmap-os--atd {
   .opmap-savenote { right: 12px; }
   .opmap-detail { right: 12px; }
   .opmap-legend { position: static; }
+  /* Painéis abaixo do mapa: o estado vazio fica só sobre o mapa (a altura dele é 52vh). */
+  .opmap-empty-overlay { right: 12px; bottom: auto; height: calc(52vh - 24px); }
 }
 
 
@@ -8307,6 +8231,8 @@ a.pat-mini--ocupada:focus-visible { outline: 2px solid var(--tela-info); outline
    empilham pela LARGURA DO CONTÊINER em tela estreita (o mesmo recurso da aparência A: auto-fit com mínimo legível),
    em vez de espremer colunas de ~70 px no celular. Sem a fonte reduzida do --6 do Financeiro. */
 .pat-kpi-row.pat-kpi-row--patios { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.pat-kpi-row--patios .pat-kpi { display: flex; flex-direction: column; justify-content: flex-start; }
+.pat-kpi-row--patios .pat-kpi__head { align-self: stretch; }
 /* ═══ Biblioteca (COMPONENT_LIBRARY.md) — hover das abas e gráficos acionáveis: BalanceBridge, ReconcileDonut, DayBars, ColumnBars ═══ */
 .financeiro-b .pat-os-tab, .financeiro-c .pat-os-tab { transition: color .15s ease, background-color .15s ease; }
 .financeiro-b .pat-os-tab:hover:not(.pat-os-tab--active), .financeiro-c .pat-os-tab:hover:not(.pat-os-tab--active) { color: var(--text-strong); background: var(--tela-realce); }
@@ -10350,6 +10276,15 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 [data-screen="payouts"] .ui-column-bars__bar { width: 18%; max-width: 20px; }
 [data-screen="payouts"] .process-report-table > .pat-ab-table { min-width: 1060px; }
 
+/* B-MAPA-AWS F7 — sugestões de endereço (components/patterns/AddressSuggestInput). */
+.address-suggest { display: grid; gap: var(--space-4); }
+.address-suggest__list { margin: 0; padding: var(--space-4); list-style: none; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); max-height: 230px; overflow-y: auto; }
+.address-suggest__list[hidden] { display: none; }
+.address-suggest__option { min-height: 44px; display: flex; align-items: center; padding: 0 var(--space-8); border-radius: var(--radius-sm); cursor: pointer; }
+.address-suggest__option:hover, .address-suggest__option[aria-selected="true"] { background: var(--color-primary); color: var(--tela-sobre-cor); }
+.address-suggest__note { font-size: var(--text-xs); color: var(--text-secondary); }
+.address-suggest__note:empty { display: none; }
+
 /* M12-01d — janela de cidade em paisagem: campos lado a lado e o botão à vista em 924x540. */
 .ui-modal--lg:has(> .ui-modal__body > .cidade-janela) { width: min(760px, 96vw); }
 .cidade-janela__campos { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-12); align-items: start; }
@@ -10372,3 +10307,52 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .reactivation-yards { display: flex; flex-wrap: wrap; gap: 4px 20px; }
 .reactivation-reason, .online-payment-field { display: grid; gap: 4px; }
 .reactivation-submit { justify-content: space-between; flex-wrap: wrap; padding: 8px 0 4px; scroll-margin-bottom: 16px; }
+
+/* M11 — "Acessos por tela": janela em paisagem; indicadores que filtram, lista com rolagem própria e ação na linha aberta. */
+.acessos-tela { display: grid; gap: var(--space-8); }
+.acessos-tela__indicadores { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-8); }
+.acessos-tela__indicadores .pat-kpi { padding: var(--space-8); }
+.acessos-tela__indicadores .pat-kpi__value { font-size: var(--text-xl); }
+.acessos-tela__filtros { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-12); }
+.acessos-tela__lista { max-height: 44vh; overflow: auto; border: 1px solid var(--border-subtle); border-radius: var(--radius-8); }
+.acessos-tela__lista .pat-ab-table > thead th { position: sticky; top: 0; z-index: 1; background: var(--surface-panel); }
+.acessos-tela__lista .pat-ab-row > td { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acessos-tela__detalhe { display: grid; gap: var(--space-8); padding: var(--space-8); }
+.acessos-tela__form, .acessos-tela__confirmar { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-8); }
+.acessos-tela__confirmar > p { flex: 1 1 100%; }
+.acessos-tela__form > :first-child { flex: 1 1 320px; }
+.acessos-tela__form input[type="text"], .acessos-tela__form > :first-child input { width: 100%; }
+.acessos-tela__erro { color: var(--tela-perigo); }
+.acessos-tela__salvo { color: var(--ps-ok); }
+.acessos-tela__vazio { padding: var(--space-12); text-align: center; color: var(--text-secondary); }
+
+/* M11-09b — contas antigas para reativar: fila em cima, ficha na linha aberta; as permissões rolam na própria caixa. */
+.contas-antigas { display: grid; gap: var(--space-8); }
+.contas-antigas__lista { max-height: 72vh; overflow: auto; }
+.contas-antigas__lista .pat-ab-row > td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.contas-antigas__aviso { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-12); color: var(--ps-ok); }
+.contas-antigas__decisao { display: grid; gap: var(--space-8); }
+.contas-antigas__cabecalho, .contas-antigas__confirmar { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-8); }
+.contas-antigas__cabecalho { align-items: center; }
+.contas-antigas__confirmar > p { flex: 1 1 100%; }
+.contas-antigas__permissoes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4) var(--space-24); list-style: none; margin: 0; padding: var(--space-8); max-height: 22vh; overflow: auto; border: 1px solid var(--border-subtle); border-radius: var(--radius-8); }
+.contas-antigas__permissoes li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-4); border-bottom: 1px solid var(--border-subtle); }
+.contas-antigas__permissoes li > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.contas-antigas__patios { display: flex; flex-wrap: wrap; gap: var(--space-12); border: 0; margin: 0; padding: 0; }
+.contas-antigas__erro { color: var(--tela-perigo); }
+.contas-antigas__vazio { text-align: center; color: var(--text-secondary); }
+@media (max-width: 900px) { .contas-antigas__permissoes { grid-template-columns: 1fr; } }
+
+/* GRV F3 — atalho da conferência de tarifas na tela de cobrança da plataforma. */
+.cobranca-atalhos { display: flex; justify-content: flex-end; }
+
+/* P-COTACAO-PAGINA-DO-FORNECEDOR — folha pública da cotação: uma coluna centrada, que também serve de impresso. */
+.cotacao-publica { min-height: 100vh; padding: var(--space-24) var(--space-12); background: var(--surface-panel-muted); }
+.cotacao-publica__folha { max-width: 760px; margin: 0 auto; display: grid; gap: var(--space-12); padding: var(--space-24); background: var(--surface-panel); border: 1px solid var(--border-subtle); border-radius: var(--radius-8); }
+.cotacao-publica__topo { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-12); flex-wrap: wrap; }
+.cotacao-publica__topo h1 { margin: 0; font-size: var(--text-xl); color: var(--text-strong); }
+.cotacao-publica__topo p { margin: 0; }
+.cotacao-publica__kicker, .cotacao-publica__aviso { color: var(--text-secondary); font-size: var(--text-sm); margin: 0; }
+.cotacao-publica__rolagem { overflow-x: auto; }
+.cotacao-publica__total { margin: 0; text-align: right; font-size: var(--text-md); }
+@media print { .cotacao-publica { padding: 0; background: none; } .cotacao-publica__folha { border: 0; } .cotacao-publica__imprimir, .cotacao-publica__aviso { display: none; } }
