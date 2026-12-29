@@ -186,17 +186,21 @@ function readTollTotal(summaryValue: unknown): { amount: number; currency: strin
 
 function readGeometry(value: unknown): readonly LocationPoint[] {
   if (!Array.isArray(value)) return [];
-  return value.flatMap((point) => {
+  const geometry: LocationPoint[] = [];
+  for (const point of value) {
     if (!Array.isArray(point) || point.length < 2) return [];
-    const longitude = Number(point[0]);
-    const latitude = Number(point[1]);
-    return Number.isFinite(longitude) && Number.isFinite(latitude) ? [[longitude, latitude] as const] : [];
-  });
+    const [longitude, latitude] = point;
+    if (
+      typeof longitude !== "number" || !Number.isFinite(longitude) || Math.abs(longitude) > 180 ||
+      typeof latitude !== "number" || !Number.isFinite(latitude) || Math.abs(latitude) > 90
+    ) return [];
+    geometry.push([longitude, latitude]);
+  }
+  return geometry;
 }
 
 function readFinite(value: unknown): number | undefined {
-  const number = Number(value);
-  return Number.isFinite(number) && number >= 0 ? number : undefined;
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
 function asRecord(value: unknown): Record<string, unknown> {

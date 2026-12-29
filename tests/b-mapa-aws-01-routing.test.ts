@@ -178,6 +178,35 @@ test("T-R05 teto batido → 0 fetch, daily_cap; Redis fora → 0 fetch", async (
   }
 });
 
+test("T-R04 resposta de rota inválida usa linha reta sem ETA", async (t) => {
+  const cases = {
+    "duração booleana": { duration: false, line: [[-46.63, -23.55], [-46.7, -23.6]] },
+    "vértice malformado": { duration: 120, line: [[-46.63, -23.55], ["inválido", -23.57], [-46.7, -23.6]] },
+    "coordenada fora dos limites": { duration: 120, line: [[-46.63, -23.55], [-46.7, -91]] },
+  };
+  for (const [name, fixture] of Object.entries(cases)) {
+    await t.test(name, async () => {
+      const client = new AmazonLocationClient({
+        region: "sa-east-1",
+        serverKey: "synthetic-test-key",
+        fetchImpl: async () => Response.json({
+          Routes: [{
+            Summary: { Distance: 8_000, Duration: fixture.duration },
+            Legs: [{ Geometry: { LineString: fixture.line } }],
+          }],
+        }),
+      });
+      const { redis, service } = makeService({ client });
+
+      const result = await service.getForWorkOrder(actor(), WO);
+      assert.equal(result.mode, "straight-line");
+      assert.equal(result.reason, "upstream_error");
+      assert.equal("durationSeconds" in result, false);
+      assert.equal(redis.calls.some(([command]) => command === "SET"), false);
+    });
+  }
+});
+
 test("T-R06 rota da OS preserva todos os trechos e o resumo da rota", async () => {
   const start = [-46.63, -23.55] as const;
   const pickup = [-46.7, -23.6] as const;
