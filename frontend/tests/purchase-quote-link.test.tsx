@@ -62,7 +62,7 @@ test("gera, mostra só o link recém-emitido, revoga e relê a situação", asyn
   assert.ok(view.screen().includes("Nenhum link enviado"));
   assert.equal(view.button("Copiar link"), undefined);
   await view.click("Gerar link");
-  assert.ok(view.screen().includes("/api/v1/purchase-quotes/shared/codigo-ficticio"), view.screen());
+  assert.ok(view.screen().includes("/cotacao#t=codigo-ficticio"), view.screen());
   assert.ok(view.screen().includes("Link ativo"));
   assert.ok(view.button("Copiar link"));
   await view.click("Revogar link");

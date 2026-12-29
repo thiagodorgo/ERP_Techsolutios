@@ -24,7 +24,7 @@ export async function getPurchaseQuote(context: PurchaseOrderContext, id: string
 /** O código do link só vem nesta resposta: não dá para ler de novo depois. */
 export async function issueQuoteLink(context: PurchaseOrderContext, id: string): Promise<string> {
   const { token } = unwrap<{ token: string }>(await apiRequest<unknown>(quotePath(id, "/share"), { ...context, method: "POST" }));
-  return `${window.location.origin}/api/v1/purchase-quotes/shared/${token}`;
+  return `${window.location.origin}/cotacao#t=${token}`;
 }
 
 export async function revokeQuoteLink(context: PurchaseOrderContext, id: string): Promise<void> {
