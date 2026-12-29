@@ -222,7 +222,7 @@ test("T-07A-07: catálogo, leitura, navegação e provisão das quatro telas fin
     for (const [role, permissions] of Object.entries(ROLE_PERMISSIONS)) {
       const hasRead = read.every((action) => permissions.includes(action));
       assert.equal(permissions.includes(key), hasRead, `${role}: ${key}`);
-      if (hasRead && role !== "platform_admin") roles.push(role);
+      if (hasRead) roles.push(role);
     }
     assert.deepEqual(grants.get(key), roles.sort(), key);
     for (const role of ["super_admin", "platform_admin", "tenant_admin"] as const) {
