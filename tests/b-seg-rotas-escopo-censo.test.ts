@@ -116,6 +116,11 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     "GET /api/v1/provider-assignments",
     "POST /api/v1/provider-assignments",
     "POST /api/v1/provider-assignments/end",
+    // Pedido de mudança da conta de pagamento: o alcance é relido na transação (tests/b-prov-f3b-change-requests-db.test.ts).
+    "GET /api/v1/provider-change-requests",
+    "POST /api/v1/provider-change-requests",
+    "POST /api/v1/provider-change-requests/:requestId/cancel",
+    "POST /api/v1/provider-change-requests/:requestId/confirm",
     // Y: tomada do chamado pelo motorista (B-LEG-M09-04c), no alcance efetivo lido na transação.
     "GET /api/v1/authority-removals/claims",
     "POST /api/v1/authority-removals/:callId/claim",

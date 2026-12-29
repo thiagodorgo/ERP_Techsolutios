@@ -314,6 +314,15 @@ sem criar permissão nova. Dentro do alcance, o servidor volta a autorizar o usu
 `users.read` E `work_orders:read`, também sem recorte de papel de campo, para funcionários. Falta de permissão em um
 bloco não é suprida pela marca e não altera nenhuma célula dos 9 papéis canônicos.
 
+Mudança da conta de pagamento de produção (`/api/v1/provider-change-requests`, B-PROVEDORES-POR-PATIO) — **sem permissão
+nova**. Ler exige `provider_connections:read`; pedir, confirmar e cancelar exigem `provider_connections:manage` ou a marca
+vigente de gestor do grupo da organização. Quem pediu nunca confirma o próprio pedido (`same_actor`), e outro usuário da
+organização, mesmo administrador, ainda não vale como segunda pessoa (`confirmer_not_independent`), porque um
+administrador pode criar contas na própria organização. A marca só a plataforma concede: o gestor confirma o pedido de
+outra pessoa ou aplica o próprio na criação, sempre com trilha e aviso. Permissão, marca e recorte de pátios são relidos
+no banco com o pedido travado. O auditor só lê. Quem tem recorte de pátios pede e cancela apenas pedidos de pátios dentro
+dele. Contrato em `API_CONTRACTS.md`, "Conexões de provedores".
+
 ## Notes
 - "limited-support" means support actions must be constrained, logged, and never silently exceed tenant-scoped support permissions.
 - Approval-related permissions should be refined together with APPROVAL_LIMITS.md.

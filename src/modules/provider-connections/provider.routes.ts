@@ -4,9 +4,10 @@ import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute, readRouteParam } from "../core-saas/routes/http.js";
 import { registerProviderAssignmentRoutes } from "./provider-assignments.routes.js";
+import { registerProviderChangeRequestRoutes } from "./provider-change-requests.routes.js";
 import { ProviderStore } from "./provider-store.js";
 
-async function execute(request: Request, response: Response, status: number, work: (store: ProviderStore) => Promise<unknown>) {
+async function execute(request: Request, response: Response, status: number | (() => number), work: (store: ProviderStore) => Promise<unknown>) {
   if (request.actor?.authType !== "jwt" || !request.tenantContext?.tenantId) {
     response.status(403).json({ error: "forbidden" });
     return;
@@ -15,7 +16,7 @@ async function execute(request: Request, response: Response, status: number, wor
   const { prisma } = await import("../../database/prisma.js");
   try {
     const result = await work(new ProviderStore(prisma, actor));
-    response.status(status).json(result);
+    response.status(typeof status === "number" ? status : status()).json(result);
   } catch (error) {
     if (error instanceof Error && "status" in error && typeof error.status === "number"
         && [403, 404, 409, 422, 503].includes(error.status) && /^[a-z_]+$/.test(error.message)) {
@@ -30,7 +31,9 @@ export function createProviderRouter() {
   const router = Router();
   router.use("/provider-connections", (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); }, tenantContextMiddleware, createPersistentRbacContextMiddleware());
   router.use("/provider-assignments", tenantContextMiddleware, createPersistentRbacContextMiddleware());
+  router.use("/provider-change-requests", (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); }, tenantContextMiddleware, createPersistentRbacContextMiddleware());
   registerProviderAssignmentRoutes(router, execute);
+  registerProviderChangeRequestRoutes(router, execute);
   router.get("/provider-connections", handleAsyncRoute(async (req, res) => {
     await execute(req, res, 200, store => store.list());
   }));

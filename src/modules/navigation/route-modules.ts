@@ -40,6 +40,7 @@ export const PLATAFORMA_API: readonly string[] = ["platform"];
 export const NUCLEO_API: readonly string[] = [
   "provider-connections",
   "provider-assignments",
+  "provider-change-requests",
   "health",
   "auth",
   "me",

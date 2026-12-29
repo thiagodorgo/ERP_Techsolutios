@@ -2853,6 +2853,48 @@
       "rotas": ["POST /api/v1/provider-assignments/end"],
       "falta": null,
       "motivo": "Encerra o vínculo vigente entre pátios e conexão de provedor, com motivo obrigatório; não cria cadastro nenhum."
+    },
+    "providerChangeRequest": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["operation", "connectionId", "yardIds", "credentialKind", "clientActionId", "reason"],
+      "conferidoEm": {
+        "arquivo": "src/modules/provider-connections/provider-connections.validators.ts",
+        "funcao": "parseProviderChange"
+      },
+      "tela": null,
+      "teste": "tests/b-prov-f3b-change-requests.test.ts",
+      "rotas": ["POST /api/v1/provider-change-requests"],
+      "falta": null,
+      "motivo": "Pedido de mudança sobre conexão e pátios que já existem, não cadastro: nasce completo ou é recusado, com a operação, o alvo dela, a ação do cliente e o motivo."
+    },
+    "providerChangeConfirmation": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["requestId", "stateHash", "reason"],
+      "conferidoEm": {
+        "arquivo": "src/modules/provider-connections/provider-change-requests.service.ts",
+        "funcao": "confirm"
+      },
+      "tela": null,
+      "teste": "tests/b-prov-f3b-change-requests.test.ts",
+      "rotas": ["POST /api/v1/provider-change-requests/:requestId/confirm"],
+      "falta": null,
+      "motivo": "Confirma um pedido pendente que já existe, por outra pessoa e com motivo; aplica a mudança na conexão ou no pátio existente e não cria cadastro."
+    },
+    "providerChangeCancellation": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["requestId", "reason"],
+      "conferidoEm": {
+        "arquivo": "src/modules/provider-connections/provider-change-requests.service.ts",
+        "funcao": "cancel"
+      },
+      "tela": null,
+      "teste": "tests/b-prov-f3b-change-requests.test.ts",
+      "rotas": ["POST /api/v1/provider-change-requests/:requestId/cancel"],
+      "falta": null,
+      "motivo": "Cancela um pedido pendente que já existe, com motivo obrigatório; não cria cadastro nenhum."
     }
   },
   "semCriterio": [
