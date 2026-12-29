@@ -123,13 +123,15 @@ if (!connectionString) {
       await admin.$executeRawUnsafe(
         `INSERT INTO work_order_financial_items
            (tenant_id, work_order_id, description, quantity, unit_amount, total_amount, currency, source, invoiced_at, deleted_at)
-         VALUES ($1::uuid, $2::uuid, $3, 1, $4, $4, 'BRL', 'manual', $5, $6)`,
+         VALUES ($1::uuid, $2::uuid, $3, 1, $4, $4, 'BRL', 'manual',
+                 CASE WHEN $5::boolean THEN CURRENT_TIMESTAMP END,
+                 CASE WHEN $6::boolean THEN CURRENT_TIMESTAMP END)`,
         tenantA,
         workOrderId,
         `Item ${total} ${extra}`,
         total,
-        extra === "stamped" ? "now()" : null,
-        extra === "deleted" ? "now()" : null,
+        extra === "stamped",
+        extra === "deleted",
       );
     };
     await seedItem(w1, 150.5, "");
