@@ -30,6 +30,7 @@ import {
 } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
 import { completarSegundoFator } from "./helpers/users-seg-desativado-sessao.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import { LEGACY_FIXED_ACCESS_PROFILES } from "../src/modules/core-saas/permissions/legacy-access.catalog.js";
 
 const connectionString = process.env.DATABASE_URL?.trim() ?? "";
@@ -127,7 +128,8 @@ async function pessoaCom(h: Harness, roleKey: string, chaves: readonly string[] 
   if (chaves === "catalogo") await concederCatalogo(h.admin, org.roleId, roleKey);
   else for (const key of chaves) await h.admin.rolePermission.create({ data: { role_id: org.roleId, permission_id: (await ensurePermission(h.admin, key)).id } });
   await h.admin.tenant.update({ where: { id: org.tenantId }, data: { modules: ["patios"] } });
-  const yard = await h.admin.yard.create({ data: { tenant_id: org.tenantId, name: "Pátio Página", address: "Endereço 1" } });
+  const branchId = await insertFilialSql(h.admin, org.tenantId);
+  const yard = await h.admin.yard.create({ data: { tenant_id: org.tenantId, branch_id: branchId, name: "Pátio Página", address: "Endereço 1" } });
   await h.admin.userAccessScope.create({
     data: { tenant_id: org.tenantId, user_id: org.userId, scope_type: "YARD", yard_id: yard.id, created_by: org.userId, updated_by: org.userId },
   });
@@ -241,7 +243,7 @@ if (!connectionString) {
       // A página funciona SÓ com o módulo de pátios ligado (mesmo princípio da CA-17).
       await h.admin.tenant.update({ where: { id: org.tenantId }, data: { modules: ["patios"] } });
       const yard = await h.admin.yard.create({
-        data: { tenant_id: org.tenantId, branch_id: await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(h.admin, org.tenantId), name: "Pátio Página", address: "Endereço 1" },
+        data: { tenant_id: org.tenantId, branch_id: await insertFilialSql(h.admin, org.tenantId), name: "Pátio Página", address: "Endereço 1" },
       });
       if (roleKey !== "tenant_admin") {
         await h.admin.userAccessScope.create({

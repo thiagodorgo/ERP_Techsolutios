@@ -24,9 +24,16 @@ test("T-F3-04/17: vínculo por ambiente, unicidade da viva e troca com históric
 
     await db.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantId]);
     await db.query("INSERT INTO public.tenants (id, name, slug) VALUES ($1::uuid, 'T-F3-17', $1::uuid::text)", [tenantId]);
+    const seedBranch = async (tenantId: string) => {
+      const { rows } = await db.query<{ id: string }>(
+        "INSERT INTO public.branches (tenant_id, name, code) VALUES ($1, 'Filial F3', 'F3') RETURNING id",
+        [tenantId],
+      );
+      return rows[0]!.id;
+    };
     await db.query(
-      "INSERT INTO public.yards (id, tenant_id, name, address) VALUES ($1, $2, 'Pátio F3', 'Rua de teste')",
-      [yardId, tenantId],
+      "INSERT INTO public.yards (id, tenant_id, branch_id, name, address) VALUES ($1, $2, $3, 'Pátio F3', 'Rua de teste')",
+      [yardId, tenantId, await seedBranch(tenantId)],
     );
     await db.query(`
       INSERT INTO public.provider_connections (id, tenant_id, kind, provider, environment, label, status, created_by)
@@ -59,8 +66,8 @@ test("T-F3-04/17: vínculo por ambiente, unicidade da viva e troca com históric
     await db.query("SELECT set_config('app.current_tenant_id', $1, true)", [otherTenantId]);
     await db.query("INSERT INTO public.tenants (id, name, slug) VALUES ($1::uuid, 'T-F3-04', $1::uuid::text)", [otherTenantId]);
     await db.query(
-      "INSERT INTO public.yards (id, tenant_id, name, address) VALUES ($1, $2, 'Pátio distinto', 'Rua de teste')",
-      [otherYardId, otherTenantId],
+      "INSERT INTO public.yards (id, tenant_id, branch_id, name, address) VALUES ($1, $2, $3, 'Pátio distinto', 'Rua de teste')",
+      [otherYardId, otherTenantId, await seedBranch(otherTenantId)],
     );
     await db.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantId]);
     await db.query("SAVEPOINT invalid_kind");

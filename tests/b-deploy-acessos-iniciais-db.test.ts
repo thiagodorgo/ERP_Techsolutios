@@ -95,8 +95,11 @@ async function seedOrganization(db: PrismaClient, tenantIds: string[]) {
   tenantIds.push(org.id);
   return withTenantRls(db, org.id, async (tx) => {
     const branch = await tx.branch.create({ data: { tenant_id: org.id, name: "Filial", code: suffix.slice(0, 8) } });
-    const [yardA, yardB] = await Promise.all(["Um", "Dois"].map((name) =>
-      tx.yard.create({ data: { tenant_id: org.id, branch_id: name === "Um" ? branch.id : null, name, address: "Endereço sintético" } })));
+    const otherBranch = await tx.branch.create({ data: { tenant_id: org.id, name: "Outra filial", code: `B-${suffix.slice(0, 8)}` } });
+    const [yardA, yardB] = await Promise.all([
+      tx.yard.create({ data: { tenant_id: org.id, branch_id: branch.id, name: "Um", address: "Endereço sintético" } }),
+      tx.yard.create({ data: { tenant_id: org.id, branch_id: otherBranch.id, name: "Dois", address: "Endereço sintético" } }),
+    ]);
     const [admin, restricted, empty, inherited] = await Promise.all(["admin", "restricted", "empty", "inherited"].map((key) =>
       tx.user.create({ data: {
         tenant_id: org.id, name: key, email: `${key}-${suffix}@example.invalid`, status: "active",
