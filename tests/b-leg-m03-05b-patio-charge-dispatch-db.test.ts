@@ -33,6 +33,7 @@ import { env } from "../src/config/env.js";
 import { StripePaymentAdapter } from "../src/modules/subscription-billing/providers/payment/stripe/index.js";
 import { createDefaultVaultRuntime, resetVaultRuntimeForTests, setVaultKeysForTests } from "../src/modules/subscription-billing/vault/vault.factory.js";
 import { EnvVaultKeyProvider } from "../src/modules/subscription-billing/vault/vault-keys.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 // B-LEG-M03-05 05b2 — o consumidor da fila `patio_charge_create` contra o Postgres REAL: o claim (SKIP LOCKED + posse), a
 // chamada ao provedor dublado (sem rede) e o registro DONE + `provider_charge_id` no ledger + `external_charge_id` na
@@ -84,9 +85,11 @@ if (!connectionString) {
         tenant.id,
         `Perfil ${marca}`,
       );
+      const branchId = await insertFilialSql(admin, tenant.id);
       const [yard] = await admin.$queryRawUnsafe<Array<{ id: string }>>(
-        "INSERT INTO yards (tenant_id, branch_id, name, address) VALUES ($1::uuid, NULL, $2, 'Rua Sintética, 1') RETURNING id",
+        "INSERT INTO yards (tenant_id, branch_id, name, address) VALUES ($1::uuid, $2::uuid, $3, 'Rua Sintética, 1') RETURNING id",
         tenant.id,
+        branchId,
         `Pátio ${marca}`,
       );
       const [proc] = await admin.$queryRawUnsafe<Array<{ id: string }>>(
@@ -105,6 +108,10 @@ if (!connectionString) {
         effectiveFrom,
       );
       const connectionId = randomUUID();
+      await admin.providerConnection.create({ data: {
+        id: connectionId, tenant_id: tenant.id, provider: "stripe", kind: "payment", environment: "sandbox",
+        label: "Stripe teste", status: "active", created_by: randomUUID(),
+      } });
       const [intent] = await admin.$queryRawUnsafe<Array<{ id: string }>>(
         `INSERT INTO impound_payment_intents (tenant_id, process_id, amount, methods, payer_name, payer_document, provider, payment_connection_id, expires_at, settled_charge_ids)
          VALUES ($1::uuid, $2::uuid, 103.50, ARRAY['pix']::text[], 'Maria da Silva', '11144477735', 'stripe', $3::uuid, now() + interval '1 day', ARRAY[]::uuid[]) RETURNING id`,
