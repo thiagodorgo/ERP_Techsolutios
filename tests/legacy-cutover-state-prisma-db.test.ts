@@ -88,10 +88,13 @@ test("T-10B-EST-DB: caller transaction reads its evidence, scopes it to its tena
       for (const [index, reportVersion] of LEGACY_COMBINED_RECONCILIATION_VERSIONS.entries()) {
         const keys = Array.from({ length: index + 1 }, (_, ordinal) => String(ordinal));
         const report = reconcileLegacySnapshot({
-          batchId, reportVersion, money: [], fiscal: [], media: [], parity: [],
+          batchId,
+          reportVersion: reportVersion === "legacy_reconciliation@1" ? undefined : reportVersion,
+          money: [], fiscal: [], media: [], parity: [],
           tables: [{ sourceTable: index ? "m06:leilao_nome:trabalho" : "veiculos_apresentar",
             sourceKeys: keys, preservedKeys: keys, heldKeys: [], structureOnlyKeys: [] }],
         });
+        assert.equal(report.version, reportVersion);
         await saveLegacyReconciliationTx(tx, tenantId, null, report);
         const dry = await runPrismaCutoverDryRun(request);
         assert.equal(dry.status, "blocked");
