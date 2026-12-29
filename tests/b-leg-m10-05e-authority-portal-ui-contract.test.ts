@@ -119,7 +119,8 @@ async function abrir(reply: Server = server) {
 
 test("T-05E-01 o portal descobre as filas no servidor e abre cada uma pela rota que veio de lá", async () => {
   const tela = await abrir();
-  assert.deepEqual(tela.tabs().slice(2), PORTAL_QUEUE_METADATA.map((meta) => meta.label));
+  assert.deepEqual(tela.tabs().slice(3), PORTAL_QUEUE_METADATA.map((meta) => meta.label));
+  assert.equal(tela.tabs()[2], "Prestação mensal");
   for (const meta of PORTAL_QUEUE_METADATA) {
     await tela.press(meta.label);
     assert.ok(tela.calls.at(-1)!.path.startsWith(meta.endpoint), meta.id);
@@ -127,7 +128,7 @@ test("T-05E-01 o portal descobre as filas no servidor e abre cada uma pela rota 
     assert.deepEqual([tela.active(), tela.title()], [meta.label, meta.label]);
   }
   const outra = await abrir((path, query) => (path.endsWith("/queues") ? { data: { queues: [{ id: "nova", label: "Fila Nova", endpoint: "/portal/v1/authority/nova" }, { id: "fora", label: "Fora", endpoint: "https://outro.test/x" }] } } : server(path, query)));
-  assert.deepEqual(outra.tabs().slice(2), ["Fila Nova"], "a aba nasce do servidor, e rota de fora do portal não vira aba");
+  assert.deepEqual(outra.tabs().slice(3), ["Fila Nova"], "a aba nasce do servidor, e rota de fora do portal não vira aba");
 });
 
 test("T-05E-02 o painel fecha com as filas: cada bloco abre a sua, com o mesmo total, e o filtro sai com um clique", async () => {
@@ -235,4 +236,19 @@ test("T-05E-06 contraste do texto e do foco nos três temas, alvo de toque e zoo
   assert.deepEqual(amarelo, [".brand-mark"]);
   assert.match(css, /\n\.row \{[^}]*height: 44px/);
   assert.doesNotMatch(portal("index.html"), /user-scalable\s*=\s*no|maximum-scale/);
+});
+
+test("T-13-05 prestação mensal no portal: totais do servidor, bloco filtra pela data e dado pessoal não aparece", async () => {
+  const month = (path: string, query: URLSearchParams): Reply | Promise<Reply> => (path.endsWith("/monthly-information")
+    ? { data: { items: [{ plate: "TST7B81", make: "Ford", model: "Ka", entryDate: "01/12/2026", receivedAmount: "10,00", vehicleStatus: "ACTIVE_CUSTODY", ownerName: "PROPRIETARIO-SIGILOSO" }, { plate: "TST7B82", vehicleStatus: "Em Pátio" }, { plate: "TST7B83", vehicleStatus: "ESTADO_NOVO" }], total: 3, limit: Number(query.get("limit")), offset: 0, totals: { collected: 12, released: 7, inYard: 5, receivedAmount: "4.321,09" }, coverage: { custodyPartial: true } } }
+    : server(path, query));
+  const tela = await abrir(month);
+  await tela.press("Prestação mensal");
+  const shown = tela.root.visible;
+  for (const value of ["12", "7", "4.321,09", "01/12/26", "Em Pátio", "Situação não informada", "informações incompletas"]) assert.ok(shown.includes(value), value);
+  assert.doesNotMatch(shown, /PROPRIETARIO-SIGILOSO|ACTIVE_CUSTODY|ESTADO_NOVO/);
+  const released = tela.root.all((el) => el.classes.includes("dash-card") && el.textContent.startsWith("Liberados"))[0]!;
+  released.click();
+  await settle();
+  assert.match(tela.calls.at(-1)!.path, /dateMode=exit/);
 });

@@ -3,7 +3,9 @@ import {
   lookupCep,
   acceptLocationNotice,
   decideApproval,
+  downloadMonthly,
   getDashboard,
+  getMonthly,
   getLocationNotice,
   listApprovals,
   listPresentations,
@@ -14,6 +16,10 @@ import {
   requestRemoval,
   type DecideInput,
   type LoginOutcome,
+  type MonthlyMode,
+  type MonthlyPage,
+  type MonthlyQuery,
+  type MonthlyRow,
   type PendingApprovalItem,
   type PortalDashboardEntry,
   type PortalPage,
@@ -68,7 +74,7 @@ function header(): HTMLElement {
 // Ω5P PR-19 — navegação entre "Solicitar remoção" (18b) e "Aprovações pendentes" (19), só quando autenticado.
 // B-LEG-M09-02 (fatia 3) — mais uma aba por fila DESCOBERTA em GET /queues, na ordem e com o rótulo do servidor.
 // Sem filas lidas (ou credencial sem unidade) fica uma aba "Filas do órgão", que lê de novo e explica o vazio.
-type NavKey = "removal" | "approvals" | "queues" | `queue:${string}`;
+type NavKey = "removal" | "approvals" | "monthly" | "queues" | `queue:${string}`;
 
 function navTab(label: string, key: NavKey, active: NavKey, onclick: () => void): HTMLButtonElement {
   const button = el("button", { class: key === active ? "nav-tab nav-tab-active" : "nav-tab", type: "button", onclick }, [label]);
@@ -80,6 +86,7 @@ function nav(active: NavKey): HTMLElement {
   const tabs = [
     navTab("Solicitar remoção", "removal", active, () => renderRemovalForm()),
     navTab("Aprovações pendentes", "approvals", active, () => renderApprovals()),
+    navTab("Prestação mensal", "monthly", active, () => renderMonthly()),
   ];
   if (portalQueues && portalQueues.length > 0) {
     for (const meta of portalQueues) tabs.push(navTab(meta.label, `queue:${meta.id}`, active, () => openQueueEntry(meta)));
@@ -1430,6 +1437,133 @@ function presentationRow(item: PortalPresentationItem): RowSpec {
       ["Situação", overdue ? "Vencida: o prazo de apresentação já passou." : "No prazo: apresentação pendente dentro do prazo."],
     ],
   };
+}
+
+// ── PRESTAÇÃO MENSAL (B-LEG-M13-05) ───────────────────────────────────────────────────────────────────────────
+// Mesmo recorte na grade, nos quatro totais e na planilha. O servidor aplica as unidades da credencial; dados pessoais
+// não saem para o portal e os grupos ainda sem classificação vêm vazios, os dois sinalizados na tela.
+const MONTHLY_PAGE_SIZE = 20;
+const MONTHLY_PERSONAL = "Não exibido no portal";
+
+function currentMonth(): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit" }).format(new Date()).slice(0, 7);
+}
+
+function renderMonthly(query: MonthlyQuery = { month: currentMonth(), dateMode: "both" }, offset = 0): void {
+  const go = (next: MonthlyQuery, nextOffset = 0): void => renderMonthly(next, nextOffset);
+  loadRead(
+    "monthly",
+    "Carregando a prestação mensal…",
+    "a prestação mensal",
+    () => go(query, offset),
+    (session) => getMonthly(session, query, { limit: MONTHLY_PAGE_SIZE, offset }),
+    (page) => renderMonthlyPage(query, page, go),
+  );
+}
+
+function monthlyControls(query: MonthlyQuery, go: (next: MonthlyQuery) => void): HTMLElement {
+  const month = el("input", { class: "field-input", id: "monthly-month", type: "month", value: query.month, max: currentMonth() });
+  month.addEventListener("change", () => { if (month.value) go({ ...query, month: month.value }); });
+  const pick = (id: string, options: readonly (readonly [string, string])[], value: string, onPick: (value: string) => void): HTMLSelectElement => {
+    const select = el("select", { class: "field-input", id }, options.map(([key, label]) => el("option", { value: key }, [label])));
+    select.value = value;
+    select.addEventListener("change", () => onPick(select.value));
+    return select;
+  };
+  const agreement = query.previousAgreement === undefined ? "" : query.previousAgreement ? "sim" : "nao";
+  return el("div", { class: "card form" }, [
+    el("label", { class: "field-label", htmlFor: "monthly-month" }, ["Competência"]),
+    month,
+    el("label", { class: "field-label", htmlFor: "monthly-mode" }, ["Data considerada"]),
+    pick("monthly-mode", [["both", "Entrada ou saída"], ["entry", "Pela entrada"], ["exit", "Pela saída"]], query.dateMode, (value) => go({ ...query, dateMode: value as MonthlyMode })),
+    el("label", { class: "field-label", htmlFor: "monthly-agreement" }, ["Convênio anterior"]),
+    pick("monthly-agreement", [["", "Todos os veículos"], ["sim", "Só do convênio anterior"], ["nao", "Sem o convênio anterior"]], agreement, (value) => go({ ...query, previousAgreement: value === "" ? undefined : value === "sim" })),
+  ]);
+}
+
+function monthlyExportButton(query: MonthlyQuery): HTMLElement {
+  const note = el("p", { class: "form-error", role: "alert" });
+  const button = el("button", { class: "btn-primary", type: "button" }, ["Baixar planilha"]);
+  button.addEventListener("click", () => {
+    const session = authoritySession;
+    if (!session || button.disabled) return;
+    if (isOffline()) { note.textContent = "Você está sem internet. Conecte-se para baixar."; return; }
+    const seq = viewSeq;
+    button.disabled = true;
+    button.textContent = "Preparando a planilha…";
+    note.textContent = "";
+    void downloadMonthly(session, query).then((outcome) => {
+      // Saiu da tela (ou da sessão) durante o preparo: o arquivo não é entregue.
+      if (seq !== viewSeq || session !== authoritySession) return;
+      if (outcome.kind === "session_expired") return expireSession();
+      button.disabled = false;
+      button.textContent = "Baixar planilha";
+      if (outcome.kind !== "ok") {
+        note.textContent = outcome.kind === "rate_limited" ? "Muitas consultas em pouco tempo. Aguarde alguns minutos." : "Não foi possível gerar a planilha. Tente de novo.";
+        return;
+      }
+      const url = URL.createObjectURL(outcome.value);
+      const link = el("a", { href: url, download: `prestacao-${query.month}.xlsx` });
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+    });
+  });
+  return el("div", { class: "form" }, [button, note]);
+}
+
+function monthlyRow(row: MonthlyRow): RowSpec {
+  const text = (key: string) => row[key] ?? "—";
+  const plate = plateLabel(row.plate ?? null);
+  const vehicle = [row.make, row.model].filter(Boolean).join(" ") || "Não informado";
+  const raw = row.vehicleStatus ?? "";
+  // O acervo manda a situação escrita; só o código do ERP passa pela tabela.
+  const status = raw && !/^[A-Z_]+$/.test(raw) ? raw : statusLabel(raw);
+  return {
+    // Ano com dois dígitos: a data inteira cabe na linha do celular; o detalhe traz por extenso.
+    cells: [plate, vehicle, text("entryDate").replace(/\/20(\d\d)$/, "/$1"), text("receivedAmount")],
+    badge: { text: status, tone: "neutral" },
+    summary: `${plate}, ${vehicle}, ${status}`,
+    details: [
+      ["Placa", plate], ["Marca e modelo", vehicle], ["Chassi", text("chassis")], ["DRV", text("drv")],
+      ["Entrada", text("entryDate")], ["Saída", text("exitDate")], ["Unidade", text("authorityUnit")], ["Pátio", text("yard")],
+      ["Proprietário", MONTHLY_PERSONAL], ["Documento do proprietário", MONTHLY_PERSONAL], ["Condutor", MONTHLY_PERSONAL], ["Documento do condutor", MONTHLY_PERSONAL],
+      ["Acionamento de guincho (R$)", text("l1Amount")], ["Diárias (R$)", text("l2Amount")],
+      ["Deslocamento, transbordo, içamento, alto valor e condução", "Ainda sem classificação"],
+      ["Valor recebido (R$)", text("receivedAmount")], ["Observação", text("notes")],
+      ["Número da nota", text("fiscalNumber")], ["Emissão da nota", text("fiscalIssueDate")], ["Hora do chamado", text("callTime")], ["Hora da chegada", text("arrivalTime")], ["KM percorrido", text("distanceKm")],
+    ],
+  };
+}
+
+function renderMonthlyPage(query: MonthlyQuery, page: MonthlyPage, go: (next: MonthlyQuery, offset?: number) => void): void {
+  const block = (label: string, value: string, unit: string, mode: MonthlyMode | null): HTMLElement => {
+    const content = [el("span", { class: "dash-card-label" }, [label]), el("span", { class: "dash-card-count" }, [value]), el("span", { class: "dash-card-unit" }, [unit])];
+    if (mode === null) return el("div", { class: "dash-card dash-card-static" }, content);
+    const on = query.dateMode === mode;
+    const card = el("button", { class: on ? "dash-card dash-card-on" : "dash-card", type: "button", onclick: () => go({ ...query, dateMode: on ? "both" : mode }) }, content);
+    card.setAttribute("aria-pressed", on ? "true" : "false");
+    return card;
+  };
+  const content: Node[] = [
+    screenTitle("Prestação mensal"),
+    el("p", { class: "screen-lead" }, ["Veículos do órgão e das unidades vinculadas no mês."]),
+    monthlyControls(query, (next) => go(next)),
+    el("div", { class: "dash-grid" }, [
+      block("Recolhidos", page.totals.collected.toLocaleString("pt-BR"), "entradas no mês", "entry"),
+      block("Liberados", page.totals.released.toLocaleString("pt-BR"), "saídas no mês", "exit"),
+      block("No pátio", page.totals.inYard.toLocaleString("pt-BR"), "no fim do período", "both"),
+      block("Valor recebido", page.totals.receivedAmount, "em reais", null),
+    ]),
+    el("div", { class: "gate-notice", role: "note" }, [el("p", { class: "gate-notice-body" }, [
+      `Dados do proprietário e do condutor não são exibidos no portal. Deslocamento, transbordo, içamento, carga de alto valor e condução seguem vazios até a classificação.${page.partial ? " Há informações incompletas neste período." : ""}`,
+    ])]),
+  ];
+  if (page.items.length === 0) {
+    content.push(el("div", { class: "card message" }, [el("p", { class: "message-body" }, ["Nenhum veículo neste recorte."])]));
+  } else {
+    content.push(monthlyExportButton(query), rowList("grid-monthly", ["Placa", "Veículo", "Entrada", "Recebido", "Situação"], page.items.map(monthlyRow)), pager(page, (next) => go(query, next)));
+  }
+  renderQueueScreen("monthly", content, true);
 }
 
 function signOut(): void {
