@@ -46,7 +46,7 @@ export function toImpoundDocumentDto(document: ImpoundProcessDocument, money: Do
 }
 
 export function toImpoundDocumentListDto(documents: readonly ImpoundProcessDocument[], money: DocumentMoneyVisibility = NO_MONEY) {
-  return { items: documents.map((document) => toListItem(document, money)) };
+  return { items: documents.map((document) => toListItem(document, money, "collection")) };
 }
 
 export function toImpoundDocumentVersionsDto(latest: ImpoundProcessDocument | null, versions: readonly ImpoundProcessDocument[], money: DocumentMoneyVisibility = NO_MONEY) {
@@ -55,7 +55,7 @@ export function toImpoundDocumentVersionsDto(latest: ImpoundProcessDocument | nu
     documentType: latest?.documentType ?? null,
     documentTypeLabel: latest ? DOCUMENT_TYPE_LABELS[latest.documentType] : null,
     title: latest ? DOCUMENT_TYPE_LABELS[latest.documentType] : null,
-    versions: versions.map((document) => toListItem(document, money)),
+    versions: versions.map((document) => toListItem(document, money, "history")),
   };
 }
 
@@ -81,7 +81,7 @@ export function toImpoundDocumentVersionHistoryDto(
   };
 }
 
-function toListItem(document: ImpoundProcessDocument, money: DocumentMoneyVisibility) {
+function toListItem(document: ImpoundProcessDocument, money: DocumentMoneyVisibility, scope: "collection" | "history") {
   const detail = toImpoundDocumentDto(document, money);
   const dto = { ...detail, title: detail.documentTypeLabel, reason: null };
   if (document.documentType === "TRANSPORT_AUTHORIZATION") {
@@ -115,6 +115,12 @@ function toListItem(document: ImpoundProcessDocument, money: DocumentMoneyVisibi
     if (typeof date === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(date)) payload[field] = date;
   }
   if (typeof dto.payload.roundNumber === "number") payload.roundNumber = dto.payload.roundNumber;
+  if (scope === "collection" && document.documentType === "REPAIR_PRESENTATION_TERM") {
+    const sourceAct = dto.payload.sourceAct as { kind?: unknown; id?: unknown; version?: unknown } | undefined;
+    if (sourceAct?.kind === "REPAIR_PRESENTATION" && typeof sourceAct.id === "string" && typeof sourceAct.version === "number") {
+      payload.sourceAct = { kind: sourceAct.kind, id: sourceAct.id, version: sourceAct.version };
+    }
+  }
   return { ...dto, payload };
 }
 

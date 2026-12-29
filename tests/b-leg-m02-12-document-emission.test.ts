@@ -5,6 +5,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 
+import { adaptPresentationsResponse, adaptRepairTerm, termMatches } from "../frontend/src/modules/patios/presentations/presentations.adapter.js";
 import { PERMISSION_CATALOG, ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
 
@@ -399,6 +400,43 @@ test("B-LEG-M02-11: termo de reapresentação com presentation_id só emite para
     const reimpresso = await emitir({ presentation_id: atual, documentId });
     assert.equal(reimpresso.status, 201, JSON.stringify(reimpresso.body));
     assert.deepEqual([counts.versions(), counts.prints()], [1, 2]);
+  });
+});
+
+test("G3: reabrir e imprimir o termo de reapresentação reutiliza o documento da coleção", async () => {
+  await withEmissionApi(async ({ baseUrl, seed, registerProcess, registerPresentation, counts }) => {
+    const processId = randomUUID();
+    const presentation = { id: randomUUID(), version: 3, presentedAt: null };
+    const dueAt = new Date("2026-12-10T10:00:00.000Z");
+    const headers = authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["release:process", "impound:read"]);
+    const path = `/api/v1/impound-processes/${processId}/documents`;
+    const emit = (documentId?: string) => requestJson(baseUrl, `${path}/REPAIR_PRESENTATION_TERM/issue-and-print`, {
+      method: "POST",
+      headers,
+      body: { presentation_id: presentation.id, ...(documentId ? { documentId } : {}) },
+    });
+    registerProcess(seed.tenantA.id, processId);
+    registerPresentation(seed.tenantA.id, processId, { id: presentation.id, version: presentation.version, dueAt });
+
+    const first = await emit();
+    assert.equal(first.status, 201);
+    const collection = await requestJson(baseUrl, path, { headers });
+    assert.equal(collection.status, 200);
+    const [item] = adaptPresentationsResponse({
+      total: 1,
+      items: [{ ...presentation, processId, dueAt: dueAt.toISOString(), state: "OPEN" }],
+    }).items;
+    assert.ok(item);
+    const selected = (collection.body.items as unknown[]).map(adaptRepairTerm)
+      .find((term) => term !== null && termMatches(term, item));
+
+    const reprint = await emit(selected?.documentId);
+    assert.equal(reprint.status, 201);
+    assert.deepEqual([counts.versions(), counts.prints()], [1, 2]);
+    assert.equal(reprint.body.data.document.documentId, first.body.data.document.documentId);
+    assert.deepEqual(collection.body.items[0].payload, {
+      dueAt: dueAt.toISOString(), sourceAct: { kind: "REPAIR_PRESENTATION", id: presentation.id, version: presentation.version },
+    });
   });
 });
 
