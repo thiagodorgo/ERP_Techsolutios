@@ -21,18 +21,29 @@ test("T-ANX-DB-09/11 · fichas e anexos de selo e assinatura respeitam alcance p
     const suffix = randomUUID();
     const tenant = await db.tenant.create({ data: { name: "Anexos", slug: `anexos-${suffix}`, modules: ["patios"] } });
     const branch = await db.branch.create({ data: { tenant_id: tenant.id, name: "Filial", code: `F-${suffix}` } });
+    const otherBranch = await db.branch.create({
+      data: { tenant_id: tenant.id, name: "Outra filial", code: `G-${suffix}` },
+    });
     const yard = await db.yard.create({ data: { tenant_id: tenant.id, branch_id: branch.id, name: "Pátio", address: "Rua" } });
     const authority = await db.authorityUnit.create({ data: { tenant_id: tenant.id, kind: "ORGAO", name: "Órgão" } });
     const role = await db.role.create({ data: { tenant_id: tenant.id, key: "manager", name: "Gestor", scope: "tenant" } });
-    for (const key of ["impound:notify", "impound:update", "authority_credentials:manage"]) {
+    for (const key of ["impound:read", "impound:notify", "impound:update", "authority_credentials:manage"]) {
       const permission = await ensurePermission(db, key);
       await db.rolePermission.create({ data: { role_id: role.id, permission_id: permission.id } });
     }
-    const users = await Promise.all(["org", "filial", "patio"].map(name => db.user.create({ data: { tenant_id: tenant.id, name, email: `${name}-${suffix}@example.test`, status: "active" } })));
+    const users = await Promise.all(["org", "filial", "patio", "outra-filial"].map(name => db.user.create({ data: { tenant_id: tenant.id, name, email: `${name}-${suffix}@example.test`, status: "active" } })));
     const tokens: string[] = [];
     for (const [i, user] of users.entries()) {
       await db.userRoleAssignment.create({ data: { tenant_id: tenant.id, user_id: user.id, role_id: role.id } });
-      await db.userAccessScope.create({ data: { tenant_id: tenant.id, user_id: user.id, scope_type: i === 0 ? "ORGANIZATION" : i === 1 ? "BRANCH" : "YARD", ...(i === 1 ? { branch_id: branch.id } : i === 2 ? { yard_id: yard.id } : {}), created_by: user.id, updated_by: user.id } });
+      const reach = [
+        { scope_type: "ORGANIZATION" },
+        { scope_type: "BRANCH", branch_id: branch.id },
+        { scope_type: "YARD", yard_id: yard.id },
+        { scope_type: "BRANCH", branch_id: otherBranch.id },
+      ][i];
+      await db.userAccessScope.create({
+        data: { tenant_id: tenant.id, user_id: user.id, ...reach, created_by: user.id, updated_by: user.id },
+      });
       const session = await db.authSession.create({ data: { tenant_id: tenant.id, user_id: user.id, refresh_token_hash: randomUUID(), expires_at: new Date(Date.now() + 3_600_000) } });
       tokens.push(await signAccessToken({ user_id: user.id, tenant_id: tenant.id, email: user.email, roles: ["manager"], session_id: session.id }));
     }
@@ -57,6 +68,49 @@ test("T-ANX-DB-09/11 · fichas e anexos de selo e assinatura respeitam alcance p
       });
       const recordBefore = await readRecord();
       const auditBefore = await countRecordAudit();
+      const recordsUrl = `${root}/letter-cadastros/${route}`;
+      const listedBy = async (member: number) => {
+        const response = await fetch(recordsUrl, { headers: headers(member) });
+        assert.equal(response.status, 200, await response.clone().text());
+        return (await response.json() as { data: { id: string }[] }).data.map(({ id }) => id);
+      };
+      assert.ok((await listedBy(2)).includes(record.id));
+      assert.deepEqual(await listedBy(3), []);
+
+      const json = (member: number) => ({ ...headers(member), "content-type": "application/json" });
+      for (const method of ["PATCH", "DELETE"]) {
+        const options = { method, headers: json(3), body: method === "PATCH" ? JSON.stringify(patch) : undefined };
+        const denied = await fetch(`${recordsUrl}/${record.id}`, options);
+        const missing = await fetch(`${recordsUrl}/${randomUUID()}`, options);
+        assert.equal(denied.status, 404);
+        assert.equal(missing.status, 404);
+        assert.deepEqual(await denied.json(), await missing.json());
+      }
+      for (const member of [2, 3]) {
+        const denied = await fetch(recordsUrl, {
+          method: "POST",
+          headers: json(member),
+          body: JSON.stringify({ ...patch, branch_id: branch.id, authority_unit_id: authority.id }),
+        });
+        assert.equal(denied.status, 403);
+        assert.equal((await denied.json()).error.reason, "branch_write_forbidden");
+      }
+      const attachmentsUrl = `${root}/attachments`;
+      const listQuery = (entityId: string) => new URLSearchParams({ entity_type: type, entity_id: entityId });
+      const invisibleAttachment = [
+        [await fetch(`${attachmentsUrl}?${listQuery(record.id)}`, { headers: headers(3) }),
+          await fetch(`${attachmentsUrl}?${listQuery(randomUUID())}`, { headers: headers(3) })],
+        [await upload(3, type, record.id), await upload(3, type, randomUUID())],
+        [await fetch(`${attachmentsUrl}/${id}/download`, { headers: headers(3) }),
+          await fetch(`${attachmentsUrl}/${randomUUID()}/download`, { headers: headers(3) })],
+        [await fetch(`${attachmentsUrl}/${id}`, { method: "DELETE", headers: headers(3) }),
+          await fetch(`${attachmentsUrl}/${randomUUID()}`, { method: "DELETE", headers: headers(3) })],
+      ];
+      for (const [denied, missing] of invisibleAttachment) {
+        assert.equal(denied.status, 404, await denied.clone().text());
+        assert.equal(missing.status, 404);
+        assert.deepEqual(await denied.json(), await missing.json());
+      }
       const deniedPatch = await fetch(`${root}/letter-cadastros/${route}/${record.id}`, { method: "PATCH", headers: { ...headers(2), "content-type": "application/json" }, body: JSON.stringify(patch) });
       assert.equal(deniedPatch.status, 403);
       const deniedBody = await deniedPatch.json();
