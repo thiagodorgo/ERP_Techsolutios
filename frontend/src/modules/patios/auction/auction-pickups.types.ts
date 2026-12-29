@@ -52,6 +52,16 @@ export type AuctionPickupRow = {
 /** `totalSold`: o total vendido em TODO o recorte, somado pelo servidor (já formatado). `null` = o perfil não vê valores ou não há valor. */
 export type AuctionPickupPage = { readonly items: readonly AuctionPickupRow[]; readonly total: number; readonly totalSold: string | null };
 
+export type LegacyAuctionPickupRow = Omit<AuctionPickupRow, "processId"> & {
+  readonly processId: string | null;
+  readonly buyer: string | null;
+  readonly amountPendingReview: boolean;
+};
+
+export type LegacyAuctionPickupPage = Omit<AuctionPickupPage, "items"> & {
+  readonly items: readonly LegacyAuctionPickupRow[];
+};
+
 /** Os totais dos blocos, cada um contado pelo servidor. `null` = o servidor não respondeu. */
 export type AuctionPickupCounts = {
   readonly all: number | null;

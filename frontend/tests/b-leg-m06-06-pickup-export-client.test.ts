@@ -1,0 +1,77 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { NO_PICKUP_FILTERS } from "../src/modules/patios/auction/auction-pickups.adapter";
+import * as pickups from "../src/modules/patios/auction/auction-pickups.service";
+
+const context = { token: "test-session", tenantId: "test-organization", authScope: {} };
+const json = (data: object, status = 200) => Response.json({ data }, { status });
+
+test("T-C08: a exportação enfileira todos os resultados com o mesmo filtro e ordenação", async (t) => {
+  const called: URL[] = [];
+  t.mock.method(globalThis, "fetch", async (input: string, init: RequestInit) => {
+    called.push(new URL(input, "https://erp.example.test"));
+    const headers = new Headers(init.headers);
+    assert.equal(headers.get("authorization"), "Bearer test-session");
+    assert.equal(headers.get("x-screen-organization"), "test-organization");
+    return json({ status: "queued", export_job_id: "job-1" }, 202);
+  });
+  const id = await pickups.requestAuctionPickupExport(context, {
+    filters: { ...NO_PICKUP_FILTERS, from: "2026-12-01", to: "2026-12-31", plate: "BRA2E19", invoice: "0009", yardId: "yard", branchId: "branch", withoutInvoice: true },
+    page: 3, sort: "plate", dir: "asc",
+  }, { format: "pdf", showChassis: true, source: "legacy" });
+  assert.equal(id, "job-1");
+  assert.equal(called.length, 1);
+  assert.match(called[0]!.pathname, /\/auction-pickups\/export$/);
+  assert.deepEqual(Object.fromEntries(called[0]!.searchParams), {
+    released_from: "2026-12-01", released_to_exclusive: "2027-01-01",
+    plate: "BRA2E19", dfe: "0009", yard_id: "yard", branch_id: "branch", status: "dfe_missing",
+    source: "legacy", sort: "plate", order: "asc", format: "pdf", show_chassis: "true",
+  });
+});
+
+test("T-C08: o acompanhamento distingue fila, falha e arquivo real", async (t) => {
+  const responses = [
+    json({ status: "queued" }, 202),
+    json({ status: "failed" }),
+    new Response("placa\nBRA2E19", { headers: { "content-type": "text/csv", "content-disposition": 'attachment; filename="retirados-leilao.csv"' } }),
+    new Response("<html>Erro</html>", { headers: { "content-type": "text/html" } }),
+  ];
+  t.mock.method(globalThis, "fetch", async (input: string, init: RequestInit) => {
+    assert.match(input, /\/auction-pickups\/exports\/job%2F1$/);
+    assert.equal(new Headers(init.headers).get("x-screen-organization"), "test-organization");
+    return responses.shift()!;
+  });
+  const read = () => pickups.getAuctionPickupExport(context, "job/1");
+  assert.deepEqual(await read(), { status: "queued" });
+  assert.deepEqual(await read(), { status: "failed" });
+  const ready = await read();
+  assert.equal(ready.status, "ready");
+  if (ready.status !== "ready") return;
+  assert.equal(ready.file.fileName, "retirados-leilao.csv");
+  assert.equal(await ready.file.blob.text(), "placa\nBRA2E19");
+  await assert.rejects(read, /Resposta inesperada da exportação/);
+});
+
+test("T-C08 acervo: preserva retirada histórica sem processo vinculado", async (t) => {
+  t.mock.method(globalThis, "fetch", async (input: string) => {
+    const url = new URL(input, "https://erp.example.test");
+    assert.equal(url.searchParams.get("source"), "legacy");
+    assert.equal(url.searchParams.get("limit"), "20");
+    return json({
+      items: [
+        { id: "historical-1", process_id: null, source: "legacy", plate: "BRA2E19", buyer: "A***", amount_pending_review: true },
+        { id: "current-1", process_id: "process-1", source: "current" },
+      ],
+      total: 1, total_sold_amount: null, money_restricted: true,
+    });
+  });
+  const page = await pickups.listLegacyAuctionPickups(context, { filters: NO_PICKUP_FILTERS, page: 1, sort: "released_at", dir: "desc" });
+  assert.equal(page.total, 1);
+  assert.equal(page.items.length, 1);
+  const row = page.items[0]!;
+  assert.equal(row.id, "historical-1");
+  assert.equal(row.processId, null);
+  assert.equal(row.buyer, "A***");
+  assert.equal(row.amountPendingReview, true);
+  assert.deepEqual(row.amount, { kind: "restricted" });
+});

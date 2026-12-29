@@ -6,6 +6,7 @@ import type {
   AuctionPickupQuery,
   AuctionPickupRow,
   AuctionPickupSortKey,
+  LegacyAuctionPickupPage,
 } from "./auction-pickups.types";
 
 // B-LEG-M06-06 (06c) — funções PURAS da aba "Retirados": leitura da resposta do servidor, filtros no endereço da
@@ -33,16 +34,11 @@ function adaptTotalSold(value: unknown, restricted: boolean): string | null {
   return amount.kind === "value" ? amount.text : null;
 }
 
-function adaptRow(input: unknown, restricted: boolean): AuctionPickupRow | null {
-  const item = asRecord(input);
-  const id = asText(item?.id);
-  const processId = asText(item?.process_id);
-  if (!item || !id || !processId) return null;
+function adaptRow(item: Json, id: string, restricted: boolean): Omit<AuctionPickupRow, "processId"> {
   const invoice = asRecord(item.dfe);
   const vehicle = [asText(item.vehicle_brand), asText(item.vehicle_model), asText(item.vehicle_color)].filter(Boolean).join(" ");
   return {
     id,
-    processId,
     plate: asText(item.plate),
     sealNumber: asText(item.seal),
     vehicleLabel: vehicle || "Sem dados do veículo",
@@ -58,12 +54,34 @@ function adaptRow(input: unknown, restricted: boolean): AuctionPickupRow | null 
 }
 
 export function adaptAuctionPickupPage(response: unknown): AuctionPickupPage {
+  return adaptPickupPage(response, (item, id, restricted) => {
+    const processId = asText(item.process_id);
+    return processId ? { ...adaptRow(item, id, restricted), processId } : null;
+  });
+}
+
+export function adaptLegacyAuctionPickupPage(response: unknown): LegacyAuctionPickupPage {
+  return adaptPickupPage(response, (item, id, restricted) => item.source === "legacy" ? {
+    ...adaptRow(item, id, restricted),
+    processId: asText(item.process_id),
+    buyer: asText(item.buyer),
+    amountPendingReview: item.amount_pending_review === true,
+  } : null);
+}
+
+function adaptPickupPage<Row>(response: unknown, adaptItem: (item: Json, id: string, restricted: boolean) => Row | null) {
   const envelope = asRecord(response);
   const payload = asRecord(envelope?.data) ?? envelope;
   if (!payload || !Array.isArray(payload.items) || typeof payload.total !== "number") throw new Error("Resposta inesperada da lista de retirados.");
   const restricted = payload.money_restricted !== false;
   return {
-    items: payload.items.map((item) => adaptRow(item, restricted)).filter((row): row is AuctionPickupRow => row !== null),
+    items: payload.items.flatMap((raw) => {
+      const item = asRecord(raw);
+      const id = asText(item?.id);
+      if (!item || !id) return [];
+      const row = adaptItem(item, id, restricted);
+      return row === null ? [] : [row];
+    }),
     total: payload.total,
     totalSold: adaptTotalSold(payload.total_sold_amount, restricted),
   };
