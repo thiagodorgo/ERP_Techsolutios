@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
+import { SAVED_NOTICE } from "../src/modules/account/account.labels";
 import { elements, installMiniDom, text, type MiniDomElement } from "./helpers/mini-dom";
 
 // B-CONFIGURACOES-USUARIO (F6) — linhas compactas ou confortáveis, telefone e assinatura, com o servidor dublado.
@@ -19,6 +20,7 @@ let calls: Call[] = [];
 let preferences: Record<string, unknown> = {};
 let phone: () => Promise<Reply> | Reply;
 let signature: Reply;
+let failColorSave: boolean;
 
 globalThis.fetch = (async (input: unknown, init: RequestInit = {}) => {
   const path = String(input).replace(/^.*\/api\/v1/, "");
@@ -33,6 +35,7 @@ globalThis.fetch = (async (input: unknown, init: RequestInit = {}) => {
     });
   }
   if (path === "/me/preferences") {
+    if (failColorSave && method === "PATCH" && body?.colorScheme) throw new TypeError("Falha de rede simulada");
     for (const [key, value] of Object.entries(method === "PATCH" ? (body ?? {}) : {})) {
       if (value === null) delete preferences[key];
       else preferences[key] = value;
@@ -66,6 +69,7 @@ function seed(permissions: string[] = ["dashboard:read"], saved: Record<string, 
   dom.storage.clear();
   calls = [];
   preferences = { ...saved };
+  failColorSave = false;
   phone = () => ({ status: 200, payload: { data: { phone: "(11) 95555-0101" } } });
   signature = { status: 200, payload: { registered: false } };
   window.localStorage.setItem(
@@ -142,6 +146,25 @@ test("T-F6-LINHAS: texto, menu e linhas mudados juntos vão num pedido só", asy
     await click(button(view.container, "Recolhido, só com os ícones"));
     await click(button(view.container, "Salvar"));
     assert.deepEqual(patches(), [{ textSize: "large", listDensity: "compact", sidebarStart: "collapsed" }]);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("J1-F6-01-R · falha de rede no segundo PATCH não confirma todas as alterações", async () => {
+  seed(["dashboard:read"], { colorScheme: "grafite" });
+  failColorSave = true;
+  const view = await mount();
+  try {
+    await click(button(view.container, "Aparência"));
+    await click(button(view.container, "Maior"));
+    await click(elements(view.container, (el) => el.localName === "button" && el.getAttribute("data-cor") === "azul")[0]);
+    await click(button(view.container, "Salvar"));
+
+    assert.deepEqual(patches(), [{ textSize: "large" }, { colorScheme: "azul" }]);
+    assert.deepEqual(preferences, { textSize: "large", colorScheme: "grafite" });
+    assert.match(text(view.container), /Não foi possível salvar/);
+    assert.ok(!text(view.container).includes(SAVED_NOTICE));
   } finally {
     await view.unmount();
   }

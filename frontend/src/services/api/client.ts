@@ -1,5 +1,5 @@
 import { isMockMode, readFrontendEnv } from "../../config/env";
-import { clearStoredAuthSession, getStoredAuthSession, personalDataRestrictedEvent } from "../../modules/auth/auth.storage";
+import { clearStoredAuthSession, getPreviousRefreshOwner, getStoredAuthSession, personalDataRestrictedEvent } from "../../modules/auth/auth.storage";
 import { refreshSession } from "../../modules/auth/auth.service";
 import { screenOrganization } from "./screen-organization";
 import { currentPage, reportScreenRefusal } from "./screen-refusal";
@@ -346,10 +346,14 @@ async function fetchWithAuthRetry(
   const initialSession = typeof window === "undefined" ? null : getStoredAuthSession();
   const initialScreenOrganization = screenOrganization();
   const organization = isMockMode() ? null : (options.tenantId ?? initialScreenOrganization);
-  const matchesInitialSession = (session: ReturnType<typeof getStoredAuthSession>) =>
-    session?.user.id === initialSession?.user.id &&
-    session?.tenant?.id === initialSession?.tenant?.id &&
-    screenOrganization() === initialScreenOrganization;
+  const owner = options.token === undefined || options.token === initialSession?.accessToken
+    ? initialSession
+    : getPreviousRefreshOwner(options.token);
+  const matchesOwner = (session: ReturnType<typeof getStoredAuthSession>) =>
+    Boolean(owner && session &&
+      session.user.id === owner.user.id &&
+      session.tenant?.id === owner.tenant?.id &&
+      screenOrganization() === initialScreenOrganization);
   const sessionChanged = () => new ApiError(
     409,
     "A sessão mudou. Nada foi gravado. Saia do sistema e entre de novo.",
@@ -363,7 +367,8 @@ async function fetchWithAuthRetry(
     if (response.status === 403) options.onForbidden?.();
     return response;
   };
-  const response = await send(options.token ?? initialSession?.accessToken);
+  const sentToken = matchesOwner(initialSession) ? initialSession?.accessToken : options.token;
+  const response = await send(sentToken);
   options.signal?.throwIfAborted();
 
   if (response.status !== 401 || options.retryOnUnauthorized === false || !shouldAttemptRefresh(path, options)) {
@@ -372,24 +377,25 @@ async function fetchWithAuthRetry(
   }
 
   if (typeof window === "undefined") return response;
-  if (!matchesInitialSession(getStoredAuthSession()) ||
-      (options.token !== undefined && options.token !== initialSession?.accessToken)) {
-    throw sessionChanged();
-  }
+  const currentSession = getStoredAuthSession();
+  if (!currentSession || !matchesOwner(currentSession)) throw sessionChanged();
 
-  try {
-    await refreshSession();
-  } catch {
-    options.signal?.throwIfAborted();
-    // A renovação pode limpar a sessão original ao falhar ou preservar uma que entrou no meio.
-    const currentSession = getStoredAuthSession();
-    if (currentSession && !matchesInitialSession(currentSession)) throw sessionChanged();
-    return response;
+  // Se outro pedido já renovou a sessão desta pessoa, aproveita a credencial atual.
+  if (currentSession.accessToken === sentToken) {
+    try {
+      await refreshSession();
+    } catch {
+      options.signal?.throwIfAborted();
+      // A renovação pode limpar a sessão original ao falhar ou preservar uma que entrou no meio.
+      const storedSession = getStoredAuthSession();
+      if (storedSession && !matchesOwner(storedSession)) throw sessionChanged();
+      return response;
+    }
   }
 
   options.signal?.throwIfAborted();
   const renewedSession = getStoredAuthSession();
-  if (!renewedSession || !matchesInitialSession(renewedSession)) throw sessionChanged();
+  if (!renewedSession || !matchesOwner(renewedSession)) throw sessionChanged();
   const retryResponse = await send(renewedSession.accessToken);
   options.signal?.throwIfAborted();
   handleUnauthorized(retryResponse, path);

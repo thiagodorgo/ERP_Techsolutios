@@ -11,6 +11,7 @@ import {
   parseMultipartAttachmentRequest,
 } from "./attachment.storage.js";
 import { AttachmentError, FISCAL_MANUAL_DOCUMENT_ENTITY_TYPE, USER_TERM_IDENTITY_ENTITY_TYPE } from "./attachment.types.js";
+import { parseRequiredEntityType } from "./attachment.validators.js";
 
 export type AttachmentServiceResolver = () => Promise<AttachmentService>;
 
@@ -25,7 +26,7 @@ export class AttachmentController {
   async listAttachments(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const query = request.query as Record<string, unknown>;
-    const entityType = readString(query.entityType ?? query.entity_type);
+    const entityType = parseRequiredEntityType(query.entityType ?? query.entity_type);
     const entityId = readString(query.entityId ?? query.entity_id);
     const attachments = await service.listAttachments(actor, entityType, entityId);
     if (entityType === USER_TERM_IDENTITY_ENTITY_TYPE && query.view === "signature-status") {

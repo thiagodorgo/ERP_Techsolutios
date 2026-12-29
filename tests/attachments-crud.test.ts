@@ -287,6 +287,8 @@ test("CA-F6-PERFIL · estado da assinatura retorna somente registered", async ()
     assert.deepEqual((await controller.listAttachments(request)).body, { registered: false });
     await create("signature");
     assert.deepEqual((await controller.listAttachments(request)).body, { registered: true });
+    const padded = { entity_type: " " + entityType + " ", entityId: userId, view: query.view };
+    assert.deepEqual((await controller.listAttachments({ ...request, query: padded })).body, { registered: true });
     assert.equal(nameLookups, 0);
 
     const existingList = await controller.listAttachments({ ...request, query: { entityType, entityId: userId } });
