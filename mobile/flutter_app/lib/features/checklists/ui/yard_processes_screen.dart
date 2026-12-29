@@ -17,7 +17,6 @@ import '../domain/checklist_models.dart';
 import '../domain/yard_process_models.dart';
 import 'checklist_navigation.dart';
 import 'entry_charge_sheet.dart';
-import 'yard_entry_photos_screen.dart';
 import 'yard_processes_view.dart';
 
 const yardProcessesAutoRefresh = Duration(minutes: 15);
@@ -338,12 +337,7 @@ class _YardProcessesScreenState extends ConsumerState<YardProcessesScreen> {
       onEntryCharges: _entryCharges,
     );
 
-    final Widget view = YardProcessesView(
-      props: props,
-      onEntryPhotos: canOpenYardEntryPhotos(session)
-          ? (processId) => context.go(yardEntryPhotosLocation(processId))
-          : null,
-    );
+    final Widget view = YardProcessesView(props: props);
 
     if (page.items.isEmpty && !localSearch) {
       return ErpScaffold(

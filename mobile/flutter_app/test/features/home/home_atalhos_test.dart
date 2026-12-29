@@ -237,11 +237,12 @@ void main() {
             '/work-orders/${os.first.localId}/execute',
             '/work-orders/${os.last.localId}',
             '/expenses',
-            '/yard-processes',
             '/profile',
           ]),
         );
         expect(destinos.contains('/diagnostics'), modoDev);
+        // A recepção no pátio é do operador, na web: o app não leva até lá.
+        expect(destinos.contains('/yard-processes'), isFalse);
         _existemEmProducao(destinos);
       });
     }
