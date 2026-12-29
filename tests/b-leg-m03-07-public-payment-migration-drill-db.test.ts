@@ -90,10 +90,12 @@ test("T-R2-D03 / T-R1-D02: public domain replay and projection on the migrated d
       VALUES (${tariffId}::uuid, 'stripe', 'BRL', 'pix', 'not_applicable', 0, 100, 0, 'gross_up_minimum_net_v1', ${effectiveFrom})
     `;
     const { id: tenantId } = await db.tenant.create({ data: { name: marker, slug: marker } });
+    const { insertFilialSql } = await import("./helpers/yard-branch-seed.js");
     const ids = await withTenantRls(db, tenantId, async tx => {
+      const branchId = await insertFilialSql(tx, tenantId);
       const account = await tx.financialAccount.create({ data: { tenant_id: tenantId, name: "Pátio" } });
       const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
-        INSERT INTO yards (tenant_id, name, address, financial_account_id)
+        INSERT INTO yards (tenant_id, branch_id, name, address, financial_account_id)
         VALUES (${tenantId}::uuid, 'Pátio', 'Rua de teste', ${account.id}::uuid) RETURNING id
       `;
       const [profile] = await tx.$queryRaw<Array<{ id: string }>>`
