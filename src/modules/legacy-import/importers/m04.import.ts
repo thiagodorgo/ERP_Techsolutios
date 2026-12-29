@@ -13,6 +13,7 @@ import { parseOptionalDocument, parseOptionalEmail, parseOptionalPhone } from ".
 import { CustomerError } from "../../customers/customer.types.js";
 import { parseName } from "../../registry/financial-classifications/financial-classifications.validators.js";
 import { FinancialClassificationError } from "../../registry/financial-classifications/financial-classifications.types.js";
+import { m04ArchivePayloadVersion } from "../m04-financial-report.contract.js";
 import type { LegacyImportIssueDraft } from "../legacy-import-issues.types.js";
 import { legacyIssueKeyRef } from "../legacy-import-issues.service.js";
 import type {
@@ -552,7 +553,7 @@ export function readM04PrivatePayload(
 ): Readonly<Record<string, string | null>> {
   const table = sourceTable.slice(M04_PRIVATE_SOURCE_TABLE_PREFIX.length);
   const plan = compileLegacyM04ColumnPlan(inventory);
-  if (m04PrivateSourceTable(table) !== sourceTable || version !== `m04_fin_${table}@1`
+  if (m04PrivateSourceTable(table) !== sourceTable || version !== m04ArchivePayloadVersion(table)
     || !plan.some((column) => column.table === table)) {
     throw new Error("legacy_m04_private_payload_version_invalid");
   }
@@ -621,7 +622,7 @@ export function prepareM04Archive(
         recordClass: "historical",
         periodState: "historical",
         businessDate: null,
-        payloadSchemaVersion: `m04_fin_${table}@1`,
+        payloadSchemaVersion: m04ArchivePayloadVersion(table),
         attachments: [],
         sourceKey: `m04rev:${digestM04([sourceSystem, table, source.sourceKey, integritySha256])}`,
         payload,
@@ -822,7 +823,7 @@ function buildPrivateRecord(
     branchId: null,
     businessDate: null,
     payload,
-    payloadSchemaVersion: `m04_fin_${table}@1`,
+    payloadSchemaVersion: m04ArchivePayloadVersion(table),
     integritySha256: createHash("sha256").update(canonical, "utf8").digest("hex"),
     attachments: [],
     recordMaps,
