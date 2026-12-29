@@ -21,6 +21,7 @@ const emptyMenu: MenuSnapshot = {
   isFallback: true,
   governedPaths: [],
   enabledModules: [],
+  allowedScreenPermissions: [],
 };
 
 const loadingMenu: MenuSnapshot = { ...emptyMenu, loading: true };
@@ -81,6 +82,7 @@ export function useNavigationMenu(options: UseNavigationMenuOptions = {}): Navig
         isFallback: false,
         governedPaths: response.metadata?.governedPaths ?? [],
         enabledModules: response.metadata?.enabledModules ?? [],
+        allowedScreenPermissions: response.metadata?.allowedScreenPermissions ?? [],
       };
       setResult({ request, menu });
     } catch (caughtError) {

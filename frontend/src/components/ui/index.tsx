@@ -301,12 +301,28 @@ export function EmptyState({ title, detail }: { title: string; detail: string })
   );
 }
 
-export function ErrorState({ title, detail }: { title: string; detail: string }) {
+export function ErrorState({
+  title,
+  detail,
+  onAction,
+  actionLabel,
+}: {
+  title: string;
+  detail: string;
+  /** B-TELAS-PERMISSAO-POR-USUARIO-b — ação opcional de recuperação (ex.: "Tentar novamente"). */
+  onAction?: () => void;
+  actionLabel?: string;
+}) {
   return (
     <section className="ui-state ui-state--error">
       <AlertTriangle size={20} />
       <strong>{title}</strong>
       <p>{detail}</p>
+      {onAction ? (
+        <Button variant="secondary" size="sm" onClick={onAction}>
+          {actionLabel ?? "Tentar novamente"}
+        </Button>
+      ) : null}
     </section>
   );
 }
