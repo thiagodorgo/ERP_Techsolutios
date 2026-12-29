@@ -18,6 +18,7 @@ import { RlsPrismaImpoundRepository } from "../src/modules/impound/impound-prism
 import { ImpoundService } from "../src/modules/impound/impound.service.js";
 import type { ImpoundActorContext } from "../src/modules/impound/impound.types.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { createPrismaLegacyBilledPeriodReader, isLegacyPaidInFull } from "../src/modules/release/release-legacy-billed-period.js";
 import { authorizedExit, exitAuthorization, judicialMandado } from "./helpers/exit-authorization.js";
 
 // B-LEG-M03-CONFERENCIA-PERIODO (F1) — T-22: veículo do sistema antigo não sai sem conferência, e o conferido sai com as
@@ -319,5 +320,39 @@ if (!url) {
       assert.equal(result.exit.debtOpenAmount, "270.00", origin);
       assert.equal(await dailies(ordered.id), 6, "a saída judicial lança os dias vencidos até a hora do registro");
     }
+  });
+
+  // G3 P-JUDICIAL-PAGO-NO-ANTIGO — quem pagou TUDO no sistema antigo sai por ordem judicial SEM cobrar de novo:
+  // zero cobrança lançada e débito zero deixam de recusar quando o processo é "pago no antigo" (conferido + through +
+  // sem outras cobranças + sem diária esperada). A ficha antiga registra o pagamento em ve_data_pagto.
+  test("saidas db: pago no antigo sai por ordem judicial sem cobrar de novo (G3)", async () => {
+    const seeded = await seed("mapped");
+    const map = await admin.legacyRecordMap.findFirstOrThrow({ where: { target_id: seeded.id } });
+    await admin.historicalRecord.create({ data: {
+      tenant_id: tenantId, source_system: "patio_legacy", source_table: "veiculos", source_key: map.source_key,
+      record_class: "work", period_state: "historical",
+      payload: { ve_data_pagto: localDay(new Date()) }, payload_schema_version: "veiculos@1", import_batch_id: batchId,
+    } });
+    await confer(seeded.id, "confirmed", localDay(new Date()));
+
+    const legacyPaidInFullPort = async (tenant: string, processId: string, expectedDailyCount: number) =>
+      isLegacyPaidInFull(await createPrismaLegacyBilledPeriodReader(role.client)(tenant, processId), expectedDailyCount);
+
+    const judicial = new ImpoundExitService(
+      repository,
+      (t, p, now) => charges.getReleaseChargeState(t, p, now),
+      (t, p) => charges.getPublicSummary(t, p),
+      (t, p, now, aid) => charges.accrueProcess(t, p, now, aid),
+      legacyPaidInFullPort,
+    );
+    const process = await repository.findProcessById(tenantId, seeded.id);
+    const result = await judicial.exitByCourtOrder(actor, process!, {
+      court_case_number: "0001234-56.2026.8.26.0100", court_name: "1ª Vara Cível", officer_name: "Oficial de Justiça",
+      officer_functional_id: "FUNC-1", order_reference: "Ofício 1/2026", exit_at: new Date().toISOString(),
+      ...(await judicialMandado({ tenantId }, seeded.id, admin)),
+    });
+    assert.equal(result.process.status, "RELEASED_BY_COURT");
+    assert.equal(result.exit.debtOpenAmount, "0.00", "pago no antigo sai sem cobrar de novo");
+    assert.equal(await dailies(seeded.id), 0, "não lança diária nova");
   });
 }
