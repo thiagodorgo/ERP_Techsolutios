@@ -24,7 +24,7 @@ function output(result: ReturnType<typeof migrate>) {
 
 test("T-10-db · CA-10 · a migração recusa nulo sem perda e aplica quando não há nulos", { timeout: 1_800_000 }, async () => {
   const matches = readdirSync(migrations).filter((name) => /^\d{14}_yard_branch_required$/.test(name));
-  const migration = "20270110135900_yard_branch_required";
+  const migration = "20270110140200_yard_branch_required";
   assert.deepEqual(matches, [migration], "deve existir exatamente a migração de fechamento F3");
 
   const sourceUrl = process.env.DATABASE_URL;

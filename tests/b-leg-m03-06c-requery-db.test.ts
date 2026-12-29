@@ -51,7 +51,7 @@ test.after(async () => {
 const paidAt = new Date("2027-02-13T15:00:00Z");
 const registeredAt = new Date("2027-02-14T15:00:00Z");
 
-async function fixture(chargeAmount = 10) {
+async function fixture(chargeAmount = 10, seedPayoutCharge = false) {
   const mark = randomUUID();
   const resourceId = "pi_" + mark;
   const [tenant] = await db.$queryRaw<Array<{ id: string }>>`INSERT INTO tenants (name, slug) VALUES (${mark}, ${mark}) RETURNING id`;
@@ -117,6 +117,23 @@ async function fixture(chargeAmount = 10) {
         1000, 0, 0, 100, 1100, ${tariff.id}::uuid, ${paidAt}, 'pix', 'not_applicable', 0, 100, 0,
         'gross_up_minimum_net_v1', ${paidAt}, repeat('a', 64), ${actor.id}::uuid)
     `;
+    if (seedPayoutCharge) {
+      await tx.payoutCharge.create({ data: {
+        tenant_id: tenantId,
+        yard_id: yard.id,
+        process_id: process.id,
+        intent_id: intent.id,
+        rule_business_at: paidAt,
+        service_due_amount: "10.00",
+        platform_margin_amount: "1.00",
+        gross_amount: "11.00",
+        gateway_fee_amount: "0.00",
+        tax_invoice_amount: "0.00",
+        tax_municipal_amount: "0.00",
+        distributable_base_amount: "10.00",
+        yard_active: true,
+      } });
+    }
     return { actor, account, branch, yard, process, connection, intent, ledgerReference };
   });
   const { process, connection, intent, ledgerReference } = fixtures;
@@ -141,7 +158,7 @@ async function fixture(chargeAmount = 10) {
 
 test("G2 DB · retorno de moeda divergente preserva recibos e posição financeira da baixa e do retido", async () => {
   for (const path of ["settled", "held"] as const) {
-    const w = await fixture(path === "held" ? 11 : 10);
+    const w = await fixture(path === "held" ? 11 : 10, true);
     const repo = new RlsPrismaImpoundPaymentRepository(db);
     const deps = {
       runner: w.runner,
@@ -166,14 +183,14 @@ test("G2 DB · retorno de moeda divergente preserva recibos e posição financei
       })),
     });
     const before = await snapshot();
-    const settlement = composePatioSettlement({
+    const settlement = (currency: "BRL" | "USD") => composePatioSettlement({
       ...deps,
       async readPayoutConfirmation() {
         return {
           payment: {
             tenantId: w.tenantId, yardId: w.yard.id, obligationKey, channel: "NEW",
             paymentRef: w.input.chargeId, expectedCents: w.input.grossCents, accumulatedCents: w.input.grossCents,
-            state: "PAID", confirmedAt: paidAt.toISOString(), evidenceRef: "fixture", currency: "USD",
+            state: "PAID", confirmedAt: paidAt.toISOString(), evidenceRef: "fixture", currency,
             recipientCredits: [],
           },
           legacyChargePosition: undefined,
@@ -181,10 +198,10 @@ test("G2 DB · retorno de moeda divergente preserva recibos e posição financei
         };
       },
     });
-    assert.equal(await settlement.reconcileTrustedImpoundPayment(notice), "pending_reconciliation", path);
+    assert.equal(await settlement("USD").reconcileTrustedImpoundPayment(notice), "pending_reconciliation", path);
     assert.deepEqual(await snapshot(), before, path);
 
-    assert.equal(await composePatioSettlement(deps).reconcileTrustedImpoundPayment(notice), "applied", path);
+    assert.equal(await settlement("BRL").reconcileTrustedImpoundPayment(notice), "applied", path);
     const after = await snapshot();
     assert.equal(after.receipts.length, 1, path);
     assert.equal(after.money.length, 1, path);

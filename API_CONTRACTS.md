@@ -3124,7 +3124,7 @@ Nenhuma rota e nenhuma permissão nova.
 
 ## Regras de repasse por pátio — B-LEG-M05-01 F2
 
-Superfície tenant sob `/api/v1/payouts/yards/:yardId`. O módulo `patios` deve estar ativo; o servidor exige organização, papel e alcance efetivo do pátio. Pátio ou recurso inexistente, de outra organização ou fora do alcance: 404 `not_found`. Identidades de plataforma são recusadas nesta superfície com 403 `platform_identity_forbidden`, mesmo que tenham uma concessão individual; a configuração da fatia da plataforma não faz parte desta entrega. Campos extras nos corpos e na consulta de regras são recusados com 422 `invalid_request`.
+Superfície tenant sob `/api/v1/payouts/yards/:yardId`. O módulo `patios` deve estar ativo; o servidor exige organização, papel e alcance efetivo do pátio. Pátio ou recurso inexistente, de outra organização ou fora do alcance: 404 `not_found`. Identidades de plataforma são recusadas nesta superfície com 403 `platform_identity_forbidden`, mesmo que tenham uma concessão individual. A configuração comercial da fatia da plataforma usa as rotas de plataforma documentadas abaixo. Campos extras nos corpos e na consulta de regras são recusados com 422 `invalid_request`.
 
 - `GET /recipients` — `payouts:read`; 200 `{ items: [recipient] }` para o pátio solicitado. Use `?duplicates=true` para recebedores não inativos com nome repetido no pátio, ou `?missingVigency=true` para recebedores sem data. Os filtros são mutuamente exclusivos.
 - `POST /recipients` — `payouts:manage_rules`; corpo `{ displayName, effectiveFrom, paymentAccountRef }`; 201 `recipient` em estado `PENDING_ACCOUNT` até a confirmação da conta. `paymentAccountRef` é uma referência opaca com até 255 caracteres após remover espaços das extremidades. Referência omitida, nula ou em branco retorna 422 `payment_account_required` com `error.fields: ["paymentAccountRef"]`, sem gravar o recebedor nem sua auditoria. Vigência ausente ou inválida retorna 422 `payout_recipient_vigency_required`. Nome em uso no pátio por recebedor não inativo retorna 409 `payout_recipient_name_exists`.
@@ -3310,6 +3310,8 @@ de 1 a 200. A versão pública traz `id`, `rate_percent`, `status`, `version`, `
 O replay idêntico devolve o status e o corpo originais. A reutilização da chave para outro
 conteúdo no mesmo tipo de operação devolve 409 `client_action_conflict`.
 
-Erros de autorização retornam 403. UUID de organização inválido ou campo de corpo indevido
-retorna 400. Recurso ausente retorna 404. Percentual inválido, versão fora de DRAFT e tentativa
-de ativar percentual superior a zero sem aprovação retornam 422.
+Todas as rotas retornam 403 quando a autorização falha, 400 `invalid_tenant_id` para UUID de organização inválido e 404 `org_not_found` para organização inexistente. As escritas também retornam 403 `platform_actor_required` sem identidade do ator, 400 `invalid_body_field` para corpo inválido e 409 `client_action_conflict` para reutilização divergente da chave.
+
+- A criação retorna 422 `invalid_rate` para percentual inválido.
+- A aprovação e a ativação retornam 404 `rate_not_found` para versão inexistente, com UUID inválido ou de outra organização, e 422 `not_draft` para versão fora de DRAFT.
+- A ativação de percentual positivo sem aprovação retorna 422 `contract_approval_required`.

@@ -293,7 +293,7 @@ async function exerciseRequery(withWebhook: boolean, unrelated = false) {
       tenantId: w.tenantId, intentId: w.intent.id, provider: "stripe", externalEventId: event.eventId,
       externalResourceId: w.resourceId, receivedAt: now, providerPaidAt: paidAt, paidCents: 1100, chargeStatus: "paid",
       stripeCharge: {
-        intentId: w.resourceId, chargeId: event.providerChargeId, method: "pix",
+        intentId: providerIntentId, sessionId: providerSessionId, chargeId: event.providerChargeId, method: "pix",
         ledgerReference: "pcl_" + w.intent.id, adjustmentPending: false,
       },
     }), "applied");
