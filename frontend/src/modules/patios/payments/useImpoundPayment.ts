@@ -78,5 +78,5 @@ export function useImpoundPayment(processId: string, enabled: boolean) {
     if (enabled) void reload();
   }, [enabled, processId, reload]);
 
-  return { ...state, denied: state.error?.denied ?? false, reload };
+  return { ...state, denied: state.error?.denied ?? false, reload, context, tenantId: activeContext?.tenantId ?? "" };
 }

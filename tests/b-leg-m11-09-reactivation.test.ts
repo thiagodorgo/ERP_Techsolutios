@@ -251,7 +251,7 @@ test("T-REAT-FILA · normaliza autoridade e pagina somente contas da empresa", a
   };
   const client = { $transaction: async (operation: (client: typeof tx) => unknown) => operation(tx) };
   const repository = new LegacyUserReactivationRepository(client as unknown as PrismaClient);
-  const expected = rows.slice(3).map(({ historical_record, ...item }) => item);
+  const expected = rows.slice(3).map(({ historical_record, ...item }) => ({ ...item, name: historical_record.payload.us_nome }));
 
   const first = await repository.list(tenantId);
   assert.deepEqual(first.items.map(({ id }) => id), expected.slice(0, 50).map(({ id }) => id));

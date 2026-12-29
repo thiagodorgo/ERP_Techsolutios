@@ -1,6 +1,7 @@
 import { FINANCE_TITLE_SCREENS, hasFinanceTitleScreen } from "../modules/finance/screen-access";
 import { BILLING_REPORT_NAVIGATION, NOTICE_EDICT_NAVIGATION, STOCK_CUSTODY_NAVIGATION, isReportNavigationVisible, reportNavigationItem, type ReportNavigationSession } from "../modules/navigation/report-navigation.access";
 import {
+  UserCheck,
   KeyRound,
   AlertTriangle,
   Archive,
@@ -153,6 +154,13 @@ const AUDITORIA: NavItem = { label: "Auditoria", path: "/audit", icon: ScrollTex
 // B-LEG-M11-08 (fatia 08b) — o acervo do sistema velho, logo depois de Auditoria. A rota decide quem entra (`read_yard` ou
 // as três chaves de pessoas); o esconde-fino do menu do servidor (`computeHiddenNavPaths`) tira o item de quem não o tem.
 const ACERVO: NavItem = { label: "Acervo do sistema velho", path: "/legacy-archive", icon: Archive };
+// M11-09 — reativação de contas antigas: só o administrador da empresa, com as duas chaves de leitura da rota.
+export const REACTIVATION_PATH = "/legacy-import/holds?vista=contas";
+const CONTAS_ANTIGAS: NavItem = { label: "Contas antigas", path: REACTIVATION_PATH, icon: UserCheck };
+export function canReactivateLegacyAccounts(permissions: readonly string[], backendRoles?: readonly string[]): boolean {
+  return permissions.includes("legacy_import:read") && permissions.includes("legacy_import:read_holds")
+    && (backendRoles ?? []).includes("tenant_admin");
+}
 // B-ASS-11 — Minha assinatura (item 62): a organização vê o plano, o uso da franquia e a situação. Gate billing:read na rota
 // e no registro de navegação do servidor (`tenant.billing`); fica no FIM de ADMINISTRAÇÃO dos perfis que cobrem os papéis
 // com a permissão (admin, gestor — e o auditor, que usa o menu do gestor —, financeiro e suporte).
@@ -227,7 +235,7 @@ const G_GESTAO_FULL: NavGroup = {
 };
 const G_ADMIN_FULL: NavGroup = {
   label: "ADMINISTRAÇÃO",
-  items: [USUARIOS, PERFIS_ACESSO, ACESSOS, SESSOES, CREDENCIAIS_AUTORIDADE, NOTIFICACOES, CENTRAL_NOTIFICACOES, MODELOS_CHECKLIST, CONFIGURACOES, CONFIGURACAO_FISCAL, AUDITORIA, ACERVO, MINHA_ASSINATURA],
+  items: [USUARIOS, PERFIS_ACESSO, ACESSOS, SESSOES, CREDENCIAIS_AUTORIDADE, NOTIFICACOES, CENTRAL_NOTIFICACOES, MODELOS_CHECKLIST, CONFIGURACOES, CONFIGURACAO_FISCAL, AUDITORIA, ACERVO, CONTAS_ANTIGAS, MINHA_ASSINATURA],
 };
 // Ω4C PR-14 — grupo TELEMETRIA (papéis com telemetry:read: tenant_admin/manager/field_dispatcher/auditor).
 // Visível para os roleKind admin/gestor/dispatcher; o backend é a autoridade final (rota PermissionGuard
@@ -408,6 +416,7 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/legacy-archive",
   "/relatorios/financeiro",
   "/relatorios/autoridade-mensal",
+  REACTIVATION_PATH,
 ]);
 
 // Resolve o RoleKind a partir dos rótulos de papel (UserRole) da sessão. Coarse por
@@ -473,6 +482,10 @@ export function buildSidebarNav(
       if (!reportSession.permissions.includes("financial_period:read")) return false;
       if (reportSession.backendRoles?.some((role) => role.startsWith("legacy_"))
           && !reportSession.permissions.includes("screen:finance.period_closes")) return false;
+    }
+    // Fecha por conta própria: sem a sessão em mãos (ou sem qualquer parcela), o item não aparece.
+    if (item === CONTAS_ANTIGAS) {
+      return !hidden.has(item.path) && canReactivateLegacyAccounts(reportSession?.permissions ?? [], reportSession?.backendRoles);
     }
     const report = reportNavigationItem(item.path);
     return MVP_NAV_PATHS.has(item.path) && (report
