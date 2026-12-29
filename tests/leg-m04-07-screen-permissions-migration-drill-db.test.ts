@@ -74,6 +74,16 @@ test("T-07A-06: migração das telas financeiras aplica a matriz, reverte e acei
     }
     await db.query(sql);
     assert.deepEqual(await snapshot(), applied, "replay conserva os IDs e a matriz");
+
+    // Volta do drill após o COMMIT: remove apenas as chaves que a ida criou, nas tabelas temporárias.
+    const addedPermissionIds = applied.permissions
+      .filter((row) => !before.permissions.some(({ id }) => id === row.id))
+      .map(({ id }) => id);
+    await db.query("BEGIN");
+    await db.query("DELETE FROM pg_temp.role_permissions WHERE permission_id = ANY($1::uuid[])", [addedPermissionIds]);
+    await db.query("DELETE FROM pg_temp.permissions WHERE id = ANY($1::uuid[])", [addedPermissionIds]);
+    await db.query("COMMIT");
+    assert.deepEqual(await snapshot(), before, "a volta preserva integralmente o estado preexistente");
   } finally {
     await db.end();
   }
