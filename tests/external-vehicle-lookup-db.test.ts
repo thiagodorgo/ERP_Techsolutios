@@ -62,6 +62,12 @@ if (!connectionString) {
     await db.$executeRawUnsafe(`UPDATE impound_processes SET vehicle_brand='Marca Manual' WHERE id=$1::uuid`, f.processId);
     const result = await lookup(f);
     assert.equal(result.status, "FOUND"); assert.equal(result.vehicleApplication, "FILLED");
+    assert.equal(result.unitCost, "2.000000");
+    assert.equal(result.currency, "BRL");
+    const history = await f.service.listVehicleCalls(f.actor, f.processId, 1, undefined);
+    assert.deepEqual(history.items.map(({ id, unitCost, currency }) => ({ id, unitCost, currency })), [
+      { id: result.id, unitCost: "2.000000", currency: "BRL" },
+    ]);
     const [process] = await rows<{ vehicle_brand: string; vehicle_model: string; updated_by: string; custody_seq_head: number }>(`SELECT vehicle_brand,vehicle_model,updated_by::text,custody_seq_head FROM impound_processes WHERE id=$1::uuid`, f.processId);
     assert.equal(process!.vehicle_brand, "Marca Manual"); assert.equal(process!.vehicle_model, "Modelo Externo"); assert.equal(process!.updated_by, f.userId);
     const events = await rows<{ type: string; payload: object }>(`SELECT type,payload FROM custody_events WHERE process_id=$1::uuid ORDER BY seq`, f.processId);

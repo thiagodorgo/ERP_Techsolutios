@@ -80,6 +80,8 @@ export class ExternalVehicleLookupService {
         vehicle,
         restrictions,
         observedAt,
+        unitCost: recorded.unitCost,
+        currency: recorded.currency,
         remainingToday: reservation.remaining,
       };
     } catch (error) {

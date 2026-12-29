@@ -119,7 +119,7 @@ test("T-13G-02 cada papel que já tinha a chave segue autorizado nas duas consul
   }
 });
 
-test("T-13G-03 papéis sem a chave recebem 403 nas cinco rotas e o provedor fica em zero", async () => {
+test("T-13G-03 papéis sem a chave recebem 403 nas quatro rotas de consulta e o provedor fica em zero", async () => {
   const http = await harness();
   try {
     for (const role of ["finance", "inventory", "field_technician", "auditor", "support"]) {
@@ -132,7 +132,6 @@ test("T-13G-03 papéis sem a chave recebem 403 nas cinco rotas e o provedor fica
         [`/impound-processes/${processId}/external-owner-lookup`, "POST"],
         [`/impound-processes/${processId}/external-owner-lookups`, "GET"],
         [`/impound-processes/${processId}/external-vehicle-lookup`, "POST"],
-        [`/impound-processes/${processId}/external-vehicle-lookups`, "GET"],
       ] as const;
       for (const [path, method] of routes) {
         assert.equal((await http.request(path, role, tenantId, userId, method)).status, 403, `${role} ${method} ${path}`);

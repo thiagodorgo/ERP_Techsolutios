@@ -416,6 +416,8 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository,
         } : null,
         restrictions: restrictions?.slice(0, 50).map(({ code }) => ({ code })) ?? null,
         observedAt,
+        unitCost: call.unit_cost.toFixed(6),
+        currency: call.currency,
         performedBy: { userId: input.userId, name: "" },
       };
     });
@@ -470,6 +472,8 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository,
         } : null,
         restrictions: restrictions?.slice(0, 50).map(({ code }) => ({ code })) ?? null,
         observedAt,
+        unitCost: call.unit_cost.toFixed(6),
+        currency: call.currency,
         performedBy: { userId: input.userId, name: "" },
       };
     });
@@ -481,11 +485,11 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository,
       const rows = await tx.$queryRaw<Array<{
         id: string; occurred_key: string; occurred_at: Date; status: string; source: string;
         failure_reason: string | null; vehicle_application: string | null; vehicle_result: Prisma.JsonValue | null;
-        user_id: string; user_name: string | null;
+        user_id: string; user_name: string | null; unit_cost: string; currency: string;
       }>>`
         SELECT c.id::text, to_char(c.occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS occurred_key, c.occurred_at,
           c.status, c.source, c.failure_reason, c.vehicle_application, c.vehicle_result,
-          c.user_id::text, u.name AS user_name
+          c.user_id::text, u.name AS user_name, c.unit_cost::text AS unit_cost, c.currency
         FROM external_lookup_calls c
         LEFT JOIN users u ON u.tenant_id = ${tenantId}::uuid AND u.id = c.user_id
         WHERE c.tenant_id = ${tenantId}::uuid AND c.process_id = ${processId}::uuid AND c.lookup_kind = 'VEHICLE'
@@ -517,6 +521,8 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository,
             } : null,
             restrictions: restr?.slice(0, 50).map((r2) => ({ code: r2.code as string })) ?? null,
             observedAt: obsAt,
+            unitCost: r.unit_cost,
+            currency: r.currency,
             performedBy: { userId: r.user_id, name: r.user_name ?? "" },
           };
         }),
