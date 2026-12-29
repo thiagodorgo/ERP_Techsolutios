@@ -4,6 +4,9 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 import express from "express";
+import type { PayoutObligationReceipt } from "../src/modules/payouts/payout-obligation.types.js";
+import { settleConfirmedPayoutCredits } from "../src/modules/payouts/payout-settlement.service.js";
+import { withSignedF1Webhook } from "./helpers/m05-03-signed-webhook.js";
 
 import { attachAuthenticatedActor } from "../src/modules/auth/middleware/authenticated-actor.middleware.js";
 import { signAccessToken } from "../src/modules/auth/services/jwt.service.js";
@@ -362,3 +365,75 @@ for (const path of ["settled", "held"] as const) {
     assert.equal((await w.intents.findById(w.tenantId, w.intent.id))?.status, path === "held" ? "funds_held" : "settled");
   });
 }
+
+test("T-06 F1 · webhook assinado e reconsultado confirma uma única baixa e conserva o repasse retido", async () => {
+  const w = await world();
+  const notice = paidNotice(w);
+  const events = new InMemoryWebhookEventRepository();
+  const resolveReference = w.intents.resolveImpoundPaymentReference.bind(w.intents);
+  const obligationKey = w.tenantId + ":origem:fixture";
+  const receipts: PayoutObligationReceipt[] = [];
+  const impoundPayments = composePatioSettlement({
+    resolveReference, findIntent: w.intents.findById.bind(w.intents), now: () => now,
+    runner: {
+      run: (tenantId, work, reopenProcessId) => w.runner.run(tenantId, unit => {
+        const onlinePayments: typeof unit.onlinePayments = Object.create(unit.onlinePayments);
+        onlinePayments.recordPayoutCredits = (_notice, binding, facts, mode) =>
+          settleConfirmedPayoutCredits(binding, facts.payment, facts.legacyChargePosition, {
+            legacyConfirmation: facts.legacyConfirmation,
+            receipts: {
+              async lockObligation() { return true; },
+              async findPrimary() { return receipts.find(receipt => receipt.kind === "PRIMARY"); },
+              async findBySource(source) { return receipts.find(receipt => receipt.paymentRef === source.paymentRef); },
+              async save(decision) { receipts.push(decision.receipt); },
+            },
+            credits: {
+              async readCharge() {
+                return { grossCents: 1100, currency: "BRL", provider: "stripe", account: w.intent.account, allocations: [] };
+              },
+              async hasRecordedCredit() { return false; },
+              async insertCredit() { throw new Error("Inesperado: crédito enviado sem comprovante"); },
+            },
+          }, mode);
+        return work({ ...unit, onlinePayments });
+      }, reopenProcessId),
+    },
+    async readPayoutConfirmation(confirmed) {
+      assert.equal(confirmed.paidCents, 1100);
+      return {
+        payment: {
+          tenantId: w.tenantId, yardId: w.yard.id, obligationKey, channel: "NEW", paymentRef: notice.stripeCharge.chargeId,
+          expectedCents: 1100, accumulatedCents: 1100, state: "PAID", confirmedAt: paidAt.toISOString(),
+          evidenceRef: confirmed.externalEventId, currency: "BRL", recipientCredits: [],
+        },
+        legacyChargePosition: undefined,
+        legacyConfirmation: { async findBySource() { return undefined; } },
+      };
+    },
+  });
+  const acts = () => w.runner.listSettlementsByProcess(w.tenantId, w.process.id);
+  await withSignedF1Webhook({ events, resolveImpoundPaymentReference: resolveReference, impoundPayments }, {
+    reference: "patio:" + w.intent.id, resourceId: w.resourceId, chargeId: notice.stripeCharge.chargeId,
+    ledgerReference: notice.stripeCharge.ledgerReference, paidAt, receivedAt: now,
+  }, async ({ eventId, post, drain }) => {
+    assert.equal(await post(false), 401);
+    assert.equal(await events.find("stripe", eventId), undefined);
+    assert.deepEqual(await acts(), []);
+    assert.deepEqual(receipts, []);
+
+    assert.equal(await post(true), 200);
+    assert.equal((await events.find("stripe", eventId))?.signatureOk, true);
+    assert.equal(await drain(), "settled");
+    assert.equal(receipts.length, 1);
+    assert.equal(receipts[0]?.kind, "PRIMARY");
+    assert.equal(receipts[0]?.payout, "HELD");
+    assert.equal(receipts[0]?.accumulatedCents, 1100);
+    const settled = await acts();
+    assert.equal(settled.length, 1);
+    assert.equal((await w.intents.findById(w.tenantId, w.intent.id))?.appliedCents, 1000);
+
+    assert.equal(await post(true), 200);
+    assert.deepEqual(await acts(), settled);
+    assert.equal(receipts.length, 1);
+  });
+});
