@@ -204,12 +204,12 @@ if (!connectionString) {
     await insertIntentWithKey(h.admin, tenantId, p4, { createdBy: null, clientActionId: "shared" });
   });
 
-  test("T-04-db · erro na fila desfaz cancelamento, referência e nova intenção", async () => {
+  test("T-04-db · erro na fila desfaz a troca e o pedido de cancelamento sobrevive", async () => {
     const h = await harness();
     const tenantId = await newTenant(h, "t04");
     const processId = await newProcess(h, tenantId);
     const [first] = await insertIntentWithKey(h.admin, tenantId, processId);
-    const external = randomUUID();
+    const external = "cs_" + randomUUID();
     const connectionId = await h.rls.withTenantRls(h.admin, tenantId, async tx => {
       const row = await tx.impoundPaymentIntent.update({
         where: { id: first!.id }, data: { provider: "stripe", external_charge_id: external, methods: ["pix"] },
@@ -234,14 +234,24 @@ if (!connectionString) {
       }
     }
     const repo = new ReleaseFixture(h.admin);
+    const now = new Date();
+    let providerStatus: "pending" | "cancelled" = "pending";
+    let cancellations = 0;
+    const provider = {
+      getCharge: async () => ({ status: providerStatus, paidCents: 0, raw: {} }),
+      async cancelCharge(chargeId: string) {
+        assert.equal(chargeId, external);
+        assert.equal(providerStatus, "pending");
+        providerStatus = "cancelled";
+        cancellations++;
+        return { chargeId, status: "cancelled" as const };
+      },
+    };
     const service = new ImpoundPaymentService(repo, {
       resolve: async () => ({ ok: true, provider: "stripe", methods: ["pix", "credit_card"],
         account: { scope: "organization", ownerTenantId: tenantId, connectionId } }),
-    }, { isEnabled: async () => true }, undefined, ORGANIZATION_SCOPE_READER, { get: async () => ({}) },
-    undefined, undefined, undefined, async () => ({
-      getCharge: async () => ({ status: "cancelled", paidCents: 0, raw: {} }),
-      cancelCharge: async chargeId => ({ chargeId, status: "cancelled" }),
-    }));
+    }, { isEnabled: async () => true }, () => now, ORGANIZATION_SCOPE_READER, { get: async () => ({}) },
+    undefined, undefined, undefined, async () => provider);
     const snapshots = () => h.rls.withTenantRls(h.admin, tenantId, async tx => ({
       intents: await tx.impoundPaymentIntent.findMany({ where: { tenant_id: tenantId }, orderBy: { id: "asc" } }),
       refs: await tx.impoundPaymentRef.findMany({ where: { tenant_id: tenantId }, orderBy: { intent_id: "asc" } }),
@@ -264,11 +274,12 @@ if (!connectionString) {
       await once(server, "listening");
       const { port } = server.address() as AddressInfo;
       // Sem porta de livro, a fila Prisma recusa depois de cancelar a anterior e escrever intenção e referência novas.
-      const response = await fetch(
+      const userId = randomUUID();
+      const issue = () => fetch(
         `http://127.0.0.1:${port}/api/v1/impound-processes/${processId}/online-payment/reissue`,
         {
           method: "POST",
-          headers: { "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": randomUUID(), "x-role": "manager" },
+          headers: { "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": userId, "x-role": "manager" },
           body: JSON.stringify({
             intentId: first!.id,
             clientActionId: "t04",
@@ -278,10 +289,33 @@ if (!connectionString) {
           }),
         },
       );
-      assert.equal(response.status, 422);
-      const body = await response.json() as { error: { reason: string } };
-      assert.equal(body.error.reason, "channel_disabled");
-      assert.deepEqual(await snapshots(), before);
+      assert.equal(providerStatus, "pending");
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const response = await issue();
+        assert.equal(response.status, 422);
+        const body = await response.json() as { error: { reason: string } };
+        assert.equal(body.error.reason, "channel_disabled");
+        assert.equal(providerStatus, "cancelled");
+        assert.deepEqual(await snapshots(), {
+          ...before,
+          intents: [{ ...before.intents[0], status: "cancel_requested", cancel_reason: "cancel", updated_at: now }],
+        });
+      }
+
+      const { runImpoundPaymentExpiry } = await import("../src/modules/impound-payments/impound-payment.expiry.js");
+      const recoveredAt = new Date(+now + 5 * 60_000);
+      const recover = () => runImpoundPaymentExpiry({ repo, resolvePort: async () => provider }, tenantId, recoveredAt);
+      await recover();
+      await recover();
+      assert.equal(cancellations, 1);
+      const recovered = await snapshots();
+      assert.ok(recovered.refs[0]!.updated_at >= before.refs[0]!.updated_at);
+      assert.deepEqual(recovered, {
+        ...before,
+        intents: [{ ...before.intents[0], status: "cancelled", cancel_reason: "cancel", updated_at: recoveredAt }],
+        refs: [{ ...before.refs[0], watch: "none", next_check_at: null, watch_until: null,
+          updated_at: recovered.refs[0]!.updated_at }],
+      });
     } finally {
       await new Promise<void>((resolve, reject) => {
         server.close(error => error ? reject(error) : resolve());

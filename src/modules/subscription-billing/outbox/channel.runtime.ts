@@ -420,11 +420,11 @@ export function composePatioRecovery(deps: {
 /** A reemissão só opera sobre a sessão do Checkout emitida para a intenção persistida. */
 export async function resolvePatioReissueCancellation(
   intent: Pick<ImpoundPaymentIntent, "id" | "provider" | "externalChargeId">,
+  vault?: VaultRuntime,
 ) {
   const sessionId = intent.externalChargeId;
   if (intent.provider !== PATIO_CHARGE_PROVIDER || !sessionId?.startsWith("cs_")) return undefined;
-  const vault = await createDefaultVaultRuntime();
-  const stripe = (await enabledPatioPaymentPorts(vault))[PATIO_CHARGE_PROVIDER];
+  const stripe = (await enabledPatioPaymentPorts(vault ?? await createDefaultVaultRuntime()))[PATIO_CHARGE_PROVIDER];
   if (!stripe) return undefined;
 
   function assertSession(id: string) {
@@ -537,6 +537,9 @@ export async function createChannelRuntime(options: {
       expireImpoundPayments: (tenantId, now) => runImpoundPaymentExpiry({
         repo: impoundRepository,
         resolvePort: async (intent) => {
+          if (intent.cancelReason === "cancel" && intent.externalChargeId?.startsWith("cs_")) {
+            return resolvePatioReissueCancellation(intent, vault);
+          }
           if (intent.provider !== PATIO_CHARGE_PROVIDER || !env.BILLING_PROVIDERS_ENABLED || vault.vault.status() !== "available") return undefined;
           const config = await vault.configs.get(PATIO_CHARGE_PROVIDER);
           if (!config?.enabled) return undefined;

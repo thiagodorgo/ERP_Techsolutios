@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 
-import type { ChargeLookup } from "../subscription-billing/providers/payment/payment-provider.port.js";
 import type { PrismaClient } from "@prisma/client";
 
 import { env } from "../../config/env.js";
@@ -12,7 +11,7 @@ import { getMemoryFinancialAccountRepositoryForTests } from "../financial-accoun
 import { ImpoundService, getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
 import { createMemorySettlementUnitRunner } from "../charging/charge.repository.js";
 import type { SettlementUnitRunner } from "../charging/charge.types.js";
-import type { ImpoundExpiryPort } from "./impound-payment.expiry.js";
+import { hasChargePaymentActivity, type ImpoundExpiryPort } from "./impound-payment.expiry.js";
 import { applyHeldPayment, readOnlineIntentFacts } from "./impound-payment.online-apply.js";
 import { requeryUnavailable, type ImpoundPaymentRequery } from "./impound-payment.requery.js";
 import { ImpoundError, type ImpoundActorContext } from "../impound/impound.types.js";
@@ -101,14 +100,8 @@ export type ImpoundProcessScopePort = {
 
 type ResolveReissueCancellation = (intent: ImpoundPaymentIntent) => Promise<ImpoundExpiryPort | undefined>;
 
-// Reserva tempo para gravar dentro da transação interativa depois da confirmação do dublê.
+// Reserva tempo para gravar dentro da transação interativa depois da confirmação do provedor.
 const REISSUE_CONFIRMATION_TIMEOUT_MS = 2_000;
-
-function chargeHasPaymentActivity(charge: ChargeLookup): boolean {
-  return Boolean(charge.paidAt || (charge.paidCents !== undefined && charge.paidCents !== 0) ||
-    charge.refundedCents || charge.refunds?.length || charge.disputed || charge.disputeWonPending ||
-    charge.disputeId || charge.disputedCents || charge.disputeMovements?.length);
-}
 
 async function confirmedCancellation(resolvePort: ResolveReissueCancellation, intent: ImpoundPaymentIntent, id: string): Promise<boolean> {
   const signal = AbortSignal.timeout(REISSUE_CONFIRMATION_TIMEOUT_MS);
@@ -121,16 +114,18 @@ async function confirmedCancellation(resolvePort: ResolveReissueCancellation, in
     if (!port) return false;
     const before = await port.getCharge(id);
     signal.throwIfAborted();
-    if (chargeHasPaymentActivity(before)) return false;
+    if (hasChargePaymentActivity(before)) return false;
+    if (before.status === "cancelled") return true;
+    if (intent.status === "cancelled") return false;
     if (before.status === "pending" || before.status === "overdue") {
       const result = await port.cancelCharge(id);
       signal.throwIfAborted();
       if (result.chargeId !== id || result.status !== "cancelled") return false;
-    } else if (before.status !== "cancelled") {
+    } else {
       return false;
     }
     const after = await port.getCharge(id);
-    return after.status === "cancelled" && !chargeHasPaymentActivity(after);
+    return after.status === "cancelled" && !hasChargePaymentActivity(after);
   };
   return Promise.race([deadline, confirm().catch(() => false)]);
 }
@@ -209,7 +204,8 @@ export class ImpoundPaymentService {
       throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", "payment_methods_insufficient", "Debit is not available for Stripe online payments.");
     }
     const now = this.clock();
-    const created = await this.repository.withProcessLock(tenantId, normalizedId, async (scope) => {
+    const pendingCancellation = Symbol("pending cancellation");
+    const attempt = (prepareCancellation: boolean) => this.repository.withProcessLock<ImpoundPaymentIntent | typeof pendingCancellation>(tenantId, normalizedId, async (scope) => {
       // (c0) idempotência (tenant, ator, client_action_id) — fluxo 017. A MESMA chave no MESMO processo devolve a
       // intenção original (replay, sem nova fila/referência); a mesma chave em OUTRO processo é recusada (409). A
       // UNIQUE parcial `impound_payment_intents_actor_action_client_key` é o backstop sob corrida cross-process.
@@ -277,21 +273,30 @@ export class ImpoundPaymentService {
       let nextIntentId: string | undefined;
       let reissueLedgers: readonly ImpoundPaymentLedgerSnapshot[] | undefined;
       if (reissue) {
-        const prior = live.find(intent => intent.id === previousId);
+        const prior = siblings.find(intent => intent.id === previousId);
         const expiry = scope.expiry;
         const conflict = new ImpoundPaymentError(409, "ONLINE_PAYMENT_CONFLICT", "cancellation_unconfirmed", "Cancellation was not confirmed.");
-        if (!prior || prior.status !== "pending" || prior.paidCents !== 0 || prior.heldCents !== 0 || prior.refundedCents !== 0 ||
-            !prior.externalChargeId || prior.provider !== "stripe" || resolution.provider !== "stripe" ||
+        const resuming = prior?.cancelReason === "cancel" &&
+          (prior.status === "cancel_requested" || (prior.status === "cancelled" && siblings.at(-1)?.id === prior.id));
+        if (!prior || !(prior.status === "pending" || resuming) || prior.paidCents !== 0 || prior.heldCents !== 0 ||
+            prior.refundedCents !== 0 || !prior.externalChargeId || prior.provider !== "stripe" || resolution.provider !== "stripe" ||
             prior.account.scope !== "organization" || prior.account.connectionId !== intentAccount.connectionId ||
-            !expiry || live.length !== 1) throw conflict;
-        if (!this.resolveCancellation) throw conflict;
-        // A recusa do livro deve acontecer enquanto a cobrança anterior ainda está pagável no provedor.
+            !expiry || live.some(intent => intent.id !== prior.id) || !this.resolveCancellation) throw conflict;
+        // Valida o livro antes de solicitar a expiração. Na retomada, recalcula o devido sob a mesma trava.
         nextIntentId = randomUUID();
         reissueLedgers = await buildIntentLedgers(nextIntentId);
+        if (prior.status === "pending") {
+          if (!prepareCancellation) throw conflict;
+          // A expiração no Stripe é definitiva. Registre o pedido em sua própria transação para que
+          // uma queda de rede ou rollback da fila deixe trabalho retomável pelo job de expiração.
+          await expiry.requestCancellation({ ...prior, cancelReason: "cancel" }, now);
+          return pendingCancellation;
+        }
         if (!(await confirmedCancellation(this.resolveCancellation, prior, prior.externalChargeId))) throw conflict;
-        const claimed = await expiry.requestCancellation({ ...prior, cancelReason: "cancel" }, now);
-        await expiry.confirmCancellation(claimed, now);
-        if ((await expiry.findIntent(prior.id))?.status !== "cancelled") throw conflict;
+        if (prior.status === "cancel_requested") {
+          await expiry.confirmCancellation(prior, now);
+          if ((await expiry.findIntent(prior.id))?.status !== "cancelled") throw conflict;
+        }
       }
 
       const intent = await scope.insertIntent({
@@ -322,8 +327,11 @@ export class ImpoundPaymentService {
       await scope.enqueue({ kind: "patio_charge_create", tenantId, intentId: intent.id, reference: `patio:${intent.id}`, ledgers });
       return intent;
     });
-    if (!created) {
-      throw notFound();
+    const first = await attempt(true);
+    const created = first === pendingCancellation ? await attempt(false) : first;
+    if (!created) throw notFound();
+    if (created === pendingCancellation) {
+      throw new ImpoundPaymentError(409, "ONLINE_PAYMENT_CONFLICT", "cancellation_unconfirmed", "Cancellation was not confirmed.");
     }
     return created;
   }
