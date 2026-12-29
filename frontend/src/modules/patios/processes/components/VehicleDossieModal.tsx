@@ -275,9 +275,9 @@ function PendingNotice({ correction }: { readonly correction: DossieCorrectionPr
 }
 
 /** A comparação saída × entrada na janela: lê a liberação só para saber se o quadro precisa aparecer. */
-function LinkedYardExitComparison({ processId, context }: { readonly processId: string; readonly context: ProcessesApiContext }) {
+function LinkedYardExitComparison({ processId, context, runs }: { readonly processId: string; readonly context: ProcessesApiContext; readonly runs: readonly ChecklistRunSummaryItem[] }) {
   const exitRequired = useYardExitRequired(context, processId);
-  return <YardExitComparisonPanel processId={processId} context={context} exitRequired={exitRequired} />;
+  return <YardExitComparisonPanel processId={processId} context={context} exitRequired={exitRequired} runs={runs} />;
 }
 
 /**
@@ -495,7 +495,7 @@ function DossieContent({
           </div>
         ) : null}
 
-        {effectiveTab === "inspection" || effectiveTab === "vistorias" ? <LinkedYardExitComparison key={process.id} processId={process.id} context={context} /> : null}
+        {effectiveTab === "inspection" || effectiveTab === "vistorias" ? <LinkedYardExitComparison key={process.id} processId={process.id} context={context} runs={checklistRuns} /> : null}
 
         {effectiveTab === "photos" && !unreadable ? (
           <Card title="Fotos do veículo">

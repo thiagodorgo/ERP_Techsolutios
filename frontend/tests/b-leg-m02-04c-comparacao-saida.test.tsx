@@ -49,11 +49,11 @@ globalThis.fetch = (async (input: RequestInfo | URL) => {
 
 const KEYS = ["impound:read", "checklist_runs:read"];
 
-async function mount(permissions: string[] = KEYS) {
+async function mount(permissions: string[] = KEYS, runs?: readonly unknown[]) {
   urls = [];
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(container as unknown as Element);
-  await act(async () => root.render(React.createElement(YardExitComparisonPanel, { processId: "proc-1", context: { permissions, tenantId: "org-1" } })));
+  await act(async () => root.render(React.createElement(YardExitComparisonPanel, { processId: "proc-1", context: { permissions, tenantId: "org-1" }, ...(runs ? { runs: runs as never } : {}) })));
   await settle();
   return { container, unmount: async () => { await act(async () => root.unmount()); dom.doc.body.removeChild(container); } };
 }
@@ -64,6 +64,24 @@ const click = async (node: MiniDomElement) => {
 };
 const button = (root: MiniDomElement, name: RegExp) => elements(root, (el) => el.localName === "button" && name.test(`${propsOf(el)["aria-label"] ?? ""} ${text(el)}`))[0]!;
 const captions = (root: MiniDomElement) => elements(root, (el) => el.localName === "figcaption").map(text);
+
+test("a situação de cada lado vem da lista de vistorias e a versão substituída é dita como substituída", async () => {
+  comparisonStatus = 200;
+  comparisonBody = COMPARISON;
+  const view = await mount(KEYS, [
+    { id: "run-e", status: "completed", supersededByRunId: "run-e2" },
+    { id: "run-s", status: "completed_with_divergence", supersededByRunId: null },
+  ]);
+  const card = (label: RegExp) => text(button(view.container, label));
+  assert.match(card(/Fotos da entrada/), /Versão substituída/);
+  assert.doesNotMatch(card(/Fotos da entrada/), /Concluíd/);
+  assert.match(card(/Fotos da saída/), /Concluído com avarias/);
+  assert.doesNotMatch(card(/Fotos da saída/), /substituída|Sem vistoria|registrada/);
+  await view.unmount();
+  const semLista = await mount();
+  assert.match(text(button(semLista.container, /Fotos da entrada/)), /Vistoria registrada/);
+  await semLista.unmount();
+});
 
 test("mostra as diferenças em português, a prova e as fotos das duas vistorias numa faixa", async () => {
   comparisonStatus = 200;

@@ -13,7 +13,7 @@ import { getRunOverview, type OverviewPhoto } from "../../../checklists/checklis
 import { useEvidenceSources } from "../../../checklists/components/ChecklistEvidencePhotos";
 import type { ChecklistApiContext } from "../../../checklists/types";
 import { getChecklistRunStatusLabel } from "../processes.adapter";
-import type { ProcessesApiContext } from "../processes.types";
+import type { ChecklistRunSummaryItem, ProcessesApiContext } from "../processes.types";
 import { useYardExitComparison } from "../useYardExitComparison";
 import { COMPARISON_NOTES, PROOF_LABELS, type YardDifference, type YardExitComparison } from "../yard-exit-comparison";
 
@@ -41,7 +41,15 @@ const COLUMNS: readonly DenseColumn<YardDifference>[] = [
   { key: "exit", header: "Na saída", render: (row) => row.exit },
 ];
 
-export function YardExitComparisonPanel({ processId, context, exitRequired }: { readonly processId: string; readonly context: ProcessesApiContext; readonly exitRequired?: boolean }) {
+type ComparisonPanelProps = {
+  readonly processId: string;
+  readonly context: ProcessesApiContext;
+  readonly exitRequired?: boolean;
+  /** A mesma lista da aba Vistorias: é dela que vêm a situação de cada lado e a substituição de versão. */
+  readonly runs?: readonly ChecklistRunSummaryItem[];
+};
+
+export function YardExitComparisonPanel({ processId, context, exitRequired, runs }: ComparisonPanelProps) {
   const allowed = ["impound:read", "checklist_runs:read"].every((permission) => context.permissions?.includes(permission));
   const { data, loaded, denied, failed, loadedAt, reload } = useYardExitComparison(context, processId, allowed);
   const nothingToCompare = !data || (!data.entryRunId && !data.exitRunId);
@@ -61,14 +69,16 @@ export function YardExitComparisonPanel({ processId, context, exitRequired }: { 
       ) : (
         <>
           {failed ? <StaleDataBanner lastUpdatedAt={loadedAt} onRetry={() => void reload()} /> : null}
-          <Comparison key={`${data.entryRunId}/${data.exitRunId}`} data={data} context={context} />
+          <Comparison key={`${data.entryRunId}/${data.exitRunId}`} data={data} context={context} runs={runs} />
         </>
       )}
     </Card>
   );
 }
 
-function Comparison({ data, context }: { readonly data: YardExitComparison; readonly context: ProcessesApiContext }) {
+function Comparison({ data, context, runs }: { readonly data: YardExitComparison; readonly context: ProcessesApiContext; readonly runs?: readonly ChecklistRunSummaryItem[] }) {
+  const entryRun = runs?.find((run) => run.id === data.entryRunId);
+  const exitRun = runs?.find((run) => run.id === data.exitRunId);
   const [filter, setFilter] = useState<Filter>("all");
   const [expanded, setExpanded] = useState<string | null>(null);
   const { photos, loading, failed, retry } = useRunPhotos(context, data.entryRunId, data.exitRunId);
@@ -95,8 +105,8 @@ function Comparison({ data, context }: { readonly data: YardExitComparison; read
       <div className="comparacao-saida__indicadores">
         <div className="pat-kpi-row pat-kpi-row--auto">
           <KpiStatCard value={comparable ? data.differences.length : "—"} label="Itens diferentes" hint={comparable ? "Toque para ver a lista" : "Sem comparação"} onClick={() => { setFilter("all"); setExpanded(data.differences[0]?.key ?? null); }} />
-          <KpiStatCard value={count("entry")} label="Fotos da entrada" hint={data.entryStatus ? getChecklistRunStatusLabel(data.entryStatus) : "Sem vistoria"} pressed={filter === "entry-photos"} onClick={() => toggle("entry-photos")} />
-          <KpiStatCard value={count("exit")} label="Fotos da saída" hint={data.exitStatus ? getChecklistRunStatusLabel(data.exitStatus) : "Sem vistoria"} pressed={filter === "exit-photos"} onClick={() => toggle("exit-photos")} />
+          <KpiStatCard value={count("entry")} label="Fotos da entrada" hint={!entryRun ? (data.entryRunId ? "Vistoria registrada" : "Sem vistoria") : entryRun.supersededByRunId ? "Versão substituída" : getChecklistRunStatusLabel(entryRun.status)} pressed={filter === "entry-photos"} onClick={() => toggle("entry-photos")} />
+          <KpiStatCard value={count("exit")} label="Fotos da saída" hint={!exitRun ? (data.exitRunId ? "Vistoria registrada" : "Sem vistoria") : exitRun.supersededByRunId ? "Versão substituída" : getChecklistRunStatusLabel(exitRun.status)} pressed={filter === "exit-photos"} onClick={() => toggle("exit-photos")} />
           <KpiStatCard value={data.proof === "satisfied" ? "Completa" : "Pendente"} label="Prova de retirada" hint={PROOF_LABELS[data.proof]} pressed={filter === "proof"} onClick={() => toggle("proof")} />
         </div>
       </div>

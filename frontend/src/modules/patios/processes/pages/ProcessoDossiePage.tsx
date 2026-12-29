@@ -372,7 +372,7 @@ function ProcessoDossiePageContent() {
               </Card>
             </>
           )}
-          <YardExitComparisonPanel key={process.id} processId={process.id} context={context} exitRequired={releaseRequiresExitInspection(release)} />
+          <YardExitComparisonPanel key={process.id} processId={process.id} context={context} exitRequired={releaseRequiresExitInspection(release)} runs={checklistRuns} />
           <LegacyPhotosSection processId={process.id} context={context} />
         </div>
       ),
