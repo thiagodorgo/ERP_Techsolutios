@@ -338,9 +338,8 @@ test("T-S12 o sino só aparece com notifications:read e leva a /notifications", 
 });
 
 
-test("M10-05 troca de pessoa limpa os contadores do shell e descarta respostas anteriores", async () => {
+async function checkCountersAfterContextChange(change: () => void) {
   seed({ roles: ["Administrador"], permissions: [...BASE_PERMISSIONS, "notifications:read"] });
-  const previousSession = JSON.parse(dom.storage.get(authSessionStorageKey)! as string) as typeof mockSession;
   const originalFetch = globalThis.fetch;
   const pending: Array<{ endpoint: string; resolve: (response: Response) => void }> = [];
   globalThis.fetch = (input) => {
@@ -376,9 +375,7 @@ test("M10-05 troca de pessoa limpa os contadores do shell e descarta respostas a
     });
     const stale = pending.splice(0);
     assert.equal(stale.length, 2);
-    await act(async () => {
-      setStoredAuthSession({ ...previousSession, accessToken: "sessao-de-teste-b", user: { ...previousSession.user, id: "pessoa-b" } });
-    });
+    await act(async () => change());
     assert.doesNotMatch(labels(), /4 (não lidas|pendentes)/);
     await answer(1);
     await act(async () => {
@@ -392,7 +389,21 @@ test("M10-05 troca de pessoa limpa os contadores do shell e descarta respostas a
     await view.unmount();
     globalThis.fetch = originalFetch;
   }
-});
+}
+
+test("M10-05 troca de pessoa limpa os contadores do shell e descarta respostas anteriores", () =>
+  checkCountersAfterContextChange(() => {
+    const previousSession = JSON.parse(dom.storage.get(authSessionStorageKey)! as string) as typeof mockSession;
+    setStoredAuthSession({ ...previousSession, accessToken: "sessao-de-teste-b", user: { ...previousSession.user, id: "pessoa-b" } });
+  }));
+
+test("T-11 troca de organização limpa os contadores do shell e descarta respostas anteriores", () =>
+  checkCountersAfterContextChange(() => {
+    const previous = JSON.parse(dom.storage.get(CONTEXT_KEY)!);
+    const next = JSON.stringify({ ...previous, tenantId: "org-destino" });
+    dom.storage.set(CONTEXT_KEY, next);
+    dom.win.dispatchEvent(Object.assign(new Event("storage"), { key: CONTEXT_KEY, newValue: next }));
+  }));
 
 test("M10-05 troca de pessoa limpa o histórico do provedor sem remontar os filhos", async () => {
   seed({ roles: ["Administrador"] });

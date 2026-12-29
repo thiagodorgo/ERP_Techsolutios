@@ -1,5 +1,5 @@
 import { ClipboardList } from "lucide-react";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { Alert } from "../../../components/ui";
@@ -11,6 +11,13 @@ import { WorkOrderForm } from "../components/WorkOrderForm";
 
 export function WorkOrderCreatePage() {
   const navigate = useNavigate();
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const [saving, setSaving] = useState(false);
@@ -31,7 +38,9 @@ export function WorkOrderCreatePage() {
           role: activeContext.role,
           permissions: activeContext.permissions,
         },
-        navigate,
+        navigate: (to) => {
+          if (mounted.current) navigate(to);
+        },
         setSaving,
         setError,
       },
