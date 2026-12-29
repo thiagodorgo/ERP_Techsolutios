@@ -196,6 +196,41 @@ export function legacyM02PayloadHash(payload: Readonly<Record<string, unknown>>)
   return createHash("sha256").update(canonicalJson(payload), "utf8").digest("hex");
 }
 
+export type LegacyM02InspectionManifest = Readonly<Record<string, {
+  readonly count: number;
+  readonly digest: string;
+}>>;
+
+export function buildLegacyM02InspectionManifest(
+  tables: readonly LegacyM02TableInput[],
+): LegacyM02InspectionManifest {
+  return Object.fromEntries(tables.map(({ name, rows }) => {
+    // Ordenar os digests mantém a multiplicidade sem depender da ordem de extração.
+    const rowDigests = rows.map((row) => createHash("sha256").update(JSON.stringify(row, (_key, value: unknown) => {
+      if (typeof value === "bigint") return { $bigint: value.toString() };
+      if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+      return Object.fromEntries(Object.keys(value).sort().map((key) => [key, (value as Record<string, unknown>)[key]]));
+    })).digest("hex")).sort();
+    const digest = createHash("sha256").update(rowDigests.join("")).digest("hex");
+    return [name, { count: rows.length, digest }];
+  }));
+}
+
+export function assertLegacyM02InspectionManifest(
+  checkpoint: unknown,
+  incoming: LegacyM02InspectionManifest | undefined,
+): void {
+  const saved = (checkpoint as { m02InspectionManifest?: LegacyM02InspectionManifest } | null)?.m02InspectionManifest;
+  // Lotes anteriores à guarda passam a registrar a identidade na próxima conclusão.
+  if (saved === undefined) return;
+  const mismatch = () => new Error("legacy_import_checkpoint_identity_mismatch:m02_inspection_manifest");
+  if (!saved || !incoming || Object.keys(saved).length !== Object.keys(incoming).length) throw mismatch();
+  for (const [table, expected] of Object.entries(incoming)) {
+    const actual = saved[table];
+    if (actual?.count !== expected.count || actual.digest !== expected.digest) throw mismatch();
+  }
+}
+
 function componentType(table: string, column: string): ChecklistComponentType | "technical" {
   return COMPONENT_TYPE_BY_KEY.get(`${table}.${column}`) ?? "technical";
 }

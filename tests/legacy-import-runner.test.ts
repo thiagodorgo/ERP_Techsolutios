@@ -8,6 +8,9 @@ import type { LegacyM01LinkPlan } from "../src/modules/legacy-import/legacy-impo
 import type { HistoricalRecord, LegacyImportBatch, LegacyRecordMap } from "@prisma/client";
 
 import { env } from "../src/config/env.js";
+import { loadLegacyCutover, loadLegacySnapshot } from "../scripts/legacy-import/load.mjs";
+import { LEGACY_M02_TABLE_SPECS } from "../src/modules/legacy-import/importers/m02.js";
+import type { ApplyLegacyM02MediaInput } from "../src/modules/legacy-import/importers/m02-media.import.js";
 import { LegacyImportBatchRunner } from "../src/modules/legacy-import/import-batch.runner.js";
 import { compileLegacyColumnPlan, type LegacyColumnInventoryRow } from "../src/modules/legacy-import/legacy-column-plan.js";
 import { LegacyImportService } from "../src/modules/legacy-import/legacy-import.service.js";
@@ -17,6 +20,7 @@ import type {
   LegacyImportRepository,
   ProjectLegacyM01ProcessesInput,
   PutLegacyRecordMapInput,
+  ProjectLegacyM02InspectionsInput,
   ResumeLegacyImportBatchInput,
 } from "../src/modules/legacy-import/legacy-import.types.js";
 
@@ -84,6 +88,147 @@ test("M02 D9: lote de vistorias com repositório sem projetor não fecha nem gra
   }), /legacy_m02_projector_unavailable/);
   assert.equal(repository.batch, undefined);
   assert.deepEqual(repository.commits, []);
+});
+
+test("M02-M14: carga autenticada encaminha seis tabelas e a copia privada; replay mantem a particao", async () => {
+  const input = syntheticInput();
+  const tables = LEGACY_M02_TABLE_SPECS.map(({ name, keyColumn, columns }) => ({
+    name,
+    rows: ["125", "126"].map((key) =>
+      Object.fromEntries(columns.map((column) => [column, column === keyColumn ? key : null]))),
+  }));
+  const manifest = syntheticManifest(tables);
+  const actor = { tenantId, userId: randomUUID(), roles: ["tenant_admin"], permissions: ["legacy_import:run"] } as never;
+  const snapshots: ProjectLegacyM02InspectionsInput[] = [];
+  const mediaInputs: ApplyLegacyM02MediaInput[] = [];
+  const pieces: ApplyLegacyM02MediaInput["pieces"] = [{
+    sourceRef: "piece-1", sourceTable: "veiculos_fotos", sourceKey: "125", sourceColumn: "vef_foto",
+    kind: "photo", stage: "ENTRY", position: "FRONT", custody: { kind: "unresolved" },
+    eventAt: "2026-01-01T12:00:00.000Z",
+    episode: { sourceKey: "passagem-1", vehicleSourceKey: "125", enteredAt: null, exitedAt: null },
+  }];
+  const copy = { async readPiece() { throw new Error("arquivo privado indisponivel"); } };
+  const objects = { async storeVerified(): Promise<never> { throw new Error("sem escrita"); } };
+  const media = { pieces, copy, objects };
+  const repository = Object.assign(new MemoryRepository(), {
+    async projectM02Inspections(tenant: string, projection: ProjectLegacyM02InspectionsInput) {
+      assert.equal(tenant, tenantId);
+      snapshots.push(projection);
+      const total = projection.tables.reduce((count, table) => count + table.rows.length, 0);
+      return { total, held: total, projected: 0, excluded: 0 };
+    },
+    async projectM02Media(tenant: string, projection: ApplyLegacyM02MediaInput) {
+      assert.equal(tenant, tenantId);
+      mediaInputs.push(projection);
+      return { total: 1, held: 1, stored: 0, absent: 0 };
+    },
+  });
+  const service = new LegacyImportService(new LegacyImportBatchRunner(repository));
+  const m02 = { tenantId, sourceSnapshot: input.sourceSnapshot, snapshotDate: "2026-11-18", tables, manifest, media };
+  await assert.rejects(loadLegacyCutover(undefined, actor, input), /legacy_m02_cutover_source_required/);
+  await assert.rejects(loadLegacyCutover(undefined, { tenantId, roles: [], permissions: [] }, input, undefined, { m02 }),
+    { code: "platform_permission_required" });
+  await assert.rejects(
+    loadLegacySnapshot(service, actor, input, undefined, { m02: { ...m02, sourceSnapshot: "other-snapshot" } }),
+    /legacy_m02_cutover_source_mismatch/,
+  );
+  await assert.rejects(
+    loadLegacySnapshot(service, actor, input, undefined, { m02: { ...m02, media: undefined } }),
+    /legacy_m02_private_media_manifest_required/,
+  );
+  await assert.rejects(
+    loadLegacySnapshot(service, actor, input, undefined, { m02: { ...m02, media: { ...media, pieces: [...pieces, ...pieces] } } }),
+    { message: "legacy_m02_media_duplicate_source_ref" },
+  );
+  const missing = tables.filter(({ name }) => name !== "vistoriamoto");
+  await assert.rejects(
+    loadLegacySnapshot(service, actor, input, undefined, { m02: { ...m02, tables: missing } }),
+    /legacy_m02_manifest_table_required:vistoriamoto/,
+  );
+  await assert.rejects(
+    loadLegacySnapshot(service, actor, input, undefined, { m02: { ...m02, manifest: { ...manifest, vistoriamoto: 3 } } }),
+    /legacy_m02_manifest_count_mismatch:vistoriamoto/,
+  );
+  assert.equal(repository.batch, undefined);
+  const first = await loadLegacySnapshot(service, actor, input, undefined, { m02 });
+  const rows = Object.values(input.manifest).reduce((sum, count) => sum + BigInt(count), 0n);
+  assert.equal(first.rows_read, rows + 12n);
+  assert.equal(first.rows_held, 12n);
+  assert.equal(repository.commits.some((name) => Object.hasOwn(manifest, name)), false);
+  assert.deepEqual(snapshots[0]?.tables, tables);
+  assert.equal(snapshots[0]?.requireProvenYard, true);
+  assert.equal(snapshots[0]?.snapshotDate, m02.snapshotDate);
+  assert.equal(mediaInputs[0]?.importBatchId, first.id);
+  assert.equal(mediaInputs[0]?.requireProvenYard, true);
+  assert.deepEqual(mediaInputs[0]?.pieces, pieces);
+  assert.deepEqual(first.checkpoint.m02Media, { total: 1, held: 1, stored: 0, absent: 0 });
+  await assert.rejects(mediaInputs[0]!.copy.readPiece({ sourceRef: "piece-1" }), { message: "legacy_m02_private_copy_unavailable" });
+
+  const resumed = { ...input, existingBatchId: first.id };
+  await assert.rejects(
+    loadLegacySnapshot(service, actor, resumed, undefined, { m02: { ...m02, media: { ...media, pieces: [] } } }),
+    /legacy_import_checkpoint_identity_mismatch:m02_media_manifest/,
+  );
+  assert.equal(mediaInputs.length, 1);
+  await assert.rejects(
+    loadLegacySnapshot(service, actor, resumed, undefined, { m02: { ...m02, snapshotDate: "2026-11-19" } }),
+    /legacy_import_checkpoint_identity_mismatch:m02_snapshot_date/,
+  );
+  assert.deepEqual(Object.keys(first.checkpoint.m02InspectionManifest).sort(), tables.map(({ name }) => name).sort());
+  for (const { name, keyColumn, dateColumn } of LEGACY_M02_TABLE_SPECS) {
+    const table = tables.find((entry) => entry.name === name)!;
+    assert.equal(first.checkpoint.m02InspectionManifest[name].count, 2);
+    assert.match(first.checkpoint.m02InspectionManifest[name].digest, /^[a-f0-9]{64}$/);
+    const changedRow = { ...table.rows[0], [keyColumn]: "127" };
+    const changes = {
+      vazia: [],
+      menor: table.rows.slice(0, 1),
+      maior: [...table.rows, changedRow],
+      conteúdo: [{ ...table.rows[0], [dateColumn]: "2026-11-17" }, table.rows[1]!],
+    };
+    for (const [kind, changedRows] of Object.entries(changes)) {
+      const changedTables = tables.map((entry) => entry.name === name ? { name, rows: changedRows } : entry);
+      await assert.rejects(
+        loadLegacySnapshot(service, actor, resumed, undefined, {
+          m02: { ...m02, tables: changedTables, manifest: syntheticManifest(changedTables) },
+        }),
+        { message: "legacy_import_checkpoint_identity_mismatch:m02_inspection_manifest" },
+        `${name}: ${kind}`,
+      );
+      assert.deepEqual(repository.batch, first);
+    }
+  }
+  assert.equal(snapshots.length, 1);
+  assert.equal(mediaInputs.length, 1);
+
+  const classifiedPieces: ApplyLegacyM02MediaInput["pieces"] = [
+    { ...pieces[0]!, custody: { kind: "open", processId: randomUUID() } },
+  ];
+  const replay = await loadLegacySnapshot(service, actor, resumed, undefined, {
+    m02: {
+      ...m02,
+      tables: tables.map(({ name, rows }) => ({
+        name,
+        rows: [...rows].reverse().map((row) => Object.fromEntries(Object.entries(row).reverse())),
+      })),
+      media: { ...media, pieces: classifiedPieces },
+    },
+  });
+  assert.equal(replay.id, first.id);
+  assert.equal(replay.rows_read, first.rows_read);
+  assert.equal(replay.rows_held, first.rows_held);
+  assert.deepEqual(replay.checkpoint, first.checkpoint);
+  assert.equal(snapshots.length, 2);
+  assert.equal(mediaInputs.length, 2);
+
+  const newInput = { ...input, sourceSnapshot: "other-snapshot" };
+  const newTables = tables.map(({ name, rows }) => ({ name, rows: rows.slice(0, 1) }));
+  const next = await loadLegacySnapshot(service, actor, newInput, undefined, {
+    m02: { ...m02, sourceSnapshot: newInput.sourceSnapshot, tables: newTables, manifest: syntheticManifest(newTables) },
+  });
+  assert.notEqual(next.id, first.id);
+  assert.equal(next.state, "done");
+  assert.equal(next.rows_held, 6n);
 });
 
 test("F10a: retomada recusa trocar o pátio ou reaproveitar checkpoint sem seleção comprovada", async () => {

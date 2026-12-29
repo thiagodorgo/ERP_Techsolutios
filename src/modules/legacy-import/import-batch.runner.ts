@@ -51,13 +51,19 @@ import {
 import { transformLegacyRow, type LegacySourceRow } from "./legacy-row.transformer.js";
 import type { LegacyGeographyCounters, LegacyGeographyProjection } from "./importers/geographic.js";
 import { assertM01ExcludedSignals } from "./importers/m01-projection.js";
+import { parseM01LegacyDate } from "./contracts/m01-load-contract.js";
 import { legacyImportBatchIdentityMismatch, requireApprovedM01Projection } from "./legacy-import-approved-source.js";
 import type { LegacyImportApprovedM01Projection } from "./legacy-import-approved-source.port.js";
 import { assertAndClaimLegacyImportBranch } from "./legacy-import-branch-binding.js";
 import { projectYardCreationPreview, type LegacyYardCreationInput } from "./importers/yard-creation.js";
 import type { LegacyImportRunInput } from "./legacy-import-run-input.js";
 import { assertLegacyImportYardChannels, prepareLegacyImportYardWork } from "./legacy-import-yard-input.js";
-import { assertLegacyM02ProjectionInput } from "./importers/m02.js";
+import {
+  assertLegacyM02InspectionManifest, assertLegacyM02ProjectionInput, buildLegacyM02InspectionManifest,
+  type LegacyM02InspectionManifest,
+} from "./importers/m02.js";
+import type { ApplyLegacyM02MediaInput } from "./importers/m02-media.import.js";
+import { assertLegacyM02MediaPieces, type LegacyM02MediaCounters } from "./importers/m02-media.js";
 import { positiveLegacyId, selectLegacyImportYardTables, type LegacyUserYardScopeEvidence } from "./legacy-import-yard-selection.js";
 import { decideCutoverUser, reconcileLegacyUsers, type LegacyUserContext, type LegacyUserRow } from "./legacy-user-reconciliation.js";
 import { resolveLegacyPermissionMapping, type LegacyProfileMap } from "./legacy-permission-mapping.js";
@@ -145,6 +151,9 @@ export type RunLegacyImportInput = LegacyImportBatchIdentity & Pick<CreateLegacy
   readonly m01Projection?: import("./legacy-import.types.js").LegacyM01ProjectionSource | LegacyImportApprovedM01Projection;
   readonly m08People?: LegacyM08PeopleSource;
   /** B-LEG-M02-15a — projetor de vistorias históricas: entrada por tabela + data do original (E2.3-D2). */
+  /** Data civil aprovada do snapshot que forneceu as tabelas da projeção M02. */
+  readonly m02SnapshotDate?: string;
+  readonly m02Media?: Omit<ApplyLegacyM02MediaInput, "sourceSystem" | "importBatchId" | "actorUserId" | "requireProvenYard">;
   readonly m02Projection?: {
     readonly snapshotDate: string;
     readonly tables: readonly {
@@ -246,8 +255,25 @@ export class LegacyImportBatchRunner {
       throw new Error("legacy_user_cutover_target_missing");
     }
     const workInput = work?.input ?? input;
+    if (existing && checkpointFields(existing.checkpoint).m02SnapshotDate !== workInput.m02SnapshotDate) {
+      throw new Error("legacy_import_checkpoint_identity_mismatch:m02_snapshot_date");
+    }
+    if (workInput.m02SnapshotDate !== undefined) {
+      if (!workInput.m02Projection || workInput.m04Projection ||
+          workInput.m02Projection.snapshotDate !== workInput.m02SnapshotDate) {
+        throw new Error("legacy_m02_projection_input_ambiguous");
+      }
+      const date = parseM01LegacyDate(workInput.m02SnapshotDate, workInput.m02SnapshotDate);
+      if (date.kind !== "valid" || date.civilDate !== workInput.m02SnapshotDate) {
+        throw new Error("legacy_m02_snapshot_date_invalid");
+      }
+      if (!workInput.m02Media) throw new Error("legacy_m02_private_media_manifest_required");
+      for (const table of workInput.m02Projection.tables) requireOrganizationMap(workInput, table);
+    }
+    const { m02Media: mediaSource, ...relationalInput } = workInput;
     const safeInput = screenLegacyImportInput({
-      ...workInput,
+      ...relationalInput,
+      ...(relationalInput.m02SnapshotDate !== undefined && actor && { actorUserId: actor.userId }),
       tables: workInput.tables.map((table) => userTable?.name === table.name ? userTable : table),
     }, LEGACY_CARD_POLICY);
     const userProjectionDigest = userTable ? cutoverUserProjectionDigest(safeInput.userProjection!, userTable) : undefined;
@@ -278,6 +304,22 @@ export class LegacyImportBatchRunner {
     if (safeInput.m02Projection) {
       assertLegacyM02ProjectionInput(safeInput.m02Projection);
       if (!this.repository.projectM02Inspections) throw new Error("legacy_m02_projector_unavailable");
+    }
+    const m02InspectionManifest = workInput.m02SnapshotDate !== undefined && workInput.m02Projection
+      ? buildLegacyM02InspectionManifest(workInput.m02Projection.tables)
+      : undefined;
+    assertLegacyM02InspectionManifest(existing?.checkpoint, m02InspectionManifest);
+    if (mediaSource) {
+      if (!safeInput.m02SnapshotDate || !this.repository.projectM02Media) throw new Error("legacy_m02_media_target_unavailable");
+      if (!Array.isArray(mediaSource.pieces) || typeof mediaSource.copy?.readPiece !== "function" ||
+          typeof mediaSource.objects?.storeVerified !== "function") {
+        throw new Error("legacy_m02_private_media_manifest_invalid");
+      }
+      assertLegacyM02MediaPieces(mediaSource.pieces);
+    }
+    const m02MediaManifestDigest = mediaSource && digestM02MediaManifest(mediaSource);
+    if (existing && checkpointFields(existing.checkpoint).m02MediaManifestDigest !== m02MediaManifestDigest) {
+      throw new Error("legacy_import_checkpoint_identity_mismatch:m02_media_manifest");
     }
     if (safeInput.yardProjection && safeInput.tables.some((table) => table.name === "patios" && table.rows.length)
       && !this.repository.projectYards) {
@@ -316,6 +358,8 @@ export class LegacyImportBatchRunner {
 
     const createInput = {
       ...safeInput,
+      m02MediaManifestDigest,
+      m02InspectionManifest,
       ...(safeInput.m08People ? { operatorId: actor?.userId } : {}),
       ...(work ? { yardSelection: {
         ...work.checkpoint,
@@ -326,7 +370,9 @@ export class LegacyImportBatchRunner {
     let batch: LegacyImportBatch;
     let lease: LegacyImportLeaseIdentity | undefined;
     if (safeInput.existingBatchId) {
-      lease = await this.acquireLeaseForBatch(safeInput.tenantId, safeInput.existingBatchId, tariffIdentity);
+      lease = await this.acquireLeaseForBatch(
+        safeInput.tenantId, safeInput.existingBatchId, tariffIdentity, m02InspectionManifest,
+      );
       // Releia o checkpoint após a lease: outra execução pode ter avançado desde a conferência da identidade.
       batch = await this.requireBatch(safeInput.tenantId, safeInput.existingBatchId);
     } else if (this.repository.createBatchAndAcquireLease) {
@@ -606,6 +652,24 @@ export class LegacyImportBatchRunner {
         };
       }
 
+      // Peças têm partição própria. O manifesto relacional já contou as linhas que as referenciam.
+      const m02Media = mediaSource && await this.repository.projectM02Media!(safeInput.tenantId, {
+        ...mediaSource,
+        copy: {
+          async readPiece(reference) {
+            try {
+              return await mediaSource.copy.readPiece(reference);
+            } catch {
+              throw new Error("legacy_m02_private_copy_unavailable");
+            }
+          },
+        },
+        sourceSystem: safeInput.sourceSystem,
+        importBatchId: batch.id,
+        actorUserId: safeInput.actorUserId,
+        requireProvenYard: true,
+      }, lease);
+
       // B-LEG-M10-06a — DELTA contra o checkpoint anterior (mesmo padrão D9 do M02): retomar o lote
       // não conta o acervo M10 duas vezes. A reconciliação roda em memória ANTES do `commitTable`.
       const previousM10 = m10CheckpointOf(batch.checkpoint);
@@ -644,6 +708,10 @@ export class LegacyImportBatchRunner {
         m01?: LegacyM01ProjectionCounters;
         m03?: M03ArchiveCheckpoint;
         m02?: Record<string, number>;
+        m02SnapshotDate?: string;
+        m02MediaManifestDigest?: string;
+        m02InspectionManifest?: LegacyM02InspectionManifest;
+        m02Media?: LegacyM02MediaCounters;
         m10?: LegacyM10ProjectionCounters;
         geographic?: LegacyGeographyCounters;
         departments?: LegacyDepartmentProjectionCounters;
@@ -671,6 +739,13 @@ export class LegacyImportBatchRunner {
           held: m02Result.held,
           ...(m02Result.excluded > 0 ? { excluded: m02Result.excluded } : {}),
         };
+      }
+      if (safeInput.m02SnapshotDate !== undefined) nextCheckpoint.m02SnapshotDate = safeInput.m02SnapshotDate;
+      if (m02MediaManifestDigest !== undefined) nextCheckpoint.m02MediaManifestDigest = m02MediaManifestDigest;
+      if (m02InspectionManifest !== undefined) nextCheckpoint.m02InspectionManifest = m02InspectionManifest;
+      if (m02Media) {
+        const { total, stored, absent, held } = m02Media;
+        nextCheckpoint.m02Media = { total, stored, absent, held };
       }
       if (m10Result) {
         nextCheckpoint.m10 = m10Result.checkpoint;
@@ -899,6 +974,7 @@ export class LegacyImportBatchRunner {
       importBatchId,
       actorUserId: input.actorUserId,
       snapshotDate: input.m02Projection.snapshotDate,
+      ...(input.m02SnapshotDate !== undefined && { requireProvenYard: true }),
       tables: input.m02Projection.tables,
     }, lease);
   }
@@ -996,11 +1072,12 @@ export class LegacyImportBatchRunner {
     tenantId: string,
     batchId: string,
     tariffIdentity?: string | null,
+    m02InspectionManifest?: LegacyM02InspectionManifest,
   ): Promise<LegacyImportLeaseIdentity | undefined> {
     // Sem suporte a lease no repositório, a carga segue o caminho legado (sem fence). Isso preserva
     // os testes unitários com repositórios-mock e os cenários de replay idempotente pré-existentes.
     if (!this.repository.acquireLeaseForBatch) return undefined;
-    return this.repository.acquireLeaseForBatch(tenantId, batchId, tariffIdentity);
+    return this.repository.acquireLeaseForBatch(tenantId, batchId, tariffIdentity, m02InspectionManifest);
   }
 
   private async heartbeatLease(tenantId: string, lease: LegacyImportLeaseIdentity): Promise<void> {
@@ -1241,7 +1318,16 @@ function hasTenantSourceColumn(rows: readonly LegacySourceRow[]): boolean {
   return rows.some((row) => Object.keys(row).some((column) => /(?:^|_)empresa$|(?:^|_)matriz$/.test(column)));
 }
 
-function requireOrganizationMap(input: RunLegacyImportInput, table: LegacyImportTableInput): void {
+/** Vincula a origem declarada. A confirmação posterior da custódia não muda a identidade da peça. */
+function digestM02MediaManifest({ pieces, counters = [] }: NonNullable<RunLegacyImportInput["m02Media"]>): string {
+  const origins = pieces.map(({ sourceRef, sourceTable, sourceKey, sourceColumn, kind, stage, position }) =>
+    JSON.stringify([sourceRef, sourceTable, sourceKey, sourceColumn, kind, stage, position])).sort();
+  const declared = counters.map(({ sourceTable, sourceKey, column, declared }) =>
+    JSON.stringify([sourceTable, sourceKey, column, declared])).sort();
+  return createHash("sha256").update(JSON.stringify([origins, declared])).digest("hex");
+}
+
+function requireOrganizationMap(input: RunLegacyImportInput, table: Pick<LegacyImportTableInput, "rows">): void {
   if (!hasTenantSourceColumn(table.rows)) return;
   if (!input.sourceOrganizationMapVersion || input.sourceOrganizationMapVersion.trim().length === 0) {
     throw new Error("legacy_import_decision_required:D-M14-05:empresa_organization_mapping");
