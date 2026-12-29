@@ -350,7 +350,7 @@ export type ReopenSettledChargesInput = {
   readonly settlementId: string;
   readonly chargeIds: readonly string[];
   readonly settledAt: Date; // `paid_at` do ato: carimbo diferente = o ledger mudou, e nada é reaberto
-  readonly actorId: string;
+  readonly actorId?: string;
   readonly occurredAt: Date;
 };
 

@@ -743,7 +743,7 @@ export class PrismaChargeRepository implements ChargeRepository {
     const idsLiteral = `{${input.chargeIds.join(",")}}`;
     const reopened = await this.client.$queryRaw<Array<{ id: string }>>`
       UPDATE process_charges
-      SET settled_at = NULL, settlement_note = NULL, updated_by = ${input.actorId}::uuid, updated_at = now()
+      SET settled_at = NULL, settlement_note = NULL, updated_by = ${input.actorId ?? null}::uuid, updated_at = now()
       WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid
         AND id = ANY(${idsLiteral}::uuid[]) AND settled_at = ${input.settledAt}
       RETURNING id

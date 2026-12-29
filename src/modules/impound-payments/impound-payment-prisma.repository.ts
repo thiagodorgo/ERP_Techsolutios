@@ -421,6 +421,7 @@ type IntentRecord = {
   readonly settled_at: Date | null;
   readonly reversed_at: Date | null;
   readonly created_by: string | null;
+  readonly public_principal_id: string | null;
   readonly updated_by: string | null;
   readonly client_action_id: string | null;
   readonly created_at: Date;
