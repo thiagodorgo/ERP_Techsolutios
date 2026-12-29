@@ -806,56 +806,90 @@ void _sessionReplayTests() {
       },
     );
 
-    test('G1 recupera o recibo gravado e envia as duas fotos', () async {
-      queue.afterAck = () {
-        queue.afterAck = null;
-        auth.leave();
-      };
-      api.released.complete();
-      expect((await replay()).synced, isEmpty);
-      final saved = await queue.actionsForTenant(_tenant);
-      expect(saved.first.status, SyncStatus.synced);
-      expect(saved.first.payload['evidence_id'], 'server-photo-1');
-      expect(saved.last, actions.last);
-      expect((await store.findEvidence(ids.first))!.serverId, isNull);
-      await replay();
-      expect((await store.findEvidence(ids.first))!.serverId, isNull);
+    for (final uploaded in [false, true]) {
+      test(
+        uploaded
+            ? 'G1 uploaded preserva as fotos após sair e entrar de novo'
+            : 'G1 recupera o recibo gravado e envia as duas fotos',
+        () async {
+          queue.afterAck = () {
+            queue.afterAck = null;
+            auth.leave();
+          };
+          api.released.complete();
+          expect((await replay()).synced, isEmpty);
+          final saved = await queue.actionsForTenant(_tenant);
+          expect(saved.first.status, SyncStatus.synced);
+          expect(saved.first.payload['evidence_id'], 'server-photo-1');
+          expect(saved.last, actions.last);
+          expect((await store.findEvidence(ids.first))!.serverId, isNull);
+          await replay();
+          expect((await store.findEvidence(ids.first))!.serverId, isNull);
 
-      auth.enter();
-      await replay();
-      expect(api.sent, [
-        ids,
-        [ids.last],
-      ]);
-      final upload = _PhotoUploadApi();
-      final uploader = EvidenceBinaryUploadService(
-        store: store,
-        blobStore: blobs,
-        api: upload,
-        canUpload: (item) async =>
-            photoUploadBlockReason(
-              item,
-              await queue.actionsForTenant(_tenant),
-              'evidence-owner',
-            ) ==
-            null,
+          auth.enter();
+          await replay();
+          expect(api.sent, [
+            ids,
+            [ids.last],
+          ]);
+          final upload = _PhotoUploadApi()
+            ..status = uploaded ? 'uploaded' : 'pending_review';
+          EvidenceBinaryUploadService uploader() => EvidenceBinaryUploadService(
+            store: store,
+            blobStore: blobs,
+            api: upload,
+            canUpload: (item) async =>
+                photoUploadBlockReason(
+                  item,
+                  await queue.actionsForTenant(_tenant),
+                  'evidence-owner',
+                ) ==
+                null,
+          );
+          await uploader().uploadTenant(_tenant);
+          expect(
+            upload.uploaded,
+            unorderedEquals(['server-photo-1', 'server-photo-2']),
+          );
+          if (uploaded) {
+            auth.leave();
+            expect((await replay()).synced, isEmpty);
+            auth.enter();
+            await replay();
+            await uploader().uploadTenant(_tenant);
+            expect(api.sent, [
+              ids,
+              [ids.last],
+            ]);
+            expect(
+              upload.uploaded,
+              unorderedEquals(['server-photo-1', 'server-photo-2']),
+            );
+            for (final id in ids) {
+              final evidence = (await store.findEvidence(id))!;
+              expect(evidence.uploadStatus, SyncStatus.synced);
+              expect(evidence.uploadedAt, DateTime.utc(2026));
+              expect(evidence.localBlobRef, blobRefs[id]);
+              expect(await blobs.load(blobRefs[id]!), bytes);
+            }
+            return;
+          }
+          await expectConfirmed();
+          upload.status = 'stored';
+          await uploader().uploadTenant(_tenant);
+          await replay();
+          await uploader().uploadTenant(_tenant);
+          expect(upload.uploaded, hasLength(4));
+          for (final id in ids) {
+            expect(await blobs.load(blobRefs[id]!), isNull);
+            expect(
+              (await store.findEvidence(id))!.uploadStatus,
+              SyncStatus.synced,
+            );
+          }
+        },
       );
-      await uploader.uploadTenant(_tenant);
-      expect(
-        upload.uploaded,
-        unorderedEquals(['server-photo-1', 'server-photo-2']),
-      );
-      await expectConfirmed();
-      upload.status = 'stored';
-      await uploader.uploadTenant(_tenant);
-      await replay();
-      await uploader.uploadTenant(_tenant);
-      expect(upload.uploaded, hasLength(4));
-      for (final id in ids) {
-        expect(await blobs.load(blobRefs[id]!), isNull);
-        expect((await store.findEvidence(id))!.uploadStatus, SyncStatus.synced);
-      }
-    });
+    }
 
     test(
       'G1 preserva foto de outro titular e decisão local mais nova',
