@@ -162,7 +162,7 @@ test("T-M03-10-04/10 · valores e observações vêm das rotas do mesmo processo
   const card = elements(container, el => el.localName === "section" && text(el).includes("Observações da cobrança"))[0];
   assert.ok(card);
   assert.match(text(card), /Pessoa A.*Alerta.*Primeira observação.*Pessoa B.*Segunda observação/s);
-  assert.deepEqual(elements(card, el => el.localName === "time").map(el => el.getAttribute("datetime")), comments.map(comment => comment.createdAt));
+  assert.deepEqual(elements(card, el => el.localName === "time").map(el => el.getAttribute("dateTime")), comments.map(comment => comment.createdAt));
 });
 
 async function followLink(link: MiniDomElement) {
