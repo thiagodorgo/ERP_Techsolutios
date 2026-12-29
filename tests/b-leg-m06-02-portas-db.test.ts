@@ -25,10 +25,17 @@ test("T-P01: fábrica de produção preserva total e páginas sem uma consulta p
 
   let counting = false;
   let queries = 0;
+  let checkingEventLock = false;
+  let eventLocks = 0;
   const h = await montarSessaoReal(connectionString, {
     criarCliente(url) {
       const client = new PrismaClient({ adapter: createPgAdapter(url), log: [{ emit: "event", level: "query" }] });
-      client.$on("query", () => { if (counting) queries += 1; });
+      client.$on("query", ({ query }) => {
+        if (counting) queries += 1;
+        if (checkingEventLock && /SELECT status, branch_id, auction_on FROM auction_events.*FOR UPDATE/s.test(query)) {
+          eventLocks += 1;
+        }
+      });
       return client;
     },
   });
@@ -168,10 +175,12 @@ test("T-P01: fábrica de produção preserva total e páginas sem uma consulta p
     assert.equal(single.body.lot_number, "001");
     assert.equal(single.body.classification, "SCRAP");
 
+    checkingEventLock = true;
     const batches = await Promise.all([
       post({ process_ids: ids.slice(1, 3), classification: "CONSERVED" }),
       post({ process_ids: ids.slice(2, 4), classification: "CONSERVED" }),
-    ]);
+    ]).finally(() => { checkingEventLock = false; });
+    assert.equal(eventLocks, 2, "cada inclusão trava o evento mesmo quando os processos também serializam");
     for (const batch of batches) assert.equal(batch.status, 201, JSON.stringify(batch.body));
     assert.equal(batches.reduce((total, batch) => total + batch.body.created_count, 0), 3);
 
