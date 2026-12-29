@@ -42,6 +42,48 @@ test("T-13/A-13 (R-3): com item, o unitário vem da tarifa; franquia do catálog
   });
 });
 
+test("T-M03-10-03: o mesmo serviço usa a tarifa vigente na entrada e aplica franquia antes do teto", async () => {
+  await withChargeApi(async (api) => {
+    const item = await api.addItem(api.tenantA, {
+      mode: "DISTANCE",
+      unitPrice: 2.50,
+      freeAllowance: 10,
+      quantityCap: 15,
+      validFrom: new Date("2026-11-01T00:00:00.000Z"),
+      validTo: new Date("2026-11-30T23:59:59.000Z"),
+    });
+    const before = await api.openProcess(api.tenantA, { t0: new Date("2026-10-31T12:00:00.000Z") });
+    const during = await api.openProcess(api.tenantA, { t0: new Date("2026-11-15T12:00:00.000Z") });
+    const after = await api.openProcess(api.tenantA, { t0: new Date("2026-12-01T12:00:00.000Z") });
+    const draft = { kind: "ADDITIONAL", serviceCatalogId: item, informedQuantity: "30.00" };
+
+    for (const processId of [before, after]) {
+      const refused = await api.post(api.tenantA, processId, draft);
+      assert.equal(refused.status, 422, JSON.stringify(refused.body));
+      assert.equal(refused.body.error.reason, "no_current_tariff");
+      assert.equal((await api.list(api.tenantA, processId)).length, 0);
+    }
+
+    const accepted = await api.post(api.tenantA, during, draft);
+    assert.equal(accepted.status, 201, JSON.stringify(accepted.body));
+    const { serviceCatalogId, billingMode, informedQuantity, franchiseApplied, capApplied, capReached, quantity, unitAmount, totalAmount } = accepted.body.data;
+    assert.deepEqual(
+      { serviceCatalogId, billingMode, informedQuantity, franchiseApplied, capApplied, capReached, quantity, unitAmount, totalAmount },
+      {
+        serviceCatalogId: item,
+        billingMode: "DISTANCE",
+        informedQuantity: "30.00",
+        franchiseApplied: "10.00",
+        capApplied: "5.00",
+        capReached: true,
+        quantity: "15.00",
+        unitAmount: "2.50",
+        totalAmount: "37.50",
+      },
+    );
+  });
+});
+
 test("T-13/M-19 (R-3): unitAmount no corpo fora de AMOUNT → 422 unit_amount_not_allowed, nada gravado", async () => {
   await withChargeApi(async (api) => {
     const processId = await api.openProcess(api.tenantA);
@@ -267,6 +309,8 @@ test("A-15: a diária que o motor lança grava o serviço de diária e a modalid
 type ItemSpec = {
   readonly mode: Mode | undefined;
   readonly unitPrice: number;
+  readonly validFrom?: Date;
+  readonly validTo?: Date;
   readonly freeAllowance?: number;
   readonly quantityCap?: number;
 };
@@ -363,6 +407,8 @@ async function withChargeApi(callback: (api: ChargeApi) => Promise<void>): Promi
       origin: "test",
       status: "active",
       ...(spec.mode === undefined ? {} : { billingMode: spec.mode }),
+      ...(spec.validFrom === undefined ? {} : { validFrom: spec.validFrom }),
+      ...(spec.validTo === undefined ? {} : { validTo: spec.validTo }),
     });
     tariffs.set(serviceCatalogId, tariff.id);
     return serviceCatalogId;
