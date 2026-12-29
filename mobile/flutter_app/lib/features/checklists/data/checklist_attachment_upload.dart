@@ -46,14 +46,20 @@ class ChecklistAttachmentUploadResponse {
   const ChecklistAttachmentUploadResponse({
     required this.attachmentId,
     required this.status,
+    this.acceptedByLegacyServer = false,
   });
 
   final String attachmentId;
 
-  /// 'stored' para anexos persistidos (o endpoint responde 201 com o DTO).
+  /// Estado explícito do armazenamento, quando informado pelo servidor.
   final String status;
+  final bool acceptedByLegacyServer;
 
-  factory ChecklistAttachmentUploadResponse.fromBody(Object? body) {
+  factory ChecklistAttachmentUploadResponse.fromBody(
+    Object? body, {
+    int? statusCode,
+    ChecklistAttachmentUploadRequest? request,
+  }) {
     final outer = _asMap(body);
     final data = _asMap(outer['data'] ?? outer);
     final id = (data['id'] as String?)?.trim();
@@ -63,6 +69,12 @@ class ChecklistAttachmentUploadResponse {
     return ChecklistAttachmentUploadResponse(
       attachmentId: id,
       status: (data['status'] as String?)?.trim() ?? '',
+      acceptedByLegacyServer:
+          statusCode == 201 &&
+          request != null &&
+          !data.containsKey('status') &&
+          data['runId'] == request.runServerId &&
+          data['componentId'] == request.componentId,
     );
   }
 }
@@ -108,7 +120,11 @@ class DioChecklistAttachmentUploadApi implements ChecklistAttachmentUploadApi {
         data: form,
         options: Options(contentType: 'multipart/form-data'),
       );
-      return ChecklistAttachmentUploadResponse.fromBody(response.data);
+      return ChecklistAttachmentUploadResponse.fromBody(
+        response.data,
+        statusCode: response.statusCode,
+        request: request,
+      );
     } on DioException catch (error) {
       throw mapDioError(error);
     }
@@ -205,18 +221,19 @@ class ChecklistAttachmentUploadService {
           ),
         );
         if (ownsAttachment?.call(run, att) == false) break;
-        if (_isStoredStatus(response.status)) {
+        final stored = _isStoredStatus(response.status);
+        if (stored || response.acceptedByLegacyServer) {
           final next = att.copyWith(
             serverId: response.attachmentId,
             uploadStatus: SyncStatus.synced,
             uploadedAt: DateTime.now().toUtc(),
             clearUploadErrorCode: true,
-            clearLocalBlobRef: true,
+            clearLocalBlobRef: stored,
           );
           await _store.saveAttachment(next);
-          // §B-108: o blob opaco só é apagado após `stored`. Só aqui, portanto.
-          // A confirmação já gravada deve concluir a limpeza deste blob.
-          await _blobStore.delete(blobRef);
+          // O 201 legado confirma a criação do anexo. Só `stored` libera
+          // a cópia local (§B-108).
+          if (stored) await _blobStore.delete(blobRef);
           uploaded.add(next);
         } else {
           // rejected / scan_failed / pending_review → PRESERVA o blob (não apaga,

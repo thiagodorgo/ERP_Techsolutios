@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:dio/dio.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/evidence/evidence_blob_store.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
@@ -558,6 +559,49 @@ void main() {
           final retry = await upload(_StatusUploadApi('stored'));
           expect(retry.uploaded, hasLength(1));
           expect(await blobStore.load(blobRef), isNull);
+        });
+
+        test('HTTP 201 legado aceita uma vez e preserva os bytes', () async {
+          final client = Dio();
+          addTearDown(client.close);
+          var requests = 0;
+          client.interceptors.add(
+            InterceptorsWrapper(
+              onRequest: (options, handler) {
+                requests++;
+                handler.resolve(
+                  Response(
+                    requestOptions: options,
+                    statusCode: 201,
+                    data: {
+                      'data': {
+                        'id': 'srv-att-1',
+                        'runId': 'srv-run-1',
+                        'componentId': fieldId,
+                      },
+                    },
+                  ),
+                );
+              },
+            ),
+          );
+          final uploader = ChecklistAttachmentUploadService(
+            store: store,
+            blobStore: blobStore,
+            api: DioChecklistAttachmentUploadApi(client),
+          );
+
+          final result = await uploader.uploadTenant(_tenant);
+          expect(result.failed, isEmpty);
+          final saved = result.uploaded.single;
+          expect(saved.uploadStatus, SyncStatus.synced);
+          expect(saved.serverId, 'srv-att-1');
+          expect(saved.localBlobRef, blobRef);
+          expect(await blobStore.load(blobRef), orderedEquals(photoBytes));
+          expect(await store.loadAttachmentsPendingUpload(), isEmpty);
+
+          await uploader.uploadTenant(_tenant);
+          expect(requests, 1);
         });
 
         final failures = [
