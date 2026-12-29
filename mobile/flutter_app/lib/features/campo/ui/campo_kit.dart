@@ -216,7 +216,14 @@ class CampoCabecalho extends StatelessWidget {
                   ),
                 ),
               ),
-              if (selo != null) CampoChip(selo!.texto, tom: selo!.tom),
+              // Com letra grande o selo não pode tomar o lugar do título.
+              if (selo != null)
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: MediaQuery.sizeOf(context).width / 3,
+                  ),
+                  child: CampoChip(selo!.texto, tom: selo!.tom),
+                ),
             ],
           ),
         ),
@@ -287,15 +294,21 @@ class CampoPassos extends StatelessWidget {
                               ),
                       ),
                       const SizedBox(height: 4),
-                      Text(
-                        nomes[i],
-                        textAlign: TextAlign.center,
-                        maxLines: 2,
-                        style: t.labelSmall?.copyWith(
-                          color: i == atual ? c.onSurface : c.onSurfaceVariant,
-                          fontWeight: i == atual
-                              ? FontWeight.w700
-                              : FontWeight.w400,
+                      // Uma palavra por linha, encolhendo se não couber:
+                      // nunca quebra a palavra no meio (360 dp, letra grande).
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          nomes[i].replaceAll(' ', '\n'),
+                          textAlign: TextAlign.center,
+                          style: t.labelSmall?.copyWith(
+                            color: i == atual
+                                ? c.onSurface
+                                : c.onSurfaceVariant,
+                            fontWeight: i == atual
+                                ? FontWeight.w700
+                                : FontWeight.w400,
+                          ),
                         ),
                       ),
                     ],

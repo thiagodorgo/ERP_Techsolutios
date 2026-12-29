@@ -98,8 +98,14 @@ class CampoCartaoGps extends StatelessWidget {
             tom: CampoTom.sucesso,
             rotulo: rotulo,
             valor: distancia,
-            trailing: botao ?? BotaoAbrirGps(onPressed: onAbrirGps),
+            trailing: botao == null
+                ? BotaoAbrirGps(onPressed: onAbrirGps)
+                : null,
           ),
+          // O botão que abre o navegador vai embaixo: ao lado ele espreme o
+          // texto em telas de 360 dp ou com letra grande.
+          if (botao != null)
+            Align(alignment: Alignment.centerRight, child: botao),
           if (mostrarAjuda)
             Text(
               'O GPS do aparelho abre com o endereço. Ao chegar, volte ao app e toque em Cheguei no local.',
