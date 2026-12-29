@@ -1211,7 +1211,7 @@ function validatePermissionGrantInput(input: UpsertUserPermissionGrantInput): Re
   if (
     input.effect === "allow" &&
     expiresAt === null &&
-    (permission === "mobile:tow:intake" || permission === "work_orders:create") // concessões individuais permanentes
+    (permission === "mobile:tow:intake" || permission === "work_orders:create" || permission === "auction:pickup_authorization_revoke") // concessões individuais permanentes
   ) {
     // Estas permissões individuais podem valer até a revogação.
   } else if (input.effect === "allow" && expiresAt === null) {

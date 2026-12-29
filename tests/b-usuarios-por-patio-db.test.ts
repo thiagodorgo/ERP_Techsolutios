@@ -439,6 +439,24 @@ if (!connectionString) {
     });
   });
 
+  test("M06-02 P8: concessão sem prazo é gravada e revogada pela rota", async () => {
+    const permission = "auction:pickup_authorization_revoke";
+    const person = contas.get("operadorA")!;
+    const path = `/users/${person.userId}/permission-grants`;
+    const created = await chamar(autores.adminA, "POST", path, {
+      permission, effect: "allow", reason: "Correção de retirada", expiresAt: null,
+    });
+    assert.equal(created.status, 200, created.texto);
+    assert.equal(created.corpo.data.permission, permission);
+    assert.equal(created.corpo.data.expiresAt, null);
+    const id = created.corpo.data.id;
+    const persisted = await admin.userPermissionGrant.findUniqueOrThrow({ where: { id } });
+    assert.equal(persisted.expires_at, null);
+    const revoked = await chamar(autores.adminA, "DELETE", `${path}/${id}`, { reason: "Fim da delegação" });
+    assert.equal(revoked.status, 204, revoked.texto);
+    assert.ok((await admin.userPermissionGrant.findUniqueOrThrow({ where: { id } })).revoked_at);
+  });
+
   test("T-03 o Joao demitido no sabado", async () => {
     const { gestorA } = autores;
     const joao = await conta("joao", ["legacy_yard_operator", "legacy_complement_manage_users"], emA());
