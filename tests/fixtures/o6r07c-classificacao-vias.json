@@ -3307,6 +3307,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/impound-processes/legacy-billed-periods/batch": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/impound-processes/:processId/release/recipient": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
