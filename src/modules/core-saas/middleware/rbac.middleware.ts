@@ -225,8 +225,12 @@ function holdsLinkedScreen(
   // Contas a Pagar também lista. O alcance do desligamento é pergunta do dono (F2); até lá ele não encolhe.
   if (operationScreens.some((screen) => denied.includes(screen.permission))) {
     return operationScreens.some((page) => {
+      // Contas a Receber e Contas a Pagar dividem o mesmo caminho (a lista e o detalhe de títulos): respondem
+      // pela PRIMEIRA (Recebimentos). Desligar a primeira barra; desligar só a segunda deixa a primeira responder.
+      const sharesTitlePath = ACCOUNT_TITLE_SCREENS[page.id] !== undefined;
       const answering = operationScreens.find(
-        (screen) => screenMatchesPath(screen, page.path) && listsAnyAction(screen, permissions),
+        (screen) => (sharesTitlePath ? ACCOUNT_TITLE_SCREENS[screen.id] !== undefined : screenMatchesPath(screen, page.path))
+          && listsAnyAction(screen, permissions),
       );
       return answering !== undefined && granted.includes(answering.permission);
     });
