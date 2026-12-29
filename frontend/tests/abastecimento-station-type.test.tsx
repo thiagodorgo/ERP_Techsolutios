@@ -109,7 +109,7 @@ async function renderModal(log: FuelLog | null, currentUser?: { id: string; name
       <AuthProvider>
         <TenantProvider>
           <PermissionProvider>
-            <FuelLogFormModal log={log} vehicles={[]} context={{}} currentUser={currentUser} canLaunchPayable canRemovePayable onClose={() => {}} onSaved={() => {}} />
+            <FuelLogFormModal log={log} vehicles={[]} context={{}} currentUser={currentUser} onClose={() => {}} onSaved={() => {}} />
           </PermissionProvider>
         </TenantProvider>
       </AuthProvider>

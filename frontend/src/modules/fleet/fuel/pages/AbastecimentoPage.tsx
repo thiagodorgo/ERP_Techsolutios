@@ -14,6 +14,7 @@ import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { useVehicles } from "../../../registry/vehicles/useVehicles";
 import type { Vehicle, VehiclesFilters } from "../../../registry/vehicles/vehicles.types";
+import { ReviewOldExpenses } from "../../shared/ReviewOldExpenses";
 import { FuelLogFormModal } from "../components/FuelLogFormModal";
 import {
   computeFuelTotals,
@@ -78,6 +79,7 @@ export function AbastecimentoPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [listFilter, setListFilter] = useState<ListFilter | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [, setSavedTick] = useState(0);
@@ -160,11 +162,13 @@ export function AbastecimentoPage() {
   );
 
   function openCreate() {
+    setSavedNotice(null);
     setEditing(null);
     setModalOpen(true);
   }
 
   function openEdit(log: FuelLog) {
+    setSavedNotice(null);
     setEditing(log);
     setModalOpen(true);
   }
@@ -351,6 +355,17 @@ export function AbastecimentoPage() {
         canRead ? (
           <>
             <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por viatura, posto ou observação…" />
+            {can("financial_titles:create") ? (
+              <ReviewOldExpenses
+                source="fuel-logs"
+                context={context}
+                labelFor={(id) => {
+                  const log = items.find((entry) => entry.id === id);
+                  return log ? resolveVehicleName(log.vehicleId) : undefined;
+                }}
+                onLaunched={() => void refresh()}
+              />
+            ) : null}
             {canCreate ? (
               <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
                 <Plus size={15} aria-hidden /> Novo lançamento
@@ -378,6 +393,12 @@ export function AbastecimentoPage() {
       {header}
 
       {stale && good ? <StaleDataBanner lastUpdatedAt={good.at} onRetry={() => void refresh()} /> : null}
+
+      {savedNotice ? (
+        <Alert title="Conta gerada">
+          {savedNotice}
+        </Alert>
+      ) : null}
 
       {actionError ? (
         <Alert title="Ação não concluída" tone="danger">
@@ -563,10 +584,10 @@ export function AbastecimentoPage() {
           context={context}
           canReadUsers={permissions.includes("users.read")}
           currentUser={session?.user}
-          canLaunchPayable={can("financial_titles:create")}
-          canRemovePayable={can("financial_titles:update")}
+          canReadPayable={can("financial_titles:read")}
           onClose={closeModal}
-          onSaved={(saved) => {
+          onSaved={(saved, notice) => {
+            setSavedNotice(notice ?? null);
             if (saved) applySaved(saved);
             closeModal();
             void refresh();

@@ -2,7 +2,7 @@ import type { CSSProperties, FormEvent } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
-import { PayableToggle, launchPayable } from "../../../finance/payable-source";
+import { getPayableForSource } from "../../../finance/payable-source/payable-source.service";
 import { useSuppliers } from "../../../registry/suppliers/useSuppliers";
 import type { SuppliersFilters } from "../../../registry/suppliers/suppliers.types";
 import type { Vehicle } from "../../../registry/vehicles/vehicles.types";
@@ -19,7 +19,7 @@ import {
   validateFuelLog,
 } from "../fuel-logs.adapter";
 import { createFuelLog, updateFuelLog } from "../fuel-logs.service";
-import type { FuelLog, FuelLogCreatePayload, FuelLogDraft, FuelLogField, FuelLogsApiContext, StationType } from "../fuel-logs.types";
+import type { FuelLog, FuelLogCreatePayload, FuelLogDraft, FuelLogField, FuelLogsApiContext, FuelPaymentMode, StationType } from "../fuel-logs.types";
 
 const FIELD_ID: Record<string, string> = {
   vehicleId: "fuel-field-vehicle",
@@ -34,6 +34,23 @@ const FIELD_ID: Record<string, string> = {
   supplierId: "fuel-field-supplier",
   notes: "fuel-field-notes",
 };
+
+// Só estas formas têm vencimento escolhido pela pessoa; "Pago na hora" vence no dia do abastecimento.
+const DUE_DATE_MODES: readonly FuelPaymentMode[] = ["on_account", "fleet_card"];
+const PAYMENT_OPTIONS: readonly { readonly value: FuelPaymentMode; readonly label: string }[] = [
+  { value: "on_account", label: "A prazo" },
+  { value: "paid_now", label: "Pago na hora" },
+  { value: "fleet_card", label: "Cartão da frota" },
+];
+
+// Aviso de conta gerada. Só com o título que o servidor devolveu: sem leitura, não se anuncia conta.
+async function payableNotice(context: FuelLogsApiContext, saved: FuelLog): Promise<string | undefined> {
+  const { title } = await getPayableForSource(context, "fuel-logs", saved.id);
+  const [, month, day] = title?.dueDate.slice(0, 10).split("-") ?? [];
+  if (!title || !month || !day) return undefined;
+  const amount = title.amount.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+  return `Abastecimento salvo. Conta de ${amount} vence em ${day}/${month}.`;
+}
 
 // Janela estável de fornecedores ATIVOS para o seletor (evita refetch a cada render do modal).
 const SUPPLIER_FILTERS: SuppliersFilters = { search: "", isActive: "active", limit: 100 };
@@ -82,8 +99,7 @@ export function FuelLogFormModal({
   context,
   canReadUsers = false,
   currentUser,
-  canLaunchPayable = false,
-  canRemovePayable = false,
+  canReadPayable = false,
   onClose,
   onSaved,
 }: {
@@ -92,22 +108,15 @@ export function FuelLogFormModal({
   readonly context: FuelLogsApiContext;
   readonly canReadUsers?: boolean;
   readonly currentUser?: { readonly id: string; readonly name: string };
-  readonly canLaunchPayable?: boolean;
-  readonly canRemovePayable?: boolean;
+  readonly canReadPayable?: boolean;
   readonly onClose: () => void;
-  readonly onSaved: (saved?: FuelLog) => void;
+  readonly onSaved: (saved?: FuelLog, notice?: string) => void;
 }) {
-  // Ω4C PR-02 — "Gerar lançamento em contas a pagar" (AutEM): checkbox no cadastro; na edição, o registro
-  // já criado mostra o badge/ações. `savedLog` guarda a fonte recém-criada quando o lançamento pós-create
-  // falha, para o usuário retomar pelo painel de edição (sem recriar o abastecimento).
-  const [payableChecked, setPayableChecked] = useState(false);
-  const [savedLog, setSavedLog] = useState<FuelLog | null>(null);
-  const activeLog = log ?? savedLog;
   // A chave deste lançamento: a nova tentativa (e a página recarregada) manda a mesma, e o servidor não grava duas vezes.
   const [actionKeys] = useState(() => createFuelLogClientActionKeySource());
   const actionIdRef = useRef<string | undefined>(undefined);
   if (!log && actionIdRef.current === undefined) actionIdRef.current = actionKeys.take();
-  const isEdit = Boolean(activeLog);
+  const isEdit = Boolean(log);
   const [vehicleId, setVehicleId] = useState(log?.vehicleId ?? "");
   const [selectedOperatorId, setOperatorId] = useState("");
   const operatorId = canReadUsers ? selectedOperatorId : currentUser?.id ?? "";
@@ -124,6 +133,10 @@ export function FuelLogFormModal({
   const [stationType, setStationType] = useState<StationType>(log?.stationType ?? "external");
   const [supplierId, setSupplierId] = useState(log?.supplierId ?? "");
   const [ignorePreviousOdometer, setIgnorePreviousOdometer] = useState(false);
+  const loggedMode = log?.paymentMode ?? "on_account";
+  const [paymentMode, setPaymentMode] = useState<FuelPaymentMode>(loggedMode === "internal" ? "on_account" : loggedMode);
+  const loggedDue = log?.paymentDueDate?.slice(0, 10) ?? "";
+  const [paymentDueDate, setPaymentDueDate] = useState(loggedDue);
   const [notes, setNotes] = useState(log?.notes ?? "");
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<FuelLogField, string>>>({});
   const [serverError, setServerError] = useState<string | null>(null);
@@ -152,6 +165,8 @@ export function FuelLogFormModal({
   }, [suppliers, log?.supplierId, log?.supplierName]);
 
   const isExternal = stationType === "external";
+  const needsDueDate = DUE_DATE_MODES.includes(paymentMode);
+  const fromExpenseReport = log?.paymentMode === "expense_report";
   const unitValue = formatUnitValue(parsePtBrNumber(totalValue), parsePtBrNumber(liters));
 
   function handleStationTypeChange(next: StationType) {
@@ -210,42 +225,32 @@ export function FuelLogFormModal({
       // Flag transiente: só vai ao backend quando marcada (override do guard de odômetro).
       ignorePreviousOdometer: ignorePreviousOdometer || undefined,
       notes: draft.notes,
+      // Forma de pagamento só no posto externo; na edição, só o que a pessoa mudou.
+      ...(isExternal && !fromExpenseReport && paymentMode !== "not_informed" && (!log || paymentMode !== log.paymentMode)
+        ? { paymentMode }
+        : undefined),
+      ...(isExternal && needsDueDate && paymentDueDate && (!log || paymentDueDate !== loggedDue || paymentMode !== log.paymentMode)
+        ? { paymentDueDate }
+        : undefined),
     };
 
     setSaving(true);
     try {
-      if (isEdit && activeLog) {
-        const updated = await updateFuelLog(context, activeLog.id, payload);
-        onSaved(updated ?? undefined);
+      let saved: FuelLog | null;
+      if (log) {
+        saved = await updateFuelLog(context, log.id, payload);
       } else {
         const createPayload: FuelLogCreatePayload = {
           ...payload,
           operatorId: operatorId.trim(),
           clientActionId: actionIdRef.current,
         };
-        const created = await createFuelLog(context, createPayload);
+        saved = await createFuelLog(context, createPayload);
         // O servidor confirmou: o próximo formulário é outro lançamento, com outra chave.
         actionKeys.release();
-        // Após o create devolver o id, se marcado, dispara o lançamento em contas a pagar (o id só existe
-        // aqui). Best-effort: falha NÃO desfaz o abastecimento — mantém o modal aberto para lançar na edição.
-        if (created && payableChecked) {
-          try {
-            // Fornecedor do abastecimento externo é o favorecido natural do título; posto/observação
-            // são fallback quando não há fornecedor (interno / legado).
-            const supplierName = supplierOptions.find((option) => option.id === draft.supplierId)?.name;
-            await launchPayable(context, "fuel-logs", created.id, {
-              partyName: supplierName || draft.station || "Abastecimento",
-              amount: payload.totalValue,
-              dueDate: payload.fueledAt,
-            });
-          } catch {
-            setSavedLog(created);
-            setServerError("Abastecimento salvo, mas não foi possível gerar o título em contas a pagar. Use o painel abaixo para lançar.");
-            return;
-          }
-        }
-        onSaved(created ?? undefined);
       }
+      const notice = saved && canReadPayable && saved.stationType === "external" ? await payableNotice(context, saved) : undefined;
+      onSaved(saved ?? undefined, notice);
     } catch (error) {
       const feedback = interpretFuelLogSubmitError(error);
       if (feedback.field) {
@@ -469,7 +474,7 @@ export function FuelLogFormModal({
                   {fieldErrors.supplierId}
                 </small>
               ) : (
-                <small style={mutedNoteStyle}>Abastecimento externo gera um título em contas a pagar para o fornecedor.</small>
+                <small style={mutedNoteStyle}>Ao salvar, a conta a pagar do fornecedor é criada e acompanha o abastecimento.</small>
               )}
             </div>
           ) : (
@@ -477,6 +482,35 @@ export function FuelLogFormModal({
               Posto próprio da base. A baixa de combustível do estoque entra na etapa de custódia de estoque.
             </p>
           )}
+
+          {isExternal && fromExpenseReport ? (
+            <Input label="Forma de pagamento" value="Prestação de contas" readOnly />
+          ) : null}
+          {isExternal && !fromExpenseReport ? (
+            <>
+              <Select
+                id="fuel-field-payment-mode"
+                label="Forma de pagamento *"
+                value={paymentMode}
+                onChange={(event) => setPaymentMode(event.target.value as FuelPaymentMode)}
+              >
+                {log?.paymentMode === "not_informed" ? <option value="not_informed">Não informado</option> : null}
+                {PAYMENT_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </Select>
+              {needsDueDate ? (
+                <Input
+                  id="fuel-field-payment-due"
+                  label="Vencimento"
+                  type="date"
+                  value={paymentDueDate}
+                  onChange={(event) => setPaymentDueDate(event.target.value)}
+                  helper="Em branco, vence no dia do abastecimento."
+                />
+              ) : null}
+            </>
+          ) : null}
 
           <Field
             id={FIELD_ID.station}
@@ -510,20 +544,6 @@ export function FuelLogFormModal({
           </label>
         </div>
 
-        <div style={{ marginTop: "var(--space-16)" }}>
-          {isEdit && activeLog ? (
-            <PayableToggle
-              mode="edit"
-              module="fuel-logs"
-              id={activeLog.id}
-              canLaunch={canLaunchPayable}
-              canRemove={canRemovePayable}
-              defaults={{ partyName: activeLog.supplierName ?? activeLog.station ?? "Abastecimento", amount: activeLog.totalValue }}
-            />
-          ) : (
-            <PayableToggle mode="create" checked={payableChecked} onChange={setPayableChecked} disabled={saving} />
-          )}
-        </div>
         </fieldset>
 
         <footer style={footerStyle}>

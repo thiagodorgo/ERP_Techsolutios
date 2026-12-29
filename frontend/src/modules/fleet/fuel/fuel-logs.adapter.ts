@@ -1,5 +1,6 @@
 import { formatBRL } from "../../registry/service-catalog/service-catalog.adapter";
 import type {
+  FuelPaymentMode,
   FuelLog,
   FuelLogDraft,
   FuelLogFieldError,
@@ -348,6 +349,8 @@ function adaptFuelLog(input: unknown): FuelLog | null {
     stationType: readStationType(item),
     supplierId: readNullableString(item, ["supplierId", "supplier_id"]),
     supplierName: readNullableString(item, ["supplierName", "supplier_name"]),
+    paymentMode: readPaymentMode(item),
+    paymentDueDate: readNullableString(item, ["paymentDueDate", "payment_due_date"]),
     notes: readNullableString(item, ["notes"]),
     isActive: readBoolean(item, ["isActive", "is_active"]) ?? true,
     // Derivados read-only: passam direto do DTO; `null` preservado (baseline).
@@ -357,6 +360,13 @@ function adaptFuelLog(input: unknown): FuelLog | null {
     updatedAt: readString(item, ["updatedAt", "updated_at"]) ?? readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
   };
 }
+
+function readPaymentMode(item: Record<string, unknown>): FuelPaymentMode {
+  const value = readString(item, ["paymentMode", "payment_mode"]);
+  return PAYMENT_MODES.find((mode) => mode === value) ?? "not_informed";
+}
+
+const PAYMENT_MODES: readonly FuelPaymentMode[] = ["on_account", "paid_now", "fleet_card", "internal", "expense_report", "not_informed"];
 
 function adaptPagination(
   payload: Record<string, unknown> | undefined,
