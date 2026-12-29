@@ -1,10 +1,12 @@
 import { env, vehicleRegistryReady, type VehicleRegistryEnvShape } from "../../../config/env.js";
+import type { UserAccessScopeReader } from "../../core-saas/access-scope/user-access-scope.js";
 import { createPrismaExternalLookupRepository } from "./external-lookup-prisma.repository.js";
 import { HttpVehicleRegistryProvider } from "./external-lookup.http-provider.js";
 import { PendingVehicleRegistryProvider } from "./external-lookup.provider.js";
 import { ExternalLookupService } from "./external-lookup.service.js";
 import { ExternalVehicleLookupService } from "./external-vehicle-lookup.service.js";
 import { ExternalLookupError } from "./external-lookup.types.js";
+import type { ExtendedExternalLookupRepository } from "./external-vehicle-lookup.types.js";
 import type { VehicleRegistryProvider } from "./external-lookup.types.js";
 
 /**
@@ -29,7 +31,8 @@ export function selectVehicleRegistryProvider(env: VehicleRegistryEnvShape): Veh
     : new PendingVehicleRegistryProvider();
 }
 
-let sharedPromise: Promise<{ repository: Awaited<ReturnType<typeof createPrismaExternalLookupRepository>>; provider: VehicleRegistryProvider; scopes: Awaited<ReturnType<typeof createScopes>> }> | undefined;
+let sharedPromise: Promise<ReturnType<typeof buildExternalLookupServices>> | undefined;
+
 async function createScopes() {
   const [{ prisma }, { RlsUserAccessScopeRepository }] = await Promise.all([
     import("../../../database/prisma.js"),
@@ -37,25 +40,38 @@ async function createScopes() {
   ]);
   return new RlsUserAccessScopeRepository(prisma);
 }
-function sharedRuntime() {
-  sharedPromise ??= (async () => ({
-    repository: await createPrismaExternalLookupRepository(),
-    provider: selectVehicleRegistryProvider(env),
-    scopes: await createScopes(),
-  }))();
-  return sharedPromise;
-}
-let defaultPromise: Promise<ExternalLookupService> | undefined;
-export async function createDefaultExternalLookupService(): Promise<ExternalLookupService> {
-  if (env.CORE_SAAS_PERSISTENCE !== "prisma") throw new ExternalLookupError(503, "EXTERNAL_LOOKUP_UNAVAILABLE", "persistence_unavailable", "External lookup requires persistent storage.");
-  defaultPromise ??= sharedRuntime().then(({ repository, provider, scopes }) => new ExternalLookupService(repository, provider, scopes));
-  return defaultPromise;
-}
-let defaultVehiclePromise: Promise<ExternalVehicleLookupService> | undefined;
-export async function createDefaultExternalVehicleLookupService(): Promise<ExternalVehicleLookupService> {
-  if (env.CORE_SAAS_PERSISTENCE !== "prisma") throw new ExternalLookupError(503, "EXTERNAL_LOOKUP_UNAVAILABLE", "provider_unavailable", "External lookup is temporarily unavailable.");
-  defaultVehiclePromise ??= sharedRuntime().then(({ repository, provider, scopes }) => new ExternalVehicleLookupService(repository, provider, scopes));
-  return defaultVehiclePromise;
+
+function buildExternalLookupServices(
+  repository: ExtendedExternalLookupRepository,
+  provider: VehicleRegistryProvider,
+  scopes: UserAccessScopeReader,
+) {
+  return {
+    owner: new ExternalLookupService(repository, provider, scopes),
+    vehicle: new ExternalVehicleLookupService(repository, provider, scopes),
+  };
 }
 
-export function resetExternalLookupRuntimeForTests(): void { sharedPromise = undefined; defaultPromise = undefined; defaultVehiclePromise = undefined; }
+function sharedRuntime() {
+  sharedPromise ??= (async () => {
+    const repository = await createPrismaExternalLookupRepository();
+    const provider = selectVehicleRegistryProvider(env);
+    const scopes = await createScopes();
+    return buildExternalLookupServices(repository, provider, scopes);
+  })();
+  return sharedPromise;
+}
+
+export async function createDefaultExternalLookupService(): Promise<ExternalLookupService> {
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma") throw new ExternalLookupError(503, "EXTERNAL_LOOKUP_UNAVAILABLE", "persistence_unavailable", "External lookup requires persistent storage.");
+  return (await sharedRuntime()).owner;
+}
+
+export async function createDefaultExternalVehicleLookupService(): Promise<ExternalVehicleLookupService> {
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma") throw new ExternalLookupError(503, "EXTERNAL_LOOKUP_UNAVAILABLE", "provider_unavailable", "External lookup is temporarily unavailable.");
+  return (await sharedRuntime()).vehicle;
+}
+
+export function resetExternalLookupRuntimeForTests(): void {
+  sharedPromise = undefined;
+}
