@@ -385,3 +385,17 @@ test("T-23 estático · G-01: nenhuma condição de IF/ELSIF da migração embut
   );
   assert.deepEqual(casosSemParentesesEmCondicoes(sql), []);
 });
+
+test("CA-03F1 replay novo exige evidência válida inclusive nos créditos posteriores", async () => {
+  const { confirm, receipts } = settlementFixture();
+  assert.equal((await confirm(newPayment)).status, "NEW_RECEIPT");
+  for (const payment of [
+    { ...newPayment, evidenceRef: " " },
+    { ...newPayment, recipientCredits: [{ ...legacyCredit, creditedCents: 0 }] },
+    { ...newPayment, recipientCredits: [{ ...legacyCredit, creditRef: "" }] },
+  ]) {
+    assert.deepEqual(await confirm(payment), { status: "REVIEW", reason: "CONFLICTING_EVIDENCE" });
+  }
+  assert.equal((await confirm(newPayment)).status, "REPLAY");
+  assert.equal(receipts.length, 1);
+});
