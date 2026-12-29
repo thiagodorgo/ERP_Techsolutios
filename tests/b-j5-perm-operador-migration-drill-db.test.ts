@@ -127,9 +127,11 @@ test("T-PO-05 / CA-3 E4: JWT da organização recebe 403 antes do grant e 201 ap
       datasource: { url: process.env.DATABASE_URL },
     });
   `);
-  execFileSync(process.execPath, [resolve("prisma/build/index.js"), "migrate", "deploy", "--config", config], {
-    env: { ...process.env, DATABASE_URL: connectionString }, timeout: 900_000, stdio: "pipe",
-  });
+  const deploy = () => execFileSync(
+    process.execPath, [resolve("prisma/build/index.js"), "migrate", "deploy", "--config", config],
+    { env: { ...process.env, DATABASE_URL: connectionString }, timeout: 900_000, stdio: "pipe" },
+  );
+  deploy();
 
   process.env.CORE_SAAS_PERSISTENCE = "prisma";
   process.env.DATABASE_URL = connectionString;
@@ -239,7 +241,9 @@ test("T-PO-05 / CA-3 E4: JWT da organização recebe 403 antes do grant e 201 ap
       assert.deepEqual(await fixture.counts(), fixture.before);
     }
 
-    await migrationClient.query(readFileSync(migration, "utf8"));
+    // Reproduz a aplicação do SQL pelo mesmo caminho usado pelo CI.
+    cpSync(join(migrations, migrationName), join(stagedMigrations, migrationName), { recursive: true });
+    deploy();
 
     // A cópia sintética de platform_admin só participa da conferência do grant.
     for (const fixture of cases) {
