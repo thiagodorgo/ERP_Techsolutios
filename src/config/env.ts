@@ -395,6 +395,14 @@ export const envSchema = z.object({
   PORTAL_AUCTIONEER_LINK_SECRET: z.string().trim().min(32).optional(),
   AUCTION_LOT_SENDER_DOMAIN: z.string().trim().min(1).default("patiosul.com.br"),
   AUCTION_LOT_ARTIFACT_PREFIX: z.string().trim().min(1).default("auction-lot-packages"),
+  // L4 envio por e-mail (decisão do dono: SMTP do SES, sem dependência nova). Desligado por padrão; só com
+  // provider=smtp e host/usuario definidos o transporte sube — ausência mantém produção fechada.
+  AUCTION_LOT_EMAIL_PROVIDER: z.enum(["disabled", "smtp"]).default("disabled"),
+  AUCTION_LOT_SMTP_HOST: z.string().trim().default(""),
+  AUCTION_LOT_SMTP_PORT: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).max(65535).default(587)),
+  AUCTION_LOT_SMTP_USERNAME: z.string().trim().default(""),
+  AUCTION_LOT_SMTP_PASSWORD: z.string().default(""),
+  AUCTION_LOT_SMTP_TIMEOUT_MS: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1000).max(15000).default(5000)),
   // Sessão móvel da Autoridade: segredo próprio, sem default e isolado das três outras audiências.
   PORTAL_AUTHORITY_MOBILE_SESSION_SECRET: z.string().trim().min(1).optional(),
   // Segredo do HMAC do PortalAccessLog (query_fingerprint / ip_hash) e da comparação em tempo constante do 2º
