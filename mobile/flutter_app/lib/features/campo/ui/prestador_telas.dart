@@ -180,7 +180,7 @@ class _PrestadorDiagnosticoTelaState extends State<PrestadorDiagnosticoTela> {
     final w = widget;
     final t = Theme.of(context).textTheme;
     final at = campoTom(context, CampoTom.atencao);
-    final completo = _texto.text.trim().isNotEmpty;
+    final completo = _texto.text.trim().length >= 8;
     return CampoTela(
       situacao: w.situacao,
       cabecalho: _cabecalho(
@@ -275,7 +275,7 @@ class _PrestadorDiagnosticoTelaState extends State<PrestadorDiagnosticoTela> {
       rodape: _rodapeAvancar(
         situacao: w.situacao,
         completo: completo,
-        faltando: 'Descreva o diagnóstico técnico para avançar',
+        faltando: 'Descreva o diagnóstico em pelo menos 8 caracteres',
         semRede:
             'Sem conexão: o diagnóstico e as fotos ficam no aparelho até a central receber.',
         rotulo: 'Avançar',
@@ -413,10 +413,11 @@ class _PrestadorExecucaoTelaState extends State<PrestadorExecucaoTela> {
                     rotulo: m.codigo,
                     valor: '${m.nome} · ${m.quantidade}',
                     trailing: IconButton(
+                      visualDensity: VisualDensity.standard,
                       tooltip: 'Tirar ${m.nome} da lista',
                       constraints: const BoxConstraints(
-                        minWidth: campoAlvoMinimo,
-                        minHeight: campoAlvoMinimo,
+                        minWidth: 48,
+                        minHeight: 48,
                       ),
                       onPressed: () => w.onTirarMaterial?.call(m),
                       icon: const Icon(Icons.close, size: 18),

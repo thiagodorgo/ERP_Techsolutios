@@ -278,26 +278,32 @@ void main() {
 
   // ── Group 4: PrestadorAtendimentoScreen ──────────────────────────────────
   group('B-119 PrestadorAtendimentoScreen', () {
-    testWidgets(
-      '9. Avançar trava com o diagnóstico vazio e solta ao escrever',
-      (t) async {
-        final repo = _repo();
-        await t.pumpWidget(
-          _wrap(const PrestadorAtendimentoScreen(workOrderId: _wo), repo),
-        );
-        await t.pumpAndSettle();
+    testWidgets('9. diagnóstico vazio ou curto mantém Avançar desabilitado', (
+      t,
+    ) async {
+      final repo = _repo();
+      await t.pumpWidget(
+        _wrap(const PrestadorAtendimentoScreen(workOrderId: _wo), repo),
+      );
+      await t.pumpAndSettle();
 
-        final avancar = find.widgetWithText(FilledButton, 'Avançar');
-        expect(t.widget<FilledButton>(avancar).onPressed, isNull);
+      final avancar = find.widgetWithText(FilledButton, 'Avançar');
+      expect(t.widget<FilledButton>(avancar).onPressed, isNull);
 
-        await t.enterText(
-          find.byKey(const Key('prestador-diagnostico')),
-          'Diagnóstico válido',
-        );
-        await t.pumpAndSettle();
-        expect(t.widget<FilledButton>(avancar).onPressed, isNotNull);
-      },
-    );
+      await t.enterText(
+        find.byKey(const Key('prestador-diagnostico')),
+        'curto',
+      );
+      await t.pumpAndSettle();
+      expect(t.widget<FilledButton>(avancar).onPressed, isNull);
+
+      await t.enterText(
+        find.byKey(const Key('prestador-diagnostico')),
+        '12345678',
+      );
+      await t.pumpAndSettle();
+      expect(t.widget<FilledButton>(avancar).onPressed, isNotNull);
+    });
 
     testWidgets(
       '10. MB-4d: execução exibe o lançamento e remover descarta na fila',
@@ -405,8 +411,16 @@ void main() {
           );
           expect(find.text('Fusível 20A · 2 un'), findsOneWidget);
           final fechar = find.widgetWithIcon(IconButton, Icons.close);
-          expect(t.getSize(fechar).height, greaterThanOrEqualTo(44));
-          expect(t.getSize(fechar).width, greaterThanOrEqualTo(44));
+          expect(
+            MediaQuery.textScalerOf(t.element(fechar)).scale(10),
+            closeTo(10 * scale, 0.001),
+          );
+          final constraints = t.widget<IconButton>(fechar).constraints!;
+          expect(constraints.minHeight, greaterThanOrEqualTo(48));
+          expect(constraints.minWidth, greaterThanOrEqualTo(48));
+          expect(find.text('Falha no envio'), findsOneWidget);
+          expect(t.getSize(fechar).height, greaterThanOrEqualTo(48));
+          expect(t.getSize(fechar).width, greaterThanOrEqualTo(48));
           expect(t.takeException(), isNull);
           await t.pumpWidget(const SizedBox.shrink());
           await t.pumpAndSettle();

@@ -57,7 +57,7 @@ void main() {
         expect(find.text('Defeito relatado'), findsOneWidget);
         expect(find.text('Quadro elétrico trifásico'), findsOneWidget);
         expect(
-          find.text('Descreva o diagnóstico técnico para avançar'),
+          find.text('Descreva o diagnóstico em pelo menos 8 caracteres'),
           findsOneWidget,
         );
         expect(botao(tester, 'Avançar').onPressed, isNull);
