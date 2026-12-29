@@ -5,7 +5,9 @@ import { useSearchParams } from "react-router-dom";
 import { ColumnBars } from "../../../../components/charts/DayBars";
 import { DenseTable, type DenseColumn } from "../../../../components/dense-list";
 import { formatClockTime, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, TablePager } from "../../../../components/patterns";
-import { Chip, Skeleton } from "../../../../components/ui";
+import { Chip, Skeleton, Tabs } from "../../../../components/ui";
+import { LegacyPayoutHistoryPanel } from "../../../legacy-archive/components/LegacyPayoutHistoryPanel";
+import { canReadLegacyPayouts } from "../../../legacy-archive/legacy-payout-history.service";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { formatMoney } from "../../../patios/charges/charges.adapter";
 import { formatPayoutPercentage } from "../../../patios/yards/payout-rules.service";
@@ -29,8 +31,13 @@ export function PayoutsPage() {
   const opened = model.list?.items.find((row) => row.id === expandedId)?.payoutId ?? null;
   const { detail, retry } = usePayoutDetail(opened, model.context);
   const go = (next: PayoutFilters) => { setExpandedId(null); setParams(searchFromFilters(next), { replace: true }); };
+  // B-LEG-M05-10 (F2) — a aba do histórico só existe para quem pode ler o acervo financeiro.
+  const archive = canReadLegacyPayouts(permissions)
+    ? { active: params.get("aba") === "antigo", panel: <LegacyPayoutHistoryPanel />, onSelect: (id: string) => { setExpandedId(null); setParams(id === "antigo" ? new URLSearchParams({ aba: "antigo" }) : new URLSearchParams(), { replace: true }); } }
+    : undefined;
   return (
     <PayoutsContent
+      archive={archive}
       {...model} permissions={permissions} filters={filters} filtersOpen={filtersOpen} expandedId={expandedId} detail={detail}
       onFilters={(change) => go({ ...filters, ...change, page: 1 })} onPage={(page) => go({ ...filters, page })} onToggleFilters={() => setFiltersOpen((open) => !open)}
       onExpand={(id) => setExpandedId((current) => (current === id ? null : id))} onRetry={() => void model.refresh()} onRetryDetail={retry}
@@ -57,16 +64,20 @@ export type PayoutsContentProps = {
   readonly onExpand: (id: string) => void;
   readonly onRetry: () => void;
   readonly onRetryDetail: () => void;
+  /** A aba "Sistema antigo"; ausente quando a pessoa não pode ler o acervo. */
+  readonly archive?: { readonly active: boolean; readonly panel: React.ReactNode; readonly onSelect: (tab: string) => void };
 };
 
 export function PayoutsContent(props: PayoutsContentProps) {
   const forbidden = props.status === "forbidden";
+  const archive = forbidden ? undefined : props.archive;
   const actions = <div className="process-report-actions"><FiltersButton open={props.filtersOpen} onToggle={props.onToggleFilters} /></div>;
   return (
     <section className="page-stack process-reports-page" data-screen="payouts">
       <ProcessReportStyles />
-      <PageHeader kicker="FINANCEIRO" title="Repasse" subtitle="Quanto cada pátio tem a receber de cada pagamento, o que já foi repassado e o que está retido." actions={forbidden ? undefined : actions} />
-      {forbidden ? (
+      <PageHeader kicker="FINANCEIRO" title="Repasse" subtitle="Quanto cada pátio tem a receber de cada pagamento, o que já foi repassado e o que está retido." actions={forbidden || archive?.active ? undefined : actions} />
+      {archive ? <Tabs tabs={[{ id: "atual", label: "Repasses" }, { id: "antigo", label: "Sistema antigo" }]} active={archive.active ? "antigo" : "atual"} onChange={archive.onSelect} /> : null}
+      {archive?.active ? archive.panel : forbidden ? (
         <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode consultar os repasses." />
       ) : (
         <>
