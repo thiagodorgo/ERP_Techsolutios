@@ -80,6 +80,8 @@ const EVENT_TYPE_LABELS: Record<CustodyEventType, string> = {
   AUCTION_CLOSED: "Leilão encerrado",
   AUCTION_SETTLEMENT: "Liquidação do leilão",
   ADJUSTMENT: "Ajuste (correção retroativa)",
+  LEGACY_SALE_REGULARIZATION_REQUESTED: "Pedido de regularização da venda importada",
+  LEGACY_SALE_REGULARIZATION_APPROVED: "Aprovação da regularização da venda importada",
 };
 
 // §allowlist: tenant_id NUNCA é exposto (resolvido pelo ator autenticado). Esta é a superfície do CONSOLE

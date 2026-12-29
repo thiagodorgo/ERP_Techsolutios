@@ -3422,24 +3422,29 @@ confirmação da vistoria antiga, inclusive o retorno a um pátio anterior.
 
 ### Regularização de venda importada (B-LEG-M06-08 08g)
 
-`POST /api/v1/impound-processes/:processId/legacy-sale-regularization` exige
-`impound:read`, alçada de `tenant_admin` e alcance do processo. Envie
-`{ "action": "undo" | "close", "requested_by_user_id": "<uuid>", "reason": "<texto>", "document_reference": "<texto|null>" }`.
-O ato é pedido por um administrador e aprovado por OUTRO administrador: pedido e
-aprovação são gravados na auditoria com o `actor_user_id` de cada um; aprovação
-pelo próprio solicitante devolve `409 self_approval_forbidden`. Nenhum lançamento
-financeiro é criado.
+Dois atos sobre `/api/v1/impound-processes/:processId/legacy-sale-regularization`, ambos
+exigem `impound:read`, alçada de `tenant_admin` e alcance do processo:
+
+- `POST .../request` — PEDIR. Corpo `{ "action": "undo" | "close", "reason": "<texto>", "document_reference": "<texto|null>" }`.
+  Grava o pedido num evento da custódia sob a trava do processo; a identidade de quem pede
+  é a do ATOR autenticado (nunca vem do corpo). Campo desconhecido no corpo devolve
+  `400 unknown_field` (inclui `requested_by_user_id`).
+- `POST .../approve` — APROVAR, por OUTRO administrador. Corpo `{ "action": "undo" | "close" }`,
+  que precisa coincidir com a ação do pedido aberto. O servidor lê do evento gravado quem
+  pediu e devolve `409 self_approval_forbidden` se for a mesma pessoa. Recusas `404`:
+  `no_open_request` (sem pedido aberto), `request_already_used` (pedido já usado),
+  `request_action_mismatch` (pedido de outra ação) e `process_not_found`/`not_found`
+  (processo de outra organização ou inexistente).
 
 - `action: "undo"` devolve o processo vendido por importação (`origin=LEGACY_IMPORT`,
-  `outcome=SOLD`) ao estado `ACTIVE_CUSTODY` sem apagar a venda (o estado "não pago" é
-  o evento de custódia `STATUS_CHANGE legacy_sale_undone`). Só vale para veículo ainda
-  no pátio: com saída física registrada devolve `409 already_retired_requires_close`.
+  `outcome=SOLD`) a `ACTIVE_CUSTODY` sem apagar a venda (o "não pago" é o evento de custódia
+  `STATUS_CHANGE legacy_sale_undone`). Só vale para veículo ainda no pátio: com saída física
+  registrada devolve `409 already_retired_requires_close`.
 - `action: "close"` só vale para veículo JÁ retirado fisicamente (ProcessExit presente)
   e leva o processo a `CLOSED`, com data, motivo e documento na trilha. Sem saída física
   devolve `409 not_retired_requires_undo`.
-- Outra organização ou processo inexistente devolve o mesmo `404 not_found`; processo
-  fora do estado leiloado devolve `409 not_legacy_sold_state`; sem venda importada,
-  `409 legacy_sale_not_found`.
+- Nenhum lançamento financeiro é criado. Processo fora do estado leiloado devolve
+  `409 not_legacy_sold_state`; sem venda importada, `409 legacy_sale_not_found`.
 
 ### Compartilhamento de cotação de compra
 

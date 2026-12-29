@@ -1,28 +1,37 @@
-// B-LEG-M06-08 08g — parse do corpo da regularização. Sem segredo, sem payload além da allowlist.
+// B-LEG-M06-08 08g (conserto d16leofix) — parse estrito dos DOIS corpos (pedido e aprovação).
+// O corpo NÃO aceita `requested_by_user_id`: a identidade de quem pede vem do ator autenticado,
+// gravada pelo servidor no evento da custódia. Campo fora da allowlist devolve 400 unknown_field.
 import { ImpoundError } from "./impound.types.js";
 import type { LegacySaleRegularizationAction } from "./legacy-sale-regularization.types.js";
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-export type RegularizeLegacySaleBody = {
+export type RegularizeLegacySaleRequestBody = {
   readonly action: LegacySaleRegularizationAction;
-  readonly requestedByUserId: string;
   readonly reason: string;
   readonly documentReference: string | null;
 };
 
-function invalid(message: string): ImpoundError {
-  return new ImpoundError(422, "IMPOUND_INVALID", "invalid_input", message);
+export type ApproveLegacySaleRequestBody = {
+  readonly action: LegacySaleRegularizationAction;
+};
+
+function rejectUnknownFields(body: Record<string, unknown>, allowed: ReadonlySet<string>): void {
+  for (const key of Object.keys(body)) {
+    if (!allowed.has(key)) {
+      throw new ImpoundError(400, "IMPOUND_INVALID", "unknown_field", `O campo ${key} não é aceito neste acionamento.`);
+    }
+  }
 }
 
-function parseUuid(value: unknown, field: string): string {
-  if (typeof value !== "string" || !UUID.test(value)) throw invalid(`${field} must be a valid UUID.`);
+function parseAction(value: unknown): LegacySaleRegularizationAction {
+  if (value !== "undo" && value !== "close") {
+    throw new ImpoundError(422, "IMPOUND_INVALID", "invalid_input", "action must be 'undo' or 'close'.");
+  }
   return value;
 }
 
 function parseText(value: unknown, field: string, max = 400): string {
   const text = typeof value === "string" ? value.trim() : "";
-  if (!text || text.length > max) throw invalid(`${field} is invalid.`);
+  if (!text || text.length > max) throw new ImpoundError(422, "IMPOUND_INVALID", "invalid_input", `${field} is invalid.`);
   return text;
 }
 
@@ -31,15 +40,16 @@ function parseOptionalText(value: unknown, field: string, max = 400): string | n
   return parseText(value, field, max);
 }
 
-export function parseRegularizeLegacySaleBody(body: Record<string, unknown>): RegularizeLegacySaleBody {
-  const { action } = body;
-  if (action !== "undo" && action !== "close") {
-    throw invalid("action must be 'undo' or 'close'.");
-  }
+export function parseRegularizeLegacySaleRequestBody(body: Record<string, unknown>): RegularizeLegacySaleRequestBody {
+  rejectUnknownFields(body, new Set(["action", "reason", "document_reference"]));
   return {
-    action,
-    requestedByUserId: parseUuid(body.requested_by_user_id, "requested_by_user_id"),
+    action: parseAction(body.action),
     reason: parseText(body.reason, "reason"),
     documentReference: parseOptionalText(body.document_reference, "document_reference"),
   };
+}
+
+export function parseApproveLegacySaleRequestBody(body: Record<string, unknown>): ApproveLegacySaleRequestBody {
+  rejectUnknownFields(body, new Set(["action"]));
+  return { action: parseAction(body.action) };
 }

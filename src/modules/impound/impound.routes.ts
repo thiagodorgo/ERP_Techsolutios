@@ -562,13 +562,21 @@ export function createImpoundRouter(
       sendResult(response, await controller.confirmLegacyInspection(request));
     }),
   );
-  // B-LEG-M06-08 08g — regularizar venda importada (desfazer/encerrar). Alçada de tenant_admin é conferida no
-  // serviço (pedido/aprovação por administradores distintos); a rota exige só impound:read (chave REUSADA).
+  // B-LEG-M06-08 08g — regularizar venda importada (desfazer/encerrar) em DOIS atos: PEDIR grava a identidade de
+  // quem pediu no evento da custódia (ator autenticado, nunca o corpo); APROVAR confere por OUTRO tenant_admin.
+  // Alçada de tenant_admin é conferida no serviço; a rota exige só impound:read (chave REUSADA).
   router.post(
-    "/impound-processes/:processId/legacy-sale-regularization",
+    "/impound-processes/:processId/legacy-sale-regularization/request",
     requirePermission(IMPOUND_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => {
-      sendResult(response, { data: await legacySaleRegularizationController.regularize(request) });
+      sendResult(response, { data: await legacySaleRegularizationController.request(request) });
+    }),
+  );
+  router.post(
+    "/impound-processes/:processId/legacy-sale-regularization/approve",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, { data: await legacySaleRegularizationController.approve(request) });
     }),
   );
   // B-LEG-M02-10b — histórico (leitura) e correção por versão nova da vistoria CONCLUÍDA (gestão: impound:inspect).

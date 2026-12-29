@@ -17,3 +17,8 @@ export type LegacySaleRegularizationResult = {
   readonly fromStatus: string;
   readonly toStatus: string;
 };
+
+export type LegacySaleRegularizationRequestResult = {
+  readonly processId: string;
+  readonly action: LegacySaleRegularizationAction;
+};
