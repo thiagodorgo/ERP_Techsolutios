@@ -18,6 +18,7 @@ import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_replay_service.dart';
+import 'package:erp_techsolutions_mobile/features/campo/ui/atendimento_concluido_tela.dart';
 import 'package:erp_techsolutions_mobile/features/prestador/data/prestador_local_store.dart';
 import 'package:erp_techsolutions_mobile/features/prestador/data/prestador_repository.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_local_store.dart';
@@ -122,11 +123,12 @@ WorkOrderRepository _repo({
   SyncQueueRepository? queue,
   TowIntakeDraftStore? draftStore,
   List<WorkOrder>? seed,
+  WorkOrderLocalStore? localStore,
 }) => WorkOrderRepository(
   session: session,
   syncQueue: queue ?? InMemorySyncQueueRepository(),
   actionFactory: SyncActionFactory(),
-  localStore: InMemoryWorkOrderLocalStore(),
+  localStore: localStore ?? InMemoryWorkOrderLocalStore(),
   seedWorkOrders: seed ?? [_wo()],
   towIntakeDraftStore: draftStore,
 );
@@ -135,6 +137,8 @@ Widget _wrap(
   WorkOrderRepository repo,
   BootstrapSession session, {
   SyncQueueRepository? queue,
+  ThemeData? theme,
+  double scale = 1,
 }) {
   final prestRepo = PrestadorRepository(
     session: session,
@@ -164,7 +168,16 @@ Widget _wrap(
       if (queue != null) syncQueueRepositoryProvider.overrideWithValue(queue),
       prestadorRepositoryProvider.overrideWithValue(prestRepo),
     ],
-    child: MaterialApp.router(routerConfig: router),
+    child: MaterialApp.router(
+      routerConfig: router,
+      theme: theme,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(
+          context,
+        ).copyWith(textScaler: TextScaler.linear(scale)),
+        child: child!,
+      ),
+    ),
   );
 }
 
@@ -706,6 +719,133 @@ void main() {
 
     expect(result.synced.single.clientActionId, action.clientActionId);
     expect((await store.load(_scope()))?.drvNumber, 'DRV-REVISADO');
+  });
+
+  testWidgets('MB-4h: a conclusão abre o recibo aprovado só após o aceite', (
+    tester,
+  ) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    const store = SecureTowIntakeDraftStore(FlutterSecureStorage());
+    final session = _session(permissions: _fullPerms());
+    final queue = InMemorySyncQueueRepository();
+    final localStore = InMemoryWorkOrderLocalStore([_wo()]);
+    final existing = _repo(
+      session: session,
+      queue: queue,
+      draftStore: store,
+      localStore: localStore,
+    );
+    await existing.load();
+    await existing.completeTowWorkOrderWithIntake(_localId, _validDraft());
+    final action = (await queue.actionsForTenant(_tenant)).single;
+
+    final reopened = _repo(
+      session: session,
+      queue: queue,
+      draftStore: store,
+      localStore: localStore,
+    );
+    await tester.pumpWidget(_wrap(reopened, session, queue: queue));
+    await tester.pumpAndSettle();
+    expect(find.byType(AtendimentoConcluidoTela), findsNothing);
+    expect(
+      tester.widget<TowIntakeForm>(find.byType(TowIntakeForm)).pendingSync,
+      isTrue,
+    );
+    expect(
+      tester.widget<TowIntakeForm>(find.byType(TowIntakeForm)).draft.drvNumber,
+      'DRV-0001',
+    );
+
+    await queue.update(
+      action.copyWith(
+        status: SyncStatus.failed,
+        lastErrorCode: 'VALIDATION_ERROR',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(AtendimentoConcluidoTela), findsNothing);
+    expect(
+      tester.widget<TowIntakeForm>(find.byType(TowIntakeForm)).safeError,
+      contains('não foi enviada'),
+    );
+    expect((await store.load(_scope()))?.drvNumber, 'DRV-0001');
+
+    await queue.update(action.copyWith(status: SyncStatus.synced));
+    await tester.pumpAndSettle();
+    expect(find.byType(AtendimentoConcluidoTela), findsOneWidget);
+    expect(find.text('Atendimento concluído'), findsOneWidget);
+    expect(find.byType(TowIntakeForm), findsNothing);
+    expect(find.text('Finalizado em'), findsNothing);
+    final kept = (await queue.actionsForTenant(_tenant)).single;
+    expect(kept.clientActionId, action.clientActionId);
+    expect(kept.type, action.type);
+    expect(kept.payload, action.payload);
+
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(find.byType(WorkOrderDetailScreen), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    final denied = _session(permissions: _noIntakePerms());
+    await tester.pumpWidget(
+      _wrap(
+        _repo(
+          session: denied,
+          queue: queue,
+          draftStore: store,
+          localStore: localStore,
+        ),
+        denied,
+        queue: queue,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(AtendimentoConcluidoTela), findsNothing);
+    expect(find.byType(TowIntakeForm), findsNothing);
+  });
+
+  testWidgets('MB-4h: o recibo de produção cabe nos três temas e escalas', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(390, 812));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final session = _session(permissions: _fullPerms());
+    final queue = InMemorySyncQueueRepository();
+    final repo = _repo(
+      session: session,
+      queue: queue,
+      localStore: InMemoryWorkOrderLocalStore([_wo()]),
+    );
+    await repo.load();
+    await repo.completeTowWorkOrderWithIntake(_localId, _validDraft());
+    final action = (await queue.actionsForTenant(_tenant)).single;
+    await queue.update(action.copyWith(status: SyncStatus.synced));
+
+    for (final theme in [
+      ErpMobileTheme.light(),
+      ErpMobileTheme.dark(),
+      ErpMobileTheme.highContrast(),
+    ]) {
+      for (final scale in [1.0, 1.3, 2.0]) {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpWidget(
+          _wrap(repo, session, queue: queue, theme: theme, scale: scale),
+        );
+        await tester.pumpAndSettle();
+        final receipt = find.byType(AtendimentoConcluidoTela);
+        expect(receipt, findsOneWidget);
+        expect(
+          MediaQuery.textScalerOf(tester.element(receipt)).scale(10),
+          closeTo(scale * 10, 0.001),
+        );
+        expect(
+          tester.getSize(find.widgetWithText(FilledButton, 'OK')).height,
+          greaterThanOrEqualTo(48),
+        );
+        expect(tester.takeException(), isNull);
+      }
+    }
   });
 
   testWidgets('aceite encerra envio e deixa revisão posterior consultável', (

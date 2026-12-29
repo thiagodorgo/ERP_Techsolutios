@@ -29,7 +29,7 @@ class AtendimentoConcluidoTela extends StatelessWidget {
   const AtendimentoConcluidoTela({
     required this.tipo,
     required this.codigoOs,
-    required this.finalizadoEm,
+    this.finalizadoEm,
     required this.servico,
     required this.cliente,
     this.veiculo,
@@ -50,7 +50,7 @@ class AtendimentoConcluidoTela extends StatelessWidget {
 
   final TipoAtendimento tipo;
   final String codigoOs;
-  final String finalizadoEm;
+  final String? finalizadoEm;
   final String servico;
   final String cliente;
   final CampoVeiculo? veiculo;
@@ -126,7 +126,9 @@ class AtendimentoConcluidoTela extends StatelessWidget {
       situacao: situacao,
       cabecalho: CampoCabecalho(
         titulo: titulo,
-        subtitulo: '$codigoOs · finalizado $finalizadoEm',
+        subtitulo: finalizadoEm == null
+            ? codigoOs
+            : '$codigoOs · finalizado $finalizadoEm',
         selo: CampoSelo(
           tipo == TipoAtendimento.guincho ? 'Guincho' : 'Prestador',
           CampoTom.informacao,
@@ -254,11 +256,12 @@ class AtendimentoConcluidoTela extends StatelessWidget {
                   rotulo: 'Equipamento',
                   valor: equipamento!,
                 ),
-              CampoInfoLinha(
-                icone: Icons.schedule,
-                rotulo: 'Finalizado em',
-                valor: finalizadoEm,
-              ),
+              if (finalizadoEm case final horario?)
+                CampoInfoLinha(
+                  icone: Icons.schedule,
+                  rotulo: 'Finalizado em',
+                  valor: horario,
+                ),
             ],
           ),
         ),
