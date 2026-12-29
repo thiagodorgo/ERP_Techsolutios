@@ -96,7 +96,7 @@ test("P3-MVP (R-A6) — todo caminho do menu web (`MVP_NAV_PATHS`, string exata)
 
 test("P3 — com todos os módulos, nenhuma entrada de organização que o papel pode ver some", () => {
   const todos = [...new Set(DE_ORGANIZACAO.flatMap((item) => item.requiredModules ?? []))];
-  const visivelSemFiltro = getMenuForCurrentUser({ userId: "u", tenantId: TENANT, roles: ["tenant_admin"], permissions: [...ROLE_PERMISSIONS.tenant_admin], enabledModules: todos }).map((i) => i.path);
+  const visivelSemFiltro = getMenuForCurrentUser({ userId: "u", tenantId: TENANT, roles: ["tenant_admin"], permissions: [...ROLE_PERMISSIONS.tenant_admin], enabledModules: todos, organizationWide: true }).map((i) => i.path);
 
   // Espelha o filtro do serviço (`hasPower && hasScreen`): telas governadas por `requiredScreenPermissions`
   // (B-FROTA-SEG) só aparecem no menu se o papel DETÉM a chave de tela — tenant_admin não detém as de Frota.
@@ -108,7 +108,8 @@ test("P3 — com todos os módulos, nenhuma entrada de organização que o papel
     item.requiredScreenPermissions.some((p) => (ROLE_PERMISSIONS.tenant_admin as readonly string[]).includes(p));
 
   const porPermissao = DE_ORGANIZACAO
-    .filter((item) => podePorPermissao(item) && podePorTela(item))
+    .filter((item) => podePorPermissao(item) && podePorTela(item)
+      && (item.requiredAllPermissions ?? []).every((p) => (ROLE_PERMISSIONS.tenant_admin as readonly string[]).includes(p)))
     .map((i) => i.path);
   assert.deepEqual([...new Set(porPermissao)].filter((p) => !visivelSemFiltro.includes(p)), []);
 });
