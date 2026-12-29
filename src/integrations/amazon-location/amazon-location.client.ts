@@ -114,17 +114,60 @@ export class AmazonLocationClient {
 function parseRouteResponse(value: unknown, includeTolls: boolean): CalculateRouteResult {
   const record = asRecord(value);
   const route = firstRecord(record.Routes ?? record.routes);
-  const leg = firstRecord(route.Legs ?? route.legs);
-  const summary = asRecord(leg.Summary ?? leg.summary ?? route.Summary ?? route.summary);
-  const geometryRecord = asRecord(leg.Geometry ?? leg.geometry ?? route.Geometry ?? route.geometry);
-  const geometry = readGeometry(geometryRecord.LineString ?? geometryRecord.lineString);
-  const distanceMeters = readFinite(summary.Distance ?? summary.distance ?? route.Distance ?? route.distance);
-  const durationSeconds = readFinite(summary.Duration ?? summary.duration ?? route.Duration ?? route.duration);
+  const rawLegs = route.Legs ?? route.legs;
+  const legs = Array.isArray(rawLegs) ? rawLegs.map(asRecord) : [asRecord(rawLegs)];
+  const routeSummary = asRecord(route.Summary ?? route.summary);
+  const geometry = readRouteGeometry(route, legs);
+  const distanceMeters =
+    readFinite(routeSummary.Distance ?? routeSummary.distance ?? route.Distance ?? route.distance) ??
+    sumLegMetric(legs, "Distance", "distance");
+  const durationSeconds =
+    readFinite(routeSummary.Duration ?? routeSummary.duration ?? route.Duration ?? route.duration) ??
+    sumLegMetric(legs, "Duration", "duration");
   if (geometry.length < 2 || distanceMeters === undefined || durationSeconds === undefined) {
     throw new AmazonLocationError("upstream_error");
   }
   const toll = includeTolls ? readTollTotal(route.Summary) : undefined;
   return { distanceMeters, durationSeconds, geometry, ...(toll ? { toll } : {}) };
+}
+
+function readRouteGeometry(
+  route: Record<string, unknown>,
+  legs: readonly Record<string, unknown>[],
+): readonly LocationPoint[] {
+  if (legs.length <= 1) {
+    const geometry = asRecord(legs[0]?.Geometry ?? legs[0]?.geometry ?? route.Geometry ?? route.geometry);
+    return readGeometry(geometry.LineString ?? geometry.lineString);
+  }
+
+  const points: LocationPoint[] = [];
+  for (const leg of legs) {
+    const geometry = asRecord(leg.Geometry ?? leg.geometry);
+    const legPoints = readGeometry(geometry.LineString ?? geometry.lineString);
+    if (legPoints.length < 2) return [];
+
+    const previous = points.at(-1);
+    const first = legPoints[0]!;
+    const sharedEndpoint = previous?.[0] === first[0] && previous[1] === first[1];
+    points.push(...legPoints.slice(sharedEndpoint ? 1 : 0));
+  }
+  return points;
+}
+
+function sumLegMetric(
+  legs: readonly Record<string, unknown>[],
+  field: "Distance" | "Duration",
+  lowerField: "distance" | "duration",
+): number | undefined {
+  if (legs.length === 0) return undefined;
+  let total = 0;
+  for (const leg of legs) {
+    const summary = asRecord(leg.Summary ?? leg.summary ?? asRecord(asRecord(leg.VehicleLegDetails).Summary).Overview);
+    const metric = readFinite(summary[field] ?? summary[lowerField]);
+    if (metric === undefined) return undefined;
+    total += metric;
+  }
+  return readFinite(total);
 }
 
 /**

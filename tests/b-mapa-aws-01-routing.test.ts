@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-import { AmazonLocationClient, AmazonLocationError } from "../src/integrations/amazon-location/amazon-location.client.js";
+import { AmazonLocationClient, AmazonLocationError, type CalculateRouteInput } from "../src/integrations/amazon-location/amazon-location.client.js";
 import { GeoRoutingController } from "../src/modules/geo-routing/geo-routing.controller.js";
 import { createGeoRoutingRouter } from "../src/modules/geo-routing/geo-routing.routes.js";
 import {
@@ -59,7 +59,7 @@ function makeService(options: {
   redis?: FakeRedis;
   enabled?: boolean;
   loader?: () => Promise<RouteEndpoints | null>;
-  client?: { calculateRoute(input: { includeTolls: boolean }): Promise<any> };
+  client?: { calculateRoute(input: CalculateRouteInput): Promise<unknown> };
   tenantCap?: number;
   globalCap?: number;
 } = {}) {
@@ -176,6 +176,44 @@ test("T-R05 teto batido → 0 fetch, daily_cap; Redis fora → 0 fetch", async (
     assert.equal("reason" in result! && result.reason, "daily_cap");
     assert.equal(fetches, 0);
   }
+});
+
+test("T-R06 rota da OS preserva todos os trechos e o resumo da rota", async () => {
+  const start = [-46.63, -23.55] as const;
+  const pickup = [-46.7, -23.6] as const;
+  const dropoff = [-46.8, -23.7] as const;
+  let payload: unknown;
+  const client = new AmazonLocationClient({
+    region: "sa-east-1",
+    serverKey: "synthetic-test-key",
+    fetchImpl: async (_url, init) => {
+      payload = JSON.parse(String(init?.body));
+      return Response.json({
+        Routes: [{
+          Summary: { Distance: 14_000, Duration: 1_200, Tolls: { Total: { Value: 8, Currency: "BRL" } } },
+          Legs: [
+            { Summary: { Distance: 5_000, Duration: 400 }, Geometry: { LineString: [start, pickup] } },
+            { Summary: { Distance: 9_000, Duration: 800 }, Geometry: { LineString: [pickup, dropoff] } },
+          ],
+        }],
+      });
+    },
+  });
+  const { service } = makeService({
+    client,
+    loader: async () => ({ start, destination: pickup, finalDestination: dropoff }),
+  });
+
+  const result = await service.getForWorkOrder(actor(), WO);
+  assert.deepEqual(payload, {
+    Origin: start, Destination: dropoff, Waypoints: [pickup], TravelMode: "Car", DepartNow: true,
+    LegGeometryFormat: "Simple", LegAdditionalFeatures: ["Summary", "Tolls"],
+  });
+  assert.equal(result.mode, "road");
+  assert.deepEqual(result.geometry, [start, pickup, dropoff]);
+  assert.equal(result.distanceMeters, 14_000);
+  assert.equal(result.durationSeconds, 1_200);
+  assert.deepEqual(result.toll, { amount: 8, currency: "BRL" });
 });
 
 test("T-R06 pedido = Car + DepartNow + Simple + Summary", async () => {
