@@ -1076,11 +1076,13 @@ if (!connectionString) {
       tenant_id, invoice_tax_rate: "5", municipal_tax_rate: "2", valid_from: start,
     } });
     const actorId = w.org.userId;
+    const organizationAccountRef = "fixture-organization";
     const organization = await admin.payoutRecipient.findFirst({ where: { tenant_id, kind: "ORGANIZATION" } }) ?? await admin.payoutRecipient.create({ data: {
       tenant_id, yard_id: null, kind: "ORGANIZATION", display_name: randomUUID(), effective_from: start, created_by: actorId, updated_by: actorId,
+      status: "ACTIVE", payment_account_ref: organizationAccountRef, account_confirmed_at: start,
     } });
     const charge = await seedLedgerCharge(admin, role.client, {
-      tenantId: tenant_id, jurisdictionId: profile.id, organizationId: organization.id,
+      tenantId: tenant_id, jurisdictionId: profile.id, organizationId: organization.id, organizationAccountRef,
     }, w.y2, "REP" + String(++payoutPlate), start, new Date("2026-06-01T00:00:00Z"));
     await charge.settle("2026-07-10T15:00:00Z");
     return charge.chargeId;

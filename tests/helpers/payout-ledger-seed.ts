@@ -7,6 +7,7 @@ interface Organization {
   tenantId: string;
   jurisdictionId: string;
   organizationId: string;
+  organizationAccountRef: string;
 }
 
 interface RuleSeed {
@@ -37,7 +38,10 @@ export async function seedLedgerCharge(
       gross_amount: 100, gateway_fee_amount: 0, tax_invoice_amount: 5, tax_municipal_amount: 2, distributable_base_amount: 93, yard_active: true,
       rule_business_at: businessAt, ...(ruled ? { rule_id: ruled.rule.id, profile_id: ruled.profile.id } : {}),
     } });
-    const residual = { ...key, kind: "RESIDUAL", recipient_id: org.organizationId, amount: 7 };
+    const residual = {
+      ...key, kind: "RESIDUAL", recipient_id: org.organizationId, amount: 7,
+      payment_account_ref: org.organizationAccountRef,
+    };
     if (!ruled) {
       await tx.payoutAllocation.create({ data: residual });
       await tx.payoutHold.create({ data: { ...key, due_recipient_id: null, reason: "NO_RULE", amount: 93, remaining_amount: 93 } });
