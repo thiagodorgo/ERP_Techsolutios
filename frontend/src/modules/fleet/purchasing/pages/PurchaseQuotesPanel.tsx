@@ -1,5 +1,5 @@
 import { Copy, Link2, Link2Off } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { DenseTable, type DenseColumn } from "../../../../components/dense-list";
 import { StatePanel, StatePanelAction } from "../../../../components/patterns";
@@ -24,6 +24,7 @@ export function PurchaseQuotesPanel({ context, canShare }: { readonly context: P
   const [error, setError] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const reading = useRef(0);
+  const quotes = useMemo(() => items ?? [], [items]);
 
   // Trocar de organização ou de pessoa descarta a resposta anterior.
   const load = useCallback(async () => {
@@ -49,7 +50,7 @@ export function PurchaseQuotesPanel({ context, canShare }: { readonly context: P
   if (!items) return <Skeleton lines={5} />;
   if (!items.length) return <StatePanel tone="empty" title="Nenhuma cotação de compra" detail="As cotações cadastradas aparecem aqui." />;
   return <Card title="Cotações">
-    <DenseTable rows={items} keyForRow={(quote) => quote.id} columns={columns} sort={null} onSort={() => undefined} onRowClick={(quote) => setOpenId((current) => (current === quote.id ? null : quote.id))} expandedKey={openId} renderDetail={(quote) => <QuoteDetail key={quote.id} context={context} quote={quote} canShare={canShare} />} />
+    <DenseTable rows={quotes} keyForRow={(quote) => quote.id} columns={columns} sort={null} onSort={() => undefined} onRowClick={(quote) => setOpenId((current) => (current === quote.id ? null : quote.id))} expandedKey={openId} renderDetail={(quote) => <QuoteDetail key={quote.id} context={context} quote={quote} canShare={canShare} />} />
   </Card>;
 }
 

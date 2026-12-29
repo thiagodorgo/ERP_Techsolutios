@@ -984,7 +984,7 @@ export function UsersPage() {
 
       {revealed ? <TemporaryPasswordDialog key={revealed.opening} userName={revealed.userName} temporaryPassword={revealed.temporaryPassword} onClose={() => setRevealed(null)} /> : null}
 
-      {screenUser ? <UserScreenAccessDialog user={screenUser} context={context} canAdjust={screenUser.manageable === true} onClose={() => setScreenTarget(null)} /> : null}
+      {screenUser ? <UserScreenAccessDialog key={`${activeContext?.tenantId}:${screenUser.id}`} user={screenUser} context={context} canAdjust={screenUser.manageable === true} onClose={() => setScreenTarget(null)} /> : null}
       {extrasUser && activeContext ? (
         <PermissoesExtrasDialog key={`${activeContext.tenantId}:${extrasUser.id}`} user={extrasUser} context={context}
           onClose={() => setExtrasTarget(null)} />
