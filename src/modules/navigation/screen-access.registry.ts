@@ -32,8 +32,28 @@ const NAVIGATION_SCREENS = flattenNavigation(NAVIGATION_REGISTRY).map((item) => 
 }));
 
 export const FINANCIAL_ARCHIVE_SCREEN_PARAM = "finance";
-const FINANCIAL_ACCOUNT_LIST = "GET /api/v1/financial-accounts";
+export const FINANCIAL_ACCOUNT_LIST = "GET /api/v1/financial-accounts";
 const FINANCIAL_ACCOUNT_DETAIL = "GET /api/v1/financial-accounts/:financialAccountId";
+
+// Consumidores do seletor cujas telas abrem por ação. Cada grupo interno
+// exige uma das chaves. Sem pátio exige também alcance de organização.
+export const FINANCIAL_ACCOUNT_ACTION_CONSUMERS = [
+  {
+    path: "/finance?aba=sem-patio",
+    actions: [["financial_titles:update"], ["financial_entries:update"]],
+    organizationWide: true,
+  },
+  {
+    path: "/finance?aba=recebidos",
+    actions: [["financial_entries:read"], ["financial_titles:read", "financial_receivables:read"]],
+    organizationWide: false,
+  },
+  {
+    path: "/finance?aba=pagos",
+    actions: [["financial_entries:read"], ["financial_titles:read", "financial_payables:read"]],
+    organizationWide: false,
+  },
+] as const;
 
 // Rotas reais que não são itens de menu (detalhes, criação e consoles deep-linkáveis).
 // O teste do catálogo compara esta lista com App.tsx e falha quando uma nova tela nasce sem classificação.

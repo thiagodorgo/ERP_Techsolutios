@@ -30,7 +30,9 @@ export function createFinancialAccountRouter(
 
   router.get(
     "/financial-accounts",
-    requirePermission(FINANCIAL_ACCOUNT_PERMISSIONS.read),
+    requirePermission(FINANCIAL_ACCOUNT_PERMISSIONS.read, {
+      hasOrganizationReach: async (actor) => (await resolveService()).hasOrganizationReach(actor),
+    }),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.list(request));
     }),

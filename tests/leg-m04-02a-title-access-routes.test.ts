@@ -109,6 +109,55 @@ test("T-07A-02 · seletor de Cheques usa a lista sem exigir a tela de Contas", a
   });
 });
 
+for (const [screen, permissions] of [
+  ["Contas", ["screen:finance.accounts"]],
+  ["Extrato", ["screen:finance.statement", "financial_entries:read"]],
+  ["Conciliação", ["screen:finance.reconciliation", "financial_entries:read"]],
+  ["Financeiro", ["screen:finance.dashboard", "financial_entries:read"]],
+  ["Cheques", ["cheques:read"]],
+  ["A receber", ["screen:finance.receivables", "financial_receivables:read"]],
+  ["A pagar", ["screen:finance.payables", "financial_payables:read"]],
+  ["Recebidos", ["financial_entries:read", "financial_receivables:read"]],
+  ["Pagos", ["financial_entries:read", "financial_payables:read"]],
+  ["Recebidos e Pagos pela leitura geral", ["financial_entries:read", "financial_titles:read"]],
+  ["Sem pátio", ["financial_titles:update", "financial_entries:update"]],
+  ["Pátios", ["screen:patios.yards", "yard:read"]],
+  ["Detalhe do pátio", ["screen:patios.yardDetail", "yard:read"]],
+] as const satisfies readonly (readonly [string, readonly Permission[]])[]) {
+  test(`G-02 · a lista de contas atende ${screen} no perfil legado`, async () => {
+    await withTitleApi(async ({ baseUrl, tenantA }) => {
+      const accountId = await seedMemoryTitleAccount(tenantA.id);
+      // Em memória o cabeçalho só recorta a união do catálogo. A sessão com
+      // permissões legadas personalizadas é exercitada na matriz -db.
+      const headers = permissionHeaders(tenantA, "legacy_finance,tenant_admin", ["financial_accounts:read", ...permissions]);
+      const listed = await requestJson(baseUrl, "/api/v1/financial-accounts", { headers });
+      assert.equal(listed.status, 200, JSON.stringify(listed.body));
+      assert.equal(listed.body.items[0]?.id, accountId);
+      if (screen === "Contas" || screen === "Extrato") return;
+      const detail = await requestJson(baseUrl, `/api/v1/financial-accounts/${accountId}`, { headers });
+      assert.equal(detail.status, 403);
+      assert.equal(detail.body.error.reason, "screen_permission_required");
+    });
+  });
+}
+
+test("G-02 · ações incompletas das telas consumidoras não autorizam a lista", async () => {
+  await withTitleApi(async ({ baseUrl, tenantA }) => {
+    for (const permissions of [
+      [],
+      ["financial_titles:update"],
+      ["financial_entries:update"],
+      ["financial_entries:read"],
+      ["financial_titles:read"],
+    ] as const) {
+      const headers = permissionHeaders(tenantA, "legacy_finance", ["financial_accounts:read", ...permissions]);
+      const response = await requestJson(baseUrl, "/api/v1/financial-accounts", { headers });
+      assert.equal(response.status, 403, permissions.join(", "));
+      assert.equal(response.body.error.reason, "screen_permission_required");
+    }
+  });
+});
+
 test("T-A1: DELETE exige financial_titles:delete; só com financial_titles:update devolve 403", async () => {
   await withTitleApi(async ({ baseUrl, tenantA }) => {
     const created = await createTitle(baseUrl, tenantA, "receivable");

@@ -5,6 +5,8 @@ import { resolvePermissionsForRoles, type Permission, type Role } from "../permi
 import { FINANCE_SUBSCREEN_READ } from "../permissions/legacy-access.catalog.js";
 import type { AuthenticatedActor } from "../types/core-saas.types.js";
 import {
+  FINANCIAL_ACCOUNT_ACTION_CONSUMERS,
+  FINANCIAL_ACCOUNT_LIST,
   FINANCIAL_ARCHIVE_SCREEN_PARAM,
   SCREEN_ACCESS_CATALOG,
   deriveScreenPermissions,
@@ -17,11 +19,15 @@ import { readDeniedPermissions } from "./persistent-rbac-context.middleware.js";
 
 const ALL_SCREEN_MODULES: readonly string[] = [...new Set(SCREEN_ACCESS_CATALOG.flatMap((screen) => screen.modules))];
 
-export function requirePermission(permission: Permission) {
-  return requireAnyPermission([permission]);
+type PermissionOptions = {
+  readonly hasOrganizationReach?: (actor: AuthenticatedActor) => Promise<boolean>;
+};
+
+export function requirePermission(permission: Permission, options?: PermissionOptions) {
+  return requireAnyPermission([permission], options);
 }
 
-export function requireAnyPermission(permissions: readonly Permission[]) {
+export function requireAnyPermission(permissions: readonly Permission[], options?: PermissionOptions) {
   return async (request: Request, response: Response, next: NextFunction): Promise<void> => {
     const tenantContext = request.tenantContext;
 
@@ -70,16 +76,17 @@ export function requireAnyPermission(permissions: readonly Permission[]) {
       const granted: readonly string[] = tenantContext.permissions;
       const denied: readonly string[] = readDeniedPermissions(tenantContext);
       const modernOnly = tenantContext.roles.every((role) => !isLegacyRole(role));
+      const accountList = `${request.method} ${operationPath.toLowerCase()}` === FINANCIAL_ACCOUNT_LIST;
       const held = operationScreens.some((screen) => {
         const grantedScreen = screen.gatePermissions.some((key) => granted.includes(key) && !denied.includes(key));
         if (operationScreens.length === 1) return grantedScreen;
         if (!screen.actionPermissions.some((key) => granted.includes(key))) return false;
-        // Nas telas compartilhadas que já abrem pela ação para papéis modernos (por
-        // exemplo, Cheques), o seletor precisa funcionar com a mesma concessão.
-        return grantedScreen || (modernOnly && !Object.hasOwn(FINANCE_SUBSCREEN_READ, screen.permission) &&
+        // Cheques abre pela ação também para perfis legados.
+        const opensByAction = modernOnly || (accountList && screen.id === "finance.cheques");
+        return grantedScreen || (opensByAction && !Object.hasOwn(FINANCE_SUBSCREEN_READ, screen.permission) &&
           !denied.includes(screen.permission));
       });
-      if (!held) {
+      if (!held && !(accountList && await holdsAccountActionConsumer(tenantContext, denied, options))) {
         await recordPermissionDenied(request, permissions, "screen_permission_required", operationScreens.map(({ id }) => id));
         sendForbidden(response, "screen_permission_required", "A classified screen permission is required for this operation.");
         return;
@@ -113,6 +120,19 @@ export function requireAnyPermission(permissions: readonly Permission[]) {
 
     next();
   };
+}
+
+async function holdsAccountActionConsumer(
+  actor: AuthenticatedActor,
+  denied: readonly string[],
+  options: PermissionOptions | undefined,
+): Promise<boolean> {
+  const granted: readonly string[] = actor.permissions;
+  const consumers = FINANCIAL_ACCOUNT_ACTION_CONSUMERS.filter(({ actions }) =>
+    actions.every((alternatives) => alternatives.some((key) => granted.includes(key) && !denied.includes(key))),
+  );
+  if (consumers.some(({ organizationWide }) => !organizationWide)) return true;
+  return consumers.length > 0 && (await options?.hasOrganizationReach?.(actor)) === true;
 }
 
 export function requireRole(role: Role) {

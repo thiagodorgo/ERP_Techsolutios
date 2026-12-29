@@ -29,10 +29,10 @@ const cashier = [...gate, "charging:cash_out"];
 const manager = [...cashier, "screen:patios.cash", "charging:cash_out_approve", "financial_entries:read", "financial_entries:update", "screen:finance.reconciliation",
   "financial_entries:reverse", "financial_entries:unreconcile", "reports:read", "reports:money:read", "financial_period:close"];
 
-async function fixture(opening = 100, actorPermissions = manager) {
+async function fixture(opening = 100, actorPermissions = manager, roleKey = "tenant_admin") {
   // O freio de entradas por endereço vive no servidor: cada caso começa com um servidor novo, sem afrouxar o limite.
   await h.religarServidor();
-  const org = await novaOrganizacao(h, "entrada", { roleKey: "tenant_admin" });
+  const org = await novaOrganizacao(h, "entrada", { roleKey });
   const tenant = org.tenantId;
   await h.admin.tenant.update({ where: { id: tenant }, data: { modules: [...TODOS_OS_MODULOS] } });
   const account = await h.admin.financialAccount.create({ data: { tenant_id: tenant, name: "Caixa" } });
@@ -294,6 +294,61 @@ test("T-07A-02-db · Contas, política de Conciliação e Arquivo financeiro na 
   }
   const cheques = await fixture(100, [accountRead, "cheques:read"]);
   assert.equal((await cheques.request(listAccounts)).status, 200);
+});
+
+test("G-02-db · sessão legada personalizada lista contas de cada tela consumidora", async (t) => {
+  const accountRead = "financial_accounts:read";
+  const list = "/financial-accounts?limit=100";
+  for (const [screen, ...permissions] of [
+    ["Contas", "screen:finance.accounts"],
+    ["Extrato", "screen:finance.statement", "financial_entries:read"],
+    ["Conciliação", "screen:finance.reconciliation", "financial_entries:read"],
+    ["Financeiro", "screen:finance.dashboard", "financial_entries:read"],
+    ["Cheques", "cheques:read"],
+    ["A receber", "screen:finance.receivables", "financial_receivables:read"],
+    ["A pagar", "screen:finance.payables", "financial_payables:read"],
+    ["Recebidos", "financial_entries:read", "financial_receivables:read"],
+    ["Pagos", "financial_entries:read", "financial_payables:read"],
+    ["Sem pátio", "financial_titles:update", "financial_entries:update"],
+    ["Pátios", "screen:patios.yards", "yard:read"],
+    ["Detalhe do pátio", "screen:patios.yardDetail", "yard:read"],
+  ]) {
+    await t.test(screen, async () => {
+      const f = await fixture(100, [accountRead, ...permissions], "legacy_finance");
+      if (screen === "Recebidos" || screen === "Pagos") {
+        // A derivação pelo módulo também abre o painel e as abas de títulos.
+        // Isole o predicado da tela de liquidações no perfil personalizado.
+        for (const key of ["screen:finance.dashboard", "screen:finance.receivables", "screen:finance.payables"]) {
+          const permission = await ensurePermission(h.admin, key);
+          await h.admin.userPermissionGrant.create({
+            data: {
+              tenant_id: f.tenant, user_id: f.org.userId, permission_id: permission.id, effect: "deny",
+              reason: "Isolar o acesso à tela de liquidações", created_by: f.org.userId, updated_by: f.org.userId,
+            },
+          });
+        }
+      }
+      const response = await f.request(list);
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      assert.deepEqual(response.body.items.map((item: { id: string }) => item.id), [f.account.id]);
+    });
+  }
+  await t.test("sem tela consumidora", async () => {
+    const f = await fixture(100, [accountRead], "legacy_finance");
+    error(await f.request(list), 403, "screen_permission_required");
+  });
+  await t.test("Sem pátio exige leitura de contas", async () => {
+    const f = await fixture(100, ["financial_titles:update", "financial_entries:update"], "legacy_finance");
+    error(await f.request(list), 403, "permission_required");
+  });
+  await t.test("Sem pátio exige alcance da organização inteira", async () => {
+    const f = await fixture(100, [accountRead, "financial_titles:update", "financial_entries:update"], "legacy_finance");
+    await h.admin.userAccessScope.updateMany({
+      where: { tenant_id: f.tenant, user_id: f.org.userId },
+      data: { scope_type: "YARD", yard_id: f.yard.id },
+    });
+    error(await f.request(list), 403, "screen_permission_required");
+  });
 });
 
 test("T-06 · conciliação impede estorno sem mudar estado e desconciliação permite uma contrapartida", async () => {

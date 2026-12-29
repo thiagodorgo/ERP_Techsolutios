@@ -41,6 +41,10 @@ type RawRecord = Record<string, unknown>;
 export class FinancialAccountService {
   constructor(private readonly repository: FinancialAccountRepository, private readonly yardAccess?: Pick<FinancialYardAccess, "accountReach">) {}
 
+  async hasOrganizationReach(actor: FinancialAccountActorContext): Promise<boolean> {
+    return (await this.accountReach(actor)).organizationWide;
+  }
+
   async list(actor: FinancialAccountActorContext, query: RawRecord): Promise<ListFinancialAccountView> {
     const reach = await this.accountReach(actor);
     const input: ListFinancialAccountInput = {
