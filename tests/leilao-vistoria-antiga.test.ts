@@ -108,6 +108,10 @@ async function scenario() {
     tenantId, profileId, actor, origin, destination, processId, impound, now, confirmation,
     availableId, missingId, changedId,
     addPhoto: (id: string) => rows.push(photo(id)),
+    addDerivative: (id: string, originalId: string) => rows.push({
+      ...photo(id), source_key: originalId, variant: "derivative",
+    }),
+    photos,
     inspectionComplete: () => inspectionComplete(tenantId, processId),
     readerAt: (scopeYardId: string) => new LegacyInspectionService(repository, photos, {
       listByUserForTenant: async () => [{ scope_type: "YARD", yard_id: scopeYardId }],
@@ -125,6 +129,21 @@ async function scenario() {
 function hasError(statusCode: number, reason: string) {
   return { statusCode, reason };
 }
+
+test("T-J1-01 · CA-E15/CA-E24 · a vistoria aceita a derivada de entrada que o dossiê lista e abre", async () => {
+  const ctx = await scenario();
+  ctx.addPhoto(ctx.changedId);
+  ctx.addDerivative(ctx.availableId, ctx.changedId);
+  const photos = await ctx.photos.listServableProcessPhotos(ctx.tenantId, ctx.processId, "dossier");
+  assert.deepEqual(photos, [{ id: ctx.availableId, stage: "ENTRY", position: "FRONT", available: true }]);
+  const file = await ctx.photos.openServableProcessPhoto(ctx.tenantId, ctx.processId, photos[0]!.id, "dossier");
+  assert.deepEqual(file.body, JPEG_BYTES);
+
+  const confirmation = await ctx.confirmation.confirm(ctx.actor, ctx.processId, [photos[0]!.id]);
+  assert.equal(confirmation.availablePhotoCount, 1);
+  assert.equal(confirmation.openedPhotoCount, 1);
+  assert.deepEqual(await ctx.confirmation.current(ctx.actor, ctx.processId), confirmation);
+});
 
 test("T-E15 · a porta do leilão aceita a vistoria antiga após confirmação no pátio atual", async () => {
   const ctx = await scenario();
