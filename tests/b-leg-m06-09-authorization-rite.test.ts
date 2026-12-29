@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
+import { adaptProcessDetailResponse } from "../frontend/src/modules/patios/processes/processes.adapter.js";
+import { releaseAuctionNotice, resolveReleaseStage } from "../frontend/src/modules/patios/release/release.adapter.js";
 import { createMemoryAuctionService, getMemoryAuctionEventRepositoryForTests } from "../src/modules/auction/auction.service.js";
 import { getMemoryChargeRepositoryForTests } from "../src/modules/charging/charge.service.js";
 import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
@@ -92,6 +94,7 @@ async function fixture(enteredAt?: Date) {
         validFrom: enteredAt ?? now,
       });
     },
+    readDetail: async () => toImpoundProcessDetailDto(await createMemoryImpoundService().getDetail(actor, processId)),
     readDetailBinding: async () => toImpoundProcessDetailDto(
       await createMemoryImpoundService().getDetail(actor, processId),
     ).activeAuctionEvent,
@@ -157,6 +160,11 @@ for (const operation of ["start", "startRepair"] as const) {
       const lotBefore = structuredClone(await ctx.readLot(lot.id));
 
       await assert.rejects(ctx[operation](), activeLotConflict);
+      const linked = adaptProcessDetailResponse({ data: await ctx.readDetail() });
+      assert.ok(linked);
+      const notice = releaseAuctionNotice(resolveReleaseStage(linked.status, null), linked.activeAuctionEvent);
+      assert.equal(notice?.title, `Veículo no leilão: ${eventName}`);
+      assert.equal(notice.link.lotId, lot.id);
       assert.deepEqual(await ctx.snapshot(), before);
       assert.deepEqual(await ctx.readLot(lot.id), lotBefore);
 
@@ -164,6 +172,9 @@ for (const operation of ["start", "startRepair"] as const) {
       assert.ok((await ctx.readLot(lot.id))?.withdrawnAt);
       assert.equal(await ctx.readBinding(), null);
       assert.equal(await ctx.readDetailBinding(), null);
+      const unlinked = adaptProcessDetailResponse({ data: await ctx.readDetail() });
+      assert.ok(unlinked);
+      assert.equal(releaseAuctionNotice(resolveReleaseStage(unlinked.status, null), unlinked.activeAuctionEvent), null);
       await ctx[operation]();
       const after = await ctx.snapshot();
       assert.equal(after.release?.release.kind, operation === "start" ? "STANDARD" : "FOR_REPAIR");
