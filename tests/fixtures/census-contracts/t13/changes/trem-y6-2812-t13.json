@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-y6-2812-t13",
+  "reason": "Leitura do perfil de destino e centralização das travas consultivas do trem Y.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-archive/legacy-archive-promotion.repository.ts\t-.readInclusionProfile\ttx.jurisdictionProfile\tjurisdictionProfile.findFirst\tjurisdiction_profiles\tPARAMETRO(tx)\t×1",
+      "reason": "Perfil de destino para prévia e inclusão. tenant_id explícito e id em src/modules/legacy-archive/legacy-archive-promotion.repository.ts:133–136; chamadas no tx da organização em :168 e :332."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-archive/legacy-archive-promotion.repository.ts\t-.readInclusionProfile\ttx.jurisdictionProfile\tjurisdictionProfile.findFirst.include.daily_service_catalog\tservice_catalog\tPARAMETRO(tx)\t×1",
+      "reason": "Perfil de destino para prévia e inclusão. tenant_id explícito e id em src/modules/legacy-archive/legacy-archive-promotion.repository.ts:133–136; chamadas no tx da organização em :168 e :332."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/financial-entries/financial-settlement-batch-prisma.repository.ts\tPrismaFinancialSettlementBatchUow.own\ttx\tRAW-SQL($executeRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "Trava consultiva movida para acquirescopedtransactionlock, sem leitura ou gravação de tabela. mesmo tx e identificador contendo a organização no chamador."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-run-prisma.ts\t-.guardNewYardBatch\ttx\tRAW-SQL($executeRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "Trava consultiva movida para acquirescopedtransactionlock, sem leitura ou gravação de tabela. mesmo tx e identificador contendo a organização no chamador."
+    }
+  ]
+}
