@@ -10,6 +10,7 @@ import { ImpoundService } from "../src/modules/impound/impound.service.js";
 import { RlsPrismaReleaseRepository } from "../src/modules/release/release-prisma.repository.js";
 import { buildPrismaReleaseTermReaders, ReleaseService } from "../src/modules/release/release.service.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { assertYardFixturePhase, historicalYardFixture, runHistoricalYardFixture } from "./helpers/yard-branch-f10-drill.js";
 
 const url = process.env.DATABASE_URL;
 const A = "00000613-0001-4000-8000-000000000001";
@@ -24,7 +25,7 @@ if (!url) {
   let role: EphemeralRole | undefined;
   let service: ReleaseService;
   let processService: ImpoundService;
-  const rows: Array<{ tenantId: string; userId: string; processId: string; yardId: string }> = [];
+  const rows: Array<{ tenantId: string; userId: string; processId: string; yardId: string; branchId: string }> = [];
 
   async function clearOwn(): Promise<void> {
     await admin.impoundRelease.deleteMany({ where: { tenant_id: { in: [...IDS] } } });
@@ -33,10 +34,12 @@ if (!url) {
     await admin.yard.deleteMany({ where: { tenant_id: { in: [...IDS] } } });
     await admin.jurisdictionProfile.deleteMany({ where: { tenant_id: { in: [...IDS] } } });
     await admin.user.deleteMany({ where: { tenant_id: { in: [...IDS] } } });
+    await admin.branch.deleteMany({ where: { tenant_id: { in: [...IDS] } } });
     await admin.tenant.deleteMany({ where: { id: { in: [...IDS] } } });
   }
 
   before(async () => {
+    await assertYardFixturePhase(admin);
     await clearOwn();
     for (const [index, tenantId] of IDS.entries()) {
       const letter = "abc"[index]!;
@@ -48,7 +51,8 @@ if (!url) {
         daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS", release_requirements: [],
       } });
       for (const suffix of index === 0 ? ["P1", "P2"] : ["P1"]) {
-        const yard = await admin.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(admin, tenantId), name: `Pátio ${letter}-${suffix}`, address: `Rua ${letter}-${suffix}`, address_city: "Cidade", address_state: "SP" } });
+        const branchId = await insertFilialSql(admin, tenantId);
+        const yard = await admin.yard.create({ data: { tenant_id: tenantId, branch_id: branchId, name: `Pátio ${letter}-${suffix}`, address: `Rua ${letter}-${suffix}`, address_city: "Cidade", address_state: "SP" } });
         const process = await admin.impoundProcess.create({ data: {
           tenant_id: tenantId, profile_id: profile.id, yard_id: yard.id,
           origin_authority: `Autoridade ${letter}`, vehicle_plate: `${letter.toUpperCase()}-${suffix}`,
@@ -59,8 +63,12 @@ if (!url) {
           regime_daily_model: "ROLLING_24H", regime_daily_cap: "SIX_MONTHS", regime_release_requirements: [],
         } });
         await admin.impoundRelease.create({ data: { tenant_id: tenantId, process_id: process.id, kind: "STANDARD", status: "IN_PROGRESS", recipient_name: `RECIPIENT_${letter}_${suffix}`, recipient_document: "98765432100" } });
-        rows.push({ tenantId, userId: user.id, processId: process.id, yardId: yard.id });
+        rows.push({ tenantId, userId: user.id, processId: process.id, yardId: yard.id, branchId });
       }
+    }
+    if (historicalYardFixture) {
+      const changed = await admin.$executeRaw`UPDATE yards SET branch_id = NULL WHERE tenant_id = ${A}::uuid AND id = ${rows[0]!.yardId}::uuid`;
+      assert.equal(changed, 1);
     }
     await admin.userAccessScope.create({ data: { tenant_id: A, user_id: rows[0]!.userId, scope_type: "YARD", yard_id: rows[0]!.yardId, created_by: rows[0]!.userId, updated_by: rows[0]!.userId } });
     await admin.userAccessScope.create({ data: { tenant_id: B, user_id: rows[2]!.userId, scope_type: "ORGANIZATION", created_by: rows[2]!.userId, updated_by: rows[2]!.userId } });
@@ -142,30 +150,44 @@ if (!url) {
     }
   });
 
-  test("T-db-04: pátio sem filial produz cabeçalho YARD sob RLS", async () => {
-    const got = await term(rows[0]!);
-    assert.equal(got.letterhead.source, "YARD");
-    assert.equal(got.letterhead.hasLogo, false);
-    assert.equal(got.vehicle.plate, "A-P1");
-    assert.equal(got.yard.city, "Cidade");
-  });
+  if (historicalYardFixture) {
+    test("T-db-04: pátio sem filial produz cabeçalho YARD sob RLS", async () => {
+      const got = await term(rows[0]!);
+      assert.equal(got.letterhead.source, "YARD");
+      assert.equal(got.letterhead.hasLogo, false);
+      assert.equal(got.vehicle.plate, "A-P1");
+      assert.equal(got.yard.city, "Cidade");
+    });
 
-  test("T-db-06: o título segue a filial do pátio; sem filial, o próprio pátio", async () => {
-    const row = rows[0]!;
-    assert.equal((await term(row)).titleVariant, "DEFAULT");
-    const branch = await admin.branch.create({ data: { tenant_id: A, name: "Filial fictícia", code: "F2D-DB-06", term_template: "PRF" } });
-    const setYard = (data: { branch_id?: string | null; term_template?: string }) => admin.yard.updateMany({ where: { tenant_id: A, id: row.yardId }, data });
-    try {
-      await setYard({ branch_id: branch.id });
-      assert.equal((await term(row)).titleVariant, "PRF", "filial PRF, pátio comum");
-      await admin.branch.updateMany({ where: { tenant_id: A, id: branch.id }, data: { term_template: "DEFAULT" } });
-      await setYard({ term_template: "PRF" });
-      assert.equal((await term(row)).titleVariant, "DEFAULT", "filial comum, pátio PRF: vale a filial");
-      await setYard({ branch_id: null });
+    test("T-db-06: no prefixo histórico, o título vem do pátio sem filial", async () => {
+      const row = rows[0]!;
+      const where = { tenant_id: A, id: row.yardId };
+      const yard = await admin.yard.findFirstOrThrow({ where, select: { branch_id: true } });
+      assert.equal(yard.branch_id, null);
+      assert.equal((await term(row)).titleVariant, "DEFAULT");
+      await admin.yard.updateMany({ where, data: { term_template: "PRF" } });
       assert.equal((await term(row)).titleVariant, "PRF", "pátio sem filial");
-    } finally {
-      await setYard({ branch_id: null, term_template: "DEFAULT" });
-      await admin.branch.deleteMany({ where: { tenant_id: A, id: branch.id } });
-    }
-  });
+    });
+  } else {
+    test("T-db-06: no schema final, o título segue a filial do pátio", async () => {
+      const row = rows[0]!;
+      const where = { tenant_id: A, id: row.yardId };
+      const branch = await admin.branch.create({ data: { tenant_id: A, name: "Filial fictícia", code: "F2D-DB-06", term_template: "PRF" } });
+      try {
+        assert.equal((await term(row)).titleVariant, "DEFAULT");
+        await admin.yard.updateMany({ where, data: { branch_id: branch.id } });
+        assert.equal((await term(row)).titleVariant, "PRF", "filial PRF, pátio comum");
+        await admin.branch.updateMany({ where: { tenant_id: A, id: branch.id }, data: { term_template: "DEFAULT" } });
+        await admin.yard.updateMany({ where, data: { term_template: "PRF" } });
+        assert.equal((await term(row)).titleVariant, "DEFAULT", "filial comum, pátio PRF: vale a filial");
+      } finally {
+        await admin.yard.updateMany({ where, data: { branch_id: row.branchId, term_template: "DEFAULT" } });
+        await admin.branch.deleteMany({ where: { tenant_id: A, id: branch.id } });
+      }
+    });
+
+    test("T-db-04/06: preserva o termo de pátio sem filial no prefixo histórico", { timeout: 900_000 }, async (t) => {
+      t.diagnostic(await runHistoricalYardFixture(url, import.meta.url));
+    });
+  }
 }
