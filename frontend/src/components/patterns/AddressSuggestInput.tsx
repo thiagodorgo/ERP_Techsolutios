@@ -40,7 +40,10 @@ export function AddressSuggestInput({
   label,
   value,
   onChange,
+  suggest = true,
 }: {
+  /** Falso (acesso sem sugestão de endereço): campo comum, sem consulta, lista nem aviso. */
+  readonly suggest?: boolean;
   readonly context?: CepApiContext;
   readonly label: string;
   readonly value: string;
@@ -67,7 +70,7 @@ export function AddressSuggestInput({
   useEffect(() => {
     close();
     const query = typed.trim();
-    if (query.length < ADDRESS_SUGGEST_MIN_CHARS || isMockMode()) return undefined;
+    if (!suggest || query.length < ADDRESS_SUGGEST_MIN_CHARS || isMockMode()) return undefined;
     const controller = new AbortController();
     const timer = setTimeout(() => {
       setLoading(true);
@@ -89,7 +92,7 @@ export function AddressSuggestInput({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [typed, owner]);
+  }, [typed, owner, suggest]);
 
   function choose(item: Suggestion) {
     setTyped("");
@@ -116,6 +119,7 @@ export function AddressSuggestInput({
   }
 
   const open = items.length > 0;
+  if (!suggest) return <Input label={label} value={value} onChange={(event) => onChange(event.target.value)} />;
   return (
     <div className="address-suggest">
       <Input

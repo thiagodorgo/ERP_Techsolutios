@@ -29,12 +29,17 @@ test("cada campo obrigatório vazio ou fora do formato aponta o próprio campo",
 test("400, 401, 409, 429 e falha viram desfechos próprios", async (t) => {
   const original = globalThis.fetch;
   t.after(() => void (globalThis.fetch = original));
-  for (const [status, kind] of [[400, "invalid"], [401, "session_invalid"], [409, "conflict"], [429, "rate_limited"], [500, "error"]] as const) {
+  for (const [status, kind] of [[400, "invalid"], [401, "session_invalid"], [409, "error"], [429, "rate_limited"], [500, "error"]] as const) {
     globalThis.fetch = (async () => new Response("{}", { status })) as typeof fetch;
     assert.equal((await submitPayer("sessao", valid)).kind, kind);
   }
   globalThis.fetch = (async () => new Response(JSON.stringify({ data: { received: true } }), { status: 200 })) as typeof fetch;
   assert.equal((await submitPayer("sessao", valid)).kind, "ok");
-  assert.match(payerFailureMessage("conflict", true), /outro pagador/);
+  let conflicts = 0;
+  globalThis.fetch = (async () => new Response("{}", { status: 409 })) as typeof fetch;
+  await submitPayer("sessao", valid, () => { conflicts += 1; });
+  assert.equal(conflicts, 1);
+  assert.doesNotMatch(payerFailureMessage("conflict", true), /outro pagador/);
+  assert.match(payerFailureMessage("conflict", true), /atendimento do pátio/);
   assert.match(payerFailureMessage("error", false), /Sem conexão/);
 });

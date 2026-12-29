@@ -459,7 +459,8 @@ function renderPayerForm(): void {
     error.textContent = "";
     submit.disabled = true;
     submit.textContent = "Enviando…";
-    void submitPayer(session, payer).then((outcome) => {
+    let conflict = false;
+    void submitPayer(session, payer, () => { conflict = true; }).then((outcome) => {
       // A pessoa saiu da tela ou refez a consulta: a resposta antiga não muda nada.
       if (!form.isConnected || ownerSession !== session) return;
       if (outcome.kind === "ok") {
@@ -472,7 +473,7 @@ function renderPayerForm(): void {
       }
       submit.disabled = false;
       submit.textContent = "Salvar dados do pagador";
-      error.textContent = payerFailureMessage(outcome.kind, navigator.onLine !== false);
+      error.textContent = payerFailureMessage(conflict ? "conflict" : outcome.kind, navigator.onLine !== false);
     });
   });
 

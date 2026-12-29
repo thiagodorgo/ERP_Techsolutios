@@ -181,3 +181,14 @@ test("[CA-09] cadastro rápido com o módulo Frota desligado: diz o motivo", asy
     assert.match(screen.text(), /O cadastro de viaturas precisa do módulo Frota, que está desligado nesta organização\./);
   });
 });
+
+test("endereço com sugestão só para quem tem geographic:read; sem ela, campo comum e nenhum aviso", async () => {
+  for (const allowed of [false, true]) {
+    await onForm(() => page([]), allowed ? [...WITHOUT_FLEET, "geographic:read"] : WITHOUT_FLEET, async () => {
+      const combos = elements(dom.doc.body, (el) => el.localName === "input" && el.getAttribute("role") === "combobox");
+      assert.equal(combos.length > 0, allowed);
+      assert.ok(elements(dom.doc.body, (el) => el.localName === "label" && text(el).startsWith("Endereço de origem")).length > 0, "o campo continua lá");
+      assert.ok(!text(dom.doc.body).includes("sugestões de endereço"));
+    });
+  }
+});

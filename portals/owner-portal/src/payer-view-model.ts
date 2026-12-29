@@ -39,8 +39,9 @@ export function payerProblem(payer: OwnerPayerInput): { readonly field: keyof Ow
   return null;
 }
 
-export function payerFailureMessage(kind: Exclude<OwnerPayerOutcome["kind"], "ok" | "session_invalid">, online: boolean): string {
-  if (kind === "conflict") return "Este processo já tem outro pagador registrado. Procure o atendimento do pátio.";
+export function payerFailureMessage(kind: Exclude<OwnerPayerOutcome["kind"], "ok" | "session_invalid"> | "conflict", online: boolean): string {
+  // O 409 do servidor é genérico: a frase não afirma a causa.
+  if (kind === "conflict") return "Não foi possível registrar estes dados para este processo. Procure o atendimento do pátio.";
   if (kind === "rate_limited") return "Muitas tentativas. Aguarde alguns minutos e tente novamente.";
   if (kind === "invalid") return "Algum dado não foi aceito. Confira o CPF ou CNPJ, o telefone e o CEP.";
   return online ? "Não foi possível enviar. Tente novamente em instantes." : "Sem conexão. Ligue a internet e envie de novo.";
