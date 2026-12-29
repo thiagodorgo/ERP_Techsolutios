@@ -6,6 +6,7 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 import { CommissionService } from "../src/modules/commissions/commission.service.js";
 import { RlsPrismaCommissionRepository } from "../src/modules/commissions/commission-prisma.repository.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 
 const url = process.env.DATABASE_URL;
@@ -16,7 +17,8 @@ test("FK composta de política recusa pátio de outra organização", async () =
   const tenantA = randomUUID(), tenantB = randomUUID(), yard = randomUUID(), suffix = randomUUID();
   try {
     await db.$executeRawUnsafe("INSERT INTO tenants (id,name,slug) VALUES ($1::uuid,'A',$3),($2::uuid,'B',$4)", tenantA, tenantB, `f18-a-${suffix}`, `f18-b-${suffix}`);
-    await db.$executeRawUnsafe("INSERT INTO yards (id,tenant_id,name,address) VALUES ($1::uuid,$2::uuid,'Pátio','Endereço')", yard, tenantB);
+    const branchId = await insertFilialSql(db, tenantB);
+    await db.$executeRawUnsafe("INSERT INTO yards (id,tenant_id,name,address,branch_id) VALUES ($1::uuid,$2::uuid,'Pátio','Endereço',$3::uuid)", yard, tenantB, branchId);
     await assert.rejects(db.$executeRawUnsafe("INSERT INTO commission_policies (tenant_id,name,scope,vertical,effective_from,yard_id,updated_at) VALUES ($1::uuid,'inválida','yard','field_services',now(),$2::uuid,now())", tenantA, yard), /commission_policies_yard_fkey/);
     await db.$executeRawUnsafe("INSERT INTO commission_policies (tenant_id,name,scope,vertical,effective_from,yard_id,updated_at) VALUES ($1::uuid,'válida','yard','field_services',now(),$2::uuid,now())", tenantB, yard);
     const count = await db.$queryRawUnsafe<Array<{ count: bigint }>>("SELECT count(*) AS count FROM commission_policies WHERE tenant_id=$1::uuid AND name='inválida'", tenantA);
@@ -35,7 +37,8 @@ test("criação de comissão exige critérios e recusa pátio de outro tenant", 
     await db.$executeRawUnsafe("INSERT INTO users (id,tenant_id,name,email) VALUES ($1::uuid,$2::uuid,'Usuário',$3)", userId, tenantA, `f18-c-${suffix}@example.test`);
     await db.$executeRawUnsafe("INSERT INTO user_access_scopes (tenant_id,user_id,scope_type,created_by,updated_by,updated_at) VALUES ($1::uuid,$2::uuid,'ORGANIZATION',$2::uuid,$2::uuid,now())", tenantA, userId);
     await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: tenantA, userId, actorUserId: userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
-    await db.$executeRawUnsafe("INSERT INTO yards (id,tenant_id,name,address) VALUES ($1::uuid,$2::uuid,'Pátio','Endereço')", yard, tenantB);
+    const branchId = await insertFilialSql(db, tenantB);
+    await db.$executeRawUnsafe("INSERT INTO yards (id,tenant_id,name,address,branch_id) VALUES ($1::uuid,$2::uuid,'Pátio','Endereço',$3::uuid)", yard, tenantB, branchId);
     const actor = { tenantId: tenantA, userId, roles: [], permissions: [] };
     const service = new CommissionService(new RlsPrismaCommissionRepository(role.client));
     const body = { name: "Comissão", vertical: "field_services", effectiveFrom: "2026-01-01", rules: [] };

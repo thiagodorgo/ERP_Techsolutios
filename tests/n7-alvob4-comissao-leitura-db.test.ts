@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { ensurePermission } from "./helpers/db-permissions.js";
 import { desmontarSessaoReal, entrar, montarSessaoReal, novaOrganizacao, novoUsuario, portador } from "./helpers/users-seg-desativado-sessao.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 const date = new Date("2026-06-05T12:00:00Z");
@@ -27,8 +28,9 @@ test("T-USR-40 e T-USR-41: listas, cifras e gravação por alcance via sessão r
   }
   const restricted = await novoUsuario(h, tenant_id, "restrito", "manager");
   const wide = await novoUsuario(h, tenant_id, "amplo", "manager");
+  const fixtureBranchId = await insertFilialSql(admin, tenant_id);
   const [yardA, yardB] = await Promise.all(["A", "B"].map(name =>
-    admin.yard.create({ data: { tenant_id, name, address: "Rua de teste" } }),
+    admin.yard.create({ data: { tenant_id, branch_id: fixtureBranchId, name, address: "Rua de teste" } }),
   ));
   async function grant(user_id: string, ...yards: string[]) {
     if (yards.length === 0) {

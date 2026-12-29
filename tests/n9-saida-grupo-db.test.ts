@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import "./helpers/forcar-prisma.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -227,7 +228,7 @@ async function tenantSnapshot(tenantId: string) {
 }
 
 async function restrictToYard(tenantId: string, userId: string) {
-  const yard = await h.admin.yard.create({ data: { tenant_id: tenantId, name: "Pátio", address: "Rua Um" } });
+  const yard = await h.admin.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(h.admin, tenantId), name: "Pátio", address: "Rua Um" } });
   await h.admin.userAccessScope.create({ data: {
     tenant_id: tenantId, user_id: userId, scope_type: "YARD", yard_id: yard.id, created_by: userId, updated_by: userId,
   } });
@@ -372,7 +373,7 @@ test("T-8B · saída agendada impede desativação, rebaixamento e redução de 
   const grantedAdmin = await administradorDe(h, tenantId);
   await registerGrant(fixture.origin, tenantId, grantedAdmin.userId);
   const own = await administradorDe(h, tenantId);
-  const yard = await h.admin.yard.create({ data: { tenant_id: tenantId, name: "Pátio", address: "Rua Um" } });
+  const yard = await h.admin.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(h.admin, tenantId), name: "Pátio", address: "Rua Um" } });
   await recordSession(tenantId, own.userId);
   const scheduled = await putMembers(fixture, [tenantId], fixture.day);
   assert.equal(scheduled.status, 200, JSON.stringify(scheduled.body.error));
@@ -801,7 +802,7 @@ test("T-8B · alcance integral também é protegido na virada enquanto a concess
       where: { role_id_permission_id: { role_id: entrant.roleId, permission_id: permissionId } },
       update: {}, create: { role_id: entrant.roleId, permission_id: permissionId },
     });
-    const yard = await h.admin.yard.create({ data: { tenant_id: entrant.tenantId, name: "Pátio", address: "Rua Um" } });
+    const yard = await h.admin.yard.create({ data: { tenant_id: entrant.tenantId, branch_id: await insertFilialSql(h.admin, entrant.tenantId), name: "Pátio", address: "Rua Um" } });
     const { accessToken } = await entrar(h, entrant);
     atCut();
     const before = await tenantSnapshot(entrant.tenantId);

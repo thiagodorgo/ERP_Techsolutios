@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -112,7 +113,7 @@ if (!databaseUrl) {
       },
     });
     tenantId = tenant.id;
-    const yard = await admin.yard.create({ data: { tenant_id: tenantId, name: "Pátio de teste", address: "Endereço de teste" } });
+    const yard = await admin.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(admin, tenantId), name: "Pátio de teste", address: "Endereço de teste" } });
     yardId = yard.id;
     const profile = await admin.jurisdictionProfile.create({
       data: { tenant_id: tenantId, name: "Perfil FP-7", scope: "PUBLIC_AGREEMENT", required_photo_sets: ["FRONT"] },
@@ -384,7 +385,7 @@ if (!databaseUrl) {
     assert.deepEqual(await pendingAudit(id), []);
 
     const otherYard = await admin.yard.create({
-      data: { tenant_id: tenantId, name: "Outro pátio FP-7", address: "Endereço de teste" },
+      data: { tenant_id: tenantId, branch_id: await insertFilialSql(admin, tenantId), name: "Outro pátio FP-7", address: "Endereço de teste" },
     });
     const other = await seedReception({ receptionYardId: otherYard.id, complete: false, deliveredBy: null });
     const otherBefore = await state(other);

@@ -52,7 +52,8 @@ test("T-02: filas R/O no PG16 — conjuntos, O⊂R, tres tenants, paginacao e fi
       await admin.user.create({ data: { id: user.id, tenant_id: tenant.id, name: user.name, email: user.email } });
       await admin.userAccessScope.create({ data: { tenant_id: tenant.id, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id } });
       const profile = await admin.jurisdictionProfile.create({ data: { tenant_id: tenant.id, name: `Perfil ${tag}`, scope: "PUBLIC_AGREEMENT" } });
-      const yard = await admin.yard.create({ data: { tenant_id: tenant.id, name: `Patio ${tag}`, address: `Endereco ${tag}` } });
+      const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenant.id);
+      const yard = await admin.yard.create({ data: { tenant_id: tenant.id, branch_id: branchId, name: `Patio ${tag}`, address: `Endereco ${tag}` } });
       contexts.push({ tenant, user, profileId: profile.id, yardId: yard.id });
     }
 

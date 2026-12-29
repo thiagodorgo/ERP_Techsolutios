@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
@@ -21,10 +22,10 @@ async function seedFixture(tx: Prisma.TransactionClient) {
     data: { tenant_id: tenantId, name: "Perfil sintético", scope: "PUBLIC_AGREEMENT" },
   });
   const targetYard = await tx.yard.create({
-    data: { tenant_id: tenantId, name: "Pátio de destino", address: "Endereço sintético" },
+    data: { tenant_id: tenantId, branch_id: await insertFilialSql(tx, tenantId), name: "Pátio de destino", address: "Endereço sintético" },
   });
   const otherYard = await tx.yard.create({
-    data: { tenant_id: tenantId, name: "Outro pátio", address: "Endereço sintético" },
+    data: { tenant_id: tenantId, branch_id: await insertFilialSql(tx, tenantId), name: "Outro pátio", address: "Endereço sintético" },
   });
 
   function seedPassage(fields: PassageFields) {

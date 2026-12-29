@@ -10,6 +10,7 @@ import { PrismaPayoutObligationRepository } from "../src/modules/payouts/payout-
 import { persistPayoutObligationReceipt } from "../src/modules/payouts/payout-settlement.service.js";
 import type { LegacyObligationConfirmationPort } from "../src/modules/payouts/payout-legacy-confirmation.port.js";
 import type { PayoutObligationPaymentConfirmation } from "../src/modules/payouts/payout-obligation.types.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 
@@ -149,8 +150,9 @@ test("T-27 confirma em ambas as ordens, consulta o extrato uma vez e preserva re
       const obligationKey = `${tenantId}:acervo:titulo-1`;
       await withTenantRls(db, tenantId, async (tx) => {
         await tx.$executeRaw`INSERT INTO tenants (id, name, slug) VALUES (${tenantId}::uuid, 'T-27', ${tenantId})`;
-        await tx.$executeRaw`INSERT INTO yards (id, tenant_id, name, address)
-          VALUES (${yardId}::uuid, ${tenantId}::uuid, 'Pátio sintético', 'Rua Sintética, 1')`;
+        const fixtureBranchId = await insertFilialSql(tx, tenantId);
+        await tx.$executeRaw`INSERT INTO yards (id, tenant_id, name, address, branch_id)
+          VALUES (${yardId}::uuid, ${tenantId}::uuid, 'Pátio sintético', 'Rua Sintética, 1', ${fixtureBranchId}::uuid)`;
         await tx.$executeRaw`INSERT INTO jurisdiction_profiles (id, tenant_id, name, scope)
           VALUES (${profileId}::uuid, ${tenantId}::uuid, 'Perfil sintético', 'PUBLIC_AGREEMENT')`;
         await tx.$executeRaw`INSERT INTO impound_processes (

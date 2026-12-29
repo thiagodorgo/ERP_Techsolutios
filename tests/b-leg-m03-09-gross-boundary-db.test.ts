@@ -14,6 +14,7 @@ import { PrismaPatioChargeRepository } from "../src/modules/impound-payments/pat
 import { composePatioSettlement } from "../src/modules/subscription-billing/outbox/channel.runtime.js";
 import { BillingHttpClient } from "../src/modules/subscription-billing/providers/http/billing-http.client.js";
 import { StripePaymentAdapter } from "../src/modules/subscription-billing/providers/payment/stripe/index.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 assert.ok(databaseUrl, "DATABASE_URL é obrigatória para a suíte PostgreSQL.");
@@ -42,9 +43,10 @@ async function fixture(t: TestContext) {
     const [account] = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO financial_accounts (tenant_id, name) VALUES (${tenantId}::uuid, 'Pátio') RETURNING id
     `;
+    const fixtureBranchId = await insertFilialSql(tx, tenantId);
     const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO yards (tenant_id, name, address, financial_account_id)
-      VALUES (${tenantId}::uuid, 'Pátio', 'Rua', ${account.id}::uuid) RETURNING id
+      INSERT INTO yards (tenant_id, name, address, financial_account_id, branch_id)
+      VALUES (${tenantId}::uuid, 'Pátio', 'Rua', ${account.id}::uuid, ${fixtureBranchId}::uuid) RETURNING id
     `;
     const [profile] = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO jurisdiction_profiles (tenant_id, name, scope, daily_model, daily_cap)

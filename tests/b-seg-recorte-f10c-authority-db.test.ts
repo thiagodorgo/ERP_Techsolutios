@@ -44,7 +44,8 @@ if (!connectionString) {
     const otherTenant = await insert("INSERT INTO tenants (name,slug) VALUES ($1,$1)", `f10c-other-${tag}`);
     const branch = await insert("INSERT INTO branches (tenant_id,name,code) VALUES ($1::uuid,'Filial F10c',$2)", tenant, `B${tag}`);
     const yardA = await insert("INSERT INTO yards (tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,'Pátio A','Rua A')", tenant, branch);
-    const yardB = await insert("INSERT INTO yards (tenant_id,name,address) VALUES ($1::uuid,'Pátio B','Rua B')", tenant);
+    const branchB = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenant);
+    const yardB = await insert("INSERT INTO yards (tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,'Pátio B','Rua B')", tenant, branchB);
     const profile = await insert("INSERT INTO jurisdiction_profiles (tenant_id,name,scope) VALUES ($1::uuid,'Perfil F10c','PUBLIC_AGREEMENT')", tenant);
 
     const rbacRole = await insert("INSERT INTO roles (tenant_id,key,name,scope) VALUES ($1::uuid,'tenant_admin','Admin F10c','TENANT')", tenant);
@@ -118,9 +119,9 @@ if (!connectionString) {
       "SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user",
     );
     assert.deepEqual(posture, { rolsuper: false, rolbypassrls: false });
-    fixture = await seed();
     (globalThis as { prisma?: unknown }).prisma = role.client;
     process.env.CORE_SAAS_PERSISTENCE = "prisma";
+    fixture = await seed();
     process.env.LOG_LEVEL = "silent";
     const [{ createApp }, { MemoryCoreSaasAdapter }, { CoreSaasRegistry }, { InMemoryCoreSaasStore }] = await Promise.all([
       import("../src/app.js"),

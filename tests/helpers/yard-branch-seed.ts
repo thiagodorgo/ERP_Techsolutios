@@ -24,7 +24,7 @@ export function seedMemoryFilial(
 }
 
 export async function insertFilialSql(
-  client: PrismaClient,
+  client: Pick<PrismaClient, "branch">,
   tenantId: string,
   overrides: { readonly kind?: string; readonly status?: string; readonly name?: string } = {},
 ): Promise<string> {

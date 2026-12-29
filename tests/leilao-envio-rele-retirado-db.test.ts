@@ -1,5 +1,6 @@
 // B-LEG-M06-09 (F1) — T-01 (atomicidade header/items/outbox) e T-10 (pátio/org alheios = 404 com zero escrita)
 // sobre PostgreSQL real, com papel NOSUPERUSER NOBYPASSRLS (RLS FORCE de verdade) — ver B-O6R-01.
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -98,7 +99,7 @@ async function seedProfile(admin: PrismaClient, tenantId: string): Promise<strin
 }
 
 async function seedProcess(admin: PrismaClient, tenantId: string, profileId: string): Promise<string> {
-  const yard = await admin.yard.create({ data: { tenant_id: tenantId, name: "Pátio", address: "Rua A" } });
+  const yard = await admin.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(admin, tenantId), name: "Pátio", address: "Rua A" } });
   const rows = await admin.$queryRawUnsafe<Array<{ id: string }>>(
     `INSERT INTO impound_processes (tenant_id, profile_id, yard_id, origin_authority, vehicle_unidentified,
       unidentified_reason, status, entered_at, custody_seq_head, custody_hash_head)

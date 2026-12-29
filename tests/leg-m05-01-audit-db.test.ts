@@ -6,6 +6,7 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 import { RlsPrismaPayoutRepository } from "../src/modules/payouts/payout-prisma.repository.js";
 import { PayoutService } from "../src/modules/payouts/payout.service.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 test("T-12 DB: recebedor e auditoria confirmam juntos e falhas revertem ambos", async () => {
   const connectionString = process.env.DATABASE_URL;
@@ -17,7 +18,8 @@ test("T-12 DB: recebedor e auditoria confirmam juntos e falhas revertem ambos", 
   const suffix = randomUUID();
   await admin.$executeRaw`INSERT INTO tenants (id,name,slug) VALUES (${tenantId}::uuid, 'Organização sintética', ${`m05-audit-${suffix}`})`;
   await admin.$executeRaw`INSERT INTO users (id,tenant_id,name,email) VALUES (${userId}::uuid, ${tenantId}::uuid, 'Ator sintético', ${`m05-audit-${suffix}@example.test`})`;
-  await admin.$executeRaw`INSERT INTO yards (id,tenant_id,name,address) VALUES (${yardId}::uuid, ${tenantId}::uuid, 'Pátio sintético', 'Endereço sintético')`;
+  const branchId = await insertFilialSql(admin, tenantId);
+  await admin.$executeRaw`INSERT INTO yards (id,tenant_id,name,address,branch_id) VALUES (${yardId}::uuid, ${tenantId}::uuid, 'Pátio sintético', 'Endereço sintético', ${branchId}::uuid)`;
   const role = await createEphemeralRole(admin, connectionString, (url) => createPrismaClient(url));
   try {
     const input = { tenantId, yardId, actorId: userId, displayName: "Recebedor sintético",

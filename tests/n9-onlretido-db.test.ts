@@ -23,6 +23,7 @@ import { PrismaSettlementUnitRunner } from "../src/modules/charging/charge-prism
 import { applyHeldPayment, applyOnlinePayment, type OnlinePaymentInput } from "../src/modules/impound-payments/impound-payment.online-apply.js";
 
 import type { TrustedImpoundPayment } from "../src/modules/impound-payments/impound-payment.types.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 const paidAt = new Date("2027-02-01T01:40:00.000Z");
 const registeredAt = new Date("2027-02-02T12:00:00.000Z");
@@ -49,9 +50,10 @@ async function fixture() {
     const [branch] = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO branches (tenant_id, name, code) VALUES (${tenantId}::uuid, 'Filial', 'F1') RETURNING id
     `;
+    const fixtureBranchId = await insertFilialSql(tx, tenantId);
     const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO yards (tenant_id, name, address, financial_account_id)
-      VALUES (${tenantId}::uuid, 'Pátio', 'Rua', ${account.id}::uuid) RETURNING id
+      INSERT INTO yards (tenant_id, name, address, financial_account_id, branch_id)
+      VALUES (${tenantId}::uuid, 'Pátio', 'Rua', ${account.id}::uuid, ${fixtureBranchId}::uuid) RETURNING id
     `;
     await tx.$executeRaw`
       INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, yard_id, created_by, updated_by)

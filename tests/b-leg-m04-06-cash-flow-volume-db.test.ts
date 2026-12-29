@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
@@ -36,6 +37,7 @@ test("T-16-db mantém lista total paginação e volume no mesmo conjunto", async
       await client.financialAccountYard.deleteMany({ where: { tenant_id: tenantId } });
       await client.financialAccount.deleteMany({ where: { tenant_id: tenantId } });
       await client.yard.deleteMany({ where: { tenant_id: tenantId } });
+      await client.branch.deleteMany({ where: { tenant_id: tenantId } });
       await client.tenant.deleteMany({ where: { id: tenantId } });
     } finally {
       await client.$disconnect();
@@ -43,7 +45,7 @@ test("T-16-db mantém lista total paginação e volume no mesmo conjunto", async
   });
 
   await client.tenant.create({ data: { id: tenantId, name: "Volume de caixa", slug: `cash-flow-volume-${tenantId}` } });
-  await client.yard.create({ data: { id: yardId, tenant_id: tenantId, name: "Pátio", address: "Endereço sintético" } });
+  await client.yard.create({ data: { id: yardId, tenant_id: tenantId, branch_id: await insertFilialSql(client, tenantId), name: "Pátio", address: "Endereço sintético" } });
   await client.financialAccount.create({
     data: { id: accountId, tenant_id: tenantId, name: "Conta", currency: "BRL", opening_balance: "0.00" },
   });

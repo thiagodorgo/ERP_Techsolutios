@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { montarSessaoReal, desmontarSessaoReal, novaOrganizacao, novoUsuario } from "./helpers/users-seg-desativado-sessao.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 process.env.CORE_SAAS_PERSISTENCE = "prisma";
 
@@ -16,7 +17,7 @@ test("T-USR-32 PostgreSQL aplica o mesmo alcance ao count, página e detalhe", a
     const service = new OperatorProfileService(new RlsPrismaOperatorProfileRepository(h.client));
     const profiles = [];
     for (const name of ["A", "B"]) {
-      const yard = await h.admin.yard.create({ data: { tenant_id: tenantId, name, address: "Rua Central" } });
+      const yard = await h.admin.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(h.admin, tenantId), name, address: "Rua Central" } });
       const target = await novoUsuario(h, tenantId, "perfil-" + name);
       for (const id of name === "A" ? [userId, target.userId] : [target.userId]) {
         await h.admin.userAccessScope.create({ data: {

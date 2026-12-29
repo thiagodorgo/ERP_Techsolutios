@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import type { Request } from "express";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 // O job backend também executa esta prova com Postgres disponível, mas inicia em memory.
 process.env.CORE_SAAS_PERSISTENCE = "prisma";
@@ -42,9 +43,10 @@ test("T-11-db boleto passa no CHECK, preserva os artefatos no markDone e fica fo
     INSERT INTO jurisdiction_profiles (tenant_id, name, scope)
     VALUES (${tenant.id}::uuid, 'Perfil sintético', 'PUBLIC_AGREEMENT') RETURNING id
   `;
+  const fixtureBranchId = await insertFilialSql(prisma, tenant.id);
   const [yard] = await prisma.$queryRaw<Array<{ id: string }>>`
-    INSERT INTO yards (tenant_id, name, address)
-    VALUES (${tenant.id}::uuid, 'Pátio sintético', 'Endereço sintético') RETURNING id
+    INSERT INTO yards (tenant_id, name, address, branch_id)
+    VALUES (${tenant.id}::uuid, 'Pátio sintético', 'Endereço sintético', ${fixtureBranchId}::uuid) RETURNING id
   `;
   const [process] = await prisma.$queryRaw<Array<{ id: string }>>`
     INSERT INTO impound_processes

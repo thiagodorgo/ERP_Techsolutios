@@ -81,7 +81,7 @@ if (!url) {
     const branchOf = async (tenantId: string, code: string) =>
       (await admin.branch.create({ data: { tenant_id: tenantId, name: `Filial ${code}`, code: `${code}-${suffix}` } })).id;
     const yardOf = async (tenantId: string, name: string, branchId: string | null) =>
-      (await admin.yard.create({ data: { tenant_id: tenantId, name: `Pátio ${name} ${suffix}`, address: `Rua ${name}`, address_city: "Cidade", address_state: "SP", ...(branchId ? { branch_id: branchId } : {}) } })).id;
+      (await admin.yard.create({ data: { tenant_id: tenantId, name: `Pátio ${name} ${suffix}`, address: `Rua ${name}`, address_city: "Cidade", address_state: "SP", branch_id: branchId ?? await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantId) } })).id;
 
     const XB1 = await branchOf(X, "XB1");
     const XB2 = await branchOf(X, "XB2");

@@ -66,8 +66,8 @@ if (!connectionString) {
         const profile = await admin.jurisdictionProfile.create({
           data: { tenant_id: tenant.id, name: `Perfil ${label} ${marca}`, scope: "PUBLIC_AGREEMENT", daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS" },
         });
-        const yard = await admin.yard.create({ data: { tenant_id: tenant.id, name: `Pátio ${label} ${marca}`, address: "Rua Sintética, 1" } });
-        const otherYard = await admin.yard.create({ data: { tenant_id: tenant.id, name: `Pátio alheio ${label} ${marca}`, address: "Rua Sintética, 2" } });
+        const yard = await admin.yard.create({ data: { tenant_id: tenant.id, branch_id: await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenant.id), name: `Pátio ${label} ${marca}`, address: "Rua Sintética, 1" } });
+        const otherYard = await admin.yard.create({ data: { tenant_id: tenant.id, branch_id: await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenant.id), name: `Pátio alheio ${label} ${marca}`, address: "Rua Sintética, 2" } });
         const actor = { tenantId: tenant.id, userId: owner.id, roles: ["tenant_admin"], permissions: ["impound:read", "impound:create"] };
         const impound = new ImpoundService(new impoundRepoModule.RlsPrismaImpoundRepository(admin));
         const processo = await impound.create(actor as never, withSeededVehicleType(actor, {
@@ -297,6 +297,7 @@ if (!connectionString) {
           }
           await tx.$executeRawUnsafe("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = $1::uuid)", tenantId);
           await tx.$executeRawUnsafe("DELETE FROM roles WHERE tenant_id = $1::uuid", tenantId);
+          await tx.$executeRawUnsafe("DELETE FROM branches WHERE tenant_id = $1::uuid", tenantId);
           await tx.$executeRawUnsafe("DELETE FROM tenants WHERE id = $1::uuid", tenantId);
         });
       }

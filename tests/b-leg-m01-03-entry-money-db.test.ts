@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -85,7 +86,7 @@ if (!connectionString) {
       });
       // B-LEG-M12-12 — mínimo da entrada manual (RN-PP-016) exigido pelo servidor: pátio sintético da organização.
       const yard = await client.yard.create({
-        data: { tenant_id: tenant.id, name: `Pátio M01-03 ${suffix}`, address: "Rua Sintética, 1" },
+        data: { tenant_id: tenant.id, branch_id: await insertFilialSql(client, tenant.id), name: `Pátio M01-03 ${suffix}`, address: "Rua Sintética, 1" },
       });
       const minimumEntry = {
         vehicle_brand: "Fiat",
@@ -239,6 +240,7 @@ if (!connectionString) {
           await tx.$executeRawUnsafe(`DELETE FROM jurisdiction_profiles WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM service_catalog WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM users WHERE tenant_id = '${tenantId}'::uuid`);
+          await tx.$executeRawUnsafe(`DELETE FROM branches WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM tenants WHERE id = '${tenantId}'::uuid`);
         });
       }
@@ -290,7 +292,7 @@ if (!connectionString) {
       const profile = await client.jurisdictionProfile.create({
         data: { tenant_id: tenant.id, name: `Perfil AT ${suffix}`, scope: "PUBLIC_AGREEMENT", daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS", daily_service_catalog_id: serviceCatalog.id },
       });
-      const yard = await client.yard.create({ data: { tenant_id: tenant.id, name: `Pátio AT ${suffix}`, address: "Rua Sintética, 2" } });
+      const yard = await client.yard.create({ data: { tenant_id: tenant.id, branch_id: await insertFilialSql(client, tenant.id), name: `Pátio AT ${suffix}`, address: "Rua Sintética, 2" } });
       // Tarifa publicada genérica (sem filial, escopo ou categoria): a que a reconciliação retroativa resolve DENTRO da tx.
       const priceTable = await client.priceTable.create({ data: { tenant_id: tenant.id, name: `Tabela AT ${suffix}`, status: "published" } });
       await client.tariff.create({ data: { tenant_id: tenant.id, price_table_id: priceTable.id, service_catalog_id: serviceCatalog.id, name: "Diária", billing_mode: "DAILY", unit_price: "10.00", origin: "test" } });
@@ -409,6 +411,7 @@ if (!connectionString) {
           for (const table of ["custody_events", "process_charges", "daily_accrual_runs", "impound_late_entry_grants", "impound_processes", "vehicle_types", "tariffs", "price_tables", "yards", "audit_logs", "jurisdiction_profiles", "service_catalog", "user_access_scopes", "users"]) {
             await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = '${tenantId}'::uuid`);
           }
+          await tx.$executeRawUnsafe(`DELETE FROM branches WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM tenants WHERE id = '${tenantId}'::uuid`);
         });
       }

@@ -11,6 +11,7 @@ import { PrismaAuctionSettledWithdrawal } from "../src/modules/auction/auction-s
 import { PrismaImpoundRepository } from "../src/modules/impound/impound-prisma.repository.js";
 import { lotArtifactMetadata, lotArtifactStore } from "./helpers/auction-lot-artifact.fixture.js";
 import { withAuctionPackageFixture } from "./helpers/leilao-pacote-fixture.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 type Fixture = Parameters<Parameters<typeof withAuctionPackageFixture>[0]>[0];
 
@@ -47,9 +48,10 @@ async function makePackage({ client, org, eventId, repository, addAuctioneer, ad
     { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] },
     { providerAvailable: true },
   );
+  const fixtureBranchId = await insertFilialSql(client, tenantId);
   const [yard] = await client.$queryRaw<Array<{ id: string }>>`
-    INSERT INTO yards (tenant_id, name, address, timezone)
-    VALUES (${tenantId}::uuid, 'Pátio da passagem', 'Rua de teste', 'UTC') RETURNING id
+    INSERT INTO yards (tenant_id, name, address, timezone, branch_id)
+    VALUES (${tenantId}::uuid, 'Pátio da passagem', 'Rua de teste', 'UTC', ${fixtureBranchId}::uuid) RETURNING id
   `;
   const lots = [];
   for (let index = 0; index < size; index++) {

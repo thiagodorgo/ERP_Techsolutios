@@ -6,6 +6,7 @@ import test from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 const url = process.env.DATABASE_URL;
 assert.ok(url, "DATABASE_URL é obrigatório para o teste HTTP");
@@ -22,7 +23,9 @@ test("T-81 HTTP: política autoriza o próprio pátio e retorna o mesmo 404 nos 
     await admin.$executeRawUnsafe("INSERT INTO tenants (id,name,slug,modules) VALUES ($1::uuid,'A',$3,ARRAY['dashboard','commissions','finance']),($2::uuid,'B',$4,ARRAY['dashboard','commissions','finance'])", tenantId, foreignTenant, `f18-http-a-${suffix}`, `f18-http-b-${suffix}`);
     const email = `f18-http-${suffix}@example.test`;
     await admin.$executeRawUnsafe("INSERT INTO users (id,tenant_id,name,email) VALUES ($1::uuid,$2::uuid,'Usuário',$3)", userId, tenantId, email);
-    await admin.$executeRawUnsafe("INSERT INTO yards (id,tenant_id,name,address) VALUES ($1::uuid,$4::uuid,'A','Endereço'),($2::uuid,$4::uuid,'B','Endereço'),($3::uuid,$5::uuid,'C','Endereço')", yardA, yardB, yardForeign, tenantId, foreignTenant);
+    const branchId = await insertFilialSql(admin, tenantId);
+    const foreignBranchId = await insertFilialSql(admin, foreignTenant);
+    await admin.$executeRawUnsafe("INSERT INTO yards (id,tenant_id,name,address,branch_id) VALUES ($1::uuid,$4::uuid,'A','Endereço',$6::uuid),($2::uuid,$4::uuid,'B','Endereço',$6::uuid),($3::uuid,$5::uuid,'C','Endereço',$7::uuid)", yardA, yardB, yardForeign, tenantId, foreignTenant, branchId, foreignBranchId);
     const profile = await admin.role.create({ data: { tenant_id: tenantId, key: "finance", name: "Financeiro", scope: "tenant" } });
     const permission = await ensurePermission(admin, "commissions:manage_policy");
     await admin.rolePermission.create({ data: { role_id: profile.id, permission_id: permission.id } });

@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -34,7 +35,7 @@ async function fixture(tx: Prisma.TransactionClient) {
     data: { tenant_id: tenantId, user_id: actorId, scope_type: "ORGANIZATION", created_by: actorId, updated_by: actorId },
   });
   const yard = await tx.yard.create({
-    data: { tenant_id: tenantId, name: "Pátio", address: "Rua Um", timezone: "America/Sao_Paulo" },
+    data: { tenant_id: tenantId, branch_id: await insertFilialSql(tx, tenantId), name: "Pátio", address: "Rua Um", timezone: "America/Sao_Paulo" },
   });
   const [profile] = await tx.$queryRaw<Array<{ id: string }>>`
     INSERT INTO jurisdiction_profiles (tenant_id, name, scope)

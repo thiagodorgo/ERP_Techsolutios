@@ -9,8 +9,11 @@ import {
   desmontarSessaoReal, entrar, montarSessaoReal, novaOrganizacao, novoUsuario, portador,
 } from "./helpers/users-seg-desativado-sessao.js";
 import { insertFilialSql } from "./helpers/yard-branch-seed.js";
+import { assertYardFixturePhase, historicalYardFixture, runHistoricalYardFixture } from "./helpers/yard-branch-f10-drill.js";
 
-const url = process.env.ADMIN_DATABASE_URL ?? process.env.DATABASE_URL;
+const url = historicalYardFixture
+  ? process.env.DATABASE_URL
+  : process.env.ADMIN_DATABASE_URL ?? process.env.DATABASE_URL;
 assert.ok(url, "DATABASE_URL é obrigatório");
 process.env.LOG_LEVEL ||= "silent";
 process.env.JWT_SECRET ||= "dev-only-change-me";
@@ -18,20 +21,29 @@ process.env.JWT_SECRET ||= "dev-only-change-me";
 test("T-1 PostgreSQL: vínculos e publicação pelo app respeitam escopo, tarifa, evidência e auditoria", async () => {
   const h = await montarSessaoReal(url);
   try {
+    await assertYardFixturePhase(h.admin);
     const { tenantId, userId, email, password } = await novaOrganizacao(h, "f19", { roleKey: "manager" });
     const permission = await ensurePermission(h.admin, "fiscal_config:manage");
     const branchId = await insertFilialSql(h.admin, tenantId, { name: "Filial A" });
     const otherBranchId = await insertFilialSql(h.admin, tenantId, { name: "Filial B" });
-    const yard = (name: string, branch: string | null, city: string) => h.admin.yard.create({
+    const yard = (name: string, branch: string, city: string) => h.admin.yard.create({
       data: { tenant_id: tenantId, branch_id: branch, name, address: "Rua Sintética, 1", city_ibge_code: city },
     });
     const foreignOrg = await novaOrganizacao(h, "f19-externo");
     const foreignYard = await h.admin.yard.create({
-      data: { tenant_id: foreignOrg.tenantId, name: "Pátio externo", address: "Rua Sintética, 2", city_ibge_code: "3550308" },
+      data: { tenant_id: foreignOrg.tenantId, branch_id: await insertFilialSql(h.admin, foreignOrg.tenantId), name: "Pátio externo", address: "Rua Sintética, 2", city_ibge_code: "3550308" },
     });
     const a = await yard("Pátio A", branchId, "3550308");
     const b = await yard("Pátio B", otherBranchId, "3304557");
-    const generalYard = await yard("Pátio sem filial", null, "3550308");
+    const generalYard = await yard(historicalYardFixture ? "Pátio sem filial" : "Pátio de outra filial", otherBranchId, "3550308");
+    if (historicalYardFixture) {
+      const [updated] = await h.admin.$queryRaw<Array<{ branch_id: string | null }>>`
+        UPDATE yards SET branch_id = NULL
+        WHERE tenant_id = ${tenantId}::uuid AND id = ${generalYard.id}::uuid
+        RETURNING branch_id
+      `;
+      assert.deepEqual(updated, { branch_id: null });
+    }
     const personal = await novoUsuario(h, tenantId, "pessoal", "manager");
     const branch = await novoUsuario(h, tenantId, "filial", "manager");
     const denied = await novoUsuario(h, tenantId, "negado", "manager");
@@ -196,3 +208,9 @@ test("T-1 PostgreSQL: vínculos e publicação pelo app respeitam escopo, tarifa
     await desmontarSessaoReal(h);
   }
 });
+
+if (!historicalYardFixture) {
+  test("T-1 PostgreSQL: vínculos fiscais de pátio sem filial no prefixo histórico", { timeout: 900_000 }, async (t) => {
+    t.diagnostic(await runHistoricalYardFixture(url, import.meta.url));
+  });
+}

@@ -127,9 +127,10 @@ if (!connectionString) {
   async function seedProcess(tenantId: string, profileId: string, userId: string, options: { status?: string; frozen?: boolean; sold?: boolean } = {}) {
     const enteredAt = new Date(Date.now() - 90 * DAY);
     const frozenAt = new Date(Date.now() - 2 * DAY);
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantId);
     return withTenantRls(admin, tenantId, async (tx) => {
       const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
-        INSERT INTO yards (tenant_id, name, address, timezone) VALUES (${tenantId}::uuid, 'Pátio Leilão', 'Rua Y, 2', 'America/Sao_Paulo') RETURNING id`;
+        INSERT INTO yards (tenant_id, branch_id, name, address, timezone) VALUES (${tenantId}::uuid, ${branchId}::uuid, 'Pátio Leilão', 'Rua Y, 2', 'America/Sao_Paulo') RETURNING id`;
       const [area] = await tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO yard_areas (tenant_id, yard_id, kind, name) VALUES (${tenantId}::uuid, ${yard.id}::uuid, 'BLOCK', 'Q1') RETURNING id`;
       const [process] = await tx.$queryRaw<Array<{ id: string }>>`
@@ -189,6 +190,7 @@ if (!connectionString) {
         await tx.$executeRawUnsafe(`DELETE FROM "${table}" WHERE tenant_id = $1::uuid`, tenantId);
       }
     }, { timeout: 120_000 });
+    await admin.branch.deleteMany({ where: { tenant_id: tenantId } });
     await admin.tenant.deleteMany({ where: { id: tenantId } });
   }
 

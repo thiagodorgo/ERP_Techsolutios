@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -21,7 +22,7 @@ test("T-USR-40a–e alcance real na liquidação e reconciliação", async t => 
     await admin.rolePermission.create({ data: { role_id: role.id, permission_id: permission.id } });
   }
   const url = h.baseUrl + "/api/v1/commissions/";
-  const yard = async () => (await admin.yard.create({ data: { tenant_id, name: randomUUID(), address: "Rua" } })).id;
+  const yard = async () => (await admin.yard.create({ data: { tenant_id, branch_id: await insertFilialSql(admin, tenant_id), name: randomUUID(), address: "Rua" } })).id;
   const a = await yard();
   const b = await yard();
   async function person(...yards: string[]) {

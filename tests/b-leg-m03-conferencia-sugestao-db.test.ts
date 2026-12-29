@@ -19,6 +19,7 @@ import { parseLegacyCheckBody } from "../src/modules/release/legacy-billed-perio
 import { legacyOtherChargesAnsweredTx } from "../src/modules/release/release-legacy-billed-period.js";
 import { RlsPrismaReleaseRepository } from "../src/modules/release/release-prisma.repository.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 // B-LEG-M03-CONFERENCIA-PERIODO (F2) — registrar e corrigir a conferência no Postgres. Tudo é semeado aqui, em
 // organizações novas: roda em banco só migrado. O código medido usa um papel SEM contorno de RLS.
@@ -67,7 +68,7 @@ if (!url) {
     const profile = await admin.jurisdictionProfile.create({ data: {
       tenant_id: tenantId, name: "Perfil", scope: "PUBLIC_AGREEMENT", release_requirements: [], daily_service_catalog_id: catalog.id,
     } });
-    const yard = async (name: string) => (await admin.yard.create({ data: { tenant_id: tenantId, name, address: "Endereço" } })).id;
+    const yard = async (name: string) => (await admin.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(admin, tenantId), name, address: "Endereço" } })).id;
     const batch = await admin.legacyImportBatch.create({ data: {
       tenant_id: tenantId, source_snapshot: "registro", extractor_version: "1", transformer_version: "1", dictionary_version: "1", scope: "archive",
     } });

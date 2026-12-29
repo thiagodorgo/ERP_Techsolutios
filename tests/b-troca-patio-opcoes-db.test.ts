@@ -1,6 +1,7 @@
 // Opções da troca de pátio (GET …/yard-transfer-options) no PostgreSQL: quem autoriza a saída escolhe o destino sem ler o
 // cadastro de pátios, com as mesmas recusas do registro da troca, e só vê o que o registro aceita. A aplicação fala com o
 // banco por um papel sem bypass de RLS; o filtro de organização é medido também sem essa proteção (papel administrador).
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -35,7 +36,7 @@ async function seedOrg(tag: string) {
   await admin.tenant.create({ data: { id: tenant.id, name: tenant.name, slug: `troca-${tenant.id.slice(0, 8)}` } });
   const profile = await admin.jurisdictionProfile.create({ data: { tenant_id: tenant.id, name: "Perfil", scope: "PUBLIC_AGREEMENT" } });
   const yard = async (name: string, active = true) => {
-    const row = await admin.yard.create({ data: { tenant_id: tenant.id, name, address: "Endereço reservado", active } });
+    const row = await admin.yard.create({ data: { tenant_id: tenant.id, branch_id: await insertFilialSql(admin, tenant.id), name, address: "Endereço reservado", active } });
     const area = await admin.yardArea.create({ data: { tenant_id: tenant.id, yard_id: row.id, kind: "BLOCK", name: "Quadra" } });
     return { id: row.id, areaId: area.id };
   };

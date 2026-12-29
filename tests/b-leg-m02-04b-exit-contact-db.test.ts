@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -26,7 +27,7 @@ async function seedCompletedExit(db: PrismaClient) {
     data: { tenant_id: tenantId, user_id: actor.id, scope_type: "ORGANIZATION", created_by: actor.id, updated_by: actor.id },
   });
   const yard = await db.yard.create({
-    data: { tenant_id: tenantId, name: "Pátio de teste", address: "Rua de teste", timezone: "America/Sao_Paulo" },
+    data: { tenant_id: tenantId, branch_id: await insertFilialSql(db, tenantId), name: "Pátio de teste", address: "Rua de teste", timezone: "America/Sao_Paulo" },
   });
   const [profile] = await db.$queryRaw<{ id: string }[]>`
     INSERT INTO jurisdiction_profiles (tenant_id, name, scope)

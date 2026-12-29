@@ -7,6 +7,7 @@ import { withTenantRls } from "../src/database/rls.js";
 import { PrismaFiscalManualDocumentRepository } from "../src/modules/fiscal/fiscal-manual-document-prisma.repository.js";
 import type { RegisterFiscalManualDocumentInput } from "../src/modules/fiscal/fiscal-manual-document.types.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 const connectionString = process.env.DATABASE_URL;
 const MIGRATION = "20270104100000_fiscal_manual_documents";
@@ -36,9 +37,10 @@ if (!connectionString) {
         INSERT INTO users (tenant_id, name, email, status)
         VALUES (${tenant.id}::uuid, 'Emissor de teste', ${`n9-${suffix}@example.invalid`}, 'active') RETURNING id
       `;
+      const fixtureBranchId = await insertFilialSql(tx, tenant.id);
       const [yard] = await tx.$queryRaw<[{ id: string }]>`
-        INSERT INTO yards (tenant_id, name, address, city_ibge_code)
-        VALUES (${tenant.id}::uuid, 'Pátio de teste', 'Rua de Teste, 1', '3550308') RETURNING id
+        INSERT INTO yards (tenant_id, name, address, city_ibge_code, branch_id)
+        VALUES (${tenant.id}::uuid, 'Pátio de teste', 'Rua de Teste, 1', '3550308', ${fixtureBranchId}::uuid) RETURNING id
       `;
       const [process] = await tx.$queryRaw<[{ id: string }]>`
         INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified,
@@ -60,6 +62,7 @@ if (!connectionString) {
       await tx.user.deleteMany({ where });
       await tx.$executeRaw`DELETE FROM jurisdiction_profiles WHERE tenant_id = ${tenant.tenantId}::uuid AND id = ${tenant.profileId}::uuid`;
     });
+    await admin.branch.deleteMany({ where: { tenant_id: tenant.tenantId } });
     await admin.tenant.delete({ where: { id: tenant.tenantId } });
   }
 
@@ -69,6 +72,7 @@ if (!connectionString) {
     try {
       for (const fixture of fixtures) await cleanup(fixture);
       for (const id of createdTenants.filter((id) => !fixtures.some((fixture) => fixture.tenantId === id))) {
+        await admin.branch.deleteMany({ where: { tenant_id: id } });
         await admin.tenant.delete({ where: { id } });
       }
     } finally {

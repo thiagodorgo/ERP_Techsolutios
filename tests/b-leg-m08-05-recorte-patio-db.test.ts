@@ -77,8 +77,9 @@ if (!connectionString) {
         "INSERT INTO jurisdiction_profiles (tenant_id, name, scope) VALUES ($1::uuid, 'Perfil Sintético', 'PUBLIC_AGREEMENT') RETURNING id::text",
         T,
       );
+      const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, T);
       const novoPatio = async (nome: string) =>
-        (await sql<{ id: string }>("INSERT INTO yards (tenant_id, name, address) VALUES ($1::uuid, $2, 'Endereço Sintético') RETURNING id::text", T, nome))[0].id;
+        (await sql<{ id: string }>("INSERT INTO yards (tenant_id, branch_id, name, address) VALUES ($1::uuid, $3::uuid, $2, 'Endereço Sintético') RETURNING id::text", T, nome, branchId))[0].id;
       const Y1 = await novoPatio("Pátio Y1");
       const Y2 = await novoPatio("Pátio Y2");
 

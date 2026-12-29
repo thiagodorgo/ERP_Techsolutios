@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -47,7 +48,7 @@ if (!connectionString) {
       const permission = await ensurePermission(h.admin, key);
       await h.admin.rolePermission.create({ data: { role_id: org.roleId, permission_id: permission.id } });
     }
-    const yard = async (name: string) => (await h.admin.yard.create({ data: { tenant_id: org.tenantId, name, address: "Rua do teste" } })).id;
+    const yard = async (name: string) => (await h.admin.yard.create({ data: { tenant_id: org.tenantId, branch_id: await insertFilialSql(h.admin, org.tenantId), name, address: "Rua do teste" } })).id;
     const profile = await h.admin.jurisdictionProfile.create({ data: { tenant_id: org.tenantId, name: `Perfil ${tag}`, scope: "PUBLIC_AGREEMENT" } });
     const { accessToken: token } = await entrar(h, org);
     const { name } = await h.admin.user.findUniqueOrThrow({ where: { id: org.userId } });

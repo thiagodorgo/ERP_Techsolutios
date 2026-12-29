@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -29,6 +30,7 @@ test("T-15-db usa occurred_at e due_date no fuso de negócio", {
         prisma.financialAccountYard.deleteMany({ where: { tenant_id: tenantId } }),
         prisma.financialAccount.deleteMany({ where: { tenant_id: tenantId } }),
         prisma.yard.deleteMany({ where: { tenant_id: tenantId } }),
+        prisma.branch.deleteMany({ where: { tenant_id: tenantId } }),
         prisma.tenant.deleteMany({ where: { id: tenantId } }),
       ]);
     } finally {
@@ -66,7 +68,7 @@ test("T-15-db usa occurred_at e due_date no fuso de negócio", {
   };
   await prisma.$transaction([
     prisma.tenant.create({ data: { id: tenantId, name: "Caixa sintético", slug: `cash-day-${tenantId}` } }),
-    prisma.yard.create({ data: { id: yardId, tenant_id: tenantId, name: "Pátio sintético", address: "Endereço sintético" } }),
+    prisma.yard.create({ data: { id: yardId, tenant_id: tenantId, branch_id: await insertFilialSql(prisma, tenantId), name: "Pátio sintético", address: "Endereço sintético" } }),
     prisma.financialAccount.create({ data: { id: accountId, tenant_id: tenantId, name: "Conta sintética", currency: "BRL", opening_balance: "0.00" } }),
     prisma.financialAccountYard.create({ data: { tenant_id: tenantId, account_id: accountId, yard_id: yardId } }),
     prisma.financialEntry.createMany({ data: [

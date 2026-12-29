@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
@@ -33,7 +34,7 @@ test("N8-DB · 36 inclusões da mesma peça persistem 36 itens e 36 baixas", {
         return { tenantId, userId: user.id, roles: [], permissions: [] };
       }));
       const yard = await tx.yard.create({
-        data: { tenant_id: tenantId, name: "Base inicial", address: "Rua de teste" },
+        data: { tenant_id: tenantId, branch_id: await insertFilialSql(tx, tenantId), name: "Base inicial", address: "Rua de teste" },
         select: { id: true },
       });
       const vehicle = await tx.vehicle.create({

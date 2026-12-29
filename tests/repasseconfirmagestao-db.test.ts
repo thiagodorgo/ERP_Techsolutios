@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import "./fixtures/legacy-m01/prisma-mode.js";
 
 import assert from "node:assert/strict";
@@ -49,7 +50,7 @@ test("T-F3-DB-01: auditor consulta a regra de repasse e só a gestão confirma n
       data: { name: "Organização sintética", slug: `repasse-confirmacao-${randomUUID()}`, modules: ["patios"] },
     });
     const { id: yardId } = await admin.yard.create({
-      data: { tenant_id: tenantId, name: "Pátio sintético", address: "Endereço sintético" },
+      data: { tenant_id: tenantId, branch_id: await insertFilialSql(admin, tenantId), name: "Pátio sintético", address: "Endereço sintético" },
     });
 
     const readPermission = await admin.permission.findUniqueOrThrow({ where: { key: "payouts:read" } });

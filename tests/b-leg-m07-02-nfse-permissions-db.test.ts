@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -44,6 +45,7 @@ if (!connectionString) {
       await client.userPermissionGrant.deleteMany({ where: { tenant_id: tenantId } });
       await client.userRoleAssignment.deleteMany({ where: { tenant_id: tenantId } });
       await client.user.deleteMany({ where: { tenant_id: tenantId } });
+      await client.branch.deleteMany({ where: { tenant_id: tenantId } });
       await client.tenant.deleteMany({ where: { id: tenantId } });
     }
     await client.$disconnect();
@@ -303,7 +305,7 @@ if (!connectionString) {
       // O gatilho de abertura preenche o retrato de regime a partir do perfil. A linha sem pátio
       // ainda está IN_REMOVAL, com identificação pendente e sem data de entrada.
       await inTenant(async (tx) => {
-        await tx.yard.create({ data: { id: yardId, tenant_id: tenantId, name: "Pátio próprio", address: "Rua de teste, 1" } });
+        await tx.yard.create({ data: { id: yardId, tenant_id: tenantId, branch_id: await insertFilialSql(tx, tenantId), name: "Pátio próprio", address: "Rua de teste, 1" } });
         await tx.$executeRaw`INSERT INTO jurisdiction_profiles (id, tenant_id, name, scope)
           VALUES (${profileId}::uuid, ${tenantId}::uuid, 'Perfil sintético', 'PUBLIC_AGREEMENT')`;
         const finance = await tx.role.create({

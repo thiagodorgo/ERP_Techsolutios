@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -164,7 +165,7 @@ type Organization = { readonly tenantId: string; readonly templateId: string; re
 async function organization(db: Client): Promise<Organization> {
   const mark = randomUUID().slice(0, 8);
   const tenant = await db.tenant.create({ data: { name: `Drill ${mark}`, slug: `drill-${mark}` } });
-  const yard = await db.yard.create({ data: { tenant_id: tenant.id, name: `Pátio ${mark}`, address: "Rua Sintética, 1" } });
+  const yard = await db.yard.create({ data: { tenant_id: tenant.id, branch_id: await insertFilialSql(db, tenant.id), name: `Pátio ${mark}`, address: "Rua Sintética, 1" } });
   const template = await db.checklistTemplate.create({
     data: { tenant_id: tenant.id, name: `Modelo ${mark}`, type: "custom", status: "published", schema: {} },
   });

@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -57,7 +58,7 @@ if (!connectionString) {
     const profile = await h.admin.jurisdictionProfile.create({
       data: { tenant_id: tenantId, name: "Perfil", scope: "PUBLIC_AGREEMENT", daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS", required_photo_sets: ["FRONT"], daily_service_catalog_id: service.id },
     });
-    const yard = await h.admin.yard.create({ data: { tenant_id: tenantId, name: "Pátio", address: "Rua Sintética, 1", timezone: "America/Sao_Paulo" } });
+    const yard = await h.admin.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(h.admin, tenantId), name: "Pátio", address: "Rua Sintética, 1", timezone: "America/Sao_Paulo" } });
     const session = await entrar(h, { tenantId, email: user.email, password: user.password });
     return { tenantId, userId: user.userId, profileId: profile.id, yardId: yard.id, headers: { authorization: `Bearer ${session.accessToken}` } };
   }

@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -83,7 +84,8 @@ if (!connectionString) {
       `billing07e-${managerA.slice(0, 8)}@example.test`,
     );
     for (const [yardId, tenantId, nome] of [[yard1, tenantA, "Pátio Um"], [yard2, tenantA, "Pátio Dois"]] as const) {
-      await admin.$executeRawUnsafe(`INSERT INTO yards (id, tenant_id, name, address) VALUES ($1::uuid, $2::uuid, $3, 'Rua do Teste')`, yardId, tenantId, nome);
+      const fixtureBranchId = await insertFilialSql(admin, tenantId);
+      await admin.$executeRawUnsafe(`INSERT INTO yards (id, tenant_id, name, address, branch_id) VALUES ($1::uuid, $2::uuid, $3, 'Rua do Teste', $4::uuid)`, yardId, tenantId, nome, fixtureBranchId);
     }
     const seedWo = async (id: string, tenantId: string, status: string, yardId: string | null) => {
       await admin.$executeRawUnsafe(
@@ -153,9 +155,11 @@ if (!connectionString) {
       await h.admin.$executeRawUnsafe(`DELETE FROM work_orders WHERE tenant_id = $1::uuid`, h.tenantA);
       await h.admin.$executeRawUnsafe(`DELETE FROM yards WHERE tenant_id = $1::uuid`, h.tenantA);
       await h.admin.$executeRawUnsafe(`DELETE FROM users WHERE tenant_id = $1::uuid`, h.tenantA);
+      await h.admin.$executeRawUnsafe(`DELETE FROM branches WHERE tenant_id = $1::uuid`, h.tenantA);
       await h.admin.$executeRawUnsafe(`DELETE FROM tenants WHERE id = $1::uuid`, h.tenantA);
       await h.admin.$executeRawUnsafe(`DELETE FROM financial_titles WHERE tenant_id = $1::uuid`, h.tenantB);
       await h.admin.$executeRawUnsafe(`DELETE FROM work_orders WHERE tenant_id = $1::uuid`, h.tenantB);
+      await h.admin.$executeRawUnsafe(`DELETE FROM branches WHERE tenant_id = $1::uuid`, h.tenantB);
       await h.admin.$executeRawUnsafe(`DELETE FROM tenants WHERE id = $1::uuid`, h.tenantB);
     } finally {
       await h.role.drop();

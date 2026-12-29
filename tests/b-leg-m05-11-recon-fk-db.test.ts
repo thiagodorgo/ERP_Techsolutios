@@ -42,7 +42,10 @@ async function seedLedger(db: Client) {
     "INSERT INTO tenants (id, name, slug) VALUES ($1, 'Organização A', $1::uuid::text), ($2, 'Organização B', $2::uuid::text)",
     [tenantId, otherTenantId],
   );
-  await db.query("INSERT INTO yards (id, tenant_id, name, address) VALUES ($1, $2, 'Pátio do drill', 'Rua Sintética')", [yardId, tenantId]);
+  const [{ id: branchId }] = (await db.query<{ id: string }>(
+    "INSERT INTO branches (tenant_id, name, code, kind) VALUES ($1, 'Filial do drill', 'DRILL', 'FILIAL') RETURNING id", [tenantId],
+  )).rows;
+  await db.query("INSERT INTO yards (id, tenant_id, name, address, branch_id) VALUES ($1, $2, 'Pátio do drill', 'Rua Sintética', $3)", [yardId, tenantId, branchId]);
   await db.query("INSERT INTO jurisdiction_profiles (id, tenant_id, name, scope) VALUES ($1, $2, 'Perfil do drill', 'PUBLIC_AGREEMENT')", [profileId, tenantId]);
   await db.query(
     `INSERT INTO impound_processes

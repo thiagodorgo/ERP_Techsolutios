@@ -193,8 +193,9 @@ async function setup(): Promise<Deps> {
         entry_composition_required: true,
       },
     });
-    const yard = await admin.yard.create({ data: { tenant_id: tenant.id, name: `Pátio E18 ${marca}`, address: "Rua Sintética, 1" } });
-    const otherYard = await admin.yard.create({ data: { tenant_id: tenant.id, name: `Pátio E18 Y ${marca}`, address: "Rua Sintética, 2" } });
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenant.id);
+    const yard = await admin.yard.create({ data: { tenant_id: tenant.id, branch_id: branchId, name: `Pátio E18 ${marca}`, address: "Rua Sintética, 1" } });
+    const otherYard = await admin.yard.create({ data: { tenant_id: tenant.id, branch_id: branchId, name: `Pátio E18 Y ${marca}`, address: "Rua Sintética, 2" } });
     const yardReader = await admin.user.create({ data: { tenant_id: tenant.id, name: "Leitor do pátio", email: `e18-yard-${marca}@example.com` } });
     await admin.userRoleAssignment.create({ data: { tenant_id: tenant.id, user_id: yardReader.id, role_id: tenantAdmin.id } });
     await admin.userAccessScope.create({
@@ -231,7 +232,8 @@ async function setup(): Promise<Deps> {
     const tenantB = await admin.tenant.create({ data: { name: `E18 B ${marca}`, slug: `e18-b-${marca}`, modules: ["patios"] } });
     tenants.push(tenantB.id);
     const profileB = await admin.jurisdictionProfile.create({ data: { tenant_id: tenantB.id, name: `Perfil B ${marca}`, scope: "PUBLIC_AGREEMENT" } });
-    const yardB = await admin.yard.create({ data: { tenant_id: tenantB.id, name: `Pátio B ${marca}`, address: "Rua Sintética, 3" } });
+    const branchB = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantB.id);
+    const yardB = await admin.yard.create({ data: { tenant_id: tenantB.id, branch_id: branchB, name: `Pátio B ${marca}`, address: "Rua Sintética, 3" } });
     const processoB = await admin.impoundProcess.create({
       data: {
         tenant_id: tenantB.id,
@@ -365,6 +367,7 @@ async function teardown(deps: { admin: any; role: EphemeralRole; tenants: string
       }
       await tx.$executeRawUnsafe("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = $1::uuid)", tenantId);
       await tx.$executeRawUnsafe("DELETE FROM roles WHERE tenant_id = $1::uuid", tenantId);
+      await tx.$executeRawUnsafe("DELETE FROM branches WHERE tenant_id = $1::uuid", tenantId);
       await tx.$executeRawUnsafe("DELETE FROM tenants WHERE id = $1::uuid", tenantId);
     });
   }

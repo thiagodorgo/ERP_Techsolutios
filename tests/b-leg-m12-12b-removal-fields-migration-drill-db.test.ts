@@ -105,7 +105,8 @@ if (!connectionString) {
           release_requirements: [],
         },
       });
-      const yard = await admin.yard.create({ data: { tenant_id: tenant.id, name: `Pátio ${marca}`, address: "Rua Sintética, 1" } });
+      const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenant.id);
+      const yard = await admin.yard.create({ data: { tenant_id: tenant.id, branch_id: branchId, name: `Pátio ${marca}`, address: "Rua Sintética, 1" } });
       const setor = await admin.branch.create({ data: { tenant_id: tenant.id, name: "Setor Sintético", code: `S-${marca}`, kind: "SETOR" } });
       const uop = await admin.branch.create({ data: { tenant_id: tenant.id, name: "UOP Sintética", code: `U-${marca}`, kind: "UOP", yard_id: yard.id } });
 
@@ -163,6 +164,7 @@ if (!connectionString) {
             await tx.$executeRawUnsafe(`DELETE FROM ${tabela} WHERE tenant_id = $1::uuid`, tenantId);
           }
           await tx.$executeRawUnsafe(`DELETE FROM users WHERE tenant_id = $1::uuid`, tenantId);
+          await tx.$executeRawUnsafe(`DELETE FROM branches WHERE tenant_id = $1::uuid`, tenantId);
           await tx.$executeRawUnsafe(`DELETE FROM tenants WHERE id = $1::uuid`, tenantId);
         });
       }

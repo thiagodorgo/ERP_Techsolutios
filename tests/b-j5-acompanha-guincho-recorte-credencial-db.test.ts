@@ -83,9 +83,10 @@ if (!connectionString) {
         return { tenantId, operator, vehicle, device };
       };
       const unit = async (tenantId: string, tag: string, latitude: number) => {
+        const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantId);
         const yard = await one(
-          "INSERT INTO yards (tenant_id, name, address, latitude, longitude) VALUES ($1::uuid, $2, 'Rua', $3, -46.6) RETURNING id::text",
-          tenantId, `Pátio ${tag}`, latitude,
+          "INSERT INTO yards (tenant_id, branch_id, name, address, latitude, longitude) VALUES ($1::uuid, $4::uuid, $2, 'Rua', $3, -46.6) RETURNING id::text",
+          tenantId, `Pátio ${tag}`, latitude, branchId,
         );
         return one(
           "INSERT INTO authority_units (tenant_id, kind, name, default_yard_id) VALUES ($1::uuid, 'ORGAO', $2, $3::uuid) RETURNING id::text",
@@ -259,12 +260,14 @@ if (!connectionString) {
           "authority_credentials",
           "authority_units",
           "yards",
+          "branches",
           "vehicles",
           "users",
         ]) {
           await admin.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = ANY($1::uuid[])`, tenants);
         }
         await admin.$executeRawUnsafe("DELETE FROM traccar_quarantine_items WHERE instance_key = $1", instance);
+        await admin.$executeRawUnsafe("DELETE FROM branches WHERE tenant_id = ANY($1::uuid[])", tenants);
         await admin.$executeRawUnsafe("DELETE FROM tenants WHERE id = ANY($1::uuid[])", tenants);
       }
       if (dropRole) await dropRole();

@@ -9,6 +9,7 @@
 //                     read-all não toca nas silenciadas                                                       · CA-F6-AVISOS
 //
 // NÃO MEDIDO na máquina (banco só na janela) — roda no CI do GitHub (job backend-postgres).
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -73,6 +74,7 @@ if (!url) {
     await admin.auditLog.deleteMany({ where });
     await admin.user.deleteMany({ where });
     await admin.yard.deleteMany({ where });
+    await admin.branch.deleteMany({ where: { tenant_id: { in: [...tenantIds] } } });
     await admin.tenant.deleteMany({ where: { id: { in: [...tenantIds] } } });
   }
 
@@ -88,7 +90,7 @@ if (!url) {
     const X = await tenantOf("X");
     const Y = await tenantOf("Y");
     const yardOf = async (tenantId: string, name: string) =>
-      (await admin.yard.create({ data: { tenant_id: tenantId, name, address: "Rua A", address_city: "Cidade", address_state: "SP" } })).id;
+      (await admin.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(admin, tenantId), name, address: "Rua A", address_city: "Cidade", address_state: "SP" } })).id;
     yardX1 = await yardOf(X, `Pátio X1 ${suffix}`);
     yardX2 = await yardOf(X, `Pátio X2 ${suffix}`);
     yardY1 = await yardOf(Y, `Pátio Y1 ${suffix}`);

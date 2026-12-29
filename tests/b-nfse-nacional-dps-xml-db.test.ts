@@ -3,6 +3,7 @@
 // antes da assinatura e do envio; replay da reserva devolve os mesmos bytes; identificação adulterada
 // contra a linha persistida é recusada. Regimes e código tributário nacional chegam resolvidos do
 // servidor (aqui, congelados na semente sintética — o wiring é fatia posterior). Sem dado real.
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -36,7 +37,7 @@ async function seed(db: ReturnType<typeof createPrismaClient>, tenants: string[]
       data: { tenant_id: tenantId, name: "Operador sintético", email: randomUUID() + "@example.invalid", status: "active" },
     });
     const { id: yardId } = await tx.yard.create({
-      data: { tenant_id: tenantId, name: "Pátio sintético", address: "Rua Teste 1", city_ibge_code: "3550308" },
+      data: { tenant_id: tenantId, branch_id: await insertFilialSql(tx, tenantId), name: "Pátio sintético", address: "Rua Teste 1", city_ibge_code: "3550308" },
     });
     const profile = await tx.jurisdictionProfile.create({
       data: { tenant_id: tenantId, name: "Perfil DPS", scope: "PUBLIC_AGREEMENT" },

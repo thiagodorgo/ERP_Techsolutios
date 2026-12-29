@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import { localDateStr } from "../src/modules/charging/charge.accrual.js";
 import "dotenv/config";
 
@@ -134,8 +135,8 @@ if (!url) {
       tenant_id: tenantId, price_table_id: table.id, service_catalog_id: catalog.id, name: "Diária", billing_mode: "DAILY", unit_price: "45.00",
       currency: "BRL", origin: "test", status: "active", is_active: true,
     } })).id;
-    yardId = (await admin.yard.create({ data: { tenant_id: tenantId, name: "Pátio origem", address: "Endereço origem" } })).id;
-    destinationYardId = (await admin.yard.create({ data: { tenant_id: tenantId, name: "Pátio destino", address: "Endereço destino" } })).id;
+    yardId = (await admin.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(admin, tenantId), name: "Pátio origem", address: "Endereço origem" } })).id;
+    destinationYardId = (await admin.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(admin, tenantId), name: "Pátio destino", address: "Endereço destino" } })).id;
     areaId = (await admin.yardArea.create({ data: { tenant_id: tenantId, yard_id: yardId, kind: "BLOCK", name: "Origem" } })).id;
     destinationAreaId = (await admin.yardArea.create({ data: { tenant_id: tenantId, yard_id: destinationYardId, kind: "BLOCK", name: "Destino" } })).id;
     batchId = (await admin.legacyImportBatch.create({ data: {

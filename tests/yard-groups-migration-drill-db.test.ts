@@ -162,17 +162,20 @@ if (!connectionString) {
           a, b,
         )) as Array<{ id: string }>;
 
+        // O drill aplica todas as migrações: todo pátio precisa de uma filial da própria organização.
+        const filialA = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(db, a);
+
         // Pátio SEM grupo (cadastro antigo) continua valendo: NULL.
         const [legado] = (await db.$queryRawUnsafe(
-          `INSERT INTO yards (tenant_id, name, address) VALUES ($1::uuid, 'Pátio antigo', 'Endereço') RETURNING yard_group_id`,
-          a,
+          `INSERT INTO yards (tenant_id, branch_id, name, address) VALUES ($1::uuid, $2::uuid, 'Pátio antigo', 'Endereço') RETURNING yard_group_id`,
+          a, filialA,
         )) as Array<{ yard_group_id: string | null }>;
         assert.equal(legado!.yard_group_id, null);
 
         // Grupo da MESMA organização passa e é gravado.
         await db.$executeRawUnsafe(
-          `INSERT INTO yards (tenant_id, name, address, yard_group_id) VALUES ($1::uuid, 'Pátio A', 'Endereço A', $2::uuid)`,
-          a, groupA!.id,
+          `INSERT INTO yards (tenant_id, name, address, yard_group_id, branch_id) VALUES ($1::uuid, 'Pátio A', 'Endereço A', $2::uuid, $3::uuid)`,
+          a, groupA!.id, filialA,
         );
         const [comGrupo] = (await db.$queryRawUnsafe(
           `SELECT count(*)::int AS n FROM yards WHERE tenant_id = $1::uuid AND yard_group_id = $2::uuid`,
@@ -183,8 +186,8 @@ if (!connectionString) {
         // Grupo de OUTRA organização é recusado pela FK composta tenant-first.
         await assert.rejects(
           db.$executeRawUnsafe(
-            `INSERT INTO yards (tenant_id, name, address, yard_group_id) VALUES ($1::uuid, 'Pátio X', 'Endereço X', $2::uuid)`,
-            a, groupB!.id,
+            `INSERT INTO yards (tenant_id, name, address, yard_group_id, branch_id) VALUES ($1::uuid, 'Pátio X', 'Endereço X', $2::uuid, $3::uuid)`,
+            a, groupB!.id, filialA,
           ),
         );
 
@@ -202,6 +205,7 @@ if (!connectionString) {
       } finally {
         await db.$executeRawUnsafe(`DELETE FROM yards WHERE tenant_id IN ($1::uuid, $2::uuid)`, a, b);
         await db.$executeRawUnsafe(`DELETE FROM yard_groups WHERE tenant_id IN ($1::uuid, $2::uuid)`, a, b);
+        await db.$executeRawUnsafe(`DELETE FROM branches WHERE tenant_id IN ($1::uuid, $2::uuid)`, a, b);
         await db.$executeRawUnsafe(`DELETE FROM tenants WHERE id IN ($1::uuid, $2::uuid)`, a, b);
       }
     } finally {

@@ -208,11 +208,12 @@ if (!connectionString) {
     const profile = await db.jurisdictionProfile.create({
       data: { tenant_id: tenantId, name: `Perfil ${suffix}`, scope: "PUBLIC_AGREEMENT" },
     });
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(db, tenantId);
     const yard = (await db.$queryRawUnsafe(
-      `INSERT INTO yards (tenant_id, name, address, street, address_number, address_neighborhood, address_city, address_state)
-       VALUES ($1::uuid, 'Pátio Sintético 06b', 'Endereço Sintético', 'Rua Sintética', '1', 'Bairro Sintético', 'Cidade Sintética', 'SP')
+      `INSERT INTO yards (tenant_id, branch_id, name, address, street, address_number, address_neighborhood, address_city, address_state)
+       VALUES ($1::uuid, $2::uuid, 'Pátio Sintético 06b', 'Endereço Sintético', 'Rua Sintética', '1', 'Bairro Sintético', 'Cidade Sintética', 'SP')
        RETURNING id`,
-      tenantId,
+      tenantId, branchId,
     )) as Array<{ id: string }>;
     const processRows = (await db.$queryRawUnsafe(
       `INSERT INTO impound_processes

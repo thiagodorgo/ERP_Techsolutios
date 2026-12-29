@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -42,7 +43,8 @@ if (!connectionString) {
     const tenant = tenantId ?? (await db.$queryRawUnsafe<Array<{ id: string }>>(
       "INSERT INTO tenants (name,slug) VALUES ($1,$2) RETURNING id", "M0511 reconciliation", `m0511-rec-${randomUUID().slice(0, 8)}`,
     ))[0]!.id;
-    const yard = (await db.$queryRawUnsafe<Array<{ id: string }>>("INSERT INTO yards (tenant_id,name,address) VALUES ($1::uuid,'Pátio reconciliação','Rua Sintética, 2') RETURNING id", tenant))[0]!.id;
+    const fixtureBranchId = await insertFilialSql(db, tenant);
+    const yard = (await db.$queryRawUnsafe<Array<{ id: string }>>("INSERT INTO yards (tenant_id,name,address, branch_id) VALUES ($1::uuid,'Pátio reconciliação','Rua Sintética, 2', $2::uuid) RETURNING id", tenant, fixtureBranchId))[0]!.id;
     const profile = (await db.$queryRawUnsafe<Array<{ id: string }>>(
       "INSERT INTO jurisdiction_profiles (tenant_id,name,scope) VALUES ($1::uuid,$2,'PUBLIC_AGREEMENT') RETURNING id",
       tenant, `Perfil reconciliação ${randomUUID()}`,

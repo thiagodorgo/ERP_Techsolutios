@@ -26,8 +26,10 @@ import test, { after } from "node:test";
 
 import { closeServer, createEphemeralRole, getBaseUrl, requestJson, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 
+import { assertYardFixturePhase, historicalYardFixture, runHistoricalYardFixture } from "./helpers/yard-branch-f10-drill.js";
+
 const connectionString = process.env.DATABASE_URL;
-const adminConnectionString = process.env.ADMIN_DATABASE_URL ?? connectionString;
+const adminConnectionString = historicalYardFixture ? connectionString : process.env.ADMIN_DATABASE_URL ?? connectionString;
 
 type Json = Record<string, any>;
 type Reply = { readonly status: number; readonly body: Json };
@@ -110,7 +112,15 @@ if (!connectionString) {
     seed.branchX = await branch("X");
     seed.branchY = await branch("Y");
     seed.yardA = (await admin.yard.create({ data: { tenant_id: seed.tenantA, branch_id: seed.branchX, name: "Pátio A", address: "Rua F03, 1" } })).id;
-    seed.yardNoBranch = (await admin.yard.create({ data: { tenant_id: seed.tenantA, name: "Pátio sem filial", address: "Rua F03, 2" } })).id;
+    seed.yardNoBranch = historicalYardFixture
+      ? (await admin.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO yards (tenant_id, name, address)
+        VALUES (${seed.tenantA}::uuid, 'Pátio sem filial', 'Rua F03, 2') RETURNING id
+      `)[0]!.id
+      : (await admin.yard.create({ data: {
+        tenant_id: seed.tenantA, branch_id: await branch("SEM-CLASSIFICACOES"),
+        name: "Pátio de filial sem classificações", address: "Rua F03, 2",
+      } })).id;
 
     const newUser = async (label: string) => {
       const email = `f03-${label}-${tag}@example.test`;
@@ -312,4 +322,10 @@ if (!connectionString) {
     }
     assert.equal(codes.includes("REM-OUTRA"), false, "a classificação de outra organização nunca sai (RLS de organização intacto)");
   });
+
+  if (!historicalYardFixture) {
+    test("F3: preserva o cenário de pátio sem filial no prefixo histórico", async (t) => {
+      t.diagnostic(await runHistoricalYardFixture(adminConnectionString!, import.meta.url));
+    });
+  }
 }

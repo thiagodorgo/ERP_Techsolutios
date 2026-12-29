@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -19,8 +20,8 @@ test("T-62 PostgreSQL protege o código do rascunho por pátio e libera o códig
     await db.tenant.create({ data: { id: tenantId, name: "Fiscal T-62", slug: `fiscal-${tenantId}` } });
     seeded = true;
     const { first, second } = await withTenantRls(db, tenantId, async (tx) => {
-      const a = await tx.yard.create({ data: { tenant_id: tenantId, name: "Pátio A", address: "Rua A, 1" } });
-      const b = await tx.yard.create({ data: { tenant_id: tenantId, name: "Pátio B", address: "Rua B, 1" } });
+      const a = await tx.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(tx, tenantId), name: "Pátio A", address: "Rua A, 1" } });
+      const b = await tx.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(tx, tenantId), name: "Pátio B", address: "Rua B, 1" } });
       return {
         first: await tx.fiscalTaxRule.create({ data: input(a.id) }),
         second: await tx.fiscalTaxRule.create({ data: input(b.id) }),
@@ -50,6 +51,7 @@ test("T-62 PostgreSQL protege o código do rascunho por pátio e libera o códig
           await tx.fiscalTaxRule.deleteMany({ where: { tenant_id: tenantId } });
           await tx.yard.deleteMany({ where: { tenant_id: tenantId } });
         });
+        await db.branch.deleteMany({ where: { tenant_id: tenantId } });
         await db.tenant.delete({ where: { id: tenantId } });
       }
     } finally {

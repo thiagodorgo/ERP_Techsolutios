@@ -74,6 +74,7 @@ if (!connectionString) {
     const suffix = `${label}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`.toLowerCase();
     const tenant = await client.tenant.create({ data: { name: `NFS-e lista ${suffix}`, slug: `nfsels-${suffix}` } });
     created.push(tenant.id);
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(client, tenant.id);
     return withTenantRls(client, tenant.id, async (tx: any) => {
       const [profile] = await tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO jurisdiction_profiles (tenant_id, name, scope)
@@ -82,11 +83,11 @@ if (!connectionString) {
         INSERT INTO users (tenant_id, name, email, status)
         VALUES (${tenant.id}::uuid, 'Emissor Lista', ${`nfse-lista-${suffix}@example.invalid`}, 'active') RETURNING id`;
       const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
-        INSERT INTO yards (tenant_id, name, address, city_ibge_code)
-        VALUES (${tenant.id}::uuid, 'Patio Um', 'Rua X, 1', '3550308') RETURNING id`;
+        INSERT INTO yards (tenant_id, branch_id, name, address, city_ibge_code)
+        VALUES (${tenant.id}::uuid, ${branchId}::uuid, 'Patio Um', 'Rua X, 1', '3550308') RETURNING id`;
       const [secondYard] = await tx.$queryRaw<Array<{ id: string }>>`
-        INSERT INTO yards (tenant_id, name, address, city_ibge_code)
-        VALUES (${tenant.id}::uuid, 'Patio Dois', 'Rua Y, 2', '3304557') RETURNING id`;
+        INSERT INTO yards (tenant_id, branch_id, name, address, city_ibge_code)
+        VALUES (${tenant.id}::uuid, ${branchId}::uuid, 'Patio Dois', 'Rua Y, 2', '3304557') RETURNING id`;
       const makeProcess = async (yardId: string) => {
         const [row] = await tx.$queryRaw<Array<{ id: string }>>`
           INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified, unidentified_reason,
@@ -170,6 +171,7 @@ if (!connectionString) {
         await tx.$executeRawUnsafe(`DELETE FROM "${table}" WHERE tenant_id = $1::uuid`, tenantId);
       }
     });
+    await client.branch.deleteMany({ where: { tenant_id: tenantId } });
     await client.tenant.deleteMany({ where: { id: tenantId } });
   }
 
