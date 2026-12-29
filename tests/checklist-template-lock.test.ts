@@ -16,7 +16,7 @@ import { ChecklistService } from "../src/modules/checklists/checklist.service.js
 import { ChecklistError } from "../src/modules/checklists/checklist.types.js";
 import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
-const actor = { tenantId: "10000000-0000-4000-8000-000000000001", userId: "10000000-0000-4000-8000-000000000002" };
+const actor = { tenantId: "10000000-0000-4000-8000-000000000001", userId: "10000000-0000-4000-8000-000000000002", permissions: ["checklist_runs:create", "checklist_runs:update", "checklist_runs:complete"] };
 
 test("CE-1/2b/10a/11a: token e componentKey são obrigatórios na borda", () => {
   assert.throws(() => parseUpdateChecklistTemplateDto({ name: "X" }));
@@ -574,7 +574,7 @@ async function createDraftTemplate(baseUrl: string, h: Record<string, string>, n
     headers: h,
     body: {
       name,
-      type: "towing_collection",
+      type: "custom",
       schema: { sections: [{ name: "Veículo" }] },
       components: [
         { componentKey: "obs", type: "observation", label: "Obs", required: false },

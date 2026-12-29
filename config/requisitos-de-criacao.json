@@ -1420,6 +1420,32 @@
     }
   },
   "internos": {
+    "legacy_cutover_notices": {
+      "classe": "INTERNO",
+      "exige": ["origin", "external_id", "kind", "envelope_ref"],
+      "conferidoEm": {
+        "arquivo": "src/modules/legacy-import/cutover-notice-mailbox.prisma.ts",
+        "funcao": "receive"
+      },
+      "tela": null,
+      "teste": "tests/legacy-cutover-notice-mailbox-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Guarda o aviso externo que chega com a organização fechada na virada; tabela técnica, não é cadastro de negócio."
+    },
+    "legacyRollbackBeforeOpen": {
+      "classe": "INTERNO",
+      "exige": ["batchId", "rollbackId"],
+      "conferidoEm": {
+        "arquivo": "src/modules/legacy-import/rollback.validators.ts",
+        "funcao": "validateRollbackRef"
+      },
+      "tela": null,
+      "teste": "tests/legacy-rollback-before-open-route-db.test.ts",
+      "rotas": ["POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/execute-before-open"],
+      "falta": null,
+      "motivo": "Desfaz a carga antes da abertura a partir de lote e plano já existentes; só a plataforma, não cria cadastro de negócio."
+    },
     "legacyCutoverEvent": {
       "classe": "INTERNO",
       "door": "internal",

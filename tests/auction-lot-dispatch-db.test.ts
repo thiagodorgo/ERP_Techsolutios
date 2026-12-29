@@ -803,10 +803,10 @@ test("F7 ponta a ponta DB+HTTP: create -> prepare (foto EXIF6 >1600 + PNG) -> se
       await writeFile(path.join(storageBase, key1), bigExifJpeg);
       await writeFile(path.join(storageBase, key2), smallPng);
       await tx.$executeRaw`
-        INSERT INTO attachments (tenant_id, entity_type, entity_id, file_url, file_name, content_type, size_bytes, storage_provider, storage_key, status, metadata)
+        INSERT INTO attachments (tenant_id, entity_type, entity_id, file_url, file_name, content_type, size_bytes, storage_provider, storage_key, status, metadata, created_at)
         VALUES
-          (${org.tenantId}::uuid, 'impound_intake_inspection', ${ins.id}::uuid, ${`local://checklist-attachments/${key1}`}, 'foto1.jpg', 'image/jpeg', ${bigExifJpeg.length}, 'local', ${key1}, 'stored', '{}'::jsonb),
-          (${org.tenantId}::uuid, 'impound_intake_inspection', ${ins.id}::uuid, ${`local://checklist-attachments/${key2}`}, 'foto2.png', 'image/png', ${smallPng.length}, 'local', ${key2}, 'stored', '{}'::jsonb)
+          (${org.tenantId}::uuid, 'impound_intake_inspection', ${ins.id}::uuid, ${`local://checklist-attachments/${key1}`}, 'foto1.jpg', 'image/jpeg', ${bigExifJpeg.length}, 'local', ${key1}, 'stored', '{}'::jsonb, now() - interval '1 minute'),
+          (${org.tenantId}::uuid, 'impound_intake_inspection', ${ins.id}::uuid, ${`local://checklist-attachments/${key2}`}, 'foto2.png', 'image/png', ${smallPng.length}, 'local', ${key2}, 'stored', '{}'::jsonb, now())
       `;
       return [ins];
     });

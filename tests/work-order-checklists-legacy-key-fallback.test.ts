@@ -42,7 +42,7 @@ test("[chave legada] ordem EM VOO + re-despacho e reassign → 0 execuções nov
     const checklistService = createMemoryChecklistService();
     const legacyKey = `dispatch:${wo.id}:${tpl.id}`;
     const legacyRun = await checklistService.createRun(
-      { tenantId: seed.tenantA.id, userId: seed.managerA.id },
+      { tenantId: seed.tenantA.id, userId: seed.managerA.id, permissions: ["checklist_runs:create", "checklist_runs:execute_collection_exception"] },
       {
         checklistId: tpl.id,
         clientRunKey: legacyKey,
@@ -84,7 +84,7 @@ test("[chave legada] ordem EM VOO + re-despacho e reassign → 0 execuções nov
 
     // A ADOÇÃO em si: a execução em voo ganhou proveniência de fase, sem nascer de novo. A ordem antiga não
     // tem junção, então ela é lida como uma vistoria de fase genérica (a visão sintética do §5.3).
-    const adopted = await checklistService.findRunByClientKey({ tenantId: seed.tenantA.id, userId: seed.managerA.id }, legacyKey);
+    const adopted = await checklistService.findRunByClientKey({ tenantId: seed.tenantA.id, userId: seed.managerA.id, permissions: ["checklist_runs:create", "checklist_runs:execute_collection_exception"] }, legacyKey);
     assert.equal(adopted?.id, legacyRun.id);
     assert.equal(adopted?.role, "generic");
     // A chave durável NÃO foi reescrita: ela é a idempotência do replay offline do app, e mutá-la para
@@ -92,7 +92,7 @@ test("[chave legada] ordem EM VOO + re-despacho e reassign → 0 execuções nov
     assert.equal(adopted?.clientRunKey, legacyKey);
     // E a chave NOVA continua sem dono — é o que prova que ninguém criou a segunda execução por baixo.
     const byNewKey = await checklistService.findRunByClientKey(
-      { tenantId: seed.tenantA.id, userId: seed.managerA.id },
+      { tenantId: seed.tenantA.id, userId: seed.managerA.id, permissions: ["checklist_runs:create", "checklist_runs:execute_collection_exception"] },
       `${legacyKey}:generic`,
     );
     assert.equal(byNewKey, null);
@@ -113,7 +113,7 @@ test("[adoção estreita] a chave legada só é adotada pela fase genérica; fas
     const wo = await createWO(baseUrl, seed, { service_details: { is_vehicle: false }, title: "OS em voo", checklistId: tpl.id });
 
     const checklistService = createMemoryChecklistService();
-    const actorContext = { tenantId: seed.tenantA.id, userId: seed.managerA.id };
+    const actorContext = { tenantId: seed.tenantA.id, userId: seed.managerA.id, permissions: ["checklist_runs:create", "checklist_runs:execute_collection_exception"] };
     const legacyKey = `dispatch:${wo.id}:${tpl.id}`;
     const legacyRun = await checklistService.createRun(actorContext, {
       checklistId: tpl.id,
@@ -167,7 +167,7 @@ test("[fase não se reescreve] carimbar fase numa execução que já tem fase n�
     const wo = await createWO(baseUrl, seed, { service_details: { is_vehicle: false }, title: "OS", checklistId: tpl.id });
 
     const checklistService = createMemoryChecklistService();
-    const actorContext = { tenantId: seed.tenantA.id, userId: seed.managerA.id };
+    const actorContext = { tenantId: seed.tenantA.id, userId: seed.managerA.id, permissions: ["checklist_runs:create", "checklist_runs:execute_collection_exception"] };
     const run = await checklistService.createRun(actorContext, {
       checklistId: tpl.id,
       clientRunKey: `dispatch:${wo.id}:${tpl.id}:collection`,
@@ -175,6 +175,7 @@ test("[fase não se reescreve] carimbar fase numa execução que já tem fase n�
       relatedEntityId: wo.id,
       role: "collection",
       answers: [],
+      collectionJustification: "Não foi possível concluir no local.",
     });
 
     assert.equal(await checklistService.stampRunRole(actorContext, run.id, "delivery"), false);

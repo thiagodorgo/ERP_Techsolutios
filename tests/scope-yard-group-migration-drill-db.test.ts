@@ -177,7 +177,7 @@ if (!connectionString) {
     assert.equal(applied.column, "uuid");
     assert.match(applied.fk ?? "", /FOREIGN KEY \(tenant_id, yard_group_id\) REFERENCES yard_groups\(tenant_id, id\)/);
     assert.match(applied.readIndex ?? "", /USING btree \(tenant_id, yard_group_id\)/);
-    assert.match(applied.uniqueIndex ?? "", /USING btree \(tenant_id, user_id, yard_group_id\).*WHERE \(\(scope_type = 'YARD_GROUP'::text\)\)/);
+    assert.match(applied.uniqueIndex ?? "", /USING btree \(tenant_id, user_id, yard_group_id\).*WHERE \(+scope_type = 'YARD_GROUP'::text\)+/);
     assert.match(applied.checkDef ?? "", /'YARD_GROUP'/);
 
     // Volta para antes da migração e semeia o passado (duas organizações, sem linha de grupo).

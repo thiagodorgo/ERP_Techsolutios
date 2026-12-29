@@ -905,7 +905,7 @@ async function withDispatch(cb: (ctx: DispatchContext) => Promise<void>): Promis
     async () => true,
   );
 
-  const actorContext = { tenantId: tenant.id, userId: manager.id };
+  const actorContext = { tenantId: tenant.id, userId: manager.id, permissions: ["checklist_runs:create"] };
 
   const ctx: DispatchContext = {
     tenantId: tenant.id,

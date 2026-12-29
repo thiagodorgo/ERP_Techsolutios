@@ -414,11 +414,10 @@ if (!adminUrl) {
     await teardownTenant(s.tenantId);
   });
 
-  test("T14e-db create×create na mesma conta: dois lançamentos serializam no row lock e ambos entram; saldo confere", async () => {
-    // Corrida de DOIS lançamentos avulsos na MESMA conta (R1/R2/R8). Cada create avulso passa
-    // `reserveAccount: true` e segura o `SELECT ... FOR UPDATE` da linha da conta no create cru
-    // (financial-entry-prisma.repository.ts:158). O 2º create fica preso NA CONTA até o 1º commitar;
-    // os dois entram e o saldo fecha (nenhum lançamento perdido, nenhuma escrita parcial).
+  test("T14e-db create×create na mesma conta: um não espera o outro na conta, ambos entram e o saldo confere", async () => {
+    // Corrida de DOIS lançamentos avulsos na MESMA conta (R1/R2/R8). A reserva da conta é `FOR SHARE`
+    // (`reserveLedgerAccounts`): quem lança só precisa que a conta não mude, então os dois chegam JUNTOS ao INSERT.
+    // Quem edita a conta (FOR UPDATE) espera, e isso é o que T14a..T14d provam. Aqui: nenhum lançamento perdido.
     const s = await seedTenant("t14e");
     const accountId = await s.account("Corrida E");
     await withGate(s.tenantId, "INSERT ON financial_entries", async (key, release) => {
@@ -427,14 +426,7 @@ if (!adminUrl) {
       const firstPid = await pidAtGate(key);
       assert.equal(await holdsAccountRow(firstPid), true, "o 1º create chega ao INSERT já com a linha da conta reservada");
       const second = captureSettled(h.entries.create(s.actor, { account_id: accountId, direction: "in", amount: 20, payment_method: "pix" }));
-      const phase = await waitForOwnBlockedOrSettled(admin, {
-        applicationName,
-        blockedBy: firstPid,
-        loser: second,
-        queryFragment: "financial_accounts",
-        label: "2º create preso na linha da conta pelo 1º create",
-      });
-      assert.match(phase, /^bloqueado: /, `o 2º create tinha de esperar a conta; veio ${phase}`);
+      await waitForOwnAdvisoryWaiters(admin, { applicationName, lockKey: key, minWaiters: 2, label: "2º create também no portão, sem esperar a conta" });
       await release();
       assert.equal((await first).status, "fulfilled");
       assert.equal((await second).status, "fulfilled");

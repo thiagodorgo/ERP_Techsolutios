@@ -15,8 +15,10 @@ process.env.LOG_LEVEL = "silent";
 
 async function montar() {
   const { ChecklistService, InMemoryChecklistRepository } = await import("../src/modules/checklists/index.js");
-  const actor = { tenantId: randomUUID(), userId: randomUUID() };
-  const service = new ChecklistService(new InMemoryChecklistRepository());
+  const actor = { tenantId: randomUUID(), userId: randomUUID(), permissions: ["checklist_runs:execute_collection_exception"] };
+  // A OS existe e está no alcance: o que se mede aqui é a fase na reabertura, não o recorte da OS (F21 tem suíte própria).
+  const workOrders = { getForMutation: async (_actor: unknown, id: string) => ({ id }), yardReadScopeFor: async () => undefined };
+  const service = new ChecklistService(new InMemoryChecklistRepository(), async () => workOrders as never);
   const template = await service.createTemplate(actor, {
     name: "Vistoria do Veículo",
     type: "towing_collection",
@@ -44,6 +46,7 @@ test("reabrir a entrega concluída gera versão com role delivery", async () => 
     relatedEntityId: randomUUID(),
     role: "delivery",
     answers: [],
+    collectionJustification: "Não foi possível concluir no local.",
   });
   await service.completeRun(actor, entrega.id, { hasDivergence: false });
 
@@ -61,13 +64,13 @@ test("reabrir a entrega concluída gera versão com role delivery", async () => 
 
 test("reabrir a coleta mantém a coleta, e a vistoria sem fase (legada) continua sem fase", async () => {
   const { service, actor, templateId } = await montar();
-  const coleta = await service.createRun(actor, { checklistId: templateId, role: "collection", answers: [] });
+  const coleta = await service.createRun(actor, { checklistId: templateId, role: "collection", answers: [], collectionJustification: "Não foi possível concluir no local." });
   await service.completeRun(actor, coleta.id, { hasDivergence: false });
   const coletaReaberta = await service.reopenRun(actor, coleta.id, { reason: "Faltou a foto da placa" });
   assert.equal(coletaReaberta.run.run.role, "collection");
 
   // Legado: a vistoria anterior à fase NÃO ganha fase inventada na reabertura (D-007).
-  const legada = await service.createRun(actor, { checklistId: templateId, answers: [] });
+  const legada = await service.createRun(actor, { checklistId: templateId, answers: [], collectionJustification: "Não foi possível concluir no local." });
   await service.completeRun(actor, legada.id, { hasDivergence: false });
   const legadaReaberta = await service.reopenRun(actor, legada.id, { reason: "Assinatura borrada" });
   assert.equal(legadaReaberta.run.run.role, undefined);

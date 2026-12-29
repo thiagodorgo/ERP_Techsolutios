@@ -19,7 +19,7 @@ export function createPrismaLegacyImportRunTarget(
   };
 }
 
-async function guardNewYardBatch(tx: Prisma.TransactionClient, tenantId: string, input: CreateLegacyImportBatchInput) {
+export async function guardNewYardBatch(tx: Prisma.TransactionClient, tenantId: string, input: CreateLegacyImportBatchInput) {
   if (!input.yardSelection) throw new Error("legacy_import_yard_selection_required");
   // Fecha a janela entre a consulta inicial e a criação de lote + lease. A trava termina no commit da criação.
   await acquireScopedTransactionLock(tx, `legacy_import_run:${tenantId}`, "exclusive");

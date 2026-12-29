@@ -97,7 +97,7 @@ test("regra parada de modelo fora de uso não volta a valer", async () => {
 
 test("a vistoria só nasce em alvo que o servidor confere, também para quem vê a organização inteira", async () => {
   const service = new ChecklistService(new InMemoryChecklistRepository());
-  const person = { tenantId: "tenant", userId: "actor", roles: ["tenant_admin" as const], permissions: [] };
+  const person = { tenantId: "tenant", userId: "actor", roles: ["tenant_admin" as const], permissions: ["checklist_runs:create"] };
   const draft = await service.createTemplate(actor, draftInput("Alvo"));
   await service.publishTemplate(actor, draft.id, draft.updatedAt, [carro]);
   const open = (target: Record<string, string>) => service.createRun(person, { checklistId: draft.id, answers: [], ...target });
