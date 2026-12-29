@@ -363,7 +363,7 @@ export function composePatioRecovery(deps: {
     const store = new PrismaOnlinePaymentStore(tx, resolved.tenantId);
     // O despacho pode ter materializado o identificador apenas no livro do método escolhido.
     const bindings = await Promise.all(intent.methods.map(method => store.read({
-      intentId: resolved.intentId, provider: "stripe", method, receiptId: "00000000-0000-0000-0000-000000000000",
+      intentId: resolved.intentId, provider: PATIO_CHARGE_PROVIDER, method, receiptId: "00000000-0000-0000-0000-000000000000",
     }, false)));
     const reading = bindings.find(binding => binding !== undefined);
     if (!reading) return null;
