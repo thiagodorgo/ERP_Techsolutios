@@ -29,7 +29,7 @@ const cashier = [...gate, "charging:cash_out"];
 const manager = [...cashier, "screen:patios.cash", "charging:cash_out_approve", "financial_entries:read", "financial_entries:update", "screen:finance.reconciliation",
   "financial_entries:reverse", "financial_entries:unreconcile", "reports:read", "reports:money:read", "financial_period:close"];
 
-async function fixture(opening = 100) {
+async function fixture(opening = 100, actorPermissions = manager) {
   // O freio de entradas por endereço vive no servidor: cada caso começa com um servidor novo, sem afrouxar o limite.
   await h.religarServidor();
   const org = await novaOrganizacao(h, "entrada", { roleKey: "tenant_admin" });
@@ -57,7 +57,7 @@ async function fixture(opening = 100) {
   async function headers(user: { email: string; password: string }) {
     return portador((await entrar(h, { tenantId: tenant, email: user.email, password: user.password })).accessToken);
   }
-  await grant(org.roleId, manager);
+  await grant(org.roleId, actorPermissions);
   const actor = await headers(org);
   const author = await h.admin.user.findUniqueOrThrow({ where: { id: org.userId }, select: { name: true } });
 
@@ -234,6 +234,22 @@ test("T-05 · o resumo mantém recebimentos e reconhece o saldo temporário", as
   assert.equal(projection.totals.confirmedOut, "50.00");
   const close = data(await f.request(`/financial-periods/${period}/close`, "POST", {}), 200);
   assert.deepEqual(close.snapshot.entries, { in: { count: 1, sumAmount: 50 }, out: { count: 1, sumAmount: 50 }, net: 0 });
+});
+
+test("T-07A-02-db: conciliação exige chave de tela e ação na sessão real", async () => {
+  const refusals = [
+    ["screen:finance.reconciliation", "screen_permission_required"],
+    ["financial_entries:update", "permission_required"],
+  ] as const;
+  for (const [missing, reason] of refusals) {
+    const f = await fixture(100, manager.filter((permission) => permission !== missing));
+    const saved = data(await f.register(), 201);
+    const before = await persisted(f);
+    error(await f.request(`/financial-entries/${saved.entry.id}/reconcile`, "PATCH", {
+      reconciled: true, expected_reconciled: false, expected_reconciled_at: null,
+    }), 403, reason);
+    assert.deepEqual(await persisted(f), before, missing);
+  }
 });
 
 test("T-06 · conciliação impede estorno sem mudar estado e desconciliação permite uma contrapartida", async () => {
