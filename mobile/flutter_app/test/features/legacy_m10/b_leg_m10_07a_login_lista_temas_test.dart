@@ -29,6 +29,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../support/location_gate_test_support.dart';
+import '../../support/mobile_access_test_support.dart';
 
 /// B-LEG-M10-07 · 07a (emenda R2: um layout, três temas) — T-07A-01..03.
 
@@ -180,6 +181,7 @@ Future<void> _pumpList(
     ],
   );
   final overrides = <Override>[
+    towMobileScreenOverride,
     bootstrapSessionProvider.overrideWith((_) async => session),
     networkStatusProvider.overrideWith(offline ? _Offline.new : _Online.new),
     workOrderLocalStoreProvider.overrideWithValue(store),

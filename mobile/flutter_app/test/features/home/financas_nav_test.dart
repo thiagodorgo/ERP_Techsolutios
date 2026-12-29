@@ -7,6 +7,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../support/mobile_access_test_support.dart';
+
 void main() {
   testWidgets('sem ProviderScope nem sessão, só Início e Perfil', (
     tester,
@@ -53,6 +55,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
+            towMobileScreenOverride,
             bootstrapSessionProvider.overrideWith((ref) async => session),
           ],
           child: MaterialApp.router(routerConfig: router),

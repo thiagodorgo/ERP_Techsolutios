@@ -40,6 +40,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../capturas/captura_helper.dart'
     show GuinchoChecklistRepository, GuinchoRemote, GuinchoRemoteApi, fixarTela;
+import '../../support/mobile_access_test_support.dart';
 
 const _tenant = 'tenant-abrirgps';
 const _user = 'user-abrirgps';
@@ -173,6 +174,7 @@ class _Mundo {
     );
     return ProviderScope(
       overrides: [
+        towMobileScreenOverride,
         bootstrapSessionProvider.overrideWith(
           (_) => Future.value(_session(_todas)),
         ),

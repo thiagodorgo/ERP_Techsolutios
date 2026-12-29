@@ -25,6 +25,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
 import '../capturas/captura_helper.dart' show loadRoboto;
+import '../support/mobile_access_test_support.dart';
 
 const _session = BootstrapSession(
   activeTenant: TenantContext(tenantId: 't1', displayName: 'Pátio Sul'),
@@ -86,6 +87,7 @@ Widget _app(
   }
   return ProviderScope(
     overrides: [
+      towMobileScreenOverride,
       bootstrapSessionProvider.overrideWith((_) async => session),
       workOrderLocalStoreProvider.overrideWithValue(ordensLocais),
       checklistLocalStoreProvider.overrideWithValue(
@@ -281,6 +283,7 @@ void main() {
       await t.pumpWidget(
         ProviderScope(
           overrides: [
+            towMobileScreenOverride,
             bootstrapSessionProvider.overrideWith((_) async => _session),
             workOrderLocalStoreProvider.overrideWithValue(
               InMemoryWorkOrderLocalStore([antiga]),

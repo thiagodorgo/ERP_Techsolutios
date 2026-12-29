@@ -32,6 +32,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../capturas/captura_helper.dart'
     show GuinchoChecklistRepository, GuinchoRemote, GuinchoRemoteApi, fixarTela;
+import '../../support/mobile_access_test_support.dart';
 
 // B-GUI-D1 — o app lê, guarda e preserva o destino, o veículo atendido e o prazo da OS (lista de OS do servidor).
 // Plano: `plano-APP-GUINCHO-emenda1.md` §5.4 + `plano-B-GUI-D1-emenda1.md` + `-emenda1.1.md` (prevalece).
@@ -229,6 +230,7 @@ Widget _detalhe(WorkOrder wo) {
   );
   return ProviderScope(
     overrides: [
+      towMobileScreenOverride,
       bootstrapSessionProvider.overrideWith((_) async => _session),
       workOrderLocalStoreProvider.overrideWithValue(store),
       syncActionStoreProvider.overrideWithValue(InMemorySyncActionStore([])),

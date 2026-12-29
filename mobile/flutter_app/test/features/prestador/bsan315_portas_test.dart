@@ -44,6 +44,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../support/mobile_access_test_support.dart';
+
 const _tenant = 'tenant-bsan315-portas';
 const _userId = 'user-bsan315-portas';
 const _woId = 'wo-bsan315-portas';
@@ -137,6 +139,7 @@ Widget _detalhe(WorkOrder wo, {bool canStatus = true}) {
   return ProviderScope(
     overrides: [
       appDatabaseProvider.overrideWithValue(_db()),
+      towMobileScreenOverride,
       bootstrapSessionProvider.overrideWith((_) async => session),
       workOrderLocalStoreProvider.overrideWithValue(store),
       syncActionStoreProvider.overrideWithValue(InMemorySyncActionStore([])),
@@ -264,6 +267,7 @@ void main() {
         ProviderScope(
           overrides: [
             appDatabaseProvider.overrideWithValue(_db()),
+            towMobileScreenOverride,
             bootstrapSessionProvider.overrideWith((_) async => session),
             prestadorRepositoryProvider.overrideWithValue(prestRepo),
             workOrderRepositoryProvider.overrideWithValue(woRepo),
@@ -388,6 +392,7 @@ class _Atendimento {
       ProviderScope(
         overrides: [
           appDatabaseProvider.overrideWithValue(_db()),
+          towMobileScreenOverride,
           bootstrapSessionProvider.overrideWith((_) async => session),
           workOrderRepositoryProvider.overrideWithValue(repo),
           checklistRepositoryProvider.overrideWithValue(checklists),

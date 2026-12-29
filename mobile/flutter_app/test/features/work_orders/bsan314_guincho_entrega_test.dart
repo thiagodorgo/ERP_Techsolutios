@@ -23,6 +23,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../support/mobile_access_test_support.dart';
+
 // B-SAN3-14 — A ENTREGA DO GUINCHO ALCANÇÁVEL NO APP (item 34): os passos
 // "Rota entrega" e "Entrega" acendem, a tela de execução mostra a coleta e a
 // entrega (opção A aprovada), a conclusão espera a entrega CONFIRMADA pelo
@@ -223,6 +225,7 @@ Widget _app(WorkOrder wo, ChecklistRepository clRepo) {
   );
   return ProviderScope(
     overrides: [
+      towMobileScreenOverride,
       bootstrapSessionProvider.overrideWith((ref) async => _session),
       workOrderRepositoryProvider.overrideWithValue(woRepo),
       checklistRepositoryProvider.overrideWithValue(clRepo),

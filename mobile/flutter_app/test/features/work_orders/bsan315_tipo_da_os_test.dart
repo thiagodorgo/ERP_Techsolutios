@@ -47,6 +47,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../support/mobile_access_test_support.dart';
+
 const _tenant = 'tenant-bsan315-tipo';
 
 // Backend falso no nível do HTTP, para o parser real da lista (`DioWorkOrderRemoteApi`); molde do
@@ -553,6 +555,7 @@ Future<void> _pumpDetalhe(WidgetTester t, WorkOrder wo) async {
       key: UniqueKey(),
       overrides: [
         appDatabaseProvider.overrideWithValue(db),
+        towMobileScreenOverride,
         bootstrapSessionProvider.overrideWith((_) async => _k2bSession),
         workOrderLocalStoreProvider.overrideWithValue(memoria),
         syncActionStoreProvider.overrideWithValue(InMemorySyncActionStore([])),
