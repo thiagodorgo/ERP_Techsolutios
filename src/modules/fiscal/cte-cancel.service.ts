@@ -31,6 +31,7 @@ export class CteCancellationService {
   }
 
   async reconcile(tenantId: string, now: Date, limit: number): Promise<{ processed: number; pending: number }> {
+    if (!this.issuer.lookupCancel) return { processed: 0, pending: 0 };
     const due = await this.repository.listDue(tenantId, now, limit);
     let processed = 0;
     let pending = 0;

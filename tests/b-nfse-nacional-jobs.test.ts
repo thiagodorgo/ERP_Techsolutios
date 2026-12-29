@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test from "node:test";
 
 import {
@@ -10,6 +11,9 @@ import { JobQueue } from "../src/infra/jobs/job.queue.js";
 import type { JobWorkerOptions } from "../src/infra/jobs/job.worker.js";
 import { JOB_NAMES, type JobEnvelope } from "../src/infra/jobs/job.types.js";
 import { RedisClient } from "../src/infra/redis/redis.client.js";
+import { InMemoryCteCancelRepository } from "../src/modules/fiscal/cte-cancel.repository.js";
+import { CteCancellationService } from "../src/modules/fiscal/cte-cancel.service.js";
+import { ClosedCTeIssuer } from "../src/modules/fiscal/cte-issuer.port.js";
 import {
   NATIONAL_NFSE_CANCEL_INTERVAL_MS,
   NATIONAL_NFSE_CANCEL_JOB_NAME,
@@ -278,3 +282,59 @@ for (const scenario of ["sucesso", "falha de enumeração", "controle sem regist
     }
   });
 }
+
+
+test("T04B-05 job de cancelamento resolve CT-e incerto sem replay HTTP", async (t) => {
+  const { options, redis } = setupCancel();
+  const tenantId = "org-fake";
+  const documentId = randomUUID();
+  const repository = new InMemoryCteCancelRepository();
+  repository.seed({
+    id: documentId,
+    tenant_id: tenantId,
+    process_id: randomUUID(),
+    yard_id: randomUUID(),
+    status: "CONFIRMED",
+    number: 7,
+    issuer_document: "00000000000000",
+    environment: "TEST",
+    access_key: "synthetic-test-access-key",
+    cancelled_at: null,
+  });
+  const calls: string[] = [];
+  const cancellation = new CteCancellationService(repository, Object.assign(new ClosedCTeIssuer(), {
+    async cancel() {
+      calls.push("send");
+      return { kind: "unknown" } as const;
+    },
+    async lookupCancel() {
+      calls.push("lookup");
+      return { kind: "accepted" } as const;
+    },
+  }));
+  const result = await cancellation.cancel({
+    tenant_id: tenantId, document_id: documentId, actor_id: randomUUID(),
+    reason: "Documento emitido em duplicidade", client_action_id: randomUUID(),
+  });
+  assert.equal(result.cancelPending, true);
+  const afterLease = new Date(Date.now() + 31_000);
+
+  const workerOptions = {
+    ...options,
+    resolveFiscalDocumentService: async () => ({
+      resolveStalledCteCancel: (id: string, _now?: Date, limit?: number) =>
+        cancellation.reconcile(id, afterLease, limit ?? 20),
+    }),
+  };
+  const { worker } = await startJobWorkerIfEnabled(workerOptions);
+  assert.ok(worker);
+  const [tick] = redis.jobs;
+  assert.ok(tick);
+  assert.equal(tick.name, NATIONAL_NFSE_CANCEL_JOB_NAME);
+  t.mock.method(options.queue, "dequeue", async () => tick);
+
+  assert.equal(await worker.processNextJob(), true);
+  assert.equal((await repository.findById(tenantId, documentId))?.status, "CANCELLED");
+  assert.deepEqual(calls, ["send", "lookup"]);
+  assert.equal(redis.jobs.filter(({ status }) => status === "queued").length, 2);
+});

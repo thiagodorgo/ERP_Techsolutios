@@ -12,6 +12,9 @@ export type NationalNfseCancelPorts = {
    * A operação unitária cuida da geração e da transição, sem repetir POST em ambiguidade.
    */
   readonly reconcileNextNationalCancel: (tenantId: string) => Promise<FiscalCancelJobResult>;
+  readonly reconcileStalledCteCancel?: (
+    tenantId: string, limit: number,
+  ) => Promise<{ processed: number; pending: number }>;
   /** Enfileira o próximo tick de NATIONAL_NFSE_CANCEL_JOB_NAME. */
   readonly scheduleNextCycle: (options: { readonly delayMs: number }) => Promise<void> | void;
 };
@@ -55,6 +58,7 @@ export async function runNationalNfseCancelCycle(
   let processed = 0;
   let pending = 0;
   let failedOrganizations = 0;
+  let failedAttempts = 0;
   let scheduled = false;
 
   try {
@@ -62,10 +66,24 @@ export async function runNationalNfseCancelCycle(
     organizations = tenantIds.length;
 
     for (const tenantId of tenantIds) {
-      if (processed + failedOrganizations >= limit) break;
+      if (processed + failedAttempts >= limit) break;
+
+      let cteFailed = false;
+      if (ports.reconcileStalledCteCancel) {
+        try {
+          const cteLimit = Math.min(20, limit - processed - failedOrganizations);
+          const cte = await ports.reconcileStalledCteCancel(tenantId, cteLimit);
+          processed += cte.processed;
+          pending += cte.pending;
+        } catch {
+          cteFailed = true;
+          failedAttempts += 1;
+          failedOrganizations += 1;
+        }
+      }
 
       try {
-        while (processed + failedOrganizations < limit) {
+        while (processed + failedAttempts < limit) {
           const { outcome } = await ports.reconcileNextNationalCancel(tenantId);
           if (outcome === "idle") break;
           processed += 1;
@@ -73,7 +91,8 @@ export async function runNationalNfseCancelCycle(
         }
       } catch {
         // A operação pode ter adquirido o lease antes de falhar, então consome uma vaga.
-        failedOrganizations += 1;
+        failedAttempts += 1;
+        if (!cteFailed) failedOrganizations += 1;
       }
     }
   } finally {
@@ -89,7 +108,7 @@ export async function runNationalNfseCancelCycle(
     processed,
     pending,
     failedOrganizations,
-    budgetExhausted: processed + failedOrganizations >= limit,
+    budgetExhausted: processed + failedAttempts >= limit,
     scheduled,
   };
 }
