@@ -44,8 +44,10 @@ final class YardReceptionApi {
         YardEntryPhotoApiEndpoints.inspection(processId),
         data: {
           'expected_draft_revision': revision,
+          // Limpeza vai como texto VAZIO: o servidor trata `null` como campo
+          // não enviado e o valor antigo continuaria.
           for (final entry in changes.entries)
-            entry.key.requestKey: entry.value,
+            entry.key.requestKey: entry.value ?? '',
         },
       ),
     );

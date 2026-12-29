@@ -76,7 +76,14 @@ void main() {
             Response(
               requestOptions: request,
               data: {
-                'data': {...view, 'draftRevision': revision},
+                'data': {
+                  ...view,
+                  // O servidor devolve o que gravou.
+                  for (final field in YardReceptionField.values)
+                    if (requests.last[field.requestKey] case final String value)
+                      field.name: value,
+                  'draftRevision': revision,
+                },
               },
             ),
           );
@@ -245,7 +252,8 @@ void main() {
     });
     expect(requests[2].data, {
       'expected_draft_revision': 'r2',
-      'observations': null,
+      // Vazio é o que o servidor entende como limpar.
+      'observations': '',
     });
   });
 

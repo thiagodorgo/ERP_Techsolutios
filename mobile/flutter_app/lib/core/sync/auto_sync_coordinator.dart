@@ -246,6 +246,13 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
             .hasPendingUpload(tenantId);
       } catch (_) {}
     }
+    if (!pending && ref.mounted) {
+      try {
+        final reception = ref.read(yardReceptionStoreProvider);
+        pending =
+            reception?.tenantId == tenantId && await reception!.hasPending();
+      } catch (_) {}
+    }
     if (!pending && positions && ref.mounted) {
       final userId = ref.read(currentSyncUserIdProvider);
       if (userId == null) return;

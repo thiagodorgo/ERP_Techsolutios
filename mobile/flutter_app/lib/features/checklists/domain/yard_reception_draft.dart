@@ -61,6 +61,19 @@ final class YardReceptionDraft {
       if (entry.value != fields[entry.key]) entry.key: entry.value,
   };
 
+  /// A resposta mostra cada valor enviado? Sem isso o rascunho não sai da fila.
+  bool applied(Map<YardReceptionField, String?> changes) =>
+      changes.entries.every((entry) {
+        final sent = entry.value?.trim() ?? '';
+        final saved = fields[entry.key]?.trim() ?? '';
+        if (entry.key == YardReceptionField.odometerKm) {
+          final a = double.tryParse(sent.replaceAll(',', '.'));
+          final b = double.tryParse(saved);
+          if (a != null && b != null) return (a - b).abs() < 0.05;
+        }
+        return sent == saved;
+      });
+
   final String processId;
   final String revision;
   final Map<YardReceptionField, String?> fields;

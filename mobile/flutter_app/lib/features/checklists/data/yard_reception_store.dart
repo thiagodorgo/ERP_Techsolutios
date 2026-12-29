@@ -72,6 +72,19 @@ final class YardReceptionStore {
     return _isCurrentSession() ? rows.map(_parse).toList() : [];
   }
 
+  /// Há rascunho desta sessão esperando envio?
+  Future<bool> hasPending() async {
+    if (!_isCurrentSession()) return false;
+    final row = await _db
+        .customSelect(
+          'SELECT 1 FROM yard_reception_drafts '
+          'WHERE tenant_id = ? AND user_id = ? LIMIT 1',
+          variables: [Variable(tenantId), Variable(userId)],
+        )
+        .getSingleOrNull();
+    return row != null;
+  }
+
   /// A tela chama após comparar o rascunho e confirmar a revisão relida.
   Future<void> reconcile(String previousRevision, YardReceptionDraft current) {
     if (!_isCurrentSession()) throw StateError('A sessão mudou.');
@@ -118,6 +131,11 @@ final class YardReceptionStore {
             draft.changes,
           );
           if (!_isCurrentSession()) return;
+          // Resposta 200 que não mostra o que foi enviado: o rascunho fica.
+          if (!saved.applied(draft.changes)) {
+            blockedProcesses.add(draft.processId);
+            continue;
+          }
           await _db.transaction(() async {
             if (!_isCurrentSession()) return;
             final removed = await _db.customUpdate(
