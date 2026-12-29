@@ -719,6 +719,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/fiscal/documents/:id/print": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/fiscal/documents/report": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/fiscal/process-summaries": {
   "classe": "LEITURA",
   "n": 1
@@ -3876,6 +3884,10 @@
   "n": 1
  },
  "ROTA PUT /api/v1/commissions/rates/payees/:userId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA PUT /api/v1/financial-accounts/:financialAccountId/yards": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
