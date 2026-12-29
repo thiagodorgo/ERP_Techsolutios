@@ -315,10 +315,22 @@ test("sessão ausente ou credencial suspensa: 401 igual, e a trilha do portal n�
   const rows = w.accessLog.readForTests();
   assert.deepEqual(rows.map((row) => [row.action, row.outcome]), [
     ["REMOVAL_ARRIVAL_CONFIRMED", "AUTHORIZED"],
-    ["QUEUE_LISTED", "SESSION_INVALID"], ["QUEUE_LISTED", "SESSION_INVALID"],
+    ["REMOVAL_CALLS_LISTED", "SESSION_INVALID"], ["REMOVAL_CALLS_LISTED", "SESSION_INVALID"],
     ["REMOVAL_ARRIVAL_CONFIRMED", "SESSION_INVALID"], ["REMOVAL_ARRIVAL_CONFIRMED", "SESSION_INVALID"],
   ]);
   for (const secret of ["AAA1A11", unitId, author.id, created.requestId]) assert.ok(!JSON.stringify(rows).includes(secret));
+}));
+
+test("T-02A-17 lista de chamados registra a ação própria, sem identificador de processo", () => withWorld(async (w) => {
+  const unitId = await w.unit();
+  const actor = await w.credential(unitId);
+  const created = await w.call(actor.id, unitId, "AAA1A11");
+  assert.equal((await w.list(actor.session)).status, 200);
+  const rows = w.accessLog.readForTests();
+  assert.deepEqual(rows.map(({ action, outcome, processId }) => ({ action, outcome, processId })), [
+    { action: "REMOVAL_CALLS_LISTED", outcome: "AUTHORIZED", processId: undefined },
+  ]);
+  assert.ok(!JSON.stringify(rows).includes(created.requestId));
 }));
 
 test("J1-01 / CA-02-06 falha no registro de acesso reverte a confirmação; reenvio grava uma vez", () => withWorld(async (w) => {

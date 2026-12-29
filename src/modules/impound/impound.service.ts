@@ -2693,6 +2693,7 @@ export class ImpoundService {
     actor: ImpoundActorContext,
     processId: string,
     presentationId: string,
+    includeInvalidated = false,
   ): Promise<readonly InspectionPhoto[]> {
     const process = await this.get(actor, processId);
     const inspection = await this.repository.findInspectionByProcess(actor.tenantId, process.id);
@@ -2703,20 +2704,21 @@ export class ImpoundService {
     if (!this.repairPresentations || !await this.repairPresentations.findById(actor.tenantId, process.id, parsedPresentationId)) {
       throw new ImpoundError(404, "IMPOUND_REPAIR_PRESENTATION_NOT_FOUND", "repair_presentation_not_found", "Repair presentation was not found.");
     }
-    return this.repository.listRepairPhotos(actor.tenantId, inspection.id, parsedPresentationId);
+    return this.repository.listRepairPhotos(actor.tenantId, inspection.id, parsedPresentationId, includeInvalidated);
   }
 
   async getInspectionPhotoDownload(
     actor: ImpoundActorContext,
     processId: string,
     attachmentId: string,
+    includeInvalidated = true,
   ): Promise<AttachmentDownload> {
     const process = await this.get(actor, processId);
     const attachment = await this.repository.getInspectionPhotoAttachment(
       actor.tenantId,
       process.id,
       parseRequiredUuid(attachmentId, "attachmentId"),
-      true, // Console autenticado: inclui a prova invalidada do histórico. Portal mantém stored-only.
+      includeInvalidated, // O console inclui a prova histórica; o portal pede apenas fotos válidas.
     );
     if (!attachment) {
       throw new ImpoundError(404, "IMPOUND_PHOTO_NOT_FOUND", "photo_not_found", "Inspection photo was not found.");

@@ -10,12 +10,18 @@ const migrations = new URL("../prisma/migrations/", import.meta.url);
 const sql = readFileSync(new URL("20270110135500_leg_m10_02a_authority_arrival_confirmation/migration.sql", migrations), "utf8");
 const previousActions = readFileSync(new URL("20270108085700_m03_07_owner_payment_actions/migration.sql", migrations), "utf8")
   .match(/ADD CONSTRAINT "portal_access_logs_action_chk" CHECK [^;]+;/)?.[0];
+const listActionSql = readFileSync(new URL("20270110141001_leg_m10_02a_removal_calls_listed/migration.sql", migrations), "utf8");
 const databaseUrl = process.env.DATABASE_URL;
 
 const PAIR = "CHECK (((authority_arrival_confirmed_at IS NULL) = (authority_arrival_confirmed_by IS NULL)))";
 const CONFIRMER = "FOREIGN KEY (tenant_id, authority_arrival_confirmed_by) REFERENCES authority_credentials(tenant_id, id) ON UPDATE CASCADE ON DELETE RESTRICT";
 const ACTIONS = `CHECK ((action = ANY (ARRAY[${PORTAL_ACTIONS.map((action) => `'${action}'::text`).join(", ")}])))`;
 const NAMES = ["authority_removal_requests_arrival_confirmation_pair_chk", "authority_removal_requests_arrival_confirmer_fk", "portal_access_logs_action_chk"];
+
+test("T-02A-18 CHECK dos chamados mantém todas as ações, em transação", () => {
+  assert.deepEqual(listActionSql.match(/^(?:BEGIN|COMMIT);$/gm), ["BEGIN;", "COMMIT;"]);
+  assert.deepEqual(listActionSql.match(/'[A-Z_]+'/g)?.map((value) => value.slice(1, -1)), PORTAL_ACTIONS);
+});
 
 test("T-02A-12/13 a migração entra inteira ou não entra, preserva os pedidos antigos e fecha o par e a organização",
   { skip: !databaseUrl }, async () => {
@@ -74,6 +80,22 @@ test("T-02A-12/13 a migração entra inteira ou não entra, preserva os pedidos 
       await write(now, credential);
       await assert.rejects(db.query("DELETE FROM pg_temp.authority_credentials WHERE id = $1", [credential]), { code: "23503" });
       await db.query("INSERT INTO pg_temp.portal_access_logs VALUES ('REMOVAL_ARRIVAL_CONFIRMED')");
+      await assert.rejects(db.query("INSERT INTO pg_temp.portal_access_logs VALUES ('ACAO_DESCONHECIDA')"), { code: "23514", constraint: NAMES[2] });
+
+      const priorCheck = (await constraints("temp")).find((row) => row.name === NAMES[2]);
+      await assert.rejects(db.query("INSERT INTO pg_temp.portal_access_logs VALUES ('REMOVAL_CALLS_LISTED')"), { code: "23514", constraint: NAMES[2] });
+      await db.query(listActionSql.slice(0, listActionSql.lastIndexOf("COMMIT;")));
+      await assert.rejects(db.query("SELECT 1 / 0"), { code: "22012" });
+      await db.query("ROLLBACK");
+      assert.deepEqual((await constraints("temp")).find((row) => row.name === NAMES[2]), priorCheck);
+      await db.query(listActionSql);
+      assert.deepEqual((await constraints("temp")).find((row) => row.name === NAMES[2]), {
+        name: NAMES[2], definition: ACTIONS, validated: true,
+      });
+      await db.query("INSERT INTO pg_temp.portal_access_logs VALUES ('REMOVAL_CALLS_LISTED')");
+      assert.deepEqual((await db.query("SELECT action FROM pg_temp.portal_access_logs ORDER BY action")).rows, [
+        { action: "REMOVAL_ARRIVAL_CONFIRMED" }, { action: "REMOVAL_CALLS_LISTED" },
+      ]);
       await assert.rejects(db.query("INSERT INTO pg_temp.portal_access_logs VALUES ('ACAO_DESCONHECIDA')"), { code: "23514", constraint: NAMES[2] });
 
       // Controle do predicado (M8): com OR no lugar de "=", a meia dupla passaria.

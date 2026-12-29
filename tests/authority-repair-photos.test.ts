@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import type { AddressInfo } from "node:net";
 import { Readable } from "node:stream";
 import test from "node:test";
 import { presentationAct } from "./helpers/presentation-proof.js";
@@ -8,8 +9,9 @@ process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
 
 import { configureAttachmentScannerForTests, resetAttachmentScannerForTests } from "../src/modules/attachments/attachment.storage.js";
-import type { Request } from "express";
+import express, { type Request } from "express";
 
+import { createAuthorityPortalRouter } from "../src/modules/authority/authority-portal.routes.js";
 import { AuthorityRepairPhotoController } from "../src/modules/authority/authority-repair-photo.controller.js";
 import { AuthorityRepairPhotoService } from "../src/modules/authority/authority-repair-photo.service.js";
 import { FakeEvidenceScanner } from "../src/modules/evidence/evidence-storage.js";
@@ -70,7 +72,7 @@ async function setup() {
     minLatencyMs: 0,
   });
   return {
-    service, process, presentation, accessLog, presentations, tenantId,
+    service, process, presentation, accessLog, presentations, tenantId, impound,
     session: await signAuthoritySession({ credentialId }, { secret: sessionSecret }),
     otherSession: await signAuthoritySession({ credentialId: otherCredentialId }, { secret: sessionSecret }),
   };
@@ -104,6 +106,60 @@ test("autoridade só envia e lista fotos na reapresentação que originou", asyn
     authorization: `Bearer ${session}`, processId: process.id, presentationId: presentation.id,
     opaqueRef: "0".repeat(64), ip: "127.0.0.1",
   })).kind, "not_found");
+});
+
+test("T-RAP-PORTAL-01: GET mostra o motivo após invalidar a foto aceita; a galeria e o download usam só fotos válidas", async () => {
+  const { service, impound, tenantId, process, presentation, session } = await setup();
+  const locationNotice = { evaluateLocationNoticeGate: async () => "pass" as const };
+  const router = createAuthorityPortalRouter(
+    async () => locationNotice as never,
+    undefined, undefined, undefined,
+    async () => service,
+  );
+  const app = express().use("/portal/v1/authority", router);
+  const server = app.listen(0, "127.0.0.1");
+  try {
+    await new Promise<void>((resolve, reject) => server.once("listening", resolve).once("error", reject));
+    const { port } = server.address() as AddressInfo;
+    const url = `http://127.0.0.1:${port}/portal/v1/authority/presentations/${process.id}/${presentation.id}/repair-photos`;
+    const headers = { Authorization: `Bearer ${session}` };
+    const upload = () => {
+      const body = new FormData();
+      body.set("position", "PHOTO_01");
+      body.set("file", new Blob([new Uint8Array(JPEG_BYTES)], { type: "image/jpeg" }), "reparo.jpg");
+      return fetch(url, { method: "POST", headers, body });
+    };
+    const accepted = await upload();
+    assert.equal(accepted.status, 201);
+    const acceptedItem = (await accepted.json()).data;
+    const listedBefore = await fetch(url, { headers });
+    assert.equal(listedBefore.status, 200);
+    assert.deepEqual(await listedBefore.json(), { data: [acceptedItem], invalidatedPhotos: [] });
+
+    const actor = { tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["impound:read", "impound:inspect"] } as const;
+    const [photo] = await impound.listRepairPhotos(actor, process.id, presentation.id);
+    const reason = "A foto não mostra o reparo realizado";
+    const invalidated = await impound.invalidateInspectionPhoto(actor, process.id, photo.id, { reason });
+    const replacement = await upload();
+    assert.equal(replacement.status, 201);
+
+    const listedAfter = await fetch(url, { headers });
+    assert.equal(listedAfter.status, 200);
+    assert.deepEqual(await listedAfter.json(), {
+      data: [(await replacement.json()).data],
+      invalidatedPhotos: [{
+        ...acceptedItem,
+        status: "invalidated",
+        invalidatedAt: invalidated.invalidatedAt?.toISOString(),
+        reason,
+      }],
+    });
+    const download = await fetch(`${url}/${acceptedItem.opaqueRef}`, { headers });
+    assert.equal(download.status, 404);
+    await download.text();
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
 });
 
 test("autoridade recusa PDF de reparo sem criar referência pública", async () => {
