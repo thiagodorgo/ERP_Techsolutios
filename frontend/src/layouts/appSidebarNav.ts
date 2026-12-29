@@ -116,6 +116,9 @@ const REMOCOES_GUARDA: NavItem = { label: "Remoções e guarda", path: "/relator
 const ESTOQUE_CUSTODIA: NavItem = { label: "Estoque em custódia", path: STOCK_CUSTODY_NAVIGATION.path, icon: CarFront };
 const FATURAMENTO: NavItem = { label: "Faturamento", path: BILLING_REPORT_NAVIGATION.path, icon: ReceiptText };
 const EDITAL_NOTIFICACAO: NavItem = { label: "Edital de notificação", path: NOTICE_EDICT_NAVIGATION.path, icon: ScrollText };
+// B-LEG-M13 — contas a receber e a pagar e prestação mensal: as duas leituras (relatórios e dinheiro), como o servidor exige.
+const CONTAS_RELATORIO: NavItem = { label: "Contas a receber e a pagar", path: "/relatorios/financeiro", icon: Wallet };
+const PRESTACAO_MENSAL: NavItem = { label: "Prestação mensal", path: "/relatorios/autoridade-mensal", icon: ScrollText };
 const TIPOS_VEICULO: NavItem = { label: "Tipos de Veículo", path: "/cadastros/tipos-veiculo", icon: Car };
 const PONTOS_INTERESSE: NavItem = { label: "Pontos de Interesse", path: "/cadastros/pontos-interesse", icon: MapPin };
 const CIDADES: NavItem = { label: "Cidades", path: "/cadastros/cidades", icon: MapPin };
@@ -231,7 +234,7 @@ const G_TELEMETRIA: NavGroup = {
 // Ω5P PR-04 — grupo PÁTIOS (admin/gestor completo; dispatcher/campo tem os 3 reads → vê a leitura; ações
 // Novo/Editar são gated por :create/:update na tela). finance/support não têm as permissões → o esconde-fino oculta.
 const G_PATIOS: NavGroup = { label: "PÁTIOS", items: [PAINEL_PATIOS, PATIOS, PEDIDOS_AUTORIDADES, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, CAIXA_PATIO, OUTROS_DESTINOS, ORDENS_JUDICIAIS, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, ORGAOS_UNIDADES, TABELA_VALORES_PATIO] };
-const G_RELATORIOS: NavGroup = { label: "RELATÓRIOS", items: [ENTRADAS_SAIDAS, REMOCOES_GUARDA, ESTOQUE_CUSTODIA, FATURAMENTO, EDITAL_NOTIFICACAO] };
+const G_RELATORIOS: NavGroup = { label: "RELATÓRIOS", items: [ENTRADAS_SAIDAS, REMOCOES_GUARDA, ESTOQUE_CUSTODIA, FATURAMENTO, CONTAS_RELATORIO, PRESTACAO_MENSAL, EDITAL_NOTIFICACAO] };
 
 // B-USERS-ACESSO-POR-MODULO (V4) — mapa módulo → itens do menu. Os módulos são os grupos do §2.1 do plano;
 // um módulo concedido a um usuário insere os itens correspondentes na sidebar (via buildSidebarNav).
@@ -288,7 +291,7 @@ export const NAV_BY_ROLE: Record<RoleKind, readonly NavGroup[]> = {
     // levava ao 403. O backend é a autoridade; esta camada só molda o menu.
     { label: "OPERAÇÃO", items: [OS, ORCAMENTOS, APROVACOES, CHECKLISTS] },
     { label: "FROTA", items: [ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS, EXTRATO_PROFISSIONAL] },
-    { label: "GESTÃO", items: [PESSOAS, CLIENTES, SERVICOS, CLASSIFICACOES_FINANCEIRAS, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, ESTOQUE_CUSTODIA, FATURAMENTO] },
+    { label: "GESTÃO", items: [PESSOAS, CLIENTES, SERVICOS, CLASSIFICACOES_FINANCEIRAS, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, ESTOQUE_CUSTODIA, FATURAMENTO, CONTAS_RELATORIO, PRESTACAO_MENSAL] },
     { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES, MODELOS_CHECKLIST, CONFIGURACAO_FISCAL, MINHA_ASSINATURA] },
   ],
   // B-SAN3-04a (item 38, P-026) — Estoque (inventory): menu PRÓPRIO. Antes o papel não tinha rótulo, caía em "gestor"
@@ -396,6 +399,8 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/administrator/settings/finance/fiscal",
   "/administrator/subscription",
   "/legacy-archive",
+  "/relatorios/financeiro",
+  "/relatorios/autoridade-mensal",
 ]);
 
 // Resolve o RoleKind a partir dos rótulos de papel (UserRole) da sessão. Coarse por
@@ -511,6 +516,11 @@ export function canAccessGuincheiros(permissions: readonly string[]): boolean {
   return permissions.includes("tow_drivers:read");
 }
 
+/** Contas e prestação mensal: relatórios e dinheiro, as duas. */
+export function canAccessMoneyReports(permissions: readonly string[]): boolean {
+  return ["reports:read", "reports:money:read"].every((permission) => permissions.includes(permission));
+}
+
 /** F19 — predicado único da Configuração fiscal: a mesma chave da rota e do servidor, nunca a dos parâmetros gerais. */
 export function canAccessFiscalConfiguration(permissions: readonly string[]): boolean {
   return permissions.includes("fiscal_config:manage");
@@ -611,6 +621,10 @@ export function computeHiddenNavPaths(
   }
   if (permissions && !canAccessGuincheiros(permissions)) {
     hidden.add(GUINCHEIROS.path);
+  }
+  if (permissions && !canAccessMoneyReports(permissions)) {
+    hidden.add(CONTAS_RELATORIO.path);
+    hidden.add(PRESTACAO_MENSAL.path);
   }
   if (permissions && !canAccessFiscalConfiguration(permissions)) {
     hidden.add(CONFIGURACAO_FISCAL.path);
