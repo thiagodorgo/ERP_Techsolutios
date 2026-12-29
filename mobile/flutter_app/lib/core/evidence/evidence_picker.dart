@@ -32,6 +32,9 @@ class EvidenceTooLargeException implements Exception {
   const EvidenceTooLargeException();
 }
 
+/// O aviso mostrado quando a foto passa do limite.
+const kEvidenceTooLargeMessage = 'Use foto JPG ou PNG de até 10 MB';
+
 abstract class EvidencePickerService {
   Future<EvidencePickerResult?> pickImage(EvidenceCaptureSource source);
 }
@@ -60,8 +63,9 @@ class ImagePickerEvidenceService implements EvidencePickerService {
     if (file == null) return null;
 
     final bytes = await file.readAsBytes();
-    if (bytes.isEmpty || bytes.length > evidenceMaxFileSizeBytes) {
-      return null;
+    if (bytes.isEmpty) return null;
+    if (bytes.length > evidenceMaxFileSizeBytes) {
+      throw const EvidenceTooLargeException();
     }
     final name = file.name.isNotEmpty
         ? file.name

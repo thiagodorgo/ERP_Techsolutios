@@ -51,6 +51,12 @@ class _ExpenseItemReceiptsScreenState
             sha256: result.sha256,
           );
       if (mounted) setState(() {});
+    } on EvidenceTooLargeException {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text(kEvidenceTooLargeMessage)));
+      }
     } finally {
       if (mounted) setState(() => _adding = false);
     }
