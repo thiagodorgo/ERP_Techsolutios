@@ -46,6 +46,35 @@ if (!connectionString) {
     );
   });
 
+  test("F13 parcelas · conta prevista é obrigatória e uma recusa não reserva a chave", async () => {
+    const { createMemoryFinancialTitleService } = await import("../src/modules/financial-titles/financial-title.service.js");
+    const { seedMemoryTitleAccount } = await import("./financial-title-account-fixture.js");
+    const service = createMemoryFinancialTitleService();
+    const actor = {
+      tenantId: randomUUID(),
+      userId: randomUUID(),
+      roles: ["finance"],
+      permissions: ["financial_receivables:create"],
+    };
+    const body = {
+      ...title,
+      client_action_id: randomUUID(),
+      total_amount: title.amount,
+      installments: [{ due_date: title.due_date, amount: title.amount }],
+    };
+    await assert.rejects(() => service.createInstallments(actor, body), { statusCode: 422, ...accountMissing });
+
+    const accountId = await seedMemoryTitleAccount(actor.tenantId);
+    const valid = { ...body, account_id: accountId };
+    const created = await service.createInstallments(actor, valid);
+    assert.equal(created.replayed, false);
+    assert.deepEqual(created.titles.map((item) => item.accountId), [accountId]);
+    const replay = await service.createInstallments(actor, valid);
+    assert.equal(replay.replayed, true);
+    assert.equal(replay.launch.id, created.launch.id);
+    assert.deepEqual(replay.titles.map((item) => item.id), created.titles.map((item) => item.id));
+  });
+
   test("F13 avulso · contrato HTTP com PostgreSQL", { skip: "Requer DATABASE_URL e migrações." });
 } else {
   process.env.CORE_SAAS_PERSISTENCE = "prisma";
@@ -168,20 +197,30 @@ if (!connectionString) {
         assert.deepEqual(await counts(), before);
       });
 
-      await t.test("parcela única pode nascer sem conta e o avulso repete o lançamento", async () => {
+      await t.test("parcelamento sem conta não grava e conta válida preserva replay no avulso", async () => {
+        const account = await withTenantRls(db, tenant.id, (tx) =>
+          tx.financialAccount.create({ data: { ...where, name: "Caixa de parcelas", kind: "cash" } }),
+        );
         const request = { ...title, client_action_id: randomUUID() };
-        const installment = await post({
+        const installments = {
           ...request, total_amount: title.amount, installments: [{ due_date: title.due_date, amount: title.amount }],
-        }, "/installments");
+        };
+        const initial = await counts();
+        const denied = await post(installments, "/installments");
+        assert.equal(denied.status, 422, JSON.stringify(denied.body));
+        assert.deepEqual(denied.body.error, { ...accountMissing, message: 'O cadastro exige o campo "account_id".' });
+        assert.deepEqual(await counts(), initial);
+
+        const installment = await post({ ...installments, account_id: account.id }, "/installments");
         assert.equal(installment.status, 201, JSON.stringify(installment.body));
         const created = installment.body.data?.titles?.[0];
         assert.ok(created);
-        assert.equal(created.accountId, null);
+        assert.equal(created.accountId, account.id);
 
         const before = await counts();
-        const repeat = await post(request);
+        const repeat = await post({ ...request, account_id: account.id });
         assert.equal(repeat.status, 200, JSON.stringify(repeat.body));
-        assert.deepEqual([repeat.body.data?.id, repeat.body.data?.accountId], [created.id, null]);
+        assert.deepEqual([repeat.body.data?.id, repeat.body.data?.accountId], [created.id, account.id]);
         assert.deepEqual(await counts(), before);
       });
 

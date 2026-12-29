@@ -499,6 +499,7 @@ export class FinancialTitleService {
         assertReplayVisible((await ctx.lockActorYardScope(actor.userId)) ?? scope, titles);
         return { launch: winner, titles, replayed: true };
       }
+      assertTitleAccountRequired(prepared.baseInput.accountId);
       const party = await this.resolveLaunchParty(ctx, actor, prepared);
       const titles: FinancialTitle[] = [];
       for (const grade of prepared.grades) {

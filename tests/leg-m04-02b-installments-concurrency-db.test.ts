@@ -69,6 +69,7 @@ if (!connectionString) {
       await assertApplicationNamePropagated(h.client, applicationName);
       const key = randomUUID();
       const body = {
+        account_id: s.accountId,
         direction: "receivable",
         party_type: "customer",
         party_name: "Cliente barreira",
@@ -187,6 +188,7 @@ if (!connectionString) {
     await withHarness("b8b", async (h, s) => {
       const key = randomUUID();
       const common = {
+        account_id: s.accountId,
         direction: "receivable",
         party_type: "customer",
         party_name: "Cliente padrao",
@@ -222,6 +224,7 @@ if (!connectionString) {
       assert.match(period, /^\d{4}-\d{2}$/, "a competência deriva da data de emissão");
       const lockKey = `${s.tenantId}:${period}`;
       const body = {
+        account_id: s.accountId,
         direction: "receivable",
         party_type: "customer",
         party_name: "Cliente fechamento",
@@ -388,9 +391,13 @@ async function seedTenant(h: Harness, tag: string) {
     tx.user.create({ data: { tenant_id: tenant.id, name: "Financeiro 02b", email: `m0402b-${mark}@example.com` } }),
   );
   await concederOrganizacao(h.client, tenant.id, user.id); // B-SEG-FINANCEIRO-PATIO: título sem pátio só para quem vê a organização
+  const account = await h.withTenantRls(h.client, tenant.id, (tx: any) =>
+    tx.financialAccount.create({ data: { tenant_id: tenant.id, name: "Conta prevista", kind: "cash" } }),
+  );
   return {
     tenantId: tenant.id,
     userId: user.id,
+    accountId: account.id,
     mark,
     actor: { tenantId: tenant.id, userId: user.id, roles: [] as string[], permissions: [...PERMISSIONS] },
   };
@@ -415,6 +422,7 @@ async function teardown(h: Harness) {
       await h.client.$executeRawUnsafe("delete from financial_period_closes where tenant_id=$1::uuid", tenantId);
       await h.client.$executeRawUnsafe("delete from customers where tenant_id=$1::uuid", tenantId);
       await h.client.$executeRawUnsafe("delete from suppliers where tenant_id=$1::uuid", tenantId);
+      await h.client.$executeRawUnsafe("delete from financial_accounts where tenant_id=$1::uuid", tenantId);
       await limparMontagem(h.client, tenantId);
       await h.client.$executeRawUnsafe("delete from users where tenant_id=$1::uuid", tenantId);
       await h.client.$executeRawUnsafe("delete from tenants where id=$1::uuid", tenantId);
