@@ -534,12 +534,11 @@ export class PrismaFinancialStatementReader implements FinancialStatementReader 
 export class RlsPrismaFinancialStatementReader implements FinancialStatementReader {
   constructor(private readonly prismaClient: PrismaClient) {}
 
-  listStatement(input: FinancialStatementInput, openingBalanceCents: number): Promise<FinancialStatementPage> {
+  listStatement(input: FinancialStatementInput, _openingBalanceCents: number): Promise<FinancialStatementPage> {
     return this.prismaClient.$transaction(
       async (tx) => {
         await setTenantRlsContext(tx, input.tenantId);
         const reader = new PrismaFinancialStatementReader(tx);
-        if (!input.print) return reader.listStatement(input, openingBalanceCents);
         const snapshotAccount = await new PrismaAccountReader(tx).findAccount(input.tenantId, input.accountId);
         if (!snapshotAccount) throw accountNotFoundError();
         const page = await reader.listStatement(input, Math.round(snapshotAccount.openingBalance * 100));
