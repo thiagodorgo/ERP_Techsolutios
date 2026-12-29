@@ -387,7 +387,10 @@ if (!connectionString) {
       const paginaNegada = other === "receivable" ? "/finance?aba=rec" : "/finance?aba=pag";
       const agora = new Date();
       const dataCivil = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo" }).format(agora);
-      const conta = m.a.conta;
+      const { id: conta } = await m.h.admin.financialAccount.create({
+        data: { tenant_id: m.org, name: `Conta da prova ${direction}` },
+      });
+      await m.h.admin.financialAccountYard.create({ data: { tenant_id: m.org, account_id: conta, yard_id: m.a.patio } });
       const corpo = (lado: typeof direction) => ({
         direction: lado, party_type: lado === "payable" ? "supplier" : "customer", party_name: "Pessoa da prova",
         account_id: conta, amount: 20, issue_date: dataCivil, due_date: dataCivil,
@@ -421,7 +424,7 @@ if (!connectionString) {
       assert.equal(await m.h.admin.financialTitle.count({ where: { tenant_id: m.org } }), titulosAntes);
       const outroDepois = await m.h.admin.financialTitle.findUniqueOrThrow({ where: { id: outroId } });
       assert.equal(Number(outroDepois.paid_amount), 0);
-      assert.equal(await m.h.admin.financialEntry.count({ where: { tenant_id: m.org, financial_title_id: outroId } }), 0);
+      assert.equal(await m.h.admin.financialEntry.count({ where: { tenant_id: m.org, title_id: outroId } }), 0);
     });
   }
 
