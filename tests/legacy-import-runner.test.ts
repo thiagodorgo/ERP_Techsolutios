@@ -92,7 +92,10 @@ test("M02 D9: lote de vistorias com repositório sem projetor não fecha nem gra
 
 test("M02-M14: carga autenticada encaminha seis tabelas e a copia privada; replay mantem a particao", async () => {
   const input = syntheticInput();
-  const tables = LEGACY_M02_TABLE_SPECS.map(({ name, keyColumn }) => ({ name, rows: [{ [keyColumn]: "125" }] }));
+  const tables = LEGACY_M02_TABLE_SPECS.map(({ name, keyColumn, columns }) => ({
+    name,
+    rows: [Object.fromEntries(columns.map((column) => [column, column === keyColumn ? "125" : null]))],
+  }));
   const manifest = syntheticManifest(tables);
   const actor = { tenantId, userId: randomUUID(), roles: ["tenant_admin"], permissions: ["legacy_import:run"] } as never;
   const snapshots: ProjectLegacyM02InspectionsInput[] = [];
