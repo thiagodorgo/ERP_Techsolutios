@@ -11,7 +11,13 @@ import {
 import { requirePermission } from "../src/modules/core-saas/middleware/rbac.middleware.js";
 import { PERMISSION_CATALOG, ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
 import { FLEET_SCREEN_PERMISSION_KEYS } from "../src/modules/core-saas/permissions/legacy-access.catalog.js";
+import { getMenuForCurrentUser } from "../src/modules/navigation/navigation.service.js";
 import { NAVIGATION_REGISTRY } from "../src/modules/navigation/navigation.registry.js";
+
+const MONEY_REPORTS = [
+  ["screen:reports.financialTitles", "/relatorios/financeiro"],
+  ["screen:reports.monthlyAuthority", "/relatorios/autoridade-mensal"],
+] as const;
 
 const PUBLIC_OR_REDIRECT_ROUTES = new Set([
   "/login",
@@ -49,6 +55,7 @@ test("A-03: todas as telas atuais têm chave estável no catálogo versionado", 
     TENANT_SCREEN_PERMISSION_KEYS.filter(
       (permission) => !(FLEET_SCREEN_PERMISSION_KEYS as readonly string[]).includes(permission) && permission !== "screen:reports.stock"
         && permission !== "screen:reports.billing"
+        && !MONEY_REPORTS.some(([screen]) => screen === permission)
         && permission !== "screen:reports.noticeEdict"
         && permission !== "screen:finance.payouts"
         && permission !== "screen:patios.cash",
@@ -188,4 +195,27 @@ test("T-16 (B-LEG-M01-01c): Outros destinos e Ordens judiciais implementadas, co
     assert.equal(screen.permission, `screen:${item.id}`);
   }
   assert.match(SCREEN_ACCESS_CATALOG_VERSION, /^\d{4}-\d{2}-\d{2}\.m01-01$/);
+});
+
+test("A-03 · relatórios financeiros preservam o acesso por papel e módulo", () => {
+  const actionKeys = ["reports:read", "reports:money:read"];
+  for (const [role, permissions] of Object.entries(ROLE_PERMISSIONS)) {
+    const keys: readonly string[] = permissions;
+    const hadAccess = actionKeys.every((key) => keys.includes(key));
+    for (const [screen, path] of MONEY_REPORTS) {
+      assert.equal(keys.includes(screen), hadAccess, `${role}: concessão de ${screen}`);
+      for (const enabledModules of [[], ["finance"]]) {
+        const menu = getMenuForCurrentUser({
+          tenantId: "11111111-1111-1111-1111-111111111111",
+          roles: [role], permissions: keys, enabledModules,
+        });
+        assert.equal(menu.some((item) => item.path === path), hadAccess && enabledModules.includes("finance"),
+          `${role}: ${path} com módulos ${enabledModules.join(",")}`);
+      }
+      assert.equal(getMenuForCurrentUser({
+        tenantId: "11111111-1111-1111-1111-111111111111", roles: [role],
+        permissions: [screen, "reports:money:read"], enabledModules: ["finance"],
+      }).some((item) => item.path === path), false, `${screen} não substitui reports:read`);
+    }
+  }
 });

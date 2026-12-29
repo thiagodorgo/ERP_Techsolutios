@@ -12,6 +12,8 @@ const SCREEN_REPORTS_PROCESS_MOVEMENTS = "screen:reports.processMovements" as co
 const SCREEN_REPORTS_REMOVALS = "screen:reports.removals" as const;
 const SCREEN_REPORTS_STOCK = "screen:reports.stock" as const;
 const SCREEN_REPORTS_BILLING = "screen:reports.billing" as const;
+const MONEY_REPORT_SCREEN_KEYS = ["screen:reports.financialTitles", "screen:reports.monthlyAuthority"] as const;
+const MONEY_REPORT_ACTION_KEYS = ["reports:read", "reports:money:read"] as const;
 const SCREEN_REPORTS_NOTICE_EDICT = "screen:reports.noticeEdict" as const;
 
 export const PERMISSION_CATALOG = [
@@ -361,6 +363,7 @@ export const PERMISSION_CATALOG = [
   SCREEN_REPORTS_STOCK,
   SCREEN_REPORTS_BILLING,
   SCREEN_REPORTS_NOTICE_EDICT,
+  ...MONEY_REPORT_SCREEN_KEYS,
   "reports:export",
   "commissions:read",
   "commissions:read_own",
@@ -1185,6 +1188,10 @@ const ADMIN_INHERITANCE_BASELINE_SET: ReadonlySet<string> = new Set(ADMIN_INHERI
 
 export function isAdminPermissionAllowedForRole(role: AdminRole, permission: Permission): boolean {
   if (ADMIN_POST_MARK_WITHDRAWN.some((item) => item.role === role && item.permission === permission)) return false;
+  // As duas telas herdam apenas o acesso que os administradores já têm às ações do relatório.
+  if ((MONEY_REPORT_SCREEN_KEYS as readonly Permission[]).includes(permission)) {
+    return MONEY_REPORT_ACTION_KEYS.every((action) => isAdminPermissionAllowedForRole(role, action));
+  }
   return ADMIN_INHERITANCE_BASELINE_SET.has(permission) || ADMIN_EXPLICIT_GRANTS.some((grant) => grant.permission === permission && grant.roles.includes(role));
 }
 
@@ -1423,6 +1430,7 @@ export const ROLE_PERMISSIONS = {
     SCREEN_REPORTS_PROCESS_MOVEMENTS,
     "screen:reports.removals",
     "reports:money:read",
+    ...MONEY_REPORT_SCREEN_KEYS,
     SCREEN_REPORTS_STOCK,
     SCREEN_REPORTS_BILLING,
     SCREEN_REPORTS_NOTICE_EDICT,
@@ -1824,6 +1832,7 @@ export const ROLE_PERMISSIONS = {
     "purchase_orders:approve",
     "reports:read",
     "reports:money:read",
+    ...MONEY_REPORT_SCREEN_KEYS,
     SCREEN_REPORTS_STOCK,
     SCREEN_REPORTS_BILLING,
     "reports:export",
@@ -2071,6 +2080,7 @@ export const ROLE_PERMISSIONS = {
     SCREEN_REPORTS_PROCESS_MOVEMENTS,
     SCREEN_REPORTS_REMOVALS,
     "reports:money:read",
+    ...MONEY_REPORT_SCREEN_KEYS,
     SCREEN_REPORTS_STOCK,
     SCREEN_REPORTS_BILLING,
     "work_orders:read",
