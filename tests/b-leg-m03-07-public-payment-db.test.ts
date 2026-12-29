@@ -29,6 +29,12 @@ test("CA-X1 migration drill: historical authors, public action uniqueness and se
     await db.query("INSERT INTO process_party_roles VALUES ($1, $2, $3)", [role, tenant, process]);
     await db.query("INSERT INTO impound_payment_intents VALUES ($1, $2, $3, NULL, NULL)", [legacy, tenant, process]);
     await db.query("INSERT INTO impound_manual_settlements VALUES ($1, NULL, $2, $3, $3, 'counter')", [tenant, process, author]);
+    const beforeCommit = sql.slice(0, sql.lastIndexOf("COMMIT;"));
+    await db.query(beforeCommit);
+    await assert.rejects(db.query("SELECT 1 / 0"), { code: "22012" });
+    await db.query("ROLLBACK");
+    const reverted = await db.query("SELECT to_regclass('pg_temp.impound_payment_intents_public_action_key') AS name");
+    assert.deepEqual(reverted.rows, [{ name: null }]);
     await db.query(sql);
     const insertIntent = (id: string, createdBy: string | null, action: string | null) =>
       db.query("INSERT INTO impound_payment_intents VALUES ($1, $2, $3, $4, $5, $6)", [id, tenant, process, createdBy, action, role]);
@@ -148,6 +154,14 @@ test("T-R2-D03 / T-R1-D02: public domain replay and projection on the migrated d
       };
     });
     const initial = await snapshot();
+    const liveIndex = await db.$queryRaw<Array<{ indexdef: string }>>`
+      SELECT indexdef FROM pg_indexes
+      WHERE schemaname = current_schema() AND tablename = 'impound_payment_intents'
+        AND indexname = 'impound_payment_intents_live_link_key'
+    `;
+    assert.equal(liveIndex.length, 1);
+    assert.equal(liveIndex[0].indexdef.replace(/\\s+/g, " "),
+      "CREATE UNIQUE INDEX impound_payment_intents_live_link_key ON public.impound_payment_intents USING btree (tenant_id, process_id) WHERE (status = ANY (ARRAY['pending'::text, 'cancel_requested'::text]))");
     assert.deepEqual(await service.projectPublicPayment(session, "pix"),
       { yardAmountCents: 10_000, platformFeeCents: 250, providerFeeCents: 100, totalPayableCents: 10_350, currency: "BRL" });
     assert.deepEqual(await snapshot(), initial);
