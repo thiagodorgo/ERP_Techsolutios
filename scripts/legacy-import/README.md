@@ -23,3 +23,7 @@ O script não acessa banco, armazenamento remoto ou serviço externo. A extraç�
 Execute `bash scripts/legacy-import/cutover.sh --dry-run <solicitacao.json>` com a conexão do ensaio em `DATABASE_URL`. A solicitação privada contém `tenantId`, `stage` (`T-7`, `T0` ou `opening`) e `identity` com `batch_ref`, `snapshot_sha256`, `manifest_sha256`, `approved_head`, `contract_version` e `transformer_version`. A fase esperada é `BEFORE_OPEN`.
 
 A saída é o relatório dos portões. Código 1 indica impedimentos ou falha de leitura. Código 2 indica modo, entrada ou configuração inválida. A abertura efetiva segue o rito autorizado da virada.
+
+## Encerramento pós-virada
+
+`closeout.mjs` é um adaptador estreito: `closeLegacyImport(service, actor, input)` exige o serviço autenticado (papel de plataforma + `platform:legacy-import:run`) e nunca abre conexão, nunca lê segredo e nunca executa backup/restore/corte/rollback. Execução direta do arquivo é proibida. O fechamento grava só a auditoria append-only; retenção é indefinida. Roteiro em `docs/migracao-legado/pos-virada.md`.

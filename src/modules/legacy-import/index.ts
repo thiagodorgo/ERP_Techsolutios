@@ -14,3 +14,5 @@ export * from "./reconciliation.types.js";
 export * from "./cutover-state.port.js";
 export * from "./cutover.service.js";
 export * from "./contracts/m10-cutover-contract.js";
+export * from "./closeout.service.js";
+export * from "./closeout.types.js";
