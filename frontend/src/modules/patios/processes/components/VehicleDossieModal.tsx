@@ -21,6 +21,8 @@ import { GuiaDebitos } from "../../charges/components/GuiaDebitos";
 import { LancamentoChargeModal } from "../../charges/components/LancamentoChargeModal";
 import type { ChargeStatementView } from "../../charges/charges.types";
 import { useStatement } from "../../charges/useStatement";
+import { LegacyPayoutHistoryPanel } from "../../../legacy-archive/components/LegacyPayoutHistoryPanel";
+import { canReadLegacyPayouts, LEGACY_PAYOUT_PERMISSIONS } from "../../../legacy-archive/legacy-payout-history.service";
 import { LiberacaoPanel } from "../../release/components/LiberacaoPanel";
 import { LiquidacaoPanel } from "../../settlement/components/LiquidacaoPanel";
 import { NotificationsDossierSection } from "../../notifications/components/NotificationDispatchPanel";
@@ -263,6 +265,8 @@ export type VehicleDossieViewProps = {
   readonly printReading?: PrintReading;
   readonly notificationsSection?: ReactNode;
   readonly peopleSection?: ReactNode;
+  /** B-LEG-M05-04b — o repasse deste processo gravado pelo sistema antigo, na aba Débitos; só para quem pode ler. */
+  readonly legacyPayoutSection?: ReactNode;
   /** B-LEG-M07-05 (05c) — as notas lançadas à mão, na aba Liberação (o mesmo lugar delas na página do processo). */
   readonly manualNotesSection?: ReactNode;
   /** B-LEG-M02-10 fatia 10d — sem ele, as abas de vistoria ficam como antes (somente leitura). */
@@ -342,6 +346,7 @@ function DossieContent({
   printReading,
   notificationsSection,
   peopleSection,
+  legacyPayoutSection,
   manualNotesSection,
   correction,
   canInspect = false,
@@ -586,6 +591,7 @@ function DossieContent({
         ) : null}
 
         {effectiveTab === "charges" ? (
+          <>
           <GuiaDebitos
             conferenceVehicle={{ label: process.vehiclePlate ?? "Veículo sem placa", enteredAt: process.enteredAt ?? null }}
             statement={statement}
@@ -596,6 +602,8 @@ function DossieContent({
             onRetry={onReloadStatement}
             onLaunch={onLaunchCharge}
           />
+          {legacyPayoutSection}
+          </>
         ) : null}
 
         {effectiveTab === "release" ? (
@@ -639,6 +647,7 @@ export function VehicleDossieModal({
   const canCreateCharge = can("charging:create") && can("screen:impound_charges");
   const canTransition = can("impound:transition");
   const canReadChecklist = can("checklist_runs:read");
+  const canReadLegacyPayout = canReadLegacyPayouts(LEGACY_PAYOUT_PERMISSIONS.filter((permission) => can(permission)));
   const canReopenChecklist = can("checklist_runs:reopen");
   const canCorrectInspection = can("impound:inspect");
   const appearance = useVistoriaCorrecaoAppearance();
@@ -883,6 +892,7 @@ export function VehicleDossieModal({
             vehiclePlate={process.vehiclePlate}
           />
         ) : null}
+        legacyPayoutSection={process && canReadLegacyPayout ? <LegacyPayoutHistoryPanel key={process.id} processId={process.id} embedded /> : null}
         manualNotesSection={process ? <ManualNotesPanel key={process.id} processId={process.id} onWindowChange={setManualNoteWindowOpen} /> : null}
         canInspect={canCorrectInspection}
         inspectionReading={inspectionReading}

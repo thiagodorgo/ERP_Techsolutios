@@ -546,7 +546,7 @@ export function FuelLogFormModal({
 
         </fieldset>
 
-        <footer style={footerStyle}>
+        <footer className="frota-janela" style={footerStyle}>
           <Button type="button" variant="ghost" onClick={handleClose} disabled={saving}>
             Cancelar
           </Button>
