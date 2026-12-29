@@ -3,6 +3,7 @@ import { createPersistentRbacContextMiddleware, type PersistentAuthorizationReso
 import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
+import { FiscalError } from "../fiscal/fiscal.types.js";
 import { YardError } from "../yard/yard.types.js";
 import { rejectPlatformIdentities } from "./payout-platform-identity.js";
 import { PayoutLedgerController, type PayoutLedgerResolver, type PayoutReconciliationResolver } from "./payout-ledger.controller.js";
@@ -27,7 +28,7 @@ export function createPayoutRouter(
       try {
         response.status(status).json(await action(request));
       } catch (error) {
-        if ((error instanceof PayoutError || error instanceof YardError) && error.statusCode === 404) {
+        if ((error instanceof PayoutError || error instanceof YardError || error instanceof FiscalError) && error.statusCode === 404) {
           throw new PayoutError(404, "not_found", "Payout resource was not found.");
         }
         throw error;
@@ -39,6 +40,8 @@ export function createPayoutRouter(
   router.post("/payouts/yards/:yardId/recipients/:recipientId/confirm-account", requirePermission(PAYOUT_PERMISSIONS.manageRules), handler((request) => controller.confirmRecipient(request)));
   router.get("/payouts/yards/:yardId/rules", requirePermission(PAYOUT_PERMISSIONS.read), handler((request) => controller.getRule(request)));
   router.get("/payouts/yards/:yardId/rules/history", requirePermission(PAYOUT_PERMISSIONS.read), handler((request) => controller.listRuleHistory(request)));
+  router.get("/payouts/yards/:yardId/tax-profile", requirePermission(PAYOUT_PERMISSIONS.read), handler((request) => controller.listYardTaxProfile(request)));
+  router.post("/payouts/yards/:yardId/tax-profile", requirePermission(PAYOUT_PERMISSIONS.manageRules), handler((request) => controller.createYardTaxProfileDraft(request), 201));
   router.post("/payouts/yards/:yardId/rules", requirePermission(PAYOUT_PERMISSIONS.manageRules), handler((request) => controller.createRule(request), 201));
   router.post("/payouts/yards/:yardId/rules/:ruleId/activate", requirePermission(PAYOUT_PERMISSIONS.manageRules), handler((request) => controller.activateRule(request)));
   // Leitura dos repasses da organização; `yards` acima tem um segmento a mais e nunca cai em `:payoutId`.

@@ -53,6 +53,18 @@ export function parseEmptyQuery(query: unknown): void {
   validatedObject(query, []);
 }
 
+export function parseYardTaxProfileBody(body: unknown) {
+  const value = validatedObject(body, ["taxCode", "ratePercent", "regime", "source", "incidenceMunicipalityCode", "supersedesRuleId"]);
+  return {
+    taxCode: text(value.taxCode),
+    ratePercent: text(value.ratePercent),
+    regime: text(value.regime),
+    source: text(value.source),
+    incidenceMunicipalityCode: optionalText(value.incidenceMunicipalityCode),
+    supersedesRuleId: optionalText(value.supersedesRuleId),
+  };
+}
+
 export function parseRuleBody(body: unknown) {
   const value = validatedObject(body, ["scope", "yardPriceSheetId", "priceSheetItemId", "recipientId", "percentage", "reason", "effectiveFrom"]);
   return { scope: ruleScope(value.scope), yardPriceSheetId: optionalText(value.yardPriceSheetId),

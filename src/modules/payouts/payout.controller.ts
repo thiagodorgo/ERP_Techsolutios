@@ -1,3 +1,4 @@
+import { toTaxRuleDto } from "../fiscal/fiscal.dto.js";
 import type { Request } from "express";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
@@ -5,7 +6,7 @@ import { createDefaultYardService, type YardService } from "../yard/yard.service
 import { toPayoutRecipientDto, toPayoutRuleDto, toPayoutRuleHistoryDto, toPayoutRuleViewDto } from "./payout.dto.js";
 import { createDefaultPayoutService } from "./index.js";
 import type { PayoutService } from "./payout.service.js";
-import { parseActivationBody, parseConfirmationBody, parseEmptyQuery, parseRecipientBody, parseRecipientQuery, parseRuleBody, parseRuleQuery } from "./payout.validators.js";
+import { parseActivationBody, parseConfirmationBody, parseEmptyQuery, parseRecipientBody, parseRecipientQuery, parseRuleBody, parseRuleQuery, parseYardTaxProfileBody } from "./payout.validators.js";
 
 export type PayoutServiceResolver = () => Promise<PayoutService>;
 export type PayoutYardResolver = () => Promise<YardService>;
@@ -21,6 +22,20 @@ export class PayoutController {
     const yardId = readRouteParam(request.params.yardId);
     await (await this.resolveYard()).get(actor, yardId);
     return { actor, yardId, service: await this.resolvePayout() };
+  }
+
+  async listYardTaxProfile(request: Request) {
+    const { actor, yardId, service } = await this.scope(request);
+    parseEmptyQuery(request.query);
+    return { items: (await service.listYardTaxProfile(actor, yardId)).map(toTaxRuleDto) };
+  }
+
+  async createYardTaxProfileDraft(request: Request) {
+    const { actor, yardId, service } = await this.scope(request);
+    parseEmptyQuery(request.query);
+    return toTaxRuleDto(await service.createTaxProfileDraft(actor, {
+      ...parseYardTaxProfileBody(request.body), scopeType: "YARD", taxLevel: "MUNICIPAL", yardId,
+    }));
   }
 
   async listRecipients(request: Request) {
