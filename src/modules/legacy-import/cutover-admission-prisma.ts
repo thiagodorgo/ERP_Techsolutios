@@ -1,0 +1,65 @@
+import { randomUUID } from "node:crypto";
+
+import type { Prisma, PrismaClient } from "@prisma/client";
+import { withTenantRls } from "../../database/rls.js";
+import { admitCutoverWork, readCutoverDrain, type CutoverAdmissionEdge, type CutoverAdmissionStore } from "./cutover-admission.js";
+import { readCutoverPolicy } from "./cutover-write-gate.js";
+
+function admissionStore(tx: Prisma.TransactionClient): CutoverAdmissionStore {
+  return {
+    async readMode(tenantId, lock) {
+      const state = await readCutoverPolicy(tx, tenantId, lock);
+      if (!state) return undefined;
+
+      const { operational_mode: mode, phase } = state;
+      switch (mode) {
+        case "PRE_FREEZE":
+        case "FROZEN_FOR_LOAD":
+          return phase === "BEFORE_OPEN" ? mode : "inconsistent";
+        case "OPEN":
+          return phase === "AFTER_OPEN" ? mode : "inconsistent";
+        default:
+          return mode;
+      }
+    },
+    async insert(tenantId, id, edge) {
+      await tx.$executeRaw`
+        INSERT INTO public.legacy_cutover_admissions (tenant_id, id, edge)
+        VALUES (${tenantId}::uuid, ${id}::uuid, ${edge})
+      `;
+    },
+    async count(tenantId) {
+      const [row] = await tx.$queryRaw<{ active: bigint }[]>`
+        SELECT count(*) AS active FROM public.legacy_cutover_admissions
+        WHERE tenant_id = ${tenantId}::uuid
+      `;
+      if (!row) throw new Error("cutover_admission_count_unavailable");
+      return row.active;
+    },
+  };
+}
+
+export function readPrismaCutoverDrain(tx: Prisma.TransactionClient, tenantId: string) {
+  return readCutoverDrain(admissionStore(tx), tenantId);
+}
+
+export function createPrismaCutoverAdmission(client: PrismaClient) {
+  return {
+    async begin(tenantId: string, edge: CutoverAdmissionEdge) {
+      const id = randomUUID();
+      const admitted = await withTenantRls(client, tenantId, (tx) =>
+        admitCutoverWork(admissionStore(tx), tenantId, id, edge),
+      { isolationLevel: "ReadCommitted" });
+      return admitted ? id : undefined;
+    },
+    /** Chamar só após o trabalho terminar com resultado conhecido. */
+    async complete(tenantId: string, id: string) {
+      await withTenantRls(client, tenantId, async (tx) => {
+        await tx.$executeRaw`
+          DELETE FROM public.legacy_cutover_admissions
+          WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid
+        `;
+      });
+    },
+  };
+}

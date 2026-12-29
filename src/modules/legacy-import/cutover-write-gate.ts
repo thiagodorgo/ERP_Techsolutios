@@ -16,12 +16,20 @@ export function blocksSettlement(state: CutoverWritePolicy | null): boolean {
     && !(state.operational_mode === "OPEN" && state.phase === "AFTER_OPEN");
 }
 
-export async function observeCutover(tx: Prisma.TransactionClient, tenantId: string): Promise<boolean> {
-  await acquireScopedTransactionLock(tx, cutoverLockKey(tenantId), "shared");
+export async function readCutoverPolicy(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  lock: "shared" | "exclusive",
+): Promise<CutoverWritePolicy | null> {
+  await acquireScopedTransactionLock(tx, cutoverLockKey(tenantId), lock);
   const [state] = await tx.$queryRaw<CutoverWritePolicy[]>`
     SELECT operational_mode, phase
     FROM public.legacy_cutover_states
     WHERE tenant_id = ${tenantId}::uuid AND is_current
   `;
-  return blocksSettlement(state ?? null);
+  return state ?? null;
+}
+
+export async function observeCutover(tx: Prisma.TransactionClient, tenantId: string): Promise<boolean> {
+  return blocksSettlement(await readCutoverPolicy(tx, tenantId, "shared"));
 }

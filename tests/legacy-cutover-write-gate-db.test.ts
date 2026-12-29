@@ -37,6 +37,11 @@ if (!connectionString) {
       assert.equal(before.charges, 1);
       const { acquireScopedTransactionLock } = await import("../src/database/financial-period-lock.js");
       const { cutoverLockKey } = await import("../src/modules/legacy-import/cutover-write-gate.js");
+      const { createPrismaCutoverAdmission, readPrismaCutoverDrain } =
+        await import("../src/modules/legacy-import/cutover-admission-prisma.js");
+      const admission = createPrismaCutoverAdmission(h.client);
+      const admittedBeforeFreeze = await admission.begin(tenantId, "http");
+      assert.ok(admittedBeforeFreeze);
       const batchId = randomUUID();
       let pending!: ReturnType<typeof settle>;
       const settle = () => captureSettled(h.charge.settle(s.actor, s.processId, body));
@@ -66,6 +71,15 @@ if (!connectionString) {
       const normal = await seedCustody(h, "outside-cutover", new Date(Date.now() - 3_600_000));
       await seedRemoval(h, normal, "123.45");
       const normalAccount = await seedAccount(h, normal.tenantId);
+      const normalAdmission = await admission.begin(normal.tenantId, "job");
+      assert.ok(normalAdmission);
+      assert.equal(await admission.begin(tenantId, "dispatch"), undefined);
+      const readDrain = () => h.withTenantRls(h.client, tenantId, (tx) =>
+        readPrismaCutoverDrain(tx, tenantId), { isolationLevel: "ReadCommitted" });
+      assert.deepEqual(await readDrain(), { ready: false, active: 1n });
+      await admission.complete(tenantId, admittedBeforeFreeze);
+      assert.deepEqual(await readDrain(), { ready: true, active: 0n });
+      await admission.complete(normal.tenantId, normalAdmission);
       const normalResult = await h.charge.settle(normal.actor, normal.processId, {
         ...body, account_id: normalAccount, client_action_id: randomUUID(),
       });
