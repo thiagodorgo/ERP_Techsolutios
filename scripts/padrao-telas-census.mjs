@@ -1,6 +1,6 @@
 // B-PADRAO-00 — censo do padrão de telas (gerador da lista congelada + funções da catraca).
 // B-PADRAO-TRAVA-b — as checagens estruturais usam a árvore do TypeScript do repositório.
-import { readdirSync, readFileSync, statSync, writeFileSync, mkdirSync } from "node:fs";
+import { readdirSync, readFileSync, statSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
@@ -81,13 +81,41 @@ function fonte(arquivo, texto) {
   return ts.createSourceFile(arquivo, texto, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 }
 
+// O frontend usa estes contratos de domínio diretamente. O censo visita os
+// destinos e continua reprovando qualquer ligação externa que não esteja declarada.
+const CONTRATOS_COMPARTILHADOS = new Map([
+  ["frontend/src/modules/navigation/report-navigation.access.ts", new Map([
+    ["../../../../src/modules/reports/billing/billing.access", "src/modules/reports/billing/billing.access.ts"],
+  ])],
+  ["frontend/src/modules/patios/release/release.adapter.ts", new Map([
+    ["../../../../../src/modules/release/release-document-requirements", "src/modules/release/release-document-requirements.ts"],
+  ])],
+  ["src/modules/release/release-document-requirements.ts", new Map([
+    ["../jurisdiction/jurisdiction.defaults.js", "src/modules/jurisdiction/jurisdiction.defaults.ts"],
+  ])],
+]);
+
 function extrairImports(arvore) {
   const imports = new Set();
+  const contrato = arvore.fileName.startsWith("src/");
   percorrer(arvore, (no) => {
     let especificador;
-    if (ts.isImportDeclaration(no) || ts.isExportDeclaration(no)) especificador = no.moduleSpecifier;
-    if (ts.isCallExpression(no) && no.expression.kind === ts.SyntaxKind.ImportKeyword) especificador = no.arguments[0];
-    if (especificador && ts.isStringLiteralLike(especificador) && especificador.text.startsWith(".")) {
+    if (ts.isImportDeclaration(no)) {
+      if (contrato && no.importClause?.isTypeOnly) return;
+      especificador = no.moduleSpecifier;
+    }
+    if (ts.isExportDeclaration(no)) {
+      if (contrato && no.isTypeOnly) return;
+      especificador = no.moduleSpecifier;
+    }
+    if (ts.isCallExpression(no) && (no.expression.kind === ts.SyntaxKind.ImportKeyword ||
+        (contrato && ts.isIdentifier(no.expression) && no.expression.text === "require"))) {
+      especificador = no.arguments[0];
+      if (contrato && (!especificador || !ts.isStringLiteralLike(especificador))) {
+        imports.add(no.getText());
+      }
+    }
+    if (especificador && ts.isStringLiteralLike(especificador) && (contrato || especificador.text.startsWith("."))) {
       imports.add(especificador.text);
     }
   });
@@ -100,9 +128,13 @@ function fecho(pagina, existentes, lerImports, parar, problemas) {
   for (const atual of fila) {
     for (const esp of lerImports(atual)) {
       const ext = path.posix.extname(esp);
-      if (EXTENSOES_IGNORADAS.includes(ext)) continue;
-      const alvo = resolverImportacao(atual, esp, existentes);
-      if (!alvo?.startsWith(`${SRC}/`)) {
+      const contrato = atual.startsWith("src/");
+      if (!contrato && EXTENSOES_IGNORADAS.includes(ext)) continue;
+      const destinoDeclarado = problemas && CONTRATOS_COMPARTILHADOS.get(atual)?.get(esp);
+      const alvo = destinoDeclarado
+        ? (existentes.has(destinoDeclarado) ? destinoDeclarado : null)
+        : resolverImportacao(atual, esp, existentes);
+      if (!alvo || (!alvo.startsWith(`${SRC}/`) && alvo !== destinoDeclarado)) {
         const motivo = ext && !eCodigo(esp) ? "extensão de import sem regra no fecho" : "import sem destino no fecho";
         problemas?.add(`${motivo}: ${atual} -> ${esp}`);
         continue;
@@ -340,9 +372,14 @@ export function varrerAcoesBiblioteca(raiz, arquivos = listarFontes(raiz), ler =
     analisarArquivo(arquivo, fonte(arquivo, ler(arquivo))).acoes);
 }
 
-export function varrerTelas(raiz, { verificarFecho = false } = {}) {
+export function varrerTelas(raiz) {
   const arquivos = listarFontes(raiz).filter(eCodigo);
   const existentes = new Set(arquivos);
+  for (const destinos of CONTRATOS_COMPARTILHADOS.values()) {
+    for (const destino of destinos.values()) {
+      if (existsSync(path.join(raiz, destino))) existentes.add(destino);
+    }
+  }
   const cache = new Map();
   const ler = (a) => readFileSync(path.join(raiz, a), "utf8");
   const analisar = (arquivo) => {
@@ -358,7 +395,7 @@ export function varrerTelas(raiz, { verificarFecho = false } = {}) {
   if (semPagina.length) throw new Error(`rotas sem página mapeada: ${semPagina.join(", ")}`);
   const bordas = validarBordas(ler("frontend/tsconfig.json"), ler("frontend/vite.config.ts"), JSON.parse(ler("frontend/package.json")));
   if (bordas.length) throw new Error(bordas.join("\n"));
-  const problemas = verificarFecho ? new Set() : undefined;
+  const problemas = new Set();
   const lerImports = (arquivo) => analisar(arquivo).imports;
   const telas = {};
   const estiloLocal = {};
@@ -372,7 +409,7 @@ export function varrerTelas(raiz, { verificarFecho = false } = {}) {
     const totalEstilos = analises.reduce((total, analise) => total + analise.estiloLocal, 0);
     if (codigos.includes("estilo-local")) estiloLocal[rota] = totalEstilos;
   }
-  if (problemas?.size) throw new Error([...problemas].sort().join("\n"));
+  if (problemas.size) throw new Error([...problemas].sort().join("\n"));
   return { rotasTotal: rotas.length, telas, estiloLocal, biblioteca: varrerAcoesBiblioteca(raiz, arquivos, ler) };
 }
 
@@ -488,7 +525,7 @@ function main() {
   const argv = process.argv.slice(2);
   const raiz = argv.includes("--root") ? argv[argv.indexOf("--root") + 1] : path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const saida = argv.includes("--out") ? argv[argv.indexOf("--out") + 1] : path.join(raiz, "tests/fixtures");
-  const telas = varrerTelas(raiz, { verificarFecho: argv.includes("--verificar-fecho") });
+  const telas = varrerTelas(raiz);
   const cores = varrerCores(raiz);
   const tokens = varrerTokens(raiz);
   mkdirSync(saida, { recursive: true });

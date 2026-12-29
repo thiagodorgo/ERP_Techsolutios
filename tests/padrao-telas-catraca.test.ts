@@ -490,3 +490,33 @@ test("T-17 fronteira da biblioteca: censo e fecho cobrem as mesmas extensões de
   ]);
   assert.deepEqual(montarFecho({ [paginaDeTeste]: 'import "./tela.css";' }), { problemas: [], acoes: false, biblioteca: [] });
 });
+
+test("T-16 fecho estrito segue os contratos da liberação e acusa uma ligação fora deles", () => {
+  const pagina = "frontend/src/modules/patios/release/Tela.tsx";
+  const adaptador = "frontend/src/modules/patios/release/release.adapter.ts";
+  const contrato = "src/modules/release/release-document-requirements.ts";
+  const regras = "src/modules/jurisdiction/jurisdiction.defaults.ts";
+  const arquivos = {
+    [pagina]: 'import "./release.adapter";',
+    [adaptador]: 'import "../../../../../src/modules/release/release-document-requirements";',
+    [contrato]: 'import type { Tipo } from "./apenas-tipo.js"; import "../jurisdiction/jurisdiction.defaults.js";',
+    [regras]: colunaComBotao,
+  };
+  const destinos = new Set(Object.keys(arquivos));
+  const problemas = new Set<string>();
+  const ler = (arquivo: keyof typeof arquivos) => arquivos[arquivo];
+  const fecho = fechoDeAcoes(pagina, destinos, ler, problemas);
+  assert.deepEqual([...problemas], []);
+  assert.ok(fecho.includes(regras), "as ações no destino transitivo precisam entrar no censo");
+  assert.ok(avaliarTela([ler(regras)]).includes("acoes-na-linha"), "a fábrica de botão continua detectável");
+
+  const novosProblemas = new Set<string>();
+  fechoDeAcoes(pagina, destinos, (arquivo: keyof typeof arquivos) =>
+    arquivo === regras ? 'import "./nao-declarado.js";' : ler(arquivo), novosProblemas);
+  assert.deepEqual([...novosProblemas], [`import sem destino no fecho: ${regras} -> ./nao-declarado.js`]);
+});
+
+test("fecho estrito é obrigatório no gerador e na guarda", () => {
+  const fonte = readFileSync(path.join(ROOT, "scripts/padrao-telas-census.mjs"), "utf8");
+  assert.doesNotMatch(fonte, /verificarFecho/, "a fronteira estrita deve rodar sem precisar de flag");
+});
