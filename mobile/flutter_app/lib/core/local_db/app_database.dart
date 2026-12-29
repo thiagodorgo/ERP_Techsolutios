@@ -8,7 +8,7 @@ class AppDatabase extends GeneratedDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 25;
+  int get schemaVersion => 26;
 
   @override
   Iterable<TableInfo<Table, dynamic>> get allTables => const [];
@@ -19,6 +19,7 @@ class AppDatabase extends GeneratedDatabase {
       await m.database.customStatement(_kExpenseReports);
       await m.database.customStatement(_kExpenseItems);
       await m.database.customStatement(_kExpenseReceipts);
+      await m.database.customStatement(_kExpenseDamageDraft);
       await m.database.customStatement(_kSyncActions);
       await m.database.customStatement(_kWorkOrders);
       await m.database.customStatement(_kWorkOrderTimeline);
@@ -351,6 +352,9 @@ class AppDatabase extends GeneratedDatabase {
         await m.database.customStatement(_kYardEntryPhotoDrafts);
         await m.database.customStatement(_kYardEntryPhotoPlans);
       }
+      if (from < 26) {
+        await m.database.customStatement(_kExpenseDamageDraft);
+      }
     },
   );
 
@@ -361,6 +365,21 @@ class AppDatabase extends GeneratedDatabase {
 
   static AppDatabase openInMemory() => AppDatabase(NativeDatabase.memory());
 }
+
+const _kExpenseDamageDraft = '''
+CREATE TABLE IF NOT EXISTS expense_damage_draft (
+  tenant_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  report_id TEXT NOT NULL,
+  slot TEXT NOT NULL CHECK (slot IN ('photo', 'receipt')),
+  file_name TEXT NOT NULL,
+  mime_type TEXT NOT NULL,
+  capture_source TEXT NOT NULL,
+  sha256 TEXT,
+  bytes BLOB NOT NULL,
+  PRIMARY KEY (tenant_id, user_id, report_id, slot)
+)
+''';
 
 const _kYardEntryPhotoDrafts = '''
 CREATE TABLE IF NOT EXISTS yard_entry_photo_drafts (
