@@ -178,7 +178,7 @@ test("T-S3 um e só um item com aria-current='page', também no mapa (sem títul
     ["/work-orders/123", "Ordens de Serviço"],
   ];
   for (const [path, label] of cases) {
-    seed({ roles: ["Administrador"], permissions: ["dashboard:view"] });
+    seed({ roles: ["Administrador"], permissions: ["dashboard:view", "cheques:read"] });
     const view = await mount(path);
     try {
       const current = elements(navOf(view.container), (el) => el.getAttribute("aria-current") === "page");
@@ -404,6 +404,52 @@ test("T-11 troca de organização limpa os contadores do shell e descarta respos
     dom.storage.set(CONTEXT_KEY, next);
     dom.win.dispatchEvent(Object.assign(new Event("storage"), { key: CONTEXT_KEY, newValue: next }));
   }));
+
+test("T-11 troca de organização: Cheques some no carregamento e permanece oculto no menu novo", async (t) => {
+  const path = "/finance/cheques";
+  const menuItem = { id: "finance.cheques", label: "Cheques", path, group: "finance", icon: "Wallet", order: 1, status: "implemented" };
+  const dashboard = { ...menuItem, id: "dashboard", label: "Dashboard", path: "/dashboard", group: "main" };
+  const menuResponse = (hasCheques: boolean) => Response.json({
+    data: hasCheques ? [dashboard, menuItem] : [dashboard],
+    metadata: { governedPaths: [path] },
+  });
+  seed({ roles: ["Financeiro"], permissions: ["dashboard:view", "cheques:read"] });
+  const session = JSON.parse(dom.storage.get(authSessionStorageKey)! as string) as typeof mockSession;
+  setStoredAuthSession({ ...session, tenant: { id: "org-exemplo", name: "A" } });
+
+  const requests: string[] = [];
+  let completeMenu!: (response: Response) => void;
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit = {}) => {
+    if (!url.endsWith("/navigation/menu")) return Response.json({ data: [] });
+    const organization = new Headers(init.headers).get("X-Screen-Organization") ?? "";
+    requests.push(organization);
+    if (organization === "org-exemplo") return menuResponse(true);
+    return new Promise<Response>((resolve) => { completeMenu = resolve; });
+  });
+
+  const view = await mount("/dashboard");
+  t.after(view.unmount);
+  const links = () => byTag(navOf(view.container), "a").map((link) => link.getAttribute("href"));
+  assert.ok(links().includes(path), "A: Cheques visível");
+
+  await act(async () => {
+    const permissions = ["dashboard:view"];
+    setStoredAuthSession({
+      ...session, tenant: { id: "org-destino", name: "B" }, accessToken: "sessao-de-teste-b",
+      user: { ...session.user, permissions },
+    });
+    const previous = JSON.parse(dom.storage.get(CONTEXT_KEY)!);
+    const next = JSON.stringify({ ...previous, tenantId: "org-destino", permissions });
+    dom.storage.set(CONTEXT_KEY, next);
+    dom.win.dispatchEvent(Object.assign(new Event("storage"), { key: CONTEXT_KEY, newValue: next }));
+  });
+  assert.deepEqual(requests, ["org-exemplo", "org-destino"]);
+  assert.ok(!links().includes(path), "B carregando: Cheques oculto");
+
+  await act(async () => completeMenu(menuResponse(false)));
+  assert.ok(links().includes("/dashboard"), "B pronta: menu carregado");
+  assert.ok(!links().includes(path), "B pronta: Cheques oculto");
+});
 
 test("M10-05 troca de pessoa limpa o histórico do provedor sem remontar os filhos", async () => {
   seed({ roles: ["Administrador"] });

@@ -613,6 +613,9 @@ export function computeHiddenNavPaths(
   for (const path of governedPaths) {
     if (!visible.has(path)) hidden.add(path);
   }
+  if (permissions && !permissions.includes("cheques:read")) {
+    hidden.add(CHEQUES.path);
+  }
   if (permissions && !canAccessLeiloes(permissions, backendRoles)) {
     hidden.add(LEILOES.path);
   }
