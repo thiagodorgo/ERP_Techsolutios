@@ -116,6 +116,7 @@ for (const { key: roleKey, kind } of LEGACY_FIXED_ACCESS_PROFILES) {
       const subset = nominal.filter((_, index) => mask & (1 << index));
       selections.push(subset, [...subset, consultation[0]]);
     }
+    for (const complement of [undefined, ...LEGACY_FIXED_ACCESS_PROFILES.filter((profile) => profile.kind !== "principal")]) {
     for (const selected of selections) {
       const extraRolePermission = "authority_units:read";
       const yardId = randomUUID();
@@ -128,7 +129,7 @@ for (const { key: roleKey, kind } of LEGACY_FIXED_ACCESS_PROFILES) {
         id: reconciliationId, user_id: null as string | null,
         status: "blocked_historical", normalized_email: "historical@example.invalid",
         import_batch: { dry_run: false }, historical_record: { payload: { us_autoridade: 0, us_nome: "Pessoa sintética" } },
-        mapped_role_keys: [roleKey], mapped_permission_keys: [...LEGACY_PROFILE_CATEGORY_PERMISSIONS.PAGAR], withheld_capabilities: [],
+        mapped_role_keys: complement ? [complement.key, roleKey] : [roleKey], mapped_permission_keys: [...LEGACY_PROFILE_CATEGORY_PERMISSIONS.PAGAR], withheld_capabilities: [],
         organization_mapping_version: "org-v1", permission_mapping_version: "map-v1", permission_mapping_issue: null,
       };
       const tx = {
@@ -143,7 +144,9 @@ for (const { key: roleKey, kind } of LEGACY_FIXED_ACCESS_PROFILES) {
           create: async () => { writes++; return { id: targetId }; },
           updateMany: async () => ({ count: 1 }),
         },
-        role: { findMany: async () => [{
+        role: { findMany: async () => [
+          ...(complement ? [{ id: complement.key, key: complement.key, role_permissions: [] }] : []),
+          {
           id: roleKey, key: roleKey,
           role_permissions: [consultation[0], extraRolePermission].map((key) => ({ permission: { key } })),
         }] },
@@ -213,12 +216,16 @@ for (const { key: roleKey, kind } of LEGACY_FIXED_ACCESS_PROFILES) {
       );
       assert.deepEqual(outcome, { userId: targetId, approvalId });
       assert.equal(account.status, "awaiting_invitation");
-      assert.deepEqual(assignments, [{ tenant_id: tenantId, user_id: targetId, role_id: roleKey }]);
+      const expectedRoles = account.mapped_role_keys.filter((role) =>
+        LEGACY_ACCESS_ROLE_PERMISSIONS[role].some((key) => selected.includes(key)));
+      if (!expectedRoles.length) expectedRoles.push(roleKey);
+      assert.deepEqual(assignments, expectedRoles.map((role_id) => ({ tenant_id: tenantId, user_id: targetId, role_id })));
       assert.deepEqual(grants, Object.fromEntries([
         ...sheet.permissions.filter((key) => !selected.some((item) => item === key)).map((key) => [key, "deny"]),
-        [extraRolePermission, "deny"],
+        ...(expectedRoles.includes(roleKey) ? [[extraRolePermission, "deny"]] : []),
         ...selected.filter((key) => key !== consultation[0]).map((key) => [key, "allow"]),
       ]));
+    }
     }
   });
 
