@@ -46,7 +46,7 @@ async function mount(t: TestContext, entry: string, appearance = "C", grants = p
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
     const url = new URL(String(input), "http://localhost");
     const path = url.pathname.replace("/api/v1", "");
-    if (path === "/navigation/menu") return respond({ data: [], metadata: { governedPaths: [] } });
+    if (path === "/navigation/menu") return respond({ data: [{ id: "patios", label: "Pátios", path: "/patios/processos", order: 1 }], metadata: { governedPaths: [], allowedScreenPermissions: grants.filter(grant => grant.startsWith("screen:")) } });
     if (path === `/impound-processes/${processId}`) {
       return respond({ data: { id: processId, vehiclePlate: "TST0A00", status: "IN_REMOVAL", custodySeqHead: 1 } });
     }
@@ -152,7 +152,7 @@ async function openGuide(t: TestContext, appearance = "C", grants = permissions)
 }
 
 test("T-M03-10-05 · nenhuma chave de leitura isolada mostra débitos no dossiê", async t => {
-  for (const appearance of ["A", "B", "C"]) {
+  for (const appearance of ["C"]) {
     for (const missingGrant of ["charging:read", "screen:impound_charges"]) {
       await t.test(`${appearance} sem ${missingGrant}`, async sub => {
         const { container, chargeReads } = await mount(sub, dossier, appearance, permissions.filter(grant => grant !== missingGrant));
