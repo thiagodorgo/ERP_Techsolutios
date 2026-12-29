@@ -28,7 +28,8 @@ export async function compareM10CutoverRehearsals(first, second) {
   };
   const equivalent = a.evidence.ready && b.evidence.ready &&
     a.evidence.batchRef !== b.evidence.batchRef && a.evidence.drill.runId !== b.evidence.drill.runId &&
-    isDeepStrictEqual(firstContent, secondContent) && contentSha256.first === contentSha256.second;
+    a.sourceSnapshot === b.sourceSnapshot && isDeepStrictEqual(firstContent, secondContent) &&
+    contentSha256.first === contentSha256.second;
   return { first: a.evidence, second: b.evidence, contentSha256, equivalent };
 }
 
@@ -49,6 +50,10 @@ async function buildRehearsal(services, measurements) {
   if (typeof batch?.id !== "string" || !batch.id || batch.state !== "done") {
     throw new Error("m10_cutover_load_incomplete");
   }
+  const sourceSnapshot = batch.source_snapshot;
+  if (typeof sourceSnapshot !== "string" || sourceSnapshot.trim().length === 0) {
+    throw new Error("m10_cutover_load_source_required");
+  }
   const reconciliation = await services.reconcile(batch);
   if (reconciliation?.batchId !== batch.id) {
     throw new Error("m10_cutover_reconciliation_batch_mismatch");
@@ -62,7 +67,7 @@ async function buildRehearsal(services, measurements) {
     batchRef,
     legacyReconciliation: { version, integritySha256, status },
   });
-  return { evidence, reconciliation };
+  return { evidence, reconciliation, sourceSnapshot };
 }
 
 function assertServices(services) {

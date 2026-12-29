@@ -31,8 +31,8 @@ function rehearsal(number: number) {
   };
 }
 
-function services(id: string, reconciliation: M10CutoverEvidenceInput["legacyReconciliation"]) {
-  const batch = { id, state: "done", privatePayload: "fixture privada" };
+function services(id: string, reconciliation: M10CutoverEvidenceInput["legacyReconciliation"], sourceSnapshot = "origem-sintetica") {
+  const batch = { id, state: "done", source_snapshot: sourceSnapshot, privatePayload: "fixture privada" };
   const calls: string[] = [];
   return {
     calls,
@@ -72,6 +72,14 @@ test("T-D01: dois ensaios sintéticos produzem o mesmo conteúdo reconciliado", 
     services: services(reportA.batchId, reportA), measurements: second.input,
   });
   assert.equal(sameLot.equivalent, false);
+  const otherSource = await compareM10CutoverRehearsals(rehearsalA, {
+    services: services(reportB.batchId, reportB, "outra-origem-sintetica"),
+    measurements: second.input,
+  });
+  assert.equal(otherSource.first.ready, true);
+  assert.equal(otherSource.second.ready, true);
+  assert.equal(otherSource.equivalent, false, "lotes que vieram de origens diferentes não provam o mesmo ensaio");
+
   const sameRun = await compareM10CutoverRehearsals(rehearsalA, {
     services: services(reportB.batchId, reportB), measurements: first.input,
   });

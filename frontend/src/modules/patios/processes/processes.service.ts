@@ -3,6 +3,9 @@ import { ApiError, apiBlobRequest, apiFormDataRequest, apiRequest } from "../../
 import {
   adaptBranchOptionsResponse,
   adaptChecklistRunsResponse,
+  adaptYardChecklistComparison,
+  ChecklistRunContractError,
+  selectCurrentYardExitRun,
   adaptCustodyHistoryResponse,
   adaptEntryChargePreviewResponse,
   adaptEventsResponse,
@@ -29,6 +32,8 @@ import {
 import type {
   EntrySuggestion,
   ChecklistRunSummaryItem,
+  YardChecklistComparison,
+  YardExitChecklistRun,
   HoldProcessInput,
   ReenterProcessInput,
   ReleaseProcessHoldInput,
@@ -438,6 +443,51 @@ export async function listProcessChecklistRuns(context: ProcessesApiContext, pro
   if (isMockMode()) return [];
   const response = await apiRequest<unknown>(`/impound-processes/${processId}/checklist-runs`, context);
   return adaptChecklistRunsResponse(response);
+}
+
+export async function getYardChecklistComparison(
+  context: ProcessesApiContext,
+  processId: string,
+): Promise<YardChecklistComparison> {
+  if (isMockMode()) throw new ChecklistRunContractError("comparação das vistorias indisponível");
+  const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/yard-checklist-comparison`, context);
+  return adaptYardChecklistComparison(response);
+}
+
+/** O POST existente pode reabrir uma saída concluída. Só inicie após uma leitura conclusiva sem saída. */
+export async function createYardExitChecklistRun(
+  context: ProcessesApiContext,
+  processId: string,
+): Promise<YardExitChecklistRun> {
+  if (isMockMode()) throw new ChecklistRunContractError("vistoria de saída indisponível");
+  const path = `/impound-processes/${encodeURIComponent(processId)}/checklist-runs`;
+  const options = { ...context, authScope: {} };
+  const readCurrent = async () => selectCurrentYardExitRun(await apiRequest<unknown>(path, options), processId);
+  const current = await readCurrent();
+  if (current) return { kind: "existing", runId: current.id, status: current.status };
+
+  try {
+    const data = await apiRequest<{ data?: {
+      id?: unknown;
+      phase?: unknown;
+      status?: unknown;
+      relatedEntityId?: unknown;
+      relatedEntityType?: unknown;
+    } }>(path, { ...options, method: "POST", body: { phase: "exit" }, expectedStatus: 201, retryOnUnauthorized: false });
+    const run = data?.data;
+    if (typeof run?.id !== "string" || !run.id.trim() || run.phase !== "exit" || run.status !== "in_progress" ||
+        run.relatedEntityType !== "impound_process" ||
+        typeof run.relatedEntityId !== "string" || run.relatedEntityId.toLowerCase() !== processId.toLowerCase()) {
+      throw new ChecklistRunContractError("resposta da criação da vistoria de saída inválida");
+    }
+    return { kind: "created", runId: run.id, status: run.status };
+  } catch (error) {
+    if (!(error instanceof ApiError && error.status === 409 && error.reason === "yard_checklist_already_active")) throw error;
+
+    const latest = await readCurrent();
+    if (!latest) throw error;
+    return { kind: "existing", runId: latest.id, status: latest.status };
+  }
 }
 
 // B-LEG-M02-10 fatia 10d — versões da vistoria de recepção (contrato §3.6.4, `impound:read`). Mock → sem versão (D-007,

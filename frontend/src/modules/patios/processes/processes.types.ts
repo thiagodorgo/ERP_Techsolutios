@@ -774,6 +774,32 @@ export type ChecklistRunStatus =
   | "pending_acknowledgement"
   | "cancelled";
 
+export type YardChecklistComparison = {
+  readonly state: "missing_entry" | "missing_exit" | "incompatible_models" | "comparable";
+  readonly entryRunId: string | null;
+  readonly exitRunId: string | null;
+  readonly entryStatus: string | null;
+  readonly exitStatus: string | null;
+  readonly acknowledgementStatus: "not_required" | "pending" | "acknowledged";
+  readonly exitProofStatus: string;
+  readonly releaseId: string | null;
+  readonly recipientName: string | null;
+  readonly recipientPartyId: string | null;
+  readonly recipientVersion: number | null;
+  readonly differences: readonly {
+    readonly componentKey: string;
+    readonly label: string;
+    readonly entryValue: unknown;
+    readonly exitValue: unknown;
+  }[];
+};
+
+export type YardExitChecklistRun = {
+  readonly kind: "created" | "existing";
+  readonly runId: string;
+  readonly status: ChecklistRunStatus;
+};
+
 export type ChecklistRunSummaryItem = {
   readonly id: string;
   readonly templateId: string;
@@ -903,6 +929,8 @@ export type VehicleLookupItem = {
   readonly restrictions: readonly VehicleLookupRestriction[] | null;
   readonly observedAt: string | null;
   readonly performedByName: string | null;
+  readonly unitCost?: string;
+  readonly currency?: string;
 };
 
 export type VehicleLookupAvailability = "AVAILABLE" | "PROVIDER_UNAVAILABLE" | "NO_DAILY_LIMIT" | "LIMIT_REACHED";

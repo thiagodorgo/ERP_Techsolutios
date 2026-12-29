@@ -63,6 +63,7 @@ import type {
   OwnerLookupStatus,
   VehicleLookupAvailability,
   VehicleLookupField,
+  YardChecklistComparison,
   VehicleLookupItem,
   VehicleLookupQuota,
   VehicleLookupRestriction,
@@ -1405,6 +1406,68 @@ function adaptChecklistRun(input: unknown): ChecklistRunSummaryItem | null {
   };
 }
 
+export function adaptYardChecklistComparison(response: unknown): YardChecklistComparison {
+  const data = readRecord(readRecord(response)?.data);
+  const state = data?.state;
+  const acknowledgementStatus = data?.acknowledgementStatus;
+  const exitProofStatus = readString(data, ["exitProofStatus"]);
+  const differences = readArray(data?.differences);
+  if ((state !== "missing_entry" && state !== "missing_exit" && state !== "incompatible_models" && state !== "comparable") ||
+      (acknowledgementStatus !== "not_required" && acknowledgementStatus !== "pending" && acknowledgementStatus !== "acknowledged") ||
+      !exitProofStatus || !differences) {
+    throw new ChecklistRunContractError("comparação das vistorias inválida");
+  }
+  return {
+    state,
+    acknowledgementStatus,
+    exitProofStatus,
+    entryRunId: readString(data, ["entryRunId"]) ?? null,
+    exitRunId: readString(data, ["exitRunId"]) ?? null,
+    entryStatus: readString(data, ["entryStatus"]) ?? null,
+    exitStatus: readString(data, ["exitStatus"]) ?? null,
+    releaseId: readString(data, ["releaseId"]) ?? null,
+    recipientName: readString(data, ["recipientName"]) ?? null,
+    recipientPartyId: readString(data, ["recipientPartyId"]) ?? null,
+    recipientVersion: readNumber(data, ["recipientVersion"]) ?? null,
+    differences: state !== "comparable" ? [] : differences.map((value) => {
+      const item = readRecord(value);
+      const componentKey = readString(item, ["componentKey"]);
+      const label = readString(item, ["label"]);
+      if (!componentKey || !label || !item || !("entryValue" in item) || !("exitValue" in item)) {
+        throw new ChecklistRunContractError("diferença de vistoria inválida");
+      }
+      return { componentKey, label, entryValue: item.entryValue, exitValue: item.exitValue };
+    }),
+  };
+}
+
+export function selectCurrentYardExitRun(response: unknown, processId: string): ChecklistRunSummaryItem | null {
+  const items = readArray(readRecord(response)?.items);
+  if (!items) throw new ChecklistRunContractError("lista de vistorias inválida");
+
+  const exits = items.flatMap((item) => {
+    const record = readRecord(item);
+    if (!record || !(record.role === null || typeof record.role === "string")) {
+      throw new ChecklistRunContractError("tipo de vistoria inválido");
+    }
+    if (record.role !== "custody_exit") return [];
+
+    const run = adaptChecklistRun(record);
+    if (!run || !CHECKLIST_RUN_STATUSES.includes(record.status as ChecklistRunStatus) ||
+        run.relatedEntityType !== "impound_process" ||
+        run.relatedEntityId?.toLowerCase() !== processId.toLowerCase()) {
+      throw new ChecklistRunContractError("vistoria de saída inválida");
+    }
+    return [run];
+  });
+
+  const current = exits.filter((run) => run.supersededByRunId === null && run.currentRunId === null);
+  if (exits.length && current.length !== 1) {
+    throw new ChecklistRunContractError("vistoria de saída vigente indeterminada");
+  }
+  return current[0] ?? null;
+}
+
 export function adaptChecklistRunsResponse(response: unknown): ChecklistRunSummaryItem[] {
   const payload = readRecord(response);
   const dataRecord = readRecord(payload?.data);
@@ -1571,7 +1634,10 @@ function adaptVehicleLookupItem(input: unknown): VehicleLookupItem | null {
   const application = readString(record, ["vehicleApplication"]) as VehicleLookupApplication | undefined;
   const fields = (readArray(record.filledFields) ?? []).filter((field): field is VehicleLookupField => typeof field === "string" && VEHICLE_LOOKUP_FIELDS.includes(field as VehicleLookupField));
   const found = status === "FOUND";
+  const unitCost = readString(record, ["unitCost"]);
+  const currency = readString(record, ["currency"]);
   return {
+    ...(unitCost !== undefined && currency !== undefined ? { unitCost, currency } : {}),
     id,
     occurredAt,
     status,
