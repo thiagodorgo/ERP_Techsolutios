@@ -14,7 +14,7 @@ const yards = [
 ];
 const titles = Array.from({ length: 20 }, (_, index) => ({
   id: `title-${index}`, document: `NF ${101 + index}`, partyName: `Cliente ${101 + index}`,
-  direction: "receivable", partyType: "customer", amount: 100, paidAmount: 0, abatementAmount: 0, openBalance: 100,
+  direction: "receivable", partyType: "customer", amount: 100, paidAmount: 0, abatementAmount: 0, openBalanceCents: 10000,
   currency: "BRL", dueDate: "2026-12-20", status: "open", competencia: "2026-12", yardId: yards[0].id,
   overdue: false, active: true, createdAt: "2026-12-01T12:00:00.000Z",
 }));
