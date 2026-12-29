@@ -17,6 +17,7 @@ import { PrismaFiscalDocumentActionRepository } from "../src/modules/fiscal/fisc
 import { NationalNfseIssuer } from "../src/modules/fiscal/providers/national/national-nfse.issuer.js";
 import { createMemoryFiscalService, type FiscalService } from "../src/modules/fiscal/fiscal.service.js";
 import type { NfsePdfRequest } from "../src/modules/fiscal/nfse-issuer.port.js";
+import { RlsPrismaProcessPartyRoleRepository } from "../src/modules/parties/process-party-prisma.repository.js";
 import { getMemoryProcessPartyRoleRepositoryForTests } from "../src/modules/parties/process-party.service.js";
 import { fiscalAccessKey, fiscalXml } from "./fixtures/national-danfse-xml.js";
 import { NationalNfseHttpClient } from "../src/modules/fiscal/providers/national/national-nfse.http-client.js";
@@ -35,7 +36,7 @@ const connectionString = process.env.DATABASE_URL;
 const now = new Date("2026-12-27T12:00:00Z");
 
 
-async function seed(db: ReturnType<typeof createPrismaClient>, tenants: string[], count: number): Promise<ReserveFiscalDocumentInput[]> {
+async function seed(db: ReturnType<typeof createPrismaClient>, tenants: string[], count: number, kind: "REMOVAL" | "ADDITIONAL" = "REMOVAL"): Promise<ReserveFiscalDocumentInput[]> {
   const tenant = await db.tenant.create({ data: { name: "Emissor sintético", slug: "dps-" + randomUUID() } });
   const tenantId = tenant.id;
   tenants.push(tenantId);
@@ -82,7 +83,7 @@ async function seed(db: ReturnType<typeof createPrismaClient>, tenants: string[]
       const processId = process.id;
       const { id: chargeId } = await tx.processCharge.create({
         data: {
-          tenant_id: tenantId, process_id: processId, kind: "REMOVAL", description: "Remoção",
+          tenant_id: tenantId, process_id: processId, kind, description: "Remoção",
           quantity: 1, unit_amount: "10.01", total_amount: "10.01", currency: "BRL", settled_at: now,
         },
       });
@@ -734,22 +735,45 @@ test("T-NAC-08 servidor [CA-02/CA-03/CA-08] recupera DPS, consulta, imprime, can
   const db = createPrismaClient(connectionString);
   const tenants: string[] = [];
   try {
-    const [input] = await seed(db, tenants, 1);
+    const [input] = await seed(db, tenants, 1, "ADDITIONAL");
     assert.ok(input);
     const { tenantId, actorId, issuerSetting } = input;
     const repository = new PrismaFiscalDocumentRepository(db);
     const actions = new PrismaFiscalDocumentActionRepository(db);
-    const { document } = await repository.reserve({
-      ...input,
-      classification: { ...input.classification, municipalServiceCode: "0604" },
+    const yardId = input.taxRule.yardId;
+    assert.ok(yardId);
+    const { displayName, documentType, documentKey, street, number, neighborhood, city, state, postalCode, ibgeCode } = input.recipient;
+    await withTenantRls(db, tenantId, async (tx) => {
+      await tx.fiscalServiceClassification.update({
+        where: { tenant_id_id: { tenant_id: tenantId, id: input.classification.id } },
+        data: {
+          all_branches: true, service_municipality_code: "3550308", municipal_service_code: "06.04",
+          municipal_source_ref: "https://municipio.example/diario/2026-01/lei-1#06.04",
+        },
+      });
+      await tx.fiscalChargeServiceLink.create({
+        data: { tenant_id: tenantId, yard_id: yardId, kind: "ADDITIONAL", classification_id: input.classification.id },
+      });
+      const party = await tx.party.create({
+        data: { tenant_id: tenantId, kind: "PERSON", display_name: displayName,
+          document_type: documentType, document_key: documentKey, created_by: actorId },
+      });
+      await tx.processPartyRole.create({
+        data: { tenant_id: tenantId, process_id: input.processId, party_id: party.id, role: "OWNER",
+          source: "test", created_by: actorId, snapshot: { displayName, documentType, documentKey,
+            contacts: [{ kind: "ADDRESS", source: "test", street, number, neighborhood, city, state, postalCode, ibgeCode }],
+          },
+        },
+      });
     });
-    assert.ok(document.dpsId);
+    let reservedDpsId: string | undefined;
     const issuerDocument = issuerSetting.issuerDocument;
-    const processedAt = "2026-12-27T12:01:00+00:00";
+    const processedAt = new Date(Date.now() + 900_000).toISOString();
     const metadata = { tipoAmbiente: 2, versaoAplicativo: "fiscal-fixture", dataHoraProcessamento: processedAt };
     const namespace = "http://www.sped.fazenda.gov.br/nfse";
     const signature = '<Signature xmlns="http://www.w3.org/2000/09/xmldsig#"><SignedInfo><Reference><DigestValue>AA==</DigestValue></Reference></SignedInfo><SignatureValue>AA==</SignatureValue></Signature>';
-    const unsignedKey = "355030822" + issuerDocument + "0000000000042" + "2612000230000";
+    const issuedMonth = processedAt.slice(2, 7).replace("-", "");
+    const unsignedKey = "355030822" + issuerDocument + "0000000000042" + issuedMonth + "000230000";
     const weightedSum = Array.from(unsignedKey).reverse()
       .reduce((sum, digit, index) => sum + Number(digit) * (2 + index % 8), 0);
     const remainder = weightedSum % 11;
@@ -768,7 +792,7 @@ test("T-NAC-08 servidor [CA-02/CA-03/CA-08] recupera DPS, consulta, imprime, can
         const { dpsXmlGZipB64 } = JSON.parse(body ?? "{}");
         const sent = gunzipSync(Buffer.from(dpsXmlGZipB64, "base64")).toString("utf8");
         assert.ok(sent.includes(signature));
-        assert.ok(sent.includes('<infDPS Id="' + document.dpsId + '">'));
+        assert.ok(sent.includes('<infDPS Id="' + reservedDpsId + '">'));
         assert.match(sent, /<vServ>10.01<\/vServ>/);
         assert.ok(sent.includes(`<CPF>${input.recipient.documentKey}</CPF>`));
         noteXml = '<NFSe xmlns="' + namespace + '" versao="1.02"><infNFSe Id="NFS' + accessKey + '">' +
@@ -782,7 +806,7 @@ test("T-NAC-08 servidor [CA-02/CA-03/CA-08] recupera DPS, consulta, imprime, can
           '<vLiq>10.01</vLiq></valores>' + sent.replace(/^<\?xml[^?]*\?>\s*/, "") + '</infNFSe>' + signature + '</NFSe>';
         return new Response(null, { status: 503 });
       }
-      if (method === "GET" && path === "/v2/dps/" + document.dpsId) {
+      if (method === "GET" && path === "/v2/dps/" + reservedDpsId) {
         return Response.json({ ...metadata, idDps: document.dpsId, chaveAcesso: accessKey });
       }
       if (method === "GET" && path === notePath) {
@@ -823,22 +847,6 @@ test("T-NAC-08 servidor [CA-02/CA-03/CA-08] recupera DPS, consulta, imprime, can
         };
       },
     }, () => now);
-    const dependencies: NfseDispatchDependencies = {
-      repository, issuer,
-      async buildRequest(leased) {
-        return {
-          stableKey: leased.id, issuer: originalIssuer, recipient: leased.recipientSnapshot,
-          service: { ...leased.serviceSnapshot, municipalServiceCode: "0604" },
-        };
-      },
-    };
-    const lookupAt = new Date(now.getTime() + 120_000);
-    assert.deepEqual(await dispatchNextPendingNfse(tenantId, dependencies, { now }),
-      { documentId: document.id, outcome: "unknown" });
-    assert.deepEqual(await resolveStalledNfseDispatch(tenantId, dependencies, { now: lookupAt }),
-      { documentId: document.id, outcome: "confirmed" });
-    assert.equal((await repository.findById(tenantId, document.id))?.accessKey, accessKey);
-
     const fiscal = {
       async resolveDocumentIssuer(resolvedTenant: string, issuerId: string) {
         assert.equal(resolvedTenant, tenantId);
@@ -846,10 +854,8 @@ test("T-NAC-08 servidor [CA-02/CA-03/CA-08] recupera DPS, consulta, imprime, can
         return originalIssuer;
       },
     } as FiscalService;
-    const yardId = document.yardId;
-    assert.ok(yardId);
     const service = new FiscalDocumentService(
-      repository, fiscal, getMemoryProcessPartyRoleRepositoryForTests(),
+      repository, fiscal, new RlsPrismaProcessPartyRoleRepository(db),
       {
         async assertAccess(actor, requestedYardId) {
           assert.equal(actor.tenantId, tenantId);
@@ -862,7 +868,8 @@ test("T-NAC-08 servidor [CA-02/CA-03/CA-08] recupera DPS, consulta, imprime, can
       }, issuer, actions,
     );
     const app = express();
-    const permissions = ["fiscal_documents:read", "fiscal_documents:refresh", "fiscal_documents:cancel", "screen:finance.fiscalDocuments"];
+    const permissions = ["fiscal_documents:read", "fiscal_documents:issue", "screen:patios:processo:nfse",
+      "fiscal_documents:refresh", "fiscal_documents:cancel", "screen:finance.fiscalDocuments"];
     app.use(express.json());
     app.use((request, _response, next) => {
       request.actor = { tenantId, userId: actorId, email: "fiscal@example.invalid", authType: "jwt", roles: ["finance"], permissions };
@@ -875,14 +882,38 @@ test("T-NAC-08 servidor [CA-02/CA-03/CA-08] recupera DPS, consulta, imprime, can
     t.after(() => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())));
     await once(server, "listening");
     const { port } = server.address() as AddressInfo;
-    const documentsUrl = "http://127.0.0.1:" + port + "/api/v1/fiscal/documents";
-    const documentUrl = documentsUrl + "/" + document.id;
+    const apiUrl = "http://127.0.0.1:" + port + "/api/v1";
     async function readData(url: string, status = 200, init?: RequestInit) {
       const response = await fetch(url, init);
       const body = await response.json();
       assert.equal(response.status, status, JSON.stringify(body));
       return body.data;
     }
+    const issueUrl = apiUrl + "/impound-processes/" + input.processId + "/charges/" + input.chargeId + "/nfse";
+    const issueBody = { recipientRole: "OWNER", client_action_id: input.clientActionId };
+    const issue = () => readData(issueUrl, 202, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(issueBody),
+    });
+    const issued = await issue();
+    assert.equal(issued.status, "DRAFT");
+    assert.equal(issued.totalAmount, "10.01");
+    const document = await repository.findById(tenantId, issued.id);
+    assert.ok(document?.dpsId);
+    reservedDpsId = document.dpsId;
+    assert.equal((await issue()).id, document.id);
+    assert.deepEqual(events, []);
+
+    const lookupAt = new Date(document.createdAt.getTime() + 120_000);
+    assert.deepEqual(await service.dispatchNextPending(tenantId, { now: document.createdAt, providerCode: "NATIONAL" }),
+      { documentId: document.id, outcome: "unknown" });
+    assert.deepEqual(await service.resolveStalledDispatch(tenantId, { now: lookupAt, providerCode: "NATIONAL" }),
+      { documentId: document.id, outcome: "confirmed" });
+    assert.equal((await repository.findById(tenantId, document.id))?.accessKey, accessKey);
+
+    const documentsUrl = apiUrl + "/fiscal/documents";
+    const documentUrl = documentsUrl + "/" + document.id;
     async function assertDanfse(text: string) {
       const response = await fetch(documentUrl + "/print");
       assert.equal(response.status, 200);
