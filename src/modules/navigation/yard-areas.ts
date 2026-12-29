@@ -1194,6 +1194,12 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
   ...area({
     area: "valores-da-os-e-da-frota", class: "FECHADA", owner: "B-SEG-FINANCEIRO-PATIO",
+    reach: ["financial_titles:create", "insurance_policies:read", "screen:fleet.insurance"], evidence: null,
+  }, [
+    "GET /insurance-policies/payable-review",
+  ]),
+  ...area({
+    area: "valores-da-os-e-da-frota", class: "FECHADA", owner: "B-SEG-FINANCEIRO-PATIO",
     reach: ["financial_titles:create", "fines:read", "screen:fleet.fines"], evidence: null,
   }, [
     "GET /fines/payable-review",
@@ -1685,6 +1691,13 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /maintenance-orders/:maintenanceOrderId/workshop",
   ]),
   ...area({
+    area: "consumo-da-frota-por-patio", class: "SEPARA", owner: null,
+    reach: ["fuel_logs:read", "screen:fleet.fuel"],
+    evidence: "tests/b-frota-interligada-f1-db.test.ts",
+  }, [
+    "GET /fuel-logs/fleet-consumption",
+  ]),
+  ...area({
     area: "frota", class: "DA_ORGANIZACAO", owner: null,
     reach: [
       "damages:approve_discount", "damages:create", "damages:read", "damages:update", "fines:create",
@@ -1699,7 +1712,6 @@ export const YARD_AREAS: readonly YardArea[] = [
   }, [
     "GET /fuel-logs",
     "GET /fuel-logs/summary",
-    "GET /fuel-logs/fleet-consumption",
     "POST /fuel-logs",
     "GET /fuel-logs/:fuelLogId",
     "PATCH /fuel-logs/:fuelLogId",

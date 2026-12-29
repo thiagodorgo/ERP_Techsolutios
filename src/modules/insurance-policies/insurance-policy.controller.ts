@@ -20,6 +20,11 @@ export class InsurancePolicyController {
     };
   }
 
+  async listPayableReview(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    return { body: await service.listPayableReview(actor, request.query as Record<string, unknown>) };
+  }
+
   async create(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const policy = await service.create(actor, request.body ?? {});

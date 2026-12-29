@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { deriveCompetencia } from "../src/config/business-time.js";
 import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { once } from "node:events";
@@ -51,6 +52,30 @@ async function fixture(t: { after(callback: () => Promise<void>): void }) {
   };
 }
 
+test("T-F7-SEGURO: a apólice legada aparece para conferência com vigência e sem vencimento inventado", async (t) => {
+  const { tenant, vehicle, request, titles } = await fixture(t);
+  const { getMemoryInsurancePolicyRepositoryForTests } = await import("../src/modules/insurance-policies/insurance-policy.service.js");
+  const policies = getMemoryInsurancePolicyRepositoryForTests();
+  const starts = new Date("2026-10-01T03:00:00Z");
+  const ends = new Date("2027-10-01T03:00:00Z");
+  const data = {
+    tenantId: tenant.id, vehicleId: vehicle.id, seguradora: "Seguradora de teste",
+    vigenciaInicio: starts, vigenciaFim: ends, valor: 832.15, cobertura: "Colisão",
+  };
+  const pending = await policies.create({ ...data, status: "vigente", numeroApolice: "AP-F7-1" });
+  await policies.create({ ...data, status: "cancelada", numeroApolice: "AP-F7-2" });
+  const review = await request("/insurance-policies/payable-review");
+  assert.equal(review.status, 200, JSON.stringify(review.body));
+  assert.deepEqual(review.body, {
+    items: [], nextOffset: null,
+    needsInstallmentSchedule: [{
+      id: pending.id, sourceType: "insurance_policy", partyName: data.seguradora, amountCents: 83215,
+      coverageStartsAt: starts.toISOString(), coverageEndsAt: ends.toISOString(),
+    }],
+  });
+  assert.equal(await titles.findActiveBySource(tenant.id, "insurance_policy", pending.id, "payable"), undefined);
+});
+
 test("T-F4-OFICINA — conclusão soma estoque no custo, lança só serviço e compra, e desfaz erro", async (t) => {
   const { tenant, vehicle, titles, periods, request } = await fixture(t);
   const created = await request("/maintenance-orders", "POST", {
@@ -69,11 +94,14 @@ test("T-F4-OFICINA — conclusão soma estoque no custo, lança só serviço e c
   const title = () => titles.findActiveBySource(tenant.id, "maintenance_order", id, "payable");
 
   periods.setPeriodStatus(tenant.id, "2026-11", "closed");
+  const currentPeriod = deriveCompetencia(new Date());
+  periods.setPeriodStatus(tenant.id, currentPeriod, "closed");
   const rejected = await request(path, "PATCH", completion);
   assert.equal(rejected.status, 422, JSON.stringify(rejected.body));
   assert.equal((await request(path)).body.data.status, "em_execucao");
   assert.equal(await title(), undefined);
 
+  periods.setPeriodStatus(tenant.id, currentPeriod, "reopened");
   periods.setPeriodStatus(tenant.id, "2026-11", "reopened");
   const completed = await request(path, "PATCH", completion);
   assert.equal(completed.status, 200, JSON.stringify(completed.body));
@@ -83,6 +111,23 @@ test("T-F4-OFICINA — conclusão soma estoque no custo, lança só serviço e c
   const deactivated = await request(path, "PATCH", { is_active: false });
   assert.equal(deactivated.status, 200, JSON.stringify(deactivated.body));
   assert.equal(await title(), undefined);
+
+  // T-F5-COMPETENCIA: a rota confirma o gasto tardio e conserva sua data original.
+  const earlierPeriod = deriveCompetencia(new Date(Date.parse(`${currentPeriod}-01T12:00:00Z`) - 86_400_000));
+  periods.setPeriodStatus(tenant.id, earlierPeriod, "closed");
+  const { body: late } = await request("/maintenance-orders", "POST", {
+    vehicle_id: vehicle.id, type: "corretiva", description: "Conserto em período já encerrado",
+  });
+  const latePath = `/maintenance-orders/${late.data.id}`;
+  assert.equal((await request(latePath, "PATCH", { status: "em_execucao" })).status, 200);
+  const incurredAt = `${earlierPeriod}-08T13:00:00.000Z`;
+  const posted = await request(latePath, "PATCH", { status: "concluida", cost: 100, completed_at: incurredAt });
+  assert.equal(posted.status, 200, JSON.stringify(posted.body));
+  assert.equal(posted.body.data.completedAt, incurredAt);
+  assert.deepEqual(posted.body.data.accountingPosting, { incurredPeriod: earlierPeriod, postedPeriod: currentPeriod });
+  const lateTitle = await titles.findActiveBySource(tenant.id, "maintenance_order", late.data.id, "payable");
+  assert.equal(lateTitle?.competencia, currentPeriod);
+  assert.equal(lateTitle?.dueDate.toISOString(), incurredAt);
 
   const { body: manual } = await request("/maintenance-orders", "POST", {
     vehicle_id: vehicle.id, type: "corretiva", description: "Serviço avulso",
