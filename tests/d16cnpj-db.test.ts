@@ -128,3 +128,54 @@ test("T-R15 isolamento: cache de uma organização não serve a outra e RLS blin
     await desmontarSessaoReal(h);
   }
 });
+
+test("T-R2(A2) 404 vira RECEITA_NOT_FOUND bilhetada e A1: consulta não muta branches", async () => {
+  const h = await montarSessaoReal(process.env.DATABASE_URL!);
+  const saved = { ...process.env };
+  try {
+    comProvedor();
+    await zerarUsoGlobal(h);
+    const { tenantId } = await novaOrganizacao(h, "d16cnpjA2");
+    const { userId } = await novaPessoa(h, tenantId, "tenant_admin", "empresa");
+    const actor = { tenantId, userId };
+    let calls = 0;
+    const config = { limit: 10, ttlHours: 0, provider: async () => { calls++; return { status: 404 }; } };
+
+    const res = await lookupReceita(actor, CNPJ, config);
+    assert.equal(res.status, 404);
+    assert.equal(res.body.error.code, "RECEITA_NOT_FOUND");
+    assert.equal(res.body.error.reason, "not_found");
+    assert.doesNotMatch(JSON.stringify(res.body), /inexist|n[aã]o existe|not exist/i);
+    assert.equal(calls, 1);
+
+    const [row] = await h.admin.$queryRaw<Array<{ status: string; billed: boolean }>>`
+      SELECT status, billed FROM branch_receita_lookups WHERE tenant_id = ${tenantId}::uuid`;
+    assert.equal(row!.status, "NOT_FOUND");
+    assert.equal(row!.billed, true, "404 é consulta bilhetada: contador não é estornado");
+
+    const [usageRow] = await h.admin.$queryRaw<Array<{ used_count: number }>>`
+      SELECT used_count FROM branch_receita_monthly_usage`;
+    assert.equal(usageRow!.used_count, 1);
+
+    // A1: uma consulta FOUND (ou qualquer lookup) nunca muda a tabela branches.
+    const [before] = await h.admin.$queryRaw<Array<{ n: number }>>`
+      SELECT count(*)::int AS n FROM branches WHERE tenant_id = ${tenantId}::uuid`;
+    const ok = await lookupReceita(actor, CNPJ, {
+      limit: 10, ttlHours: 0,
+      provider: async () => ({ status: 200, result: { cnpj: CNPJ, situation: { status: "ATIVA", statusDate: "2026-10-01" } } }),
+    });
+    assert.equal(ok.status, 200);
+    const [after] = await h.admin.$queryRaw<Array<{ n: number }>>`
+      SELECT count(*)::int AS n FROM branches WHERE tenant_id = ${tenantId}::uuid`;
+    assert.equal(before!.n, after!.n);
+    assert.equal(before!.n, 0);
+
+    const [found] = await h.admin.$queryRaw<Array<{ status: string; billed: boolean }>>`
+      SELECT status, billed FROM branch_receita_lookups
+       WHERE tenant_id = ${tenantId}::uuid AND status = 'FOUND'`;
+    assert.equal(found!.billed, true);
+  } finally {
+    process.env = saved;
+    await desmontarSessaoReal(h);
+  }
+});
