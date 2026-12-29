@@ -99,6 +99,16 @@ for (const [name, path, action, screen] of [
   });
 }
 
+test("T-07A-02 · seletor de Cheques usa a lista sem exigir a tela de Contas", async () => {
+  await withTitleApi(async ({ baseUrl, tenantA }) => {
+    const get = (permissions: readonly Permission[]) =>
+      requestJson(baseUrl, "/api/v1/financial-accounts", { headers: permissionHeaders(tenantA, "finance", permissions) });
+    assert.equal((await get(["financial_accounts:read"])).status, 403);
+    assert.equal((await get(["cheques:read"])).status, 403);
+    assert.equal((await get(["financial_accounts:read", "cheques:read"])).status, 200);
+  });
+});
+
 test("T-A1: DELETE exige financial_titles:delete; só com financial_titles:update devolve 403", async () => {
   await withTitleApi(async ({ baseUrl, tenantA }) => {
     const created = await createTitle(baseUrl, tenantA, "receivable");

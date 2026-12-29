@@ -9,7 +9,7 @@ import { button, calls, details, field, FINANCE, json, key, link, mount, plain, 
 const { FinanceiroPage } = await import("../src/modules/finance/pages/FinanceiroPage");
 const { archiveValueText, FINANCIAL_ARCHIVE_SOURCES } = await import("../src/modules/finance/financial-archive/financial-archive.fields");
 const { LEGACY_ARCHIVE_PAYLOAD_SCHEMAS } = await import("../../src/modules/legacy-archive/legacy-archive.types");
-const { FINANCIAL_LEGACY_SOURCES } = await import("../../src/modules/legacy-archive/legacy-archive.validators");
+const { FINANCE_ARCHIVE_PROJECTED_SOURCES, FINANCIAL_LEGACY_SOURCES } = await import("../../src/modules/legacy-archive/legacy-archive.validators");
 
 const PERMISSIONS = [...FINANCE, "screen:finance.archive", "legacy_archive:read", "legacy_archive:read_yard", "legacy_archive:read_financial"];
 const URL_ARQUIVO = "/finance?aba=arquivo";
@@ -101,6 +101,7 @@ test("07g sem uma das três permissões a tela não consulta, e a recusa e a fal
 });
 
 test("07g a lista fechada só nomeia campo que o servidor projeta, sem dado de pagamento nem conteúdo bruto", () => {
+  assert.deepEqual(new Set(FINANCIAL_ARCHIVE_SOURCES.map(({ key }) => key)), FINANCE_ARCHIVE_PROJECTED_SOURCES);
   for (const source of FINANCIAL_ARCHIVE_SOURCES) {
     assert.ok(FINANCIAL_LEGACY_SOURCES.includes(source.key as never), `${source.key} exige a permissão financeira no servidor`);
     const projected: readonly string[] = LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[source.key as keyof typeof LEGACY_ARCHIVE_PAYLOAD_SCHEMAS].payloadFields;

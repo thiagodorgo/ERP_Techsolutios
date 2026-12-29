@@ -36,6 +36,7 @@ import type {
 import {
   encodeCursor,
   FINANCIAL_LEGACY_SOURCES,
+  FINANCE_ARCHIVE_PROJECTED_SOURCES,
   isLegacyM02InspectionSource,
   isScopedFinancialArchiveSource,
   LEGACY_ARCHIVE_SCOPED_SOURCES,
@@ -107,9 +108,11 @@ export class LegacyArchiveService {
   async summary(actor: AuthenticatedActor, input: { readonly screen: LegacyArchiveScreen; readonly financialProjection?: boolean }): Promise<LegacyArchiveSummary> {
     this.assertTenantActor(actor);
     const canReadFinancial = actor.permissions.includes("legacy_archive:read_financial");
-    const permittedSources = SCREEN_SOURCES[input.screen].filter((source) =>
-      FINANCIAL_LEGACY_SOURCES.includes(source) ? canReadFinancial : !input.financialProjection,
-    );
+    const permittedSources = SCREEN_SOURCES[input.screen].filter((source) => {
+      const projected = FINANCE_ARCHIVE_PROJECTED_SOURCES.has(source);
+      if (input.financialProjection && !projected) return false;
+      return !FINANCIAL_LEGACY_SOURCES.includes(source) || canReadFinancial;
+    });
     const scope = await this.resolveReadScope(actor, permittedSources.some((source) => LEGACY_ARCHIVE_SCOPED_SOURCES.has(source)));
     const sources = scope.organizationWide ? permittedSources : permittedSources.filter(
       (source) => isScopedFinancialArchiveSource(source) || !FINANCIAL_LEGACY_SOURCES.includes(source),

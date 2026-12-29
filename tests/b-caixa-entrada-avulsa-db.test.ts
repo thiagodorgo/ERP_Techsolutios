@@ -271,6 +271,7 @@ test("T-07A-02-db · Contas, política de Conciliação e Arquivo financeiro na 
   for (const path of [policy, ...archive]) {
     error(await onlyOtherActions.request(path), 403, "screen_permission_required");
   }
+  assert.equal((await onlyOtherActions.request("/legacy-archive/records?screen=yard&source_table=conta_corrente")).status, 200);
 
   const onlyScreens = await fixture(100, [accountsScreen, reconciliationScreen, archiveScreen]);
   for (const path of [listAccounts, `${listAccounts}/${onlyScreens.account.id}`, policy, ...archive]) {
@@ -285,13 +286,14 @@ test("T-07A-02-db · Contas, política de Conciliação e Arquivo financeiro na 
   for (const [screen, action] of [
     ["screen:finance.receivables", "financial_receivables:read"],
     ["screen:finance.payables", "financial_payables:read"],
-    ["screen:finance.cheques", "cheques:read"],
     ["screen:finance.statement", entriesRead],
     ["screen:patios.yards", "yard:read"],
   ]) {
     const consumer = await fixture(100, [accountRead, screen, action]);
     assert.equal((await consumer.request(listAccounts)).status, 200, screen);
   }
+  const cheques = await fixture(100, [accountRead, "cheques:read"]);
+  assert.equal((await cheques.request(listAccounts)).status, 200);
 });
 
 test("T-06 · conciliação impede estorno sem mudar estado e desconciliação permite uma contrapartida", async () => {

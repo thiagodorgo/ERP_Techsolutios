@@ -69,10 +69,16 @@ export function requireAnyPermission(permissions: readonly Permission[]) {
     if (operationScreens.some(({ permission }) => Object.hasOwn(FINANCE_SUBSCREEN_READ, permission))) {
       const granted: readonly string[] = tenantContext.permissions;
       const denied: readonly string[] = readDeniedPermissions(tenantContext);
-      const actionMatches = (screen: ScreenAccessEntry) =>
-        operationScreens.length === 1 || screen.actionPermissions.some((key) => granted.includes(key));
-      const held = operationScreens.some((screen) => actionMatches(screen) &&
-        screen.gatePermissions.some((key) => granted.includes(key) && !denied.includes(key)));
+      const modernOnly = tenantContext.roles.every((role) => !isLegacyRole(role));
+      const held = operationScreens.some((screen) => {
+        const grantedScreen = screen.gatePermissions.some((key) => granted.includes(key) && !denied.includes(key));
+        if (operationScreens.length === 1) return grantedScreen;
+        if (!screen.actionPermissions.some((key) => granted.includes(key))) return false;
+        // Nas telas compartilhadas que já abrem pela ação para papéis modernos (por
+        // exemplo, Cheques), o seletor precisa funcionar com a mesma concessão.
+        return grantedScreen || (modernOnly && !Object.hasOwn(FINANCE_SUBSCREEN_READ, screen.permission) &&
+          !denied.includes(screen.permission));
+      });
       if (!held) {
         await recordPermissionDenied(request, permissions, "screen_permission_required", operationScreens.map(({ id }) => id));
         sendForbidden(response, "screen_permission_required", "A classified screen permission is required for this operation.");

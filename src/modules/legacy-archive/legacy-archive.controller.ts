@@ -10,7 +10,7 @@ import { FINANCIAL_ARCHIVE_SCREEN_PARAM } from "../navigation/screen-access.regi
 import { toApprovalDto } from "../work-orders/approval.controller.js";
 import { createDefaultLegacyArchiveService, type LegacyArchiveService } from "./legacy-archive.service.js";
 import { createDefaultLegacyProcessPhotoService, type LegacyProcessPhotoService } from "./legacy-process-photos.js";
-import { FINANCIAL_LEGACY_SOURCES, LegacyArchiveValidationError, parseLegacyArchiveDetailInput, parseLegacyArchiveFilters, parseLegacyArchiveListInput, parseLegacyArchiveSummaryInput, parseLegacyM02MediaCounterQuery } from "./legacy-archive.validators.js";
+import { FINANCE_ARCHIVE_PROJECTED_SOURCES, LegacyArchiveValidationError, parseLegacyArchiveDetailInput, parseLegacyArchiveFilters, parseLegacyArchiveListInput, parseLegacyArchiveSummaryInput, parseLegacyM02MediaCounterQuery } from "./legacy-archive.validators.js";
 
 export type LegacyArchiveServiceResolver = () => Promise<LegacyArchiveService>;
 export type LegacyProcessPhotoServiceResolver = () => Promise<LegacyProcessPhotoService>;
@@ -27,7 +27,7 @@ export class LegacyArchiveController {
     const [service, actor, timeZone] = await this.resolve(request);
     const financialProjection = request.query.screen === FINANCIAL_ARCHIVE_SCREEN_PARAM;
     const input = parseLegacyArchiveListInput(financialProjection ? { ...request.query, screen: "yard" } : request.query, timeZone);
-    if (financialProjection && !FINANCIAL_LEGACY_SOURCES.includes(input.sourceTable)) {
+    if (financialProjection && !FINANCE_ARCHIVE_PROJECTED_SOURCES.has(input.sourceTable)) {
       throw new LegacyArchiveValidationError("source_not_allowed_for_screen");
     }
     const page = await service.list(actor, input);
