@@ -9,7 +9,6 @@ import '../../../core/evidence/evidence_picker.dart';
 import '../../../core/network/connectivity_repository.dart';
 import '../../../core/permissions/mobile_gates.dart';
 import '../../../shared/theme/ps_cores.dart';
-import '../../../shared/theme/ps_medidas.dart';
 import '../../../shared/ui/ps_componentes.dart';
 import '../../../shared/ui/ps_fotos.dart';
 import '../domain/authority_removal.dart';
@@ -18,6 +17,7 @@ import '../state/authority_position_controller.dart';
 import '../state/authority_removals_controller.dart';
 import 'authority_layout.dart';
 import 'authority_requests_list.dart';
+import '../../../shared/theme/ps_letra.dart';
 
 /// "Pedir remoção" (maquete). O pedido nunca é recusado por falta de dado: a
 /// tela mostra o que falta e deixa enviar.
@@ -187,7 +187,7 @@ class _AuthorityRequestRemovalScreenState
 
   Widget _photoSection(BuildContext context) {
     final c = context.psCores;
-    final muted = TextStyle(fontSize: PsMedidas.letra13, color: c.textoMudo);
+    final muted = TextStyle(fontSize: PsLetra.rotulo, color: c.textoMudo);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -317,7 +317,7 @@ class _AuthorityRequestRemovalScreenState
           AuthorityNotice(message: _unconfirmedMessage(failure)),
         Text(
           'Informe os dados do veículo a ser removido.',
-          style: TextStyle(fontSize: PsMedidas.letra16, color: c.textoMudo),
+          style: TextStyle(fontSize: PsLetra.corpo, color: c.textoMudo),
         ),
         const SizedBox(height: 12),
         _field(
@@ -341,7 +341,7 @@ class _AuthorityRequestRemovalScreenState
             padding: const EdgeInsets.only(bottom: 12),
             child: Text(
               hint,
-              style: TextStyle(fontSize: PsMedidas.letra13, color: c.textoMudo),
+              style: TextStyle(fontSize: PsLetra.rotulo, color: c.textoMudo),
             ),
           ),
         _field(
@@ -382,7 +382,7 @@ class _AuthorityRequestRemovalScreenState
         const SizedBox(height: 8),
         Text(
           'O órgão é identificado pela sua credencial.',
-          style: TextStyle(fontSize: PsMedidas.letra12, color: c.textoMudo),
+          style: TextStyle(fontSize: PsLetra.legenda, color: c.textoMudo),
         ),
       ],
     );
@@ -505,7 +505,7 @@ class _AuthorityRequestRemovalScreenState
               'Motivo: ${_shown(done.draft.reason)}',
               if (missing.isNotEmpty) 'Falta: ${missing.join(', ')}',
             ].join('\n'),
-            style: TextStyle(fontSize: PsMedidas.letra16, color: c.texto),
+            style: TextStyle(fontSize: PsLetra.corpo, color: c.texto),
           ),
         ),
         if (done.photosNotSaved > 0) ...[
@@ -529,7 +529,7 @@ class _AuthorityRequestRemovalScreenState
               done.photos == 1
                   ? '1 foto enviada.'
                   : '${done.photos} fotos enviadas.',
-              style: TextStyle(fontSize: PsMedidas.letra14, color: c.textoMudo),
+              style: TextStyle(fontSize: PsLetra.rotulo, color: c.textoMudo),
             ),
         ],
         const SizedBox(height: 16),

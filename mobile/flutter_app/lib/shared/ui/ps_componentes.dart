@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../theme/ps_cores.dart';
 import '../theme/ps_medidas.dart';
 import 'mobile_kit.dart';
+import '../theme/ps_letra.dart';
 
 /// COMUM-APP-VISUAL-2412 — os componentes-base das três telas piloto.
 ///
@@ -180,7 +181,7 @@ class PsSectionTitle extends StatelessWidget {
             child: Text(
               text,
               style: TextStyle(
-                fontSize: PsMedidas.letra16,
+                fontSize: PsLetra.corpo,
                 fontWeight: FontWeight.w700,
                 color: c.texto,
               ),
@@ -254,7 +255,7 @@ class PsPrimaryButton extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     textAlign: TextAlign.center,
                     style: TextStyle(
-                      fontSize: PsMedidas.letra16,
+                      fontSize: PsLetra.corpo,
                       fontWeight: FontWeight.w700,
                       color: fg,
                     ),
@@ -268,7 +269,7 @@ class PsPrimaryButton extends StatelessWidget {
                 nota,
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  fontSize: PsMedidas.letra12,
+                  fontSize: PsLetra.legenda,
                   fontWeight: FontWeight.w600,
                   color: fg,
                 ),
@@ -326,7 +327,7 @@ class PsSecondaryButton extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  fontSize: PsMedidas.letra16,
+                  fontSize: PsLetra.corpo,
                   fontWeight: FontWeight.w700,
                   color: fg,
                 ),
@@ -439,7 +440,7 @@ class PsEmptyState extends StatelessWidget {
             title,
             textAlign: TextAlign.center,
             style: TextStyle(
-              fontSize: PsMedidas.letra18,
+              fontSize: PsLetra.tituloCartao,
               fontWeight: FontWeight.w800,
               color: c.texto,
             ),
@@ -448,7 +449,7 @@ class PsEmptyState extends StatelessWidget {
           Text(
             message,
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: PsMedidas.letra16, color: c.textoMudo),
+            style: TextStyle(fontSize: PsLetra.corpo, color: c.textoMudo),
           ),
           if (action != null) ...[const SizedBox(height: 18), action!],
         ],
@@ -517,7 +518,7 @@ class PsOfflineBanner extends StatelessWidget {
             child: Text(
               message,
               style: TextStyle(
-                fontSize: PsMedidas.letra13,
+                fontSize: PsLetra.rotulo,
                 fontWeight: FontWeight.w600,
                 color: c.textoSobreEstado(c.atencao),
               ),

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../theme/ps_cores.dart';
 import '../theme/ps_medidas.dart';
 import 'ps_componentes.dart';
+import '../theme/ps_letra.dart';
 
 /// Por que uma foto do servidor não veio.
 enum PsPhotoFailure {
@@ -204,7 +205,7 @@ class PsPhotoGalleryState extends State<PsPhotoGallery> {
   @override
   Widget build(BuildContext context) {
     final c = context.psCores;
-    final text = TextStyle(fontSize: PsMedidas.letra13, color: c.textoMudo);
+    final text = TextStyle(fontSize: PsLetra.rotulo, color: c.textoMudo);
     if (_failure case final failure?) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

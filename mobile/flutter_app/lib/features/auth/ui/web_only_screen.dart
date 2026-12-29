@@ -16,6 +16,7 @@ import '../../../shared/theme/ps_cores.dart';
 import '../../checklists/data/checklist_repository.dart';
 import '../../checklists/data/yard_entry_photo_upload.dart';
 import '../../work_orders/data/work_order_repository.dart';
+import '../../../shared/theme/ps_letra.dart';
 
 /// O que esta pessoa ainda tem no aparelho para enviar, na organização atual:
 /// as ações da fila e as fotos cujo arquivo ainda não subiu (essas não têm ação
@@ -136,7 +137,7 @@ class _WebOnlyScreenState extends ConsumerState<WebOnlyScreen> {
               'Seu perfil usa o sistema pela web',
               textAlign: TextAlign.center,
               style: TextStyle(
-                fontSize: 20,
+                fontSize: PsLetra.tituloTela,
                 fontWeight: FontWeight.w800,
                 color: cores.texto,
               ),

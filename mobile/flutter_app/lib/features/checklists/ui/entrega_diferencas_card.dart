@@ -8,6 +8,7 @@ import '../../../shared/ui/ps_componentes.dart';
 import '../data/checklist_repository.dart';
 import '../domain/checklist_comparison.dart';
 import '../domain/checklist_models.dart';
+import '../../../shared/theme/ps_letra.dart';
 
 /// B-APP-GUINCHO-ENXUTO F3 — o que mudou entre a coleta e a entrega, lido só do
 /// que está guardado no aparelho. Sem a coleta aqui, não há comparação: lista
@@ -45,7 +46,7 @@ class ListaAvarias extends StatelessWidget {
                   child: Text(
                     '${inicio + i + 1}',
                     style: TextStyle(
-                      fontSize: 12,
+                      fontSize: PsLetra.legenda,
                       fontWeight: FontWeight.w700,
                       color: c.superficie,
                     ),
@@ -59,7 +60,7 @@ class ListaAvarias extends StatelessWidget {
                       Text(
                         marcadores[i].label ?? 'Avaria',
                         style: TextStyle(
-                          fontSize: PsMedidas.letra16,
+                          fontSize: PsLetra.corpo,
                           fontWeight: FontWeight.w700,
                           color: c.texto,
                         ),
@@ -68,7 +69,7 @@ class ListaAvarias extends StatelessWidget {
                         Text(
                           marcadores[i].description!,
                           style: TextStyle(
-                            fontSize: PsMedidas.letra13,
+                            fontSize: PsLetra.rotulo,
                             color: c.textoMudo,
                           ),
                         ),
@@ -281,7 +282,7 @@ class _Titulo extends StatelessWidget {
     child: Text(
       texto,
       style: TextStyle(
-        fontSize: PsMedidas.letra13,
+        fontSize: PsLetra.rotulo,
         fontWeight: FontWeight.w700,
         color: context.psCores.textoMudo,
       ),

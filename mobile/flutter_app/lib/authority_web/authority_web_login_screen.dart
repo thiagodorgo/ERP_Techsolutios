@@ -9,10 +9,10 @@ import '../features/authority/state/authority_auth_notifier.dart';
 import '../features/authority/ui/authority_layout.dart';
 import '../shared/brand/patiosul_brand.dart';
 import '../shared/theme/ps_cores.dart';
-import '../shared/theme/ps_medidas.dart';
 import '../shared/ui/mobile_kit.dart';
 import '../shared/ui/ps_componentes.dart';
 import 'authority_web_notice.dart';
+import '../shared/theme/ps_letra.dart';
 
 const kAuthorityWebOffline = 'Sem conexão. Para entrar, é preciso internet.';
 
@@ -129,7 +129,7 @@ class _AuthorityWebLoginScreenState
                               Text(
                                 patiosulNome,
                                 style: TextStyle(
-                                  fontSize: PsMedidas.letra16,
+                                  fontSize: PsLetra.corpo,
                                   fontWeight: FontWeight.w800,
                                   color: c.texto,
                                 ),
@@ -137,7 +137,7 @@ class _AuthorityWebLoginScreenState
                               Text(
                                 'Pedido de remoção para autoridades',
                                 style: TextStyle(
-                                  fontSize: PsMedidas.letra13,
+                                  fontSize: PsLetra.rotulo,
                                   color: c.textoMudo,
                                 ),
                               ),
@@ -154,7 +154,7 @@ class _AuthorityWebLoginScreenState
                     'O acesso vale até você sair ou fechar esta aba.',
                     textAlign: TextAlign.center,
                     style: TextStyle(
-                      fontSize: PsMedidas.letra12,
+                      fontSize: PsLetra.legenda,
                       color: c.textoMudo,
                     ),
                   ),
@@ -175,7 +175,7 @@ class _AuthorityWebLoginScreenState
         Text(
           'Entrar',
           style: TextStyle(
-            fontSize: PsMedidas.letra18,
+            fontSize: PsLetra.tituloCartao,
             fontWeight: FontWeight.w800,
             color: c.texto,
           ),
@@ -252,7 +252,7 @@ class _AuthorityWebLoginScreenState
             Text(
               'Pode levar alguns segundos. Não feche esta aba.',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: PsMedidas.letra12, color: c.textoMudo),
+              style: TextStyle(fontSize: PsLetra.legenda, color: c.textoMudo),
             ),
           ),
         ],
