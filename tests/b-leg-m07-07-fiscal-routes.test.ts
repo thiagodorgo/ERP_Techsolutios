@@ -105,8 +105,8 @@ test("Registro fiscal: a classificação de pátio distingue consultas de export
     assert.equal(entry.class, "SEPARA", path);
     assert.equal(entry.evidence, "tests/b-leg-m07-07-fiscal-routes-db.test.ts", path);
     const permissions = path.endsWith("/report")
-      ? ["fiscal_documents:read", "reports:read", "reports:money:read", "reports:export"]
-      : ["fiscal_documents:read"];
+      ? ["fiscal_documents:read", "reports:read", "reports:money:read", "reports:export", "screen:finance.fiscalDocuments"]
+      : ["fiscal_documents:read", "screen:finance.fiscalDocuments"];
     assert.deepEqual(entry.reach, permissions, path);
   }
 });

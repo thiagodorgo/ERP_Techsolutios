@@ -806,7 +806,7 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
   ...area({
     area: "notas-fiscais", class: "SEPARA", owner: null,
-    reach: ["fiscal_documents:read", "reports:export", "reports:money:read", "reports:read", "screen:finance.fiscalDocuments"],
+    reach: ["fiscal_documents:read", "screen:finance.fiscalDocuments"],
     evidence: "tests/b-leg-m07-07-fiscal-routes-db.test.ts",
   }, [
     "GET /fiscal/documents/daily-summary",
@@ -814,7 +814,7 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
   ...area({
     area: "notas-fiscais", class: "SEPARA", owner: null,
-    reach: ["fiscal_documents:read", "reports:read", "reports:money:read", "reports:export"],
+    reach: ["fiscal_documents:read", "reports:read", "reports:money:read", "reports:export", "screen:finance.fiscalDocuments"],
     evidence: "tests/b-leg-m07-07-fiscal-routes-db.test.ts",
   }, [
     "GET /fiscal/documents/report",
