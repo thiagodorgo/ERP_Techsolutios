@@ -224,7 +224,7 @@ test("[CA-R2] cartão só com os dois predicados e nenhum controle de criar", as
   ] as const;
   for (const [permissions, visible] of combinations) {
     const view = await mountRelease([...permissions, "charging:online_payment"]);
-    assert.equal(text(view.container).includes("Pagamento on-line (PIX)"), visible, permissions.join(" + ") || "nenhuma");
+    assert.equal(text(view.container).includes("Pagamento on-line"), visible, permissions.join(" + ") || "nenhuma");
     assert.doesNotMatch(text(view.container), /Cobrar on-line/i, "nenhuma combinação cria controle de cobrança");
     assert.equal(view.calls.some((call) => call.startsWith("POST ")), false, "tela somente leitura");
     await view.unmount();

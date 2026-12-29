@@ -131,7 +131,7 @@ export function OnlinePaymentView({
   const showNoChargeNotice = !loading && error === null && payment === null;
   return (
     <Card
-      title="Pagamento on-line (PIX)"
+      title="Pagamento on-line"
       action={
         <Button type="button" variant="secondary" size="sm" style={{ minHeight: 44 }} onClick={() => void reload()} disabled={loading} aria-label="Atualizar situação do pagamento on-line">
           <RefreshCw size={15} aria-hidden /> {loading && loaded ? "Atualizando…" : "Atualizar situação"}

@@ -147,11 +147,11 @@ export function OnlinePaymentActions({
                 </label>
               ))}
             </div>
-            <label>
+            <label className="online-payment-field">
               <span>Nome do pagador</span>
               <input className="ui-input" value={payerName} maxLength={120} autoComplete="off" onChange={(event) => edit(setPayerName)(event.target.value)} />
             </label>
-            <label>
+            <label className="online-payment-field">
               <span>CPF ou CNPJ do pagador</span>
               <input className="ui-input" value={payerDocument} maxLength={20} inputMode="numeric" autoComplete="off" onChange={(event) => edit(setPayerDocument)(event.target.value)} />
             </label>
