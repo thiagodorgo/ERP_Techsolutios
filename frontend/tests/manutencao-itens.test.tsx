@@ -138,6 +138,7 @@ async function renderEditModal(): Promise<string> {
               vehicles={[]}
               context={{}}
               canUploadAttachments
+              canEditItems
               canDeleteAttachments
               canLaunchPayable
               canRemovePayable
