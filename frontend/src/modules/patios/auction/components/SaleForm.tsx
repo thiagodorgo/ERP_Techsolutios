@@ -60,7 +60,7 @@ export function SaleForm({
     <Card title="Registrar arremate">
       <p style={{ fontSize: 13, color: "var(--tela-texto-2)", margin: "0 0 10px", display: "flex", alignItems: "center", gap: 6 }}>
         <Gavel size={14} aria-hidden color="var(--tela-info)" /> O valor arrematado precisa alcançar o lance mínimo da rodada
-        lotada (verificado no servidor).
+        lotada.
       </p>
 
       {error || localError ? (
@@ -77,7 +77,7 @@ export function SaleForm({
             value={winnerRef}
             onChange={(event) => setWinnerRef(event.target.value)}
             maxLength={200}
-            helper="Rótulo/referência, não dados pessoais completos."
+            helper="Como identificar quem arrematou."
             required
           />
           <Input label="Valor arrematado (R$) *" value={soldAmount} onChange={(event) => setSoldAmount(event.target.value)} inputMode="decimal" placeholder="0,00" required />

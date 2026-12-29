@@ -8307,6 +8307,8 @@ a.pat-mini--ocupada:focus-visible { outline: 2px solid var(--tela-info); outline
    empilham pela LARGURA DO CONTÊINER em tela estreita (o mesmo recurso da aparência A: auto-fit com mínimo legível),
    em vez de espremer colunas de ~70 px no celular. Sem a fonte reduzida do --6 do Financeiro. */
 .pat-kpi-row.pat-kpi-row--patios { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.pat-kpi-row--patios .pat-kpi { display: flex; flex-direction: column; justify-content: flex-start; }
+.pat-kpi-row--patios .pat-kpi__head { align-self: stretch; }
 /* ═══ Biblioteca (COMPONENT_LIBRARY.md) — hover das abas e gráficos acionáveis: BalanceBridge, ReconcileDonut, DayBars, ColumnBars ═══ */
 .financeiro-b .pat-os-tab, .financeiro-c .pat-os-tab { transition: color .15s ease, background-color .15s ease; }
 .financeiro-b .pat-os-tab:hover:not(.pat-os-tab--active), .financeiro-c .pat-os-tab:hover:not(.pat-os-tab--active) { color: var(--text-strong); background: var(--tela-realce); }

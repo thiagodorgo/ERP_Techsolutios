@@ -476,7 +476,7 @@ function LotRow({ lot, expanded, onToggle }: { readonly lot: AuctionLotRow; read
       <tr>
         <td colSpan={6}>
           <span style={{ color: NEUTRAL_FG }}>
-            <Lock size={12} aria-hidden="true" /> Fora do seu recorte
+            <Lock size={12} aria-hidden="true" /> Veículo de outro pátio
           </span>
         </td>
       </tr>

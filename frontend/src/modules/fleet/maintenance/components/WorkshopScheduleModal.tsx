@@ -35,7 +35,7 @@ import type {
 const STEP_ORDER: readonly WorkshopStatus[] = ["scheduled", "confirmed", "in_service", "done"];
 
 const flowStyle: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-8)", listStyle: "none", padding: 0, margin: "var(--space-8) 0" };
-const factsStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-8)", marginBottom: "var(--space-12)" };
+const factsStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "var(--space-8)", marginBottom: "var(--space-12)" };
 const factLabelStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 const hintStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)", flexWrap: "wrap" };
@@ -137,7 +137,7 @@ export function WorkshopScheduleModal({
   const canceled = workshopStatus === "canceled";
 
   return (
-    <Modal title="Agendamento da oficina" open onClose={onClose}>
+    <Modal title="Agendamento da oficina" size="lg" open onClose={onClose}>
       {loading ? <p style={hintStyle}>Carregando o agendamento…</p> : null}
 
       {!loading && loadError ? (
@@ -236,7 +236,9 @@ export function WorkshopScheduleModal({
                   key={transition.to}
                   type="button"
                   id={`maintenance-workshop-${transition.to}`}
-                  variant={isConfirm ? "primary" : transition.to === "canceled" ? "ghost" : "secondary"}
+                  variant={transition.to === "canceled" ? "danger" : "primary"}
+                  // Cancelar é ação de risco: fica à esquerda, longe da ação principal.
+                  style={transition.to === "canceled" ? { marginRight: "auto", order: -1 } : { order: 1 }}
                   disabled={busy != null || missingDetails || stale}
                   title={missingDetails ? "Salve a oficina e o horário antes de confirmar" : undefined}
                   onClick={() => void applyTransition(transition.to)}
