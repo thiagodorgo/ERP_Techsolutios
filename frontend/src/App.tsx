@@ -1125,6 +1125,15 @@ export function App() {
                 </PermissionGuard>
               }
             />
+            {/* "Abrir" uma vistoria da lista: a mesma execução, carregada em vez de criada. */}
+            <Route
+              path="/operations/checklists/vistoria/:runId"
+              element={
+                <PermissionGuard permissions={["checklist_runs:create"]}>
+                  <ChecklistRuntimePage />
+                </PermissionGuard>
+              }
+            />
             <Route
               path="/operations/map"
               element={

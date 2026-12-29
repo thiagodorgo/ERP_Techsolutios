@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 
 import { Modal } from "../ui";
 import { VehiclePositionEmpty } from "../vehicle-drawing";
@@ -15,6 +15,8 @@ export type PhotoStripItem = {
   readonly src?: string | null;
   /** Texto do lugar sem foto. Padrão: "Falta". */
   readonly emptyStatus?: string;
+  /** Etapa da foto (ex.: "Antes", "Depois"): a fileira separa os grupos; os itens vêm já ordenados por grupo. */
+  readonly group?: string;
 };
 
 const STEP = 224;
@@ -27,7 +29,7 @@ export function photoStripSummary(items: readonly PhotoStripItem[]): string {
   return missing > 0 ? `${count} · ${missing} ${missing === 1 ? "falta" : "faltam"}` : count;
 }
 
-export function PhotoStrip({ items, label }: { readonly items: readonly PhotoStripItem[]; readonly label: string }) {
+export function PhotoStrip({ items, label, title }: { readonly items: readonly PhotoStripItem[]; readonly label: string; readonly title?: string }) {
   const track = useRef<HTMLUListElement>(null);
   const drag = useRef<{ readonly x: number; readonly left: number; moved: boolean } | null>(null);
   const [edges, setEdges] = useState({ start: true, end: true });
@@ -72,7 +74,10 @@ export function PhotoStrip({ items, label }: { readonly items: readonly PhotoStr
 
   return (
     <div className="ui-photo-strip">
-      <span className="ui-photo-strip__summary">{photoStripSummary(items)}</span>
+      <div className="ui-photo-strip__head">
+        {title ? <h3 className="ui-photo-strip__title">{title}</h3> : null}
+        <span className="ui-photo-strip__summary">{photoStripSummary(items)}</span>
+      </div>
       <div className="ui-photo-strip__box">
         {!edges.start ? (
           <button type="button" className="ui-photo-strip__arrow ui-photo-strip__arrow--left" aria-label="Fotos anteriores" onClick={() => scroll(-1)}>
@@ -115,8 +120,10 @@ export function PhotoStrip({ items, label }: { readonly items: readonly PhotoStr
           }}
           onDragStart={(event) => event.preventDefault()}
         >
-          {items.map((item) => (
-            <li key={item.id} className="ui-photo-strip__item">
+          {items.map((item, index) => (
+            <Fragment key={item.id}>
+            {item.group && item.group !== items[index - 1]?.group ? <li className="ui-photo-strip__group">{item.group}</li> : null}
+            <li className="ui-photo-strip__item">
               <figure>
                 {typeof item.src === "string" ? (
                   <button
@@ -143,6 +150,7 @@ export function PhotoStrip({ items, label }: { readonly items: readonly PhotoStr
                 <figcaption title={item.caption}>{item.caption}</figcaption>
               </figure>
             </li>
+            </Fragment>
           ))}
         </ul>
         {!edges.end ? (
@@ -158,6 +166,7 @@ export function PhotoStrip({ items, label }: { readonly items: readonly PhotoStr
             <div className="ui-photo-strip__nav">
               <button type="button" className="pat-btn" disabled={openIndex === 0} onClick={() => go(-1)}>Anterior</button>
               <span>{`${openIndex + 1} de ${photos.length}`}</span>
+              <button type="button" className="pat-btn" onClick={() => setOpenId(null)}>Fechar</button>
               <button type="button" className="pat-btn" disabled={openIndex === photos.length - 1} onClick={() => go(1)}>Próxima</button>
             </div>
           </div>
