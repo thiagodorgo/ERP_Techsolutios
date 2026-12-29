@@ -201,8 +201,10 @@ if (!connectionString) {
     assert.equal(await usedCount(tenantA, userA, "2026-12-03"), 0, "a cota voltou no dia CONGELADO da reserva");
     await repository.recordFailure(failureInput, "provider_unavailable");
     assert.equal(await usedCount(tenantA, userA, "2026-12-03"), 0, "repetir a compensação não devolve outra cota");
-    const [failedCalls] = await db.$queryRawUnsafe<Array<{ n: number }>>(
-      `SELECT count(*)::int AS n FROM external_lookup_calls WHERE tenant_id = $1::uuid AND status = 'FAILED'`, tenantA);
+    const [failedCalls] = await db.$queryRawUnsafe<Array<{ n: number; no_cost: number }>>(
+      `SELECT count(*)::int AS n, (count(*) FILTER (WHERE unit_cost = 0))::int AS no_cost
+       FROM external_lookup_calls WHERE tenant_id = $1::uuid AND status = 'FAILED'`, tenantA);
+    assert.equal(failedCalls.no_cost, 2, "P1: cada falha gravada tem custo zero");
     assert.equal(failedCalls.n, 2, "o registro de chamada é append-only: as duas falhas ficam gravadas");
     const retry = await repository.reserve(tenantA, userA, new Date("2026-12-04T02:00:00.000Z"), processA); // ainda dia SP 03/12
     assert.equal(retry.remaining, 0, "com a cota devolvida, a nova tentativa no MESMO dia SP é permitida");
