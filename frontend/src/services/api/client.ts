@@ -427,6 +427,13 @@ async function fetchWithAuthRetry(
   const response = await send(sentToken);
   options.signal?.throwIfAborted();
 
+  if (response.status === 401 && options.retryOnUnauthorized !== false) {
+    const { reason } = await readErrorEnvelope(response.clone());
+    options.signal?.throwIfAborted();
+    // A renovação do token não altera a recusa explícita por falta de papel.
+    if (reason === "role_required") return response;
+  }
+
   if (response.status !== 401 || options.retryOnUnauthorized === false || !shouldAttemptRefresh(path, options)) {
     handleUnauthorized(response, path);
     return response;
