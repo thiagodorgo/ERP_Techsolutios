@@ -884,6 +884,7 @@ test("T-MO-11 · isolamento da projeção: fatos de outro processo/organização
 });
 
 test("T-MO-11/N1 CT-e com o mesmo número só converge pela mesma chave", () => {
+  const cls = context();
   const first = fd({ documentType: "CTE", number: "9001", accessKey: "1".repeat(44) });
   const second = fd({ documentType: "CTE", number: "9001", accessKey: "2".repeat(44) });
   const withTwoIdentities = project(facts({ fiscalDocuments: [first, second] }), cls).get("p1");
