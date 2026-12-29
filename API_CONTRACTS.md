@@ -1455,6 +1455,8 @@ GET /commissions/{basis-events,calculations,statements,statements/summary,overvi
 
 Endpoint read-only, aditivo (mesmos papéis de leitura do `balance`; NÃO cria permissão, NÃO tem migração). Conta inexistente ou de outro tenant → 404; conta INATIVA permanece legível (leitura, não mutação). Query: `from`/`to` — data civil `YYYY-MM-DD` (BUSINESS_TIMEZONE), inclusivos; `direction` (`in`/`out`); `reconciled` (bool); `divergence_type` (`value`/`date`); `payment_method`; `category`; `limit` (default `50`, teto `200`); `offset` (≥ 0); `ordering` (`asc` default | `desc`, só exibição — o saldo por linha é sempre calculado na ordem cronológica `occurred_at ASC, id ASC`); `ordering` fora de `asc`/`desc` → `400 invalid_ordering`.
 
+`print=true` usa os mesmos filtros e devolve até 2.000 lançamentos sem paginação. Acima desse limite, responde `422 FINANCIAL_ENTRY_UNPROCESSABLE` com `reason: statement_print_limit` para que o usuário refine os filtros.
+
 Corpo `200`:
 ```json
 {
