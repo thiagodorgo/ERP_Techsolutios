@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import express from "express";
+import { AuthorityUnitService } from "../src/modules/authority/authority-unit.service.js";
 
 import { attachAuthenticatedActor } from "../src/modules/auth/middleware/authenticated-actor.middleware.js";
 import type { PersistentAuthorizationResolver } from "../src/modules/core-saas/middleware/persistent-rbac-context.middleware.js";
@@ -184,6 +185,7 @@ type NavigationApiContext = {
 async function withNavigationApi(
   callback: (context: NavigationApiContext) => Promise<void>,
   resolveAuthorization?: PersistentAuthorizationResolver,
+  extraModules: string[] = [],
 ): Promise<void> {
   process.env.LOG_LEVEL = "silent";
   process.env.JWT_SECRET = "dev-only-change-me";
@@ -191,7 +193,7 @@ async function withNavigationApi(
 
   const { createApp } = await import("../src/app.js");
   const registry = new CoreSaasRegistry(new InMemoryCoreSaasStore());
-  const seed = seedCoreSaas(registry);
+  const seed = seedCoreSaas(registry, extraModules);
   const service = new MemoryCoreSaasAdapter(registry);
   const app = resolveAuthorization
     ? express().use("/api/v1/navigation", attachAuthenticatedActor(), createNavigationRouter(service, { resolveAuthorization }))
@@ -206,10 +208,10 @@ async function withNavigationApi(
   }
 }
 
-function seedCoreSaas(service: CoreSaasRegistry): SeedData {
+function seedCoreSaas(service: CoreSaasRegistry, extraModules: string[]): SeedData {
   const tenantA = service.createTenant({
     name: "Tenant A",
-    modules: ["dashboard", "tenant_checklist", "tenant-admin", "users", "audit", "notifications", "finance"],
+    modules: ["dashboard", "tenant_checklist", "tenant-admin", "users", "audit", "notifications", "finance", ...extraModules],
   });
   const adminA = service.createUser({
     tenantId: tenantA.id,
@@ -286,3 +288,38 @@ async function closeServer(server: Server): Promise<void> {
     });
   });
 }
+
+test("T-58: menu HTTP conserva as demais telas quando a consulta de alcance falha", async (t) => {
+  const scope = t.mock.method(AuthorityUnitService.prototype, "canConfigureYards", async () => true);
+  await withNavigationApi(async ({ baseUrl, seed }) => {
+    async function menuFor(user: User) {
+      const token = await signAccessToken({
+        user_id: user.id,
+        tenant_id: seed.tenantA.id,
+        email: user.email,
+        roles: ["viewer"],
+      });
+      const response = await requestJson(baseUrl, "/api/v1/navigation/menu?scope=tenant", {
+        headers: { authorization: `Bearer ${token}` },
+      });
+
+      assert.equal(response.status, 200);
+      return response.body;
+    }
+
+    const id = "patios.authorityUnitYards";
+    const allowed = await menuFor(seed.adminA);
+    const entry = allowed.data.find((item: { id: string }) => item.id === id);
+    assert.ok(entry);
+    assert.equal("requiredAccessScope" in entry, false);
+    assert.ok(allowed.data.some((item: { id: string }) => item.id === "tenant.checklists"));
+    scope.mock.mockImplementation(async () => { throw new Error("alcance indisponível"); });
+    const fallback = await menuFor(seed.adminA);
+    assert.equal(scope.mock.callCount(), 2);
+    assert.deepEqual(fallback.data, allowed.data.filter((item: { id: string }) => item.id !== id));
+  }, async () => ({
+    source: "persistent_rbac",
+    roles: ["viewer"],
+    permissions: ["tenant_checklists:read", "authority_units:read", "screen:patios.authorityUnitYards"],
+  }), ["patios"]);
+});
