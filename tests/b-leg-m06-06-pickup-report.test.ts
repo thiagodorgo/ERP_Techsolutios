@@ -12,11 +12,13 @@ import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/
 import { getMemoryImpoundDocumentRepositoryForTests } from "../src/modules/impound/impound.document.service.js";
 import { getMemoryImpoundRepositoryForTests } from "../src/modules/impound/impound.service.js";
 import { getMemoryPartyRepositoryForTests } from "../src/modules/parties/party.service.js";
+import { getMemoryProcessPartyRoleRepositoryForTests } from "../src/modules/parties/process-party.service.js";
 import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.service.js";
 
 const read = "impound:read,screen:patios.auctions";
 const from = new Date("2026-07-01T15:00:00Z");
 const pickedAt = new Date("2026-07-15T15:00:00Z");
+const ownerName = "Proprietário Sintético";
 
 async function withRoute(run: (get: (options: {
   tenant: string; user?: string; query?: string; permissions?: string; roles?: string;
@@ -85,7 +87,7 @@ async function fixture(includeYearBoundary = false) {
     const id = randomUUID();
     impound.seedProcessForTests({
       id, tenantId: tenant, yardId, profileId, vehiclePlate: plate, vehicleUnidentified: false, originAuthority: "Órgão",
-      status: "AUCTION_CLOSED", enteredAt: from, frozenAt: from, custodySeqHead: 0, createdAt: from, updatedAt: from,
+      ownerName, status: "AUCTION_CLOSED", enteredAt: from, frozenAt: from, custodySeqHead: 0, createdAt: from, updatedAt: from,
     });
     if (!date) return null;
     const repo = getMemoryAuctionRepositoryForTests();
@@ -196,6 +198,35 @@ test("T-A10 — as duas permissões são exigidas e filtros inválidos retornam 
     const pending = await get({ tenant: randomUUID(), query: "&status=documents_pending" });
     assert.equal(pending.status, 400);
     assert.equal(pending.body.error.reason, "invalid_status");
+  });
+});
+
+test("T-A09 — relação audita o proprietário vinculado antes de exibir o nome", async () => {
+  const ctx = await fixture();
+  const parties = getMemoryPartyRepositoryForTests();
+  const owner = await parties.create({
+    tenantId: ctx.tenant, kind: "PERSON", displayName: ownerName, documentType: "NONE",
+    identityConfidence: "CONFIRMED", isActive: true, documents: [], contacts: [], kinds: [],
+  });
+  await getMemoryProcessPartyRoleRepositoryForTests().create({
+    tenantId: ctx.tenant, processId: ctx.a1!.processId, partyId: owner.id, role: "OWNER", source: "MANUAL", actorId: ctx.user,
+    snapshot: { displayName: ownerName, documentType: "NONE", documents: [], contacts: [], recordedAt: from.toISOString() },
+  });
+  const ownerReads = () => parties.accesses.filter((entry) => entry.partyId === owner.id && entry.purpose === "auction_pickup_report");
+
+  await withRoute(async (get) => {
+    const hidden = await get({ ...ctx, query: "&plate=ABC1D23" });
+    assert.equal(hidden.status, 200);
+    assert.equal(hidden.body.data.items[0].owner_name, null);
+    assert.equal(ownerReads().length, 0);
+
+    const visible = await get({ ...ctx, user: ctx.yardUser, permissions: `${read},parties:read_personal` });
+    assert.equal(visible.status, 200);
+    assert.deepEqual(visible.body.data.items.map((row: { owner_name: string | null }) => row.owner_name), [null, ownerName]);
+    assert.deepEqual(ownerReads().map((entry) => [entry.tenantId, entry.actorId, entry.fieldClass]), [
+      [ctx.tenant, ctx.yardUser, "PERSONAL_DATA"],
+    ]);
+    assert.ok(!JSON.stringify(visible.body).includes(owner.id));
   });
 });
 

@@ -22,7 +22,7 @@ export class AuctionPickupReportService {
   constructor(
     private readonly repository: AuctionPickupReportRepository,
     private readonly accessScopes: UserAccessScopeReader,
-    private readonly logCollectorReads?: (actor: AuthenticatedActor, partyIds: readonly string[]) => Promise<void>,
+    private readonly logPersonalReads?: (actor: AuthenticatedActor, partyIds: readonly string[]) => Promise<void>,
   ) {
     if (!accessScopes) throw new Error("auction_pickup_scope_reader_required");
   }
@@ -35,22 +35,29 @@ export class AuctionPickupReportService {
     const filters = parseAuctionPickupReportFilters(query);
     const { scope, canReadMoney, canReadPersonal } = await this.resolveAccess(actor);
     const canReadReleaseTerm = canReadAuctionCommitmentTerm(actor);
-    const page = await this.repository.list(actor.tenantId, scope, filters, canReadReleaseTerm);
-    const logCollectorReads = canReadPersonal ? this.logCollectorReads : undefined;
-    if (logCollectorReads) {
-      const collectorIds = new Set(page.items.flatMap((row) => row.collectorName?.trim() && row.collectorPartyId ? [row.collectorPartyId] : []));
-      if (collectorIds.size) {
+    const logPersonalReads = canReadPersonal ? this.logPersonalReads : undefined;
+    const page = await this.repository.list(actor.tenantId, scope, filters, {
+      includeReleaseTerm: canReadReleaseTerm,
+      includeOwnerReference: logPersonalReads !== undefined,
+    });
+    if (logPersonalReads) {
+      const partyIds = new Set<string>();
+      for (const row of page.items) {
+        if (row.ownerName?.trim() && row.ownerPartyId) partyIds.add(row.ownerPartyId);
+        if (row.collectorName?.trim() && row.collectorPartyId) partyIds.add(row.collectorPartyId);
+      }
+      if (partyIds.size) {
         try {
-          await logCollectorReads(actor, [...collectorIds]);
+          await logPersonalReads(actor, [...partyIds]);
         } catch {
-          throw new AuctionError(503, "SERVICE_UNAVAILABLE", "personal_read_audit_failed", "A trilha de acesso ao retirante não foi gravada.");
+          throw new AuctionError(503, "SERVICE_UNAVAILABLE", "personal_read_audit_failed", "A trilha de acesso aos dados pessoais não foi gravada.");
         }
       }
     }
     const visibleTotal = canReadMoney ? page.summary.exactTotal : null;
     return {
       items: page.items.map((row) => ({
-        ...toPublicItem(row, canReadMoney, canReadPersonal, logCollectorReads !== undefined),
+        ...toPublicItem(row, canReadMoney, logPersonalReads !== undefined && Boolean(row.ownerPartyId), logPersonalReads !== undefined),
         release_term: canReadReleaseTerm && row.releaseTerm ? {
           document_id: row.releaseTerm.documentId,
           version: row.releaseTerm.version,
@@ -117,7 +124,7 @@ export function canReadAuctionPickupReport(actor: AuthenticatedActor): boolean {
   return actor.permissions.includes("impound:read") && actor.permissions.includes("screen:patios.auctions");
 }
 
-function toPublicItem(row: AuctionPickupReportRow, canReadMoney: boolean, canReadPersonal: boolean, canReadCollectorName = false) {
+function toPublicItem(row: AuctionPickupReportRow, canReadMoney: boolean, canReadOwnerName: boolean, canReadCollectorName = false) {
   const visibleAmount = canReadMoney ? row.soldAmount : null;
   return {
     id: row.id,
@@ -134,7 +141,7 @@ function toPublicItem(row: AuctionPickupReportRow, canReadMoney: boolean, canRea
     removal_document: row.removalDocument,
     vehicle_chassis: row.chassis,
     process_status: row.processStatus,
-    owner_name: canReadPersonal ? row.ownerName : null,
+    owner_name: canReadOwnerName ? row.ownerName : null,
     collector_name: canReadCollectorName && row.collectorPartyId ? row.collectorName ?? null : maskName(row.collectorName ?? undefined),
     uop_name: row.uopName,
     yard_id: row.yardId,
@@ -163,7 +170,7 @@ export async function createDefaultAuctionPickupReportService(): Promise<Auction
       new RlsUserAccessScopeRepository(prisma),
       (actor, ids) => withTenantRls(prisma, actor.tenantId, async (tx) => {
         const parties = new PrismaPartyRepository(tx);
-        for (const partyId of ids) await parties.logAccess(collectorAudit(actor, partyId));
+        for (const partyId of ids) await parties.logAccess(pickupPersonalAudit(actor, partyId));
       }),
     );
   }
@@ -179,11 +186,11 @@ export async function createDefaultAuctionPickupReportService(): Promise<Auction
     await createDefaultUserAccessScopeStore(),
     async (actor, ids) => {
       const parties = getMemoryPartyRepositoryForTests();
-      for (const partyId of ids) await parties.logAccess(collectorAudit(actor, partyId));
+      for (const partyId of ids) await parties.logAccess(pickupPersonalAudit(actor, partyId));
     },
   );
 }
 
-function collectorAudit(actor: AuthenticatedActor, partyId: string) {
+function pickupPersonalAudit(actor: AuthenticatedActor, partyId: string) {
   return { tenantId: actor.tenantId, actorId: actor.userId, partyId, fieldClass: "PERSONAL_DATA", purpose: "auction_pickup_report" } as const;
 }
