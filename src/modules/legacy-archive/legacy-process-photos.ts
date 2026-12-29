@@ -66,21 +66,38 @@ export class LegacyProcessPhotoGateway {
   ) {}
 
   async listServableProcessPhotos(tenantId: string, processId: string, use: LegacyProcessPhotoUse): Promise<readonly LegacyProcessPhoto[]> {
-    const photos = await this.loadPhotos(tenantId, processId, use);
-    const listed: LegacyProcessPhoto[] = [];
-    for (const { row, stage, position } of photos) {
+    const groups = await this.loadPhotoGroups(tenantId, processId, use);
+    const listed: Array<{ photo: PlacedPhoto; available: boolean }> = [];
+    for (const group of groups) {
+      const preferred = group[0]!;
       // O pacote e a confirmação conferem os bytes ao abrir cada foto.
-      const available = isServablePhoto(row) && (use !== "dossier" || await this.hasReadableFile(tenantId, row));
-      listed.push({ id: row.id, stage, position, available });
+      const usable = use === "dossier" ? await this.findReadablePhoto(tenantId, group)
+        : group.find(({ row }) => isServablePhoto(row));
+      listed.push({ photo: usable ?? preferred, available: usable !== undefined });
     }
-    return listed;
+    return listed.sort((left, right) => comparePhotos(left.photo, right.photo))
+      .map(({ photo: { row, stage, position }, available }) => ({ id: row.id, stage, position, available }));
   }
 
   async openServableProcessPhoto(tenantId: string, processId: string, photoId: string, use: LegacyProcessPhotoUse): Promise<LegacyProcessPhotoFile> {
     const wanted = photoId.toLowerCase();
-    const photo = (await this.loadPhotos(tenantId, processId, use)).find(({ row }) => row.id === wanted);
-    if (!photo || !isServablePhoto(photo.row)) throw legacyArchiveNotFound();
-    return this.readPhoto(tenantId, photo.row);
+    const groups = await this.loadPhotoGroups(tenantId, processId, use);
+    for (const group of groups) {
+      const index = group.findIndex(({ row }) => row.id === wanted);
+      if (index < 0) continue;
+      const { row } = group[index]!;
+      if (!isServablePhoto(row)) break;
+      if (index > 0 && (use !== "dossier" || await this.findReadablePhoto(tenantId, group.slice(0, index)))) break;
+      return this.readPhoto(tenantId, row);
+    }
+    throw legacyArchiveNotFound();
+  }
+
+  private async findReadablePhoto(tenantId: string, group: readonly PlacedPhoto[]): Promise<PlacedPhoto | undefined> {
+    for (const photo of group) {
+      if (isServablePhoto(photo.row) && await this.hasReadableFile(tenantId, photo.row)) return photo;
+    }
+    return undefined;
   }
 
   private async hasReadableFile(tenantId: string, row: HistoricalAttachment): Promise<boolean> {
@@ -101,10 +118,10 @@ export class LegacyProcessPhotoGateway {
     return { body, fileName: `foto-sistema-antigo-${row.id}.${extension}`, sizeBytes: body.length };
   }
 
-  private async loadPhotos(tenantId: string, processId: string, use: LegacyProcessPhotoUse): Promise<readonly PlacedPhoto[]> {
+  private async loadPhotoGroups(tenantId: string, processId: string, use: LegacyProcessPhotoUse): Promise<readonly PlacedPhoto[][]> {
     if (!UUID.test(processId)) return [];
     const rows = await this.reader.listProcessAttachments(tenantId, processId);
-    return onePerPhoto(rows, use).sort(comparePhotos);
+    return photoGroups(rows, use);
   }
 }
 
@@ -149,8 +166,8 @@ function placeAllowedPhoto(row: HistoricalAttachment, use: LegacyProcessPhotoUse
 
 // Duas linhas da mesma origem (original e derivada) são uma foto. Fica a que abre; entre duas que abrem, a original.
 // Se uma delas está em etapa ou posição fora da lista, a foto inteira fica de fora: a dúvida não vira foto de veículo.
-function onePerPhoto(rows: readonly HistoricalAttachment[], use: LegacyProcessPhotoUse): PlacedPhoto[] {
-  const chosen = new Map<string, PlacedPhoto>();
+function photoGroups(rows: readonly HistoricalAttachment[], use: LegacyProcessPhotoUse): PlacedPhoto[][] {
+  const groups = new Map<string, PlacedPhoto[]>();
   const refused = new Set<string>();
   for (const row of rows) {
     if (row.piece_role !== "photo") continue;
@@ -160,10 +177,12 @@ function onePerPhoto(rows: readonly HistoricalAttachment[], use: LegacyProcessPh
       if (row.stage !== null) refused.add(origin);
       continue;
     }
-    const current = chosen.get(origin);
-    if (!current || preference(row) < preference(current.row)) chosen.set(origin, placed);
+    const group = groups.get(origin) ?? [];
+    group.push(placed);
+    groups.set(origin, group);
   }
-  return [...chosen].flatMap(([origin, photo]) => (refused.has(origin) ? [] : [photo]));
+  return [...groups].flatMap(([origin, group]) => refused.has(origin) ? []
+    : [group.sort((left, right) => preference(left.row) - preference(right.row))]);
 }
 
 function preference(row: HistoricalAttachment): number {
