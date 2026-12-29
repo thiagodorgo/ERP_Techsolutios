@@ -50,6 +50,8 @@ test.after(async () => {
 });
 
 const paidAt = new Date("2027-02-13T15:00:00Z");
+// Bruto congelado do repasse, sem a tarifa Stripe de 100 centavos.
+const payoutGrossCents = 1000;
 const registeredAt = new Date("2027-02-14T15:00:00Z");
 
 async function fixture(chargeAmount = 10, seedPayoutCharge = false) {
@@ -197,7 +199,7 @@ test("G2 DB · retorno de moeda divergente preserva recibos e posição financei
         return {
           payment: {
             tenantId: w.tenantId, yardId: w.yard.id, obligationKey, channel: "NEW",
-            paymentRef: w.input.chargeId, expectedCents: w.input.grossCents, accumulatedCents: w.input.grossCents,
+            paymentRef: w.input.chargeId, expectedCents: payoutGrossCents, accumulatedCents: w.input.grossCents,
             state: "PAID", confirmedAt: paidAt.toISOString(), evidenceRef: "fixture", currency,
             recipientCredits: [],
           },
@@ -403,7 +405,7 @@ test("T-06 F1 DB · webhook assinado confirma uma baixa e um recibo PRIMARY reti
       return {
         payment: {
           tenantId: w.tenantId, yardId: w.yard.id, obligationKey, channel: "NEW", paymentRef: w.input.chargeId,
-          expectedCents: 1100, accumulatedCents: 1100, state: "PAID", confirmedAt: paidAt.toISOString(),
+          expectedCents: payoutGrossCents, accumulatedCents: w.input.grossCents, state: "PAID", confirmedAt: paidAt.toISOString(),
           evidenceRef: notice.externalEventId, currency: "BRL", recipientCredits: [],
         },
         legacyChargePosition: undefined,
@@ -435,6 +437,7 @@ test("T-06 F1 DB · webhook assinado confirma uma baixa e um recibo PRIMARY reti
     assert.equal(paid.length, 1);
     assert.equal(paid[0]?.kind, "PRIMARY");
     assert.equal(paid[0]?.payout, "HELD");
+    assert.equal(paid[0]?.expected_cents, 1000n);
     assert.equal(paid[0]?.accumulated_cents, 1100n);
 
     assert.equal(await post(true), 200);
