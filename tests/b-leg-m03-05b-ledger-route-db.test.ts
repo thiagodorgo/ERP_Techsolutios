@@ -7,6 +7,7 @@ import type { AddressInfo } from "node:net";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
+import { calculatePayoutPlan } from "../src/modules/payouts/payout-allocation.engine.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 // B-LEG-M03-05 — fatia 05b-1-R2 (emenda 05b-R2-2112): o POST real da cobrança on-line grava o RETRATO DO LIVRO
@@ -196,11 +197,13 @@ if (!connectionString) {
       // Porta de entradas ABERTA e pronta para QUALQUER meio (CA-05B-6): devolve Y 8_000, R = devido − 8_000, margem "2.5" e a
       // tarifa pix fixa 100. É dublê de teste; a composição de produção segue com a que recusa.
       let platformRecipientRef: string | undefined;
+      let payout: { yardActive: boolean; rule: null; plan: ReturnType<typeof calculatePayoutPlan> } | undefined;
       const ledgerInputs = {
         async resolve(input: { tenantId: string; yardId: string; processId: string; serviceDueCents: number; method: string; at: Date }) {
           portCalls.push({ method: input.method, tenantId: input.tenantId, yardId: input.yardId, processId: input.processId, serviceDueCents: input.serviceDueCents });
           return {
             ok: true as const,
+            payout,
             value: {
               yardId: input.yardId,
               serviceDueCents: input.serviceDueCents,
@@ -428,7 +431,8 @@ if (!connectionString) {
       });
 
       // ------------------------------------------------------------------ B-LEG-M05-11 F3
-      await t.test("T-F3-OUTBOX-LAST falha no INSERT da fila: 500 sanitizado e rollback nas 5 tabelas", async () => {
+      await t.test("T-F3-OUTBOX-LAST falha na fila desfaz ambos os livros com 500 sanitizado", async (subtest) => {
+        subtest.after(() => { payout = undefined; });
         const tenant = await newTenant("outbox-last");
         const yardId = await newYard(tenant.id, null, "Outbox");
         const processId = await newProcess(tenant, yardId);
@@ -436,13 +440,40 @@ if (!connectionString) {
         const before = await counts(tenant.id);
         assert.deepEqual(before, Object.fromEntries(LEDGER_TABLES.map((table) => [table, 0])));
 
+        await admin.tenantPayoutSetting.create({ data: {
+          tenant_id: tenant.id, invoice_tax_rate: 20, municipal_tax_rate: 0, valid_from: effectiveFrom,
+        } });
+        const organization = await admin.payoutRecipient.create({ data: {
+          tenant_id: tenant.id, kind: "ORGANIZATION", display_name: "Gestora", status: "ACTIVE",
+          payment_account_ref: "manager:server", account_confirmed_at: effectiveFrom,
+          created_by: tenant.ownerId, updated_by: tenant.ownerId, effective_from: effectiveFrom,
+        } });
+        const platform = await admin.payoutRecipient.create({ data: {
+          tenant_id: tenant.id, kind: "PLATFORM", display_name: "Plataforma", status: "ACTIVE",
+          created_by: tenant.ownerId, updated_by: tenant.ownerId, effective_from: effectiveFrom,
+        } });
+        await admin.payoutPlatformMarginRule.create({ data: {
+          tenant_id: tenant.id, status: "ACTIVE", version: 1, percentage: "2.5",
+          effective_from: effectiveFrom, contract_approved_at: effectiveFrom, contract_approved_by: tenant.ownerId,
+          created_by: tenant.ownerId, updated_by: tenant.ownerId, reason: "Margem do teste",
+        } });
+        payout = { yardActive: true, rule: null, plan: calculatePayoutPlan({
+          serviceDueCents: 10_000n, gatewayFeeCents: 0n, invoiceRate: "20", municipalRate: "0",
+          platformMarginRate: "2.5", yardActive: true, profileShares: [], rule: null,
+        }) };
+
         const outboxTrigger = `t_f3_outbox_last_${marca}`;
-        // A falha só dispara quando o INSERT da fila enxerga as três partes do livro na própria transação.
+        // A falha só dispara se os dois livros já estiverem na transação do INSERT da fila.
         await admin.$executeRawUnsafe(
           `CREATE FUNCTION ${outboxTrigger}() RETURNS trigger LANGUAGE plpgsql AS $fn$
            BEGIN
              IF (SELECT count(*) FROM impound_payment_ledger_parts
-                 WHERE tenant_id = NEW.tenant_id AND ledger_id = NEW.ledger_id) = 3 THEN
+                 WHERE tenant_id = NEW.tenant_id AND ledger_id = NEW.ledger_id) = 3
+             AND EXISTS (
+               SELECT 1 FROM impound_payment_ledgers l
+               JOIN payout_charges p ON p.tenant_id = l.tenant_id AND p.intent_id = l.intent_id
+               WHERE l.tenant_id = NEW.tenant_id AND l.id = NEW.ledger_id
+             ) THEN
                RAISE EXCEPTION 'T-F3-OUTBOX-LAST-FALHA-INJETADA';
              END IF;
              RETURN NEW;
@@ -459,6 +490,10 @@ if (!connectionString) {
             error: { code: "INTERNAL_SERVER_ERROR", reason: "unknown_error", message: "Unexpected error." },
           });
           assert.deepEqual(await counts(tenant.id), before, "nenhuma linha nas 5 tabelas após a falha da fila");
+          const where = { tenant_id: tenant.id, process_id: processId };
+          assert.deepEqual(await Promise.all([
+            admin.payoutCharge.count({ where }), admin.payoutAllocation.count({ where }), admin.payoutHold.count({ where }),
+          ]), [0, 0, 0]);
         } finally {
           await admin.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${outboxTrigger} ON patio_charge_outbox`);
           await admin.$executeRawUnsafe(`DROP FUNCTION IF EXISTS ${outboxTrigger}()`);
@@ -466,6 +501,21 @@ if (!connectionString) {
 
         const ok = await post(actor.token, processId, PIX);
         assert.equal(ok.status, 202, ok.text);
+        const intentId = ok.body.intent?.id;
+        assert.ok(intentId);
+        const where = { tenant_id: tenant.id, process_id: processId, intent_id: intentId };
+        const [charge, parts, holds] = await Promise.all([
+          admin.payoutCharge.findFirstOrThrow({ where }),
+          admin.payoutAllocation.findMany({ where, orderBy: { kind: "asc" } }),
+          admin.payoutHold.findMany({ where }),
+        ]);
+        assert.equal(charge.gross_amount.toFixed(2), "102.50");
+        assert.deepEqual(parts.map(({ kind, recipient_id, amount, payment_account_ref }) =>
+          [kind, recipient_id, amount.toFixed(2), payment_account_ref]), [
+          ["PLATFORM_MARGIN", platform.id, "2.50", null],
+          ["RESIDUAL", organization.id, "20.00", "manager:server"],
+        ]);
+        assert.deepEqual(holds.map(({ reason, amount }) => [reason, amount.toFixed(2)]), [["NO_RULE", "80.00"]]);
         assert.deepEqual(await counts(tenant.id), {
           impound_payment_intents: 1,
           impound_payment_refs: 1,

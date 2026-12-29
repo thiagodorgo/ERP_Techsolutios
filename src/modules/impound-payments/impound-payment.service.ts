@@ -15,6 +15,7 @@ import { ImpoundError, type ImpoundActorContext } from "../impound/impound.types
 import { getMemoryReleaseRepositoryForTests } from "../release/release.service.js";
 import type { TariffResolver } from "../tariffs/tariff-resolution.js";
 import { SplitAmountMismatchError, SplitDestinationInvalidError } from "../subscription-billing/providers/payment/payment-errors.js";
+import { calculatePlatformMarginCents } from "../subscription-billing/providers/payment/split-payment-provider.port.js";
 import { ProviderTariffError } from "../subscription-billing/providers/provider-tariff.service.js";
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
 import { ImpoundPaymentLedgerError, buildLedgerSnapshot, type ImpoundPaymentLedgerSnapshot } from "./impound-payment-ledger.service.js";
@@ -30,8 +31,10 @@ import {
   LIVE_LINK_STATUSES,
   PAYMENT_METHODS,
   type ImpoundPaymentActorContext,
+  type ImpoundLedgerInputs,
   type ImpoundLedgerInputsPort,
   type ImpoundPaymentIntent,
+  type ImpoundPayoutReservation,
   type IntentAccount,
   type OnlinePaymentChannelGate,
   type PaymentConnectionPort,
@@ -210,6 +213,12 @@ export class ImpoundPaymentService {
         throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", "yard_account_missing", "A conta financeira do pátio precisa estar apta a receber pagamentos on-line.");
       }
 
+      // O fluxo durável só resolve entradas de um meio escolhido.
+      const ledgerMethods = input.methods.length === 1 ? input.methods : []; // em2-05b-1 parada
+      const ledgerInput = await this.resolveLedgerInput(ledgerMethods[0], {
+        tenantId, processId: normalizedId, yardId: state.yardId, serviceDueCents: due.dueCents, at: now,
+      });
+
       // (g) intenção `pending` + referência global + linha da fila, no mesmo `tx`. Corpo da fila: só ids e a referência
       // tipada; nada de segredo nem de `split` (R-KEEP-5).
       const intent = await scope.insertIntent({
@@ -235,20 +244,20 @@ export class ImpoundPaymentService {
         watch: "open",
         nextCheckAt: new Date(now.getTime() + OPEN_WATCH_INTERVAL_MS),
       });
-      // B-LEG-M03-05 (05b-1-R2, emenda 05b-R2-2112) — o livro só nasce com UM meio: com um meio, as duas respostas da
-      // PERGUNTA-DONO-05b-1 dão a mesma cobrança. Com 2 ou 3 meios, a porta não é chamada, `ledgers: []` vai à fila e a
-      // recusa é a de hoje (PARADO-05b1-A…D até a resposta do dono).
-      const ledgerMethods = input.methods.length === 1 ? input.methods : []; // em2-05b-1 parada
-      const ledgers = await this.buildLedgers(ledgerMethods, {
-        tenantId,
-        processId: normalizedId,
-        yardId: state.yardId,
-        serviceDueCents: due.dueCents,
-        intentId: intent.id,
-        actorId: actor.userId,
-        at: now,
-      });
-      await scope.enqueue({ kind: "patio_charge_create", tenantId, intentId: intent.id, reference: `patio:${intent.id}`, ledgers });
+      const ledgers: ImpoundPaymentLedgerSnapshot[] = [];
+      if (ledgerInput) {
+        try {
+          ledgers.push(buildLedgerSnapshot({
+            ...ledgerInput.value, tenantId, intentId: intent.id,
+            operation: `charge:${ledgerMethods[0]}`, createdBy: actor.userId,
+          }));
+        } catch (error) {
+          throw ledgerBuildError(error);
+        }
+      }
+      await scope.enqueue({
+        kind: "patio_charge_create", tenantId, intentId: intent.id, reference: `patio:${intent.id}`, ledgers,
+      }, ledgerInput?.payout);
       return intent;
     });
     if (!created) {
@@ -364,56 +373,34 @@ export class ImpoundPaymentService {
     return intents;
   }
 
-  // B-LEG-M03-05 (05b-1-R2, R2.4 item 2) — um retrato por meio de `ledgerMethods`, dentro da trava e do `tx` da intenção.
-  // As entradas vêm da porta; organização, intenção, operação, autor, pátio e devido vêm do SERVIDOR e vencem o que a porta
-  // devolver (a conta do livro confere `YARD + MANAGER = devido`). Toda recusa vira 422 com o `reason` da lista fechada.
-  private async buildLedgers(
-    methods: readonly PaymentMethod[],
+  // A porta resolve os valores dentro da trava, antes das escritas da intenção.
+  private async resolveLedgerInput(
+    method: PaymentMethod | undefined,
     context: {
       readonly tenantId: string;
       readonly processId: string;
       readonly yardId?: string;
       readonly serviceDueCents: number;
-      readonly intentId: string;
-      readonly actorId: string;
       readonly at: Date;
     },
-  ): Promise<readonly ImpoundPaymentLedgerSnapshot[]> {
-    if (methods.length === 0 || !this.ledgerInputs) return [];
-    const yardId = context.yardId;
-    if (!yardId) {
-      throw ledgerUnavailable("ledger_yard_unset");
+  ) {
+    if (!method || !this.ledgerInputs) return undefined;
+    const { yardId, serviceDueCents } = context;
+    if (!yardId) throw ledgerUnavailable("ledger_yard_unset");
+
+    const resolution = await this.ledgerInputs.resolve({ ...context, yardId, method });
+    if (!resolution.ok) throw ledgerUnavailable(resolution.reason);
+
+    const value = {
+      ...resolution.value, yardId, serviceDueCents,
+      chargeBusinessAt: resolution.payout ? context.at : resolution.value.chargeBusinessAt,
+    };
+    try {
+      if (resolution.payout) assertPayoutMatchesLedger(resolution.payout.plan, value);
+    } catch (error) {
+      throw ledgerBuildError(error);
     }
-    const ledgers: ImpoundPaymentLedgerSnapshot[] = [];
-    for (const method of methods) {
-      const resolution = await this.ledgerInputs.resolve({
-        tenantId: context.tenantId,
-        yardId,
-        processId: context.processId,
-        serviceDueCents: context.serviceDueCents,
-        method,
-        at: context.at,
-      });
-      if (!resolution.ok) {
-        throw ledgerUnavailable(resolution.reason);
-      }
-      try {
-        ledgers.push(
-          buildLedgerSnapshot({
-            ...resolution.value,
-            tenantId: context.tenantId,
-            yardId,
-            intentId: context.intentId,
-            operation: `charge:${method}`,
-            serviceDueCents: context.serviceDueCents,
-            createdBy: context.actorId,
-          }),
-        );
-      } catch (error) {
-        throw ledgerBuildError(error);
-      }
-    }
-    return ledgers;
+    return { value, payout: resolution.payout };
   }
 
   // E3-b — o leitor é conferido ANTES de delegar: sem ele, nem o portão de processo nem o repositório são chamados.
@@ -437,6 +424,26 @@ export class ImpoundPaymentService {
       }
       throw error;
     }
+  }
+}
+
+function assertPayoutMatchesLedger(plan: ImpoundPayoutReservation["plan"], ledger: ImpoundLedgerInputs): void {
+  const { serviceDueCents, yardAmountCents, managerAmountCents, platformMarginPercentage } = ledger;
+  if (![serviceDueCents, yardAmountCents, managerAmountCents].every(cents => Number.isSafeInteger(cents) && cents >= 0)) {
+    throw ledgerUnavailable("ledger_amount_mismatch");
+  }
+
+  const due = BigInt(serviceDueCents);
+  const margin = BigInt(calculatePlatformMarginCents(serviceDueCents, platformMarginPercentage));
+  const sumParts = (kind: (typeof plan.allocations)[number]["kind"]) =>
+    plan.allocations.reduce((sum, part) => part.kind === kind ? sum + part.amountCents : sum, 0n);
+  const held = plan.holds.reduce((sum, hold) => sum + hold.amountCents, 0n);
+  const yard = BigInt(yardAmountCents);
+  const manager = BigInt(managerAmountCents);
+  if (yard + manager !== due || plan.serviceDueCents !== due || plan.gatewayFeeCents !== 0n ||
+      plan.grossCents !== due + margin || plan.platformMarginCents !== margin || sumParts("PLATFORM_MARGIN") !== margin ||
+      sumParts("RESIDUAL") !== manager || sumParts("RULE") + held !== yard) {
+    throw ledgerUnavailable("ledger_amount_mismatch");
   }
 }
 

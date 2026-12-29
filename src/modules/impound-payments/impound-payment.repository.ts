@@ -10,6 +10,7 @@ import {
   LIVE_LINK_STATUSES,
   type ImpoundPaymentIntent,
   type ImpoundPaymentRef,
+  type ImpoundPayoutReservation,
   type NewIntentInput,
   type PatioOutboxLine,
   type ProcessReleaseState,
@@ -36,7 +37,7 @@ export interface IntentWriteScope {
   findByClientAction(tenantId: string, actorId: string, clientActionId: string): Promise<ImpoundPaymentIntent | undefined>;
   insertIntent(input: NewIntentInput): Promise<ImpoundPaymentIntent>;
   insertRef(ref: ImpoundPaymentRef): Promise<void>;
-  enqueue(line: PatioOutboxLine): Promise<void>;
+  enqueue(line: PatioOutboxLine, payout?: ImpoundPayoutReservation): Promise<void>;
   readonly expiry?: ImpoundExpiryWriteScope;
 }
 

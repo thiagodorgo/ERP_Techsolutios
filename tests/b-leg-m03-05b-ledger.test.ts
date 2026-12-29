@@ -64,6 +64,22 @@ test("T-SERP-06M-MEM a porta de entradas do livro só é chamada com UM meio; 2 
     processState: async () => ({ processStatus: "RELEASE_IN_PROGRESS", activeReleaseKind: "STANDARD", yardId }),
     settleableDue: async () => ({ dueCents: 10_000, overAccruedUnreconciled: false, currency: "BRL" }),
   });
+  const reservations: unknown[] = [];
+  const processLock = repository.withProcessLock.bind(repository);
+  repository.withProcessLock = (tenant, process, work) => processLock(tenant, process, (scope) => work({
+    ...scope,
+    enqueue: async (line, reservation) => {
+      reservations.push(reservation);
+      return scope.enqueue(line);
+    },
+  }));
+  const { calculatePayoutPlan } = await import("../src/modules/payouts/payout-allocation.engine.js");
+  const plan = calculatePayoutPlan({
+    serviceDueCents: 10_000n, gatewayFeeCents: 0n, invoiceRate: "20", municipalRate: "0",
+    platformMarginRate: "2.5", yardActive: true, profileShares: [], rule: null,
+  });
+  const payout = { yardActive: true, rule: null, plan };
+  let chosenPayout = payout;
   const calls: string[] = [];
   const tariff = {
     id: randomUUID(),
@@ -84,6 +100,7 @@ test("T-SERP-06M-MEM a porta de entradas do livro só é chamada com UM meio; 2 
       calls.push(input.method);
       return {
         ok: true as const,
+        payout: chosenPayout,
         value: {
           yardId: input.yardId,
           serviceDueCents: input.serviceDueCents,
@@ -128,4 +145,13 @@ test("T-SERP-06M-MEM a porta de entradas do livro só é chamada com UM meio; 2 
     lines.map((line) => line.ledgers.map((ledger) => [ledger.operation, ledger.yardId, ledger.serviceDueCents, ledger.platformMarginCents, ledger.providerFeeCents, ledger.amountCents])),
     [[["charge:pix", yardId, 10_000, 250, 100, 10_350]], [], []],
   );
+  assert.deepEqual(reservations, [payout, undefined, undefined], "T-02B-DOIS-LIVROS: o plano congelado segue na mesma unidade");
+
+  chosenPayout = { ...payout, plan: { ...plan, platformMarginCents: 249n } };
+  const mismatchProcess = randomUUID();
+  await assert.rejects(service.create(actor, mismatchProcess, { ...payer, methods: ["pix"] }), {
+    reason: "ledger_amount_mismatch",
+  }, "T-02B-DOIS-LIVROS: divergência recusa antes da fila");
+  assert.equal(repository.outboxForTests().length, 3);
+  assert.deepEqual(await repository.listByProcess(tenantId, mismatchProcess), []);
 });

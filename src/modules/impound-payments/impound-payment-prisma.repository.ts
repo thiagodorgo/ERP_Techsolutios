@@ -4,6 +4,7 @@ import { assertRowsBelongToTenant, withTenantRls } from "../../database/rls.js";
 import { PrismaChargeRepository } from "../charging/charge-prisma.repository.js";
 import { ChargeService } from "../charging/charge.service.js";
 import { centsToMoney, moneyToCents } from "../charging/charge.validators.js";
+import { PrismaPayoutAllocationRepository } from "../payouts/payout-allocation-prisma.repository.js";
 import { PrismaReleaseRepository } from "../release/release-prisma.repository.js";
 import type { TariffResolver } from "../tariffs/tariff-resolution.js";
 import type { HeldPaymentQuery, ImpoundExpiryRepository, ImpoundExpiryWriteScope, ImpoundPaymentRepository, IntentWriteScope, YardPaymentAccount } from "./impound-payment.repository.js";
@@ -251,12 +252,18 @@ export class RlsPrismaImpoundPaymentRepository implements ImpoundPaymentReposito
         // Sem retrato do livro (2 ou 3 meios, PERGUNTA-DONO-05b-1 aberta; ou sem porta de entradas) não há onde gravar a
         // linha: falha FECHADA com a MESMA recusa de antes, e o `tx` desfaz a intenção e a referência. Com retrato (um meio
         // só, 05b-1-R2), o livro, as partes e a linha de `patio_charge_outbox` nascem neste MESMO `tx` (R2.4 item 4).
-        enqueue: async (line) => {
+        enqueue: async (line, payout) => {
           if (line.ledgers.length === 0) {
             throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", "channel_disabled", "Online payment is not enabled.");
           }
           assertRowsBelongToTenant(line.ledgers, tenantId, "impound_payment_ledgers");
           try {
+            if (payout) {
+              if (!locked.yardId) throw new ImpoundPaymentLedgerError(422, "ledger_yard_unset", "The process has no yard.");
+              await new PrismaPayoutAllocationRepository().reservePlan(tx, {
+                ...payout, tenantId, processId, intentId: line.intentId, yardId: locked.yardId,
+              });
+            }
             for (const ledger of line.ledgers) await writeLedgerInTx(tx, ledger);
           } catch (error) {
             throw ledgerWriteError(error);
