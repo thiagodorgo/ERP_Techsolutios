@@ -14,6 +14,7 @@ Future<void> showEntryChargeSheet({
   required String processId,
   required String vehicleLabel,
   required bool offline,
+  required bool canOverrideAmount,
 }) => showModalBottomSheet<void>(
   context: context,
   isScrollControlled: true,
@@ -26,6 +27,7 @@ Future<void> showEntryChargeSheet({
     processId: processId,
     vehicleLabel: vehicleLabel,
     offline: offline,
+    canOverrideAmount: canOverrideAmount,
   ),
 );
 
@@ -38,6 +40,7 @@ class EntryChargeSheet extends StatefulWidget {
     required this.processId,
     required this.vehicleLabel,
     required this.offline,
+    required this.canOverrideAmount,
     super.key,
   });
 
@@ -48,6 +51,7 @@ class EntryChargeSheet extends StatefulWidget {
   final String processId;
   final String vehicleLabel;
   final bool offline;
+  final bool canOverrideAmount;
 
   @override
   State<EntryChargeSheet> createState() => _EntryChargeSheetState();
@@ -122,14 +126,20 @@ class _EntryChargeSheetState extends State<EntryChargeSheet> {
   TextEditingController _controllerFor(EntryChargeOption option) => _controllers
       .putIfAbsent(option.serviceCatalogId, () => TextEditingController());
 
+  bool _acceptsInput(EntryChargeOption option) =>
+      option.billingMode != EntryChargeBillingMode.amount ||
+      widget.canOverrideAmount;
+
   List<EntryChargeDraftItem>? _selectedItems() {
     final draft = _draft;
     if (draft == null) return null;
     final result = <EntryChargeDraftItem>[];
     for (final option in draft.options) {
       if (!_selected.contains(option.serviceCatalogId)) continue;
-      final value = _controllerFor(option).text.trim().replaceAll(',', '.');
-      if (!_decimal.hasMatch(value)) {
+      final value = _acceptsInput(option)
+          ? _controllerFor(option).text.trim().replaceAll(',', '.')
+          : null;
+      if (value != null && !_decimal.hasMatch(value)) {
         setState(
           () =>
               _error = 'Informe quantidade ou valor com até 2 casas decimais.',
@@ -341,7 +351,7 @@ class _EntryChargeSheetState extends State<EntryChargeSheet> {
                 '${option.quantityCap == null ? '' : ' · teto ${option.quantityCap}'}',
               ),
             ),
-            if (selected)
+            if (selected && _acceptsInput(option))
               TextField(
                 controller: _controllerFor(option),
                 enabled: _currentAttempt == null,

@@ -59,7 +59,7 @@ enum _Reply {
 class _FakeApi implements EntryChargeRemoteApi {
   _FakeApi();
 
-  final List<EntryChargeOption> options = const [_option];
+  List<EntryChargeOption> options = const [_option];
   EntryChargeReceipt receipt = _emptyReceipt;
   final List<_Reply> replies = <_Reply>[];
   final List<({String id, String processId, List<Map<String, Object?>> items})>
@@ -211,6 +211,7 @@ void main() {
               processId: _process,
               vehicleLabel: 'ABC1D23',
               offline: false,
+              canOverrideAmount: false,
             ),
           ),
         ),
@@ -238,6 +239,58 @@ void main() {
       expect(touchTarget.constraints.minHeight, 44);
     }
   });
+
+  for (final canOverrideAmount in [false, true]) {
+    testWidgets(
+      canOverrideAmount
+          ? 'Perfil com charging:create pode informar o valor do item AMOUNT'
+          : 'OPER confirma item AMOUNT usando a tarifa',
+      (tester) async {
+        const amount = EntryChargeOption(
+          serviceCatalogId: '30000000-0000-4000-8000-000000000003',
+          name: 'Item pela tarifa',
+          billingMode: EntryChargeBillingMode.amount,
+        );
+        final api = _FakeApi()..options = const [amount];
+        final queue = InMemorySyncQueueRepository();
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: EntryChargeSheet(
+                repository: _repository(api, queue),
+                replay: () async => const [],
+                tenantId: _tenant,
+                sessionUserId: _userA,
+                processId: _process,
+                vehicleLabel: 'ABC1D23',
+                offline: false,
+                canOverrideAmount: canOverrideAmount,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(CheckboxListTile, amount.name));
+        await tester.pumpAndSettle();
+        final amountField = find.widgetWithText(TextField, 'Valor');
+        if (canOverrideAmount) {
+          expect(amountField, findsOneWidget);
+          await tester.enterText(amountField, '12,50');
+        } else {
+          expect(amountField, findsNothing);
+        }
+        await tester.tap(find.text('Confirmar itens'));
+        await tester.pumpAndSettle();
+        final action = (await queue.actionsForTenant(_tenant)).single;
+        expect(action.payload['items'], [
+          {
+            'service_catalog_id': amount.serviceCatalogId,
+            if (canOverrideAmount) 'unit_amount': '12.50',
+          },
+        ]);
+      },
+    );
+  }
 
   test('T-J5F2-03 opções, payload allowlist e recibo somente leitura', () {
     expect(entryChargeWireItem(_item), {

@@ -50,13 +50,18 @@ test("B-J5-PERM CA-7: migração e provisionamento idempotentes preservam conces
       const users = await client.query("SELECT g.user_id,g.effect FROM user_permission_grants g JOIN permissions p ON p.id=g.permission_id WHERE p.key='charging:entry_items' ORDER BY 1,2");
       return { grants: grants.rows, users: users.rows };
     };
-    await client.query(sql); provision();
+    await client.query(sql);
     const first = await snapshot();
     assert.deepEqual(first.grants, roles.flatMap(key => [{ key, scope: "global" }, { key, scope: "org" }]));
     assert.deepEqual(first.users.map(x => x.effect).sort(), ["allow", "deny"]);
     assert.equal(await original(), before);
-    await client.query(sql); provision();
-    assert.deepEqual(await snapshot(), first); assert.equal(await original(), before);
+    await client.query(sql);
+    assert.deepEqual(await snapshot(), first);
+    provision();
+    assert.deepEqual(await snapshot(), first);
+    provision();
+    assert.deepEqual(await snapshot(), first);
+    assert.equal(await original(), before);
   } finally {
     if (connected) await client.end();
     await admin.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
