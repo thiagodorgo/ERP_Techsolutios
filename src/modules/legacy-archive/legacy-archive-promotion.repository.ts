@@ -129,6 +129,13 @@ export async function findOpenImpoundByIdentityTx(
   return rows[0] ?? null;
 }
 
+function readInclusionProfile(tx: Prisma.TransactionClient, tenantId: string, profileId: string) {
+  return tx.jurisdictionProfile.findFirst({
+    where: { tenant_id: tenantId, id: profileId },
+    include: { daily_service_catalog: { select: { free_allowance: true, quantity_cap: true } } },
+  });
+}
+
 export class PrismaLegacyArchivePromotionRepository implements LegacyArchivePromotionRepository, LegacyArchiveInclusionRepository, LegacyArchiveInclusionFactsReader {
   constructor(private readonly client: PrismaClient = prisma) {}
 
@@ -158,10 +165,7 @@ export class PrismaLegacyArchivePromotionRepository implements LegacyArchiveProm
         select: { timezone: true },
       });
       if (!yard) return null;
-      const profile = await tx.jurisdictionProfile.findFirst({
-        where: { tenant_id: tenantId, id: profileId },
-        select: { id: true },
-      });
+      const profile = await readInclusionProfile(tx, tenantId, profileId);
       return profile ? yard.timezone : null;
     });
   }
@@ -325,10 +329,7 @@ export class PrismaLegacyArchivePromotionRepository implements LegacyArchiveProm
         where: { tenant_id: tenantId, id: target.yardId },
         select: { id: true, branch_id: true, timezone: true },
       });
-      const profile = await tx.jurisdictionProfile.findFirst({
-        where: { tenant_id: tenantId, id: target.profileId },
-        include: { daily_service_catalog: { select: { free_allowance: true, quantity_cap: true } } },
-      });
+      const profile = await readInclusionProfile(tx, tenantId, target.profileId);
       if (!yard?.branch_id || !profile) throw new LegacyArchiveInclusionExecutionError(404, "not_found");
 
       const openSameIdentity = await findOpenImpoundByIdentityTx(tx, tenantId, { plateKey, chassisKey });
