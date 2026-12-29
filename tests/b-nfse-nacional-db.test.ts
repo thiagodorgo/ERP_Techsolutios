@@ -713,8 +713,8 @@ test("[CA-02/CA-03] PostgreSQL recupera DPS e cancelamento pelo adaptador e grav
         const sent = gunzipSync(Buffer.from(dpsXmlGZipB64, "base64")).toString("utf8");
         assert.ok(sent.includes(signature));
         assert.ok(sent.includes('<infDPS Id="' + document.dpsId + '">'));
-        assert.match(sent, /<vServ>10.01</vServ>/);
-        assert.match(sent, /<CPF>39053344705</CPF>/);
+        assert.match(sent, /<vServ>10.01<\/vServ>/);
+        assert.match(sent, /<CPF>39053344705<\/CPF>/);
         noteXml = '<NFSe xmlns="' + namespace + '" versao="1.02"><infNFSe Id="NFS' + accessKey + '">' +
           '<xLocEmi>São Paulo</xLocEmi><xLocPrestacao>São Paulo</xLocPrestacao><nNFSe>42</nNFSe>' +
           '<xTribNac>Serviço fiscal</xTribNac><verAplic>fiscal-fixture</verAplic><ambGer>2</ambGer>' +

@@ -186,7 +186,7 @@ if (!url) {
       // Revogação pela plataforma: quem revoga escreve a própria autoria no par correspondente.
       await db.query(`UPDATE user_permission_grants SET revoked_at = now(), updated_by_platform = $2 WHERE id = $1`, [platformGrant.id, platformUser]);
       const [revogada] = (await db.query(`SELECT revoked_at, created_by, created_by_platform, updated_by, updated_by_platform FROM user_permission_grants WHERE id = $1`, [platformGrant.id])).rows;
-      assert.ok(revocada.revoked_at instanceof Date);
+      assert.ok(revogada.revoked_at instanceof Date);
       assert.deepEqual([revogada.created_by, revogada.created_by_platform], [null, platformUser]);
       assert.deepEqual([revogada.updated_by, revogada.updated_by_platform], [null, platformUser]);
       const formatos = (await db.query(

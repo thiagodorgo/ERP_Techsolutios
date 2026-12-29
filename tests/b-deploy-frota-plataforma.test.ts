@@ -56,6 +56,9 @@ test("CA-19 rotas de Frota aceitam seleção nominal e recusam lote inválido se
     const list = await request(url, "GET", platform);
     assert.equal(list.status, 200);
     assert.deepEqual(list.json, { data: people });
+    const readOnlyList = await request(url, "GET", readOnly);
+    assert.equal(readOnlyList.status, 200);
+    assert.deepEqual(readOnlyList.json, { data: people });
     assert.equal((await request(url, "GET", tenant)).status, 403);
     const write = (method: string, headers: Record<string, string>, body: unknown) =>
       request(`${url}/${userId}`, method, headers, body);

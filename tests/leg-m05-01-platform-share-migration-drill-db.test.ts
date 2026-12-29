@@ -35,7 +35,7 @@ test("migração da fatia comercial: prefixos atômicos e upgrade real pelo Pris
     .map((entry) => entry.name)
     .sort();
   assert.ok(prefix.includes("20270108085500_payout_platform_margin_rules"));
-  for (const name of [...prefix, "migration_lock.toml"]) {
+  for (const name of [...prefix, ...readdirSync(migrations).filter((entry) => entry === "migration_lock.toml")]) {
     cpSync(path.join(migrations, name), path.join(stagedMigrations, name), { recursive: true });
   }
   const config = path.join(staged, "prisma.config.mjs");
