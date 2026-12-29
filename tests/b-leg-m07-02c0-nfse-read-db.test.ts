@@ -86,16 +86,19 @@ if (!databaseUrl) {
       ) RETURNING id
     `;
     assert.ok(custodyProcess);
-    const release = await prisma.impoundRelease.create({
-      data: { tenant_id: tenantId, process_id: custodyProcess.id, kind: "STANDARD", status: "COMPLETED", released_at: at, settled_total: "848.02" },
-    });
-    await prisma.custodyEvent.create({
-      data: {
-        tenant_id: tenantId, process_id: custodyProcess.id, seq: 1, type: "RELEASE",
-        payload: { releaseId: release.id }, occurred_at: at,
-        prev_hash: "0".repeat(64), hash: "1".repeat(64),
-      },
-    });
+    async function completedRelease(tenantId: string, processId: string, at: Date, settledTotal: string) {
+      const release = await prisma.impoundRelease.create({
+        data: { tenant_id: tenantId, process_id: processId, kind: "STANDARD", status: "COMPLETED", released_at: at, settled_total: settledTotal },
+      });
+      await prisma.custodyEvent.create({
+        data: {
+          tenant_id: tenantId, process_id: processId, seq: 1, type: "RELEASE",
+          payload: { releaseId: release.id }, occurred_at: at,
+          prev_hash: "0".repeat(64), hash: "1".repeat(64),
+        },
+      });
+    }
+    await completedRelease(tenantId, custodyProcess.id, at, "848.02");
     await prisma.processCharge.createMany({
       data: [
         { tenant_id: tenantId, process_id: custodyProcess.id, kind: "ADDITIONAL", description: "Estadia",
@@ -233,9 +236,7 @@ if (!databaseUrl) {
             ) RETURNING id
           `;
           assert.ok(process);
-          await prisma.impoundRelease.create({
-            data: { ...tenant, process_id: process.id, status: "COMPLETED", released_at: releasedAt, settled_total: settledTotal },
-          });
+          await completedRelease(seriesTenant, process.id, releasedAt, settledTotal);
           return { id: process.id, releasedAt };
         }
         async function charge(process: Awaited<ReturnType<typeof release>>) {
