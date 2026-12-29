@@ -8005,6 +8005,8 @@ button.opmap-os--atd {
 .pat-kpi-row--7 .pat-kpi { min-width: 0; padding-inline: 12px; display: flex; flex-direction: column; justify-content: flex-start; }
 .pat-kpi-row--7 .pat-kpi__head { align-self: stretch; min-height: 30px; }
 @media (max-width: 1240px) { .pat-kpi-row--7 { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+/* Janela estreita: quatro cartões em duas linhas de dois, sem cortar rótulo. */
+@media (max-width: 900px) { .pat-kpi-row--4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 1340px) { .pat-kpi-row--6 .pat-kpi__value { font-size: 15.5px; letter-spacing: -0.4px; } }
 
 /* B-LEG-M01-08b · complementos aprovados da tela de notificações. */
