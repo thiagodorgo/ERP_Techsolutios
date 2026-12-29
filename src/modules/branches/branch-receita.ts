@@ -109,7 +109,7 @@ export async function lookupReceita(actor: Pick<BranchActorContext, "tenantId" |
     const changed = await tx.$executeRaw`UPDATE branch_receita_lookups SET status=${status},
       billed=${!refund}, result=${result ? JSON.stringify(result):null}::jsonb,
       situation_status=${result?.situation.status ?? null}, situation_status_date=${result?.situation.statusDate ?? null}::date,
-      failure_reason=${status === "FAILED" ? (signal.aborted ? "timeout":"provider_error"):null}
+      failure_reason=${status === "FAILED" ? (signal.aborted ? "timeout":"provider_unavailable"):null}
       WHERE tenant_id=${tenantId}::uuid AND id=${id}::uuid AND status='PENDING' AND billed`;
     if (refund && changed === 1) {
       await tx.$executeRaw`UPDATE branch_receita_monthly_usage SET used_count=used_count-1, updated_at=now()
