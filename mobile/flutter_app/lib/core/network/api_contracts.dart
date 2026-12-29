@@ -123,6 +123,13 @@ class YardEntryPhotoApiEndpoints {
   static String photos(String processId) => '${inspection(processId)}/photos';
 }
 
+class YardQrLabelApiEndpoints {
+  const YardQrLabelApiEndpoints._();
+
+  static String issue(String processId) =>
+      '/api/v1/impound-processes/${Uri.encodeComponent(processId)}/qr-label';
+}
+
 class ChecklistApiEndpoints {
   const ChecklistApiEndpoints._();
 
