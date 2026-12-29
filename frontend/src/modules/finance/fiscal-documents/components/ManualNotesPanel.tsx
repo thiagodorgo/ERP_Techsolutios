@@ -211,6 +211,7 @@ function ManualNoteDetail({ context, processId, note, canWrite, onVoid }: {
           <DetailProp label="Data de emissão">{formatIssueDay(note.issueDate)}</DetailProp>
           <DetailProp label="Lançada à mão em">{formatDateTime(note.createdAt)}</DetailProp>
           {active ? null : <DetailProp label="Anulada em">{formatDateTime(note.voidedAt)}</DetailProp>}
+          {note.justification ? <DetailProp label="Justificativa do lançamento">{note.justification}</DetailProp> : null}
         </div>
       </div>
       <ManualNoteFiles context={context} processId={processId} noteId={note.id} canUpload={canWrite && active}>
