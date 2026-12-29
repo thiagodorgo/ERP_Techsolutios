@@ -3,6 +3,7 @@ import test from "node:test";
 
 import { splitPayoutRefundProportional, sumPayoutRefundParts, type PayoutRefundPartInput } from "../src/modules/payouts/payout-refund.service.js";
 import { toPayoutReconciliationWrite, verifyPayoutWebhookEvent, type PayoutReconciliationWriteBody } from "../src/modules/payouts/payout-reconciliation.service.js";
+import { parseHoldReleaseBody } from "../src/modules/payouts/payout.validators.js";
 
 const body = (changes: Partial<PayoutReconciliationWriteBody> = {}): PayoutReconciliationWriteBody => ({
   provider: "stripe", paymentRef: "ch_1", currency: "BRL", accumulatedCents: 10_250, confirmedAt: "2026-12-28T12:00:00Z",
@@ -37,4 +38,11 @@ test("G3 · soma das partes é centavos inteiros positivos; ausente ou não posi
 
 test("G3 · rateio proporcional reusa o vetor monetário exato", () => {
   assert.deepEqual(splitPayoutRefundProportional(9_200n, 700n, 5_000n), { refundHold: 4_646n, refundGestora: 354n });
+});
+
+test("G3 · corpo de release não aceita mais ruleSnapshot (regra/conta vêm do banco)", () => {
+  assert.deepEqual(parseHoldReleaseBody({ reason: "Conta confirmada", target: "asaas", idempotencyKey: "k" }),
+    { reason: "Conta confirmada", target: "asaas", idempotencyKey: "k" });
+  assert.throws(() => parseHoldReleaseBody({ reason: "x", target: "asaas", idempotencyKey: "k", ruleSnapshot: { version: 1 } }),
+    { reason: "invalid_request" });
 });

@@ -13,9 +13,9 @@ import { seedLedgerCharge } from "./helpers/payout-ledger-seed.js";
 import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 // B-LEG-M05-03 F2 — hold/release/estorno/caixa de saída no PostgreSQL, sob papel NOSUPERUSER
-// NOBYPASSRLS. G2: soltar duas vezes não paga duas vezes; soma de solto+estornado ≤ retido.
-// G3: estorno por parte idempotente com soma exata. G4: release e linha de outbox na MESMA tx.
-// G6: dois releases concorrentes serializados pelo FOR UPDATE.
+// NOBYPASSRLS. G1: estorno antes do despacho reduz o hold na MESMA transação. G3: release exige
+// regra ATIVA e conta confirmada LIDAS NO BANCO (nunca do corpo). G2/G4: soltar duas vezes não
+// paga duas vezes. G6: dois releases concorrentes serializados pelo FOR UPDATE.
 
 const connectionString = process.env.DATABASE_URL;
 assert.ok(connectionString, "DATABASE_URL é obrigatória em backend-postgres");
@@ -47,37 +47,72 @@ async function seedOrganization() {
   const yard = async (name: string) => (await admin.yard.create({ data: {
     tenant_id: tenantId, branch_id: branchId, name, address: "Rua 1", timezone: "America/Sao_Paulo",
   } })).id;
-  return { tenantId, jurisdictionId, organizationId, organizationAccountRef, yard };
+  return { tenantId, actorId, jurisdictionId, organizationId, organizationAccountRef, yard };
 }
 type Organization = Awaited<ReturnType<typeof seedOrganization>>;
 
-async function seedCharge(org: Organization, yardId: string, plate: string) {
-  const seeded = await seedLedgerCharge(admin, role.client, org, yardId, plate, start, businessAt);
+async function seedCharge(org: Organization, yardId: string, plate: string, ruled?: Awaited<ReturnType<typeof seedReleaseRule>>) {
+  const seeded = await seedLedgerCharge(admin, role.client, org, yardId, plate, start, businessAt, ruled);
   const charge = await admin.payoutCharge.findUniqueOrThrow({ where: { id: seeded.chargeId } });
   const hold = await admin.payoutHold.findFirstOrThrow({ where: { tenant_id: org.tenantId, charge_id: charge.id } });
   return { charge, hold, intentId: charge.intent_id };
 }
 
-test("G2/G4 · release grava 1 release + 1 outbox PENDING, zera o hold e replay não paga de novo", async () => {
+/** Regra ACTIVE (perfil 50/30/20) com os três sócios confirmados; os holds nascem com
+   * due_recipient_id dos sócios 2 e 3 (27,90 e 18,60). Liberar o hold depende da regra/da conta
+   * NO BANCO (G3), não de snapshot algum vindo do corpo. */
+async function seedReleaseRule(org: Organization, yardId: string) {
+  return admin.$transaction(async (tx) => {
+    const partners: string[] = [];
+    for (const index of [0, 1, 2]) {
+      partners.push((await tx.payoutRecipient.create({ data: {
+        tenant_id: org.tenantId, yard_id: yardId, kind: "YARD", display_name: `Sócio ${index + 1}`, effective_from: start,
+        created_by: org.actorId, updated_by: org.actorId, status: "ACTIVE", payment_account_ref: `fixture-${index}`, account_confirmed_at: start,
+      } })).id);
+    }
+    const profile = await tx.yardPayoutProfile.create({ data: {
+      tenant_id: org.tenantId, yard_id: yardId, receipt_mode: "PLATFORM_ACCOUNT", status: "ACTIVE", version: 1, created_by: org.actorId, updated_by: org.actorId,
+    } });
+    await tx.yardPayoutProfileShare.createMany({ data: partners.map((recipient_id, index) => ({
+      tenant_id: org.tenantId, profile_id: profile.id, recipient_id, percentage: [50, 30, 20][index]!, entry_seq: BigInt(index + 1), entered_profile_at: start,
+    })) });
+    const rule = await tx.payoutRule.create({ data: {
+      tenant_id: org.tenantId, yard_id: yardId, scope: "YARD", profile_id: profile.id, yard_percentage: "100", status: "ACTIVE", version: 1,
+      reason: "Fixture de release", confirmed_at: start, confirmed_by: org.actorId, effective_from: start, created_by: org.actorId, updated_by: org.actorId,
+    } });
+    return { rule, profile, partners };
+  });
+}
+
+/** Devolve um hold liberável (sócio 2, due 27,90) do cenário com regra ACTIVE. */
+async function releasableHold(org: Organization, yardId: string, plate: string) {
+  const ruled = await seedReleaseRule(org, yardId);
+  await seedLedgerCharge(admin, role.client, org, yardId, plate, start, businessAt, ruled);
+  const hold = await admin.payoutHold.findFirstOrThrow({
+    where: { tenant_id: org.tenantId, due_recipient_id: ruled.partners[1]!, reason: "PENDING_ACCOUNT" },
+  });
+  return { hold, ruled };
+}
+
+test("G2/G4 · release grava 1 release + 1 outbox PENDING, zera o hold e replay não paga de novo (regra no banco)", async () => {
   const org = await seedOrganization();
   const yardId = await org.yard("Pátio Norte");
-  const { hold, intentId } = await seedCharge(org, yardId, "ABC1D23");
-  const ruleSnapshot = { version: 1, accounts: { "recipient-fixture": { paymentAccountRef: "fixture", percentage: "100" } } };
+  const { hold, ruled } = await releasableHold(org, yardId, "ABC1D23");
 
   const first = await withTenantRls(role.client, org.tenantId, (tx) => releasePayoutHoldTx(tx, {
-    tenantId: org.tenantId, holdId: hold.id, ruleSnapshot, target: "asaas",
+    tenantId: org.tenantId, holdId: hold.id, target: "asaas",
     idempotencyKey: `release:${hold.id}`, reason: "Conta confirmada", occurredAt: start,
   }));
   assert.equal(first.status, "RELEASED");
-  assert.equal(first.releasedCents, 9_300n);
+  assert.equal(first.releasedCents, 2_790n);
   assert.equal(first.remainingCents, 0n);
 
   const second = await withTenantRls(role.client, org.tenantId, (tx) => releasePayoutHoldTx(tx, {
-    tenantId: org.tenantId, holdId: hold.id, ruleSnapshot, target: "asaas",
+    tenantId: org.tenantId, holdId: hold.id, target: "asaas",
     idempotencyKey: `release:${hold.id}`, reason: "Reenvio", occurredAt: start,
   }));
   assert.equal(second.status, "REPLAY");
-  assert.equal((second as Extract<typeof second, { status: "REPLAY" }>).releasedCents, 9_300n);
+  assert.equal((second as Extract<typeof second, { status: "REPLAY" }>).releasedCents, 2_790n);
 
   await withTenantRls(role.client, org.tenantId, async (tx) => {
     assert.equal(await tx.payoutHoldRelease.count({ where: { tenant_id: org.tenantId, hold_id: hold.id } }), 1);
@@ -85,15 +120,53 @@ test("G2/G4 · release grava 1 release + 1 outbox PENDING, zera o hold e replay 
     const released = await tx.payoutHold.findUniqueOrThrow({ where: { id: hold.id, tenant_id: org.tenantId } });
     assert.deepEqual([released.status, released.remaining_amount.toNumber()], ["RELEASED", 0]);
   });
+  // O snapshot gravado veio do banco (regra ACTIVE + conta do sócio), nunca de corpo de pedido.
+  await withTenantRls(role.client, org.tenantId, async (tx) => {
+    const release = await tx.payoutHoldRelease.findFirstOrThrow({ where: { tenant_id: org.tenantId, hold_id: hold.id } });
+    const snapshot = release.rule_snapshot as { rule?: { id?: string; status?: string }; account?: { recipientId?: string } };
+    assert.equal(snapshot.rule?.id, ruled.rule.id);
+    assert.equal(snapshot.rule?.status, "ACTIVE");
+    assert.equal(snapshot.account?.recipientId, ruled.partners[1]);
+  });
+});
+
+test("G3 · release recusa sem regra ATIVA no banco (mesmo o snapshot de antes do conserto vindo do corpo)", async () => {
+  const org = await seedOrganization();
+  const yardId = await org.yard("Pátio Norte");
+  const { hold } = await seedCharge(org, yardId, "NUL9R00"); // NO_RULE: charge.rule_id nulo e hold sem due_recipient
+  await assert.rejects(
+    withTenantRls(role.client, org.tenantId, (tx) => releasePayoutHoldTx(tx, {
+      tenantId: org.tenantId, holdId: hold.id, target: "asaas",
+      idempotencyKey: `release:${hold.id}`, reason: "sem regra", occurredAt: start,
+    })),
+    { reason: "hold_rule_unconfirmed" },
+  );
+});
+
+test("G3 · release recusa conta não confirmada, mesmo com a regra ATIVE", async () => {
+  const org = await seedOrganization();
+  const yardId = await org.yard("Pátio Norte");
+  const { hold, ruled } = await releasableHold(org, yardId, "PND0A11");
+  // Desconfirma a conta do sócio 2 depois da cobrança: a leitura no banco continua vendo a conta pendente.
+  await admin.payoutRecipient.update({
+    where: { id: ruled.partners[1]!, tenant_id: org.tenantId },
+    data: { status: "PENDING_ACCOUNT", payment_account_ref: null, account_confirmed_at: null },
+  });
+  await assert.rejects(
+    withTenantRls(role.client, org.tenantId, (tx) => releasePayoutHoldTx(tx, {
+      tenantId: org.tenantId, holdId: hold.id, target: "asaas",
+      idempotencyKey: `release:${hold.id}`, reason: "conta pendente", occurredAt: start,
+    })),
+    { reason: "hold_rule_unconfirmed" },
+  );
 });
 
 test("G6 · dois releases concorrentes serializados pelo FOR UPDATE gravam um único release", async () => {
   const org = await seedOrganization();
   const yardId = await org.yard("Pátio Norte");
-  const { hold } = await seedCharge(org, yardId, "XYZ9K99");
-  const ruleSnapshot = { version: 1, accounts: { "recipient-fixture": { paymentAccountRef: "fixture", percentage: "100" } } };
+  const { hold } = await releasableHold(org, yardId, "XYZ9K99");
   const attempt = () => withTenantRls(role.client, org.tenantId, (tx) => releasePayoutHoldTx(tx, {
-    tenantId: org.tenantId, holdId: hold.id, ruleSnapshot, target: "asaas",
+    tenantId: org.tenantId, holdId: hold.id, target: "asaas",
     idempotencyKey: `release:${hold.id}`, reason: "Corrida", occurredAt: start,
   }));
   const results = await Promise.allSettled([attempt(), attempt()]);
@@ -104,7 +177,7 @@ test("G6 · dois releases concorrentes serializados pelo FOR UPDATE gravam um ú
   });
 });
 
-test("G2/G4 · estorno antes do despacho reduz o hold e bloqueia o release (soma nunca passa do retido)", async () => {
+test("G1 · estorno antes do despacho reduz o hold e bloqueia o release (soma nunca passa do retido)", async () => {
   const org = await seedOrganization();
   const yardId = await org.yard("Pátio Norte");
   const { charge, hold } = await seedCharge(org, yardId, "PLA7X88");
@@ -117,11 +190,12 @@ test("G2/G4 · estorno antes do despacho reduz o hold e bloqueia o release (soma
   await withTenantRls(role.client, org.tenantId, async (tx) => {
     const after = await tx.payoutHold.findUniqueOrThrow({ where: { id: hold.id, tenant_id: org.tenantId } });
     assert.equal(after.remaining_amount.toNumber(), 0, "estorno antes do despacho zera o retido");
+    assert.equal(after.status, "CANCELLED");
     assert.equal(await tx.payoutOutboxEvent.count({ where: { tenant_id: org.tenantId, aggregate_type: "refund" } }), 1);
   });
   await assert.rejects(
     withTenantRls(role.client, org.tenantId, (tx) => releasePayoutHoldTx(tx, {
-      tenantId: org.tenantId, holdId: hold.id, ruleSnapshot: { version: 1 }, target: "asaas",
+      tenantId: org.tenantId, holdId: hold.id, target: "asaas",
       idempotencyKey: `release:${hold.id}`, reason: "depois do estorno", occurredAt: start,
     })),
     { reason: "hold_not_releasable" },

@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import test, { after, before } from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
-import { RlsPrismaPayoutReconciliationReader } from "../src/modules/payouts/payout-reconciliation-prisma.repository.js";
+import { RlsPrismaPayoutReconciliationReader, RlsPrismaPayoutReconciliationWriter } from "../src/modules/payouts/payout-reconciliation-prisma.repository.js";
 import { toPayoutReconciliation } from "../src/modules/payouts/payout-reconciliation.service.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { seedLedgerCharge } from "./helpers/payout-ledger-seed.js";
@@ -124,6 +124,17 @@ test("F3 · conferência acompanha os fatos gravados e respeita pátio, processo
   assert.equal(await reader.find({ ...whole, yardIds: [] }, payment.intentId), null);
   assert.equal(await reader.find({ tenantId: other.tenantId }, payment.intentId), null);
   assert.equal(await reader.find(whole, foreign.intentId), null);
+});
+
+test("F3 · N1: findCharge de reconciliação lê dentro de withTenantRls (papel NOBYPASSRLS enxerga a cobrança)", async () => {
+  const org = await seedOrganization();
+  const yardId = await org.yard("Pátio Norte");
+  const payment = await seedPayment(org, yardId, "N1C4R77");
+  const writer = new RlsPrismaPayoutReconciliationWriter(role.client);
+  const target = await writer.findCharge({ tenantId: org.tenantId }, payment.intentId);
+  assert.ok(target, "a cobrança existe para o papel sem bypass de RLS");
+  assert.deepEqual([target!.processId, target!.yardId], [payment.processId, yardId]);
+  assert.equal(await writer.findCharge({ tenantId: org.tenantId }, randomUUID()), null);
 });
 
 test("F3 · GRAVE-3: o esperado é o total do livro (com tarifa) e um centavo a mais vira divergência", async () => {
