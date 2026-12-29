@@ -150,7 +150,7 @@ export function OperationsMapPage() {
     dispatchContext, activeRoutePairs(visibleWorkOrderPins, workOrderContextLocations), canRequestRoutes, { periodic: true },
   );
   const routesByWorkOrder = useMemo(() => new Map(activeRoadRoutes.items.flatMap((item) =>
-    "mode" in item ? [[item.workOrderId, item] as const] : [],
+    item && "mode" in item ? [[item.workOrderId, item] as const] : [],
   )), [activeRoadRoutes.items]);
 
   // Rotas tracejadas técnico→OS: só pares completos e VISÍVEIS (a rota segue o grupo da OS).
@@ -219,7 +219,7 @@ export function OperationsMapPage() {
   const chosenRoute = useOperationsMapRoutes(
     dispatchContext, chosen && chosen.tenantId === dispatchContext.tenantId ? [chosen.pair] : [],
     canRequestRoutes && allocToast?.tone === "success", { chosen: true },
-  ).items.find((item): item is OperationsRouteResult => "mode" in item);
+  ).items.find((item): item is OperationsRouteResult => !!item && "mode" in item);
 
   const detailLocation = detailId ? workOrderContextLocations.find((location) => location.id === detailId) : undefined;
   const detailCurrentWorkOrder = useMemo(() => {
@@ -512,12 +512,12 @@ export function OperationsMapPage() {
           </div>
         ) : null}
         {canRequestRoutes && (activeRoadRoutes.status === "loading" || candidateRoutes.status === "loading") ? (
-          <div className="opmap-error-banner" role="status">{activeRoadRoutes.items.length && activeRoadRoutes.status === "loading"
+          <div className="opmap-error-banner" role="status">{activeRoadRoutes.items.some(Boolean) && activeRoadRoutes.status === "loading"
             ? "Atualizando rotas. O mapa ainda mostra o cálculo anterior."
             : "Calculando rotas…"}</div>
         ) : null}
         {canRequestRoutes && (activeRoadRoutes.status === "error" || candidateRoutes.status === "error" ||
-          activeRoadRoutes.items.some((item) => "error" in item || item.reason)) ? (
+          activeRoadRoutes.items.some((item) => item && ("error" in item || item.reason))) ? (
           <div className="opmap-error-banner" role="status">Linha reta (rota indisponível).</div>
         ) : null}
         {workOrderContextId ? (

@@ -9,7 +9,11 @@ import type { OperationsMapData, OperationsMapRealtimeState, OperationsMapRealti
 import { OPERATIONS_ROUTE_REFRESH_MS, postOperationsMapRoutes } from "./operations-map-routes.service";
 import type { OperationsMapApiContext, OperationsRouteItem, OperationsRoutePair } from "./operations-map.types";
 
-const EMPTY_ROUTE_ITEMS: readonly OperationsRouteItem[] = [];
+type RouteEntry = {
+  readonly item?: OperationsRouteItem;
+  readonly nextAt?: number;
+  readonly failed?: boolean;
+};
 
 export function useOperationsMapRoutes(
   context: OperationsMapApiContext,
@@ -19,44 +23,84 @@ export function useOperationsMapRoutes(
 ) {
   const { periodic, chosen } = options;
   const key = enabled ? JSON.stringify(pairs) : "[]";
-  const [state, setState] = useState<{
-    context: OperationsMapApiContext;
-    key: string;
-    items: readonly OperationsRouteItem[];
-    status: "loading" | "ready" | "error";
+  const requested = useMemo(() => (JSON.parse(key) as OperationsRoutePair[]).map((pair) => ({
+    pair,
+    routeKey: JSON.stringify([pair.workOrderId, pair.fieldLocationUserId]),
+  })), [key]);
+  const scope = useMemo(() => ({
+    context, chosen, enabled, entries: new Map<string, RouteEntry>(),
+  }), [context, chosen, enabled]);
+  const controllerRef = useRef<AbortController | undefined>(undefined);
+  const [snapshot, setSnapshot] = useState<{
+    scope: typeof scope;
+    entries: ReadonlyMap<string, RouteEntry>;
   }>();
+
   useEffect(() => {
-    const items = JSON.parse(key) as OperationsRoutePair[];
-    if (!items.length) return;
     const controller = new AbortController();
-    let inFlight = false;
-    async function refreshRoutes() {
-      if (inFlight) return;
-      inFlight = true;
-      setState((previous) => ({
-        context, key,
-        items: previous?.context === context && previous.key === key ? previous.items : EMPTY_ROUTE_ITEMS,
-        status: "loading",
-      }));
-      try {
-        const result = await postOperationsMapRoutes(context, items, { signal: controller.signal, chosen });
-        if (!controller.signal.aborted) setState({ context, key, items: result, status: "ready" });
-      } catch {
-        if (!controller.signal.aborted) setState({ context, key, items: EMPTY_ROUTE_ITEMS, status: "error" });
-      } finally {
-        inFlight = false;
-      }
-    }
-    void refreshRoutes();
-    const timer = periodic ? setInterval(() => void refreshRoutes(), OPERATIONS_ROUTE_REFRESH_MS) : undefined;
+    controllerRef.current = controller;
     return () => {
       controller.abort();
-      clearInterval(timer);
+      scope.entries.clear();
     };
-  }, [context, key, periodic, chosen]);
-  return key !== "[]" && state?.context === context && state.key === key
-    ? state
-    : { items: EMPTY_ROUTE_ITEMS, status: key === "[]" ? "idle" as const : "loading" as const };
+  }, [scope]);
+
+  useEffect(() => {
+    const controller = controllerRef.current;
+    if (!scope.enabled || !requested.length || !controller) return;
+    const { signal } = controller;
+    const { entries } = scope;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const publish = () => setSnapshot({ scope, entries: new Map(entries) });
+
+    async function refreshRoutes(due: typeof requested) {
+      for (const { routeKey } of due) entries.set(routeKey, { item: entries.get(routeKey)?.item });
+      publish();
+      let result: OperationsRouteItem[] | undefined;
+      try {
+        result = await postOperationsMapRoutes(scope.context, due.map(({ pair }) => pair), { signal, chosen: scope.chosen });
+      } catch {
+        // A tela mantém o fallback e a tentativa seguinte respeita a mesma cadência.
+      }
+      if (signal.aborted) return;
+      const nextAt = performance.now() + OPERATIONS_ROUTE_REFRESH_MS;
+      due.forEach(({ routeKey }, index) => {
+        entries.set(routeKey, { item: result?.[index], nextAt, failed: !result });
+      });
+      publish();
+    }
+
+    function schedule() {
+      const now = performance.now();
+      const activeKeys = new Set(requested.map(({ routeKey }) => routeKey));
+      for (const [routeKey, entry] of entries) {
+        if (!activeKeys.has(routeKey) && entry.nextAt !== undefined && entry.nextAt <= now) entries.delete(routeKey);
+      }
+      const due = requested.filter(({ routeKey }) => {
+        const entry = entries.get(routeKey);
+        return !entry || (entry.nextAt !== undefined && entry.nextAt <= now);
+      });
+      if (due.length) {
+        void refreshRoutes(due);
+      } else if (periodic) {
+        const nextAt = Math.min(...requested.map(({ routeKey }) => entries.get(routeKey)?.nextAt ?? Infinity));
+        if (Number.isFinite(nextAt)) timer = setTimeout(schedule, Math.ceil(nextAt - now));
+      }
+    }
+
+    schedule();
+    return () => clearTimeout(timer);
+  }, [periodic, requested, scope, snapshot]);
+
+  return useMemo(() => {
+    const entries = requested.map(({ routeKey }) =>
+      snapshot?.scope === scope ? snapshot.entries.get(routeKey) : undefined,
+    );
+    const items = entries.map((entry) => entry?.item);
+    if (!entries.length) return { items, status: "idle" as const };
+    if (entries.some((entry) => entry?.nextAt === undefined)) return { items, status: "loading" as const };
+    return { items, status: entries.some((entry) => entry?.failed) ? "error" as const : "ready" as const };
+  }, [requested, scope, snapshot]);
 }
 
 const POLL_INTERVAL_MS = 30_000;
