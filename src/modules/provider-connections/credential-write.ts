@@ -22,9 +22,17 @@ export function prepareCredential(connection: ProviderConnection, input: { kind:
     rejectWrite("invalid_credential");
   }
   if (!key) rejectWrite("vault_unavailable", 503);
+  return sealCredentialRow(connection, kind, value, key);
+}
+
+/** Cifra o valor para uma linha nova de credencial da conexão. */
+export function sealCredentialRow(connection: Pick<ProviderConnection, "tenantId" | "id">,
+  kind: "api_token" | "webhook_secret", value: string, key: VaultKey) {
   const rowId = randomUUID();
   const sealed = sealProviderCredential(value, key, {
     tenantId: connection.tenantId, connectionId: connection.id, kind, rowId,
   });
   return { rowId, kind, ...sealed };
 }
+
+export type PreparedCredential = ReturnType<typeof sealCredentialRow>;

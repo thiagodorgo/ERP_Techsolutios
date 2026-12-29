@@ -1320,6 +1320,19 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /provider-assignments/end",
   ]),
   ...area({
+    area: "provedores-de-pagamento-e-nota", class: "SEPARA", owner: null,
+    reach: ["provider_connections:read", "provider_connections:manage"],
+    evidence: "tests/b-prov-f3b-change-requests-db.test.ts",
+  }, ["GET /provider-change-requests"]),
+  ...area({
+    area: "provedores-de-pagamento-e-nota", class: "SEPARA", owner: null,
+    reach: ["provider_connections:manage"], evidence: "tests/b-prov-f3b-change-requests-db.test.ts",
+  }, [
+    "POST /provider-change-requests",
+    "POST /provider-change-requests/:requestId/cancel",
+    "POST /provider-change-requests/:requestId/confirm",
+  ]),
+  ...area({
     area: "criar-e-anular-apresentacao", class: "SEPARA", owner: null,
     reach: ["impound:transition", "presentation:read", "presentation:void", "release:process"],
     evidence: "tests/b-deploy-trava-area-db.test.ts",
