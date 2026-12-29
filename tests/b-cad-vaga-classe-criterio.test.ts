@@ -37,6 +37,15 @@ test("F13 rota exige classe explícita antes de gravar e aceita ANY e classe esp
       assert.equal(response.status, 422, await response.text());
       assert.equal((await service.listSpots(actor, area.id)).length, 0);
     }
+    for (const vehicleClass of [false, 0, {}, ["TRUCK"]]) {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ code: "INVÁLIDA", vehicleClass }),
+      });
+      assert.equal(response.status, 400, await response.text());
+      assert.equal((await service.listSpots(actor, area.id)).length, 0);
+    }
     for (const [code, vehicleClass] of [["C", "ANY"], ["D", "TRUCK"]]) {
       const response = await fetch(url, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ code, vehicle_class: vehicleClass }) });
       assert.equal(response.status, 201, await response.text());

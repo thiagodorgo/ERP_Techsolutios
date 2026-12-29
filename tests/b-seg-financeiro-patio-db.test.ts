@@ -553,7 +553,7 @@ if (!connectionString) {
     assert.equal(ok(await postTitle(w.only1, { account_id: w.both, party_name: undefined, party: { name: "Cliente novo", document: "52998224725", phone: "11999990000" } }), 201).yardId, w.y1);
     assert.equal(ok(await postTitle(w.only1, { account_id: w.both }), 201).yardId, w.y1);
     assert.equal(ok(await postTitle(w.only1, { account_id: w.both, client_action_id: randomUUID() }), 201).yardId, w.y1);
-    assert.deepEqual(ok(await postParts(w.only1), 201).titles.map((row: any) => row.yardId), [w.y1, w.y1, w.y1]);
+    assert.deepEqual(ok(await postParts(w.only1, { account_id: w.both }), 201).titles.map((row: any) => row.yardId), [w.y1, w.y1, w.y1]);
     assert.equal(ok(await postTitle(two, { account_id: w.both, yard_id: w.y2 }), 201).yardId, w.y2);
     assert.equal(ok(await postTitle(two, { account_id: w.a2 }), 201).yardId, w.y2, "o único pátio da conta");
     assert.equal(ok(await postTitle(w.org, { account_id: w.office }), 201).yardId, null);
@@ -591,11 +591,11 @@ if (!connectionString) {
     const [asked, derived, derivedParts, legacy] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
     ok(await postTitle(mover, { client_action_id: asked, account_id: w.both, yard_id: w.y1 }), 201);
     ok(await postTitle(mover, { client_action_id: derived, account_id: w.a1 }), 201);
-    ok(await postParts(mover, { client_action_id: derivedParts }), 201);
+    ok(await postParts(mover, { account_id: w.a1, client_action_id: derivedParts }), 201);
     await w.title(w.y1, 90, { created_by: mover.userId, client_action_id: legacy });
     const repeats = () => Promise.all([
       postTitle(mover, { client_action_id: derived, account_id: w.a1 }),
-      postParts(mover, { client_action_id: derivedParts }),
+      postParts(mover, { account_id: w.a1, client_action_id: derivedParts }),
       postTitle(mover, { client_action_id: legacy }),
     ]);
     for (const reply of await repeats()) assert.equal(reply.status, 200, "controle: no alcance, a repetição devolve o gravado");
@@ -612,7 +612,7 @@ if (!connectionString) {
 
   test("T-FP-09 (corrida) o vencedor da mesma chave fora do alcance não volta", async () => {
     const w = await world();
-    for (const [path, body, count] of [["/financial-titles", rawTitle({ account_id: w.both }), 1], ["/financial-titles/installments", rawParts(), 3]] as const) {
+    for (const [path, body, count] of [["/financial-titles", rawTitle({ account_id: w.both }), 1], ["/financial-titles/installments", rawParts({ account_id: w.both }), 3]] as const) {
       const sample = randomUUID();
       ok(await call(w.only1, "POST", path, { ...body, client_action_id: sample }), 201);
       const known = await admin.financialTitleLaunch.findFirstOrThrow({ where: { tenant_id: w.tenantId, client_action_id: sample } });
@@ -975,7 +975,7 @@ if (!connectionString) {
 
   test("T-FP-26 quem perde a chave e o pátio durante a espera recebe conflito, sem dados", async () => {
     const w = await world();
-    for (const [path, body, count] of [["/financial-titles", rawTitle({ account_id: w.both }), 1], ["/financial-titles/installments", rawParts(), 3]] as const) {
+    for (const [path, body, count] of [["/financial-titles", rawTitle({ account_id: w.both }), 1], ["/financial-titles/installments", rawParts({ account_id: w.both }), 3]] as const) {
       const sample = randomUUID();
       ok(await call(w.only1, "POST", path, { ...body, client_action_id: sample }), 201);
       const known = await admin.financialTitleLaunch.findFirstOrThrow({ where: { tenant_id: w.tenantId, client_action_id: sample } });
@@ -1217,7 +1217,7 @@ if (!connectionString) {
 
     const receive = ok(await postTitle(me, { account_id: cash, amount: 100.1 }), 201);
     const owe = ok(await postTitle(me, { account_id: cash, direction: "payable", amount: 30.3 }), 201);
-    const parts = ok(await postParts(me), 201).titles;
+    const parts = ok(await postParts(me, { account_id: cash }), 201).titles;
     assert.deepEqual(parts.map((row: any) => Math.round(row.amount * 100)).reduce((sum: number, cents: number) => sum + cents, 0), 10000);
     await pay(receive.id, cash, 60.05, "cash");
     await pay(receive.id, bank, 40.05, "pix");

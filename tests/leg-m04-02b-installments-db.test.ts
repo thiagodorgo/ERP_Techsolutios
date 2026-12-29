@@ -41,6 +41,7 @@ if (!connectionString) {
   test("T-B1 (db): 1.000,00 em 3 grava 3 parcelas e UM lançamento, com 333,33/333,33/333,34 no banco", async () => {
     await withHarness("b1", async (h, s) => {
       const result = await h.titleService.createInstallments(s.actor, {
+        account_id: s.accountId,
         direction: "receivable",
         party_type: "customer",
         party_name: "Cliente parcelado",
@@ -100,6 +101,7 @@ if (!connectionString) {
     await withHarness("b7", async (h, s) => {
       const clientActionId = randomUUID();
       const body = {
+        account_id: s.accountId,
         direction: "payable",
         party_type: "supplier",
         party_name: "Fornecedor replay",
@@ -142,7 +144,7 @@ if (!connectionString) {
 
       // A17 — a mesma chave em OUTRA organização não colide: o escopo é organização + ator + chave.
       const other = await seedTenant(h, "b7-outra");
-      const crossTenant = await h.titleService.createInstallments(other.actor, body);
+      const crossTenant = await h.titleService.createInstallments(other.actor, { ...body, account_id: other.accountId });
       assert.equal(crossTenant.replayed, false, "outra organização lança com a mesma chave");
       assert.notEqual(crossTenant.launch.id, first.launch.id);
       assert.equal((await h.launchesOf(other.tenantId)).length, 1);
@@ -169,6 +171,7 @@ if (!connectionString) {
         await assert.rejects(
           () =>
             h.titleService.createInstallments(s.actor, {
+              account_id: s.accountId,
               direction: "receivable",
               party_type: "customer",
               party: { name: `Cliente injetado ${s.mark}`, document: "52998224725", phone: "11999990000" },
@@ -189,6 +192,7 @@ if (!connectionString) {
       }
       // Sem o gatilho, o mesmo pedido lança normalmente (a suíte não deixou resíduo).
       const after = await h.titleService.createInstallments(s.actor, {
+        account_id: s.accountId,
         direction: "receivable",
         party_type: "customer",
         party_name: "Cliente pós-falha",
