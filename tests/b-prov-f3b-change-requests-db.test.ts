@@ -1,5 +1,6 @@
 import "dotenv/config";
 import assert from "node:assert/strict";
+import { isDeepStrictEqual } from "node:util";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import test from "node:test";
@@ -293,8 +294,8 @@ test("F3b pedidos de mudança da conta de pagamento em banco migrado sem semente
     assert.deepEqual(await org.confirm(org.manager, pending), refused(403, "forbidden"));
     const after = await org.request(pending.id);
     assert.deepEqual([after.status, after.decided_by], ["pending", null]);
-    assert.equal(secretColumns(after).every((value, index) => Buffer.isBuffer(value)
-      ? value.equals(secretColumns(original)[index]) : value === secretColumns(original)[index]), true);
+    assert.ok(isDeepStrictEqual(secretColumns(after), secretColumns(original)),
+      "os campos protegidos do pedido pendente devem permanecer iguais");
     assert.deepEqual(await org.target(), before);
     assert.deepEqual(await org.audits(), audits);
     assert.deepEqual(await org.notices(), notices);
