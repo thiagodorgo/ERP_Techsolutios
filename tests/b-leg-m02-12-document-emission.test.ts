@@ -251,6 +251,30 @@ test("T-012 servidor: reimprime a versão solicitada depois de uma correção", 
   });
 });
 
+test("G1 vínculo histórico: reimprime recibo antigo com a pessoa da liberação concluída original", async () => {
+  await withEmissionApi(async ({ baseUrl, seed, registerProcess, registerRelease, storeLegacyReceipt, loggedPartyIds }) => {
+    const processId = randomUUID();
+    const oldPartyId = randomUUID();
+    const headers = authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["release:process"]);
+    registerProcess(seed.tenantA.id, processId);
+    registerRelease(seed.tenantA.id, processId, {
+      recipientName: "DESTINATÁRIO ANTIGO",
+      releasedAt: new Date("2026-11-28T10:00:00.000Z"),
+      settledTotal: "120.50",
+      recipientPartyId: oldPartyId,
+    });
+    const legacy = await storeLegacyReceipt(processId);
+    registerRelease(seed.tenantA.id, processId);
+    const response = await requestJson(baseUrl, `/api/v1/impound-processes/${processId}/documents/RELEASE_RECEIPT/issue-and-print`, {
+      method: "POST", headers, body: { documentId: legacy.documentId, version: 1 },
+    });
+    assert.equal(response.status, 201);
+    assert.equal(response.body.data.document.payload.recipientName, "DESTINATÁRIO ANTIGO");
+    assert.equal(response.body.data.print.partyId, oldPartyId);
+    assert.deepEqual(loggedPartyIds(), [oldPartyId]);
+  });
+});
+
 test("G1 legado: recibo sem vínculo congelado não atribui a impressão ao destinatário atual", async () => {
   await withEmissionApi(async ({ baseUrl, seed, registerProcess, registerRelease, storeLegacyReceipt, counts }) => {
     const processId = randomUUID();
@@ -259,12 +283,24 @@ test("G1 legado: recibo sem vínculo congelado não atribui a impressão ao dest
     registerProcess(seed.tenantA.id, processId);
     registerRelease(seed.tenantA.id, processId);
     const legacy = await storeLegacyReceipt(processId);
-    const response = await requestJson(baseUrl, `${path}/RELEASE_RECEIPT/issue-and-print`, {
-      method: "POST", headers, body: { documentId: legacy.documentId, version: 1 },
-    });
-    assert.equal(response.status, 409);
-    assert.equal(response.body.error.reason, "receipt_recipient_snapshot_unavailable");
-    assert.deepEqual([counts.versions(), counts.prints(), counts.logs()], [1, 0, 0]);
+    const assertReprintRejected = async () => {
+      const response = await requestJson(baseUrl, `${path}/RELEASE_RECEIPT/issue-and-print`, {
+        method: "POST", headers, body: { documentId: legacy.documentId, version: 1 },
+      });
+      assert.equal(response.status, 409);
+      assert.equal(response.body.error.reason, "receipt_recipient_snapshot_unavailable");
+      assert.deepEqual([counts.versions(), counts.prints(), counts.logs()], [1, 0, 0]);
+    };
+    await assertReprintRejected();
+    const historicalRelease = {
+      recipientName: "DESTINATÁRIO ANTIGO",
+      releasedAt: new Date("2026-11-28T10:00:00.000Z"),
+      settledTotal: "120.50",
+    };
+    registerRelease(seed.tenantA.id, processId, { ...historicalRelease, settledTotal: "999.99", recipientPartyId: randomUUID() });
+    await assertReprintRejected();
+    registerRelease(seed.tenantA.id, processId, { ...historicalRelease, recipientPartyId: randomUUID() });
+    await assertReprintRejected();
 
     const detail = await requestJson(baseUrl, `${path}/${legacy.documentId}/versions/1`, { headers });
     assert.equal(detail.status, 200);

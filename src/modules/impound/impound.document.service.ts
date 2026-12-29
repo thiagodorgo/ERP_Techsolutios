@@ -360,7 +360,7 @@ export class ImpoundDocumentService {
       if (!frozen || frozen.documentType !== documentType) {
         throw new ImpoundDocumentError(404, "IMPOUND_DOCUMENT_NOT_FOUND", "document_not_found", "Document was not found for this process.");
       }
-      const people = this.readFrozenPrintPerson(documentType, frozen.payload);
+      const people = await this.resolveReprintPerson(actor, validProcessId, frozen);
       return this.repository.runInTransaction(actor.tenantId, async (tx) => {
         if (documentType === "ENTRY_INSPECTION_TERM") await tx.assertEntryScope(actor, validProcessId);
         if (expectedPresentationId !== undefined) {
@@ -550,6 +550,27 @@ export class ImpoundDocumentService {
       ...(sale.saleNoteReference !== undefined ? { saleNoteReference: sale.saleNoteReference } : {}),
       snapshot: issued.snapshot,
     });
+  }
+
+  private async resolveReprintPerson(actor: ImpoundActorContext, processId: string, document: ImpoundProcessDocument) {
+    const { documentType, payload } = document;
+    if (documentType !== "RELEASE_RECEIPT" || payload.recipientPartyId !== undefined) {
+      return this.readFrozenPrintPerson(documentType, payload);
+    }
+
+    // Recibos anteriores ao vínculo no retrato só usam o ato concluído que corresponde à versão.
+    const { releasedAt, recipientName, settledTotal } = payload;
+    if (typeof releasedAt === "string") {
+      const instant = new Date(releasedAt);
+      if (Number.isFinite(instant.getTime()) && instant.toISOString() === releasedAt) {
+        const release = await this.repository.findCompletedReleaseSubject(actor.tenantId, processId, instant);
+        if (release?.releasedAt.toISOString() === releasedAt &&
+            release.recipientName === recipientName && release.settledTotal === settledTotal) {
+          return this.readFrozenPrintPerson(documentType, { recipientPartyId: release.recipientPartyId ?? null });
+        }
+      }
+    }
+    return this.readFrozenPrintPerson(documentType, payload);
   }
 
   private readFrozenPrintPerson(

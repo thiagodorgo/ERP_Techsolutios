@@ -254,6 +254,14 @@ if (!connectionString) {
     const newParty = await makeParty(fx.tenantA, "Outro destinatário", "11144477735");
     await makeCompletedRelease(fx.tenantA, processId, "MARIA SOUZA", "120.50", fx.partyA, new Date("2026-11-29T10:00:00Z"));
     const original = (await service.issueAndRegisterDocumentPrint(actor, processId, "RELEASE_RECEIPT", {})).document;
+    const legacy = await (await createPrismaImpoundDocumentRepository()).createDocument({
+      tenantId: fx.tenantA,
+      processId,
+      documentType: "RELEASE_RECEIPT",
+      title: original.title,
+      payload: { recipientName: "MARIA SOUZA", releasedAt: "2026-11-29T10:00:00.000Z", settledTotal: "120.50" },
+      issuedBy: fx.userA,
+    });
     await makeCompletedRelease(fx.tenantA, processId, "OUTRO DESTINATÁRIO", "135.50", newParty, new Date("2026-12-01T10:00:00Z"));
     const corrected = await service.createDocumentVersion(actor, processId, original.documentId, {
       reason: "Correção para conferência da versão do termo",
@@ -294,6 +302,17 @@ if (!connectionString) {
     assert.equal(stored[0]?.party_id, fx.partyA);
     assert.equal(await countVersions(fx.tenantA, processId), versionsBefore);
     assert.equal(await countPrints(fx.tenantA, processId), printsBefore + 1);
+
+    const legacyPrint = await service.issueAndRegisterDocumentPrint(actor, processId, "RELEASE_RECEIPT", {
+      documentId: legacy.documentId,
+      version: 1,
+    });
+    assert.deepEqual(legacyPrint.document.payload, legacy.payload);
+    assert.equal(legacyPrint.print.partyId, fx.partyA);
+    assert.equal(await countReceiptPartyLogs(fx.partyA), beforeOriginalLogs + 2);
+    assert.equal(await countReceiptPartyLogs(newParty), beforeNewLogs);
+    assert.equal(await countVersions(fx.tenantA, processId), versionsBefore);
+    assert.equal(await countPrints(fx.tenantA, processId), printsBefore + 2);
   });
 
   // ── Rota HTTP real com serviço injetado (T-12A-08/09) ─────────────────────────────────────────────────

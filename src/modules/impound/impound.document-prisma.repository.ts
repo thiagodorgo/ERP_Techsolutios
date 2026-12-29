@@ -58,19 +58,23 @@ export class PrismaImpoundDocumentRepository implements ImpoundDocumentRepositor
     };
   }
 
-  async findCompletedReleaseSubject(tenantId: string, processId: string): Promise<ReleaseDocumentSubject | undefined> {
-    const release = await this.client.impoundRelease.findFirst({
+  async findCompletedReleaseSubject(tenantId: string, processId: string, releasedAt?: Date): Promise<ReleaseDocumentSubject | undefined> {
+    const releases = await this.client.impoundRelease.findMany({
       where: {
         tenant_id: tenantId,
         process_id: processId,
         status: "COMPLETED",
         recipient_name: { not: null },
-        released_at: { not: null },
+        released_at: releasedAt === undefined
+          ? { not: null }
+          : { gte: releasedAt, lt: new Date(releasedAt.getTime() + 1) },
         settled_total: { not: null },
       },
       orderBy: { released_at: "desc" },
+      take: releasedAt === undefined ? 1 : 2,
       select: { recipient_name: true, released_at: true, settled_total: true, recipient_party_id: true },
     });
+    const release = releases.length === 1 ? releases[0] : undefined;
     if (!release || release.recipient_name === null || release.released_at === null || release.settled_total === null) {
       return undefined;
     }
@@ -618,8 +622,8 @@ export class RlsPrismaImpoundDocumentRepository implements ImpoundDocumentReposi
     return withTenantRls(this.prismaClient, tenantId, (tx) => work(prismaTransactionForwarders(tx)));
   }
 
-  findCompletedReleaseSubject(tenantId: string, processId: string): Promise<ReleaseDocumentSubject | undefined> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundDocumentRepository(tx).findCompletedReleaseSubject(tenantId, processId));
+  findCompletedReleaseSubject(tenantId: string, processId: string, releasedAt?: Date): Promise<ReleaseDocumentSubject | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundDocumentRepository(tx).findCompletedReleaseSubject(tenantId, processId, releasedAt));
   }
 
   findEffectiveSaleSubject(tenantId: string, processId: string): Promise<AuctionDocumentSubject | undefined> {
