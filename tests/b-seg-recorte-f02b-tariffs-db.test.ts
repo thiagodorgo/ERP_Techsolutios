@@ -183,6 +183,7 @@ if (!connectionString) {
     await ensurePermission(h().admin, "screen:billing_catalog");
     expect(await call(org, "POST", `/users/${consultation.userId}/permission-grants`, {
       permission: "screen:billing_catalog", effect: "allow", reason: "Conferir tarifas da filial",
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
     }), 200);
     assert.equal(await hasMenu(), true);
     assert.deepEqual(await diagnose(), ["open", false]);
