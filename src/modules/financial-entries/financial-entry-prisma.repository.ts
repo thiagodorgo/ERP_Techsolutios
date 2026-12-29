@@ -31,6 +31,7 @@ import {
   periodClosedError,
   toAggregateItem,
   undoReasonRequiredError,
+  accountNotFoundError,
   type AccountReader,
   type FinancialAccountRef,
   type FinancialEntryAggregateReader,
@@ -471,7 +472,7 @@ export class PrismaFinancialStatementReader implements FinancialStatementReader 
           ) w
          WHERE ${whereRecorte}
          ORDER BY ${orderBy}
-         OFFSET ${input.offset} LIMIT ${input.limit}
+         OFFSET ${input.offset} LIMIT ${input.print ? null : input.limit}
       `,
       // E-1 — COUNT agregado SEM GROUP BY devolve UMA linha mesmo com recorte/página vazios.
       this.client.$queryRaw<TotalsRow[]>`
@@ -525,7 +526,12 @@ export class RlsPrismaFinancialStatementReader implements FinancialStatementRead
     return this.prismaClient.$transaction(
       async (tx) => {
         await setTenantRlsContext(tx, input.tenantId);
-        return new PrismaFinancialStatementReader(tx).listStatement(input, openingBalanceCents);
+        const reader = new PrismaFinancialStatementReader(tx);
+        if (!input.print) return reader.listStatement(input, openingBalanceCents);
+        const snapshotAccount = await new PrismaAccountReader(tx).findAccount(input.tenantId, input.accountId);
+        if (!snapshotAccount) throw accountNotFoundError();
+        const page = await reader.listStatement(input, Math.round(snapshotAccount.openingBalance * 100));
+        return { ...page, snapshotAccount };
       },
       { isolationLevel: "RepeatableRead" },
     );

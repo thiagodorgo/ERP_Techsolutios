@@ -67,6 +67,9 @@ test("T1 — saldo_corrente por linha fecha com o balance (opening + in − out,
   await entries.create(ctx, { account_id: account.id, direction: "in", amount: 0.4, payment_method: "pix", occurred_at: "2026-05-03" });
 
   const result = await entries.statement(ctx, account.id, {});
+  const print = await entries.statement(ctx, account.id, { print: "true", limit: 1, offset: 1 });
+  assert.deepEqual(print.items, result.items);
+  assert.equal(print.closingBalanceCents, 100040);
   assert.equal(result.items.length, 3);
   assert.equal(result.items[0]!.saldoCorrenteCents, 100030); // 1000.10 + 0.20
   assert.equal(result.items[1]!.saldoCorrenteCents, 100000); // − 0.30

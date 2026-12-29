@@ -175,6 +175,9 @@ if (!connectionString) {
       await semearCinco(client, rls, tempo, tenantId, conta);
 
       const resultado = await (await fin.createDefaultFinancialEntryService()).statement(atorDe(tenantId), conta, { limit: 2, offset: 2 });
+      const print = await (await fin.createDefaultFinancialEntryService()).statement(atorDe(tenantId), conta, { print: "true", limit: 2, offset: 2 });
+      assert.equal(print.items.length, 5);
+      assert.equal(print.closingBalanceCents, print.items[4]!.saldoCorrenteCents);
       assert.equal(resultado.total, 5, "total do recorte independente da paginação");
       assert.deepEqual(
         resultado.items.map((item: any) => item.saldoCorrenteCents),

@@ -1072,13 +1072,15 @@ export class FinancialEntryService {
   // linha EXIBIDA (asc ou desc) e cai no saldo de fronteira quando a página vem vazia (E-3). `accountBalance`
   // é o saldo COMPLETO da conta (campo separado, E-4).
   async statement(actor: FinancialEntryActorContext, financialAccountId: string, query: RawRecord): Promise<FinancialStatementResult> {
-    const account = await this.accountReader.findAccount(actor.tenantId, parseRequiredUuid(financialAccountId, "financialAccountId"));
+    let account = await this.accountReader.findAccount(actor.tenantId, parseRequiredUuid(financialAccountId, "financialAccountId"));
     if (!account) {
       throw accountNotFoundError();
     }
     const view = await this.accountView(actor, account.id);
+    const print = query.print === "true";
 
     const input: FinancialStatementInput = {
+      print,
       tenantId: actor.tenantId,
       ...(view.consolidated ? {} : { yardIds: view.visibleYardIds }),
       accountId: account.id,
@@ -1091,14 +1093,16 @@ export class FinancialEntryService {
       divergenceType: parseFilterToken(query.divergence_type ?? query.divergenceType),
       paymentMethod: parseFilterToken(query.payment_method ?? query.paymentMethod),
       category: parseFilterToken(query.category),
-      limit: parseStatementLimit(query.limit),
-      offset: parseOffset(query.offset),
+      limit: print ? 0 : parseStatementLimit(query.limit),
+      offset: print ? 0 : parseOffset(query.offset),
       ordering: parseStatementOrdering(query.ordering),
     };
 
     const reader = this.extras.statementReader ?? (this.repository as unknown as FinancialStatementReader);
+    const page = await reader.listStatement(input, Math.round(roundMoney(account.openingBalance) * 100));
+    account = page.snapshotAccount ?? account;
     const openingBalanceCents = Math.round(roundMoney(account.openingBalance) * 100);
-    const page = await reader.listStatement(input, openingBalanceCents);
+    const limit = print ? page.total : input.limit;
 
     if (!view.consolidated) {
       return {
@@ -1109,7 +1113,7 @@ export class FinancialEntryService {
         totals: null,
         closingBalanceCents: null,
         accountBalanceCents: null,
-        limit: input.limit,
+        limit,
         offset: input.offset,
         total: page.total,
       };
@@ -1132,7 +1136,7 @@ export class FinancialEntryService {
       totals: page.totals,
       closingBalanceCents,
       accountBalanceCents: page.accountBalanceCents,
-      limit: input.limit,
+      limit,
       offset: input.offset,
       total: page.total,
     };

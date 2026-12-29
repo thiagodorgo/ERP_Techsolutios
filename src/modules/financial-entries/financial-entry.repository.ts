@@ -579,7 +579,7 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
 
     const ordered = input.ordering === "desc" ? [...filtered].reverse() : filtered;
     return {
-      items: ordered.slice(input.offset, input.offset + input.limit),
+      items: input.print ? ordered : ordered.slice(input.offset, input.offset + input.limit),
       totals: { inflowCents, outflowCents, netCents: inflowCents - outflowCents, count: total },
       total,
       accountBalanceCents,

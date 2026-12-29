@@ -218,6 +218,7 @@ export const FINANCIAL_STATEMENT_ORDERINGS = ["asc", "desc"] as const;
 export type FinancialStatementOrdering = (typeof FINANCIAL_STATEMENT_ORDERINGS)[number];
 
 export type FinancialStatementInput = {
+  readonly print?: boolean;
   readonly tenantId: string;
   readonly accountId: string;
   // Datas CIVIS do negócio (YYYY-MM-DD, BUSINESS_TIMEZONE), inclusivas.
@@ -259,6 +260,7 @@ export type FinancialStatementTotals = {
 // SEPARADO); `boundaryBalanceCents` é o saldo imediatamente antes do limite inferior da janela (o `opening`
 // inteiro no opening, sem `from`), usado pelo `closing` quando a página vem vazia.
 export type FinancialStatementPage = {
+  readonly snapshotAccount?: import("./financial-entry.repository.js").FinancialAccountRef;
   readonly items: readonly FinancialStatementItem[];
   readonly totals: FinancialStatementTotals;
   readonly total: number;
