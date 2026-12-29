@@ -86,7 +86,12 @@ if (!databaseUrl) {
     const grant = await fetch(`${m.h.baseUrl}/api/v1/users/${viewer.userId}/permission-grants`, {
       method: "POST",
       headers: { ...admin.headers, "content-type": "application/json" },
-      body: JSON.stringify({ permission: "authority_removals:receive", effect: "allow", reason: "Atendimento na triagem" }),
+      body: JSON.stringify({
+        permission: "authority_removals:receive",
+        effect: "allow",
+        reason: "Atendimento na triagem",
+        expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+      }),
     });
     assert.equal(grant.status, 200, await grant.text());
     const received = await noConsole(m, viewer, "POST", `/${viewerCall.id}/receive`);
