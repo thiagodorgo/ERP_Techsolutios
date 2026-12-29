@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leg-m05-03-reconcile-db.test.ts",
+  "destination": "postgres",
+  "reason": "A conferência do pagamento é SQL sobre o livro de repasses; exige PostgreSQL real e papel sem bypass de RLS para provar os totais e o recorte por organização, processo e pátio."
+}
