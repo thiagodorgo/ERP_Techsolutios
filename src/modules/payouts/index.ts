@@ -1,3 +1,5 @@
+export * from "./payout-allocation.repository.js";
+export * from "./payout-allocation-prisma.repository.js";
 export * from "./payout.repository.js";
 export * from "./payout-prisma.repository.js";
 export * from "./payout.service.js";
