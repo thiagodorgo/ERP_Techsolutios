@@ -96,6 +96,16 @@ test("T-F05-write: editar e cancelar distinguem só o evento que o ator pode ler
   assert.deepEqual(await f.repo.get(f.actor.tenantId, f.event.id), ownBefore);
 });
 
+test("T-F05-leitor: catálogo e gravação recusam quando o leitor de alcance falta", async () => {
+  const f = await fixture();
+  const service = f.service();
+  const unavailable = { statusCode: 503, reason: "scope_reader_unavailable" };
+  await assert.rejects(service.list(f.actor, {}), unavailable);
+  await assert.rejects(service.get(f.actor, f.event.id), unavailable);
+  await assert.rejects(service.update(f.actor, f.event.id, { name: "Outro nome", expectedVersion: 1 }), unavailable);
+  await assert.rejects(service.cancel(f.actor, f.event.id, { reason: "Motivo", expectedVersion: 1 }), unavailable);
+});
+
 test("T-F05b-list: recorta pátio e autoridade antes da página, total e saldo", async () => {
   const f = await fixture();
   const service = f.service([f.yard, f.byAuthority]);
