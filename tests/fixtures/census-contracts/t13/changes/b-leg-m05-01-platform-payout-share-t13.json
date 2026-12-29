@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m05-01-platform-payout-share-t13",
+  "reason": "Acessos do repasse comercial M05-01 F2 autorizados em 28/12 às 23:42.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/platform/platform-payout-share-prisma.repository.ts\t-.findVersion\ttx.platformPayoutShareRate\tplatformPayoutShareRate.findUnique\tplatform_payout_share_rates\tPARAMETRO(tx)\t×1",
+      "reason": "Lê a versão pela chave composta tenant_id_id na transação da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/platform/platform-payout-share-prisma.repository.ts\t-.approveDraft\ttx.platformPayoutShareRate\tplatformPayoutShareRate.update\tplatform_payout_share_rates\tPARAMETRO(tx)\t×1",
+      "reason": "Grava a aprovação da versão DRAFT por tenant_id_id na transação da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/platform/platform-payout-share-prisma.repository.ts\t-.activateDraft\ttx.platformPayoutShareRate\tplatformPayoutShareRate.updateMany\tplatform_payout_share_rates\tPARAMETRO(tx)\t×1",
+      "reason": "Encerra somente a vigência ACTIVE filtrada por tenant_id na transação de ativação."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/platform/platform-payout-share-prisma.repository.ts\t-.activateDraft\ttx.platformPayoutShareRate\tplatformPayoutShareRate.update\tplatform_payout_share_rates\tPARAMETRO(tx)\t×1",
+      "reason": "Promove a versão DRAFT pela chave tenant_id_id na mesma transação de ativação."
+    }
+  ]
+}
