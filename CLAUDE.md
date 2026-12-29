@@ -320,6 +320,20 @@ Detalhe da Organização · Console Dispatcher · Cobranças.
    - **Leitura do orquestrador, declarada (§A6):** o mobile (Flutter) não entra, porque tela de celular é retrato e vale
      o padrão do app. O dono pode estender.
 
+9. **Fotos no detalhe: faixa deslizante** (decisão do dono, 2026-12-29, `D-FOTOS-DESLIZANTES`). Nas palavras do dono:
+   *"fazer tipo um box que conforme tenha mais fotos, dê para ir andando dentro desse box, puxando da direita para a
+   esquerda"* e *"ficou massa. Documente isso para padronizar no resto do sistema"*. Toda tela que mostra várias fotos no
+   detalhe de um registro (linha aberta, ficha, janela) usa a faixa:
+   - as fotos ficam numa linha só, dentro de um box de altura fixa, e andam com o dedo, com o mouse ou pelo teclado;
+     setas nas pontas, que somem no começo e no fim; nunca uma pilha de fotos que empurra o resto da tela;
+   - cada foto tem legenda, e acima da faixa ficam a quantidade e quantas faltam;
+   - foto que falta aparece como espaço marcado, no molde de `VehiclePositionEmpty`, e nunca como foto de exemplo;
+   - clicar na foto abre em tamanho grande, com Anterior e Próxima; arrastar a faixa não abre foto;
+   - quem não pode ver a foto não a recebe: a faixa mostra só o que o servidor entregou.
+
+   É UM componente da biblioteca, sem dependência nova. **Leitura do orquestrador, declarada (§A6):** vale para tela nova
+   e para tela que for refeita ou tocada de novo; no aplicativo, vale o mesmo gesto com o componente do próprio app.
+
 ## 5. Mobile (Flutter em `mobile/flutter_app/`)
 
 Siga a estrutura do app existente (test/features já usa a convenção `bNNN_<slug>_test.dart`). A regra de

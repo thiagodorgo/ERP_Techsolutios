@@ -8122,3 +8122,11 @@ Registro diário `B-REG-1112` (redator `reg-1112-cl`, Claude Opus 5.5, nível me
 - **Exceções decididas pelo dono:** o que já existe vindo do sistema antigo e o pedido do policial, completado na triagem.
 - **Origem:** um plano de 25/12 (processo sempre com pátio) trazia um aviso para "OS concluída sem pátio"; a parte foi cortada. O servidor já recusa OS sem pátio (`yardRequiredError`).
 - **Onde ficou:** `CLAUDE.md` e `AGENTS.md`, §A6-bis.
+
+## D-FOTOS-DESLIZANTES (2026-12-29) — várias fotos no detalhe andam numa faixa deslizante
+
+- **Fonte:** dono, por escrito, 29/12, ao aprovar a maquete de Checklists: "o controle deslizante das fotos ali nas propriedades da linha ficou massa. Documente isso para padronizar no resto do sistema, por favor."
+- **Regra:** toda tela que mostra várias fotos no detalhe usa a mesma faixa: arrasta para o lado dentro do box, setas nas pontas, legenda, contagem, espaço marcado para a foto que falta e clique que abre grande.
+- **Componente:** único, na biblioteca, sem dependência nova. Nasce no bloco da tela de Checklists, que o registra em `COMPONENT_LIBRARY.md`.
+- **Onde aplicar depois:** painel de fotos do processo no pátio, dossiê do veículo, evidências da OS, fotos do reparo e danos da frota, cada um quando a tela for tocada de novo.
+- **Onde ficou:** `CLAUDE.md` e `AGENTS.md`, §4.
