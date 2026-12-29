@@ -145,6 +145,7 @@ class _BlobStore extends InMemoryEvidenceBlobStore {
   bool failSave = false;
   bool failDelete = false;
   final deleted = <String>[];
+  final staged = <String>[];
   int saved = 0;
 
   @override
@@ -155,7 +156,13 @@ class _BlobStore extends InMemoryEvidenceBlobStore {
   }) async {
     if (failSave) throw const FileSystemException('Blob indisponível');
     saved++;
-    return super.save(bytes, contentType: contentType, ref: ref);
+    final savedRef = await super.save(
+      bytes,
+      contentType: contentType,
+      ref: ref,
+    );
+    staged.add(savedRef);
+    return savedRef;
   }
 
   @override
@@ -328,6 +335,31 @@ void main() {
       expect(await queue.store.loadQueue(), isEmpty);
       await server.drain(reopen());
       expect(server.photos, hasLength(2));
+    },
+  );
+
+  test(
+    'T-B2-03: falha ao criar a fila descarta só as fotos desta tentativa',
+    () async {
+      final store = _FailingQueueStore();
+      final blobs = _BlobStore();
+      final queue = AuthorityRemovalQueue(store, blobStore: blobs);
+      await queue.enqueue('a', _draft, photos: [_capture()]);
+      final existing = await store.loadQueue();
+      final original = _blob(await _photo(store, 'a'));
+
+      store.fail = (actions) => actions.length > existing.length;
+      await expectLater(
+        queue.enqueue('b', _draft, photos: [_capture(4), _capture(5)]),
+        throwsA(isA<FileSystemException>()),
+      );
+
+      expect(await store.loadQueue(), existing);
+      expect(await blobs.load(original), [1, 2, 3]);
+      expect(blobs.staged, hasLength(3));
+      for (final ref in blobs.staged.skip(1)) {
+        expect(await blobs.load(ref), isNull);
+      }
     },
   );
 
