@@ -18,7 +18,9 @@ import '../network/connectivity_repository.dart';
 import '../telemetry/telemetry_providers.dart';
 import 'expense_sync_pass.dart';
 import 'sync_action_routing.dart';
+import 'sync_models.dart';
 import 'sync_providers.dart';
+import 'sync_stalled_resolver.dart';
 import 'sync_user_scope.dart';
 
 // ── State ─────────────────────────────────────────────────────────────────────
@@ -221,6 +223,15 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
     }
   }
 
+  /// O que justifica a passada de um minuto: a ação que uma passada automática
+  /// ainda consegue enviar. Rascunho bloqueado de vez (esgotado no teto de
+  /// tentativas ou marcado UNROUTABLE — `failed` com `retryCount >= kSyncMaxRetry`)
+  /// e conflito esperam a pessoa no "Envio não concluído"; não tentam a cada
+  /// minuto.
+  static bool _wakesAutomaticResend(SyncAction action) =>
+      action.status == SyncStatus.pending ||
+      (action.status == SyncStatus.failed && !isStalledAction(action));
+
   /// A passada de um minuto: só roda quando há o que enviar.
   Future<void> syncIfPending({bool positions = true}) async {
     if (_held || _running || _waitingToRetry) return;
@@ -237,7 +248,7 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
       pending = partitionByUser(
         queued,
         ref.read(currentSyncUserIdProvider),
-      ).mine.isNotEmpty;
+      ).mine.any(_wakesAutomaticResend);
     } catch (_) {}
     if (!pending && ref.mounted) {
       try {
