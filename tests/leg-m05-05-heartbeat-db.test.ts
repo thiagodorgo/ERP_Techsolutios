@@ -113,15 +113,22 @@ async function m05Written(tenant: string) {
   return {
     records: await count("SELECT count(*) AS n FROM historical_records WHERE tenant_id=$1::uuid AND source_table='patios'"),
     maps: await count("SELECT count(*) AS n FROM legacy_record_maps WHERE tenant_id=$1::uuid AND source_table='patios' AND target_model<>'Yard'"),
+    historicalMaps: await count("SELECT count(*) AS n FROM legacy_record_maps WHERE tenant_id=$1::uuid AND source_table='patios' AND target_model='HistoricalRecord'"),
+    payoutMaps: await count("SELECT count(*) AS n FROM legacy_record_maps WHERE tenant_id=$1::uuid AND source_table='patios' AND target_model='PayoutRule'"),
     issues: await count("SELECT count(*) AS n FROM legacy_import_issues WHERE tenant_id=$1::uuid AND source_table='patios'"),
     drafts: await count("SELECT count(*) AS n FROM payout_rules WHERE tenant_id=$1::uuid AND status='DRAFT'"),
     otherRules: await count("SELECT count(*) AS n FROM payout_rules WHERE tenant_id=$1::uuid AND status<>'DRAFT'"),
   };
 }
 
+<<<<<<< HEAD
 const NOTHING = { records: 0, maps: 0, issues: 0, drafts: 0, otherRules: 0 };
 // Um mapa do histórico e um da regra por pátio.
 const ONCE = { records: 2, maps: 4, issues: 0, drafts: 2, otherRules: 0 };
+=======
+const NOTHING = { records: 0, maps: 0, historicalMaps: 0, payoutMaps: 0, issues: 0, drafts: 0, otherRules: 0 };
+const ONCE = { records: 2, maps: 4, historicalMaps: 2, payoutMaps: 2, issues: 0, drafts: 2, otherRules: 0 };
+>>>>>>> feat/n9zsrvsrv6
 
 type Work = (tx: object) => Promise<unknown>;
 type Hooks = {

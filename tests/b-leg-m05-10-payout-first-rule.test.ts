@@ -49,10 +49,17 @@ test("GR-01 quem viu o pátio sem regra não troca a regra que outra pessoa ativ
     const mine = await h.draft(h.ana, "12.5");
     const other = await h.activate(h.bia, await h.draft(h.bia, "30"), { expectedActiveRuleId: null });
     assert.equal(other.status, 200, JSON.stringify(other.body));
+    const activeBefore = await h.active();
+    assert.equal(activeBefore.id, other.body.id);
+    assert.deepEqual(activeBefore.shares, [{
+      recipientId: other.body.recipientId,
+      recipientName: "Recebedor",
+      percentage: "30.000000",
+    }]);
     const refused = await h.activate(h.ana, mine, { expectedActiveRuleId: null });
     assert.equal(refused.status, 409);
     assert.equal(refused.body.error.reason, "payout_active_rule_changed");
-    assert.deepEqual(await h.active(), other.body, "a regra da outra pessoa continua valendo, intacta");
+    assert.deepEqual(await h.active(), activeBefore, "a regra da outra pessoa continua valendo, intacta");
 
     // Vista e confirmada, a troca vale; a mesma confirmação velha não serve para trocar de novo.
     const swapped = await h.activate(h.ana, mine, { expectedActiveRuleId: other.body.id });

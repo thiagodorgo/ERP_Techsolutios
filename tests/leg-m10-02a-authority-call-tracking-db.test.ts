@@ -15,17 +15,16 @@ const at = (time: string) => new Date(`2026-12-28T${time}:00.000Z`);
 if (!connectionString) {
   test("B-LEG-M10-02a chamados do órgão exigem DATABASE_URL", { skip: "Roda no job backend-postgres." });
 } else {
-  const inWorld = (name: string, run: (w: Awaited<ReturnType<typeof openCallsWorld>>) => Promise<void>) =>
-    test(name, async () => {
-      const w = await openCallsWorld(connectionString);
-      try {
-        await run(w);
-      } finally {
-        await w.close();
-      }
-    });
+  const inWorld = (run: (w: Awaited<ReturnType<typeof openCallsWorld>>) => Promise<void>) => async () => {
+    const w = await openCallsWorld(connectionString);
+    try {
+      await run(w);
+    } finally {
+      await w.close();
+    }
+  };
 
-  inWorld("T-02A-02/09 raiz lê e confirma pelas subordinadas; irmã, sem unidade e outra organização, nada", async (w) => {
+  test("T-02A-02/09 raiz lê e confirma pelas subordinadas; irmã, sem unidade e outra organização, nada", inWorld(async (w) => {
     const root = await w.a.unit();
     const child = await w.a.unit(root);
     const sibling = await w.a.unit();
@@ -58,9 +57,9 @@ if (!connectionString) {
     for (const call of [own, sub, other, loose]) assert.equal((await w.a.stored(call.id)).authority_arrival_confirmed_at, null);
     assert.equal((await w.b.stored(abroad.id)).authority_arrival_confirmed_at, null);
     assert.deepEqual(await confirm(sub.callRef), { kind: "confirmed", confirmedAt: at("12:20") });
-  });
+  }));
 
-  inWorld("T-02A-04/15 andamento e linha do tempo em ordem; a posição do motorista não muda nem entra na leitura", async (w) => {
+  test("T-02A-04/15 andamento e linha do tempo em ordem; a posição do motorista não muda nem entra na leitura", inWorld(async (w) => {
     const unitId = await w.a.unit();
     const credentialId = await w.a.credential(unitId);
     const call = await w.a.call({
@@ -94,9 +93,9 @@ if (!connectionString) {
     for (const secret of ["-22.9123", "-43.1987", "Reservad", "interna", call.id, call.dispatchId!, call.workOrderId!, credentialId, unitId, w.a.tenantId]) {
       assert.ok(!JSON.stringify(before).includes(secret), secret);
     }
-  });
+  }));
 
-  inWorld("previsão só com número: texto, objeto e ausência viram nulo", async (w) => {
+  test("previsão só com número: texto, objeto e ausência viram nulo", inWorld(async (w) => {
     const unitId = await w.a.unit();
     const credentialId = await w.a.credential(unitId);
     for (const metadata of [{ estimatedMinutes: "30" }, { estimatedMinutes: { valor: 30 } }, {}]) {
@@ -104,9 +103,9 @@ if (!connectionString) {
     }
     const page = await w.calls.listPortalCalls({ tenantId: w.a.tenantId, unitIds: [unitId], limit: 20, offset: 0 });
     assert.deepEqual(page.items.map((item) => item.dispatch?.estimatedMinutes), [null, null, null]);
-  });
+  }));
 
-  inWorld("T-02A-05/06/07 confirma antes e depois do motorista; repetir preserva autor, hora e uma só auditoria", async (w) => {
+  test("T-02A-05/06/07 confirma antes e depois do motorista; repetir preserva autor, hora e uma só auditoria", inWorld(async (w) => {
     const unitId = await w.a.unit();
     const [first, second] = [await w.a.credential(unitId), await w.a.credential(unitId)];
     for (const dispatch of [
@@ -129,9 +128,9 @@ if (!connectionString) {
       const audits = await w.a.audits(call.id);
       assert.deepEqual(audits.map((audit) => [audit.actor_user_id, audit.metadata]), [[null, { confirmedAt: at("12:20").toISOString() }]]);
     }
-  });
+  }));
 
-  inWorld("J1-01 / CA-02-06 PostgreSQL: falha no registro pela rota reverte confirmacao e auditoria", async (w) => {
+  test("J1-01 / CA-02-06 PostgreSQL: falha no registro pela rota reverte confirmacao e auditoria", inWorld(async (w) => {
     const [
       { createPortalApp }, { createAuthorityPortalRouter }, { AuthorityRemovalCallsService },
       { PrismaAuthorityRemovalCallsRepository }, { PrismaAuthorityCredentialRepository }, portal,
@@ -214,9 +213,9 @@ if (!connectionString) {
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     }
-  });
+  }));
 
-  inWorld("T-02A-10 sem guincho designado ou encerrado: recusa explicada e nenhum campo muda", async (w) => {
+  test("T-02A-10 sem guincho designado ou encerrado: recusa explicada e nenhum campo muda", inWorld(async (w) => {
     const unitId = await w.a.unit();
     const credentialId = await w.a.credential(unitId);
     const seed = { unitId, credentialId };
@@ -243,9 +242,9 @@ if (!connectionString) {
       assert.deepEqual(await w.a.stored(call.id), before);
       assert.equal((await w.a.audits(call.id)).length, 0);
     }
-  });
+  }));
 
-  inWorld("situação da consulta: cada filtro devolve o que a contagem anuncia", async (w) => {
+  test("situação da consulta: cada filtro devolve o que a contagem anuncia", inWorld(async (w) => {
     const unitId = await w.a.unit();
     const credentialId = await w.a.credential(unitId);
     const expected = { waiting: 3, on_the_way: 2, arrived: 2, closed: 2 } as const;
@@ -259,9 +258,9 @@ if (!connectionString) {
       assert.deepEqual([page.items.length, page.total, page.summary], [expected[situation], expected[situation], expected]);
       assert.ok(page.items.every((item) => item.situation === situation));
     }
-  });
+  }));
 
-  inWorld("pedido juntado: mostra o guincho do principal e confirma só a linha do próprio órgão", async (w) => {
+  test("pedido juntado: mostra o guincho do principal e confirma só a linha do próprio órgão", inWorld(async (w) => {
     const [unitA, unitB] = [await w.a.unit(), await w.a.unit()];
     const [first, second] = [await w.a.credential(unitA), await w.a.credential(unitB)];
     const principal = await w.a.call({ unitId: unitA, credentialId: first, dispatch: { status: "on_route", acceptedAt: at("12:00") } });
@@ -273,5 +272,5 @@ if (!connectionString) {
     })).kind, "confirmed");
     assert.equal((await w.a.stored(joined.id)).authority_arrival_confirmed_by, second);
     assert.equal((await w.a.stored(principal.id)).authority_arrival_confirmed_at, null);
-  });
+  }));
 }

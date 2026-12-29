@@ -305,7 +305,13 @@ if (!connectionString) {
     // A carga por pátio grava na organização inteira e fica na mesma área trancada.
     const cargaPorPatio = fechadas.find((linha) => linha.method === "POST" && linha.pattern === "/legacy-import/run");
     assert.equal(cargaPorPatio?.area, "importacao-do-antigo");
+<<<<<<< HEAD
     assert.equal(fechadas.length, 118, "quantidade de rotas trancadas registrada para o trem Z");
+=======
+    const patiosDaConta = fechadas.find((linha) => linha.method === "PUT" && linha.pattern === "/financial-accounts/:financialAccountId/yards");
+    assert.equal(patiosDaConta?.area, "financeiro");
+    assert.equal(fechadas.length, 118, "117 do trem Y e a escrita dos pátios da conta no trem Z");
+>>>>>>> feat/n9zsrvsrv6
 
     await t.test("toda rota trancada dá a mesma recusa a pátio, filial e sem pátio, exista ou não o recurso, e nada é gravado", async () => {
       const antes = await retrato();

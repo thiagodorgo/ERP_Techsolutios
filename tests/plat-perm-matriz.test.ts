@@ -13,7 +13,7 @@ import test, { after } from "node:test";
 //   (b) cada papel de plataforma, `x-permissions` = todas as PLATFORM_PERMISSIONS menos P: 403 platform_permission_required;
 //   (c) cada papel de plataforma, `x-permissions` = só P: passa da permissão. Criar grupo exige o par de permissões;
 //   (d) cada um dos papéis de organização, sem e com `x-permissions: P`: 403 platform_permission_required;
-//   (e) JWT real: o super_admin passa numa rota de cada permissão viva; tenant_admin e finance recebem 403;
+//   (e) JWT real: uma rota por permissão viva, com platform_admin na fatia comercial; tenant_admin e finance recebem 403;
 //   (f) 200 exato nas 16 GET que respondem 200 em memória, para super_admin e platform_admin;
 //   (g′) super_admin com `x-permissions: platform:billing:read` → POST …/statements/:id/payments → 403 (a classe da L4-01);
 //   (h) JWT com papel `" Super_Admin "` (sem normalização dava 500): GET …/billing/plans → 200; POST …/payments não é 500;
@@ -32,6 +32,7 @@ process.env.DATABASE_URL ??= "postgresql://plat-perm-matriz:x@127.0.0.1:1/plat_p
 const PLATFORM_PREFIX = /^\/api\/v1\/platform(\/|$)/i;
 const PAGAMENTO = "POST /api/v1/platform/billing/statements/:statementId/payments";
 const PLANOS = "GET /api/v1/platform/billing/plans";
+const PERMISSAO_FATIA_COMERCIAL = "platform:payout-share:manage";
 const CRIAR_GRUPO = "POST /api/v1/platform/billing/economic-groups";
 const ESCRITAS_DE_GESTOR = new Set([
   "POST /api/v1/platform/billing/economic-groups/:groupId/managers",
@@ -114,7 +115,14 @@ test("(a) papel de plataforma sem `x-permissions` passa da permissão em toda ro
   for (const role of papeisPlataforma) {
     for (const r of rotas) {
       const res = await amb.bate(r.method, r.path, legado(role));
-      if (ESCRITAS_DE_GESTOR.has(r.k)) {
+      if (instantaneo[r.k] === PERMISSAO_FATIA_COMERCIAL) {
+        if (role === "super_admin") {
+          assert.deepEqual([res.status, res.reason], [403, "platform_admin_required"], r.k);
+        } else {
+          assert.ok(passa(res), r.k);
+          assert.notEqual(res.reason, "platform_admin_required", r.k);
+        }
+      } else if (ESCRITAS_DE_GESTOR.has(r.k)) {
         assert.deepEqual([res.status, res.reason], [403, "platform_actor_required"], `${role} ${r.k}: exige sessão`);
         const autenticada = await amb.bate(r.method, r.path, await jwt([role]));
         if (!passa(autenticada)) falhas.push(`JWT ${role} ${r.k} → ${autenticada.status}/${autenticada.reason}`);
@@ -145,7 +153,14 @@ test("(c) papel de plataforma com `x-permissions` = só P passa", async () => {
     for (const r of rotas) {
       const P = permissaoDe(r.k);
       const res = await amb.bate(r.method, r.path, legado(role, { "x-permissions": P }));
-      if (r.k === CRIAR_GRUPO) {
+      if (P === PERMISSAO_FATIA_COMERCIAL) {
+        if (role === "super_admin") {
+          assert.deepEqual([res.status, res.reason], [403, "platform_admin_required"], r.k);
+        } else {
+          assert.ok(passa(res), r.k);
+          assert.notEqual(res.reason, "platform_admin_required", r.k);
+        }
+      } else if (r.k === CRIAR_GRUPO) {
         assert.equal(negadoPelaPermissao(res), true, `${role} ${r.k}: só ${P} é insuficiente`);
         const ambas = await amb.bate(r.method, r.path, legado(role, { "x-permissions": `${P},platform:users:create_admin` }));
         if (!passa(ambas)) falhas.push(`${role} ${r.k} com as duas permissões → ${ambas.status}/${ambas.reason}`);
@@ -173,7 +188,7 @@ test("(d) os papéis de organização, sem e com `x-permissions: P` → 403 plat
   assert.deepEqual(falhas, []);
 });
 
-test("(e) JWT real: super_admin passa numa rota de cada permissão viva; tenant_admin e finance recebem 403", async () => {
+test("(e) JWT real: uma rota por permissão viva; a fatia comercial exige platform_admin e papéis de organização recebem 403", async () => {
   const umaPorPermissao = new Map<string, string>();
   for (const k of Object.keys(instantaneo).sort()) if (!umaPorPermissao.has(instantaneo[k]!)) umaPorPermissao.set(instantaneo[k]!, k);
   assert.ok(umaPorPermissao.size >= 10, `permissões vivas no instantâneo: ${umaPorPermissao.size}`);
@@ -184,7 +199,12 @@ test("(e) JWT real: super_admin passa numa rota de cada permissão viva; tenant_
   for (const [P, k] of umaPorPermissao) {
     const r = rotaDe(k);
     const sa = await amb.bate(r.method, r.path, superAdmin);
-    if (!passa(sa)) falhas.push(`JWT super_admin ${k} (${P}) → ${sa.status}/${sa.reason}`);
+    if (P === PERMISSAO_FATIA_COMERCIAL) {
+      assert.deepEqual([sa.status, sa.reason], [403, "platform_admin_required"], k);
+      const admin = await amb.bate(r.method, r.path, await jwt(["platform_admin"]));
+      assert.ok(passa(admin), k);
+      assert.notEqual(admin.reason, "platform_admin_required", k);
+    } else if (!passa(sa)) falhas.push(`JWT super_admin ${k} (${P}) → ${sa.status}/${sa.reason}`);
     for (const [nome, h] of [["tenant_admin", tenantAdmin], ["finance", finance]] as const) {
       const res = await amb.bate(r.method, r.path, h);
       if (!negadoPelaPermissao(res)) falhas.push(`JWT ${nome} ${k} → ${res.status}/${res.reason}`);
