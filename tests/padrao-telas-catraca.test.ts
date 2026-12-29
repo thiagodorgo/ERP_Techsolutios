@@ -310,7 +310,7 @@ test("T-01 estado-antigo reprova tela nova", () => {
 });
 
 test("T-02 componente local com nome de peça da biblioteca acusa componente-local", () => {
-  assert.ok(avaliarTela(["function Card() { return <div/>; }"]).includes("componente-local"));
+  assert.ok(avaliarTela(["function Card() { return <div/>; }"]).includes("componente-local"), "a declaração local de Card precisa ser acusada");
   assert.ok(!avaliarTela(['import { Card } from "../../components/patterns"; <Card />;']).includes("componente-local"));
 });
 
@@ -339,7 +339,10 @@ test("T-05 cor em rgb, rgba e hsl entra no censo por valor", () => {
   const cores = Object.fromEntries(Object.entries(atual.cores).map(([nome, valores]) => [nome, Object.fromEntries(
     Object.entries(valores as Record<string, number>).filter(([valor]) => !valor.startsWith("rgba(")),
   )]));
-  assert.ok(compararCores({ ...atual, cores }, atual).some((problema: string) => problema.startsWith(`cor nova em ${arquivo}: rgba(`)));
+  assert.ok(
+    compararCores({ ...atual, cores }, atual).some((problema: string) => problema.startsWith(`cor nova em ${arquivo}: rgba(`)),
+    "o censo de app.css precisa reconhecer rgba retirado do congelado",
+  );
 });
 
 test("T-06 token sem definição só diminui", () => {
