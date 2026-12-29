@@ -22,6 +22,7 @@ import { useEntryComposition } from "../../charges/useEntryComposition";
 import { LiberacaoPanel } from "../../release/components/LiberacaoPanel";
 import { ExitDocumentsPanel } from "../components/ExitDocumentsPanel";
 import { ManualNotesPanel } from "../../../finance/fiscal-documents/components/ManualNotesPanel";
+import { canListFiscalDocuments } from "../../../finance/fiscal-documents/fiscal-documents.labels";
 import { NfseProcessPanel, NfseReleaseTrigger } from "../../../finance/fiscal-documents/components/NfseProcessPanel";
 import { LiquidacaoPanel } from "../../settlement/components/LiquidacaoPanel";
 import { NotificationsDossierSection } from "../../notifications/components/NotificationDispatchPanel";
@@ -433,7 +434,7 @@ function ProcessoDossiePageContent() {
           <GuiaDebitos
             conferenceVehicle={{ label: process.vehiclePlate ?? "Veículo sem placa", enteredAt: process.enteredAt ?? null }}
             fiscalAction={
-              can("fiscal_documents:read") && !notFound && process.id === processId ? (
+              canListFiscalDocuments({ has: can }) && !notFound && process.id === processId ? (
                 <Link
                   to={`/finance/documentos-fiscais?processId=${encodeURIComponent(process.id)}`}
                   className="ui-button ui-button--secondary ui-button--sm"

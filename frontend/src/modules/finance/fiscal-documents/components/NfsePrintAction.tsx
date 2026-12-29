@@ -2,7 +2,8 @@ import { Printer } from "lucide-react";
 import { useCallback, useMemo } from "react";
 
 import { StatusPill } from "../../../../components/patterns";
-import { FISCAL_SITUATION, situationOf } from "../fiscal-documents.labels";
+import { usePermissions } from "../../../../providers/PermissionProvider";
+import { canListFiscalDocuments, FISCAL_SITUATION, situationOf } from "../fiscal-documents.labels";
 import type { FiscalDocument } from "../fiscal-documents.types";
 import { latestByCharge } from "../nfse-process-rows";
 import { isPrintable, printLabel } from "../nfse-print";
@@ -42,11 +43,15 @@ export function NfsePrintAction({ document, print, describe = false }: { readonl
 
 /** As notas de um processo no detalhe da linha da lista: uma por serviço, com a situação e o "Imprimir" de cada uma. */
 export function NfseRowNotes({ processId }: { readonly processId: string }) {
+  const { can } = usePermissions();
+  const canList = canListFiscalDocuments({ has: can });
   const query = useMemo(() => ({ page: 1, pageSize: 100, processId }), [processId]);
-  const list = useFiscalDocuments(query, { enabled: true });
+  const list = useFiscalDocuments(query, { enabled: canList });
   const refresh = list.refresh;
   const reread = useCallback(() => refresh(true), [refresh]);
   const print = useNfsePrint(list.context, reread);
+  if (!canList) return null;
+
   const notes = list.data ? [...latestByCharge(list.data.items).values()] : [];
   return (
     <section aria-label="Notas fiscais do processo" data-notas-da-linha="" style={{ margin: "10px 0 12px" }}>

@@ -11,6 +11,8 @@ import {
   ROLE_PERMISSIONS,
 } from "../src/modules/core-saas/permissions/catalog.js";
 
+import { getMenuForCurrentUser } from "../src/modules/navigation/navigation.service.js";
+
 const SCREEN_KEY = "screen:finance.fiscalDocuments";
 
 test("T-P2: catálogo da tela fiscal possui chave, caminho, permissão e rotas vinculadas", () => {
@@ -33,4 +35,15 @@ test("T-P2: catálogo da tela fiscal possui chave, caminho, permissão e rotas v
   assert.ok(PERMISSION_CATALOG.includes(SCREEN_KEY));
   assert.ok(ROLE_PERMISSIONS.legacy_consultation.includes(SCREEN_KEY));
   assert.ok(screensForOperation("GET", "/api/v1/fiscal/documents").some((entry) => entry.id === "finance.fiscalDocuments"));
+});
+
+test("menu fiscal exige a operação e a chave da tela", () => {
+  const action = "fiscal_documents:read";
+  const offers = (permissions: string[]) => getMenuForCurrentUser({
+    userId: "user", tenantId: "tenant", roles: ["finance"], permissions, enabledModules: ["finance"],
+  }).some((item) => item.id === "finance.fiscalDocuments");
+
+  assert.equal(offers([action]), false);
+  assert.equal(offers([SCREEN_KEY]), false);
+  assert.equal(offers([action, SCREEN_KEY]), true);
 });

@@ -54,12 +54,18 @@ export function formatDateTime(iso: string | null | undefined): string {
 export type PermissionSet = { readonly has: (permission: string) => boolean };
 
 export const FISCAL_READ_PERMISSION = "fiscal_documents:read";
+export const FISCAL_DOCUMENTS_SCREEN_PERMISSION = "screen:finance.fiscalDocuments";
 export const FISCAL_ISSUE_PERMISSION = "fiscal_documents:issue";
 export const FISCAL_ISSUE_SCREEN_PERMISSION = "screen:patios:processo:nfse";
 
-/** Ver a tela, o painel e a lista: a MESMA permissão da rota do servidor (`GET /fiscal/documents`). */
+/** Permissão de operação para as leituras fiscais, inclusive as do processo. */
 export function canReadFiscalDocuments(perms: PermissionSet): boolean {
   return perms.has(FISCAL_READ_PERMISSION);
+}
+
+/** Listar documentos exige a operação e a tela, conforme GET /fiscal/documents. */
+export function canListFiscalDocuments(perms: PermissionSet): boolean {
+  return canReadFiscalDocuments(perms) && perms.has(FISCAL_DOCUMENTS_SCREEN_PERMISSION);
 }
 
 /** Emitir: as DUAS chaves que a rota `POST …/nfse` exige (ação E tela). Sem uma delas, o botão não aparece. */

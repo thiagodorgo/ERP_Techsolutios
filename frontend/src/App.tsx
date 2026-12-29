@@ -1017,10 +1017,10 @@ export function App() {
             <Route
               path="/finance/documentos-fiscais"
               element={
-                // O MESMO predicado do menu (`finance.fiscalDocuments`) e da rota do servidor (`GET /fiscal/documents`):
-                // `fiscal_documents:read`. Quem tem a leitura de notas e não tem `finance:read` não fica preso.
                 <PermissionGuard permissions={["fiscal_documents:read"]}>
-                  <FiscalDocumentsPage />
+                  <PermissionGuard permissions={["screen:finance.fiscalDocuments"]}>
+                    <FiscalDocumentsPage />
+                  </PermissionGuard>
                 </PermissionGuard>
               }
             />

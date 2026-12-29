@@ -412,6 +412,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     order: 425,
     status: "implemented",
     requiredPermissions: ["fiscal_documents:read"],
+    requiredScreenPermissions: ["screen:finance.fiscalDocuments"],
     requiredModules: ["finance"],
     tenantOnly: true,
     relatedEndpoints: [

@@ -51,8 +51,8 @@ after(() => {
 });
 
 const TENANT_ID = "org-fiscal";
-const READ = ["fiscal_documents:read"];
-const ISSUE = ["fiscal_documents:read", "fiscal_documents:issue", "screen:patios:processo:nfse"];
+const READ = ["fiscal_documents:read", "screen:finance.fiscalDocuments"];
+const ISSUE = [...READ, "fiscal_documents:issue", "screen:patios:processo:nfse"];
 
 const doc = (over: Record<string, unknown>) => ({
   id: "doc-x",
@@ -263,7 +263,7 @@ const LINES = [
 ];
 
 test("[CA-03] na ficha, 'Emitir' só aparece com a ação E a tela; o pedido vai filtrado pelo processo", async () => {
-  for (const [permissions, expected] of [[READ, false], [["fiscal_documents:read", "fiscal_documents:issue"], false], [ISSUE, true]] as const) {
+  for (const [permissions, expected] of [[READ, false], [[...READ, "fiscal_documents:issue"], false], [ISSUE, true]] as const) {
     const { container, unmount } = await mount(h(NfseProcessPanel, { processId: "proc-1", released: true, lines: LINES, appearance: "B" }), permissions);
     try {
       assert.ok(calls.some((c) => c.url.startsWith("/fiscal/documents?") && c.url.includes("processId=proc-1")), "o filtro do processo vai ao servidor");

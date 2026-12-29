@@ -41,7 +41,7 @@ after(() => {
 });
 
 const TENANT_ID = "org-fiscal";
-const READ = ["fiscal_documents:read"];
+const READ = ["fiscal_documents:read", "screen:finance.fiscalDocuments"];
 const ISSUE = [...READ, "fiscal_documents:issue", "screen:patios:processo:nfse"];
 
 // --- O navegador do teste: abas abertas, arquivos criados e downloads -------------------------------------------------
@@ -305,5 +305,30 @@ test("T-14: sem a permissão de ler notas, a lista não mostra a coluna nem as n
     assert.equal(calls.filter((url) => url.includes("fiscal")).length, 0);
   } finally {
     await unmount();
+  }
+});
+
+test("sem a tela fiscal, a lista mantém o resumo sem consultar documentos", async () => {
+  reset([OK]);
+  const permissions = ["impound:read", "fiscal_documents:read"];
+  const list = await mount(h(ProcessosPage), permissions);
+  try {
+    assert.match(text(list.container), /Nota disponível/);
+    await click(row(list.container, "proc-1"));
+    assert.equal(calls.filter((url) => url.startsWith("/fiscal/documents")).length, 0);
+    assert.equal(list.container.querySelector("[data-notas-da-linha]"), null);
+  } finally {
+    await list.unmount();
+  }
+});
+
+test("sem a tela fiscal, o dossiê não consulta documentos nem oferece impressão", async () => {
+  reset([OK]);
+  const dossier = await mount(panel(["c1"]), ["impound:read", "fiscal_documents:read"]);
+  try {
+    assert.equal(calls.filter((url) => url.startsWith("/fiscal/documents")).length, 0);
+    assert.equal(printButtons(dossier.container).length, 0);
+  } finally {
+    await dossier.unmount();
   }
 });

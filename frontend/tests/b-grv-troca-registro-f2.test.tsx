@@ -280,7 +280,7 @@ test("[CA-09] nota fiscal: a janela não recomeça no meio do envio e o resultad
     return json(201, { data: issued });
   };
   const lines = [line];
-  await onScreen(h(NfseProcessPanel, { processId: "proc-1", released: true, lines, appearance: "A" }), ["fiscal_documents:read", "fiscal_documents:issue", "screen:patios:processo:nfse"], reply, async (screen) => {
+  await onScreen(h(NfseProcessPanel, { processId: "proc-1", released: true, lines, appearance: "A" }), ["fiscal_documents:read", "screen:finance.fiscalDocuments", "fiscal_documents:issue", "screen:patios:processo:nfse"], reply, async (screen) => {
     const NAME = "Emitir nota fiscal de serviço";
     await screen.click(screen.row("Remoção"));
     await screen.click(screen.button("Emitir esta nota"));

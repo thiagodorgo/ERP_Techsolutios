@@ -49,7 +49,7 @@ after(() => {
 });
 
 const TENANT_ID = "org-fiscal";
-const READ = ["fiscal_documents:read"];
+const READ = ["fiscal_documents:read", "screen:finance.fiscalDocuments"];
 const ISSUE = [...READ, "fiscal_documents:issue", "screen:patios:processo:nfse"];
 const WARNING = /Escolha o serviço fiscal desta cobrança antes de emitir\./;
 const APPEARANCES = ["A", "B", "C"] as const;

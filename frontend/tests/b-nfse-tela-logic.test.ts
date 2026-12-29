@@ -38,9 +38,9 @@ test("[CA-03] ler exige fiscal_documents:read; emitir exige a ação E a tela", 
   assert.equal(canIssueNfse(set()), false);
 });
 
-test("[CA-03] a rota canônica é guardada por fiscal_documents:read e a antiga só redireciona", () => {
+test("[CA-03] a rota canônica exige a leitura e a chave da tela, e a antiga só redireciona", () => {
   const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
-  assert.match(app, /path="\/finance\/documentos-fiscais"[\s\S]{0,300}permissions=\{\["fiscal_documents:read"\]\}/);
+  assert.match(app, /path="\/finance\/documentos-fiscais"[\s\S]{0,300}<PermissionGuard permissions=\{\["fiscal_documents:read"\]\}>\s*<PermissionGuard permissions=\{\["screen:finance\.fiscalDocuments"\]\}>/);
   assert.match(app, /path="\/finance\/invoices"[\s\S]{0,120}<Navigate to="\/finance\/documentos-fiscais" replace \/>/);
 });
 
