@@ -44,11 +44,12 @@ test("B-LEG-M14-02 S1: as 27 versões cobrem as 330 colunas do M14 e as extensõ
   const m14Tables = new Set(inventory.map((row) => row.table));
   const m14Schemas = Object.entries(LEGACY_ARCHIVE_PAYLOAD_SCHEMAS).filter(([table]) => m14Tables.has(table));
   assert.equal(m14Schemas.length, 27);
-  const promotedToV2 = new Set(["atendimento", "atendimento_seguradora", "autoridades", "motoristas", "conta_corrente", "itens_planilha"]);
+  const promotedToV2 = new Set(["atendimento", "atendimento_seguradora", "autoridades", "motoristas", "conta_corrente"]);
 
   const documented = new Map<string, string>();
   for (const [table, schema] of m14Schemas) {
-    assert.equal(schema.version, `${table}@${promotedToV2.has(table) ? 2 : 1}`);
+    const version = table === "itens_planilha" ? 3 : promotedToV2.has(table) ? 2 : 1;
+    assert.equal(schema.version, `${table}@${version}`);
     const classes = [
       ["payload", schema.payloadFields],
       ["attachment", schema.attachmentFields],
@@ -70,7 +71,7 @@ test("B-LEG-M14-02 S1: as 27 versões cobrem as 330 colunas do M14 e as extensõ
     .map(([table, column]) => `${table}.${column}`);
   const expected = new Set([
     ...inventory.map((row) => row.itemId), ...m03SharedColumns,
-    "conta_corrente.cc_tipo_pessoa", "conta_corrente.card_last4", "itens_planilha.it_id",
+    "conta_corrente.cc_tipo_pessoa", "conta_corrente.card_last4", "itens_planilha.it_id", "itens_planilha.it_empresa",
   ]);
   assert.equal(documented.size, expected.size);
   assert.deepEqual([...documented.keys()].sort(), [...expected].sort());
