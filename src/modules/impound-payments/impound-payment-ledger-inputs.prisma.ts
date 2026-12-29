@@ -75,10 +75,11 @@ export function createPrismaImpoundLedgerInputs(tx: Prisma.TransactionClient): I
         });
         const tax = resolvePayoutTaxSnapshot(orgTaxes.map(row => ({ ...mapTax(row), invoiceTaxRate: row.invoice_tax_rate.toString() })),
           yardTaxes.map(mapTax), at);
-        const { platformMarginRate } = resolvePlatformMarginSnapshot(margins.map(row => ({
+        const { platformMarginRate, platformMarginRuleId } = resolvePlatformMarginSnapshot(margins.map(row => ({
           id: row.id, version: row.version, status: "ACTIVE", percentage: row.percentage.toString(),
           validFrom: row.effective_from, validTo: row.effective_to, contractApprovedAt: row.contract_approved_at,
         })), at);
+        if (platformMarginRuleId === null) return { ok: false, reason: "platform_margin_not_configured" };
         const plan = calculatePayoutPlan({ ...tax, platformMarginRate, rule, profileShares,
           yardActive: yard.active, serviceDueCents: BigInt(serviceDueCents), gatewayFeeCents: 0n });
         const manager = destinations.find(row => row.kind === "ORGANIZATION" &&

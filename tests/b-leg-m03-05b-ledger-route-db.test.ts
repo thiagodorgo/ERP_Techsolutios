@@ -452,7 +452,7 @@ if (!connectionString) {
         });
       });
 
-      await t.test("T-26-db · POST em pátio inativo reverte os dois livros quando a fila falha", async () => {
+      await t.test("T-26-db / T-MARGEM-FONTE-db · POST sem margem recusa e zero aprovado permite registrar pátio inativo", async () => {
         const tenant = await newTenant("inactive-yard");
         const yardId = await newYard(tenant.id, await newBranch(tenant.id, "Inactive"), "Inactive");
         await admin.yard.update({ where: { id: yardId }, data: { active: false } });
@@ -489,6 +489,16 @@ if (!connectionString) {
             useRuntimeInputs = false;
           }
         };
+        const missingMargin = await issue();
+        assert.equal(missingMargin.status, 422, missingMargin.text);
+        assert.equal(missingMargin.body.error?.reason, "platform_margin_not_configured");
+        assert.deepEqual(await counts(tenant.id), Object.fromEntries(LEDGER_TABLES.map(table => [table, 0])));
+        assert.deepEqual(await payoutCounts(), [0, 0, 0]);
+        await admin.payoutPlatformMarginRule.create({ data: {
+          tenant_id: tenant.id, status: "ACTIVE", version: 1, percentage: 0,
+          effective_from: effectiveFrom, contract_approved_at: effectiveFrom, contract_approved_by: tenant.ownerId,
+          created_by: tenant.ownerId, updated_by: tenant.ownerId, reason: "Margem zero aprovada no teste",
+        } });
         const trigger = `t26_inactive_outbox_${marca}`;
         await admin.$executeRawUnsafe(
           `CREATE FUNCTION ${trigger}() RETURNS trigger LANGUAGE plpgsql AS $fn$
