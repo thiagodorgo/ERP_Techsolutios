@@ -99,8 +99,13 @@ export class LegacyBilledPeriodCheckService {
   async batch(actor: ChargeActorContext, body: unknown) {
     this.assertTenantIdentity(actor);
     const input = parseLegacyBatchBody(body);
+    // A paridade com o ato individual: quem lançar cobrança digitada no lote precisa de charging:create E ver a
+    // organização inteira (canPostNewItems). Conferido no servidor antes de qualquer escrita; o repositório recusa
+    // item a item quem não tem.
+    const scope = await this.resolveScope(actor);
+    const canPostNewItems = this.canPostNewItems(actor, scope);
     const now = this.now();
-    const result = await this.ports.repository.registerBatch({ tenantId: actor.tenantId, actor, now, items: input.items });
+    const result = await this.ports.repository.registerBatch({ tenantId: actor.tenantId, actor, now, items: input.items, canPostNewItems });
     const results: Record<string, unknown>[] = [];
     let acceptedCount = 0;
     let refusedCount = 0;
