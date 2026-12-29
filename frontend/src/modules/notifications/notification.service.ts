@@ -28,6 +28,10 @@ export function listNotifications(context: NotificationApiContext, filters: Noti
   return listNotificationsFromApi(context, filters);
 }
 
+export function listInboxNotifications(context: NotificationApiContext, filters: NotificationListFilters = {}): Promise<NotificationItem[]> {
+  return listNotifications(context, { ...filters, muted: filters.muted ?? "include" });
+}
+
 export function getUnreadNotificationCount(context: NotificationApiContext): Promise<NotificationUnreadCount> {
   if (isMockMode()) return getMockUnreadNotificationCount();
   return getUnreadNotificationCountFromApi(context);
