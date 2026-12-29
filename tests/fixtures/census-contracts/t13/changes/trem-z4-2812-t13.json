@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-z4-2812-t13",
+  "reason": "Acessos medidos e autorizados da quarta leva do trem Z.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fuel-logs/fuel-log-unit.ts\tPrismaFuelLogUnitOfWork.run\ttx\tRAW-SQL($queryRaw)\tvehicles\tPARAMETRO(tx de callback de runStockTransaction)\t×1",
+      "reason": "Autorização de 29/12 02:42 (frota): vehicles FOR SHARE por tenant_id e id, em runStockTransaction."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02-media.import.ts\t-.hasExactHistoricalYard\ttx.historicalLink\thistoricalLink.findMany\thistorical_links\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização de 29/12 04:13 (M02-15b): verifica o pátio pelo tenant_id da carga e pelo vínculo do registro histórico."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02-media.import.ts\t-.hasExactHistoricalYard\ttx.yard\tyard.count\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização de 29/12 04:13 (M02-15b): verifica o pátio pelo tenant_id da carga e pelo vínculo do registro histórico."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02-media.import.ts\t-.resolveCustody\ttx.impoundProcess\timpoundProcess.findFirst\timpound_processes\tPARAMETRO(tx)\t×3",
+      "reason": "Autorização de 29/12 04:13 (M02-15b): resolve o processo por tenant_id e fatos do registro. A leitura anterior faz parte das três medidas atuais."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/reconciliation-prisma.repository.ts\t-.readReconciliationBatchTx\ttx.legacyImportBatch\tlegacyImportBatch.findFirst\tlegacy_import_batches\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização de 29/12 04:15 (M06-08): seleciona o lote por tenant_id e id e as respectivas reconciliações, no executor da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/reconciliation-prisma.repository.ts\t-.readReconciliationBatchTx\ttx.legacyImportBatch\tlegacyImportBatch.findFirst.select.reconciliation_results\tlegacy_reconciliation_results\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização de 29/12 04:15 (M06-08): seleciona o lote por tenant_id e id e as respectivas reconciliações, no executor da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/maintenance-orders/maintenance-order-item-unit.ts\tPrismaMaintenanceItemUnit.run\ttx\tRAW-SQL($queryRaw)\tmaintenance_orders\tPARAMETRO(tx de callback de runStockTransaction)\t×1",
+      "reason": "Autorização de 29/12 02:42 (frota): maintenance_orders FOR NO KEY UPDATE por tenant_id e id, em runStockTransaction."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02-media.import.ts\t-.resolveCustody\ttx.impoundProcess\timpoundProcess.findFirst\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização de 29/12 04:13 (M02-15b): resolve o processo por tenant_id e fatos do registro. A leitura anterior faz parte das três medidas atuais."
+    }
+  ]
+}
