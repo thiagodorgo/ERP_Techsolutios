@@ -3,6 +3,7 @@ import type { Request } from "express";
 import { extractAuditRequestContext, recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
+import { readFleetConsumption } from "../fleet-finance/fleet-consumption-read.js";
 import {
   toWorkOrderDto,
   toWorkOrderEventDto,
@@ -74,6 +75,13 @@ export class WorkOrderController {
     return {
       data: { ...toWorkOrderDto(workOrder, links, checklists, serviceKind, billingStatus), mayChangeYard },
     };
+  }
+
+  async fleetCost(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const { workOrder } = await service.getWithLinks(actor, readRouteParam(request.params.workOrderId));
+    const { costCents, unpricedFuelCount } = await readFleetConsumption(actor, {}, workOrder.id);
+    return { data: { costCents, unpricedFuelCount } };
   }
 
   /**

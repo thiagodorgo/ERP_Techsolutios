@@ -1699,6 +1699,7 @@ export const YARD_AREAS: readonly YardArea[] = [
   }, [
     "GET /fuel-logs",
     "GET /fuel-logs/summary",
+    "GET /fuel-logs/fleet-consumption",
     "POST /fuel-logs",
     "GET /fuel-logs/:fuelLogId",
     "PATCH /fuel-logs/:fuelLogId",
@@ -1752,6 +1753,7 @@ export const YARD_AREAS: readonly YardArea[] = [
   }, [
     "GET /work-orders",
     "GET /work-orders/:workOrderId",
+    "GET /work-orders/:workOrderId/fleet-cost",
     "GET /work-orders/:workOrderId/timeline",
     "GET /work-orders/:workOrderId/audit-logs",
     "GET /work-orders/:workOrderId/route",
