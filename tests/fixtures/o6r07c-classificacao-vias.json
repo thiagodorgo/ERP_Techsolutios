@@ -1191,6 +1191,18 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/legacy-import/user-reactivation-acceptance/:batchId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/legacy-import/user-reactivations": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/legacy-import/user-reactivations/:reconciliationId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/letter-cadastros/auctioneers": {
   "classe": "LEITURA",
   "n": 1
@@ -3252,6 +3264,14 @@
   "n": 1
  },
  "ROTA POST /api/v1/legacy-import/run": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/legacy-import/user-reactivations/:reconciliationId/approve": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/legacy-import/user-reactivations/:reconciliationId/resend-invitation": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
