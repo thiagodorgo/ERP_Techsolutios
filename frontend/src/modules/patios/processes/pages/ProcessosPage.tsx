@@ -31,10 +31,11 @@ import { listYardsFromApi } from "../../yards/yards.service";
 import type { YardItem } from "../../yards/yards.types";
 import { listVehicleTypesFromApi } from "../../../registry/vehicle-types/vehicle-types.service";
 import type { VehicleTypeItem } from "../../../registry/vehicle-types/vehicle-types.types";
+import { formatMoney } from "../../charges/charges.adapter";
 import { NovoProcessoModal } from "../components/NovoProcessoModal";
 import { PreEntradaModal } from "../components/PreEntradaModal";
 import { ProcessStatusChip } from "../components/ProcessStatusChip";
-import { ManualNotesDetail, NfseSummaryCards } from "../components/NfseListPanel";
+import { ManualNotesDetail, NfseLinesDetail, NfseSummaryCards } from "../components/NfseListPanel";
 import { NFSE_FILTER_LABELS, nfseCellText } from "../nfse-list";
 import { IndicatorCard, ProcessosViewA } from "../components/aparencias/ProcessosViewA";
 import type { ListFocus, ProcessosViewProps } from "../components/aparencias/ProcessosViewA";
@@ -193,7 +194,7 @@ export function ProcessosPage() {
 
   // B-NFSE-TELA (F3) — a coluna "Nota fiscal" só existe para quem lê documentos fiscais.
   const canReadFiscal = can("fiscal_documents:read");
-  const columnOptions = useMemo(() => (canReadFiscal ? PROCESS_COLUMN_OPTIONS : PROCESS_COLUMN_OPTIONS.filter((option) => option.key !== "fiscal")), [canReadFiscal]);
+  const columnOptions = useMemo(() => (canReadFiscal ? PROCESS_COLUMN_OPTIONS : PROCESS_COLUMN_OPTIONS.filter((option) => option.key !== "fiscal" && option.key !== "fiscalAmount")), [canReadFiscal]);
 
   const canCreate = can("impound:create");
   const backendRoles = session?.user.backendRoles;
@@ -422,6 +423,13 @@ export function ProcessosPage() {
           : <StatusPill sm label={FISCAL_INDICATOR_LABEL.in_progress} bg="color-mix(in srgb, var(--color-status-info) 12%, var(--surface-panel))" fg="var(--color-status-info)" />;
       },
     },
+    {
+      key: "fiscalAmount",
+      header: "Valor com nota",
+      render: (process) => process.nfse?.withNoteAmount
+        ? <span style={ellipsisStyle} title={formatMoney(process.nfse.withNoteAmount, "BRL")}>{formatMoney(process.nfse.withNoteAmount, "BRL")}</span>
+        : <span style={mutedStyle}>—</span>,
+    },
   ], [yardNameById, vehicleTypeNameById, today, fiscalSummaries]);
 
   // FP-5b — a fila dos entregues que o pátio ainda não recebeu.
@@ -430,7 +438,7 @@ export function ProcessosPage() {
   // "Ações" segue no seletor como coluna travada, mas a linha não desenha botão: as ações moram no detalhe.
   const columns = useMemo(() => {
     const visible = new Set(visibleColumns);
-    const chosen = allColumns.filter((column) => visible.has(column.key) && (column.key !== "fiscal" || canReadFiscal));
+    const chosen = allColumns.filter((column) => visible.has(column.key) && ((column.key !== "fiscal" && column.key !== "fiscalAmount") || canReadFiscal));
     if (!awaitingReceipt) return chosen;
     // A entrega vem logo depois da identificação e fica visível qualquer que seja a escolha de colunas do usuário.
     const [vehicle, ...others] = chosen.filter((column) => !AWAITING_RECEIPT_REPLACED_COLUMNS.has(column.key));
@@ -462,6 +470,7 @@ export function ProcessosPage() {
           {extra}
           {/* B-LEG-M07-06 — a coluna "Nota fiscal" abre a nota por aqui: a linha não tem botão. */}
           {fiscalColumnOn && fiscalSummaries.get(process.id)?.hasNfse ? <NfseRowNotes processId={process.id} /> : null}
+          {canReadFiscal && process.nfse ? <NfseLinesDetail lines={process.nfse.lines} /> : null}
           {canReadFiscal ? <ManualNotesDetail context={context} processId={process.id} /> : null}
         </>
       }

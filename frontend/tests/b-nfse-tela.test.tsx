@@ -120,7 +120,8 @@ function installFetch() {
 
 function seed(permissions: readonly string[]) {
   dom.storage.clear();
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["Financeiro" as never], permissions: [...permissions] } });
+  // A sessão é da mesma organização do contexto: senão o menu (fonte das chaves `screen:*`) nem é pedido.
+  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant!, id: TENANT_ID }, user: { ...mockSession.user, roles: ["Financeiro" as never], permissions: [...permissions] } });
   dom.storage.set(
     "erp-techsolutions.active-context",
     JSON.stringify({ tenantId: TENANT_ID, tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Financeiro", permissions, enabledModules: ["dashboard", "finance"], scope: "tenant" }),
@@ -272,8 +273,15 @@ const LINES = [
   { id: "chg-new", kindLabel: "Remoção", description: null, serviceCatalogName: "Remoção", periodSeq: null, totalAmount: "120.00", settledAt: "2026-12-19T10:00:00.000Z" },
 ];
 
+// As chaves `screen:*` vêm do menu do servidor (PermissionProvider), não do login: sem esta resposta a ficha fica sem acesso.
+const menuAnswer = (call: Call, permissions: readonly string[]) =>
+  call.url.startsWith("/navigation/menu")
+    ? json(200, { data: [{ id: "fiscal", label: "Documentos fiscais", path: "/finance/documentos-fiscais", scope: "tenant" }], metadata: { governedPaths: [], allowedScreenPermissions: permissions.filter((p) => p.startsWith("screen:")) } })
+    : null;
+
 test("[CA-03] na ficha, 'Emitir' só aparece com a ação E a tela; o pedido vai filtrado pelo processo", async () => {
   for (const [permissions, expected] of [[READ, false], [[...READ, "fiscal_documents:issue"], false], [ISSUE, true]] as const) {
+    override = (call) => menuAnswer(call, permissions);
     const { container, unmount } = await mount(h(NfseProcessPanel, { processId: "proc-1", released: true, lines: LINES, appearance: "B" }), permissions);
     try {
       assert.ok(calls.some((c) => c.url.startsWith("/fiscal/documents?") && c.url.includes("processId=proc-1")), "o filtro do processo vai ao servidor");
@@ -281,5 +289,17 @@ test("[CA-03] na ficha, 'Emitir' só aparece com a ação E a tela; o pedido vai
     } finally {
       await unmount();
     }
+  }
+});
+
+test("[M07-02 02c] a ficha mostra o fechamento das notas somado no servidor", async () => {
+  override = (call) => menuAnswer(call, READ) ?? (call.url === "/impound-processes/proc-1/nfse"
+    ? json(200, { data: { withNoteTotal: "120.00", settledTotal: "160.00", reconciled: true, lines: [{ situation: "to_issue" }, { situation: "none" }] } })
+    : null);
+  const { container, unmount } = await mount(h(NfseProcessPanel, { processId: "proc-1", released: true, lines: LINES, appearance: "B" }), READ);
+  try {
+    assert.match(text(container), /1 serviço com nota · R\$\s120,00 de R\$\s160,00 quitados/);
+  } finally {
+    await unmount();
   }
 });

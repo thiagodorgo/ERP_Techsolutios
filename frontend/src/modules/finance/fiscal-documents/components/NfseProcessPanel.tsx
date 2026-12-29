@@ -28,7 +28,8 @@ import {
   issueUnknownOutcome,
   newClientActionId,
 } from "../fiscal-documents.labels";
-import { issueNfse, previewNfse } from "../fiscal-documents.service";
+import { getNfseProcessTotals, issueNfse, previewNfse } from "../fiscal-documents.service";
+import { useServerRead } from "../../useServerRead";
 import type { FiscalDocumentsPage, FiscalDocumentStatus, FiscalRecipientRole } from "../fiscal-documents.types";
 import { buildNfseRows, countRows, type NfseChargeLine, type NfseRow } from "../nfse-process-rows";
 import { useFiscalDocuments } from "../useFiscalDocuments";
@@ -106,6 +107,12 @@ export function NfseProcessPanel({
   const rows = useMemo(() => (released || documents.length > 0 ? buildNfseRows(lines, documents, released) : []), [lines, documents, released]);
   const counts = countRows(rows);
   const issuable = rows.filter((row) => row.issuable);
+  // B-LEG-M07-02 (02c) — "N serviços com nota · R$ X de R$ Y quitados": somado no SERVIDOR; relê quando as notas mudam.
+  const totals = useServerRead(
+    JSON.stringify([list.context.tenantId ?? null, processId, documents.map((document) => `${document.id}:${document.status}`)]),
+    () => getNfseProcessTotals(list.context, processId),
+    canRead && released && list.data !== null,
+  ).data;
 
   const [openKey, setOpenKey] = useState<string | null>(null);
   // `reissue`: a janela de "Emitir de novo" de UMA nota cancelada (EM-NFSE-F5-REEMISSAO). Nota cancelada nunca entra no
@@ -295,7 +302,9 @@ export function NfseProcessPanel({
         Notas fiscais de serviço
       </h2>
       <span className="pat-cell-muted" style={{ fontSize: 12 }}>
-        uma nota por serviço da guia quitada
+        {totals && totals.withNote > 0
+          ? `${totals.withNote} ${totals.withNote === 1 ? "serviço" : "serviços"} com nota · ${formatBrl(totals.withNoteTotal)}${totals.settledTotal ? ` de ${formatBrl(totals.settledTotal)} quitados` : ""}`
+          : "uma nota por serviço da guia quitada"}
       </span>
       {canIssue && issuable.length > 0 && appearance === "B" ? (
         <button type="button" className="pat-btn pat-btn--primary" style={{ marginLeft: "auto" }} onClick={() => openIssue(issuable.map((row) => row.chargeId))}>

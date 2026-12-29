@@ -6,15 +6,18 @@ import { Card } from "../../../../components/ui";
 import { isMockMode } from "../../../../config/env";
 import { MANUAL_NOTE_TYPE_LABEL } from "../../../finance/fiscal-documents/manual-notes.labels";
 import { ApiError, apiRequest } from "../../../../services/api/client";
+import { formatMoney } from "../../charges/charges.adapter";
 import { formatCount } from "../processes.adapter";
 import {
   NFSE_FILTER_LABELS,
+  NFSE_LINE_LABELS,
   NFSE_LIST_FILTERS,
   adaptManualNotes,
   adaptNfseSummary,
   type ManualNote,
   type NfseListFilter,
   type NfseSummaryCounts,
+  type ProcessNfseLine,
 } from "../nfse-list";
 import type { ProcessesApiContext } from "../processes.types";
 
@@ -126,6 +129,23 @@ export function NfseSummaryCards({ context, yardId, revision, active, onToggle }
         ) : null}
       </div>
     </Card>
+  );
+}
+
+/** "Notas deste processo": uma por serviço da guia, como o servidor classificou; a tela não classifica nem soma. */
+export function NfseLinesDetail({ lines }: { readonly lines: readonly ProcessNfseLine[] }) {
+  if (lines.length === 0) return null;
+  return (
+    <section aria-label="Notas deste processo" data-notas-do-processo="" style={{ margin: "10px 0 12px" }}>
+      <strong>Notas deste processo</strong>
+      {lines.map((line) => (
+        <p key={line.chargeId} className="pat-ab-detail-note">
+          {line.description ?? "Serviço"} · {formatMoney(line.amount, "BRL")} · {NFSE_LINE_LABELS[line.situation]}
+          {line.number ? ` · nº ${line.number}` : ""}
+          {(line.situation === "processing" || line.situation === "stuck") && line.daysInProcessing !== null ? ` · há ${line.daysInProcessing} ${line.daysInProcessing === 1 ? "dia" : "dias"}` : ""}
+        </p>
+      ))}
+    </section>
   );
 }
 
