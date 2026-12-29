@@ -36,9 +36,9 @@ export class AdditionalServiceService {
     return items.map(({ code, label, description, unitPrice }) => ({ code, label, description, unitPrice }));
   }
 
-  async submit(tenantId: string, userId: string, body: unknown) {
+  async createRequest(actor: { readonly tenantId: string; readonly userId: string }, body: unknown) {
     const { code, client_action_id } = parse(requestSchema, body);
-    const result = await this.repository.submit({ tenantId, userId, code, clientActionId: client_action_id });
+    const result = await this.repository.submit({ tenantId: actor.tenantId, userId: actor.userId, code, clientActionId: client_action_id });
     switch (result.kind) {
       case "created":
       case "replayed":

@@ -86,7 +86,7 @@ export function createSubscriptionBillingTenantRouter(
         throw new StatementError(403, "actor_required", "An authenticated subscription customer is required.");
       }
       const service = await resolveAdditionalServices();
-      const result = await service.submit(actor.tenantId, actor.userId, request.body);
+      const result = await service.createRequest(actor, request.body);
       response.status(result.kind === "created" ? 201 : 200).json({ data: result.request });
     }),
   );
