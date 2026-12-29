@@ -21,6 +21,7 @@ class TowIntakeForm extends StatefulWidget {
     required this.pendingSync,
     required this.busy,
     this.safeError,
+    this.queueHeader,
     this.onReturnAfterAcceptance,
     super.key,
   });
@@ -33,6 +34,7 @@ class TowIntakeForm extends StatefulWidget {
   final bool pendingSync;
   final bool busy;
   final String? safeError;
+  final Widget? queueHeader;
   final VoidCallback? onReturnAfterAcceptance;
 
   @override
@@ -129,16 +131,17 @@ class _TowIntakeFormState extends State<TowIntakeForm> {
       ), // EM-M1003-B-R5:single-layout
       padding: const EdgeInsets.all(16),
       children: [
-        Text(
-          // O código já costuma vir como "OS-1234".
-          widget.workOrderCode.startsWith('OS')
-              ? 'Pré-entrada · ${widget.workOrderCode}'
-              : 'Pré-entrada · OS ${widget.workOrderCode}',
-          style: textTheme.titleMedium?.copyWith(
-            fontWeight: FontWeight.w700,
-            color: scheme.onSurface,
-          ),
-        ),
+        widget.queueHeader ??
+            Text(
+              // O código já costuma vir como "OS-1234".
+              widget.workOrderCode.startsWith('OS')
+                  ? 'Pré-entrada · ${widget.workOrderCode}'
+                  : 'Pré-entrada · OS ${widget.workOrderCode}',
+              style: textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+                color: scheme.onSurface,
+              ),
+            ),
         const SizedBox(height: 4),
         if (closed)
           const MobileNoticeBanner(

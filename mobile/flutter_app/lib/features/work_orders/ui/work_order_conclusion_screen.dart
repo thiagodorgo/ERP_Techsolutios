@@ -18,6 +18,7 @@ import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
 import '../../campo/ui/atendimento_concluido_tela.dart';
+import '../../campo/ui/campo_kit.dart' show CampoSituacao;
 import '../../checklists/data/checklist_repository.dart';
 import '../../checklists/domain/checklist_models.dart';
 import '../../checklists/ui/checklist_navigation.dart';
@@ -571,6 +572,11 @@ class _WorkOrderConclusionScreenState
         ),
       );
     }
+    final queueSituation = switch (_towSend) {
+      TowSend.naFila => CampoSituacao.fila,
+      TowSend.comProblema => CampoSituacao.falha,
+      _ => null,
+    };
     return ErpScaffold(
       title: 'Pré-entrada',
       body: TowIntakeForm(
@@ -581,6 +587,13 @@ class _WorkOrderConclusionScreenState
         onSubmit: () => _concludeTow(data),
         offline: offline,
         pendingSync: _towSend == TowSend.naFila,
+        queueHeader: queueSituation == null
+            ? null
+            : AtendimentoConcluidoCabecalho(
+                tipo: TipoAtendimento.guincho,
+                codigoOs: data.wo.code,
+                situacao: queueSituation,
+              ),
         busy: _towCompleting || _towSend == TowSend.indisponivel,
         safeError: _towError ?? _towSendMessage(_towSend),
         onReturnAfterAcceptance: retainedRevision

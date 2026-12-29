@@ -748,6 +748,7 @@ void main() {
     await tester.pumpWidget(_wrap(reopened, session, queue: queue));
     await tester.pumpAndSettle();
     expect(find.byType(AtendimentoConcluidoTela), findsNothing);
+    expect(find.text('Concluído no aparelho'), findsOneWidget);
     expect(
       tester.widget<TowIntakeForm>(find.byType(TowIntakeForm)).pendingSync,
       isTrue,
@@ -765,6 +766,12 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byType(AtendimentoConcluidoTela), findsNothing);
+    expect(find.text('Conclusão não aceita'), findsOneWidget);
+    expect(find.text('Concluído no aparelho'), findsNothing);
+    expect(
+      tester.widget<TowIntakeForm>(find.byType(TowIntakeForm)).pendingSync,
+      isFalse,
+    );
     expect(
       tester.widget<TowIntakeForm>(find.byType(TowIntakeForm)).safeError,
       contains('não foi enviada'),
