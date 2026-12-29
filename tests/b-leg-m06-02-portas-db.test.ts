@@ -136,4 +136,46 @@ test("T-P01: fábrica de produção preserva total e páginas sem uma consulta p
     assert.deepEqual(large.body.items.map((item: { process_id: string }) => item.process_id), expected.slice(offset, offset + 17));
     assert.ok(large.queries <= small.queries + 2, `offset ${offset}: 4 candidatos = ${small.queries}, 120 = ${large.queries}`);
   }
+
+  await t.test("T-34: avulso e massas com classificação nascem completos com numeração única", async () => {
+    async function post(body: Record<string, unknown>) {
+      const response = await fetch(`${base}/lots`, {
+        method: "POST", headers: { ...portador(session.accessToken), "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return { status: response.status, body: await response.json() };
+    }
+    const count = () => withTenantRls(h.admin, tenantId, (tx) =>
+      tx.auctionLot.count({ where: { tenant_id: tenantId, event_id: eventId } }));
+    const missing = await post({ process_ids: ids.slice(0, 2) });
+    assert.equal(missing.status, 422, JSON.stringify(missing.body));
+    assert.deepEqual(missing.body.error.items, ids.slice(0, 2).map((process_id) =>
+      ({ process_id, reasons: ["classification_required"] })));
+    assert.equal(await count(), 0);
+
+    const single = await post({ process_id: ids[0], classification: "SCRAP" });
+    assert.equal(single.status, 201, JSON.stringify(single.body));
+    assert.equal(single.body.lot_number, "001");
+    assert.equal(single.body.classification, "SCRAP");
+
+    const batches = await Promise.all([
+      post({ process_ids: ids.slice(1, 3), classification: "CONSERVED" }),
+      post({ process_ids: ids.slice(2, 4), classification: "CONSERVED" }),
+    ]);
+    for (const batch of batches) assert.equal(batch.status, 201, JSON.stringify(batch.body));
+    assert.equal(batches.reduce((total, batch) => total + batch.body.created_count, 0), 3);
+
+    const rows = await withTenantRls(h.admin, tenantId, (tx) => tx.auctionLot.findMany({
+      where: { tenant_id: tenantId, event_id: eventId }, orderBy: { lot_number: "asc" },
+      select: { lot_number: true, classification: true },
+    }));
+    assert.deepEqual(rows, [
+      { lot_number: "001", classification: "SCRAP" },
+      ...["002", "003", "004"].map((lot_number) => ({ lot_number, classification: "CONSERVED" })),
+    ]);
+    const replay = await post({ process_ids: ids.slice(0, 4) });
+    assert.equal(replay.status, 200, JSON.stringify(replay.body));
+    assert.equal(replay.body.skipped_count, 4);
+    assert.equal(await count(), 4);
+  });
 });

@@ -207,7 +207,7 @@ test("T-P15: regua: furto bloqueio e processo judicial param em todo ato", async
     return item.reasons as string[];
   }
 
-  const include = (id: string) => request(`${eventPath}/lots`, { process_ids: [id] });
+  const include = (id: string) => request(`${eventPath}/lots`, { classification: "CONSERVED", process_ids: [id] });
   const markEligible = (id: string) => internalAct(id, "eligibility", {});
   const round = { round_number: 1 };
   const lot = (id: string) => internalAct(id, "lot", round);
@@ -405,7 +405,7 @@ test("T-P15: regua: furto bloqueio e processo judicial param em todo ato", async
     const service = new AuctionEventService(new RlsPrismaAuctionEventRepository(client),
       new RlsUserAccessScopeRepository(h.admin), ports.candidates,
       async (_tenantId, _id, date) => ({ projectionBalance: "150.00", asOf: date, asOfSource: "requested" }));
-    await assert.rejects(service.addLots({ tenantId, userId, roles: [], permissions: [] }, event.id, { process_ids: ids }), {
+    await assert.rejects(service.addLots({ tenantId, userId, roles: [], permissions: [] }, event.id, { classification: "CONSERVED", process_ids: ids }), {
       statusCode: 422,
       reason: "process_not_eligible",
       items: [{ process_id: changed, reasons: ["block_restriction"] }],

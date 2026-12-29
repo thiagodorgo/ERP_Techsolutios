@@ -132,8 +132,8 @@ test("T-N9-DB: sessao persistida recorta eventos, aptos, lotes e totais", async 
     ({ projectionBalance: "20.00", asOf, asOfSource: "requested" });
   const service = new AuctionEventService(repository, scopes, async () => candidates, balance, yards);
   const actor = (who: typeof one) => ({ tenantId, userId: who.userId, roles: [], permissions: ["charging:project"] });
-  await service.addLot(actor(whole), seed.global.id, { process_id: seed.other.id });
-  const added = await service.addLots(actor(one), seed.global.id, { process_ids: [seed.own.id] });
+  await service.addLot(actor(whole), seed.global.id, { classification: "CONSERVED", process_id: seed.other.id });
+  const added = await service.addLots(actor(one), seed.global.id, { classification: "CONSERVED", process_ids: [seed.own.id] });
   assert.equal(added.created_count, 1);
 
   const app = createApp(await createCoreSaasService());
@@ -185,7 +185,7 @@ test("T-N9-DB: sessao persistida recorta eventos, aptos, lotes e totais", async 
     assert.equal(ownEligible.body.total, 1);
     assert.equal((await getOne(eligible(seed.other.id))).body.total, 0);
     assert.equal((await getTwo(eligible(seed.other.id))).body.total, 1);
-    const post = (process_ids: string[]) => getOne(`${global}/lots`, "POST", { process_ids });
+    const post = (process_ids: string[]) => getOne(`${global}/lots`, "POST", { process_ids, classification: "CONSERVED" });
     const rejected = await post([seed.own.id, randomUUID()]);
     assert.equal(rejected.status, 404);
     for (const id of [seed.other.id, seed.noYard.id]) assert.deepEqual(await post([seed.own.id, id]), rejected);
@@ -206,7 +206,7 @@ test("T-N9-DB: sessao persistida recorta eventos, aptos, lotes e totais", async 
     assert.equal(Boolean((await repository.listLots(tenantId, seed.global.id, 0, 10)).items.find(({ lot }) => lot.id === anotherLot.id)?.lot.withdrawnAt), false);
 
     await t.test("T-N9-retirada: sem pátio exige direção e dois pátios permitem retirar o segundo", async () => {
-      const legacy = await service.addLot(actor(whole), seed.global.id, { process_id: seed.noYard.id });
+      const legacy = await service.addLot(actor(whole), seed.global.id, { classification: "CONSERVED", process_id: seed.noYard.id });
       const path = `${global}/lots/${legacy.lot.id}/withdraw`;
       const body = { reason: "Teste" };
       assert.deepEqual(await withdraw(legacy.lot.id), absentLot);
@@ -229,7 +229,7 @@ test("T-N9-DB: sessao persistida recorta eventos, aptos, lotes e totais", async 
       }));
       for (const [who, process] of [[adminWithoutGrant, seed.adminProcess], [byBranch, seed.branchProcess]] as const) {
         const request = await requester(who);
-        const created = await service.addLots(actor(who), seed.global.id, { process_ids: [process.id] });
+        const created = await service.addLots(actor(who), seed.global.id, { classification: "CONSERVED", process_ids: [process.id] });
         assert.equal(created.created_count, 1);
         const result = await request(`${global}/lots/${created.items[0].lot.id}/withdraw`, "POST", { reason: "Teste" });
         assert.equal(result.status, 200, JSON.stringify(result.body));
@@ -266,11 +266,11 @@ test("T-N9-DB: sessao persistida recorta eventos, aptos, lotes e totais", async 
     }
     return balance(tenant, process, asOf);
   }, yards);
-  await assert.rejects(transferring.addLots(actor(two), seed.local.id, { process_ids: [seed.staying.id, seed.moved.id] }),
+  await assert.rejects(transferring.addLots(actor(two), seed.local.id, { classification: "CONSERVED", process_ids: [seed.staying.id, seed.moved.id] }),
     { statusCode: 404, reason: "process_not_found" });
   assert.equal(transferCompleted, true);
   assert.equal((await repository.listLots(tenantId, seed.local.id, 0, 10)).total, 0);
-  const branchLot = await service.addLot(actor(one), seed.local.id, { process_id: seed.staying.id });
+  const branchLot = await service.addLot(actor(one), seed.local.id, { classification: "CONSERVED", process_id: seed.staying.id });
   assert.equal(branchLot.created, true);
 
   await t.test("T-N9-rollback: falha ao marcar o lote conserva a suspensão e a custódia", async () => {

@@ -270,7 +270,7 @@ test("T-01c0-06 -db: resumo, funil, lote e publicar no Postgres sob papel sem by
     const host = seeded.get(hostName)!;
     for (let i = 0; i < lotCount; i += 1) {
       const processId = await seedAptProcess(tenantA, "ACTIVE_CUSTODY", yardA, branchA);
-      await auctionService.addLot(quemInclui, host.id, { process_id: processId });
+      await auctionService.addLot(quemInclui, host.id, { classification: "CONSERVED", process_id: processId });
     }
     host.lots = lotCount;
   }
@@ -280,7 +280,7 @@ test("T-01c0-06 -db: resumo, funil, lote e publicar no Postgres sob papel sem by
   for (const status of ["AUCTION_ELIGIBLE", "AUCTION_ELIGIBLE", "AUCTION_PREP", "LOTTED"]) await seedProcess(tenantA, status, yardB);
 
   const eligibleWithLotA = await seedAptProcess(tenantA, "AUCTION_ELIGIBLE", yardA, branchA);
-  await auctionService.addLot(quemInclui, seeded.get("Rascunho futuro A")!.id, { process_id: eligibleWithLotA });
+  await auctionService.addLot(quemInclui, seeded.get("Rascunho futuro A")!.id, { classification: "CONSERVED", process_id: eligibleWithLotA });
 
   const summary = await auctionService.summary(actorA, { month: today.slice(0, 7) });
   // Vê os cinco da filial A e os três gerais, sem filial (PP-SEG-FILIAL-RECURSO: "vê, mas não edita"); nenhum da filial B.
@@ -349,7 +349,7 @@ test("T-01c0-06 -db: resumo, funil, lote e publicar no Postgres sob papel sem by
     branch_id: branchA,
     client_action_id: randomUUID(),
   });
-  await auctionService.addLot(quemInclui, raceHost.event.id, { process_id: await seedAptProcess(tenantA, "ACTIVE_CUSTODY", yardA, branchA) });
+  await auctionService.addLot(quemInclui, raceHost.event.id, { classification: "CONSERVED", process_id: await seedAptProcess(tenantA, "ACTIVE_CUSTODY", yardA, branchA) });
   const race = await Promise.allSettled([
     auctionService.publish(actorA, raceHost.event.id, { expectedVersion: 1, edict_on: addDays(today, 20) }),
     auctionService.publish(actorA, raceHost.event.id, { expectedVersion: 1, edict_on: addDays(today, 20) }),

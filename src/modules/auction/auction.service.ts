@@ -34,7 +34,7 @@ import { AUCTION_PICKUP_TRANSPORT_MODALITIES, type AuctionPickupAuthorizationFie
 import { auctionLotVehicleLabel, evaluateScrapEdictGate, findActiveSoldRound, isEdictComplete, isResalePending, isRoundNotNew, InMemoryAuctionRepository, type AuctionRepository } from "./auction.repository.js";
 import { InMemoryAuctionEventRepository, assertLotEventReach, auctionEventNotFound, auctionLotProcessNotFound, canAccessAuctionLotProcess, type AuctionEventReadScope, type AuctionEventRepository } from "./auction.repository.js";
 import { AUCTION_EVENT_SITUATIONS, AUCTION_EVENT_SORT_FIELDS, AUCTION_EVENT_WINDOWS, type AddLotsBody, type AddLotsResult, type AuctionActorContext, type AuctionEventFields, type AuctionEventListQuery, type AuctionEventRecord, type AuctionEventSituation, type AuctionEventSummary, type AuctionEventWindow, type AuctionLotProcessSnapshot, type EligibleListQuery, type EligibleProcessItem, type PreviewLotsResult } from "./auction.types.js";
-import { auctionReadinessLotError, markAuctionReadinessError } from "./auction-readiness-error.js";
+import { auctionReadinessLotError, markAuctionReadinessError, requireNewAuctionLotClassification } from "./auction-readiness-error.js";
 import { custodyDocumentationGap as resolveCustodyDocumentationGap } from "./auction.custody-documentation.js";
 import { assertSameRecordedAuctionDay, auctionDailyStop, requireAuctionOn } from "./auction-daily-stop.js";
 import { readAuctionDate, assertSameSale, resultDiffersError, resultLineCode, RESULT_DIFFERS_LINE_CODE } from "./auction-result-compare.js";
@@ -46,6 +46,7 @@ import {
   AuctionError,
   AuctionLotsNotEligibleError,
   type AuctionDebtsSettledPort,
+  type AuctionLotCreationFields,
   type AuctionLotRejection,
   RECYCLABLE_CLASSIFICATIONS,
   type AuctionClassification,
@@ -1931,11 +1932,8 @@ export class AuctionEventService {
     return this.repository.cancel(actor.tenantId, id, actor.userId, version, reason);
   }
   async addLot(actor: AuctionActorContext, eventId: string, body: RawRecord) {
-    const legacyLabel = parseLegacyClassificationLabel(body.legacy_classification_label);
-    const result = await this.includeLots(actor, eventId, { process_ids: [parseRequiredUuid(body.process_id, "process_id")] }, {
-      classification: parseClassification(body.classification) ?? mapLegacyAuctionClassification(legacyLabel),
-      legacyLabel,
-    });
+    const result = await this.includeLots(actor, eventId, { process_ids: [parseRequiredUuid(body.process_id, "process_id")] },
+      this.lotCreationFields(body));
     return result.items[0]!;
   }
 
@@ -2108,11 +2106,17 @@ export class AuctionEventService {
   // B-LEG-M06-02 — POST /auction-events/:eventId/lots (batch)
   // Inclui múltiplos processos em um único evento, com snapshot de saldo, tudo-ou-nada (addLots no repo).
   async addLots(actor: AuctionActorContext, eventId: string, body: AddLotsBody): Promise<AddLotsResult> {
-    return this.includeLots(actor, eventId, body);
+    return this.includeLots(actor, eventId, body, { ...this.lotCreationFields(body), mode: "batch" });
+  }
+
+  private lotCreationFields(body: { classification?: unknown; legacy_classification_label?: unknown }): AuctionLotCreationFields {
+    const legacyLabel = parseLegacyClassificationLabel(body.legacy_classification_label);
+    return { classification: parseClassification(body.classification) ?? mapLegacyAuctionClassification(legacyLabel), legacyLabel };
   }
 
   private async includeLots(actor: AuctionActorContext, eventId: string, body: AddLotsBody,
-    single?: { classification: ReturnType<typeof mapLegacyAuctionClassification>; legacyLabel: string | null }): Promise<AddLotsResult> {
+    fields: AuctionLotCreationFields): Promise<AddLotsResult> {
+    const single = fields.mode !== "batch";
     if (!this.accessScopes) throw this.scopeReaderUnavailable();
     const scope = await this.resolveEventCatalogScope(actor);
     const readable = await this.readableBranches(actor, scope);
@@ -2124,7 +2128,7 @@ export class AuctionEventService {
     if (event.status === "CANCELLED") {
       throw new AuctionError(409, "AUCTION_CONFLICT", "event_cancelled", "Cancelled event cannot receive lots.");
     }
-    // A massa (process_ids) só aceita evento DRAFT. O avulso (single, single!==undefined) preserva o contrato
+    // A massa (process_ids) só aceita evento DRAFT. O avulso (single) preserva o contrato
     // legado do repositório: aceita DRAFT e PUBLISHED (só CANCELLED é barrado acima).
     if (!single && event.status !== "DRAFT") {
       throw new AuctionError(422, "AUCTION_EVENT_NOT_DRAFT", "event_not_draft", "Lots can only be added to a draft event.");
@@ -2172,13 +2176,14 @@ export class AuctionEventService {
       });
       if (reasons.length > 0) {
         const item = { process_id: pid, reasons };
-        if (lotReason) throw auctionReadinessLotError([item], single !== undefined);
+        if (lotReason) throw auctionReadinessLotError([item], single);
         rejected.push(item);
         continue;
       }
       newProcessIds.push(pid);
     }
-    if (rejected.length > 0) throw auctionReadinessLotError(rejected, single !== undefined);
+    if (rejected.length > 0) throw auctionReadinessLotError(rejected, single);
+    requireNewAuctionLotClassification(newProcessIds, fields);
 
     // Coleta snapshots de saldo para todos os processos (paralelo limitado ao batch)
     const snapMap = new Map<string, { balanceSnapshot: string; balanceAsOf: string; balanceAsOfSource: string }>();
@@ -2190,7 +2195,7 @@ export class AuctionEventService {
       reader: this.accessScopes, yards: this.yardBranches, expectedYards, eventBranch: event.branchId,
       readiness: { candidates: candidatesById, fromEntryEnabled: env.AUCTION_TERM_FROM_ENTRY_ENABLED },
     };
-    return this.repository.addLots(actor.tenantId, id, processIds, actor.userId, snapMap, single, writeScope);
+    return this.repository.addLots(actor.tenantId, id, processIds, actor.userId, snapMap, fields, writeScope);
   }
 
   async publish(actor: AuctionActorContext, eventId: string, body: RawRecord): Promise<AuctionEventRecord> {

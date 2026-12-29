@@ -55,7 +55,7 @@ test("T-N9-montagem: pátio monta no evento da filial e no geral", async () => {
   for (const kind of ["branch", "global"] as const) {
     const f = await fixture();
     const service = f.service([f.yard]);
-    const add = (ids: string[]) => service.addLots(f.actor, f[kind].id, { process_ids: ids });
+    const add = (ids: string[]) => service.addLots(f.actor, f[kind].id, { classification: "CONSERVED", process_ids: ids });
     for (const processId of [f.other.processId, f.withoutYard.processId, randomUUID()]) {
       await assert.rejects(add([f.own.processId, processId]), { statusCode: 404, reason: "process_not_found" });
     }
@@ -76,7 +76,7 @@ test("T-N9-misto: autoridade coincidente não substitui o pátio do segundo veí
 
 test("T-N9-leitura: eventos, lotes e totais por alcance antes da paginação", async () => {
   const f = await fixture();
-  await f.repository.addLots(f.actor.tenantId, f.global.id, [f.other.processId, f.own.processId], f.actor.userId, new Map());
+  await f.repository.addLots(f.actor.tenantId, f.global.id, [f.other.processId, f.own.processId], f.actor.userId, new Map(), { classification: "CONSERVED", legacyLabel: null, mode: "batch" });
   const single = f.service([f.yard]);
   const listed = await single.list(f.actor, { limit: "1" });
   assert.equal(listed.total, 2);
@@ -128,7 +128,7 @@ test("T-N9-evento-escrita: alcance de patio permite montar lote e preserva o con
   const event = await scoped.get(f.actor, f.branch.id);
   assert.equal(event.event.version, 1);
   assert.equal(event.event.status, "DRAFT");
-  assert.equal((await scoped.addLots(f.actor, f.branch.id, { process_ids: [f.own.processId] })).created_count, 1);
+  assert.equal((await scoped.addLots(f.actor, f.branch.id, { classification: "CONSERVED", process_ids: [f.own.processId] })).created_count, 1);
 });
 
 test("T-N9-admin-sem-concessao: administrador em memória lista, abre e cria evento", async () => {

@@ -24,6 +24,7 @@ import { issueLotLink, openLotLink, protectRetryLinks, unprotectRetryLinks, LOT_
 import { SEND_PROVIDER_STARTED } from "./auction-lot-outbox.job.js";
 import { buildLotMail, DisabledAuctionLotMailer } from "./auction-lot-mailer.js";
 import { buildLotPackage, readLegacyLotPhotos, type LotPackageSnapshot } from "./auction-lot-package.js";
+import { auctionLotNumberMaxSql } from "./auction-prisma.repository.js";
 import type { AuctionLotHandOver } from "./auction-lot-handover.js";
 
 export async function assertPreparedArtifact(
@@ -58,10 +59,7 @@ async function loadPrepareSnapshot(client: PrismaClient, tenantId: string, dispa
 
     await tx.$executeRaw`
       WITH previous AS (
-        SELECT coalesce(max(l.lot_number::numeric), 0) AS last_number
-          FROM auction_lots l
-         WHERE l.tenant_id=${tenantId}::uuid AND l.event_id=${dispatch.event_id}::uuid
-           AND l.lot_number ~ '^[0-9]+$'
+        ${auctionLotNumberMaxSql(tenantId, dispatch.event_id)}
       ), pending AS (
         SELECT l.id, (previous.last_number + row_number() OVER (ORDER BY l.created_at, l.id))::text AS next_number
           FROM auction_lot_dispatch_items i

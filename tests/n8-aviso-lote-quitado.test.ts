@@ -61,7 +61,7 @@ async function setup(options: { senders?: string[]; partial?: boolean; failDeliv
     branchId: null, name: "Leilão T", auctionOn: new Date(Date.now() + 30 * 86_400_000),
     edictOn: null, classification: null, legacyClassificationLabel: null,
   });
-  await events.addLot(tenantId, event.id, process.id, actor.userId, null, null);
+  await events.addLot(tenantId, event.id, process.id, actor.userId, "CONSERVED", null);
   const notifications = new NotificationService(new InMemoryNotificationRepository());
   const observedCommits: boolean[] = [];
   const warnings: string[] = [];

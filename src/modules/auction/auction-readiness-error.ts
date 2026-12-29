@@ -1,4 +1,4 @@
-import { AuctionLotsNotEligibleError, type AuctionLotRejection } from "./auction.types.js";
+import { AuctionLotsNotEligibleError, type AuctionLotCreationFields, type AuctionLotRejection } from "./auction.types.js";
 
 export function auctionReadinessLotError(items: readonly AuctionLotRejection[], single = false): AuctionLotsNotEligibleError {
   const reason = items[0]?.reasons[0];
@@ -17,6 +17,15 @@ export function auctionReadinessLotError(items: readonly AuctionLotRejection[], 
     return new AuctionLotsNotEligibleError(items, 422, "AUCTION_INVALID", "process_not_eligible", message);
   }
   return new AuctionLotsNotEligibleError(items);
+}
+
+export function requireNewAuctionLotClassification(processIds: readonly string[], fields?: AuctionLotCreationFields) {
+  if (processIds.length > 0 && !fields?.classification) {
+    throw auctionReadinessLotError(
+      processIds.map((process_id) => ({ process_id, reasons: ["classification_required"] })),
+      fields !== undefined && fields.mode !== "batch",
+    );
+  }
 }
 
 const markReasonAliases: Readonly<Record<string, string>> = {
