@@ -624,3 +624,14 @@ test("modal de equipe não oferece criação sem permissão no login", async () 
     assert.equal(buttonByText(page.container, "Criar equipe"), undefined);
   } finally { await page.unmount(); }
 });
+
+test("modal de equipe não oferece alteração de membros sem teams:update", async () => {
+  seed(["teams:read"]); installFetch();
+  const page = await mount(h(TeamFormModal, { team: COBRANCA as never, context: { token: `tok-${ORG_A}`, tenantId: ORG_A }, users: [], onClose: () => {}, onSaved: () => {} }));
+  try {
+    assert.match(text(page.container), /Ana Souza/);
+    assert.equal(buttonByText(page.container, "Salvar alterações"), undefined);
+    assert.equal(buttonByText(page.container, "Adicionar"), undefined);
+    assert.equal(byAriaPrefix(page.container, "Remover "), undefined);
+  } finally { await page.unmount(); }
+});
