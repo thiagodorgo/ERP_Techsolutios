@@ -1293,7 +1293,7 @@ function hasTenantSourceColumn(rows: readonly LegacySourceRow[]): boolean {
   return rows.some((row) => Object.keys(row).some((column) => /(?:^|_)empresa$|(?:^|_)matriz$/.test(column)));
 }
 
-function requireOrganizationMap(input: RunLegacyImportInput, table: LegacyImportTableInput): void {
+function requireOrganizationMap(input: RunLegacyImportInput, table: Pick<LegacyImportTableInput, "rows">): void {
   if (!hasTenantSourceColumn(table.rows)) return;
   if (!input.sourceOrganizationMapVersion || input.sourceOrganizationMapVersion.trim().length === 0) {
     throw new Error("legacy_import_decision_required:D-M14-05:empresa_organization_mapping");

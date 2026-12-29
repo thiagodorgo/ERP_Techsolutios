@@ -32,6 +32,9 @@ export async function loadLegacySnapshot(service, actor, input, receiptPath, { r
     if (typeof m02.snapshotDate !== "string") throw new Error("legacy_m02_snapshot_date_invalid");
     if (input.m02Projection) throw new Error("legacy_m02_projection_input_ambiguous");
     const { LEGACY_M02_TABLE_SPECS } = await import("../../src/modules/legacy-import/importers/m02.js");
+    if (!Array.isArray(m02.tables) || !m02.manifest || typeof m02.manifest !== "object") {
+      throw new Error("legacy_m02_manifest_invalid");
+    }
     const tables = LEGACY_M02_TABLE_SPECS.map(({ name }) => {
       const matches = m02.tables.filter((table) => table.name === name);
       if (matches.length !== 1) throw new Error(`legacy_m02_manifest_table_required:${name}`);
