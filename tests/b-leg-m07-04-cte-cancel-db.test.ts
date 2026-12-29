@@ -143,7 +143,7 @@ test("04b PostgreSQL: intenção durável, ocupação, D7 e sequência na mesma 
       assert.equal((await repo.findById(tenant_id, action.document_id))?.id, action.document_id);
     });
 
-    await t.test("T04B-06 replay, conflito de chave e intenção aberta", async () => {
+    await t.test("T04B-06 replay, conflito de chave e intenção aberta", async (t) => {
       let calls = 0;
       let lookupCalls = 0;
       const requests = [action, action].map((intent) => ({ ...intent, client_action_id: randomUUID() }));
