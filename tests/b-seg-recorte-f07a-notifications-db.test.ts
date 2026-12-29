@@ -40,6 +40,7 @@ if (!connectionString) {
     const [tenant] = await q<{ id: string }>("INSERT INTO tenants (name,slug) VALUES ($1,$1) RETURNING id::text", `f07a-${tag}`);
     const [otherTenant] = await q<{ id: string }>("INSERT INTO tenants (name,slug) VALUES ($1,$1) RETURNING id::text", `f07a-other-${tag}`);
     const [branch] = await q<{ id: string }>("INSERT INTO branches (tenant_id,name,code) VALUES ($1::uuid,'Filial F07a',$2) RETURNING id::text", tenant!.id, `F${tag}`);
+    const [otherBranch] = await q<{ id: string }>("INSERT INTO branches (tenant_id,name,code) VALUES ($1::uuid,'Filial F07a',$2) RETURNING id::text", otherTenant!.id, `F${tag}`);
 
     const [rbacRole] = await q<{ id: string }>("INSERT INTO roles (tenant_id,key,name,scope) VALUES ($1::uuid,'tenant_admin','Admin F07a','TENANT') RETURNING id::text", tenant!.id);
     // Administrador sem alcance gravado vê a empresa inteira: quem é restrito sem linha gravada usa o gestor.
@@ -56,7 +57,7 @@ if (!connectionString) {
 
     // Massa de um pátio. Prazos do perfil: proprietário em 10 dias, edital em 30. Os dias de entrada cobrem as cinco
     // janelas da fila: vencida, até 7, 8–14, 15–21 e depois de 21 dias.
-    async function yard(tenantId: string, letter: string, channel: string, branchId: string | null, returnedBy: string): Promise<Yard> {
+    async function yard(tenantId: string, letter: string, channel: string, branchId: string, returnedBy: string): Promise<Yard> {
       const [yardRow] = await q<{ id: string }>("INSERT INTO yards (tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,$3,'Rua Sintética') RETURNING id::text", tenantId, branchId, `Pátio ${letter}`);
       const [profile] = await q<{ id: string }>("INSERT INTO jurisdiction_profiles (tenant_id,name,scope,owner_notif_days,notice_edict_day) VALUES ($1::uuid,$2,'PUBLIC_AGREEMENT',10,30) RETURNING id::text", tenantId, `Perfil ${letter}`);
       const processes: string[] = [];
@@ -106,7 +107,7 @@ if (!connectionString) {
     // Canais: no pátio A só POSTAL; no B só EDICT. No empate da organização vence EDICT (ordem alfabética).
     const a = await yard(tenant!.id, "A", "POSTAL", branch!.id, userOrg);
     const b = await yard(tenant!.id, "B", "EDICT", branch!.id, userOrg);
-    const other = await yard(otherTenant!.id, "C", "EDICT", null, userOther);
+    const other = await yard(otherTenant!.id, "C", "EDICT", otherBranch!.id, userOther);
     const grant = (userId: string, type: string, yardId: string | null, profileId: string | null) =>
       q("INSERT INTO user_access_scopes (tenant_id,user_id,scope_type,yard_id,jurisdiction_profile_id,created_by,updated_by) VALUES ($1::uuid,$2::uuid,$3,$4::uuid,$5::uuid,$2::uuid,$2::uuid)", tenant!.id, userId, type, yardId, profileId);
     await grant(userA, "YARD", a.yard, null);

@@ -135,7 +135,7 @@ if (!connectionString) {
       };
       const newBranch = async (tenantId: string, code: string) =>
         (await admin.$queryRawUnsafe<Array<{ id: string }>>("INSERT INTO branches (tenant_id, name, code) VALUES ($1::uuid, $2, $3) RETURNING id", tenantId, `Filial ${code}`, `${code}-${marca}`))[0]!.id;
-      const newYard = async (tenantId: string, branchId: string | null, label: string) => {
+      const newYard = async (tenantId: string, branchId: string, label: string) => {
         const account = await admin.financialAccount.create({ data: { tenant_id: tenantId, name: `Conta ${label} ${marca}` } });
         const [yard] = await admin.$queryRaw<Array<{ id: string }>>`
           INSERT INTO yards (tenant_id, branch_id, name, address, financial_account_id)
@@ -377,7 +377,7 @@ if (!connectionString) {
       // ------------------------------------------------------------------ CA-05B-2
       await t.test("T-SERP-08 falha na 2ª parte do livro: 500 e nenhuma linha em 5 tabelas", async () => {
         const t8 = await newTenant("t8");
-        const yard8 = await newYard(t8.id, null, "T8");
+        const yard8 = await newYard(t8.id, await newBranch(t8.id, "T8"), "T8");
         const processId = await newProcess(t8, yard8);
         const actor = await newActor(t8, "gestor-t8", "manager", { scope: "YARD", yardId: yard8 });
         const zero = Object.fromEntries(LEDGER_TABLES.map((table) => [table, 0]));
@@ -414,7 +414,7 @@ if (!connectionString) {
       // ------------------------------------------------------------------ B-LEG-M05-11 F3
       await t.test("T-F3-OUTBOX-LAST falha no INSERT da fila: 500 sanitizado e rollback nas 5 tabelas", async () => {
         const tenant = await newTenant("outbox-last");
-        const yardId = await newYard(tenant.id, null, "Outbox");
+        const yardId = await newYard(tenant.id, await newBranch(tenant.id, "Outbox"), "Outbox");
         const processId = await newProcess(tenant, yardId);
         const actor = await newActor(tenant, "gestor-outbox", "manager", { scope: "YARD", yardId });
         const before = await counts(tenant.id);
@@ -496,7 +496,7 @@ if (!connectionString) {
         const yardOnlyA = await newActor(t1, "so-patio-a", "manager", { scope: "YARD", yardId: yardA });
         const yardOnlyB = await newActor(t1, "so-patio-b", "manager", { scope: "YARD", yardId: yardB });
         const tC = await newTenant("tc");
-        const pC = await newProcess(tC, await newYard(tC.id, null, "C"));
+        const pC = await newProcess(tC, await newYard(tC.id, await newBranch(tC.id, "C"), "C"));
         portCalls.length = 0;
         const before = { t1: await counts(t1.id), tC: await counts(tC.id) };
         const denied = {
