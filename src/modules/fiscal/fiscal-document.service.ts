@@ -349,7 +349,7 @@ export class FiscalDocumentService {
     return this.refreshClaimed(actor.tenantId, claimed, actor.userId);
   }
 
-  refreshNextDue(tenantId: string, options: { now?: Date; leaseMs?: number } = {}): Promise<FiscalStatusJobResult> {
+  refreshNextDue(tenantId: string, options: { now?: Date; leaseMs?: number; providerCode?: "NATIONAL" } = {}): Promise<FiscalStatusJobResult> {
     return refreshNextFiscalDocument(tenantId, {
       repository: this.documents,
       refreshClaimed: (claimed) => this.refreshClaimed(tenantId, claimed, null),

@@ -111,6 +111,60 @@ async function seed(db: ReturnType<typeof createPrismaClient>, tenants: string[]
   });
 }
 
+test("T-NAC-05 PostgreSQL | seleção nacional não adquire o lease de documentos preexistentes", {
+  skip: !connectionString && "Roda no job backend-postgres.",
+}, async () => {
+  assert.ok(connectionString);
+  const db = createPrismaClient(connectionString);
+  const tenants: string[] = [];
+  try {
+    const inputs = await seed(db, tenants, 6);
+    const repository = new PrismaFiscalDocumentRepository(db);
+    const rows = [];
+    for (const input of inputs) {
+      const { document } = await repository.reserve({
+        ...input, classification: { ...input.classification, municipalServiceCode: "0604" },
+      });
+      rows.push(document);
+    }
+    const tenantId = rows[0]!.tenantId;
+    const cases = [
+      { legacy: rows[0]!, national: rows[1]!, status: "DRAFT", dispatch: "PENDING", claim: repository.leaseNextPending.bind(repository) },
+      { legacy: rows[2]!, national: rows[3]!, status: "DRAFT", dispatch: "UNKNOWN", claim: repository.leaseForResolution.bind(repository) },
+      { legacy: rows[4]!, national: rows[5]!, status: "PROCESSING", dispatch: "DONE", claim: repository.claimNextDueRefresh.bind(repository) },
+    ] as const;
+    await withTenantRls(db, tenantId, async (tx) => {
+      for (const { legacy, national, status, dispatch } of cases) {
+        await tx.fiscalDocument.update({
+          where: { tenant_id_id: { tenant_id: tenantId, id: legacy.id } },
+          data: {
+            provider_code: null, provider_contract_version: null, dps_id: null, dps_series: null, dps_number: null,
+            status, dispatch_state: dispatch, updated_at: new Date(now.getTime() - 1_000),
+            created_at: new Date(now.getTime() - 1_000),
+          },
+        });
+        await tx.fiscalDocument.update({
+          where: { tenant_id_id: { tenant_id: tenantId, id: national.id } },
+          data: { status, dispatch_state: dispatch, created_at: now, updated_at: now },
+        });
+      }
+    });
+    for (const { legacy, national, claim } of cases) {
+      const before = await repository.findById(tenantId, legacy.id);
+      assert.ok(before);
+      assert.equal((await claim(tenantId, now, 30_000, "NATIONAL"))?.id, national.id);
+      assert.deepEqual(await repository.findById(tenantId, legacy.id), before);
+      assert.equal((await claim(tenantId, now, 30_000))?.id, legacy.id);
+    }
+  } finally {
+    try {
+      for (const tenant of tenants) await sweepTenant(db, tenant, []);
+    } finally {
+      await db.$disconnect();
+    }
+  }
+});
+
 test("T-NAC-02/07 PostgreSQL | vinte reservas simultâneas, replay, rollback e contadores por organização", {
   skip: !connectionString && "Roda no job backend-postgres.",
 }, async () => {

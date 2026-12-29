@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { InMemoryFiscalDocumentRepository } from "../src/modules/fiscal/fiscal-document.repository.js";
+import { refreshNextFiscalDocument } from "../src/modules/fiscal/fiscal-status.jobs.js";
 import type { FiscalDocument } from "../src/modules/fiscal/fiscal-document.types.js";
 import {
   dispatchNextPendingNfse,
@@ -162,6 +163,7 @@ function setup(
   };
   return {
     calls,
+    dependencies,
     attempt,
     dispatch,
     readDocument,
@@ -171,6 +173,40 @@ function setup(
     }, { now }),
   };
 }
+
+test("T-NAC-05 · despacho, recuperação e consulta filtram NATIONAL antes do lease", async (t) => {
+  const nationalId = "00000000-0000-4000-8000-000000000002";
+  const options = { now, providerCode: "NATIONAL" } as const;
+  for (const operation of ["despacho", "recuperação", "consulta"] as const) {
+    await t.test(operation, async () => {
+      const { dependencies, readDocument, calls } = setup(null, async () => ({ found: false }), undefined, null);
+      const repository = new InMemoryFiscalDocumentRepository();
+      const legacy: FiscalDocument = {
+        ...await readDocument(),
+        status: operation === "consulta" ? "PROCESSING" : "DRAFT",
+        dispatchState: operation === "despacho" ? "PENDING" : operation === "consulta" ? "DONE" : "UNKNOWN",
+      };
+      repository.seedDocumentForTests(legacy);
+      repository.seedDocumentForTests({ ...legacy, id: nationalId, providerCode: "NATIONAL", dpsId });
+      const scopedDependencies = { ...dependencies, repository };
+      const result = operation === "despacho"
+        ? await dispatchNextPendingNfse(tenantId, scopedDependencies, options)
+        : operation === "recuperação"
+          ? await resolveStalledNfseDispatch(tenantId, scopedDependencies, options)
+          : await refreshNextFiscalDocument(tenantId, {
+            repository,
+            refreshClaimed: async (document) => {
+              calls.push(`GET:${document.id}`);
+              return document;
+            },
+          }, options);
+      assert.equal(result.documentId, nationalId);
+      assert.deepEqual(await repository.findById(tenantId, legacy.id), legacy);
+      const expectedCall = operation === "despacho" ? "POST" : operation === "recuperação" ? `DPS:${dpsId}` : `GET:${nationalId}`;
+      assert.ok(calls.includes(expectedCall));
+    });
+  }
+});
 
 test("T-NAC-02 [CA-02] confirma no despacho nacional com a geração e a DPS reservadas", async () => {
   const run = setup(dpsId, async () => ({ found: false }), confirmation);

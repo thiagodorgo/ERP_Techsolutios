@@ -15,9 +15,9 @@ export type FiscalStatusJobResult = {
 export async function refreshNextFiscalDocument(
   tenantId: string,
   dependencies: FiscalStatusDependencies,
-  options: { now?: Date; leaseMs?: number } = {},
+  options: { now?: Date; leaseMs?: number; providerCode?: "NATIONAL" } = {},
 ): Promise<FiscalStatusJobResult> {
-  const claimed = await dependencies.repository.claimNextDueRefresh(tenantId, options.now ?? new Date(), options.leaseMs ?? 30_000);
+  const claimed = await dependencies.repository.claimNextDueRefresh(tenantId, options.now ?? new Date(), options.leaseMs ?? 30_000, options.providerCode);
   if (!claimed) return { outcome: "idle" };
   try {
     await dependencies.refreshClaimed(claimed);
