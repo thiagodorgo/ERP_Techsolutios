@@ -268,7 +268,7 @@ if (!connectionString) {
         classe: INST[x.chave].classe,
         marcador: INST[x.chave].marcador ?? "",
       }));
-      assert.equal(ENTRADAS.length, 24, "as 23 rotas (R10 em duas formas) do bloco no instantâneo");
+      assert.equal(ENTRADAS.length, 25, "as 24 rotas (R10 em duas formas) do bloco no instantâneo");
       type E = (typeof ENTRADAS)[number];
       const metodo = (e: E) => e.chave.slice(0, e.chave.indexOf(" "));
       const aleatoria = (e: E) => {
@@ -283,7 +283,7 @@ if (!connectionString) {
         const url = urlNatural(e.chave, e.query, s)!;
         const r = await http(metodo(e), url, H);
         const g = await http(metodo(e), url, G);
-        assert.ok(cumpreMarcador(e.marcador, r, s, g), `${rotulo}: ${r.k} não cumpre ${e.marcador} — ${r.text.slice(0, 200)}`);
+        assert.ok(cumpreMarcador(e.marcador, r, s, g, "prisma"), `${rotulo}: ${r.k} não cumpre ${e.marcador} — ${r.text.slice(0, 200)}`);
       };
       const negado = async (e: E, H: Record<string, string>, total: number | undefined, rotulo: string) => {
         const url = urlNatural(e.chave, e.query, s)!;

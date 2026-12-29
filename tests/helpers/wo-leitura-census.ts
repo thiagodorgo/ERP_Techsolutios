@@ -80,6 +80,7 @@ export const MARCADORES: readonly string[] = [
   "id:aprovacao",
   "binario:png-semente",
   "igual-ao-gestor",
+  "custo-frota-exige-prisma",
 ];
 
 // ------------------------------------------------------------------------------------------------
@@ -89,6 +90,8 @@ export const MARCADORES: readonly string[] = [
 // ------------------------------------------------------------------------------------------------
 export type RotaNumerada = { readonly r: string; readonly chave: string; readonly query: string };
 const W = "GET /api/v1/work-orders/:workOrderId";
+const CUSTO_FROTA = `${W}/fleet-cost`;
+const CUSTO_FROTA_SEM_PRISMA = "503:FUEL_LOG_INVALID:fleet_consumption_unavailable";
 export const R_ROTAS: readonly RotaNumerada[] = [
   { r: "R1", chave: "GET /api/v1/work-orders", query: "" },
   { r: "R2", chave: W, query: "" },
@@ -114,6 +117,7 @@ export const R_ROTAS: readonly RotaNumerada[] = [
   { r: "R21", chave: `${W}/route`, query: "" },
   { r: "R22", chave: "GET /api/v1/checklist-runs/overview", query: "" },
   { r: "R23", chave: "GET /api/v1/checklist-runs/:runId/overview", query: "" },
+  { r: "R24", chave: CUSTO_FROTA, query: "" },
 ];
 export const rotulosDe = (chave: string): string[] => R_ROTAS.filter((x) => x.chave === chave).map((x) => x.r);
 const rotulo = (chave: string): string => rotulosDe(chave).join(",") || "—";
@@ -401,7 +405,13 @@ const idsDa = (semente: Semente) =>
   ({ "id:run": semente.runX, "id:despacho": semente.dispA, "id:aprovacao": semente.aprA, "id:os": semente.osX }) as const;
 
 /** Cumpre o marcador? (Emenda 2 §2.4). `gestor` é a resposta do gestor na mesma URL (para `igual-ao-gestor`). */
-export function cumpreMarcador(marcador: string, r: Resp, semente: Semente, gestor?: Resp): boolean {
+export function cumpreMarcador(marcador: string, r: Resp, semente: Semente, gestor?: Resp, persistence: "memory" | "prisma" = "memory"): boolean {
+  if (marcador === "custo-frota-exige-prisma") {
+    if (persistence === "memory") return r.k === CUSTO_FROTA_SEM_PRISMA;
+    const data = r.j?.data;
+    return r.s === 200 && gestor?.s === 200 && r.text === gestor.text &&
+      Number.isSafeInteger(data?.costCents) && Number.isSafeInteger(data?.unpricedFuelCount) && data.unpricedFuelCount >= 0;
+  }
   if (!(r.s >= 200 && r.s < 300)) return false;
   if (marcador.startsWith("canario:")) return r.text.includes(marcador.slice("canario:".length));
   if (marcador === "binario:png-semente") return r.buf.equals(PNG_SEMENTE) && r.ct.toLowerCase().startsWith("image/png");
@@ -618,7 +628,10 @@ export async function observar(
         const url = nomes.length === 0 ? e.caminho + q : urlNatural(e.chave, "", s);
         if (!url) break;
         const r = await http(e.method, url, HA);
-        const m = marcadorPorRegra(r, s);
+        // A OS autorizada chega ao leitor de consumo. O leitor só está disponível com Prisma.
+        const m = e.chave === CUSTO_FROTA && r.k === CUSTO_FROTA_SEM_PRISMA
+          ? "custo-frota-exige-prisma"
+          : marcadorPorRegra(r, s);
         if (m === undefined) {
           if (natural === undefined) natural = { url, k: r.k, forma: formaDoCorpo(r) };
           continue;
@@ -774,6 +787,12 @@ export function classificarLeitura(c3: any, oraculo: ResultadoOraculo, snap: Ins
     if (!en) continue;
     // T-L3 — OS·LEITURA: a OS-X (toda combinação de ids da semente) ≡ o UUID aleatório.
     if (en.classe === CLASSE_OS) for (const d of o.diferencas) add("ORACULO-DE-EXISTENCIA", `${rotulo(e.chave)} ${d.papel} ${e.chave} ${d.url} ${d.k} ≠ ${d.kGemeo} (inexistente de mesma forma)`);
+    if (e.chave === CUSTO_FROTA && Object.values(o.kAleatorio).some((k) => k !== "404:WORK_ORDER_NOT_FOUND:not_found")) {
+      add("ORACULO-DE-EXISTENCIA", `${e.chave}: OS inexistente deve ser 404 antes da leitura de custo`);
+    }
+    if (en.marcador === "custo-frota-exige-prisma" && e.chave !== CUSTO_FROTA) {
+      add("MARCADOR-INVALIDO", `${e.chave}: o marcador é exclusivo da consulta de custo da frota`);
+    }
     // T-L4 — LISTA: sem o id da OS-X na lista sem filtro; ?workOrderId=<X> ≡ <aleatório> nas duas formas.
     if (en.classe === CLASSE_LISTA) {
       for (const x of o.idOsXSemFiltro) add("LISTA-COM-ALHEIA", `${rotulo(e.chave)} ${x.papel} ${e.chave}`);
