@@ -195,6 +195,7 @@ if (!connectionString) {
       const portCalls: Array<{ method: string; tenantId: string; yardId: string; processId: string; serviceDueCents: number }> = [];
       // Porta de entradas ABERTA e pronta para QUALQUER meio (CA-05B-6): devolve Y 8_000, R = devido − 8_000, margem "2.5" e a
       // tarifa pix fixa 100. É dublê de teste; a composição de produção segue com a que recusa.
+      let platformRecipientRef: string | undefined;
       const ledgerInputs = {
         async resolve(input: { tenantId: string; yardId: string; processId: string; serviceDueCents: number; method: string; at: Date }) {
           portCalls.push({ method: input.method, tenantId: input.tenantId, yardId: input.yardId, processId: input.processId, serviceDueCents: input.serviceDueCents });
@@ -208,7 +209,7 @@ if (!connectionString) {
               managerAmountCents: input.serviceDueCents - 8_000,
               yardRecipientRef: "yard:server",
               managerRecipientRef: "manager:server",
-              platformRecipientRef: "platform:server",
+              platformRecipientRef,
               tariff,
               chargeBusinessAt: input.at,
             },
@@ -274,6 +275,21 @@ if (!connectionString) {
       const yardA = await newYard(t1.id, branchX, "A");
       const yardB = await newYard(t1.id, branchX, "B");
 
+      await t.test("T-M05-11-MARGEM-INTERNA POST recusa destino externo sem gravar intent, ref, livro, partes ou outbox", async () => {
+        const processId = await newProcess(t1, yardA);
+        const actor = await newActor(t1, "gestor-margem", "manager", { scope: "YARD", yardId: yardA });
+        const before = await counts(t1.id);
+        platformRecipientRef = "acct_external";
+        try {
+          const response = await post(actor.token, processId, PIX);
+          assert.equal(response.status, 422, response.text);
+          assert.equal(response.body.error?.reason, "platform_margin_external_destination");
+          assert.deepEqual(await counts(t1.id), before);
+        } finally {
+          platformRecipientRef = undefined;
+        }
+      });
+
       // ------------------------------------------------------------------ CA-05B-1
       await t.test("T-SERP-06 POST real grava o livro com a tarifa por cima (10_000 + 250 + 100 = 10_350)", async () => {
         const processId = await newProcess(t1, yardA);
@@ -335,7 +351,7 @@ if (!connectionString) {
         );
         assert.deepEqual(parts, [
           { kind: "MANAGER", amount_cents: 2_000, recipient_ref: "manager:server" },
-          { kind: "PLATFORM_MARGIN", amount_cents: 250, recipient_ref: "platform:server" },
+          { kind: "PLATFORM_MARGIN", amount_cents: 250, recipient_ref: "PLATFORM_MARGIN" },
           { kind: "YARD", amount_cents: 8_000, recipient_ref: "yard:server" },
         ]);
         const outbox = await admin.$queryRawUnsafe<Array<{ kind: string; status: string; reference: string }>>(

@@ -141,7 +141,7 @@ if (!connectionString) {
         managerAmountCents: 2_000,
         yardRecipientRef: "yard-ref",
         managerRecipientRef: "manager-ref",
-        platformRecipientRef: "platform-ref",
+        platformRecipientRef: "PLATFORM_MARGIN",
         tariff,
         chargeBusinessAt,
         createdBy: null,

@@ -84,6 +84,7 @@ export const LEDGER_REFUSAL_REASONS = [
   "ledger_amount_mismatch",
   "recipient_resolution_failed",
   "platform_margin_invalid",
+  "platform_margin_external_destination",
   "split_amount_mismatch",
   "split_destination_invalid",
 ] as const;

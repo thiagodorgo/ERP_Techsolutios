@@ -92,7 +92,7 @@ test("T-SERP-06M-MEM a porta de entradas do livro só é chamada com UM meio; 2 
           managerAmountCents: 2_000,
           yardRecipientRef: "yard:server",
           managerRecipientRef: "manager:server",
-          platformRecipientRef: "platform:server",
+          platformRecipientRef: "PLATFORM_MARGIN",
           tariff,
           chargeBusinessAt: input.at,
         },
