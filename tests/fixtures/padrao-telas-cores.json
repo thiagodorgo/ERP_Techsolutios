@@ -179,15 +179,6 @@
       "rgba(15,23,42,.5)": 1,
       "rgba(15,23,42,.25)": 1
     },
-    "frontend/src/modules/platform/billing-operations/billing-ops.adapter.ts": {
-      "#660088": 1
-    },
-    "frontend/src/modules/platform/billing-operations/billing-ops.types.ts": {
-      "#660088": 1
-    },
-    "frontend/src/modules/platform/billing-operations/components/QueueDialogs.tsx": {
-      "#660088": 1
-    },
     "frontend/src/modules/registry/branches/components/BranchLetterhead.tsx": {
       "#282828": 1
     },
