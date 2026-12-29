@@ -1964,6 +1964,11 @@ export class ImpoundService {
 
     // Os insumos da guarda de recebimento vêm das leituras do servidor.
     const receiving = process.status === "RECEPTION" && to === "ACTIVE_CUSTODY";
+    // B-LEG-M10-03 03d (fix d14appxfix) — o recebimento final é ato próprio de recepção: além de impound:transition
+    // (que a rota já exige), exige impound:receive. Histórico: a confirmação e a pendência já exigiam; a ativação faltava.
+    if (receiving) {
+      this.assertPermission(actor, "impound:receive", "reception_forbidden", "Receber o veículo exige a permissão de recepção.");
+    }
     const inspectionComplete = receiving ? await this.resolveInspectionComplete(process) : undefined;
     const [documents, deliveredBy] = inspectionComplete
       ? await Promise.all([

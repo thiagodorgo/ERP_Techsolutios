@@ -1268,6 +1268,12 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     const candidate = this.processes.get(input.processId);
     const process = candidate?.tenantId === input.tenantId ? candidate : undefined;
     assertReceptionDocumentScope(process, input);
+    if (process.serviceOrderId) {
+      const { getMemoryWorkOrderRepositoryForTests } = await import("../work-orders/work-order.service.js");
+      const order = getMemoryWorkOrderRepositoryForTests().liveWorkOrder(input.tenantId, process.serviceOrderId);
+      const delivery = memoryDelivery(order);
+      assertDistinctReceptionActor(delivery?.deliveredBy, input.userId);
+    }
     const current = this.receptionDocumentConfirmations.get(input.processId);
     const next = nextReceptionDocumentConfirmation(input, process, current, attachments);
     if (next !== current) this.receptionDocumentConfirmations.set(input.processId, next);
