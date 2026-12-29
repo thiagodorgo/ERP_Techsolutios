@@ -472,6 +472,10 @@ test("G3 · diagnóstico, menu e autorização da rota web nas telas da organiza
           }
         }
 
+        if (screen.id === "operations.checklistRun" && (role === "manager" || role === "legacy_unit_manager")) {
+          assert.equal(routeOpen(screen.path), modules.includes("tenant_checklist"), context + " / entrada do Gestor");
+        }
+
         if (checklistRole) {
           assert.equal(routeOpen("/operations/checklists/vistoria/:runId"), true, context + " / consulta");
           assert.equal(access.has("checklist_runs:execute_collection_exception"),
