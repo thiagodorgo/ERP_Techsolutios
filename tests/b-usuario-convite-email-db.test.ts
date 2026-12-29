@@ -91,8 +91,10 @@ if (!url) {
 
   before(async () => {
     h = await montarSessaoReal(url);
-    const tenant_admin = await ensureSharedGlobalRole(h.admin, { key: "tenant_admin", name: "Global tenant_admin (convite)", scope: "system" });
-    if (tenant_admin.created) h.createdGlobalRoleIds.push(tenant_admin.id);
+    for (const key of ["tenant_admin", "operator"]) {
+      const role = await ensureSharedGlobalRole(h.admin, { key });
+      if (role.created) h.createdGlobalRoleIds.push(role.id);
+    }
 
     const [
       { default: express },

@@ -35,6 +35,7 @@ async function fixture(t: test.TestContext) {
       await admin.legacyUserReconciliation.deleteMany({ where });
       await admin.legacyRecordMap.deleteMany({ where });
       await admin.historicalRecord.deleteMany({ where });
+      await admin.legacyImportIssue.deleteMany({ where });
       await admin.legacyImportBatch.deleteMany({ where });
       await admin.user.deleteMany({ where });
       await admin.tenant.delete({ where: { id: tenant.id } });
@@ -139,7 +140,7 @@ test("B-LEG-M11-09 T-06: persist grava a sugestão sem atribuição, sem concess
 
   for (const [decision, original] of [[mapped, saved], [pending, unresolved]] as const) {
     const replay = await reconciliations.persist(tenant.id, {
-      ...input, decision: suggestion(empty, decision.sourceKey, decision === pending),
+      ...input, decision: suggestion(empty, decision.sourceKey, decision === mapped),
     });
     assert.deepEqual(replay, original);
     assert.equal(replay.legacy_profile_key, decision.legacyProfileKey);

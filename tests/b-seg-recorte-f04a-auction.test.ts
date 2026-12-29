@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import ts from "typescript";
 import { env } from "../src/config/env.js";
 import { AuctionService } from "../src/modules/auction/auction.service.js";
 import { AuctionSettlementService } from "../src/modules/auction/auction.settlement.service.js";
@@ -345,30 +346,21 @@ test("T-F04a-SVC/settlement-distribute: a decisão de acesso precede o cálculo 
 // Método novo sem portão = vermelho aqui.
 test("T-F04a-SVC/closure: todo método público que recebe processId passa pelo portão de alcance", () => {
   const source = readFileSync(new URL("../src/modules/auction/auction.service.ts", import.meta.url), "utf8");
-  const start = source.indexOf("export class AuctionService");
-  const end = source.indexOf("export class AuctionEventService", start);
-  assert.ok(start >= 0 && end > start, "classe AuctionService não encontrada no fonte");
-  const classBody = source.slice(start, end);
-  const signature = /^ {2}(?:(?:private|public|static)\s+)*(?:async\s+)?([A-Za-z][A-Za-z0-9_]*)\s*\(/gm;
-  const keywords = new Set(["if", "for", "while", "switch", "catch", "try", "return", "constructor", "new", "do", "else"]);
+  const file = ts.createSourceFile("auction.service.ts", source, ts.ScriptTarget.Latest, true);
+  const service = file.statements.find((statement): statement is ts.ClassDeclaration =>
+    ts.isClassDeclaration(statement) && statement.name?.text === "AuctionService");
+  assert.ok(service, "classe AuctionService não encontrada no fonte");
   const gateMarkers = ["assertAuctionProcessScope(", "requirePickupProcess(", "assertAuctionPickupScope(", "canAccessRequiredYard("];
-  const matches = [...classBody.matchAll(signature)].filter((match) => !keywords.has(match[1]!));
   const publicWithProcess: string[] = [];
   const ungated: string[] = [];
-  for (let index = 0; index < matches.length; index += 1) {
-    const match = matches[index]!;
-    const name = match[1]!;
-    const declaration = match[0];
-    const headerLine = classBody.slice(match.index, classBody.indexOf("\n", match.index!));
-    if (declaration.trimStart().startsWith("private") || !headerLine.includes("processId")) continue;
+  for (const member of service.members) {
+    if (!ts.isMethodDeclaration(member) || !member.body || ts.isPrivateIdentifier(member.name)) continue;
+    if (member.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.PrivateKeyword || modifier.kind === ts.SyntaxKind.ProtectedKeyword)) continue;
+    if (!member.parameters.some((parameter) => ts.isIdentifier(parameter.name) && parameter.name.text === "processId")) continue;
+    const name = member.name.getText(file);
     publicWithProcess.push(name);
-    const segmentEnd = index + 1 < matches.length ? matches[index + 1]!.index! : classBody.length;
-    const segment = classBody
-      .slice(match.index!, segmentEnd)
-      .split("\n")
-      .filter((line) => !/^\s*\/\//.test(line))
-      .join("\n");
-    if (!gateMarkers.some((marker) => segment.includes(marker))) ungated.push(name);
+    const body = member.body.getText(file).split("\n").filter((line) => !/^\s*\/\//.test(line)).join("\n");
+    if (!gateMarkers.some((marker) => body.includes(marker))) ungated.push(name);
   }
   const expected = [
     "get", "markEligible", "authorizePickup", "recordPickup", "replacePickupAuthorization",
