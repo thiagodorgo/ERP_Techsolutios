@@ -1847,8 +1847,7 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
   .opmap-os__new,
   .opmap-cnt--new,
   .opmap-savenote,
-  .opmap-toast,
-  .opmap-gos--pulse {
+  .opmap-toast {
     animation: none;
     transition: none;
   }
@@ -1907,145 +1906,6 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
   inset: 66% 10% auto;
   transform: rotate(12deg);
   background: rgb(14 116 144 / 34%);
-}
-
-/* ── J-MAPAS-10 PR-2 — ESPELHO Google do canvas pixel. Namespace .opmap-g*: as MEDIDAS e as
-   CORES saem das mesmas fontes únicas do MapLibre (cor inline vinda de getAvatarColor /
-   getTechnicianBorderColor / getWorkOrderPriorityColor) — nenhum hex de domínio solto aqui. ── */
-.opmap-gmap {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  min-height: clamp(760px, 82vh, 960px);
-  height: clamp(760px, 82vh, 960px);
-  border-radius: var(--radius-8);
-  overflow: hidden;
-  background: #dde7ee;
-}
-
-.opmap-gmap__canvas {
-  position: relative;
-  flex: 1 1 auto;
-  min-height: 0;
-}
-
-/* Web component gmp-map ocupa todo o slot do palco (o exemplo oficial usa height:100%). */
-.opmap-gmap__canvas gmp-map {
-  display: block;
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-}
-
-/* Overlay de carregamento — espelho verbatim do .operations-map-libre__overlay. */
-.opmap-gmap__overlay {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-8);
-  color: #cbd5e1;
-  font-size: var(--text-sm);
-  background: rgb(var(--surface-glass-navy-rgb) / 82%);
-}
-
-.opmap-gmap__spinner {
-  width: 18px;
-  height: 18px;
-  border: 2px solid rgb(148 163 184 / 35%);
-  border-top-color: #38bdf8;
-  border-radius: 999px;
-  animation: operations-map-libre-spin 0.8s linear infinite;
-}
-
-/* Técnico (protótipo .mk-tech): avatar 32px, borda 3px na cor do grupo de status (âmbar quando a
-   posição é antiga), iniciais 11px/700. O AdvancedMarkerElement ancora o conteúdo pelo rodapé;
-   translateY(50%) recoloca o disco CENTRADO na coordenada (o MapLibre desenha centrado). */
-.opmap-gtech {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  border: 3px solid #94a3b8;
-  border-radius: 50%;
-  color: #fff;
-  font-size: 11px;
-  font-weight: 700;
-  box-shadow: 0 2px 6px rgb(15 23 42 / 35%);
-  transform: translateY(50%);
-  cursor: pointer;
-}
-
-/* Grupo "fora de serviço" esmaece (.st-off do protótipo / opacity .75 da camada MapLibre). */
-.opmap-gtech[data-off="true"] {
-  opacity: 0.75;
-}
-
-/* OS (protótipo .mk-os): LOSANGO 22px — quadrado rotate(45deg), raio 5, borda 2.5 branca. */
-.opmap-gos-wrap {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transform: translateY(50%);
-}
-
-.opmap-gos {
-  display: block;
-  width: 22px;
-  height: 22px;
-  border: 2.5px solid #fff;
-  border-radius: 5px;
-  transform: rotate(45deg);
-  box-shadow: 0 2px 6px rgb(15 23 42 / 35%);
-  cursor: pointer;
-}
-
-.opmap-gos--selected {
-  outline: 3px solid rgb(59 130 246 / 65%);
-  outline-offset: 2px;
-}
-
-/* Pulso de OS urgente/nova (M-5) — halo na cor da prioridade (--call-priority inline). A classe só
-   chega para ids já filtrados por reduced-motion no hook; a animação ainda respeita o @media. */
-.opmap-gos--pulse {
-  animation: operations-workorder-pulse 1400ms ease-out infinite;
-}
-
-/* Código da OS acima do losango a partir do zoom 12 — espelho do wo-label (minzoom 12). */
-.opmap-gcode {
-  position: absolute;
-  bottom: calc(100% + 4px);
-  left: 50%;
-  transform: translateX(-50%);
-  color: #1f2937;
-  font-size: 10px;
-  font-weight: 700;
-  white-space: nowrap;
-  text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 2px #fff;
-  pointer-events: none;
-}
-
-/* Conteúdo do popup dentro da InfoWindow do Google (a bolha/seta/botão de fechar são do Google —
-   divergência declarada); o miolo usa o MESMO vidro navy do popup MapLibre. */
-.opmap-gpopup {
-  background: rgb(13 21 38 / 88%);
-  color: #e2e8f0;
-  border-radius: 10px;
-  padding: 10px 12px;
-  font-size: 12px;
-  line-height: 1.5;
-  min-width: 190px;
-}
-
-@keyframes operations-workorder-pulse {
-  0% { box-shadow: 0 2px 6px rgb(15 23 42 / 35%), 0 0 0 0 var(--call-priority, #dc2626); }
-  70% { box-shadow: 0 2px 6px rgb(15 23 42 / 35%), 0 0 0 10px rgb(220 38 38 / 0%); }
-  100% { box-shadow: 0 2px 6px rgb(15 23 42 / 35%), 0 0 0 0 rgb(220 38 38 / 0%); }
 }
 
 /* Ω1 — Mapa Operacional real (MapLibre GL + Amazon Location). J-MAPAS-10: basemap CLARO
@@ -6189,8 +6049,16 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
 }
 
 /* Dentro do stage, qualquer canvas ocupa 100% (o clamp de altura da era J-MAPAS-6 morre aqui). */
-.opmap-stage__map .operations-map-libre,
-.opmap-stage__map .opmap-gmap {
+/* Esquema simples no palco: o texto não pode ficar atrás da pilha de painéis da direita. */
+@media (min-width: 900px) {
+  .opmap-stage__map .operations-map-canvas {
+    height: 100%;
+    overflow: auto;
+    padding-right: 372px;
+  }
+}
+
+.opmap-stage__map .operations-map-libre {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -6794,6 +6662,20 @@ button.opmap-os--atd {
   font-size: 11.5px;
   color: #94a3b8;
   white-space: nowrap;
+}
+
+/* Rota do servidor: o texto é longo e vai para a segunda linha, para o nome do técnico não sumir. */
+.opmap-trow__hit--rota {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+
+.opmap-trow__hit--rota .opmap-trow__eta {
+  flex-basis: 100%;
+  margin-left: 0;
+  padding-left: 16px;
+  text-align: left;
+  white-space: normal;
 }
 
 .opmap-trow__eta b {
@@ -8087,6 +7969,7 @@ button.opmap-os--atd {
 }
 
 /* Base (abaixo de 924 px). Fica ANTES do bloco: mesma especificidade, o bloco vence de 924 px para cima. */
+.pat-kpi-row--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .pat-kpi-row--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .pat-kpi-row--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .pat-kpi-row--5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
@@ -10176,6 +10059,8 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .fiscal-dias .ui-column-bars__label { min-height: 2lh; flex-shrink: 0; }
 .fiscal-kpis .pat-kpi__head { gap: 4px 8px; flex-wrap: wrap; }
 .fiscal-kpis .pat-kpi__tag { max-width: 100%; white-space: normal; }
+@media (max-width: 1100px) { .pat-kpi-row.painel-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 900px) { .pat-kpi-row.fiscal-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .sem-patio__search { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
 .sem-patio .sem-patio__search .ui-field { flex: 1 1 260px; margin-bottom: 0; }
 .sem-patio .sem-patio__search .ui-input { width: 100%; min-height: 44px; }

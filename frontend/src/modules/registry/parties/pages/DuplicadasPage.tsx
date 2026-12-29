@@ -2,24 +2,19 @@
 // indicadores clicáveis, mesma lista densa de uma linha que abre o detalhe embaixo — D-PADRAO-BLOCOS-CLICAVEIS).
 // A sugestão é só sugestão: nada funde sozinho. Fundir pede motivo; toda fusão pode ser desfeita, também com motivo.
 // Os nomes e documentos chegam mascarados; o dado completo continua só pela tela de Pessoas, com finalidade.
-import { GitMerge, RefreshCw, Undo2, UserSearch } from "lucide-react";
-import type { CSSProperties } from "react";
-import { useMemo, useState } from "react";
+import { GitMerge, Undo2, UserSearch } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable } from "../../../../components/dense-list";
-import { KpiStatCard, PageHeader } from "../../../../components/patterns";
-import { Alert, Button, Card, EmptyState, Input, Skeleton } from "../../../../components/ui";
+import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
+import { Alert, Button, Card, Input, Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { mergeParties, unmergeParty } from "../parties.service";
 import type { Party, PartyActiveMerge, PartyDuplicatePair, PartyDuplicateSignal } from "../parties.types";
 import { useDuplicates } from "../useDuplicates";
 
 type View = "pending" | "merged";
-
-const stack: CSSProperties = { display: "grid", gap: "var(--space-12)" };
-const sideBySide: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2,minmax(0,1fr))", gap: "var(--space-16)", padding: "var(--space-16)" };
-const actions: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap", padding: "0 var(--space-16) var(--space-16)" };
 
 export const SIGNAL_LABEL: Record<PartyDuplicateSignal, string> = {
   same_name: "mesmo nome",
@@ -54,6 +49,13 @@ export function DuplicadasPage() {
   const query = useMemo(() => ({ page, pageSize, ...(partyId ? { partyId } : {}) }), [page, pageSize, partyId]);
   const { queue, merges, loading, error, refresh, context } = useDuplicates(query);
   const allowed = can("parties:merge");
+  // Hora da última leitura boa: separa "erro" (nunca leu) de "dados desatualizados" (leu e a seguinte falhou).
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
+  useEffect(() => {
+    if (!loading && !error) setLastUpdatedAt(new Date().toISOString());
+  }, [loading, error]);
+  const unavailable = Boolean(error) && !lastUpdatedAt;
+  const shown = (value: number) => (unavailable || (loading && !lastUpdatedAt) ? "—" : value);
 
   async function runMerge(pair: PartyDuplicatePair, reason: string) {
     setActionError(null);
@@ -89,7 +91,7 @@ export function DuplicadasPage() {
     return (
       <section className="page-stack work-orders-page">
         <PageHeader kicker="CADASTROS" title="Pessoas possivelmente duplicadas" subtitle="Conferência de cadastros parecidos." />
-        <EmptyState title="Acesso não permitido" detail="Seu perfil não pode unir cadastros de pessoas. Peça a quem administra a organização." />
+        <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode unir cadastros de pessoas. Peça a quem administra a organização." />
       </section>
     );
   }
@@ -124,38 +126,23 @@ export function DuplicadasPage() {
       />
       {notice ? <Alert title="Feito" tone="info">{notice}</Alert> : null}
       {actionError ? <Alert title="Ação não concluída" tone="danger">{actionError}</Alert> : null}
-      {error ? (
-        <Alert title="Não foi possível carregar" tone="warning">
-          {error}{" "}
-          <Button size="sm" variant="secondary" onClick={() => void refresh()}>
-            <RefreshCw size={14} aria-hidden /> Tentar novamente
-          </Button>
-        </Alert>
-      ) : null}
+      {error && lastUpdatedAt ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} /> : null}
+      {unavailable && !loading ? <StatePanel tone="error" title="Não foi possível carregar" detail={error ?? ""} actions={<StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />} /> : null}
       {queue.truncated ? (
         <Alert title="Lista parcial" tone="info">
           A organização tem muitos nomes repetidos; a lista mostra os primeiros. Unir ou descartar os de cima libera os demais.
         </Alert>
       ) : null}
       <div className="pat-kpi-row pat-kpi-row--4" data-kpi-duplicadas="">
-        <KpiStatCard icon={UserSearch} iconBg="var(--ps-aviso-fundo)" iconColor="var(--ps-aviso)" value={queue.pending} label="Possivelmente duplicadas" hint="sugestões para conferir" onClick={() => chooseView("pending")} pressed={view === "pending"} />
-        <KpiStatCard icon={GitMerge} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={merges.length} label="Unidas recentemente" hint="podem ser desfeitas" onClick={() => chooseView("merged")} pressed={view === "merged"} />
+        <KpiStatCard icon={UserSearch} iconBg="var(--ps-aviso-fundo)" iconColor="var(--ps-aviso)" value={shown(queue.pending)} label="Possivelmente duplicadas" hint="sugestões para conferir" onClick={() => chooseView("pending")} pressed={view === "pending"} />
+        <KpiStatCard icon={GitMerge} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={shown(merges.length)} label="Unidas recentemente" hint="podem ser desfeitas" onClick={() => chooseView("merged")} pressed={view === "merged"} />
       </div>
-      {partyId ? (
-        <div className="pat-filtro-chip-bar">
-          <span className="pat-filtro-chip">
-            Filtro: parecidas com a pessoa escolhida{" "}
-            <button type="button" aria-label="Tirar o filtro" onClick={() => { setSearchParams({ vista: "duplicadas" }); setPage(1); }}>
-              ×
-            </button>
-          </span>
-        </div>
-      ) : null}
-      {view === "pending" ? (
+      <FilterChip label={partyId ? "Parecidas com a pessoa escolhida" : null} onClear={() => { setSearchParams({ vista: "duplicadas" }); setPage(1); }} />
+      {unavailable && !loading ? null : view === "pending" ? (
         <Card title="Sugestões para conferir" action={<span>{queue.total} par(es)</span>}>
           {loading && queue.rows.length === 0 ? <Skeleton lines={6} /> : null}
           {!loading && !error && queue.rows.length === 0 ? (
-            <EmptyState title="Nenhuma pessoa parecida" detail={partyId ? "Esta pessoa não tem cadastro parecido na organização." : "Não há cadastros parecidos para conferir agora."} />
+            <StatePanel embedded tone="empty" title="Nenhuma pessoa parecida" detail={partyId ? "Esta pessoa não tem cadastro parecido na organização." : "Não há cadastros parecidos para conferir agora."} />
           ) : null}
           {queue.rows.length ? (
             <>
@@ -186,7 +173,7 @@ export function DuplicadasPage() {
       ) : (
         <Card title="Unidas recentemente" action={<span>{merges.length} fusão(ões)</span>}>
           {loading && merges.length === 0 ? <Skeleton lines={4} /> : null}
-          {!loading && !error && merges.length === 0 ? <EmptyState title="Nenhuma fusão em vigor" detail="Quando dois cadastros forem unidos, eles aparecem aqui e podem ser separados de novo." /> : null}
+          {!loading && !error && merges.length === 0 ? <StatePanel embedded tone="empty" title="Nenhuma fusão em vigor" detail="Quando dois cadastros forem unidos, eles aparecem aqui e podem ser separados de novo." /> : null}
           {merges.length ? (
             <DenseTable
               rows={merges}
@@ -208,14 +195,11 @@ export function DuplicadasPage() {
 function PartyColumn({ title, party }: { readonly title: string; readonly party: Party | null }) {
   const address = party?.contacts.find((contact) => contact.kind === "ADDRESS" && contact.isCurrent);
   return (
-    <div>
-      <h3>{title}</h3>
-      <p>
-        <b>{party?.displayName ?? "—"}</b>
-      </p>
-      <p>Documento: {documentText(party)}</p>
-      <p>Cidade: {address ? [address.city, address.state].filter(Boolean).join(" / ") || "—" : "Sem endereço"}</p>
-      <p>Cadastrada em: {party ? formatDate(party.createdAt) : "—"}</p>
+    <div className="pat-ab-detail-col">
+      <DetailProp label={title}><b>{party?.displayName ?? "—"}</b></DetailProp>
+      <DetailProp label="Documento">{documentText(party)}</DetailProp>
+      <DetailProp label="Cidade">{address ? [address.city, address.state].filter(Boolean).join(" / ") || "—" : "Sem endereço"}</DetailProp>
+      <DetailProp label="Cadastrada em">{party ? formatDate(party.createdAt) : "—"}</DetailProp>
     </div>
   );
 }
@@ -237,7 +221,7 @@ function ReasonAction({ label, icon, busyLabel, onConfirm }: { readonly label: s
     }
   }
   return (
-    <div style={actions}>
+    <div className="pat-ab-detail-actions">
       <div style={{ flex: "1 1 280px" }}>
         <Input label="Motivo *" value={reason} maxLength={500} onChange={(event) => { setReason(event.target.value); setMissing(false); }} placeholder="Ex.: mesmo telefone e mesmo endereço, conferido com a pessoa" />
         {missing ? <small role="alert">Informe o motivo para continuar.</small> : null}
@@ -251,12 +235,12 @@ function ReasonAction({ label, icon, busyLabel, onConfirm }: { readonly label: s
 
 function PairDetail({ pair, onMerge }: { readonly pair: PartyDuplicatePair; readonly onMerge: (reason: string) => Promise<void> }) {
   return (
-    <div style={stack}>
-      <div style={sideBySide}>
+    <div className="pat-ab-detail-content">
+      <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
         <PartyColumn title="Cadastro que fica" party={pair.target} />
         <PartyColumn title="Cadastro parecido" party={pair.merged} />
       </div>
-      <p style={{ padding: "0 var(--space-16)" }}>
+      <p>
         Por que parece: <b>{signalText(pair.signals)}</b>. Ao unir, os processos do cadastro parecido passam para o que fica; os contatos e documentos dele ficam guardados e voltam se a fusão for desfeita.
       </p>
       <ReasonAction label="Unir cadastros" icon="merge" busyLabel="Unindo…" onConfirm={onMerge} />
@@ -266,12 +250,12 @@ function PairDetail({ pair, onMerge }: { readonly pair: PartyDuplicatePair; read
 
 function MergeDetail({ item, onUnmerge }: { readonly item: PartyActiveMerge; readonly onUnmerge: (reason: string) => Promise<void> }) {
   return (
-    <div style={stack}>
-      <div style={sideBySide}>
+    <div className="pat-ab-detail-content">
+      <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
         <PartyColumn title="Cadastro que ficou" party={item.target} />
         <PartyColumn title="Cadastro unido" party={item.merged} />
       </div>
-      <p style={{ padding: "0 var(--space-16)" }}>
+      <p>
         Motivo da fusão: <b>{item.reason}</b> · {item.movedRoles} papel(éis) em processo foram passados. Desfazer devolve exatamente o que existia antes.
       </p>
       <ReasonAction label="Desfazer a fusão" icon="undo" busyLabel="Desfazendo…" onConfirm={onUnmerge} />

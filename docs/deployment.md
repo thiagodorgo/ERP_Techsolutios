@@ -1051,3 +1051,12 @@ vinculo de identidade**, NAO os processos movidos:
   — ha lock pessimista (`SELECT ... FOR UPDATE`) no merge; uma corrida resulta em `409 merge_conflict_retry` no
   segundo, nunca em corrupcao. O CHECK `canonical_biconditional_chk` garante no banco que `canonical_identity_id`
   so existe quando `confidence='MERGED'`.
+
+## Mapa base (Amazon Location) — política de conteúdo (29/12, B-MAPA-AWS F4)
+
+O navegador só fala com o mapa base da Amazon Location, com a chave de mapa (`VITE_AWS_LOCATION_MAP_KEY`,
+restrita ao domínio) e a região (`VITE_AWS_LOCATION_REGION`). Sem a chave, as telas mostram o esquema
+simples. Onde houver Content-Security-Policy, liberar:
+
+- `connect-src` e `img-src`: `https://maps.geo.sa-east-1.amazonaws.com`
+- `worker-src`: `blob:` (o MapLibre cria o worker a partir de um blob)

@@ -58,8 +58,7 @@ export function getRingColor(location: FieldLocationItem, nowMs: number = Date.n
  * M-3 (J-MAPAS-6) — técnico DISPONÍVEL AO VIVO: status `available` E posição fresca (não envelhecida).
  * É exatamente a condição em que o anel do pin fica verde (getRingColor === verde de "available"),
  * então o realce de disponibilidade no mapa nunca mente sobre uma posição velha. Fonte ÚNICA do
- * realce usada pelos DOIS canvases (MapLibre via prop de feature `available`; Google via classe
- * `gmp-operator-pin--available`) — regra do espelho.
+ * realce (vira a prop de feature `available` no MapLibre).
  */
 export function isRingAvailable(location: FieldLocationItem, nowMs: number = Date.now()): boolean {
   return getRingColor(location, nowMs) === getStatusColor("available");
@@ -347,8 +346,7 @@ export function getWorkOrderLegendGroup(priority: string): "urg" | "alta" | "mb"
 
 // === Distância geodésica (haversine) — base do ~km/~min honesto da alocação ===
 // J-MAPAS-10 PR-2 (D-MAPA-PIXEL, divergência 1): os helpers de FOCUS-CITY (clusterByProximity /
-// pickFocusCluster / westFirstTieBreak / centroidOf) MORRERAM junto com o último consumidor — o
-// espelho Google. A regra "focar onde há mais técnicos" (J-MAPAS-4) foi SUPERSEDIDA pela memória
+// pickFocusCluster / westFirstTieBreak / centroidOf) MORRERAM junto com o último consumidor. A regra "focar onde há mais técnicos" (J-MAPAS-4) foi SUPERSEDIDA pela memória
 // da visão do operador (artefato mais novo do dono): o mapa não enquadra nada sozinho.
 // `haversineKm` FICA — é a base de `allocation.ts` (distância/ETA estimados, rotulados).
 

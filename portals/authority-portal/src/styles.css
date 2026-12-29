@@ -928,3 +928,43 @@ body {
 .call-tracking {
   margin: 0 0 8px;
 }
+
+/* B-LEG-M10-02b — impressão de "Meus chamados": sai a lista (e o detalhe aberto) em preto no branco, sem os controles,
+   mesmo com o tema escuro ou de alto contraste escolhido na tela. */
+@media print {
+  :root,
+  :root[data-theme] {
+    --navy: white;
+    --ink: black;
+    --muted: black;
+    --line: silver;
+    --bg: white;
+    --card: white;
+    --sobre-cabecalho: black;
+    --ok: black;
+    --ok-bg: white;
+    --danger: black;
+    --aviso-fg: black;
+    --sombra: none;
+  }
+
+  #app {
+    max-width: none;
+    min-height: 0;
+  }
+
+  .nav-tabs,
+  .chip-remove,
+  .pager-actions,
+  .screen .btn-primary,
+  .screen .btn-secondary,
+  .theme-switch,
+  .modal-overlay {
+    display: none;
+  }
+
+  .row-item,
+  .dash-card {
+    break-inside: avoid;
+  }
+}

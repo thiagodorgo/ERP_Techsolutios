@@ -1,10 +1,11 @@
 import type { LegendGroupKey } from "../map/mapMarkers";
 import type { LegendFilterEntry } from "../hooks/useLegendFilter";
+import { backendRoutesEnabled } from "../operations-map-routes.service";
 
 /**
  * J-MAPAS-10 (PLANO-MAPA-PIXEL, D6) — a legenda do rodapé VIRA LEGENDA-FILTRO interativa
  * (verbatim do protótipo): 8 itens com contagem REAL no tooltip (data-tip) e toggle que esconde a
- * camada correspondente no mapa (aplicado page-level — MapLibre, Google e o fallback esquemático
+ * camada correspondente no mapa (aplicado page-level — MapLibre e o fallback esquemático
  * obedecem sem código de canvas). Item de OS usa o quadrado 8px rotacionado (losango); item OFF
  * fica esmaecido (opacity .4). À direita, o hint verbatim do protótipo + o disclaimer curto das
  * estimativas (honestidade D6).
@@ -19,6 +20,10 @@ export function OperationsMapLegendFooter({
   readonly entries: readonly LegendFilterEntry[];
   readonly onToggle: (key: LegendGroupKey) => void;
 }) {
+  // Com rotas do servidor, o rodapé não pode dizer "sem trânsito": o rótulo de cada linha diz qual é o caso.
+  const disclaimer = backendRoutesEnabled()
+    ? "rota pela rua, com trânsito · sem rota, linha reta"
+    : "distâncias em linha reta · tempo estimado sem trânsito";
   return (
     <div className="opmap-legend">
       <span className="opmap-legend__items" role="group" aria-label="Legenda e filtros do mapa">
@@ -39,8 +44,8 @@ export function OperationsMapLegendFooter({
         ))}
       </span>
       <span className="opmap-legend__right">
-        <span className="opmap-legend__disclaimer">distâncias em linha reta · tempo estimado sem trânsito</span>
-        <span className="opmap-legend__hint" title="distâncias em linha reta · tempo estimado sem trânsito">
+        <span className="opmap-legend__disclaimer">{disclaimer}</span>
+        <span className="opmap-legend__hint" title={disclaimer}>
           Esc limpa a seleção · arraste uma OS até um técnico para alocar
         </span>
       </span>
