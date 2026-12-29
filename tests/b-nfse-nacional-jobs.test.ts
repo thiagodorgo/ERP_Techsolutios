@@ -195,7 +195,7 @@ test("T-NAC-05 · ON registra no worker, enfileira o primeiro tick e executa o c
 
   await handler(firstTick.payload, firstTick);
 
-  assert.deepEqual(calls, ["availability", "availability", "list", "org-fake"]);
+  assert.deepEqual(calls, ["availability", "availability", "list", "availability", "org-fake", "availability"]);
   assert.deepEqual(redis.commands, ["SET", "RPUSH", "SET", "ZADD"]);
   const nextTick = redis.jobs[1]!;
   assert.equal(nextTick.name, name);
@@ -203,7 +203,7 @@ test("T-NAC-05 · ON registra no worker, enfileira o primeiro tick e executa o c
 
   closeChannel();
   await handler(nextTick.payload, nextTick);
-  assert.deepEqual(calls, ["availability", "availability", "list", "org-fake", "availability"]);
+  assert.deepEqual(calls, ["availability", "availability", "list", "availability", "org-fake", "availability", "availability"]);
   assert.equal(redis.jobs.length, 2);
 });
 

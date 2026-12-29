@@ -131,6 +131,28 @@ test("T-NAC-REFRESH-TICK [CA-05] falha no enumerador ainda reenfileira o próxim
   assert.equal(scheduled, 1, "o finally programa o próximo ciclo mesmo com o ciclo quebrado");
 });
 
+test("T-NAC-05 · fechar canal durante consulta impede outro lease e o próximo tick", async () => {
+  let available = true;
+  const queried: string[] = [];
+  const scheduled: number[] = [];
+  const summary = await runNationalNfseRefreshCycle({
+    channelEnabled: () => available,
+    listActiveOrganizations: async () => ["org-a", "org-b"],
+    refreshNextDue: async (tenantId) => {
+      queried.push(tenantId);
+      if (!available) return { outcome: "idle" };
+      available = false;
+      return { documentId: "national-test", outcome: "refreshed" };
+    },
+    scheduleNextCycle: ({ delayMs }) => { scheduled.push(delayMs); },
+  });
+
+  assert.equal(summary.refreshed, 1);
+  assert.deepEqual({ queried, scheduled, scheduledSummary: summary.scheduled }, {
+    queried: ["org-a"], scheduled: [], scheduledSummary: false,
+  });
+});
+
 test("T-NAC-REFRESH-TICK [CA-05] handler injetável executa um ciclo por chamada e devolve o resumo", async () => {
   assert.equal(NATIONAL_NFSE_REFRESH_JOB_NAME, "fiscal.nfse-refresh");
   const handler = createNationalNfseRefreshJobHandler({
