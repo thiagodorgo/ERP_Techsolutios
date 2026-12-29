@@ -187,6 +187,10 @@ pode apontar para ele (a guarda T-07 de `tests/padrao-telas-catraca.test.ts` afi
 dos dois arquivos é o mesmo, só o caminho.
 Modo demonstração: selo "Dados demonstrativos" (`StatusPill`).
 
+A catraca acusa `EmptyState`, `ErrorState` e títulos do §7 escritos fora dos atributos de
+`StatePanel` e `StaleDataBanner`. Login, troca de senha e seleção da organização são anteriores ao shell.
+Nessas rotas valem as checagens de cor e de componente local.
+
 ## 8. Aparências
 
 - **P2 — tela nova sai com três aparências aprovadas** (§0, item 5; decisão posterior `D-TELAS-SAEM-COM-TRES`).
@@ -251,6 +255,9 @@ Modo demonstração: selo "Dados demonstrativos" (`StatusPill`).
 
 Componente novo só quando não há equivalente, e nasce NA biblioteca com registro no `COMPONENT_LIBRARY.md` (§4 item 3).
 
+Use a peça da biblioteca no lugar de uma declaração local com seu nome. A catraca também conta
+as constantes de estilo de módulo aplicadas a `style`, diretamente ou por espalhamento.
+
 ## 11. Textos e acentos
 
 - PT-BR de negócio; "Organização", nunca "Tenant"; perfil, contexto, permissões no lugar dos termos técnicos (§3, §11.1).
@@ -303,6 +310,11 @@ Troque `<tela>` pelos arquivos da tela (página + views + componentes do módulo
 12. Menu e rota: item em `appSidebarNav.ts` + `MVP_NAV_PATHS` + rota com `PermissionGuard` em `App.tsx` (`grep -n '<caminho>'` nos três).
 13. App: `grep -nE 'Color\(0x' <feature>` não cresce; `grep -n 'ErpScaffold(' <tela>` → 1 (salvo pré-sessão); estados com os widgets de `erp_components.dart`.
 14. Visual: conferência na referência aprovada (`screen-refs/`) no navegador, a 1280 e 1440 px, sem rolagem lateral (§11; verificador `checar-3opcoes.cjs` quando é tela de 3 aparências) — feita pelo Claude.
+
+A catraca de telas verifica colunas que desenham ações, inclusive quando uma biblioteca compartilha a coluna.
+As quatro referências próprias têm isenção de layout. Estados, peças e cores continuam sujeitos à guarda.
+O censo registra hex, `rgb()`, `rgba()`, `hsl()`, `hsla()` e o uso de tokens sem definição.
+Use `node scripts/padrao-telas-census.mjs` para regenerar os três arquivos quando remover dívida de uma tela.
 
 ## 15. As 12 respostas do dono (P1–P12) — os conflitos do rascunho estão resolvidos
 

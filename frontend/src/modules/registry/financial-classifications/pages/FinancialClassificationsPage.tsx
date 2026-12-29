@@ -59,7 +59,7 @@ export function FinancialClassificationsPage() {
         onFilterChange={setFilter} onOffsetChange={setOffset} onToggleRow={(id) => setExpandedId((current) => current === id ? null : id)}
         onRetry={() => void model.refresh()} onCreate={() => setEditing(null)} onEdit={setEditing} onToggleActive={(item) => void toggleActive(item)}
       />
-      {editing !== undefined ? <FinancialClassificationModal type={type} item={editing} items={model.items} context={model.context} onClose={() => setEditing(undefined)} onSaved={() => { setEditing(undefined); void model.refresh(); }} /> : null}
+      {editing !== undefined ? <FinancialClassificationModal key={`${type}:${editing?.id ?? "novo"}`} type={type} item={editing} items={model.items} context={model.context} onClose={() => setEditing(undefined)} onSaved={() => { setEditing(undefined); void model.refresh(); }} /> : null}
     </>
   );
 }

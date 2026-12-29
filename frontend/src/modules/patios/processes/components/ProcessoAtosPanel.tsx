@@ -1,6 +1,6 @@
 import { Ban, Lock, LogIn, Unlock, type LucideIcon } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { Alert, Button, Card } from "../../../../components/ui";
@@ -273,6 +273,13 @@ export function ProcessoAtosPanel({
 }) {
   const { can, permissions } = usePermissions();
   const navigate = useNavigate();
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [running, setBusy] = useState<ActKind | null>(null);
   const busy = running ?? (eventsUnread ? "locked" : null);
   const [errors, setErrors] = useState<Partial<Record<ActKind, string>>>({});
@@ -354,7 +361,7 @@ export function ProcessoAtosPanel({
                 run={run}
                 onReenter={async (reason, clientActionId) => {
                   const { newProcessId } = await reenterProcess(context, process.id, { reason, clientActionId });
-                  navigate(`/patios/processos/${encodeURIComponent(newProcessId)}`);
+                  if (mounted.current) navigate(`/patios/processos/${encodeURIComponent(newProcessId)}`);
                 }}
               />
             </>

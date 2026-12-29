@@ -12,13 +12,8 @@ import { scanRecordWindows, type WindowFinding } from "./helpers/record-windows-
 // retorno de um hook, componente por variável e janela em `.ts`) estão no cabeçalho de `helpers/record-windows-scan.ts`, e o
 // T-24 prova as duas listas.
 //
-// A CATRACA (`fixtures/janelas-sem-chave.json`) é a contagem por arquivo do que já existia sem chave. Ela só desce: arquivo com
-// mais janelas sem chave do que a catraca, ou arquivo novo, deixa o CI vermelho. Nunca se edita à mão; quem põe a chave numa
-// janela roda, na pasta `frontend`:
-//   CATRACA_JANELAS=baixar node --test --import tsx tests/b-grv-troca-registro-janelas.guard.test.ts
-// O gerador recusa subir. Janela nova acusada se conserta com `key={<o registro>}`, que não faz mal a nenhuma tela.
+// Na F3 o saldo chega a zero. Qualquer janela acusada precisa levar a chave do registro.
 const SRC = fileURLToPath(new URL("../src/", import.meta.url));
-const RATCHET = new URL("./fixtures/janelas-sem-chave.json", import.meta.url);
 
 function screens(dir: string): { path: string; source: string }[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -31,23 +26,14 @@ const loose = (findings: readonly WindowFinding[]) => findings.filter((finding) 
 const describe = (finding: WindowFinding) => `${finding.path}:${finding.line} <${finding.component} ${finding.props.join(" ")}> ${finding.key ? `com chave que não é do registro: ${finding.key}` : "sem chave"}`;
 
 test("T-03 janela aberta por um registro tem a chave do registro", async (t) => {
-  await t.test("no sistema, a contagem sem chave só desce", () => {
+  await t.test("no sistema, nenhuma janela de registro fica sem chave", () => {
     const findings = scanRecordWindows(screens(SRC));
     assert.ok(findings.some((finding) => finding.keyed), "nenhuma janela com chave: a guarda não leu nada");
-    const count: Record<string, number> = {};
-    for (const finding of loose(findings)) count[finding.path] = (count[finding.path] ?? 0) + 1;
-    const generating = process.env.CATRACA_JANELAS === "baixar";
-    // Catraca apagada não abre a guarda: sem o arquivo, nenhuma janela sem chave é aceita (é o estado final).
-    const ratchet: Record<string, number> = fs.existsSync(RATCHET) ? JSON.parse(fs.readFileSync(RATCHET, "utf8")) : generating ? count : {};
-    const above = Object.keys(count).filter((file) => count[file]! > (ratchet[file] ?? 0));
     assert.deepEqual(
-      loose(findings).filter((finding) => above.includes(finding.path)).map(describe),
+      loose(findings).map(describe),
       [],
-      `janela nova aberta por um registro, sem a chave dele: ponha key={<o registro>} (${above.map((file) => `${file}: ${count[file]} achadas, a catraca aceita ${ratchet[file] ?? 0}`).join("; ")})`,
+      "janela aberta por um registro precisa da chave dele",
     );
-    if (generating) fs.writeFileSync(RATCHET, `${JSON.stringify(count, null, 2)}\n`);
-    const slack = Object.keys(ratchet).filter((file) => (count[file] ?? 0) < ratchet[file]!);
-    if (slack.length > 0) t.diagnostic(`a catraca pode descer: ${slack.map((file) => `${file} ${ratchet[file]} → ${count[file] ?? 0}`).join("; ")}`);
   });
 
   await t.test("o detector acusa sem chave e com chave fixa, e não acusa linha de lista nem janela de sim ou não", () => {

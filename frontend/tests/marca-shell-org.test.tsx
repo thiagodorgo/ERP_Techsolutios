@@ -69,7 +69,7 @@ function seed({ roles, permissions = BASE_PERMISSIONS, name = "Usuário Exemplo"
     const user = { ...mockSession.user, roles, permissions: [...permissions] } as Record<string, unknown>;
     if (name === null) delete user.name;
     else user.name = name;
-    setStoredAuthSession({ ...mockSession, user: user as typeof mockSession.user });
+    setStoredAuthSession({ ...mockSession, tenant: { id: "org-exemplo", name: "Organização Exemplo" }, user: user as typeof mockSession.user });
   }
   if (withContext) {
     dom.storage.set(
@@ -152,7 +152,8 @@ const MENU_PROFILES: ReadonlyArray<readonly [string, string[]]> = [
   ["support", ["Supervisor"]],
 ];
 
-test("T-S2 para cada um dos 6 perfis, o nav desenha os grupos e as rotas de buildSidebarNav, na mesma ordem", async () => {
+test("T-S2 para cada um dos 6 perfis, o nav desenha os grupos e as rotas de buildSidebarNav, na mesma ordem", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => Response.json({ data: [] }));
   const hidden = nav.computeHiddenNavPaths(adaptBackendNavigationMenu(getMockNavigationMenu(undefined)), [], BASE_PERMISSIONS);
   for (const [kind, roles] of MENU_PROFILES) {
     assert.equal(nav.roleKindFor(roles), kind);
@@ -168,7 +169,8 @@ test("T-S2 para cada um dos 6 perfis, o nav desenha os grupos e as rotas de buil
   }
 });
 
-test("T-S3 um e só um item com aria-current='page', também no mapa (sem título visível) e em Aprovações", async () => {
+test("T-S3 um e só um item com aria-current='page', também no mapa (sem título visível) e em Aprovações", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => Response.json({ data: [] }));
   const cases: ReadonlyArray<readonly [string, string]> = [
     ["/dashboard", "Dashboard"],
     ["/operations/map", "Mapa Operacional"],
@@ -178,7 +180,7 @@ test("T-S3 um e só um item com aria-current='page', também no mapa (sem títul
     ["/work-orders/123", "Ordens de Serviço"],
   ];
   for (const [path, label] of cases) {
-    seed({ roles: ["Administrador"], permissions: ["dashboard:view"] });
+    seed({ roles: ["Administrador"], permissions: ["dashboard:view", "cheques:read"] });
     const view = await mount(path);
     try {
       const current = elements(navOf(view.container), (el) => el.getAttribute("aria-current") === "page");
@@ -338,9 +340,8 @@ test("T-S12 o sino só aparece com notifications:read e leva a /notifications", 
 });
 
 
-test("M10-05 troca de pessoa limpa os contadores do shell e descarta respostas anteriores", async () => {
+async function checkCountersAfterContextChange(change: () => void) {
   seed({ roles: ["Administrador"], permissions: [...BASE_PERMISSIONS, "notifications:read"] });
-  const previousSession = JSON.parse(dom.storage.get(authSessionStorageKey)! as string) as typeof mockSession;
   const originalFetch = globalThis.fetch;
   const pending: Array<{ endpoint: string; resolve: (response: Response) => void }> = [];
   globalThis.fetch = (input) => {
@@ -376,9 +377,7 @@ test("M10-05 troca de pessoa limpa os contadores do shell e descarta respostas a
     });
     const stale = pending.splice(0);
     assert.equal(stale.length, 2);
-    await act(async () => {
-      setStoredAuthSession({ ...previousSession, accessToken: "sessao-de-teste-b", user: { ...previousSession.user, id: "pessoa-b" } });
-    });
+    await act(async () => change());
     assert.doesNotMatch(labels(), /4 (não lidas|pendentes)/);
     await answer(1);
     await act(async () => {
@@ -392,6 +391,67 @@ test("M10-05 troca de pessoa limpa os contadores do shell e descarta respostas a
     await view.unmount();
     globalThis.fetch = originalFetch;
   }
+}
+
+test("M10-05 troca de pessoa limpa os contadores do shell e descarta respostas anteriores", () =>
+  checkCountersAfterContextChange(() => {
+    const previousSession = JSON.parse(dom.storage.get(authSessionStorageKey)! as string) as typeof mockSession;
+    setStoredAuthSession({ ...previousSession, accessToken: "sessao-de-teste-b", user: { ...previousSession.user, id: "pessoa-b" } });
+  }));
+
+test("T-11 troca de organização limpa os contadores do shell e descarta respostas anteriores", () =>
+  checkCountersAfterContextChange(() => {
+    const session = JSON.parse(dom.storage.get(authSessionStorageKey)! as string) as typeof mockSession;
+    setStoredAuthSession({ ...session, tenant: { id: "org-destino", name: "B" }, accessToken: "sessao-de-teste-b" });
+    const previous = JSON.parse(dom.storage.get(CONTEXT_KEY)!);
+    const next = JSON.stringify({ ...previous, tenantId: "org-destino" });
+    dom.storage.set(CONTEXT_KEY, next);
+    dom.win.dispatchEvent(Object.assign(new Event("storage"), { key: CONTEXT_KEY, newValue: next }));
+  }));
+
+test("T-11 troca de organização: Cheques some no carregamento e permanece oculto no menu novo", async (t) => {
+  const path = "/finance/cheques";
+  const menuItem = { id: "finance.cheques", label: "Cheques", path, group: "finance", icon: "Wallet", order: 1, status: "implemented" };
+  const dashboard = { ...menuItem, id: "dashboard", label: "Dashboard", path: "/dashboard", group: "main" };
+  const menuResponse = (hasCheques: boolean) => Response.json({
+    data: hasCheques ? [dashboard, menuItem] : [dashboard],
+    metadata: { governedPaths: [path] },
+  });
+  seed({ roles: ["Financeiro"], permissions: ["dashboard:view", "cheques:read"] });
+  const session = JSON.parse(dom.storage.get(authSessionStorageKey)! as string) as typeof mockSession;
+
+  const requests: string[] = [];
+  let completeMenu!: (response: Response) => void;
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit = {}) => {
+    if (!url.endsWith("/navigation/menu")) return Response.json({ data: [] });
+    const organization = new Headers(init.headers).get("X-Screen-Organization") ?? "";
+    requests.push(organization);
+    if (organization === "org-exemplo") return menuResponse(true);
+    return new Promise<Response>((resolve) => { completeMenu = resolve; });
+  });
+
+  const view = await mount("/dashboard");
+  t.after(view.unmount);
+  const links = () => byTag(navOf(view.container), "a").map((link) => link.getAttribute("href"));
+  assert.ok(links().includes(path), "A: Cheques visível");
+
+  await act(async () => {
+    const permissions = ["dashboard:view"];
+    setStoredAuthSession({
+      ...session, tenant: { id: "org-destino", name: "B" }, accessToken: "sessao-de-teste-b",
+      user: { ...session.user, permissions },
+    });
+    const previous = JSON.parse(dom.storage.get(CONTEXT_KEY)!);
+    const next = JSON.stringify({ ...previous, tenantId: "org-destino", permissions });
+    dom.storage.set(CONTEXT_KEY, next);
+    dom.win.dispatchEvent(Object.assign(new Event("storage"), { key: CONTEXT_KEY, newValue: next }));
+  });
+  assert.deepEqual(requests, ["org-exemplo", "org-destino"]);
+  assert.ok(!links().includes(path), "B carregando: Cheques oculto");
+
+  await act(async () => completeMenu(menuResponse(false)));
+  assert.ok(links().includes("/dashboard"), "B pronta: menu carregado");
+  assert.ok(!links().includes(path), "B pronta: Cheques oculto");
 });
 
 test("M10-05 troca de pessoa limpa o histórico do provedor sem remontar os filhos", async () => {

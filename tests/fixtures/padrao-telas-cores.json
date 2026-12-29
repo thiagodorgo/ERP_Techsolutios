@@ -1,6 +1,6 @@
 {
   "geradoPor": "scripts/padrao-telas-census.mjs",
-  "versao": 2,
+  "versao": 3,
   "arquivosTotal": 1346,
   "cores": {
     "frontend/src/components/patterns/KpiStatCard.tsx": {
@@ -24,7 +24,8 @@
       "#e2e8f0": 2,
       "#0f172a": 2,
       "#64748b": 3,
-      "#2563eb": 2
+      "#2563eb": 2,
+      "rgb(152342/18%)": 1
     },
     "frontend/src/modules/auth/auth.adapter.ts": {
       "#552277": 1
@@ -62,7 +63,9 @@
       "#000000": 1
     },
     "frontend/src/modules/operations/map/components/OperationsAllocationToast.tsx": {
-      "#dcfce7": 1
+      "#dcfce7": 1,
+      "rgba(22,101,52,0.92)": 1,
+      "rgba(74,222,128,0.4)": 1
     },
     "frontend/src/modules/operations/map/components/OperationsMapLibreCanvas.tsx": {
       "#2563eb": 3,
@@ -94,7 +97,8 @@
       "#b91c1c": 1,
       "#0d9488": 1,
       "#9333ea": 1,
-      "#ffffff": 1
+      "#ffffff": 1,
+      "rgba(59,130,246,0.65)": 2
     },
     "frontend/src/modules/operations/map/map/mapStyle.ts": {
       "#f6f2ea": 1,
@@ -123,7 +127,12 @@
       "#f1f5f9": 1,
       "#cbd5e1": 1,
       "#000000": 1,
-      "#64748b": 1
+      "#64748b": 1,
+      "rgba(15,23,42,.5)": 1,
+      "rgba(15,23,42,.25)": 1
+    },
+    "frontend/src/modules/patios/presentations/components/RepairTermPrint.tsx": {
+      "rgba(15,23,42,.5)": 1
     },
     "frontend/src/modules/patios/processes/components/DossiePrintDocument.tsx": {
       "#0f172a": 2,
@@ -134,6 +143,10 @@
       "#770088": 1,
       "#771122": 1
     },
+    "frontend/src/modules/patios/processes/components/documents/ExitDocumentPrint.tsx": {
+      "rgba(15,23,42,.5)": 1,
+      "rgba(15,23,42,.25)": 1
+    },
     "frontend/src/modules/patios/processes/processes.service.ts": {
       "#772222": 1
     },
@@ -141,11 +154,17 @@
       "#ffffff": 2,
       "#e2e8f0": 2,
       "#64748b": 2,
-      "#0f172a": 3
+      "#0f172a": 3,
+      "rgba(15,23,42,.5)": 1,
+      "rgba(15,23,42,.25)": 1
     },
     "frontend/src/modules/patios/release/components/TermoLiberacaoFolha.tsx": {
       "#ffffff": 1,
-      "#000000": 1
+      "#000000": 1,
+      "rgb(245,245,245)": 1,
+      "rgb(41,128,185)": 1,
+      "rgb(44,62,80)": 2,
+      "rgb(80,80,80)": 1
     },
     "frontend/src/modules/patios/release/release.types.ts": {
       "#229911": 1,
@@ -156,7 +175,9 @@
       "#e2e8f0": 2,
       "#64748b": 3,
       "#0f172a": 4,
-      "#334155": 1
+      "#334155": 1,
+      "rgba(15,23,42,.5)": 1,
+      "rgba(15,23,42,.25)": 1
     },
     "frontend/src/modules/platform/billing-operations/billing-ops.adapter.ts": {
       "#660088": 1
@@ -181,12 +202,16 @@
     },
     "frontend/src/modules/telemetry/components/TrackMapCanvas.tsx": {
       "#cbd5e1": 1,
-      "#f8fafc": 1
+      "#f8fafc": 1,
+      "rgba(15,23,34,0.55)": 1
     },
     "frontend/src/modules/telemetry/map/trackGeometry.ts": {
       "#22c55e": 1,
       "#f97316": 1,
       "#38bdf8": 1
+    },
+    "frontend/src/modules/telemetry/pages/RastreamentoPage.tsx": {
+      "rgba(15,23,34,0.55)": 1
     },
     "frontend/src/modules/work-orders/components/PrintWorkOrderModal.tsx": {
       "#000000": 1,
@@ -266,7 +291,81 @@
       "#b45309": 1,
       "#eff6ff": 2,
       "#b6c2d1": 2,
-      "#dbeafe": 1
+      "#dbeafe": 1,
+      "rgb(185692/8%)": 4,
+      "rgb(15143191/55%)": 1,
+      "rgb(185692/42%)": 1,
+      "rgb(148163184/22%)": 1,
+      "rgb(148163184/45%)": 1,
+      "rgb(2623/45%)": 2,
+      "rgb(148163184/18%)": 16,
+      "rgb(152342/8%)": 2,
+      "rgb(14165233/12%)": 1,
+      "rgb(3419794/10%)": 1,
+      "rgb(152342/28%)": 1,
+      "rgb(14116144/34%)": 1,
+      "rgb(148163184/35%)": 2,
+      "rgb(152342/35%)": 5,
+      "rgb(59130246/65%)": 1,
+      "rgb(132138/88%)": 2,
+      "rgb(2203838/0%)": 2,
+      "rgb(255255255/96%)": 1,
+      "rgb(15143191/16%)": 1,
+      "rgba(13,21,38,0.78)": 1,
+      "rgba(148,163,184,0.18)": 1,
+      "rgb(132138/78%)": 5,
+      "rgb(2623/35%)": 3,
+      "rgb(304159/90%)": 1,
+      "rgb(148163184/30%)": 2,
+      "rgb(304159/70%)": 2,
+      "rgb(24515811/40%)": 1,
+      "rgb(1205315/85%)": 1,
+      "rgb(3799235/35%)": 1,
+      "rgb(3419794/16%)": 2,
+      "rgb(3419794/40%)": 1,
+      "rgb(132138/97%)": 1,
+      "rgb(59130246/22%)": 1,
+      "rgb(3419794/25%)": 1,
+      "rgb(74222128/0%)": 1,
+      "rgb(74222128/20%)": 1,
+      "rgb(148163184/15%)": 1,
+      "rgb(304159/50%)": 1,
+      "rgb(516585/60%)": 1,
+      "rgb(3799235/18%)": 1,
+      "rgb(2396868/20%)": 1,
+      "rgb(24515811/20%)": 1,
+      "rgb(56189248/18%)": 1,
+      "rgb(100116139/25%)": 1,
+      "rgb(3419794/20%)": 1,
+      "rgb(3799235/30%)": 2,
+      "rgb(516585/55%)": 1,
+      "rgb(255255255/7%)": 1,
+      "rgb(24515811/18%)": 1,
+      "rgb(132138/82%)": 2,
+      "rgb(148163184/14%)": 1,
+      "rgb(2623/50%)": 3,
+      "rgb(2623/55%)": 1,
+      "rgb(24515811/13%)": 1,
+      "rgb(24515811/35%)": 1,
+      "rgb(132138/60%)": 1,
+      "rgb(132138/85%)": 2,
+      "rgb(2210152/92%)": 1,
+      "rgb(74222128/40%)": 1,
+      "rgb(1272929/92%)": 1,
+      "rgb(248113113/40%)": 1,
+      "rgb(1272929/82%)": 1,
+      "rgb(248113113/45%)": 1,
+      "rgb(248113113/55%)": 1,
+      "rgb(248113113/18%)": 1,
+      "rgb(148163184/32%)": 1,
+      "rgba(13,27,42,.62)": 1,
+      "rgba(0,0,0,.35)": 1,
+      "rgba(13,27,42,0.62)": 1,
+      "rgba(0,0,0,0.35)": 2,
+      "rgba(255,255,255,0.08)": 2,
+      "rgba(255,255,255,0.16)": 1,
+      "rgba(0,0,0,0.4)": 1,
+      "rgba(0,0,0,0.3)": 1
     }
   }
 }

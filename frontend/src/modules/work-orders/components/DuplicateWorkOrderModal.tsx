@@ -1,5 +1,5 @@
 import type { CSSProperties, FormEvent } from "react";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { Alert, Button, Checkbox, Modal } from "../../../components/ui";
@@ -44,6 +44,13 @@ export function DuplicateWorkOrderModal({
   readonly onClose: () => void;
 }) {
   const navigate = useNavigate();
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [copyComments, setCopyComments] = useState(false);
   const [copyChecklist, setCopyChecklist] = useState(false);
   const [clientActionId] = useState(newClientActionId);
@@ -64,7 +71,7 @@ export function DuplicateWorkOrderModal({
 
     try {
       const created = await duplicateWorkOrder(context, workOrderId, { copyComments, copyChecklist, clientActionId, yardId: yard.yardId });
-      navigate(`/work-orders/${created.id}`);
+      if (mounted.current) navigate(`/work-orders/${created.id}`);
     } catch (err) {
       const yardRefusal = err instanceof ApiError ? workOrderYardRefusal(err.reason) : undefined;
       if (yardRefusal) {

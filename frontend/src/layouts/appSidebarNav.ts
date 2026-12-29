@@ -632,6 +632,9 @@ export function computeHiddenNavPaths(
     if (!visible.has(path)) hidden.add(path);
   }
   if (!canAccessTariffs({ items: menuItems, governedPaths })) hidden.add(TARIFAS.path);
+  if (permissions && !permissions.includes("cheques:read")) {
+    hidden.add(CHEQUES.path);
+  }
   if (permissions && !canAccessLeiloes(permissions, backendRoles)) {
     hidden.add(LEILOES.path);
   }

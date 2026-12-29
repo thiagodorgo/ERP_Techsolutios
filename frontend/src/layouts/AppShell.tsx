@@ -55,11 +55,13 @@ export function AppShell() {
     menu: { items: menu.items, governedPaths: menu.governedPaths, enabledModules: menu.enabledModules },
   }), [session?.user.backendRoles, permissions, menu.items, menu.governedPaths, menu.enabledModules]);
   const nav = useMemo(() => {
+    // A lista por papel só entra depois de ler o menu da sessão atual.
+    if (menu.loading) return [];
     // Ω-ACESSO — esconde "planned" + gating dinâmico por provisionamento (governedPaths não visíveis).
     // B-LEG-M06-01 01c-R — Leilões usa o predicado único alimentado pelos papéis técnicos da sessão.
     const hidden = computeHiddenNavPaths(menu.items, menu.governedPaths, permissions, session?.user?.backendRoles);
     return buildSidebarNav(session?.user?.roles ?? [], hidden, groupPanelOrganizations, [], reportSession);
-  }, [session?.user?.roles, session?.user?.backendRoles, menu.items, menu.governedPaths, permissions, groupPanelOrganizations, reportSession]);
+  }, [session?.user?.roles, session?.user?.backendRoles, menu.items, menu.governedPaths, menu.loading, permissions, groupPanelOrganizations, reportSession]);
 
   const notificationContext = useMemo(() => {
     if (!activeContext || !permissions.includes("notifications:read")) return null;

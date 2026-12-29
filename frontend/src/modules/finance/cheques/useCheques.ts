@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { createLatestRequestGate } from "../../../hooks/latestRequestGate";
 import { useFinanceApiContext } from "../accounts/useFinancialAccounts";
@@ -75,19 +75,24 @@ export function useCheques(filter: ChequeListFilter, page: { readonly offset: nu
   // G1 (voto j1 c1, CA-09): a recarga relê o recorte ATUAL na hora da chamada — a conclusão de uma gravação pode
   // acontecer depois de o filtro já ter trocado, e o `refresh` capturado por um fechamento antigo (a recarga
   // pós-escrita da tela, `ChequesPage.afterWrite`) não pode reler o filtro anterior e sobrescrever a lista atual;
-  // a resposta atrasada de verdade segue barrada pelo `listGate`. O efeito de cada commit grava a ref e relê.
-  const keyRef = useRef(key);
+  // a resposta atrasada de verdade segue barrada pelo `listGate`. Ao abrir o calendário, o mesmo callback
+  // também precisa usar o estado atual de habilitação, antes que o novo efeito dispare a leitura.
+  const query = useRef({ key, enabled: options.enabled });
+  useLayoutEffect(() => {
+    query.current = { key, enabled: options.enabled };
+  }, [key, options.enabled]);
 
   const refresh = useCallback(
     async (background = false) => {
-      if (!ready || !options.enabled) {
+      const { enabled, key: currentKey } = query.current;
+      if (!ready || !enabled) {
         listGate.invalidate();
         setLoading(false);
         return;
       }
       const ticket = listGate.begin();
       if (!background) setLoading(true);
-      const { filter: f, page: p } = JSON.parse(keyRef.current) as { filter: ChequeListFilter; page: { offset: number; limit: number } };
+      const { filter: f, page: p } = JSON.parse(currentKey) as { filter: ChequeListFilter; page: { offset: number; limit: number } };
       let next: Loaded | null = null;
       let failedWith: ChequesData | null = null;
       if (f.status === "pending") {
@@ -125,13 +130,12 @@ export function useCheques(filter: ChequeListFilter, page: { readonly offset: nu
       }
       setLoading(false);
     },
-    [context, listGate, ready, options.enabled],
+    [context, listGate, ready],
   );
 
   useEffect(() => {
-    keyRef.current = key;
     void refresh();
-  }, [key, refresh]);
+  }, [key, options.enabled, refresh]);
 
   const replaceItem = useCallback((cheque: Cheque) => {
     setData((current) => ({ ...current, items: current.items.map((item) => (item.id === cheque.id ? cheque : item)) }));
