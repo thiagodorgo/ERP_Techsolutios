@@ -31,7 +31,11 @@ export class PrismaAdditionalServiceRepository implements AdditionalServiceRepos
         WHERE code = ${input.code} AND active = TRUE
         FOR SHARE
       `;
-      if (!item) return { kind: "unavailable" };
+      if (!item) {
+        // A oferta pode ter sido desativada depois de outro pedido confirmar a mesma chave.
+        const winner = await tx.additionalServiceRequest.findUnique({ where });
+        return winner ? requestResult(winner, input.code, "replayed") : { kind: "unavailable" };
+      }
 
       const [created] = await tx.$queryRaw<RequestSnapshotRow[]>`
         INSERT INTO additional_service_requests (tenant_id, requested_by, client_action_id, code, label, unit_price)

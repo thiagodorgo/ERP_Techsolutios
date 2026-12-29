@@ -126,12 +126,31 @@ test("T-08F-02 · PostgreSQL preserva a cotação, resolve a corrida e reverte o
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     }
 
-    await service.update(code, { unitPrice: "0.00", active: false });
+    const lateReplay = { code, client_action_id: "db-replay-after-deactivation" };
+    let confirmedBeforeDeactivation: Awaited<ReturnType<AdditionalServiceService["createRequest"]>> | undefined;
+    const delayedClient = prisma.$extends({
+      query: {
+        additionalServiceRequest: {
+          async findUnique({ args, query }) {
+            const existing = await query(args);
+            if (!existing && !confirmedBeforeDeactivation) {
+              confirmedBeforeDeactivation = await service.createRequest(actor, lateReplay);
+              await service.update(code, { unitPrice: "0.00", active: false });
+            }
+            return existing;
+          },
+        },
+      },
+    });
+    const delayedService = new AdditionalServiceService(new PrismaAdditionalServiceRepository(prisma, delayedClient as unknown as PrismaClient));
+    const replayedAfterDeactivation = await delayedService.createRequest(actor, lateReplay);
+    assert.equal(confirmedBeforeDeactivation?.kind, "created");
+    assert.deepEqual(replayedAfterDeactivation, { kind: "replayed", request: confirmedBeforeDeactivation?.request });
     assert.deepEqual(await service.createRequest(actor, action), { kind: "replayed", request: created });
     await assert.rejects(service.createRequest(actor, { ...action, code: otherCode }), { statusCode: 409 });
 
     const rows = await readRequests();
-    assert.equal(rows.length, 2);
+    assert.equal(rows.length, 3);
     const unchanged = rows.find((row) => row.client_action_id === action.client_action_id);
     assert.equal(unchanged?.id, created.id);
     assert.equal(unchanged?.unit_price.toFixed(2), "9876543210.19");
