@@ -64,6 +64,9 @@ const SETTLEMENT_ID = "6f1c2a4e-8b7d-4e21-9c3a-1d2e3f4a5b6c";
 const FOREIGN_ID = "9a8b7c6d-5e4f-4321-8abc-def012345678";
 const SETTLE = ["impound:read", "charging:settle", "screen:impound_settlement"];
 const FINANCE = [
+  "screen:finance.accounts",
+  "screen:finance.statement",
+  "screen:finance.reconciliation",
   "financial_entries:read",
   "financial_entries:create",
   "financial_entries:update",

@@ -2,6 +2,7 @@ import type { NextFunction, Request, Response } from "express";
 
 import { recordRequestAuditBestEffort } from "../audit/audit-request-context.js";
 import { resolvePermissionsForRoles, type Permission, type Role } from "../permissions/catalog.js";
+import { FINANCE_SUBSCREEN_READ } from "../permissions/legacy-access.catalog.js";
 import type { AuthenticatedActor } from "../types/core-saas.types.js";
 import {
   SCREEN_ACCESS_CATALOG,
@@ -51,14 +52,22 @@ export function requireAnyPermission(permissions: readonly Permission[]) {
       return;
     }
 
-    // B-GRV-TELA-OPERACAO-PATIO (F1) — a tela só é conferida DEPOIS da permissão, e só para quem tem perfil do sistema
-    // antigo. O caminho informado pelo navegador (`X-Screen-Path`) não entra na decisão: basta ter uma das telas ligadas.
+    const routeTemplate = request.route?.path === undefined ? undefined : String(request.route.path);
+    const operationPath = `${request.baseUrl}${routeTemplate ?? request.path}`;
+    const operationScreens = screensForOperation(request.method, operationPath, {
+      routeTemplate: routeTemplate !== undefined,
+    });
+
+    // M04-07a: a tela de operações exclusivas segue a concessão efetiva de todos os perfis.
+    const financeScreen = operationScreens.find(({ permission }) => Object.hasOwn(FINANCE_SUBSCREEN_READ, permission));
+    if (financeScreen && !tenantContext.permissions.some((permission) => permission === financeScreen.permission)) {
+      await recordPermissionDenied(request, permissions, "screen_permission_required", [financeScreen.id]);
+      sendForbidden(response, "screen_permission_required", "A classified screen permission is required for this operation.");
+      return;
+    }
+
+    // B-GRV-TELA-OPERACAO-PATIO (F1) — as demais telas vinculadas seguem a regra dos perfis antigos.
     if (tenantContext.roles.some(isLegacyRole)) {
-      const routeTemplate = request.route?.path === undefined ? undefined : String(request.route.path);
-      const operationPath = `${request.baseUrl}${routeTemplate ?? request.path}`;
-      const operationScreens = screensForOperation(request.method, operationPath, {
-        routeTemplate: routeTemplate !== undefined,
-      });
       // Telas que respondem sozinhas: a que foi negada sai da conta e decide a que sobrou. Sem nenhuma, 403.
       const decidingScreens = screensAnswerAlone(request.method, operationPath)
         ? operationScreens.filter((screen) => !readDeniedPermissions(tenantContext).some((key) => key === screen.permission))

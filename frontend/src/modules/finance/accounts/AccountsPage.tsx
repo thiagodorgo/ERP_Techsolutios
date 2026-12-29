@@ -289,7 +289,7 @@ function AccountStatus({ active }: { readonly active: boolean }) {
 
 /** A lista não traz agência nem número: o detalhe lê a conta inteira ao abrir, e é dela que a edição parte. */
 function AccountDetail({ row, onEdit, onDeactivated }: { readonly row: Row; readonly onEdit: (account: FinancialAccount) => void; readonly onDeactivated: () => void }) {
-  const { can } = usePermissions();
+  const { can, permissions } = usePermissions();
   const { context } = useFinanceApiContext();
   const { account, balance } = row;
   const detail = useServerRead(account.id, () => readFinancialAccount(context, account.id));
@@ -346,7 +346,7 @@ function AccountDetail({ row, onEdit, onDeactivated }: { readonly row: Row; read
         </div>
       ) : null}
       <div className="pat-ab-detail-actions">
-        {can("financial_entries:read") ? (
+        {permissions.includes("financial_entries:read") && permissions.includes("screen:finance.statement") ? (
           <Link className="pat-btn pat-btn--primary" to={`/finance?aba=extrato&conta=${encodeURIComponent(account.id)}`}>
             Ver extrato
           </Link>

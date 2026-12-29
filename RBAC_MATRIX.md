@@ -370,3 +370,16 @@ A política de despesa é lida com `expense_policy:read`. Criar e editar uma ver
 ## Edital mensal de notificações (B-LEG-M05-07)
 
 A prévia mensal exige `impound:notice_edict`, concedida a `tenant_admin` e `manager`. A lista e a impressão anteriores do edital (`/reports/notification-edicts` e `/print`) exigem a mesma permissão, além de `reports:read` (e `reports:export` na impressão): o Financeiro não as abre. A tela usa também `screen:reports.noticeEdict`, concedida aos mesmos dois perfis e bloqueada para super_admin e platform_admin; sozinha não abre dado. O portal de autoridade usa sessão ativa e escopo de unidade próprio.
+
+### B-LEG-M04-07a — Telas financeiras
+
+Cada tela exige sua chave de tela e a leitura existente. A concessão inicial aos perfis de sistema segue esta tabela.
+
+| Tela | Chave de tela | Leitura | Perfis |
+|---|---|---|---|
+| Contas | `screen:finance.accounts` | `financial_accounts:read` | super_admin, tenant_admin, manager, viewer, finance, auditor, legacy_unit_manager, legacy_unit_authority_manager, legacy_finance |
+| Extrato | `screen:finance.statement` | `financial_entries:read` | super_admin, tenant_admin, manager, viewer, finance, auditor, legacy_finance |
+| Conciliação | `screen:finance.reconciliation` | `financial_entries:read` | super_admin, tenant_admin, manager, viewer, finance, auditor, legacy_finance |
+| Arquivo financeiro | `screen:finance.archive` | `legacy_archive:read` + `legacy_archive:read_yard` + `legacy_archive:read_financial` | super_admin, tenant_admin, manager, finance, auditor |
+
+O pseudo-papel `platform_admin` segue as leituras no catálogo e continua sem linha provisionada no banco. A alteração de conciliação continua exigindo `financial_entries:update`. Classificações e Remoções exigem também suas chaves de tela no menu e na rota web e preservam as APIs de leitura compartilhadas.

@@ -11,7 +11,7 @@ const { archiveValueText, FINANCIAL_ARCHIVE_SOURCES } = await import("../src/mod
 const { LEGACY_ARCHIVE_PAYLOAD_SCHEMAS } = await import("../../src/modules/legacy-archive/legacy-archive.types");
 const { FINANCIAL_LEGACY_SOURCES } = await import("../../src/modules/legacy-archive/legacy-archive.validators");
 
-const PERMISSIONS = [...FINANCE, "legacy_archive:read", "legacy_archive:read_yard", "legacy_archive:read_financial"];
+const PERMISSIONS = [...FINANCE, "screen:finance.archive", "legacy_archive:read", "legacy_archive:read_yard", "legacy_archive:read_financial"];
 const URL_ARQUIVO = "/finance?aba=arquivo";
 const record = (n: number, sourceTable: string, payload: Record<string, unknown>, over: Record<string, unknown> = {}) => ({ id: uuid(n), sourceTable, recordClass: "historical", periodState: "historical", businessDate: "2025-03-09T00:00:00.000Z", payloadSchemaVersion: "x", payload, importedAt: "2026-12-01T15:00:00.000Z", deletedInSource: false, ...over });
 const ONLINE = record(1, "conta_corrente", {
@@ -75,7 +75,7 @@ test("07g período e páginas vão ao servidor, e o filtro volta à primeira pá
 });
 
 test("07g sem uma das três permissões a tela não consulta, e a recusa e a falha não viram lista vazia", async () => {
-  for (const missing of ["legacy_archive:read", "legacy_archive:read_yard", "legacy_archive:read_financial"]) {
+  for (const missing of ["screen:finance.archive", "legacy_archive:read", "legacy_archive:read_yard", "legacy_archive:read_financial"]) {
     const { container, unmount } = await mount(FinanceiroPage, { url: URL_ARQUIVO, permissions: PERMISSIONS.filter((item) => item !== missing), respond: server });
     assert.match(plain(container), /Acesso não permitido/, missing);
     assert.equal(calls.filter((call) => call.path.startsWith("/legacy-archive")).length, 0, missing);

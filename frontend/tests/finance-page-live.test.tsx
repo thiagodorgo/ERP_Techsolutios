@@ -336,7 +336,9 @@ after(() => {
 // =============================== Dados (os bytes do backend 12a) ===============================
 
 const TENANT_ID = "org-financeiro";
+const FINANCE_SCREENS = ["screen:finance.accounts", "screen:finance.statement", "screen:finance.reconciliation"];
 const FINANCE = [
+  ...FINANCE_SCREENS,
   "financial_entries:read",
   "financial_entries:create",
   "financial_entries:update",
@@ -351,7 +353,7 @@ const FINANCE = [
   "cheques:update",
 ];
 const ADMIN = [...FINANCE, "financial_entries:unreconcile", "cheques:unlink_title", "tenant_settings:update"];
-const MANAGER = ["financial_entries:read", "financial_titles:read", "financial_accounts:read", "cheques:read"];
+const MANAGER = [...FINANCE_SCREENS, "financial_entries:read", "financial_titles:read", "financial_accounts:read", "cheques:read"];
 
 const TODAY = new Date();
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -1523,7 +1525,7 @@ test("R6: rede caiu e a releitura mostra o pagamento → 'já está registrada';
 
 // =============================== R9 · gate por permissão, não por papel ===============================
 
-const READS = ["financial_titles:read", "financial_entries:read", "financial_accounts:read"];
+const READS = [...FINANCE_SCREENS, "financial_titles:read", "financial_entries:read", "financial_accounts:read"];
 
 test("R9: 'Registrar recebimento' segue financial_entries:create (não financial_titles:update)", async () => {
   const comBaixa = await mount({ permissions: [...READS, "financial_entries:create"], role: "Sintético" });
@@ -1564,7 +1566,7 @@ test("R9: 'Conciliar' segue financial_entries:update (não financial_titles:upda
 // =============================== R10 · contas sem leitura ===============================
 
 test("R10: aba 'Contas e extrato' sem financial_accounts:read mostra acesso não permitido, nunca 'Cadastre a primeira conta'", async () => {
-  const { container, unmount } = await mount({ permissions: ["financial_entries:read", "financial_titles:read"], role: "Sintético", url: "/finance?aba=ext" });
+  const { container, unmount } = await mount({ permissions: [...FINANCE_SCREENS, "financial_entries:read", "financial_titles:read"], role: "Sintético", url: "/finance?aba=ext" });
   try {
     const body = text(pageRoot(container)!);
     assert.match(body, /Acesso não permitido/);
@@ -2087,7 +2089,7 @@ test("F16 acesso não permitido: Técnico de Campo cai no guarda da rota; sem le
   } finally {
     await tecnico.unmount();
   }
-  const semTitulos = await mount({ permissions: ["financial_entries:read", "financial_accounts:read"], role: "Auditor" });
+  const semTitulos = await mount({ permissions: [...FINANCE_SCREENS, "financial_entries:read", "financial_accounts:read"], role: "Auditor" });
   try {
     const panel = all(semTitulos.container, (el) => el.getAttribute("data-state") === "forbidden")[0];
     assert.ok(panel, "painel de acesso não permitido na aba de títulos");

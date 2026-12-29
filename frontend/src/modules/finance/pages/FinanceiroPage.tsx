@@ -15,7 +15,7 @@ import { getFinancialAccountBalance } from "../accounts/financial-accounts.servi
 import type { FinancialAccountBalance } from "../accounts/financial-accounts.types";
 import { useFinancialAccounts } from "../accounts/useFinancialAccounts";
 import { useFinancialSummary } from "../dashboard/useFinancialSummary";
-import { FINANCE_TITLE_SCREENS, hasFinanceTitleScreen } from "../screen-access";
+import { canOpenFinanceSubscreen, FINANCE_SUBSCREENS, FINANCE_TITLE_SCREENS, hasFinanceTitleScreen } from "../screen-access";
 import { useFinancialCategories } from "../classifications/useFinancialCategories";
 import { BaixaForm } from "../entries/components/BaixaForm";
 import { ConciliarForm } from "../entries/components/ConciliarForm";
@@ -25,7 +25,7 @@ import { financeErrorMessage, financeErrorReason } from "../entries/finance-erro
 import type { EntriesAggregateQuery, FinancialEntry } from "../entries/financial-entries.types";
 import { useEntriesAggregate } from "../entries/useEntriesAggregate";
 import { FinancialArchivePage } from "../financial-archive/FinancialArchivePage";
-import { FINANCIAL_ARCHIVE_PERMISSIONS } from "../financial-archive/financial-archive.service";
+
 import { ProjectedCashFlowPage } from "../projected-cash-flow/ProjectedCashFlowPage";
 import { PROJECTED_CASH_FLOW_PERMISSIONS } from "../projected-cash-flow/projected-cash-flow.service";
 import { formatMoneyInput, parseMoneyInput, reconcilePayloadFor, useFinanceActions } from "../entries/useFinanceActions";
@@ -74,10 +74,15 @@ function undoFailure(entryId: string, action: "reverse" | "delete", error: unkno
 /** `?aba=sem-patio` é uma tela própria (B-SEG-FINANCEIRO-CARIMBO F2): não carrega o resumo, as contas nem as listas daqui. */
 export function FinanceiroPage() {
   const { search } = useLocation();
+  const { permissions } = usePermissions();
   if (isYardStampsSearch(search)) return <YardStampsPage />;
   const settlements = settlementViewOf(search);
   if (settlements) return <SettlementsPage view={settlements} />;
   const tab = new URLSearchParams(search).get("aba");
+  const screen = Object.entries(FINANCE_SUBSCREENS).find(([, entry]) => entry.tab === tab || (entry.tab === "extrato" && tab === "ext"));
+  if (screen && !canOpenFinanceSubscreen(permissions, screen[0] as keyof typeof FINANCE_SUBSCREENS)) {
+    return <Alert tone="warning" title="Acesso não permitido">Seu perfil não inclui esta tela do Financeiro.</Alert>;
+  }
   if (tab === "contas") return <AccountsPage />;
   if (tab === "extrato") return <AccountStatementPage />;
   if (tab === "arquivo") return <FinancialArchivePage />;
@@ -113,7 +118,7 @@ function FinanceiroTabs() {
     readPayables,
     pay: can("financial_entries:create"),
     createEntry: can("financial_entries:create"),
-    reconcile: can("financial_entries:update"),
+    reconcile: canOpenFinanceSubscreen(permissions, "reconciliation") && can("financial_entries:update"),
     createAccount: can("financial_accounts:create"),
     unlinkCheque: can("cheques:unlink_title"),
     // E2/R5: cancelar o cheque já desvinculado — o gate exato da rota POST /cheques/:id/cancel.
@@ -126,10 +131,12 @@ function FinanceiroTabs() {
     deleteTitle: can("financial_titles:delete"),
   };
 
-  const appearance = preferredAppearance;
+  const readStatement = canOpenFinanceSubscreen(permissions, "statement");
+  const readReconciliation = canOpenFinanceSubscreen(permissions, "reconciliation");
+  const appearance = readStatement && readReconciliation ? preferredAppearance : "A";
   const summaryAllowed = access.readEntries && (!legacy || can("screen:finance.dashboard"));
   const summary = useFinancialSummary(summaryAllowed);
-  const canOpenStatement = canOpenFinanceStatement(appearance, access);
+  const canOpenStatement = readStatement && canOpenFinanceStatement(appearance, access);
   const accounts = useFinancialAccounts({
     enabled: access.readAccounts,
     focusAccountId: appearance === "B" && canOpenStatement ? state.accountId : null,
@@ -197,7 +204,7 @@ function FinanceiroTabs() {
     focusId: focusEntryId,
   });
   const entryFocus = !entries.loading && focusEntryId && entries.focus?.id === focusEntryId ? entries.focus : null;
-  const { policy, refresh: refreshPolicy } = useReconciliationPolicy({ enabled: access.readEntries });
+  const { policy, refresh: refreshPolicy } = useReconciliationPolicy({ enabled: readReconciliation });
 
   useEffect(() => {
     if (appearance !== "B" || accounts.loading || !effectiveAccountId || state.accountId) return;
@@ -482,9 +489,9 @@ function FinanceiroTabs() {
   const shortcutLinks: FinanceShortcutLink[] = [
     ...(access.readEntries && canReadTitle("receivable") ? [{ to: "/finance?aba=recebidos", label: "Recebidos" }] : []),
     ...(access.readEntries && canReadTitle("payable") ? [{ to: "/finance?aba=pagos", label: "Pagos" }] : []),
-    ...(access.readAccounts ? [{ to: "/finance?aba=contas", label: "Contas" }] : []),
+    ...(canOpenFinanceSubscreen(permissions, "accounts") ? [{ to: "/finance?aba=contas", label: "Contas" }] : []),
     ...(PROJECTED_CASH_FLOW_PERMISSIONS.every((permission) => can(permission)) ? [{ to: "/finance?aba=projecao", label: "Fluxo projetado" }] : []),
-    ...(FINANCIAL_ARCHIVE_PERMISSIONS.every((permission) => can(permission)) ? [{ to: "/finance?aba=arquivo", label: "Financeiro antigo" }] : []),
+    ...(canOpenFinanceSubscreen(permissions, "archive") ? [{ to: "/finance?aba=arquivo", label: "Financeiro antigo" }] : []),
   ];
   const model: FinanceiroViewModel = {
     shortcuts: <FinanceiroAtalhos board={cashBoard} onCash={openCash} links={shortcutLinks} onNewPayable={canCreatePayable && access.readAccounts ? () => setNewPayableOpen(true) : undefined} onBatch={canOpenSettlementBatch ? () => setBatchOpen(true) : undefined} />,
@@ -565,8 +572,8 @@ function FinanceiroTabs() {
         </div>
       ) : null}
       {access.readTitles && !access.readEntries ? (
-        <FinanceiroViewA {...model} titleAppearance={appearance} />
-      ) : appearance === "B" ? <FinanceiroViewB {...model} /> : appearance === "C" ? <FinanceiroViewC {...model} /> : <FinanceiroViewA {...model} />}
+        <FinanceiroViewA {...model} readStatement={readStatement} readReconciliation={readReconciliation} />
+      ) : appearance === "B" ? <FinanceiroViewB {...model} /> : appearance === "C" ? <FinanceiroViewC {...model} /> : <FinanceiroViewA {...model} readStatement={readStatement} readReconciliation={readReconciliation} />}
 
       {batchOpen ? (
         <BaixaAgrupadaModal

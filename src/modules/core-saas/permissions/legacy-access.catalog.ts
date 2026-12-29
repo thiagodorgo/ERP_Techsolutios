@@ -84,6 +84,7 @@ const TENANT_SCREEN_PERMISSION_KEYS: readonly `screen:${string}`[] = [
   "screen:fleet.statement",
   "screen:inventory.items",
   "screen:finance.commissions",
+
   "screen:finance.receivables",
   "screen:finance.payables",
   "screen:tenant.usersWeb",
@@ -119,6 +120,14 @@ export const FLEET_SCREEN_PERMISSION_KEYS = [
   "screen:fleet.statement",
   "screen:fleet.statementDetail",
 ] as const;
+
+// M04-07a: a tela acompanha a leitura existente do perfil.
+export const FINANCE_SUBSCREEN_READ = {
+  "screen:finance.accounts": ["financial_accounts:read"],
+  "screen:finance.statement": ["financial_entries:read"],
+  "screen:finance.reconciliation": ["financial_entries:read"],
+  "screen:finance.archive": ["legacy_archive:read", "legacy_archive:read_yard", "legacy_archive:read_financial"],
+} as const;
 
 export const LEGACY_ACCESS_PERMISSION_KEYS = [
   "auction:integration_manage",

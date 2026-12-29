@@ -26,7 +26,7 @@ after(async () => { if (h) await desmontarSessaoReal(h); });
 
 const gate = ["charging:settle", "screen:impound_settlement"];
 const cashier = [...gate, "charging:cash_out"];
-const manager = [...cashier, "screen:patios.cash", "charging:cash_out_approve", "financial_entries:read", "financial_entries:update",
+const manager = [...cashier, "screen:patios.cash", "charging:cash_out_approve", "financial_entries:read", "financial_entries:update", "screen:finance.reconciliation",
   "financial_entries:reverse", "financial_entries:unreconcile", "reports:read", "reports:money:read", "financial_period:close"];
 
 async function fixture(opening = 100) {

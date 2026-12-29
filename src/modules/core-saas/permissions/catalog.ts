@@ -1,5 +1,6 @@
 import {
   FLEET_SCREEN_PERMISSION_KEYS,
+  FINANCE_SUBSCREEN_READ,
   LEGACY_ACCESS_PERMISSION_KEYS,
   LEGACY_ACCESS_ROLE_KEYS,
   LEGACY_ACCESS_ROLE_PERMISSIONS,
@@ -15,6 +16,7 @@ const SCREEN_REPORTS_BILLING = "screen:reports.billing" as const;
 const SCREEN_REPORTS_NOTICE_EDICT = "screen:reports.noticeEdict" as const;
 
 export const PERMISSION_CATALOG = [
+  ...(Object.keys(FINANCE_SUBSCREEN_READ) as (keyof typeof FINANCE_SUBSCREEN_READ)[]),
   // SUPERADA por D-COBRANCA-ASSINATURA-FRANQUIA; órfãs até limpeza, sem apagar a tabela permissions.
   "platform:cloud-charge-rules:read",
   "platform:cloud-charge-rules:write",
@@ -1064,9 +1066,12 @@ export type AdminExplicitGrant = {
   decisionRef: string;
 };
 
-const ADMIN_GRANT_REF_REGEX = /^(?:B-PROVEDORES-POR-PATIO-P3|decisoes-dono\.md:(1186|1206|1212|1216|1217|1393|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631|2834|2916|2996|3429))$/;
+const ADMIN_GRANT_REF_REGEX = /^(?:B-PROVEDORES-POR-PATIO-P3|B-LEG-M04-07a|decisoes-dono\.md:(1186|1206|1212|1216|1217|1393|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631|2834|2916|2996|3429))$/;
 
 export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
+  ...Object.keys(FINANCE_SUBSCREEN_READ).map((permission) => ({
+    permission, roles: ALL_ADMIN_ROLES, decisionRef: "B-LEG-M04-07a",
+  })),
   { permission: "impound:notice_edict", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2996" },
   { permission: "provider_connections:read", roles: ALL_ADMIN_ROLES, decisionRef: "B-PROVEDORES-POR-PATIO-P3" },
   { permission: "provider_connections:manage", roles: ALL_ADMIN_ROLES, decisionRef: "B-PROVEDORES-POR-PATIO-P3" },
@@ -1208,7 +1213,7 @@ export const ADMIN_ROLE_PERMISSIONS_UNGATED = {
   ),
 } as const;
 
-export const ROLE_PERMISSIONS = {
+const BASE_ROLE_PERMISSIONS = {
   super_admin: ADMIN_ROLE_PERMISSIONS_UNGATED.super_admin.filter((permission) => isAdminPermissionAllowedForRole("super_admin", permission)),
   tenant_admin: ADMIN_ROLE_PERMISSIONS_UNGATED.tenant_admin.filter((permission) => isAdminPermissionAllowedForRole("tenant_admin", permission)),
   manager: [
@@ -2081,6 +2086,14 @@ export const ROLE_PERMISSIONS = {
   ...legacyAccessRolePermissions,
   organization_view: [], // B-USERS-CONCESSAO:sem-chave
 } as const satisfies Record<Role, readonly Permission[]>;
+
+// Mantém a concessão da tela igual à leitura efetiva do papel, inclusive para o provisionador.
+export const ROLE_PERMISSIONS = Object.fromEntries(DEFAULT_ROLES.map((role) => {
+  const permissions: readonly Permission[] = BASE_ROLE_PERMISSIONS[role];
+  const screens = (Object.keys(FINANCE_SUBSCREEN_READ) as (keyof typeof FINANCE_SUBSCREEN_READ)[])
+    .filter((screen) => FINANCE_SUBSCREEN_READ[screen].every((read) => permissions.includes(read)));
+  return [role, [...new Set([...permissions.filter((key) => !Object.hasOwn(FINANCE_SUBSCREEN_READ, key)), ...screens])]];
+})) as Record<Role, readonly Permission[]>;
 
 // B-SAN3-04a (item 15, P-RBAC-CHECKLIST-DRIFT) — REVOGAÇÕES DELIBERADAS, NOMEADAS. `scripts/provision-rbac.ts` é
 // aditivo e nunca remove concessão (revogar às cegas em deploy derrubaria acesso concedido de propósito). Tirar uma

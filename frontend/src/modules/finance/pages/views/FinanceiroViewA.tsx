@@ -220,7 +220,9 @@ function Block({ label, count, unavailableLabel = "contagem indisponível", pres
   );
 }
 
-export function FinanceiroViewA({ titleAppearance = "A", ...model }: FinanceiroViewModel & { titleAppearance?: "A" | "B" | "C" }) {
+export function FinanceiroViewA({
+  readStatement = true, readReconciliation = true, ...model
+}: FinanceiroViewModel & { readStatement?: boolean; readReconciliation?: boolean }) {
   const { state, onState, summary, access } = model;
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [titleSearch, setTitleSearch] = useState("");
@@ -266,7 +268,7 @@ export function FinanceiroViewA({ titleAppearance = "A", ...model }: FinanceiroV
 
   if (model.failed) {
     return (
-      <div data-aparencia={titleAppearance} className={titleAppearance === "A" ? undefined : "financeiro-" + titleAppearance.toLowerCase()} style={{ color: "#0F172A" }}>
+      <div data-aparencia="A" style={{ color: "#0F172A" }}>
         {header}
         <StatePanel
           tone="error"
@@ -310,7 +312,7 @@ export function FinanceiroViewA({ titleAppearance = "A", ...model }: FinanceiroV
             hint={cash.hint}
             tag={{ label: "agora", bg: "#F1F5F9", fg: "#475569" }}
             pressed={isPressed("ext", null)}
-            onClick={() => go({ tab: "ext", target: null, accountId: null })}
+            onClick={readStatement ? () => go({ tab: "ext", target: null, accountId: null }) : undefined}
             ariaLabel={`Saldo em caixa: ${cash.value}${cash.partial ? `, ${cash.hint}` : ""} — ver as contas e o extrato`}
           />
           <KpiStatCard
@@ -321,7 +323,7 @@ export function FinanceiroViewA({ titleAppearance = "A", ...model }: FinanceiroV
             label={`Entradas em ${mes}`}
             hint={previous ? `${monthName(previous.competencia)}: ${formatCompactBRL(previous.inflow)}` : "lançamentos do mês"}
             pressed={isPressed("ext", `mes:${competencia}:in`)}
-            onClick={() => go({ tab: "ext", target: competencia ? `mes:${competencia}:in` : null, accountId: null })}
+            onClick={readStatement ? () => go({ tab: "ext", target: competencia ? `mes:${competencia}:in` : null, accountId: null }) : undefined}
             ariaLabel={`Entradas em ${mes}: ${formatBRL(summary.settledThisMonth.inflow)} — ver as entradas do mês`}
           />
           <KpiStatCard
@@ -332,7 +334,7 @@ export function FinanceiroViewA({ titleAppearance = "A", ...model }: FinanceiroV
             label={`Saídas em ${mes}`}
             hint={previous ? `${monthName(previous.competencia)}: ${formatCompactBRL(previous.outflow)}` : "lançamentos do mês"}
             pressed={isPressed("ext", `mes:${competencia}:out`)}
-            onClick={() => go({ tab: "ext", target: competencia ? `mes:${competencia}:out` : null, accountId: null })}
+            onClick={readStatement ? () => go({ tab: "ext", target: competencia ? `mes:${competencia}:out` : null, accountId: null }) : undefined}
             ariaLabel={`Saídas em ${mes}: ${formatBRL(summary.settledThisMonth.outflow)} — ver as saídas do mês`}
           />
           {access.readReceivables ? (
@@ -371,7 +373,7 @@ export function FinanceiroViewA({ titleAppearance = "A", ...model }: FinanceiroV
             label="A conciliar"
             hint={pendingAgg && pendingCount !== null ? `${formatBRL(pendingAgg.items[0].inflow)} a entrar · ${formatBRL(pendingAgg.items[0].outflow)} a sair` : "o servidor não respondeu a contagem"}
             pressed={isPressed("conc", "conc:pendente")}
-            onClick={() => go({ tab: "conc", target: "conc:pendente", accountId: null })}
+            onClick={readReconciliation ? () => go({ tab: "conc", target: "conc:pendente", accountId: null }) : undefined}
             ariaLabel={`A conciliar: ${pendingCount === null ? "contagem indisponível" : plural(pendingCount, "lançamento", "lançamentos")} — ver a conciliação`}
           />
         </>
@@ -379,7 +381,7 @@ export function FinanceiroViewA({ titleAppearance = "A", ...model }: FinanceiroV
     </div>
   );
 
-  const faixa = model.summaryLoading ? null : (
+  const faixa = model.summaryLoading || !readStatement || !readReconciliation ? null : (
     <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.25fr) minmax(0, 1fr)", gap: 16, marginBottom: 16 }}>
       <div style={card}>
         <div style={cardTitle}>Entradas × saídas · 6 meses</div>
@@ -821,7 +823,7 @@ export function FinanceiroViewA({ titleAppearance = "A", ...model }: FinanceiroV
   }
 
   return (
-    <div data-aparencia={titleAppearance} className={titleAppearance === "A" ? undefined : "financeiro-" + titleAppearance.toLowerCase()} style={{ color: "#0F172A" }}>
+    <div data-aparencia="A" style={{ color: "#0F172A" }}>
       {header}
       {model.stale ? <StaleDataBanner lastUpdatedAt={model.lastUpdatedAt} onRetry={model.onRetry} /> : null}
       {access.readAccounts && accountsReady && activeAccounts.length === 0 && state.tab !== "ext" ? (
@@ -841,7 +843,7 @@ export function FinanceiroViewA({ titleAppearance = "A", ...model }: FinanceiroV
       <div className="pat-table">
         <div className="pat-table__topbar">
           <div className="pat-os-tabs" role="tablist" aria-label="Seções do Financeiro">
-            {tabs.filter((item) => item.id === "rec" ? (access.readReceivables ?? access.readTitles) : item.id === "pag" ? (access.readPayables ?? access.readTitles) : true).map((item) => (
+            {tabs.filter((item) => item.id === "rec" ? (access.readReceivables ?? access.readTitles) : item.id === "pag" ? (access.readPayables ?? access.readTitles) : item.id === "ext" ? readStatement : readReconciliation).map((item) => (
               <button
                 key={item.id}
                 type="button"

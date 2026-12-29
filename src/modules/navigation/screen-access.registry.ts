@@ -1,4 +1,4 @@
-import { FLEET_SCREEN_PERMISSION_KEYS } from "../core-saas/permissions/legacy-access.catalog.js";
+import { FINANCE_SUBSCREEN_READ, FLEET_SCREEN_PERMISSION_KEYS } from "../core-saas/permissions/legacy-access.catalog.js";
 import { normalizeModuleKeys } from "../platform/platform-modules.service.js";
 import { NAVIGATION_REGISTRY, YARD_CASH_SHARED_OPERATIONS } from "./navigation.registry.js";
 import type { NavigationItem } from "./navigation.types.js";
@@ -34,6 +34,14 @@ const NAVIGATION_SCREENS = flattenNavigation(NAVIGATION_REGISTRY).map((item) => 
 // Rotas reais que não são itens de menu (detalhes, criação e consoles deep-linkáveis).
 // O teste do catálogo compara esta lista com App.tsx e falha quando uma nova tela nasce sem classificação.
 const ROUTE_ONLY_SCREENS: readonly ScreenAccessEntry[] = [
+  screen("finance.accounts", "/finance?aba=contas", FINANCE_SUBSCREEN_READ["screen:finance.accounts"], [], ["finance"]),
+  screen("finance.statement", "/finance?aba=extrato", FINANCE_SUBSCREEN_READ["screen:finance.statement"], [
+    "GET /api/v1/financial-accounts/:financialAccountId/statement",
+  ], ["finance"]),
+  screen("finance.reconciliation", "/finance?aba=conc", FINANCE_SUBSCREEN_READ["screen:finance.reconciliation"], [
+    "PATCH /api/v1/financial-entries/:financialEntryId/reconcile",
+  ], ["finance"]),
+  screen("finance.archive", "/finance?aba=arquivo", FINANCE_SUBSCREEN_READ["screen:finance.archive"], [], ["finance"]),
   screen("platform.overview", "/platform/overview", ["platform:health:read"]),
   screen("platform.dashboard", "/platform/dashboard", ["platform:dashboard:read"]),
   screen("platform.tenants", "/platform/tenants", ["platform:tenants:read"], [
@@ -119,7 +127,7 @@ export const TENANT_SCREEN_PERMISSION_KEYS = SCREEN_ACCESS_CATALOG
 // derivada que estiver em deny), então `deny` continua vencendo. `allow` de tela jamais aparece aqui:
 // só o padrão é derivado — ação e módulo não são concedidos por este caminho.
 // EM-FROTAC-R6 (D-DONO-2112-PEDIDOS-COMPRA-ACESSO-NOMINAL; #921): tela de Frota só por concessão nominal auditada.
-const NOMINAL_ONLY_SCREEN_KEYS: ReadonlySet<string> = new Set<string>(FLEET_SCREEN_PERMISSION_KEYS);
+const NOMINAL_ONLY_SCREEN_KEYS: ReadonlySet<string> = new Set<string>([...FLEET_SCREEN_PERMISSION_KEYS, ...Object.keys(FINANCE_SUBSCREEN_READ)]);
 export function deriveScreenPermissions(
   permissions: readonly string[],
   activeModules: readonly string[] | undefined | null,
@@ -248,7 +256,8 @@ export function screenMatchesPath(screen: ScreenAccessEntry, path: string): bool
   const pathSegments = normalizePath(path).split("/").filter(Boolean);
   if (screen.path.startsWith("/finance?aba=")) {
     const tabs = new URLSearchParams(path.slice(path.indexOf("?") + 1)).getAll("aba");
-    if (tabs.length !== 1 || tabs[0] !== screen.path.split("=")[1]) return false;
+    const expected = screen.path.split("=")[1];
+    if (tabs.length !== 1 || (tabs[0] !== expected && !(expected === "extrato" && tabs[0] === "ext"))) return false;
   }
   return patternSegments.length === pathSegments.length && patternSegments.every(
     (segment, index) => segment.startsWith(":") || segment === pathSegments[index],

@@ -26,6 +26,7 @@ const connectionString = process.env.DATABASE_URL?.trim();
 const APP = buildApplicationName("b-j4-lote");
 const FULL = [
   "financial_entries:read",
+  "screen:finance.statement",
   "financial_entries:create",
   "financial_entries:update",
   "financial_entries:reverse",

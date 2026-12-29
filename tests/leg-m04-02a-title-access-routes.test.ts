@@ -434,3 +434,18 @@ async function closeServer(server: Server): Promise<void> {
     server.close((error) => (error ? reject(error) : resolve()));
   });
 }
+
+test("T-07A-02: API exclusiva do extrato exige ação e tela nos perfis Financeiro", async () => {
+  await withTitleApi(async ({ baseUrl, tenantA }) => {
+    const account = await seedMemoryTitleAccount(tenantA.id);
+    for (const role of ["finance", "legacy_finance"]) {
+      const read = (permissions: readonly Permission[]) => requestJson(
+        baseUrl, `/api/v1/financial-accounts/${account}/statement?from=2026-12-01&to=2026-12-31`,
+        { headers: permissionHeaders(tenantA, role, permissions) },
+      );
+      assert.equal((await read(["financial_entries:read"])).body.error.reason, "screen_permission_required");
+      assert.equal((await read(["screen:finance.statement"])).body.error.reason, "permission_required");
+      assert.equal((await read(["financial_entries:read", "screen:finance.statement"])).status, 200);
+    }
+  });
+});
