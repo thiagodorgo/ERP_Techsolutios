@@ -168,3 +168,43 @@ test("T-REC-01: recusa disposição ou pátio divergente, mapa incorreto por ori
   const withoutReference = { ...entry, humanReview: { auditRef: " ", confirmedRoleKeys: [] } };
   assert.throws(() => receipt(first, withEntry(withoutReference)), /^Error: legacy_receipt_review_ref_required$/);
 });
+
+test("T-2812-M11-2: cada revisão individual precisa de evidência própria nos dois ensaios", () => {
+  const reusedOnAnotherOrigin = (trial: LegacyUserReconciliationTrial) => ({
+    ...trial,
+    dispositions: trial.dispositions.map((entry, index) => index === 0
+      ? { ...entry, humanReview: trial.dispositions[1].humanReview }
+      : entry),
+  });
+  assert.throws(() => receipt(reusedOnAnotherOrigin(first), reusedOnAnotherOrigin(second)), {
+    message: "legacy_receipt_review_ref_reused",
+  });
+
+  const reusedInAnotherTrial = {
+    ...second,
+    dispositions: second.dispositions.map((entry, index) => index === 1
+      ? { ...entry, humanReview: first.dispositions[1].humanReview }
+      : entry),
+  };
+  assert.throws(() => receipt(first, reusedInAnotherTrial), {
+    message: "legacy_receipt_review_ref_reused",
+  });
+});
+
+test("T-2812-M11-2: revisão de conta retida não cobre o papel obrigatório do pátio", () => {
+  const retainReviewedAccount = (trial: LegacyUserReconciliationTrial) => ({
+    ...trial,
+    dispositions: trial.dispositions.map((entry, index) => index === 1
+      ? { ...entry, decision: {
+          ...entry.decision,
+          status: "blocked_historical" as const,
+          reason: "legacy_inactive",
+          nextAction: "request_reactivation_review",
+        } }
+      : entry),
+  });
+  const result = receipt(retainReviewedAccount(first), retainReviewedAccount(second));
+  assert.equal(result.counts.reviewed, 1);
+  assert.equal(result.counts.retained, 6);
+  assert.deepEqual(result.uncoveredRequiredRoles, requiredRoles);
+});

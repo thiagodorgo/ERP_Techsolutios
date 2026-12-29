@@ -50,7 +50,11 @@ function mapContract(input: LegacyProfileMapInput) {
   return { version: parsed.version, entries };
 }
 
-function projectDisposition({ unitId, yardId, decision, humanReview }: Disposition, mapVersion: string) {
+function projectDisposition(
+  { unitId, yardId, decision, humanReview }: Disposition,
+  mapVersion: string,
+  reviewRefs: Set<string>,
+) {
   if (!LEGACY_USER_RECONCILIATION_STATUSES.includes(decision.status)
     || !decision.reason.trim() || !decision.nextAction.trim()) {
     throw new Error("legacy_receipt_disposition_invalid");
@@ -58,8 +62,11 @@ function projectDisposition({ unitId, yardId, decision, humanReview }: Dispositi
   if (decision.permissionMappingVersion !== mapVersion) {
     throw new Error("legacy_receipt_disposition_map_mismatch");
   }
-  if (humanReview && !humanReview.auditRef.trim()) {
-    throw new Error("legacy_receipt_review_ref_required");
+  if (humanReview) {
+    const auditRef = humanReview.auditRef.trim();
+    if (!auditRef) throw new Error("legacy_receipt_review_ref_required");
+    if (reviewRefs.has(auditRef)) throw new Error("legacy_receipt_review_ref_reused");
+    reviewRefs.add(auditRef);
   }
   return {
     sourceKey: decision.sourceKey,
@@ -81,13 +88,14 @@ function indexTrial(
   trial: LegacyUserReconciliationTrial,
   expectedOrigins: ReadonlySet<string>,
   mapVersion: string,
+  reviewRefs: Set<string>,
 ) {
   const byOrigin = new Map<string, ReturnType<typeof projectDisposition>>();
   for (const disposition of trial.dispositions) {
     const { sourceKey } = disposition.decision;
     if (!expectedOrigins.has(sourceKey)) throw new Error("legacy_receipt_origin_unexpected");
     if (byOrigin.has(sourceKey)) throw new Error("legacy_receipt_origin_repeated");
-    byOrigin.set(sourceKey, projectDisposition(disposition, mapVersion));
+    byOrigin.set(sourceKey, projectDisposition(disposition, mapVersion, reviewRefs));
   }
   if (byOrigin.size !== expectedOrigins.size) throw new Error("legacy_receipt_origin_missing");
   return byOrigin;
@@ -123,8 +131,9 @@ export function buildLegacyUserReconciliationReceipt(input: {
     throw new Error("legacy_receipt_origin_manifest_invalid");
   }
 
-  const firstByOrigin = indexTrial(first, expectedOrigins, firstMap.version);
-  const secondByOrigin = indexTrial(second, expectedOrigins, secondMap.version);
+  const reviewRefs = new Set<string>();
+  const firstByOrigin = indexTrial(first, expectedOrigins, firstMap.version, reviewRefs);
+  const secondByOrigin = indexTrial(second, expectedOrigins, secondMap.version, reviewRefs);
   if (!isDeepStrictEqual(firstByOrigin, secondByOrigin)) {
     throw new Error("legacy_receipt_disposition_mismatch");
   }
@@ -132,7 +141,7 @@ export function buildLegacyUserReconciliationReceipt(input: {
   // As disposições e os totais coincidem nos dois ensaios.
   const dispositions = [...expectedOrigins].sort().map((key) => firstByOrigin.get(key)!);
   const awaitingInvitation = dispositions.filter(({ status }) => status === "awaiting_invitation").length;
-  const coveredRoles = new Set(dispositions.flatMap(({ unitId, yardId, confirmedRoleKeys }) =>
+  const coveredRoles = new Set(dispositions.filter(({ status }) => status === "awaiting_invitation").flatMap(({ unitId, yardId, confirmedRoleKeys }) =>
     confirmedRoleKeys.map((roleKey) => JSON.stringify([unitId, yardId, roleKey])),
   ));
 
