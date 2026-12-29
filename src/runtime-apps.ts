@@ -128,16 +128,30 @@ export function composeRuntimeApps(
   const legacyImportRun = env.CORE_SAAS_PERSISTENCE === "prisma" && deps.legacyImportRun && {
     ...deps.legacyImportRun,
     async resolveTarget() {
-      const [{ prisma }, { createPrismaLegacyImportRunTarget }] = await Promise.all([
+      const [{ prisma }, { createPrismaLegacyImportRunTarget }, { readApprovedCutoverLoad }] = await Promise.all([
         import("./database/prisma.js"),
         import("./modules/legacy-import/legacy-import-run-prisma.js"),
+        import("./modules/legacy-import/cutover-admission-prisma.js"),
       ]);
-      return createPrismaLegacyImportRunTarget(prisma);
+      return createPrismaLegacyImportRunTarget(prisma, readApprovedCutoverLoad);
     },
   };
+  // B-LEG-M14-11 · volta antes da abertura — serviço real composto só com persistência Prisma
+  // (fail-closed: sem Prisma o resolver fica ausente e a rota responde 503). A alçada de plataforma
+  // já é guardada pela rota (`platform:legacy-import:run` / `legacy_import:read`).
+  const resolveLegacyRollbackService = env.CORE_SAAS_PERSISTENCE === "prisma"
+    ? async () => {
+      const [{ prisma }, { createPrismaLegacyRollbackService }] = await Promise.all([
+        import("./database/prisma.js"),
+        import("./modules/legacy-import/rollback-prisma.repository.js"),
+      ]);
+      return createPrismaLegacyRollbackService(prisma);
+    }
+    : undefined;
   const app = createApp(coreSaasRuntime, {
     getAuthorityMobileAuthService,
     legacyImportRun: legacyImportRun || undefined,
+    resolveLegacyRollbackService,
   });
   const portalApp = createPortalApp({
     authorityMobileRouter: createAuthorityMobileRouter(
