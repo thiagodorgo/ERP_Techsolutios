@@ -565,3 +565,75 @@ test("esperas por autoridade, motorista, data e filial não contam como falta de
     assert.equal(result.callsHeldWithoutYard, 0, JSON.stringify(fields));
   }
 });
+
+for (const lockedYardActive of [true, false]) {
+  test(`J3-23/CA-27 Prisma · importação com pátio ${lockedYardActive ? "confirmado" : "recusado"} na gravação`, async () => {
+    const { PrismaLegacyImportRepository } = await import("../src/modules/legacy-import/legacy-import-prisma.repository.js");
+    const tenantId = randomUUID();
+    const unitId = randomUUID();
+    const yardId = randomUUID();
+    const credentialId = randomUUID();
+    let activeLink = false;
+    let credentialWrites = 0;
+    let issueWrites = 0;
+    const tx = {
+      $executeRaw: async () => 0,
+      $queryRaw: async (_sql: TemplateStringsArray, ...params: unknown[]) => {
+        assert.deepEqual(params, [tenantId, unitId]);
+        return lockedYardActive ? [{ id: yardId }] : [];
+      },
+      historicalRecord: {
+        findFirst: async () => null,
+        upsert: async () => ({ id: randomUUID() }),
+      },
+      legacyRecordMap: {
+        findFirst: async ({ where }: { where: { target_model: string } }) =>
+          where.target_model === "AuthorityUnit" ? { target_id: unitId } : null,
+        upsert: async () => ({}),
+      },
+      authorityUnit: {
+        findFirst: async ({ select }: { select: { id?: boolean } }) =>
+          select.id ? { id: unitId, name: "Unidade antiga" } : { default_yard: { id: yardId, active: true } },
+      },
+      authorityUnitYard: {
+        upsert: async ({ create }: { create: { tenant_id: string; unit_id: string; yard_id: string } }) => {
+          assert.deepEqual([create.tenant_id, create.unit_id, create.yard_id], [tenantId, unitId, yardId]);
+          activeLink = true;
+        },
+      },
+      authorityCredential: {
+        create: async ({ data }: { data: { authority_unit_id: string } }) => {
+          assert.equal(data.authority_unit_id, unitId);
+          assert.equal(activeLink, true, "o vínculo precisa estar ativo quando a credencial é gravada");
+          credentialWrites += 1;
+          return { id: credentialId };
+        },
+      },
+      legacyImportIssue: {
+        upsert: async ({ create }: { create: { issue_code: string } }) => {
+          assert.equal(create.issue_code, "ORPHAN_PARENT");
+          issueWrites += 1;
+        },
+      },
+    };
+    const client = {
+      $transaction: async (work: (executor: typeof tx) => Promise<unknown>) => work(tx),
+    } as unknown as import("@prisma/client").PrismaClient;
+    const result = await new PrismaLegacyImportRepository(client).projectM09Foundation(tenantId, {
+      sourceSystem: "legado-j3-23",
+      importBatchId: randomUUID(),
+      inventory: readInventory(),
+      autoridadeRows: [{
+        au_id: 8, au_descricao: "Agente sintético", au_uop: 5, au_apagado: "N",
+        au_empresa: null, au_registro: null, au_uf: null, au_delegacia: null, au_setor: null,
+        au_cidade: null, au_orgao: null, au_liberado: "N", au_lanca_foto: "N", au_cart_funcional: null, au_trv: null,
+      }],
+    });
+
+    assert.equal(result.archived, 1);
+    assert.equal(result.credentials, lockedYardActive ? 1 : 0);
+    assert.equal(credentialWrites, result.credentials);
+    assert.equal(issueWrites, lockedYardActive ? 0 : 1);
+    assert.equal(activeLink, lockedYardActive);
+  });
+}
