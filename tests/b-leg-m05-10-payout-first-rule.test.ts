@@ -121,7 +121,8 @@ test("T-D15SOC-API: rascunho por perfil exige percentual do patio ao publicar", 
     assert.equal(draft.status, 201, JSON.stringify(draft.body));
     assert.equal(draft.body.yardPercentage, null);
     const denied = await h.activate(h.ana, draft.body.id);
-    assert.deepEqual([denied.status, denied.body.error.reason], [422, "payout_yard_percentage_required"]);
+    assert.equal(denied.status, 422, JSON.stringify(denied.body));
+    assert.equal(denied.body.error.reason, "payout_yard_percentage_required");
     assert.equal(await h.active(), null);
     const published = await h.activate(h.ana, draft.body.id, { yardPercentage: "80" });
     assert.equal(published.status, 200, JSON.stringify(published.body));
