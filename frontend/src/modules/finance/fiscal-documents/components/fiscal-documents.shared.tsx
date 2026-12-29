@@ -10,7 +10,7 @@ import { StatePanel, StatePanelAction } from "../../../../components/patterns/St
 import { PeriodFields } from "../../yard-stamps/YardStampsFilters";
 import { FISCAL_SITUATION, LISTED_STATUSES, RECIPIENT_LABEL, formatBrl, formatCents, formatDateTime, formatDay, situationOf, type FiscalSituation } from "../fiscal-documents.labels";
 import type { FiscalDocument, FiscalDocumentDetail, FiscalDocumentDetailWithCapabilities, FiscalDocumentStatus, FiscalSort } from "../fiscal-documents.types";
-import { appliedPeriod, EMPTY_FISCAL_FILTER, FISCAL_SEARCH_MAX, fiscalPeriodProblem, type FiscalFilter } from "../fiscal-filter";
+import { appliedPeriod, EMPTY_FISCAL_FILTER, FISCAL_SEARCH_MAX, fiscalPeriodProblem, UUID, type FiscalFilter } from "../fiscal-filter";
 import { periodText } from "../fiscal-report";
 import type { useFiscalDaily } from "../useFiscalDaily";
 import type { FiscalDocumentsState } from "../useFiscalDocuments";
@@ -46,6 +46,7 @@ export type FiscalDocumentsViewModel = FiscalActionsHost & {
   readonly print: NfsePrint;
   /** O servidor só procura pelo nome para quem lê dado pessoal. */
   readonly searchesNames: boolean;
+  readonly canOpenProcess: boolean;
 };
 
 function plural(n: number, one: string, many: string): string {
@@ -381,11 +382,11 @@ export function FiscalDetail({ model, document, withProgress }: { readonly model
   const shownStatus = detail?.status ?? document.status;
   // F5 — os botões de ação só nascem com as `capabilities` do SERVIDOR, lidas do detalhe (sem o campo, nenhum aparece).
   const actionsDetail: FiscalDocumentDetailWithCapabilities | null = detail && detail.capabilities ? { ...detail, capabilities: detail.capabilities } : null;
-  const ficha = (
+  const ficha = model.canOpenProcess && UUID.test(document.processId) ? (
     <Link className="pat-btn" to={`/patios/processos/${encodeURIComponent(document.processId)}`}>
       Abrir a ficha do processo
     </Link>
-  );
+  ) : null;
   const actions = (
     <>
       <NfsePrintAction document={{ ...document, status: shownStatus }} print={model.print} />

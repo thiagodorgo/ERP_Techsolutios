@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
+import { canAccessExitQueue } from "../../../layouts/appSidebarNav";
 import { saoPauloDay } from "../../../lib/sao-paulo-day";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
@@ -71,7 +72,12 @@ function useOwnSearch(): { readonly search: string } {
 }
 
 function FiscalDocumentsContext({ processId, invalid, search }: { readonly processId: string | undefined; readonly invalid: boolean; readonly search: string }) {
-  const { can } = usePermissions();
+  const { can, permissions } = usePermissions();
+  const { session } = useAuth();
+  const canOpenProcess = canAccessExitQueue(permissions, session?.user.backendRoles, ["impound:read"], [
+    "screen:patios.processes",
+    "screen:patios.processDetail",
+  ]);
   const { appearance } = useScreenAppearance(FISCAL_DOCUMENTS_APPEARANCE_KEY);
   const canRead = canReadFiscalDocuments({ has: can });
 
@@ -198,6 +204,7 @@ function FiscalDocumentsContext({ processId, invalid, search }: { readonly proce
     daily,
     print,
     searchesNames: can("parties:read_personal"),
+    canOpenProcess,
   };
 
   return (

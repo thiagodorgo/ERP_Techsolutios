@@ -507,6 +507,21 @@ test("T-V3 perder o acesso com a tela aberta esconde as notas", async () => {
   }
 });
 
+test("T-V1h link para o processo exige a mesma permissão do dossiê", async () => {
+  docs = [doc("1")];
+  const view = await mount("", READ);
+  try {
+    const link = () => elements(view.container, (el) => el.localName === "a" && text(el) === "Abrir a ficha do processo")[0];
+    await click(rows(view.container)[0]);
+    assert.equal(link(), undefined);
+    await view.toPermissions([...READ, "impound:read"]);
+    await settle();
+    assert.equal(link()?.getAttribute("href"), `/patios/processos/${PROCESS}`);
+  } finally {
+    await view.unmount();
+  }
+});
+
 test("T-IMP1 Imprimir uma nota: só emitida ou cancelada, pelo id dela, conferida depois dos bytes", async () => {
   const status = { ok: "CONFIRMED", can: "CANCELLED", rej: "REJECTED", proc: "PROCESSING" } as const;
   docs = Object.entries(status).map(([id, value]) => doc(id, { status: value }));
