@@ -369,7 +369,7 @@ if (!databaseUrl) {
     // Corrida inclusão×conclusão: a trava da ordem decide quem vai primeiro; nos DOIS desfechos o título fecha
     // igual à soma dos itens não-estoque ativos (nunca menor que a ordem — repro do julgador).
     const { data: race } = await json(201, call(author, "/maintenance-orders", "POST", {
-      vehicle_id: vehicle.id, type: "corretiva", description: "Corrida",
+      vehicle_id: vehicle.id, type: "corretiva", supplier: "Oficina de teste", description: "Corrida",
     }));
     const racePath = `/maintenance-orders/${race.id}`;
     await json(201, call(author, `${racePath}/items`, "POST", { item_type: "service", unit_value: 101.25, quantity: 1, description: "base" }));
