@@ -12,6 +12,20 @@ export type LegacyMoneyAmounts = {
   balanceCents: string;
 };
 
+/** An independently read source or ledger effect. A Pátio/Gestor pair is one origin. */
+export type M04ReconciliationMoneyEffect = {
+  readonly origin: import("./importers/m04.js").LegacyM04Origin;
+  readonly effect: import("./importers/m04.js").LegacyM04Effect;
+  readonly account: string;
+  readonly month: string;
+  readonly status: import("../financial-titles/financial-title.types.js").FinancialTitleStatus;
+  readonly currency: string;
+  readonly process?: string;
+  readonly yard?: string;
+  readonly branch?: string;
+  readonly cents: string;
+};
+
 export type LegacyMoneyExplanation = {
   readonly field: LegacyReconciliationMoneyField;
   readonly originalDifferenceCents: string;

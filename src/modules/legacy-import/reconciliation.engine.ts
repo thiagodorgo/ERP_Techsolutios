@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
+import { FINANCIAL_TITLE_STATUSES } from "../financial-titles/financial-title.types.js";
+import { legacyM04OriginActionId, legacyM04PairOrigin, legacyM04RowOrigin } from "./importers/m04.js";
 import {
   LEGACY_RECONCILIATION_M06_VERSION,
   LEGACY_RECONCILIATION_MONEY_FIELDS,
@@ -10,6 +12,7 @@ import {
   type LegacyReconciliationMoneyField,
   type LegacyReconciliationReport,
   type LegacyReconciliationSnapshot,
+  type M04ReconciliationMoneyEffect,
 } from "./reconciliation.types.js";
 
 export class LegacyReconciliationError extends Error {
@@ -66,6 +69,80 @@ export function reconcileLegacySnapshot(snapshot: LegacyReconciliationSnapshot):
 
 export function legacyReconciliationIntegrity(unsigned: unknown): string {
   return sha256(stableStringify(unsigned));
+}
+
+/** Compares independently read effects before aggregating, so offsetting errors cannot certify parity. */
+export function reconcileM04Money(
+  source: readonly M04ReconciliationMoneyEffect[],
+  target: readonly M04ReconciliationMoneyEffect[],
+) {
+  const version = "m04_money_parity@1";
+  const wanted = indexM04Effects(source);
+  const actual = indexM04Effects(target);
+  const groups = new Map<string, { source: bigint; target: bigint }>();
+  for (const [side, effects] of [["source", wanted], ["target", actual]] as const) {
+    for (const effect of effects.values()) {
+      const amounts = groups.get(effect.group) ?? { source: 0n, target: 0n };
+      amounts[side] += effect.cents;
+      groups.set(effect.group, amounts);
+    }
+  }
+  const totals = [...groups.entries()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([group, cents]) => ({
+    group,
+    sourceCents: cents.source.toString(),
+    targetCents: cents.target.toString(),
+    differenceCents: (cents.target - cents.source).toString(),
+  }));
+  let differences = 0;
+  for (const key of new Set([...wanted.keys(), ...actual.keys()])) {
+    const left = wanted.get(key);
+    const right = actual.get(key);
+    if (!left || !right || left.group !== right.group || left.cents !== right.cents
+      || left.process !== right.process || left.yard !== right.yard || left.branch !== right.branch) differences++;
+  }
+  const status = differences === 0 && wanted.size > 0 ? "ready" : "blocked";
+  const blockers = status === "ready" ? [] : [wanted.size + actual.size === 0
+    ? "M04_MONEY_NOT_COMPARED" : "M04_MONEY_UNEXPLAINED"];
+  const report = { version, status, sourceEffects: wanted.size, targetEffects: actual.size, totals, differences, blockers };
+  // Commit to the compared facts, including nominal identity and links, without exposing them in the report.
+  const compared = [wanted, actual].map((effects) => [...effects.entries()].sort(([a], [b]) =>
+    a < b ? -1 : a > b ? 1 : 0).map(([key, effect]) => [key, { ...effect, cents: effect.cents.toString() }]));
+  return { ...report, integritySha256: legacyReconciliationIntegrity([report, compared]) };
+}
+
+function indexM04Effects(rows: readonly M04ReconciliationMoneyEffect[]) {
+  const effects = new Map<string, {
+    group: string; cents: bigint; process: string | null; yard: string | null; branch: string | null;
+  }>();
+  const members = new Set<string>();
+  for (const row of rows) {
+    if ((row.effect !== "obligation" && row.effect !== "settlement")
+      || !row.account.trim() || !/^\d{4}-(0[1-9]|1[0-2])$/.test(row.month)
+      || !/^[A-Z]{3}$/.test(row.currency) || !FINANCIAL_TITLE_STATUSES.includes(row.status)
+      || typeof row.cents !== "string" || !/^[0-9]+$/.test(row.cents)
+      || (row.origin.members.length !== 1 && row.origin.members.length !== 2)) invalid("m04_money_effect");
+    const [first, second] = row.origin.members;
+    const firstOrigin = legacyM04RowOrigin(...first, row.origin.sourceSystem);
+    let origin = firstOrigin;
+    if (second) {
+      if (first[0] !== "conta_corrente" || second[0] !== first[0]) invalid("m04_money_pair");
+      origin = legacyM04PairOrigin(firstOrigin, legacyM04RowOrigin(...second, row.origin.sourceSystem));
+    }
+    for (const member of origin.members) {
+      const key = legacyM04OriginActionId(legacyM04RowOrigin(...member, origin.sourceSystem), row.effect);
+      if (members.has(key)) invalid("m04_money_duplicate_origin");
+      members.add(key);
+    }
+    const group = JSON.stringify([opaqueM04Ref(row.account), row.month, row.status, row.currency, row.effect]);
+    effects.set(legacyM04OriginActionId(origin, row.effect), {
+      group, cents: BigInt(row.cents), process: row.process ?? null, yard: row.yard ?? null, branch: row.branch ?? null,
+    });
+  }
+  return effects;
+}
+
+function opaqueM04Ref(account: string): string {
+  return sha256(JSON.stringify(["m04.account", account]));
 }
 
 function reconcileCounts(
