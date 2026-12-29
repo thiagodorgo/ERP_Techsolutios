@@ -76,7 +76,9 @@ async function deployBeforeClosing(env: NodeJS.ProcessEnv): Promise<string[]> {
   const client = /^generator client \{[\s\S]*?^\}/m;
   assert.match(currentSchema, yard);
   assert.match(currentSchema, client);
-  const historicalSchema = path.join(staging, "schema.prisma");
+  // O gerador prisma-client-js resolve seus pacotes a partir do diretório do schema.
+  const generation = await mkdtemp(path.join(root, "node_modules", ".f10-yard-schema-"));
+  const historicalSchema = path.join(generation, "schema.prisma");
   const historicalClient = path.join(staging, "client");
   await writeFile(historicalSchema, currentSchema
     .replace(yard, (model) => {
