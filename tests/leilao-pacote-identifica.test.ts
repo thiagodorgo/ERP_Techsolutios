@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import type { HistoricalAttachment } from "@prisma/client";
 import { PassThrough } from "node:stream";
 import { buffer } from "node:stream/consumers";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
 
+import { LegacyProcessPhotoGateway } from "../src/modules/legacy-archive/legacy-process-photos.js";
+import { JPEG_BYTES } from "./helpers/upload-fixtures.js";
 import { LegacyArchiveError } from "../src/modules/legacy-archive/legacy-archive.service.js";
 import { buildLotPackage, readLegacyLotPhotos } from "../src/modules/auction/auction-lot-package.js";
 import { RESULT_COLUMNS } from "../src/modules/auction/auction-result-columns.js";
@@ -52,39 +56,43 @@ test("lote: os quatro prefixos de fórmula permanecem texto", async () => {
 test("lote: fotos da recepção prevalecem e documento antigo não entra no ZIP", async () => {
   const destination = new PassThrough();
   const output = buffer(destination);
-  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+  const jpeg = JPEG_BYTES;
+  const tenantId = randomUUID();
+  const [p1, p2] = [randomUUID(), randomUUID()];
   const opened: string[] = [];
   const listed: string[] = [];
-  const photoGateway = {
-    listServableProcessPhotos: async (_tenantId: string, processId: string, use: string) => {
-      assert.equal(use, "auction_package");
+  const rows = ["DOCUMENTS", "ENTRY", "ENTRY"].map((stage, i) => ({
+    id: randomUUID(), source_system: "teste", source_table: "fotos", source_key: String(i), source_column: "frente",
+    piece_role: "photo", stage, position: "FRONT", status: "stored", content_type: "image/jpeg",
+    integrity_verified_at: new Date(), content_check_approved_at: new Date(), storage_provider: "local",
+    storage_key: `${tenantId}/foto-${i}`, checksum_sha256: createHash("sha256").update(jpeg).digest("hex"),
+    size_bytes: BigInt(jpeg.length),
+  } as HistoricalAttachment));
+  const photoGateway = new LegacyProcessPhotoGateway({
+    findPhotoProcess: async () => null,
+    listProcessAttachments: async (tenant, processId) => {
+      assert.equal(tenant, tenantId);
       listed.push(processId);
-      return [
-        { id: "doc", stage: "DOCUMENTS" as const, position: "FRONT", available: true },
-        { id: "missing", stage: "ENTRY" as const, position: "FRONT", available: true },
-        { id: "entry", stage: "ENTRY" as const, position: "FRONT", available: true },
-      ];
+      return rows;
     },
-    openServableProcessPhoto: async (_tenantId: string, _processId: string, id: string, use: string) => {
-      assert.equal(use, "auction_package");
-      opened.push(id);
-      if (id === "missing") throw new LegacyArchiveError(404, "LEGACY_ARCHIVE_NOT_FOUND", "not_found", "Ausente");
-      return { body: id === "doc" ? Buffer.from("documento") : jpeg, fileName: "foto.jpg", sizeBytes: jpeg.length };
-    },
-  };
+  }, async (_provider, key) => {
+    opened.push(key);
+    if (key.endsWith("-1")) throw new LegacyArchiveError(404, "LEGACY_ARCHIVE_NOT_FOUND", "not_found", "Ausente");
+    return { body: jpeg };
+  });
   await buildLotPackage({
     eventPublicId: "evento",
     vehicles: [
-      { publicId: "vehicle1", data: { lotNumber: "001" }, photoRefs: ["modern"], legacyProcessId: "p1" },
-      { publicId: "vehicle2", data: { lotNumber: "002" }, photoRefs: [], legacyProcessId: "p2" },
+      { publicId: "vehicle1", data: { lotNumber: "001" }, photoRefs: ["modern"], legacyProcessId: p1 },
+      { publicId: "vehicle2", data: { lotNumber: "002" }, photoRefs: [], legacyProcessId: p2 },
     ],
   }, async (ref) => {
     assert.equal(ref, "modern");
     return jpeg;
-  }, destination, (processId) => readLegacyLotPhotos(photoGateway, "tenant", processId));
+  }, destination, (processId) => readLegacyLotPhotos(photoGateway, tenantId, processId));
   const entries = zipEntries(await output);
-  assert.deepEqual(listed, ["p2"]);
-  assert.deepEqual(opened, ["missing", "entry"]);
+  assert.deepEqual(listed, [p2]);
+  assert.deepEqual(opened, [rows[1]!.storage_key, rows[2]!.storage_key]);
   assert.deepEqual([...entries].filter(([path]) => path.endsWith(".jpg")), [
     ["001-vehicle1/fotos/001.jpg", jpeg], ["002-vehicle2/fotos/001.jpg", jpeg],
   ]);
@@ -93,8 +101,7 @@ test("lote: fotos da recepção prevalecem e documento antigo não entra no ZIP"
 test("lote: falha temporária ao ler foto antiga impede a conclusão do pacote", async () => {
   const failure = new LegacyArchiveError(503, "LEGACY_ARCHIVE_UNAVAILABLE", "storage_unavailable", "Indisponível");
   const gateway = {
-    listServableProcessPhotos: async () => [{ id: "foto", stage: "ENTRY" as const, position: "FRONT", available: true }],
-    openServableProcessPhoto: async () => { throw failure; },
+    async *readAuctionPackagePhotos() { throw failure; },
   };
   const destination = new PassThrough();
   destination.resume();

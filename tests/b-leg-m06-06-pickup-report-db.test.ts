@@ -65,10 +65,14 @@ test("T-ADB01/02/03 — a consulta HTTP pagina os atos físicos do alcance e con
         assert.equal(mixed.total, 3);
         const pageWithTerms = await repository.list(org.tenantId, {
           organizationWide: true, yardIds: new Set(), branchIds: new Set(), authorityIds: new Set(), teamIds: new Set(),
-        }, { source: "current", status: "all", sort: "released_at", order: "desc", limit: 20, offset: 0 }, true);
+        }, { source: "current", status: "all", sort: "released_at", order: "desc", limit: 20, offset: 0 }, {
+          includeReleaseTerm: true, includeOwnerReference: true,
+        });
         assert.deepEqual(pageWithTerms.items.map((row) => row.releaseTerm ?? null), [
           null, null, { documentId: org.releaseDocumentId, version: 1, issuedAt: pickedUpAt },
         ], "T-ADB03-LIBERACAO: mesmo ato, versão da retirada e não a reemissão");
+        assert.deepEqual(pageWithTerms.items.map((row) => row.ownerPartyId), [null, null, org.ownerId],
+          "T-A09: só o retrato vigente que coincide com o nome do processo é auditável");
         const act = whole.items[2];
         assert.deepEqual(
           [act.process_id, act.released_at, act.plate, act.lot_number, act.sold_amount, act.transport],
@@ -132,7 +136,7 @@ test("T-ADB01/02/03 — a consulta HTTP pagina os atos físicos do alcance e con
         { ...term, document_id: randomUUID(), version: 1, issued_at: pickedUpAt,
           payload: { sourceAct: { kind: "AUCTION_PICKUP", id: randomUUID() } } },
       ] });
-      return { tenantId, users, a1: a1.pickupId, a2: a2.pickupId, b: b.pickupId, processId: a1.id, releaseDocumentId };
+      return { tenantId, users, a1: a1.pickupId, a2: a2.pickupId, b: b.pickupId, processId: a1.id, releaseDocumentId, ownerId: party.id };
 
       async function user(scopes: Array<{ scope_type: string; yard_id?: string; branch_id?: string; jurisdiction_profile_id?: string }>) {
         const row = await tx.user.create({ data: { tenant_id: tenantId, name: "Consulta", email: `${randomUUID()}@example.invalid`, status: "active" } });
@@ -145,12 +149,17 @@ test("T-ADB01/02/03 — a consulta HTTP pagina os atos físicos do alcance e con
       async function process(yardId: string, profileId: string, date: Date | null, revised = false) {
         const [row] = await tx.$queryRaw<Array<{ id: string }>>`
           INSERT INTO impound_processes
-            (tenant_id, profile_id, yard_id, branch_id, origin_authority, vehicle_plate, vehicle_brand, vehicle_model, vehicle_color, status, entered_at)
+            (tenant_id, profile_id, yard_id, branch_id, origin_authority, vehicle_plate, vehicle_brand, vehicle_model, vehicle_color, status, entered_at, owner_name)
           VALUES (${tenantId}::uuid, ${profileId}::uuid, ${yardId}::uuid, ${branch.id}::uuid, 'Autoridade', 'ABC1D23',
-            'Marca', 'Modelo', 'Cor', ${date ? "TRANSFERRED_OUT" : "AUCTION_CLOSED"}, '2026-01-01T15:00:00Z')
+            'Marca', 'Modelo', 'Cor', ${date ? "TRANSFERRED_OUT" : "AUCTION_CLOSED"}, '2026-01-01T15:00:00Z', ${party.display_name})
           RETURNING id`;
         if (!date) return { id: row.id, pickupId: null };
         const common = { tenant_id: tenantId, process_id: row.id };
+        if (revised) {
+          await tx.processPartyRole.create({ data: {
+            ...common, role: "OWNER", party_id: party.id, snapshot: { displayName: party.display_name }, source: "MANUAL",
+          } });
+        }
         const [winner, collector] = await Promise.all(["AUCTION_WINNER", "RECIPIENT"].map((partyRole) =>
           tx.processPartyRole.create({ data: { ...common, role: partyRole, party_id: party.id, snapshot: {}, source: "MANUAL" } })));
         const authorizationData = {

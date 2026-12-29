@@ -17,11 +17,12 @@ import { normalizePickupPlate } from "./auction-pickup-report.validators.js";
 import { canReadPickupProcess, pickupRequestedReachSql, pickupScopeSql } from "./auction-pickup-scope.js";
 
 type ReadPickupPages<T> = (page: (limit: number, offset: number) => Promise<AuctionPickupReportPage>) => Promise<T>;
+type PickupListProjection = { includeReleaseTerm?: boolean; includeOwnerReference?: boolean };
 
 export interface AuctionPickupReportRepository {
   assertFilterReach(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters): Promise<void>;
   withExportPages<T>(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters, read: ReadPickupPages<T>, includeOwnerReference?: boolean): Promise<T>;
-  list(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters, includeReleaseTerm?: boolean): Promise<AuctionPickupReportPage>;
+  list(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters, projection?: PickupListProjection): Promise<AuctionPickupReportPage>;
 }
 
 type SqlRow = Omit<AuctionPickupReportRow, "dfe" | "historical"> & {
@@ -53,12 +54,12 @@ export class PrismaAuctionPickupReportRepository implements AuctionPickupReportR
     });
   }
 
-  list(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters, includeReleaseTerm = false): Promise<AuctionPickupReportPage> {
+  list(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters, { includeReleaseTerm, includeOwnerReference }: PickupListProjection = {}): Promise<AuctionPickupReportPage> {
     return withTenantRls(this.client, tenantId, async (tx) => {
       if (filters.source === "legacy") {
         return slicePickupPage(await this.listLegacySelection(tx, tenantId, scope, filters), filters);
       }
-      const page = await this.listCurrentPage(tx, tenantId, scope, filters);
+      const page = await this.listCurrentPage(tx, tenantId, scope, filters, includeOwnerReference);
       if (!includeReleaseTerm) return page;
 
       const eligible = page.items.filter((row): row is AuctionPickupReportRow & { processId: string } =>
@@ -235,8 +236,8 @@ export class MemoryAuctionPickupReportRepository implements AuctionPickupReportR
     await this.listSelection(tenantId, scope, filters);
   }
 
-  async list(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters, includeReleaseTerm = false): Promise<AuctionPickupReportPage> {
-    const page = slicePickupPage(await this.listSelection(tenantId, scope, filters), filters);
+  async list(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters, { includeReleaseTerm, includeOwnerReference }: PickupListProjection = {}): Promise<AuctionPickupReportPage> {
+    const page = slicePickupPage(await this.listSelection(tenantId, scope, filters, includeOwnerReference), filters);
     if (!includeReleaseTerm) return page;
 
     const documents = getMemoryImpoundDocumentRepositoryForTests();

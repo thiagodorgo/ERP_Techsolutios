@@ -5,6 +5,7 @@ import test from "node:test";
 import { withTenantRls } from "../src/database/rls.js";
 import { AuctionLotDispatchService } from "../src/modules/auction/auction-lot-dispatch.service.js";
 import { createAuctionLotOutboxConsumer, PrismaAuctionLotOutboxRepository } from "../src/modules/auction/auction-lot-outbox.job.js";
+import { FakeAuctionLotMailer } from "../src/modules/auction/auction-lot-mailer.js";
 import { createAuctionLotDispatchSendJobHandler } from "../src/modules/auction/auction-lot-send.job.js";
 import { PrismaAuctionRepository } from "../src/modules/auction/auction-prisma.repository.js";
 import { PrismaAuctionSettledWithdrawal } from "../src/modules/auction/auction-settled-withdrawal-prisma.js";
@@ -70,7 +71,8 @@ async function makePackage({ client, org, eventId, repository, addAuctioneer, ad
 
   // O dia comercial futuro mantém os lotes ativos no ato de retirada por quitação.
   await client.auctionEvent.update({ where: { id: eventId }, data: { auction_on: new Date(Date.now() + 86_400_000) } });
-  const dispatch = await service.create(org, eventId, { auctioneer_id: await addAuctioneer() });
+  const auctioneerId = await addAuctioneer();
+  const dispatch = await service.create(org, eventId, { auctioneer_id: auctioneerId });
   await client.auctionLotDispatch.update({ where: { id: dispatch.id }, data: {
     status: "READY", artifact_ref: "pacote.zip", ...lotArtifactMetadata,
   } });
@@ -90,12 +92,12 @@ async function makePackage({ client, org, eventId, repository, addAuctioneer, ad
     now = new Date(Math.max(now.getTime(), request.created_at.getTime() + 1));
     return attemptId;
   };
-  const scan = (provider?: () => Promise<{ messageId: string }>) => {
+  const scan = (provider?: () => Promise<{ messageId: string }>, noticeMailer?: FakeAuctionLotMailer) => {
     const sendHandler = provider && createAuctionLotDispatchSendJobHandler({
       client, mailer: { send: provider }, store: lotArtifactStore, handOver: outbox.resumePassage,
       reserveDelivery: outbox.reserveDelivery.bind(outbox),
     });
-    return createAuctionLotOutboxConsumer({ repository: outbox, prepare: async () => {}, send: sendHandler, now: () => now })(tenantId);
+    return createAuctionLotOutboxConsumer({ repository: outbox, prepare: async () => {}, send: sendHandler, noticeMailer, now: () => now })(tenantId);
   };
   const state = async (processId: string) => ({
     process: await client.impoundProcess.findUniqueOrThrow({ where: { id: processId },
@@ -110,7 +112,7 @@ async function makePackage({ client, org, eventId, repository, addAuctioneer, ad
     }),
   });
   return {
-    tenantId, userId, dispatchId: dispatch.id, lots, items, send, scan, state, findRequest,
+    tenantId, userId, dispatchId: dispatch.id, auctioneerId, service, lots, items, send, scan, state, findRequest,
     setClock: (value: Date) => { now = value; },
     receipt: (id: string) => client.auctionLotDispatchAttempt.findUniqueOrThrow({
       where: { tenant_id_id: { tenant_id: tenantId, id } }, select: { status: true, message_id: true, error_code: true },
@@ -242,6 +244,8 @@ test("T-L5-X1-DB · CONFIRMED e reenvio preservam uma única rodada, sob as rest
     assert.equal((await pkg.findRequest(first)).status, "COMPLETED");
     const before = await pkg.state(processId);
     assert.deepEqual(before.rounds, [{ round_number: 1, conduct: "AUCTIONEER", status: "LOTTED", event_id: eventId }]);
+    await assert.rejects(pkg.service.create(fixture.org, eventId, { auctioneer_id: pkg.auctioneerId }), { statusCode: 409 });
+    assert.equal(await client.auctionLotDispatch.count({ where: { tenant_id: pkg.tenantId, event_id: eventId } }), 1);
     const resend = await pkg.send(true);
     await pkg.scan(async () => ({ messageId: "resend" }));
     assert.equal((await pkg.findRequest(resend)).status, "COMPLETED");
@@ -256,6 +260,59 @@ test("T-L5-X1-DB · CONFIRMED e reenvio preservam uma única rodada, sob as rest
       event_type: request.event_type, payload: { attempt_id: resend },
     } }), /foreign key/i);
     assert.deepEqual(await pkg.state(processId), before);
+  });
+});
+
+test("T-L6-ENVIO-AVISO · saída avisa uma vez e o novo envio contém só o lote restante", async () => {
+  await withPassageFixture(async (fixture) => {
+    const { client, eventId, org } = fixture;
+    const pkg = await makePackage(fixture, 2);
+    const [withdrawn, remaining] = pkg.lots;
+    const first = await pkg.send();
+    await pkg.scan(async () => ({ messageId: "first-delivery" }));
+    assert.equal((await pkg.receipt(first)).status, "SENT");
+    const before = await pkg.state(withdrawn.process_id);
+    assert.equal(before.process.status, "LOTTED");
+
+    const reason = "Motivo interno de retirada";
+    await withTenantRls(client, org.tenantId, (tx) => new PrismaAuctionRepository(tx).withdrawLotAtomic({
+      tenantId: org.tenantId, eventId, lotId: withdrawn.id, processId: withdrawn.process_id,
+      expectedProcessStatus: "LOTTED", reclaimExpectedCustodySeq: before.process.custody_seq_head,
+      actorId: org.userId, occurredAt: new Date(), reason,
+    }));
+    assert.equal((await pkg.state(withdrawn.process_id)).process.status, "ACTIVE_CUSTODY");
+    const noticeKey = { tenant_id: org.tenantId, dispatch_id: pkg.dispatchId,
+      event_type: "auction.lot_dispatch.manual_withdrawal_notice_requested" };
+    const record = await client.auctionLotDispatchOutbox.findFirstOrThrow({ where: noticeKey });
+    assert.equal(record.status, "PENDING");
+    pkg.setClock(new Date(record.created_at.getTime() + 1));
+    const notices = new FakeAuctionLotMailer();
+    await pkg.scan(undefined, notices);
+    await pkg.scan(undefined, notices);
+    assert.equal(notices.messages.length, 1);
+    assert.match(notices.messages[0]!.text, /ABC1D23.*lote 001/);
+    assert.ok(!notices.messages[0]!.text.includes(reason));
+    assert.equal(await client.auctionLotDispatchOutbox.count({ where: { ...noticeKey, status: "COMPLETED" } }), 1);
+
+    const replacement = await pkg.service.create(org, eventId, { auctioneer_id: pkg.auctioneerId });
+    const activeItems = await client.auctionLotDispatchItem.findMany({
+      where: { tenant_id: org.tenantId, dispatch_id: replacement.id }, select: { lot_id: true },
+    });
+    assert.deepEqual(activeItems, [{ lot_id: remaining.id }]);
+    assert.equal((await client.auctionLotDispatch.findUniqueOrThrow({ where: { id: pkg.dispatchId } })).status, "SUPERSEDED");
+
+    await client.auctionLotDispatch.update({ where: { id: replacement.id }, data: {
+      status: "READY", artifact_ref: "pacote-substituto.zip", ...lotArtifactMetadata,
+    } });
+    const { attemptId } = await pkg.service.send(org, eventId, replacement.id, {});
+    const queued = await client.auctionLotDispatchOutbox.findFirstOrThrow({ where: {
+      tenant_id: org.tenantId, dispatch_id: replacement.id, event_type: "auction.lot_dispatch.send_requested",
+    } });
+    pkg.setClock(new Date(queued.created_at.getTime() + 1));
+    await pkg.scan(async () => ({ messageId: "replacement-delivery" }), notices);
+    assert.equal((await pkg.receipt(attemptId)).status, "SENT");
+    assert.equal((await pkg.state(withdrawn.process_id)).process.status, "ACTIVE_CUSTODY");
+    assert.equal(notices.messages.length, 1);
   });
 });
 
