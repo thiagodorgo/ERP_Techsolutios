@@ -417,6 +417,8 @@ export function classificar(c3: any, s3: any, snap: Instantaneo | null): Classif
     "src/modules/suppliers/supplier-access-scope.ts: ((expected as { readonly in: readonly string[] }).in).includes(actual)",
     "src/modules/suppliers/supplier-access-scope.ts: actual === (expected as { readonly equals: string }).equals",
     "src/modules/suppliers/supplier-access-scope.repository.ts: item.type === type",
+    // Caixa de avisos: só esconde da própria pessoa os assuntos que ela silenciou. Não decide ação de lote móvel.
+    "src/modules/notifications/notification.repository.ts: mutedTypes.includes(notification.type)",
   ]);
   const CURINGAS_ACEITOS = new Set([
     "src/modules/mobile/mobile-evidence-sync.ts: type.includes(QQ.work_order_QQ)",
