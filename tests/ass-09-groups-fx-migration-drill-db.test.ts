@@ -204,9 +204,13 @@ if (!connectionString) {
 
   test("M6 drill: todo prefixo quebrado é atômico (tabelas, índices, exclusão, RLS e extensão intactos)", async () => {
     assert.ok(db, "depende do deploy");
-    await db.$transaction(downStatements().map((sql) => db.$executeRawUnsafe(sql)));
-    // Sem as tabelas, a extensão não tem dependente: sai, para o prefixo k=1 provar que ela também volta atrás.
-    await db.$executeRawUnsafe(`DROP EXTENSION IF EXISTS btree_gist`);
+    await db.$transaction([
+      ...downStatements().map((sql) => db.$executeRawUnsafe(sql)),
+      // As exclusões do livro de repasse são posteriores à M6 e também usam btree_gist.
+      db.$executeRawUnsafe(`ALTER TABLE tenant_payout_settings DROP CONSTRAINT tenant_payout_settings_no_overlap`),
+      db.$executeRawUnsafe(`ALTER TABLE yard_payout_tax_settings DROP CONSTRAINT yard_payout_tax_settings_no_overlap`),
+      db.$executeRawUnsafe(`DROP EXTENSION IF EXISTS btree_gist`),
+    ]);
     assert.deepEqual(await catalog(db), ABSENT);
     const tenantsBefore = await tenantCount(db);
     const statements = bodyStatements();
