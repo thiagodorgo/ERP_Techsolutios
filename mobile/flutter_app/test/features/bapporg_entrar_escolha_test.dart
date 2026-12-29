@@ -22,6 +22,7 @@ import 'package:erp_techsolutions_mobile/core/auth/auth_notifier.dart';
 import 'package:erp_techsolutions_mobile/core/auth/auth_repository.dart';
 import 'package:erp_techsolutions_mobile/core/auth/auth_token_storage.dart';
 import 'package:erp_techsolutions_mobile/core/auth/session_renewal.dart';
+import 'package:erp_techsolutions_mobile/core/bootstrap/app_entry_provider.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_error.dart';
@@ -46,6 +47,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../support/location_gate_test_support.dart';
 import 'package:go_router/go_router.dart';
+
+import '../support/mobile_access_test_support.dart';
 
 // ── Dados fictícios ──────────────────────────────────────────────────────────
 
@@ -174,6 +177,8 @@ class _Boot implements MobileBootstrapRepository {
     if (session == null) throw const ApiUnauthorizedError();
     final id = session.user.tenantId;
     return BootstrapSession(
+      mobileAppAllowed: true,
+      screenAccess: towMobileScreenAccess,
       activeTenant: TenantContext(
         tenantId: id,
         displayName: _nomes[id]!,
@@ -254,6 +259,7 @@ Future<_H> _abre(
     ],
   );
   addTearDown(container.dispose);
+  container.listen(appEntryKnownProvider, (_, _) {});
   if (offline) container.read(networkStatusProvider.notifier).setOffline();
   final h = _H(server, storage, container);
   await tester.pumpWidget(

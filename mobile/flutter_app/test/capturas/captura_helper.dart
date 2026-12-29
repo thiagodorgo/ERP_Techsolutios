@@ -55,6 +55,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart' as geo;
 import 'package:go_router/go_router.dart';
 
+import '../support/mobile_access_test_support.dart';
+
 const aparTenant = 'tenant-bapp-aparencia';
 const aparUser = 'user-bapp';
 const _consentOwner = LocationConsentOwner(
@@ -926,6 +928,7 @@ Future<Widget> guinchoApp(GuinchoCenario c, {ThemeData? theme}) async {
   );
   return ProviderScope(
     overrides: [
+      towMobileScreenOverride,
       authStateProvider.overrideWith(AparFakeAuth.new),
       bootstrapSessionProvider.overrideWith((_) async => session),
       themeModeStoreProvider.overrideWithValue(InMemoryThemeModeStore()),

@@ -141,7 +141,7 @@ class _Bootstrap extends BootstrapNotifier {
 
 class _World extends GateWorld {
   _World({this.permissions = _podeTudo, this.offline = false})
-    : super(accepted: true);
+    : super(accepted: true, cacheBootstrap: true);
 
   final Set<String> permissions;
   final bool offline;
@@ -157,6 +157,8 @@ class _World extends GateWorld {
         activeTenant: base.activeTenant,
         enabledModules: base.enabledModules,
         permissions: PermissionSet(permissions),
+        mobileAppAllowed: base.mobileAppAllowed,
+        screenAccess: base.screenAccess,
         user: base.user,
       ),
     );

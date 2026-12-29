@@ -23,6 +23,7 @@ import 'package:erp_techsolutions_mobile/core/network/auth_interceptor.dart';
 import 'package:erp_techsolutions_mobile/core/network/http_client.dart';
 import 'package:erp_techsolutions_mobile/core/auth/session_http_client.dart';
 import 'package:erp_techsolutions_mobile/core/auth/session_renewal.dart';
+import 'package:erp_techsolutions_mobile/core/bootstrap/app_entry_provider.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
@@ -48,6 +49,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
 import '../support/location_gate_test_support.dart';
+import '../support/mobile_access_test_support.dart';
 
 const _loginPath = '/api/v1/auth/login';
 const _patchPath = '/api/v1/users/me/personal-data';
@@ -173,6 +175,8 @@ class _Boot implements MobileBootstrapRepository {
       userRole: u.tenantRole,
     );
     return BootstrapSession(
+      mobileAppAllowed: true,
+      screenAccess: towMobileScreenAccess,
       activeTenant: ctx,
       availableTenants: [ctx],
       enabledModules: const [],
@@ -283,6 +287,7 @@ Future<_Harness> _pumpApp(
     ],
   );
   addTearDown(container.dispose);
+  container.listen(appEntryKnownProvider, (_, _) {});
 
   final h = _Harness(
     container: container,
