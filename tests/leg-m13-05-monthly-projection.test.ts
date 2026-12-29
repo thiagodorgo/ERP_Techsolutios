@@ -882,3 +882,13 @@ test("T-MO-11 · isolamento da projeção: fatos de outro processo/organização
   assert.equal(out.cells.transportDocumentNumber, null);
   assert.deepEqual(out.personalAccessPartyIds, []);
 });
+
+test("T-MO-11/N1 CT-e com o mesmo número só converge pela mesma chave", () => {
+  const first = fd({ documentType: "CTE", number: "9001", accessKey: "1".repeat(44) });
+  const second = fd({ documentType: "CTE", number: "9001", accessKey: "2".repeat(44) });
+  const withTwoIdentities = project(facts({ fiscalDocuments: [first, second] }), cls).get("p1");
+  assert.equal(withTwoIdentities?.cells.transportDocumentNumber, null);
+  const sameIdentity = fm({ documentType: "CTE", documentNumber: "9001", accessKey: first.accessKey });
+  const withTwoSources = project(facts({ fiscalDocuments: [first], manualDocuments: [sameIdentity] }), cls).get("p1");
+  assert.equal(withTwoSources?.cells.transportDocumentNumber, "9001");
+});

@@ -340,6 +340,8 @@ test("T-MO-11 · leitura real: pessoas, pares, obs, fiscal por vínculo forte, t
   assert.equal(p1NoFiscal.cells.transportDocumentNumber, null);
   assert.equal(p1NoFiscal.cells.fiscalLink4, null);
   assert.equal(p1NoFiscal.cells.ownerName, "Maria Silva");
+  const trailBeforePortal = await trailCount(db, a);
+  assert.equal(trailBeforePortal, 4, "a segunda leitura autorizada registra os dois acessos");
 
   // ── portal: pessoas e notas livres vazias; metadados fiscais e pares autorizados ─
   const portal = await withTenantRls(db, a.tenantId, (tx) => readMonthlyAuthorityProjection(
@@ -359,5 +361,5 @@ test("T-MO-11 · leitura real: pessoas, pares, obs, fiscal por vínculo forte, t
   assert.equal(archivedPortal.cells.ownerName, null, "PARADA: portal conserva os títulos de pessoas vazios");
   assert.equal(archivedPortal.cells.fiscalNotes, null, "nota livre não sai no portal");
   assert.equal(archivedPortal.cells.l4Amount, 1500n);
-  assert.equal(await trailCount(db, a), 2, "portal não gera trilha pessoal");
+  assert.equal(await trailCount(db, a), trailBeforePortal, "portal não gera trilha pessoal");
 });

@@ -614,14 +614,20 @@ function projectCte(
 ): string | null {
   const allowed = new Set(context.allowedYardIds);
   const processId = card.processId;
-  const numbers: string[] = [];
+  const candidates = new Map<string, string | null>();
+  let withoutKey = 0;
+  const add = (identity: string | null, number: string) => {
+    const key = identity ?? `sem-chave:${++withoutKey}`;
+    const previous = candidates.get(key);
+    candidates.set(key, previous === undefined || previous === number ? number : null);
+  };
   if (processId !== undefined) {
     for (const row of facts.fiscalDocuments) {
       const cteBoundToProcess = row.processId === processId && allowed.has(row.yardId);
       if (!cteBoundToProcess) continue;
       if (row.documentType !== "CTE" || row.status !== "CONFIRMED" || row.cancelled) continue;
       const number = nonBlank(row.number);
-      if (number !== null && !numbers.includes(number)) numbers.push(number);
+      if (number !== null) add(nonBlank(row.accessKey), number);
     }
     for (const row of facts.manualDocuments) {
       const cteManualBoundToProcess = row.processId === processId && allowed.has(row.yardId);
@@ -629,20 +635,20 @@ function projectCte(
       // Documento manual CTE registrado é fonte de registro manual, sem promoção para confirmação.
       if (row.documentType !== "CTE" || row.status !== "REGISTERED" || row.voided) continue;
       const number = nonBlank(row.documentNumber);
-      if (number !== null && !numbers.includes(number)) numbers.push(number);
+      if (number !== null) add(nonBlank(row.accessKey), number);
     }
   }
   // A identidade dos CT-e do acervo já foi validada. Preserve também o vínculo de pátio.
-  if (numbers.length === 0 && archiveFacts !== undefined) {
+  if (candidates.size === 0 && archiveFacts !== undefined) {
     for (const row of archiveCte) {
       const number = nonBlank(row.number);
       if (number === null) continue;
       if (row.yardKey === null || row.yardKey !== archiveFacts.yardKey) continue;
-      if (!numbers.includes(number)) numbers.push(number);
+      add(`acervo:${row.id}`, number);
     }
   }
   // Candidatos distintos sem indicação inequívoca do principal → célula vazia.
-  return numbers.length === 1 ? numbers[0]! : null;
+  return candidates.size === 1 ? candidates.values().next().value ?? null : null;
 }
 
 type FiscalCells = {
