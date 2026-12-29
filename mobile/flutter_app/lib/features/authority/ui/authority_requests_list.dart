@@ -12,6 +12,7 @@ import '../domain/authority_removal.dart';
 import '../state/authority_auth_notifier.dart';
 import '../state/authority_removals_controller.dart';
 import 'authority_layout.dart';
+import 'authority_removal_photos.dart';
 
 /// Rótulo e tom de cada situação (maquete aprovada).
 extension AuthoritySituationLabel on AuthorityRequestSituation {
@@ -143,6 +144,19 @@ List<Widget> authorityNotices(WidgetRef ref, AuthorityRemovalsState state) => [
           'Tente de novo.',
     ),
 ];
+
+/// O que ainda está no aparelho.
+String authorityPendingPhotosMessage(int count) => count == 1
+    ? '1 foto guardada no aparelho, ainda para enviar.'
+    : '$count fotos guardadas no aparelho, ainda para enviar.';
+
+/// Fotos de pedidos que já saíram da lista: não podem ficar caladas.
+int authorityOrphanPhotos(AuthorityRemovalsState state) {
+  final shown = {for (final item in state.items) item.clientActionId};
+  return state.pendingPhotos.entries
+      .where((entry) => !shown.contains(entry.key))
+      .fold(0, (total, entry) => total + entry.value);
+}
 
 /// "Meus pedidos": só os da própria credencial.
 class AuthorityRequestsList extends ConsumerStatefulWidget {
@@ -284,10 +298,16 @@ class _AuthorityRequestsListState extends ConsumerState<AuthorityRequestsList> {
               child: _RequestCard(
                 item: item,
                 offlineQueue: queue,
+                pendingPhotos: state.pendingPhotos[item.clientActionId] ?? 0,
                 onRetry: () =>
                     unawaited(controller.retry(item.clientActionId!)),
               ),
             ),
+        if (authorityOrphanPhotos(state) case final orphans when orphans > 0)
+          AuthorityNotice(
+            icon: Icons.schedule,
+            message: authorityPendingPhotosMessage(orphans),
+          ),
         const SizedBox(height: 4),
         Text(
           'Aparecem só os pedidos que você fez. Ver e liberar veículo é no '
@@ -304,10 +324,12 @@ class _RequestCard extends StatelessWidget {
     required this.item,
     required this.offlineQueue,
     required this.onRetry,
+    required this.pendingPhotos,
   });
 
   final AuthorityRequestItem item;
   final bool offlineQueue;
+  final int pendingPhotos;
   final VoidCallback onRetry;
 
   @override
@@ -357,6 +379,16 @@ class _RequestCard extends StatelessWidget {
             if (offlineQueue)
               PsSecondaryButton(label: 'Tentar de novo', onPressed: onRetry),
           ],
+          if (pendingPhotos > 0) ...[
+            const SizedBox(height: 4),
+            Text(authorityPendingPhotosMessage(pendingPhotos), style: muted),
+          ],
+          // Na web o envio e a leitura de fotos ficam para o navegador (FP-9).
+          if (offlineQueue && item.photoTargetRef != null)
+            AuthorityRemovalPhotos(
+              key: ValueKey(item.photoTargetRef),
+              photoTargetRef: item.photoTargetRef!,
+            ),
         ],
       ),
     );

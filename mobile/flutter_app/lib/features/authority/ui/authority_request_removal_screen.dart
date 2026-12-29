@@ -1,12 +1,16 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/evidence/evidence_picker.dart';
 import '../../../core/network/connectivity_repository.dart';
 import '../../../core/permissions/mobile_gates.dart';
 import '../../../shared/theme/ps_cores.dart';
 import '../../../shared/theme/ps_medidas.dart';
 import '../../../shared/ui/ps_componentes.dart';
+import '../../../shared/ui/ps_fotos.dart';
 import '../domain/authority_removal.dart';
 import '../state/authority_auth_notifier.dart';
 import '../state/authority_removals_controller.dart';
@@ -23,11 +27,20 @@ class AuthorityRequestRemovalScreen extends ConsumerStatefulWidget {
       _AuthorityRequestRemovalScreenState();
 }
 
+/// Teto de fotos por pedido (o mesmo do servidor).
+const int _maxPhotos = 4;
+
 class _AuthorityRequestRemovalScreenState
     extends ConsumerState<AuthorityRequestRemovalScreen> {
+  String? _owner;
   final _plate = TextEditingController();
   final _location = TextEditingController();
   final _reason = TextEditingController();
+
+  /// As fotos escolhidas, ainda só na tela (opcionais).
+  List<AuthorityRemovalPhotoInput> _photos = const [];
+  bool _picking = false;
+  String? _photoProblem;
 
   /// A gravação em curso (um toque, um pedido).
   bool _saving = false;
@@ -36,7 +49,7 @@ class _AuthorityRequestRemovalScreenState
   AuthoritySendFailure? _unconfirmed;
 
   /// O pedido gravado agora, com o que foi escrito.
-  ({String id, AuthorityRemovalDraft draft})? _done;
+  ({String id, AuthorityRemovalDraft draft, int photos})? _done;
 
   AuthorityRemovalDraft get _draft => AuthorityRemovalDraft(
     plate: _plate.text,
@@ -55,11 +68,14 @@ class _AuthorityRequestRemovalScreenState
   Future<void> _submit() async {
     if (_saving) return;
     final draft = _draft;
+    final count = _photos.length;
     setState(() {
       _saving = true;
       _unconfirmed = null;
     });
-    final id = await ref.read(authorityRemovalsProvider.notifier).submit(draft);
+    final id = await ref
+        .read(authorityRemovalsProvider.notifier)
+        .submit(draft, photos: _photos);
     if (!mounted) return;
     setState(() {
       _saving = false;
@@ -71,18 +87,120 @@ class _AuthorityRequestRemovalScreenState
         }
         return;
       }
-      _done = (id: id, draft: draft);
+      _done = (id: id, draft: draft, photos: count);
+      _photos = const [];
+      _photoProblem = null;
       _plate.clear();
       _location.clear();
       _reason.clear();
     });
   }
 
+  Future<void> _addPhoto() async {
+    if (_picking || _saving) return;
+    final owner = _owner;
+    final source = await showEvidenceSourcePicker(context);
+    if (source == null || !mounted) return;
+    setState(() {
+      _picking = true;
+      _photoProblem = null;
+    });
+    final picked = await ref.read(evidencePickerProvider).pickImage(source);
+    if (!mounted) return;
+    setState(() {
+      _picking = false;
+      final bytes = picked?.bytes;
+      // A foto de uma credencial nunca entra no pedido de outra.
+      if (bytes == null || owner != _owner || _photos.length >= _maxPhotos) {
+        return;
+      }
+      final photo = _photoInput(bytes);
+      if (photo == null) {
+        _photoProblem = 'Use uma foto em JPG ou PNG.';
+        return;
+      }
+      _photos = [..._photos, photo];
+    });
+  }
+
+  /// O tipo vem do conteúdo: o servidor confere os bytes.
+  static AuthorityRemovalPhotoInput? _photoInput(Uint8List bytes) {
+    bool starts(List<int> magic) =>
+        bytes.length > magic.length &&
+        Iterable<int>.generate(magic.length).every((i) => bytes[i] == magic[i]);
+    if (starts(const [0xFF, 0xD8, 0xFF])) {
+      return AuthorityRemovalPhotoInput(bytes, 'foto.jpg', 'image/jpeg');
+    }
+    if (starts(const [0x89, 0x50, 0x4E, 0x47])) {
+      return AuthorityRemovalPhotoInput(bytes, 'foto.png', 'image/png');
+    }
+    return null;
+  }
+
+  Widget _photoSection(BuildContext context) {
+    final c = context.psCores;
+    final muted = TextStyle(fontSize: PsMedidas.letra13, color: c.textoMudo);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const PsSectionTitle('Fotos (se quiser)'),
+        if (_photos.isEmpty)
+          Text('Nenhuma foto. Até $_maxPhotos fotos.', style: muted)
+        else
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final (index, photo) in _photos.indexed)
+                PsPhotoThumb(
+                  bytes: photo.bytes,
+                  label: 'Foto ${index + 1}',
+                  onRemove: _saving
+                      ? null
+                      : () => setState(
+                          () => _photos = [..._photos]..removeAt(index),
+                        ),
+                ),
+            ],
+          ),
+        if (_photoProblem != null) ...[
+          const SizedBox(height: 4),
+          Text(_photoProblem!, style: muted),
+        ],
+        const SizedBox(height: 8),
+        if (_photos.length < _maxPhotos)
+          AuthorityKeyboardAction(
+            onPressed: _picking || _saving ? null : _addPhoto,
+            child: PsSecondaryButton(
+              label: _picking ? 'Abrindo…' : 'Adicionar foto',
+              icon: Icons.photo_camera_outlined,
+              onPressed: _picking || _saving ? null : _addPhoto,
+            ),
+          )
+        else
+          Text('O pedido já tem $_maxPhotos fotos.', style: muted),
+        const SizedBox(height: 12),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    ref.listen(
+      authorityAuthStateProvider.select(
+        (v) => v.asData?.value.session?.credentialKey,
+      ),
+      (previous, next) {
+        _owner = next;
+        if (previous != next && _photos.isNotEmpty) {
+          setState(() => _photos = const []);
+        }
+      },
+    );
     final session = ref.watch(
       authorityAuthStateProvider.select((v) => v.asData?.value.session),
     );
+    _owner = session?.credentialKey;
     final allowed =
         session != null &&
         AuthorityMobileGates.pedirRemocao.permite(session.capabilities);
@@ -174,6 +292,8 @@ class _AuthorityRequestRemovalScreenState
                 'Falta: ${missing.join(', ')}. Pode enviar assim mesmo; o '
                 'pátio completa depois.',
           ),
+        // Na web as fotos ficam para o navegador (FP-9).
+        if (queue) _photoSection(context),
         const SizedBox(height: 4),
         AuthorityKeyboardAction(
           onPressed: submit,
@@ -276,6 +396,7 @@ class _AuthorityRequestRemovalScreenState
       ),
     };
     final missing = done.draft.missingLabels;
+    final pendingPhotos = state.pendingPhotos[done.id] ?? 0;
     void another() => setState(() => _done = null);
     return AuthorityPage(
       children: [
@@ -293,6 +414,21 @@ class _AuthorityRequestRemovalScreenState
             style: TextStyle(fontSize: PsMedidas.letra16, color: c.texto),
           ),
         ),
+        if (done.photos > 0) ...[
+          const SizedBox(height: 8),
+          if (pendingPhotos > 0)
+            AuthorityNotice(
+              icon: Icons.schedule,
+              message: authorityPendingPhotosMessage(pendingPhotos),
+            )
+          else
+            Text(
+              done.photos == 1
+                  ? '1 foto enviada.'
+                  : '${done.photos} fotos enviadas.',
+              style: TextStyle(fontSize: PsMedidas.letra14, color: c.textoMudo),
+            ),
+        ],
         const SizedBox(height: 16),
         AuthorityKeyboardAction(
           onPressed: another,

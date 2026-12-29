@@ -94,6 +94,20 @@ class AuthorityRemovalQueue {
   Future<List<SyncAction>> actionsOf(String owner) =>
       _actionsOf(owner, kAuthorityRemovalActionType);
 
+  /// Quantas fotos de cada pedido ainda não foram confirmadas pelo servidor.
+  Future<Map<String, int>> pendingPhotosOf(String owner) async {
+    final pending = <String, int>{};
+    for (final action in await _actionsOf(
+      owner,
+      kAuthorityRemovalPhotoActionType,
+    )) {
+      final parent = action.payload['parent_action_id'];
+      if (parent is! String || action.status == SyncStatus.synced) continue;
+      pending[parent] = (pending[parent] ?? 0) + 1;
+    }
+    return pending;
+  }
+
   Future<List<SyncAction>> _actionsOf(
     String owner,
     String type,
