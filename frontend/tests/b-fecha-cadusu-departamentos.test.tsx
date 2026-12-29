@@ -616,3 +616,11 @@ test("P-RECUSA Equipes oculta membros ao recusar leitura durante edição", asyn
     assert.doesNotMatch(text(page.container), /Ana Souza/);
   } finally { await page.unmount(); }
 });
+
+test("modal de equipe não oferece criação sem permissão no login", async () => {
+  seed(["teams:read"]); installFetch();
+  const page = await mount(h(TeamFormModal, { team: null, context: { token: `tok-${ORG_A}`, tenantId: ORG_A }, users: [], onClose: () => {}, onSaved: () => {} }));
+  try {
+    assert.equal(buttonByText(page.container, "Criar equipe"), undefined);
+  } finally { await page.unmount(); }
+});
