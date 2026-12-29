@@ -310,7 +310,7 @@ function draftInput(org: Awaited<ReturnType<typeof organization>>, rows: Array<R
     ]);
   });
 
-  test("T-05 HTTP -db: E02 preserva acervo, pendência e auditoria", async () => {
+  test("T-05 HTTP -db: E02 fecha com auditoria somente para original de teste", async () => {
     const [{ createApp }, { CoreSaasRegistry }, { InMemoryCoreSaasStore }, { MemoryCoreSaasAdapter }, { LegacyImportIssuesService }, { PrismaLegacyImportIssueRepository }] = await Promise.all([
       import("../src/app.js"), import("../src/modules/core-saas/services/core-saas.service.js"),
       import("../src/modules/core-saas/store/core-saas.store.js"), import("../src/modules/core-saas/services/memory-core-saas.adapter.js"),
@@ -322,7 +322,7 @@ function draftInput(org: Awaited<ReturnType<typeof organization>>, rows: Array<R
     // A identidade é semeada no BANCO (padrão das suítes HTTP -db, tests/b-cadf15-http-db.test.ts): com
     // CORE_SAAS_PERSISTENCE=prisma (job backend-postgres-part) o portão confere a sessão viva no banco
     // (organização e usuário ativos, ids UUID) e o contexto RBAC persistente resolve as permissões do papel
-    // no banco. Identidade só em memória (id usr_N, sem linha em users) recebe 401 antes do 409 do E02.
+    // no banco. Identidade só em memória (id usr_N, sem linha em users) recebe 401 antes de chegar à decisão de E02.
     const userId = randomUUID();
     const userEmail = `t05-${randomUUID()}@example.invalid`;
     const { signAccessToken } = await import("../src/modules/auth/services/jwt.service.js");
@@ -341,25 +341,59 @@ function draftInput(org: Awaited<ReturnType<typeof organization>>, rows: Array<R
     try {
       await new PrismaLegacyImportRepository(role.client as PrismaClient).projectM05Archive(tenant.id, {
         sourceSystem: source, importBatchId: batch.id, inventory: inventory(),
-        rows: { patio_split: [row("patio_split", "t05", { ps_nome_pessoa: "Teste", ps_perc: "40" })] },
+        rows: { patio_split: [
+          row("patio_split", "t05", { ps_nome_pessoa: "Teste", ps_perc: "40" }),
+          row("patio_split", "real", { ps_nome_pessoa: "Pessoa sintética", ps_perc: "60" }),
+        ] },
       });
       const issue = await admin.legacyImportIssue.findFirstOrThrow({ where: { tenant_id: tenant.id, import_batch_id: batch.id, issue_code: "M05_E02" } });
-      const original = await admin.historicalRecord.findFirstOrThrow({ where: { tenant_id: tenant.id, import_batch_id: batch.id, source_table: "patio_split" } });
+      const original = await admin.historicalRecord.findFirstOrThrow({
+        where: { tenant_id: tenant.id, import_batch_id: batch.id, source_table: "patio_split", source_key: "t05" },
+      });
+      assert.equal(original.record_class, "test");
       const service = new LegacyImportIssuesService(new PrismaLegacyImportIssueRepository(role.client as PrismaClient), organizationScope, { listYardBranches: async () => [] });
       server = createApp(new MemoryCoreSaasAdapter(core), { resolveLegacyImportIssuesService: async () => service }).listen(0, "127.0.0.1");
       await new Promise<void>((resolve) => server!.once("listening", resolve));
       const address = server.address() as import("node:net").AddressInfo;
-      for (const state of ["resolved", "accepted"]) {
-        const response = await fetch(`http://127.0.0.1:${address.port}/api/v1/legacy-import/issues/${issue.id}/resolve`, {
-          method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-          body: JSON.stringify({ state, resolution_note: "Decisão sintética." }),
+      const decide = (state: "resolved" | "accepted") => fetch(`http://127.0.0.1:${address.port}/api/v1/legacy-import/issues/${issue.id}/resolve`, {
+        method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ state, resolution_note: "Decisão sintética." }),
+      });
+      const auditWhere = { tenant_id: tenant.id, entity: "legacy_import_issue", entity_id: issue.id, action: "legacy_import.issue.decided" };
+      for (const key of ["missing", "real"]) {
+        const unproven = await admin.legacyImportIssue.update({
+          where: { id: issue.id },
+          data: { source_key_ref: legacyIssueKeyRef(source, "patio_split", key) },
         });
+        const response = await decide("accepted");
         assert.equal(response.status, 409);
-        assert.equal((await response.json()).error.reason, "test_recipient_decision_pending");
-        assert.deepEqual(await admin.legacyImportIssue.findUnique({ where: { id: issue.id } }), issue);
-        assert.deepEqual(await admin.historicalRecord.findUnique({ where: { id: original.id } }), original);
-        assert.equal(await admin.auditLog.count({ where: { tenant_id: tenant.id, entity: "legacy_import_issue", entity_id: issue.id, action: "legacy_import.issue.decided" } }), 0);
+        assert.equal((await response.json()).error.reason, "test_recipient_archive_proof_required");
+        assert.deepEqual(await admin.legacyImportIssue.findUnique({ where: { id: issue.id } }), unproven);
+        assert.equal(await admin.auditLog.count({ where: auditWhere }), 0);
       }
+      await admin.legacyImportIssue.update({ where: { id: issue.id }, data: { source_key_ref: issue.source_key_ref } });
+
+      const resolved = await decide("resolved");
+      assert.equal(resolved.status, 200, await resolved.text());
+      const decided = await admin.legacyImportIssue.findUniqueOrThrow({ where: { id: issue.id } });
+      assert.equal(decided.state, "resolved");
+      assert.equal(decided.resolved_by, userId);
+      assert.equal(decided.resolution_note, "Decisão sintética.");
+      assert.deepEqual(await admin.historicalRecord.findUnique({ where: { id: original.id } }), original);
+      assert.equal(await admin.payoutRule.count({ where: { tenant_id: tenant.id } }), 0);
+      const replay = await decide("resolved");
+      assert.equal(replay.status, 409);
+      const entries = await admin.auditLog.findMany({ where: auditWhere });
+      assert.equal(entries.length, 1);
+      const [entry] = entries;
+      assert.equal(entry?.actor_user_id, userId);
+      assert.deepEqual(entry?.metadata, {
+        issue_code: "M05_E02",
+        previous_state: "open",
+        next_state: "resolved",
+        historical_record_id: original.id,
+        reconciliation_decision: "preserve_test_outside_financial_totals",
+      });
     } finally {
       if (server) await new Promise<void>((resolve, reject) => server!.close((error) => error ? reject(error) : resolve()));
       await admin.legacyImportIssue.deleteMany({ where: { tenant_id: tenant.id } });

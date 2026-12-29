@@ -126,7 +126,7 @@ test("T-REP-F3-GATE HTTP E01 com conciliação não consulta perfil", async () =
 });
 
 for (const state of ["resolved", "accepted"] as const) {
-  test(`T-05 HTTP E02 ${state} permanece aberta até D10`, async () => {
+  test(`T-05 HTTP E02 ${state} permanece aberta sem prova do acervo`, async () => {
     await exercisePayoutDecision("M05_E02", true, 409, state);
   });
 }
@@ -171,14 +171,14 @@ async function exercisePayoutDecision(code: LegacyImportIssueCode, reconcile: bo
     assert.equal(response.status, expected, code);
     if (expected !== 200) {
       const payload = await response.json();
-      assert.equal(payload.error.reason, code === "M05_E07" ? "payout_profile_missing" : code === "M05_E02" && reconcile ? "test_recipient_decision_pending" : "payouts_reconcile_required");
+      assert.equal(payload.error.reason, code === "M05_E07" ? "payout_profile_missing" : code === "M05_E02" && reconcile ? "test_recipient_archive_proof_required" : "payouts_reconcile_required");
       assert.deepEqual(issue, original);
       assert.equal(audits, 0);
     } else {
       assert.equal(issue.state, "resolved");
       assert.equal(audits, 1);
     }
-    assert.equal(profileQueries, code === "M05_E07" ? 2 : 0);
+    assert.equal(profileQueries, code === "M05_E07" ? 2 : Number(code === "M05_E02" && reconcile));
   } finally {
     await server.close();
   }
