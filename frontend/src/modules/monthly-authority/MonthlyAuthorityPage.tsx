@@ -135,7 +135,7 @@ function Totals({ report, filters, onFilters }: MonthlyContentProps) {
       <KpiStatCard icon={LogIn} iconColor={color} iconBg="var(--surface-subtle)" value={number(totals?.collected)} label="Recolhidos" hint="entradas no mês" ariaLabel="Recolhidos: ver pela entrada" {...block("entry")} />
       <KpiStatCard icon={LogOut} iconColor={color} iconBg="var(--surface-subtle)" value={number(totals?.released)} label="Liberados" hint="saídas no mês" ariaLabel="Liberados: ver pela saída" {...block("exit")} />
       <KpiStatCard icon={CarFront} iconColor={color} iconBg="var(--surface-subtle)" value={number(totals?.inYard)} label="No pátio" hint="no fim do período" ariaLabel="No pátio: ver entradas e saídas" {...block("both")} />
-      <KpiStatCard icon={Coins} iconColor={color} iconBg="var(--surface-subtle)" value={totals ? `R$ ${totals.receivedAmount}` : "—"} label="Valor recebido" hint="pago no período" />
+      <KpiStatCard icon={Coins} iconColor={color} iconBg="var(--surface-subtle)" value={totals ? totals.receivedAmount : "—"} label="Valor recebido" hint="pago no período" />
     </div>
   );
 }
@@ -212,7 +212,7 @@ const COLUMNS: readonly DenseColumn<MonthlyRow>[] = [
   { key: "authorityUnit", header: "Unidade", width: "14%" },
   { key: "yard", header: "Pátio", width: "16%" },
   { key: "vehicleStatus", header: "Situação", width: "14%" },
-  { key: "receivedAmount", header: "Recebido (R$)", width: "124px", align: "right" as const, tabular: true },
+  { key: "receivedAmount", header: "Recebido", width: "124px", align: "right" as const, tabular: true },
 ].map((column) => ({ ...column, render: (row: MonthlyRow) => cellText(row, column.key) }));
 
 function Grid(props: MonthlyContentProps) {
@@ -257,12 +257,12 @@ function Detail({ row }: { readonly row: MonthlyRow }) {
       <div className="pat-ab-detail-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))" }}>
         {column([["DRV", "drv"], ["Chassi", "chassis"], ["Proprietário", "ownerName"], ["CPF ou CNPJ do proprietário", "ownerDocument"]])}
         {column([["Condutor", "driverName"], ["CPF ou CNPJ do condutor", "driverDocument"], ["Hora do chamado", "callTime"], ["Hora da chegada", "arrivalTime"]])}
-        {column([["KM percorrido", "distanceKm"], ["Valor recebido (R$)", "receivedAmount"], ["Número do CT-e", "transportDocumentNumber"], ["Observação", "notes"]])}
+        {column([["KM percorrido", "distanceKm"], ["Valor recebido", "receivedAmount"], ["Número do CT-e", "transportDocumentNumber"], ["Observação", "notes"]])}
         {column([["Chave da nota", "fiscalKey"], ["Número da nota", "fiscalNumber"], ["Emissão da nota", "fiscalIssueDate"], ["Observação da nota", "fiscalNotes"]])}
       </div>
       {pairs.length > 0 ? (
         <table className="ui-table" aria-label="Itens cobrados" style={{ marginTop: 12 }}>
-          <thead><tr><th scope="col">Item</th><th scope="col" style={{ textAlign: "right" }}>Quantidade</th><th scope="col" style={{ textAlign: "right" }}>Valor (R$)</th></tr></thead>
+          <thead><tr><th scope="col">Item</th><th scope="col" style={{ textAlign: "right" }}>Quantidade</th><th scope="col" style={{ textAlign: "right" }}>Valor</th></tr></thead>
           <tbody>{pairs.map((number) => <tr key={number}><td>{GROUP_LABELS[`L${number}`]}</td><td style={{ textAlign: "right" }}>{row[`l${number}Quantity`] ?? "—"}</td><td style={{ textAlign: "right" }}>{row[`l${number}Amount`] ?? "—"}</td></tr>)}</tbody>
         </table>
       ) : null}

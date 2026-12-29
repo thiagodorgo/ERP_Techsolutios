@@ -155,7 +155,8 @@ test("prestação mensal: quatro totais do servidor, bloco filtra, aviso de cobe
   handler = monthly;
   let view = await mount(MonthlyAuthorityPage as never, MONEY);
   const shown = plain(view.root);
-  for (const value of ["12", "7", "5", "R$ 4.321,09"]) assert.ok(shown.includes(value), value);
+  for (const value of ["12", "7", "5", "4.321,09"]) assert.ok(shown.includes(value), value);
+  assert.doesNotMatch(shown, /R\$|em reais/, "a prestação mensal não informa a moeda: nenhum símbolo");
   assert.match(shown, /sem posição completa/);
   assert.match(shown, /Deslocamento/);
   assert.equal(button(view.root, "Baixar planilha"), undefined);

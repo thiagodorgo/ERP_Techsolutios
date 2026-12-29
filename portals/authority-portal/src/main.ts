@@ -1527,9 +1527,9 @@ function monthlyRow(row: MonthlyRow): RowSpec {
       ["Placa", plate], ["Marca e modelo", vehicle], ["Chassi", text("chassis")], ["DRV", text("drv")],
       ["Entrada", text("entryDate")], ["Saída", text("exitDate")], ["Unidade", text("authorityUnit")], ["Pátio", text("yard")],
       ["Proprietário", MONTHLY_PERSONAL], ["Documento do proprietário", MONTHLY_PERSONAL], ["Condutor", MONTHLY_PERSONAL], ["Documento do condutor", MONTHLY_PERSONAL],
-      ["Acionamento de guincho (R$)", text("l1Amount")], ["Diárias (R$)", text("l2Amount")],
+      ["Acionamento de guincho", text("l1Amount")], ["Diárias", text("l2Amount")],
       ["Deslocamento, transbordo, içamento, alto valor e condução", "Ainda sem classificação"],
-      ["Valor recebido (R$)", text("receivedAmount")], ["Observação", text("notes")],
+      ["Valor recebido", text("receivedAmount")], ["Observação", text("notes")],
       ["Número da nota", text("fiscalNumber")], ["Emissão da nota", text("fiscalIssueDate")], ["Hora do chamado", text("callTime")], ["Hora da chegada", text("arrivalTime")], ["KM percorrido", text("distanceKm")],
     ],
   };
@@ -1552,7 +1552,7 @@ function renderMonthlyPage(query: MonthlyQuery, page: MonthlyPage, go: (next: Mo
       block("Recolhidos", page.totals.collected.toLocaleString("pt-BR"), "entradas no mês", "entry"),
       block("Liberados", page.totals.released.toLocaleString("pt-BR"), "saídas no mês", "exit"),
       block("No pátio", page.totals.inYard.toLocaleString("pt-BR"), "no fim do período", "both"),
-      block("Valor recebido", page.totals.receivedAmount, "em reais", null),
+      block("Valor recebido", page.totals.receivedAmount, "pago no período", null),
     ]),
     el("div", { class: "gate-notice", role: "note" }, [el("p", { class: "gate-notice-body" }, [
       `Dados do proprietário e do condutor não são exibidos no portal. Deslocamento, transbordo, içamento, carga de alto valor e condução seguem vazios até a classificação.${page.partial ? " Há informações incompletas neste período." : ""}`,
