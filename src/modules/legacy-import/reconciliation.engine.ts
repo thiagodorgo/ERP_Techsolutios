@@ -255,7 +255,13 @@ function indexM03Money(rows: readonly M03ReconciliationMoneyFact[]) {
       incomplete++;
       continue;
     }
-    validateMoneyAmounts(row.amounts);
+    if (LEGACY_RECONCILIATION_MONEY_FIELDS.some((field) => {
+      const cents = readMoney(row.amounts, field);
+      return typeof cents !== "string" || !/^-?[0-9]+$/.test(cents);
+    })) {
+      incomplete++;
+      continue;
+    }
     const key = stableStringify([row.obligationKey, row.settlementKey, row.currency]);
     const group = sha256(stableStringify([row.currency, row.process, row.obligationKey, row.account, row.month, row.beneficiary, row.state]));
     const fact = { currency: row.currency, group, amounts: row.amounts };

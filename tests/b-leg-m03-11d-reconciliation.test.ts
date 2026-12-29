@@ -53,6 +53,11 @@ test("T-11D-02: duplicata idêntica ignora uma perna repetida; duplicata diverge
     { reason: "conflicting_duplicate_settlement" });
   const missingCurrency = { ...fact, currency: "" };
   assert.equal(reconcileLegacySnapshot(snapshot([missingCurrency], [missingCurrency])).status, "blocked");
+  const unsafeJsonAmount = JSON.parse('{"calculatedCents":9007199254740993}');
+  const malformed = { ...fact, amounts: { ...fact.amounts, ...unsafeJsonAmount } };
+  const blocked = reconcileLegacySnapshot(snapshot([malformed], [malformed]));
+  assert.equal(blocked.status, "blocked");
+  assert.equal(blocked.money.m03?.incompleteFacts, 2);
 });
 
 test("T-11D-08: M03 bloqueia diferenças compensadas por grupo ou moeda mesmo fora de pago", () => {
