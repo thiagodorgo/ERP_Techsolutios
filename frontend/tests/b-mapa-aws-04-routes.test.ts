@@ -48,6 +48,6 @@ test("T-W05 20 OS → pedidos = em atendimento + 3", async (t) => {
     ...location, id: "loc-" + i, userId: "user-" + i, latitude: -23.2 + i / 100,
   }));
   const candidates = buildAllocationCandidates(technicians, { lat: pin.latitude, lng: pin.longitude }, new Map());
-  await postOperationsMapRoutes({}, [...activeRoutePairs(pins, [location]), ...allocationRoutePairs("open-0", candidates)]);
+  await postOperationsMapRoutes({ tenantId: "tenant-test", token: "test-session" }, [...activeRoutePairs(pins, [location]), ...allocationRoutePairs("open-0", candidates)]);
   assert.equal(fetchStub.mock.callCount(), 1);
 });
