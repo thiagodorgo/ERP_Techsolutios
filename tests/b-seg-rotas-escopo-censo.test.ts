@@ -198,6 +198,9 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     "POST /api/v1/maintenance-orders/:maintenanceOrderId/workshop",
     "POST /api/v1/impound-processes/:processId/documents/:documentType/issue-and-print", // TS-1, F06
     "GET /api/v1/impound-processes/:processId/charges/:chargeId/nfse/eligibility", // FISCUNIAO
+    "GET /api/v1/auction-pickups/export", // B-LEG-M06-06: geração pelo alcance do solicitante
+    "GET /api/v1/auction-pickups/exports/:exportJobId", // B-LEG-M06-06: download pelo mesmo alcance
+    "GET /api/v1/fiscal/documents/daily-summary", // B-LEG-M07-07: resumo fiscal por pátio
     "GET /api/v1/fiscal/documents/:id/print",
     "GET /api/v1/fiscal/documents/report",
     "POST /api/v1/auction-events/:eventId/lots/preview", // prévia do saldo dos aptos, só leitura
