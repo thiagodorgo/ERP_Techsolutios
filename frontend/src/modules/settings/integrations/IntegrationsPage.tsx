@@ -231,6 +231,7 @@ export function IntegrationsPage() {
 
   function newConnection(): ModalSpec {
     return {
+      record: `new:${environment}`,
       title: `Nova conexão (${ENVIRONMENT_LABELS[environment]})`,
       confirm: "Cadastrar",
       note: "A conexão nasce como rascunho. Depois grave a chave e ative.",
@@ -246,6 +247,7 @@ export function IntegrationsPage() {
   function credential(item: ProviderConnection): ModalSpec {
     const guarded = needsSecondConfirmation(item.kind, item.environment) && item.status === "active";
     return {
+      record: `credential:${item.id}`,
       title: guarded ? "Pedir a troca da chave" : "Gravar chave",
       confirm: guarded ? "Enviar pedido" : "Gravar chave",
       note: `${item.label}: a chave não aparece mais depois de gravada; ficam só os 4 últimos caracteres.${guarded ? ` ${askNote}` : ""}`,
@@ -267,6 +269,7 @@ export function IntegrationsPage() {
     const label = operation === "activate_connection" ? "Ativar" : "Tornar padrão";
     if (needsSecondConfirmation(item.kind, item.environment)) {
       setModal({
+        record: `${operation}:${item.id}`,
         title: `Pedir: ${label.toLowerCase()}`,
         confirm: "Enviar pedido",
         note: `${item.label}. ${askNote}`,
@@ -285,6 +288,7 @@ export function IntegrationsPage() {
 
   function retire(item: ProviderConnection): ModalSpec {
     return {
+      record: `retire:${item.id}`,
       title: "Aposentar conexão",
       confirm: "Aposentar",
       note: `${item.label} deixa de ser usada agora e nada assume o lugar dela.${item.isDefault ? " Ela é o padrão do grupo: pátios sem provedor próprio passam a ser recusados." : ""}`,
@@ -299,6 +303,7 @@ export function IntegrationsPage() {
   function assign(item: ProviderConnection): ModalSpec {
     const guarded = needsSecondConfirmation(item.kind, item.environment);
     return {
+      record: `assign:${item.id}`,
       title: guarded ? "Pedir atribuição a pátios" : "Atribuir a pátios",
       confirm: guarded ? "Enviar pedido" : "Atribuir",
       note: `Os pátios marcados passam a usar ${item.label}.${guarded ? ` ${askNote}` : ""}`,
@@ -318,6 +323,7 @@ export function IntegrationsPage() {
   function endAssignment(row: ProviderAssignment): ModalSpec {
     const guarded = needsSecondConfirmation(row.kind, environment);
     return {
+      record: `end:${environment}:${row.kind}:${row.yardId}`,
       title: guarded ? "Pedir o fim da atribuição" : "Encerrar atribuição",
       confirm: guarded ? "Enviar pedido" : "Encerrar",
       note: `${row.yardName} volta a usar o padrão do grupo.${guarded ? ` ${askNote}` : ""}`,
@@ -336,6 +342,7 @@ export function IntegrationsPage() {
 
   function decide(request: ProviderChangeRequest, decision: "confirm" | "cancel"): ModalSpec {
     return {
+      record: `${decision}:${request.id}`,
       title: decision === "confirm" ? "Confirmar pedido" : "Cancelar pedido",
       confirm: decision === "confirm" ? "Confirmar" : "Cancelar pedido",
       note: `${OPERATION_LABELS[request.operation]} — ${connectionName(request.connectionId)}.`,
@@ -550,7 +557,7 @@ export function IntegrationsPage() {
       </div>
       <FilterChip label={filter ? FILTER_LABELS[filter] : null} onClear={() => setFilter(null)} />
       {cards}
-      {modal ? <IntegrationModal spec={modal} yards={yards} yardsProblem={yardsProblem} onClose={() => setModal(null)} /> : null}
+      {modal ? <IntegrationModal key={modal.record} spec={modal} yards={yards} yardsProblem={yardsProblem} onClose={() => setModal(null)} /> : null}
     </>,
   );
 }

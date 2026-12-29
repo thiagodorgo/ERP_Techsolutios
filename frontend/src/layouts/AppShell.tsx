@@ -128,7 +128,7 @@ export function AppShell() {
         <div className="ps-conteudo">
           <div className="scrl ps-conteudo__rolagem">
             <ScreenRefusalBanner page={location.pathname} />
-            <RecordBoundary><Outlet context={{ reportSession, navigationLoading: menu.loading } satisfies ReportNavigationOutletContext} /></RecordBoundary>
+            <RecordBoundary><Outlet context={{ reportSession, navigationLoading: menu.loading, identity: `${activeContext?.tenantId}|${session?.user.id}` } satisfies ReportNavigationOutletContext} /></RecordBoundary>
           </div>
         </div>
       </div>

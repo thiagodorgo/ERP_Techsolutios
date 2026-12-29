@@ -52,7 +52,7 @@ test("T39 modo demonstração é vazio e só config/env.ts lê o interruptor", a
   }
 });
 
-test("T40 módulos não vaza código interno e inventário registra os 97 endpoints", () => {
+test("T40 módulos não vaza código interno e inventário registra os 98 endpoints", () => {
   const source = readFileSync(path.join(FRONTEND, "src/modules/platform/pages/PlatformTenantModulesPage.tsx"), "utf8");
   assert.match(source, /Módulos não encontrados/);
   assert.match(source, /Plano: \{planName\}/);
@@ -66,7 +66,8 @@ test("T40 módulos não vaza código interno e inventário registra os 97 endpoi
   // B-LEG-M05-11 F2: 80 → 85, GET/POST de tarifas, GET/listagem e GET/detalhe de reconciliação, POST de decisão. 85 → 86, reenvio do convite do administrador.
   // 86 → 92, acesso à frota da organização (GET, PUT, DELETE) e serviços adicionais da cobrança (GET, POST, PATCH).
   // B-LEG-M05-01, EF2-06 e EF2-07: 92 → 97 com as cinco rotas de configuração comercial.
-  assert.match(output, /^# endpoints sob \/api\/v1\/platform = 97$/m);
+  // 97 → 98, a margem por veículo da plataforma (GET `/api/v1/platform/vehicle-margins`, `platform:billing:read`).
+  assert.match(output, /^# endpoints sob \/api\/v1\/platform = 98$/m);
   const rate = "/api/v1/platform/tenants/:tenantId/payout-share-rate";
   const rateRoutes = output.split(/\r?\n/).filter((line) => line.includes(rate)).map((line) => {
     const [endpoint, permission] = line.split("|");

@@ -350,8 +350,16 @@ const CANCEL = inDialog("Cancelar ordem de serviço", async (window) => {
   await act(async () => (propsOf(byTag(window, "input")[0]!).onChange as () => void)());
   await type(field(window, /^Motivo/), MARK);
 });
-const opened = (label: RegExp, action: { fill: Action["fill"]; save: Action["save"] }) => ({
+/** A ficha nasce com as seções recolhidas: abre a linha da seção onde mora o botão. */
+const openSection = async (root: MiniDomElement, id: string) => {
+  const row = byTag(root, "tr").filter((el) => el.getAttribute("data-row-key") === id);
+  assert.equal(row.length, 1, `seção ${id} na ficha`);
+  if (row[0]!.getAttribute("aria-expanded") !== "true") await act(async () => row[0]!.click());
+  await settle();
+};
+const opened = (label: RegExp, action: { fill: Action["fill"]; save: Action["save"] }, section?: string) => ({
   fill: async (page: MiniDomElement) => {
+    if (section) await openSection(page, section);
     await press(page, label);
     await action.fill(page);
   },
@@ -359,14 +367,17 @@ const opened = (label: RegExp, action: { fill: Action["fill"]; save: Action["sav
 });
 const ACTIONS: readonly Action[] = [
   { name: "corrigir dados", ...dossier, ...opened(/^Corrigir dados/, EDIT) },
-  { name: "registrar pessoa", ...dossier, ...opened(/^Registrar proprietário/, PERSON) },
-  { name: "lançar valor", ...dossier, ...opened(/Lançar encargo manual/, CHARGE) },
+  { name: "registrar pessoa", ...dossier, ...opened(/^Registrar proprietário/, PERSON, "ident") },
+  { name: "lançar valor", ...dossier, ...opened(/Lançar encargo manual/, CHARGE, "liberacao") },
   { name: "registrar saída", ...dossier, answer: custodyWithDebt, ...opened(/^Registrar saída/, EXIT) },
   { name: "registrar saída para outro destino com documento", ...dossier, answer: answerOtherExit, ...opened(/^Registrar saída/, OTHER_EXIT) },
   {
     name: "anular",
     ...dossier,
-    fill: (page) => type(elements(page, (el) => el.getAttribute("id") === "ato-anular-motivo")[0]!, MARK),
+    fill: async (page) => {
+      await openSection(page, "custodia");
+      await type(elements(page, (el) => el.getAttribute("id") === "ato-anular-motivo")[0]!, MARK);
+    },
     save: (page) => press(page, /\|Anular processo$/),
   },
   {
@@ -662,7 +673,7 @@ const byId = (root: MiniDomElement, id: string) => elements(root, (el) => el.get
 const CORRECT = "Corrigir a vistoria de recepção";
 const REOPEN = "Reabrir checklist para correção";
 const startCorrection = async (page: MiniDomElement) => {
-  await press(page, /^Vistoria de Recepção/);
+  await press(page, /^Vistorias e correções/);
   await press(page, /^Corrigir vistoria/);
   const window = dialog(page, CORRECT)!;
   await type(elements(window, (el) => el.getAttribute("data-campo") === "bodyworkState")[0]!, "AMASSADO DO A");
@@ -679,7 +690,9 @@ const YARD_WINDOWS: readonly YardWindow[] = [
     status: "ACTIVE_CUSTODY",
     notice: /Checklist reaberto para correção/,
     fill: async (page) => {
-      await press(page, /^Checklist do Guincho/);
+      await press(page, /^Vistorias e correções/);
+      // O "Reabrir" mora no detalhe da linha do checklist, que começa fechada.
+      await openEntry(page, "Preenchida pelo guincheiro");
       await press(page, /Reabrir para correção/);
       await type(byId(dialog(page, REOPEN)!, "motivo-reabertura-checklist"), MARK);
     },
@@ -705,7 +718,7 @@ const YARD_WINDOWS: readonly YardWindow[] = [
     status: "RECEPTION",
     notice: null,
     fill: async (page) => {
-      await press(page, /^Vistoria de Recepção/);
+      await press(page, /^Vistorias e correções/);
       await press(page, /^Continuar vistoria/);
       await type(elements(page, (el) => el.getAttribute("data-recepcao-alvo") === "field:observations")[0]!, MARK);
     },
@@ -719,7 +732,7 @@ test("T-06 no Pátio a ficha troca limpa e não troca com janela aberta", async 
   await t.test("sem janela aberta, a do novo abre limpa: nada do anterior enquanto carrega, e a aba volta ao começo", async () => {
     yardServer("ACTIVE_CUSTODY");
     await openYard(A, async (page) => {
-      await press(page, /^Vistoria de Recepção/);
+      await press(page, /^Vistorias e correções/);
       assert.match(shownIn(page), /Lataria de AAA1A11/);
       hold(B);
       await switchTo(B);

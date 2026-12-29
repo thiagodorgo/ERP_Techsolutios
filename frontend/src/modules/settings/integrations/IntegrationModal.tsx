@@ -17,6 +17,8 @@ export type ModalValues = {
 };
 
 export type ModalSpec = {
+  /** Ação + registro: é a chave da janela, para o que foi digitado num registro não passar a outro. */
+  readonly record: string;
   readonly title: string;
   readonly confirm: string;
   readonly note?: string;

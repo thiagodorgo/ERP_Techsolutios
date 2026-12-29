@@ -124,6 +124,7 @@ export function EvaluationSheet({
       </div>
       {open ? (
         <EvaluationDialog
+          key={current.inspection.id}
           processId={processId}
           view={current}
           context={context}
