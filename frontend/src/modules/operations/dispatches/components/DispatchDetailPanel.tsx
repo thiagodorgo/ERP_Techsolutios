@@ -1,4 +1,4 @@
-import { Route, UserRound } from "lucide-react";
+import { MapPin, Route, UserRound } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { DetailProp } from "../../../../components/patterns";
@@ -6,7 +6,7 @@ import { formatDispatchDate, getDispatchPriorityLabel, getDispatchStatusLabel } 
 import { DISPATCH_STAGES } from "../dispatches-view.logic";
 import type { DispatchDetail, DispatchListItem } from "../dispatches.types";
 
-export type DispatchPanel = "status" | "reassign";
+export type DispatchPanel = "status" | "reassign" | "tracking";
 
 export function DispatchDetailPanel({
   item,
@@ -14,6 +14,7 @@ export function DispatchDetailPanel({
   problem,
   canStatus,
   canReassign,
+  canTrack,
   panel,
   onPanel,
   onRetry,
@@ -25,6 +26,7 @@ export function DispatchDetailPanel({
   readonly problem: "refused" | "failed" | null;
   readonly canStatus: boolean;
   readonly canReassign: boolean;
+  readonly canTrack: boolean;
   readonly panel: DispatchPanel | null;
   readonly onPanel: (panel: DispatchPanel | null) => void;
   readonly onRetry: () => void;
@@ -78,8 +80,13 @@ export function DispatchDetailPanel({
             )}
           </div>
         </div>
-        {canStatus || canReassign ? (
+        {canStatus || canReassign || canTrack ? (
           <div className="pat-ab-detail-actions">
+            {canTrack ? (
+              <button type="button" className="pat-btn" aria-expanded={panel === "tracking"} onClick={() => toggle("tracking")}>
+                <MapPin size={14} aria-hidden="true" /> Acompanhar guincho
+              </button>
+            ) : null}
             {canStatus ? (
               <button type="button" className="pat-btn" aria-expanded={panel === "status"} onClick={() => toggle("status")}>
                 <Route size={14} aria-hidden="true" /> Alterar situação
