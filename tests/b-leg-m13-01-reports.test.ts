@@ -330,6 +330,29 @@ function close(server: Server): Promise<void> {
   return new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
 }
 
+test("07c: exportação em fila exige a mesma permissão pessoal ao baixar", async () => {
+  const repository = new InMemoryReportRepository();
+  repository.setRows(TENANT_A, Array.from({ length: 2_001 }, (_, index) => row(String(index), "10.25")));
+  const executor = new ManualExecutor();
+  const service = new ReportService(repository, undefined, undefined, executor);
+  const personal: ReportActor = { ...actor, permissions: [...actor.permissions, "parties:read_personal"] };
+
+  const requested = await service.requestExport(personal, filters, "csv");
+  assert.equal(requested.status, 202);
+  if (requested.status !== 202) return;
+
+  await executor.runAll();
+  const downloadable = await service.getExport(personal, requested.jobId);
+  assert.equal(downloadable.status, 200);
+  if (downloadable.status === 200) {
+    assert.match(downloadable.file.body.toString("utf8"), /Cliente 0/);
+  }
+  await assert.rejects(
+    service.getExport(actor, requested.jobId),
+    (error: unknown) => error instanceof ReportError && error.statusCode === 404,
+  );
+});
+
 test("07c: relatório autorizado mantém o nome e exportação restrita entrega as iniciais", async () => {
   const repository = new InMemoryReportRepository();
   repository.setRows(TENANT_A, [row("ana", "10.25")]);
