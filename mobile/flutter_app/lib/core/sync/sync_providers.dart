@@ -32,6 +32,7 @@ import '../../features/checklists/data/entry_charge_sync_replay_service.dart';
 import 'sync_action_factory.dart';
 import 'sync_action_store.dart';
 import 'sync_engine.dart';
+import 'sync_interrupted_reclaim.dart';
 import 'sync_models.dart';
 import 'sync_queue_repository.dart';
 import 'sync_queue_reclaim_service.dart';
@@ -137,7 +138,10 @@ final replaySyncQueueRepositoryProvider = Provider<SyncQueueRepository>(
 final entryChargeRemoteApiProvider = Provider<EntryChargeRemoteApi>((ref) {
   final config = ref.watch(authenticatedApiConfigProvider);
   if (config.accessToken == null) return const PendingEntryChargeRemoteApi();
-  return DioEntryChargeRemoteApi(sessionHttpClient(ref, config));
+  return DioEntryChargeRemoteApi(
+    sessionHttpClient(ref, config),
+    beginSession: () => _beginQueueSession(ref),
+  );
 });
 
 final entryChargeRepositoryProvider = Provider<EntryChargeRepository>(
@@ -152,23 +156,25 @@ final entryChargeSyncReplayServiceProvider =
     Provider<EntryChargeSyncReplayService>((ref) {
       final queue = ref.watch(syncQueueRepositoryProvider);
       return EntryChargeSyncReplayService(
-        beginSession: () {
-          if (!ref.mounted) return () => false;
-          final epoch = ref.read(authStateProvider.notifier).epoch;
-          if (!ref.mounted) return () => false;
-          final owner = ref.read(syncQueueOwnerIdProvider);
-          return () =>
-              owner != null &&
-              ref.mounted &&
-              ref.read(authStateProvider.notifier).epoch == epoch &&
-              ref.mounted &&
-              ref.read(syncQueueOwnerIdProvider) == owner;
-        },
+        beginSession: () => _beginQueueSession(ref),
         recoveryQueue: queue,
         queue: ref.watch(replaySyncQueueRepositoryProvider),
         api: ref.watch(entryChargeRemoteApiProvider),
       );
     });
+
+bool Function() _beginQueueSession(Ref ref) {
+  if (!ref.mounted) return () => false;
+  final epoch = ref.read(authStateProvider.notifier).epoch;
+  if (!ref.mounted) return () => false;
+  final owner = ref.read(syncQueueOwnerIdProvider);
+  return () =>
+      owner != null &&
+      ref.mounted &&
+      ref.read(authStateProvider.notifier).epoch == epoch &&
+      ref.mounted &&
+      ref.read(syncQueueOwnerIdProvider) == owner;
+}
 
 final expenseSyncApiProvider = Provider<ExpenseSyncApi>(
   (ref) => MockExpenseSyncApi(SyncApiResult.success),
@@ -445,12 +451,56 @@ final evidenceSyncReplayServiceProvider = Provider<EvidenceSyncReplayService>((
   ref,
 ) {
   final store = DriftWorkOrderLocalStore(ref.watch(appDatabaseProvider));
+  final recoveryQueue = ref.watch(syncQueueRepositoryProvider);
   return EvidenceSyncReplayService(
     queue: ref.watch(replaySyncQueueRepositoryProvider),
-    api: ref.watch(evidenceSyncBatchApiProvider),
+    // Mantém uma única passada por organização mesmo se o cliente mudar.
+    api: _EvidenceBatchSender(
+      (actions) => ref.read(evidenceSyncBatchApiProvider).sendBatch(actions),
+    ),
     entityUpdater: buildEvidenceSyncEntityUpdater(store),
+    beginSession: () => _beginQueueSession(ref),
+    restorePending: (actions) async {
+      // Após Sair, a fila com escopo já não pode gravar pelo antigo dono.
+      for (final pending in actions) {
+        final currentActions = await recoveryQueue.actionsForTenant(
+          pending.tenantId,
+        );
+        for (final current in currentActions) {
+          if (current.clientActionId != pending.clientActionId ||
+              current.userId != pending.userId ||
+              current.type != pending.type) {
+            continue;
+          }
+          if (current.status == SyncStatus.syncing ||
+              (current.status == SyncStatus.conflict &&
+                  current.lastErrorCode == syncInterruptedErrorCode)) {
+            await recoveryQueue.update(
+              current.copyWith(
+                status: SyncStatus.pending,
+                lastErrorCode: pending.lastErrorCode,
+                lastSafeError: pending.lastSafeError,
+                clearLastErrorCode: pending.lastErrorCode == null,
+                clearLastSafeError: pending.lastSafeError == null,
+              ),
+            );
+          }
+          break;
+        }
+      }
+    },
   );
 });
+
+class _EvidenceBatchSender implements EvidenceSyncBatchApi {
+  const _EvidenceBatchSender(this._send);
+
+  final Future<EvidenceSyncBatchResponse> Function(List<SyncAction>) _send;
+
+  @override
+  Future<EvidenceSyncBatchResponse> sendBatch(List<SyncAction> actions) =>
+      _send(actions);
+}
 
 EvidenceSyncEntityUpdater buildEvidenceSyncEntityUpdater(
   WorkOrderLocalStore store,

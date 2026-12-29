@@ -9,6 +9,7 @@ import '../sync/sync_queue_repository.dart';
 import '../sync/sync_replay_service.dart';
 import '../sync/sync_session_changed.dart';
 import '../sync/sync_session_expired.dart';
+import '../sync/sync_user_scope.dart';
 import 'evidence_blob_store_contract.dart';
 
 export 'evidence_blob_store_contract.dart' show evidenceMaxFileSizeBytes;
@@ -276,21 +277,67 @@ typedef EvidenceSyncEntityUpdater =
     );
 
 class EvidenceSyncReplayService {
-  const EvidenceSyncReplayService({
+  EvidenceSyncReplayService({
     required SyncQueueRepository queue,
     required EvidenceSyncBatchApi api,
     this.maxRetry = 5,
     EvidenceSyncEntityUpdater? entityUpdater,
+    bool Function() Function()? beginSession,
+    Future<void> Function(Iterable<SyncAction>)? restorePending,
   }) : _queue = queue,
        _api = api,
-       _entityUpdater = entityUpdater;
+       _entityUpdater = entityUpdater,
+       _beginSession = beginSession,
+       _restorePending = restorePending;
 
   final SyncQueueRepository _queue;
   final EvidenceSyncBatchApi _api;
   final EvidenceSyncEntityUpdater? _entityUpdater;
+  final bool Function() Function()? _beginSession;
+  final Future<void> Function(Iterable<SyncAction>)? _restorePending;
+  final _activeTenants = <String>{};
   final int maxRetry;
 
+  static const _empty = SyncReplayResult(synced: [], failed: [], conflicts: []);
+
   Future<SyncReplayResult> replayTenant(String tenantId) async {
+    final alive = _beginSession?.call() ?? () => true;
+    if (!alive() || !_activeTenants.add(tenantId)) return _empty;
+    final marked = <SyncAction>[];
+    try {
+      return await _replay(tenantId, alive, marked);
+    } on SyncOwnershipError {
+      if (alive()) rethrow;
+      return await _defer(marked);
+    } finally {
+      _activeTenants.remove(tenantId);
+    }
+  }
+
+  Future<SyncReplayResult> _defer(
+    List<SyncAction> marked, [
+    SyncAction Function(SyncAction)? toPending,
+  ]) async {
+    if (marked.isEmpty) return _empty;
+    final pending = marked.map(
+      toPending ?? (action) => action.copyWith(status: SyncStatus.pending),
+    );
+    final restore = _restorePending;
+    if (restore != null) {
+      await restore(pending);
+    } else {
+      for (final action in pending) {
+        await _queue.update(action);
+      }
+    }
+    return _empty;
+  }
+
+  Future<SyncReplayResult> _replay(
+    String tenantId,
+    bool Function() alive,
+    List<SyncAction> marked,
+  ) async {
     final eligible = (await _queue.pendingForTenant(tenantId))
         .where(
           (action) => EvidenceSyncActionTypes.supported.contains(action.type),
@@ -300,54 +347,36 @@ class EvidenceSyncReplayService {
         .where((action) => action.retryCount < maxRetry)
         .toList(growable: false);
 
-    if (eligible.isEmpty) {
-      return const SyncReplayResult(synced: [], failed: [], conflicts: []);
+    if (eligible.isEmpty) return _empty;
+
+    final syncing = <SyncAction>[];
+    for (final action in eligible) {
+      if (!alive()) return _defer(marked);
+      final next = action.copyWith(status: SyncStatus.syncing);
+      await _queue.update(next);
+      marked.add(action);
+      syncing.add(next);
     }
 
-    final syncing = [
-      for (final action in eligible)
-        action.copyWith(status: SyncStatus.syncing),
-    ];
-    for (final action in syncing) {
-      await _queue.update(action);
-    }
-
-    EvidenceSyncBatchResponse response;
+    if (!alive()) return _defer(marked);
+    EvidenceSyncBatchResponse? response;
     try {
       response = await _api.sendBatch(syncing);
       // dart format off
     } on ApiSessionExpiredError { // sessão morta: lote de evidência
       // dart format on
-      for (final action in syncing) {
-        await _queue.update(backToPendingSessionExpired(action));
-      }
-      return const SyncReplayResult(synced: [], failed: [], conflicts: []);
+      return _defer(marked, backToPendingSessionExpired);
+    } on ApiPersonalDataRestrictedError {
+      return _defer(marked);
     } on ApiReplayDeferredError catch (error) {
-      for (final action in syncing) {
-        await _queue.update(backToPendingDeferred(action, error));
-      }
-      return const SyncReplayResult(synced: [], failed: [], conflicts: []);
+      return _defer(marked, (action) => backToPendingDeferred(action, error));
     } catch (_) {
-      final failed = <SyncAction>[];
-      for (final action in syncing) {
-        final next = action.copyWith(
-          status: SyncStatus.failed,
-          retryCount: action.retryCount + 1,
-          lastErrorCode: 'NETWORK_ERROR',
-          lastSafeError: 'Falha de conexão. Tente novamente.',
-        );
-        await _queue.update(next);
-        failed.add(next);
-      }
-      return SyncReplayResult(
-        synced: const [],
-        failed: failed,
-        conflicts: const [],
-      );
+      // A falha de transporte passa pela mesma guarda da resposta.
     }
 
     final results = {
-      for (final item in response.allResults) item.clientEvidenceId: item,
+      for (final item in response?.allResults ?? <EvidenceSyncItemResult>[])
+        item.clientEvidenceId: item,
     };
     final synced = <SyncAction>[];
     final failed = <SyncAction>[];
@@ -356,7 +385,14 @@ class EvidenceSyncReplayService {
     for (final action in syncing) {
       final result = results[action.clientActionId];
       final SyncAction next;
-      if (result == null) {
+      if (response == null) {
+        next = action.copyWith(
+          status: SyncStatus.failed,
+          retryCount: action.retryCount + 1,
+          lastErrorCode: 'NETWORK_ERROR',
+          lastSafeError: 'Falha de conexão. Tente novamente.',
+        );
+      } else if (result == null) {
         next = action.copyWith(
           status: SyncStatus.failed,
           retryCount: action.retryCount + 1,
@@ -388,8 +424,12 @@ class EvidenceSyncReplayService {
         );
       }
 
+      if (!alive()) return _defer(marked);
       await _queue.update(next);
-      await _entityUpdater?.call(action, result, next.status);
+      if (!alive()) return _defer(marked);
+      if (response != null) {
+        await _entityUpdater?.call(action, result, next.status);
+      }
       switch (next.status) {
         case SyncStatus.synced:
           synced.add(next);
