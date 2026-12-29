@@ -91,13 +91,9 @@ test("M02 D9: lote de vistorias com repositório sem projetor não fecha nem gra
 });
 
 test("M02-M14: carga autenticada encaminha seis tabelas e a copia privada; replay mantem a particao", async () => {
-  const base = syntheticInput();
-  const specs = new Map(LEGACY_M02_TABLE_SPECS.map((spec) => [spec.name, spec]));
-  const tables = base.tables.map((table) => {
-    const spec = specs.get(table.name);
-    return spec ? { ...table, rows: [{ [spec.keyColumn]: "125" }] } : table;
-  });
-  const input = { ...base, tables, manifest: syntheticManifest(tables) };
+  const input = syntheticInput();
+  const tables = LEGACY_M02_TABLE_SPECS.map(({ name, keyColumn }) => ({ name, rows: [{ [keyColumn]: "125" }] }));
+  const manifest = syntheticManifest(tables);
   const actor = { tenantId, userId: randomUUID(), roles: ["tenant_admin"], permissions: ["legacy_import:run"] } as never;
   const snapshots: ProjectLegacyM02InspectionsInput[] = [];
   const mediaInputs: ApplyLegacyM02MediaInput[] = [];
@@ -123,8 +119,7 @@ test("M02-M14: carga autenticada encaminha seis tabelas e a copia privada; repla
     },
   });
   const service = new LegacyImportService(new LegacyImportBatchRunner(repository));
-  const m02 = { tenantId, sourceSnapshot: input.sourceSnapshot, snapshotDate: "2026-11-18", media };
-  await assert.rejects(loadLegacySnapshot(service, actor, input), /legacy_m02_cutover_source_required/);
+  const m02 = { tenantId, sourceSnapshot: input.sourceSnapshot, snapshotDate: "2026-11-18", tables, manifest, media };
   await assert.rejects(
     loadLegacySnapshot(service, actor, input, undefined, { m02: { ...m02, sourceSnapshot: "other-snapshot" } }),
     /legacy_m02_cutover_source_mismatch/,
@@ -139,17 +134,20 @@ test("M02-M14: carga autenticada encaminha seis tabelas e a copia privada; repla
   );
   const missing = tables.filter(({ name }) => name !== "vistoriamoto");
   await assert.rejects(
-    loadLegacySnapshot(service, actor, { ...input, tables: missing, manifest: syntheticManifest(missing) }, undefined, { m02 }),
+    loadLegacySnapshot(service, actor, input, undefined, { m02: { ...m02, tables: missing } }),
     /legacy_m02_manifest_table_required:vistoriamoto/,
+  );
+  await assert.rejects(
+    loadLegacySnapshot(service, actor, input, undefined, { m02: { ...m02, manifest: { ...manifest, vistoriamoto: 2 } } }),
+    /legacy_m02_manifest_count_mismatch:vistoriamoto/,
   );
   assert.equal(repository.batch, undefined);
   const first = await loadLegacySnapshot(service, actor, input, undefined, { m02 });
   const rows = Object.values(input.manifest).reduce((sum, count) => sum + BigInt(count), 0n);
-  assert.equal(first.rows_read, rows);
+  assert.equal(first.rows_read, rows + 6n);
   assert.equal(first.rows_held, 6n);
-  assert.equal(repository.commits.some((name) => specs.has(name)), false);
-  assert.ok(repository.commits.includes("veiculos_fotos"));
-  assert.deepEqual(snapshots[0]?.tables, LEGACY_M02_TABLE_SPECS.map(({ name }) => tables.find((table) => table.name === name)));
+  assert.equal(repository.commits.some((name) => Object.hasOwn(manifest, name)), false);
+  assert.deepEqual(snapshots[0]?.tables, tables);
   assert.equal(snapshots[0]?.requireProvenYard, true);
   assert.equal(snapshots[0]?.snapshotDate, m02.snapshotDate);
   assert.equal(mediaInputs[0]?.importBatchId, first.id);

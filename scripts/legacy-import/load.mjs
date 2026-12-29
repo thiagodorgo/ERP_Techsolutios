@@ -22,21 +22,31 @@ export async function loadLegacySnapshot(service, actor, input, receiptPath, { r
     if (diagnosis.blocksExtractionAcceptance) throw new Error("legacy_m03_json_money_numbers");
   }
 
-  if (!m02 && !input.targetYardLegacyId && !input.m02Projection && input.tables?.length) {
-    const { LEGACY_M02_TABLE_SPECS } = await import("../../src/modules/legacy-import/importers/m02.js");
-    if (input.tables.some(({ name }) => LEGACY_M02_TABLE_SPECS.some((spec) => spec.name === name))) {
-      throw new Error("legacy_m02_cutover_source_required");
-    }
-  }
   if (m02) {
-    // O pacote e o manifesto permanecem completos para a validação do runner.
+    // As 27 tabelas genericas continuam no input; as seis vistorias vêm do snapshot aprovado.
     const { assertLegacyImportAuthorized } = await import("../../src/modules/legacy-import/legacy-import.service.js");
     assertLegacyImportAuthorized(actor, input.tenantId);
     if (m02.tenantId !== input.tenantId || m02.sourceSnapshot !== input.sourceSnapshot) {
       throw new Error("legacy_m02_cutover_source_mismatch");
     }
     if (typeof m02.snapshotDate !== "string") throw new Error("legacy_m02_snapshot_date_invalid");
-    input = { ...input, m02SnapshotDate: m02.snapshotDate, m02Media: m02.media };
+    if (input.m02Projection) throw new Error("legacy_m02_projection_input_ambiguous");
+    const { LEGACY_M02_TABLE_SPECS } = await import("../../src/modules/legacy-import/importers/m02.js");
+    const tables = LEGACY_M02_TABLE_SPECS.map(({ name }) => {
+      const matches = m02.tables.filter((table) => table.name === name);
+      if (matches.length !== 1) throw new Error(`legacy_m02_manifest_table_required:${name}`);
+      const [table] = matches;
+      if (!Number.isSafeInteger(m02.manifest[name]) || table.rows.length !== m02.manifest[name]) {
+        throw new Error(`legacy_m02_manifest_count_mismatch:${name}`);
+      }
+      return { name, rows: table.rows };
+    });
+    input = {
+      ...input,
+      m02SnapshotDate: m02.snapshotDate,
+      m02Projection: { snapshotDate: m02.snapshotDate, tables },
+      m02Media: m02.media,
+    };
   }
 
   if (!input.m03ConferenceProjection) return service.run(actor, input);

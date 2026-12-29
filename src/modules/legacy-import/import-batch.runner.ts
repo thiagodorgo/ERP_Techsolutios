@@ -57,7 +57,7 @@ import { assertAndClaimLegacyImportBranch } from "./legacy-import-branch-binding
 import { projectYardCreationPreview, type LegacyYardCreationInput } from "./importers/yard-creation.js";
 import type { LegacyImportRunInput } from "./legacy-import-run-input.js";
 import { assertLegacyImportYardChannels, prepareLegacyImportYardWork } from "./legacy-import-yard-input.js";
-import { assertLegacyM02ProjectionInput, LEGACY_M02_TABLE_SPECS } from "./importers/m02.js";
+import { assertLegacyM02ProjectionInput } from "./importers/m02.js";
 import type { ApplyLegacyM02MediaInput } from "./importers/m02-media.import.js";
 import { assertLegacyM02MediaPieces } from "./importers/m02-media.js";
 import { positiveLegacyId, selectLegacyImportYardTables, type LegacyUserYardScopeEvidence } from "./legacy-import-yard-selection.js";
@@ -147,7 +147,7 @@ export type RunLegacyImportInput = LegacyImportBatchIdentity & Pick<CreateLegacy
   readonly m01Projection?: import("./legacy-import.types.js").LegacyM01ProjectionSource | LegacyImportApprovedM01Projection;
   readonly m08People?: LegacyM08PeopleSource;
   /** B-LEG-M02-15a — projetor de vistorias históricas: entrada por tabela + data do original (E2.3-D2). */
-  /** Data civil aprovada do pacote integral. As tabelas vêm do manifesto do próprio lote. */
+  /** Data civil aprovada do snapshot que forneceu as tabelas da projeção M02. */
   readonly m02SnapshotDate?: string;
   readonly m02Media?: Omit<ApplyLegacyM02MediaInput, "sourceSystem" | "importBatchId" | "actorUserId" | "requireProvenYard">;
   readonly m02Projection?: {
@@ -250,34 +250,26 @@ export class LegacyImportBatchRunner {
     if (!dryRun && userTable?.rows.length && !this.repository.persistCutoverUser) {
       throw new Error("legacy_user_cutover_target_missing");
     }
-    let workInput = work?.input ?? input;
+    const workInput = work?.input ?? input;
     if (existing && checkpointFields(existing.checkpoint).m02SnapshotDate !== workInput.m02SnapshotDate) {
       throw new Error("legacy_import_checkpoint_identity_mismatch:m02_snapshot_date");
     }
-    const m02ManifestTables = new Set<string>();
     if (workInput.m02SnapshotDate !== undefined) {
-      if (workInput.m02Projection || workInput.m04Projection) throw new Error("legacy_m02_projection_input_ambiguous");
+      if (!workInput.m02Projection || workInput.m04Projection ||
+          workInput.m02Projection.snapshotDate !== workInput.m02SnapshotDate) {
+        throw new Error("legacy_m02_projection_input_ambiguous");
+      }
       const date = parseM01LegacyDate(workInput.m02SnapshotDate, workInput.m02SnapshotDate);
       if (date.kind !== "valid" || date.civilDate !== workInput.m02SnapshotDate) {
         throw new Error("legacy_m02_snapshot_date_invalid");
       }
-      const tables = LEGACY_M02_TABLE_SPECS.map(({ name }) => {
-        const matches = workInput.tables.filter((table) => table.name === name);
-        if (matches.length !== 1) throw new Error(`legacy_m02_manifest_table_required:${name}`);
-        m02ManifestTables.add(name);
-        return matches[0]!;
-      });
       if (!workInput.m02Media) throw new Error("legacy_m02_private_media_manifest_required");
-      for (const table of tables) requireOrganizationMap(workInput, table);
-      workInput = {
-        ...workInput,
-        actorUserId: actor?.userId ?? workInput.actorUserId,
-        m02Projection: { snapshotDate: workInput.m02SnapshotDate, tables },
-      };
+      for (const table of workInput.m02Projection.tables) requireOrganizationMap(workInput, table);
     }
     const { m02Media: mediaSource, ...relationalInput } = workInput;
     const safeInput = screenLegacyImportInput({
       ...relationalInput,
+      ...(relationalInput.m02SnapshotDate !== undefined && actor && { actorUserId: actor.userId }),
       tables: workInput.tables.map((table) => userTable?.name === table.name ? userTable : table),
     }, LEGACY_CARD_POLICY);
     const userProjectionDigest = userTable ? cutoverUserProjectionDigest(safeInput.userProjection!, userTable) : undefined;
@@ -417,7 +409,6 @@ export class LegacyImportBatchRunner {
 
       for (let tableIndex = checkpoint; tableIndex < safeInput.tables.length; tableIndex += 1) {
         const workTable = safeInput.tables[tableIndex]!;
-        if (m02ManifestTables.has(workTable.name)) continue;
         // A porta F10d arquiva e decide cada usuário depois da projeção de pátios.
         const table = userTable?.name === workTable.name ? { ...workTable, rows: [] } : workTable;
         requireOrganizationMap(safeInput, table);
