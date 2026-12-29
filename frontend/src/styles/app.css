@@ -2526,88 +2526,18 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
   line-height: 1;
 }
 
-.notifications-page .ui-tabs {
-  justify-content: flex-start;
-}
-
-.notification-page-actions,
-.notification-card__badges,
-.notification-card footer {
-  display: flex;
-  align-items: center;
-  gap: var(--space-8);
-  flex-wrap: wrap;
-}
-
-.notification-category-filter {
-  display: flex;
-  align-items: center;
-  gap: var(--space-6);
-  flex-wrap: wrap;
-}
-
-.notification-summary {
-  display: flex;
-  align-items: center;
-  gap: var(--space-12);
-}
-
-.notification-summary svg {
-  color: var(--color-core-primary);
-}
-
-.notification-summary strong,
-.notification-summary span {
-  display: block;
-}
-
-.notification-summary span {
-  margin-top: var(--space-4);
-  color: var(--text-secondary);
-  font-size: var(--text-sm);
-}
-
-.notification-list {
-  display: grid;
-  gap: var(--space-12);
-}
-
-.notification-card {
-  display: grid;
-  gap: var(--space-12);
-  border-left: 4px solid transparent;
-}
-
-.notification-card.is-unread {
-  border-left-color: var(--color-core-primary);
-  padding-left: var(--space-12);
-}
-
-.notification-card header {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--space-16);
-  align-items: flex-start;
-}
-
-.notification-card h2 {
-  margin: var(--space-8) 0 0;
-  font-size: var(--text-lg);
-  letter-spacing: 0;
-}
-
-.notification-card p {
-  margin: 0;
-  color: var(--text-secondary);
-  line-height: 1.5;
-}
-
-.notification-card time {
-  white-space: nowrap;
-  color: var(--text-muted);
-  font-size: var(--text-sm);
-  font-weight: 700;
-}
+/* Notificações no padrão das listas (lista-modelo: Ordens de Serviço). */
+.notificacoes-lista { background: var(--surface-panel); border: 1px solid var(--tela-fio); border-radius: 14px; overflow: hidden; margin-bottom: 14px; }
+.notificacoes-lista .pat-os-toolbar { flex-wrap: wrap; }
+.notificacoes-lista .pat-ab-row > td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.notificacoes-bloco { background: var(--surface-panel); border: 1px solid var(--tela-fio); border-radius: 14px; padding: 12px 18px; margin-bottom: 14px; }
+.notificacoes-bloco__titulo { margin: 0; font-size: 14.5px; font-weight: 800; }
+.notificacoes-bloco .ui-proportion-bars { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 2px 16px; }
+.notificacoes-bloco .ui-proportion-bars__value { min-width: 24px; }
+.notificacoes-situacao { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: var(--tela-texto-3); }
+.notificacoes-situacao select { padding: 6px 10px; border: 1px solid var(--tela-fio); border-radius: 9px; background: var(--surface-panel); color: var(--tela-texto-2); font: inherit; }
+.notificacoes-vazio { margin: 0; padding: 18px; text-align: center; font-size: 12.5px; color: var(--tela-texto-3); }
+.notificacoes-vazio strong { display: block; color: var(--tela-texto); }
 
 @media (max-width: 1024px) {
   .dashboard-grid,
@@ -2682,14 +2612,9 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
 
   .page-heading--row,
   .erp-work-order-header,
-  .erp-sticky-action-bar,
-  .notification-card header {
+  .erp-sticky-action-bar {
     align-items: stretch;
     flex-direction: column;
-  }
-
-  .notification-page-actions {
-    display: grid;
   }
 
   .context-grid,

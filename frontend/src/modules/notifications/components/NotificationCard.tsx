@@ -1,6 +1,6 @@
 import { Archive, Check, ExternalLink } from "lucide-react";
 
-import { Button, Card, Chip } from "../../../components/ui";
+import { DetailProp } from "../../../components/patterns";
 import type { NotificationItem } from "../notification.types";
 import { NotificationSeverityBadge } from "./NotificationSeverityBadge";
 import { NotificationStatusBadge } from "./NotificationStatusBadge";
@@ -19,44 +19,33 @@ export function NotificationCard({
   const canOpen = isSafeInternalActionUrl(notification.actionUrl);
 
   return (
-    <Card>
-      <article className={`notification-card ${notification.status === "unread" ? "is-unread" : ""}`}>
-        <header>
-          <div>
-            <div className="notification-card__badges">
-              <NotificationSeverityBadge severity={notification.severity} />
-              <NotificationStatusBadge status={notification.status} />
-              {notification.sourceType ? <Chip tone="audit">{sourceLabel(notification.sourceType)}</Chip> : null}
-            </div>
-            <h2>{notification.title}</h2>
-          </div>
-          <time dateTime={notification.createdAt}>{new Date(notification.createdAt).toLocaleString("pt-BR")}</time>
-        </header>
-
-        <p>{notification.message}</p>
-
-        <footer>
-          {canOpen ? (
-            <Button type="button" variant="secondary" size="sm" onClick={() => onOpen(notification)}>
-              <ExternalLink size={15} />
-              Abrir
-            </Button>
-          ) : null}
-          {notification.status === "unread" ? (
-            <Button type="button" variant="ghost" size="sm" onClick={() => onMarkRead(notification)}>
-              <Check size={15} />
-              Marcar como lida
-            </Button>
-          ) : null}
-          {notification.status !== "archived" ? (
-            <Button type="button" variant="ghost" size="sm" onClick={() => onArchive(notification)}>
-              <Archive size={15} />
-              Arquivar
-            </Button>
-          ) : null}
-        </footer>
-      </article>
-    </Card>
+    <div className="pat-ab-detail-content">
+      <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
+        <DetailProp label="Título">{notification.title}</DetailProp>
+        <DetailProp label="Quando">{new Date(notification.createdAt).toLocaleString("pt-BR")}</DetailProp>
+        <DetailProp label="Mensagem">{notification.message || "—"}</DetailProp>
+        <DetailProp label="Origem">{notification.sourceType ? sourceLabel(notification.sourceType) : "—"}</DetailProp>
+        <DetailProp label="Severidade"><NotificationSeverityBadge severity={notification.severity} /></DetailProp>
+        <DetailProp label="Situação"><NotificationStatusBadge status={notification.status} /></DetailProp>
+      </div>
+      <div className="pat-ab-detail-actions">
+        {canOpen ? (
+          <button type="button" className="pat-btn" onClick={() => onOpen(notification)}>
+            <ExternalLink size={14} aria-hidden /> Abrir
+          </button>
+        ) : null}
+        {notification.status === "unread" ? (
+          <button type="button" className="pat-btn" onClick={() => onMarkRead(notification)}>
+            <Check size={14} aria-hidden /> Marcar como lida
+          </button>
+        ) : null}
+        {notification.status !== "archived" ? (
+          <button type="button" className="pat-btn" onClick={() => onArchive(notification)}>
+            <Archive size={14} aria-hidden /> Arquivar
+          </button>
+        ) : null}
+      </div>
+    </div>
   );
 }
 
