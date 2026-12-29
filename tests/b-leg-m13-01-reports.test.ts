@@ -272,7 +272,8 @@ test("CSV e XLSX contêm exatamente as linhas filtradas; exportação é auditad
   const repository = new InMemoryReportRepository();
   repository.setRows(TENANT_A, [row("a", "10.25"), row("b", "20.75")]);
   const service = new ReportService(repository);
-  const result = await service.requestExport(actor, filters, "csv");
+  const personal: ReportActor = { ...actor, permissions: [...actor.permissions, "parties:read_personal"] };
+  const result = await service.requestExport(personal, filters, "csv");
   assert.equal(result.status, 200);
   if (result.status !== 200) return;
   const csv = result.file.body.toString("utf8");
