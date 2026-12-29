@@ -14,6 +14,7 @@ const [
   { getMemoryImpoundRepositoryForTests },
   { createMemoryImpoundDocumentService, getMemoryImpoundDocumentRepositoryForTests },
   { getMemoryPartyRepositoryForTests },
+  { getMemoryProcessPartyRoleRepositoryForTests },
   { createDefaultProviderVehicleService, getMemoryProviderVehicleRepositoryForTests },
 ] = await Promise.all([
   import("../src/modules/core-saas/core-saas-singleton.js"),
@@ -24,6 +25,7 @@ const [
   import("../src/modules/impound/impound.service.js"),
   import("../src/modules/impound/impound.document.service.js"),
   import("../src/modules/parties/party.service.js"),
+  import("../src/modules/parties/process-party.service.js"),
   import("../src/modules/provider-vehicles/provider-vehicle.service.js"),
 ]);
 
@@ -60,6 +62,10 @@ async function fixture() {
   const party = await getMemoryPartyRepositoryForTests().create({
     tenantId, kind: "PERSON", displayName: "Transportador sintético", documentType: "NONE",
     identityConfidence: "CONFIRMED", kinds: ["AUTHORIZED_TRANSPORTER"], isActive: true, documents: [], contacts: [],
+  });
+  await getMemoryProcessPartyRoleRepositoryForTests().create({
+    tenantId, processId, partyId: party.id, role: "TRANSPORTER", source: "MANUAL",
+    snapshot: { displayName: party.displayName, documentType: "NONE", documents: [], contacts: [], recordedAt: now.toISOString() },
   });
   const vehicles = getMemoryProviderVehicleRepositoryForTests();
   const seed = (plate: string, until: string | undefined, active = true, linked = true) => vehicles.seedLegacyForTests({

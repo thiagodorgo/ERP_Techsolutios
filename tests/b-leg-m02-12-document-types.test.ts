@@ -418,6 +418,18 @@ test("T-12B-09: nova vistoria de saída não muda o retrato da primeira emissão
   assert.equal(f.repo.countPrintsForTests(), 3);
 });
 
+async function seedCurrentTransportAuthorization(f: Awaited<ReturnType<typeof fixture>>, partyId: string, plate: string) {
+  const { getMemoryProviderVehicleRepositoryForTests } = await import("../src/modules/provider-vehicles/provider-vehicle.service.js");
+  const { getMemorySupplierRepositoryForTests } = await import("../src/modules/suppliers/supplier.service.js");
+  getMemorySupplierRepositoryForTests().accessDirectory.grant(f.tenantId, f.actor.userId, { type: "ORGANIZATION", resourceId: null });
+  const vehicles = getMemoryProviderVehicleRepositoryForTests();
+  vehicles.seedLegacyForTests({
+    tenantId: f.tenantId, yardId: f.source.yardId, plate, kind: "RAMPA",
+    transporterPartyId: partyId, authorizedUntil: new Date(Date.now() + 7 * 86_400_000),
+  });
+  return vehicles;
+}
+
 test("T-12B-05: transporte exige transportador autorizado antes de gravar", async () => {
   const f = await fixture();
   const { getMemoryPartyRepositoryForTests } = await import("../src/modules/parties/party.service.js");
@@ -448,6 +460,40 @@ test("T-12B-05: transporte exige transportador autorizado antes de gravar", asyn
   );
   assert.equal(f.repo.countDocumentVersionsForTests(), 0);
   assert.equal(f.repo.countPrintsForTests(), 0);
+});
+
+test("T-12B-05: escolha explícita exige papel de transportador ativo no processo antes de gravar", async () => {
+  const f = await fixture();
+  const { getMemoryPartyRepositoryForTests } = await import("../src/modules/parties/party.service.js");
+  const { getMemoryProcessPartyRoleRepositoryForTests } = await import("../src/modules/parties/process-party.service.js");
+  const party = await getMemoryPartyRepositoryForTests().create({
+    tenantId: f.tenantId, kind: "PERSON", displayName: "Transportador sintético", documentType: "NONE",
+    identityConfidence: "CONFIRMED", isActive: true, documents: [], contacts: [], kinds: ["AUTHORIZED_TRANSPORTER"],
+  });
+  await seedCurrentTransportAuthorization(f, party.id, "SYN3A12");
+  const roles = getMemoryProcessPartyRoleRepositoryForTests();
+  const link = (processId: string) => roles.create({
+    tenantId: f.tenantId, processId, partyId: party.id, role: "TRANSPORTER", source: "MANUAL",
+    snapshot: { displayName: party.displayName, documentType: "NONE", documents: [], contacts: [], recordedAt: new Date().toISOString() },
+  });
+  const ended = await link(f.id);
+  await roles.end(f.tenantId, ended.id);
+  await link(randomUUID());
+
+  const actor = { ...f.actor, permissions: [...f.actor.permissions, "parties:read_personal"] };
+  const issue = () => f.service.issueAndRegisterDocumentPrint(actor, f.id, "TRANSPORT_AUTHORIZATION", { partyId: party.id });
+  await assert.rejects(issue, { statusCode: 422, reason: "transporter_not_authorized" });
+  assert.equal(f.repo.countDocumentVersionsForTests(), 0);
+  assert.equal(f.repo.countPrintsForTests(), 0);
+  assert.equal(f.repo.countDataAccessLogsForTests(), 0);
+
+  await link(f.id);
+  const { document, print } = await issue();
+  assert.equal(print.partyId, party.id);
+  assert.equal(print.versionedDocumentId, document.id);
+  assert.equal(f.repo.countDocumentVersionsForTests(), 1);
+  assert.equal(f.repo.countPrintsForTests(), 1);
+  assert.equal(f.repo.countDataAccessLogsForTests(), 1);
 });
 
 for (const [scenario, count, endSecond, reason] of [
@@ -491,6 +537,8 @@ for (const [scenario, count, endSecond, reason] of [
     await registerTransporter(f.id, "Transportador inativo", false);
     const first = count >= 1 ? await registerTransporter(f.id, "Transportador Um") : undefined;
     const second = count === 2 ? await registerTransporter(f.id, "Transportador Dois") : undefined;
+    if (first) await seedCurrentTransportAuthorization(f, first.party.id, "SYN4A12");
+    if (second) await seedCurrentTransportAuthorization(f, second.party.id, "SYN5A12");
     if (endSecond && second) await roles.end(f.tenantId, second.role.id);
 
     const issue = () => f.service.issueAndRegisterDocumentPrint(actor, f.id, "TRANSPORT_AUTHORIZATION", {});
@@ -553,14 +601,13 @@ test("T-12B-10: transporte reimprime retrato original e audita cada leitura pess
     isActive: true, notes: "Nota fora da allowlist", documents: [], kinds: ["AUTHORIZED_TRANSPORTER"],
     contacts: [{ kind: "PHONE", phone: "11912345678", source: "MANUAL" }],
   });
-  const { getMemoryProviderVehicleRepositoryForTests } = await import("../src/modules/provider-vehicles/provider-vehicle.service.js");
-  const { getMemorySupplierRepositoryForTests } = await import("../src/modules/suppliers/supplier.service.js");
-  getMemorySupplierRepositoryForTests().accessDirectory.grant(f.tenantId, f.actor.userId, { type: "ORGANIZATION", resourceId: null });
-  const vehicles = getMemoryProviderVehicleRepositoryForTests();
-  vehicles.seedLegacyForTests({
-    tenantId: f.tenantId, yardId: f.source.yardId, plate: "SYN2A12", kind: "RAMPA",
-    transporterPartyId: party.id, authorizedUntil: new Date(Date.now() + 7 * 86_400_000),
+  const { getMemoryProcessPartyRoleRepositoryForTests } = await import("../src/modules/parties/process-party.service.js");
+  const roles = getMemoryProcessPartyRoleRepositoryForTests();
+  const role = await roles.create({
+    tenantId: f.tenantId, processId: f.id, partyId: party.id, role: "TRANSPORTER", source: "MANUAL",
+    snapshot: { displayName: party.displayName, documentType: "CPF", documents: [], contacts: [], recordedAt: new Date().toISOString() },
   });
+  const vehicles = await seedCurrentTransportAuthorization(f, party.id, "SYN2A12");
   const type = "TRANSPORT_AUTHORIZATION";
   const actor = { ...f.actor, permissions: [...f.actor.permissions, "parties:read_personal"] };
   const { document, print } = await f.service.issueAndRegisterDocumentPrint(actor, f.id, type, { partyId: party.id });
@@ -581,6 +628,7 @@ test("T-12B-10: transporte reimprime retrato original e audita cada leitura pess
     tenantId: f.tenantId, partyId: party.id, updatedBy: actor.userId,
     displayName: "Cadastro alterado", isActive: false, kinds: [],
   });
+  await roles.end(f.tenantId, role.id);
   vehicles.reset();
   const reprint = await f.service.issueAndRegisterDocumentPrint(actor, f.id, type, selectors);
   assert.deepEqual(reprint.document, document);
