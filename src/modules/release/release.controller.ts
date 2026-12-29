@@ -74,6 +74,11 @@ export class LegacyBilledPeriodCheckController {
     const service = await this.resolveService();
     return { body: await service.queue(requireTenantContext(request), request.query) };
   }
+
+  async batch(request: Request) {
+    const service = await this.resolveService();
+    return { body: { data: await service.batch(requireTenantContext(request), request.body) } };
+  }
 }
 
 export class ReleaseController {

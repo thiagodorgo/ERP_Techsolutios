@@ -1,3 +1,4 @@
+import { decideBatchItem, type LegacyBatchEvidence } from "./legacy-billed-period-evidence.js";
 import { projectReviewEvidence } from "./legacy-billed-period-evidence.js";
 import { randomUUID } from "node:crypto";
 
@@ -50,6 +51,7 @@ import {
   checkLegacyPaidOn,
   legacyPaidOnOfPageSql,
   legacyPaidStopCandidate,
+  parseLegacyPaidOn,
   readLegacyBilledPeriodTx,
   readLegacyChargeBasisTx,
   readLegacyPaidOnTx,
@@ -75,10 +77,25 @@ export type LegacyCheckQueueFilter = {
   readonly offset: number;
 };
 
+// B-LEG-M03-CONFERENCIA-PERIODO (F4) — lote. Cada item é a sua transação: um recusado não derruba os outros.
+export type LegacyBatchRegisterInput = {
+  readonly tenantId: string;
+  readonly actor: ChargeActorContext;
+  readonly now: Date;
+  readonly items: readonly { readonly processId: string; readonly evidenceHash: string }[];
+};
+
+export type LegacyBatchItemResult =
+  | { readonly processId: string; readonly accepted: true; readonly verdict: "nothing_billed" | "billed_and_received"; readonly checkId: string; readonly status: string; readonly legacyBilledThrough: string | null }
+  | { readonly processId: string; readonly accepted: false; readonly reason: string; readonly message: string };
+
+export type LegacyBatchResult = { readonly results: readonly LegacyBatchItemResult[] };
+
 export interface LegacyCheckRepository {
   register(input: RegisterLegacyCheckInput): Promise<LegacyCheckRegistered>;
   review(actor: ChargeActorContext, processId: string): Promise<LegacyCheckReviewSource>;
   queue(actor: ChargeActorContext, filter: LegacyCheckQueueFilter, now?: Date): Promise<LegacyCheckQueue>;
+  registerBatch(input: LegacyBatchRegisterInput): Promise<LegacyBatchResult>;
 }
 
 type ProcessForCheck = {
@@ -577,6 +594,107 @@ async function readQueueTx(tx: Prisma.TransactionClient, actor: ChargeActorConte
   };
 }
 
+// ── F4 · lote ─────────────────────────────────────────────────────────────────────────────────────────────────
+// Cada item roda na própria transação: a trava do processo é a MESMA do registro individual, e um item recusado não
+// derruba os outros. A classificação é pura em `classifyLegacyEvidence`; aqui só se monta a evidência na hora (sob a
+// trava) e se chama o registro individual para gravar.
+
+async function buildBatchEvidence(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  processId: string,
+  enteredAt: Date | null,
+  timezone: string,
+): Promise<LegacyBatchEvidence> {
+  const empty: LegacyBatchEvidence = { loadComplete: false, hash: null, signals: [], frozenUnpaid: false, openCharge: false, items: [], receivedInFull: false, billedThrough: null };
+  if (enteredAt === null) return empty;
+  const maps = await tx.legacyRecordMap.findMany({
+    where: { tenant_id: tenantId, source_system: "patio_legacy", source_table: "veiculos", target_model: "ImpoundProcess", target_id: processId },
+    select: { source_key: true },
+  });
+  if (maps.length !== 1) return empty;
+  const record = await tx.historicalRecord.findFirst({
+    where: { tenant_id: tenantId, source_system: "patio_legacy", source_table: "conferencia_evidencia", source_key: maps[0]!.source_key },
+    select: { payload: true, integrity_sha256: true, payload_schema_version: true },
+  });
+  if (!record || record.payload_schema_version !== "conferencia_evidencia@1") return empty;
+  const projected = projectReviewEvidence(record.integrity_sha256, record.payload);
+  if (!projected) return empty;
+  const paidOn = parseLegacyPaidOn(await readLegacyPaidOnTx(tx, tenantId, processId));
+  const entryDay = localDateStr(enteredAt, timezone);
+  // "cobrado e recebido" com o que o resumo prova: pago no antigo (ve_data_pagto) e nada em aberto/travado. A
+  // comparação exata de item/quantidade/conta (plano l.334-340) exige as tabelas F11a, fora da main — o resto cai
+  // em "individual".
+  const receivedInFull = projected.signals.includes("paid_date") && !projected.openCharge && !projected.frozenUnpaid
+    && paidOn !== null && paidOn >= entryDay;
+  return {
+    loadComplete: true,
+    hash: record.integrity_sha256,
+    signals: projected.signals,
+    frozenUnpaid: projected.frozenUnpaid,
+    openCharge: projected.openCharge,
+    items: projected.items.map((item) => ({ description: item.description, quantity: item.quantity, unitAmount: item.unitAmount, amount: item.amount })),
+    receivedInFull,
+    billedThrough: receivedInFull ? paidOn : null,
+  };
+}
+
+function toBatchTypedItems(items: readonly LegacyBatchEvidence["items"][number][]): LegacyTypedChargeItem[] {
+  return items.map((item) => ({
+    kind: normalizeChargeDescription(item.description) === "reboque" ? "REMOVAL" : "ADDITIONAL",
+    description: item.description,
+    amount: item.amount!, // "nada cobrado" só é dado pelo classificador quando nenhum item está sem preço
+  }));
+}
+
+function toBatchRegisterInput(
+  input: LegacyBatchRegisterInput,
+  processId: string,
+  evidenceHash: string,
+  evidence: LegacyBatchEvidence,
+  verdict: "nothing_billed" | "billed_and_received",
+): RegisterLegacyCheckInput {
+  const otherCharges: LegacyOtherChargesAnswer = verdict === "nothing_billed" && evidence.items.length > 0
+    ? { answer: "posted", newItems: toBatchTypedItems(evidence.items), existingChargeIds: [] }
+    : { answer: "none", newItems: [], existingChargeIds: [] };
+  return {
+    status: "confirmed",
+    legacyBilledThrough: verdict === "billed_and_received" ? evidence.billedThrough : null,
+    prepaid: false,
+    otherCharges,
+    note: null,
+    expectedCheckId: null,
+    evidenceHash,
+    tenantId: input.tenantId,
+    processId,
+    actor: input.actor,
+    now: input.now,
+  };
+}
+
+async function registerBatchItemInTx(
+  tx: Prisma.TransactionClient,
+  input: LegacyBatchRegisterInput,
+  item: { readonly processId: string; readonly evidenceHash: string },
+): Promise<LegacyBatchItemResult> {
+  const locked = await readProcessForCheck(tx, input.tenantId, item.processId, { forUpdate: true });
+  await assertChargeProcessInScopeInTx(tx, input.actor, locked);
+  const { origin } = await readOrigin(tx, input.tenantId, item.processId);
+  if (!origin.legacyMapped) throw notMappedError(origin);
+  const context = await new PrismaChargeRepository(tx).loadAccrualContext(input.tenantId, item.processId);
+  if (!context) throw chargeProcessNotFoundError();
+  const evidence = await buildBatchEvidence(tx, input.tenantId, item.processId, locked.enteredAt, context.timezone);
+  const decision = decideBatchItem(evidence, { processId: item.processId, evidenceHash: item.evidenceHash });
+  if (!decision.accepted) return { processId: item.processId, accepted: false, reason: decision.reason, message: decision.message };
+  const registered = await registerLegacyCheckInTx(tx, toBatchRegisterInput(input, item.processId, item.evidenceHash, evidence, decision.verdict));
+  return { processId: item.processId, accepted: true, verdict: decision.verdict, checkId: registered.id, status: registered.status, legacyBilledThrough: registered.legacyBilledThrough };
+}
+
+function refuseFromError(error: unknown, processId: string): LegacyBatchItemResult {
+  if (error instanceof ReleaseError) return { processId, accepted: false, reason: error.reason, message: error.message };
+  return { processId, accepted: false, reason: "legacy_billed_period_batch_failed", message: "Não foi possível conferir este processo no lote." };
+}
+
 export class RlsPrismaLegacyCheckRepository implements LegacyCheckRepository {
   constructor(private readonly client: PrismaClient) {}
 
@@ -584,6 +702,18 @@ export class RlsPrismaLegacyCheckRepository implements LegacyCheckRepository {
   // transação do Prisma.
   register(input: RegisterLegacyCheckInput): Promise<LegacyCheckRegistered> {
     return withTenantRlsBudget(this.client, input.tenantId, REGISTER_BUDGET, (tx) => registerLegacyCheckInTx(tx, input));
+  }
+
+  async registerBatch(input: LegacyBatchRegisterInput): Promise<LegacyBatchResult> {
+    const results: LegacyBatchItemResult[] = [];
+    for (const item of input.items) {
+      try {
+        results.push(await withTenantRlsBudget(this.client, input.tenantId, REGISTER_BUDGET, (tx) => registerBatchItemInTx(tx, input, item)));
+      } catch (error) {
+        results.push(refuseFromError(error, item.processId));
+      }
+    }
+    return { results };
   }
 
   review(actor: ChargeActorContext, processId: string): Promise<LegacyCheckReviewSource> {
