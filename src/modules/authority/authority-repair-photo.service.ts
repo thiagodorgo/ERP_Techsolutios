@@ -70,6 +70,10 @@ export type AuthorityRepairPhotoItem = {
   readonly opaqueRef: string;
   readonly position: string;
   readonly capturedAt: string;
+  // B-RAP-REPARO-REAPRESENTACAO (P-REPARO-SITUACAO-SERVIDOR) — a situação do item e o motivo da recusa quando a
+  // foto, já aceita (stored), é recusada depois pelo operador (invalidated). Motivo ausente = null.
+  readonly status: string;
+  readonly rejectionReason: string | null;
 };
 
 type InvalidatedRepairPhotoItem = AuthorityRepairPhotoItem & {
@@ -117,8 +121,10 @@ export class AuthorityRepairPhotoService {
       if (photo.status === "stored") {
         photos.push(this.toItem(photo, ctx.processId));
       } else if (photo.status === "invalidated") {
+        const item = this.toItem(photo, ctx.processId);
+        photos.push(item);
         invalidatedPhotos.push({
-          ...this.toItem(photo, ctx.processId),
+          ...item,
           status: "invalidated",
           invalidatedAt: photo.invalidatedAt?.toISOString() ?? null,
           reason: photo.invalidatedReason ?? null,
@@ -280,11 +286,16 @@ export class AuthorityRepairPhotoService {
     };
   }
 
-  private toItem(photo: { readonly id: string; readonly position: string; readonly createdAt: Date }, processId: string): AuthorityRepairPhotoItem {
+  private toItem(
+    photo: { readonly id: string; readonly position: string; readonly createdAt: Date; readonly status: string; readonly invalidatedReason?: string },
+    processId: string,
+  ): AuthorityRepairPhotoItem {
     return {
       opaqueRef: photoRef(derivePhotoRefKey(this.deps.logSecret), photo.id, processId),
       position: photo.position,
       capturedAt: photo.createdAt.toISOString(),
+      status: photo.status,
+      rejectionReason: photo.invalidatedReason ?? null,
     };
   }
 

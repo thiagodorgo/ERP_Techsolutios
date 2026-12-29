@@ -19,7 +19,7 @@ import { InMemoryImpoundRepository } from "../src/modules/impound/impound.reposi
 import { InMemoryPresentationRepository } from "../src/modules/impound/impound.presentation.repository.js";
 import { PresentationService } from "../src/modules/impound/impound.presentation.service.js";
 import { ImpoundService } from "../src/modules/impound/impound.service.js";
-import { ImpoundError, type ImpoundProcess } from "../src/modules/impound/impound.types.js";
+import { ImpoundError, type ImpoundActorContext, type ImpoundProcess } from "../src/modules/impound/impound.types.js";
 import {
   AntiAbuse,
   AUTHORITY_ANTI_ABUSE_DEFAULTS,
@@ -146,10 +146,11 @@ test("T-RAP-PORTAL-01: GET mostra o motivo após invalidar a foto aceita; a gale
     const listedAfter = await fetch(url, { headers });
     assert.equal(listedAfter.status, 200);
     assert.deepEqual(await listedAfter.json(), {
-      data: [(await replacement.json()).data],
+      data: [{ ...acceptedItem, status: "invalidated", rejectionReason: reason }, (await replacement.json()).data],
       invalidatedPhotos: [{
         ...acceptedItem,
         status: "invalidated",
+        rejectionReason: reason,
         invalidatedAt: invalidated.invalidatedAt?.toISOString(),
         reason,
       }],
@@ -160,6 +161,35 @@ test("T-RAP-PORTAL-01: GET mostra o motivo após invalidar a foto aceita; a gale
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
+});
+
+test("lista do portal devolve situação e motivo da recusa depois do aceite", async () => {
+  const { service, process, presentation, session, impound, tenantId } = await setup();
+  const actor: ImpoundActorContext = { tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["impound:read", "impound:inspect"] };
+  const upload = { position: "PHOTO_07", file: uploadFile(JPEG_BYTES, "reparo.jpg", "image/jpeg") };
+  const created = await service.upload({ authorization: `Bearer ${session}`, processId: process.id, presentationId: presentation.id, loadUpload: async () => upload, ip: "127.0.0.1" });
+  assert.equal(created.kind, "created");
+
+  // antes da recusa: a lista traz a foto válida, stored, sem motivo.
+  const before = await service.list({ authorization: `Bearer ${session}`, processId: process.id, presentationId: presentation.id, ip: "127.0.0.1" });
+  assert.equal(before.kind, "ok");
+  if (before.kind !== "ok") return;
+  assert.equal(before.photos.length, 1);
+  assert.equal(before.photos[0].status, "stored");
+  assert.equal(before.photos[0].rejectionReason, null);
+
+  // recusa depois do aceite (operador invalida a foto já gravada).
+  const stored = await impound.listRepairPhotos(actor, process.id, presentation.id);
+  assert.equal(stored.length, 1);
+  await impound.invalidateInspectionPhoto(actor, process.id, stored[0].id, { reason: "Foto desfocada" });
+
+  // depois da recusa: a foto continua listada, invalidated, com o motivo.
+  const after = await service.list({ authorization: `Bearer ${session}`, processId: process.id, presentationId: presentation.id, ip: "127.0.0.1" });
+  assert.equal(after.kind, "ok");
+  if (after.kind !== "ok") return;
+  assert.equal(after.photos.length, 1);
+  assert.equal(after.photos[0].status, "invalidated");
+  assert.equal(after.photos[0].rejectionReason, "Foto desfocada");
 });
 
 test("autoridade recusa PDF de reparo sem criar referência pública", async () => {

@@ -1669,8 +1669,11 @@ function loadRepairPhotos(view: RepairView, openPosition = ""): void {
 
 function drawRepairPhotos(view: RepairView, openPosition = ""): void {
   const byPosition = (code: string): readonly RepairPhoto[] => view.photos.filter((photo) => photo.position === code);
-  const sent = REPAIR_POSITIONS.filter((position) => byPosition(position.code).length > 0);
-  const missing = REPAIR_POSITIONS.filter((position) => byPosition(position.code).length === 0);
+  // Uma posição só conta como "com foto" (entregue) com ao menos uma foto ACEITA; a recusada (invalidated)
+  // não é entrega — o contador não a conta, até que uma foto aceita exista na posição.
+  const delivered = (code: string): boolean => byPosition(code).some((photo) => photo.status !== "invalidated");
+  const sent = REPAIR_POSITIONS.filter((position) => delivered(position.code));
+  const missing = REPAIR_POSITIONS.filter((position) => !delivered(position.code));
   const block = (filter: RepairFilter, label: string, count: number, unit: string): HTMLButtonElement => {
     const card = el("button", {
       class: view.filter === filter ? "dash-card dash-card-active" : "dash-card",
@@ -1713,16 +1716,20 @@ function drawRepairPhotos(view: RepairView, openPosition = ""): void {
 
 function repairRow(view: RepairView, position: { readonly code: string; readonly label: string }, photos: readonly RepairPhoto[]): RowSpec {
   const last = photos[photos.length - 1];
-  const reason = view.refused.get(position.code);
-  const situation = reason ? "Recusada" : photos.length > 0 ? "Enviada" : "Sem foto";
+  // Motivo gravado (foto recusada depois do aceite) vem do servidor na última foto; o Map local cobre só a
+  // recusa do envio corrente, que ainda não foi persistida.
+  const persistedReason = last && last.status === "invalidated" ? last.rejectionReason ?? null : null;
+  const reason = persistedReason ?? (view.refused.get(position.code) ?? null);
+  const storedCount = photos.filter((photo) => photo.status !== "invalidated").length;
+  const situation = reason ? "Recusada" : storedCount > 0 ? "Enviada" : "Sem foto";
   const sentAt = last ? formatDate(last.capturedAt, false) : "—";
   return {
     cells: [position.label, sentAt],
-    badge: { text: situation, tone: reason ? "danger" : photos.length > 0 ? "ok" : "neutral" },
+    badge: { text: situation, tone: reason ? "danger" : storedCount > 0 ? "ok" : "neutral" },
     summary: `${position.label}, ${situation}`,
     details: [
       ["Posição", position.label],
-      ["Situação", reason ? "O último envio foi recusado." : photos.length > 0 ? `${photos.length} ${photos.length === 1 ? "foto enviada" : "fotos enviadas"}.` : "Nenhuma foto enviada."],
+      ["Situação", reason ? "O último envio foi recusado." : storedCount > 0 ? `${storedCount} ${storedCount === 1 ? "foto enviada" : "fotos enviadas"}.` : "Nenhuma foto enviada."],
       ...(last ? [["Última foto", formatDate(last.capturedAt, true)] as const] : []),
       ...(reason ? [["Motivo", reason] as const] : []),
     ],
@@ -2271,6 +2278,14 @@ function renderMonthlyPage(query: MonthlyQuery, page: MonthlyPage, go: (next: Mo
 }
 
 function repairThumb(view: RepairView, photo: RepairPhoto, label: string): Node {
+  // Foto recusada (invalidated) não é baixável: o download do portal continua stored-only no servidor e aqui a
+  // miniatura não chama o endpoint — mostra o estado e o motivo gravado.
+  if (photo.status === "invalidated") {
+    return el("figure", { class: "photo-thumb" }, [
+      el("p", { class: "field-hint", role: "status" }, [`Recusada em ${formatDate(photo.capturedAt, true)}`]),
+      ...(photo.rejectionReason ? [el("figcaption", { class: "field-hint" }, [`Motivo: ${photo.rejectionReason}`])] : []),
+    ]);
+  }
   const box = el("figure", { class: "photo-thumb" }, [el("p", { class: "field-hint", role: "status" }, ["Carregando a foto…"])]);
   const load = (): void => {
     const session = authoritySession;
