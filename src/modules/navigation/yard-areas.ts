@@ -770,6 +770,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     area: "notas-fiscais", class: "SEPARA", owner: null,
     reach: ["fiscal_documents:read"], evidence: "tests/b-leg-m07-07-fiscal-routes-db.test.ts",
   }, [
+    "GET /fiscal/documents/daily-summary",
     "GET /fiscal/documents/report",
     "GET /fiscal/documents/:id/print",
   ]),
