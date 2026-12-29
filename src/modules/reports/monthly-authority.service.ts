@@ -76,9 +76,12 @@ function jobKind(access: MonthlyAuthorityAccess) {
   return access.kind === "console" ? "monthly_authority_console" : "monthly_authority_portal";
 }
 
-function exportFile(sheet: Snapshot): ReportExportFile {
+function exportFile(sheet: Snapshot, access: MonthlyAuthorityAccess): ReportExportFile {
+  const coverage = {
+    ...sheet.coverage, groupClassificationPending: true, personalFieldsPending: access.kind === "portal",
+  };
   return {
-    body: buildMonthlyAuthorityXlsx(sheet),
+    body: buildMonthlyAuthorityXlsx({ ...sheet, coverage }),
     contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     fileName: "prestacao-mensal-" + sheet.period.from.slice(0, 7) + ".xlsx",
     rowCount: sheet.total,
@@ -123,7 +126,7 @@ export class MonthlyAuthorityService {
     const scope = owner(access);
     const kind = jobKind(access);
     const sheet = await this.source.read(access, filters, { syncLimit: this.syncLimit });
-    if (sheet.total <= this.syncLimit) return { status: 200, file: exportFile(sheet) };
+    if (sheet.total <= this.syncLimit) return { status: 200, file: exportFile(sheet, access) };
 
     const jobId = this.jobs.enqueue(scope.tenantId, scope.userId, kind, sheet.scopeKey, undefined, filters);
     this.executor.schedule(async () => {
@@ -143,7 +146,7 @@ export class MonthlyAuthorityService {
           this.jobs.discard(jobId);
           return;
         }
-        this.jobs.markReady(jobId, exportFile(snapshot));
+        this.jobs.markReady(jobId, exportFile(snapshot, current));
       } catch (error) {
         if (error instanceof ReportError && error.statusCode === 403) this.jobs.discard(jobId);
         else this.jobs.markFailed(jobId);
@@ -224,6 +227,9 @@ export class PrismaMonthlyAuthoritySource implements MonthlyAuthoritySource {
 
   async read(access: MonthlyAuthorityAccess, filters: MonthlyAuthorityFilters, selection: ReadSelection): Promise<Snapshot> {
     const request = await this.custody.prepareRead(access, filters);
+    // Exporta lotes sob uma única transação interativa. O helper repassa as
+    // opções ao Prisma, mantendo o vínculo RLS no mesmo snapshot.
+    const transactionOptions = { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 60_000 };
     return withTenantRls(this.client, request.tenantId, async (tx) => {
       const { tenantId, window, timeZone, unitIds } = request;
       const scope = await this.readScope(tx, request);
@@ -298,7 +304,7 @@ export class PrismaMonthlyAuthoritySource implements MonthlyAuthoritySource {
         totals: { ...totals, receivedCents: money.totalCents },
         coverage: { ...coverage, receiptsPartial: money.coverage.partial || money.coverage.archive.unproven > 0 },
       };
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+    }, transactionOptions);
   }
 }
 

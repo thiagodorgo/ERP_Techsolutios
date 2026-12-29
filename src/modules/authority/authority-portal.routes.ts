@@ -283,10 +283,6 @@ function handle(
   };
 }
 
-// Documento de impressão do edital (portal): corpo HTML INERTE servido como anexo. NÃO passa pelo
-// sendVerifiedFile — o egresso do download de anexos usa `default-src 'none'; sandbox allow-downloads`, que
-// habilitaria o download de um documento que deve ser SÓ impressão. Aqui o CSP é `sandbox` PELADO (sem script,
-// sem form, sem link) + private,no-store + nosniff, o exato contrato do edital.
 function handleMonthlyInformation(fn: (request: Request) => Promise<AuthorityEdictPrintResult>) {
   return async (request: Request, response: Response): Promise<void> => {
     monthlyResponseHeaders(response);
@@ -300,6 +296,10 @@ function handleMonthlyInformation(fn: (request: Request) => Promise<AuthorityEdi
   };
 }
 
+// Documento de impressão do edital (portal): corpo HTML INERTE servido como anexo. NÃO passa pelo
+// sendVerifiedFile — o egresso do download de anexos usa `default-src 'none'; sandbox allow-downloads`, que
+// habilitaria o download de um documento que deve ser SÓ impressão. Aqui o CSP é `sandbox` PELADO (sem script,
+// sem form, sem link) + private,no-store + nosniff, o exato contrato do edital.
 function handleEdictPrint(
   fn: (request: Request) => Promise<AuthorityEdictPrintResult>,
 ): (request: Request, response: Response) => void {
