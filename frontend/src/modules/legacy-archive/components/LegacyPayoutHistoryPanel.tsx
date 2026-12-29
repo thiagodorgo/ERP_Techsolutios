@@ -103,6 +103,9 @@ function LegacyFilters({ filters, onFilters }: { readonly filters: LegacyPayoutF
   );
 }
 
+// Rótulo curto na tabela; o nome inteiro vai no `title`.
+const PART_FIELDS: readonly (readonly [label: string, title?: string])[] = [["Parte"], ["Situação"], ["Valor"], ["Saldo"], ["Tarifa"], ["Impostos"], ["Imp. município", "Imposto do município"], ["Emissão"], ["Vencimento"], ["Pagamento"]];
+
 const COLUMNS: readonly DenseColumn<LegacyPayoutGroup>[] = [
   { key: "date", header: "Data", width: "100px", tabular: true, render: (group) => cellText(group, "date") },
   { key: "charge", header: "Cobrança antiga", render: (group) => cellText(group, "charge") },
@@ -129,21 +132,21 @@ function LegacyGroupDetail({ group }: { readonly group: LegacyPayoutGroup }) {
     <div className="pat-ab-detail-content" data-repasse-antigo-detalhe="">
       {group.incomplete ? <div role="note" className="pat-banner pat-banner--warning" style={{ marginBottom: 12 }}><span>O registro antigo está incompleto: o par Pátio e Gestor não veio inteiro. Campos ausentes aparecem como "—".</span></div> : null}
       <div style={{ overflowX: "auto" }}>
-        <table className="ui-table" aria-label="Partes gravadas pelo sistema antigo">
-          <thead><tr>{["Parte", "Situação", "Valor", "Saldo", "Tarifa", "Impostos", "Imposto do município", "Emissão", "Vencimento", "Pagamento"].map((header) => <th key={header} scope="col" style={{ whiteSpace: "normal" }}>{header}</th>)}</tr></thead>
+        <table className="ui-table rep-ant-partes" aria-label="Partes gravadas pelo sistema antigo">
+          <thead><tr>{PART_FIELDS.map(([label, title]) => <th key={label} scope="col" title={title}>{label}</th>)}</tr></thead>
           <tbody>
             {group.parts.map((part, index) => (
               <tr key={index}>
-                <td><b>{ROLE_LABEL[part.role]}</b></td>
-                <td>{part.status ?? "—"}</td>
-                <td>{legacyMoney(part.amountCents)}</td>
-                <td>{legacyMoney(part.balanceCents)}</td>
-                <td>{legacyMoney(part.feeCents)}</td>
-                <td>{legacyMoney(part.taxCents)}</td>
-                <td>{legacyMoney(part.municipalTaxCents)}</td>
-                <td>{legacyDay(part.issuedAt)}</td>
-                <td>{legacyDay(part.dueAt)}</td>
-                <td>{legacyDay(part.paidAt)}</td>
+                <td data-label={PART_FIELDS[0][0]}><b>{ROLE_LABEL[part.role]}</b></td>
+                <td data-label={PART_FIELDS[1][0]}>{part.status ?? "—"}</td>
+                <td data-label={PART_FIELDS[2][0]}>{legacyMoney(part.amountCents)}</td>
+                <td data-label={PART_FIELDS[3][0]}>{legacyMoney(part.balanceCents)}</td>
+                <td data-label={PART_FIELDS[4][0]}>{legacyMoney(part.feeCents)}</td>
+                <td data-label={PART_FIELDS[5][0]}>{legacyMoney(part.taxCents)}</td>
+                <td data-label={PART_FIELDS[6][0]}>{legacyMoney(part.municipalTaxCents)}</td>
+                <td data-label={PART_FIELDS[7][0]}>{legacyDay(part.issuedAt)}</td>
+                <td data-label={PART_FIELDS[8][0]}>{legacyDay(part.dueAt)}</td>
+                <td data-label={PART_FIELDS[9][0]}>{legacyDay(part.paidAt)}</td>
               </tr>
             ))}
           </tbody>

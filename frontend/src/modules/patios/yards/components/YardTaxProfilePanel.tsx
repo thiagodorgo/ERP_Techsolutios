@@ -57,9 +57,11 @@ export function YardTaxProfilePanel({ yardId, timezone, context, canReadRules, c
     <Card
       title="Perfil fiscal do repasse"
       action={canManageRules && load.status === "ready" ? (
-        <Button type="button" size="sm" onClick={() => { setNotice(null); setDraft({ base: null }); }}>
-          <Plus size={14} aria-hidden /> Novo rascunho
-        </Button>
+        <span className="acao-pagina">
+          <Button type="button" size="sm" onClick={() => { setNotice(null); setDraft({ base: null }); }}>
+            <Plus size={14} aria-hidden /> Novo rascunho
+          </Button>
+        </span>
       ) : undefined}
     >
       <div className="rp-corpo">
@@ -102,7 +104,7 @@ export function YardTaxProfilePanel({ yardId, timezone, context, canReadRules, c
                   </div>
                   <p className="rp-nota">Aprovação e vigência são feitas no fluxo fiscal.</p>
                   {canManageRules && rule.status === "DRAFT" && !rule.inherited ? (
-                    <div className="pat-ab-detail-actions">
+                    <div className="pat-ab-detail-actions acao-pagina">
                       <Button type="button" size="sm" onClick={() => { setNotice(null); setDraft({ base: rule }); }}>Revisar rascunho</Button>
                     </div>
                   ) : null}
@@ -180,7 +182,7 @@ function YardTaxDraftModal({ yardId, context, base, onClose, onSaved }: {
         </div>
         <p className="pat-ab-detail-note">O rascunho não tem vigência: aprovação e vigência são feitas no fluxo fiscal.</p>
         {error ? <div role="alert"><Alert title="Não gravado" tone="danger">{error}</Alert></div> : null}
-        <div className="pat-ab-detail-actions">
+        <div className="pat-ab-detail-actions acao-pagina">
           <Button type="submit" disabled={!ready} aria-busy={busy || undefined}>Gravar rascunho</Button>
           <button type="button" className="pat-btn" disabled={busy} onClick={onClose}>Cancelar</button>
         </div>
