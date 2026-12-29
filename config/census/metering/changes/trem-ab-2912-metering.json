@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-ab-2912-metering",
+  "reason": "O livro da margem da viatura é dado de negócio da organização e entra no rateio, como o livro do repasse.",
+  "decisionRef": "precedente trem-y-2812-metering (payout_charges)",
+  "operations": [
+    { "kind": "include", "table": "vehicle_margin_ledger_entries" }
+  ]
+}

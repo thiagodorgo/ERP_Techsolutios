@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { montarSessaoReal, desmontarSessaoReal, novaOrganizacao } from "./helpers/users-seg-desativado-sessao.js";
 import { novaPessoa } from "./helpers/work-order-yard.js";
@@ -6,6 +6,11 @@ import { lookupReceita } from "../src/modules/branches/branch-receita.js";
 import { withTenantRls } from "../src/database/rls.js";
 
 const CNPJ = "11222333000181";
+
+// Um arnês por arquivo: o app guarda o cliente do primeiro, e um segundo arnês entraria com o papel já removido (login 500).
+let montada: ReturnType<typeof montarSessaoReal> | undefined;
+const sessao = () => (montada ??= montarSessaoReal(process.env.DATABASE_URL!));
+after(async () => { if (montada) await desmontarSessaoReal(await montada); });
 
 function comProvedor() {
   process.env.SERPRO_CNPJ_API_KEY = "fake";
@@ -26,7 +31,7 @@ async function zerarUsoGlobal(h: Awaited<ReturnType<typeof montarSessaoReal>>) {
 }
 
 test("T-R1/R3/R5/R6/R14 reserva, estorno idempotente, cache e teto mensal", async () => {
-  const h = await montarSessaoReal(process.env.DATABASE_URL!);
+  const h = await sessao();
   const saved = { ...process.env };
   try {
     comProvedor();
@@ -59,12 +64,11 @@ test("T-R1/R3/R5/R6/R14 reserva, estorno idempotente, cache e teto mensal", asyn
     assert.equal(failed!.failure_reason, "provider_unavailable");
   } finally {
     process.env = saved;
-    await desmontarSessaoReal(h);
   }
 });
 
 test("T-R13 corrida na última vaga: exatamente o teto é consumido entre duas organizações", async () => {
-  const h = await montarSessaoReal(process.env.DATABASE_URL!);
+  const h = await sessao();
   const saved = { ...process.env };
   try {
     comProvedor();
@@ -88,12 +92,11 @@ test("T-R13 corrida na última vaga: exatamente o teto é consumido entre duas o
     assert.equal(line!.used_count, 2);
   } finally {
     process.env = saved;
-    await desmontarSessaoReal(h);
   }
 });
 
 test("T-R15 isolamento: cache de uma organização não serve a outra e RLS blinda as lookups", async () => {
-  const h = await montarSessaoReal(process.env.DATABASE_URL!);
+  const h = await sessao();
   const saved = { ...process.env };
   try {
     comProvedor();
@@ -125,12 +128,11 @@ test("T-R15 isolamento: cache de uma organização não serve a outra e RLS blin
     assert.equal(await contar(orgB.tenantId), 1, "B vê só a própria lookup (não as 2 de A)");
   } finally {
     process.env = saved;
-    await desmontarSessaoReal(h);
   }
 });
 
 test("T-R2(A2) 404 vira RECEITA_NOT_FOUND bilhetada e A1: consulta não muta branches", async () => {
-  const h = await montarSessaoReal(process.env.DATABASE_URL!);
+  const h = await sessao();
   const saved = { ...process.env };
   try {
     comProvedor();
@@ -176,6 +178,5 @@ test("T-R2(A2) 404 vira RECEITA_NOT_FOUND bilhetada e A1: consulta não muta bra
     assert.equal(found!.billed, true);
   } finally {
     process.env = saved;
-    await desmontarSessaoReal(h);
   }
 });

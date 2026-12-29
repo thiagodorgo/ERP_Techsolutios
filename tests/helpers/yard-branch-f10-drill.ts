@@ -43,7 +43,8 @@ async function prisma(args: string[], env: NodeJS.ProcessEnv, timeout: number) {
   });
 }
 
-// Mesmo arranjo do drill de perfil CT-e: Prisma deploy com uma lista de migrações por prefixo.
+// Deploy de todas as migrações MENOS a de fechamento: o código do head exige as colunas e tabelas das migrações
+// posteriores (nenhuma delas depende do NOT NULL), e só a filial obrigatória do pátio fica de fora.
 async function deployBeforeClosing(env: NodeJS.ProcessEnv): Promise<string[]> {
   const closing = await closingMigration();
   if (!closing) {
@@ -55,9 +56,7 @@ async function deployBeforeClosing(env: NodeJS.ProcessEnv): Promise<string[]> {
   const prefix = path.join(staging, "migrations");
   await mkdir(prefix);
   for (const entry of await readdir(migrations, { withFileTypes: true })) {
-    // A escolha do termo é aditiva e também integra o schema gerado para o pátio histórico.
-    if ((entry.isDirectory() && (entry.name < closing || entry.name.endsWith("_term_template_user_selected"))) ||
-        entry.name === "migration_lock.toml") {
+    if ((entry.isDirectory() && entry.name !== closing) || entry.name === "migration_lock.toml") {
       await cp(path.join(migrations, entry.name), path.join(prefix, entry.name), { recursive: true });
     }
   }

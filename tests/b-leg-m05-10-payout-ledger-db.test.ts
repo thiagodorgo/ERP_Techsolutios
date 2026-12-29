@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after, before } from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import { seedLedgerCharge } from "./helpers/payout-ledger-seed.js";
 import { RlsPrismaPayoutLedgerReader } from "../src/modules/payouts/payout-ledger.prisma.js";
 import type { PayoutLedgerFilter } from "../src/modules/payouts/payout-ledger.types.js";

@@ -15,7 +15,9 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { LegacySaleRegularizationService } from "../src/modules/impound/legacy-sale-regularization.service.js";
 
-const db = createPrismaClient();
+const connectionString = process.env.DATABASE_URL;
+assert.ok(connectionString, "DATABASE_URL é obrigatória em backend-postgres");
+const db = createPrismaClient(connectionString);
 const createdTenants: string[] = [];
 
 type Seeded = {

@@ -37,7 +37,7 @@ test("T-04/T-05: a rota da volta antes da abertura é atômica e não cruza orga
   const tenantId = randomUUID();
   const otherTenantId = randomUUID();
   const batchId = randomUUID();
-  const rollbackId = "rollback_1";
+  const rollbackId = randomUUID();
   const now = new Date("2026-12-29T21:00:00Z");
   try {
     await client.tenant.create({ data: { id: tenantId, name: `Volta ${randomUUID()}`, slug: `volta-${randomUUID()}` } });
