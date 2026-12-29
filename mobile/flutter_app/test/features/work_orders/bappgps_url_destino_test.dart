@@ -10,7 +10,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-/// As 14 dependências diretas medidas na base, mais o `url_launcher` do bloco.
+/// Dependências medidas na base e acréscimos autorizados depois.
 const _medidas = <String>{
   'cupertino_icons',
   'flutter_riverpod',
@@ -30,6 +30,8 @@ const _medidas = <String>{
   'mobile_scanner',
   // Módulo do próprio app (packages/): só impede o leitor de entrar no navegador.
   'campo_camera_web',
+  // D-DONO-2912-APP-AUTORIDADE-INICIO: mapa da autoridade.
+  'maplibre_gl',
 };
 
 Set<String> _dependenciasDiretas() {
@@ -72,9 +74,9 @@ class _FakeLauncher {
 
 void main() {
   // -------------------------------------------------------------------------
-  // T-01 · CA-01 — um pacote só
+  // T-01 · CA-01 — lista fechada de dependências
   // -------------------------------------------------------------------------
-  test('T-01 · CA-01 só url_launcher entra como dependência direta', () {
+  test('T-01 · CA-01 só entram dependências diretas autorizadas', () {
     expect(_dependenciasDiretas(), {..._medidas, 'url_launcher'});
   });
 
@@ -318,9 +320,8 @@ void main() {
   // -------------------------------------------------------------------------
   test('T-08 · CA-08 manifesto com VIEW+geo e VIEW+https, PROCESS_TEXT '
       'intacto e sem permissão nova', () {
-    final xml = File(
-      'android/app/src/main/AndroidManifest.xml',
-    ).readAsStringSync();
+    final xml = File('android/app/src/main/AndroidManifest.xml')
+        .readAsStringSync();
     final queries = xml.substring(
       xml.indexOf('<queries>'),
       xml.indexOf('</queries>'),
@@ -333,9 +334,10 @@ void main() {
     expect(queries, contains('<data android:scheme="geo" />'));
     expect(queries, contains('<data android:scheme="https" />'));
 
-    final permissoes = RegExp(
-      r'<uses-permission android:name="([^"]+)" />',
-    ).allMatches(xml).map((m) => m.group(1)).toSet();
+    final permissoes = RegExp(r'<uses-permission android:name="([^"]+)" />')
+        .allMatches(xml)
+        .map((m) => m.group(1))
+        .toSet();
     expect(permissoes, {
       'android.permission.INTERNET',
       'android.permission.ACCESS_FINE_LOCATION',
