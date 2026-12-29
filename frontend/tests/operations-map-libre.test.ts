@@ -7,8 +7,7 @@ import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 
 import {
-  buildOperationalMapStyle,
-  OPERATIONAL_MAP_STYLE,
+  buildPatioSulAwsStyle,
   OPERATIONAL_MAP_TOKENS,
   OPERATIONAL_MAP_DEFAULT_CENTER,
   OPERATIONAL_MAP_DEFAULT_ZOOM,
@@ -23,7 +22,7 @@ import {
 import type { FieldLocationItem } from "../src/modules/operations/map/operations-map.types";
 
 // J-MAPAS-10 (D1/D2/D4) — canvas MapLibre pixel do protótipo: estilo CLARO "voyager-like" próprio
-// (CARTO rejeitado por ToS; OpenFreeMap keyless mantido), losangos/rotas/popup, memória da visão
+// (base Amazon Location recolorida), losangos/rotas/popup, memória da visão
 // (Brasil z4 default) e REMOÇÃO do auto-fit/focus-city do caminho de câmera. SSR-safe preservado.
 
 const SRC = new URL("../src/modules/operations/map/components/", import.meta.url);
@@ -45,16 +44,22 @@ function makeLocation(overrides: Partial<FieldLocationItem> = {}): FieldLocation
   };
 }
 
-// 1 — OpenFreeMap keyless MANTIDO (regra de ouro Ω1): mesma fonte de tiles, sem chave, sem Google/Mapbox.
-test("estilo continua OpenFreeMap keyless (sem googleapis/mapbox/api_key no JSON)", () => {
-  const style = buildOperationalMapStyle();
-  assert.equal(style.version, 8);
-  const source = style.sources.openmaptiles as { type: string; url?: string };
-  assert.equal(source.type, "vector");
-  assert.equal(source.url, "https://tiles.openfreemap.org/planet");
-  assert.match(String(style.glyphs), /tiles\.openfreemap\.org\/fonts/);
-  const serialized = JSON.stringify(style);
-  assert.doesNotMatch(serialized, /googleapis|mapbox|api_key|access_token/i);
+// 1 — base da Amazon Location recolorida: sem provedor de terceiros e sem chave no estilo (estilo SINTÉTICO).
+const SINTETICO = {
+  version: 8,
+  sources: { base: { type: "vector", url: "https://exemplo.invalid/tiles" } },
+  layers: [
+    { id: "background", type: "background", paint: { "background-color": "#0f1722" } },
+    { id: "water", type: "fill", paint: { "fill-color": "#13233a" } },
+    { id: "road_minor", type: "line", paint: { "line-color": "#101d28" } },
+    { id: "road_major", type: "line", paint: { "line-color": "#101d28" } },
+    { id: "place_label", type: "symbol", paint: { "text-color": "#000", "text-halo-color": "#000" } },
+  ],
+} as unknown as Parameters<typeof buildPatioSulAwsStyle>[0];
+
+test("estilo recolorido não traz provedor de terceiros nem chave", () => {
+  const serialized = JSON.stringify(buildPatioSulAwsStyle(SINTETICO));
+  assert.doesNotMatch(serialized, /googleapis|mapbox|openfreemap|api_key|access_token/i);
 });
 
 // 2 — D1: token-set CLARO "voyager-like" — fundo creme, água azul-clara, vias brancas/amarelas,
@@ -67,20 +72,17 @@ test("tokens CLAROS: fundo creme, água azul-clara, vias claras, rótulos cinza-
   assert.equal(t.roadMajor, "#fbe7a3");
   assert.equal(t.label, "#3f4a5c");
   assert.equal(t.labelHalo, "#ffffff");
-  // Nenhum token do basemap navy antigo sobrou no estilo.
-  const serialized = JSON.stringify(buildOperationalMapStyle());
-  assert.doesNotMatch(serialized, /#0f1722|#13233a|#101d28/);
-  assert.match(String(buildOperationalMapStyle().name), /claro/i);
+  // Nenhuma cor navy do estilo de origem sobrevive à recoloração.
+  assert.doesNotMatch(JSON.stringify(buildPatioSulAwsStyle(SINTETICO)), /#0f1722|#13233a|#101d28/);
 });
 
-// 3 — o estilo pinta as camadas com os tokens claros (background/água/rótulo).
-test("OPERATIONAL_MAP_STYLE aplica os tokens claros em background, água e place-label", () => {
-  const background = OPERATIONAL_MAP_STYLE.layers.find((layer) => layer.id === "background");
-  const water = OPERATIONAL_MAP_STYLE.layers.find((layer) => layer.id === "water");
-  const placeLabel = OPERATIONAL_MAP_STYLE.layers.find((layer) => layer.id === "place-label");
-  assert.equal((background as { paint: Record<string, unknown> }).paint["background-color"], OPERATIONAL_MAP_TOKENS.background);
-  assert.equal((water as { paint: Record<string, unknown> }).paint["fill-color"], OPERATIONAL_MAP_TOKENS.water);
-  assert.equal((placeLabel as { paint: Record<string, unknown> }).paint["text-color"], OPERATIONAL_MAP_TOKENS.label);
+// 3 — o estilo pinta as camadas com os tokens claros (fundo, água, rótulo).
+test("o estilo recolorido aplica os tokens claros em fundo, água e rótulo de lugar", () => {
+  const paint = (id: string) =>
+    (buildPatioSulAwsStyle(SINTETICO).layers.find((layer) => layer.id === id) as { paint: Record<string, unknown> }).paint;
+  assert.equal(paint("background")["background-color"], OPERATIONAL_MAP_TOKENS.background);
+  assert.equal(paint("water")["fill-color"], OPERATIONAL_MAP_TOKENS.water);
+  assert.equal(paint("place_label")["text-color"], OPERATIONAL_MAP_TOKENS.label);
 });
 
 // 4 — D4: default de câmera = BRASIL z4 (verbatim do protótipo), ordem [lng, lat] do MapLibre.

@@ -8,7 +8,7 @@ import { MemoryRouter } from "react-router-dom";
 
 import { buildCommandDestinations } from "../src/components/command-palette/logic";
 import { buildSidebarNav } from "../src/layouts/appSidebarNav";
-import { OPERATIONAL_MAP_STYLE } from "../src/modules/operations/map/map/mapStyle";
+import { loadOperationalMapStyle } from "../src/modules/operations/map/map/mapStyle";
 import { adaptTrack } from "../src/modules/telemetry/telemetry.adapter";
 import { buildTelemetryQuery, getTelemetryTrack } from "../src/modules/telemetry/telemetry.service";
 import { classifyTrackDisplay, TRACK_EMPTY_MESSAGE } from "../src/modules/telemetry/pages/RastreamentoPage";
@@ -20,7 +20,7 @@ import { classifyTrackDisplay, TRACK_EMPTY_MESSAGE } from "../src/modules/teleme
 //     forbidden; 422 window_too_large→invalid_window honesto; mock→vazio (D-007);
 // (c) empty HONESTO — count 0 → "empty" ("Sem pontos no período"), nunca trajeto fabricado; needs_professional
 //     não chama o endpoint;
-// (d) gating telemetry:read (sidebar + paleta); (e) reuso de MapLibre US$ 0 (OPERATIONAL_MAP_STYLE OpenFreeMap
+// (d) gating telemetry:read (sidebar + paleta); (e) reuso de MapLibre US$ 0 (carregador de estilo do mapa operacional
 //     keyless) + canvas SSR-safe (sem WebGL); (f) render PT-BR sem coordenada no DOM.
 
 // ── (a) §2.8 — o adapter descarta coordenada-extra/IP/tenant_id/sdk_int/speed mesmo se o backend vazar ──────
@@ -172,12 +172,12 @@ test("gating: a paleta só oferece Rastreamento a quem tem telemetry:read", () =
   assert.ok(!withoutPerm.some((d) => d.path === "/telemetria/rastreamento"));
 });
 
-// ── (e) reuso de MapLibre US$ 0 — style OpenFreeMap keyless + canvas SSR-safe (sem WebGL) ───────────────────
-test("provedor: o Rastreamento reusa OPERATIONAL_MAP_STYLE (OpenFreeMap keyless, sem Google/Mapbox/chave)", () => {
-  const source = OPERATIONAL_MAP_STYLE.sources.openmaptiles as { type: string; url?: string };
-  assert.equal(source.url, "https://tiles.openfreemap.org/planet");
-  const serialized = JSON.stringify(OPERATIONAL_MAP_STYLE);
-  assert.doesNotMatch(serialized, /googleapis|mapbox|api_key|access_token/i);
+// ── (e) reuso do estilo do mapa operacional (sem chave não há rede) + canvas SSR-safe (sem WebGL) ─────────
+test("provedor: o Rastreamento reusa o carregador de estilo e, sem chave, não sai à rede", async () => {
+  let called = 0;
+  const fetcher = (async () => { called += 1; throw new Error("sem rede"); }) as typeof fetch;
+  await assert.rejects(loadOperationalMapStyle(fetcher), /map_key_missing/);
+  assert.equal(called, 0);
 });
 
 test("TrackMapCanvas: SSR renderiza container + loading SEM instanciar WebGL (fallback honesto)", async () => {

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
@@ -13,8 +14,7 @@ import { fileURLToPath } from "node:url";
 //   (b) a seção nova "Amazon Location" em `docs/maps/kb-mapas.md` (regra de ouro reescrita).
 // O item (a)/(b) é também o vermelho-controle real contra a base sem o bloco (seção ausente).
 //
-// G-TERCEIROS (zero terceiro no caminho operacional de mapa) NÃO mora aqui — ele nasce na F4
-// (B-MAPA-AWS-03), quando o código de mapa trocar de provedor (§7 do plano).
+// G-TERCEIROS (F4): zero provedor de mapa de terceiros no código do produto (frontend/src e src).
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.join(HERE, "..");
@@ -67,4 +67,16 @@ test("G-SEM-PRECO — PD-008 e seções novas da KB sem preço", () => {
     !PRECO_USD.test(amazonLocation),
     'seção "Amazon Location" da KB traz preço (US$ + número) — o repo é público; valor vive só fora dele (A-D1)',
   );
+});
+
+/** Provedores retirados: nenhum arquivo rastreado de produto volta a citá-los (sem diferenciar caixa). */
+const TERCEIROS = /openfreemap|maps\.googleapis|nominatim\.openstreetmap/i;
+
+test("G-TERCEIROS — zero openfreemap/maps.googleapis/nominatim em frontend/src e src", () => {
+  const arquivos = execFileSync("git", ["ls-files", "frontend/src", "src"], { cwd: REPO_ROOT, encoding: "utf8" })
+    .split(/\r?\n/)
+    .filter((arquivo) => arquivo && fs.existsSync(path.join(REPO_ROOT, arquivo)));
+  assert.ok(arquivos.length > 100, "a lista de arquivos rastreados não pode vir vazia");
+  const achados = arquivos.filter((arquivo) => TERCEIROS.test(lerArquivoRepo(arquivo)));
+  assert.deepEqual(achados, []);
 });

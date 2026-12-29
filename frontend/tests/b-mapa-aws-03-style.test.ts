@@ -2,14 +2,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { StyleSpecification } from "maplibre-gl";
+import { createElement } from "react";
+import { renderToString } from "react-dom/server";
 
 import {
-  OPERATIONAL_MAP_STYLE,
+  AWS_MAP_ATTRIBUTION_CONTROL,
   OPERATIONAL_MAP_TOKENS as t,
   awsStyleDescriptorUrl,
   buildPatioSulAwsStyle,
+  hasAwsMapKey,
   loadOperationalMapStyle,
 } from "../src/modules/operations/map/map/mapStyle";
+import { OperationsMapCanvas } from "../src/modules/operations/map/components/OperationsMapCanvas";
 
 const source = { type: "vector", url: "https://exemplo.invalid/tiles", attribution: "© Fonte do mapa" };
 const synthetic = {
@@ -48,7 +52,7 @@ test("T-W02 endereço com região e esquema claro", () => {
   );
 });
 
-test("T-W03 sem chave usa o mapa de reserva; falha não leva a chave no erro", async (context) => {
+test("T-W03 sem chave mostra o esquema sem rede; falha não leva a chave no erro", async (context) => {
   const original = process.env.VITE_AWS_LOCATION_MAP_KEY;
   context.after(() => {
     if (original === undefined) delete process.env.VITE_AWS_LOCATION_MAP_KEY;
@@ -57,12 +61,22 @@ test("T-W03 sem chave usa o mapa de reserva; falha não leva a chave no erro", a
   delete process.env.VITE_AWS_LOCATION_MAP_KEY;
   let called = 0;
   const offline = (async () => { called += 1; throw new Error("https://x?key=chave-teste"); }) as typeof fetch;
-  assert.equal(await loadOperationalMapStyle(offline), OPERATIONAL_MAP_STYLE);
+  const canvas = () => renderToString(createElement(OperationsMapCanvas, { locations: [], onSelect: () => undefined }));
+  assert.equal(hasAwsMapKey(), false);
+  await assert.rejects(loadOperationalMapStyle(offline), /map_key_missing/);
   assert.equal(called, 0);
+  assert.match(canvas(), /Visualização operacional/);
+  assert.doesNotMatch(canvas(), /operations-map-libre/);
 
   process.env.VITE_AWS_LOCATION_MAP_KEY = "chave-teste";
+  assert.match(canvas(), /operations-map-libre__canvas/);
+  assert.doesNotMatch(canvas(), /chave-teste/);
   await assert.rejects(loadOperationalMapStyle(offline), (error: Error) => error.message === "map_style_unavailable");
   const ok = (async () => new Response(JSON.stringify(synthetic), { status: 200 })) as typeof fetch;
   const styled = await loadOperationalMapStyle(ok);
   assert.deepEqual(styled, buildPatioSulAwsStyle(synthetic), "depois da falha, tenta de novo");
+});
+
+test("atribuição do mapa base fica sempre ligada", () => {
+  assert.deepEqual(AWS_MAP_ATTRIBUTION_CONTROL, { compact: true });
 });

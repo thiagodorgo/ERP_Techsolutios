@@ -15,7 +15,7 @@ import type {
 /**
  * J-MAPAS-10 (PLANO-MAPA-PIXEL, D6) — LEGENDA-FILTRO do rodapé: 8 toggles (verbatim do protótipo)
  * com contagem REAL no tooltip. Arquitetura "paridade de graça": o filtro é aplicado NA PÁGINA
- * (filtra os arrays antes de entregá-los ao canvas) — MapLibre, Google e o fallback esquemático
+ * (filtra os arrays antes de entregá-los ao canvas) — MapLibre e o fallback esquemático
  * obedecem sem código de canvas. Estado LOCAL (não vai para a URL — regra do protótipo preservada).
  *
  * Regra de visibilidade do técnico (verbatim): grupo de status ON **e** (não-antiga OU "antiga" ON).

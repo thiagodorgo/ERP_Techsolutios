@@ -458,9 +458,9 @@ test("popover: rótulo de negócio (código da OS) no texto — UUID cru só no 
   assert.doesNotMatch(html, />[^<]*0f1e2d3c-uuid-cru-da-os/);
 });
 
-test("Ω1: sem chave Google, o canvas renderiza o mapa real (MapLibre), não o esquemático", async () => {
+test("Ω1: com a chave de mapa, o canvas renderiza o mapa real (MapLibre), não o esquemático", async () => {
   process.env.VITE_USE_MOCKS = "false";
-  delete process.env.VITE_GOOGLE_MAPS_API_KEY;
+  process.env.VITE_AWS_LOCATION_MAP_KEY = "chave-teste";
   const { OperationsMapCanvas } = await import("../src/modules/operations/map/components/OperationsMapCanvas");
 
   const html = renderToString(
@@ -474,7 +474,8 @@ test("Ω1: sem chave Google, o canvas renderiza o mapa real (MapLibre), não o e
     ),
   );
 
-  // Padrão da rodada Ω: mapa interativo real (sem custo/chave), não a foto esquemática.
+  delete process.env.VITE_AWS_LOCATION_MAP_KEY;
+  // Com chave: mapa interativo real, não a foto esquemática (o sem-chave é o T-W03).
   assert.match(html, /operations-map-libre/);
   assert.match(html, /Carregando mapa operacional/);
 });

@@ -4,7 +4,7 @@ import type { LegendFilterEntry } from "../hooks/useLegendFilter";
 /**
  * J-MAPAS-10 (PLANO-MAPA-PIXEL, D6) — a legenda do rodapé VIRA LEGENDA-FILTRO interativa
  * (verbatim do protótipo): 8 itens com contagem REAL no tooltip (data-tip) e toggle que esconde a
- * camada correspondente no mapa (aplicado page-level — MapLibre, Google e o fallback esquemático
+ * camada correspondente no mapa (aplicado page-level — MapLibre e o fallback esquemático
  * obedecem sem código de canvas). Item de OS usa o quadrado 8px rotacionado (losango); item OFF
  * fica esmaecido (opacity .4). À direita, o hint verbatim do protótipo + o disclaimer curto das
  * estimativas (honestidade D6).

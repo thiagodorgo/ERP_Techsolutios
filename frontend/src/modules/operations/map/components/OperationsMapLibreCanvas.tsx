@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { Map as MlMap, GeoJSONSource, MapGeoJSONFeature, Popup as MlPopup, PopupOptions } from "maplibre-gl";
 
-import { loadOperationalMapStyle } from "../map/mapStyle";
+import { AWS_MAP_ATTRIBUTION_CONTROL, loadOperationalMapStyle } from "../map/mapStyle";
 import {
   OPERATIONS_MAP_SOURCE_ID,
   OPERATIONS_MAP_ANIMATION_MS,
@@ -31,7 +31,7 @@ import type { WorkOrderPriority } from "../../../work-orders/work-orders.types";
 
 /**
  * Ω1 (J-002) → J-MAPAS-10 (PLANO-MAPA-PIXEL) — Canvas real do Mapa Operacional com MapLibre GL +
- * OpenFreeMap (keyless, US$ 0). Recriação pixel do protótipo do dono:
+ * Amazon Location (estilo recolorido). Recriação pixel do protótipo do dono:
  *   • estilo CLARO "voyager-like" próprio (D1 — CARTO rejeitado por ToS);
  *   • técnico = círculo 32px com iniciais (fundo AVC estável por id, borda 3px na cor do grupo de
  *     status; âmbar quando antiga; off esmaecido) — cluster e animação de interpolação MANTIDOS;
@@ -165,7 +165,7 @@ export function OperationsMapLibreCanvas({
           style,
           center: view ? [view.lng, view.lat] : [-52.5, -15.5],
           zoom: view ? view.z : 4,
-          attributionControl: { compact: true },
+          attributionControl: AWS_MAP_ATTRIBUTION_CONTROL,
           dragRotate: false,
           pitchWithRotate: false,
         });

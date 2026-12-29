@@ -16,7 +16,7 @@ import { BackendRouteProvider, computeStraightLineRoute, createRouteProvider, ty
 import type { WorkOrderDetail, WorkOrdersApiContext } from "../../work-orders.types";
 
 // Ω3F-8b (J-MAPAS-5) — aba "Mapa" do Hub da OS. Marcadores + polyline RETA + distância HAVERSINE sobre a
-// base MapLibre+OpenFreeMap (custo US$ 0, sem chave, sem SKU pago). Partida SELECIONÁVEL: posição do
+// base MapLibre + Amazon Location. Partida SELECIONÁVEL: posição do
 // técnico atribuído (real) / base (POI categoria base) / POI do registry. O número é rotulado com
 // HONESTIDADE ("distância aproximada em linha reta") — a rota rodoviária real é maior. Estados §7:
 // loading · vazio honesto (OS sem coordenada → CTA geocodificar, sem quebrar) · erro (tile server fora →

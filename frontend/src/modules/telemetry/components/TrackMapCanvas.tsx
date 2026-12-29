@@ -3,7 +3,7 @@ import type { CSSProperties } from "react";
 import type { Map as MlMap, GeoJSONSource } from "maplibre-gl";
 
 import {
-  loadOperationalMapStyle,
+  AWS_MAP_ATTRIBUTION_CONTROL, loadOperationalMapStyle,
   OPERATIONAL_MAP_DEFAULT_CENTER,
   OPERATIONAL_MAP_DEFAULT_ZOOM,
   OPERATIONAL_MAP_TOKENS,
@@ -21,9 +21,9 @@ import {
 } from "../map/trackGeometry";
 
 /**
- * Ω4C PR-15 (Junta de Mapas J-MAPAS-9) — Canvas MÍNIMO de Rastreamento com MapLibre GL + OpenFreeMap.
+ * Ω4C PR-15 (Junta de Mapas J-MAPAS-9) — Canvas MÍNIMO de Rastreamento com MapLibre GL + Amazon Location.
  *
- * REUSA o **style module** do Mapa Operacional (`OPERATIONAL_MAP_STYLE`, tiles OpenFreeMap keyless, tokens
+ * REUSA o **style module** do Mapa Operacional (`loadOperationalMapStyle`, base Amazon Location, tokens
  * navy — importado READ-ONLY, fonte única do basemap) e o **padrão de montagem** SSR-safe do
  * `OperationsMapLibreCanvas` (dynamic `import("maplibre-gl")` + CSS DENTRO do efeito → nunca entra no grafo
  * estático; `renderToString` não instancia WebGL; falha de init → `onInitError` e a tela não quebra).
@@ -93,7 +93,7 @@ export function TrackMapCanvas({ points, onInitError }: Props) {
           style,
           center: OPERATIONAL_MAP_DEFAULT_CENTER,
           zoom: OPERATIONAL_MAP_DEFAULT_ZOOM,
-          attributionControl: { compact: true },
+          attributionControl: AWS_MAP_ATTRIBUTION_CONTROL,
           dragRotate: false,
           pitchWithRotate: false,
         });
