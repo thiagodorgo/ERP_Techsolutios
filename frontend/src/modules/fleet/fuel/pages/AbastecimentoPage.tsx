@@ -15,6 +15,7 @@ import { useTenantContext } from "../../../../providers/TenantProvider";
 import { useVehicles } from "../../../registry/vehicles/useVehicles";
 import type { Vehicle, VehiclesFilters } from "../../../registry/vehicles/vehicles.types";
 import { ReviewOldExpenses } from "../../shared/ReviewOldExpenses";
+import { fuelReviewOperations } from "../../shared/old-expenses-review.service";
 import { FuelLogFormModal } from "../components/FuelLogFormModal";
 import {
   computeFuelTotals,
@@ -358,6 +359,7 @@ export function AbastecimentoPage() {
             {can("financial_titles:create") ? (
               <ReviewOldExpenses
                 source="fuel-logs"
+                operations={fuelReviewOperations}
                 context={context}
                 labelFor={(id) => {
                   const log = items.find((entry) => entry.id === id);

@@ -161,7 +161,7 @@ const ROUTE_ONLY_SCREENS: readonly ScreenAccessEntry[] = [
   screen("tenant.userLogs", "/controle/usuarios/logs", ["audit:read", "audit.read"], [], ["audit"]),
   screen("operations.fieldOperatorsWeb", "/field-operators", ["field_dispatch:read"], [], ["field_operations"]),
   screen("operations.dispatchConsole", "/dispatch/console", ["field_dispatch:read"], [], ["field_operations"]),
-  screen("tenant.checklistEditor", "/administrator/checklists/:checklistId", ["tenant_checklists:read"], [], ["tenant_checklist"]),
+  screen("tenant.checklistEditor", "/operations/checklists/montagem/:checklistId", ["tenant_checklists:read"], [], ["tenant_checklist"]),
   screen("operations.workOrderCreate", "/work-orders/new", ["work_orders:create"], [
     "POST /api/v1/work-orders",
   ], ["work_orders"]),
@@ -345,17 +345,24 @@ export function screensForOperation(
 // Os moldes de rota são os do código, em número fixo: a conta de cada um é feita uma vez por processo.
 const screensByRouteTemplate = new Map<string, readonly ScreenAccessEntry[]>();
 
+export const SCREEN_ROUTE_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  "operations.checklistRun": ["/operations/checklists/vistoria/:runId"],
+  "tenant.checklistEditor": ["/administrator/checklists/:checklistId"],
+};
+
 export function screenMatchesPath(screen: ScreenAccessEntry, path: string): boolean {
-  const patternSegments = normalizePath(screen.path).split("/").filter(Boolean);
   const pathSegments = normalizePath(path).split("/").filter(Boolean);
   if (screen.path.startsWith("/finance?aba=")) {
     const tabs = new URLSearchParams(path.slice(path.indexOf("?") + 1)).getAll("aba");
     const expected = screen.path.split("=")[1];
     if (tabs.length !== 1 || (tabs[0] !== expected && !(expected === "extrato" && tabs[0] === "ext"))) return false;
   }
-  return patternSegments.length === pathSegments.length && patternSegments.every(
-    (segment, index) => segment.startsWith(":") || segment === pathSegments[index],
-  );
+  return [screen.path, ...(SCREEN_ROUTE_ALIASES[screen.id] ?? [])].some((pattern) => {
+    const segments = normalizePath(pattern).split("/").filter(Boolean);
+    return segments.length === pathSegments.length && segments.every(
+      (segment, index) => segment.startsWith(":") || segment === pathSegments[index],
+    );
+  });
 }
 
 function flattenNavigation(items: readonly NavigationItem[]): NavigationItem[] {

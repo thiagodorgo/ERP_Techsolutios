@@ -15,6 +15,7 @@ import {
   type ReadyExpense,
   type ReviewContext,
   type ReviewData,
+  type ReviewOperations,
   type ReviewSource,
 } from "./old-expenses-review.service";
 
@@ -35,11 +36,13 @@ const contas = (count: number) => (count === 1 ? "1 conta" : `${count} contas`);
 /** Botão da tela de origem + janela de conferência. A tela só o mostra a quem pode lançar conta a pagar. */
 export function ReviewOldExpenses({
   source,
+  operations,
   context,
   labelFor,
   onLaunched,
 }: {
   readonly source: ReviewSource;
+  readonly operations: ReviewOperations;
   readonly context: ReviewContext;
   /** Nome curto do gasto na tela de origem (ex.: placa), para as linhas que o servidor manda sem descrição. */
   readonly labelFor?: (id: string) => string | undefined;
@@ -51,19 +54,21 @@ export function ReviewOldExpenses({
       <button type="button" className="pat-btn" onClick={() => setOpen(true)}>
         <ClipboardCheck size={15} aria-hidden /> Conferir gastos antigos
       </button>
-      {open ? <ReviewWindow source={source} context={context} labelFor={labelFor} onLaunched={onLaunched} onClose={() => setOpen(false)} /> : null}
+      {open ? <ReviewWindow source={source} operations={operations} context={context} labelFor={labelFor} onLaunched={onLaunched} onClose={() => setOpen(false)} /> : null}
     </>
   );
 }
 
 function ReviewWindow({
   source,
+  operations,
   context,
   labelFor,
   onLaunched,
   onClose,
 }: {
   readonly source: ReviewSource;
+  readonly operations: ReviewOperations;
   readonly context: ReviewContext;
   readonly labelFor?: (id: string) => string | undefined;
   readonly onLaunched: () => void;
@@ -89,10 +94,10 @@ function ReviewWindow({
         setExpanded(null);
         setConfirming(false);
       }
-      const next = await loadReview(context, source, more?.status === "ready" ? more.groups : undefined);
+      const next = await loadReview(context, operations, more?.status === "ready" ? more.groups : undefined);
       if (current === round.current) setData(next);
     },
-    [context, source],
+    [context, operations],
   );
 
   // Primeira leitura ao abrir a janela (uma vez).
@@ -248,7 +253,7 @@ function ReviewWindow({
             <>
               <span role="status">Lançar {contas(chosen.length)} a pagar, com o valor e o vencimento mostrados?</span>
               <Button type="button" variant="ghost" disabled={sending} onClick={() => setConfirming(false)}>Voltar</Button>
-              <Button type="button" disabled={sending || chosen.length === 0} onClick={() => void run(() => confirmReview(context, source, chosen))}>
+              <Button type="button" disabled={sending || chosen.length === 0} onClick={() => void run(() => confirmReview(context, operations, chosen))}>
                 {sending ? "Lançando…" : "Confirmar lançamento"}
               </Button>
             </>

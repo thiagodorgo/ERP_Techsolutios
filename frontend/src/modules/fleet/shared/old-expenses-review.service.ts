@@ -40,14 +40,34 @@ const MAX_PAGES = 20;
 
 export const emptyGroups: ReviewGroups = { ready: [], needsDueDate: [], paidNow: [], inactive: [], nextOffset: null };
 
-export async function loadReview(context: ReviewContext, source: ReviewSource, from: ReviewGroups = emptyGroups): Promise<ReviewData> {
+export type ReviewOperations = {
+  readonly list: (context: ReviewContext, offset: number) => Promise<unknown>;
+  readonly confirm: (context: ReviewContext, items: readonly ReadyExpense[]) => Promise<unknown>;
+};
+
+export const finesReviewOperations: ReviewOperations = {
+  list: (context, offset) => apiRequest(`/fines/payable-review?limit=${REVIEW_BATCH_LIMIT}&offset=${offset}`, context),
+  confirm: (context, items) => apiRequest("/fines/payable-review", { ...context, method: "POST", body: { items } }),
+};
+
+export const fuelReviewOperations: ReviewOperations = {
+  list: (context, offset) => apiRequest(`/fuel-logs/payable-review?limit=${REVIEW_BATCH_LIMIT}&offset=${offset}`, context),
+  confirm: (context, items) => apiRequest("/fuel-logs/payable-review", { ...context, method: "POST", body: { items } }),
+};
+
+export const maintenanceReviewOperations: ReviewOperations = {
+  list: (context, offset) => apiRequest(`/maintenance-orders/payable-review?limit=${REVIEW_BATCH_LIMIT}&offset=${offset}`, context),
+  confirm: (context, items) => apiRequest("/maintenance-orders/payable-review", { ...context, method: "POST", body: { items } }),
+};
+
+export async function loadReview(context: ReviewContext, operations: ReviewOperations, from: ReviewGroups = emptyGroups): Promise<ReviewData> {
   if (isMockMode()) return { status: "mock" };
   try {
     let groups = from;
     let offset: number | null = from.nextOffset ?? 0;
     // Uma página pode voltar vazia e ainda ter próxima (o filtro é depois da leitura): segue até o fim ou o teto.
     for (let page = 0; offset !== null && page < MAX_PAGES; page += 1) {
-      const raw: unknown = await apiRequest<unknown>(`/${source}/payable-review?limit=${REVIEW_BATCH_LIMIT}&offset=${offset}`, context);
+      const raw: unknown = await operations.list(context, offset);
       const body = asRecord(raw);
       if (!body || !Array.isArray(body.items)) return { status: "error" };
       offset = typeof body.nextOffset === "number" ? body.nextOffset : null;
@@ -66,8 +86,8 @@ export async function loadReview(context: ReviewContext, source: ReviewSource, f
   }
 }
 
-export async function confirmReview(context: ReviewContext, source: ReviewSource, items: readonly ReadyExpense[]): Promise<number> {
-  const raw = await apiRequest<unknown>(`/${source}/payable-review`, { ...context, method: "POST", body: { items } });
+export async function confirmReview(context: ReviewContext, operations: ReviewOperations, items: readonly ReadyExpense[]): Promise<number> {
+  const raw = await operations.confirm(context, items);
   const data = asRecord(raw)?.data;
   return Array.isArray(data) ? data.length : items.length;
 }

@@ -26,7 +26,7 @@ import { join, relative } from "node:path";
 import test, { before } from "node:test";
 import { instalarRegistroDeCaminhos, percorrerApp } from "./helpers/route-walk.js";
 import ts from "typescript";
-import { SCREEN_ACCESS_CATALOG, screensForOperation } from "../src/modules/navigation/screen-access.registry.js";
+import { SCREEN_ACCESS_CATALOG, SCREEN_ROUTE_ALIASES, screenMatchesPath, screensForOperation } from "../src/modules/navigation/screen-access.registry.js";
 import { collectWebCallsForEntries } from "./helpers/web-calls.js";
 import {
   screenOperationPairErrors,
@@ -120,7 +120,7 @@ function catalogRouteEntries(source: string) {
   });
 }
 
-type Entrada = { screenId: string; file: string; routePath: string; layout?: "AppShell" | "PlatformLayout"; origem: "catalogo" | "forma" | "rota" };
+type Entrada = { screenId: string; file: string; routePath: string; layout?: "AppShell" | "PlatformLayout"; origem: "catalogo" | "alias" | "forma" | "rota" };
 type Exclusao = { path: string; motivo: string };
 const pathShape = (value: string) => value.split("/").map((segment) => segment.startsWith(":") ? ":p" : segment).join("/");
 
@@ -146,6 +146,11 @@ function classificarRotas(routes: readonly AppRoute[]): { entradas: Entrada[]; e
     const exato = porCaminho.get(route.path);
     if (exato) {
       entradas.push({ screenId: exato, file: APP_FILE, routePath: route.path, layout: route.layout, origem: "catalogo" });
+      continue;
+    }
+    const alias = SCREEN_ACCESS_CATALOG.find((screen) => SCREEN_ROUTE_ALIASES[screen.id]?.includes(route.path));
+    if (alias) {
+      entradas.push({ screenId: alias.id, file: APP_FILE, routePath: route.path, layout: route.layout, origem: "alias" });
       continue;
     }
     // Mesma rota escrita com outro nome de parâmetro: a forma (:p) casa uma única tela do catálogo.
@@ -209,12 +214,40 @@ test("toda rota do App.tsx está coberta pela guarda ou excluída com motivo med
   for (const exclusao of exclusoes) assert.ok(exclusao.motivo.trim() !== "", `exclusão sem motivo: ${exclusao.path}`);
   assert.equal(entradas.length + exclusoes.length, routes.length, "toda rota está coberta ou excluída");
   // Nenhuma tela do catálogo repetida em duas rotas cobertas por caminhos diferentes.
-  const telas = entradas.map((entrada) => entrada.screenId);
+  const telas = entradas.filter((entrada) => entrada.origem !== "alias").map((entrada) => entrada.screenId);
   assert.equal(new Set(telas).size, telas.length, `telas duplicadas na cobertura: ${telas.filter((tela, index) => telas.indexOf(tela) !== index).join(", ")}`);
   // O catálogo não pode ter dois caminhos iguais (o mapa de associação é por caminho exato).
   const caminhos = SCREEN_ACCESS_CATALOG.map((screen) => screen.path);
   const duplicados = caminhos.filter((caminho, index) => caminhos.indexOf(caminho) !== index);
   assert.deepEqual([...new Set(duplicados)], [], "caminho duplicado no catálogo de telas");
+  const aliases = Object.values(SCREEN_ROUTE_ALIASES).flat();
+  assert.equal(new Set([...caminhos, ...aliases]).size, caminhos.length + aliases.length);
+  assert.deepEqual(entradas.filter((entrada) => entrada.origem === "alias").map((entrada) => entrada.routePath).sort(), aliases.sort());
+});
+
+test("Montagem e abertura de vistoria usam as identidades existentes de tela", () => {
+  const { entradas } = classificarRotas(appRoutes(files[APP_FILE]));
+  const editor = SCREEN_ACCESS_CATALOG.find((screen) => screen.id === "tenant.checklistEditor");
+  const runtime = SCREEN_ACCESS_CATALOG.find((screen) => screen.id === "operations.checklistRun");
+  assert.ok(editor && runtime);
+  assert.equal(entradas.find((entry) => entry.routePath === "/operations/checklists/montagem/:checklistId")?.screenId, editor.id);
+  assert.equal(entradas.find((entry) => entry.routePath === "/operations/checklists/vistoria/:runId")?.screenId, runtime.id);
+  assert.equal(screenMatchesPath(runtime, "/operations/checklists/vistoria/exemplo"), true);
+  assert.equal(screenMatchesPath(runtime, "/operations/checklists/montagem/exemplo"), false);
+});
+
+test("Conferência de despesas usa somente as duas operações da tela de origem", () => {
+  const file = "frontend/src/modules/fleet/shared/old-expenses-review.service.ts";
+  for (const [screenId, source] of [
+    ["fleet.fines", "fines"], ["fleet.fuel", "fuel-logs"], ["fleet.maintenance", "maintenance-orders"],
+  ]) {
+    const pairs = censo.pares.filter((pair) => pair.screenId === screenId && pair.sourceFile === file);
+    assert.deepEqual(pairs.map((pair) => `${pair.method} ${pair.routeTemplate}`).sort(), [
+      `GET /api/v1/${source}/payable-review`,
+      `POST /api/v1/${source}/payable-review`,
+    ]);
+    assert.ok(!censo.semMolde.some((call) => call.tela === screenId && call.arquivo === file));
+  }
 });
 
 let serverRoutes: readonly { method: string; path: string }[] = [];

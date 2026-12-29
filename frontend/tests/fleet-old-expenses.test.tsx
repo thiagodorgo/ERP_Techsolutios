@@ -8,6 +8,7 @@ import { byLabel, change } from "./helpers/fill";
 // volta inteiro no POST.
 const React = await import("react");
 const { ReviewOldExpenses } = await import("../src/modules/fleet/shared/ReviewOldExpenses");
+const { fuelReviewOperations } = await import("../src/modules/fleet/shared/old-expenses-review.service");
 
 const ready = (n: number, cents: number) => ({
   id: uuid(n), sourceType: "fuel_log", amountCents: cents, incurredAt: "2026-11-03T12:00:00.000Z",
@@ -16,7 +17,7 @@ const ready = (n: number, cents: number) => ({
 const summary = (n: number) => ({ id: uuid(n), sourceType: "fuel_log", amountCents: 5000, incurredAt: "2026-10-02T12:00:00.000Z" });
 
 let launched = 0;
-const Fuel = () => React.createElement(ReviewOldExpenses, { source: "fuel-logs", context: {}, onLaunched: () => { launched += 1; } });
+const Fuel = () => React.createElement(ReviewOldExpenses, { source: "fuel-logs", operations: fuelReviewOperations, context: {}, onLaunched: () => { launched += 1; } });
 const PAGE = { items: [ready(1, 12345), ready(2, 200)], needsDueDate: [summary(3)], needsSettlementReview: [summary(4)], inactiveWithPayable: [], nextOffset: null };
 
 test("lista, nada marcado, confirmação explícita e o retrato volta no POST", async () => {
