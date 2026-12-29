@@ -140,7 +140,7 @@ test("B-LEG-M11-09 T-06: persist grava a sugestão sem atribuição, sem concess
 
   for (const [decision, original] of [[mapped, saved], [pending, unresolved]] as const) {
     const replay = await reconciliations.persist(tenant.id, {
-      ...input, decision: suggestion(empty, decision.sourceKey, decision === pending),
+      ...input, decision: suggestion(empty, decision.sourceKey, decision === mapped),
     });
     assert.deepEqual(replay, original);
     assert.equal(replay.legacy_profile_key, decision.legacyProfileKey);
