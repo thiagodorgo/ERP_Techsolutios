@@ -27,6 +27,8 @@ export function foldLegacyRollbackState(
 export function readRollbackParams(request: Request): { readonly batchId: string; readonly rollbackId: string } {
   const batchId = request.params.batchId;
   const rollbackId = request.params.rollbackId;
-  if (!batchId || !rollbackId) throw new TypeError("legacy_rollback_missing_target");
+  if (typeof batchId !== "string" || typeof rollbackId !== "string" || !batchId || !rollbackId) {
+    throw new TypeError("legacy_rollback_missing_target");
+  }
   return { batchId, rollbackId };
 }

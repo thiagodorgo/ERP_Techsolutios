@@ -26,7 +26,7 @@ function makePorts(mode: string, ledger = approvedLedger) {
   const calls: string[] = [];
   const ports: RollbackExecutePorts = {
     readEvents: async () => ledger,
-    append: async (_scope, eventType) => {
+    append: async (eventType) => {
       calls.push(`append:${eventType}`);
     },
     readCurrentMode: async () => mode,
@@ -68,7 +68,7 @@ test("F1 falha no meio não marca lote nem desativa corte (efeitos só após o l
   const calls: string[] = [];
   const ports: RollbackExecutePorts = {
     readEvents: async () => ledger,
-    append: async (_scope, eventType) => {
+    append: async (eventType) => {
       calls.push(`append:${eventType}`);
       if (eventType === "LEGACY_REOPEN_AUTHORIZED") throw new Error("ledger_failed");
     },

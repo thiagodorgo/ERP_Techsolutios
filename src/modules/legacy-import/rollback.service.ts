@@ -6,7 +6,7 @@ import {
 } from "./cutover-events.js";
 import type { LegacyReconciliationReport } from "./reconciliation.types.js";
 
-type RollbackScope = {
+export type RollbackScope = {
   readonly tenantId: string;
   readonly importBatchId: string;
   readonly rollbackId: string;
@@ -143,8 +143,8 @@ export type RollbackExecuteScope = RollbackScope;
 /** Portas de efeito da volta. O chamador mantém uma única unidade transacional,
  * com a trava exclusiva da virada, para a atomicidade (CA-2812-2). */
 export type RollbackExecutePorts = {
-  readEvents(scope: RollbackExecuteScope): Promise<readonly RollbackLedgerEvent[]>;
-  append(scope: RollbackExecuteScope, eventType: CutoverEventType, metadata: Record<string, unknown>): Promise<void>;
+  readEvents(): Promise<readonly RollbackLedgerEvent[]>;
+  append(eventType: CutoverEventType, metadata: Record<string, unknown>): Promise<void>;
   readCurrentMode(tenantId: string, lock: "exclusive"): Promise<string | undefined>;
   markBatchRolledBack(tenantId: string, batchId: string): Promise<void>;
   deactivateCutover(tenantId: string): Promise<void>;
@@ -166,11 +166,11 @@ export async function executeBeforeOpenRollback(
 ): Promise<{ readonly status: "executed"; readonly phase: "BEFORE_OPEN" }> {
   const mode = await ports.readCurrentMode(scope.tenantId, "exclusive");
   if (mode !== "FROZEN_FOR_LOAD") throw new Error("cutover_not_frozen");
-  const events = await ports.readEvents(scope);
+  const events = await ports.readEvents();
   const folded = foldRollbackState("BEFORE_OPEN", events);
   if (folded.status !== "PREOPEN_READY") throw new Error("legacy_rollback_not_approved");
   for (const eventType of BEFORE_OPEN_TERMINAL) {
-    await ports.append(scope, eventType, {});
+    await ports.append(eventType, {});
   }
   await ports.markBatchRolledBack(scope.tenantId, scope.importBatchId);
   await ports.deactivateCutover(scope.tenantId);
