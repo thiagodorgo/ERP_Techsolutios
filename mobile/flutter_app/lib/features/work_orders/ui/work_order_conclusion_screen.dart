@@ -16,7 +16,6 @@ import '../../../core/sync/sync_providers.dart';
 import '../../../core/sync/sync_queue_repository.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
-import '../../../shared/ui/mobile_kit.dart';
 import '../../campo/ui/atendimento_concluido_tela.dart';
 import '../../campo/ui/campo_kit.dart'
     show CampoCartaoSituacao, CampoFaixa, CampoSituacao, CampoTom, CampoVeiculo;
