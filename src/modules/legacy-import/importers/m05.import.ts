@@ -9,7 +9,7 @@ import type { YardPayoutProfile } from "../../payouts/payout.types.js";
 import { assertPayoutProfileShares } from "../../payouts/payout-shares.js";
 import { compileLegacyM05ColumnPlan, LEGACY_M05_KEY_COLUMNS, LEGACY_M05_TABLES, legacyM05Percent, type LegacyM05Table } from "./m05.js";
 
-import { m05YardSourceKey, type M05RecordYard } from "./m05-yard-link.js";
+import { m05YardSourceKey, resolveExactM05RecordYard, type M05RecordYard } from "./m05-yard-link.js";
 
 export type M05ArchiveInput = {
   readonly sourceSystem: string;
@@ -173,13 +173,8 @@ export async function archiveLegacyM05(input: M05ArchiveInput, target: M05Archiv
       let yard: M05RecordYard | undefined;
       let yardNeedsReview = false;
       if (linkKey !== null && !divergent && target.resolveRecordYards) {
-        const matches = await target.resolveRecordYards(linkKey);
-        const match = matches.length === 1 ? matches[0] : null;
-        if (match && (!branchId || !match.branchId || branchId === match.branchId)) {
-          yard = match;
-        } else {
-          yardNeedsReview = true;
-        }
+        yard = resolveExactM05RecordYard(await target.resolveRecordYards(linkKey), branchId);
+        yardNeedsReview = yard === undefined;
       }
       const archiveResult = await target.archive(record, yard);
       if ((yardNeedsReview || archiveResult === "yard_conflict")

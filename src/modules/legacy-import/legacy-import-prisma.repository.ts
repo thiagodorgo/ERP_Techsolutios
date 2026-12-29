@@ -94,6 +94,7 @@ import {
 import type { LegacyMediaPersistence } from "./media/ingest.js";
 import { LegacyMediaIngestError } from "./media/ingest-error.js";
 import { archiveLegacyM05, type M05ArchiveInput, type M05ArchiveCounters, type M05ArchiveTarget } from "./importers/m05.import.js";
+import { M05_YARD_LINK_SOURCES, resolveExactM05RecordYard, storedM05YardSourceKey, type M05RecordYard, type M05YardLinkRepair } from "./importers/m05-yard-link.js";
 import {
   LEGACY_M05_PRESENTATION_SOURCE_TABLE,
   LEGACY_M05_PRESENTATION_TARGET_MODEL,
@@ -2411,6 +2412,48 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
   // commit. Sob RepeatableRead, um heartbeat que renove a lease entre o snapshot e o fence aborta a transação com erro
   // de serialização: nada grava, e a transação INTEIRA é repetida (snapshot, contexto RLS e fence novos), com teto. Nada
   // lido numa tentativa passa para a seguinte; só o dia de negócio, capturado antes, é o mesmo.
+  repairM05YardLinks({ tenantId, batchId, sourceSystem, source }: M05YardLinkRepair) {
+    if (!M05_YARD_LINK_SOURCES.includes(source)) throw new Error("legacy_m05_yard_repair_invalid_source");
+    return retryLegacyM05Serialization(() => withTenantRls(this.client, tenantId, async (tx) => {
+      const batch = await requireLockedLegacyImportBatch(tx, tenantId, batchId);
+      const checkpoint = batch.checkpoint;
+      if (batch.state !== "done" || batch.dry_run || !checkpoint || typeof checkpoint !== "object" ||
+          Array.isArray(checkpoint) || checkpoint.complete !== true || !checkpoint.m05PayoutSummary) {
+        throw new Error("legacy_m05_yard_repair_requires_completed_m05_batch");
+      }
+      const records = await tx.historicalRecord.findMany({
+        where: { tenant_id: tenantId, import_batch_id: batchId, source_system: sourceSystem, source_table: source },
+        orderBy: { id: "asc" },
+        select: { id: true, tenant_id: true, source_key: true, branch_id: true, payload: true },
+      });
+      let unresolved = 0;
+      for (const record of records) {
+        const key = storedM05YardSourceKey(source, record.source_key, record.payload);
+        const candidates = key === null ? [] : await readM05RecordYards(tx, tenantId, sourceSystem, key);
+        const yard = resolveExactM05RecordYard(candidates, record.branch_id);
+        if (!yard || await writeM05RecordYardLink(tx, record, yard, batchId, null) === "yard_conflict") {
+          unresolved += 1;
+        }
+      }
+
+      const result = { scanned: records.length, unresolved };
+      const previous = checkpoint.m05YardLinkRepair;
+      const repaired = previous && typeof previous === "object" && !Array.isArray(previous) ? previous : {};
+      const previousSystem = repaired[sourceSystem];
+      const sources = previousSystem && typeof previousSystem === "object" && !Array.isArray(previousSystem) ? previousSystem : {};
+      const saved = sources[source];
+      // Sem originais neste recorte não há trabalho a registrar.
+      if (records.length > 0 && (!saved || typeof saved !== "object" || Array.isArray(saved) ||
+          saved.scanned !== result.scanned || saved.unresolved !== unresolved)) {
+        await tx.legacyImportBatch.update({
+          where: { id: batchId, tenant_id: tenantId },
+          data: { checkpoint: { ...checkpoint, m05YardLinkRepair: { ...repaired, [sourceSystem]: { ...sources, [source]: result } } } },
+        });
+      }
+      return result;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 60_000 }));
+  }
+
   projectM05Archive(
     tenantId: string,
     input: M05ArchiveInput,
@@ -2445,22 +2488,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           });
           return mapping?.target_id ?? null;
         },
-        resolveRecordYards: async (sourceKey) => {
-          const maps = await tx.legacyRecordMap.findMany({
-            where: {
-              tenant_id: tenantId, source_system: input.sourceSystem, source_table: "patios",
-              source_key: sourceKey, target_model: "Yard",
-            },
-            select: { target_id: true },
-            take: 2,
-          });
-          return Promise.all(maps.map(async ({ target_id }) => {
-            const yard = await tx.yard.findFirst({
-              where: { tenant_id: tenantId, id: target_id }, select: { id: true, branch_id: true },
-            });
-            return yard && { id: yard.id, branchId: yard.branch_id };
-          }));
-        },
+        resolveRecordYards: (sourceKey) => readM05RecordYards(tx, tenantId, input.sourceSystem, sourceKey),
         resolveYardBranchId: async (yardId) => {
           const yard = await tx.yard.findFirst({ where: { tenant_id: tenantId, id: yardId }, select: { branch_id: true } });
           return yard?.branch_id ?? null;
@@ -2537,22 +2565,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
             (historical.branch_id && yard.branchId && historical.branch_id !== yard.branchId)) {
             return "yard_conflict";
           }
-          const link = {
-            tenant_id: tenantId, historical_record_id: historical.id, target_entity_type: "Yard", relation: "record_yard",
-          };
-          const existing = await tx.historicalLink.findMany({ where: link, select: { target_entity_id: true } });
-          if (existing.some(({ target_entity_id }) => target_entity_id !== yard.id)) return "yard_conflict";
-          if (existing.length === 0) {
-            const key = { ...link, target_entity_id: yard.id };
-            await tx.historicalLink.upsert({
-              where: { tenant_id_historical_record_id_target_entity_type_target_entity_id_relation: key },
-              create: {
-                ...key, match_confidence: "exact", import_batch_id: input.importBatchId,
-                created_by: actor, updated_by: actor,
-              },
-              update: {},
-            });
-          }
+          return writeM05RecordYardLink(tx, historical, yard, input.importBatchId, actor);
         },
         hold: async (issue) => {
           const keys = issueKeys.get(issue.issueCode) ?? new Set<string>();
@@ -3779,6 +3792,41 @@ async function putM05PresentationIssueTx(
   });
 }
 
+async function readM05RecordYards(tx: Prisma.TransactionClient, tenantId: string, sourceSystem: string, sourceKey: string) {
+  const maps = await tx.legacyRecordMap.findMany({
+    where: { tenant_id: tenantId, source_system: sourceSystem, source_table: "patios", source_key: sourceKey, target_model: "Yard" },
+    select: { target_id: true },
+    take: 2,
+  });
+  return Promise.all(maps.map(async ({ target_id }) => {
+    const yard = await tx.yard.findFirst({
+      where: { tenant_id: tenantId, id: target_id }, select: { id: true, branch_id: true },
+    });
+    return yard && { id: yard.id, branchId: yard.branch_id };
+  }));
+}
+
+async function writeM05RecordYardLink(
+  tx: Prisma.TransactionClient,
+  record: Pick<HistoricalRecord, "tenant_id" | "id">,
+  yard: M05RecordYard,
+  batchId: string,
+  actor: string | null,
+): Promise<"yard_conflict" | void> {
+  const link = {
+    tenant_id: record.tenant_id, historical_record_id: record.id, target_entity_type: "Yard", relation: "record_yard",
+  };
+  const existing = await tx.historicalLink.findMany({ where: link, select: { target_entity_id: true } });
+  if (existing.some(({ target_entity_id }) => target_entity_id !== yard.id)) return "yard_conflict";
+  if (existing.length > 0) return;
+  const key = { ...link, target_entity_id: yard.id };
+  await tx.historicalLink.upsert({
+    where: { tenant_id_historical_record_id_target_entity_type_target_entity_id_relation: key },
+    create: { ...key, match_confidence: "exact", import_batch_id: batchId, created_by: actor, updated_by: actor },
+    update: {},
+  });
+}
+
 async function requireLockedLegacyImportBatch(tx: Prisma.TransactionClient, tenantId: string, batchId: string): Promise<LegacyImportBatch> {
   await tx.$queryRaw`
     SELECT id FROM legacy_import_batches WHERE tenant_id = ${tenantId}::uuid AND id = ${batchId}::uuid FOR UPDATE
@@ -3792,6 +3840,7 @@ export function checkpointAfterTable(checkpoint: Prisma.JsonValue, nextTableInde
   const previous = checkpoint && typeof checkpoint === "object" && !Array.isArray(checkpoint) ? checkpoint : {};
   return {
     ...(previous.m03 || previous.m05PresentationDigest || previous.m08 || previous.yardSelection || previous.m02SnapshotDate ? previous : {}),
+    ...(previous.m05YardLinkRepair ? { m05YardLinkRepair: previous.m05YardLinkRepair } : {}),
     ...(m05PresentationDigest ? { m05PresentationDigest } : {}),
     nextTableIndex,
     lastTable,

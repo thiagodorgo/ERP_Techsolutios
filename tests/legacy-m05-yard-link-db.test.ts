@@ -73,6 +73,65 @@ const row = (table: LegacyM05Table, key: string, fields: Record<string, unknown>
   ...fields,
 });
 
+test("T-08A-M05-02: reparo de lote concluído grava só o vínculo e o checkpoint dedicado", async () => {
+  const fx = await fixture();
+  const batch = await fx.runner.run({
+    ...fx.input,
+    m05Projection: { inventory, rows: { patio_split: [row("patio_split", "81", { ps_patio: "71", ps_perc: "100" })] } },
+  });
+  assert.equal(batch.state, "done");
+  const originals = await fx.records();
+  const issues = await admin.legacyImportIssue.findMany({ where: { import_batch_id: batch.id }, orderBy: { id: "asc" } });
+  assert.equal(originals.length, 1);
+  assert.deepEqual(await fx.links(), []);
+  const yardId = await fx.addYard();
+  await fx.addMap("71", yardId);
+  const repair = { tenantId: fx.tenantId, batchId: batch.id, sourceSystem: fx.sourceSystem, source: "patio_split" } as const;
+
+  let wroteLink = false;
+  const interrupted = role.client.$extends({
+    query: {
+      historicalLink: {
+        async upsert({ args, query }) {
+          const link = await query(args);
+          wroteLink = true;
+          return link;
+        },
+      },
+      legacyImportBatch: {
+        async update({ args, query }) {
+          const checkpoint = args.data.checkpoint;
+          if (checkpoint && typeof checkpoint === "object" && "m05YardLinkRepair" in checkpoint) {
+            assert.ok(wroteLink);
+            throw new Error("falha antes do checkpoint de reparo");
+          }
+          return query(args);
+        },
+      },
+    },
+  });
+  const interruptedRunner = new LegacyImportBatchRunner(new PrismaLegacyImportRepository(interrupted as unknown as PrismaClient));
+  await assert.rejects(interruptedRunner.repairM05YardLinks(repair), /falha antes do checkpoint de reparo/);
+  assert.deepEqual(await fx.links(), []);
+  assert.deepEqual((await admin.legacyImportBatch.findUniqueOrThrow({ where: { id: batch.id } })).checkpoint, batch.checkpoint);
+
+  const result = { scanned: 1, unresolved: 0 };
+  assert.deepEqual(await fx.runner.repairM05YardLinks(repair), result);
+  const links = await fx.links();
+  assert.deepEqual(links.map((link) => [link.historical_record_id, link.target_entity_id, link.import_batch_id]), [[originals[0]!.id, yardId, batch.id]]);
+  const afterRepair = await admin.legacyImportBatch.findUniqueOrThrow({ where: { id: batch.id } });
+  assert.deepEqual(afterRepair.checkpoint, {
+    ...(batch.checkpoint as Record<string, unknown>),
+    m05YardLinkRepair: { [fx.sourceSystem]: { patio_split: result } },
+  });
+  assert.deepEqual(await fx.runner.repairM05YardLinks(repair), result);
+  assert.deepEqual(await admin.legacyImportBatch.findUniqueOrThrow({ where: { id: batch.id } }), afterRepair);
+  assert.deepEqual(await fx.links(), links);
+  assert.deepEqual(await fx.records(), originals);
+  assert.deepEqual(await admin.legacyImportIssue.findMany({ where: { import_batch_id: batch.id }, orderBy: { id: "asc" } }), issues);
+  assert.equal(await admin.payoutRule.count({ where: { tenant_id: fx.tenantId } }), 0);
+});
+
 async function fixture() {
   const suffix = randomUUID();
   const { id: tenantId } = await admin.tenant.create({ data: { name: "M05 vínculo sintético", slug: `m05-vinculo-${suffix}` } });
