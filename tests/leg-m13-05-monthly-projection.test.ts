@@ -3,6 +3,13 @@
 // de processo do CT-e). Produto exercitado: projectMonthlyAuthorityBatch / resolveMonthlyAuthorityGroupLabels.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
+import type { Prisma, PrismaClient } from "@prisma/client";
+
+import { PrismaLegacyArchiveRepository } from "../src/modules/legacy-archive/legacy-archive.repository.js";
+import { LEGACY_ARCHIVE_SOURCE_SYSTEM } from "../src/modules/legacy-archive/legacy-archive.types.js";
+import { composeM03Archive, type M03ArchiveSource } from "../src/modules/legacy-import/importers/m03.import.js";
+import { M03_ARCHIVE_FINANCIAL_SOURCES } from "../src/modules/legacy-import/importers/m03.js";
 
 import {
   MONTHLY_PROJECTION_PERSONAL_PURPOSE,
@@ -120,7 +127,7 @@ function archive(overrides: Partial<MonthlyProjectionArchiveFacts> = {}): Monthl
 function item(overrides: Partial<MonthlyProjectionArchiveItemRow> = {}): MonthlyProjectionArchiveItemRow {
   return {
     tenantId: ORG,
-    cardKey: "ve-1", id: "item-1", companyKey: "6", itemCode: "22", quantity: "2", amount: "15.00",
+    cardKey: "ve-1", id: "item-1", companyKey: "6", itemCode: "22", quantity: "2", amountOrigin: "archive", amount: "15.00",
     notes: null, deleted: false, ...overrides,
   };
 }
@@ -224,6 +231,93 @@ for (const [name, source, amount, partial] of archiveAmountCases) {
     assert.ok(out);
     assert.equal(out.cells.l4Amount, amount);
     assert.equal(out.partialPairGroups.includes("L4"), partial);
+  });
+}
+
+const m03Inventory = readFileSync(new URL("../docs/migracao-legado/inventario-esquema-m03.csv", import.meta.url), "utf8")
+  .trim().split(/\r?\n/).slice(1).map((line) => {
+    const [table, column, description, usage] = line.split(";");
+    return { itemId: table + "." + column, description: description!, usage: usage! };
+  });
+const m03Manifest = Object.fromEntries(M03_ARCHIVE_FINANCIAL_SOURCES.map((table) => [table, table === "veiculos_itens" ? 1 : 0])) as M03ArchiveSource["manifest"];
+
+const producerAmountCases = [
+  ["25,00", "25,00", 2500n],
+  ["0,01", "0,01", 1n],
+  ["1.234,56", "1234.56", 123456n],
+  ["0", "0", 0n],
+  ["2500", "2500", 250000n],
+] as const;
+
+for (const [archiveText, m03Text, expected] of producerAmountCases) {
+  test(`T-MO-03 · G1 · leitores dos dois produtores preservam ${archiveText} reais`, async () => {
+    const source = {
+      vei_id: "7", vei_id_veic: "ve-1", vei_empresa: "6", vei_item: "22",
+      vei_quant_cobrada: "1", vei_apagado: "N",
+    };
+    const archiveTx = {
+      $executeRaw: async () => 1,
+      historicalRecord: {
+        create: async ({ data }: { data: Prisma.HistoricalRecordUncheckedCreateInput }) => data,
+      },
+    };
+    const writer = new PrismaLegacyArchiveRepository({
+      $transaction: async (work: (tx: typeof archiveTx) => Promise<unknown>) => work(archiveTx),
+    } as unknown as PrismaClient);
+    const legacy = await writer.createRecord(ORG, {
+      sourceTable: "veiculos_itens", sourceKey: "7", recordClass: "historical", periodState: "historical",
+      payload: { ...source, vei_valtotal: archiveText },
+    });
+    const itemColumns = m03Inventory.filter(({ itemId }) => itemId.startsWith("veiculos_itens."));
+    const raw = Object.fromEntries(itemColumns.map(({ itemId }) => [itemId.split(".")[1]!, null]));
+    const [m03] = composeM03Archive(LEGACY_ARCHIVE_SOURCE_SYSTEM, {
+      inventory: m03Inventory, manifest: m03Manifest,
+      rows: { veiculos_itens: [{ ...raw, ...source, vei_valtotal: m03Text }] },
+    }, new Map(), new Map(), { "6": "branch-6" });
+    assert.ok(m03);
+    assert.equal((legacy.payload as Prisma.JsonObject).vei_valtotal, archiveText);
+    assert.equal(m03.record.payload.vei_valtotal, expected.toString());
+    assert.ok(m03.record.recordMaps.some((map) => map.sourceTable === m03.record.sourceTable && map.sourceKey === m03.record.sourceKey));
+
+    const samples = [
+      { name: "arquivo direto", payload: legacy.payload, system: legacy.source_system, version: legacy.payload_schema_version, batch: legacy.import_batch_id, m03: false, expected },
+      { name: "M03", payload: m03.record.payload, system: m03.record.sourceSystem, version: m03.record.payloadSchemaVersion, batch: "m03-batch", m03: true, expected },
+      { name: "lote sem prova", payload: m03.record.payload, system: m03.record.sourceSystem, version: m03.record.payloadSchemaVersion, batch: "unknown-batch", m03: false, expected: null },
+      { name: "sistema sem prova", payload: legacy.payload, system: "unknown", version: legacy.payload_schema_version, batch: null, m03: false, expected: null },
+    ];
+    const observed = [];
+    for (const sample of samples) {
+      const tx = {
+        async $queryRaw(sql: TemplateStringsArray) {
+          if (sql.join("").includes("jsonb_build_object")) return [{
+            record_id: "rec-1", tenant_id: ORG, source_key: "ve-1", fields: { confirmed: "S", companyKey: "6", yardKey: "3" },
+          }];
+          return [{
+            record_id: "item-7", tenant_id: ORG, source_table: "veiculos_itens", payload: sample.payload,
+            source_system: sample.system, payload_schema_version: sample.version,
+            import_batch_id: sample.batch, m03_item: sample.m03,
+          }];
+        },
+      } as unknown as Parameters<typeof readMonthlyAuthorityProjection>[0];
+      const rows = await readMonthlyAuthorityProjection(tx, {
+        ...context({ classification: classification([], { archiveItems: [{ itemKey: "6|22", group: "L4" }] }) }),
+        actorUserId: null,
+      }, [{ rowId: "rec-1", archive: { recordId: "rec-1", sourceKey: "ve-1" } }]);
+      const out = rows.get("rec-1");
+      assert.ok(out);
+      observed.push({
+        name: sample.name,
+        quantity: out.cells.l4Quantity,
+        cents: out.cells.l4Amount,
+        partial: out.partialPairGroups.includes("L4"),
+      });
+    }
+    assert.deepEqual(observed, samples.map((sample) => ({
+      name: sample.name,
+      quantity: sample.expected === null ? null : "1",
+      cents: sample.expected,
+      partial: sample.expected === null,
+    })));
   });
 }
 

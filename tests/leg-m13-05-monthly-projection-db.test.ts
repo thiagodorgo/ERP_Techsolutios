@@ -9,6 +9,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../src/database/rls.js";
 import { LEGACY_ARCHIVE_SOURCE_SYSTEM } from "../src/modules/legacy-archive/legacy-archive.types.js";
+import { LEGACY_HISTORICAL_RECORD_TARGET_MODEL } from "../src/modules/legacy-import/legacy-import.types.js";
 import {
   MONTHLY_PROJECTION_PERSONAL_PURPOSE,
   readMonthlyAuthorityProjection,
@@ -130,13 +131,13 @@ async function fm(
 
 async function archiveRecord(
   tx: Prisma.TransactionClient, org: Org,
-  data: { table: string; version: string; sourceKey: string; payload: Prisma.InputJsonObject },
+  data: { table: string; version: string; sourceKey: string; payload: Prisma.InputJsonObject; batchId?: string },
 ) {
   const record = await tx.historicalRecord.create({ data: {
     tenant_id: org.tenantId, branch_id: org.branch.id, source_system: LEGACY_ARCHIVE_SOURCE_SYSTEM,
     source_table: data.table, source_key: data.sourceKey, business_date: null,
     record_class: "historical", period_state: "historical", payload_schema_version: data.version,
-    payload: data.payload,
+    payload: data.payload, import_batch_id: data.batchId,
   } });
   return record.id;
 }
@@ -145,7 +146,10 @@ function request(org: Org, overrides: Partial<MonthlyProjectionReadRequest> = {}
   return {
     tenantId: org.tenantId, surface: "console", actorUserId: org.actorUserId,
     gates: { personal: true, fiscal: true }, allowedYardIds: [org.yard.id],
-    classification: { organizationId: org.tenantId, archiveItems: [{ itemKey: "1|22", group: "L4" }] },
+    classification: {
+      organizationId: org.tenantId,
+      archiveItems: [{ itemKey: "1|22", group: "L4" }, { itemKey: "1|23", group: "L5" }, { itemKey: "1|24", group: "L6" }],
+    },
     ...overrides,
   };
 }
@@ -204,6 +208,28 @@ test("T-MO-11 · leitura real: pessoas, pares, obs, fiscal por vínculo forte, t
         vei_id: "it-1", vei_id_veic: "ve-100", vei_empresa: "1", vei_item: "22",
         vei_quant_cobrada: "2", vei_valtotal: "15.00", vei_obs: "obs arquivada", vei_apagado: "N",
       },
+    });
+    const batch = await tx.legacyImportBatch.create({ data: {
+      tenant_id: a.tenantId, source_snapshot: "synthetic-m03", extractor_version: "1",
+      transformer_version: "1", dictionary_version: "1", scope: "archive",
+      checkpoint: { m03: {
+        identity: "synthetic-m03", complete: true, table: "veiculos_itens", lastKey: "item%2023",
+        totals: { read: 1, written: 1, held: 0, structureOnly: 0, work: 0 },
+        byTable: { veiculos_itens: { read: 1, written: 1, held: 0, structureOnly: 0, work: 0 } },
+      } },
+    } });
+    const m03Item = await archiveRecord(tx, a, {
+      table: "veiculos_itens", version: "veiculos_itens@1", sourceKey: "item%2023", batchId: batch.id,
+      payload: { vei_id: "item 23", vei_id_veic: "ve-100", vei_empresa: "1", vei_item: "23", vei_quant_cobrada: "1", vei_valtotal: "2500", vei_apagado: "N" },
+    });
+    await tx.legacyRecordMap.create({ data: {
+      tenant_id: a.tenantId, source_system: LEGACY_ARCHIVE_SOURCE_SYSTEM, source_table: "veiculos_itens",
+      source_key: "item 23", source_key_normalized: "item 23", target_model: LEGACY_HISTORICAL_RECORD_TARGET_MODEL,
+      target_id: m03Item, relation_type: "1:1", import_batch_id: batch.id,
+    } });
+    await archiveRecord(tx, a, {
+      table: "veiculos_itens", version: "veiculos_itens@1", sourceKey: "24", batchId: batch.id,
+      payload: { vei_id: "24", vei_id_veic: "ve-100", vei_empresa: "1", vei_item: "24", vei_quant_cobrada: "1", vei_valtotal: "2500", vei_apagado: "N" },
     });
     await archiveRecord(tx, a, {
       table: "documentos_fiscais", version: "documentos_fiscais@1", sourceKey: "df-1",
@@ -270,6 +296,11 @@ test("T-MO-11 · leitura real: pessoas, pares, obs, fiscal por vínculo forte, t
   assert.equal(archived.cells.transportDocumentNumber, "8001", "df_id_veic direto com empresa/escopo coincidentes");
   assert.equal(archived.cells.l4Quantity, "2");
   assert.equal(archived.cells.l4Amount, 1500n);
+  assert.equal(archived.cells.l5Quantity, "1");
+  assert.equal(archived.cells.l5Amount, 2500n);
+  assert.equal(archived.cells.l6Quantity, null);
+  assert.equal(archived.cells.l6Amount, null);
+  assert.deepEqual(archived.partialPairGroups, ["L6"]);
   assert.equal(archived.cells.notes, "obs arquivada");
   assert.equal(archived.cells.fiscalLink1, null, "caminho de anexo não prova URL exportável");
   assert.equal(archived.cells.fiscalLink4, "https://dfe.gov.br/x");

@@ -6,12 +6,14 @@
 import type { Prisma } from "@prisma/client";
 
 import { maskRawPanInFreeText } from "../charging/card-number-mask.js";
+import { LEGACY_ARCHIVE_SOURCE_SYSTEM, payloadSchemaVersion } from "../legacy-archive/legacy-archive.types.js";
 import {
   hasLegacyFiscalProcessLink,
   legacyFiscalTypeCode,
   mapLegacyFiscalStatus,
 } from "../legacy-import/importers/fiscal-documents.js";
 import { parseM01LegacyDate } from "../legacy-import/contracts/m01-load-contract.js";
+import { LEGACY_HISTORICAL_RECORD_TARGET_MODEL } from "../legacy-import/legacy-import.types.js";
 import { decimalToCents } from "../legacy-import/legacy-row.transformer.js";
 import { maskName } from "../parties/party.dto.js";
 import { parseCents } from "./billing/billing.money.js";
@@ -134,10 +136,9 @@ export type MonthlyProjectionArchiveItemRow = {
   readonly companyKey: string | null;
   readonly itemCode: string | null;
   readonly quantity: string | null;
-  /** Valor na unidade da fonte: veiculos_itens.vei_valtotal em REAIS (texto cru, como o acervo
-   * grava; mesma convenção do leitor irmão billing-history.adapter legacyMoney). Convertido
-   * UMA vez em centavos na leitura da projeção (parseArchiveAmountCents). */
-  readonly amount: string | null;
+  /** Unidade comprovada pelo produtor do retrato de veiculos_itens. */
+  readonly amountOrigin: "archive" | "m03" | null;
+  readonly amount: string | number | null;
   readonly notes: string | null;
   readonly deleted: boolean;
 };
@@ -249,15 +250,19 @@ function parseLiveAmountCents(text: string | null | undefined): bigint | null {
 /** Campo de origem do valor arquivado, para a mensagem do conversor do carregador. */
 const ARCHIVE_AMOUNT_SOURCE_FIELD = "veiculos_itens.vei_valtotal";
 
-/** Valor arquivado na unidade da fonte (veiculos_itens.vei_valtotal: REAIS em texto) → centavos,
- * UMA vez, com o conversor exato do módulo de carga (decimalToCents, legacy-row.transformer:
- * regex + BigInt, sem ponto flutuante). "25", "25.00" e "25,00" dão os mesmos 2500 centavos.
- * Ilegível na fonte → null: o par fica vazio com cobertura parcial, sem valor inventado. */
-function parseArchiveAmountCents(text: string | null | undefined): bigint | null {
-  const value = nonBlank(text);
-  if (value === null) return null;
+function parseArchiveAmountCents(row: MonthlyProjectionArchiveItemRow): bigint | null {
+  const { amount, amountOrigin } = row;
+  if (amountOrigin === "m03") {
+    return typeof amount === "string" && /^-?\d+$/.test(amount) ? BigInt(amount) : null;
+  }
+  if (amountOrigin !== "archive" || amount === null) return null;
+  // O acervo direto pode preservar agrupamento brasileiro. Só retire pontos de milhares válidos.
+  const text = typeof amount === "string" ? amount.trim() : amount;
+  const decimal = typeof text === "string" && /^-?\d{1,3}(?:\.\d{3})+,\d{2}$/.test(text)
+    ? text.replaceAll(".", "")
+    : text;
   try {
-    const cents = decimalToCents(value, ARCHIVE_AMOUNT_SOURCE_FIELD);
+    const cents = decimalToCents(decimal, ARCHIVE_AMOUNT_SOURCE_FIELD);
     return cents === null ? null : BigInt(cents);
   } catch {
     return null;
@@ -425,7 +430,7 @@ function projectPairs(
   for (const row of archiveItems) {
     const claims = index.archive.get(`${row.companyKey ?? ""}|${row.itemCode ?? ""}`) ?? EMPTY_CLAIMS;
     accumulateClassification(claims, historical, (group, pair) => {
-      const cents = parseArchiveAmountCents(row.amount);
+      const cents = parseArchiveAmountCents(row);
       const quantity = parseQuantity(row.quantity);
       if (cents === null || quantity === null) {
         pair.incomplete = true;
@@ -759,7 +764,8 @@ export function projectMonthlyAuthorityBatch(
       {} as MutableProjectionCells, people.cells, pairs.cells, { notes }, fiscal,
     );
     outcomes.set(card.rowId, {
-      cells, partialPairGroups: pairs.partialPairGroups, archiveCoveragePartial: archiveChildren.partial,
+      cells, partialPairGroups: pairs.partialPairGroups,
+      archiveCoveragePartial: archiveChildren.partial || archiveChildren.items.some(({ amountOrigin }) => amountOrigin === null),
       personalAccessPartyIds: people.partyIds,
     });
   }
@@ -861,7 +867,23 @@ type ManualSqlRow = {
 };
 
 type ArchiveSqlRow = { record_id: string; tenant_id: string; source_key: string; fields: Prisma.JsonValue };
-type ChildSqlRow = { record_id: string; tenant_id: string; source_table: string; payload: Prisma.JsonValue };
+type ChildSqlRow = {
+  record_id: string;
+  tenant_id: string;
+  source_table: string;
+  source_system: string;
+  payload_schema_version: string;
+  import_batch_id: string | null;
+  m03_item: boolean;
+  payload: Prisma.JsonValue;
+};
+
+function archiveAmountOrigin(row: ChildSqlRow): MonthlyProjectionArchiveItemRow["amountOrigin"] {
+  if (row.payload_schema_version !== payloadSchemaVersion("veiculos_itens")) return null;
+  if (row.m03_item) return "m03";
+  if (row.import_batch_id === null && row.source_system === LEGACY_ARCHIVE_SOURCE_SYSTEM) return "archive";
+  return null;
+}
 
 function jsonField(payload: Prisma.JsonValue, field: string): unknown {
   if (payload === null || typeof payload !== "object" || Array.isArray(payload)) return undefined;
@@ -961,11 +983,23 @@ export async function readMonthlyAuthorityProjection(
       AND id = ANY(${archiveRecordIds}::uuid[])` : [];
 
   const childRows = archiveSourceKeys.length > 0 ? await tx.$queryRaw<ChildSqlRow[]>`
-    SELECT id::text AS record_id, tenant_id::text AS tenant_id, source_table, payload
-    FROM historical_records
-    WHERE tenant_id = ${tenantId}::uuid AND record_class IN ('work', 'historical', 'both')
-      AND ((source_table = 'veiculos_itens' AND payload->>'vei_id_veic' = ANY(${archiveSourceKeys}::text[]))
-        OR (source_table = 'documentos_fiscais' AND payload->>'df_id_veic' = ANY(${archiveSourceKeys}::text[])))` : [];
+    SELECT hr.id::text AS record_id, hr.tenant_id::text AS tenant_id, hr.source_table, hr.payload,
+      hr.source_system, hr.payload_schema_version, hr.import_batch_id::text AS import_batch_id,
+      (hr.source_table = 'veiculos_itens' AND EXISTS (
+        SELECT 1
+        FROM legacy_record_maps m
+        JOIN legacy_import_batches b ON b.tenant_id = m.tenant_id AND b.id = m.import_batch_id
+        WHERE m.tenant_id = hr.tenant_id AND m.source_system = hr.source_system
+          AND m.source_table = hr.source_table AND m.source_key = hr.payload->>'vei_id'
+          AND m.target_model = ${LEGACY_HISTORICAL_RECORD_TARGET_MODEL}
+          AND m.target_id = hr.id AND m.relation_type = '1:1'
+          AND jsonb_typeof(b.checkpoint #> '{m03,byTable,veiculos_itens}') = 'object'
+          AND NULLIF(b.checkpoint #>> '{m03,identity}', '') IS NOT NULL
+      )) AS m03_item
+    FROM historical_records hr
+    WHERE hr.tenant_id = ${tenantId}::uuid AND hr.record_class IN ('work', 'historical', 'both')
+      AND ((hr.source_table = 'veiculos_itens' AND hr.payload->>'vei_id_veic' = ANY(${archiveSourceKeys}::text[]))
+        OR (hr.source_table = 'documentos_fiscais' AND hr.payload->>'df_id_veic' = ANY(${archiveSourceKeys}::text[])))` : [];
 
   const processFacts = new Map<string, MonthlyProjectionProcessFacts>(processRows.map((row) => [row.id, {
     ownerName: nonBlank(row.owner_name),
@@ -1012,6 +1046,7 @@ export async function readMonthlyAuthorityProjection(
     if (row.source_table === "veiculos_itens") {
       const cardKey = nonBlank(payloadText(row.payload, "vei_id_veic"));
       if (cardKey === null) continue;
+      const amount = jsonField(row.payload, "vei_valtotal");
       archiveItems.push({
         tenantId: row.tenant_id,
         cardKey,
@@ -1019,7 +1054,8 @@ export async function readMonthlyAuthorityProjection(
         companyKey: nonBlank(payloadText(row.payload, "vei_empresa")),
         itemCode: nonBlank(payloadText(row.payload, "vei_item")),
         quantity: nonBlank(payloadText(row.payload, "vei_quant_cobrada")),
-        amount: nonBlank(payloadText(row.payload, "vei_valtotal")),
+        amountOrigin: archiveAmountOrigin(row),
+        amount: typeof amount === "string" || typeof amount === "number" ? amount : null,
         notes: payloadText(row.payload, "vei_obs"),
         deleted: nonBlank(payloadText(row.payload, "vei_apagado")) === "S",
       });
