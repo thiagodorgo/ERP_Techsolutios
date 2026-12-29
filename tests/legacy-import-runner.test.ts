@@ -56,6 +56,36 @@ test("B-LEG-M14-05 C1 guarda: lote que omite tabelas do manifesto não fecha", a
   assert.equal(repository.commits.length, 0);
 });
 
+test("M02 D2: vistoria com coluna fora do catálogo é recusada antes de gravar o lote", async () => {
+  const repository = Object.assign(new MemoryRepository(), {
+    async projectM02Inspections() {
+      throw new Error("projetor chamado antes da validação");
+    },
+  });
+  const runner = new LegacyImportBatchRunner(repository);
+  await assert.rejects(runner.run({
+    ...syntheticInput(),
+    m02Projection: {
+      snapshotDate: "2026-11-18",
+      tables: [{ name: "vistoria", rows: [{ vev_id: 1, coluna_inesperada: true }] }],
+    },
+  }), /legacy_row_unexpected_columns/);
+  assert.equal(repository.batch, undefined);
+  assert.deepEqual(repository.commits, []);
+});
+
+test("M02 D9: lote de vistorias com repositório sem projetor não fecha nem grava", async () => {
+  const repository = new MemoryRepository();
+  Object.assign(repository, { projectM02Inspections: undefined });
+  const runner = new LegacyImportBatchRunner(repository);
+  await assert.rejects(runner.run({
+    ...syntheticInput(),
+    m02Projection: { snapshotDate: "2026-11-18", tables: [{ name: "vistoria", rows: [] }] },
+  }), /legacy_m02_projector_unavailable/);
+  assert.equal(repository.batch, undefined);
+  assert.deepEqual(repository.commits, []);
+});
+
 test("F10a: retomada recusa trocar o pátio ou reaproveitar checkpoint sem seleção comprovada", async () => {
   const repository = new MemoryRepository();
   const runner = new LegacyImportBatchRunner(repository);
