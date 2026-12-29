@@ -364,7 +364,8 @@ test("T-21 export paginado mantém a confirmação e a contagem da primeira pág
     },
   };
   const service = new ReportService(new PrismaReportRepository(client as unknown as PrismaClient));
-  const result = await service.requestExport(actor, filters, "csv");
+  const personal: ReportActor = { ...actor, permissions: [...actor.permissions, "parties:read_personal"] };
+  const result = await service.requestExport(personal, filters, "csv");
   assert.ok(result.status === 200);
   assert.equal(confirmed, true);
   const csv = result.file.body.toString("utf8");
@@ -374,7 +375,7 @@ test("T-21 export paginado mantém a confirmação e a contagem da primeira pág
   assert.match(csv, /Pendentes de conferência: 1/);
   assert.match(csv, /TOTAL;;;;2001\.00;;/);
 
-  const next = await service.requestExport(actor, filters, "csv");
+  const next = await service.requestExport(personal, filters, "csv");
   assert.ok(next.status === 200);
   const nextCsv = next.file.body.toString("utf8");
   assert.match(nextCsv, /importado/);
