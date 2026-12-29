@@ -276,7 +276,7 @@ const printView = (documentType = "TRANSPORT_AUTHORIZATION", onPrinted?: (record
 
 function seed(permissions: readonly string[]) {
   dom.storage.clear();
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, id: "user-1", roles: ["manager" as never], permissions: [...permissions] as never } });
+  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: "ten-org-saida" }, user: { ...mockSession.user, id: "user-1", roles: ["manager" as never], permissions: [...permissions] as never } });
   dom.storage.set(
     "erp-techsolutions.active-context",
     JSON.stringify({

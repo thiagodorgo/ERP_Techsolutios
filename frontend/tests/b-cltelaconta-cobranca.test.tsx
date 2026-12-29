@@ -133,7 +133,7 @@ test("só leitura: nenhum botão de gerar, consultar ou trocar", async () => {
   live = payment();
   const view = await open(READ);
   assert.equal(all(view.container, (el) => el.localName === "form").length, 0);
-  assert.equal(button(view.container, /Consultar o pagamento|nova cobrança|Gerar/), undefined);
+  assert.equal(button(view.container, /Consultar (o )?pagamento|nova cobrança|Gerar/), undefined);
   await view.unmount();
 });
 
@@ -185,10 +185,10 @@ test("trocar a cobrança pendente manda a anterior; consultar não manda corpo",
   const view = await open(FULL);
   try {
     assert.equal(all(view.container, (el) => el.localName === "form").length, 0, "com cobrança em andamento não se gera outra direto");
-    await press(button(view.container, /Consultar o pagamento/), "consultar");
+    await press(button(view.container, /Consultar pagamento/), "consultar");
     assert.equal(posts()[0]!.path, "/impound-processes/proc-a/online-payment/requery");
     assert.equal(posts()[0]!.body, undefined);
-    assert.match(text(view.container), /Pagamento em conferência/);
+    assert.match(text(view.container), /Pagamento ainda pendente/);
     await press(button(view.container, /Trocar por uma nova/), "trocar");
     await fillForm(view.container, 0);
     await submit(view.container);
@@ -209,7 +209,7 @@ test("consulta confirmada informa que o pagamento foi aplicado", async () => {
   };
   const view = await open(FULL);
   try {
-    await press(button(view.container, /Consultar o pagamento/), "consultar");
+    await press(button(view.container, /Consultar pagamento/), "consultar");
     assert.match(text(view.container), /Pagamento confirmado e aplicado/);
   } finally {
     history = [];
@@ -226,8 +226,8 @@ test("consulta confirmada de valor retido não anuncia aplicação", async () =>
   };
   const view = await open(FULL);
   try {
-    await press(button(view.container, /Consultar o pagamento/), "consultar");
-    assert.match(text(view.container), /Pagamento confirmado pelo provedor/);
+    await press(button(view.container, /Consultar pagamento/), "consultar");
+    assert.match(text(view.container), /Pagamento confirmado/);
     assert.doesNotMatch(text(view.container), /Pagamento confirmado e aplicado/);
   } finally {
     requeryReply = pendingRequery;
@@ -260,7 +260,7 @@ test("histórico não libera consulta sem a permissão ou quando a última cobra
     history = [payment(), payment({ id: "mais-recente", status })];
     const view = await open(permissions);
     try {
-      assert.equal(button(view.container, /Consultar o pagamento/), undefined);
+      assert.equal(button(view.container, /Consultar (o )?pagamento/), undefined);
       assert.deepEqual(posts(), []);
     } finally {
       history = [];

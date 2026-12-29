@@ -141,6 +141,9 @@ export function OnlinePaymentView({
   readonly actions?: ReactNode;
 }) {
   const showNoChargeNotice = !loading && error === null && payment === null;
+  // Só a cobrança consultada responde: uma quitada antiga do histórico não vira "aplicado".
+  const consulted = [payment, ...history].find((entry) => entry && entry.id === requery?.paymentId);
+  const applied = requery?.outcome === "confirmed" && consulted?.status === "settled" && consulted.appliedCents > 0;
   return (
     <Card
       title="Pagamento on-line"
@@ -170,7 +173,7 @@ export function OnlinePaymentView({
       ) : null}
       {requery?.outcome ? (
         <Alert title={REQUERY_NOTICE[requery.outcome].title} tone={REQUERY_NOTICE[requery.outcome].tone}>
-          {REQUERY_NOTICE[requery.outcome].message}
+          {applied ? "Pagamento confirmado e aplicado. A situação do veículo foi relida." : REQUERY_NOTICE[requery.outcome].message}
         </Alert>
       ) : null}
       {showNoChargeNotice ? (

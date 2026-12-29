@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
+import { fixtureMenuMetadata } from "./helpers/fixture-menu";
 import { elements, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
 
 // Toda afirmação "ok" leva mensagem e nenhuma compara elemento: sem isso, a falha tenta imprimir a árvore e trava o arquivo.
@@ -138,7 +139,7 @@ function installFetch() {
     }
     if (path === "/navigation/menu") {
       if (net.menuFails) return apiError(503, "unavailable");
-      return json(200, { items: [{ id: "patios.auctions", label: "Leilões", path: "/patios/leiloes", icon: "Gavel", group: "tenant", order: 1, status: "implemented" }], metadata: { enabledModules: net.modules, governedPaths: [] } });
+      return json(200, { items: [{ id: "patios.auctions", label: "Leilões", path: "/patios/leiloes", icon: "Gavel", group: "tenant", order: 1, status: "implemented" }], metadata: { ...fixtureMenuMetadata(), enabledModules: net.modules, governedPaths: [] } });
     }
     if (path === base) {
       if (net.detailStatus) return apiError(net.detailStatus, net.detailStatus === 403 ? "forbidden" : "service_unavailable");

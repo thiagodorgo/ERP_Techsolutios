@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import { elements, installMiniDom, propsOf, serialize, type MiniDomElement } from "./helpers/mini-dom";
 
 // B-PADRAO-ONDAS-WEB 3H — Acessos, Sessões, Notificações, Central e Seleção de organização no padrão: cabeçalho da
@@ -78,6 +79,8 @@ async function montar(qual: Qual, cenario: Cenario = {}) {
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? "GET";
+    const menu = fixtureMenuResponse(input, method);
+    if (menu) return menu;
     pedidos.push(`${method} ${url}`);
     if (method !== "GET") return json({ data: { revoked: true } });
     const resposta = estado.responder(url);

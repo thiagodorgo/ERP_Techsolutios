@@ -1,3 +1,4 @@
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
@@ -50,7 +51,7 @@ after(() => {
 
 const TENANT_ID = "org-saida";
 const PROCESS_ID = "proc-saida-1";
-const PERMISSIONS = ["impound:read", "impound:allocate", "yard:read", "impound:transition", "release:approve", "release:process"];
+const PERMISSIONS = ["impound:read", "impound:allocate", "yard:read", "impound:transition", "release:approve", "release:process", "screen:impound_charges"];
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const notFound = () => json(404, { error: { code: "NOT_FOUND", reason: "not_found", message: "não previsto no teste" } });
@@ -102,6 +103,8 @@ function installFetch() {
   baseCalls.length = 0;
   posts.length = 0;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const menuResponse = fixtureMenuResponse(input, init?.method);
+    if (menuResponse) return menuResponse;
     const url = String(input).replace(/^.*\/api\/v1/, "");
     const path = new URL(`http://x${url}`).pathname;
     const base = `/impound-processes/${PROCESS_ID}`;
@@ -183,7 +186,7 @@ function installFetch() {
 
 function seed() {
   dom.storage.clear();
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, permissions: [...PERMISSIONS] } });
+  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: TENANT_ID }, user: { ...mockSession.user, permissions: [...PERMISSIONS] } });
   dom.storage.set(
     "erp-techsolutions.active-context",
     JSON.stringify({ tenantId: TENANT_ID, tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Operação", permissions: PERMISSIONS, enabledModules: ["dashboard", "patios"], scope: "tenant" }),

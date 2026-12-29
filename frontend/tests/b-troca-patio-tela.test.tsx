@@ -1,3 +1,4 @@
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test, { after } from "node:test";
@@ -63,6 +64,8 @@ const offered = () => json(200, { data: { yards: [{ id: TO, name: "Pátio Sul", 
 const yardRow = (yard: { id: string; name: string; active: boolean }) => ({ ...yard, code: yard.id, address: null, capacity: 10 });
 
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  const menuResponse = fixtureMenuResponse(input, init?.method);
+  if (menuResponse) return menuResponse;
   const call: Call = { method: init?.method ?? "GET", path: String(input).replace(/^.*\/api\/v1/, ""), body: typeof init?.body === "string" ? JSON.parse(init.body) : {} };
   calls.push(call);
   if (call.method !== "GET") return write(call);

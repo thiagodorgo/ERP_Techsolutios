@@ -7,6 +7,7 @@ import { ACC_BANCO, ACC_CAIXA, ACCOUNTS, all, button, calls, details, dialog, do
 const { FinanceiroPage } = await import("../src/modules/finance/pages/FinanceiroPage");
 const React = await import("react");
 const { RecordBoundary } = await import("../src/components/shell/RecordBoundary");
+const { getStoredAuthSession, setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
 const { useTenantContext } = await import("../src/providers/TenantProvider");
 const { settlementPeriods } = await import("../src/modules/finance/settlements/settlement-periods");
 
@@ -268,7 +269,12 @@ test("07b/07d trocar de organização apaga as contas da anterior, mesmo com a r
   let change: (tenantId: string) => void = () => undefined;
   function Shell() {
     const { activeContext, setActiveContext } = useTenantContext();
-    change = (tenantId) => setActiveContext({ ...activeContext!, tenantId });
+    // Como no produto: a troca grava a sessão da nova organização e o contexto juntos.
+    change = (tenantId) => {
+      const session = getStoredAuthSession()!;
+      setStoredAuthSession({ ...session, tenant: { ...session.tenant!, id: tenantId } });
+      setActiveContext({ ...activeContext!, tenantId });
+    };
     return React.createElement(RecordBoundary, null, React.createElement(FinanceiroPage));
   }
   const list = (name: string) => json(200, { items: [{ ...ACCOUNTS[0], name }], pagination: { limit: 100, offset: 0, total: 1 } });

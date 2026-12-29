@@ -361,8 +361,11 @@ async function checkCountersAfterContextChange(change: () => void) {
     return new Promise<Response>((resolve) => pending.push({ endpoint, resolve }));
   };
   const answer = async (count: number) => {
+    // A carga do menu efetivo refaz os contadores: vale o último par; o anterior responde depois e tem de ser descartado.
+    const superseded = pending.splice(0, Math.max(0, pending.length - 2));
     const requests = pending.splice(0);
     assert.equal(requests.length, 2);
+    assert.equal(new Set(requests.map(({ endpoint }) => endpoint)).size, 2);
     await act(async () => {
       for (const { endpoint, resolve } of requests) {
         const data = endpoint.endsWith("/unread-count") ? { count } : Array.from({ length: count }, (_, index) => ({
@@ -371,6 +374,11 @@ async function checkCountersAfterContextChange(change: () => void) {
           safe_message: "Aprovação pendente",
         }));
         resolve(Response.json({ data }));
+      }
+    });
+    await act(async () => {
+      for (const { endpoint, resolve } of superseded) {
+        resolve(Response.json({ data: endpoint.endsWith("/unread-count") ? { count: 9 } : [] }));
       }
     });
   };
@@ -430,13 +438,14 @@ test("T-11 troca de organização: Cheques some no carregamento e permanece ocul
   const session = JSON.parse(dom.storage.get(authSessionStorageKey)! as string) as typeof mockSession;
 
   const requests: string[] = [];
-  let completeMenu!: (response: Response) => void;
+  // Shell e permissões perguntam o menu, cada um: a resposta atrasada vale para os dois.
+  const completeMenus: Array<(response: Response) => void> = [];
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit = {}) => {
     if (!url.endsWith("/navigation/menu")) return Response.json({ data: [] });
     const organization = new Headers(init.headers).get("X-Screen-Organization") ?? "";
     requests.push(organization);
     if (organization === "org-exemplo") return menuResponse(true);
-    return new Promise<Response>((resolve) => { completeMenu = resolve; });
+    return new Promise<Response>((resolve) => { completeMenus.push(resolve); });
   });
 
   const view = await mount("/dashboard");
@@ -455,10 +464,10 @@ test("T-11 troca de organização: Cheques some no carregamento e permanece ocul
     dom.storage.set(CONTEXT_KEY, next);
     dom.win.dispatchEvent(Object.assign(new Event("storage"), { key: CONTEXT_KEY, newValue: next }));
   });
-  assert.deepEqual(requests, ["org-exemplo", "org-destino"]);
+  assert.deepEqual(requests.filter((item, index) => item !== requests[index - 1]), ["org-exemplo", "org-destino"]);
   assert.ok(!links().includes(path), "B carregando: Cheques oculto");
 
-  await act(async () => completeMenu(menuResponse(false)));
+  await act(async () => completeMenus.forEach((resolve) => resolve(menuResponse(false))));
   assert.ok(links().includes("/dashboard"), "B pronta: menu carregado");
   assert.ok(!links().includes(path), "B pronta: Cheques oculto");
 });
