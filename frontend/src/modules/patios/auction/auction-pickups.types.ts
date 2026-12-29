@@ -21,6 +21,8 @@ export type AuctionPickupQuery = {
   readonly page: number;
   readonly sort: AuctionPickupSortKey;
   readonly dir: "asc" | "desc";
+  /** Ausente = retiradas deste sistema; `legacy` = as do sistema antigo (o servidor não mistura as duas). */
+  readonly source?: "legacy";
 };
 
 /** `restricted`: o perfil não pode ver o valor. `missing`: pode ver, mas o registro não traz valor. */
@@ -42,17 +44,19 @@ export type AuctionPickupReleaseTerm = AuctionDocumentRef & {
 
 export type AuctionPickupRow = {
   readonly id: string;
-  readonly processId: string;
+  /** Retirada do sistema antigo pode não ter processo: sem ele não há dossiê para abrir. */
+  readonly processId: string | null;
   readonly plate: string | null;
   readonly sealNumber: string | null;
   readonly vehicleLabel: string;
+  /** Quem retirou, como o servidor manda (abreviado para quem não pode ver o nome inteiro). */
+  readonly collectorName: string | null;
   readonly lotNumber: string | null;
   readonly yardName: string | null;
   readonly branchName: string | null;
   readonly enteredAt: string | null;
   readonly releasedAt: string | null;
   readonly transportLabel: string | null;
-  readonly collectorName: string | null;
   readonly releaseTerm: AuctionPickupReleaseTerm | null;
   readonly invoice: AuctionPickupInvoice | null;
   readonly amount: AuctionPickupAmount;

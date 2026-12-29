@@ -4,6 +4,7 @@ import { useSearchParams } from "react-router-dom";
 
 import { SearchBar } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
+import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useScreenAppearance } from "../../../appearance";
 import { cancelAuctionEvent, createAuctionEvent, getAuctionEvent, listAuctionLots, updateAuctionEvent } from "../auction.service";
 import type { FunnelQuery } from "../useAuctionEvents";
@@ -58,6 +59,7 @@ function readTab(raw: string | null): LeiloesTab {
 export function LeiloesPage() {
   const { appearance } = useScreenAppearance(LEILOES_APPEARANCE_KEY); // M-01c-01
   const [searchParams, setSearchParams] = useSearchParams();
+  const { can } = usePermissions();
 
   const tab = readTab(searchParams.get("aba"));
   const funnelStage = searchParams.get("etapa");
@@ -340,6 +342,8 @@ export function LeiloesPage() {
     onFilters: (filters) => onPickupQuery({ ...pickupQuery, filters, page: 1 }),
     onSort: (sort, dir) => onPickupQuery({ ...pickupQuery, sort, dir, page: 1 }),
     onPage: (page) => onPickupQuery({ ...pickupQuery, page: Math.max(1, page) }),
+    onSource: (source) => onPickupQuery({ ...pickupQuery, source, page: 1 }),
+    canExport: can("auction:pickup_report_export"),
     onRetry: () => void pickupsResult.refresh(),
   };
 

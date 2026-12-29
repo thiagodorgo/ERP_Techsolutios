@@ -1034,3 +1034,26 @@ test("CA-2812-M02-12D chave de tela sem release não mostra ação de transporte
     await view.unmount();
   }
 });
+
+test("histórico: termos emitidos só são lidos a pedido e a reimpressão manda o documento escolhido", async () => {
+  seed(["impound:read", "release:process"]);
+  decodeGate = null;
+  const older = issuedDocument("DRIVER_TERM", "doc-antigo", "ANT1G00", "2026-12-10T15:00:00.000Z");
+  const newer = issuedDocument("DRIVER_TERM", "doc-novo", "NOV2A00", "2026-12-20T15:00:00.000Z");
+  installFetch({ document: [200], print: [201], list: [200], issued: [newer, older], reprint: older });
+  const view = await mount(panelView());
+  try {
+    await openPanel(view);
+    assert.equal(timeline.includes(`GET /impound-processes/${PID}/documents`), false, "abrir o painel não lê o histórico");
+    const button = (label: RegExp) => all(view.container, (el) => el.localName === "button" && label.test(text(el)))[0];
+    await press(button(/Termos emitidos/), "Termos emitidos");
+    const rows = all(view.container, (el) => el.localName === "tr" && /Termo do condutor/.test(text(el)) && /10\/12\/2026/.test(text(el)));
+    assert.equal(rows.length, 1);
+    await press(rows[0], "abrir a emissão antiga");
+    await press(button(/Reimprimir/), "Reimprimir");
+    await press(byAria(view.container, "Imprimir termo do condutor"), "Imprimir");
+    assert.deepEqual(issueBodies, [{ documentId: "doc-antigo" }]);
+  } finally {
+    await view.unmount();
+  }
+});

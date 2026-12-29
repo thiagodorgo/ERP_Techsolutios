@@ -207,3 +207,27 @@ export function exitDocumentErrorMessage(reason: string | null, status: number):
   if (status === 0) return "Sem conexão com o servidor. Tente de novo.";
   return "Não foi possível registrar a impressão. Tente de novo.";
 }
+
+export type TermHistoryItem = {
+  readonly documentId: string;
+  readonly documentType: VersionedExitDocumentType;
+  readonly version: number | null;
+  readonly issuedAt: string;
+};
+
+/** GET …/documents → os termos de saída já emitidos, um por documento (na última versão), do mais recente ao mais antigo. */
+export function adaptTermHistory(response: unknown): readonly TermHistoryItem[] | null {
+  const items = readRecord(response)?.items;
+  if (!Array.isArray(items)) return null;
+  const byDocument = new Map<string, TermHistoryItem>();
+  for (const row of items.map(readRecord)) {
+    const documentType = EXIT_DOCUMENT_TYPES.find((type) => type === row?.documentType);
+    if (!row || !documentType) continue;
+    const metadata = readIssueMetadata(row, documentType);
+    if (!metadata) return null;
+    const version = typeof row.version === "number" && Number.isInteger(row.version) && row.version > 0 ? row.version : null;
+    const known = byDocument.get(metadata.documentId);
+    if (!known || (version ?? 0) > (known.version ?? 0)) byDocument.set(metadata.documentId, { ...metadata, version });
+  }
+  return [...byDocument.values()].sort((a, b) => Date.parse(b.issuedAt) - Date.parse(a.issuedAt));
+}
