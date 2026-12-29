@@ -14,10 +14,12 @@ import { DispatchDetailPanel, type DispatchPanel } from "../components/DispatchD
 import { DispatchReassignForm } from "../components/DispatchReassignForm";
 import { DispatchStatusActions } from "../components/DispatchStatusActions";
 import { DispatchesFilters } from "../components/DispatchesFilters";
+import { RemovalCallsPanel } from "../components/RemovalCallsPanel";
 import { buildInitialDispatchesFilters, calculateDispatchesSummary } from "../dispatches.adapter";
 import { createDispatch, getDispatchFromApi, reassignDispatch, updateDispatchStatus } from "../dispatches.service";
 import type { DispatchDetail, DispatchesFilters as DispatchesFilterState } from "../dispatches.types";
 import { describeDispatchWriteError, groupLabel, inDispatchGroup, type DispatchGroup } from "../dispatches-view.logic";
+import { useAcceptedRemovals } from "../useAcceptedRemovals";
 import { useDispatchIntentKey } from "../useDispatchIntentKey";
 import { useOperationsDispatches } from "../useOperationsDispatches";
 
@@ -61,9 +63,13 @@ function DispatchesScreen() {
   const [writeError, setWriteError] = useState<{ readonly target: string; readonly text: string } | null>(null);
   // B-O6R-09 — a chave de repetição por intenção da criação: a nova tentativa depois de um erro reusa a mesma.
   const dispatchIntent = useDispatchIntentKey();
+  const callIntent = useDispatchIntentKey();
   const { items, allItems, total, context, loading, denied, failed, stale, lastUpdatedAt, refresh } = useOperationsDispatches(filters);
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
+
+  const canSeeCalls = can("authority_removals:read");
+  const calls = useAcceptedRemovals(canSeeCalls && !denied);
 
   const known = lastUpdatedAt !== null && !denied;
   const counts = useMemo(() => {
@@ -132,6 +138,19 @@ function DispatchesScreen() {
   }
   const errorFor = (target: string) =>
     writeError?.target === target ? <div role="alert" className="pat-banner pat-banner--error" style={{ marginBottom: 0 }}>{writeError.text}</div> : null;
+
+  // O chamado aceito vira despacho pela mesma rota do "Novo despacho"; a nova tentativa depois de um erro reusa a chave.
+  const assignCall = (workOrderId: string, operatorUserId: string) => {
+    const payload = { workOrderId, operatorUserId, status: "assigned" as const };
+    return send(
+      `chamado:${workOrderId}`,
+      () => createDispatch(context, { ...payload, idempotencyKey: callIntent.keyFor(payload) }),
+      () => {
+        callIntent.succeeded();
+        void calls.refresh();
+      },
+    );
+  };
 
   function clearFilters() {
     setGroup("all");
@@ -235,6 +254,17 @@ function DispatchesScreen() {
                 />
               </Card>
             </div>
+          ) : null}
+
+          {canSeeCalls ? (
+            <RemovalCallsPanel
+              {...calls}
+              canAssign={canCreate}
+              canSeeTechnicians={can("field_location:read")}
+              canOpenWorkOrder={can("work_orders:read")}
+              onRetry={() => void calls.refresh()}
+              onAssign={assignCall}
+            />
           ) : null}
 
           <FilterChip label={group === "all" ? null : groupLabel(group)} onClear={() => setGroup("all")} />
