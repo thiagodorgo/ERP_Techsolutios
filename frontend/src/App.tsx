@@ -239,21 +239,21 @@ export function LegacyArchiveRouteGuard({ children }: { readonly children: React
 // B-LEG-M06-01 01c-R (D-DONO-1512-GESTOR-VE-LEILOES) — a rota de Leilões usa o MESMO predicado da Sidebar/do
 // fallback (`canAccessLeiloes`), alimentado pelos papéis técnicos (`session.user.backendRoles`): papéis ERP entram
 // por impound:read; perfis legacy_* exigem impound:read E screen:patios.auctions. O 403 segue como rede de segurança.
-function FinancialSharedReadRoute({ screen }: { readonly screen: "classifications" | "removals" }) {
+function FinancialSharedReadRoute({ screen, children }: { readonly screen: "classifications" | "removals"; readonly children: ReactNode }) {
   const { permissions } = usePermissions();
-  if (screen === "classifications" && canAccessFinancialClassifications(permissions)) return <FinancialClassificationsPage />;
-  if (screen === "removals" && canAccessProcessReport(permissions, "removals")) return <RemovalsPage />;
+  if (screen === "classifications" && canAccessFinancialClassifications(permissions)) return children;
+  if (screen === "removals" && canAccessProcessReport(permissions, "removals")) return children;
   return <ErrorState title="Acesso não autorizado" detail="Seu usuário não possui permissão para visualizar esta área." />;
 }
 
-function FinancialPeriodRoute() {
+function FinancialPeriodRoute({ children }: { readonly children: ReactNode }) {
   const { session } = useAuth();
   const { permissions } = usePermissions();
   const legacy = session?.user.backendRoles?.some((role) => role.startsWith("legacy_"));
   if (legacy && !permissions.includes("screen:finance.period_closes")) {
     return <ErrorState title="Acesso não autorizado" detail="Seu usuário não possui acesso ao fechamento do mês." />;
   }
-  return <FechamentoPage />;
+  return children;
 }
 
 export function LeiloesRouteGuard({ children }: { readonly children: ReactNode }) {
@@ -561,7 +561,7 @@ export function App() {
             />
             <Route
               path="/cadastros/classificacoes-financeiras"
-              element={<FinancialSharedReadRoute screen="classifications" />}
+              element={<FinancialSharedReadRoute screen="classifications"><FinancialClassificationsPage /></FinancialSharedReadRoute>}
             />
             <Route
               path="/relatorios/entradas-saidas"
@@ -575,7 +575,7 @@ export function App() {
             />
             <Route
               path="/relatorios/remocoes"
-              element={<FinancialSharedReadRoute screen="removals" />}
+              element={<FinancialSharedReadRoute screen="removals"><RemovalsPage /></FinancialSharedReadRoute>}
             />
             <Route
               path="/relatorios/estoque"
@@ -1078,7 +1078,7 @@ export function App() {
               path="/finance/fechamento"
               element={
                 <PermissionGuard permissions={["financial_period:read"]}>
-                  <FinancialPeriodRoute />
+                  <FinancialPeriodRoute><FechamentoPage /></FinancialPeriodRoute>
                 </PermissionGuard>
               }
             />
