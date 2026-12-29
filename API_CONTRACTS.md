@@ -2550,6 +2550,7 @@ Todas as rotas exigem `users.manage`; a organização vem exclusivamente do ator
 allowlist e não expõem `tenant_id`, chaves de storage ou credenciais.
 
 - `GET /api/v1/users/:userId/permission-grants` — lista concessões e negações do usuário na organização ativa.
+- `GET /api/v1/users/:userId/screen-access` — diagnóstico de acesso a telas para `tenant_admin`. Respeita o alcance de leitura do usuário-alvo e devolve o mesmo `404 user_not_found` da consulta de ajustes. Em `data`, devolve `target.state`, `catalogVersion` e `screens`, com nome, módulo, padrão, ajuste vigente, resultado e bloqueio por ação.
 - `POST /api/v1/users/:userId/permission-grants` — cria ou reativa o par `permission` + `effect` (`allow`/`deny`),
   com `reason` obrigatório. `allow` exige validade final, exceto `mobile:tow:intake`, `work_orders:create` e `auction:pickup_authorization_revoke`, que podem ser permanentes; `deny` pode não ter fim. Permissão fora do catálogo → 400.
 - `DELETE /api/v1/users/:userId/permission-grants/:grantId` — revogação lógica; recurso de outra organização não

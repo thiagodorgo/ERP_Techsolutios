@@ -452,6 +452,7 @@
   "GET /api/v1/users/:userId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/users/:userId/access-scope": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/users/:userId/permission-grants": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
+  "GET /api/v1/users/:userId/screen-access": {"escopo":"PATIO","prova":"src/modules/core-saas/access-scope/user-target-reach.ts#resolveUsersReach"},
   "GET /api/v1/users/options": {"escopo":"PATIO","prova":"src/modules/core-saas/access-scope/user-target-reach.ts#resolveActorAccessScope"},
   "GET /api/v1/users/personal-data-status": {"escopo":"PATIO","prova":"src/modules/core-saas/access-scope/user-target-reach.ts#resolveActorAccessScope"},
   "GET /api/v1/vehicle-identities": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},

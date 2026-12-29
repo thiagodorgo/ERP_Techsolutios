@@ -19,7 +19,9 @@ export type ScreenAccessEntry = {
   readonly relatedEndpoints: readonly string[];
 };
 
-const NAVIGATION_SCREENS = flattenNavigation(NAVIGATION_REGISTRY).map((item) => ({
+const navigationItems = flattenNavigation(NAVIGATION_REGISTRY);
+const navigationLabels = new Map(navigationItems.map(({ id, label }) => [id, label]));
+const NAVIGATION_SCREENS = navigationItems.map((item) => ({
   id: item.id,
   path: item.path,
   permission: `screen:${item.id}` as const,
@@ -33,6 +35,38 @@ const NAVIGATION_SCREENS = flattenNavigation(NAVIGATION_REGISTRY).map((item) => 
 
 // Rotas reais que não são itens de menu (detalhes, criação e consoles deep-linkáveis).
 // O teste do catálogo compara esta lista com App.tsx e falha quando uma nova tela nasce sem classificação.
+const routeOnlyLabels: Readonly<Record<string, string>> = {
+  "platform.overview": "Visão geral",
+  "platform.dashboard": "Painel",
+  "platform.tenants": "Organizações",
+  "platform.cloudBilling": "Custos de nuvem",
+  "platform.audit": "Auditoria",
+  "platform.plansModules": "Planos e módulos",
+  "platform.health": "Disponibilidade",
+  "platform.apis": "Integrações",
+  "platform.settings": "Configurações",
+  "platform.tenantDetail": "Detalhe da organização",
+  "platform.tenantModules": "Módulos da organização",
+  "platform.billingOperations": "Faturamento da plataforma",
+  "operations.approvalDetail": "Detalhe da aprovação",
+  "patios.yardDetail": "Detalhe do pátio",
+  "patios.processDetail": "Dossiê de custódia",
+  "fleet.statementDetail": "Detalhe do extrato profissional",
+  "inventory.itemDetail": "Detalhe do item de estoque",
+  "tenant.userLogs": "Histórico de usuários",
+  "operations.fieldOperatorsWeb": "Operadores de campo",
+  "operations.dispatchConsole": "Console de despacho",
+  "tenant.checklistEditor": "Edição de checklist",
+  "operations.workOrderCreate": "Nova ordem de serviço",
+  "operations.workOrderDetail": "Detalhe da ordem de serviço",
+  "tenant.legacyArchiveAccessLog": "Histórico de acessos ao acervo",
+  "tenant.legacyArchiveMedia": "Arquivos do acervo",
+};
+
+export function getUserScreenPresentation(id: string) {
+  return { label: navigationLabels.get(id) ?? routeOnlyLabels[id] ?? id, listedInMenu: navigationLabels.has(id) };
+}
+
 const ROUTE_ONLY_SCREENS: readonly ScreenAccessEntry[] = [
   screen("platform.overview", "/platform/overview", ["platform:health:read"]),
   screen("platform.dashboard", "/platform/dashboard", ["platform:dashboard:read"]),

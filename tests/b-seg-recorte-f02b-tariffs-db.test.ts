@@ -163,7 +163,21 @@ if (!connectionString) {
       const menu = reply.body.data as unknown as ReadonlyArray<{ path: string }>;
       return menu.some((entry) => entry.path === path);
     };
+    const diagnose = async () => {
+      const reply = await call(org, "GET", `/users/${consultation.userId}/screen-access`);
+      expect(reply, 200);
+      const result = reply.body.data as unknown as {
+        target: { state: string };
+        screens: ReadonlyArray<{ screenId: string; default: string; result: string; blockedByAction: boolean }>;
+      };
+      assert.equal(result.target.state, "active");
+      const item = result.screens.find(({ screenId }) => screenId === "registry.tariffs");
+      assert.ok(item);
+      assert.equal(item.default, "closed");
+      return [item.result, item.blockedByAction];
+    };
     assert.equal(await hasMenu(), false);
+    assert.deepEqual(await diagnose(), ["closed", true]);
     expect(await call(consultation, "GET", "/tariffs"), 403, "permission_required");
 
     await ensurePermission(h().admin, "screen:billing_catalog");
@@ -171,6 +185,7 @@ if (!connectionString) {
       permission: "screen:billing_catalog", effect: "allow", reason: "Conferir tarifas da filial",
     }), 200);
     assert.equal(await hasMenu(), true);
+    assert.deepEqual(await diagnose(), ["open", false]);
     assert.ok((await list(consultation)).ids.includes(x.tariff));
   });
 

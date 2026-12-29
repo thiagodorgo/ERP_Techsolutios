@@ -1258,6 +1258,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /users/:userId",
     "PATCH /users/:userId",
     "GET /users/:userId/permission-grants",
+    "GET /users/:userId/screen-access",
     "POST /users/:userId/permission-grants",
     "DELETE /users/:userId/permission-grants/:grantId",
   ]),
