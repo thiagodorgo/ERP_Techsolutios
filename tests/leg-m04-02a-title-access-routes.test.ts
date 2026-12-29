@@ -158,6 +158,24 @@ test("G-02 · ações incompletas das telas consumidoras não autorizam a lista"
   });
 });
 
+test("G-02 e G-01 · HEAD exige a mesma autorização que GET nas leituras financeiras", async () => {
+  await withTitleApi(async ({ baseUrl, tenantA }) => {
+    const accountId = await seedMemoryTitleAccount(tenantA.id);
+    const head = async (path: string, permissions: readonly Permission[]) => (
+      await fetch(`${baseUrl}/api/v1${path}`, {
+        method: "HEAD",
+        headers: permissionHeaders(tenantA, "legacy_finance", permissions),
+      })
+    ).status;
+    assert.equal(await head("/financial-accounts", ["financial_accounts:read"]), 403);
+    const stampAccess = ["financial_accounts:read", "financial_titles:update", "financial_entries:update"] as const;
+    assert.equal(await head("/financial-accounts", stampAccess), 200);
+    assert.equal(await head(`/financial-accounts/${accountId}`, stampAccess), 403);
+    assert.equal(await head("/financial-entries/reconciliation-policy", ["financial_entries:read"]), 403);
+    assert.equal(await head("/financial-entries/reconciliation-policy", ["financial_entries:read", "screen:finance.reconciliation"]), 200);
+  });
+});
+
 test("T-A1: DELETE exige financial_titles:delete; só com financial_titles:update devolve 403", async () => {
   await withTitleApi(async ({ baseUrl, tenantA }) => {
     const created = await createTitle(baseUrl, tenantA, "receivable");

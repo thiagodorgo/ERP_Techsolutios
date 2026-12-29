@@ -67,9 +67,18 @@ export function requireAnyPermission(permissions: readonly Permission[], options
 
     const routeTemplate = request.route?.path === undefined ? undefined : String(request.route.path);
     const operationPath = `${request.baseUrl}${routeTemplate ?? request.path}`;
-    let operationScreens = screensForOperation(request.method, operationPath, {
-      routeTemplate: routeTemplate !== undefined,
-    });
+    const lookupOptions = { routeTemplate: routeTemplate !== undefined };
+    let operationMethod = request.method;
+    let operationScreens = screensForOperation(operationMethod, operationPath, lookupOptions);
+    // O HEAD implícito do Express executa o handler GET. Nas leituras financeiras
+    // ele precisa passar pela mesma classificação de tela e pelas mesmas ações.
+    if (request.method === "HEAD" && request.route?.methods?.get && !request.route.methods.head) {
+      const getScreens = screensForOperation("GET", operationPath, lookupOptions);
+      if (getScreens.some(({ permission }) => Object.hasOwn(FINANCE_SUBSCREEN_READ, permission))) {
+        operationMethod = "GET";
+        operationScreens = getScreens;
+      }
+    }
 
     // As duas rotas do acervo também atendem outras telas. O parâmetro seleciona
     // a projeção financeira, e somente a concessão dessa tela autoriza a projeção.
@@ -83,7 +92,7 @@ export function requireAnyPermission(permissions: readonly Permission[], options
       const titleActor = { ...tenantContext, deniedPermissions: readDeniedPermissions(tenantContext) };
       const denied: readonly string[] = titleActor.deniedPermissions;
       const modernOnly = tenantContext.roles.every((role) => !isLegacyRole(role));
-      const accountList = `${request.method} ${operationPath.toLowerCase()}` === FINANCIAL_ACCOUNT_LIST;
+      const accountList = `${operationMethod} ${operationPath.toLowerCase()}` === FINANCIAL_ACCOUNT_LIST;
       const held = operationScreens.some((screen) => {
         const grantedScreen = screen.gatePermissions.some((key) => granted.includes(key) && !denied.includes(key));
         if (operationScreens.length === 1) return grantedScreen;

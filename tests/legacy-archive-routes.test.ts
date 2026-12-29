@@ -99,13 +99,18 @@ test("B-LEG-M05-05 T-14: rota M05 exige tela e chave financeira, sem consulta ao
     await t.test("T-07A-02 · Arquivo financeiro exige ação e tela na lista e no resumo", async () => {
       const actions = "legacy_archive:read,legacy_archive:read_yard,legacy_archive:read_financial";
       for (const url of [endpoint("finance", "conta_corrente"), `${baseUrl}/api/v1/legacy-archive/summary?screen=finance`]) {
-        const read = (permissions: string) => fetch(url, { headers: { ...headers, "x-permissions": permissions } });
+        const read = (permissions: string, method = "GET") => fetch(url, {
+          method,
+          headers: { ...headers, "x-permissions": permissions },
+        });
         const noScreen = await read(actions);
         assert.equal(noScreen.status, 403, `sem tela: HTTP ${noScreen.status}`);
         const result = await noScreen.json();
         assert.equal(result.error.reason, "screen_permission_required");
         assert.equal((await read("legacy_archive:read,legacy_archive:read_yard,screen:finance.archive")).status, 403);
         assert.equal((await read(`${actions},screen:finance.archive`)).status, 200);
+        assert.equal((await read(actions, "HEAD")).status, 403);
+        assert.equal((await read(`${actions},screen:finance.archive`, "HEAD")).status, 200);
       }
     });
   } finally {
