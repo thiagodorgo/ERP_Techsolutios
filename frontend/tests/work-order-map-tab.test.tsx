@@ -53,7 +53,7 @@ test("RouteProvider: soma os trechos partida→origem→destino; um ponto só �
 });
 
 test("createRouteProvider: default é linha reta (US$ 0, sem chave) — nenhum provedor pago ativado", async () => {
-  const provider = createRouteProvider();
+  const provider = createRouteProvider(ctx, "wo-1");
   const route = await provider.computeRoute(null, SAO_PAULO, CURITIBA);
   assert.equal(route.mode, "straight-line");
 });
