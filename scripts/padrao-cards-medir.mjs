@@ -34,6 +34,8 @@ export const ROTAS = [
   ["1E", "seguros", "/fleet/insurance"],
   ["1E", "danos", "/fleet/damages"],
   ["1E", "extrato", "/fleet/statement/11111111-1111-4111-8111-111111111111"],
+  ["2A", "pessoas", "/cadastros/pessoas"],
+  ["2A", "duplicadas", "/cadastros/pessoas?vista=duplicadas"],
   ["3A", "quilometragem", "/telemetria/quilometragem", { profissional: true }],
   ["3A", "acessos", "/telemetria/acessos", { profissional: true }],
   ["3A", "recusas", "/telemetria/recusas", { profissional: true }],
@@ -141,6 +143,13 @@ function montarApi() {
     const [, recurso, id] = caminho.split("/");
     switch (recurso) {
       case "financial-institutions": return lista(cad.financeiras);
+      case "parties": {
+        const [um1, um2] = cad.people;
+        if (caminho === "/parties/registry") return data({ rows: cad.people.map((party) => ({ party, processCount: 1, activeProcessCount: 1 })), total: 2, page: 1, pageSize: 25, summary: { active: 2, noDocument: 0, noAddress: 2, withProcess: 2 }, byKind: { CLIENT: 1, SUPPLIER: 1 }, registrationsByMonth: [{ month: "05/2026", total: 1 }, { month: "06/2026", total: 1 }] });
+        if (caminho === "/parties/duplicates") return data({ rows: [{ target: um1, merged: um2, signals: ["same_name", "same_phone"] }], total: 1, page: 1, pageSize: 25, pending: 1, truncated: false });
+        if (caminho === "/parties/merges") return data([{ event: { id: "ev-1", reason: "Conferido com a pessoa", movedRoles: 1, createdAt: AT }, target: um1, merged: um2 }]);
+        return data({});
+      }
       case "customers": return data(id ? um(a.CUSTOMERS, id) : lista(a.CUSTOMERS));
       case "suppliers": return data(id ? um(a.SUPPLIERS, id) : lista(a.SUPPLIERS));
       case "tags": return { data: ab.TAGS, pagination: lista(ab.TAGS).pagination };
@@ -346,7 +355,7 @@ async function main(filtros) {
         await (lista ? linhas.first() : page.locator(pronto ?? "h1, .pat-page-header, .pat-kpi").first()).waitFor({ timeout: 20000 });
         if (cartoes) await page.locator(".pat-kpi").first().waitFor({ timeout: 8000 }).catch(() => falha("todas", "sem linha de cartões"));
         await page.waitForTimeout(400);
-        if (new URL(page.url()).pathname !== rota) falha("todas", `a tela desviou para ${new URL(page.url()).pathname}`);
+        if (new URL(page.url()).pathname !== new URL(rota, base).pathname) falha("todas", `a tela desviou para ${new URL(page.url()).pathname}`);
         if (lista && navega) {
           const abriu = () => page.waitForURL((u) => u.pathname !== rota, { timeout: 5000 }).then(() => true, () => false);
           await linhas.first().click();
@@ -376,7 +385,7 @@ async function main(filtros) {
           await page.waitForTimeout(300);
           if (!(await aberto())) falha("1440x900", "o detalhe não abre por teclado (Enter)");
         }
-        for (const janela of JANELAS) {
+        for (const janela of process.env.CAPTURAS ? [...JANELAS, [1366, 768]] : JANELAS) {
           await page.setViewportSize({ width: janela[0], height: janela[1] });
           await page.waitForTimeout(250);
           for (const motivo of await page.evaluate(medirGeometria, janela[0] >= 1280)) falha(nomeJanela(janela), motivo);

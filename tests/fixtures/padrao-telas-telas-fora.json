@@ -82,10 +82,6 @@
     "/approvals/:approvalId": [
       "estilo-local"
     ],
-    "/cadastros/pessoas": [
-      "estado-antigo",
-      "estilo-local"
-    ],
     "/cadastros/clientes": [
       "estilo-local"
     ],
@@ -428,7 +424,6 @@
     "/platform/billing": 1,
     "/approvals": 3,
     "/approvals/:approvalId": 5,
-    "/cadastros/pessoas": 10,
     "/cadastros/clientes": 3,
     "/cadastros/viaturas": 5,
     "/cadastros/reboques": 1,
