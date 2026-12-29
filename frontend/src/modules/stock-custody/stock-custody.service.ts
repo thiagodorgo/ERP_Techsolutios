@@ -101,9 +101,19 @@ export async function collectStockForPrint(filters: StockFilters, load: (page: S
     if (last.total !== first.total || last.totalIntegral !== first.totalIntegral || last.totalCapped !== first.totalCapped) throw new StockChangedError();
     rows.push(...last.items);
   }
-  // Fora do estoque o servidor não conta o conjunto (total 0): não há total para conferir.
+  // Fora do estoque o total vem zerado. Ao atingir o teto, uma linha a mais distingue seleção completa de truncada.
+  if (filters.recorte === "fora_do_estoque" && rows.length === STOCK_PRINT_MAX) {
+    const next = await load({ ...filters, limit: 1, offset: rows.length });
+    if (next.items.length > 0) throw new StockPrintLimitError();
+  }
   if (filters.recorte === "estoque" && rows.length !== first.total) throw new StockChangedError();
   return { filters, report: first, rows };
+}
+
+export class StockPrintLimitError extends Error {
+  constructor() {
+    super(`O recorte excede o limite de linhas para impressão (${STOCK_PRINT_MAX.toLocaleString("pt-BR")}). Refine os filtros.`);
+  }
 }
 
 export class StockChangedError extends Error {
