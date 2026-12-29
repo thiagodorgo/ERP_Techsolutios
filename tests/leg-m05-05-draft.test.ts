@@ -112,7 +112,7 @@ test("B-LEG-M05-10: a regra por perfil sai com as partes e o nome de cada recebe
   assert.deepEqual(active && toPayoutRuleViewDto(active).shares, expected);
   assert.equal(active && toPayoutRuleViewDto(active).yardPercentage, "80.000000");
   const profileDraft = { scope: "YARD", profileId: profile.id, ...activation };
-  assert.equal(parseRuleBody(profileDraft).profileId, profile.id);
+  assert.deepEqual(parseRuleBody(profileDraft), profileDraft);
   assert.throws(() => parseRuleBody({ ...profileDraft, percentage: "80" }), { statusCode: 422 });
 });
 
