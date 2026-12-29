@@ -65,6 +65,8 @@ const PEOPLE = [
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 let people: readonly Record<string, unknown>[] = PEOPLE;
 const calls: string[] = [];
+let personalStatus: unknown = null;
+const patches: { url: string; body: unknown }[] = [];
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input).replace(/^.*\/api\/v1/, "");
   const method = init?.method ?? "GET";
@@ -72,6 +74,12 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (method === "POST" && url === "/auth/users/u-ven/invite") {
     people = people.map((entry) => (entry.id === "u-ven" ? { ...entry, invitationExpired: false } : entry));
     return json(202, {});
+  }
+  if (url === "/users/personal-data-status" && personalStatus) return json(200, { data: personalStatus });
+  if (method === "PATCH" && url.endsWith("/personal-data")) {
+    patches.push({ url, body: JSON.parse(String(init!.body)) });
+    personalStatus = [];
+    return json(200, { data: {} });
   }
   if (/^\/users(\?|$)/.test(url)) return json(200, { data: people });
   return json(404, { error: { code: "NOT_FOUND", reason: "not_found", message: "não previsto no teste" } });
@@ -205,5 +213,34 @@ test("sem convite a resolver não há cartão nem item, em nenhuma aparência", 
     } finally {
       await plain.unmount();
     }
+  }
+});
+
+test("F11 prazo de 48 horas na linha; completar só com editavelSemLogin=true e envia só o que falta", async () => {
+  personalStatus = [
+    { userId: "u-ana", falta: ["cpf", "phone"], editavelSemLogin: true, prazoEm: null, bloqueado: false },
+    { userId: "u-pen", falta: ["cpf"], editavelSemLogin: false, prazoEm: new Date(Date.now() + 10 * 3_600_000).toISOString(), bloqueado: false },
+    { userId: "u-ven", falta: ["phone"], editavelSemLogin: false, prazoEm: new Date(Date.now() - 3_600_000).toISOString(), bloqueado: true },
+  ];
+  const page = await mount("A");
+  try {
+    assert.match(text(rowOf(page.container, "Pedro Pendente")), /Restam 10 h/);
+    assert.match(text(rowOf(page.container, "Vera Vencida")), /Prazo vencido/);
+    assert.doesNotMatch(text(rowOf(page.container, "Ana Ativa")), /Restam|Prazo vencido/);
+    await press(rowOf(page.container, "Pedro Pendente"));
+    assert.equal(buttons(page.container, "Completar dados").length, 0);
+    await press(rowOf(page.container, "Ana Ativa"));
+    assert.match(text(page.container), /Faltam: CPF, Celular\. O prazo de 48 horas começa no primeiro acesso\./);
+    await press(buttons(page.container, "Completar dados")[0]);
+    const input = (name: string) => elements(page.container, (el) => el.localName === "input" && el.getAttribute("name") === name)[0]!;
+    await act(async () => (propsOf(input("phone")).onChange as (ev: unknown) => void)({ target: { value: "11987654321" } }));
+    const form = elements(page.container, (el) => el.localName === "form")[0]!;
+    await act(async () => (propsOf(form).onSubmit as (ev: unknown) => void)({ preventDefault() {} }));
+    await settle();
+    assert.deepEqual(patches, [{ url: "/users/u-ana/personal-data", body: { phone: "11987654321" } }]);
+    assert.match(text(page.container), /Dados pessoais salvos\./);
+  } finally {
+    personalStatus = null;
+    await page.unmount();
   }
 });
