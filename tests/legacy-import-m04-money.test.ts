@@ -775,3 +775,20 @@ test("T-08D-PAR unidade: vínculo do par sem prova nominal financeira retém amb
     assert.equal(entry.money, undefined);
   }
 });
+test("T-08D-PAR planner monetário arquiva o par fechado comprovado sem espera bloqueante", async () => {
+  const { prepare } = await portaPar();
+  const pacote = {
+    ...pacotePar(["7", "9"].map((sourceKey) => ({ sourceKey, row: linhaCorrente(), pair: vinculoPar }))),
+    financialMoney: true,
+  };
+  const { units } = prepare(tenantPar, "synthetic-m04-par", lotePar, pacote,
+    () => ({ accountState: { state: "closed", isTest: false } }));
+  assert.deepEqual(units.map((unit) => unit.map(({ origin, record, money, issues }) =>
+    [origin.sourceKey, record.recordClass, money, issues.filter(({ severity }) => severity === "blocking").map(({ reason }) => reason)])),
+  [[["7", "historical", undefined, []], ["9", "historical", undefined, []]]]);
+
+  const mixed = prepare(tenantPar, "synthetic-m04-par", lotePar, pacote, ({ origin }) =>
+    ({ accountState: { state: origin.sourceKey === "7" ? "closed" : "open", isTest: false } }));
+  assert.deepEqual(mixed.units[0]!.map(({ issues }) => issues.map(({ reason }) => reason)),
+    [["m04_par_incompleto"], ["m04_par_incompleto"]]);
+});

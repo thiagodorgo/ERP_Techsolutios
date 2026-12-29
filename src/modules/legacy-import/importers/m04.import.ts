@@ -781,7 +781,7 @@ export function prepareM04Archive(
     columns.add(column);
     columnsByTable.set(table, columns);
   }
-  const entries = new Map<string, { entry: M04ArchiveEntry; pairKey?: string }>();
+  const entries = new Map<string, { entry: M04ArchiveEntry; pairKey?: string; pairHalf?: M04PairHalfInput }>();
   const classifications = input.financialClassifications === true ? planM04Classifications(input.rows) : undefined;
   const accountsAndParties = input.financialAccountsAndParties === true;
   const documents = new Map<string, number>();
@@ -858,6 +858,8 @@ export function prepareM04Archive(
           ...(accountsAndParties && { accountParty: planM04AccountParty(origin, source.row, sourceProof, documents) }),
         },
         pairKey: sourceProof.pair && m04OriginKey(sourceProof.pair),
+        pairHalf: input.financialMoney && table === "conta_corrente" && source.pair
+          ? { origin, row: source.row, pair: source.pair, proof } : undefined,
       });
     }
   }
@@ -922,7 +924,13 @@ export function prepareM04Archive(
       // Par comprovado (canal A, canal D ou ambos de acordo): as duas origens na MESMA unidade, semente primeiro.
       const partnerKey = component[0] === key ? component[1]! : component[0]!;
       grouped.add(partnerKey);
-      units.push([entries.get(key)!.entry, entries.get(partnerKey)!.entry]);
+      const first = entries.get(key)!;
+      const second = entries.get(partnerKey)!;
+      const terminal = first.pairHalf && second.pairHalf
+        && decideM04PairCandidate(plan, first.pairHalf, second.pairHalf).kind === "history";
+      units.push([first.entry, second.entry].map((entry) => terminal
+        ? { ...entry, issues: entry.issues.filter(({ reason }) => reason !== "m04_par_incompleto") }
+        : entry));
       continue;
     }
     // Origem sem vínculo, metade isolada/não recíproca (par_incompleto anexado na leitura) ou disputada
