@@ -399,12 +399,13 @@ for (const [label, declared] of [["cadastro", true], ["resposta", false]] as con
       assert.equal(updated.status, 200, JSON.stringify(updated.body));
       assert.equal(updated.body.data.notes, "Serviço confirmado");
       assert.deepEqual(updated.body.data.missingFields, []);
-      if (declared) {
-        const detail = await requestJson(baseUrl, path, { headers });
-        assert.deepEqual(detail.body.data.missingFields, []);
-        const list = await requestJson(baseUrl, "/api/v1/service-quotes", { headers });
-        assert.deepEqual(list.body.items[0].missingFields, []);
-      }
+      const missingOnRead = declared ? [] : ["is_vehicle"];
+      const detail = await requestJson(baseUrl, path, { headers });
+      assert.equal(detail.status, 200);
+      assert.deepEqual(detail.body.data.missingFields, missingOnRead);
+      const list = await requestJson(baseUrl, "/api/v1/service-quotes", { headers });
+      assert.equal(list.status, 200);
+      assert.deepEqual(list.body.items[0].missingFields, missingOnRead);
       const approved = await requestJson(baseUrl, `${path}/approve`, { method: "POST", headers, body: {
         expected_version: updated.body.data.version, ...answer,
       } });

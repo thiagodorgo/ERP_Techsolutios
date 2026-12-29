@@ -92,7 +92,7 @@ export class ServiceQuoteService {
         declaration = loadQuoteVehicleDeclaration(actor, quote.serviceCatalogId);
         declarations.set(quote.serviceCatalogId, declaration);
       }
-      return { ...quote, isVehicle: await declaration };
+      return withQuoteVehicleDeclaration(quote, await declaration);
     }));
     return { ...result, items };
   }
@@ -240,7 +240,7 @@ export class ServiceQuoteService {
 
   async forDisplay(actor: ServiceQuoteActorContext, quote: ServiceQuote): Promise<ServiceQuote> {
     if (quote.isVehicle !== undefined || !hasMissingVehicleFields(quote)) return quote;
-    return { ...quote, isVehicle: await loadQuoteVehicleDeclaration(actor, quote.serviceCatalogId) };
+    return withQuoteVehicleDeclaration(quote, await loadQuoteVehicleDeclaration(actor, quote.serviceCatalogId));
   }
 
   // Completa ou corrige o rascunho. A quantidade usa sempre o preço unitário congelado.
@@ -641,6 +641,10 @@ function quoteIncompleteError(missing: readonly QuoteMissingField[]): ServiceQuo
 
 function hasMissingVehicleFields(quote: ServiceQuote): boolean {
   return !quote.vehiclePlate?.trim() || !quote.vehicleModel?.trim() || !quote.vehicleColor?.trim();
+}
+
+function withQuoteVehicleDeclaration(quote: ServiceQuote, declaration: boolean | undefined): ServiceQuote {
+  return { ...quote, isVehicle: declaration ?? (quote.status === "draft" ? null : undefined) };
 }
 
 async function loadQuoteVehicleDeclaration(actor: ServiceQuoteActorContext, serviceCatalogId: string): Promise<boolean | undefined> {
