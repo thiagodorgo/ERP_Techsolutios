@@ -251,6 +251,7 @@ export class PrismaMonthlyAuthoritySource implements MonthlyAuthoritySource {
       const allowedYardIds = [...scope.yards.keys()];
       const money = await readMonthlyAuthorityMoney(tx, { tenantId, window, timeZone, allowedYardIds, unitIds, filters }, custody.history);
       const amounts = new Map(money.lines.map((line) => [line.key, line.amountCents]));
+      const partialReceipts = new Set(money.partialLineKeys);
       const archiveFor = historyByRow(custody.history);
       const rows: MonthlyAuthorityRow[] = [];
       for (let offset = 0; offset < custody.rows.length; offset += EXPORT_PAGE_SIZE) {
@@ -280,7 +281,7 @@ export class PrismaMonthlyAuthoritySource implements MonthlyAuthoritySource {
           const archive = archiveFor(row);
           const { position } = row;
           const fact = filters.dateMode === "exit" || !position.recolhido ? position.exit : position.entry;
-          rows.push(projectMonthlyAuthorityRow({
+          const projected = projectMonthlyAuthorityRow({
             plate: live?.vehicle_plate ?? archive?.vehicle.plate,
             make: live?.vehicle_brand ?? archive?.vehicle.brand,
             model: live?.vehicle_model ?? archive?.vehicle.model,
@@ -296,7 +297,8 @@ export class PrismaMonthlyAuthoritySource implements MonthlyAuthoritySource {
             distanceKm: live?.removal_distance_km?.toString() ?? archive?.vehicle.traveledKm?.replace(",", "."),
             receivedAmount: amounts.get(row.processId),
             ...projection.get(rowId)?.cells,
-          }, timeZone));
+          }, timeZone);
+          rows.push(partialReceipts.has(row.processId) ? { ...projected, receiptsPartial: true } : projected);
         }
       }
       return {

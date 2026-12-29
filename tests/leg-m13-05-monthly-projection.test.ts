@@ -117,7 +117,7 @@ function fm(overrides: Partial<MonthlyProjectionManualRow> = {}): MonthlyProject
 
 function archive(overrides: Partial<MonthlyProjectionArchiveFacts> = {}): MonthlyProjectionArchiveFacts {
   return {
-    tenantId: ORG, sourceKey: "ve-1",
+    tenantId: ORG, sourceSystem: LEGACY_ARCHIVE_SOURCE_SYSTEM, sourceKey: "ve-1",
     confirmed: true, ownerName: null, driverName: null, companyKey: "6", yardKey: "3",
     fiscalKey: null, fiscalNumber: null, fiscalIssueDate: null, fiscalNotes: null,
     links: [null, null, null, null], ...overrides,
@@ -126,7 +126,7 @@ function archive(overrides: Partial<MonthlyProjectionArchiveFacts> = {}): Monthl
 
 function item(overrides: Partial<MonthlyProjectionArchiveItemRow> = {}): MonthlyProjectionArchiveItemRow {
   return {
-    tenantId: ORG,
+    tenantId: ORG, sourceSystem: LEGACY_ARCHIVE_SOURCE_SYSTEM,
     cardKey: "ve-1", id: "item-1", companyKey: "6", itemCode: "22", quantity: "2", amountOrigin: "archive", amount: "15.00",
     notes: null, deleted: false, ...overrides,
   };
@@ -134,7 +134,7 @@ function item(overrides: Partial<MonthlyProjectionArchiveItemRow> = {}): Monthly
 
 function cte(overrides: Partial<MonthlyProjectionArchiveCteRow> = {}): MonthlyProjectionArchiveCteRow {
   return {
-    tenantId: ORG,
+    tenantId: ORG, sourceSystem: LEGACY_ARCHIVE_SOURCE_SYSTEM,
     cardKey: "ve-1", id: "df-1", number: "9001", companyKey: "6", yardKey: "3",
     typeCode: "CT-e", confirmed: true, deleted: false, ...overrides,
   };
@@ -145,7 +145,7 @@ const classification = (entries: MonthlyPairClassification["liveCatalog"], extra
 });
 
 const archiveCard: MonthlyProjectionCardKey = {
-  rowId: "rec-1", archiveRecordId: "rec-1", archiveSourceKey: "ve-1",
+  rowId: "rec-1", archiveRecordId: "rec-1", archiveSourceKey: "ve-1", archiveSourceSystem: LEGACY_ARCHIVE_SOURCE_SYSTEM,
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -194,7 +194,7 @@ const hybridCases = [
 for (const [name, live, historical, quantity, amount, partial] of hybridCases) {
   test(`T-MO-03 · G2 · ${name}`, () => {
     const cls = classification([], { archiveItems: [{ itemKey: "6|22", group: "L1" }] });
-    const hybrid = card({ archiveRecordId: "rec-1", archiveSourceKey: "ve-1" });
+    const hybrid = card({ archiveRecordId: "rec-1", archiveSourceKey: "ve-1", archiveSourceSystem: LEGACY_ARCHIVE_SOURCE_SYSTEM });
     const out = project(facts({
       charges: live === null ? [] : [charge({ totalAmount: live })],
       archive: new Map([["rec-1", archive()]]),
@@ -290,7 +290,7 @@ for (const [archiveText, m03Text, expected] of producerAmountCases) {
       const tx = {
         async $queryRaw(sql: TemplateStringsArray) {
           if (sql.join("").includes("jsonb_build_object")) return [{
-            record_id: "rec-1", tenant_id: ORG, source_key: "ve-1", fields: { confirmed: "S", companyKey: "6", yardKey: "3" },
+            record_id: "rec-1", tenant_id: ORG, source_key: "ve-1", source_system: sample.system, fields: { confirmed: "S", companyKey: "6", yardKey: "3" },
           }];
           return [{
             record_id: "item-7", tenant_id: ORG, source_table: "veiculos_itens", payload: sample.payload,
@@ -302,7 +302,7 @@ for (const [archiveText, m03Text, expected] of producerAmountCases) {
       const rows = await readMonthlyAuthorityProjection(tx, {
         ...context({ classification: classification([], { archiveItems: [{ itemKey: "6|22", group: "L4" }] }) }),
         actorUserId: null,
-      }, [{ rowId: "rec-1", archive: { recordId: "rec-1", sourceKey: "ve-1" } }]);
+      }, [{ rowId: "rec-1", archive: { recordId: "rec-1", sourceKey: "ve-1", sourceSystem: sample.system } }]);
       const out = rows.get("rec-1");
       assert.ok(out);
       observed.push({
@@ -482,6 +482,25 @@ test("T-MO-03/T-MO-11 · G2 · filhos do acervo pertencem à ficha da mesma empr
     [null, null, null, null]);
   assert.equal(owner.archiveCoveragePartial, false);
   assert.equal(other.archiveCoveragePartial, true);
+});
+
+test("T-MO-11 G1 · dois sistemas com mesma chave, empresa e pátio mantêm filhos próprios", () => {
+  const cls = classification([], { archiveItems: [{ itemKey: "6|22", group: "L4" }] });
+  const first = { ...archiveCard, archiveSourceSystem: "archive-a" };
+  const second = { ...first, rowId: "rec-2", archiveRecordId: "rec-2", archiveSourceSystem: "archive-b" };
+  const archiveA = { ...archive(), sourceSystem: "archive-a" };
+  const archiveB = { ...archive(), sourceSystem: "archive-b" };
+  const itemA = { ...item({ amount: "15.00" }), sourceSystem: "archive-a" };
+  const itemB = { ...item({ amount: "25.00" }), sourceSystem: "archive-b" };
+  const cteA = { ...cte(), sourceSystem: "archive-a" };
+  const cteB = { ...cte({ id: "df-2", number: "9002" }), sourceSystem: "archive-b" };
+  const out = project(facts({
+    archive: new Map([["rec-1", archiveA], ["rec-2", archiveB]]),
+    archiveItems: [itemA, itemB],
+    archiveCte: [cteA, cteB],
+  }), context({ classification: cls }), [first, second]);
+  assert.deepEqual([...out.values()].map(({ cells }) => [cells.l4Amount, cells.transportDocumentNumber]),
+    [[1500n, "9001"], [2500n, "9002"]]);
 });
 
 test("T-MO-03 · obs do item arquivado entra no grupo classificado, determinística pela chave", () => {
@@ -705,6 +724,16 @@ test("T-MO-11 · candidatos distintos sem principal inequívoco: campos singular
   assert.equal(out.cells.fiscalKey, null);
   assert.equal(out.cells.fiscalNumber, null);
   assert.equal(out.cells.fiscalIssueDate, null);
+});
+
+test("T-MO-11 G4 · DF-e ativos sem chave e de mesmo número deixam células vazias nas duas ordens", () => {
+  const first = fm({ documentNumber: "77", issueDate: "2026-11-05", notes: "Nota A", documentUrl: "https://dfe.gov.br/a" });
+  const second = fm({ documentNumber: "77", issueDate: "2026-11-06", notes: "Nota B", documentUrl: "https://dfe.gov.br/b" });
+  for (const manualDocuments of [[first, second], [second, first]]) {
+    const { cells } = one(facts({ manualDocuments }));
+    assert.deepEqual([cells.fiscalKey, cells.fiscalNumber, cells.fiscalIssueDate, cells.fiscalNotes, cells.fiscalLink1],
+      [null, null, null, null, null]);
+  }
 });
 
 test("T-MO-11 · evidências do mesmo documento deduplicadas por identidade fiscal; automático preferido", () => {

@@ -113,6 +113,7 @@ export type MonthlyProjectionManualRow = {
 
 export type MonthlyProjectionArchiveFacts = {
   readonly tenantId: string;
+  readonly sourceSystem: string;
   readonly sourceKey: string;
   /** ve_confirmado = 'S' — confirmação registrada da ficha. */
   readonly confirmed: boolean;
@@ -131,6 +132,7 @@ export type MonthlyProjectionArchiveFacts = {
 
 export type MonthlyProjectionArchiveItemRow = {
   readonly tenantId: string;
+  readonly sourceSystem: string;
   readonly cardKey: string;
   readonly id: string;
   readonly companyKey: string | null;
@@ -145,6 +147,7 @@ export type MonthlyProjectionArchiveItemRow = {
 
 export type MonthlyProjectionArchiveCteRow = {
   readonly tenantId: string;
+  readonly sourceSystem: string;
   readonly cardKey: string;
   readonly id: string;
   readonly number: string | null;
@@ -173,6 +176,7 @@ export type MonthlyProjectionCardKey = {
   readonly processId?: string;
   readonly archiveRecordId?: string;
   readonly archiveSourceKey?: string;
+  readonly archiveSourceSystem?: string;
 };
 
 export type MonthlyProjectionContext = {
@@ -379,9 +383,10 @@ function selectArchiveChildren(
   const parent = card.archiveRecordId === undefined ? undefined : facts.archive.get(card.archiveRecordId);
   let partial = false;
   const belongsToCard = (child: MonthlyProjectionArchiveItemRow | MonthlyProjectionArchiveCteRow) => {
-    if (child.cardKey !== sourceKey || child.deleted) return false;
+    if (child.cardKey !== sourceKey || child.sourceSystem !== card.archiveSourceSystem || child.deleted) return false;
     const matches = parent !== undefined && parent.tenantId === tenantId && child.tenantId === tenantId
-      && parent.sourceKey === sourceKey && parent.companyKey !== null && child.companyKey === parent.companyKey;
+      && parent.sourceKey === sourceKey && parent.sourceSystem === card.archiveSourceSystem
+      && parent.companyKey !== null && child.companyKey === parent.companyKey;
     if (!matches) partial = true;
     return matches;
   };
@@ -556,7 +561,6 @@ function civilIssueDate(value: string | null): string | null {
 }
 
 type DfeCandidate = {
-  readonly identity: string;
   readonly key: string | null;
   readonly number: string | null;
   readonly issued: Date | string | null;
@@ -581,7 +585,7 @@ function dfeCandidates(
     const key = nonBlank(row.accessKey);
     const number = nonBlank(row.number);
     if (key === null && number === null) continue;
-    candidates.push({ identity: key ?? `numero:${number}`, key, number, issued: row.issuedAt, notes: null, link: null, manual: false });
+    candidates.push({ key, number, issued: row.issuedAt, notes: null, link: null, manual: false });
   }
   // Manual vigente: REGISTERED, não anulado; fornece no máximo o primeiro link.
   for (const row of facts.manualDocuments) {
@@ -592,15 +596,16 @@ function dfeCandidates(
     if (key === null && number === null) continue;
     const url = nonBlank(row.documentUrl);
     candidates.push({
-      identity: key ?? `numero:${number}`, key, number, issued: civilIssueDate(row.issueDate),
+      key, number, issued: civilIssueDate(row.issueDate),
       notes: row.notes, link: url !== null && authorizedFiscalAddress(url) ? url : null, manual: true,
     });
   }
   // Deduplicar evidências do mesmo documento por identidade fiscal comprovada (automático primeiro).
   const seen = new Set<string>();
   return candidates.filter((candidate) => {
-    if (seen.has(candidate.identity)) return false;
-    seen.add(candidate.identity);
+    if (candidate.key === null) return true;
+    if (seen.has(candidate.key)) return false;
+    seen.add(candidate.key);
     return true;
   });
 }
@@ -643,7 +648,7 @@ function projectCte(
     for (const row of archiveCte) {
       const number = nonBlank(row.number);
       if (number === null) continue;
-      if (row.yardKey === null || row.yardKey !== archiveFacts.yardKey) continue;
+      if (row.sourceSystem !== archiveFacts.sourceSystem || row.yardKey === null || row.yardKey !== archiveFacts.yardKey) continue;
       add(`acervo:${row.id}`, number);
     }
   }
@@ -812,7 +817,7 @@ export type MonthlyProjectionReadRequest = {
 export type MonthlyProjectionKey = {
   readonly rowId: string;
   readonly processId?: string;
-  readonly archive?: Pick<MonthlyAuthorityHistoricalIdentity, "recordId" | "sourceKey">;
+  readonly archive?: Pick<MonthlyAuthorityHistoricalIdentity, "recordId" | "sourceKey" | "sourceSystem">;
 };
 
 type ProcessRow = {
@@ -872,7 +877,7 @@ type ManualSqlRow = {
   voided: boolean;
 };
 
-type ArchiveSqlRow = { record_id: string; tenant_id: string; source_key: string; fields: Prisma.JsonValue };
+type ArchiveSqlRow = { record_id: string; tenant_id: string; source_key: string; source_system: string; fields: Prisma.JsonValue };
 type ChildSqlRow = {
   record_id: string;
   tenant_id: string;
@@ -968,7 +973,7 @@ export async function readMonthlyAuthorityProjection(
   ]) : [[], []] as [FiscalSqlRow[], ManualSqlRow[]];
 
   const archiveRows = archiveRecordIds.length > 0 ? await tx.$queryRaw<ArchiveSqlRow[]>`
-    SELECT id::text AS record_id, tenant_id::text AS tenant_id, source_key,
+    SELECT id::text AS record_id, tenant_id::text AS tenant_id, source_key, source_system,
       jsonb_build_object(
         'confirmed', payload->>'ve_confirmado',
         'ownerName', payload->'ve_prop_nome',
@@ -1032,6 +1037,7 @@ export async function readMonthlyAuthorityProjection(
     return [row.record_id, {
       tenantId: row.tenant_id,
       sourceKey: row.source_key,
+      sourceSystem: row.source_system,
       confirmed: nonBlank(payloadText(row.fields, "confirmed")) === "S",
       ownerName: nonBlank(payloadText(row.fields, "ownerName")),
       driverName: nonBlank(payloadText(row.fields, "driverName")),
@@ -1055,6 +1061,7 @@ export async function readMonthlyAuthorityProjection(
       const amount = jsonField(row.payload, "vei_valtotal");
       archiveItems.push({
         tenantId: row.tenant_id,
+        sourceSystem: row.source_system,
         cardKey,
         id: nonBlank(payloadText(row.payload, "vei_id")) ?? row.record_id,
         companyKey: nonBlank(payloadText(row.payload, "vei_empresa")),
@@ -1070,6 +1077,7 @@ export async function readMonthlyAuthorityProjection(
     const cardKey = payloadText(row.payload, "df_id_veic");
     archiveCte.push({
       tenantId: row.tenant_id,
+      sourceSystem: row.source_system,
       cardKey: nonBlank(cardKey) ?? "",
       id: row.record_id,
       number: nonBlank(payloadText(row.payload, "df_numero")),
@@ -1091,7 +1099,11 @@ export async function readMonthlyAuthorityProjection(
   const cards: MonthlyProjectionCardKey[] = keys.map((key) => ({
     rowId: key.rowId,
     ...(key.processId === undefined ? {} : { processId: key.processId }),
-    ...(key.archive === undefined ? {} : { archiveRecordId: key.archive.recordId, archiveSourceKey: key.archive.sourceKey }),
+    ...(key.archive === undefined ? {} : {
+      archiveRecordId: key.archive.recordId,
+      archiveSourceKey: key.archive.sourceKey,
+      archiveSourceSystem: key.archive.sourceSystem,
+    }),
   }));
   const outcomes = projectMonthlyAuthorityBatch(cards, {
     processFacts,

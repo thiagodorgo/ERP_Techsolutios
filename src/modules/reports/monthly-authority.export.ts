@@ -56,8 +56,13 @@ export function buildMonthlyAuthorityXlsx(sheet: MonthlyAuthoritySheet): Buffer 
     }),
   ];
 
+  const highlightedCells = new Set<string>();
+  sheet.rows.forEach((row, index) => {
+    if (row.receiptsPartial) highlightedCells.add(`AD${index + 5}`);
+  });
   const notes = [];
-  if (sheet.coverage?.receiptsPartial) notes.push("Cobertura parcial de valores recebidos.");
+  if (sheet.coverage?.receiptsPartial || highlightedCells.size) notes.push("Cobertura parcial de valores recebidos.");
+  if (highlightedCells.size) notes.push("A coluna Valor Recebido destaca as fichas com cobertura parcial.");
   if (sheet.coverage?.custodyPartial) notes.push("Cobertura parcial de custódia por pátio.");
   if (sheet.coverage?.groupClassificationPending) notes.push("Pares L3–L7 aguardam definição do cadastro.");
   if (sheet.coverage?.personalFieldsPending) notes.push("Nomes e CPF/CNPJ aguardam autorização para a prestação ao órgão.");
@@ -68,7 +73,7 @@ export function buildMonthlyAuthorityXlsx(sheet: MonthlyAuthoritySheet): Buffer 
   }
 
   const headers = monthlyAuthorityColumns.map(({ label }) => label);
-  return buildXlsx(title, [period, groups, headers, ...rows, ...footers, ...coverage], { merges });
+  return buildXlsx(title, [period, groups, headers, ...rows, ...footers, ...coverage], { merges, highlightedCells });
 }
 
 function sheetLine(first = ""): string[] {

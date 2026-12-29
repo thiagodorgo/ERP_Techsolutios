@@ -131,10 +131,10 @@ async function fm(
 
 async function archiveRecord(
   tx: Prisma.TransactionClient, org: Org,
-  data: { table: string; version: string; sourceKey: string; payload: Prisma.InputJsonObject; batchId?: string },
+  data: { table: string; version: string; sourceKey: string; payload: Prisma.InputJsonObject; batchId?: string; sourceSystem?: string },
 ) {
   const record = await tx.historicalRecord.create({ data: {
-    tenant_id: org.tenantId, branch_id: org.branch.id, source_system: LEGACY_ARCHIVE_SOURCE_SYSTEM,
+    tenant_id: org.tenantId, branch_id: org.branch.id, source_system: data.sourceSystem ?? LEGACY_ARCHIVE_SOURCE_SYSTEM,
     source_table: data.table, source_key: data.sourceKey, business_date: null,
     record_class: "historical", period_state: "historical", payload_schema_version: data.version,
     payload: data.payload, import_batch_id: data.batchId,
@@ -238,7 +238,26 @@ test("T-MO-11 · leitura real: pessoas, pares, obs, fiscal por vínculo forte, t
         df_status: "Confirmada", df_apagado: "N", df_tipo: "CT-e",
       },
     });
-    return { p1, p2, ownerParty, driverParty, recordId };
+    const otherSystem = "monthly-synthetic-source";
+    const otherRecordId = await archiveRecord(tx, a, {
+      table: "veiculos", version: "veiculos@2", sourceKey: "ve-100", sourceSystem: otherSystem,
+      payload: { ve_id: "ve-100", ve_empresa: "1", ve_patio: "001", ve_confirmado: "S", ve_apagado: "N" },
+    });
+    await archiveRecord(tx, a, {
+      table: "veiculos_itens", version: "veiculos_itens@1", sourceKey: "it-1", sourceSystem: otherSystem,
+      payload: {
+        vei_id: "it-1", vei_id_veic: "ve-100", vei_empresa: "1", vei_item: "22",
+        vei_quant_cobrada: "7", vei_valtotal: "70.00", vei_obs: "outra fonte", vei_apagado: "N",
+      },
+    });
+    await archiveRecord(tx, a, {
+      table: "documentos_fiscais", version: "documentos_fiscais@1", sourceKey: "df-1", sourceSystem: otherSystem,
+      payload: {
+        df_id: "df-1", df_id_veic: "ve-100", df_empresa: "1", df_patio: "001", df_numero: "8002",
+        df_status: "Confirmada", df_apagado: "N", df_tipo: "CT-e",
+      },
+    });
+    return { p1, p2, ownerParty, driverParty, recordId, otherRecordId, otherSystem };
   });
 
   const foreign = await withTenantRls(db, b.tenantId, async (tx) => {
@@ -253,7 +272,8 @@ test("T-MO-11 · leitura real: pessoas, pares, obs, fiscal por vínculo forte, t
   const keys: MonthlyProjectionKey[] = [
     { rowId: live.p1, processId: live.p1 },
     { rowId: live.p2, processId: live.p2 },
-    { rowId: live.recordId, archive: { recordId: live.recordId, sourceKey: "ve-100" } },
+    { rowId: live.recordId, archive: { recordId: live.recordId, sourceKey: "ve-100", sourceSystem: LEGACY_ARCHIVE_SOURCE_SYSTEM } },
+    { rowId: live.otherRecordId, archive: { recordId: live.otherRecordId, sourceKey: "ve-100", sourceSystem: live.otherSystem } },
     { rowId: foreign.p, processId: foreign.p },
   ];
 
@@ -294,6 +314,7 @@ test("T-MO-11 · leitura real: pessoas, pares, obs, fiscal por vínculo forte, t
   assert.equal(archived.cells.fiscalIssueDate, "2020-05-01");
   assert.equal(archived.cells.fiscalNotes, "obs antiga");
   assert.equal(archived.cells.transportDocumentNumber, "8001", "df_id_veic direto com empresa/escopo coincidentes");
+  assert.equal(open.get(live.otherRecordId)?.cells.transportDocumentNumber, "8002", "mesma chave e pátio no outro sistema");
   assert.equal(archived.cells.l4Quantity, "2");
   assert.equal(archived.cells.l4Amount, 1500n);
   assert.equal(archived.cells.l5Quantity, "1");

@@ -4,6 +4,7 @@ import test from "node:test";
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import { MonthlyAuthorityService, PrismaMonthlyAuthoritySource } from "../src/modules/reports/monthly-authority.service.js";
 import { withTenantRls } from "../src/database/rls.js";
 import {
   PROMOTION_LINK_RELATION,
@@ -1035,6 +1036,7 @@ test("T-MO-14, T-MO-04/07/09 e M-MO-08: leitura real do dinheiro por competênci
     const november = await read(a.actor, month("2026-11", "M-ARCH14"));
     assert.equal(november.money.totalCents, 14_000n);
     assert.equal(lineOf(november.money, ids.get("M-ARCH14")), 14_000n);
+    assert.deepEqual(november.money.partialLineKeys, []);
     assert.deepEqual(november.money.coverage.archive, { ambiguous: 0, counted: 1, unproven: 0 });
     assert.equal(november.money.coverage.partial, false);
   });
@@ -1043,8 +1045,37 @@ test("T-MO-14, T-MO-04/07/09 e M-MO-08: leitura real do dinheiro por competênci
     const november = await read(a.actor, month("2026-11", "M-ARCH10"));
     assert.equal(november.money.totalCents, 10_000n);
     assert.equal(lineOf(november.money, ids.get("M-ARCH10")), 10_000n);
+    assert.deepEqual(november.money.partialLineKeys, [ids.get("M-ARCH10")]);
     assert.deepEqual(november.money.coverage.archive, { ambiguous: 1, counted: 0, unproven: 0 });
     assert.equal(november.money.coverage.partial, true);
+  });
+
+  await t.test("T-MO-07 G2 · console e portal sinalizam a ficha na lista e no XLSX", async () => {
+    const actor: ReportActor = {
+      ...a.actor, roles: ["manager"], permissions: ["reports:read", "reports:money:read", "reports:export"],
+    };
+    const reports = new MonthlyAuthorityService(new PrismaMonthlyAuthoritySource(db), async () => actor);
+    const accesses: MonthlyAuthorityAccess[] = [
+      { kind: "console", actor },
+      { kind: "portal", tenantId: a.tenantId, context: {
+        credentialId: randomUUID(), ip: "test-ip", credKey: "test-credential", unitIds: [a.unit.id],
+      } },
+    ];
+    for (const access of accesses) {
+      const filters = month("2026-11", "M-ARCH10");
+      const listed = await reports.list(access, filters, { limit: 20, offset: 0 });
+      assert.equal(listed.total, 1, access.kind);
+      assert.equal(listed.items[0]?.receivedAmount, "100,00", access.kind);
+      assert.equal(listed.items[0]?.receiptsPartial, true, access.kind);
+      assert.equal(listed.totals.receivedAmount, "100,00", access.kind);
+      assert.equal(listed.coverage.receiptsPartial, true, access.kind);
+      const exported = await reports.requestExport(access, filters, async () => access);
+      assert.equal(exported.status, 200);
+      assert.ok(exported.file);
+      const workbook = exported.file.body.toString("utf8");
+      assert.ok(workbook.includes('<c r="AD5" s="1" t="inlineStr"><is><t>100,00</t>'), access.kind);
+      assert.ok(workbook.includes("Cobertura parcial de valores recebidos."), access.kind);
+    }
   });
 
   await t.test("G1 e T-MO-07: de-para com o lançamento vivo deduz a parcela do acervo nas duas janelas", async () => {

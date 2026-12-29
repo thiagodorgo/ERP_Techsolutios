@@ -72,7 +72,9 @@ export type MonthlyAuthorityRowSource = {
   readonly [Column in MonthlyAuthorityColumn as Column["key"]]?: SourceByFormat[Column["format"]] | null;
 };
 
-export type MonthlyAuthorityRow = Readonly<Record<MonthlyAuthorityColumn["key"], string | null>>;
+export type MonthlyAuthorityRow = Readonly<Record<MonthlyAuthorityColumn["key"], string | null>> & {
+  readonly receiptsPartial?: true;
+};
 
 export interface MonthlyAuthorityPeriod {
   readonly from: string;

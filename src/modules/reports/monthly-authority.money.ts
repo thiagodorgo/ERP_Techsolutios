@@ -78,6 +78,7 @@ export type MonthlyAuthorityMoneyCoverage = {
 export type MonthlyAuthorityMoney = {
   readonly totalCents: bigint;
   readonly lines: readonly MonthlyAuthorityMoneyLine[];
+  readonly partialLineKeys: readonly string[];
   readonly contributions: readonly MonthlyMoneyContribution[];
   readonly coverage: MonthlyAuthorityMoneyCoverage;
 };
@@ -85,6 +86,7 @@ export type MonthlyAuthorityMoney = {
 const EMPTY: MonthlyAuthorityMoney = {
   totalCents: 0n,
   lines: [],
+  partialLineKeys: [],
   contributions: [],
   coverage: {
     partial: false,
@@ -524,6 +526,7 @@ export async function readMonthlyAuthorityMoney(
   `;
 
   let ambiguous = 0;
+  const partialLineKeys = new Set<string>();
   let counted = 0;
   // A consulta de itens não devolve fichas sem filhos. Mantenha o valor
   // ausente e sinalize a lacuna quando a ficha participa da competência.
@@ -592,6 +595,7 @@ export async function readMonthlyAuthorityMoney(
       if (decision === "same") continue;
       if (decision === "ambiguous") {
         ambiguous += 1;
+        partialLineKeys.add(key);
         continue;
       }
       if (settlement === undefined) {
@@ -643,6 +647,7 @@ export async function readMonthlyAuthorityMoney(
   return {
     totalCents,
     lines,
+    partialLineKeys: [...partialLineKeys].sort(),
     contributions,
     coverage: {
       partial: receipts > 0 || counterCoverage > 0 || ambiguous > 0,
