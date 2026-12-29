@@ -990,3 +990,15 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   const prototype = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
 }
+
+// Moram aqui, e não nos validadores, para quem só lê a lista (a prova da tela) não carregar o cliente do banco.
+export const LEGACY_ARCHIVE_F08B_LINKED_SOURCES: ReadonlySet<LegacyArchiveSourceTable> = new Set([
+  "patios", "patio_split", "itens_planilha_setor_split",
+]);
+
+// B-LEG-M07-08 — o arquivo fiscal antigo é leitura financeira: exige `legacy_archive:read_financial`.
+export const FINANCIAL_LEGACY_SOURCES: readonly LegacyArchiveSourceTable[] = [
+  ...M03_ARCHIVE_FINANCIAL_SOURCES,
+  "conferencia_evidencia", "webhook", "itens_planilha_setor_antiga",
+  "documentos_fiscais", "tabela_servicos", "unid_fed", ...LEGACY_ARCHIVE_F08B_LINKED_SOURCES, "pessoas",
+];
