@@ -567,7 +567,7 @@ export async function confirmRemovalArrival(session: string, callId: string): Pr
     if (response.status === 403 && error.code === "LOCATION_NOTICE_REQUIRED") return { kind: "notice_required" };
     if (response.status === 409 && error.reason === "call_cancelled") return { kind: "refused", reason: "closed" };
     if (response.status === 409 && error.reason === "call_not_dispatched") return { kind: "refused", reason: "no_truck" };
-    if (response.status !== 200 || !isObject(body.data)) return { kind: "error" };
+    if (response.status !== 200 || "error" in body || !isObject(body.data)) return { kind: "error" };
     const { callId: responseCallId, alreadyConfirmed, authorityArrival } = body.data;
     if (
       responseCallId !== callId.toLowerCase() || typeof alreadyConfirmed !== "boolean" ||

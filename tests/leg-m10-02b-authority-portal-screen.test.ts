@@ -312,3 +312,22 @@ test("J1-03 / CA-02-12 HTTP 200 fora do contrato mantém a confirmação por faz
     assert.doesNotMatch(tela.root.visible, /Chegada confirmada em/, name);
   }
 });
+
+test("J1-03 / CA-02-12 envelope de erro e sucesso no mesmo HTTP 200", async () => {
+  const tela = await abrirChamados((state) => {
+    state.confirm = {
+      status: 200,
+      data: {
+        callId: ref(2),
+        alreadyConfirmed: false,
+        authorityArrival: { confirmed: true, confirmedAt: NOW.toISOString(), canConfirm: false },
+      },
+      error: { code: "PORTAL_ERROR" },
+    };
+  });
+  await tela.abrirConfirmacao("TST2A00");
+  await tela.press("Confirmar chegada");
+  assert.ok(tela.modal(), "o envelope misto deve manter o modal aberto");
+  assert.match(tela.modal()!.visible, /Não foi possível confirmar agora/);
+  assert.doesNotMatch(tela.root.visible, /Chegada confirmada em/);
+});
