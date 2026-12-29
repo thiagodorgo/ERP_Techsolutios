@@ -52,7 +52,9 @@ function payoutParts(tenantId: string): Prisma.Sql {
 function payoutGroups(tenantId: string, only: Prisma.Sql = Prisma.empty): Prisma.Sql {
   const agreed = (column: string) => {
     const value = Prisma.raw(`part."${column}"`);
-    return Prisma.sql`CASE WHEN count(DISTINCT ${value}) = 1 THEN min(${value}) END`;
+    // count(DISTINCT) ignora NULL: uma linha sem pátio não pode herdar o pátio da outra (a dimensão só vale
+    // quando todas as linhas trazem o MESMO valor — inclusivo o caso de todas vazias, que também não promove).
+    return Prisma.sql`CASE WHEN count(${value}) = count(*) AND count(DISTINCT ${value}) = 1 THEN min(${value}) END`;
   };
   return Prisma.sql`
     SELECT part."group_key", min(part."id") AS "id", ${agreed("branch_id")} AS "branch_id", ${agreed("yard_id")} AS "yard_id",

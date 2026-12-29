@@ -45,9 +45,10 @@ async function seedOrganization() {
   const map = (source_table: string, source_key: string, target_model: string, target_id: string) => admin.legacyRecordMap.create({ data: {
     tenant_id: tenantId, source_system: SYSTEM, source_table, source_key, source_key_normalized: source_key, target_model, target_id, relation_type: "1:1", import_batch_id: batchId,
   } });
-  const record = async (source_table: string, source_key: string, payload: Record<string, string | null>, record_class: string) => {
+  const record = async (source_table: string, source_key: string, payload: Record<string, string | null>, record_class: string, branch?: string) => {
     const { id } = await admin.historicalRecord.create({ data: {
-      tenant_id: tenantId, source_system: SYSTEM, source_table, source_key, record_class, period_state: "closed", payload, payload_schema_version: "legacy@1", import_batch_id: batchId,
+      tenant_id: tenantId, source_system: SYSTEM, source_table, source_key, record_class, period_state: "closed",
+      branch_id: branch ?? null, payload, payload_schema_version: "legacy@1", import_batch_id: batchId,
     } });
     await map(source_table, source_key, "HistoricalRecord", id);
     return id;
@@ -58,10 +59,11 @@ async function seedOrganization() {
     const id = await record("conta_corrente", ccId, {
       cc_id: ccId, cc_tipo_pessoa: person, cc_status_nome: options.status ?? "Quitado", cc_docto: options.vehicle ?? null,
       cc_idtransaction: options.transaction === undefined ? "tx-1" : options.transaction,
-    }, recordClass);
+      cc_saldo: balance, cc_plataforma: "1.99", cc_empresa: "F1",
+    }, recordClass, branchId);
     if (options.money === false) return id;
     const moneyId = await record("m04fin__conta_corrente", ccId, {
-      cc_valor: "100.00", cc_saldo: balance, cc_plataforma: "1.99", cc_impostos: "14.52", cc_municipio: "5.00", cc_emissao: "2025-03-01", cc_vencto: "2025-03-05",
+      cc_valor: "100.00", cc_impostos: "14.52", cc_municipio: "5.00", cc_emissao: "2025-03-01", cc_vencto: "2025-03-05",
       cc_pagto: options.paidAt ?? "2025-03-04",
     }, recordClass);
     if (options.yardId) await admin.historicalLink.create({ data: {
@@ -77,7 +79,7 @@ async function seedOrganization() {
   const grant = (scope: { scope_type: "ORGANIZATION" } | { scope_type: "YARD"; yard_id: string }) => admin.userAccessScope.create({ data: {
     tenant_id: tenantId, user_id: userId, created_by: userId, updated_by: userId, ...scope,
   } });
-  return { tenantId, userId, actor: { tenantId, userId } as never, yard, map, line, pair, grant };
+  return { tenantId, userId, actor: { tenantId, userId } as never, yard, map, line, pair, grant, branchId };
 }
 
 const service = () => new LegacyPayoutHistoryService(new RlsPrismaLegacyPayoutHistoryRepository(role.client), new RlsUserAccessScopeRepository(role.client));
@@ -141,6 +143,22 @@ test("T-16: quem é de um pátio não vê o outro na lista, no total, no detalhe
   for (const id of [hidden, unproved]) await assert.rejects(service().get(org.actor, id), { statusCode: 404 });
 });
 
+test("T-NOTA1/NOTA3: uma linha do par sem pátio não herda o pátio da outra, e a filial vem da carga", async () => {
+  const org = await seedOrganization();
+  const yardId = await org.yard("Pátio Único");
+  // NOTA-1: mesmo cc_idtransaction, a linha do Pátio tem pátio e a da Gestora não.
+  await org.line("941", "Pátio", "62.38", { transaction: "tx-nota1", yardId });
+  await org.line("942", "Gestor", "21.11", { transaction: "tx-nota1" });
+  const reader = new RlsPrismaLegacyPayoutHistoryRepository(role.client);
+  const candidates = await reader.listCandidates(org.tenantId, {});
+  assert.equal(candidates.length, 1);
+  assert.equal(candidates[0]!.yardId, null, "sem pátio em uma linha, o grupo não herda o pátio da outra");
+  assert.equal(candidates[0]!.branchId, org.branchId, "a filial vem de cc_empresa, na linha de conta_corrente");
+  const service = new LegacyPayoutHistoryService(reader, new RlsUserAccessScopeRepository(role.client));
+  await org.grant({ scope_type: "YARD", yard_id: yardId });
+  await assert.rejects(service.get(org.actor, candidates[0]!.id), { statusCode: 404 }, "quem é do pátio não abre grupo sem pátio provado");
+});
+
 test("T-17: linha de teste não entra em total nenhum e continua visível no arquivo geral, quando pedida", async () => {
   const org = await seedOrganization();
   await org.grant({ scope_type: "ORGANIZATION" });
@@ -183,5 +201,5 @@ test("T-05/T-12 no banco: ordem, página, período, situação e linha sem trans
   assert.equal((await ids({ status: "PENDENTE" })).length, 1);
   assert.equal((await service().get(org.actor, emptyDate)).date, "2025-03-01", "sem data de quitação vale a de emissão gravada");
   const withoutMoney = await service().get(org.actor, bare);
-  assert.deepEqual([withoutMoney.date, withoutMoney.incomplete, withoutMoney.amountCents, withoutMoney.parts[0]!.balanceCents], [null, true, null, null]);
+  assert.deepEqual([withoutMoney.date, withoutMoney.incomplete, withoutMoney.amountCents, withoutMoney.parts[0]!.balanceCents], [null, true, null, 0]);
 });
