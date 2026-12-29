@@ -222,7 +222,9 @@ class ChecklistAttachmentUploadService {
         );
         if (ownsAttachment?.call(run, att) == false) break;
         final stored = _isStoredStatus(response.status);
-        if (stored || response.status == 'uploaded' || response.acceptedByLegacyServer) {
+        if (stored ||
+            response.status == 'uploaded' ||
+            response.acceptedByLegacyServer) {
           final next = att.copyWith(
             serverId: response.attachmentId,
             uploadStatus: SyncStatus.synced,

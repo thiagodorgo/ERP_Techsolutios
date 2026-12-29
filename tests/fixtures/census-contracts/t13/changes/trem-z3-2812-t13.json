@@ -248,6 +248,21 @@
       "kind": "add",
       "key": "L1\tsrc/modules/reports/report.history.repository.ts\t-.readUnconfirmedM04TitleIds\ttx\tRAW-SQL($queryRaw)\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
       "reason": "Relatórios M04-08: leitura de legacy_record_maps com tenant_id no filtro e nas junções."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/cte-reservation.repository.ts\t-.readSettledCteLedgerInTx\ttx\tRAW-SQL($queryRaw)\tprocess_charges\tPARAMETRO(tx)\t×1",
+      "reason": "CT-e M07 autorizado em 01:39 e 03:35: -.readSettledCteLedgerInTx aplica tenant_id no executor da transação em process_charges."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/fiscal-reversal.guard.ts\t-.assertFiscalRitoInTx\texecutor.fiscalCteDocument\tfiscalCteDocument.findFirst\tfiscal_cte_documents\tPARAMETRO(executor)\t×1",
+      "reason": "CT-e M07 autorizado em 01:39 e 03:35: -.assertFiscalRitoInTx aplica tenant_id no executor da transação em fiscal_cte_documents."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/fiscal-sequence.repository.ts\t-.reserveCteNumberInTx\ttx\tRAW-SQL($queryRaw)\tfiscal_sequences\tPARAMETRO(tx)\t×1",
+      "reason": "CT-e M07 autorizado em 01:39 e 03:35: -.reserveCteNumberInTx aplica tenant_id no executor da transação em fiscal_sequences."
     }
   ]
 }
