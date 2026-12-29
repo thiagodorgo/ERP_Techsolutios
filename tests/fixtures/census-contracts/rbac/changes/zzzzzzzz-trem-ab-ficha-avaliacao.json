@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-ab-ficha-avaliacao",
+  "reason": "Registra a chave de tela screen:patios:processo:ficha-avaliacao (seção Ficha de Avaliação) nos papéis que a possuem no catálogo runtime; M02-13 P-1 não a nasce bloqueada para os administradores.",
+  "decisionRef": "B-LEG-M02-13",
+  "operations": [
+    { "kind": "grant", "role": "super_admin", "permission": "screen:patios:processo:ficha-avaliacao", "after": "screen:patios:processo:nfse" },
+    { "kind": "grant", "role": "platform_admin", "permission": "screen:patios:processo:ficha-avaliacao", "after": "screen:patios:processo:nfse" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "screen:patios:processo:ficha-avaliacao", "after": "screen:patios:processo:nfse" },
+    { "kind": "grant", "role": "manager", "permission": "screen:patios:processo:ficha-avaliacao", "after": "screen:patios:processo:fotos" },
+    { "kind": "grant", "role": "operator", "permission": "screen:patios:processo:ficha-avaliacao", "after": "screen:patios:processo:fotos" },
+    { "kind": "grant", "role": "legacy_yard_operator", "permission": "screen:patios:processo:ficha-avaliacao", "after": "impound:inspect" },
+    { "kind": "grant", "role": "legacy_release_operator", "permission": "screen:patios:processo:ficha-avaliacao", "after": "impound:inspect" },
+    { "kind": "grant", "role": "legacy_yard_supervisor", "permission": "screen:patios:processo:ficha-avaliacao", "after": "impound:inspect" },
+    { "kind": "grant", "role": "legacy_unit_manager", "permission": "screen:patios:processo:ficha-avaliacao", "after": "impound:inspect" },
+    { "kind": "grant", "role": "legacy_unit_authority_manager", "permission": "screen:patios:processo:ficha-avaliacao", "after": "impound:inspect" }
+  ]
+}
