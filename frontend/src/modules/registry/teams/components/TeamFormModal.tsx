@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
+import { usePermissions } from "../../../../providers/PermissionProvider";
 import { listBranchesFromApi } from "../../branches/branches.service";
 import type { BranchItem } from "../../branches/branches.types";
 import { TEAM_STATUS_OPTIONS, isAdministrativeTeam, teamLeaderOutsideScopeLabel, teamMissingFields, validateTeam } from "../teams.adapter";
@@ -82,6 +83,8 @@ export function TeamFormModal({
   readonly allowTypeChoice?: boolean;
 }) {
   const isEdit = Boolean(team);
+  const { can } = usePermissions();
+  const canWrite = can(isEdit ? "teams:update" : "teams:create");
   const [name, setName] = useState(team?.name ?? "");
   const [type, setType] = useState<TeamTypeValue>(team && isAdministrativeTeam(team) ? "administrative" : "operational");
   const [status, setStatus] = useState(team?.status && TEAM_STATUS_OPTIONS.some((o) => o.value === team.status) ? team.status : "active");
@@ -401,7 +404,7 @@ export function TeamFormModal({
           {!isEdit ? <p style={{ ...hintStyle, gridColumn: "1 / -1" }}>Salve a equipe para adicionar membros.</p> : null}
         </div>
 
-        {isEdit && team ? (
+        {isEdit && team && !accessRefused ? (
           <section style={{ marginTop: "var(--space-16)" }}>
             <h3 style={{ fontSize: "var(--text-sm)", fontWeight: 700, marginBottom: "var(--space-8)" }}>{isDepartment ? "Membros do departamento" : "Membros da equipe"}</h3>
 
@@ -421,7 +424,7 @@ export function TeamFormModal({
                       <strong>{memberDisplayName(member)}</strong>
                       {member.roleInTeam ? <span style={hintStyle}> — {member.roleInTeam}</span> : null}
                     </span>
-                    <Button
+                    {canWrite ? <Button
                       type="button"
                       size="sm"
                       variant="ghost"
@@ -430,13 +433,13 @@ export function TeamFormModal({
                       onClick={() => void handleRemoveMember(member)}
                     >
                       <Trash2 size={14} aria-hidden /> Remover
-                    </Button>
+                    </Button> : null}
                   </li>
                 ))}
               </ul>
             )}
 
-            <div style={addMemberRowStyle}>
+            {canWrite ? <div style={addMemberRowStyle}>
               <div style={{ flex: "1 1 200px" }}>
                 <Select
                   label="Adicionar membro"
@@ -464,7 +467,7 @@ export function TeamFormModal({
               <Button type="button" variant="secondary" disabled={availableUsers.length === 0 || addingMember || !newMemberUserId} onClick={() => void handleAddMember()}>
                 <UserPlus size={16} aria-hidden /> {addingMember ? "Adicionando…" : "Adicionar"}
               </Button>
-            </div>
+            </div> : null}
             {availableUsers.length === 0 ? (
               <small style={hintStyle}>
                 {noUsersLoaded ? "Não foi possível carregar os usuários da organização." : "Todos os usuários já fazem parte da equipe."}
@@ -477,9 +480,9 @@ export function TeamFormModal({
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>
-          <Button type="submit" disabled={saving}>
+          {canWrite ? <Button type="submit" disabled={saving}>
             {saving ? "Salvando…" : isEdit ? "Salvar alterações" : "Criar equipe"}
-          </Button>
+          </Button> : null}
         </footer>
       </form>
     </Modal>
