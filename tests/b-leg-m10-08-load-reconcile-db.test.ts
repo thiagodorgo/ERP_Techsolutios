@@ -56,18 +56,18 @@ test("M10-08 08b DB: compõe carga e reconciliação M14", { skip: !url && "Exec
   assert.ok(url);
   const admin = createPrismaClient(url);
   let role: Awaited<ReturnType<typeof createEphemeralRole>> | undefined;
-  let seededTenantId: string | undefined;
+  const seededTenants: string[] = [];
   t.after(async () => {
     try {
-      if (seededTenantId) {
-        const where = { tenant_id: seededTenantId };
+      for (const tenantId of seededTenants) {
+        const where = { tenant_id: tenantId };
         await admin.legacyReconciliationResult.deleteMany({ where });
         await admin.legacyImportIssue.deleteMany({ where });
         await admin.legacyRecordMap.deleteMany({ where });
         await admin.historicalRecord.deleteMany({ where });
         await admin.legacyImportTenantLease.deleteMany({ where });
         await admin.legacyImportBatch.deleteMany({ where });
-        await admin.tenant.delete({ where: { id: seededTenantId } });
+        await admin.tenant.delete({ where: { id: tenantId } });
       }
     } finally {
       try {
@@ -82,13 +82,15 @@ test("M10-08 08b DB: compõe carga e reconciliação M14", { skip: !url && "Exec
   const tenant = await admin.tenant.create({
     data: { name: "Ensaio sintético M10", slug: `m10-ensaio-${randomUUID()}` },
   });
-  const tenantId = seededTenantId = tenant.id;
+  const tenantId = tenant.id;
+  seededTenants.push(tenantId);
   const where = { tenant_id: tenantId };
   const posture = await client.$queryRaw<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>`
     SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user
   `;
   assert.deepEqual(posture, [{ rolsuper: false, rolbypassrls: false }]);
-  const service = new LegacyImportService(new LegacyImportBatchRunner(new PrismaLegacyImportRepository(client)));
+  const importRepository = new PrismaLegacyImportRepository(client);
+  const service = new LegacyImportService(new LegacyImportBatchRunner(importRepository));
   const input = archiveInput(tenantId);
   const actor = { tenantId, userId: randomUUID(), roles: ["platform_admin"], permissions: ["platform:legacy-import:run"], explicitPermissions: true } as const;
   const read = () => withTenantRls(client, tenantId, async (tx) => ({
@@ -158,6 +160,33 @@ test("M10-08 08b DB: compõe carga e reconciliação M14", { skip: !url && "Exec
     assert.equal(replay.rows_read, first.rows_read);
     assert.equal(replay.rows_written, first.rows_written);
     assert.deepEqual(await read(), saved);
+  });
+
+  await t.test("T-B07: lote de outra organização não é visível nem pode ser retomado no escopo de A", async () => {
+    const tenantB = await admin.tenant.create({
+      data: { name: "Ensaio sintético M10 B", slug: `m10-ensaio-${randomUUID()}` },
+    });
+    seededTenants.push(tenantB.id);
+    const batchB = await loadLegacySnapshot(service, { ...actor, tenantId: tenantB.id }, archiveInput(tenantB.id), undefined);
+    assert.equal(batchB.state, "done");
+
+    const readB = () => withTenantRls(client, tenantB.id, async (tx) => ({
+      batch: await tx.legacyImportBatch.findFirstOrThrow({ where: { tenant_id: tenantB.id, id: batchB.id } }),
+      records: await tx.historicalRecord.findMany({ where: { tenant_id: tenantB.id }, orderBy: { id: "asc" } }),
+      maps: await tx.legacyRecordMap.findMany({ where: { tenant_id: tenantB.id }, orderBy: { id: "asc" } }),
+    }));
+    const beforeB = await readB();
+    assert.equal(beforeB.records.length, 2);
+    assert.ok(beforeB.maps.length > 0);
+    assert.equal((await importRepository.findBatch(tenantId, first.id))?.id, first.id);
+    assert.equal(await importRepository.findBatch(tenantId, batchB.id), null);
+
+    await assert.rejects(
+      loadLegacySnapshot(service, actor, { ...input, existingBatchId: batchB.id }, undefined),
+      /legacy_import_batch_not_found/,
+    );
+    assert.deepEqual(await read(), saved);
+    assert.deepEqual(await readB(), beforeB);
   });
 
   await t.test("T-B08: contagens, centavos, fiscal e mídia usam a reconciliação M14 persistida", async () => {
