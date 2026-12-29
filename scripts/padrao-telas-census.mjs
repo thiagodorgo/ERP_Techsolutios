@@ -10,7 +10,7 @@ const BIBLIOTECA = `${SRC}/components/`;
 export const EXTENSOES_CODIGO = [".tsx", ".ts", ".jsx", ".js"];
 const EXTENSOES_IGNORADAS = [".css", ".svg", ".png", ".json"];
 const eCodigo = (arquivo) => EXTENSOES_CODIGO.includes(path.posix.extname(arquivo));
-const COR_FUNCIONAL = /\b(?:rgba?|hsla?)\([^()]*\)/gi;
+const COR_FUNCIONAL = /\b(?:rgba?|hsla?)\((?:[^()]|\([^()]*\))*\)/gi;
 const ARQUIVOS_TOKEN = new Set(["frontend/src/styles/tokens/tokens.css", "frontend/src/styles/marca.css"]);
 export const HEX_RE = /#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b/g;
 
@@ -188,9 +188,12 @@ function tituloDeAcoes(no) {
 
 function colunaComAcao(no) {
   return no.properties.some((prop) => {
-    if (ts.isMethodDeclaration(prop)) return ["render", "cell"].includes(prop.name.getText().replace(/^['"]|['"]$/g, "")) && !!prop.body && temAcao(prop.body);
-    if (!ts.isPropertyAssignment(prop)) return false;
-    const nome = prop.name.getText().replace(/^['"]|['"]$/g, "");
+    if (!ts.isMethodDeclaration(prop) && !ts.isPropertyAssignment(prop)) return false;
+    const chave = ts.isComputedPropertyName(prop.name) ? desempacotar(prop.name.expression) : prop.name;
+    if (!chave || (!ts.isStringLiteralLike(chave) && !ts.isIdentifier(chave))) return false;
+    if (ts.isComputedPropertyName(prop.name) && !ts.isStringLiteralLike(chave)) return false;
+    const nome = chave.text;
+    if (ts.isMethodDeclaration(prop)) return ["render", "cell"].includes(nome) && !!prop.body && temAcao(prop.body);
     const valor = desempacotar(prop.initializer);
     if (["header", "title"].includes(nome)) return tituloDeAcoes(valor);
     return ["render", "cell"].includes(nome) && (ts.isArrowFunction(valor) || ts.isFunctionExpression(valor)) && temAcao(valor.body);
@@ -228,10 +231,12 @@ function analisarArquivo(arquivo, arvore, existentes = new Set()) {
       if (bindings && ts.isNamedImports(bindings)) {
         for (const entrada of bindings.elements) {
           const local = entrada.name.text;
+          if (!importacaoBiblioteca) objetosDeEstilo.add(local);
           nomes.set(local, entrada.propertyName?.text ?? local);
           componenteLocal ||= !importacaoBiblioteca && NOMES_DE_PECA.has(local);
         }
       }
+      if (clausula?.name && !importacaoBiblioteca) objetosDeEstilo.add(clausula.name.text);
       if (clausula?.name) componenteLocal ||= !importacaoBiblioteca && NOMES_DE_PECA.has(clausula.name.text);
       if (bindings && ts.isNamespaceImport(bindings)) componenteLocal ||= !importacaoBiblioteca && NOMES_DE_PECA.has(bindings.name.text);
     }

@@ -102,7 +102,7 @@ test("B-PADRAO-00: catraca de cores por VALOR — as cores só diminuem vs conge
   for (const [arquivo, valores] of entradas) {
     assert.equal(typeof valores, "object", `forma esperada { arquivo: { "#valor": count } }; ${arquivo} = ${JSON.stringify(valores)}`);
     for (const [valor, quantidade] of Object.entries(valores as Record<string, number>)) {
-      assert.match(valor, /^(?:#[0-9a-f]{6}|(?:rgba?|hsla?)\([^()\s]*\))$/, `valor não normalizado no congelado: ${arquivo} ${valor}`);
+      assert.match(valor, /^(?:#[0-9a-f]{6}|(?:rgba?|hsla?)\((?:[^()\s]|\([^()\s]*\))*\))$/, `valor não normalizado no congelado: ${arquivo} ${valor}`);
       assert.ok(Number.isInteger(quantidade) && quantidade > 0, `contagem inválida no congelado: ${arquivo} ${valor} = ${quantidade}`);
     }
   }
@@ -331,6 +331,7 @@ test("T-04 telas anteriores à sessão isentas dos códigos de dado", () => {
 });
 
 test("T-05 cor em rgb, rgba e hsl entra no censo por valor", () => {
+  assert.deepEqual(valoresCor("rgb(var(--r), 2, 3)"), { "rgb(var(--r),2,3)": 1 });
   assert.deepEqual(valoresCor("RGB(1, 2, 3) rgba(0, 0, 0, .5) hsl(1, 2%, 3%) HSLA(1, 2%, 3%, .5)"), {
     "rgb(1,2,3)": 1, "rgba(0,0,0,.5)": 1, "hsl(1,2%,3%)": 1, "hsla(1,2%,3%,.5)": 1,
   });
@@ -397,6 +398,7 @@ test("T-10 componente-local: seta, memo, forwardRef e apelido de importação re
 });
 
 test("T-11 estilo-local: constante de estilo usada em style conta; cresce reprova; tela nova reprova", () => {
+  assert.ok(avaliarTela(["import { card as caixa } from './estilos'; <div style={caixa}/>;"]).includes("estilo-local"));
   for (const atributo of ["style={card}", "style={{ ...card }}"]) {
     assert.ok(avaliarTela([`const card = { padding: 1 } as const; <div ${atributo}/>;`]).includes("estilo-local"), atributo);
   }
@@ -411,6 +413,8 @@ test("T-11 estilo-local: constante de estilo usada em style conta; cresce reprov
 test("T-12 acoes-na-linha: botão em render reprova com qualquer chave, ordem e aspas", () => {
   for (const amostra of [
     "const c = { render: () => <button/>, key: 'x' };",
+    "const c = { ['render']: () => <button/>, key: 'x' };",
+    "const c = { ['cell']() { return <button/>; }, key: 'x' };",
     "const c = { render: () => <Link to='/x'/>, key: 'x' }; const lista = [{ ...c }];",
     "function colunas() { return [{ render: () => <Chip onClick={abrir}/>, key: 'x' }]; }",
     colunaComBotao,
