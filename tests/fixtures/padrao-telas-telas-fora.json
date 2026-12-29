@@ -115,9 +115,6 @@
     "/cadastros/filiais": [
       "estilo-local"
     ],
-    "/cadastros/financeiras": [
-      "estilo-local"
-    ],
     "/cadastros/credenciais-autoridade": [
       "estado-antigo",
       "estilo-local"
@@ -441,7 +438,6 @@
     "/cadastros/tabelas-valores": 9,
     "/cadastros/tarifas": 10,
     "/cadastros/filiais": 15,
-    "/cadastros/financeiras": 1,
     "/cadastros/credenciais-autoridade": 3,
     "/cadastros/fornecedores": 7,
     "/cadastros/tags": 9,

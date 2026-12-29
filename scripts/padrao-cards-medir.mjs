@@ -19,6 +19,7 @@ const PLAT = { plataforma: true };
 
 // fatia, nome, rota; `lista: false` = tela sem lista com detalhe; `cartoes: false` = tela sem linha de cartões.
 export const ROTAS = [
+  ["0B", "financeiras", "/cadastros/financeiras"],
   ["1A", "clientes", "/cadastros/clientes"],
   ["1A", "fornecedores", "/cadastros/fornecedores"],
   ["1A", "tags", "/cadastros/tags"],
@@ -104,6 +105,7 @@ function montarApi() {
   const desp = dubles("cltelaconsoledesp.smoke.test.tsx");
   const an = dubles("cltelaacessosnotif.smoke.test.tsx");
   const plat = dubles("cltelaplataforma.smoke.test.tsx");
+  const cad = dubles("cltelacadequipes.smoke.test.tsx");
   const org = dubles("helpers/plat-org.fixture.ts");
   const lista = (items) => ({ items, pagination: { limit: 100, offset: 0, total: items.length } });
   const data = (valor) => ({ data: valor });
@@ -138,6 +140,7 @@ function montarApi() {
   return (nome, caminho) => {
     const [, recurso, id] = caminho.split("/");
     switch (recurso) {
+      case "financial-institutions": return lista(cad.financeiras);
       case "customers": return data(id ? um(a.CUSTOMERS, id) : lista(a.CUSTOMERS));
       case "suppliers": return data(id ? um(a.SUPPLIERS, id) : lista(a.SUPPLIERS));
       case "tags": return { data: ab.TAGS, pagination: lista(ab.TAGS).pagination };
