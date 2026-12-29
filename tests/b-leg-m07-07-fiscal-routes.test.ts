@@ -96,6 +96,21 @@ test("T-P2-A as três rotas estão ligadas à tela fiscal", () => {
   }
 });
 
+test("Registro fiscal: a classificação de pátio distingue consultas de exportação", async () => {
+  const { classifyYardArea } = await import("../src/modules/navigation/yard-areas.js");
+  const root = "/api/v1/fiscal/documents";
+  for (const path of [`${root}/daily-summary`, `${root}/${documentId}/print`, `${root}/report`]) {
+    const entry = classifyYardArea("GET", path);
+    assert.equal(entry.area, "notas-fiscais", path);
+    assert.equal(entry.class, "SEPARA", path);
+    assert.equal(entry.evidence, "tests/b-leg-m07-07-fiscal-routes-db.test.ts", path);
+    const permissions = path.endsWith("/report")
+      ? ["fiscal_documents:read", "reports:read", "reports:money:read", "reports:export"]
+      : ["fiscal_documents:read"];
+    assert.deepEqual(entry.reach, permissions, path);
+  }
+});
+
 test("T-07 rotas exigem tela e relatório também exige exportação", async () => {
   const express = (await import("express")).default;
   const { createFiscalRouter } = await import("../src/modules/fiscal/fiscal.routes.js");
