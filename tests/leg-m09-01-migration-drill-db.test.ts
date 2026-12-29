@@ -328,6 +328,13 @@ if (!connectionString) {
     assert.ok(resolved.resolved_at);
     assert.equal(await db.auditLog.count({ where: { tenant_id: t, action: "legacy_import.issue.decided", entity_id: hold.id } }), 1);
     assert.equal((await db.workOrder.findFirstOrThrow({ where: { tenant_id: t, code: "LEG-CHM-1" } })).id, call.id);
+
+    const currentYard = await db.yard.create({ data: { tenant_id: t, name: `Pátio corrigido ${suffix}`, address: "Endereço sintético" } });
+    const uop = await db.authorityUnit.findFirstOrThrow({ where: { tenant_id: t, kind: "UOP" } });
+    await db.authorityUnit.update({ where: { id: uop.id }, data: { default_yard_id: currentYard.id, updated_by: user.id } });
+    await repository.projectM09Foundation!(t, { ...input, actorUserId: user.id });
+    const rebuilt = await db.authorityUnit.findUniqueOrThrow({ where: { id: uop.id } });
+    assert.equal(rebuilt.default_yard_id, currentYard.id);
   });
 
   test("B-LEG-M09-01 D6: projeção persiste e repara a filial de reboque e motorista sem cruzar organização", async () => {

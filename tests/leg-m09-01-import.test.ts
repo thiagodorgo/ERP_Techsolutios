@@ -505,6 +505,23 @@ test("E13 pátio resolvido mas INATIVO manda a UOP à conferência; pátio ativo
   assert.equal(result2.units, 3);
 });
 
+test("M09 preserva o pátio ativo corrigido em UOP quando o legado ainda indica o anterior", async () => {
+  const target = new MemoryTarget();
+  const input = baseInput(target);
+  target.seedMap("uop", "5", "AuthorityUnit", "uop-existente");
+  target.units.set("uop-existente", { id: "uop-existente", name: "UOP Sintetica" });
+  target.unitYards.set("uop-existente", { id: "yard-atual", active: true });
+  target.yardActives.set("yard-atual", true);
+
+  await applyLegacyM09Foundation(input);
+  assert.deepEqual(target.unitYards.get("uop-existente"), { id: "yard-atual", active: true });
+
+  target.yardActives.set("yard-4", false);
+  const replay = await applyLegacyM09Foundation(input);
+  assert.equal(replay.units, 3);
+  assert.ok(![...target.issues.values()].some((issue) => issue.sourceTable === "uop"));
+});
+
 test("E14 credencial de unidade SEM pátio ativo fica em espera; com pátio ativo nasce (SUSPENDED)", async () => {
   // A autoridade resolve à delegacia pré-existente; só o vínculo de pátio da unidade muda.
   const target = new MemoryTarget();
@@ -590,6 +607,18 @@ test("M09 encerra a pendência de pátio ao criar a OS na recarga", async () => 
   await applyLegacyM09Foundation(input);
   assert.equal(await target.resolveMap("atendimento", String(original.at_id), "WorkOrder"), workOrderId);
   assert.equal(target.workOrders.size, 1);
+});
+
+test("M09 deixa chamado antigo sem autoridade no acervo e na espera", async () => {
+  const target = new MemoryTarget();
+  const input = baseInput(target);
+  const call = { ...input.atendimentoRows[0]!, at_autoridade: null };
+  const result = await applyLegacyM09Foundation({ ...input, atendimentoRows: [call] });
+
+  assert.equal(result.removalCalls, 0);
+  assert.equal(result.callsHeldWithoutYard, 1);
+  assert.equal(await target.resolveMap("atendimento", String(call.at_id), "WorkOrder"), null);
+  assert.ok(target.archived.has(`atendimento|${call.at_id}`));
 });
 
 test("chamado encerrado em pátio ativo permanece somente no acervo no replay", async () => {

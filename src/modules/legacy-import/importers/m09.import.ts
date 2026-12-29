@@ -284,12 +284,12 @@ export async function applyLegacyM09Foundation(input: ApplyLegacyM09FoundationIn
           continue;
         }
       }
-      // B-ORGAO-NASCE-COM-PATIO — unidade só nasce com pátio ATIVO da organização. Sem pátio no
-      // sistema antigo (setor/delegacia) ou pátio não resolvido/inativo: vai para a conferência e
-      // NÃO nasce. Reimport de unidade JÁ existente não apaga o pátio posto por pessoa (segue com
-      // defaultYardId nulo e o ensureAuthorityUnit preserva o default_yard_id atual).
+      // Unidade nova exige pátio ativo. Na recarga, o pátio ativo já vinculado à unidade
+      // prevalece, inclusive para UOP com outra indicação no legado.
+      const existingUnitId = await input.target.resolveMap(unit.sourceTable, unit.sourceKey, "AuthorityUnit");
+      const currentYard = existingUnitId ? await input.target.resolveUnitYard(existingUnitId) : null;
       let defaultYardId: string | null = null;
-      if (unit.yardSourceKey) {
+      if (!currentYard?.active && unit.yardSourceKey) {
         const yardId = await input.target.resolveYardId(unit.yardSourceKey);
         if (!yardId) {
           await hold(unit.sourceTable, unit.sourceKey, "Pátio padrão não resolvido por id.", "ORPHAN_PARENT");
@@ -300,7 +300,7 @@ export async function applyLegacyM09Foundation(input: ApplyLegacyM09FoundationIn
           continue;
         }
         defaultYardId = yardId;
-      } else if (!(await input.target.resolveMap(unit.sourceTable, unit.sourceKey, "AuthorityUnit"))) {
+      } else if (!existingUnitId) {
         await hold(unit.sourceTable, unit.sourceKey, "Unidade sem pátio no sistema antigo.", "ORPHAN_PARENT");
         continue;
       }
