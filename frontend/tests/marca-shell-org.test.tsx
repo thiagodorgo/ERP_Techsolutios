@@ -69,7 +69,7 @@ function seed({ roles, permissions = BASE_PERMISSIONS, name = "Usuário Exemplo"
     const user = { ...mockSession.user, roles, permissions: [...permissions] } as Record<string, unknown>;
     if (name === null) delete user.name;
     else user.name = name;
-    setStoredAuthSession({ ...mockSession, user: user as typeof mockSession.user });
+    setStoredAuthSession({ ...mockSession, tenant: { id: "org-exemplo", name: "Organização Exemplo" }, user: user as typeof mockSession.user });
   }
   if (withContext) {
     dom.storage.set(
@@ -152,7 +152,8 @@ const MENU_PROFILES: ReadonlyArray<readonly [string, string[]]> = [
   ["support", ["Supervisor"]],
 ];
 
-test("T-S2 para cada um dos 6 perfis, o nav desenha os grupos e as rotas de buildSidebarNav, na mesma ordem", async () => {
+test("T-S2 para cada um dos 6 perfis, o nav desenha os grupos e as rotas de buildSidebarNav, na mesma ordem", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => Response.json({ data: [] }));
   const hidden = nav.computeHiddenNavPaths(adaptBackendNavigationMenu(getMockNavigationMenu(undefined)), [], BASE_PERMISSIONS);
   for (const [kind, roles] of MENU_PROFILES) {
     assert.equal(nav.roleKindFor(roles), kind);
@@ -168,7 +169,8 @@ test("T-S2 para cada um dos 6 perfis, o nav desenha os grupos e as rotas de buil
   }
 });
 
-test("T-S3 um e só um item com aria-current='page', também no mapa (sem título visível) e em Aprovações", async () => {
+test("T-S3 um e só um item com aria-current='page', também no mapa (sem título visível) e em Aprovações", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => Response.json({ data: [] }));
   const cases: ReadonlyArray<readonly [string, string]> = [
     ["/dashboard", "Dashboard"],
     ["/operations/map", "Mapa Operacional"],
@@ -399,6 +401,8 @@ test("M10-05 troca de pessoa limpa os contadores do shell e descarta respostas a
 
 test("T-11 troca de organização limpa os contadores do shell e descarta respostas anteriores", () =>
   checkCountersAfterContextChange(() => {
+    const session = JSON.parse(dom.storage.get(authSessionStorageKey)! as string) as typeof mockSession;
+    setStoredAuthSession({ ...session, tenant: { id: "org-destino", name: "B" }, accessToken: "sessao-de-teste-b" });
     const previous = JSON.parse(dom.storage.get(CONTEXT_KEY)!);
     const next = JSON.stringify({ ...previous, tenantId: "org-destino" });
     dom.storage.set(CONTEXT_KEY, next);
@@ -415,7 +419,6 @@ test("T-11 troca de organização: Cheques some no carregamento e permanece ocul
   });
   seed({ roles: ["Financeiro"], permissions: ["dashboard:view", "cheques:read"] });
   const session = JSON.parse(dom.storage.get(authSessionStorageKey)! as string) as typeof mockSession;
-  setStoredAuthSession({ ...session, tenant: { id: "org-exemplo", name: "A" } });
 
   const requests: string[] = [];
   let completeMenu!: (response: Response) => void;
