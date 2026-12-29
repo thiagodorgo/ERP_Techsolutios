@@ -70,7 +70,7 @@ if (!url) {
     await admin.notification.deleteMany({ where });
     await admin.userAccessScope.deleteMany({ where });
     await admin.userRoleAssignment.deleteMany({ where });
-    await admin.role.deleteMany({ where });
+    await admin.role.deleteMany({ where: { tenant_id: where.tenant_id } });
     await admin.auditLog.deleteMany({ where });
     await admin.user.deleteMany({ where });
     await admin.yard.deleteMany({ where });
