@@ -16,6 +16,7 @@ import type {
   AddLotsSummary,
   AppraisalInput,
   AuctionApiContext,
+  AuctionClassification,
   AuctionEventDetail,
   AuctionEventFilters,
   AuctionEventListItem,
@@ -509,9 +510,11 @@ export async function listEligibleVehicles(context: AuctionApiContext, eventId: 
 }
 
 // POST /auction-events/:id/lots (auction:manage) — tudo ou nada.
-export async function addAuctionLots(context: AuctionApiContext, eventId: string, processIds: readonly string[]): Promise<AddLotsSummary> {
+export async function addAuctionLots(
+  context: AuctionApiContext, eventId: string, processIds: readonly string[], classification: AuctionClassification,
+): Promise<AddLotsSummary> {
   try {
-    const response = (await apiRequest<unknown>(`/auction-events/${encodeURIComponent(eventId)}/lots`, { ...context, method: "POST", body: { process_ids: processIds } })) as { created_count?: unknown; skipped_count?: unknown } | null;
+    const response = (await apiRequest<unknown>(`/auction-events/${encodeURIComponent(eventId)}/lots`, { ...context, method: "POST", body: { process_ids: processIds, classification } })) as { created_count?: unknown; skipped_count?: unknown } | null;
     return { created: Number(response?.created_count ?? 0), skipped: Number(response?.skipped_count ?? 0) };
   } catch (error) {
     rethrow(error);
