@@ -216,6 +216,9 @@ export class AuthorityPortalController {
       requestId: typeof request.params.id === "string" ? request.params.id : "",
     });
     if (result.kind === "ok") return { status: 200, body: { data: toAuthorityRemovalTrackingDto(result.value) } };
+    if (result.kind === "status_only") {
+      return { status: 200, body: { data: { status: result.status, terminal: result.terminal } } };
+    }
     if (result.kind === "under_review") return { status: 200, body: { data: toAuthorityRemovalUnderReviewDto() } };
     if (result.kind === "session_invalid") return { status: 401, body: SESSION_INVALID_BODY };
     return { status: 404, body: { error: { code: "NOT_FOUND", message: "Recurso não encontrado." } } };

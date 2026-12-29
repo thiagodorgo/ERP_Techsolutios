@@ -140,10 +140,12 @@ if (!connectionString) {
         );
       };
       const serve = async (deploymentTenantId: string) => {
+        const repository = new trackingRepo.PrismaAuthorityRemovalTrackingRepository(role);
         const service = new trackingSvc.AuthorityRemovalTrackingService({
           tenantId: deploymentTenantId,
           sessionSecret: secret,
-          repository: new trackingRepo.PrismaAuthorityRemovalTrackingRepository(role),
+          repository,
+          canShowTracking: (tenantId, at) => repository.canShowTracking(tenantId, at),
         });
         const app = express.default();
         app.use(
@@ -194,6 +196,43 @@ if (!connectionString) {
       const serverA = await serve(a.tenantId);
       const serverB = await serve(b.tenantId);
       const repository = new trackingRepo.PrismaAuthorityRemovalTrackingRepository(role);
+
+      await t.test("T-J5-06 · só contrato vigente libera o mapa no portal", async () => {
+        const statusOnly = { status: "accepted", terminal: false };
+        assert.deepEqual((await get(serverA, rA2.request, cA2)).data, statusOnly);
+        await admin.tenant.update({
+          where: { id: a.tenantId },
+          data: { modules: ["vehicles", "telemetry"] },
+        });
+        assert.ok((await get(serverA, rA2.request, cA2)).data.position);
+
+        const basePlan = await admin.subscriptionPlan.findUniqueOrThrow({ where: { code: "starter" } });
+        const trackingPlan = await admin.subscriptionPlan.findUniqueOrThrow({ where: { code: "tracking_basic" } });
+        const validFrom = new Date("2026-01-01T00:00:00Z");
+        const subscription = await admin.tenantSubscription.create({
+          data: { tenant_id: a.tenantId, plan_id: basePlan.id, valid_from: validFrom },
+        });
+        assert.deepEqual((await get(serverA, rA2.request, cA2)).data, statusOnly);
+        await admin.tenantSubscriptionAddon.create({
+          data: {
+            tenant_id: a.tenantId,
+            subscription_id: subscription.id,
+            plan_id: trackingPlan.id,
+            valid_from: validFrom,
+            valid_to: new Date("2026-02-01T00:00:00Z"),
+          },
+        });
+        assert.deepEqual((await get(serverA, rA2.request, cA2)).data, statusOnly);
+        await admin.tenantSubscriptionAddon.create({
+          data: {
+            tenant_id: a.tenantId,
+            subscription_id: subscription.id,
+            plan_id: trackingPlan.id,
+            valid_from: new Date("2026-02-01T00:00:00Z"),
+          },
+        });
+        assert.ok((await get(serverA, rA2.request, cA2)).data.position);
+      });
 
       await t.test("positivo · cA2 acompanha rA2 em andamento com a posição do próprio serviço", async () => {
         const own = await get(serverA, rA2.request, cA2);
@@ -248,6 +287,8 @@ if (!connectionString) {
       for (const server of servers) server.close();
       if (tenants.length > 0) {
         for (const table of [
+          "tenant_subscription_addons",
+          "tenant_subscriptions",
           "vehicle_telemetry_events",
           "traccar_ingress_receipts",
           "field_operator_locations",

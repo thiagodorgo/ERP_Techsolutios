@@ -47,6 +47,7 @@ test("T-J5-04 · projeção calcula linha reta e marca posição antiga sem inve
     tenantId: randomUUID(),
     sessionSecret: secret,
     repository,
+    canShowTracking: async () => true,
     now: () => Date.parse("2026-12-20T00:00:00.000Z"),
   });
   const token = await signAuthoritySession({ credentialId }, { secret });
@@ -91,11 +92,48 @@ test("T-J5-06 · sessão usa somente a credencial assinada e alheio recebe não 
       return undefined;
     },
   };
-  const service = new AuthorityRemovalTrackingService({ tenantId: randomUUID(), sessionSecret: secret, repository });
+  const service = new AuthorityRemovalTrackingService({
+    tenantId: randomUUID(),
+    sessionSecret: secret,
+    repository,
+    canShowTracking: async () => false,
+  });
   const token = await signAuthoritySession({ credentialId: ownCredentialId }, { secret });
   assert.deepEqual(
     await service.getRemovalTracking({ authorization: `Bearer ${token}`, requestId }),
     { kind: "not_found" },
   );
   assert.deepEqual(await service.getRemovalTracking({ requestId }), { kind: "session_invalid" });
+});
+
+test("T-J5-06 · portal sem rastreamento contratado recebe somente a situação", async () => {
+  const credentialId = randomUUID();
+  const tenantId = randomUUID();
+  const requestId = randomUUID();
+  const secret = "b-j5-status-only-test-session";
+  const repository: AuthorityRemovalTrackingRepository = {
+    async findOwnTracking() {
+      return {
+        status: "on_route",
+        yardArrived: false,
+        driverLabel: "Equipe de campo",
+        towVehicleLabel: "TOW1A23",
+        latitude: -23.5,
+        longitude: -46.6,
+        capturedAt: new Date(),
+        yardLabel: "Pátio",
+        yardLatitude: -23.4,
+        yardLongitude: -46.5,
+      };
+    },
+  };
+  const service = new AuthorityRemovalTrackingService({
+    tenantId,
+    sessionSecret: secret,
+    repository,
+    canShowTracking: async () => false,
+  });
+  const token = await signAuthoritySession({ credentialId }, { secret });
+  const result = await service.getRemovalTracking({ authorization: "Bearer " + token, requestId });
+  assert.deepEqual(result, { kind: "status_only", status: "on_route", terminal: false });
 });
