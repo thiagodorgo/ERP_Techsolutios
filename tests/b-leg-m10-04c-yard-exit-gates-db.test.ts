@@ -314,7 +314,7 @@ if (!connectionString) {
     const started = await ok(call(actor, "GET", release));
 
     // 1. VISTORIA — sem vistoria, aberta, assinada sem ciência: o veículo não sai em nenhum dos três estados.
-    await trava("IMPOUND_GUARD_FAILED", "release_requirement_unmet");
+    await trava("RELEASE_GUARD_FAILED", "yard_exit_inspection_pending");
     assert.equal((await comparison()).exitProofStatus, "missing_exit");
 
     const entry = await ok(call(actor, "POST", `impound-processes/${processId}/checklist-runs`, { phase: "entry" }));
@@ -370,7 +370,7 @@ if (!connectionString) {
       assert.equal(event.actorId, writer.userId);
       assert.deepEqual(event.payload, { runId: run.id, templateId: afterWrite.run.template_id, status: afterWrite.run.status, ...reference });
     };
-    await trava("IMPOUND_GUARD_FAILED", "release_requirement_unmet");
+    await trava("RELEASE_GUARD_FAILED", "yard_exit_inspection_pending");
     const observation = "Avaria na lateral";
     await refused(call(actor, "POST", `${runRoute}/complete`, {}), 422, "DIVERGENCE_OBSERVATION_REQUIRED", "divergence_observation_required");
     await refused(call(actor, "POST", `${runRoute}/complete`, { observation }), 422, "YARD_EXIT_RECIPIENT_SIGNATURE_REQUIRED", "yard_exit_recipient_signature_required");
@@ -413,13 +413,13 @@ if (!connectionString) {
     assert.deepEqual(evidence!.metadata, { divergence: true });
     assert.equal(pending.attachments.find((item: Json) => item.id === evidence!.id)?.runId, run.id);
     assertWriteEvent(beforeDivergence, afterDivergence, "checklist_run.divergence_reported", { attachmentId: evidence!.id });
-    await trava("IMPOUND_GUARD_FAILED", "release_requirement_unmet");
+    await trava("RELEASE_GUARD_FAILED", "yard_exit_inspection_pending");
     const pendingProof = await comparison();
     assert.equal(pendingProof.exitProofStatus, "not_final", "sem a ciência a vistoria não é final");
     assert.deepEqual(pendingProof.differences, [{ componentKey: "estado", label: "Estado", entryValue: "S", exitValue: "N" }]);
 
     await assertYardScope(own, run.id, attachment.id, stamp, divergence, writeEffects);
-    await trava("IMPOUND_GUARD_FAILED", "release_requirement_unmet");
+    await trava("RELEASE_GUARD_FAILED", "yard_exit_inspection_pending");
 
     await refusedWrite("divergence", divergence, 409, "CHECKLIST_RUN_LOCKED", "checklist_run_locked");
     await refusedWrite("acknowledgement", { message: "Ciente", metadata: stamp }, 422, "DIVERGENCE_OBSERVATION_REQUIRED", "divergence_observation_required");

@@ -1,3 +1,4 @@
+import type { YardExitProofStatus } from "../checklists/yard-exit-proof.js";
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
 import type { CanonicalValue, ImpoundStatus } from "../impound/impound.types.js";
 import type { Party } from "../parties/party.types.js";
@@ -195,7 +196,7 @@ export type YardExitProofPort = (
   tenantId: string,
   processId: string,
   release: YardExitProofReleaseRef,
-) => Promise<boolean>;
+) => Promise<YardExitProofStatus>;
 
 export type ReleaseTermReaders = {
   readonly accessScopes: UserAccessScopeReader;

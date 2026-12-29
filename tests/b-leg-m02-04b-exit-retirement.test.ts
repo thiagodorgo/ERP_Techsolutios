@@ -764,7 +764,7 @@ async function bindRecipientParty(scenario: ReleaseScenario, recipientPartyId: s
 async function assertSameVerdict(
   scenario: ReleaseScenario,
   h: ExitHarness,
-  expected: { readonly satisfied: boolean; readonly exitProofStatus: string },
+  expected: { readonly satisfied: boolean; readonly exitProofStatus: string; readonly reason?: string },
 ): Promise<void> {
   const view = await scenario.release.get(scenario.who, scenario.processId);
   const check = view.checks.find((item) => item.code === "YARD_EXIT_INSPECTION");
@@ -774,13 +774,12 @@ async function assertSameVerdict(
   if (expected.satisfied) return; // o 200 do consume é medido à parte (exige quitação e autorização)
   await assert.rejects(
     () => scenario.release.consume(scenario.who, scenario.processId),
-    (error: unknown) => (error as { statusCode?: number; reason?: string })?.statusCode === 409
-      && (error as { reason?: string }).reason === "release_requirement_unmet",
+    { statusCode: 409, reason: expected.reason ?? "yard_exit_inspection_pending" },
     `consume recusa no estado ${expected.exitProofStatus}`,
   );
 }
 
-test("T-16 GET da liberação comparação e consume dão o mesmo veredito", async () => {
+test("T-16 GET da liberação comparação e consume dão o mesmo veredito", async (t) => {
   // ── estado: sem saída ──
   const scenario = await createReleaseScenario();
   const bound = await bindRecipientParty(scenario, randomUUID());
@@ -823,6 +822,32 @@ test("T-16 GET da liberação comparação e consume dão o mesmo veredito", asy
   assert.equal(view.checks.find((item) => item.code === "YARD_EXIT_INSPECTION")?.satisfied, true, "GET derivado satisfeito");
   const comparison = await h.yard.getYardChecklistComparison(h.actor, scenario.processId);
   assert.equal(comparison.exitProofStatus, "satisfied", "comparação satisfeita");
+  const checks = getMemoryChecklistRepositoryForTests();
+  const findCurrentExit = checks.getCurrentYardExitRun.bind(checks);
+  const staleExit = t.mock.method(checks, "getCurrentYardExitRun", async (input) => {
+    const details = await findCurrentExit(input);
+    assert.ok(details);
+    return {
+      ...details,
+      run: { ...details.run, startedAt: new Date(scenario.releaseCreatedAt.getTime() - 1) },
+    };
+  });
+  try {
+    const staleView = await scenario.release.get(scenario.who, scenario.processId);
+    assert.equal(staleView.checks.find((check) => check.code === "YARD_EXIT_INSPECTION")?.satisfied, false);
+    await assert.rejects(
+      () => scenario.release.consume(scenario.who, scenario.processId),
+      (error: unknown) => {
+        const failure = error as { statusCode?: number; reason?: string };
+        assert.deepEqual([failure.statusCode, failure.reason], [409, "yard_exit_not_bound_to_release"]);
+        return true;
+      },
+    );
+    assert.equal((await getMemoryImpoundRepositoryForTests().findProcessById(scenario.tenantId, scenario.processId))?.status, "RELEASE_IN_PROGRESS");
+  } finally {
+    staleExit.mock.restore();
+  }
+
   await quitFull(scenario.charge, scenario.tenantId, scenario.processId, scenario.who);
   await scenario.release.approve(scenario.who, scenario.processId, {
     authority_reference: "OFICIO-2026-0402",
@@ -850,7 +875,23 @@ test("T-16 GET da liberação comparação e consume dão o mesmo veredito", asy
     recipientName: "Quem Retira",
     recipientVersion: notBoundRelease.recipientVersion ?? 0,
   });
-  await assertSameVerdict(notBoundScenario, notBoundHarness, { satisfied: false, exitProofStatus: "not_bound_to_release" });
+  const earlierRun = t.mock.method(checks, "getCurrentYardExitRun", async (input) => {
+    const details = await findCurrentExit(input);
+    assert.ok(details);
+    return {
+      ...details,
+      run: { ...details.run, startedAt: new Date(notBoundScenario.releaseCreatedAt.getTime() - 1) },
+    };
+  });
+  try {
+    await assertSameVerdict(notBoundScenario, notBoundHarness, {
+      satisfied: false,
+      exitProofStatus: "not_bound_to_release",
+      reason: "yard_exit_not_bound_to_release",
+    });
+  } finally {
+    earlierRun.mock.restore();
+  }
 
   // ── estado: sem assinatura (divergência registrada e ciência sem a resposta responsible) ──
   const unsignedScenario = await createReleaseScenario();
@@ -878,7 +919,7 @@ test("T-16 GET da liberação comparação e consume dão o mesmo veredito", asy
     observation: "Confirmo",
     metadata: { recipientPartyId: unsignedParty, recipientVersion: unsignedRelease.recipientVersion ?? 0 },
   });
-  await assertSameVerdict(unsignedScenario, unsigned, { satisfied: false, exitProofStatus: "recipient_signature_pending" });
+  await assertSameVerdict(unsignedScenario, unsigned, { satisfied: false, exitProofStatus: "recipient_signature_pending", reason: "yard_exit_recipient_signature_pending" });
 
   // ── estado: retirante trocado depois da ciência (E2.10, A-17) ──
   const swappedScenario = await createReleaseScenario();
@@ -914,7 +955,7 @@ test("T-16 GET da liberação comparação e consume dão o mesmo veredito", asy
     recipientName: "Outra Pessoa",
     recipientVersion: swappedReleaseB.recipientVersion ?? 0,
   });
-  await assertSameVerdict(swappedScenario, swapped, { satisfied: false, exitProofStatus: "signature_recipient_changed" });
+  await assertSameVerdict(swappedScenario, swapped, { satisfied: false, exitProofStatus: "signature_recipient_changed", reason: "yard_exit_signature_recipient_changed" });
 
   // ── estado: ciência de outro retirante (a assinatura é atual; a ciência não é de quem retira) ──
   const mismatchScenario = await createReleaseScenario();
@@ -941,7 +982,7 @@ test("T-16 GET da liberação comparação e consume dão o mesmo veredito", asy
     metadata: { recipientPartyId: randomUUID(), recipientVersion: mismatchRelease.recipientVersion ?? 0 },
   });
   await mismatchRepo.completeRun(mismatch.actor.tenantId, mismatch.exitRunId, mismatch.actor.userId, "completed", { meterCompletion: false });
-  await assertSameVerdict(mismatchScenario, mismatch, { satisfied: false, exitProofStatus: "recipient_mismatch" });
+  await assertSameVerdict(mismatchScenario, mismatch, { satisfied: false, exitProofStatus: "recipient_mismatch", reason: "yard_exit_acknowledgement_pending" });
 
   // ── estado: recusa incompleta (sem motivo/testemunhas válidas) ──
   const refusalScenario = await createReleaseScenario();
@@ -972,5 +1013,5 @@ test("T-16 GET da liberação comparação e consume dão o mesmo veredito", asy
     metadata: { recipientPartyId: refusalParty, recipientVersion: refusalRelease.recipientVersion ?? 0, refused: true, refusalReason: " ", witnesses: [] },
   });
   await checklistRepo.completeRun(refusal.actor.tenantId, refusal.exitRunId, refusal.actor.userId, "completed_with_divergence", { meterCompletion: false });
-  await assertSameVerdict(refusalScenario, refusal, { satisfied: false, exitProofStatus: "refusal_incomplete" });
+  await assertSameVerdict(refusalScenario, refusal, { satisfied: false, exitProofStatus: "refusal_incomplete", reason: "yard_exit_refusal_incomplete" });
 });
