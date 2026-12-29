@@ -1,4 +1,4 @@
-import { AlertTriangle, Lock, RefreshCw, type LucideIcon } from "lucide-react";
+import { AlertTriangle, Lock, RefreshCw, Scale, type LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 
@@ -13,6 +13,7 @@ import { useBillingOps, type DetailReading } from "../useBillingOps";
 import { useBillingOpsActions } from "../useBillingOpsActions";
 import { BillingOpsDialogs, type DialogAction } from "../components/BillingOpsDialogs";
 import { ProviderPanel } from "../components/ProviderPanel";
+import { ReconciliationsDialog } from "../components/ReconciliationsDialog";
 import { BillingOpsViewA } from "../views/BillingOpsViewA";
 import { BillingOpsViewB } from "../views/BillingOpsViewB";
 import { BillingOpsViewC } from "../views/BillingOpsViewC";
@@ -136,6 +137,7 @@ function BillingOpsContent() {
   });
   const [serverOff, setServerOff] = useState<boolean | null>(null);
   const [dialog, setDialog] = useState<DialogAction | null>(null);
+  const [reconciling, setReconciling] = useState(false);
   const reading = useBillingOps(access);
   const actions = useBillingOpsActions(access);
   const model = useMemo(() => buildBillingOpsView({ data: reading.data, month, ui, today, currentMonth, serverOff }), [reading.data, month, ui, today, currentMonth, serverOff]);
@@ -185,6 +187,17 @@ function BillingOpsContent() {
   const dialogKey = dialog ? `${dialog.kind}:${"row" in dialog ? dialog.row.key : dialog.provider.provider}` : "nenhuma";
   return (
     <>
+      {access.read ? (
+        <div className="cobranca-atalhos">
+          <button type="button" className="pat-btn" onClick={() => setReconciling(true)}>
+            <Scale size={14} aria-hidden="true" />
+            Conferência de tarifas
+          </button>
+        </div>
+      ) : null}
+      {reconciling ? (
+        <ReconciliationsDialog canDecide={access.settle} canReadOrganizations={access.readTenants} onClose={() => setReconciling(false)} />
+      ) : null}
       <PlatformBillingOpsScreen data={reading.data} model={model} access={access} appearance={appearance} details={details} channelPanel={channelPanel} handlers={handlers} />
       <BillingOpsDialogs
         key={dialogKey}

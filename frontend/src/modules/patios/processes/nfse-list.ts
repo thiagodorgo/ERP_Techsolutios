@@ -103,6 +103,7 @@ export type ManualNote = {
   readonly documentNumber: string;
   readonly issueDate: string;
   readonly voided: boolean;
+  readonly justification: string;
 };
 
 export function adaptManualNotes(response: unknown): readonly ManualNote[] {
@@ -118,6 +119,7 @@ export function adaptManualNotes(response: unknown): readonly ManualNote[] {
       documentNumber: item.documentNumber,
       issueDate: typeof item.issueDate === "string" ? item.issueDate : "",
       voided: item.status !== "REGISTERED",
+      justification: typeof item.justification === "string" ? item.justification.trim() : "",
     }];
   });
 }

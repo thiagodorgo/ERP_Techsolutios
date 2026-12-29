@@ -107,7 +107,7 @@ test("segregacao: aviso e botao desligado para quem arrematou", async () => {
   try {
     const seen = text(mine.container);
     assert.equal(propsOf(button(mine.container, "Consumar leilão")!).disabled, true, "consumar desligado");
-    assert.equal(propsOf(button(mine.container, "Registrar inadimplência do arrematante")!).disabled, false, "inadimplência continua");
+    assert.equal(button(mine.container, "Registrar inadimplência do arrematante"), undefined, "retorno do leilão pausado");
     assert.ok(seen.includes(NOTICE), "o motivo aparece");
     assert.doesNotMatch(seen, /self_|forbidden|closeBlocked|tenant/i, "sem código interno");
     assert.ok(!seen.includes(AUTHOR_ID), "sem identificador de quem registrou");
@@ -142,16 +142,16 @@ test("segregacao: a recusa do servidor vira a mesma frase, e a de arremate sem a
     await mounted.unmount();
   }
   const orphan = auctionActionErrorMessage("sale_author_unknown", 409);
-  assert.match(orphan, /Registre a inadimplência/);
+  assert.match(orphan, /peça o acerto ao suporte/);
   assert.doesNotMatch(orphan, /sale_|autor_|409/);
 });
 
-test("segregacao: a inadimplencia pela tela usa uma rodada nova", async () => {
+test("segregacao: com o retorno pausado a tela não oferece a inadimplencia e nada é enviado", async () => {
   const mounted = await mount(auctionedView("self_confirmation_forbidden"), OPERATOR);
   try {
-    await press(mounted.container, "Registrar inadimplência do arrematante");
-    await press(mounted.container, "Confirmar inadimplência");
-    assert.deepEqual(mounted.sent.map(({ body }) => (body as { round_number: number }).round_number), [2]);
+    assert.equal(button(mounted.container, "Registrar inadimplência do arrematante"), undefined);
+    assert.doesNotMatch(text(mounted.container), /inadimplência do arrematante \(art\. 42\)/);
+    assert.deepEqual(mounted.sent, []);
   } finally {
     await mounted.unmount();
   }

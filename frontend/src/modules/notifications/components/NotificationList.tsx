@@ -1,6 +1,5 @@
 import type { DenseColumn } from "../../../components/dense-list";
 import { DenseTable } from "../../../components/dense-list";
-import { StatePanel } from "../../../components/patterns";
 import { getNotificationCategory, NOTIFICATION_CATEGORY_LABELS } from "../notification.adapter";
 import { formatNotifyAt } from "../scheduled-notification.adapter";
 import type { NotificationItem } from "../notification.types";
@@ -50,12 +49,9 @@ export function NotificationList({
 }) {
   if (notifications.length === 0) {
     return (
-      <StatePanel
-        tone="empty"
-        embedded
-        title="Nenhuma notificação encontrada"
-        detail={emptyDetail ?? "A central exibirá eventos relevantes da sua organização aqui."}
-      />
+      <p className="notificacoes-vazio" data-state="empty">
+        <strong>Nenhuma notificação encontrada</strong> {emptyDetail ?? "A central exibirá eventos relevantes da sua organização aqui."}
+      </p>
     );
   }
 
