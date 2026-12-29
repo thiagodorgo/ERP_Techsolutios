@@ -586,6 +586,7 @@ export const YARD_AREAS: readonly YardArea[] = [
   }, [
     "GET /impound-processes/:processId/online-payment",
     "POST /impound-processes/:processId/online-payment",
+    "POST /impound-processes/:processId/online-payment/reissue",
     "GET /impound-processes/:processId/online-payments",
   ]),
   ...area({
