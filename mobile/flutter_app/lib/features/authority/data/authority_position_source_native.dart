@@ -62,8 +62,7 @@ class DeviceAuthorityPositionSource implements AuthorityPositionSource {
           AuthorityPositionProblem.denied,
         );
       }
-      if (permission != geo.LocationPermission.whileInUse &&
-          permission != geo.LocationPermission.always) {
+      if (!_hasNativePermission(permission)) {
         return _unavailable;
       }
       final position = await readConsentedDevicePosition(
@@ -81,6 +80,10 @@ class DeviceAuthorityPositionSource implements AuthorityPositionSource {
     }
   }
 
+  static bool _hasNativePermission(geo.LocationPermission permission) =>
+      permission == geo.LocationPermission.whileInUse ||
+      permission == geo.LocationPermission.always;
+
   static const _unavailable = AuthorityPositionReading.no(
     AuthorityPositionProblem.unavailable,
   );
@@ -96,6 +99,11 @@ class DeviceAuthorityPositionSource implements AuthorityPositionSource {
     final port = _port;
     final session = _consentingSession();
     if (session == null || port is! LocationUpdatesGeolocatorPort) return;
+    final permission = await port.checkPermission();
+    if (!_hasNativePermission(permission) ||
+        !identical(_consentingSession(), session)) {
+      return;
+    }
     yield* (port as LocationUpdatesGeolocatorPort)
         .positionUpdates(
           const geo.LocationSettings(accuracy: geo.LocationAccuracy.high),
