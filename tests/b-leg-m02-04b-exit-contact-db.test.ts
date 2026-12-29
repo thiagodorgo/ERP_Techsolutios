@@ -2,7 +2,7 @@ import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
-import test, { type TestContext } from "node:test";
+import test, { after, before, type TestContext } from "node:test";
 
 import type { PrismaClient } from "@prisma/client";
 
@@ -111,7 +111,11 @@ async function seedCompletedExit(db: PrismaClient) {
   return { tenantId, actor, processId: process.id, releaseId: release.id, partyId: party.id, runId: run.id, spotId: spot.id };
 }
 
-async function startExitFixture(t: TestContext) {
+const globals = globalThis as { prisma?: PrismaClient };
+let admin: PrismaClient;
+let runtimeRole: EphemeralRole;
+
+before(async () => {
   const url = process.env.DATABASE_URL;
   assert.ok(url, "Defina DATABASE_URL para o PostgreSQL descartável.");
   process.env.NODE_ENV = "test";
@@ -121,29 +125,33 @@ async function startExitFixture(t: TestContext) {
 
   const { createPrismaClient } = await import("../src/database/pg-connection.js");
   const adminUrl = process.env.ADMIN_DATABASE_URL ?? url;
-  const admin = createPrismaClient(adminUrl);
-  const globals = globalThis as { prisma?: PrismaClient };
+  admin = createPrismaClient(adminUrl);
+  runtimeRole = await createEphemeralRole(admin, adminUrl, createPrismaClient);
+  // O módulo Prisma guarda o primeiro cliente importado durante todos os testes deste arquivo.
+  globals.prisma = runtimeRole.client;
+});
+
+after(async () => {
+  try {
+    await runtimeRole?.drop();
+  } finally {
+    delete globals.prisma;
+    await admin?.$disconnect();
+  }
+});
+
+async function startExitFixture(t: TestContext) {
   let authorizationOwner: { tenant_id: string; user_id: string } | undefined;
-  let runtimeRole: EphemeralRole | undefined;
   let server: Server | undefined;
   t.after(async () => {
     try {
       if (server) await closeServer(server);
     } finally {
-      delete globals.prisma;
-      try {
-        await runtimeRole?.drop();
-      } finally {
-        try {
-          if (authorizationOwner) {
-            await admin.$transaction([
-              admin.userPermissionGrant.deleteMany({ where: authorizationOwner }),
-              admin.userRoleAssignment.deleteMany({ where: authorizationOwner }),
-            ]);
-          }
-        } finally {
-          await admin.$disconnect();
-        }
+      if (authorizationOwner) {
+        await admin.$transaction([
+          admin.userPermissionGrant.deleteMany({ where: authorizationOwner }),
+          admin.userRoleAssignment.deleteMany({ where: authorizationOwner }),
+        ]);
       }
     }
   });
@@ -170,9 +178,6 @@ async function startExitFixture(t: TestContext) {
     }),
   ]);
 
-  const role = await createEphemeralRole(admin, adminUrl, createPrismaClient);
-  runtimeRole = role;
-  globals.prisma = role.client;
   const [{ createApp }, { PrismaCoreSaasService }, { PrismaCoreSaasStore }, { signAccessToken }, { RlsPrismaReleaseRepository }] =
     await Promise.all([
       import("../src/app.js"),
@@ -181,7 +186,7 @@ async function startExitFixture(t: TestContext) {
       import("../src/modules/auth/services/jwt.service.js"),
       import("../src/modules/release/release-prisma.repository.js"),
     ]);
-  const core = new PrismaCoreSaasService(new PrismaCoreSaasStore(role.client), role.client);
+  const core = new PrismaCoreSaasService(new PrismaCoreSaasStore(runtimeRole.client), runtimeRole.client);
   server = createApp(core).listen(0, "127.0.0.1");
   const baseUrl = await getBaseUrl(server);
 
@@ -191,7 +196,7 @@ async function startExitFixture(t: TestContext) {
   const path = `/api/v1/impound-processes/${ctx.processId}/release`;
   const request = (suffix: string, body?: Record<string, unknown>) =>
     requestJson(baseUrl, path + suffix, { method: body ? "POST" : "GET", headers: { authorization: `Bearer ${token}` }, body });
-  const repo = new RlsPrismaReleaseRepository(role.client);
+  const repo = new RlsPrismaReleaseRepository(runtimeRole.client);
   const readRecipientVersion = () => repo.readRecipientVersion(ctx.tenantId, ctx.processId, ctx.releaseId);
   const countRecipientChanges = () => admin.custodyEvent.count({
     where: { tenant_id: ctx.tenantId, process_id: ctx.processId, type: "RELEASE_RECIPIENT_CHANGED" },
