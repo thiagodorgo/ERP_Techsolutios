@@ -111,12 +111,12 @@ export async function resolveStalledNfseDispatch(
   return { documentId: leased.id, outcome: changed ? "unknown" : "already_resolved" };
 }
 
-async function readProviderStamp(
-  repository: FiscalDocumentRepository,
+export async function readProviderStamp(
+  repository: Pick<FiscalDocumentRepository, "readProviderStamp"> | undefined,
   document: FiscalDocument,
 ): Promise<NfseProviderStamp | undefined> {
   if (!document.providerConnectionId) return undefined;
-  const stamp = await repository.readProviderStamp?.(document);
+  const stamp = await repository?.readProviderStamp?.(document);
   if (!stamp || stamp.connectionId !== document.providerConnectionId || stamp.provider !== document.provider) {
     throw new NfseDispatchClosedError();
   }

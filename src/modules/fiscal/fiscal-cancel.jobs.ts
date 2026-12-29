@@ -1,3 +1,5 @@
+import type { FiscalDocumentRepository } from "./fiscal-document.repository.js";
+import { readProviderStamp } from "./nfse-dispatch.jobs.js";
 import type { FiscalDocumentActionRepository } from "./fiscal-document-action.repository.js";
 import { fiscalStatusTarget } from "./fiscal-document.types.js";
 import { NfseDispatchClosedError, type NfseCancelOutcome, type NfseIssuerPort } from "./nfse-issuer.port.js";
@@ -16,7 +18,7 @@ export type FiscalCancelJobOptions = {
 
 export async function resolveStalledNfseCancel(
   tenantId: string,
-  dependencies: { readonly actions: FiscalDocumentActionRepository; readonly fiscal: FiscalService; readonly issuer: NfseIssuerPort },
+  dependencies: { readonly actions: FiscalDocumentActionRepository; readonly fiscal: FiscalService; readonly issuer: NfseIssuerPort; readonly documents?: Pick<FiscalDocumentRepository, "readProviderStamp"> },
   options: FiscalCancelJobOptions = {},
 ): Promise<FiscalCancelJobResult> {
   const now = options.now ?? new Date();
@@ -39,15 +41,17 @@ export async function resolveStalledNfseCancel(
     const context = await dependencies.fiscal.resolveDocumentIssuer(tenantId, document.issuerSettingId);
     if (!dependencies.issuer.lookupCancel) throw new NfseDispatchClosedError();
     const target = fiscalStatusTarget(document);
+    const providerStamp = national ? undefined : await readProviderStamp(dependencies.documents, document);
+    const issuerContext = providerStamp ? { ...context, providerStamp } : context;
     const lookup = national
       ? await dependencies.issuer.lookupCancel({ ...context, tenantId }, action.stableKey!, target)
-      : await dependencies.issuer.lookupCancel(context, action.stableKey!);
+      : await dependencies.issuer.lookupCancel(issuerContext, action.stableKey!);
     if (lookup.found) return finish(lookup.outcome === "accepted"
       ? { kind: "accepted", providerEventId: lookup.providerEventId } : { kind: "rejected", code: lookup.code ?? "cancel_refused" });
     if (national || options.providerCode === "NATIONAL" || !dependencies.issuer.cancelIdempotent || !dependencies.issuer.cancel) {
       return finish({ kind: "unknown" });
     }
-    const result = await dependencies.issuer.cancel({ issuer: context,
+    const result = await dependencies.issuer.cancel({ issuer: issuerContext,
       target,
       stableKey: action.stableKey!, reason: action.reason! });
     return finish(result);

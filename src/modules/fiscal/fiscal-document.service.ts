@@ -33,6 +33,7 @@ import { InMemoryFiscalDocumentActionRepository, type FiscalDocumentActionReposi
 import { PrismaFiscalDocumentActionRepository } from "./fiscal-document-action-prisma.repository.js";
 import {
   dispatchNextPendingNfse,
+  readProviderStamp,
   resolveStalledNfseDispatch,
   type NfseDispatchOptions,
   type NfseDispatchRunResult,
@@ -293,10 +294,10 @@ export class FiscalDocumentService {
     if (intent.replayed) return { document: intent.document, replayed: true };
     let externalContacted = false;
     try {
-      const context = await this.fiscal.resolveDocumentIssuer(actor.tenantId, intent.document.issuerSettingId);
+      const context = await this.resolveProviderIssuerContext(actor.tenantId, intent.document);
       if (!this.issuer.cancel) throw new NfseDispatchClosedError();
       externalContacted = true;
-      const outcome = await this.issuer.cancel({ issuer: national ? { ...context, tenantId: actor.tenantId } : context,
+      const outcome = await this.issuer.cancel({ issuer: context,
         target: fiscalStatusTarget(intent.document),
         stableKey: intent.action.stableKey!, reason: intent.action.reason! });
       const updated = await this.actions.completeAction({ tenantId: actor.tenantId, actionId: intent.action.id,
@@ -330,7 +331,7 @@ export class FiscalDocumentService {
   }
 
   resolveStalledCancel(tenantId: string, options: FiscalCancelJobOptions = {}): Promise<FiscalCancelJobResult> {
-    return resolveStalledNfseCancel(tenantId, { actions: this.actions, fiscal: this.fiscal, issuer: this.issuer }, options);
+    return resolveStalledNfseCancel(tenantId, { actions: this.actions, fiscal: this.fiscal, issuer: this.issuer, documents: this.documents }, options);
   }
 
   async refresh(actor: FiscalActor, documentId: string): Promise<FiscalDocument> {
@@ -359,11 +360,11 @@ export class FiscalDocumentService {
   async refreshClaimed(tenantId: string, claimed: FiscalDocument, actorId: string | null): Promise<FiscalDocument> {
     const generation = claimed.refreshGeneration!;
     try {
-      const context = await this.fiscal.resolveDocumentIssuer(tenantId, claimed.issuerSettingId);
+      const context = await this.resolveProviderIssuerContext(tenantId, claimed);
       const national = claimed.providerCode === "NATIONAL";
       const target: NfseStatusTarget = fiscalStatusTarget(claimed);
       if (!this.issuer.queryStatus) throw new NfseDispatchClosedError();
-      const providerStatus = await this.issuer.queryStatus(national ? { ...context, tenantId } : context, target);
+      const providerStatus = await this.issuer.queryStatus(context, target);
       const now = new Date();
       const next = this.applyIssuerStatus(claimed, providerStatus, now);
       const changed = next.status !== claimed.status || next.failureCode !== claimed.failureCode || next.cancelFailureCode !== claimed.cancelFailureCode;
@@ -548,7 +549,9 @@ export class FiscalDocumentService {
         throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "document_not_available", "The fiscal document has no issuer reference.");
       }
       try {
+        const providerStamp = await readProviderStamp(this.documents, document);
         bytes = (await this.issuer.fetchPdf({
+          ...(providerStamp ? { providerStamp } : {}),
           tenantId: actor.tenantId, externalId, issuerSettingId: document.issuerSettingId, yardId: document.yardId,
         })).bytes;
       } catch (error) {
@@ -636,6 +639,13 @@ export class FiscalDocumentService {
       recipient: document.recipientSnapshot,
       service: { ...serviceSnapshot, municipalServiceCode },
     };
+  }
+
+  private async resolveProviderIssuerContext(tenantId: string, document: FiscalDocument) {
+    const context = await this.fiscal.resolveDocumentIssuer(tenantId, document.issuerSettingId);
+    if (document.providerCode === "NATIONAL") return { ...context, tenantId };
+    const providerStamp = await readProviderStamp(this.documents, document);
+    return providerStamp ? { ...context, providerStamp } : context;
   }
 
   private dispatchDependencies() {

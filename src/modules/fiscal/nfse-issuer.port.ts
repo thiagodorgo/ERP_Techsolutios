@@ -23,7 +23,7 @@ export type NfseIssueRequest = {
   readonly service: FiscalDocumentServiceSnapshot & { readonly municipalServiceCode: string };
 };
 
-export type NfseIssuerContext = NfseIssueRequest["issuer"] & { readonly issuerSettingId: string; readonly tenantId?: string };
+export type NfseIssuerContext = NfseIssueRequest["issuer"] & { readonly issuerSettingId: string; readonly tenantId?: string; readonly providerStamp?: NfseProviderStamp };
 
 export type NfseStatusTarget = { readonly externalId: string } | { readonly stableKey: string };
 
@@ -76,6 +76,7 @@ export type NfseNationalLookupResult =
   | { readonly kind: "not_found"; readonly dpsId: string };
 
 export type NfsePdfRequest = {
+  readonly providerStamp?: NfseProviderStamp;
   readonly tenantId: string;
   readonly externalId: string;
   readonly issuerSettingId: string;
