@@ -1,0 +1,766 @@
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { mock, test, type TestContext } from "node:test";
+import { Prisma } from "@prisma/client";
+import express from "express";
+import { env } from "../src/config/env.js";
+import { resolvePermissionsForRoles, type Role } from "../src/modules/core-saas/permissions/catalog.js";
+import { PersistentAuthorizationService } from "../src/modules/core-saas/services/persistent-authorization.service.js";
+import { sealProviderCredential, openPendingProviderValue, openProviderCredential, pendingValueMac } from "../src/modules/provider-connections/provider-connections.vault.js";
+import { createProviderRouter } from "../src/modules/provider-connections/provider.routes.js";
+import { EnvVaultKeyProvider } from "../src/modules/subscription-billing/vault/vault-keys.js";
+
+// O roteador, o serviço e o repositório são os de produção. Só o cliente do banco é um dublê: ele guarda as linhas em
+// memória, desfaz a transação que falha e põe as transações em fila, como a trava da linha do pedido faz no banco.
+// A prova do SQL, dos CHECKs, da RLS e da corrida real é de b-prov-f3b-change-requests-db.test.ts.
+
+const uuid = (n: number) => "00000000-0000-4000-8000-" + n.toString(16).padStart(12, "0");
+const org = uuid(1);
+const otherOrg = uuid(2);
+const admin = uuid(10);
+const otherAdmin = uuid(11);
+const manager = uuid(12);
+const secondManager = uuid(13);
+const auditor = uuid(14);
+const delegate = uuid(15);
+const operator = uuid(16);
+const mixedRoles = uuid(17);
+const foreignAdmin = uuid(18);
+const current = uuid(20);
+const next = uuid(21);
+const draft = uuid(22);
+const unverifiable = uuid(23);
+const invoice = uuid(24);
+const sandbox = uuid(25);
+const retired = uuid(26);
+const emptyDraft = uuid(27);
+const foreign = uuid(28);
+const yardA = uuid(30);
+const yardB = uuid(31);
+const inactiveYard = uuid(32);
+const foreignYard = uuid(33);
+const reason = "Troca da conta combinada";
+const decision = "Conferi os dados da conta";
+const chars = "aBcDeFgHiJkLmNoPqRsT";
+const liveKey = (mark: string) => ["sk", "live", mark + chars].join("_");
+const key1 = { key: Buffer.alloc(32, 7), version: 1 };
+const key2 = { key: Buffer.alloc(32, 8), version: 2 };
+const key3 = { key: Buffer.alloc(32, 9), version: 3 };
+
+type Row = Record<string, unknown>;
+type Connection = { id: string; tenant: string; kind: string; environment: string; provider: string; status: string; isDefault: boolean; version: number };
+type Credential = {
+  id: string; tenant: string; connectionId: string; kind: string; revoked: boolean;
+  ciphertext: Uint8Array; iv: Uint8Array; authTag: Uint8Array; keyVersion: number;
+};
+type Assignment = { id: string; tenant_id: string; yard_id: string; kind: string; environment: string; connection_id: string; ended_at: Date | null };
+type RequestRow = Row & { id: string; tenant_id: string; status: string; proposed_by: string; client_action_id: string; expires_at: Date; operation: string; connection_id: string | null; credential_kind: string | null };
+type Notice = { tenant_id: string; recipient_user_id: string; type: string; idempotency_key: string; metadata: Row; title: string; message: string; severity: string };
+type State = {
+  connections: Connection[]; credentials: Credential[]; assignments: Assignment[]; requests: RequestRow[]; audits: Row[]; notices: Notice[];
+};
+type User = { roles: Role[]; tenant?: string; grant?: boolean; yards?: string[]; organizationScope?: boolean };
+
+function seal(connectionId: string, tenant = org): Credential {
+  const id = randomUUID();
+  const sealed = sealProviderCredential(liveKey("Old1"), key1, { tenantId: tenant, connectionId, kind: "api_token", rowId: id });
+  return { id, tenant, connectionId, kind: "api_token", revoked: false, ...sealed };
+}
+
+function initialState(): State {
+  const connection = (id: string, extra: Partial<Connection>): Connection => ({
+    id, tenant: org, kind: "payment", environment: "production", provider: "stripe", status: "active", isDefault: false, version: 1, ...extra,
+  });
+  return {
+    connections: [
+      connection(current, { isDefault: true }), connection(next, {}), connection(draft, { status: "draft" }),
+      connection(unverifiable, { provider: "asaas", status: "draft" }), connection(invoice, { kind: "invoice", provider: "nfeio" }),
+      connection(sandbox, { environment: "sandbox" }), connection(retired, { status: "retired" }),
+      connection(emptyDraft, { status: "draft" }), connection(foreign, { tenant: otherOrg, status: "draft" }),
+    ],
+    credentials: [seal(current), seal(next), seal(draft), seal(unverifiable), seal(foreign, otherOrg)],
+    assignments: [], requests: [], audits: [], notices: [],
+  };
+}
+
+let activeClient: Row;
+
+async function fixture(t: TestContext) {
+  const users: Record<string, User> = {
+    [admin]: { roles: ["tenant_admin"] }, [otherAdmin]: { roles: ["tenant_admin"] },
+    [manager]: { roles: ["operator"] }, [secondManager]: { roles: ["operator"] },
+    [auditor]: { roles: ["auditor"] }, [operator]: { roles: ["operator"] },
+    [delegate]: { roles: ["operator"], grant: true, yards: [yardA] },
+    [mixedRoles]: { roles: ["platform_admin", "operator"] },
+    [foreignAdmin]: { roles: ["tenant_admin"], tenant: otherOrg },
+  };
+  const control = {
+    state: initialState(), users, managers: new Set([manager, secondManager]), now: new Date("2027-01-10T12:00:00Z"),
+    failOn: null as RegExp | null, afterAuthorize: null as (() => void) | null, statements: [] as string[],
+  };
+  const yards = [{ id: yardA, tenant: org, active: true }, { id: yardB, tenant: org, active: true },
+    { id: inactiveYard, tenant: org, active: false }, { id: foreignYard, tenant: otherOrg, active: true }];
+  let queue: Promise<unknown> = Promise.resolve();
+
+  function transaction(state: State) {
+    let tenant = "";
+    let user = "";
+    let defaultTarget = "";
+    const run = (parts: TemplateStringsArray, args: unknown[]) => {
+      const query = Prisma.sql(parts, ...(args as string[]));
+      const text = query.sql.replace(/\s+/g, " ");
+      control.statements.push(text);
+      if (control.failOn?.test(text)) throw new Error("falha injetada");
+      return { text, values: query.values as unknown[] };
+    };
+    const own = <T extends { tenant: string }>(rows: T[], id: unknown) => rows.filter(row => row.tenant === id);
+    const clearPending = { pending_ciphertext: null, pending_iv: null, pending_auth_tag: null, pending_key_version: null };
+    return {
+      user: {
+        findFirst: async ({ where }: { where: { id: string; tenant_id: string } }) => {
+          user = where.id;
+          return (users[user]?.tenant ?? org) === where.tenant_id ? { id: user } : null;
+        },
+        findMany: async ({ where }: { where: { tenant_id: string } }) => Object.entries(users)
+          .filter(([, row]) => (row.tenant ?? org) === where.tenant_id && row.roles.includes("tenant_admin")).map(([id]) => ({ id })),
+      },
+      economicGroupMember: { findMany: async () => [{ group_id: uuid(90) }] },
+      economicGroupManager: { findFirst: async () => {
+        const recognized = control.managers.has(user);
+        control.afterAuthorize?.();
+        return recognized ? { id: "marca" } : null;
+      } },
+      userPermissionGrant: { findFirst: async () => (users[user]?.grant ? { id: "concessão" } : null) },
+      auditLog: { create: async ({ data }: { data: Row }) => {
+        if (control.failOn?.test(String(data.action))) throw new Error("falha injetada");
+        state.audits.push(data);
+      } },
+      notification: { createMany: async ({ data }: { data: Notice[] }) => {
+        const fresh = data.filter(row => !state.notices.some(old => old.recipient_user_id === row.recipient_user_id
+          && old.idempotency_key === row.idempotency_key));
+        state.notices.push(...fresh);
+        return { count: fresh.length };
+      } },
+      yardProviderAssignment: {
+        findMany: async ({ where }: { where: { tenant_id: string; kind: string; environment: string; yard_id: { in: string[] } } }) =>
+          state.assignments.filter(row => row.tenant_id === where.tenant_id && row.ended_at === null && row.kind === where.kind
+            && row.environment === where.environment && where.yard_id.in.includes(row.yard_id)).map(row => ({ ...row })),
+        updateMany: async ({ where, data }: { where: { id: string }; data: { ended_at: Date } }) => {
+          const row = state.assignments.find(item => item.id === where.id && item.ended_at === null);
+          if (row) row.ended_at = data.ended_at;
+          return { count: row ? 1 : 0 };
+        },
+      },
+      $queryRaw: async (parts: TemplateStringsArray, ...args: unknown[]) => {
+        const { text, values } = run(parts, args);
+        if (text.includes("FROM auth_identity_links")) return [{ identity_id: values[1] }];
+        if (text.includes("FROM user_access_scopes")) {
+          const principal = users[values[1] as string];
+          return principal.organizationScope ? [{ scope_type: "ORGANIZATION", yard_id: null }]
+            : (principal.yards ?? []).map(yard_id => ({ scope_type: "YARD", yard_id }));
+        }
+        if (text.includes("FROM yards")) return own(yards, values[0]).filter(row => values.includes(row.id));
+        if (text.includes("UPDATE provider_change_requests SET status = 'expired'")) {
+          const overdue = state.requests.filter(row => row.tenant_id === values[0] && row.status === "pending"
+            && row.expires_at <= control.now && row.id !== values[2]);
+          for (const row of overdue) Object.assign(row, clearPending, { status: "expired" });
+          return structuredClone(overdue);
+        }
+        if (text.includes("INSERT INTO provider_change_requests")) {
+          const head = values.slice(0, 6);
+          const tail = values.slice(-13);
+          const [id, tenant_id, operation, kind, environment, connection_id] = head as string[];
+          const [credential_kind, pending_ciphertext, pending_iv, pending_auth_tag, pending_key_version, value_mac, value_mac_key_version,
+            expected_state, state_hash, request_digest, client_action_id, requestReason, proposed_by] = tail as never[];
+          if (state.requests.some(row => row.tenant_id === tenant_id && row.proposed_by === proposed_by
+            && row.client_action_id === client_action_id)) return [];
+          if (operation !== "assign_yards" && connection_id && state.requests.some(row => row.tenant_id === tenant_id && row.status === "pending"
+            && row.operation === operation && row.connection_id === connection_id && row.credential_kind === credential_kind)) {
+            throw Object.assign(new Error("unique"), { code: "P2010", meta: { code: "23505" } });
+          }
+          const row = {
+            id, tenant_id, operation, kind, environment, connection_id, yard_ids: values.slice(6, -13), credential_kind,
+            pending_ciphertext, pending_iv, pending_auth_tag, pending_key_version, value_mac, value_mac_key_version, expected_state,
+            state_hash, request_digest, client_action_id, reason: requestReason, proposed_by, proposed_at: control.now,
+            expires_at: new Date(control.now.getTime() + 86_400_000), status: "pending",
+            approval_basis: null, decided_by: null, decided_at: null, decision_reason: null,
+          } as unknown as RequestRow;
+          state.requests.push(row);
+          return [structuredClone(row)];
+        }
+        if (text.includes("FROM provider_change_requests")) {
+          const rows = state.requests.filter(row => row.tenant_id === values[0]);
+          if (text.includes("AS overdue")) {
+            return structuredClone(rows.filter(row => row.id === values[1])).map(row => ({ ...row, overdue: row.expires_at <= control.now }));
+          }
+          if (text.includes("client_action_id = ?")) {
+            return structuredClone(rows.filter(row => row.proposed_by === values[1] && row.client_action_id === values[2]));
+          }
+          return structuredClone(rows.filter(row => values[1] === null || row.status === values[1]));
+        }
+        if (text.includes("INSERT INTO provider_connection_credentials")) {
+          const [id, tenantId, connectionId, kind, ciphertext, iv, authTag, keyVersion, last4] = values as never[];
+          state.credentials.push({ id, tenant: tenantId, connectionId, kind, ciphertext, iv, authTag, keyVersion, revoked: false });
+          return [{ last4, createdAt: control.now }];
+        }
+        if (text.includes("FROM provider_connection_credentials")) {
+          return own(state.credentials, values[0]).filter(row => row.connectionId === values[1] && !row.revoked
+            && (values.length < 3 || row.kind === values[2]));
+        }
+        if (text.includes("FROM provider_connections")) {
+          const rows = own(state.connections, values[0]);
+          const found = text.includes("AND is_default")
+            ? rows.filter(row => row.kind === values[1] && row.environment === values[2] && row.isDefault)
+            : rows.filter(row => row.id === values[1]);
+          return found.map(row => ({ ...row, tenantId: row.tenant, updatedAt: String(row.version) }));
+        }
+        if (text.includes("INSERT INTO yard_provider_assignments")) {
+          const [tenant_id, yard_id, kind, environment, connection_id] = values as string[];
+          const id = randomUUID();
+          state.assignments.push({ id, tenant_id, yard_id, kind, environment, connection_id, ended_at: null });
+          return [{ id }];
+        }
+        assert.match(text, /FROM yard_provider_assignments/);
+        return state.assignments.filter(row => row.tenant_id === values[0] && row.ended_at === null && row.kind === values[1]
+          && row.environment === values[2] && values.includes(row.yard_id))
+          .map(row => ({ id: row.id, yardId: row.yard_id, connectionId: row.connection_id }));
+      },
+      $executeRaw: async (parts: TemplateStringsArray, ...args: unknown[]) => {
+        const { text, values } = run(parts, args);
+        if (text.includes("app.provider_default_target', ?")) defaultTarget = values[0] as string;
+        if (text.includes("set_config")) {
+          if (text.includes("current_tenant_id")) tenant = values[0] as string;
+          return 1;
+        }
+        if (text.includes("UPDATE provider_change_requests")) {
+          const [status] = values as string[];
+          const [tenantId, id] = values.slice(-3) as string[];
+          const row = state.requests.find(item => item.tenant_id === tenantId && item.id === id && item.status === "pending"
+            && (status !== "applied" || item.expires_at > control.now));
+          if (!row) return 0;
+          const decided = values.slice(1, -3);
+          Object.assign(row, clearPending, { status, updated_at: control.now });
+          if (decided.length === 3) Object.assign(row, { approval_basis: decided[0], decided_by: decided[1], decision_reason: decided[2], decided_at: control.now });
+          if (decided.length === 1) Object.assign(row, { decided_by: decided[0], decided_at: control.now });
+          return 1;
+        }
+        if (text.includes("UPDATE provider_connection_credentials")) {
+          own(state.credentials, values[0]).find(row => row.id === values[1])!.revoked = true;
+          return 1;
+        }
+        if (text.includes("DO $provider_default$")) {
+          const row = own(state.connections, tenant).find(item => item.id === defaultTarget)!;
+          Object.assign(row, { isDefault: true, version: row.version + 1 });
+          return 0;
+        }
+        if (text.includes("SET is_default = false")) {
+          for (const row of own(state.connections, values[0])) {
+            if (row.isDefault && row.kind === values[1] && row.environment === values[2]) Object.assign(row, { isDefault: false, version: row.version + 1 });
+          }
+          return 1;
+        }
+        assert.match(text, /UPDATE provider_connections SET status = 'active'/);
+        const row = own(state.connections, values[1]).find(item => item.id === values[2])!;
+        Object.assign(row, { status: "active", version: row.version + 1 });
+        return 1;
+      },
+    };
+  }
+
+  const client = {
+    $transaction(work: (tx: unknown) => Promise<unknown>) {
+      const next = queue.then(async () => {
+        const working = structuredClone(control.state);
+        const result = await work(transaction(working));
+        control.state = working;
+        return result;
+      });
+      queue = next.catch(() => undefined);
+      return next;
+    },
+  };
+  const previousUrl = process.env.DATABASE_URL;
+  const previousMode = env.CORE_SAAS_PERSISTENCE;
+  const singleton = globalThis as { prisma?: unknown };
+  const previousClient = singleton.prisma;
+  process.env.DATABASE_URL = "postgresql://unused:unused@127.0.0.1:1/unused";
+  env.CORE_SAAS_PERSISTENCE = "prisma";
+  activeClient = client as unknown as Row;
+  singleton.prisma = { $transaction: (work: unknown) => (activeClient.$transaction as (work: unknown) => unknown)(work) };
+  const vault = { current: key1 as typeof key1 | null, previous: null as typeof key1 | null };
+  const mocks = [
+    mock.method(EnvVaultKeyProvider.prototype, "current", () => vault.current),
+    mock.method(EnvVaultKeyProvider.prototype, "previous", () => vault.previous),
+    mock.method(PersistentAuthorizationService.prototype, "resolveForActor", async (actor: { userId: string }) => ({
+      source: "persistent_rbac" as const, roles: users[actor.userId].roles,
+      permissions: [...resolvePermissionsForRoles(users[actor.userId].roles),
+        ...(users[actor.userId].grant ? ["provider_connections:manage"] as const : [])],
+    })),
+  ];
+  const app = express().use(express.json()).use((req, _res, done) => {
+    const userId = String(req.headers["x-user"]);
+    req.actor = {
+      tenantId: users[userId].tenant ?? org, userId, roles: users[userId].roles,
+      permissions: resolvePermissionsForRoles(users[userId].roles), authType: req.headers["x-legacy"] ? "legacy_headers" : "jwt", email: "pessoa@example.invalid",
+    } as typeof req.actor;
+    done();
+  }).use("/api/v1", createProviderRouter());
+  const server = app.listen(0, "127.0.0.1");
+  t.after(async () => {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    for (const item of mocks) item.mock.restore();
+    singleton.prisma = previousClient;
+    env.CORE_SAAS_PERSISTENCE = previousMode;
+    if (previousUrl === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = previousUrl;
+  });
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const base = "http://127.0.0.1:" + address.port + "/api/v1/";
+  const call = async (userId: string, path: string, body?: unknown, headers: Record<string, string> = {}, method = "POST") => {
+    const response = await fetch(base + path, body === undefined ? { headers: { "x-user": userId } } : {
+      method, headers: { "x-user": userId, "content-type": "application/json", ...headers }, body: JSON.stringify(body),
+    });
+    const raw = await response.text();
+    return { status: response.status, body: JSON.parse(raw), cache: response.headers.get("cache-control"), raw };
+  };
+  const path = "provider-change-requests";
+  return Object.assign(control, {
+    vault, call,
+    list: (userId: string, query = "") => call(userId, path + query),
+    create: (userId: string, change: Row, headers?: Record<string, string>) =>
+      call(userId, path, { clientActionId: randomUUID(), reason, ...change }, headers),
+    confirm: (userId: string, id: string, stateHash: unknown, extra: Row = {}) =>
+      call(userId, path + "/" + id + "/confirm", { reason: decision, stateHash, ...extra }),
+    cancel: (userId: string, id: string) => call(userId, path + "/" + id + "/cancel", { reason: decision }),
+  });
+}
+
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+const target = ({ connections, credentials, assignments }: State) => structuredClone({ connections, credentials, assignments });
+const outcome = ({ status, body }: { status: number; body: unknown }) => ({ status, body });
+const refused = (status: number, error: string) => ({ status, body: { error } });
+const actions = (f: Fixture) => f.state.audits.map(row => row.action);
+const changes = {
+  activate: { operation: "activate_connection", connectionId: draft },
+  setDefault: { operation: "set_default", connectionId: next },
+  rotate: { operation: "rotate_credential", connectionId: current, credentialKind: "api_token", value: liveKey("New1") },
+  assign: { operation: "assign_yards", connectionId: next, yardIds: [yardB, yardA] },
+  end: { operation: "end_assignments", yardIds: [yardA] },
+} satisfies Record<string, Row>;
+
+function assignLive(f: Fixture) {
+  f.state.assignments.push({ id: uuid(80), tenant_id: org, yard_id: yardA, kind: "payment", environment: "production",
+    connection_id: current, ended_at: null });
+}
+
+function assertApplied(f: Fixture, name: string) {
+  const connection = (id: string) => f.state.connections.find(row => row.id === id)!;
+  if (name === "activate") assert.equal(connection(draft).status, "active");
+  if (name === "setDefault") assert.deepEqual([connection(current).isDefault, connection(next).isDefault], [false, true]);
+  if (name === "rotate") {
+    const rows = f.state.credentials.filter(row => row.connectionId === current);
+    assert.deepEqual(rows.map(row => row.revoked), [true, false]);
+    const live = rows[1];
+    assert.equal(openProviderCredential({ ciphertext: Buffer.from(live.ciphertext), iv: Buffer.from(live.iv),
+      authTag: Buffer.from(live.authTag), keyVersion: live.keyVersion }, key1,
+    { tenantId: org, connectionId: current, kind: "api_token", rowId: live.id }).reveal(), liveKey("New1"));
+  }
+  const live = f.state.assignments.filter(row => row.ended_at === null).map(row => [row.yard_id, row.connection_id]).sort();
+  if (name === "assign") assert.deepEqual(live, [[yardA, next], [yardB, next]]);
+  if (name === "end") assert.deepEqual(live, []);
+}
+
+for (const [name, change] of Object.entries(changes)) {
+  test(`F3b pedir e confirmar (${name}): nada muda no pedido; o gestor do grupo confirma e a mudança entra uma vez`, async t => {
+    const f = await fixture(t);
+    assignLive(f);
+    const before = target(f.state);
+    const created = await f.create(admin, change);
+    assert.equal(created.status, 201, created.raw);
+    assert.equal(created.cache, "no-store");
+    assert.deepEqual(Object.keys(created.body).sort(), ["expiresAt", "id", "stateHash", "status"]);
+    assert.equal(created.body.status, "pending");
+    assert.equal(created.body.expiresAt, "2027-01-11T12:00:00.000Z");
+    assert.deepEqual(target(f.state), before);
+    assert.deepEqual(actions(f), ["provider_change.requested"]);
+    assert.deepEqual((f.state.audits[0].metadata as Row).confirmationRecipientUserIds, []);
+    assert.deepEqual(f.state.notices, []);
+
+    const confirmed = await f.confirm(manager, created.body.id, created.body.stateHash);
+    assert.deepEqual(outcome(confirmed), { status: 200, body: { id: created.body.id, status: "applied" } });
+    assertApplied(f, name);
+    const [request] = f.state.requests;
+    assert.deepEqual([request.status, request.approval_basis, request.proposed_by, request.decided_by, request.decision_reason, request.pending_ciphertext],
+      ["applied", "second_user", admin, manager, decision, null]);
+    const acts = f.state.audits.slice(1);
+    assert.equal(acts.at(-1)?.action, "provider_change.applied");
+    assert.equal(acts.length, name === "assign" ? 3 : 2);
+    for (const { metadata, actor_user_id } of acts) {
+      const { changeRequestId, proposedBy, decidedBy, approvalBasis } = metadata as Row;
+      assert.deepEqual([changeRequestId, proposedBy, decidedBy, approvalBasis, actor_user_id],
+        [request.id, admin, manager, "second_user", manager]);
+    }
+    assert.deepEqual(f.state.notices.map(row => [row.recipient_user_id, row.type]),
+      [[admin, "provider_change.applied"], [otherAdmin, "provider_change.applied"]]);
+    assert.deepEqual(outcome(await f.confirm(secondManager, created.body.id, created.body.stateHash)), refused(409, "request_not_pending"));
+    assert.equal(actions(f).filter(action => action === "provider_change.applied").length, 1);
+  });
+
+  test(`F3b o gestor do grupo aplica na criação (${name}), sem stateHash, com trilha e aviso`, async t => {
+    const f = await fixture(t);
+    assignLive(f);
+    const created = await f.create(manager, change);
+    assert.equal(created.status, 201, created.raw);
+    assert.equal(created.body.status, "applied");
+    assertApplied(f, name);
+    const [request] = f.state.requests;
+    assert.deepEqual([request.status, request.approval_basis, request.decided_by, request.pending_ciphertext],
+      ["applied", "group_manager", manager, null]);
+    assert.ok(!actions(f).includes("provider_change.requested"));
+    assert.deepEqual(f.state.notices.map(row => [row.recipient_user_id, row.type, row.severity, row.metadata]), [admin, otherAdmin].map(id =>
+      [id, "provider_change.applied_by_group_manager", "warning",
+        { requestId: request.id, operation: change.operation, kind: "payment", environment: "production", approvalBasis: "group_manager" }]));
+  });
+}
+
+test("F3b quem pede não confirma, e usuário comum não é segunda pessoa independente", async t => {
+  const f = await fixture(t);
+  const created = await f.create(admin, changes.activate);
+  const before = structuredClone(f.state);
+  const confirm = (userId: string, hash = created.body.stateHash) => f.confirm(userId, created.body.id, hash);
+  assert.deepEqual(outcome(await confirm(admin)), refused(409, "same_actor"));
+  assert.deepEqual(outcome(await confirm(otherAdmin)), refused(409, "confirmer_not_independent"));
+  f.users[delegate].organizationScope = true;
+  assert.deepEqual(outcome(await confirm(delegate)), refused(409, "confirmer_not_independent"));
+  for (const userId of [auditor, operator, mixedRoles]) assert.deepEqual(outcome(await confirm(userId)), refused(403, "forbidden"));
+  assert.deepEqual(outcome(await confirm(manager, "0".repeat(64))), refused(409, "hash_mismatch"));
+  assert.deepEqual(outcome(await f.confirm(manager, created.body.id, undefined)), refused(409, "hash_mismatch"));
+  for (const bad of ["curto", "x".repeat(501), "motivo com " + liveKey("Leak")]) {
+    assert.deepEqual(outcome(await f.confirm(manager, created.body.id, created.body.stateHash, { reason: bad })), refused(422, "invalid_reason"));
+  }
+  assert.deepEqual(f.state, before);
+});
+
+test("F3b a marca retirada durante a espera pela trava derruba a confirmação com 403", async t => {
+  const f = await fixture(t);
+  const created = await f.create(admin, changes.activate);
+  const before = structuredClone(f.state);
+  f.afterAuthorize = () => { f.managers.delete(manager); };
+  assert.deepEqual(outcome(await f.confirm(manager, created.body.id, created.body.stateHash)), refused(403, "forbidden"));
+  assert.deepEqual(f.state, before);
+});
+
+test("F3b pedido vencido: recusa, vira expirado, apaga o segredo e nada muda", async t => {
+  const f = await fixture(t);
+  const created = await f.create(admin, changes.rotate);
+  const before = target(f.state);
+  assert.ok(f.state.requests[0].pending_ciphertext);
+  f.now = new Date(f.now.getTime() + 86_400_000);
+  assert.deepEqual(outcome(await f.confirm(manager, created.body.id, created.body.stateHash)), refused(409, "request_expired"));
+  assert.deepEqual([f.state.requests[0].status, f.state.requests[0].pending_ciphertext], ["expired", null]);
+  assert.deepEqual(target(f.state), before);
+  assert.deepEqual([actions(f).at(-1), f.state.audits.at(-1)?.actor_user_id], ["provider_change.expired", null]);
+  assert.deepEqual(outcome(await f.confirm(manager, created.body.id, created.body.stateHash)), refused(409, "request_not_pending"));
+});
+
+test("F3b toda leitura encerra os vencidos da própria organização, uma vez", async t => {
+  const f = await fixture(t);
+  await f.create(admin, changes.rotate);
+  f.now = new Date(f.now.getTime() + 86_400_001);
+  const listed = await f.list(auditor);
+  assert.deepEqual(listed.body.map((row: Row) => [row.status, "confirmationAvailability" in row]), [["expired", false]]);
+  await f.list(auditor);
+  assert.equal(f.state.requests[0].pending_ciphertext, null);
+  assert.deepEqual(actions(f), ["provider_change.requested", "provider_change.expired"]);
+});
+
+test("F3b dois gestores confirmam ao mesmo tempo: um aplica e o outro recebe request_not_pending", async t => {
+  const f = await fixture(t);
+  const created = await f.create(admin, changes.setDefault);
+  const responses = await Promise.all([manager, secondManager].map(id => f.confirm(id, created.body.id, created.body.stateHash)));
+  assert.deepEqual(responses.map(row => row.status).sort(), [200, 409]);
+  assert.deepEqual(responses.find(row => row.status === 409)?.body, { error: "request_not_pending" });
+  assert.equal(actions(f).filter(action => action === "provider_connection.default_changed").length, 1);
+  assert.equal(f.state.notices.length, 2);
+});
+
+test("F3b alvo alterado depois do pedido: state_changed, pedido velho e nada aplicado", async t => {
+  const alterations: [string, Row, (f: Fixture) => void][] = [
+    ["conexão", changes.activate, f => { f.state.connections.find(row => row.id === draft)!.version += 1; }],
+    ["credencial", changes.rotate, f => { f.state.credentials.find(row => row.connectionId === current)!.id = uuid(81); }],
+    ["padrão", changes.setDefault, f => { f.state.connections.find(row => row.id === current)!.isDefault = false; }],
+    ["atribuição", changes.end, f => { f.state.assignments[0].connection_id = next; }],
+    ["padrão do lote", changes.assign, f => { f.state.connections.find(row => row.id === current)!.isDefault = false; }],
+  ];
+  for (const [label, change, alter] of alterations) {
+    await t.test(label, async inner => {
+      const f = await fixture(inner);
+      assignLive(f);
+      const created = await f.create(admin, change);
+      alter(f);
+      const before = target(f.state);
+      assert.deepEqual(outcome(await f.confirm(manager, created.body.id, created.body.stateHash)), refused(409, "state_changed"));
+      assert.deepEqual(target(f.state), before);
+      assert.deepEqual([f.state.requests[0].status, f.state.requests[0].pending_ciphertext], ["stale", null]);
+      assert.equal(actions(f).at(-1), "provider_change.stale");
+      assert.deepEqual(f.state.notices, []);
+    });
+  }
+});
+
+test("F3b falha no meio da aplicação, ou depois do aviso, desfaz tudo e o pedido segue pendente", async t => {
+  for (const failure of [/UPDATE provider_connections SET status = 'active'/, /provider_change\.applied/, /UPDATE provider_change_requests SET status = \?/]) {
+    const f = await fixture(t);
+    const created = await f.create(admin, changes.activate);
+    const before = structuredClone(f.state);
+    f.failOn = failure;
+    assert.deepEqual(outcome(await f.confirm(manager, created.body.id, created.body.stateHash)), refused(500, "provider_storage_error"));
+    assert.deepEqual(f.state, before);
+    f.failOn = null;
+    assert.equal((await f.confirm(manager, created.body.id, created.body.stateHash)).status, 200);
+  }
+});
+
+test("F3b mesma ação: mesmo corpo devolve o mesmo pedido; outro corpo é conflito; sem a ação responde 422", async t => {
+  const f = await fixture(t);
+  const clientActionId = randomUUID();
+  const first = await f.create(admin, { ...changes.assign, clientActionId });
+  const again = await f.create(admin, { ...changes.assign, yardIds: [yardA, yardB, yardA], clientActionId });
+  assert.deepEqual(outcome(again), { status: 200, body: first.body });
+  assert.deepEqual(outcome(await f.create(admin, { ...changes.assign, yardIds: [yardA], clientActionId })), refused(409, "idempotency_conflict"));
+  assert.deepEqual(outcome(await f.create(admin, { ...changes.assign, clientActionId, reason: "Outro motivo qualquer" })), refused(409, "idempotency_conflict"));
+  for (const missing of [undefined, "", "sem-formato"]) {
+    assert.deepEqual(outcome(await f.create(admin, { ...changes.assign, clientActionId: missing })), refused(422, "client_action_id_required"));
+  }
+  assert.equal(f.state.requests.length, 1);
+  assert.equal(f.state.audits.length, 1);
+});
+
+test("F3b mesma ação com outro segredo é conflito, com o pedido pendente e com o pedido aplicado", async t => {
+  const f = await fixture(t);
+  for (const userId of [admin, manager]) {
+    const rotate = { ...changes.rotate, connectionId: userId === admin ? next : current, clientActionId: randomUUID() };
+    const first = await f.create(userId, rotate);
+    assert.equal(first.status, 201, first.raw);
+    const before = structuredClone(f.state);
+    assert.deepEqual(outcome(await f.create(userId, rotate)), { status: 200, body: first.body });
+    for (const value of [liveKey("New2"), undefined, 7]) {
+      assert.deepEqual(outcome(await f.create(userId, { ...rotate, value })), refused(409, "idempotency_conflict"));
+    }
+    assert.deepEqual(f.state, before);
+  }
+});
+
+test("F3b a marca do valor usa chave do servidor e é ligada à ação; sem a chave da versão a repetição responde 503", async t => {
+  const f = await fixture(t);
+  const rotate = { ...changes.rotate, clientActionId: randomUUID() };
+  await f.create(admin, rotate);
+  await f.create(admin, { ...changes.rotate, connectionId: next });
+  const macs = f.state.requests.map(row => Buffer.from(row.value_mac as Uint8Array).toString("hex"));
+  assert.notEqual(macs[0], macs[1]);
+  const binding = { tenantId: org, proposedBy: admin, clientActionId: rotate.clientActionId, connectionId: current, credentialKind: "api_token" as const };
+  assert.equal(macs[0], pendingValueMac(key1, binding, rotate.value).toString("hex"));
+  const frame = JSON.stringify([...Object.values(binding), rotate.value]);
+  assert.notEqual(macs[0], createHash("sha256").update(frame).digest("hex"));
+  assert.notEqual(macs[0], pendingValueMac(key1, { ...binding, clientActionId: randomUUID() }, rotate.value).toString("hex"));
+  f.vault.current = key3;
+  f.vault.previous = key2;
+  assert.deepEqual(outcome(await f.create(admin, rotate)), refused(503, "vault_unavailable"));
+});
+
+test("F3b com a versão da chave fora do cofre, confirmar e repetir respondem 503 e o pedido segue pendente", async t => {
+  const f = await fixture(t);
+  const rotate = { ...changes.rotate, clientActionId: randomUUID() };
+  const created = await f.create(admin, rotate);
+  const before = structuredClone(f.state);
+  for (const [currentKey, previous] of [[key3, key2], [null, null]] as const) {
+    Object.assign(f.vault, { current: currentKey, previous });
+    assert.deepEqual(outcome(await f.confirm(manager, created.body.id, created.body.stateHash)), refused(503, "vault_unavailable"));
+    assert.deepEqual(outcome(await f.create(admin, rotate)), refused(503, "vault_unavailable"));
+  }
+  assert.deepEqual(outcome(await f.create(admin, { ...changes.rotate, connectionId: next })), refused(503, "vault_unavailable"));
+  assert.deepEqual(f.state, before);
+  // Uma rotação só: a chave anterior ainda abre o pedido e a credencial nova sai com a chave atual.
+  Object.assign(f.vault, { current: key2, previous: key1 });
+  assert.equal((await f.confirm(manager, created.body.id, created.body.stateHash)).status, 200);
+  assert.deepEqual(f.state.credentials.filter(row => row.connectionId === current && !row.revoked).map(row => row.keyVersion), [2]);
+});
+
+test("F3b texto cifrado de um pedido recolado em outro pedido não abre", async t => {
+  const f = await fixture(t);
+  await f.create(admin, changes.rotate);
+  const created = await f.create(admin, { ...changes.rotate, connectionId: next });
+  const [first, second] = f.state.requests;
+  const stolen = { pending_ciphertext: first.pending_ciphertext, pending_iv: first.pending_iv, pending_auth_tag: first.pending_auth_tag };
+  const sealed = { ciphertext: Buffer.from(first.pending_ciphertext as Uint8Array), iv: Buffer.from(first.pending_iv as Uint8Array),
+    authTag: Buffer.from(first.pending_auth_tag as Uint8Array), keyVersion: 1 };
+  const scope = { tenantId: org, requestId: first.id, connectionId: current, credentialKind: "api_token" as const };
+  assert.equal(openPendingProviderValue(sealed, key1, scope).reveal(), changes.rotate.value);
+  assert.throws(() => openPendingProviderValue(sealed, key1, { ...scope, requestId: second.id }));
+  Object.assign(second, stolen);
+  const before = structuredClone(f.state);
+  assert.deepEqual(outcome(await f.confirm(manager, created.body.id, created.body.stateHash)), refused(503, "vault_unavailable"));
+  assert.deepEqual(f.state, before);
+});
+
+test("F3b segredo, marca e resumo ficam fora de resposta, trilha, aviso, log e estado esperado", async t => {
+  const f = await fixture(t);
+  const logged: unknown[] = [];
+  const spies = (["log", "warn", "error", "info"] as const).map(method => mock.method(console, method, (...args: unknown[]) => { logged.push(args); }));
+  t.after(() => { for (const spy of spies) spy.mock.restore(); });
+  const created = await f.create(admin, changes.rotate);
+  const [request] = f.state.requests;
+  const mac = Buffer.from(request.value_mac as Uint8Array);
+  const responses = [created.raw, (await f.list(admin)).raw,
+    (await f.create(admin, { ...changes.rotate, clientActionId: request.client_action_id, value: liveKey("New2") })).raw,
+    (await f.confirm(manager, created.body.id, created.body.stateHash)).raw, (await f.list(auditor)).raw].join("\n");
+  const everything = [responses, request.expected_state, request.request_digest,
+    ...[f.state.audits, f.state.notices, logged].map(value => JSON.stringify(value))].join("\n");
+  for (const secret of [changes.rotate.value, changes.rotate.value.slice(-4), mac.toString("hex"), mac.toString("base64")]) {
+    assert.ok(!everything.includes(secret), "vazou " + secret.length + " caracteres");
+  }
+  for (const hidden of ["valueMac", "requestDigest", "expectedState", "clientActionId", "tenant", "pending_"]) {
+    assert.ok(!responses.includes(hidden), hidden);
+  }
+});
+
+test("F3b lista: campos fechados, disponibilidade só no pendente, filtro e recorte do delegado", async t => {
+  const f = await fixture(t);
+  assignLive(f);
+  const lot = await f.create(admin, changes.assign);
+  await f.create(admin, changes.activate);
+  const own = await f.create(delegate, changes.end);
+  const all = await f.list(auditor);
+  assert.equal(all.cache, "no-store");
+  assert.equal(all.body.length, 3);
+  assert.deepEqual(Object.keys(all.body[0]).sort(), ["approvalBasis", "confirmationAvailability", "connectionId", "credentialKind",
+    "decidedAt", "decidedBy", "decisionReason", "environment", "expiresAt", "id", "kind", "operation", "proposedAt", "proposedBy",
+    "reason", "stateHash", "status", "yardIds"]);
+  assert.ok(all.body.every((row: Row) => row.confirmationAvailability === "no_confirmer"));
+  assert.deepEqual((await f.list(delegate)).body.map((row: Row) => row.id), [own.body.id]);
+  assert.deepEqual((await f.list(admin, "?status=applied")).body, []);
+  assert.deepEqual(outcome(await f.list(admin, "?status=outro")), refused(422, "invalid_status"));
+  for (const userId of [operator, mixedRoles]) assert.deepEqual(outcome(await f.list(userId)), refused(403, "forbidden"));
+  // Delegado com recorte de pátio: só propõe e cancela o que cabe no recorte.
+  assert.deepEqual(outcome(await f.create(delegate, changes.assign)), refused(404, "yard_not_found"));
+  assert.deepEqual(outcome(await f.create(delegate, changes.setDefault)), refused(403, "forbidden"));
+  assert.deepEqual(outcome(await f.cancel(delegate, lot.body.id)), refused(404, "change_request_not_found"));
+  assert.deepEqual(outcome(await f.confirm(delegate, lot.body.id, lot.body.stateHash)), refused(404, "change_request_not_found"));
+  assert.deepEqual(outcome(await f.cancel(delegate, own.body.id)), { status: 200, body: { id: own.body.id, status: "cancelled" } });
+});
+
+test("F3b auditor só lê; sem poder, papel de plataforma somado e cabeçalho legado recebem 403", async t => {
+  const f = await fixture(t);
+  const created = await f.create(admin, changes.activate);
+  const before = structuredClone(f.state);
+  for (const userId of [auditor, operator, mixedRoles]) {
+    assert.deepEqual(outcome(await f.create(userId, changes.setDefault)), refused(403, "forbidden"));
+    assert.deepEqual(outcome(await f.cancel(userId, created.body.id)), refused(403, "forbidden"));
+  }
+  assert.deepEqual(outcome(await f.create(manager, changes.setDefault, { "x-legacy": "1" })), refused(403, "forbidden"));
+  assert.deepEqual(f.state, before);
+});
+
+test("F3b dizer que é gestor do grupo no corpo não aplica: o pedido nasce pendente", async t => {
+  const f = await fixture(t);
+  f.managers.clear();
+  const claims = { groupManager: true, approvalBasis: "group_manager", status: "applied", role: "group_manager", proposedBy: manager };
+  const created = await f.create(admin, { ...changes.activate, ...claims }, { "x-group-manager": "true" });
+  assert.deepEqual([created.status, created.body.status], [201, "pending"]);
+  assert.deepEqual([f.state.requests[0].proposed_by, f.state.requests[0].approval_basis], [admin, null]);
+  assert.equal(f.state.connections.find(row => row.id === draft)!.status, "draft");
+});
+
+test("F3b cancelar: quem gere cancela o pendente, e o cancelado recusa a confirmação e o novo cancelamento", async t => {
+  const f = await fixture(t);
+  for (const userId of [admin, otherAdmin, manager]) {
+    const created = await f.create(admin, changes.rotate);
+    assert.equal(created.status, 201, created.raw);
+    assert.deepEqual(outcome(await f.cancel(userId, created.body.id)), { status: 200, body: { id: created.body.id, status: "cancelled" } });
+    const row = f.state.requests.at(-1)!;
+    assert.deepEqual([row.status, row.decided_by, row.pending_ciphertext, row.approval_basis], ["cancelled", userId, null, null]);
+    assert.equal(actions(f).at(-1), "provider_change.cancelled");
+    assert.deepEqual(outcome(await f.confirm(manager, created.body.id, created.body.stateHash)), refused(409, "request_not_pending"));
+    assert.deepEqual(outcome(await f.cancel(admin, created.body.id)), refused(409, "request_not_pending"));
+  }
+  assert.ok(f.state.credentials.every(row => !row.revoked));
+});
+
+test("F3b pedido, conexão e pátio de outra organização respondem o mesmo 404 de desconhecido", async t => {
+  const f = await fixture(t);
+  const created = await f.create(foreignAdmin, { operation: "activate_connection", connectionId: foreign });
+  assert.equal(created.status, 201, created.raw);
+  const before = structuredClone(f.state);
+  for (const id of [created.body.id, randomUUID(), "sem-formato"]) {
+    assert.deepEqual(outcome(await f.confirm(manager, id, created.body.stateHash)), refused(404, "change_request_not_found"));
+    assert.deepEqual(outcome(await f.cancel(admin, id)), refused(404, "change_request_not_found"));
+  }
+  assert.deepEqual((await f.list(admin)).body, []);
+  for (const connectionId of [foreign, randomUUID(), "x"]) {
+    assert.deepEqual(outcome(await f.create(admin, { ...changes.activate, connectionId })), refused(404, "connection_not_found"));
+  }
+  for (const yard of [foreignYard, randomUUID()]) {
+    assert.deepEqual(outcome(await f.create(admin, { ...changes.assign, yardIds: [yardA, yard] })), refused(404, "yard_not_found"));
+  }
+  assert.deepEqual(f.state, before);
+});
+
+test("F3b validações do pedido: o que não precisa de confirmação, estado, chave e lote", async t => {
+  const f = await fixture(t);
+  assignLive(f);
+  const before = structuredClone(f.state);
+  const rotate = (extra: Row) => ({ ...changes.rotate, ...extra });
+  const cases: [string, Row, string][] = [
+    ["nota fiscal", { operation: "set_default", connectionId: invoice }, "confirmation_not_required"],
+    ["ambiente de teste", { operation: "set_default", connectionId: sandbox }, "confirmation_not_required"],
+    ["chave em rascunho", rotate({ connectionId: draft }), "confirmation_not_required"],
+    ["lote que nada muda", { ...changes.assign, connectionId: current, yardIds: [yardA] }, "confirmation_not_required"],
+    ["encerrar sem atribuição viva", { ...changes.end, yardIds: [yardB] }, "confirmation_not_required"],
+    ["já ativa", { ...changes.activate, connectionId: next }, "invalid_transition"],
+    ["aposentada", { ...changes.activate, connectionId: retired }, "invalid_transition"],
+    ["já é a padrão", { ...changes.setDefault, connectionId: current }, "invalid_transition"],
+    ["padrão em rascunho", { ...changes.setDefault, connectionId: draft }, "connection_not_active"],
+    ["lote para rascunho", { ...changes.assign, connectionId: draft }, "connection_not_active"],
+    ["chave de aposentada", rotate({ connectionId: retired }), "connection_not_active"],
+    ["sem credencial", { ...changes.activate, connectionId: emptyDraft }, "credential_missing"],
+    ["provedor sem padrão de chave", { ...changes.activate, connectionId: unverifiable }, "environment_unverifiable"],
+    ["chave de teste em produção", rotate({ value: ["sk", "test", chars].join("_") }), "credential_environment_mismatch"],
+    ["chave curta", rotate({ value: "curta" }), "invalid_credential"],
+    ["sem valor", rotate({ value: undefined }), "invalid_credential"],
+    ["tipo de chave", rotate({ credentialKind: "senha" }), "invalid_credential"],
+    ["pátio inativo", { ...changes.assign, yardIds: [inactiveYard] }, "yard_inactive"],
+    ["lote vazio", { ...changes.assign, yardIds: [] }, "empty_yards"],
+    ["lote grande", { ...changes.assign, yardIds: Array.from({ length: 201 }, (_, n) => uuid(500 + n)) }, "too_many_yards"],
+    ["operação", { ...changes.activate, operation: "retire_connection" }, "invalid_operation"],
+    ["motivo curto", { ...changes.activate, reason: "  curto  " }, "invalid_reason"],
+    ["motivo curto em símbolos", { ...changes.activate, reason: "🚚🚚🚚🚚🚚" }, "invalid_reason"],
+    ["motivo com chave", { ...changes.activate, reason: "nova chave " + liveKey("Leak") }, "invalid_reason"],
+  ];
+  for (const [label, change, code] of cases) {
+    const result = await f.create(admin, change);
+    assert.deepEqual([label, result.status, result.body], [label, 422, { error: code }]);
+  }
+  assert.deepEqual(f.state, before);
+});
+
+test("F3b um pendente por alvo; a rota direta segue recusando a mudança protegida, também para o gestor do grupo", async t => {
+  const f = await fixture(t);
+  assert.equal((await f.create(admin, changes.rotate)).status, 201);
+  assert.deepEqual(outcome(await f.create(otherAdmin, { ...changes.rotate, value: liveKey("New2") })), refused(409, "request_already_pending"));
+  assert.equal((await f.create(admin, { ...changes.rotate, credentialKind: "webhook_secret", value: "segredo-do-aviso-01" })).status, 201);
+  assert.equal(f.state.requests.length, 2);
+  const before = target(f.state);
+  for (const userId of [admin, manager]) {
+    for (const [route, body, method] of [
+      [`provider-connections/${draft}/activate`, {}, "POST"], [`provider-connections/${next}/default`, {}, "POST"],
+      [`provider-connections/${current}/credentials`, { kind: "api_token", value: liveKey("New3") }, "PUT"],
+      ["provider-assignments", { kind: "payment", connectionId: next, yardIds: [yardA], reason }, "POST"],
+    ] as const) {
+      assert.deepEqual(outcome(await f.call(userId, route, body, {}, method)), refused(422, "second_confirmation_required"), route);
+    }
+  }
+  assert.deepEqual(target(f.state), before);
+});
