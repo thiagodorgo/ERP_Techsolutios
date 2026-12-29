@@ -3,6 +3,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import { canAccessScopedResource, resolveActorAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { resolveUsersReach, type UsersReach } from "../core-saas/access-scope/user-target-reach.js";
 import { PrismaFuelLogRepository } from "../fuel-logs/fuel-log-prisma.repository.js";
 import { FuelLogService } from "../fuel-logs/fuel-log.service.js";
 import { FuelLogError } from "../fuel-logs/fuel-log.types.js";
@@ -315,6 +316,19 @@ export class PrismaExpenseManagementRepository implements ExpenseSyncTransaction
       include: reportInclude,
     });
 
+    return mapReportRecord(report);
+  }
+
+  readApprovalReach(input: Parameters<typeof resolveUsersReach>[0]): Promise<UsersReach> {
+    return resolveUsersReach(input, this.client);
+  }
+
+  async approveReportAsManager(input: { readonly tenantId: string; readonly reportId: string }): Promise<ExpenseReport> {
+    const report = await this.client.expenseReport.update({
+      where: { tenant_id_id: { tenant_id: input.tenantId, id: input.reportId } },
+      data: { status: "approved_manager" },
+      include: reportInclude,
+    });
     return mapReportRecord(report);
   }
 

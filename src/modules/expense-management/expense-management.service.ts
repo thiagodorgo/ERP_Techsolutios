@@ -1,5 +1,6 @@
 import { env } from "../../config/env.js";
 import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
+import { canManageUserTarget, isSamePerson } from "../core-saas/access-scope/user-access-scope.js";
 import type { Permission } from "../core-saas/permissions/catalog.js";
 import {
   InMemoryExpenseManagementRepository,
@@ -120,41 +121,51 @@ export class ExpenseManagementService {
   }
 
   async updateReport(actor: ExpenseActorContext, reportId: string, body: RawRecord): Promise<ExpenseReport> {
-    const current = await this.getReport(actor, reportId);
-    if (!editableStatuses.has(current.status)) {
-      throw new ExpenseManagementError(409, "EXPENSE_REPORT_LOCKED", "status_not_editable", "Only draft or returned reports can be updated.");
+    try {
+      return await this.repository.withSyncTransaction(actor.tenantId, async (repository) => {
+        const current = await this.loadLockedReadableReport(repository, actor, reportId);
+        if (!editableStatuses.has(current.status)) {
+          throw new ExpenseManagementError(409, "EXPENSE_REPORT_LOCKED", "status_not_editable", "Only draft or returned reports can be updated.");
+        }
+
+        const periodStart = parseOptionalDate(body.periodStart ?? body.period_start, "periodStart");
+        const periodEnd = parseOptionalDate(body.periodEnd ?? body.period_end, "periodEnd");
+        const advanceAmountValue = body.advanceAmount ?? body.advance_amount;
+        const updated = await repository.updateReport({
+          tenantId: actor.tenantId,
+          reportId,
+          periodStart,
+          periodEnd,
+          origin: optionalString(body.origin, 80),
+          workOrderId: parseOptionalUuid(body.workOrderId ?? body.work_order_id, "workOrderId"),
+          projectId: optionalString(body.projectId ?? body.project_id, 120),
+          costCenter: optionalString(body.costCenter ?? body.cost_center, 120),
+          city: optionalString(body.city, 120),
+          advanceAmount: advanceAmountValue === undefined
+            ? undefined
+            : parseNonNegativeNumber(advanceAmountValue, "advanceAmount"),
+          policyVersion: optionalString(body.policyVersion ?? body.policy_version, 80),
+        });
+
+        await this.recordEvent(repository, actor, updated.id, "expense_report.updated", { status: updated.status });
+
+        return updated;
+      });
+    } catch (error) {
+      throw mapTransientSyncFailure(error);
     }
-
-    const periodStart = parseOptionalDate(body.periodStart ?? body.period_start, "periodStart");
-    const periodEnd = parseOptionalDate(body.periodEnd ?? body.period_end, "periodEnd");
-    const advanceAmountValue = body.advanceAmount ?? body.advance_amount;
-    const updated = await this.repository.updateReport({
-      tenantId: actor.tenantId,
-      reportId,
-      periodStart,
-      periodEnd,
-      origin: optionalString(body.origin, 80),
-      workOrderId: parseOptionalUuid(body.workOrderId ?? body.work_order_id, "workOrderId"),
-      projectId: optionalString(body.projectId ?? body.project_id, 120),
-      costCenter: optionalString(body.costCenter ?? body.cost_center, 120),
-      city: optionalString(body.city, 120),
-      advanceAmount: advanceAmountValue === undefined
-        ? undefined
-        : parseNonNegativeNumber(advanceAmountValue, "advanceAmount"),
-      policyVersion: optionalString(body.policyVersion ?? body.policy_version, 80),
-    });
-
-    await this.recordEvent(this.repository, actor, updated.id, "expense_report.updated", { status: updated.status });
-
-    return updated;
   }
 
   async addItem(actor: ExpenseActorContext, reportId: string, body: RawRecord) {
     const input = parseCreateItemCommand(actor.tenantId, reportId, body, actor.userId);
-    return this.repository.withSyncTransaction(actor.tenantId, async (repository) => {
-      await this.loadReportReceivingItems(repository, actor, reportId);
-      return this.insertItem(repository, actor, input);
-    });
+    try {
+      return await this.repository.withSyncTransaction(actor.tenantId, async (repository) => {
+        await this.loadReportReceivingItems(repository, actor, reportId);
+        return this.insertItem(repository, actor, input);
+      });
+    } catch (error) {
+      throw mapTransientSyncFailure(error);
+    }
   }
 
   async submitReport(actor: ExpenseActorContext, reportId: string): Promise<ExpenseReport> {
@@ -345,8 +356,15 @@ export class ExpenseManagementService {
     return report;
   }
 
-  private async loadReportReceivingItems(repository: ExpenseDomainRepository, actor: ExpenseActorContext, reportId: string): Promise<ExpenseReport> {
-    const current = await this.loadReadableReport(repository, actor, reportId);
+  private async loadLockedReadableReport(repository: ExpenseSyncTransactionRepository, actor: ExpenseActorContext, reportId: string): Promise<ExpenseReport> {
+    const report = await repository.lockReportForUpdate({ tenantId: actor.tenantId, reportId });
+    if (!report) throw notFound();
+    this.assertCanReadReport(actor, report);
+    return report;
+  }
+
+  private async loadReportReceivingItems(repository: ExpenseSyncTransactionRepository, actor: ExpenseActorContext, reportId: string): Promise<ExpenseReport> {
+    const current = await this.loadLockedReadableReport(repository, actor, reportId);
     if (!editableStatuses.has(current.status)) {
       throw new ExpenseManagementError(409, "EXPENSE_REPORT_LOCKED", "status_not_editable", "Only draft or returned reports can receive new items.");
     }
@@ -372,11 +390,42 @@ export class ExpenseManagementService {
     return item;
   }
 
+  async approveReportAsManager(actor: ExpenseActorContext, rawReportId: string): Promise<ExpenseReport> {
+    if (!hasPermission(actor, "expense_report:approve_manager")) {
+      throw new ExpenseManagementError(403, "FORBIDDEN", "permission_required", "A aprovação exige a permissão de gestor.");
+    }
+    const reportId = parseRequiredUuid(rawReportId, "reportId");
+
+    try {
+      return await this.repository.withSyncTransaction(actor.tenantId, async (repository) => {
+        const report = await this.loadLockedReadableReport(repository, actor, reportId);
+        if (isSamePerson(report.createdBy, actor.userId) || isSamePerson(report.employeeUserId, actor.userId)) {
+          throw new ExpenseManagementError(403, "FORBIDDEN", "self_approval_forbidden", "Você não pode aprovar o próprio relatório de despesas.");
+        }
+
+        const reach = await repository.readApprovalReach({
+          tenantId: actor.tenantId, actorUserId: actor.userId, userIds: [report.employeeUserId],
+        });
+        if (!canManageUserTarget(reach.actorScope, reach.scopeOf(report.employeeUserId), false)) throw notFound();
+
+        if (report.status === "approved_manager") return report;
+        if (report.status !== "submitted") {
+          throw new ExpenseManagementError(409, "EXPENSE_REPORT_LOCKED", "status_not_approvable", "Só relatórios enviados podem ser aprovados.");
+        }
+
+        const approved = await repository.approveReportAsManager({ tenantId: actor.tenantId, reportId });
+        await this.recordEvent(repository, actor, approved.id, "expense_report.approved_manager", { status: approved.status });
+        return approved;
+      });
+    } catch (error) {
+      throw mapTransientSyncFailure(error);
+    }
+  }
+
   private async applySubmitReport(repository: ExpenseSyncTransactionRepository, actor: ExpenseActorContext, reportId: string): Promise<ExpenseReport> {
     // Conserto c1 do #525 (§2(b)3) — a trava primeiro; só então a leitura e o UPDATE de sempre. O `reportSubmit` do
     // lote roda em `withSyncTransaction` e herda a trava.
-    await repository.lockReportForUpdate({ tenantId: actor.tenantId, reportId });
-    const current = await this.loadReadableReport(repository, actor, reportId);
+    const current = await this.loadLockedReadableReport(repository, actor, reportId);
     if (!editableStatuses.has(current.status) && current.status !== "ready_to_submit") {
       throw new ExpenseManagementError(409, "EXPENSE_REPORT_LOCKED", "status_not_submittable", "Only draft, returned or ready_to_submit reports can be submitted.");
     }

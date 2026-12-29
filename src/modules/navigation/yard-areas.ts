@@ -1799,6 +1799,12 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /mobile/sync/expense-actions",
   ]),
   ...area({
+    area: "aprovacao-de-despesas", class: "SEPARA", owner: null,
+    reach: ["expense_report:approve_manager"], evidence: "tests/b-frota-interligada-f1-db.test.ts",
+  }, [
+    "POST /expense-reports/:reportId/manager-approval",
+  ]),
+  ...area({
     area: "outras-pessoas", class: "ABERTA", owner: "B-SEG-USUARIO-ALVO (B)",
     reach: [
       "late_entry:grant", "operator_profiles:create", "operator_profiles:read", "operator_profiles:update",

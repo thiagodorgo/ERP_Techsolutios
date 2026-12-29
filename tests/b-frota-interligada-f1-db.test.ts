@@ -268,6 +268,55 @@ if (!databaseUrl) {
     assert.equal(await admin.financialTitle.count({ where: fuelTitles(tenantId) }), 0, "correção do legado");
   });
 
+  test("T-F5-RDV-db — aprovação usa sessão persistida, respeita pátio e registra um único ato", async () => {
+    const { tenantId, seedActor } = await seedTenant(["expense_management"]);
+    const approve = ["expense_report:read", "expense_report:approve_manager"] as const;
+    const author = await seedActor("Autor RDV", [
+      ...approve, "expense_report:create", "expense_report:update", "expense_report:submit",
+    ]);
+    const manager = await seedActor("Gestor RDV", approve);
+    const outsider = await seedActor("Gestor de outro pátio", approve);
+    const reader = await seedActor("Leitor RDV", ["expense_report:read"]);
+    await concederOrganizacao(admin, tenantId, reader.userId);
+
+    for (const [label, actors] of [["Norte", [author, manager]], ["Sul", [outsider]]] as const) {
+      const yard = await admin.yard.create({ data: { tenant_id: tenantId, name: label, address: label } });
+      for (const actor of actors) {
+        await admin.userAccessScope.create({
+          data: {
+            tenant_id: tenantId, user_id: actor.userId, scope_type: "YARD", yard_id: yard.id,
+            created_by: actor.userId, updated_by: actor.userId,
+          },
+        });
+      }
+    }
+
+    const { data: report } = await json(201, call(author, "/expense-reports", "POST", {
+      periodStart: "2026-06-01", periodEnd: "2026-06-30", origin: "field", cost_center: "Operação",
+      advanceAmount: 50,
+    }));
+    const path = `/expense-reports/${report.id}`;
+    await json(201, call(author, `${path}/items`, "POST", { categoryKey: "meal", spentAt: "2026-06-11T10:00:00Z", amount: 120 }));
+    await json(200, call(author, `${path}/submit`, "POST"));
+    const decide = (actor: Actor) => call(actor, `${path}/manager-approval`, "POST");
+
+    await json(403, decide(reader));
+    assert.equal((await json(403, decide(author))).error.reason, "self_approval_forbidden");
+    assert.equal((await json(404, decide(outsider))).error.reason, "not_found");
+    assert.equal((await admin.expenseReport.findUniqueOrThrow({ where: { id: report.id } })).status, "submitted");
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { data } = await json(200, decide(manager));
+      assert.equal(data.status, "approved_manager");
+      assert.equal(data.reimbursementAmount, 70);
+    }
+
+    const events = await admin.expenseEvent.findMany({
+      where: { tenant_id: tenantId, aggregate_id: report.id, event_type: "expense_report.approved_manager" },
+    });
+    assert.deepEqual(events.map(({ actor_user_id }) => actor_user_id), [manager.userId]);
+    assert.equal(await admin.financialTitle.count({ where: { tenant_id: tenantId } }), 0);
+  });
+
   test("[FI-09-db] cada organização vê no resumo apenas seus próprios abastecimentos e títulos", async () => {
     const first = await seedTenant();
     const second = await seedTenant();

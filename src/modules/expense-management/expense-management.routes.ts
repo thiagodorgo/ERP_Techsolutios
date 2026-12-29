@@ -20,6 +20,7 @@ export const EXPENSE_MANAGEMENT_PERMISSIONS = {
   reportCreate: "expense_report:create",
   reportUpdate: "expense_report:update",
   reportSubmit: "expense_report:submit",
+  approveManager: "expense_report:approve_manager",
   policyRead: "expense_policy:read",
   policyWrite: "expense_report:approve_finance",
   syncWrite: "expense_sync:write",
@@ -129,6 +130,15 @@ export function createExpenseManagementRouter(
     requirePermission(EXPENSE_MANAGEMENT_PERMISSIONS.reportSubmit),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.submitReport(request));
+    }),
+  );
+
+  router.post(
+    "/expense-reports/:reportId/manager-approval",
+    requirePermission(EXPENSE_MANAGEMENT_PERMISSIONS.reportRead),
+    requirePermission(EXPENSE_MANAGEMENT_PERMISSIONS.approveManager),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.approveReportAsManager(request));
     }),
   );
 
