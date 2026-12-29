@@ -145,6 +145,9 @@ class PrestadorRepository extends ChangeNotifier {
   // no modo remoto não lê nem grava nada.
   bool get _notesAllowed => !(_isDemoSession && !_allowDemoStock);
 
+  (String, String) get serviceNotesOwner =>
+      (_session.activeTenant.tenantId, _session.user.userId);
+
   ServiceNotesScope _notesScope(String workOrderLocalId) => ServiceNotesScope(
     tenantId: _session.activeTenant.tenantId,
     userId: _session.user.userId,

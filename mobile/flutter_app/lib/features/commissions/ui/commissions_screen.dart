@@ -456,7 +456,10 @@ class _CommissionPatioBlockState extends ConsumerState<CommissionPatioBlock> {
             padding: EdgeInsets.symmetric(vertical: 12),
             child: Text(
               'Nenhum lançamento neste mês.',
-              style: TextStyle(fontSize: 13, color: context.psCores.textoMudo),
+              style: TextStyle(
+                fontSize: PsLetra.corpo,
+                color: context.psCores.textoMudo,
+              ),
             ),
           )
         else
@@ -533,7 +536,7 @@ class _PatioHeader extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 15,
+                  fontSize: PsLetra.tituloCartao,
                   fontWeight: FontWeight.w800,
                   color: context.psCores.texto,
                 ),
@@ -745,7 +748,10 @@ class _MonthCaption extends StatelessWidget {
   Widget build(BuildContext context) {
     return Text.rich(
       TextSpan(
-        style: TextStyle(fontSize: 12, color: context.psCores.textoMudo),
+        style: TextStyle(
+          fontSize: PsLetra.legenda,
+          color: context.psCores.textoMudo,
+        ),
         children: [
           TextSpan(text: '${_monthName(summary.month.start)}: '),
           TextSpan(
@@ -775,7 +781,10 @@ class _FilterChip extends StatelessWidget {
       children: [
         Text(
           'Filtrando:',
-          style: TextStyle(fontSize: 12, color: context.psCores.textoMudo),
+          style: TextStyle(
+            fontSize: PsLetra.legenda,
+            color: context.psCores.textoMudo,
+          ),
         ),
         const SizedBox(width: 6),
         InputChip(
@@ -845,14 +854,17 @@ class _DetailLine extends StatelessWidget {
             width: 96,
             child: Text(
               label,
-              style: TextStyle(fontSize: 13, color: context.psCores.textoMudo),
+              style: TextStyle(
+                fontSize: PsLetra.rotulo,
+                color: context.psCores.textoMudo,
+              ),
             ),
           ),
           Expanded(
             child: Text(
               value,
               style: TextStyle(
-                fontSize: 13,
+                fontSize: PsLetra.corpo,
                 fontWeight: FontWeight.w700,
                 color: context.psCores.texto,
               ),

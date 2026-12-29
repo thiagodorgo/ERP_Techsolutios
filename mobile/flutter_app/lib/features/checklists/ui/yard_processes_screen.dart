@@ -9,6 +9,7 @@ import '../../../core/network/connectivity_repository.dart';
 import '../../../core/permissions/mobile_gates.dart';
 import '../../../core/sync/sync_providers.dart';
 import '../../../shared/theme/ps_cores.dart';
+import '../../../shared/theme/ps_letra.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
@@ -499,7 +500,7 @@ class YardAvisos extends StatelessWidget {
                     'Sem conexão. Pode vistoriar normalmente: tudo fica salvo '
                     'no aparelho e é enviado quando o sinal voltar.',
                     style: TextStyle(
-                      fontSize: 13,
+                      fontSize: PsLetra.corpo,
                       color: context.psCores.textoSobreEstado(
                         context.psCores.informacao,
                       ),
@@ -522,7 +523,10 @@ class YardAvisos extends StatelessWidget {
             padding: EdgeInsets.only(bottom: 8),
             child: Text(
               'Busca só no que está carregado neste aparelho.',
-              style: TextStyle(fontSize: 12, color: context.psCores.textoMudo),
+              style: TextStyle(
+                fontSize: PsLetra.legenda,
+                color: context.psCores.textoMudo,
+              ),
             ),
           ),
         if (props.prepareError != null)
@@ -545,7 +549,7 @@ class YardAvisos extends StatelessWidget {
                   child: Text(
                     props.prepareError!,
                     style: TextStyle(
-                      fontSize: 13,
+                      fontSize: PsLetra.corpo,
                       color: context.psCores.textoSobreEstado(
                         context.psCores.erro,
                       ),
@@ -577,7 +581,7 @@ class YardSectionTitle extends StatelessWidget {
             child: Text(
               text,
               style: TextStyle(
-                fontSize: 13,
+                fontSize: PsLetra.corpo,
                 fontWeight: FontWeight.w800,
                 color: context.psCores.textoMudo,
               ),

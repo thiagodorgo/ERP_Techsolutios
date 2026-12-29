@@ -580,7 +580,7 @@ void main() {
         .get();
     expect(fila.single.read<String>('client_action_id'), 'c1');
     final versao = await novo.customSelect('PRAGMA user_version').getSingle();
-    expect(versao.read<int>('user_version'), 25);
+    expect(versao.read<int>('user_version'), 26);
     expect(await DriftYardEntryPhotoStore(novo).loadWithFile(_ana), isEmpty);
     expect(
       await DriftYardEntryPhotoStore(novo).loadPlan(_ana, _processo),

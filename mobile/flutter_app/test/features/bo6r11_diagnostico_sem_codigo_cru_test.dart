@@ -92,6 +92,7 @@ void main() {
     expect(find.text(syncDiscardedErrorCode), findsNothing);
     expect(find.textContaining(syncDiscardedErrorCode), findsNothing);
     expect(find.text(syncDiscardedSafeError), findsNothing);
+    expect(find.text('Sem envio registrado'), findsOneWidget);
   });
 
   testWidgets('versão do gestor não vira erro nem pendência no diagnóstico', (
@@ -105,10 +106,15 @@ void main() {
       error: 'erro antigo',
     );
     await _pump(tester, [
-      resolveConflictAction(conflict, ConflictChoice.useServer),
+      resolveConflictAction(
+        conflict,
+        ConflictChoice.useServer,
+        resolvedAt: DateTime.utc(2026, 11, 2, 13),
+      ),
     ]);
     expect(find.byIcon(Icons.report_problem_outlined), findsNothing);
     expect(find.textContaining(syncServerVersionKeptErrorCode), findsNothing);
+    expect(find.text('Sem envio registrado'), findsOneWidget);
     expect(
       find.textContaining(
         'Pendentes: 0 · Processadas: 1 · Erros: 0 · Conflitos: 0',

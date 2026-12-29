@@ -475,7 +475,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                                       : '${othersAwaiting.length} ações de outro usuário neste aparelho aguardam o login dele.',
                                   style: TextStyle(
                                     color: context.psCores.texto,
-                                    fontSize: 12,
+                                    fontSize: PsLetra.rotulo,
                                     fontWeight: FontWeight.w500,
                                   ),
                                 ),
@@ -525,7 +525,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                                     color: context.psCores.textoSobreEstado(
                                       context.psCores.atencao,
                                     ),
-                                    fontSize: 12,
+                                    fontSize: PsLetra.rotulo,
                                   ),
                                 ),
                               ),
@@ -761,7 +761,7 @@ class _UnsentPhotos extends ConsumerWidget {
                 leading: const Icon(Icons.photo_outlined, size: 18),
                 title: const Text(
                   'Foto da OS não enviada',
-                  style: TextStyle(fontSize: 13),
+                  style: TextStyle(fontSize: PsLetra.tituloCartao),
                 ),
                 subtitle: Text(
                   text,
@@ -912,7 +912,7 @@ class _BackendPendingNotice extends StatelessWidget {
                     color: context.psCores.textoSobreEstado(
                       context.psCores.atencao,
                     ),
-                    fontSize: 13,
+                    fontSize: PsLetra.corpo,
                   ),
                 ),
                 const SizedBox(height: 4),
@@ -925,7 +925,7 @@ class _BackendPendingNotice extends StatelessWidget {
                     color: context.psCores.textoSobreEstado(
                       context.psCores.atencao,
                     ),
-                    fontSize: 12,
+                    fontSize: PsLetra.legenda,
                   ),
                 ),
               ],
@@ -1004,7 +1004,7 @@ class _KpiChip extends StatelessWidget {
             Text(
               '$value',
               style: TextStyle(
-                fontSize: 20,
+                fontSize: PsLetra.tituloTela,
                 fontWeight: FontWeight.w700,
                 color: value > 0 ? color : context.psCores.textoMudo,
               ),
@@ -1063,7 +1063,7 @@ class _AutoSyncCard extends StatelessWidget {
           subtitle,
           style: TextStyle(
             color: autoSync.hasError ? context.psCores.erro : null,
-            fontSize: 12,
+            fontSize: PsLetra.legenda,
           ),
         ),
         trailing: autoSync.isRunning
@@ -1142,7 +1142,7 @@ class _DomainGroup extends StatelessWidget {
                         domain,
                         style: const TextStyle(
                           fontWeight: FontWeight.w700,
-                          fontSize: 13,
+                          fontSize: PsLetra.tituloCartao,
                         ),
                       ),
                     ),
@@ -1238,7 +1238,7 @@ class _ActionRow extends StatelessWidget {
         leading: Icon(_statusIcon(presentation), size: 18),
         title: Text(
           _actionLabel(action.type),
-          style: const TextStyle(fontSize: 13),
+          style: const TextStyle(fontSize: PsLetra.tituloCartao),
         ),
         subtitle: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

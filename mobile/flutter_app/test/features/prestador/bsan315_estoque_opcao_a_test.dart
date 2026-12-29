@@ -49,6 +49,7 @@ import 'package:erp_techsolutions_mobile/features/prestador/data/technician_stoc
 import 'package:erp_techsolutions_mobile/features/prestador/domain/prestador_models.dart';
 import 'package:erp_techsolutions_mobile/features/prestador/ui/technician_stock_screen.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
+import 'package:erp_techsolutions_mobile/shared/theme/ps_letra.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -471,21 +472,21 @@ void main() {
         }
         expect(find.text('Código'), findsNothing, reason: 'caixa alta');
 
-        // (5) Os valores: 13, 700 (`.det__g span`); o código em fonte mono, 12,5, 500 (`.mono`).
+        // (5) Valores com tamanho de rótulo; código monoespaçado no tamanho de legenda.
         for (final valor in ['2 ${_dois.unit}', _custodia.label]) {
           final estilo = t.widget<Text>(find.text(valor)).style;
-          expect(estilo?.fontSize, 13, reason: valor);
+          expect(estilo?.fontSize, PsLetra.rotulo, reason: valor);
           expect(estilo?.fontWeight, FontWeight.w700, reason: valor);
           expect(estilo?.color, ErpMobileTheme.ink, reason: valor);
         }
         final codigo = t.widget<Text>(find.text(_dois.sku)).style;
         expect(codigo?.fontFamily, 'monospace');
-        expect(codigo?.fontSize, 12.5);
+        expect(codigo?.fontSize, PsLetra.legenda);
         expect(codigo?.fontWeight, FontWeight.w500);
 
-        // (6) "Quantidade": 13, 700 (`.det__qtd>span`).
+        // (6) "Quantidade" usa o tamanho de rótulo.
         final quantidade = t.widget<Text>(find.text('Quantidade')).style;
-        expect(quantidade?.fontSize, 13);
+        expect(quantidade?.fontSize, PsLetra.rotulo);
         expect(quantidade?.fontWeight, FontWeight.w700);
         expect(quantidade?.color, ErpMobileTheme.ink);
 

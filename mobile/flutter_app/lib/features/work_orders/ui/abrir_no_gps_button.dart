@@ -2,6 +2,7 @@ import 'package:flutter/material.dart' hide NavigationDestination;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/navigation/navigation_launcher.dart';
+import '../../../shared/theme/ps_letra.dart';
 import '../domain/work_order_models.dart';
 
 /// O texto amigável do erro (CA-05): nada de URL, endereço ou exceção no texto
@@ -98,7 +99,7 @@ class _AbrirNoGpsBotaoState extends ConsumerState<AbrirNoGpsBotao> {
               child: Text(
                 'Sem endereço para abrir no GPS',
                 key: Key('abrir-gps-sem-endereco'),
-                style: TextStyle(fontSize: 12),
+                style: TextStyle(fontSize: PsLetra.legenda),
               ),
             ),
         ],

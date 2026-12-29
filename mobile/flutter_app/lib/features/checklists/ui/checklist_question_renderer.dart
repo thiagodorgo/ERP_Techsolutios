@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../shared/theme/ps_cores.dart';
+import '../../../shared/theme/ps_letra.dart';
 import '../domain/checklist_template_models.dart';
 
 // ---------------------------------------------------------------------------
@@ -86,9 +87,10 @@ class _QuestionShell extends StatelessWidget {
           RichText(
             text: TextSpan(
               text: question.label,
-              style: DefaultTextStyle.of(
-                context,
-              ).style.copyWith(fontWeight: FontWeight.w600, fontSize: 14),
+              style: DefaultTextStyle.of(context).style.copyWith(
+                fontWeight: FontWeight.w600,
+                fontSize: PsLetra.rotulo,
+              ),
               children: [
                 if (question.required)
                   TextSpan(
@@ -102,7 +104,10 @@ class _QuestionShell extends StatelessWidget {
             const SizedBox(height: 2),
             Text(
               question.helpText!,
-              style: TextStyle(fontSize: 12, color: context.psCores.textoMudo),
+              style: TextStyle(
+                fontSize: PsLetra.legenda,
+                color: context.psCores.textoMudo,
+              ),
             ),
           ],
           const SizedBox(height: 6),
@@ -311,9 +316,15 @@ class _SingleChoiceBuilder implements ChecklistQuestionWidgetBuilder {
               contentPadding: EdgeInsets.zero,
               visualDensity: VisualDensity.compact,
               value: opt.value,
-              title: Text(opt.label, style: const TextStyle(fontSize: 14)),
+              title: Text(
+                opt.label,
+                style: const TextStyle(fontSize: PsLetra.rotulo),
+              ),
               subtitle: opt.description != null
-                  ? Text(opt.description!, style: const TextStyle(fontSize: 12))
+                  ? Text(
+                      opt.description!,
+                      style: const TextStyle(fontSize: PsLetra.legenda),
+                    )
                   : null,
             ),
         ],
@@ -346,7 +357,10 @@ class _MultiChoiceBuilder implements ChecklistQuestionWidgetBuilder {
             contentPadding: EdgeInsets.zero,
             visualDensity: VisualDensity.compact,
             value: selected.contains(opt.value),
-            title: Text(opt.label, style: const TextStyle(fontSize: 14)),
+            title: Text(
+              opt.label,
+              style: const TextStyle(fontSize: PsLetra.rotulo),
+            ),
             onChanged: (checked) {
               final updated = List<String>.from(selected);
               if (checked == true) {
@@ -444,7 +458,7 @@ class _SectionNoteBuilder implements ChecklistQuestionWidgetBuilder {
                 child: Text(
                   question.label,
                   style: TextStyle(
-                    fontSize: 13,
+                    fontSize: PsLetra.rotulo,
                     color: c.textoSobreEstado(c.informacao),
                   ),
                 ),
@@ -497,7 +511,7 @@ class _UnknownTypeBuilder implements ChecklistQuestionWidgetBuilder {
                 child: Text(
                   'Este tipo de pergunta ainda não é suportado nesta versão do app.',
                   style: TextStyle(
-                    fontSize: 13,
+                    fontSize: PsLetra.corpo,
                     color: c.textoSobreEstado(c.atencao),
                   ),
                 ),
@@ -595,7 +609,7 @@ class _ChoiceButton extends StatelessWidget {
         padding: EdgeInsets.zero,
       ),
       onPressed: onTap,
-      child: Text(label, style: const TextStyle(fontSize: 13)),
+      child: Text(label, style: const TextStyle(fontSize: PsLetra.rotulo)),
     );
   }
 }

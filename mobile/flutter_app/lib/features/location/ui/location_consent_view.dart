@@ -298,7 +298,10 @@ class LocationConsentRowDetail extends StatelessWidget {
                 padding: const EdgeInsets.only(bottom: 6),
                 child: Text(
                   line,
-                  style: TextStyle(fontSize: 13, color: context.psCores.texto),
+                  style: TextStyle(
+                    fontSize: PsLetra.corpo,
+                    color: context.psCores.texto,
+                  ),
                 ),
               ),
             if (row.facts.isNotEmpty)
@@ -320,7 +323,7 @@ class LocationConsentRowDetail extends StatelessWidget {
                         Text(
                           value,
                           style: TextStyle(
-                            fontSize: 13,
+                            fontSize: PsLetra.rotulo,
                             fontWeight: FontWeight.w700,
                             color: context.psCores.texto,
                           ),
@@ -441,7 +444,7 @@ class LocationConsentBlockedView extends StatelessWidget {
                 'Aviso aceito · Permitido durante o uso do app.',
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  fontSize: 13,
+                  fontSize: PsLetra.corpo,
                   color: context.psCores.textoMudo,
                 ),
               ),
@@ -551,33 +554,25 @@ class LocationConsentView extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          LayoutBuilder(
-            builder: (context, constraints) => IntrinsicHeight(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(
-                    child: MobileStatusBlock(
-                      key: const Key('consent-status-card'),
-                      label: 'Aviso',
-                      value: props.decisionTitle,
-                      showDot: false,
-                      valueFontSize: mobileStatusBlockFontSize(
-                        context,
-                        props.decisionTitle,
-                        blockWidth: (constraints.maxWidth - 16) / 3,
-                        showDot: false,
-                      ),
-                      selected: props.openRow == 'mudar',
-                      onTap: () => props.onOpenRow('mudar'),
-                    ),
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: MobileStatusBlock(
+                    key: const Key('consent-status-card'),
+                    label: 'Aviso',
+                    value: props.decisionTitle,
+                    showDot: false,
+                    selected: props.openRow == 'mudar',
+                    onTap: () => props.onOpenRow('mudar'),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(child: _organizationBlock()),
-                  const SizedBox(width: 8),
-                  Expanded(child: _gpsBlock()),
-                ],
-              ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(child: _organizationBlock()),
+                const SizedBox(width: 8),
+                Expanded(child: _gpsBlock()),
+              ],
             ),
           ),
           if (props.showReconfirm)

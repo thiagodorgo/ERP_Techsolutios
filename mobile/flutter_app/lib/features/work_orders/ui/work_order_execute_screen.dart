@@ -1434,7 +1434,7 @@ class _PhaseCard extends StatelessWidget {
                   Text(
                     subtitle!,
                     style: TextStyle(
-                      fontSize: 13.5,
+                      fontSize: PsLetra.rotulo,
                       height: 19 / 13.5,
                       color: context.psCores.textoMudo,
                     ),
@@ -1470,7 +1470,7 @@ class _PhaseCard extends StatelessWidget {
                     child: Text(
                       note!,
                       style: TextStyle(
-                        fontSize: 12.5,
+                        fontSize: PsLetra.legenda,
                         height: 17 / 12.5,
                         color: context.psCores.atencao,
                       ),
@@ -1713,7 +1713,7 @@ class _EvidenceSection extends StatelessWidget {
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
-                                        fontSize: 13,
+                                        fontSize: PsLetra.rotulo,
                                         fontWeight: FontWeight.w700,
                                         color: context.psCores.texto,
                                       ),

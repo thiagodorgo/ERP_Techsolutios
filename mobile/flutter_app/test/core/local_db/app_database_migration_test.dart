@@ -171,6 +171,32 @@ Future<String> _seedLegacyDb(
 }
 
 void main() {
+  test('v25 abre rascunho de dano preservando a fila do aparelho', () async {
+    final dir = await Directory.systemTemp.createTemp('erp_mig_v25');
+    addTearDown(() async {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    });
+    final path = await _seedLegacyDb(
+      dir,
+      version: 25,
+      ddl: const [
+        'CREATE TABLE sync_actions (client_action_id TEXT NOT NULL PRIMARY KEY)',
+        "INSERT INTO sync_actions (client_action_id) VALUES ('pendente-antiga')",
+      ],
+    );
+    final db = AppDatabase(NativeDatabase(File(path)));
+    addTearDown(db.close);
+    expect(await _userVersion(db), 26);
+    expect(
+      await _columns(db, 'expense_damage_draft'),
+      containsAll(['tenant_id', 'user_id', 'report_id', 'slot', 'bytes']),
+    );
+    final queued = await db
+        .customSelect('SELECT client_action_id FROM sync_actions')
+        .get();
+    expect(queued.single.read<String>('client_action_id'), 'pendente-antiga');
+  });
+
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
 
   for (final version in [19, 23]) {
@@ -308,7 +334,7 @@ void main() {
         try {
           final app = open(reopened);
           final store = app.read(authorityRemovalStoreProvider);
-          expect(await _userVersion(reopened), 25);
+          expect(await _userVersion(reopened), 26);
           expect(await store.loadQueue(), actions);
           final queue = app.read(authorityRemovalQueueProvider);
           expect(await queue.actionsOf('a'), [actions[0]]);
@@ -418,7 +444,7 @@ void main() {
       // checklist_runs.kind (ALTER do schema 8) presente.
       expect(await _columns(db, 'checklist_runs'), contains('kind'));
 
-      expect(await _userVersion(db), 25);
+      expect(await _userVersion(db), 26);
     },
   );
 
@@ -466,7 +492,7 @@ void main() {
         ]),
       );
       expect(await _columns(db, 'checklist_runs'), contains('kind'));
-      expect(await _userVersion(db), 25);
+      expect(await _userVersion(db), 26);
     },
   );
 
@@ -503,7 +529,7 @@ void main() {
         final orders = await DriftWorkOrderLocalStore(db).loadWorkOrders();
         expect(orders.single.checkinMode, CheckinMode.unknown);
         expect(orders.single.checkinPlateTail, isNull);
-        expect(await _userVersion(db), 25);
+        expect(await _userVersion(db), 26);
       },
     );
 
@@ -532,7 +558,7 @@ void main() {
           await _columns(db, 'work_orders'),
           containsAll(<String>['checkin_mode', 'checkin_plate_tail']),
         );
-        expect(await _userVersion(db), 25);
+        expect(await _userVersion(db), 26);
       },
     );
 

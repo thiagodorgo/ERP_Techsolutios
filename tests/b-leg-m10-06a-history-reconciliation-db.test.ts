@@ -160,21 +160,68 @@ if (!connectionString) {
     assert.equal(await h.admin.historicalRecord.count({ where: { tenant_id: h.tenantIds[1]!, source_table: "m10_pagamentos" } }), 1);
   });
 
+  test("T-06A-05: o runner reverte a linha anterior quando o acervo recusa a próxima", async () => {
+    const h = await harness();
+    const tenantId = h.tenantIds[0]!;
+    const runner = new LegacyImportBatchRunner(
+      new PrismaLegacyImportRepository(h.role.client as PrismaClient),
+    );
+    const existingPayment = paymentRow({ pag_id: "2" });
+    const baseline = await runner.run({
+      ...runInput(tenantId, { payments: [existingPayment] }),
+      sourceSnapshot: "synthetic-m10-before-rollback",
+    });
+    assert.equal(baseline.state, "done");
+
+    const where = { tenant_id: tenantId, source_table: "m10_pagamentos" };
+    const snapshot = async () => ({
+      records: await h.admin.historicalRecord.findMany({ where, orderBy: { id: "asc" } }),
+      maps: await h.admin.legacyRecordMap.findMany({ where, orderBy: { id: "asc" } }),
+      issues: await h.admin.legacyImportIssue.findMany({ where, orderBy: { id: "asc" } }),
+    });
+    const before = await snapshot();
+    assert.deepEqual(before.records.map((record) => record.source_key), ["2"]);
+    assert.deepEqual(before.maps.map((map) => map.source_key), ["2"]);
+
+    // Identidades de liquidação distintas passam pela reconciliação. O conflito
+    // da linha 2 vem do acervo persistido, depois de a linha 1 entrar no commit.
+    await assert.rejects(
+      runner.run({
+        ...runInput(tenantId, {
+          payments: [
+            paymentRow({ pag_id: "1", pag_processo: "PRC-2026-0002" }),
+            { ...existingPayment, pag_data: "2026-05-11" },
+          ],
+        }),
+        sourceSnapshot: "synthetic-m10-rollback",
+      }),
+      /source_record_changed:m10_pagamentos:2/,
+    );
+    assert.deepEqual(await snapshot(), before);
+  });
+
   test("T-06A-06: historical_records e legacy_import_issues têm ENABLE + FORCE e política de locatário", async () => {
     const h = await harness();
-    const rows = await h.admin.$queryRawUnsafe<
-      Array<{ table: string; enabled: boolean; forced: boolean; policies: number; using_count: number; check_count: number }>
-    >(
-      `SELECT c.relname::text AS table, c.relrowsecurity AS enabled, c.relforcerowsecurity AS forced,
-              (SELECT count(*)::int FROM pg_policies p WHERE p.schemaname='public' AND p.tablename=c.relname) AS policies,
-              (SELECT count(*)::int FROM pg_policies p WHERE p.schemaname='public' AND p.tablename=c.relname AND p.qual LIKE '%app.current_tenant_id%') AS using_count,
-              (SELECT count(*)::int FROM pg_policies p WHERE p.schemaname='public' AND p.tablename=c.relname AND p.with_check LIKE '%app.current_tenant_id%') AS check_count
+    const rows = await h.admin.$queryRaw<
+      Array<{ table: string; enabled: boolean; forced: boolean; policy: string | null; using_expr: string | null; check_expr: string | null }>
+    >`
+       SELECT c.relname::text AS table, c.relrowsecurity AS enabled, c.relforcerowsecurity AS forced,
+              p.policyname::text AS policy, p.qual AS using_expr, p.with_check AS check_expr
          FROM pg_class c
-        WHERE c.relname IN ('historical_records','legacy_import_issues')
-        ORDER BY c.relname`,
-    );
-    assert.deepEqual(rows, ["historical_records", "legacy_import_issues"].map((table) => ({
-      table, enabled: true, forced: true, policies: 1, using_count: 1, check_count: 1,
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+         LEFT JOIN pg_policies p ON p.schemaname = n.nspname AND p.tablename = c.relname
+        WHERE n.nspname = 'public' AND c.relname IN ('historical_records', 'legacy_import_issues')
+        ORDER BY c.relname, p.policyname
+    `;
+    const predicates = [
+      ["historical_records", "(tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid)"],
+      ["legacy_import_issues", "(tenant_id = (current_setting('app.current_tenant_id'::text, true))::uuid)"],
+    ];
+    const normalize = (value: string | null) => value?.replace(/\s+/g, " ").trim() ?? null;
+    assert.deepEqual(rows.map((row) => ({
+      ...row, using_expr: normalize(row.using_expr), check_expr: normalize(row.check_expr),
+    })), predicates.map(([table, predicate]) => ({
+      table, enabled: true, forced: true, policy: `${table}_tenant_isolation`, using_expr: predicate, check_expr: predicate,
     })));
   });
 

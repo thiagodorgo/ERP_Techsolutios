@@ -8,11 +8,13 @@ import 'package:erp_techsolutions_mobile/core/sync/sync_action_factory.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_action_store.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_stalled_resolver.dart';
 import 'package:erp_techsolutions_mobile/features/prestador/data/prestador_local_store.dart';
 import 'package:erp_techsolutions_mobile/features/prestador/data/prestador_repository.dart';
 import 'package:erp_techsolutions_mobile/features/prestador/domain/prestador_models.dart';
 import 'package:erp_techsolutions_mobile/features/prestador/ui/prestador_service_screen.dart';
 import 'package:erp_techsolutions_mobile/features/prestador/ui/technician_stock_screen.dart';
+import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -56,7 +58,12 @@ PrestadorRepository _repo({
   localStore: store ?? InMemoryPrestadorLocalStore(),
 );
 
-Widget _wrap(Widget child, PrestadorRepository repo) {
+Widget _wrap(
+  Widget child,
+  PrestadorRepository repo, {
+  ThemeData? theme,
+  double scale = 1,
+}) {
   final router = GoRouter(
     initialLocation: '/start',
     routes: [
@@ -77,7 +84,16 @@ Widget _wrap(Widget child, PrestadorRepository repo) {
       bootstrapSessionProvider.overrideWith((_) async => _session),
       prestadorRepositoryProvider.overrideWithValue(repo),
     ],
-    child: MaterialApp.router(routerConfig: router),
+    child: MaterialApp.router(
+      routerConfig: router,
+      theme: theme,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(
+          context,
+        ).copyWith(textScaler: TextScaler.linear(scale)),
+        child: child!,
+      ),
+    ),
   );
 }
 
@@ -259,39 +275,107 @@ void main() {
       expect(btn.onPressed, isNull);
     });
 
-    testWidgets('10. diagnostico valido avanca para execucao com materiais', (
+    testWidgets(
+      '10. MB-4d: execução exibe o lançamento pendente e permite remover',
+      (t) async {
+        final store = InMemoryPrestadorLocalStore();
+        final actionStore = InMemorySyncActionStore([]);
+        await _repo(store: store, actionStore: actionStore).addSelection(
+          workOrderLocalId: _wo,
+          selection: {'ELE-0031': 2},
+          catalog: _catalog,
+        );
+        final before = (await actionStore.load()).single;
+        final repo = _repo(store: store, actionStore: actionStore);
+        await t.pumpWidget(
+          _wrap(const PrestadorServiceScreen(workOrderId: _wo), repo),
+        );
+        await t.pumpAndSettle();
+
+        await t.enterText(
+          find.byKey(const Key('diagnosis-text')),
+          'Equipamento com falha na fonte de alimentacao',
+        );
+        await t.pumpAndSettle();
+
+        await t.tap(find.byKey(const Key('diagnosis-next')));
+        await t.pumpAndSettle();
+
+        expect(find.text('Execução do serviço'), findsOneWidget);
+        expect(find.byKey(const Key('material-ELE-0031')), findsOneWidget);
+        expect(find.text('Pendente'), findsOneWidget);
+        expect(find.text('ELE-0031'), findsOneWidget);
+        expect((await actionStore.load()).single, before);
+        expect(find.text('Editar'), findsNothing);
+        await t.ensureVisible(find.widgetWithText(OutlinedButton, 'Remover'));
+        await t.pumpAndSettle();
+        await t.tap(find.bySemanticsLabel('Remover Fusivel 20A'));
+        await t.pumpAndSettle();
+        expect(find.byKey(const Key('material-ELE-0031')), findsNothing);
+        expect(await store.loadMaterials(_wo), isEmpty);
+        final discarded = (await actionStore.load()).single;
+        expect(discarded.clientActionId, before.clientActionId);
+        expect(discarded.type, InventorySyncActionTypes.materialAdd);
+        expect(discarded.payload, before.payload);
+        expect(discarded.lastErrorCode, syncDiscardedErrorCode);
+        expect(find.byKey(const Key('open-technician-stock')), findsOneWidget);
+      },
+    );
+
+    testWidgets('MB-4d: cartão mostra falha e mantém o alvo nos três temas', (
       t,
     ) async {
+      await t.binding.setSurfaceSize(const Size(360, 800));
+      addTearDown(() => t.binding.setSurfaceSize(null));
       final store = InMemoryPrestadorLocalStore([
         const WorkOrderMaterial(
-          localId: 'm1',
+          localId: 'failed-material',
           tenantId: _tenant,
           workOrderLocalId: _wo,
           sku: 'ELE-0031',
           name: 'Fusivel 20A',
           quantity: 2,
           unit: 'un',
-          syncStatus: SyncStatus.pending,
+          syncStatus: SyncStatus.failed,
         ),
       ]);
       final repo = _repo(store: store);
-      await t.pumpWidget(
-        _wrap(const PrestadorServiceScreen(workOrderId: _wo), repo),
-      );
-      await t.pumpAndSettle();
+      final remove = find.widgetWithText(OutlinedButton, 'Remover');
 
-      await t.enterText(
-        find.byKey(const Key('diagnosis-text')),
-        'Equipamento com falha na fonte de alimentacao',
-      );
-      await t.pumpAndSettle();
-
-      await t.tap(find.byKey(const Key('diagnosis-next')));
-      await t.pumpAndSettle();
-
-      expect(find.text('Execução do serviço'), findsOneWidget);
-      expect(find.byKey(const Key('material-ELE-0031')), findsOneWidget);
-      expect(find.byKey(const Key('open-technician-stock')), findsOneWidget);
+      for (final theme in [
+        ErpMobileTheme.light(),
+        ErpMobileTheme.dark(),
+        ErpMobileTheme.highContrast(),
+      ]) {
+        for (final scale in [1.0, 1.3, 2.0]) {
+          await t.pumpWidget(
+            _wrap(
+              const PrestadorServiceScreen(workOrderId: _wo),
+              repo,
+              theme: theme,
+              scale: scale,
+            ),
+          );
+          await t.pumpAndSettle();
+          await t.enterText(
+            find.byKey(const Key('diagnosis-text')),
+            'Diagnóstico válido',
+          );
+          await t.pumpAndSettle();
+          await t.tap(find.byKey(const Key('diagnosis-next')));
+          await t.pumpAndSettle();
+          expect(find.text('Falha no envio'), findsOneWidget);
+          expect(
+            MediaQuery.textScalerOf(t.element(remove)).scale(10),
+            closeTo(10 * scale, 0.001),
+          );
+          expect(t.getSize(remove).height, greaterThanOrEqualTo(48));
+          expect(t.getSize(remove).width, greaterThanOrEqualTo(48));
+          expect(t.takeException(), isNull);
+          await t.pumpWidget(const SizedBox.shrink());
+          await t.pumpAndSettle();
+        }
+      }
     });
   });
 }

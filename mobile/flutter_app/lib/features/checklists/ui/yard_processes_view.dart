@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../shared/theme/ps_cores.dart';
+import '../../../shared/theme/ps_letra.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
 import '../domain/yard_process_models.dart';
@@ -121,7 +122,7 @@ class _YardCard extends StatelessWidget {
                               child: Text(
                                 item.plateLabel,
                                 style: TextStyle(
-                                  fontSize: 16,
+                                  fontSize: PsLetra.tituloCartao,
                                   fontWeight: FontWeight.w800,
                                   color: context.psCores.texto,
                                 ),
@@ -137,7 +138,7 @@ class _YardCard extends StatelessWidget {
                         Text(
                           '${item.typeLabel} · ${item.formLabel}',
                           style: TextStyle(
-                            fontSize: 13,
+                            fontSize: PsLetra.rotulo,
                             color: context.psCores.textoMudo,
                           ),
                         ),
@@ -145,7 +146,7 @@ class _YardCard extends StatelessWidget {
                         Text(
                           '${item.enteredLabel(props.now)} · ${item.yardLabel}',
                           style: TextStyle(
-                            fontSize: 12,
+                            fontSize: PsLetra.legenda,
                             color: context.psCores.textoMudo,
                           ),
                         ),

@@ -258,6 +258,34 @@ const _diag = 'Disjuntor do quadro geral queimado';
 const _exec = 'Troca do disjuntor de 25 A e teste de carga';
 
 void main() {
+  testWidgets('recupera diagnóstico que falhou ao salvar sem editar de novo', (
+    t,
+  ) async {
+    final aparelho = await _novoAparelho(t);
+    final db = aparelho.abrir();
+    await t.runAsync(
+      () => db.customStatement('''
+      CREATE TRIGGER reject_service_notes BEFORE INSERT ON work_order_service_notes
+      BEGIN SELECT RAISE(ABORT, 'prova de falha'); END
+    '''),
+    );
+    await _abrirAtendimento(t, aparelho, _u1);
+    await t.enterText(find.byKey(const Key('diagnosis-text')), _diag);
+    await t.pumpAndSettle();
+    expect(_texto(t, 'diagnosis-text'), _diag);
+    expect(find.byKey(const Key('service-notes-save-failed')), findsOneWidget);
+    await t.runAsync(
+      () => db.customStatement('DROP TRIGGER reject_service_notes'),
+    );
+    await t.tap(find.text('Tentar salvar novamente'));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('service-notes-save-failed')), findsNothing);
+    await _fecharTela(t);
+    await aparelho.reiniciar(t);
+    await _abrirAtendimento(t, aparelho, _u1);
+    expect(_texto(t, 'diagnosis-text'), _diag);
+  });
+
   group('B-SAN3-15b T-D1 — as notas sobrevivem a reinício', () {
     testWidgets(
       'digita, fecha a tela, reinicia o banco, reabre: os dois textos',

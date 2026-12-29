@@ -7,6 +7,7 @@ import 'dart:ui' show Tristate;
 
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/ps_cores.dart';
+import 'package:erp_techsolutions_mobile/shared/theme/ps_letra.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/mobile_kit.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -27,9 +28,7 @@ Widget _host(Widget child, {ThemeData? theme}) => MaterialApp(
 );
 
 void main() {
-  testWidgets('K1. MobileStatTile sem os parâmetros novos desenha como antes', (
-    t,
-  ) async {
+  testWidgets('K1. MobileStatTile usa a escala tipográfica do kit', (t) async {
     await t.pumpWidget(
       _host(
         MobileStatTile(
@@ -63,7 +62,11 @@ void main() {
       ),
       findsNothing,
     );
-    expect(t.widget<Text>(find.text('7')).style?.fontSize, 24);
+    expect(t.widget<Text>(find.text('7')).style?.fontSize, PsLetra.tituloTela);
+    expect(
+      t.widget<Text>(find.text('OS hoje')).style?.fontSize,
+      PsLetra.legenda,
+    );
   });
 
   testWidgets('K2. MobileStatTile com onTap é botão, marcado quando '
@@ -130,22 +133,24 @@ void main() {
   testWidgets('K4. MobileStatusCard: verde só com success', (t) async {
     await t.pumpWidget(
       _host(
-        const Column(
-          children: [
-            MobileStatusCard(
-              key: Key('ok'),
-              icon: Icons.check,
-              title: 'Consentimento concedido',
-              subtitle: 'Permitido durante o uso do app.',
-              success: true,
-            ),
-            MobileStatusCard(
-              key: Key('neutro'),
-              icon: Icons.block_outlined,
-              title: 'Consentimento pendente',
-              subtitle: 'Revogado. Nada é capturado.',
-            ),
-          ],
+        const SingleChildScrollView(
+          child: Column(
+            children: [
+              MobileStatusCard(
+                key: Key('ok'),
+                icon: Icons.check,
+                title: 'Consentimento concedido',
+                subtitle: 'Permitido durante o uso do app.',
+                success: true,
+              ),
+              MobileStatusCard(
+                key: Key('neutro'),
+                icon: Icons.block_outlined,
+                title: 'Consentimento pendente',
+                subtitle: 'Revogado. Nada é capturado.',
+              ),
+            ],
+          ),
         ),
       ),
     );

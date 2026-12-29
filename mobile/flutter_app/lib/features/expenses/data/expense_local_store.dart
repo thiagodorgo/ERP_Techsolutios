@@ -3,19 +3,58 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+import '../../../core/evidence/evidence_picker.dart';
 import '../domain/expense_models.dart';
+
+typedef ExpenseDraftScope = (String tenant, String user, String report);
+
+enum DamageEvidenceSlot { photo, receipt }
+
+abstract interface class ExpenseDamageDraftStore {
+  Future<Map<DamageEvidenceSlot, EvidencePickerResult>> loadDamageEvidence(
+    ExpenseDraftScope scope,
+  );
+  Future<void> saveDamageEvidence(
+    ExpenseDraftScope scope,
+    DamageEvidenceSlot slot,
+    EvidencePickerResult evidence,
+  );
+  Future<void> clearDamageEvidence(ExpenseDraftScope scope);
+}
 
 abstract class ExpenseLocalStore {
   Future<List<ExpenseReport>> loadReports();
   Future<void> saveReports(List<ExpenseReport> reports);
 }
 
-class InMemoryExpenseLocalStore implements ExpenseLocalStore {
+class InMemoryExpenseLocalStore
+    implements ExpenseLocalStore, ExpenseDamageDraftStore {
   InMemoryExpenseLocalStore([
     List<ExpenseReport> seed = const <ExpenseReport>[],
   ]) : _reports = List<ExpenseReport>.from(seed);
 
   List<ExpenseReport> _reports;
+  final _damage =
+      <ExpenseDraftScope, Map<DamageEvidenceSlot, EvidencePickerResult>>{};
+
+  @override
+  Future<Map<DamageEvidenceSlot, EvidencePickerResult>> loadDamageEvidence(
+    ExpenseDraftScope scope,
+  ) async => Map.unmodifiable(_damage[scope] ?? {});
+
+  @override
+  Future<void> saveDamageEvidence(
+    ExpenseDraftScope scope,
+    DamageEvidenceSlot slot,
+    EvidencePickerResult evidence,
+  ) async {
+    (_damage[scope] ??= {})[slot] = evidence;
+  }
+
+  @override
+  Future<void> clearDamageEvidence(ExpenseDraftScope scope) async {
+    _damage.remove(scope);
+  }
 
   @override
   Future<List<ExpenseReport>> loadReports() async {

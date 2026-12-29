@@ -299,7 +299,7 @@ class _Header extends StatelessWidget {
             child: Text(
               'Aceite da OS',
               style: TextStyle(
-                fontSize: 17,
+                fontSize: PsLetra.tituloTela,
                 fontWeight: FontWeight.w700,
                 color: cs.onSurface,
               ),
@@ -360,7 +360,7 @@ class DispatchPill extends StatelessWidget {
       child: Text(
         label,
         style: TextStyle(
-          fontSize: 12,
+          fontSize: PsLetra.legenda,
           fontWeight: FontWeight.w700,
           color: cs.onSurface,
         ),
@@ -537,7 +537,7 @@ class _DecisionBody extends StatelessWidget {
                       Text(
                         title,
                         style: TextStyle(
-                          fontSize: 15,
+                          fontSize: PsLetra.tituloCartao,
                           fontWeight: FontWeight.w700,
                           color: cs.onSurface,
                         ),
@@ -546,7 +546,7 @@ class _DecisionBody extends StatelessWidget {
                       Text(
                         subtitle,
                         style: TextStyle(
-                          fontSize: 13,
+                          fontSize: PsLetra.rotulo,
                           height: 1.35,
                           color: cs.onSurfaceVariant,
                         ),
@@ -598,7 +598,7 @@ class _DecisionBody extends StatelessWidget {
             title: 'Observação da central',
             child: Text(
               dispatch!.observation!,
-              style: TextStyle(fontSize: 13.5, color: cs.onSurface),
+              style: TextStyle(fontSize: PsLetra.corpo, color: cs.onSurface),
             ),
           ),
         ],
@@ -609,7 +609,7 @@ class _DecisionBody extends StatelessWidget {
             child: Text(
               'Atender até ${_dayWord(order!.slaDueAt!, now)} às '
               '${_hhmm(order.slaDueAt!)}',
-              style: TextStyle(fontSize: 13.5, color: cs.onSurface),
+              style: TextStyle(fontSize: PsLetra.corpo, color: cs.onSurface),
             ),
           ),
         ],
@@ -621,7 +621,7 @@ class _DecisionBody extends StatelessWidget {
             title: 'Motivo que você enviou',
             child: Text(
               view.action!.payload['reason_text']! as String,
-              style: TextStyle(fontSize: 13.5, color: cs.onSurface),
+              style: TextStyle(fontSize: PsLetra.corpo, color: cs.onSurface),
             ),
           ),
         ],
@@ -630,7 +630,10 @@ class _DecisionBody extends StatelessWidget {
           'Atualizado há $minutes min · atualiza sozinho a cada 15 min',
           key: const Key('dispatch-updated'),
           textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+          style: TextStyle(
+            fontSize: PsLetra.legenda,
+            color: cs.onSurfaceVariant,
+          ),
         ),
       ],
     );
@@ -651,7 +654,7 @@ class _OsCard extends StatelessWidget {
         key: const Key('dispatch-os-card'),
         child: Text(
           'Os dados da OS chegam na próxima atualização da sua lista.',
-          style: TextStyle(fontSize: 13.5, color: cs.onSurfaceVariant),
+          style: TextStyle(fontSize: PsLetra.corpo, color: cs.onSurfaceVariant),
         ),
       );
     }
@@ -665,7 +668,7 @@ class _OsCard extends StatelessWidget {
               Text(
                 o.code,
                 style: TextStyle(
-                  fontSize: 13,
+                  fontSize: PsLetra.legenda,
                   fontWeight: FontWeight.w700,
                   color: cs.primary,
                 ),
@@ -685,7 +688,7 @@ class _OsCard extends StatelessWidget {
           Text(
             o.serviceType?.label ?? o.title,
             style: TextStyle(
-              fontSize: 16,
+              fontSize: PsLetra.tituloCartao,
               fontWeight: FontWeight.w700,
               color: cs.onSurface,
             ),
@@ -693,7 +696,10 @@ class _OsCard extends StatelessWidget {
           const SizedBox(height: 2),
           Text(
             o.customerName,
-            style: TextStyle(fontSize: 13.5, color: cs.onSurfaceVariant),
+            style: TextStyle(
+              fontSize: PsLetra.rotulo,
+              color: cs.onSurfaceVariant,
+            ),
           ),
         ],
       ),
@@ -746,7 +752,7 @@ class _PlaceCard extends StatelessWidget {
         children: [
           Text(
             order.serviceAddress,
-            style: TextStyle(fontSize: 13.5, color: cs.onSurface),
+            style: TextStyle(fontSize: PsLetra.corpo, color: cs.onSurface),
           ),
           if (scheduled != null)
             Padding(
@@ -755,7 +761,10 @@ class _PlaceCard extends StatelessWidget {
                 'Agendada para ${scheduled.toLocal().day.toString().padLeft(2, '0')}/'
                 '${scheduled.toLocal().month.toString().padLeft(2, '0')} às '
                 '${_hhmm(scheduled)}',
-                style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
+                style: TextStyle(
+                  fontSize: PsLetra.rotulo,
+                  color: cs.onSurfaceVariant,
+                ),
               ),
             ),
           const SizedBox(height: 6),
@@ -854,7 +863,10 @@ class _Footer extends StatelessWidget {
             'Enquanto a resposta não for enviada, não dá para trocá-la.',
             key: const Key('dispatch-locked-note'),
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
+            style: TextStyle(
+              fontSize: PsLetra.legenda,
+              color: cs.onSurfaceVariant,
+            ),
           ),
           TextButton(
             key: const Key('dispatch-open-queue'),
@@ -882,7 +894,7 @@ class _Footer extends StatelessWidget {
         'Fale com a central se precisar desta remoção.',
         key: const Key('dispatch-conflict-footer'),
         textAlign: TextAlign.center,
-        style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
+        style: TextStyle(fontSize: PsLetra.legenda, color: cs.onSurfaceVariant),
       ),
       _ => OutlinedButton(
         key: const Key('dispatch-back-to-list'),
@@ -956,7 +968,7 @@ class _FieldDispatchDeclineSheetState extends State<FieldDispatchDeclineSheet> {
           Text(
             'Recusar a OS',
             style: TextStyle(
-              fontSize: 17,
+              fontSize: PsLetra.tituloCartao,
               fontWeight: FontWeight.w700,
               color: cs.onSurface,
             ),
@@ -981,7 +993,10 @@ class _FieldDispatchDeclineSheetState extends State<FieldDispatchDeclineSheet> {
                 }) => Text(
                   '$currentLength/$fieldDispatchReasonMaxLength',
                   key: const Key('dispatch-decline-counter'),
-                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                  style: TextStyle(
+                    fontSize: PsLetra.legenda,
+                    color: cs.onSurfaceVariant,
+                  ),
                 ),
             decoration: InputDecoration(
               labelText: 'Motivo da recusa (obrigatório)',
@@ -1064,7 +1079,7 @@ class _Section extends StatelessWidget {
           Text(
             title,
             style: TextStyle(
-              fontSize: 12,
+              fontSize: PsLetra.legenda,
               fontWeight: FontWeight.w700,
               letterSpacing: 0.3,
               color: cs.onSurfaceVariant,
@@ -1103,7 +1118,7 @@ class _Field extends StatelessWidget {
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
-            fontSize: 13.5,
+            fontSize: PsLetra.rotulo,
             fontWeight: FontWeight.w600,
             color: cs.onSurface,
           ),
@@ -1143,7 +1158,11 @@ class _Notice extends StatelessWidget {
           Expanded(
             child: Text(
               message,
-              style: TextStyle(fontSize: 13, height: 1.35, color: cs.onSurface),
+              style: TextStyle(
+                fontSize: PsLetra.corpo,
+                height: 1.35,
+                color: cs.onSurface,
+              ),
             ),
           ),
         ],
@@ -1200,7 +1219,7 @@ class _CenteredState extends StatelessWidget {
               title,
               textAlign: TextAlign.center,
               style: TextStyle(
-                fontSize: 16,
+                fontSize: PsLetra.tituloCartao,
                 fontWeight: FontWeight.w700,
                 color: cs.onSurface,
               ),
@@ -1209,7 +1228,10 @@ class _CenteredState extends StatelessWidget {
             Text(
               message,
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 13.5, color: cs.onSurfaceVariant),
+              style: TextStyle(
+                fontSize: PsLetra.corpo,
+                color: cs.onSurfaceVariant,
+              ),
             ),
             if (actionLabel != null && onAction != null) ...[
               const SizedBox(height: 14),
