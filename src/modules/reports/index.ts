@@ -1,3 +1,5 @@
+export * from "./financial-complements.manifest.js";
+export * from "./financial-complements-reconciliation.js";
 export * from "./notification-edict.controller.js";
 export * from "./notification-edict.document.js";
 export * from "./notification-edict.repository.js";
