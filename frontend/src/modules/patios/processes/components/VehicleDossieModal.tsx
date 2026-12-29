@@ -636,7 +636,6 @@ export function VehicleDossieModal({
   const { activeContext } = useTenantContext();
   const canRead = can("impound:read");
   const canUpdate = can("impound:update");
-  const peopleAppearance = useScreenAppearance("processo-dossie").appearance;
   const canCreateCharge = can("charging:create") && can("screen:impound_charges");
   const canTransition = can("impound:transition");
   const canReadChecklist = can("checklist_runs:read");
@@ -877,7 +876,7 @@ export function VehicleDossieModal({
             context={context}
             canUpdate={canUpdate}
             onChanged={() => void reload()}
-            appearance={peopleAppearance}
+            appearance={appearance}
             financialInstitutionName={process.financialInstitutionName}
             enteredAt={process.enteredAt}
             vehiclePlate={process.vehiclePlate}

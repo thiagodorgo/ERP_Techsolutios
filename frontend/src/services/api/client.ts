@@ -394,8 +394,8 @@ async function fetchWithAuthRetry(
         (scopedOwner.sessionId === undefined || session.sessionId === scopedOwner.sessionId) &&
         screenOrganization() === scopedOwner.screenOrganization;
     }
-    return Boolean(owner &&
-      session.user.id === owner.user.id &&
+    return Boolean(owner?.user?.id &&
+      session.user?.id === owner.user.id &&
       session.tenant?.id === owner.tenant?.id &&
       screenOrganization() === initialScreenOrganization);
   };
@@ -423,23 +423,23 @@ async function fetchWithAuthRetry(
     if (response.status === 403) options.onForbidden?.();
     return response;
   };
-  const sentToken = matchesOwner(initialSession) ? initialSession?.accessToken : options.token;
+  const sentToken = matchesOwner(initialSession)
+    ? initialSession?.accessToken
+    : options.token ?? initialSession?.accessToken;
   const response = await send(sentToken);
   options.signal?.throwIfAborted();
 
-  if (response.status === 401 && options.retryOnUnauthorized !== false) {
-    const { reason } = await readErrorEnvelope(response.clone());
-    options.signal?.throwIfAborted();
-    // A renovação do token não altera a recusa explícita por falta de papel.
-    if (reason === "role_required") return response;
-  }
+  if (response.status !== 401 || options.retryOnUnauthorized === false) return response;
+  const { reason } = await readErrorEnvelope(response.clone());
+  options.signal?.throwIfAborted();
+  if (reason === "session_inactive" || reason === "session_expired" || reason === "role_required") return response;
 
-  if (response.status !== 401 || options.retryOnUnauthorized === false || !shouldAttemptRefresh(path, options)) {
+  if (!shouldAttemptRefresh(path, options)) {
     handleUnauthorized(response, path);
     return response;
   }
 
-  if (typeof window === "undefined") return response;
+  if (!scopedOwner && !owner?.user?.id) return response;
   const currentSession = getStoredAuthSession();
   if (!currentSession || !matchesOwner(currentSession)) throw sessionChanged();
 

@@ -87,14 +87,14 @@ function cents(value: unknown, what: string): number {
   return value as number;
 }
 
-/** O relatório só vale inteiro: linha a menos ou soma diferente do total é retrato quebrado, nunca impresso. */
+/** Valida a integridade da lista e mantém o total em centavos calculado no servidor. */
 export function adaptFiscalReport(body: unknown): FiscalReport {
   const data = record(unwrap(body), "relatório");
   if (!Array.isArray(data.items)) throw new FiscalContractError("itens inválidos");
   const items = data.items.map((raw) => ({ ...adaptFiscalDocument(raw), amountCents: cents((raw as Record<string, unknown>).amount_cents, "valor") }));
   const totalItems = int(data.total_items, "total de itens");
   const totalAmountCents = cents(data.total_amount_cents, "total");
-  if (items.length !== totalItems || items.reduce((sum, item) => sum + item.amountCents, 0) !== totalAmountCents) throw new FiscalContractError("o relatório não fecha com o total");
+  if (items.length !== totalItems) throw new FiscalContractError("o relatório não fecha com o total de itens");
   return { generatedAt: str(data.generated_at, "data do relatório"), items, totalItems, totalAmountCents };
 }
 

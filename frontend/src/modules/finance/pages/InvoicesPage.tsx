@@ -211,7 +211,7 @@ function FiscalDocumentsContext({ processId, invalid, search }: { readonly proce
   return (
     <>
       {appearance === "B" ? <FiscalDocumentsViewB {...model} /> : appearance === "C" ? <FiscalDocumentsViewC {...model} /> : <FiscalDocumentsViewA {...model} />}
-      {canExport && report.printing ? <FiscalReportPrintPortal {...report.printing} onDone={report.printed} /> : null}
+      {canExport && report.printing ? <FiscalReportPrintPortal key={report.printing.id} {...report.printing.print} onDone={report.printed} /> : null}
       {dialog ? <FiscalActionDialog key={`${dialog.kind}:${dialog.document.id}`} host={model} dialog={dialog} /> : null}
     </>
   );

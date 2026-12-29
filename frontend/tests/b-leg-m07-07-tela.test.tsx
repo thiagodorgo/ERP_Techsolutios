@@ -475,7 +475,9 @@ test("T-V3 relatório que não bate com a lista, passa do limite, vem quebrado o
       await view.unmount();
     }
   }
-  assert.throws(() => adaptFiscalReport({ data: { generated_at: "x", items: [{ ...wire(doc("1")), amount_cents: 1 }], total_items: 1, total_amount_cents: 2 } }), /não fecha/);
+  // Decisão D5 (b), plano B-LEG-M07-07: a tela usa os centavos calculados pelo servidor.
+  const report = adaptFiscalReport({ data: { generated_at: "x", items: [{ ...wire(doc("1")), amount_cents: 1 }], total_items: 1, total_amount_cents: 2 } });
+  assert.equal(report.totalAmountCents, 2);
 });
 
 test("T-V3 trocar o filtro, a organização ou sair com o relatório no ar descarta a resposta atrasada", async () => {
