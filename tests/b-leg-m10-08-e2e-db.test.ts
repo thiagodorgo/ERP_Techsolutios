@@ -147,6 +147,7 @@ test("M10-08 08c DB: chamado a custódia fecha uma única cadeia após queda e r
       method: "POST", headers: driver.headers,
       body: { client_batch_id: randomUUID(), actions: [{
         client_action_id: `collection-${collection.id}`, type: "checklist_run.complete",
+        local_created_at: new Date().toISOString(),
         payload: { run_id: collection.id, has_divergence: false },
       }] },
     }),
