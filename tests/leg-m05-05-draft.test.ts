@@ -4,6 +4,7 @@ import test from "node:test";
 
 import { randomUUID } from "node:crypto";
 
+import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import { InMemoryPayoutRepository } from "../src/modules/payouts/payout.repository.js";
 import { PayoutService } from "../src/modules/payouts/payout.service.js";
 import { PayoutError } from "../src/modules/payouts/payout.types.js";
@@ -125,4 +126,43 @@ test("T-23 memória: perfil da organização B não influencia A", async () => {
   });
   assert.equal(await repository.findActiveYardPayoutProfile(tenantA, yardB), null);
   assert.ok(await repository.findActiveYardPayoutProfile(tenantB, yardB));
+});
+
+test("M05-PRAZO: transação expirada não repete mesmo com causa interna de serialização", async () => {
+  const timeout = Object.assign(new Error("Transação expirada"), {
+    code: "P2028",
+    meta: { driverAdapterError: { cause: { originalCode: "40001" } } },
+  });
+  let attempts = 0;
+  const repository = new PrismaLegacyImportRepository({
+    $transaction: async () => {
+      attempts += 1;
+      throw timeout;
+    },
+  } as never);
+
+  await assert.rejects(repository.projectM05Archive(tenantA, {
+    sourceSystem: "synthetic-m05", importBatchId: randomUUID(), inventory: [], rows: {},
+  }), (error) => error === timeout);
+  assert.equal(attempts, 1);
+});
+
+test("M05-PRAZO: falha de serialização do adaptador continua repetível", async () => {
+  const conflict = Object.assign(new Error("Conflito de serialização"), {
+    code: "P2010",
+    meta: { driverAdapterError: { cause: { originalCode: "40001" } } },
+  });
+  const terminal = new Error("Falha posterior");
+  let attempts = 0;
+  const repository = new PrismaLegacyImportRepository({
+    $transaction: async () => {
+      attempts += 1;
+      throw attempts === 1 ? conflict : terminal;
+    },
+  } as never);
+
+  await assert.rejects(repository.projectM05Archive(tenantA, {
+    sourceSystem: "synthetic-m05", importBatchId: randomUUID(), inventory: [], rows: {},
+  }), (error) => error === terminal);
+  assert.equal(attempts, 2);
 });

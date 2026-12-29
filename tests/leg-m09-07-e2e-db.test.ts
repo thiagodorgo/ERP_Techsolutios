@@ -496,7 +496,13 @@ test("B-LEG-M09-07c · chamado importado chega à custódia e à liberação; re
     const censusLines = csvLines("docs/migracao-legado/m09/rastreabilidade.csv");
     assert.equal(censusLines.shift(), "item_id;bloco;como_resolve;evidence_ref;evidence_kind;status");
     const m09Ids = csvLines("docs/migracao-legado/inventario-esquema-m09.csv").slice(1).map((line) => line.split(";")[0]!);
-    const traceability = censusLines.map((line) => { const cells = line.split(";"); assert.equal(cells.length, 6); return cells; })
+    const censusRows = censusLines.map((line) => {
+      const cells = line.split(";");
+      assert.equal(cells.length, 6);
+      return cells;
+    });
+    // O controle positivo exercita o contrato com provas sintéticas completas.
+    const traceability = censusRows
       .flatMap(([marker, owner]) => {
         const ids = marker!.endsWith(".*") ? [...m09Ids, ...SHARED].filter((id) => id.startsWith(marker!.slice(0, -1))) : [marker!];
         return ids.map((id) => ({
@@ -606,6 +612,19 @@ test("B-LEG-M09-07c · chamado importado chega à custódia e à liberação; re
         ["pendência inventada sem aceite", { ...full, pending: [{ key: digest("held"), table: "reboques", state: "source",
           category: "other" as const, disposition: "accepted" as const, acceptanceRef: digest("x") }] }, "pending_issues_blocking"],
       ];
+      const openMarkers = censusRows.filter((row) => row[5] !== "comprovado").map(([marker]) => marker!);
+      const openIds = full.traceability.filter(({ id }) => openMarkers.some((marker) =>
+        marker.endsWith(".*") ? id.startsWith(marker.slice(0, -1)) : id === marker)).map(({ id }) => id);
+      if (openIds.length > 0) {
+        const fromOpenCensus = evaluateM09CutoverReadiness({
+          ...full,
+          evidence: full.evidence.filter(({ itemId }) => !openIds.includes(itemId)),
+        });
+        assert.equal(fromOpenCensus.status, "blocked");
+        assert.ok(fromOpenCensus.blockerCodes.includes("traceability_evidence_invalid"));
+        assert.equal(fromOpenCensus.traceability.closed, 151 - openIds.length);
+      }
+
       for (const [label, input, blocker] of subcases) {
         const result = evaluateM09CutoverReadiness(input);
         assert.equal(result.status, "blocked", label);
