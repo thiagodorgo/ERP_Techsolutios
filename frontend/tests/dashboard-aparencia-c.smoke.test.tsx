@@ -78,11 +78,25 @@ test("[DC4] Suporte (só dashboard:read): a fila tem só atrasadas e prioritári
   const detail = /class="pat-ab-detail-row"[\s\S]*?<\/tr>/.exec(html)?.[0] ?? "";
   assert.doesNotMatch(detail, /Abrir OS/);
   assert.match(detail, /Seu perfil vê esta OS no painel, mas não abre ordens de serviço\./);
-  assert.match(section(html, "Agora"), /data-state="forbidden"/);
   assert.match(section(html, "Volume · 14 dias"), /data-state="forbidden"/);
   // Defesa em profundidade: mesmo que o modelo traga aprovações e posições, sem o acesso a view não as mostra.
   const leaked = render({ approvals: { status: "ready", items: buildDashModel().model.approvals!.items }, locations: { status: "ready", items: buildDashModel().model.locations.items } }, SUPORTE);
   assert.ok(rowKeys(fila(leaked)).every((key) => /^fila:os_/.test(key)), JSON.stringify(rowKeys(fila(leaked))));
+});
+
+test("[DC11] Agora oculta leituras negadas e mantém uma aba permitida selecionada", () => {
+  const tabs = (html: string) => [...section(html, "Agora").matchAll(
+    /<button[^>]*aria-pressed="(true|false)"[^>]*>([^<]+)<\/button>/g,
+  )].map(([, pressed, label]) => [label, pressed === "true"]);
+
+  assert.deepEqual(tabs(render()), [["Campo", true], ["Despachos", false], ["Eventos", false]]);
+  for (const rail of ["campo", "desp"] as const) {
+    const html = render({ state: { rail }, summary: { ...buildDashModel().model.summary, events: [] } }, SUPORTE);
+    assert.deepEqual(tabs(html), [["Eventos", true]]);
+    assert.match(section(html, "Agora"), /Sem atividade recente/);
+  }
+  assert.deepEqual(tabs(render({}, [...SUPORTE, "field_dispatch:read"])), [["Despachos", true], ["Eventos", false]]);
+  assert.deepEqual(tabs(render({ state: { rail: "desp" } }, [...SUPORTE, "field_location:read"])), [["Campo", true], ["Eventos", false]]);
 });
 
 test("[DC5] coluna 'Resumo do dia': os 5 números abrem o detalhe; 'Atrasadas' filtra a fila pelo bloco e diz isso", () => {
