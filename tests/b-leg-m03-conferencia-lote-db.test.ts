@@ -51,7 +51,7 @@ if (!url) {
     const batchId = (await admin.legacyImportBatch.create({ data: {
       tenant_id: tenantId, source_snapshot: "lote", extractor_version: "1", transformer_version: "1", dictionary_version: "1", scope: "archive",
     } })).id;
-    return { tenantId, userId, yardId, profileId, batchId, actor: actorOf(tenantId, userId) };
+    return { tenantId, userId, yardId, profileId: profile.id, batchId, actor: actorOf(tenantId, userId) };
   }
 
   async function seedWithEvidence(evidence: Record<string, unknown>, paidOn: string | null = null): Promise<string> {
