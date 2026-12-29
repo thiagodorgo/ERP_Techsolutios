@@ -201,9 +201,9 @@ test("T-F4C-06/08-db evento Stripe sem cobrança é persistido uma vez após val
 
   await t.test("T-F4C-14 referência alheia e desconhecida têm resposta e registro iguais", async () => {
     const initial = await snapshot(tenantId);
-    const unknown = await send("evt_Unknown", randomUUID(), tenantId);
+    const unknown = await send("evt_Unknown", randomUUID(), otherTenantId);
     assert.deepEqual(unknown, { status: 200, body: "{}" });
-    assert.deepEqual(await send("evt_Foreign", foreignId, tenantId), unknown);
+    assert.deepEqual(await send("evt_Foreign", foreignId, otherTenantId), unknown);
     const after = await snapshot(tenantId);
     assert.deepEqual(after.audit, initial.audit);
     assert.deepEqual(after.intents, initial.intents);

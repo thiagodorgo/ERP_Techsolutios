@@ -91,19 +91,20 @@ test("F4c projeções globais fechadas e vínculos de T-F4C-04, T-F4C-05 e T-F4C
     });
     assert.equal(audits.length, 1);
   });
-  await t.test("T-F4C-05 o tenant informado no corpo é ignorado", async () => {
+  await t.test("T-F4C-05 aceita somente a organização da referência; T-F4C-14 mantém a alheia sem vínculo", async () => {
     ref.payment_connection_id = connectionId;
+    const reads = intentReads;
+    const auditCount = audits.length;
     await send("evt_Local");
+    assert.equal(intentReads, reads + 1);
     assert.deepEqual(events[1], {
       ...route, provider_event_id: "evt_Local", outcome: "accepted", intent_id: intentId, reject_reason: null,
     });
-  });
-  await t.test("T-F4C-05/14 referência alheia não chega à leitura de intenção", async () => {
+
+    // A referência é a mesma em tudo salvo sua organização; a alegação do corpo também é a mesma.
     ref.tenant_id = foreignTenant;
-    const reads = intentReads;
-    const auditCount = audits.length;
     await send("evt_Foreign");
-    assert.equal(intentReads, reads);
+    assert.equal(intentReads, reads + 1, "a referência alheia não abre leitura de intenção");
     assert.deepEqual(events[2], {
       ...route, provider_event_id: "evt_Foreign", outcome: "unmatched", intent_id: undefined, reject_reason: null,
     });
