@@ -178,6 +178,7 @@ function creditFixture() {
       return { account: binding.account, provider: binding.provider, currency: "BRL", grossCents: 10000, allocations: parts };
     },
     async hasRecordedCredit(_tenantId, id, credit) {
+      if (id === null) return [...recorded.values()].some(saved => saved.creditRef === credit.creditRef);
       const saved = recorded.get(id);
       return saved?.creditRef === credit.creditRef && saved.creditedAt === credit.creditedAt;
     },
@@ -238,6 +239,23 @@ test("T-01/T-03 somente o crédito comprovado liquida sua parte e replay não re
   assert.equal((await fixture.apply({ ...payment, recipientCredits: [secondCredit] })).status, "REPLAY");
   assert.deepEqual(fixture.parts.map(part => part.status), ["SETTLED", "SETTLED"]);
   assert.deepEqual([...fixture.recorded], [["0", firstCredit], ["1", secondCredit]]);
+});
+
+test("T-03 F1 · referência já liquidada em uma parte não comprova crédito em outra", async () => {
+  const fixture = creditFixture();
+  const payment = { ...newPayment, recipientCredits: [firstCredit] };
+  assert.equal((await fixture.apply(payment)).status, "NEW_RECEIPT");
+
+  const conflicting = { ...payment, recipientCredits: [{ ...secondCredit, creditRef: firstCredit.creditRef }] };
+  const before = [...fixture.recorded];
+  for (const mode of ["validate", "record"] as const) {
+    assert.deepEqual(await fixture.apply(conflicting, binding, finalPosition, mode),
+      { status: "REVIEW", reason: "CONFLICTING_EVIDENCE" }, mode);
+    assert.deepEqual([...fixture.recorded], before, mode);
+    assert.deepEqual(fixture.parts.map(part => part.status), ["SETTLED", "SENT"], mode);
+  }
+  assert.equal((await fixture.apply({ ...payment, recipientCredits: [secondCredit] })).status, "REPLAY");
+  assert.deepEqual(fixture.parts.map(part => part.status), ["SETTLED", "SETTLED"]);
 });
 
 test("T-04/T-05 parcial não liquida e excedente não altera os valores congelados", async () => {

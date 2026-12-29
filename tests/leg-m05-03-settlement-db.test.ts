@@ -209,6 +209,14 @@ test("T-01/T-02 F1 / T-20 · parcial não distribui, quitação concorrente e re
     assert.equal(marginAfter.payment_account_ref, null);
     assert.equal(marginAfter.status, "CALCULATED");
     assert.equal((await confirm()).status, "REPLAY");
+    await withTenantRls(db, tenantId, async tx => {
+      const repository = new PrismaPayoutSettlementRepository(tx);
+      const differentDate = { ...credit, creditedAt: "2026-12-29T12:00:00.000Z" };
+      assert.equal(await repository.hasRecordedCredit(tenantId, null, differentDate), true);
+      assert.equal(await repository.hasRecordedCredit(tenantId, null, { ...credit, creditRef: "unused" }), false);
+      assert.equal(await repository.hasRecordedCredit(tenantId, seeded.margin.id, credit), false);
+      assert.equal(await repository.hasRecordedCredit(tenantId, seeded.allocation.id, differentDate), false);
+    });
     assert.deepEqual(await snapshot(), after);
     await assert.rejects(withTenantRls(db, tenantId, tx => tx.$executeRaw`
       UPDATE payout_settlements SET credited_amount = 8 WHERE tenant_id = ${tenantId}::uuid
