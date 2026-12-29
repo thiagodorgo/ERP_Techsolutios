@@ -118,6 +118,43 @@ test("B-CONFIG-USUARIO T-06c: a troca aposenta a foto atual mesmo se a data dela
   assert.deepEqual(removeFile.mock.calls.map((call) => call.arguments), [[{ storageKey: "anterior.jpg" }]]);
 });
 
+test("B-CONFIG-USUARIO T-06d: tenta limpar de novo sem reativar a foto ou repetir a remoção", async (t) => {
+  const [{ AttachmentService }, { InMemoryAttachmentRepository }, { createDefaultAttachmentEntityResolver },
+    { LocalChecklistStorageProvider }, { USER_PROFILE_PHOTO_ENTITY_TYPE }] = await Promise.all([
+    import("../src/modules/attachments/attachment.service.js"),
+    import("../src/modules/attachments/attachment.repository.js"),
+    import("../src/modules/attachments/attachment-entity-resolver.js"),
+    import("../src/modules/checklists/storage/local-checklist-storage.provider.js"),
+    import("../src/modules/attachments/attachment.types.js"),
+  ]);
+  const repository = new InMemoryAttachmentRepository();
+  const service = new AttachmentService(repository, createDefaultAttachmentEntityResolver());
+  const scope = { tenantId: randomUUID(), userId: randomUUID() };
+  const removeFile = t.mock.method(LocalChecklistStorageProvider.prototype, "deleteObject", async ({ storageKey }) => {
+    if (storageKey === "indisponivel.jpg" || removeFile.mock.callCount() === 0) {
+      throw new Error("storage unavailable");
+    }
+  });
+
+  for (const storageKey of ["transitorio.jpg", "indisponivel.jpg"]) {
+    const photo = await repository.createAttachment({
+      tenantId: scope.tenantId,
+      entityId: scope.userId,
+      entityType: USER_PROFILE_PHOTO_ENTITY_TYPE,
+      fileUrl: `local://checklist-attachments/${storageKey}`,
+      storageKey,
+      storageProvider: "local",
+    });
+    assert.ok(photo);
+    assert.equal(await service.removeOwnProfilePhotos(scope), 1);
+    assert.equal(await service.removeOwnProfilePhotos(scope), 0);
+    await assert.rejects(service.getOwnProfilePhotoDownload(scope), { statusCode: 404 });
+  }
+  assert.deepEqual(removeFile.mock.calls.map(({ arguments: [request] }) => request.storageKey), [
+    "transitorio.jpg", "transitorio.jpg", "indisponivel.jpg", "indisponivel.jpg",
+  ]);
+});
+
 test("B-CONFIG-USUARIO G-01: POST, troca e DELETE travam e listam uma vez, sem savepoint", async (t) => {
   const [
     { default: express }, { attachAuthenticatedActor, signAccessToken }, { createAccountRouter }, { AccountPhotoService },
