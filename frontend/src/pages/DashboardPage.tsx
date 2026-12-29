@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 
 import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { useScreenAppearance } from "../modules/appearance";
@@ -11,6 +11,7 @@ import { DashboardViewA } from "../modules/dashboard/views/DashboardViewA";
 import { DashboardViewB } from "../modules/dashboard/views/DashboardViewB";
 import { DashboardViewC } from "../modules/dashboard/views/DashboardViewC";
 import { useLastGood } from "../modules/finance/pages/financeiro.state";
+import { canAccessGovernedMenuPath, type ReportNavigationOutletContext } from "../modules/navigation/report-navigation.access";
 import type { OperationalApproval } from "../modules/work-orders/approval.types";
 import { loadApprovalsQueue } from "../modules/work-orders/useApprovalsQueue";
 import { getWorkOrderFromApi, listWorkOrdersFromApi } from "../modules/work-orders/work-orders.service";
@@ -41,6 +42,7 @@ export function DashboardPage() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
+  const navigation = useOutletContext<ReportNavigationOutletContext | null>();
 
   const readWorkOrders = can("work_orders:read");
   const access = {
@@ -51,6 +53,9 @@ export function DashboardPage() {
     // `GET /approvals/pending` exige `work_orders:read` (work-order.routes.ts) — é o mesmo gate.
     readApprovals: readWorkOrders,
     can,
+    canAccessGovernedPath: (path: string) => Boolean(
+      navigation && !navigation.navigationLoading && canAccessGovernedMenuPath(navigation.reportSession.menu, path),
+    ),
   };
 
   const data = useDashboardData();

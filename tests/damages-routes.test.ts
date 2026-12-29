@@ -389,7 +389,7 @@ test("[rbac] operator e field_technician registram (201); operator update 403; a
   });
 });
 
-test("[rbac] upload permitido para registrante (operator); negado para leitura pura (auditor)", async () => {
+test("[rbac] upload exige edição: gerente anexa, registrante e leitor recebem 403", async () => {
   await withDamageApi(async ({ baseUrl, seed }) => {
     const vehicleId = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "UUU1U11");
     const damage = await createDamage(baseUrl, seed.tenantA, seed.managerA, { vehicle_id: vehicleId });
@@ -407,8 +407,15 @@ test("[rbac] upload permitido para registrante (operator); negado para leitura p
       content: tinyPng,
     });
 
-    assert.equal(operatorUpload.status, 201, JSON.stringify(operatorUpload.body));
+    const editorUpload = await requestMultipart(baseUrl, `/api/v1/damages/${damage.id}/attachments`, {
+      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      fileName: "editor.png",
+      mimeType: "image/png",
+      content: tinyPng,
+    });
+    assert.equal(operatorUpload.status, 403, JSON.stringify(operatorUpload.body));
     assert.equal(auditorUpload.status, 403, JSON.stringify(auditorUpload.body));
+    assert.equal(editorUpload.status, 201, JSON.stringify(editorUpload.body));
   });
 });
 

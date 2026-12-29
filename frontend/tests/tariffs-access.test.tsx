@@ -7,6 +7,7 @@ import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
 import { resolvePermissionsForRoles } from "../../src/modules/core-saas/permissions/catalog";
 import { getGovernedNavigationPaths, getMenuForCurrentUser } from "../../src/modules/navigation/navigation.service";
 import { composeEffectiveScreenPermissions } from "../../src/modules/navigation/screen-access.registry";
+import { GovernedMenuRouteGuard } from "../src/guards/GovernedMenuRouteGuard";
 import { TariffsRouteGuard } from "../src/guards/TariffsRouteGuard";
 import { buildSidebarNav, computeHiddenNavPaths } from "../src/layouts/appSidebarNav";
 import type { ReportNavigationOutletContext } from "../src/modules/navigation/report-navigation.access";
@@ -43,5 +44,41 @@ test("menu e rota web de Tarifas seguem o acesso efetivo da Consulta gerencial",
     );
     assert.equal(html.includes("Cadastro de tarifas"), allowed);
     assert.equal(html.includes("Acesso não autorizado"), !allowed);
+  }
+});
+
+
+test("G3: rota de Serviços segue o menu efetivo, incluindo negação individual e módulo ausente", () => {
+  const path = "/cadastros/servicos";
+  const scenarios = [
+    { role: "viewer", modules: ["master_data"], denied: [], open: false },
+    { role: "finance", modules: ["master_data"], denied: [], open: true },
+    { role: "finance", modules: ["master_data"], denied: ["screen:registry.serviceCatalog"], open: false },
+    { role: "finance", modules: [], denied: [], open: false },
+  ] as const;
+  for (const { role, modules, denied, open } of scenarios) {
+    const permissions = resolvePermissionsForRoles([role]).filter((key) => !denied.some((entry) => entry === key));
+    const items = getMenuForCurrentUser({
+      userId: "usuario", tenantId: "empresa", roles: [role], enabledModules: modules,
+      permissions: composeEffectiveScreenPermissions(permissions, modules, denied),
+    });
+    const menu = { items, governedPaths: getGovernedNavigationPaths(), enabledModules: modules };
+    const context: ReportNavigationOutletContext = {
+      reportSession: { backendRoles: [role], permissions, menu },
+      navigationLoading: false,
+    };
+    const sidebar = buildSidebarNav(role === "finance" ? ["Financeiro"] : [], computeHiddenNavPaths(menu.items, menu.governedPaths));
+    assert.equal(sidebar.some((group) => group.items.some((item) => item.path === path)), open);
+    const html = renderToString(
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route element={<Outlet context={context} />}>
+            <Route path={path} element={<GovernedMenuRouteGuard path={path}>Catálogo de serviços</GovernedMenuRouteGuard>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+    assert.equal(html.includes("Catálogo de serviços"), open);
+    assert.equal(html.includes("Acesso não autorizado"), !open);
   }
 });

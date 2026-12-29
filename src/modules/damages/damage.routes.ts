@@ -2,7 +2,7 @@ import { Router, type Response } from "express";
 
 import type { Permission } from "../core-saas/permissions/catalog.js";
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
-import { requireAnyPermission, requirePermission } from "../core-saas/middleware/rbac.middleware.js";
+import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { sendVerifiedFile } from "../evidence/serve-verified-file.js";
@@ -98,10 +98,9 @@ export function createDamageRouter(
     }),
   );
 
-  // Uploading a photo requires the ability to register OR treat a damage.
   router.post(
     "/damages/:damageId/attachments",
-    requireAnyPermission([DAMAGE_PERMISSIONS.create, DAMAGE_PERMISSIONS.update]),
+    requirePermission(DAMAGE_PERMISSIONS.update),
     requirePermission(DAMAGE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.createAttachment(request));

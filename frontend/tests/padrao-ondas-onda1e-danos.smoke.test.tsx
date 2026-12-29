@@ -117,6 +117,27 @@ test("danos: cabeçalho da biblioteca e linha sem botão que abre um detalhe por
   await tela.fechar();
 });
 
+test("G4: detalhes e fotos só oferece envio a quem pode editar o dano", async () => {
+  for (const canUpdate of [false, true]) {
+    const permissions = ["screen:fleet.damages", "damages:read", "damages:create"];
+    if (canUpdate) permissions.push("damages:update");
+    const tela = await montar({ permissions });
+    try {
+      await tela.clicar(tela.row("dano-0"));
+      const buttons = elements(tela.byClass("pat-ab-detail-row")[0]!, (el) => el.localName === "button");
+      await tela.clicar(buttons.find((button) => button.textContent.includes("Detalhes e fotos")));
+      assert.ok(elements(doc.body, (el) => el.getAttribute("role") === "dialog").length);
+      assert.equal(
+        elements(doc.body, (el) => el.getAttribute("aria-label") === "Enviar foto do dano").length,
+        canUpdate ? 1 : 0,
+        "o envio exige damages:update mesmo para quem pode registrar danos",
+      );
+    } finally {
+      await tela.fechar();
+    }
+  }
+});
+
 test("danos: cartão filtra a lista, fica marcado e o filtro sai com um clique", async () => {
   const tela = await montar();
   assert.equal(tela.byClass("pat-kpi").length, 5);

@@ -1,5 +1,5 @@
 import { FINANCE_TITLE_SCREENS, hasFinanceTitleScreen } from "../modules/finance/screen-access";
-import { BILLING_REPORT_NAVIGATION, NOTICE_EDICT_NAVIGATION, STOCK_CUSTODY_NAVIGATION, isReportNavigationVisible, reportNavigationItem, type ReportNavigationSession } from "../modules/navigation/report-navigation.access";
+import { canAccessGovernedMenuPath, BILLING_REPORT_NAVIGATION, NOTICE_EDICT_NAVIGATION, STOCK_CUSTODY_NAVIGATION, isReportNavigationVisible, reportNavigationItem, type ReportNavigationSession } from "../modules/navigation/report-navigation.access";
 import {
   UserCheck,
   KeyRound,
@@ -637,12 +637,10 @@ export function canAccessExitQueue(
   return temFila && (!perfilLegado || temTela);
 }
 
-export function canAccessTariffs(menu: {
-  readonly items: readonly { readonly path: string; readonly status?: string }[];
-  readonly governedPaths: readonly string[];
-}): boolean {
-  return menu.governedPaths.includes(TARIFAS.path)
-    && menu.items.some((item) => item.path === TARIFAS.path && item.status !== "planned");
+export { canAccessGovernedMenuPath };
+
+export function canAccessTariffs(menu: Parameters<typeof canAccessGovernedMenuPath>[0]): boolean {
+  return canAccessGovernedMenuPath(menu, TARIFAS.path);
 }
 
 export function computeHiddenNavPaths(
@@ -656,7 +654,9 @@ export function computeHiddenNavPaths(
   for (const path of governedPaths) {
     if (!visible.has(path)) hidden.add(path);
   }
-  if (!canAccessTariffs({ items: menuItems, governedPaths })) hidden.add(TARIFAS.path);
+  const menu = { items: menuItems, governedPaths };
+  if (!canAccessTariffs(menu)) hidden.add(TARIFAS.path);
+  if (!canAccessGovernedMenuPath(menu, SERVICOS.path)) hidden.add(SERVICOS.path);
   if (permissions && !permissions.includes("cheques:read")) {
     hidden.add(CHEQUES.path);
   }

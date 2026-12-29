@@ -445,7 +445,9 @@ export function KpiPanel({
   if (!key || model.summary.status !== "ready") return null;
   const kpi = model.summary.kpis.find((entry) => entry.id === key);
   if (!kpi) return null;
-  const detail = buildDashboardKpiDetail(kpi, mapDashboardSource(model.summary.source), seriesAsTimeseries(model), model.access.can);
+  const detail = buildDashboardKpiDetail(
+    kpi, mapDashboardSource(model.summary.source), seriesAsTimeseries(model), model.access.can, model.access.canAccessGovernedPath,
+  );
   const by = model.summary.byStatus;
   const parts =
     breakdown && by
