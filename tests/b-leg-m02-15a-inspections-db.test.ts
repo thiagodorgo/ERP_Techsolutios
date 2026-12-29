@@ -488,7 +488,7 @@ if (!connectionString) {
     const liveComponents = ctx.currentTemplates.get("CAR")!.componentIdByKey;
     const service = new ChecklistService(new RlsPrismaChecklistRepository(ctx.role.client));
     const liveRun = await service.createRun(
-      { tenantId: ctx.tenantId, userId: ctx.userId },
+      { tenantId: ctx.tenantId, userId: ctx.userId, permissions: ["checklist_runs:create"] },
       {
         checklistId: ctx.currentTemplates.get("CAR")!.id,
         answers: [

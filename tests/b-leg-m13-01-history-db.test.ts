@@ -46,7 +46,7 @@ if (!url) {
     const doneState = contract.doneState;
     await admin.legacyImportBatch.createMany({ data: [
       { id: ids.batchAComplete, tenant_id: ids.tenantA, started_at: new Date("2026-12-09T00:00:00Z"), source_snapshot: "sv", extractor_version: "e", transformer_version: "t", dictionary_version: "d", scope: "finance", dry_run: false, state: doneState, checkpoint: completeCheckpoint, finished_at: new Date("2026-12-10T00:00:00Z") },
-      { id: ids.batchAIncomplete, tenant_id: ids.tenantA, source_snapshot: "sv", extractor_version: "e", transformer_version: "t", dictionary_version: "d", scope: "finance", dry_run: false, state: doneState, checkpoint: null, finished_at: null },
+      { id: ids.batchAIncomplete, tenant_id: ids.tenantA, source_snapshot: "sv", extractor_version: "e", transformer_version: "t", dictionary_version: "d", scope: "finance", dry_run: false, state: doneState, finished_at: null },
       { id: ids.batchB, tenant_id: ids.tenantB, started_at: new Date("2026-12-09T00:00:00Z"), source_snapshot: "sv", extractor_version: "e", transformer_version: "t", dictionary_version: "d", scope: "finance", dry_run: false, state: doneState, checkpoint: completeCheckpoint, finished_at: new Date("2026-12-10T00:00:00Z") },
     ] });
     const titleBase = { direction: "receivable", party_type: "customer", party_name: "Cliente", amount: 100, currency: "BRL", issue_date: new Date("2026-11-01T00:00:00Z"), due_date: new Date("2026-11-30T00:00:00Z"), status: "open", competencia: "2026-11" };

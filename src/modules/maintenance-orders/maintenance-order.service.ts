@@ -507,8 +507,10 @@ export class MaintenanceOrderService {
           ...postingCost, recreateAfterReactivation: !locked.isActive && saved.isActive,
         }, (title) => assertFleetSourceTitleAccess(title, scope, actor.userId, locked.createdBy));
         const incurredPeriod = deriveCompetencia(actualCost.incurredAt);
-        if ("title" in outcome && outcome.kind !== "removed" && outcome.title.competencia !== incurredPeriod) {
-          return { ...saved, accountingPosting: { incurredPeriod, postedPeriod: outcome.title.competencia } };
+        // Reenvio sem mudança não devolve o título: o mês lançado é o da conta que já existe.
+        const posted = outcome.kind === "unchanged" ? existing : "title" in outcome && outcome.kind !== "removed" ? outcome.title : undefined;
+        if (posted && posted.competencia !== incurredPeriod) {
+          return { ...saved, accountingPosting: { incurredPeriod, postedPeriod: posted.competencia } };
         }
       }
       return saved;
