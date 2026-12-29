@@ -2088,12 +2088,19 @@ const BASE_ROLE_PERMISSIONS = {
 } as const satisfies Record<Role, readonly Permission[]>;
 
 // Mantém a concessão da tela igual à leitura efetiva do papel, inclusive para o provisionador.
-export const ROLE_PERMISSIONS = Object.fromEntries(DEFAULT_ROLES.map((role) => {
-  const permissions: readonly Permission[] = BASE_ROLE_PERMISSIONS[role];
-  const screens = (Object.keys(FINANCE_SUBSCREEN_READ) as (keyof typeof FINANCE_SUBSCREEN_READ)[])
-    .filter((screen) => FINANCE_SUBSCREEN_READ[screen].every((read) => permissions.includes(read)));
-  return [role, [...new Set([...permissions.filter((key) => !Object.hasOwn(FINANCE_SUBSCREEN_READ, key)), ...screens])]];
-})) as Record<Role, readonly Permission[]>;
+const rolePermissions: Record<Role, readonly Permission[]> = { ...BASE_ROLE_PERMISSIONS };
+const financeSubscreenKeys = Object.keys(FINANCE_SUBSCREEN_READ) as (keyof typeof FINANCE_SUBSCREEN_READ)[];
+for (const role of DEFAULT_ROLES) {
+  const permissions = rolePermissions[role];
+  const screens = financeSubscreenKeys.filter((screen) =>
+    FINANCE_SUBSCREEN_READ[screen].every((read) => permissions.includes(read)),
+  );
+  rolePermissions[role] = [...new Set([
+    ...permissions.filter((key) => !Object.hasOwn(FINANCE_SUBSCREEN_READ, key)),
+    ...screens,
+  ])];
+}
+export const ROLE_PERMISSIONS: Readonly<typeof rolePermissions> = rolePermissions;
 
 // B-SAN3-04a (item 15, P-RBAC-CHECKLIST-DRIFT) — REVOGAÇÕES DELIBERADAS, NOMEADAS. `scripts/provision-rbac.ts` é
 // aditivo e nunca remove concessão (revogar às cegas em deploy derrubaria acesso concedido de propósito). Tirar uma
