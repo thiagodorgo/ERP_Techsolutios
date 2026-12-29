@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { InMemoryYardRepository } from "../src/modules/yard/yard.repository.js";
+import type { CalculateRouteInput } from "../src/integrations/amazon-location/amazon-location.client.js";
 import { GeoRoutingService } from "../src/modules/geo-routing/geo-routing.service.js";
 
 const actor = { tenantId: "tenant-a", userId: "user", roles: [], permissions: [] };
 function setup(active: boolean[], fail = false, cap = 2) {
+  const requests: CalculateRouteInput[] = [];
   const values = new Map<string, string>(); let calls = 0; let counts = 0;
   const repository = new InMemoryYardRepository();
   const seeded = Promise.all(active.map(value => repository.createYard({ tenantId: actor.tenantId, name: "Yard", address: "Street", timezone: "UTC", active: value })));
@@ -12,16 +14,16 @@ function setup(active: boolean[], fail = false, cap = 2) {
   const service = new GeoRoutingService({
     yards: yards as any, enabled: true, routeTenantCap: cap, tollTenantCap: 1, routeGlobalCap: 100, tollGlobalCap: 100,
     now: () => new Date("2026-12-20T12:00:00Z"),
-    loadEndpoints: async (_actor, id) => ({ start: [-46, -23], destination: [-47 + Number(id) / 100, -24] }),
+    loadEndpoints: async (_actor, id) => ({ start: [-46, -23], destination: [-47 + Number(id) / 100, -24], finalDestination: [-48, -25], assignedFieldLocationUserId: "driver" }),
     redis: { async command(command: string, ...args: readonly string[]) {
       if (command === "GET") return values.get(args[0]!) ?? null;
       if (command === "SET") { values.set(args[0]!, args[1]!); return "OK"; }
       if (command === "EVAL") { const key = args[2]!; const n = Number(values.get(key) ?? 0) + 1; values.set(key, String(n)); return n; }
       return null;
     } },
-    client: { async calculateRoute() { calls++; return { distanceMeters: 1, durationSeconds: 1, geometry: [[-46, -23], [-47, -24]] }; } },
+    client: { async calculateRoute(input: CalculateRouteInput) { requests.push(input); calls++; return { distanceMeters: 1, durationSeconds: 1, geometry: [[-46, -23], [-47, -24]] }; } },
   } as any);
-  return { service, get calls() { return calls; }, get counts() { return counts; } };
+  return { service, requests, get calls() { return calls; }, get counts() { return counts; } };
 }
 test("três ativos e um inativo: seis rotas, sétima limitada", async () => {
   const s = setup([true, true, true, false]);
@@ -43,4 +45,21 @@ test("produto fora do inteiro seguro não chama serviço", async () => {
   const [r] = await s.service.batch(actor, [{ workOrderId: "0" }]);
   assert.equal("reason" in r! && r.reason, "daily_cap");
   assert.equal(s.calls, 0);
+});
+
+test("P-MAPA-1: só a rota escolhida pede pedágio; a OS inclui a origem como parada", async () => {
+  const { service, requests } = setup([true]);
+  const pair = { workOrderId: "0", fieldLocationUserId: "driver" };
+  await service.batch(actor, [pair], false);
+  await service.batch(actor, [pair]);
+  await service.getForWorkOrder(actor, "0");
+  // O teto de pedágio por pátio é um; a rota da OS usa outro conjunto de pontos.
+  assert.deepEqual(requests.map((request) => request.includeTolls), [false, true]);
+
+  const chosen = setup([true, true]);
+  await chosen.service.batch(actor, [pair]);
+  await chosen.service.getForWorkOrder(actor, "0");
+  assert.deepEqual(chosen.requests[0]?.destination, [-47, -24]);
+  assert.deepEqual(chosen.requests[1]?.waypoints, [[-47, -24]]);
+  assert.deepEqual(chosen.requests[1]?.destination, [-48, -25]);
 });
