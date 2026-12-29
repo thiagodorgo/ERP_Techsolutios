@@ -4,10 +4,11 @@ import {
   canAccessLeiloes,
   canAccessProcessReport,
   canAccessTariffs,
+  canReactivateLegacyAccounts,
   EXIT_QUEUE_ACCESS,
 } from "../../layouts/appSidebarNav";
 import { platformAccessAllows, type PlatformAccess } from "../../navigation/platformNavigation";
-import { isReportNavigationVisible, reportNavigationItem, type ReportNavigationSession } from "../../modules/navigation/report-navigation.access";
+import { canAccessGovernedMenuPath, isReportNavigationVisible, reportNavigationItem, type ReportNavigationSession } from "../../modules/navigation/report-navigation.access";
 
 // D-DONO-2912-BUSCA-SO-O-QUE-ENXERGA — o que a pessoa não abre não aparece na busca. Este é o espelho das guardas das
 // rotas de `App.tsx` (o teste `busca-so-o-que-enxerga` lê o App.tsx e acusa qualquer diferença). Destino sem regra aqui
@@ -26,6 +27,8 @@ const one = (key: string): Rule => guard([key]);
 const screen = (read: string, screenKey: string): Rule => guard([read], [screenKey]);
 const withSession = (predicate: (session: ReportNavigationSession) => boolean): Rule => ({ session }) =>
   session ? predicate(session) : false;
+const governed = (path: string, rule: Rule): Rule => (access) =>
+  access.session !== undefined && canAccessGovernedMenuPath(access.session.menu, path) && rule(access);
 const exitQueue = (queue: keyof typeof EXIT_QUEUE_ACCESS): Rule =>
   withSession((session) =>
     canAccessExitQueue(session.permissions, session.backendRoles, EXIT_QUEUE_ACCESS[queue].permissions, EXIT_QUEUE_ACCESS[queue].screenPermission),
@@ -65,9 +68,10 @@ const ERP_RULES: Readonly<Record<string, Rule>> = {
   "/cadastros/pontos-interesse": one("pois:read"),
   "/cadastros/profissionais": one("operator_profiles:read"),
   "/relatorios/entradas-saidas": guard(["reports:read", "reports:yard_in_out"], ["screen:reports.processMovements"]),
-  "/relatorios/remocoes": withSession((session) => canAccessProcessReport(session.permissions, "removals")),
-  "/relatorios/financeiro": money,
-  "/relatorios/autoridade-mensal": money,
+  "/relatorios/remocoes": governed("/relatorios/remocoes",
+    withSession((session) => canAccessProcessReport(session.permissions, "removals"))),
+  "/relatorios/financeiro": governed("/relatorios/financeiro", money),
+  "/relatorios/autoridade-mensal": governed("/relatorios/autoridade-mensal", money),
   "/patios/painel": one("impound:read"),
   "/patios/patios": one("yard:read"),
   "/patios/pedidos": one("authority_removals:read"),
@@ -142,7 +146,11 @@ export function platformDestinations(
 }
 
 export function canOpenDestination(path: string, access: DestinationAccess): boolean {
-  const route = path.split("?")[0]!;
+  const [route = "", query] = path.split("?", 2);
+  if (route === "/legacy-import/holds" && new URLSearchParams(query).get("vista") === "contas") {
+    return access.session !== undefined &&
+      canReactivateLegacyAccounts(access.session.permissions, access.session.backendRoles);
+  }
   const report = reportNavigationItem(route);
   if (report) return isReportNavigationVisible(access.session, report);
   const rules = route.startsWith("/platform/") ? PLATFORM_RULES : ERP_RULES;
