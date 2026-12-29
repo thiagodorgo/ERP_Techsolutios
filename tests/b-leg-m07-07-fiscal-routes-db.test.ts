@@ -47,7 +47,7 @@ test("T-07 DB: sessão real respeita negação da tela e exige exportação no r
   const foreign = await novaOrganizacao(h, "fiscal-relatorio-outra", { roleKey: "manager" });
   const foreignYard = await db.yard.create({ data: { tenant_id: foreign.tenantId, branch_id: await insertFilialSql(db, foreign.tenantId), name: "Outro pátio", address: "Rua C" } });
   async function makeDocument(tenant: string, user: string, yard: string, plate?: string) {
-    const profile = await db.jurisdictionProfile.create({ data: { tenant_id: tenant, name: "Perfil", scope: "PUBLIC_AGREEMENT" } });
+    const profile = await db.jurisdictionProfile.create({ data: { tenant_id: tenant, name: "Perfil " + yard, scope: "PUBLIC_AGREEMENT" } });
     const process = await db.impoundProcess.create({ data: {
       tenant_id: tenant, profile_id: profile.id, yard_id: yard, origin_authority: "Autoridade",
       ...(plate ? { vehicle_plate: plate } : { vehicle_unidentified: true, unidentified_reason: "Não identificada" }), status: "ACTIVE_CUSTODY", entered_at: new Date(),

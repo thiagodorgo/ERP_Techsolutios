@@ -35,6 +35,7 @@ async function withPassageFixture(work: (fixture: Fixture) => Promise<void>) {
       await fixture.client.notification.deleteMany({ where });
       await fixture.client.impoundProcess.updateMany({ where, data: { yard_id: null } });
       await fixture.client.yard.deleteMany({ where });
+      await fixture.client.branch.deleteMany({ where });
     }
   });
 }

@@ -3,7 +3,6 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { cp, mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -52,7 +51,7 @@ async function deployBeforeClosing(env: NodeJS.ProcessEnv): Promise<string[]> {
     return [];
   }
 
-  const staging = await mkdtemp(path.join(tmpdir(), "f10-yard-prefix-"));
+  const staging = await mkdtemp(path.join(root, "node_modules", "f10-yard-prefix-"));
   const prefix = path.join(staging, "migrations");
   await mkdir(prefix);
   for (const entry of await readdir(migrations, { withFileTypes: true })) {

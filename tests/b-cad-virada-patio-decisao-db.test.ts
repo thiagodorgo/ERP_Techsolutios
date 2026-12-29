@@ -128,7 +128,7 @@ test("T-17-db: completa uma vez e repete com o mesmo pátio, inclusive mapa de o
         });
         assert.equal(legacyIssueKeyRef(original.source_system, original.source_table, original.source_key), origin.sourceKeyRef);
         const yard = await writer.yard.create({
-          data: { ...where, branch_id: await insertFilialSql(writer, tenantId), name: "Pátio do acervo", address: "Rua do Teste, 7", active: false },
+          data: { ...where, branch_id: await insertFilialSql(writer, origin.tenantId), name: "Pátio do acervo", address: "Rua do Teste, 7", active: false },
         });
         await putMap(writer, origin.tenantId, otherBatch.id, original.source_key, yard.id);
       }),
@@ -188,7 +188,7 @@ test("T-17-db: rejeição da auditoria reverte pátio, mapa e decisão na transa
       await setTenantRlsContext(tx, actor.tenantId);
       return completeLegacyYardInTransaction(tx, { actor, scope, issueId: hold!.id }, async (writer, origin) => {
         const yard = await writer.yard.create({
-          data: { ...where, branch_id: await insertFilialSql(writer, tenantId), name: "Pátio do acervo", address: "Rua do Teste, 7", active: false },
+          data: { ...where, branch_id: await insertFilialSql(writer, origin.tenantId), name: "Pátio do acervo", address: "Rua do Teste, 7", active: false },
         });
         yardId = yard.id;
         await putMap(writer, origin.tenantId, origin.importBatchId, "007", yard.id);
