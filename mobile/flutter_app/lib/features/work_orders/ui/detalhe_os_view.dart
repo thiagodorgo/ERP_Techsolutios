@@ -83,6 +83,7 @@ class DetalheOsViewProps {
     this.stale = false,
     this.onRefresh,
     this.conflictPanel,
+    this.towIntakeRevision,
     this.onAcao,
     this.onUnableToStart,
     this.onServiceDoor,
@@ -110,6 +111,7 @@ class DetalheOsViewProps {
   /// O cartão de conflito de hoje, com as 3 saídas (ou "Chegada não
   /// confirmada"), no alto do corpo.
   final Widget? conflictPanel;
+  final Widget? towIntakeRevision;
 
   final VoidCallback onBack;
   final VoidCallback onMap;
@@ -674,6 +676,7 @@ class DetalheOsAvisos extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (conflito != null) ...[conflito, const SizedBox(height: 8)],
+        if (p.towIntakeRevision != null) p.towIntakeRevision!,
         if (p.pendingSync) ...[
           const SyncStatusBanner(
             key: ValueKey('detalhe-os-pendente'),
@@ -1456,6 +1459,7 @@ DetalheOsViewProps detalheOsComAcao(
   stale: p.stale,
   onRefresh: p.onRefresh,
   conflictPanel: p.conflictPanel,
+  towIntakeRevision: p.towIntakeRevision,
   onAcao: onAcao,
   onUnableToStart: p.onUnableToStart,
   onServiceDoor: p.onServiceDoor,

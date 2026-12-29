@@ -26,6 +26,7 @@ import 'package:erp_techsolutions_mobile/features/work_orders/domain/tow_intake_
 import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/tow_intake_form.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_conclusion_screen.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_detail_screen.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -144,6 +145,11 @@ Widget _wrap(
   final router = GoRouter(
     initialLocation: '/work-orders/$_localId/conclusion',
     routes: [
+      GoRoute(
+        path: '/work-orders/:id',
+        builder: (_, s) =>
+            WorkOrderDetailScreen(workOrderId: s.pathParameters['id']!),
+      ),
       GoRoute(
         path: '/work-orders/:id/conclusion',
         builder: (_, s) =>
@@ -700,6 +706,91 @@ void main() {
 
     expect(result.synced.single.clientActionId, action.clientActionId);
     expect((await store.load(_scope()))?.drvNumber, 'DRV-REVISADO');
+  });
+
+  testWidgets('aceite encerra envio e deixa revisão posterior consultável', (
+    tester,
+  ) async {
+    final session = _session(permissions: _fullPerms());
+    final queue = InMemorySyncQueueRepository();
+    final store = InMemoryTowIntakeDraftStore();
+    final repo = WorkOrderRepository(
+      session: session,
+      syncQueue: queue,
+      actionFactory: SyncActionFactory(),
+      localStore: InMemoryWorkOrderLocalStore([_wo()]),
+      seedWorkOrders: [_wo()],
+      towIntakeDraftStore: store,
+    );
+    final sent = _validDraft();
+    await repo.completeTowWorkOrderWithIntake(_localId, sent);
+    final action = (await queue.actionsForTenant(_tenant)).single;
+    final revised = sent.copyWith(drvNumber: 'DRV-REVISADO');
+    await repo.saveTowIntakeDraft(_localId, revised);
+    await WorkOrderSyncReplayService(
+      queue: queue,
+      api: MockWorkOrderSyncBatchApi(
+        results: [
+          SyncActionResult(
+            clientActionId: action.clientActionId,
+            status: 'processed',
+            resultRef: 'server-ref-1',
+          ),
+        ],
+      ),
+      towIntakeDraftStore: store,
+    ).replayTenant(_tenant);
+
+    expect(
+      await readTowSend(queue, _wo(), session.user.userId),
+      TowSend.enviada,
+    );
+    expect((await store.load(_scope()))?.drvNumber, 'DRV-REVISADO');
+    await tester.pumpWidget(_wrap(repo, session, queue: queue));
+    await tester.pumpAndSettle();
+
+    // O estado anterior já mostrava o recibo; o defeito era esconder a revisão.
+    expect(
+      find.text('Pré-entrada enviada').evaluate().isNotEmpty ||
+          find
+              .byKey(const Key('tow-intake-retained-revision'))
+              .evaluate()
+              .isNotEmpty,
+      isTrue,
+      reason: 'a tela deve mostrar o primeiro aceite da pré-entrada',
+    );
+
+    expect(
+      find.byKey(const Key('tow-intake-retained-revision')),
+      findsOneWidget,
+    );
+    final form = tester.widget<TowIntakeForm>(find.byType(TowIntakeForm));
+    expect(form.draft.drvNumber, 'DRV-REVISADO');
+    final fields = tester.widgetList<EditableText>(find.byType(EditableText));
+    expect(fields, isNotEmpty);
+    expect(fields.every((field) => field.readOnly), isTrue);
+    expect(find.byKey(const Key('tow-intake-submit')), findsNothing);
+    expect((await store.load(_scope()))?.drvNumber, 'DRV-REVISADO');
+    expect(await queue.actionsForTenant(_tenant), hasLength(1));
+
+    final back = find.text('Voltar à OS');
+    await tester.scrollUntilVisible(
+      back,
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(back);
+    await tester.pumpAndSettle();
+    final consult = find.text('Consultar revisão da pré-entrada');
+    expect(consult, findsOneWidget);
+    await tester.ensureVisible(consult);
+    await tester.tap(consult);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const Key('tow-intake-retained-revision')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('tow-intake-submit')), findsNothing);
   });
 
   testWidgets('preentrada usa um unico layout independente de AppAppearance', (

@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/bootstrap/bootstrap_repository.dart';
 import '../../../core/network/connectivity_repository.dart';
+import '../../../core/permissions/mobile_gates.dart';
 import '../../../core/permissions/permission_resolver.dart';
 import '../../../core/sync/auto_sync_coordinator.dart';
 import '../../../core/sync/sync_models.dart';
@@ -29,6 +30,7 @@ import 'checkin_confirm_dialog.dart';
 import 'detalhe_os_view.dart';
 import 'new_work_order_screen.dart';
 import 'registry_assignment_section.dart';
+import 'work_order_conclusion_screen.dart' show hasRetainedTowIntakeRevision;
 import 'work_order_operational_map_screen.dart';
 
 // B-GUI-FID1 — os diálogos do check-in moram em `checkin_confirm_dialog.dart`; quem importava daqui continua importando.
@@ -283,6 +285,35 @@ class _WorkOrderDetailScreenState extends ConsumerState<WorkOrderDetailScreen> {
           !repo.isPulling &&
           (repo.lastPullError != null || repo.lastPullIncomplete),
       onRefresh: () => repo.refresh(),
+      towIntakeRevision:
+          wo.serviceType == WorkOrderServiceType.tow &&
+              MobileGates.towIntake.permite(session)
+          ? FutureBuilder<bool>(
+              future: hasRetainedTowIntakeRevision(
+                repo,
+                ref.read(syncQueueRepositoryProvider),
+                wo,
+                session?.user.userId,
+              ),
+              builder: (context, snapshot) {
+                if (snapshot.connectionState != ConnectionState.done ||
+                    snapshot.data != true) {
+                  return const SizedBox.shrink();
+                }
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(48),
+                    ),
+                    onPressed: () =>
+                        context.push('/work-orders/${wo.localId}/conclusion'),
+                    child: const Text('Consultar revisão da pré-entrada'),
+                  ),
+                );
+              },
+            )
+          : null,
       conflictPanel: wo.syncStatus == SyncStatus.conflict
           ? Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,

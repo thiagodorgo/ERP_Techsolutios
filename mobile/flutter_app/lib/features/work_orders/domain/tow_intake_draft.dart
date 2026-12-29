@@ -266,6 +266,9 @@ class TowIntakeDraft {
     ..._toFields(),
   };
 
+  bool hasSameFieldsAs(TowIntakeDraft other) =>
+      jsonEncode(_toFields()) == jsonEncode(other._toFields());
+
   Map<String, Object?> _toFields() => {
     'drv_number': drvNumber,
     'vehicle': vehicle.toPayload(),
@@ -305,7 +308,7 @@ class InMemoryTowIntakeDraftStore implements TowIntakeDraftStore {
   Future<void> clearIfMatches(TowIntakeScope scope, TowIntakeDraft sent) async {
     final key = _key(scope);
     final current = _entries[key];
-    if (current != null && _sameDraft(current, sent)) _entries.remove(key);
+    if (current != null && current.hasSameFieldsAs(sent)) _entries.remove(key);
   }
 }
 
@@ -370,9 +373,6 @@ class SecureTowIntakeDraftStore implements TowIntakeDraftStore {
         }
       });
 }
-
-bool _sameDraft(TowIntakeDraft current, TowIntakeDraft sent) =>
-    jsonEncode(current._toFields()) == jsonEncode(sent._toFields());
 
 /// Fallback para instâncias construídas diretamente, fora dos providers.
 final sharedTowIntakeDraftStore = InMemoryTowIntakeDraftStore();
