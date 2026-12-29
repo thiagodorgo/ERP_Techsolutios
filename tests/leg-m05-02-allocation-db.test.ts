@@ -38,8 +38,11 @@ async function seed(yardActive = true) {
   const { id: actorId } = await admin.user.create({
     data: { tenant_id: tenantId, name: "Operador", email: `${slug}@example.invalid` },
   });
+  const { id: branchId } = await admin.branch.create({
+    data: { tenant_id: tenantId, name: "Filial", code: "FILIAL-1" },
+  });
   const { id: yardId } = await admin.yard.create({
-    data: { tenant_id: tenantId, name: "Pátio", address: "Rua de teste", active: yardActive },
+    data: { tenant_id: tenantId, branch_id: branchId, name: "Pátio", address: "Rua de teste", active: yardActive },
   });
   const { id: jurisdictionId } = await admin.jurisdictionProfile.create({
     data: { tenant_id: tenantId, name: "Perfil", scope: "PUBLIC_AGREEMENT" },
@@ -57,6 +60,7 @@ async function seed(yardActive = true) {
     data: {
       tenant_id: tenantId, process_id: processId, amount: "100.00", methods: ["pix"], status: "pending",
       payer_name: "Pagador", payer_document: "00000000000", provider: "stripe",
+      payment_connection_id: randomUUID(),
       expires_at: new Date("2030-01-01T00:00:00Z"), settled_charge_ids: [], created_at: businessAt,
     },
   });
@@ -126,16 +130,71 @@ test("T-25-db · política tributária mantém predicados integrais e vigência 
   const predicate = "(tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid)";
   assert.deepEqual(policies, [{ read: predicate, write: predicate }]);
 
-  const base = await seed();
-  const rows = await inTenant(base.tenantId, (tx) => tx.tenantPayoutSetting.findMany({
-    where: { tenant_id: base.tenantId, valid_from: { lte: businessAt }, valid_to: null },
-    select: { id: true },
+  const normalize = (definition: string) => definition.replace(/\s+/g, " ").trim();
+  const indexes = await admin.$queryRaw<Array<{ indexname: string; indexdef: string }>>`
+    SELECT indexname, indexdef FROM pg_indexes
+    WHERE schemaname = 'public' AND tablename = 'tenant_payout_settings'
+  `;
+  assert.deepEqual(Object.fromEntries(indexes.map(({ indexname, indexdef }) => [indexname, normalize(indexdef)])), {
+    tenant_payout_settings_pkey: "CREATE UNIQUE INDEX tenant_payout_settings_pkey ON public.tenant_payout_settings USING btree (id)",
+    tenant_payout_settings_tenant_id_id_key: "CREATE UNIQUE INDEX tenant_payout_settings_tenant_id_id_key ON public.tenant_payout_settings USING btree (tenant_id, id)",
+    tenant_payout_settings_tenant_valid_from_idx: "CREATE INDEX tenant_payout_settings_tenant_valid_from_idx ON public.tenant_payout_settings USING btree (tenant_id, valid_from)",
+    tenant_payout_settings_no_overlap: "CREATE INDEX tenant_payout_settings_no_overlap ON public.tenant_payout_settings USING gist (tenant_id, tstzrange(valid_from, valid_to, '[)'::text))",
+  });
+  const constraints = await admin.$queryRaw<Array<{ name: string; definition: string }>>`
+    SELECT conname AS name, pg_get_constraintdef(oid) AS definition FROM pg_constraint
+    WHERE conrelid = 'public.tenant_payout_settings'::regclass
+      AND contype IN ('c', 'f', 'p', 'u', 'x')
+  `;
+  assert.deepEqual(Object.fromEntries(constraints.map(({ name, definition }) => [name, normalize(definition)])), {
+    tenant_payout_settings_pkey: "PRIMARY KEY (id)",
+    tenant_payout_settings_rates_check: "CHECK (((invoice_tax_rate >= (0)::numeric) AND (invoice_tax_rate <= (100)::numeric) AND (municipal_tax_rate >= (0)::numeric) AND (municipal_tax_rate <= (100)::numeric)))",
+    tenant_payout_settings_period_check: "CHECK (((valid_to IS NULL) OR (valid_to > valid_from)))",
+    tenant_payout_settings_tenant_id_fkey: "FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE RESTRICT",
+    tenant_payout_settings_tenant_id_id_key: "UNIQUE (tenant_id, id)",
+    tenant_payout_settings_no_overlap: "EXCLUDE USING gist (tenant_id WITH =, tstzrange(valid_from, valid_to, '[)'::text) WITH &&)",
+  });
+
+  const a = await seed();
+  const b = await seed();
+  const c = await seed();
+  const activePeriod = { valid_from: { lte: businessAt }, OR: [{ valid_to: null }, { valid_to: { gt: businessAt } }] };
+  const readTax = (tenant: Fixture) => inTenant(tenant.tenantId, (tx) => tx.tenantPayoutSetting.findMany({
+    where: { tenant_id: tenant.tenantId }, orderBy: { valid_from: "asc" },
   }));
-  assert.deepEqual(rows, [{ id: base.taxId }]);
+  const before = await Promise.all([readTax(a), readTax(b), readTax(c)]);
+  assert.deepEqual(before.map(rows => rows.map(({ id }) => id)), [[a.taxId], [b.taxId], [c.taxId]]);
+  const successor = await inTenant(a.tenantId, async (tx) => {
+    const bScope = { tenant_id: b.tenantId, id: b.taxId, ...activePeriod };
+    assert.equal(await tx.tenantPayoutSetting.findFirst({ where: bScope }), null);
+    assert.deepEqual(await tx.tenantPayoutSetting.updateMany({
+      where: bScope, data: { valid_to: businessAt },
+    }), { count: 0 });
+    assert.deepEqual(await tx.tenantPayoutSetting.updateMany({
+      where: { tenant_id: a.tenantId, id: a.taxId, valid_to: null },
+      data: { valid_to: businessAt },
+    }), { count: 1 });
+    const next = await tx.tenantPayoutSetting.create({
+      data: { tenant_id: a.tenantId, invoice_tax_rate: 6, municipal_tax_rate: 3, valid_from: businessAt },
+    });
+    assert.deepEqual(await tx.tenantPayoutSetting.findMany({
+      where: { tenant_id: a.tenantId, ...activePeriod },
+    }), [next]);
+    return next;
+  });
+  assert.deepEqual(await readTax(a), [{ ...before[0]![0], valid_to: businessAt }, successor]);
+  assert.deepEqual(await Promise.all([readTax(b), readTax(c)]), before.slice(1));
 });
 
 test("T-26-db · regra e conta aptas em pátio inativo gravam reserva integral sem RULE", async () => {
   const base = await seed(false);
+  const controls = [await seed(), await seed()];
+  for (const control of controls) {
+    await createRecipient(control, "ORGANIZATION");
+    await inTenant(control.tenantId, reserve(control, { rule: await createDirectRule(control) }));
+  }
+  const before = await Promise.all(controls.map(readBook));
+  assert.deepEqual(before.map(book => book.charges.length), [1, 1]);
   const organization = await createRecipient(base, "ORGANIZATION");
   const rule = await createDirectRule(base);
   const chargeId = await inTenant(base.tenantId, reserve(base, { rule }));
@@ -163,7 +222,8 @@ test("T-26-db · regra e conta aptas em pátio inativo gravam reserva integral s
     reachedCommit = true;
   }), /inactive_yard_has_rule/);
   assert.equal(reachedCommit, true);
-  assert.equal((await readBook(base)).allocations.length, 1);
+  assert.deepEqual(await readBook(base), { charges, allocations, holds, outbox });
+  assert.deepEqual(await Promise.all(controls.map(readBook)), before);
 });
 
 test("T-33-db · perfil grava versão da RULE e conserva o destino de cada reserva", async () => {
