@@ -177,10 +177,15 @@ test("DIN-004 HTTP: PATCH abaixo do pago permanece atômico e não altera campos
     await requestJson(baseUrl, `/api/v1/financial-titles/${created.body.data.id}/pay`, {
       method: "POST", headers, body: { account_id: account.body.data.id, amount: 70, payment_method: "pix" },
     });
-    await requestJson(baseUrl, `/api/v1/financial-titles/${created.body.data.id}`, {
+    const refused = await requestJson(baseUrl, `/api/v1/financial-titles/${created.body.data.id}`, {
       method: "PATCH", headers, body: { amount: 60, party_name: "Não persiste" },
     });
-    const fetched = await requestJson(baseUrl, `/api/v1/financial-titles/${created.body.data.id}`, { headers });
+    assert.equal(refused.status, 422);
+    assert.equal(refused.body.error.reason, "amount_below_paid");
+    const fetched = await requestJson(baseUrl, `/api/v1/financial-titles/${created.body.data.id}`, {
+      headers: authHeaders(seed.tenantA, "tenant_admin"),
+    });
+    assert.equal(fetched.status, 200);
     assert.equal(fetched.body.data.amount, 100);
     assert.equal(fetched.body.data.partyName, "Imutável");
   });
