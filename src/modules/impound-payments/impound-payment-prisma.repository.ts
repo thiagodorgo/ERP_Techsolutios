@@ -4,7 +4,7 @@ import { assertRowsBelongToTenant, withTenantRls } from "../../database/rls.js";
 import { PrismaChargeRepository } from "../charging/charge-prisma.repository.js";
 import { ChargeService } from "../charging/charge.service.js";
 import { centsToMoney, moneyToCents } from "../charging/charge.validators.js";
-import { PrismaProcessPartyRoleRepository } from "../parties/process-party-prisma.repository.js";
+import type { PartyRoleSnapshot } from "../parties/process-party.types.js";
 import { PrismaReleaseRepository } from "../release/release-prisma.repository.js";
 import type { TariffResolver } from "../tariffs/tariff-resolution.js";
 import type { HeldPaymentQuery, ImpoundExpiryRepository, ImpoundExpiryWriteScope, ImpoundPaymentRepository, IntentWriteScope, YardPaymentAccount } from "./impound-payment.repository.js";
@@ -242,8 +242,13 @@ export class RlsPrismaImpoundPaymentRepository implements ImpoundPaymentReposito
       return work({
         findYardAccount: () => findYardAccount(tx, tenantId, locked.yardId),
         findPublicPayer: async () => {
-          const roles = new PrismaProcessPartyRoleRepository(tx);
-          const [role, ...others] = await roles.findActiveByRole(tenantId, processId, "PAYER");
+          // O encerramento de um papel existente pode atualizar só o vínculo, sem a trava do processo.
+          const [role, ...others] = await tx.$queryRaw<Array<{ id: string; snapshot: PartyRoleSnapshot }>>`
+            SELECT id, snapshot FROM process_party_roles
+            WHERE tenant_id = ${tenantId}::uuid AND process_id = ${processId}::uuid
+              AND role = 'PAYER' AND ended_at IS NULL
+            FOR SHARE
+          `;
           return role?.snapshot.documentKey && !others.length
             ? { id: role.id, name: role.snapshot.displayName, document: role.snapshot.documentKey } : undefined;
         },
