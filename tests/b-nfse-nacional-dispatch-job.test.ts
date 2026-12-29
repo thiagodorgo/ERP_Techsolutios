@@ -77,6 +77,7 @@ function setup() {
       jobsWorkerEnabled: true,
       coreSaasPersistence: "prisma",
       nationalNfseEnabled: true,
+      nationalNfseCancel: null,
       nationalNfseDispatch,
       queue,
       modules,
