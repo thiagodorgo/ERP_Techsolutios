@@ -3,7 +3,7 @@ import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { DenseTable } from "../../../../components/dense-list";
 import type { DenseColumn } from "../../../../components/dense-list/types";
-import { KpiStatCard, StaleDataBanner, StatusPill } from "../../../../components/patterns";
+import { DetailProp, KpiStatCard, StaleDataBanner, StatusPill } from "../../../../components/patterns";
 import { Modal } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { usePermissions } from "../../../../providers/PermissionProvider";
@@ -50,15 +50,6 @@ import { NfsePrintAction } from "./NfsePrintAction";
 export type NfseAppearance = "A" | "B" | "C";
 
 export const NFSE_PANEL_ANCHOR = "notas-fiscais";
-
-function Prop({ label, children }: { readonly label: string; readonly children: ReactNode }) {
-  return (
-    <div className="pat-ab-detail-field">
-      <span className="pat-ab-detail-label">{label}</span>
-      <span className="pat-ab-detail-val">{children}</span>
-    </div>
-  );
-}
 
 function Pill({ row, pending = null }: { readonly row: NfseRow; readonly pending?: PendingFiscalService | null }) {
   if (pending) return <StatusPill sm label="Falta serviço fiscal" bg="color-mix(in srgb, var(--color-status-warning) 12%, var(--surface-panel))" fg="var(--color-status-warning)" />;
@@ -396,15 +387,15 @@ export function NfseProcessPanel({
           <div className="pat-ab-detail-content">
             <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
               <div className="pat-ab-detail-col">
-                <Prop label="Valor">{formatBrl(row.amount)}</Prop>
-                <Prop label="Número">{row.document?.number ? `nº ${row.document.number}` : "—"}</Prop>
+                <DetailProp label="Valor">{formatBrl(row.amount)}</DetailProp>
+                <DetailProp label="Número">{row.document?.number ? `nº ${row.document.number}` : "—"}</DetailProp>
               </div>
               <div className="pat-ab-detail-col">
-                <Prop label="Situação">
+                <DetailProp label="Situação">
                   <Pill row={row} pending={pendingOf(row)} />
-                </Prop>
-                <Prop label="Enviada à prefeitura">{formatDateTime(row.document?.issuedAt)}</Prop>
-                {row.note ? <Prop label="Por quê">{row.note}</Prop> : null}
+                </DetailProp>
+                <DetailProp label="Enviada à prefeitura">{formatDateTime(row.document?.issuedAt)}</DetailProp>
+                {row.note ? <DetailProp label="Por quê">{row.note}</DetailProp> : null}
               </div>
             </div>
             {pendingOf(row) ? <FiscalServiceNotice pending={pendingOf(row)!} yardId={yardId} checking={previewOf(row).checking} onRecheck={() => void previewOf(row).refresh()} /> : null}

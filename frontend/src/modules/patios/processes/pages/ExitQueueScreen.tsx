@@ -16,28 +16,26 @@ import {
 } from "../../../../components/dense-list";
 import type { DenseColumn, DenseListSort } from "../../../../components/dense-list";
 import { StatusPill } from "../../../../components/patterns";
-import { Input, SearchBar, Select } from "../../../../components/ui";
+import { Button, Input, SearchBar, Select } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { EXIT_QUEUE_ACCESS, canAccessExitQueue } from "../../../../layouts/appSidebarNav";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
-import type { Appearance } from "../../../appearance";
 import { listYardsFromApi } from "../../yards/yards.service";
 import type { YardItem } from "../../yards/yards.types";
-import { ExitQueueViewA, OtherQueueLink } from "../components/aparencias/ExitQueueViewA";
-import type { ExitQueueViewProps } from "../components/aparencias/ExitQueueViewA";
+import { OtherQueueLink } from "../components/aparencias/exitQueue.shared";
+import type { ExitQueueViewProps } from "../components/aparencias/exitQueue.shared";
 import { ExitQueueViewB } from "../components/aparencias/ExitQueueViewB";
-import { ExitQueueViewC } from "../components/aparencias/ExitQueueViewC";
 import type { ListFocus } from "../components/aparencias/processos.shared";
 import { formatDate, formatDateTime } from "../processes.adapter";
-import { EXIT_ALTERNATE_COLUMNS, EXIT_COLUMNS_SCREEN_KEY, EXIT_DEFAULT_COLUMNS, exitColumnOptions, exitSelectorOptions, fitExitColumns } from "../exit-queue.columns";
-import { applyExitFocus, daysUntilExit, NO_SERVER_DATA } from "../exit-queue.list";
+import { EXIT_ALTERNATE_COLUMNS, EXIT_COLUMNS_SCREEN_KEY, EXIT_DEFAULT_COLUMNS, exitColumnOptions, fitExitColumns } from "../exit-queue.columns";
+import { applyExitFocus, daysUntilExit, exitIndicatorFilters, NO_SERVER_DATA } from "../exit-queue.list";
 import type { ExitQueue, ProcessExitDestinationType, ProcessListItem, ProcessesFilters } from "../processes.types";
 import { useProcesses } from "../useProcesses";
 
 // B-LEG-M01-01 (fatia 01c) — o CONTÊINER das duas filas de saída (Outros destinos e Ordens judiciais): estado, filtros,
-// consultas, colunas e o detalhe da linha; as vistas A/B/C só desenham. Molde: `ProcessosPage.tsx`. A busca, o pátio, o
+// consultas, colunas e o detalhe da linha; a vista só desenha. Molde: `ProcessosPage.tsx`. A busca, o pátio, o
 // destino, o período, a página e a ordenação vão para o SERVIDOR na própria fila (`queue=other_destinations|judicial`); o
 // total é o do servidor. A linha tem uma altura, sem botão, e abre o detalhe embaixo (D-PADRAO-BLOCOS-CLICAVEIS). A saída
 // não se registra aqui: ela nasce na ficha do processo ("Registrar saída").
@@ -89,12 +87,15 @@ function DestinationCell({ process }: { readonly process: ProcessListItem }) {
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 6, maxWidth: "100%", overflow: "hidden" }} title={exit.destinationLabel}>
       {pillFor(process)}
+      {exit.kind === "JUDICIAL" && process.termIssued !== true ? (
+        <StatusPill label="Termo a imprimir" fg="var(--color-status-warning)" bg="color-mix(in srgb, var(--color-status-warning) 12%, var(--surface-panel))" sm />
+      ) : null}
       <span style={ellipsisStyle}>{exit.destinationLabel}</span>
     </span>
   );
 }
 
-export function ExitQueueScreen({ queue, appearance }: { readonly queue: ExitQueue; readonly appearance: Appearance }) {
+export function ExitQueueScreen({ queue }: { readonly queue: ExitQueue }) {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { permissions } = usePermissions();
@@ -311,6 +312,10 @@ export function ExitQueueScreen({ queue, appearance }: { readonly queue: ExitQue
 
   const headerActions = <SearchBar value={search} onChange={setSearch} placeholder="Buscar por placa, chassi, RENAVAM, documento, fabricante, modelo ou cor…" />;
 
+  // Atalho de período (veio da antiga fila do que falta): 7 dias em Outros destinos, 90 dias nas Ordens judiciais.
+  const shortcut = exitIndicatorFilters(queue, isOther ? "week" : "last90", today) ?? {};
+  const shortcutOn = periodStart === shortcut.periodStart && periodEnd === shortcut.periodEnd;
+
   const filterRow = (
     <div style={filterRowStyle}>
       <Select label="Pátio" value={yardFilter} onChange={(event) => setYardFilter(event.target.value)}>
@@ -333,8 +338,19 @@ export function ExitQueueScreen({ queue, appearance }: { readonly queue: ExitQue
       ) : null}
       <Input type="date" label="Saída (de)" value={periodStart} onChange={(event) => setPeriodStart(event.target.value)} />
       <Input type="date" label="Saída (até)" value={periodEnd} onChange={(event) => setPeriodEnd(event.target.value)} />
+      <Button
+        type="button"
+        variant="secondary"
+        aria-pressed={shortcutOn}
+        onClick={() => {
+          setPeriodStart(shortcutOn ? "" : shortcut.periodStart ?? "");
+          setPeriodEnd(shortcutOn ? "" : shortcut.periodEnd ?? "");
+        }}
+      >
+        {isOther ? "Últimos 7 dias" : "Últimos 90 dias"}
+      </Button>
       <ColumnSelector
-        options={exitSelectorOptions(queue, appearance)}
+        options={exitColumnOptions(queue)}
         visible={visibleColumns}
         onToggle={(columnKey) => chooseColumns(toggleColumn(visibleColumns, columnOptions, columnKey))}
         presets={[
@@ -391,9 +407,11 @@ export function ExitQueueScreen({ queue, appearance }: { readonly queue: ExitQue
     today,
   };
 
-  // A aparência é escolha PESSOAL do usuário (Configurações e o menu do topo); as três desenham os mesmos dados.
-  const view = appearance === "B" ? <ExitQueueViewB {...viewProps} /> : appearance === "C" ? <ExitQueueViewC {...viewProps} /> : <ExitQueueViewA {...viewProps} />;
-  return <section className="page-stack work-orders-page">{view}</section>;
+  return (
+    <section className="page-stack work-orders-page">
+      <ExitQueueViewB {...viewProps} />
+    </section>
+  );
 }
 
 /** Detalhe da linha (abre embaixo): veículo, a saída e de onde saiu; ações conforme o perfil. */

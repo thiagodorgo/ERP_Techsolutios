@@ -1,27 +1,21 @@
-import { AlertTriangle, CalendarClock, Gavel, Inbox, RefreshCw, Warehouse, X } from "lucide-react";
+import { AlertTriangle, CalendarClock, Gavel, Inbox, RefreshCw, Warehouse } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import { useMemo } from "react";
 
 import type { DenseColumn, DenseListSort } from "../../../../../components/dense-list";
 import { DenseTable } from "../../../../../components/dense-list";
-import { KpiStatCard, PageHeader, StaleDataBanner, StatePanel } from "../../../../../components/patterns";
+import { StaleDataBanner, StatePanel } from "../../../../../components/patterns";
 import type { KpiStatTag } from "../../../../../components/patterns";
 import { Button, Card, EmptyState, Skeleton } from "../../../../../components/ui";
-import { indicatorFilters, PROCESS_INDICATOR_LABELS } from "../../processes.list";
+import { indicatorFilters } from "../../processes.list";
 import type { ProcessIndicatorKey } from "../../processes.list";
 import type { ProcessesFilters, ProcessListItem } from "../../processes.types";
-import { useProcessCounts } from "../../useProcesses";
 import { FocusChipBar, IndicatorCard } from "./processos.shared";
 import type { IndicatorTone, ListFocus } from "./processos.shared";
 import { formatCount } from "../../processes.adapter";
 
-// B-LEG-M01-04 (fatia 04b) — Processos, aparência A · "Lista padrão com indicadores" (referência aprovada
-// `screen-refs/processos-3opcoes.reference.html`, opção A; molde `yards/components/aparencias/PatiosViewA.tsx`).
-// Indicadores que filtram a lista (D-PADRAO-BLOCOS-CLICAVEIS), linha de uma altura que abre o detalhe embaixo. Todo
-// número é o `pagination.total` de UMA consulta ao servidor (EMENDA 04b-M, E-M.3): nada de somar consultas na tela.
-// Este arquivo também guarda as peças que as três aparências dividem (props, cartão da lista, estados, indicador).
-
+// B-LEG-M01-04 (fatia 04b) — peças da lista de Processos (props, cartão, estados, indicadores). Todo número é o
+// `pagination.total` de UMA consulta ao servidor (EMENDA 04b-M, E-M.3): nada de somar consultas na tela.
 export const PROCESSOS_TITLE = "Processos";
 export const PROCESSOS_SUBTITLE = "Veículos sob custódia nos pátios da organização, com a situação e as restrições de cada um.";
 
@@ -83,7 +77,7 @@ export function ProcessosBanners({ error, stale, lastUpdatedAt, denied, onRetry 
 }
 
 /**
- * Cartão da lista (A e B; a C passa a própria tabela agrupada em `table`): filtros, avisos, foco, estados e a tabela de
+ * Cartão da lista (com `table` para quem passa a própria tabela): filtros, avisos, foco, estados e a tabela de
  * linha única que abre o detalhe embaixo, com o paginador do servidor.
  */
 export function ProcessListCard(props: ProcessosViewProps & { readonly table?: ReactNode }) {
@@ -132,7 +126,7 @@ export function indicatorRowClass(base: number, props: Pick<ProcessosViewProps, 
   return `pat-kpi-row pat-kpi-row--${base + (props.leadIndicator ? 1 : 0) + (props.extraIndicator ? 1 : 0)}`;
 }
 
-/** Os cinco indicadores da opção A (e da B): fila, recepção, restrição, bloqueio judicial e tempo no pátio. */
+/** Os cinco indicadores da lista: fila, recepção, restrição, bloqueio judicial e tempo no pátio. */
 export type ListIndicatorKey = Exclude<ProcessIndicatorKey, "auction">;
 
 export const LIST_INDICATORS: readonly { readonly key: ListIndicatorKey; readonly hint: string; readonly icon: LucideIcon; readonly tone: IndicatorTone; readonly tag?: KpiStatTag }[] = [
@@ -157,40 +151,4 @@ export function listIndicatorCounts(today: Date): Record<ProcessIndicatorKey, Pa
     over30: indicatorFilters("over30", today),
     auction: indicatorFilters("auction", today),
   };
-}
-
-export function ProcessosViewA(props: ProcessosViewProps) {
-  const { headerActions, focus, onFocus, today } = props;
-  const specs = useMemo(() => {
-    const all = listIndicatorCounts(today);
-    return { inYard: all.inYard, reception: all.reception, restricted: all.restricted, judicial: all.judicial, over30: all.over30 };
-  }, [today]);
-  const { counts } = useProcessCounts(specs, true, props.countsRevision);
-
-  return (
-    <div data-aparencia="A">
-      <PageHeader kicker="PÁTIOS" title={PROCESSOS_TITLE} subtitle={PROCESSOS_SUBTITLE} actions={headerActions} />
-      <ProcessosBanners {...props} />
-      <div className={indicatorRowClass(5, props)} aria-live="polite">
-        {props.leadIndicator}
-        {LIST_INDICATORS.map((indicator) => (
-          <IndicatorCard
-            key={indicator.key}
-            focusKey={indicator.key}
-            label={PROCESS_INDICATOR_LABELS[indicator.key]}
-            hint={indicator.hint}
-            icon={indicator.icon}
-            tone={indicator.tone}
-            tag={indicator.tag}
-            value={counts[indicator.key]}
-            filters={specs[indicator.key]}
-            focus={focus}
-            onFocus={onFocus}
-          />
-        ))}
-        {props.extraIndicator}
-      </div>
-      <ProcessListCard {...props} />
-    </div>
-  );
 }

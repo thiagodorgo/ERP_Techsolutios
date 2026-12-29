@@ -1,7 +1,6 @@
 import { Calendar, Clock, Info, Landmark, Route, Scale, Warehouse } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import { useMemo } from "react";
 import { Link } from "react-router-dom";
 
 import type { DenseColumn, DenseListSort } from "../../../../../components/dense-list";
@@ -12,15 +11,11 @@ import { formatCount } from "../../processes.adapter";
 import { EXIT_INDICATOR_LABELS, exitIndicatorFilters, NO_SERVER_DATA } from "../../exit-queue.list";
 import type { ExitIndicatorKey } from "../../exit-queue.list";
 import type { ExitQueue, ProcessesFilters, ProcessListItem } from "../../processes.types";
-import { useProcessCounts } from "../../useProcesses";
 import { FocusChipBar, IndicatorCard, ListBanners } from "./processos.shared";
 import type { IndicatorTone, ListFocus } from "./processos.shared";
 
-// B-LEG-M01-01 (fatia 01c) — Outros destinos (fila R) e Ordens judiciais (fila O), aparência A · "Lista padrão com
-// indicadores" (referência aprovada `screen-refs/outros-destinos-ordens-judiciais-3opcoes.reference.html`, opção A; molde
-// `ProcessosViewA.tsx`). Indicadores que filtram a lista (D-PADRAO-BLOCOS-CLICAVEIS), linha de uma altura que abre o detalhe
-// embaixo. Todo número é o `pagination.total` de UMA consulta ao servidor na própria fila, ou um agregado do servidor:
-// nada de somar na tela. Este arquivo também guarda as peças que as três aparências dividem.
+// B-LEG-M01-01 (fatia 01c) — peças das duas filas de saída (textos, props, indicadores, cartão da lista). Todo número
+// é o `pagination.total` de UMA consulta ao servidor na própria fila, ou um agregado do servidor: nada de somar na tela.
 
 export const EXIT_QUEUE_COPY: Readonly<Record<ExitQueue, { readonly title: string; readonly subtitle: string; readonly noun: string; readonly emptyTitle: string; readonly emptyDetail: string; readonly forbiddenDetail: string }>> = {
   other_destinations: {
@@ -266,31 +261,6 @@ export function ExitQueueHeader({ queue, actions }: { readonly queue: ExitQueue;
   return <PageHeader kicker="PÁTIOS" title={copy.title} subtitle={copy.subtitle} actions={actions} />;
 }
 
-export function ExitQueueViewA(props: ExitQueueViewProps) {
-  const { queue, headerActions, focus, onFocus, onClearFocus, today, denied, error, otherQueueLink } = props;
-  const indicators = EXIT_INDICATORS[queue];
-  const specs = useMemo(() => exitIndicatorSpecs(queue, indicators.map((item) => item.key), today), [queue, indicators, today]);
-  const { counts } = useProcessCounts(specs, !denied);
-
-  return (
-    <div data-aparencia="A">
-      <ExitQueueHeader queue={queue} actions={denied ? null : headerActions} />
-      {denied ? (
-        <ExitForbidden queue={queue} />
-      ) : (
-        <>
-          <ListBanners error={null} stale={props.stale} lastUpdatedAt={props.lastUpdatedAt} denied={false} onRetry={props.onRetry} noun={EXIT_QUEUE_COPY[queue].noun} />
-          <ExitIndicatorRow queue={queue} indicators={indicators} counts={counts} focus={focus} onFocus={onFocus} onClearFocus={onClearFocus} today={today} disabled={Boolean(error)} />
-          <ExitRetry queue={queue} error={error} onRetry={props.onRetry} />
-          <ExitListCard {...props} />
-          <ExitQueueNotice queue={queue} otherQueueLink={otherQueueLink} />
-        </>
-      )}
-    </div>
-  );
-}
-
-/** Erro da lista: o "tentar de novo" fica acima da lista (os números já estão neutros). */
 export function ExitRetry({ queue, error, onRetry }: { readonly queue: ExitQueue; readonly error: string | null; readonly onRetry: () => void }) {
   if (!error) return null;
   return <ListBanners error={error} stale={false} lastUpdatedAt={null} denied={false} onRetry={onRetry} noun={EXIT_QUEUE_COPY[queue].noun} />;

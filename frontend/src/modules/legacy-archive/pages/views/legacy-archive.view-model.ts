@@ -325,8 +325,8 @@ export function peopleViewModel(input: PeopleViewInput): PeopleView {
   const end = input.page * input.pageSize + records.length;
   const rangeLabel = records.length === 0 ? `0 de ${filteredTotal ?? 0}` : `${start}–${end}${filteredTotal !== null ? ` de ${filteredTotal}` : ""}`;
 
-  const top = counts.byProfile.slice(0, 5);
-  const rest = counts.byProfile.slice(5);
+  const top = counts.byProfile.slice(0, 8);
+  const rest = counts.byProfile.slice(8);
   const profileBars: ProfileBar[] = top.map((group) => ({
     key: profileKey(group.company, group.level),
     label: profileDisplayName(group),

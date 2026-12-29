@@ -22,7 +22,6 @@ import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { QrLabelPrintAction } from "../qr-label/QrLabelPrintAction";
 import { useTenantContext } from "../../../../providers/TenantProvider";
-import { useScreenAppearance } from "../../../appearance";
 import { useNavigationMenu } from "../../../navigation/useNavigationMenu";
 import { NfseRowNotes } from "../../../finance/fiscal-documents/components/NfsePrintAction";
 import { FISCAL_INDICATOR_LABEL, fiscalIndicatorOf, useFiscalProcessSummaries } from "../../../finance/fiscal-documents/useFiscalProcessSummaries";
@@ -36,10 +35,9 @@ import { PreEntradaModal } from "../components/PreEntradaModal";
 import { ProcessStatusChip } from "../components/ProcessStatusChip";
 import { ManualNotesDetail, NfseSummaryCards } from "../components/NfseListPanel";
 import { NFSE_FILTER_LABELS, nfseCellText } from "../nfse-list";
-import { IndicatorCard, ProcessosViewA } from "../components/aparencias/ProcessosViewA";
-import type { ListFocus, ProcessosViewProps } from "../components/aparencias/ProcessosViewA";
+import { IndicatorCard } from "../components/aparencias/processosLista.shared";
+import type { ListFocus, ProcessosViewProps } from "../components/aparencias/processosLista.shared";
 import { ProcessosViewB } from "../components/aparencias/ProcessosViewB";
-import { ProcessosViewC } from "../components/aparencias/ProcessosViewC";
 import { YardTransfersPanel } from "../components/YardTransfersPanel";
 import { createWarningText, formatCount, formatDate, formatDateTime, getVehicleLabel, STATUS_OPTIONS } from "../processes.adapter";
 import {
@@ -76,9 +74,8 @@ import type { ProcessListUrlState } from "../processes.url";
 // opcionais ficam lembradas por usuário (seletor da biblioteca). Backend é a autoridade de RBAC (403 real); a criação
 // manual mínima é gated por impound:create.
 //
-// B-LEG-M01-04 (fatia 04b) — a tela sai com as 3 aparências aprovadas (`screen-refs/processos-3opcoes.reference.html`;
-// D-TELAS-SAEM-COM-TRES, D-APARENCIA-POR-USUARIO). Este arquivo é o CONTÊINER: estado, filtros, consultas, colunas e o
-// detalhe da linha; as vistas A/B/C só desenham. A linha tem uma altura, sem botão, e abre o detalhe embaixo com as
+// B-CONFIGURACOES-USUARIO (F7) — a tela tem um só desenho. Este arquivo é o CONTÊINER: estado, filtros, consultas,
+// colunas e o detalhe da linha; a vista só desenha. A linha tem uma altura, sem botão, e abre o detalhe embaixo com as
 // propriedades e as ações (D-PADRAO-BLOCOS-CLICAVEIS). A restrição vai em texto, com o neutro "Nada registrado" quando o
 // servidor não tem nenhuma (nunca "sem restrição", T-03).
 const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap", marginBottom: 12 };
@@ -91,7 +88,6 @@ export function ProcessosPage() {
   const menu = useNavigationMenu();
   const { activeContext } = useTenantContext();
   const { can, permissions } = usePermissions();
-  const { appearance } = useScreenAppearance("processos");
   const [searchParams, setSearchParams] = useSearchParams();
   // "Hoje" fixo da montagem: as janelas de período das contagens não mudam a cada render.
   const today = useMemo(() => new Date(), []);
@@ -120,7 +116,7 @@ export function ProcessosPage() {
   const [page, setPage] = useState(initial.page);
   const [pageSize, setPageSize] = useState(initial.pageSize);
   // Indicador, bloco, barra ou pátio clicado: a lista mostra o universo da MESMA consulta que deu o número.
-  const [focus, setFocus] = useState<ListFocus | null>(() => panelFocusFromSearchParams(searchParams) ?? focusFromCardKey(searchParams.get("cartao"), today, appearance));
+  const [focus, setFocus] = useState<ListFocus | null>(() => panelFocusFromSearchParams(searchParams) ?? focusFromCardKey(searchParams.get("cartao"), today, "B"));
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
 
   // Filtro, foco ou ordenação trocados → volta para a primeira página (o servidor é a fonte da página). Na montagem
@@ -699,8 +695,7 @@ export function ProcessosPage() {
     extraIndicator,
   };
 
-  // A aparência é escolha PESSOAL do usuário (Configurações e o menu do topo); as três desenham os mesmos dados.
-  const view = appearance === "B" ? <ProcessosViewB {...viewProps} /> : appearance === "C" ? <ProcessosViewC {...viewProps} /> : <ProcessosViewA {...viewProps} />;
+  const view = <ProcessosViewB {...viewProps} />;
 
   return (
     <section className="page-stack work-orders-page">

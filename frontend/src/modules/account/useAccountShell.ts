@@ -2,7 +2,7 @@
 // apelido e a foto do cartão. A cor do APARELHO nunca sobe para a conta: o computador pode ser compartilhado.
 import { useEffect, useRef } from "react";
 
-import { chooseThemeColor, readPersonalThemeColor } from "../appearance/theme.storage";
+import { chooseThemeColor, readPersonalThemeColor, syncPersonalThemeColor } from "../appearance/theme.storage";
 import { patchAccountPreferences, type SidebarStart } from "./account.service";
 import { setPreferredPageSize } from "./page-size";
 import { useAccount } from "./useAccount";
@@ -12,6 +12,11 @@ export function useAccountShell(setCollapsed: (collapsed: boolean) => void) {
   const appliedStart = useRef<{ key: string; value: SidebarStart | undefined } | null>(null);
 
   const legacyChecked = useRef<string | null>(null);
+
+  // Ao entrar, a cor pessoal deste navegador vale antes da resposta da conta (antes era o menu de aparência que fazia).
+  useEffect(() => {
+    syncPersonalThemeColor(userId);
+  }, [userId]);
 
   useEffect(() => {
     if (!preferences) return;

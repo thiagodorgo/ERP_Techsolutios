@@ -18,8 +18,9 @@ import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
-import { useScreenAppearance } from "../../appearance";
+import { SingleDesignNotice } from "../../appearance";
 import { LegacyArchiveDetail } from "../components/LegacyArchiveDetail";
+import { LegacyOriginCountersButton } from "../components/LegacyOriginCounters";
 import { formatLegacyBusinessDate, legacyMonthShort, legacyPeriodStateLabel, legacyRecordClassLabel, legacySourceLabel } from "../legacy-archive.labels";
 import type { LegacyArchiveApiContext, LegacyArchiveData, LegacyArchiveRecord, LegacyArchiveScreen } from "../legacy-archive.types";
 import { LEGACY_ARCHIVE_PAGE_SIZES, useLegacyArchive } from "../useLegacyArchive";
@@ -40,15 +41,13 @@ import {
   type PeopleProfileRef,
   type PeopleTab,
 } from "./views/legacy-archive.view-model";
-import { LegacyArchiveViewA } from "./views/LegacyArchiveViewA";
 import { LegacyArchiveViewB } from "./views/LegacyArchiveViewB";
-import { LegacyArchiveViewC } from "./views/LegacyArchiveViewC";
 
 // B-LEG-M14-08 / B-LEG-M11-08b — CONTÊINER do "Acervo do sistema velho" (referência aprovada
-// `screen-refs/acervo-legado-3opcoes.reference.html`; tela-modelo `modules/work-orders/pages/WorkOrdersPage.tsx`). Lê a
-// aparência pessoal (`useScreenAppearance("acervo-legado")`), chama o resumo e a lista UMA vez, monta o modelo puro e o
-// entrega à aparência escolhida (A, B ou C). `fixedScreen` deixa a tela num único recorte (acessos antigos, mídia). O
-// backend continua sendo a autoridade: o 403 vira "Acesso não permitido", nunca lista vazia; nenhum número é somado aqui.
+// `screen-refs/acervo-legado-3opcoes.reference.html`, aparência única B; tela-modelo
+// `modules/work-orders/pages/WorkOrdersPage.tsx`). Chama o resumo e a lista UMA vez, monta o modelo puro e o entrega à
+// view. `fixedScreen` deixa a tela num único recorte (acessos antigos, mídia). O backend continua sendo a autoridade: o
+// 403 vira "Acesso não permitido", nunca lista vazia; nenhum número é somado aqui.
 
 const COLUMNS_SCREEN_KEY = "acervo-legado";
 const SEARCH_WAIT_MS = 300;
@@ -183,7 +182,6 @@ export function LegacyArchivePage({ fixedScreen }: { readonly fixedScreen?: Lega
   const { permissions, can } = usePermissions();
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  const { appearance } = useScreenAppearance("acervo-legado");
   const navigate = useNavigate();
 
   const screens = useMemo(() => availableArchiveScreens(permissions, fixedScreen), [fixedScreen, permissions]);
@@ -273,6 +271,7 @@ export function LegacyArchivePage({ fixedScreen }: { readonly fixedScreen?: Lega
 
   const headerActions = (
     <>
+      <LegacyOriginCountersButton context={list.context} />
       {isPeople ? (
         <label className="pat-header-search">
           <Search size={15} aria-hidden="true" />
@@ -424,7 +423,8 @@ export function LegacyArchivePage({ fixedScreen }: { readonly fixedScreen?: Lega
 
   return (
     <section className="page-stack" aria-label={LEGACY_ARCHIVE_TITLE}>
-      {appearance === "B" ? <LegacyArchiveViewB {...model} /> : appearance === "C" ? <LegacyArchiveViewC {...model} /> : <LegacyArchiveViewA {...model} />}
+      <SingleDesignNotice screenKey="acervo-legado" />
+      <LegacyArchiveViewB {...model} />
     </section>
   );
 }

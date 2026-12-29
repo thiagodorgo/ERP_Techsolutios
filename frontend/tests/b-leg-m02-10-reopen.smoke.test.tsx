@@ -3,8 +3,8 @@ import test from "node:test";
 
 import { elements, installMiniDom, propsOf, text, type MiniDomElement } from "./helpers/mini-dom";
 
-// B-LEG-M02-10 fatia 10d — correção de vistoria no dossiê web, nas 3 aparências aprovadas
-// (`screen-refs/vistoria-correcao-3opcoes.reference.html`, EMENDA 10d-AP). Q5=A/Q6=A: a gestão reabre o checklist do guincho
+// B-LEG-M02-10 fatia 10d — correção de vistoria no dossiê web, na aparência única (B,
+// `screen-refs/vistoria-correcao-3opcoes.reference.html`; B-CONFIGURACOES-USUARIO D1). Q5=A/Q6=A: a gestão reabre o checklist do guincho
 // (`checklist_runs:reopen`); D-DONO-1112-CORRIGE-VISTORIA-IGUAL-AO-VELHO: quem vistoria corrige a vistoria de recepção
 // (`impound:inspect`). Os testes rodam a View em SSR (padrão do módulo), os diálogos no mini-DOM do repositório e o serviço
 // com o `fetch` como único dublê.
@@ -16,7 +16,7 @@ const dom = installMiniDom();
 const React = await import("react");
 const { renderToString } = await import("react-dom/server");
 const { createRoot } = await import("react-dom/client");
-const { VehicleDossieView, dossieTabsFor, useVistoriaCorrecaoAppearance, VISTORIA_CORRECAO_APPEARANCE_KEY } = await import(
+const { VehicleDossieView, dossieTabsFor } = await import(
   "../src/modules/patios/processes/components/VehicleDossieModal"
 );
 const { InspectionCorrectionDialog, correctionReasonError, buildInspectionVersionChain } = await import("../src/modules/patios/processes/components/InspectionSection");
@@ -24,15 +24,13 @@ const { ChecklistReopenDialog, buildVistoriaRows, vistoriaIndicators } = await i
 const { adaptInspectionVersionsResponse, InspectionVersionContractError } = await import("../src/modules/patios/processes/processes.adapter");
 const { correctInspection, buildInspectionCorrectionBody } = await import("../src/modules/patios/processes/processes.service");
 const { reopenChecklistRun, describeChecklistReopen, isBillableChecklistEvent } = await import("../src/modules/checklists/checklist-runtime.service");
-const { APPEARANCE_SCREENS } = await import("../src/modules/appearance/appearance.registry");
-const { defaultAppearanceFor, readScreenAppearance } = await import("../src/modules/appearance/appearance.storage");
+const { APPEARANCE_SCREENS, READY_SCREENS } = await import("../src/modules/appearance/appearance.registry");
 
 type ViewProps = import("../src/modules/patios/processes/components/VehicleDossieModal").VehicleDossieViewProps;
 type CorrectionProps = import("../src/modules/patios/processes/components/VehicleDossieModal").DossieCorrectionProps;
 type InspectionVersionItem = import("../src/modules/patios/processes/processes.types").InspectionVersionItem;
 type ChecklistRunSummaryItem = import("../src/modules/patios/processes/processes.types").ChecklistRunSummaryItem;
 type InspectionView = import("../src/modules/patios/processes/processes.types").InspectionView;
-type Appearance = import("../src/modules/appearance/appearance.storage").Appearance;
 
 type ActFn = (callback: () => Promise<void> | void) => Promise<void>;
 const reactAct = (React as unknown as { act?: ActFn }).act;
@@ -152,7 +150,6 @@ const noop = () => {};
 
 function correctionProps(overrides: Partial<CorrectionProps> = {}): CorrectionProps {
   return {
-    appearance: "A",
     versions: { currentVersion: 2, items: [V1, V2] },
     versionsLoading: false,
     versionsError: null,
@@ -221,12 +218,9 @@ function visible(html: string): string {
   return html.replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ");
 }
 
-/** As telas das 3 aparências onde vivem as vistorias (A: duas abas; B e C: uma aba juntando as duas). */
-function screensFor(appearance: Appearance, view: Partial<ViewProps> = {}, correction: Partial<CorrectionProps> = {}): string[] {
-  if (appearance === "A") {
-    return [render({ ...view, activeTab: "inspection" }, { ...correction, appearance }), render({ ...view, activeTab: "checklist" }, { ...correction, appearance })];
-  }
-  return [render({ ...view, activeTab: "vistorias" }, { ...correction, appearance })];
+/** A aba onde vivem as vistorias (recepção e checklists juntos). */
+function screen(view: Partial<ViewProps> = {}, correction: Partial<CorrectionProps> = {}): string {
+  return render({ ...view, activeTab: "vistorias" }, correction);
 }
 
 // ─── fetch dublê ───
@@ -279,28 +273,20 @@ const byAttr = (container: MiniDomElement, name: string, value: string) => eleme
 // ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 
 test("T-10a: gestão vê e executa correção com motivo 5–500; perfil sem permissão não vê ação", async () => {
-  // (1) com as permissões, a ação aparece nas 3 aparências
-  const [aInspection, aChecklist] = screensFor("A");
-  assert.match(visible(aInspection), /Corrigir vistoria/);
-  assert.match(visible(aChecklist), /Reabrir para correção/);
-  const b = screensFor("B")[0];
-  assert.match(visible(b), /Corrigir de novo/, "B abre a versão vigente da recepção com a ação");
-  const c = render({ activeTab: "vistorias" }, { appearance: "C", focusKey: `checklist-${RUN_DELIVERY}` });
-  assert.match(visible(c), /Reabrir para correção/, "C: a linha do checklist concluído traz a ação no detalhe");
+  // (1) com as permissões, a ação aparece na versão vigente da recepção e na linha do checklist concluído
+  assert.match(visible(screen()), /Corrigir de novo/, "a versão vigente da recepção abre com a ação");
+  assert.match(visible(screen({}, { focusKey: `checklist-${RUN_DELIVERY}` })), /Reabrir para correção/, "a linha do checklist concluído traz a ação no detalhe");
 
   // (2) sem `impound:inspect` e sem `checklist_runs:reopen`: nenhuma ação, faixa "Só consulta"
-  for (const appearance of ["A", "B", "C"] as const) {
-    for (const html of screensFor(appearance, {}, { canCorrect: false, canReopen: false, focusKey: appearance === "C" ? `checklist-${RUN_DELIVERY}` : null })) {
-      const shown = visible(html);
-      assert.doesNotMatch(shown, /Corrigir vistoria|Corrigir de novo/, `${appearance}: sem impound:inspect, sem Corrigir`);
-      assert.doesNotMatch(shown, /Reabrir para correção/, `${appearance}: sem checklist_runs:reopen, sem Reabrir`);
-      assert.match(shown, /Só consulta/, `${appearance}: a faixa explica`);
-    }
+  for (const focusKey of [null, `checklist-${RUN_DELIVERY}`]) {
+    const shown = visible(screen({}, { canCorrect: false, canReopen: false, focusKey }));
+    assert.doesNotMatch(shown, /Corrigir vistoria|Corrigir de novo/, "sem impound:inspect, sem Corrigir");
+    assert.doesNotMatch(shown, /Reabrir para correção/, "sem checklist_runs:reopen, sem Reabrir");
+    assert.match(shown, /Só consulta/, "a faixa explica");
   }
   // (2b) as duas permissões são independentes: quem vistoria corrige a recepção, mas não reabre o checklist
-  const inspectorOnly = screensFor("A", {}, { canCorrect: true, canReopen: false });
-  assert.match(visible(inspectorOnly[0]), /Corrigir vistoria/);
-  assert.doesNotMatch(visible(inspectorOnly[1]), /Reabrir para correção/);
+  assert.match(visible(screen({}, { canReopen: false })), /Corrigir de novo/);
+  assert.doesNotMatch(visible(screen({}, { canReopen: false, focusKey: `checklist-${RUN_DELIVERY}` })), /Reabrir para correção/);
 
   // (3) o motivo vale de 5 a 500
   assert.ok(correctionReasonError("abc"));
@@ -360,21 +346,11 @@ function apiVersion(version: number, state: "ORIGINAL" | "CORRECTION", reason: s
 }
 
 test("T-10b: versão anterior permanece visível após correção e stale preserva o formulário", async () => {
-  // A: a lista "Versões desta vistoria" traz a v1 (original) ao lado da v2 com o motivo, e o laudo mostra o "antes"
-  const [aInspection] = screensFor("A");
-  const shownA = visible(aInspection);
-  assert.match(shownA, /Versões desta vistoria/);
-  assert.match(aInspection, /data-versao="1"/, "A: a versão 1 segue na lista");
-  assert.match(aInspection, /data-versao="2"/);
-  assert.match(shownA, /Laudo como foi concluído na recepção/);
-  assert.ok(shownA.includes(REASON), "o motivo da correção aparece");
-  assert.match(shownA, /antes:\s*4\.821/, "o campo corrigido mostra o valor anterior");
-  // B e C: a v1 continua como "Versão substituída" na lista
-  for (const appearance of ["B", "C"] as const) {
-    const shown = visible(screensFor(appearance)[0]);
-    assert.match(shown, /Vistoria de recepção v1/, `${appearance}: a v1 da recepção continua listada`);
-    assert.match(shown, /Versão substituída/);
-  }
+  // a v1 continua como "Versão substituída" na lista, ao lado da v2 com o motivo
+  const shown = visible(screen());
+  assert.match(shown, /Vistoria de recepção v1/, "a v1 da recepção continua listada");
+  assert.match(shown, /Versão substituída/);
+  assert.ok(shown.includes(REASON), "o motivo da correção aparece");
   const rows = buildVistoriaRows(buildInspectionVersionChain(INSPECTION, { currentVersion: 2, items: [V1, V2] }), RUNS);
   assert.deepEqual(
     rows.filter((row) => row.kind === "inspection").map((row) => [row.version, row.current]),
@@ -408,45 +384,28 @@ test("T-10b: versão anterior permanece visível após correção e stale preser
   await view.unmount();
 });
 
-test("T-10c: loading, vazio, erro, acesso negado e dados desatualizados aparecem nas três aparências", () => {
-  for (const appearance of ["A", "B", "C"] as const) {
-    // carregando
-    for (const html of screensFor(appearance, { checklistRuns: [], checklistLoading: true }, { versions: null, versionsLoading: true })) {
-      assert.match(html, /aria-busy="true"/, `${appearance}: carregando`);
-    }
-    // vazio (nada concluído)
-    const empty = screensFor(appearance, { inspection: null, checklistRuns: [] }, { versions: { currentVersion: 1, items: [] } }).map(visible).join(" | ");
-    assert.match(empty, appearance === "A" ? /Vistoria de recepção ainda não registrada[\s\S]*Nenhum checklist do guincho vinculado/ : /Nenhuma vistoria concluída ainda/, `${appearance}: vazio`);
-    // erro sem dado
-    const error = screensFor(appearance, { checklistRuns: [], checklistError: "falhou" }, { versions: null, versionsError: "falhou" }).map(visible).join(" | ");
-    assert.match(error, /Não foi possível carregar/, `${appearance}: erro`);
-    assert.match(error, /Tentar novamente/);
-    // acesso negado
-    const denied = screensFor(appearance, { checklistRuns: [], checklistDenied: true }, { versions: null, versionsDenied: true }).map(visible).join(" | ");
-    assert.match(denied, /Sem acesso/, `${appearance}: acesso negado`);
-    // dados desatualizados: há dado na tela e a atualização falhou → faixa + ações travadas
-    const stale = screensFor(appearance, { checklistError: "falhou" }, { versionsError: "falhou" });
-    for (const html of stale) {
-      assert.match(html, /data-state="stale"/, `${appearance}: faixa de desatualizado`);
-      assert.match(visible(html), /Dados desatualizados/);
-    }
-  }
+test("T-10c: loading, vazio, erro, acesso negado e dados desatualizados aparecem na aba", () => {
+  assert.match(screen({ checklistRuns: [], checklistLoading: true }, { versions: null, versionsLoading: true }), /aria-busy="true"/, "carregando");
+  assert.match(visible(screen({ inspection: null, checklistRuns: [] }, { versions: { currentVersion: 1, items: [] } })), /Nenhuma vistoria concluída ainda/, "vazio");
+  const error = visible(screen({ checklistRuns: [], checklistError: "falhou" }, { versions: null, versionsError: "falhou" }));
+  assert.match(error, /Não foi possível carregar/, "erro");
+  assert.match(error, /Tentar novamente/);
+  assert.match(visible(screen({ checklistRuns: [], checklistDenied: true }, { versions: null, versionsDenied: true })), /Sem acesso/, "acesso negado");
+  // dados desatualizados: há dado na tela e a atualização falhou → faixa + ações travadas
+  const stale = screen({ checklistError: "falhou" }, { versionsError: "falhou" });
+  assert.match(stale, /data-state="stale"/, "faixa de desatualizado");
+  assert.match(visible(stale), /Dados desatualizados/);
   // o dossiê inteiro sem impound:read
   assert.match(visible(renderToString(React.createElement(VehicleDossieView, baseProps({ canRead: false, correction: correctionProps() })))), /Sem acesso ao dossiê/);
 });
 
-test("T-10d: opção C não mostra Correções no pátio sem contagem real do servidor", () => {
-  for (const appearance of ["A", "B", "C"] as const) {
-    for (const html of screensFor(appearance)) {
-      const shown = visible(html);
-      assert.doesNotMatch(shown, /Correções no pátio/, `${appearance}: sem o painel semanal`);
-      assert.doesNotMatch(shown, /Exemplo|exemplo|8 semanas/, `${appearance}: nenhum número de exemplo`);
-    }
-  }
-  // a C com correção em andamento mostra os passos (do status e das datas reais), nunca a tendência
-  const c = visible(screensFor("C")[0]);
-  assert.match(c, /Correção em andamento/);
-  assert.match(c, /Guincheiro corrigindo/);
+test("T-10d: não há painel de correções no pátio sem contagem real do servidor", () => {
+  const all = visible(screen());
+  assert.doesNotMatch(all, /Correções no pátio/, "sem o painel semanal");
+  assert.doesNotMatch(all, /Exemplo|exemplo|8 semanas/, "nenhum número de exemplo");
+  // com correção em andamento aparecem os passos (do status e das datas reais), nunca a tendência
+  assert.match(all, /Correção em andamento/);
+  assert.match(all, /Guincheiro corrigindo/);
   // os indicadores vêm só das duas listas: 3 vigentes (recepção + 2 checklists), 1 correção concluída, 1 aguardando, 2 anteriores
   const indicators = vistoriaIndicators(buildVistoriaRows([V1, V2], RUNS), NOW);
   assert.deepEqual(
@@ -480,13 +439,12 @@ test("T-10e: payload e tela não expõem tenant, path, bucket, storage key, base
   assert.deepEqual(Object.keys(body).sort(), ["expected_version", "observations", "reason", "tires_state"]);
   assert.equal(body.observations, null, "vazio limpa o campo");
 
-  // a tela, nas 3 aparências e com o detalhe aberto, não mostra id cru, organização nem termo técnico
+  // a tela, com o detalhe aberto em cada tipo de linha, não mostra id cru, organização nem termo técnico
   const screens = [
-    ...screensFor("A"),
-    render({ activeTab: "checklist" }, { appearance: "A", focusKey: `checklist-${RUN_OLD}` }),
-    ...screensFor("B"),
-    render({ activeTab: "vistorias" }, { appearance: "C", focusKey: "recepcao-2" }),
-    render({ activeTab: "vistorias" }, { appearance: "C", focusKey: `checklist-${RUN_NEW}` }),
+    screen(),
+    screen({}, { focusKey: `checklist-${RUN_OLD}` }),
+    screen({}, { focusKey: "recepcao-2" }),
+    screen({}, { focusKey: `checklist-${RUN_NEW}` }),
   ];
   for (const html of screens) {
     const shown = visible(html);
@@ -532,28 +490,11 @@ test("T-11d: correção não é apresentada como nova unidade faturável", async
   assert.equal(successor?.act, "Reaberta para correção");
 });
 
-test("T-10f: o padrão da aparência vistoria-correcao é A (EMENDA 10d-AP) e as 3 estão no registro", () => {
-  assert.equal(VISTORIA_CORRECAO_APPEARANCE_KEY, "vistoria-correcao");
-  assert.equal(defaultAppearanceFor("vistoria-correcao"), "A");
-  assert.equal(readScreenAppearance(null, "vistoria-correcao"), "A", "sem escolha gravada, a tela abre na A");
-  const entry = APPEARANCE_SCREENS.find((screen) => screen.key === "vistoria-correcao");
-  assert.ok(entry);
-  assert.deepEqual(
-    entry.options.map((option) => `${option.value} · ${option.label}`),
-    ["A · Nas abas de hoje, ação no cartão", "B · Indicadores, linha das versões e comparação", "C · Blocos clicáveis e linhas que abrem"],
-  );
-  // sem provedores (render isolado), o hook do contêiner cai no padrão da tela
-  let seen: Appearance | null = null;
-  function Probe() {
-    seen = useVistoriaCorrecaoAppearance();
-    return null;
-  }
-  renderToString(React.createElement(Probe));
-  assert.equal(seen, "A");
-  // A mantém as abas de hoje; B e C juntam as duas numa só
-  assert.deepEqual(dossieTabsFor(true, "A").map((tab) => tab.id).filter((id) => ["inspection", "checklist", "vistorias"].includes(id)), ["inspection", "checklist"]);
-  for (const appearance of ["B", "C"] as const) {
-    const ids = dossieTabsFor(true, appearance).map((tab) => tab.id);
-    assert.ok(ids.includes("vistorias") && !ids.includes("inspection") && !ids.includes("checklist"), `${appearance}: uma aba "Vistorias e correções"`);
-  }
+test("T-10f: vistoria-correcao tem aparência única (B), sem escolha de aparência", () => {
+  assert.equal(READY_SCREENS["vistoria-correcao"], "B");
+  assert.equal(APPEARANCE_SCREENS.find((entry) => entry.key === "vistoria-correcao"), undefined);
+  // sem correção, as abas de hoje; com correção, as duas juntas numa só
+  assert.deepEqual(dossieTabsFor(true).map((tab) => tab.id).filter((id) => ["inspection", "checklist", "vistorias"].includes(id)), ["inspection", "checklist"]);
+  const ids = dossieTabsFor(true, true).map((tab) => tab.id);
+  assert.ok(ids.includes("vistorias") && !ids.includes("inspection") && !ids.includes("checklist"), 'uma aba "Vistorias e correções"');
 });

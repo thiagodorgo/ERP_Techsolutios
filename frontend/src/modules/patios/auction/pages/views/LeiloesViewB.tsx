@@ -1,7 +1,11 @@
 import { CategoryDonut, ColumnBars } from "../../../../../components/charts";
 import { PageHeader } from "../../../../../components/patterns";
+import { SingleDesignNotice } from "../../../../appearance";
+import { RetiradosBlocks } from "../../components/RetiradosPanel";
 import type { AuctionClassification } from "../../auction.types";
+import { MiniCalendar, NextEventCard } from "./leiloes.agenda";
 import {
+  AptosBlock,
   FunnelStageBar,
   LEILOES_KICKER,
   LEILOES_SUBTITLE,
@@ -16,20 +20,21 @@ import {
 } from "./leiloes.shared";
 import type { LeiloesViewModel } from "./leiloes.view-model";
 
-// B-LEG-M06-01 (01c) — Aparência B: "Lista com painel analítico". A vista A mais um painel de BI acima da lista:
-// leilões e veículos por mês (barras), leilões por classificação (rosca) e os veículos por etapa do funil (barras de
-// proporção). Todo bloco é clicável e filtra a lista (D-PADRAO-BLOCOS-CLICAVEIS); todo número vem do resumo/funil do
-// servidor, "—" sem dado (D-007). O dono "ama BI nas telas": aqui ele mora. PURA — recebe o modelo pronto.
+// B-LEG-M06-01 (01c) / B-CONFIGURACOES-USUARIO (F7) — Leilões, desenho único: indicadores, painel de BI e a lista.
+// Da antiga C vieram o próximo leilão, a agenda do mês (com os dias de edital, que filtra) e os aptos sem leilão, numa
+// linha de três cartões abaixo dos gráficos. A aba "Retirados" mostra os blocos próprios dela. PURA.
 export function LeiloesViewB({ model }: { readonly model: LeiloesViewModel }) {
   const months = monthsColumnItems(model);
   const classes = classesSegments(model);
-  const ready = model.status === "ready";
+  const retirados = model.tab === "retirados";
+  const ready = model.status === "ready" && !retirados;
   return (
     <div className="pat-page leiloes-page" data-aparencia="B">
       <PageHeader kicker={LEILOES_KICKER} title={LEILOES_TITLE} subtitle={LEILOES_SUBTITLE} actions={model.headerActions} />
+      <SingleDesignNotice screenKey="leiloes" />
       <LeiloesStateBanner model={model} />
       {model.filterCard}
-      <LeiloesKpiGrid model={model} withTrend />
+      {retirados ? <RetiradosBlocks model={model} /> : <LeiloesKpiGrid model={model} withTrend />}
       {ready ? (
         <div className="leiloes-bi">
           <section className="leiloes-bi__card" aria-label="Leilões e veículos por mês">
@@ -69,6 +74,13 @@ export function LeiloesViewB({ model }: { readonly model: LeiloesViewModel }) {
             <FunnelStageBar model={model} />
             <p className="leiloes-bi__nota">Clique numa etapa para ver os veículos na aba do funil.</p>
           </section>
+        </div>
+      ) : null}
+      {ready ? (
+        <div className="leiloes-bi" aria-label="Agenda e próximos passos">
+          <NextEventCard model={model} />
+          <AptosBlock model={model} />
+          <MiniCalendar model={model} />
         </div>
       ) : null}
       <LeiloesListCard model={model} />

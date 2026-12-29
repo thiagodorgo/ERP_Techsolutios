@@ -298,7 +298,7 @@ const { MemoryRouter } = await import("react-router-dom");
 const { PatiosPage } = await import("../src/modules/patios/yards/pages/PatiosPage");
 const { PatioDetailPage } = await import("../src/modules/patios/yards/pages/PatioDetailPage");
 const { Routes, Route } = await import("react-router-dom");
-const { AppearanceChoices } = await import("../src/modules/appearance");
+const { AppearanceChoices } = await import("./helpers/appearance-choices");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
@@ -525,41 +525,40 @@ async function mount(options: { readonly overrides?: FetchOverride[]; readonly p
 const menuItem = (container: MiniNode, label: string) =>
   elements(container, (el) => el.getAttribute("role") === "menuitemradio" && text(el).includes(label))[0];
 
-test("Pátios abre na B sem nada guardado; o menu marca a B como escolhida e como padrão", async () => {
+test("Pátios tem um só desenho: abre no analítico, sem opção de aparência, e traz o que só as outras tinham", async () => {
   const { container, unmount } = await mount();
   try {
     assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "B", serialize(container).slice(0, 400));
-    assert.equal(menuItem(container, "B · Analítica")?.getAttribute("aria-checked"), "true");
-    assert.equal(menuItem(container, "A · Padrão")?.getAttribute("aria-checked"), "false");
-    assert.match(text(menuItem(container, "B · Analítica")), /padrão/);
-    assert.equal(dom.storage.has(appearanceKey()), false, "abrir não grava nada");
+    assert.equal(elements(container, (el) => el.getAttribute("id") === "aparencia-patios").length, 0);
+    assert.match(text(container), /120 em custódia · \d+ veículos nos pátios/);
   } finally {
     await unmount();
   }
 });
 
-test("a escolha no menu troca a aparência da página aberta, guarda na chave da organização e do usuário, e não refaz as requisições da lista", async () => {
-  const { container, unmount } = await mount();
+test("a ordenação por endereço e por fuso reordena a lista (veio da antiga aparência A)", async () => {
+  const inverted = YARDS.map((yard, index) => ({ ...yard, address: `Rua ${"DCBA"[index]}, 1` }));
+  const override: FetchOverride = (url) => (/^\/yards\?limit=/.test(url) ? json(200, { data: inverted, pagination: { limit: 100, offset: 0, total: 4 } }) : undefined);
+  const { container, unmount } = await mount({ overrides: [override] });
   try {
-    assert.equal(countCalls(/^GET \/yards\?limit=/), 1, `cadastro pedido uma vez: ${calls.join(" | ")}`);
-    assert.equal(countCalls(/^GET \/yards\?.*missing_fiscal=true/), 1, `contagem sem dado fiscal pedida uma vez: ${calls.join(" | ")}`);
-    assert.equal(countCalls(/^GET \/patios\/dashboard\/summary/), 1, `resumo pedido uma vez: ${calls.join(" | ")}`);
+    const nomes = () => rows(container).map((row) => ["Centro", "Norte", "Sul", "Velho"].find((nome) => text(row).includes(`Pátio ${nome}`)));
+    assert.deepEqual(nomes(), ["Centro", "Norte", "Sul", "Velho"]);
+    const ordem = elements(container, (el) => el.localName === "select" && el.getAttribute("id") === "patios-ordenar")[0];
+    assert.ok(ordem, "há a escolha de ordenação");
+    assert.match(text(ordem), /Endereço/);
+    assert.match(text(ordem), /Fuso horário/);
+    await typeField(ordem, "address");
+    assert.deepEqual(nomes(), ["Velho", "Sul", "Norte", "Centro"]);
+  } finally {
+    await unmount();
+  }
+});
 
-    await press(menuItem(container, "A · Padrão"));
-    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "A");
-    assert.deepEqual(JSON.parse(dom.storage.get(appearanceKey()) ?? "null"), { patios: "A" });
-    assert.match(text(container), /OCUPAÇÃO/);
-
-    await press(menuItem(container, "C · Mesa de pátio"));
-    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "C");
-    assert.deepEqual(JSON.parse(dom.storage.get(appearanceKey()) ?? "null"), { patios: "C" });
-
-    await press(menuItem(container, "B · Analítica"));
-    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "B");
-
-    assert.equal(countCalls(/^GET \/yards\?limit=/), 1, "trocar de aparência NÃO pede o cadastro de novo");
-    assert.equal(countCalls(/^GET \/yards\?.*missing_fiscal=true/), 1, "trocar de aparência NÃO pede a contagem de novo");
-    assert.equal(countCalls(/^GET \/patios\/dashboard\/summary/), 1, "trocar de aparência NÃO pede o resumo de novo");
+test("com um único pátio no servidor aparece o convite para cadastrar os demais (veio da antiga A)", async () => {
+  const override: FetchOverride = (url) => (/^\/yards\?limit=/.test(url) ? json(200, { data: YARDS.slice(0, 1), pagination: { limit: 100, offset: 0, total: 1 } }) : undefined);
+  const { container, unmount } = await mount({ overrides: [override] });
+  try {
+    assert.match(text(container), /apenas 1 pátio cadastrado/);
   } finally {
     await unmount();
   }
@@ -608,33 +607,9 @@ test("B: a linha abre o detalhe embaixo dela, um por vez, e só então busca as 
   }
 });
 
-test("C: o bloco 'Com vagas bloqueadas' filtra a lista e o quadro mostra as vagas do pátio escolhido", async () => {
-  const { container, unmount } = await mount();
-  try {
-    await press(menuItem(container, "C · Mesa de pátio"));
-    const bloco = elements(container, (el) => el.localName === "button" && (el.getAttribute("aria-label") ?? "").startsWith("Com vagas bloqueadas"))[0];
-    assert.ok(bloco);
-    await press(bloco);
-    assert.equal(bloco.getAttribute("aria-pressed"), "true");
-    assert.deepEqual(
-      rows(container).map((row) => text(row).replace(/\s+/g, " ").split("Pátio ")[1]?.split(/[0-9]/)[0]?.trim()),
-      ["Centro", "Sul"],
-      "só os pátios com vaga bloqueada",
-    );
-    const sul = rows(container).find((row) => text(row).includes("Pátio Sul"))!;
-    await press(sul);
-    assert.equal(sul.getAttribute("aria-current"), "true");
-    assert.match(text(container), /Vagas · Pátio Sul/);
-    assert.equal(countCalls(/^GET \/yards\/yard-sul\/occupancy/), 1);
-  } finally {
-    await unmount();
-  }
-});
-
 test("B: o KPI 'Sem dado fiscal' mostra a contagem real do servidor já na abertura (N2)", async () => {
   const { container, unmount } = await mount();
   try {
-    await press(menuItem(container, "B · Analítica"));
     const kpi = elements(container, (el) => el.localName === "button" && (el.getAttribute("aria-label") ?? "").startsWith("Pátios sem dado fiscal"))[0];
     assert.ok(kpi, "KPI de sem dado fiscal é um botão");
     assert.match(kpi.getAttribute("aria-label") ?? "", /Pátios sem dado fiscal: 2 — filtrar a lista/, "o KPI mostra 2 (total do servidor), não o zero falso");
@@ -647,7 +622,6 @@ test("B: o KPI 'Sem dado fiscal' mostra a contagem real do servidor já na abert
 test("A2 (grave): editar só o nome preserva CNPJ, IBGE, banco e coordenadas — PATCH manda só o que mudou", async () => {
   const { container, unmount } = await mount();
   try {
-    await press(menuItem(container, "B · Analítica"));
     const centro = rows(container).find((row) => text(row).includes("Pátio Centro"))!;
     await press(centro);
     const editBtn = elements(container, (el) => el.localName === "button" && text(el).includes("Editar pátio"))[0];
@@ -675,7 +649,6 @@ const legacyWithoutBranch: FetchOverride = (url, init) =>
 test("A1-filial: editar pátio legado sem filial chega ao PATCH (sem bloquear), com aviso e sem mandar branchId", async () => {
   const { container, unmount } = await mount({ overrides: [legacyWithoutBranch] });
   try {
-    await press(menuItem(container, "B · Analítica"));
     const centro = rows(container).find((row) => text(row).includes("Pátio Centro"))!;
     await press(centro);
     const editBtn = elements(container, (el) => el.localName === "button" && text(el).includes("Editar pátio"))[0];
@@ -697,25 +670,9 @@ test("A1-filial: editar pátio legado sem filial chega ao PATCH (sem bloquear), 
 const failMissingFiscal: FetchOverride = (url) => (/^\/yards\?.*missing_fiscal=true/.test(url) ? json(500, { error: { message: "falha sintética" } }) : undefined);
 const kpiButton = (container: MiniNode, prefix: string) => elements(container, (el) => el.localName === "button" && (el.getAttribute("aria-label") ?? "").startsWith(prefix))[0];
 
-test("A: o bloco 'Sem dado fiscal' filtra, o chip do filtro aparece acima da lista e sai com um clique", async () => {
-  const { container, unmount } = await mount();
-  try {
-    await press(menuItem(container, "A · Padrão"));
-    assert.doesNotMatch(text(container), /Filtro: Pátios sem dado fiscal/);
-    await press(kpiButton(container, "Pátios sem dado fiscal"));
-    assert.match(text(container), /Filtro: Pátios sem dado fiscal/, "a A mostra o filtro ativo");
-    assert.equal(kpiButton(container, "Pátios sem dado fiscal").getAttribute("aria-pressed"), "true");
-    await press(elements(container, (el) => el.getAttribute("aria-label") === "Limpar filtro")[0]);
-    assert.doesNotMatch(text(container), /Filtro: /);
-  } finally {
-    await unmount();
-  }
-});
-
 test("B: com o filtro fiscal ligado, escolher outro bloco limpa o filtro fiscal (o chip mostra o bloco novo)", async () => {
   const { container, unmount } = await mount();
   try {
-    await press(menuItem(container, "B · Analítica"));
     await press(kpiButton(container, "Pátios sem dado fiscal"));
     assert.equal(rows(container).length, 2, "lista do servidor: 2 sem dado fiscal");
     await press(kpiButton(container, "Pátios em nível crítico"));
@@ -728,27 +685,11 @@ test("B: com o filtro fiscal ligado, escolher outro bloco limpa o filtro fiscal 
   }
 });
 
-test("C: com o filtro fiscal ligado, escolher outro bloco limpa o filtro fiscal", async () => {
-  const { container, unmount } = await mount();
-  try {
-    await press(menuItem(container, "C · Mesa de pátio"));
-    await press(kpiButton(container, "Sem dado fiscal"));
-    assert.equal(kpiButton(container, "Sem dado fiscal").getAttribute("aria-pressed"), "true");
-    await press(kpiButton(container, "Com vagas bloqueadas"));
-    assert.equal(kpiButton(container, "Sem dado fiscal").getAttribute("aria-pressed"), "false", "o fiscal desligou");
-    assert.match(text(container), /Filtro: Com vagas bloqueadas/);
-    assert.doesNotMatch(text(container), /Filtro: Pátios sem dado fiscal/);
-  } finally {
-    await unmount();
-  }
-});
-
 test("V8: com a consulta fiscal em erro, o bloco não afirma 0 e a lista filtrada mostra o erro com 'Tentar de novo' (nunca 'Nenhum pátio')", async () => {
-  for (const appearance of ["A · Padrão", "B · Analítica", "C · Mesa de pátio"]) {
+  for (const appearance of ["B"]) {
     const { container, unmount } = await mount({ overrides: [failMissingFiscal] });
     try {
-      await press(menuItem(container, appearance));
-      const kpi = kpiButton(container, appearance.startsWith("C") ? "Sem dado fiscal" : "Pátios sem dado fiscal");
+      const kpi = kpiButton(container, "Pátios sem dado fiscal");
       assert.ok(kpi, `${appearance}: bloco fiscal presente`);
       assert.match(kpi.getAttribute("aria-label") ?? "", /indispon[íi]vel|—/, `${appearance}: o bloco não afirma 0`);
       await press(kpi);
@@ -769,7 +710,6 @@ test("V8: salvar o pátio e a auto-atualização recarregam a contagem 'Sem dado
   const { container, unmount } = await mount();
   try {
     assert.equal(countCalls(/^GET \/yards\?.*missing_fiscal=true/), 1, "na abertura");
-    await press(menuItem(container, "B · Analítica"));
     const centro = rows(container).find((row) => text(row).includes("Pátio Centro"))!;
     await press(centro);
     await press(elements(container, (el) => el.localName === "button" && text(el).includes("Editar pátio"))[0]);
@@ -789,10 +729,10 @@ test("V8: salvar o pátio e a auto-atualização recarregam a contagem 'Sem dado
   }
 });
 
-test("A: a coluna de fuso mostra o nome (Brasília (UTC−3)), nunca o identificador técnico", async () => {
+test("o fuso aparece pelo nome (Brasília (UTC−3)) no detalhe, nunca o identificador técnico", async () => {
   const { container, unmount } = await mount();
   try {
-    await press(menuItem(container, "A · Padrão"));
+    await press(rows(container).find((row) => text(row).includes("Pátio Centro"))!);
     assert.match(text(pageRoot(container)), /Brasília \(UTC−3\)/);
     assert.doesNotMatch(text(pageRoot(container)), /America\/Sao_Paulo/);
   } finally {

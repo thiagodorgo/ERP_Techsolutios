@@ -20,7 +20,6 @@ const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, Route, Routes } = await import("react-router-dom");
 const { ProcessoDossiePage } = await import("../src/modules/patios/processes/pages/ProcessoDossiePage");
-const { AppearanceChoices } = await import("../src/modules/appearance");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
@@ -222,18 +221,19 @@ async function choose(container: MiniDomNode, letter: "A" | "B" | "C") {
   await press(item);
 }
 
-// O painel mora na Identificação da Ficha: na A ela está à vista (logo depois de Restrições legais e Perfil
-// operacional); na B é a aba "Identificação"; na C é a seção "Identificação", que abre.
-async function revealIdentification(container: MiniDomNode, letter: "B" | "C") {
-  const target =
-    letter === "B"
-      ? elements(container, (el) => el.getAttribute("role") === "tab" && text(el) === "Identificação")[0]
-      : elements(container, (el) => el.localName === "tr" && el.getAttribute("data-row-key") === "ident")[0];
-  assert.ok(target, `Identificação na aparência ${letter}`);
+// O painel mora na seção "Identificação" da Ficha; dentro dele, "Última consulta" abre o detalhe.
+async function revealIdentification(container: MiniDomNode) {
+  const target = elements(container, (el) => el.localName === "tr" && el.getAttribute("data-row-key") === "ident")[0];
+  assert.ok(target, "seção Identificação");
   await press(target);
 }
 
-async function mount(options: { readonly appearance?: "A" | "B" | "C"; readonly settleAfter?: boolean } = {}) {
+async function openLastLookup(container: MiniDomNode) {
+  const button = elements(container, (el) => el.localName === "button" && el.getAttribute("aria-expanded") === "false" && text(el).includes("Última consulta"))[0];
+  if (button) await press(button);
+}
+
+async function mount(options: { readonly appearance?: "C"; readonly settleAfter?: boolean } = {}) {
   seed();
   installFetch();
   dom.intervals.length = 0;
@@ -245,16 +245,13 @@ async function mount(options: { readonly appearance?: "A" | "B" | "C"; readonly 
         h(AuthProvider, null,
           h(TenantProvider, null,
             h(PermissionProvider, null,
-              h("div", { "data-menu": "" }, h(AppearanceChoices, { onChosen: () => undefined })),
               h(Routes, null, h(Route, { path: "/patios/processos/:processId", element: h(ProcessoDossiePage) })))))),
     );
   });
   if (options.settleAfter !== false) await settle();
-  // A escolha de aparência é pessoal e fica guardada entre montagens: toda montagem escolhe a sua (padrão A).
-  const letter = options.appearance ?? "A";
   if (options.settleAfter !== false) {
-    await choose(container, letter);
-    if (letter !== "A") await revealIdentification(container, letter);
+    await revealIdentification(container);
+    await openLastLookup(container);
   }
   return {
     container,
@@ -275,7 +272,7 @@ const consultButton = (container: MiniDomNode) => elements(panelOf(container), (
 const dialogOf = (container: MiniDomNode) => elements(container, (el) => el.getAttribute("role") === "dialog" && (el.getAttribute("aria-label") ?? "").startsWith("Consultar a placa"))[0];
 const SEM_RESTRICAO = /sem restri[cç][aã]o/i;
 
-async function withPanel(setup: () => void, appearance: "A" | "B" | "C", body: (container: MiniDomNode) => Promise<void> | void) {
+async function withPanel(setup: () => void, appearance: "C", body: (container: MiniDomNode) => Promise<void> | void) {
   resetNet();
   setup();
   const mounted = await mount({ appearance });
@@ -309,7 +306,7 @@ test("[U1] carregando mostra esqueleto e não afirma resultado", async () => {
 });
 
 test('[U1] vazio diz "Não consultado" e não antecipa resultado', async () => {
-  for (const letter of ["A", "B", "C"] as const) {
+  for (const letter of ["C"] as const) {
     await withPanel(() => undefined, letter, (container) => {
       const t = panelText(container);
       assert.ok(t.includes("Não consultado"), `${letter}: Não consultado`);
@@ -335,7 +332,7 @@ test('[U1] vazio diz "Não consultado" e não antecipa resultado', async () => {
     ["saldo ilegível", () => { net.meStatus = 500; }],
   ];
   for (const [name, setup] of situations) {
-    for (const letter of ["A", "B", "C"] as const) {
+    for (const letter of ["C"] as const) {
       await withPanel(setup, letter, async (container) => {
         if (name === "desatualizado") {
           const retry = elements(panelOf(container), (el) => el.localName === "button" && el.getAttribute("data-cv") === "recarregar")[0];
@@ -349,7 +346,7 @@ test('[U1] vazio diz "Não consultado" e não antecipa resultado', async () => {
 });
 
 test('[U1] FOUND com lista vazia diz "A consulta de <data> não informou restrição"', async () => {
-  for (const letter of ["A", "B", "C"] as const) {
+  for (const letter of ["C"] as const) {
     await withPanel(() => { net.hist = [FOUND_EMPTY]; }, letter, (container) => {
       const t = panelText(container);
       assert.ok(t.includes("A consulta de 18/12/2026 09:13 não informou restrição."), `${letter}: frase da lista vazia com a data da base`);
@@ -360,7 +357,7 @@ test('[U1] FOUND com lista vazia diz "A consulta de <data> não informou restri�
 
 test('[U1] NOT_FOUND e FAILED dizem "restrições não informadas"', async () => {
   for (const item of [NOT_FOUND, FAILED]) {
-    for (const letter of ["A", "B", "C"] as const) {
+    for (const letter of ["C"] as const) {
       await withPanel(() => { net.hist = [item]; }, letter, (container) => {
         const t = panelText(container);
         assert.ok(/restrições da base não foram informadas|Restrições da base: não informadas/i.test(t), `${item.status}/${letter}: restrições não informadas`);
@@ -368,13 +365,30 @@ test('[U1] NOT_FOUND e FAILED dizem "restrições não informadas"', async () =>
       });
     }
   }
-  await withPanel(() => { net.hist = [FAILED]; }, "A", (container) => {
+  await withPanel(() => { net.hist = [FAILED]; }, "C", (container) => {
     assert.ok(panelText(container).includes("não contou no limite"), "falha diz que não contou no limite");
   });
 });
 
+test("[U1] última consulta falhou: mostra as restrições da última consulta encontrada, com a data dela", async () => {
+  const later = { ...FAILED, occurredAt: "2026-12-20T15:00:00.000Z" };
+  await withPanel(() => { net.hist = [later, FOUND]; }, "C", (container) => {
+    const t = panelText(container);
+    assert.ok(t.includes("Restrições da última consulta encontrada · 18/12/2026"), t);
+    for (const restriction of FOUND.restrictions) assert.ok(t.includes(restriction.code), restriction.code);
+    assert.ok(t.includes("não contou no limite"));
+    assert.ok(!/restrições da base não foram informadas/i.test(t), "não diz que não há restrição informada");
+  });
+  await withPanel(() => { net.hist = [later, FOUND_EMPTY]; }, "C", (container) => {
+    const t = panelText(container);
+    assert.ok(t.includes("Restrições da última consulta encontrada"), t);
+    assert.ok(t.includes("não informou restrição"));
+    assert.ok(!SEM_RESTRICAO.test(t));
+  });
+});
+
 test('[U1] erro e sem acesso têm textos próprios; 403/404 viram "Acesso não permitido"', async () => {
-  await withPanel(() => { net.histStatus = 500; }, "A", async (container) => {
+  await withPanel(() => { net.histStatus = 500; }, "C", async (container) => {
     const t = panelText(container);
     assert.ok(t.includes("Não foi possível carregar as consultas externas deste processo."), "texto de erro");
     assert.ok(!t.includes("Acesso não permitido"));
@@ -385,7 +399,7 @@ test('[U1] erro e sem acesso têm textos próprios; 403/404 viram "Acesso não p
     assert.ok(panelText(container).includes("Não consultado"), "tentar de novo relê");
   });
   for (const status of [403, 404]) {
-    await withPanel(() => { net.histStatus = status; }, "A", (container) => {
+    await withPanel(() => { net.histStatus = status; }, "C", (container) => {
       const t = panelText(container);
       assert.ok(t.includes("Acesso não permitido"), `${status}: Acesso não permitido`);
       assert.ok(!t.includes("Não foi possível carregar"), `${status}: não é erro genérico`);
@@ -393,14 +407,14 @@ test('[U1] erro e sem acesso têm textos próprios; 403/404 viram "Acesso não p
     });
   }
   // Sem a permissão, o cartão nem aparece e nenhuma leitura da consulta é feita (D-DONO-0512-M08-10C-P2-SO-QUEM-CONSULTA).
-  await withPanel(() => { net.permissions = [...BASE_PERMISSIONS]; }, "A", (container) => {
+  await withPanel(() => { net.permissions = [...BASE_PERMISSIONS]; }, "C", (container) => {
     assert.equal(panelOf(container), undefined, "cartão escondido sem parties:external_lookup");
     assert.ok(!calls.some((call) => call.includes("external-vehicle-lookups") || call.includes("external-lookups/me")), "nenhuma leitura sem a permissão");
   });
 });
 
 test("[U1] cota vem de /parties/external-lookups/me e botão só habilita com availability AVAILABLE", async () => {
-  await withPanel(() => undefined, "A", (container) => {
+  await withPanel(() => undefined, "C", (container) => {
     assert.ok(calls.includes("GET /parties/external-lookups/me"), "lê o saldo do ator");
     const t = panelText(container);
     assert.ok(t.includes("Suas consultas hoje: 3 de 10"), "usadas de limite");
@@ -416,7 +430,7 @@ test("[U1] cota vem de /parties/external-lookups/me e botão só habilita com av
     ["NO_DAILY_LIMIT", "Seu limite diário de consultas não foi definido"],
   ];
   for (const [availability, reason] of blocked) {
-    for (const letter of ["A", "B", "C"] as const) {
+    for (const letter of ["C"] as const) {
       await withPanel(() => { net.me = quota({ availability, usedToday: availability === "LIMIT_REACHED" ? 10 : 3, remainingToday: availability === "LIMIT_REACHED" ? 0 : 7, dailyLimit: availability === "NO_DAILY_LIMIT" ? null : 10 }); }, letter, async (container) => {
         const button = consultButton(container);
         assert.ok(button, `${availability}/${letter}: botão presente`);
@@ -430,14 +444,14 @@ test("[U1] cota vem de /parties/external-lookups/me e botão só habilita com av
     }
   }
   // Saldo ilegível: botão desligado, nada cobrado.
-  await withPanel(() => { net.meStatus = 500; }, "A", (container) => {
+  await withPanel(() => { net.meStatus = 500; }, "C", (container) => {
     assert.equal(consultButton(container)?.getAttribute("disabled"), "", "sem saldo lido, botão desligado");
     assert.ok(panelText(container).includes("Não foi possível ler o seu saldo de consultas"));
   });
 });
 
 test('[U1] cota mostra "renova às" a partir de resetsAt', async () => {
-  await withPanel(() => { net.me = quota({ resetsAt: "2026-12-19T05:30:00.000Z" }); }, "A", (container) => {
+  await withPanel(() => { net.me = quota({ resetsAt: "2026-12-19T05:30:00.000Z" }); }, "C", (container) => {
     const t = panelText(container);
     assert.ok(t.includes("renova às 02:30"), `horário de São Paulo a partir de resetsAt — ${t.slice(0, 300)}`);
     assert.ok(!t.includes("renova às 00:00"), "não é literal");
@@ -445,7 +459,7 @@ test('[U1] cota mostra "renova às" a partir de resetsAt', async () => {
 });
 
 test('[U1] "consultado em <data>" só depois de consulta; antes é "não consultado"', async () => {
-  await withPanel(() => { net.postResult = { id: "call-9", status: "FOUND", source: "registry", occurredAt: "2026-12-18T12:31:00.000Z", vehicleApplication: "FILLED", filledFields: ["vehicleYear"], vehicle: FOUND.vehicle, restrictions: [{ code: "RENAJUD TRANSFERENCIA" }], observedAt: "2026-12-18T12:30:00.000Z" }; }, "A", async (container) => {
+  await withPanel(() => { net.postResult = { id: "call-9", status: "FOUND", source: "registry", occurredAt: "2026-12-18T12:31:00.000Z", vehicleApplication: "FILLED", filledFields: ["vehicleYear"], vehicle: FOUND.vehicle, restrictions: [{ code: "RENAJUD TRANSFERENCIA" }], observedAt: "2026-12-18T12:30:00.000Z" }; }, "C", async (container) => {
     const before = panelText(container);
     assert.ok(before.includes("Não consultado") && before.includes("não consultado"), "antes: não consultado (cabeçalho e corpo)");
     assert.ok(!before.includes("consultado em"), "antes: nada de consultado em");
@@ -465,7 +479,7 @@ test('[U1] "consultado em <data>" só depois de consulta; antes é "não consult
     assert.ok(calls.filter((call) => call.startsWith("GET /parties/external-lookups/me")).length >= 2, "relê o saldo depois de consultar");
   });
   // Erro da base: o painel diz o que aconteceu e nada é cobrado.
-  await withPanel(() => { net.postStatus = 503; net.postReason = "provider_unavailable"; }, "A", async (container) => {
+  await withPanel(() => { net.postStatus = 503; net.postReason = "provider_unavailable"; }, "C", async (container) => {
     await press(consultButton(container));
     await press(elements(dialogOf(container), (el) => el.getAttribute("data-cv") === "confirmar")[0]);
     assert.ok(panelText(container).includes("A base externa não respondeu. Nada foi cobrado e o seu limite não mudou."), "503 com frase própria");
@@ -474,7 +488,7 @@ test('[U1] "consultado em <data>" só depois de consulta; antes é "não consult
 });
 
 test("[U1] restrições renderizam r.code e nunca [object Object]", async () => {
-  for (const letter of ["A", "B", "C"] as const) {
+  for (const letter of ["C"] as const) {
     await withPanel(() => { net.hist = [FOUND]; }, letter, (container) => {
       const t = panelText(container);
       assert.ok(t.includes("RENAJUD TRANSFERENCIA") && t.includes("ALIENACAO FIDUCIARIA"), `${letter}: códigos informados`);
@@ -484,7 +498,7 @@ test("[U1] restrições renderizam r.code e nunca [object Object]", async () => 
 });
 
 test("[U1] filledFields canônicos viram rótulos da ficha", async () => {
-  await withPanel(() => { net.hist = [FOUND]; }, "A", async (container) => {
+  await withPanel(() => { net.hist = [FOUND]; }, "C", async (container) => {
     const panel = panelOf(container);
     const t = text(panel);
     for (const raw of ["vehicleYear", "vehicleChassis", "vehicleRenavam", "vehicleBrand"]) assert.ok(!t.includes(raw), `chave crua ${raw} não aparece`);
@@ -500,7 +514,7 @@ test("[U1] filledFields canônicos viram rótulos da ficha", async () => {
 });
 
 test("[U1] teclado: Enter/Espaço no botão, Escape no modal, foco devolvido", async () => {
-  await withPanel(() => { net.hist = [FOUND, NOT_FOUND]; }, "A", async (container) => {
+  await withPanel(() => { net.hist = [FOUND, NOT_FOUND]; }, "C", async (container) => {
     const button = consultButton(container);
     await press(button);
     const dialog = dialogOf(container);
@@ -527,7 +541,7 @@ test("[U1] teclado: Enter/Espaço no botão, Escape no modal, foco devolvido", a
 test("[U1] nenhum custo/moeda nem chave proibida no DOM", async () => {
   const leak = /R\$|custo|moeda|tenant|reservation|client_action|unit_cost|currency/i;
   for (const [setup, name] of [[() => { net.hist = [FOUND, FOUND_EMPTY, NOT_FOUND, FAILED]; }, "histórico"], [() => undefined, "vazio"]] as const) {
-    for (const letter of ["A", "B", "C"] as const) {
+    for (const letter of ["C"] as const) {
       await withPanel(setup, letter, async (container) => {
         const rows = elements(panelOf(container), (el) => el.localName === "tr" && el.hasAttribute("data-row-key"));
         if (rows[0]) await press(rows[0]);

@@ -40,7 +40,7 @@ function respond(data: unknown, status = 200) {
   return Response.json(data, { status });
 }
 
-async function mount(t: TestContext, entry: string, appearance = "A", grants = permissions) {
+async function mount(t: TestContext, entry: string, appearance = "C", grants = permissions) {
   const requests: URL[] = [];
   const missing = new Set<string>();
   const chargeReads: string[] = [];
@@ -143,7 +143,7 @@ async function openReleaseSection(container: MiniDomElement, appearance: string)
   }
 }
 
-async function openGuide(t: TestContext, appearance = "A", grants = permissions) {
+async function openGuide(t: TestContext, appearance = "C", grants = permissions) {
   const page = await mount(t, dossier, appearance, grants);
   const { container } = page;
   await openReleaseSection(container, appearance);
@@ -154,7 +154,7 @@ async function openGuide(t: TestContext, appearance = "A", grants = permissions)
 }
 
 test("T-M03-10-05 · nenhuma chave de leitura isolada mostra débitos no dossiê", async t => {
-  for (const appearance of ["A", "B", "C"]) {
+  for (const appearance of ["C"]) {
     for (const missingGrant of ["charging:read", "screen:impound_charges"]) {
       await t.test(`${appearance} sem ${missingGrant}`, async sub => {
         const { container, chargeReads } = await mount(sub, dossier, appearance, permissions.filter(grant => grant !== missingGrant));
@@ -195,7 +195,7 @@ test("T-F3-01 · a guia abre o destino fiscal com apenas o processo do dossiê",
 });
 
 test("T-F3-02 · sem leitura fiscal, a guia mantém o lançamento e oculta o atalho", async t => {
-  const { guide, links } = await openGuide(t, "A", [...guidePermissions, "charging:create"]);
+  const { guide, links } = await openGuide(t, "C", [...guidePermissions, "charging:create"]);
   assert.match(text(guide), /Lançar encargo/);
   assert.equal(links.length, 0);
   assert.doesNotMatch(text(guide), /Documentos fiscais do processo/);
@@ -211,8 +211,8 @@ test("T-F3-03 · processo indisponível em 404 não produz atalho nem expõe o i
   assert.equal(requests.length, 0);
 });
 
-test("T-F3-04 · A, B e C abrem o mesmo destino a partir da guia", async t => {
-  for (const appearance of ["A", "B", "C"]) {
+test("T-F3-04 · o desenho único abre o destino a partir da guia", async t => {
+  for (const appearance of ["C"]) {
     await t.test(appearance, async sub => {
       const page = await openGuide(sub, appearance, [...permissions, "charging:create"]);
       assert.match(text(page.guide), /Lançar encargo/);
@@ -257,7 +257,7 @@ test("T-M03-10-14 · URL fiscal direta sem a chave de tela não consulta documen
 });
 
 test("com a leitura fiscal e sem a tela, a guia oculta o destino fiscal", async t => {
-  const { guide, links } = await openGuide(t, "A", [...guidePermissions, "charging:create", "fiscal_documents:read"]);
+  const { guide, links } = await openGuide(t, "C", [...guidePermissions, "charging:create", "fiscal_documents:read"]);
   assert.match(text(guide), /Lançar encargo/);
   assert.equal(links.length, 0);
   assert.doesNotMatch(text(guide), /Documentos fiscais do processo/);

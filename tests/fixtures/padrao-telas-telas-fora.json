@@ -17,30 +17,6 @@
       "vazio",
       "lista-sem-detalhe"
     ],
-    "/platform/plans-modules": [
-      "sem-acesso",
-      "desatualizado",
-      "erro",
-      "carregando"
-    ],
-    "/platform/audit": [
-      "sem-acesso",
-      "desatualizado",
-      "erro",
-      "carregando"
-    ],
-    "/platform/apis": [
-      "sem-acesso",
-      "desatualizado",
-      "erro",
-      "carregando"
-    ],
-    "/platform/settings": [
-      "sem-acesso",
-      "desatualizado",
-      "erro",
-      "carregando"
-    ],
     "/platform/tenants": [
       "sem-acesso",
       "desatualizado",
@@ -88,10 +64,6 @@
     "/approvals/:approvalId": [
       "estilo-local"
     ],
-    "/cadastros/pessoas": [
-      "estado-antigo",
-      "estilo-local"
-    ],
     "/cadastros/clientes": [
       "estilo-local"
     ],
@@ -119,9 +91,6 @@
       "estilo-local"
     ],
     "/cadastros/filiais": [
-      "estilo-local"
-    ],
-    "/cadastros/financeiras": [
       "estilo-local"
     ],
     "/cadastros/credenciais-autoridade": [
@@ -340,7 +309,6 @@
       "kpi-popup"
     ],
     "/finance/documentos-fiscais": [
-      "componente-local",
       "estilo-local"
     ],
     "/finance/cheques": [
@@ -438,7 +406,6 @@
     "/platform/billing": 1,
     "/approvals": 3,
     "/approvals/:approvalId": 5,
-    "/cadastros/pessoas": 10,
     "/cadastros/clientes": 3,
     "/cadastros/viaturas": 5,
     "/cadastros/reboques": 1,
@@ -448,7 +415,6 @@
     "/cadastros/tabelas-valores": 9,
     "/cadastros/tarifas": 10,
     "/cadastros/filiais": 15,
-    "/cadastros/financeiras": 1,
     "/cadastros/credenciais-autoridade": 3,
     "/cadastros/fornecedores": 7,
     "/cadastros/tags": 9,
@@ -467,19 +433,19 @@
     "/cadastros/pontos-interesse": 5,
     "/cadastros/profissionais": 10,
     "/patios/patios": 6,
-    "/patios/patios/:yardId": 249,
-    "/patios/processos": 22,
+    "/patios/patios/:yardId": 248,
+    "/patios/processos": 20,
     "/patios/conferencia-vistorias": 11,
-    "/patios/processos/:processId": 244,
+    "/patios/processos/:processId": 240,
     "/patios/liberacoes": 32,
     "/patios/caixa": 5,
-    "/patios/outros-destinos": 9,
-    "/patios/ordens-judiciais": 9,
+    "/patios/outros-destinos": 7,
+    "/patios/ordens-judiciais": 7,
     "/patios/pedidos": 3,
     "/patios/notificacoes": 14,
     "/patios/apresentacoes": 21,
     "/patios/leiloes": 2,
-    "/patios/perfis": 15,
+    "/patios/perfis": 14,
     "/patios/tarifas": 9,
     "/patios/painel": 10,
     "/fleet/fuel": 12,
@@ -489,8 +455,8 @@
     "/fleet/damages": 40,
     "/fleet/statement": 14,
     "/fleet/statement/:operatorProfileId": 14,
-    "/inventory": 56,
-    "/inventory/:id": 40,
+    "/inventory": 53,
+    "/inventory/:id": 38,
     "/users": 38,
     "/audit": 4,
     "/controle/usuarios/logs": 4,

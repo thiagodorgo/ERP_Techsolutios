@@ -25,7 +25,6 @@ const { createRoot } = await import("react-dom/client");
 const { MemoryRouter } = await import("react-router-dom");
 const { ProcessosPage } = await import("../src/modules/patios/processes/pages/ProcessosPage");
 const { receiptSection } = await import("../src/modules/patios/processes/processes.list");
-const { groupOf } = await import("../src/modules/patios/processes/components/aparencias/ProcessosViewC");
 const { adaptProcessesResponse } = await import("../src/modules/patios/processes/processes.adapter");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
@@ -237,12 +236,8 @@ test("estados da fila: carregando, vazia, erro e sem acesso", async () => {
   }
 });
 
-test("ficha: o atalho abre a seção certa; aparência por etapa não chama de custódia o veículo só entregue", () => {
+test("ficha: o atalho abre a seção certa", () => {
   assert.equal(receiptSection("IN_REMOVAL"), "custodia");
   assert.equal(receiptSection("RECEPTION"), "vistoria");
   assert.equal(receiptSection("ACTIVE_CUSTODY"), null);
-  const [arrived, , held] = adaptProcessesResponse({ items: [NAMED, UNNAMED, OTHER] }).items;
-  assert.equal(groupOf(arrived!), "arrived");
-  assert.equal(groupOf(held!), "ok");
-  assert.equal(held!.delivery, null);
 });

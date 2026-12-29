@@ -63,49 +63,28 @@ async function renderPatiosWith(stored: string | null): Promise<string> {
 
 const aparencia = (html: string) => /data-aparencia="([ABC])"/.exec(html)?.[1];
 
-test("sem nada guardado, Pátios abre na B (padrão da tela) — asserção explícita do padrão (crítica, ajuste 3)", async () => {
+test("um só desenho: com nada guardado, com A, C, valor inválido ou JSON corrompido, abre o mesmo", async () => {
+  for (const stored of [null, JSON.stringify({ patios: "A" }), JSON.stringify({ patios: "C" }), JSON.stringify({ patios: "Z" }), "{corrompido"]) {
+    const html = await renderPatiosWith(stored);
+    assert.equal(aparencia(html), "B", String(stored));
+    assert.match(html, /VISÃO ANALÍTICA/);
+  }
+});
+
+test("o aviso de um só desenho aparece para quem tinha A ou C, e não para quem nada guardou ou tinha B", async () => {
+  for (const [stored, esperado] of [[JSON.stringify({ patios: "A" }), true], [JSON.stringify({ patios: "C" }), true], [JSON.stringify({ patios: "B" }), false], [null, false]] as const) {
+    assert.equal(/Esta tela agora tem um só desenho/.test(await renderPatiosWith(stored)), esperado, String(stored));
+  }
+});
+
+test("sem o resumo de custódia não desenha gráfico nem número inventado (D-007), e a linguagem é de negócio", async () => {
   const html = await renderPatiosWith(null);
-  assert.equal(aparencia(html), "B");
-  assert.match(html, /VISÃO ANALÍTICA/);
-});
-
-test("a aparência guardada é a que abre: A, B e C", async () => {
-  assert.equal(aparencia(await renderPatiosWith(JSON.stringify({ patios: "A" }))), "A");
-  assert.equal(aparencia(await renderPatiosWith(JSON.stringify({ patios: "B" }))), "B");
-  const c = await renderPatiosWith(JSON.stringify({ patios: "C" }));
-  assert.equal(aparencia(c), "C");
-  assert.match(c, /MESA DE PÁTIO/);
-  assert.match(c, /Escolha um pátio na lista/, "o quadro de vagas sem pátio escolhido diz o que fazer");
-});
-
-test("valor inválido guardado cai na B (padrão de Pátios), nunca quebra a tela", async () => {
-  assert.equal(aparencia(await renderPatiosWith(JSON.stringify({ patios: "Z" }))), "B");
-  assert.equal(aparencia(await renderPatiosWith("{corrompido")), "B");
-});
-
-test("A é a tela de antes: grade padronizada, abas Todos/Ativos/Inativos e a degradação honesta sem o resumo", async () => {
-  const html = await renderPatiosWith(JSON.stringify({ patios: "A" }));
-  assert.match(html, /pat-patios-grid/);
-  assert.match(html, /Locais de guarda da organização — endereço, capacidade, custódia e situação de cada pátio\./);
-  assert.match(html, /CAPACIDADE PREVISTA/);
+  assert.doesNotMatch(html, /Ocupação da rede|Processos por fase/);
+  assert.match(html, /Capacidade prevista/);
   assert.match(html, /sem acesso à custódia/);
   assert.match(html, /Nenhum pátio encontrado/);
-});
-
-test("B e C sem o resumo de custódia não desenham gráfico nem número inventado (D-007)", async () => {
-  const b = await renderPatiosWith(JSON.stringify({ patios: "B" }));
-  assert.doesNotMatch(b, /Ocupação da rede|Processos por fase/);
-  assert.match(b, /Capacidade prevista/);
-  const c = await renderPatiosWith(JSON.stringify({ patios: "C" }));
-  assert.match(c, /Nenhum pátio encontrado/);
-});
-
-test("as 3 aparências: linguagem de negócio — nunca 'tenant', nem o identificador da organização", async () => {
-  for (const value of ["A", "B", "C"]) {
-    const html = await renderPatiosWith(JSON.stringify({ patios: value }));
-    assert.doesNotMatch(html, /\btenant\b/i, `aparência ${value}`);
-    assert.doesNotMatch(html, new RegExp(TENANT_ID), `aparência ${value}`);
-  }
+  assert.doesNotMatch(html, /\btenant\b/i);
+  assert.doesNotMatch(html, new RegExp(TENANT_ID));
 });
 
 test("as funções puras da tela seguem exportadas por PatiosPage (crítica, ajuste 6)", async () => {

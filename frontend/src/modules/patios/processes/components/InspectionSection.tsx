@@ -1,10 +1,8 @@
-import { CheckCircle2, Circle, PenLine } from "lucide-react";
-import type { CSSProperties, ReactNode } from "react";
+import { CheckCircle2, Circle } from "lucide-react";
+import type { CSSProperties } from "react";
 import { useEffect, useState } from "react";
 
-import { StaleDataBanner } from "../../../../components/patterns/StaleDataBanner";
-import { StatePanel, StatePanelAction } from "../../../../components/patterns/StatePanel";
-import { Alert, Button, Card, Chip, EmptyState, Modal } from "../../../../components/ui";
+import { Alert, Button, Chip, EmptyState, Modal } from "../../../../components/ui";
 import { formatDateTime } from "../processes.adapter";
 import type {
   InspectionCorrectionField,
@@ -264,28 +262,7 @@ export type CorrectionSubmitResult = { readonly ok: true } | { readonly ok: fals
 const corrigidoTag: CSSProperties = { marginLeft: 6, fontSize: 10, fontWeight: 800, color: "var(--color-status-warning)", background: "color-mix(in srgb, var(--color-status-warning) 18%, var(--surface-panel))", borderRadius: 99, padding: "1px 6px", textTransform: "none", letterSpacing: 0 };
 const antesStyle: CSSProperties = { fontSize: 12, color: "var(--color-status-draft)" };
 const changedField: CSSProperties = { ...fieldStyle, background: "color-mix(in srgb, var(--color-status-warning) 10%, var(--surface-panel))", borderRadius: 8, padding: "6px 8px", margin: "-6px -8px" };
-const headActions: CSSProperties = { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" };
-const versionsList: CSSProperties = { listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column" };
-const versionRow: CSSProperties = { display: "grid", gridTemplateColumns: "auto auto auto minmax(0, 1fr) auto", alignItems: "center", gap: 12, padding: "10px 0", borderTop: "1px solid var(--color-neutral-50)", fontSize: 13, color: "var(--text-primary)" };
 const legendStyle: CSSProperties = { fontSize: 12, color: "var(--color-status-draft)" };
-const ellipsis: CSSProperties = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 };
-
-/**
- * O `Card` da biblioteca com ação no cabeçalho, para DENTRO do dossiê: o `Card` monta o cabeçalho num `<header>`, e dentro
- * do modal a regra `.ui-modal header button` transforma todo botão de `<header>` no botão de fechar (36×36). Mesmas classes
- * (`ui-card`, `ui-card__header`), cabeçalho num `<div>`.
- */
-export function ActionCard({ title, action, children }: { readonly title: string; readonly action?: ReactNode; readonly children: ReactNode }) {
-  return (
-    <section className="ui-card">
-      <div className="ui-card__header">
-        <h2>{title}</h2>
-        {action}
-      </div>
-      {children}
-    </section>
-  );
-}
 
 /** O laudo de uma versão; com a anterior, marca o campo corrigido e mostra o "antes". */
 export function InspectionLaudoGrid({ version, previous }: { readonly version: InspectionVersionItem; readonly previous: InspectionVersionItem | null }) {
@@ -312,131 +289,6 @@ export function InspectionLaudoGrid({ version, previous }: { readonly version: I
           </div>
         );
       })}
-    </div>
-  );
-}
-
-export type InspectionVersionsTabProps = {
-  readonly view: InspectionView;
-  readonly versions: InspectionVersionsData | null;
-  readonly loading: boolean;
-  readonly error: string | null;
-  readonly loadedAt: string | null;
-  readonly canCorrect: boolean;
-  /** Dados desatualizados: a correção trava até atualizar. */
-  readonly locked: boolean;
-  readonly context?: ProcessesApiContext;
-  readonly onCorrect: () => void;
-  readonly onRetry: () => void;
-};
-
-/** Opção A, aba "Vistoria de Recepção": cartão com a ação, laudo com o que mudou e a lista das versões. */
-export function InspectionVersionsTab({ view, versions, loading, error, loadedAt, canCorrect, locked, context = defaultContext, onCorrect, onRetry }: InspectionVersionsTabProps) {
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const chain = buildInspectionVersionChain(view, versions);
-  const listed = visibleInspectionVersions(chain);
-  const current = chain.at(-1) ?? null;
-  const selected = (selectedId ? chain.find((item) => item.id === selectedId) : null) ?? current;
-
-  if (!view) return <InspectionSection view={view} context={context} />;
-  if (!view.inspection.completedAt || !current || !selected) {
-    return (
-      <Card title="Vistoria de recepção">
-        <InspectionSection view={view} context={context} />
-        <p style={{ ...legendStyle, marginTop: 12 }}>A correção com motivo vale para a vistoria concluída. Enquanto ela está aberta, os dados se completam na própria vistoria.</p>
-      </Card>
-    );
-  }
-  if (loading && !versions) return <Skeletonish />;
-  if (error && !versions) {
-    return (
-      <StatePanel
-        tone="error"
-        title="Não foi possível carregar as versões da vistoria"
-        detail="A conexão falhou ao buscar as versões. O restante do dossiê continua disponível."
-        actions={<StatePanelAction label="Tentar novamente" onClick={onRetry} />}
-      />
-    );
-  }
-
-  const viewingOld = selected.id !== current.id;
-  const previous = previousInspectionVersion(chain, selected);
-  const changedCount = changedLaudoFields(selected, previous).length;
-  const lockTitle = locked ? "Atualize o dossiê antes de corrigir: a tela está com dados desatualizados." : undefined;
-
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      {error && versions ? <StaleDataBanner lastUpdatedAt={loadedAt} onRetry={onRetry} /> : null}
-      {!canCorrect ? (
-        <Alert title="Só consulta">Você pode consultar a vistoria e as versões anteriores. Corrigir a vistoria de recepção concluída é de quem faz a vistoria no pátio.</Alert>
-      ) : null}
-      {viewingOld ? (
-        <Alert title={`Você está vendo a versão ${selected.version} (${selected.stateLabel.toLowerCase()}), de ${formatDateTime(selected.createdAt)}.`}>
-          Ela foi substituída e fica só para consulta.{" "}
-          <button type="button" className="pat-link" onClick={() => setSelectedId(null)}>
-            Voltar à versão vigente
-          </button>
-        </Alert>
-      ) : null}
-      <ActionCard
-        title="Vistoria de recepção"
-        action={
-          <div style={headActions}>
-            <Chip tone={viewingOld ? "default" : "info"}>{`Versão ${selected.version} · ${selected.stateLabel}`}</Chip>
-            {canCorrect && !viewingOld ? (
-              <Button type="button" size="sm" onClick={onCorrect} disabled={locked} title={lockTitle}>
-                <PenLine size={14} aria-hidden /> Corrigir vistoria
-              </Button>
-            ) : null}
-          </div>
-        }
-      >
-        {selected.reason ? (
-          <div style={{ marginBottom: 12 }}>
-            <Alert title={`Corrigida em ${formatDateTime(selected.createdAt)}. ${changedCount} ${changedCount === 1 ? "campo mudou" : "campos mudaram"}.`}>
-              {`Motivo: “${selected.reason}”`}
-            </Alert>
-          </div>
-        ) : null}
-        <InspectionLaudoGrid version={selected} previous={previous} />
-        {!viewingOld ? <InspectionPhotoSets view={view} context={context} /> : null}
-      </ActionCard>
-      <ActionCard title="Versões desta vistoria" action={<span style={legendStyle}>A anterior nunca é apagada nem editada.</span>}>
-        <ul style={versionsList} aria-label="Versões desta vistoria">
-          {[...listed].reverse().map((item) => {
-            const isCurrent = item.id === current.id;
-            const isOpen = item.id === selected.id;
-            return (
-              <li key={item.id} style={versionRow} data-versao={item.version}>
-                <Chip tone={isCurrent ? "info" : "default"}>{`Versão ${item.version}`}</Chip>
-                <strong>{item.stateLabel}</strong>
-                <span style={{ whiteSpace: "nowrap", color: "var(--color-status-draft)" }}>{formatDateTime(item.createdAt)}</span>
-                <span style={ellipsis} title={item.reason ?? undefined}>
-                  {item.reason ? `“${item.reason}”` : "Laudo como foi concluído na recepção"}
-                </span>
-                {isOpen ? (
-                  <span style={legendStyle}>aberta</span>
-                ) : (
-                  <button type="button" className="pat-link" onClick={() => setSelectedId(isCurrent ? null : item.id)}>
-                    {isCurrent ? "Ver vigente" : "Abrir"}
-                  </button>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      </ActionCard>
-    </div>
-  );
-}
-
-function Skeletonish() {
-  return (
-    <div className="ui-skeleton" aria-busy="true">
-      <span />
-      <span />
-      <span />
-      <span />
     </div>
   );
 }

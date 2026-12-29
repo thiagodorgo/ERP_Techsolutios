@@ -245,3 +245,30 @@ test("T-02C-02 os cards filtram os despachos e a fila permite navegar por todos 
     await tela.unmount();
   }
 });
+
+test("T-02C-01 Despachos tem uma aparência só: a tela não entra no menu de aparência", async () => {
+  const { APPEARANCE_SCREENS } = await import("../src/modules/appearance/appearance.registry");
+  assert.ok(!APPEARANCE_SCREENS.some((screen) => /despacho|dispatch/.test(screen.key)), "D-DONO-2112-TELAS-UMA-APARENCIA");
+  const { readFileSync } = await import("node:fs");
+  const page = readFileSync(new URL("../src/modules/operations/dispatches/pages/OperationsDispatchesPage.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(page, /useScreenAppearance|data-aparencia/);
+});
+
+test("T-02C-08 em tela estreita a fila mostra data, placa, órgão e pátio; veículo e local ficam no detalhe", async () => {
+  const headers = (tela: Awaited<ReturnType<typeof mount>>) => elements(tela.panel()!, (el) => el.localName === "th").map((el) => text(el).trim()).filter(Boolean);
+  const larga = await mount();
+  assert.deepEqual(headers(larga), ["Aceito em", "Placa", "Veículo", "Órgão", "Pátio", "Local"]);
+  await larga.unmount();
+  const win = dom.win as unknown as { matchMedia?: unknown };
+  const before = win.matchMedia;
+  win.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} });
+  try {
+    const estreita = await mount();
+    assert.deepEqual(headers(estreita), ["Aceito em", "Placa", "Órgão", "Pátio"]);
+    await estreita.fire(estreita.rows()[0], "onClick");
+    assert.match(text(estreita.details()[0]!), /Veículo.*Sedan.*Local/);
+    await estreita.unmount();
+  } finally {
+    win.matchMedia = before;
+  }
+});

@@ -22,7 +22,7 @@ export function assertSemErroNoConsole() {
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, Routes, Route, useLocation } = await import("react-router-dom");
-const { AppearanceChoices } = await import("../../src/modules/appearance");
+const { AppearanceChoices } = await import("./appearance-choices");
 const { AuthProvider } = await import("../../src/providers/AuthProvider");
 const { TenantProvider } = await import("../../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../../src/providers/PermissionProvider");

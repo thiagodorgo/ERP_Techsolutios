@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
 import { elements, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
+import { abrirTodas } from "./helpers/abrir-todas";
 
 process.env.VITE_USE_MOCKS = "false";
 
@@ -22,7 +23,6 @@ const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, Route, Routes, useLocation } = await import("react-router-dom");
 const { ProcessoDossiePage } = await import("../src/modules/patios/processes/pages/ProcessoDossiePage");
-const { AppearanceChoices } = await import("../src/modules/appearance");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
@@ -171,7 +171,7 @@ function PathProbe() {
   return null;
 }
 
-async function mount(options: { readonly appearance?: "A" | "B" | "C" } = {}) {
+async function mount(_options: { readonly appearance?: "C" } = {}) {
   installFetch();
   dom.intervals.length = 0;
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
@@ -182,16 +182,14 @@ async function mount(options: { readonly appearance?: "A" | "B" | "C" } = {}) {
         h(AuthProvider, null,
           h(TenantProvider, null,
             h(PermissionProvider, null,
-              h("div", { "data-menu": "" }, h(AppearanceChoices, { onChosen: () => undefined })),
               h(PathProbe),
               h(Routes, null, h(Route, { path: "/patios/processos/:processId", element: h(ProcessoDossiePage) })))))),
     );
   });
   await settle();
-  // A aparência é guardada em memória entre montagens: escolhe sempre, inclusive a A.
-  await choose(container, options.appearance ?? "A");
-  if (options.appearance === "B") await press(elements(container, (el) => el.getAttribute("role") === "tab" && text(el).includes("Custódia e vaga"))[0]);
-  if (options.appearance === "C") await press(elements(container, (el) => el.localName === "tr" && el.getAttribute("data-row-key") === "custodia")[0]);
+  // A ficha tem um desenho só (C), com uma seção aberta por vez: abre todas para ler a tela inteira.
+  assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "C");
+  if (await abrirTodas(container, act)) await settle();
   return {
     container,
     unmount: async () => {
@@ -201,7 +199,6 @@ async function mount(options: { readonly appearance?: "A" | "B" | "C" } = {}) {
   };
 }
 
-const LABELS = { A: "A · Página padrão, seções empilhadas", B: "B · Indicadores no topo e abas", C: "C · Resumo em blocos e seções que abrem" } as const;
 const pageRoot = (container: MiniDomNode) => elements(container, (el) => el.hasAttribute("data-aparencia"))[0];
 const byAria = (root: MiniDomNode, label: string) => elements(root, (el) => el.localName === "button" && el.getAttribute("aria-label") === label)[0];
 const byId = (root: MiniDomNode, id: string) => elements(root, (el) => el.getAttribute("id") === id)[0];
@@ -222,14 +219,6 @@ async function typeInto(el: MiniDomElement | undefined, value: string) {
   await act(async () => {
     (propsOf(el).onChange as (event: unknown) => void)({ target: { value }, currentTarget: { value } });
   });
-}
-
-async function choose(container: MiniDomNode, letter: "A" | "B" | "C") {
-  const item = elements(container, (el) => el.getAttribute("role") === "group" && el.getAttribute("aria-labelledby") === "aparencia-processo-dossie")
-    .flatMap((group) => elements(group, (el) => el.getAttribute("role") === "menuitemradio" && text(el).includes(LABELS[letter])))[0];
-  assert.ok(item, `opção ${LABELS[letter]} no menu de aparência`);
-  await press(item);
-  assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), letter);
 }
 
 function resetNet(over: Partial<Net> = {}) {
@@ -270,7 +259,7 @@ const visible = (root: MiniDomNode) => ({
   anular: Boolean(byAria(root, "Anular processo")),
 });
 
-test("B-LEG-M01-05c: atos do processo aparecem só com a chave literal, no estado certo, nas 3 aparências", async (t) => {
+test("B-LEG-M01-05c: atos do processo aparecem só com a chave literal, no estado certo, no desenho único", async (t) => {
   await t.test("deriveActiveHold: HOLD, HOLD_RELEASE e o bloqueio antigo da FSM (sem action)", () => {
     assert.equal(deriveActiveHold([]), null);
     assert.deepEqual(deriveActiveHold([event(1, null), HOLD_EVENT] as never), { originStatus: "ACTIVE_CUSTODY", since: "2026-10-05T12:00:00.000Z" });
@@ -279,8 +268,8 @@ test("B-LEG-M01-05c: atos do processo aparecem só com a chave literal, no estad
     assert.equal(deriveActiveHold([OLD_FSM_HOLD] as never), null, "o bloqueio judicial da FSM antiga não é bloqueio da 05a");
   });
 
-  await t.test("o painel aparece nas 3 aparências, no espaço da transição de estado", async () => {
-    for (const appearance of ["A", "B", "C"] as const) {
+  await t.test("o painel aparece no desenho único, no espaço da transição de estado", async () => {
+    for (const appearance of ["C"] as const) {
       seed(BOTH);
       resetNet();
       const view = await mount({ appearance });
@@ -535,8 +524,8 @@ test("B-GRV-PROCESSO-ENTRADA-REENVIO F2: anular como repetido de outro processo"
     ] as const) assert.match(impoundActionErrorMessage(reason, status), message);
   });
 
-  await t.test("o anulado como repetido aponta o processo que ficou, nas 3 aparências", async () => {
-    for (const appearance of ["A", "B", "C"] as const) {
+  await t.test("o anulado como repetido aponta o processo que ficou, no desenho único", async () => {
+    for (const appearance of ["C"] as const) {
       seed(REPEATED_KEYS);
       resetNet({ status: "CANCELLED", statusLabel: "Anulado", events: [event(1, null), event(2, { from: "RECEPTION", to: "CANCELLED", voidActionId: "v-1", duplicateOfProcessId: NEW_PROCESS_ID })] });
       const view = await mount({ appearance });

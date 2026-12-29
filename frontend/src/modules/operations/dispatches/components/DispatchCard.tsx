@@ -69,7 +69,7 @@ export function DispatchCard({
   const code = item.workOrderCode ?? item.workOrderId;
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
-    <article data-despacho={item.id}>
+    <article data-despacho={item.id} style={{ minWidth: 0 }}>
       <button
         type="button"
         className="pat-kpi pat-kpi--clickable"
@@ -78,7 +78,7 @@ export function DispatchCard({
         onClick={onToggle}
         style={{ borderLeft: `3px solid ${accent}` }}
       >
-        <span style={{ display: "flex", alignItems: "center", gap: 9, minWidth: 0 }}>
+        <span style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 9, minWidth: 0 }}>
           <span className="pat-mono" title={code} style={{ ...ellipsis, maxWidth: "30%", fontSize: 13.5, fontWeight: 800, color: "var(--color-status-info)" }}>{code}</span>
           <DispatchPriorityBadge priority={item.priority} />
           <span title={item.workOrderTitle} style={{ ...ellipsis, flex: 1, minWidth: 0, fontSize: 12.5, color: "var(--text-secondary)" }}>{item.workOrderTitle ?? "Título não carregado"}</span>
@@ -89,7 +89,7 @@ export function DispatchCard({
           </span>
         </span>
         <StageTrack item={item} accent={accent} />
-        <span style={{ display: "flex", alignItems: "center", gap: 16, paddingTop: 11, borderTop: "1px solid var(--border-subtle)", fontSize: 12 }}>
+        <span style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 16, paddingTop: 11, borderTop: "1px solid var(--border-subtle)", fontSize: 12 }}>
           <span style={footItem}>
             <UserRound size={14} aria-hidden="true" style={{ flexShrink: 0 }} />
             <span title={item.operatorUserId} style={ellipsis}>{item.operatorUserId}</span>

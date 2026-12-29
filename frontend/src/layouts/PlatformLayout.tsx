@@ -7,7 +7,6 @@ import { CommandPalette, openableNav, useCommandPalette, type CommandDestination
 import { RecordBoundary, Sidebar, activeSidebarPath, type SidebarGroup } from "../components/shell";
 import { PlatformGuard } from "../guards/PlatformGuard";
 import { ACCOUNT_PAGE_TITLE, PLATFORM_ACCOUNT_PATH, TextSizeFrame, useAccountShell } from "../modules/account";
-import { AppearanceMenu } from "../modules/appearance";
 import { useAuth } from "../providers/AuthProvider";
 import { platformDestinations } from "../components/command-palette/route-access";
 import { PlatformPermissionScope, usePermissions } from "../providers/PermissionProvider";
@@ -71,7 +70,6 @@ export function PlatformLayout() {
               signOut();
               navigate("/login", { replace: true });
             }}
-            appearance={<AppearanceMenu scope="platform" />}
           />
           <div className="ps-conteudo">
             <header

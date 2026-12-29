@@ -609,11 +609,7 @@
    fundo do shell ficam em grafite nas 3 cores do sistema (E3.r1.3, `P-MARCA-SIDEBAR-BRANCA-PRETA`; guarda T-S15).
    Diferenças técnicas em relação à referência, declaradas:
    - o vidro (fundo + desfoque) mora num `::before` da sidebar, não nela: um `backdrop-filter` no próprio painel faria dele
-     o bloco de contenção dos filhos `position: fixed`, e a camada que fecha o menu de aparência no clique fora deixaria de
-     cobrir a tela inteira;
-   - o gatilho do menu de aparência é o botão do `AppearanceMenu` (modules/appearance, intocado): o desenho de `.ps-sb__btn`
-     chega a ele pelo encaixe `.ps-sb__aparencia`, e o painel, que abria para cima a partir do rodapé, abre para baixo do
-     gatilho no alto (E3.3 leitura 5);
+     o bloco de contenção dos filhos `position: fixed`;
    - o conteúdo da tela rola dentro do cartão claro (`.ps-conteudo__rolagem`, com o `.scrl` de sempre).
    ========================================================================================================== */
 .ps-sr,
@@ -696,28 +692,24 @@
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 
-/* botões pequenos (sino, aparência): desenho de 32 px, área de clique de 44 px */
-.ps-sb__btn,
-.ps-sb__aparencia button[aria-haspopup="menu"] {
+/* botões pequenos (sino, engrenagem): desenho de 32 px, área de clique de 44 px */
+.ps-sb__btn {
   position: relative; flex-shrink: 0; width: 32px; height: 32px; padding: 0; display: grid; place-items: center; border-radius: 10px;
   border: 1px solid var(--ps-sb-btn-borda); background: var(--ps-sb-realce); color: var(--ps-sb-btn-icone); cursor: pointer; text-decoration: none;
 }
-.ps-sb__btn:hover,
-.ps-sb__aparencia button[aria-haspopup="menu"]:hover { background: var(--ps-sb-btn-hover); }
-.ps-alvo::before,
-.ps-sb__aparencia button[aria-haspopup="menu"]::before {
+.ps-sb__btn:hover { background: var(--ps-sb-btn-hover); }
+.ps-alvo::before {
   content: ""; position: absolute; left: 50%; top: 50%; width: max(44px, 100%); height: max(44px, 100%); transform: translate(-50%, -50%);
 }
-/* áreas que se tocam: a de cima fica por cima da de baixo (aparência > busca > itens do menu) */
-.ps-sb__usuario .ps-alvo::before,
-.ps-sb__aparencia button[aria-haspopup="menu"]::before { z-index: 2; }
+/* áreas que se tocam: a de cima fica por cima da de baixo (cartão de quem entrou > busca > itens do menu) */
+.ps-sb__usuario .ps-alvo::before { z-index: 2; }
 .ps-sb__busca::before { z-index: 1; }
 .ps-sb__bolha {
   position: absolute; top: -6px; right: -6px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; display: grid; place-items: center;
   background: var(--ps-sb-contador); color: var(--ps-sb-sobre-contador); font-size: 10px; font-weight: 800; line-height: 1; border: 2px solid var(--ps-sb-solido);
 }
 
-/* quem entrou (sb-05 = topo): iniciais, nome, perfil e o gatilho de aparência; não é botão */
+/* quem entrou (sb-05 = topo): iniciais, nome, perfil e a engrenagem; não é botão */
 .ps-sb__usuario {
   display: flex; align-items: center; gap: 10px; min-width: 0; margin: 2px 10px 10px; padding: 9px 10px; border-radius: 13px;
   background: var(--ps-sb-realce); border: 1px solid var(--ps-sb-fio);
@@ -734,9 +726,6 @@
 .ps-sb__info { flex: 1; min-width: 0; line-height: 1.2; }
 .ps-sb__info b { display: block; font-size: 13px; color: var(--ps-sb-texto-forte); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ps-sb__info small { display: block; font-size: 11px; color: var(--ps-sb-rotulo); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ps-sb__aparencia { position: relative; flex-shrink: 0; display: flex; }
-/* o painel do menu de aparência abre PARA BAIXO do gatilho no alto, dentro da janela (E3.3 leitura 5) */
-.ps-sb__aparencia [role="menu"] { top: calc(100% + 10px) !important; bottom: auto !important; max-height: min(560px, calc(100vh - 220px)) !important; }
 
 /* busca: abre a paleta de comandos (Ctrl+K continua) */
 .ps-sb__busca {
@@ -810,11 +799,9 @@
    ========================================================================================================== */
 .ps-sb__avatar img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: block; }
 .ps-sb__ajustes[aria-current="page"] { background: var(--ps-sb-ativo-fundo); color: var(--ps-sb-ativo-texto); border-color: var(--ps-sb-ativo-fundo); }
-/* a busca e o seletor de aparência das telas dividem uma linha; o cartão de quem entrou fica só com a engrenagem */
+/* linha da busca */
 .ps-sb__linha { display: flex; flex-shrink: 0; align-items: center; gap: 8px; margin: 0 10px 6px; }
 .ps-sb__linha .ps-sb__busca { flex: 1; min-width: 0; width: auto; margin: 0; }
-/* com o seletor ao lado, o atalho "Ctrl K" sai do botão para o texto da busca caber */
-.ps-sb__linha:has(.ps-sb__aparencia) .ps-sb__kbd { display: none; }
 .ps-sb[data-estado="recolhida"] .ps-sb__linha { flex-direction: column; margin: 0 auto 4px; }
 .ps-sb[data-estado="recolhida"] .ps-sb__linha .ps-sb__busca { flex: none; width: 44px; }
 

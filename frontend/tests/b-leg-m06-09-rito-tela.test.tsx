@@ -6,6 +6,7 @@ import test, { after } from "node:test";
 
 import { fixtureMenuMetadata } from "./helpers/fixture-menu";
 import { elements, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
+import { abrirTodas } from "./helpers/abrir-todas";
 
 // Toda afirmação "ok" leva mensagem e nenhuma compara elemento: sem isso, a falha tenta imprimir a árvore e trava o arquivo.
 process.env.VITE_USE_MOCKS = "false";
@@ -23,7 +24,7 @@ const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, Route, Routes, useLocation } = await import("react-router-dom");
 const { ProcessoDossiePage } = await import("../src/modules/patios/processes/pages/ProcessoDossiePage");
 const { VehicleDossieModal } = await import("../src/modules/patios/processes/components/VehicleDossieModal");
-const { AppearanceChoices } = await import("../src/modules/appearance");
+const { AppearanceChoices } = await import("./helpers/appearance-choices");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
@@ -196,6 +197,7 @@ async function mount(entry: "ficha" | "janela") {
     root.render(h(MemoryRouter, { initialEntries: [`/patios/processos/${PROCESS_ID}`] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, screen)))));
   });
   await settle();
+  if (await abrirTodas(container, act)) await settle();
   if (entry === "janela") await press(elements(container, (el) => el.getAttribute("role") === "tab" && text(el).trim() === "Liberação")[0]);
   return {
     container,

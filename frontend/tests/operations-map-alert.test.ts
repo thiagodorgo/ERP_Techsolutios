@@ -229,11 +229,10 @@ test("terminologia §3: 'Nenhum técnico ou chamado no mapa' e sem 'operadores' 
 });
 
 // 15 — A11y: reduced-motion desliga as animações CSS (toast M-5, selo Novo, contador novo, pulso Google).
-test("CSS: @media reduced-motion cobre toast M-5, opmap-os__new, opmap-cnt--new e pulso Google", () => {
+test("CSS: @media reduced-motion cobre toast M-5, opmap-os__new, opmap-cnt--new", () => {
   const block = CSS.slice(CSS.indexOf("@media (prefers-reduced-motion: reduce)"));
   assert.match(block, /\.operations-map-toast/);
   assert.match(block, /\.opmap-os__new/);
   assert.match(block, /\.opmap-cnt--new/);
-  assert.match(block, /\.opmap-gos--pulse/);
   assert.match(CSS, /\.operations-map-toasts\s*\{[^}]*z-index:\s*70/);
 });

@@ -200,14 +200,12 @@ test("T-17c A chave de uma fila não abre a outra", async () => {
 });
 
 test("T-17d Resposta 403: a tela vira o aviso e nenhum gesto fica acionável", async () => {
-  const { ExitQueueViewA } = await import("../src/modules/patios/processes/components/aparencias/ExitQueueViewA");
   const { ExitQueueViewB } = await import("../src/modules/patios/processes/components/aparencias/ExitQueueViewB");
-  const { ExitQueueViewC } = await import("../src/modules/patios/processes/components/aparencias/ExitQueueViewC");
   const { AuthProvider } = await import("../src/providers/AuthProvider");
   const { TenantProvider } = await import("../src/providers/TenantProvider");
   const { PermissionProvider } = await import("../src/providers/PermissionProvider");
   await seedSession(OTHER.path, [...OTHER.permissions, ...JUDICIAL.permissions], ["operator"]);
-  for (const View of [ExitQueueViewA, ExitQueueViewB, ExitQueueViewC]) {
+  for (const View of [ExitQueueViewB]) {
     for (const queue of ["other_destinations", "judicial"] as const) {
       const html = renderToStaticMarkup(
         <MemoryRouter>

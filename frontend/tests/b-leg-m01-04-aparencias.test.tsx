@@ -23,7 +23,8 @@ const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, Route, Routes } = await import("react-router-dom");
 const { ProcessosPage } = await import("../src/modules/patios/processes/pages/ProcessosPage");
 const { ProcessoDossiePage } = await import("../src/modules/patios/processes/pages/ProcessoDossiePage");
-const { AppearanceChoices, APPEARANCE_SCREENS } = await import("../src/modules/appearance");
+const { APPEARANCE_SCREENS } = await import("../src/modules/appearance");
+const { AppearanceChoices } = await import("./helpers/appearance-choices");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
@@ -148,83 +149,35 @@ function menuItem(container: MiniDomNode, screenKey: string, label: string) {
     .flatMap((group) => elements(group, (el) => el.getAttribute("role") === "menuitemradio" && text(el).includes(label)))[0];
 }
 
-const LISTA = [
-  ["A", "A · Lista padrão com indicadores"],
-  ["B", "B · Lista com painel analítico"],
-  ["C", "C · Fila de trabalho por etapa"],
-] as const;
-const FICHA = [
-  ["A", "A · Página padrão, seções empilhadas"],
-  ["B", "B · Indicadores no topo e abas"],
-  ["C", "C · Resumo em blocos e seções que abrem"],
-] as const;
-
-test("T-15 (cobertura reversa) as duas telas estão no registro com os rótulos das refs aprovadas e um contêiner cada", () => {
+test("T-15 (cobertura reversa) Ficha e Processos são um desenho só", () => {
   const byKey = new Map(APPEARANCE_SCREENS.map((screen) => [screen.key, screen]));
-  const processos = byKey.get("processos");
-  const ficha = byKey.get("processo-dossie");
-  assert.ok(processos, "a tela Processos está no registro de aparências");
-  assert.ok(ficha, "a Ficha do processo está no registro de aparências");
-  assert.equal(processos!.label, "Processos");
-  assert.equal(ficha!.label, "Ficha do processo");
-  assert.deepEqual(processos!.options.map((option) => `${option.value} · ${option.label}`), LISTA.map(([, label]) => label));
-  assert.deepEqual(ficha!.options.map((option) => `${option.value} · ${option.label}`), FICHA.map(([, label]) => label));
-  assert.notEqual("processos", "patios-processos", "a chave da aparência não é a chave das colunas");
-  for (const [file, key] of [["ProcessosPage.tsx", "processos"], ["ProcessoDossiePage.tsx", "processo-dossie"]] as const) {
-    const source = readFileSync(new URL(`../src/modules/patios/processes/pages/${file}`, import.meta.url), "utf8");
-    assert.match(source, new RegExp(`useScreenAppearance\\("${key}"\\)`), `${file} é o contêiner de "${key}"`);
-  }
+  assert.equal(byKey.get("processo-dossie"), undefined, "a Ficha não oferece mais escolha");
+  assert.equal(byKey.get("processos"), undefined, "Processos não oferece mais escolha");
 });
 
-test("T-15 Processos: A, B e C pelo menu real mostram as mesmas linhas e as mesmas ações; a escolha é do usuário", async () => {
+test("T-15 Processos: desenho único, linhas e ações no detalhe, sem menu de aparência", async () => {
   const first = await mount("lista", "user-a");
   try {
-    assert.equal(pageRoot(first.container)?.getAttribute("data-aparencia"), "A", "sem escolha guardada abre na A");
-    const seen: Record<string, { rows: (string | null)[]; actions: string[] }> = {};
-    for (const [letter, label] of LISTA) {
-      await press(menuItem(first.container, "processos", label));
-      assert.equal(pageRoot(first.container)?.getAttribute("data-aparencia"), letter, `escolhi ${label}`);
-      await press(tableRow(first.container, "proc-1"));
-      seen[letter] = { rows: rowKeys(first.container), actions: detailActions(first.container) };
-      await press(tableRow(first.container, "proc-1"));
-    }
-    assert.deepEqual(seen.A.rows, ["proc-1", "proc-2"]);
-    assert.deepEqual(seen.A.actions, ["Abrir ficha do processo", "Mover vaga", "Corrigir dados", "Imprimir QR Code"]);
-    assert.deepEqual(seen.B, seen.A, "B: mesmas linhas e ações da A");
-    assert.deepEqual(seen.C, seen.A, "C: mesmas linhas e ações da A");
-    // Fica guardada para este usuário: reabrir a tela abre na C (última escolha).
+    assert.equal(pageRoot(first.container)?.getAttribute("data-aparencia"), "B");
+    assert.equal(menuItem(first.container, "processos", "Lista"), undefined);
+    await press(tableRow(first.container, "proc-1"));
+    assert.deepEqual(rowKeys(first.container), ["proc-1", "proc-2"]);
+    assert.deepEqual(detailActions(first.container), ["Abrir ficha do processo", "Mover vaga", "Corrigir dados", "Imprimir QR Code"]);
   } finally {
     await first.unmount();
   }
-  const again = await mount("lista", "user-a", true);
-  try {
-    assert.equal(pageRoot(again.container)?.getAttribute("data-aparencia"), "C", "o mesmo usuário reabre na escolha dele");
-  } finally {
-    await again.unmount();
-  }
-  const other = await mount("lista", "user-b", true);
-  try {
-    assert.equal(pageRoot(other.container)?.getAttribute("data-aparencia"), "A", "outro usuário não herda a escolha");
-  } finally {
-    await other.unmount();
-  }
 });
 
-test("T-15 Ficha: A, B e C pelo menu real mostram o mesmo processo e as mesmas ações", async () => {
+test("T-15 Ficha: desenho único, com o processo, a restrição e as ações no cabeçalho", async () => {
   const { container, unmount } = await mount("ficha", "user-a");
   try {
-    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "A");
-    const seen: Record<string, { actions: string[]; plate: boolean; restriction: boolean }> = {};
-    for (const [letter, label] of FICHA) {
-      await press(menuItem(container, "processo-dossie", label));
-      assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), letter, `escolhi ${label}`);
-      const all = text(container);
-      seen[letter] = { actions: headerActions(container), plate: all.includes("ABC1D23"), restriction: all.includes("Renajud") };
-    }
+    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "C");
+    assert.equal(menuItem(container, "processo-dossie", "Resumo"), undefined);
+    const all = text(container);
     // B-LEG-M01-01 (01c): a ficha em custódia ativa passa a oferecer "Registrar saída" a quem tem impound:transition.
-    assert.deepEqual(seen.A, { actions: ["Imprimir QR Code", "Corrigir dados", "Alocar vaga", "Registrar saída"], plate: true, restriction: true });
-    assert.deepEqual(seen.B, seen.A, "B: mesmo processo e mesmas ações");
-    assert.deepEqual(seen.C, seen.A, "C: mesmo processo e mesmas ações");
+    assert.deepEqual(headerActions(container), ["Imprimir QR Code", "Corrigir dados", "Alocar vaga", "Registrar saída"]);
+    assert.ok(all.includes("ABC1D23"));
+    assert.ok(all.includes("Renajud"));
   } finally {
     await unmount();
   }

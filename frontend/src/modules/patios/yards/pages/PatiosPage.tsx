@@ -6,12 +6,9 @@ import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
-import { useScreenAppearance } from "../../../appearance";
 import { usePatiosDashboardSummary } from "../../dashboard/usePatiosDashboardSummary";
 import { readsWholeCompany } from "../../../fleet/guincheiros/guincheiros.service";
-import { PatiosViewA } from "../components/aparencias/PatiosViewA";
 import { PatiosViewB } from "../components/aparencias/PatiosViewB";
-import { PatiosViewC } from "../components/aparencias/PatiosViewC";
 import type { PatiosViewProps } from "../components/aparencias/patiosAparencias.shared";
 import { YardFormModal } from "../components/YardFormModal";
 import { YardGroupModal } from "../components/YardGroupModal";
@@ -29,11 +26,8 @@ export { computeYardKpis, occupancyTone, shouldShowInvite } from "../components/
 // app já a consome no Painel (achado da junta do PR-D: a degradação "não há ocupação na lista" era FALSA).
 // Sem impound:read (ou com o resumo indisponível) a coluna degrada honestamente para CAPACIDADE PREVISTA.
 //
-// B-APARENCIA-USUARIO — a tela sai com as 3 aparências aprovadas (D-TELAS-SAEM-COM-TRES; referência
-// `screen-refs/patios-3opcoes.reference.html`): A · Padrão, B · Analítica (o padrão de Pátios, D-APARENCIA-RESPOSTAS
-// (b)) e C · Mesa de pátio. Cada usuário escolhe a sua no menu do usuário (`useScreenAppearance("patios")`).
-// Esta página é o CONTÊINER: chama UMA vez o cadastro, o resumo e a auto-atualização e passa os mesmos dados à
-// aparência escolhida — trocar de aparência não repete requisição.
+// B-CONFIGURACOES-USUARIO (F7) — a tela tem um só desenho: o analítico (antiga aparência B), com o que só as
+// antigas A e C tinham. Esta página é o CONTÊINER: busca o cadastro, o resumo e a auto-atualização uma vez.
 const STABLE_FILTERS: YardsFilters = { search: "", isActive: "all", limit: DENSE_LIST_FETCH_LIMIT };
 // B-LEG-M01-10 (A3/N2) — filtro "Sem dado fiscal" do SERVIDOR (GET /yards?missing_fiscal=true): pedido UMA vez na
 // abertura (a contagem do bloco nunca afirma 0 sem dado), de novo depois de salvar e a cada auto-atualização.
@@ -46,7 +40,6 @@ export function PatiosPage() {
   const { can } = usePermissions();
   const { items, pagination, loading, error, refresh } = useYards(STABLE_FILTERS);
   const { summary, denied: summaryDenied } = usePatiosDashboardSummary();
-  const { appearance } = useScreenAppearance("patios");
   // B-CADASTROS-COMPLETOS (F4) — grupos de pátios: a janela (criar/renomear) e o filtro "Sem grupo" consomem a
   // MESMA lista, carregada UMA vez. Modo mock/erro → lista vazia honesta (useYardGroups).
   const { groups, loading: groupsLoading, error: groupsError, refresh: refreshGroups } = useYardGroups();
@@ -225,7 +218,7 @@ export function PatiosPage() {
         ) : null}
       </div>
 
-      {appearance === "A" ? <PatiosViewA {...viewProps} /> : appearance === "C" ? <PatiosViewC {...viewProps} /> : <PatiosViewB {...viewProps} />}
+      <PatiosViewB {...viewProps} />
 
       {modalOpen ? (
         <YardFormModal

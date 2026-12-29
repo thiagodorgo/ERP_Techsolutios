@@ -12,7 +12,6 @@ import { useKeptList } from "../../../hooks/useKeptList";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
-import { useScreenAppearance } from "../../appearance";
 import { useVehicles } from "../../registry/vehicles/useVehicles";
 import type { VehiclesFilters } from "../../registry/vehicles/vehicles.types";
 import { useWorkOrders } from "../../work-orders/useWorkOrders";
@@ -40,8 +39,6 @@ import { useCycleCounts } from "../useCycleCounts";
 import { useInventoryItems } from "../useInventoryItems";
 import { useStockMovements } from "../useStockMovements";
 import { EstoqueViewA } from "./views/EstoqueViewA";
-import { EstoqueViewB } from "./views/EstoqueViewB";
-import { EstoqueViewC } from "./views/EstoqueViewC";
 import { chipFiltroRanking, EstoqueCabecalho, rotularMovimento } from "./views/estoque.shared";
 import type { EstoqueAba, EstoqueFiltroCartao, EstoqueMovementRow, EstoqueViewModel } from "./views/estoque.shared";
 
@@ -53,8 +50,8 @@ import type { EstoqueAba, EstoqueFiltroCartao, EstoqueMovementRow, EstoqueViewMo
 // o ponto de pedido/reposição sugerida (R7.5) e o recálculo ABC (R7.4).
 //
 // B-LEG-M13-08 (fatia 08b) — contêiner no padrão 08a: este arquivo é o ÚNICO dono dos
-// hooks/estado/modais e monta o `EstoqueViewModel`; a apresentação mora nas views puras
-// `views/EstoqueViewA|B|C.tsx` (aparências A/B/C via `useScreenAppearance("estoque")`,
+// hooks/estado/modais e monta o `EstoqueViewModel`; a apresentação mora na view pura
+// `views/EstoqueViewA.tsx` (desenho único,
 // seções compartilhadas em `views/estoque.shared.tsx`). Novo bloco "Ranking de consumo"
 // (GET /inventory-items/consumption-ranking): quantidade/valor/ABC calculados NO SERVIDOR —
 // aqui só estado; indisponível → null → a tela degrada honestamente.
@@ -95,7 +92,6 @@ function EstoquePageForContext() {
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
   // B-LEG-M13-08 (fatia 08b) — aparência da tela (A/B/C), escolha persistida por tenant/usuário.
-  const { appearance } = useScreenAppearance("estoque");
   const [searchParams, setSearchParams] = useSearchParams();
 
   const tabParam = searchParams.get("tab");
@@ -418,13 +414,7 @@ function EstoquePageForContext() {
 
   return (
     <>
-      {appearance === "B" ? (
-        <EstoqueViewB {...model} />
-      ) : appearance === "C" ? (
-        <EstoqueViewC {...model} />
-      ) : (
-        <EstoqueViewA {...model} />
-      )}
+      <EstoqueViewA {...model} />
 
       {itemFormOpen ? (
         <InventoryItemFormModal

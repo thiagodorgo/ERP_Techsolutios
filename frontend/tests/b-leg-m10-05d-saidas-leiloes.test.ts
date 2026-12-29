@@ -51,14 +51,11 @@ const auctionServer = (call: Call) => {
 };
 const LEILOES = { page: LeiloesPage, route: "/patios/leiloes", permissions: ["impound:read", "auction:manage", "screen:patios.auctions"] };
 
-test("T-05D-01 as aparências de Leilões mostram as mesmas linhas, sem pedir a lista de novo", async () => {
+test("T-05D-01 Leilões (desenho único) mostra todas as linhas e pede a lista uma vez", async () => {
   servidor(auctionServer);
   const tela = await montar(LEILOES);
   const esperado = AUCTION_EVENTS.map((item) => String(item.id)).sort();
-  for (const label of ["A · Lista padrão com indicadores", "B · Lista com painel analítico", "C · Agenda do leilão"]) {
-    await tela.appearance(label);
-    assert.deepEqual([...new Set(tela.rowKeys())].sort(), esperado, label);
-  }
+  assert.deepEqual([...new Set(tela.rowKeys())].sort(), esperado);
   assert.equal(calls.filter((call) => call.path === "/auction-events").length, 1);
   await tela.unmount();
 });

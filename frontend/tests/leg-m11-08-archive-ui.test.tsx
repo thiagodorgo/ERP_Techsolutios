@@ -19,9 +19,7 @@ import {
   type LegacyArchiveSummary,
   type LegacyArchiveSummaryData,
 } from "../src/modules/legacy-archive/legacy-archive.types";
-import { LegacyArchiveViewA } from "../src/modules/legacy-archive/pages/views/LegacyArchiveViewA";
 import { LegacyArchiveViewB } from "../src/modules/legacy-archive/pages/views/LegacyArchiveViewB";
-import { LegacyArchiveViewC } from "../src/modules/legacy-archive/pages/views/LegacyArchiveViewC";
 import { MigrationSafetyNote, toggleFilter } from "../src/modules/legacy-archive/pages/views/legacy-archive.shared";
 import {
   availableArchiveScreens,
@@ -179,6 +177,13 @@ test("T-T17 concessão individual abre a rota do acervo e ausência de chaves ne
   assert.match(route[1], /<LegacyArchiveRouteGuard>\s*<LegacyArchivePage \/>\s*<\/LegacyArchiveRouteGuard>/, "a rota usa a guarda das duas entradas");
 });
 
+test("M02-15d o cabeçalho do acervo oferece a conferência por código só com as duas chaves", async () => {
+  const both = await renderAppAt("/legacy-archive", ["legacy_archive:read", "legacy_archive:read_yard"]);
+  assert.match(both, /Conferir arquivos antigos/);
+  const yardOnly = await renderAppAt("/legacy-archive", ["legacy_archive:read_yard"]);
+  assert.doesNotMatch(yardOnly, /Conferir arquivos antigos/);
+});
+
 // =============================== Tela: modelo puro e as 3 aparências (SSR) ===============================
 
 const REMOVED = "credencial removida"; // o que o servidor põe no lugar de toda credencial (LEGACY_CREDENTIAL_REMOVED)
@@ -304,7 +309,7 @@ function model(input: ModelInput = {}): LegacyArchiveViewModel {
   };
 }
 
-const VIEWS = { A: LegacyArchiveViewA, B: LegacyArchiveViewB, C: LegacyArchiveViewC } as const;
+const VIEWS = { B: LegacyArchiveViewB } as const;
 
 function renderView(letter: keyof typeof VIEWS, input: ModelInput = {}): string {
   const View = VIEWS[letter];
@@ -324,7 +329,7 @@ test("T-T1 indicadores mostram o número do servidor", () => {
   assert.deepEqual(people.kpis.map((kpi) => kpi.value), [214, 61, 139, 9, 18], "indicadores = resumo do servidor");
   assert.deepEqual(people.tabs.map((tab) => tab.count), [214, 18], "abas = resumo do servidor");
   assert.equal(people.records.length, 3);
-  for (const letter of ["A", "B"] as const) {
+  for (const letter of ["B"] as const) {
     const html = renderView(letter);
     for (const value of [214, 61, 139, 9, 18]) assert.match(html, new RegExp(`pat-kpi__value">${value}<`), `${letter}: indicador ${value}`);
     assert.doesNotMatch(html, /pat-kpi__value">3</, `${letter}: nenhum indicador conta as linhas carregadas`);
@@ -337,7 +342,7 @@ test("T-T3 sem a chave de pessoas a aba some, 403 vira acesso não permitido e 4
   assert.equal(legacySummaryFailureSource(new ApiError(403, "x")), "forbidden");
   assert.equal(legacySummaryFailureSource(new ApiError(404, "x")), "fallback");
   assert.equal(legacySummaryFailureSource(new Error("rede")), "fallback");
-  for (const letter of ["A", "B", "C"] as const) {
+  for (const letter of ["B"] as const) {
     const forbidden = renderView(letter, { list: { records: [], source: "forbidden", total: null } });
     assert.match(forbidden, /Acesso não permitido/, `${letter}: 403 vira acesso não permitido`);
     assert.equal(rowsOf(forbidden).length, 0, `${letter}: sem linhas no 403`);
@@ -351,7 +356,7 @@ test("T-T3 sem a chave de pessoas a aba some, 403 vira acesso não permitido e 4
 });
 
 test("T-T4 estados do §7 nas 3 aparências", () => {
-  for (const letter of ["A", "B", "C"] as const) {
+  for (const letter of ["B"] as const) {
     const loading = renderView(letter, { loading: true, list: { records: [], source: "mock", total: null } });
     assert.match(loading, /aria-busy="true"/, `${letter}: esqueleto com aria-busy`);
     assert.match(loading, /Carregando o acervo/);
@@ -371,7 +376,7 @@ test("T-T4 estados do §7 nas 3 aparências", () => {
 });
 
 test("T-T5 linha de uma altura abre um detalhe por vez", () => {
-  for (const letter of ["A", "B", "C"] as const) {
+  for (const letter of ["B"] as const) {
     const html = renderView(letter, { expandedId: "u02" });
     const rows = rowsOf(html);
     assert.equal(rows.length, 3, `${letter}: 3 linhas`);
@@ -391,7 +396,7 @@ test("T-T6 nada de tabela, formato nem credencial na tela", () => {
   const detail = renderToStaticMarkup(<LegacyPeopleDetail record={RECORDS[0]} usersRead />);
   assert.equal(count(detail, "Removida na migração"), 3, "as 3 credenciais com o cadeado");
   assert.match(detail, /cadastro de usuários do sistema velho/);
-  for (const html of [detail, renderView("A", { expandedId: "u01" }), renderView("B", { expandedId: "u01" }), renderView("C", { expandedId: "u01" })]) {
+  for (const html of [detail, renderView("B", { expandedId: "u01" })]) {
     for (const forbidden of ["usuarios@1", ">usuarios<", "Tabela antiga", "Versão do formato", "us_nome", REMOVED]) {
       assert.equal(html.includes(forbidden), false, `a tela não mostra ${forbidden}`);
     }
@@ -400,7 +405,7 @@ test("T-T6 nada de tabela, formato nem credencial na tela", () => {
 
 test("T-T7 indicador filtra e o chip sai com um clique", () => {
   const filtered = { filter: kpiFilter("ativos"), list: { total: 61 } } as const;
-  const html = renderView("A", filtered);
+  const html = renderView("B", filtered);
   assert.match(html, /Filtro: Ativos no sistema velho/);
   assert.match(html, /61 de 214 usuários/, "o chip usa o meta.total (61), nunca as linhas carregadas (3)");
   assert.match(html, /aria-label="Limpar filtro"/);
@@ -413,9 +418,9 @@ test("T-T7 indicador filtra e o chip sai com um clique", () => {
 
 test("T-T8 painel analítico da B", () => {
   const html = renderView("B");
-  for (const group of BY_PROFILE.slice(0, 5)) assert.match(html, new RegExp(`${group.name}: ${group.users} usuários — filtrar a lista`));
-  assert.match(html, /Outros 2 perfis/);
-  assert.match(html, /aparos-barra__n">31</, "o resto da mesma resposta: 16 + 15");
+  for (const group of BY_PROFILE.slice(0, 8)) assert.match(html, new RegExp(`${group.name}: ${group.users} usuários — filtrar a lista`));
+  assert.doesNotMatch(html, /Outros \d+ perfis/, "até 8 perfis, sem resto");
+  assert.match(html, /Ver os 18 perfis/);
   assert.match(html, /Ativo: 61 usuários — filtrar a lista/, "rosca = bySituation");
   assert.match(html, />214</, "total no centro da rosca");
   let received: PeopleListFilter | null = null;
@@ -431,17 +436,16 @@ test("T-T8 painel analítico da B", () => {
   assert.doesNotMatch(noMonths, /Acesso ao sistema velho/);
 });
 
-test("T-T9 mesa da C", () => {
+test("T-T9 segurança da migração e destino", () => {
   const note = renderToStaticMarkup(<MigrationSafetyNote />);
   assert.match(note, /role="note"/);
   assert.match(note, /aria-label="Segurança da migração"/);
   assert.equal(count(note, '<p class="acervo-seguranca__l"'), 4, "4 frases");
   assert.doesNotMatch(note.replace(/<[^>]+>/g, ""), /\d/, "sem número");
   assert.doesNotMatch(note, /<button/, "sem botão");
-  const html = renderView("C");
+  const html = renderView("B");
   assert.match(html, /Segurança da migração/);
   assert.match(html, /Operador de pátio: 68 usuários — filtrar a lista/, "perfis antigos com as contagens do resumo");
-  assert.match(html, /Ver os 18 perfis/);
   // (b) os 4 blocos (somas da MESMA resposta) e a coluna de destino.
   assert.match(html, /Aguardam convite no ERP: 38 — filtrar a lista/);
   assert.match(html, /Precisam de revisão: 18 — filtrar a lista/);
@@ -449,7 +453,7 @@ test("T-T9 mesa da C", () => {
   assert.match(html, /Ficam só no acervo: 150 — filtrar a lista/);
   assert.match(html, /DESTINO NO ERP/);
   // (c) sem people.destination no resumo, nada de blocos nem coluna, mesmo com users.read.
-  const without = renderView("C", { summaryData: { summary: summary({ destination: false }), source: "api", stale: false } });
+  const without = renderView("B", { summaryData: { summary: summary({ destination: false }), source: "api", stale: false } });
   assert.doesNotMatch(without, /DESTINO NO ERP/);
   assert.doesNotMatch(without, /Aguardam convite no ERP/);
 });
@@ -503,7 +507,7 @@ test("T-T15 sem F08 as fontes financeiras ficam ocultas mesmo com leitura financ
   }
   assert.deepEqual([...LEGACY_SCREEN_SOURCES.people], ["perfil", "usuarios", "pessoas"], "a constante segue com as 3");
   assert.ok(LEGACY_FINANCIAL_SOURCES.includes("pessoas"));
-  for (const letter of ["A", "B", "C"] as const) {
+  for (const letter of ["B"] as const) {
     const html = renderView(letter);
     assert.doesNotMatch(html, /Pessoas e empresas/, `${letter}: sem a aba de pessoas e empresas`);
   }

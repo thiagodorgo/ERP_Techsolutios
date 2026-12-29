@@ -15,7 +15,7 @@ import { OnlinePaymentPanel } from "../../payments/OnlinePaymentPanel";
 import { formatMoney } from "../../charges/charges.adapter";
 import type { ChargeStatementView } from "../../charges/charges.types";
 import { ConferenciaPeriodoAviso } from "../../legacy-billing/ConferenciaPeriodoAba";
-import { activeRestrictions } from "../../processes/components/aparencias/ProcessoDossieViewA";
+import { activeRestrictions } from "../../processes/components/aparencias/processoDossie.shared";
 import { formatDateTime } from "../../processes/processes.adapter";
 import type { ProcessAuctionLink, ProcessDetail } from "../../processes/processes.types";
 import { CARRIER_DENIAL_MESSAGES, dailyUnpostableMessage, deriveReleaseGate, isCarrierDenial, isLegacyBilledPeriodOpen, normalizeCarrierPlate, releaseAuctionNotice, releaseStaleMessage, resolveReleaseStage, SERVER_BUSY_REASON, settlementReversalPlace } from "../release.adapter";
