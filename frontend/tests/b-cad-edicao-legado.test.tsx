@@ -24,6 +24,7 @@ const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
+const { PermissionProvider } = await import("../src/providers/PermissionProvider");
 const { SupplierFormModal } = await import("../src/modules/registry/suppliers/components/SupplierFormModal");
 const { ReboqueFormModal } = await import("../src/modules/fleet/reboques/components/ReboqueFormModal");
 
@@ -39,7 +40,9 @@ async function mount(element: React.ReactElement) {
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(container as unknown as Element);
   await act(async () => {
-    root.render(React.createElement(AuthProvider, null, React.createElement(TenantProvider, null, element)));
+    root.render(
+      <AuthProvider><TenantProvider><PermissionProvider>{element}</PermissionProvider></TenantProvider></AuthProvider>,
+    );
   });
   await settle();
   return {
