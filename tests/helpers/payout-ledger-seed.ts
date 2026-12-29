@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../src/database/rls.js";
+import { seedPaymentProviderConnection } from "./referenced-payment-intent-seed.js";
 
 interface Organization {
   tenantId: string;
@@ -23,9 +24,10 @@ export async function seedLedgerCharge(
     entered_at: start, regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 5, regime_notice_edict_day: 10, regime_auction_eligible_day: 60,
     regime_auction_edict_business_days: 15, regime_daily_model: "ROLLING_24H", regime_daily_cap: "SIX_MONTHS", regime_release_requirements: [],
   } });
+  const connectionId = await seedPaymentProviderConnection(admin, org.tenantId, "asaas");
   const intent = await admin.impoundPaymentIntent.create({ data: {
     tenant_id: org.tenantId, process_id: process.id, amount: "100.00", methods: ["pix"], status: "pending", created_at: businessAt, payer_name: "Pagador sintético",
-    payer_document: "00000000000", provider: "asaas", payment_connection_id: randomUUID(), expires_at: new Date("2030-01-01T00:00:00Z"), settled_charge_ids: [],
+    payer_document: "00000000000", provider: "asaas", payment_connection_id: connectionId, expires_at: new Date("2030-01-01T00:00:00Z"), settled_charge_ids: [],
   } });
   const chargeId = randomUUID();
   const key = { tenant_id: org.tenantId, charge_id: chargeId, intent_id: intent.id, process_id: process.id };
