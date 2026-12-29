@@ -56,7 +56,7 @@ test("T-W06 estados da aba Mapa (carregando, erro → linha reta com aviso, sem 
     geometry: [[-45, -22], [-46, -23], [-47, -24]], toll: { amount: 15, currency: "BRL" },
   } }));
   assert.match(text(host), /9 min — tempo estimado para carro, com trânsito/);
-  assert.match(text(host), /Pedágio estimado · 15 BRL/);
+  assert.match(text(host), /Pedágio estimado · R\$ 15,00/);
   await render("hidden", []);
   assert.match(text(host), /não tem permissão/);
   assert.equal(fetchStub.mock.callCount(), 4);

@@ -33,6 +33,21 @@ export function formatAllocationRoute(distanceKm: number | null, route?: Operati
   return route?.reason ? `${straight} — linha reta (rota indisponível)` : straight;
 }
 
+/**
+ * P-MAPA-PEDAGIO-BRL — o pedágio estimado vem da AWS como `{ amount, currency }` e é exibido com
+ * moeda local ("R$ 12,40"), nunca "12,4 BRL". `currency` é sempre um código ISO de 3 letras (o
+ * servidor recusa o resto em `readTollTotal`); o fallback protege a tela sem quebrar.
+ */
+export function formatToll(amount: number, currency: string): string {
+  try {
+    // ICU forma "R$ 12,40" com espaço não separável (U+00A0) entre símbolo e valor; os testes e a
+    // tela esperam o espaço comum para um texto previsível ("R$ 12,40" verbatim em T-W06/P-MAPA-PEDAGIO-BRL).
+    return new Intl.NumberFormat("pt-BR", { style: "currency", currency }).format(amount).replace(/\u00A0/g, " ");
+  } catch {
+    return `${amount.toLocaleString("pt-BR")} ${currency}`;
+  }
+}
+
 export type Coordinate = { readonly lat: number; readonly lng: number };
 
 // "Mais próximo" (distância asc) e "Maior índice de conclusão" (completionRate desc) são as duas

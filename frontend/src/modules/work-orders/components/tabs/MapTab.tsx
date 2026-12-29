@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { MapPin, Navigation, Route, TriangleAlert } from "lucide-react";
 
 import { getStaleLevel, type StaleLevel } from "../../../operations/map/map/mapMarkers";
+import { formatToll } from "../../../operations/map/allocation";
 import { listPoisFromApi } from "../../../registry/pois/pois.service";
 import type { PoiItem } from "../../../registry/pois/pois.types";
 import { MapRouteCanvas, type MapRouteMarker } from "../../map/MapRouteCanvas";
@@ -16,7 +17,7 @@ import { BackendRouteProvider, computeStraightLineRoute, createRouteProvider, ty
 import type { WorkOrderDetail, WorkOrdersApiContext } from "../../work-orders.types";
 
 // Ω3F-8b (J-MAPAS-5) — aba "Mapa" do Hub da OS. Marcadores + polyline RETA + distância HAVERSINE sobre a
-// base MapLibre+OpenFreeMap (custo US$ 0, sem chave, sem SKU pago). Partida SELECIONÁVEL: posição do
+// base MapLibre GL + Amazon Location (chave SÓ de mapa restrita ao domínio). Partida SELECIONÁVEL: posição do
 // técnico atribuído (real) / base (POI categoria base) / POI do registry. O número é rotulado com
 // HONESTIDADE ("distância aproximada em linha reta") — a rota rodoviária real é maior. Estados §7:
 // loading · vazio honesto (OS sem coordenada → CTA geocodificar, sem quebrar) · erro (tile server fora →
@@ -259,7 +260,7 @@ function WorkOrderMap({
             {route.status === "forbidden" ? <div role="status">Você não tem permissão para consultar a rota desta OS.</div> : null}
             <DistanceCard route={route} />
             {route.mode === "road" && route.toll ? (
-              <div>Pedágio estimado · {route.toll.amount.toLocaleString("pt-BR")} {route.toll.currency}</div>
+              <div>Pedágio estimado · {formatToll(route.toll.amount, route.toll.currency)}</div>
             ) : null}
 
             {/* Lista legível dos pontos (sem coordenada crua) */}
