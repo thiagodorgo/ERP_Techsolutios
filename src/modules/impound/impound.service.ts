@@ -716,9 +716,9 @@ export class ImpoundService {
       ...(scope.organizationWide
         ? {}
         : {
-            allowedBranchIds: includeQueueTotals ? [] : [...scope.branchIds],
+            allowedBranchIds: [...scope.branchIds],
             allowedYardIds: [...scope.yardIds],
-            allowedProfileIds: includeQueueTotals ? [] : [...scope.authorityIds],
+            allowedProfileIds: [...scope.authorityIds],
           }),
       plate: parsePlate(query.plate ?? query.vehicle_plate),
       search: parseSearch(query.search ?? query.q),
