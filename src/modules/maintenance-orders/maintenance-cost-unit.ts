@@ -20,7 +20,7 @@ type MaintenanceCostWork<T> = (
 export interface MaintenanceCostUnit {
   run<T>(
     actor: MaintenanceOrderActorContext,
-    orderId: string,
+    orderIds: readonly string[],
     work: MaintenanceCostWork<T>,
   ): Promise<T>;
 }
@@ -28,11 +28,13 @@ export interface MaintenanceCostUnit {
 export class PrismaMaintenanceCostUnit implements MaintenanceCostUnit {
   constructor(private readonly prisma: PrismaClient) {}
 
-  run<T>(actor: MaintenanceOrderActorContext, orderId: string, work: MaintenanceCostWork<T>): Promise<T> {
+  run<T>(actor: MaintenanceOrderActorContext, orderIds: readonly string[], work: MaintenanceCostWork<T>): Promise<T> {
     const { tenantId } = actor;
     return withTenantRls(this.prisma, actor.tenantId, async (tx) => {
       const { finance, scope } = await readFleetCostFinanceInTx(tx, this.prisma, actor);
-      await tx.$queryRaw`SELECT id FROM maintenance_orders WHERE tenant_id = ${tenantId}::uuid AND id = ${orderId}::uuid FOR NO KEY UPDATE`;
+      for (const orderId of [...orderIds].sort()) {
+        await tx.$queryRaw`SELECT id FROM maintenance_orders WHERE tenant_id = ${tenantId}::uuid AND id = ${orderId}::uuid FOR NO KEY UPDATE`;
+      }
       return work(new PrismaMaintenanceOrderRepository(tx), new PrismaMaintenanceOrderItemRepository(tx), finance, scope);
     });
   }

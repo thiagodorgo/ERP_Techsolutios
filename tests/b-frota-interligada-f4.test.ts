@@ -390,3 +390,37 @@ test("T-F7-MULTA — conferência em lote é atômica e o reenvio preserva os t�
     assert.equal(history[0]?.actor.userId, title.createdBy);
   }
 });
+
+test("T-F7-OFICINA — conferência usa serviço e peças compradas e preserva reenvio", async (t) => {
+  const { tenant, vehicle, titles, request } = await fixture(t);
+  const { getMemoryMaintenanceOrderRepositoryForTests, getMemoryMaintenanceOrderItemRepositoryForTests } =
+    await import("../src/modules/maintenance-orders/maintenance-order.service.js");
+  const repo = getMemoryMaintenanceOrderRepositoryForTests();
+  const first = await repo.create({
+    tenantId: tenant.id, vehicleId: vehicle.id, type: "corretiva", status: "concluida",
+    completedAt: new Date("2026-11-08T13:00:00Z"), cost: 999, description: "Ordem de oficina", supplier: "Oficina",
+  });
+  const second = await repo.create({
+    tenantId: tenant.id, vehicleId: vehicle.id, type: "preventiva", status: "concluida",
+    completedAt: new Date("2026-11-08T13:00:00Z"), cost: 33, description: "Custo informado", supplier: "Oficina",
+  });
+  for (const [itemType, unitValue] of [["service", 101.25], ["product", 27.40], ["stock", 12.35]] as const) {
+    await getMemoryMaintenanceOrderItemRepositoryForTests().create({
+      tenantId: tenant.id, maintenanceOrderId: first.id, itemType, unitValue, quantity: 1, description: itemType,
+    });
+  }
+
+  const path = "/maintenance-orders/payable-review";
+  const inventory = await request(path);
+  assert.equal(inventory.status, 200, JSON.stringify(inventory.body));
+  const items = inventory.body.items as Array<{ id: string; amountCents: number }>;
+  assert.deepEqual(new Map(items.map(({ id, amountCents }) => [id, amountCents])), new Map([[first.id, 12865], [second.id, 3300]]));
+  const accepted = await request(path, "POST", { items });
+  assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+  const replay = await request(path, "POST", { items });
+  assert.equal(replay.status, 200, JSON.stringify(replay.body));
+  assert.deepEqual(replay.body.data, accepted.body.data);
+  const title = await titles.findActiveBySource(tenant.id, "maintenance_order", first.id, "payable");
+  assert.equal(title?.amount, 128.65);
+  assert.equal((await titles.list({ tenantId: tenant.id, includeDeleted: true, limit: 10, offset: 0 })).total, 2);
+});

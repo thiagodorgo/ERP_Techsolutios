@@ -2,6 +2,10 @@ import { createHash, randomUUID } from "node:crypto";
 
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { assertFleetSourceTitleAccess, reconcileFleetCostInUnit } from "../fleet-finance/fleet-cost-link.js";
+import {
+  confirmReviewedPayable, fleetPayableSnapshot, hasFleetPayableHistory, parseFleetPayableSelection, requireFleetPayableReview,
+} from "../fleet-finance/fleet-payable-review.js";
+import type { FleetCost } from "../fleet-finance/fleet-cost.types.js";
 import type { FinancialUowContext } from "../financial-uow/financial-uow.js";
 import type { MaintenanceCostUnit } from "./maintenance-cost-unit.js";
 import { env } from "../../config/env.js";
@@ -223,6 +227,67 @@ export class MaintenanceOrderService {
     return result;
   }
 
+  async listPayableReview(actor: MaintenanceOrderActorContext, query: RawRecord) {
+    return this.runPayableReview(actor, [], async (orders, orderItems, finance) => {
+      const page = await orders.list({
+        tenantId: actor.tenantId, status: "concluida", isActive: true,
+        limit: parseLimit(query.limit), offset: parseOffset(query.offset),
+      });
+      const lines = await orderItems.listByOrderIds(actor.tenantId, page.items.map(({ id }) => id));
+      const items = [];
+      for (const order of page.items) {
+        const cost = maintenancePayableCost(order, lines.filter(({ maintenanceOrderId }) => maintenanceOrderId === order.id), true);
+        if (isReviewableMaintenanceCost(cost) && !(await hasFleetPayableHistory(finance, actor.tenantId, cost.sourceType, order.id))) {
+          items.push(fleetPayableSnapshot(cost));
+        }
+      }
+      const nextOffset = page.offset + page.items.length;
+      return { items, nextOffset: nextOffset < page.total ? nextOffset : null };
+    });
+  }
+
+  async confirmPayableReview(actor: MaintenanceOrderActorContext, body: RawRecord) {
+    const items = parseFleetPayableSelection(body.items, "maintenance_order");
+    return this.runPayableReview(actor, items.map(({ id }) => id), async (orders, orderItems, finance) => {
+      const results = [];
+      for (const reviewed of items) {
+        const order = await this.getEntity(actor, reviewed.id, orders);
+        const lines = await orderItems.listByOrder(actor.tenantId, order.id);
+        const cost = maintenancePayableCost(order, lines, true);
+        results.push(await confirmReviewedPayable(finance, actor, isReviewableMaintenanceCost(cost) ? cost : undefined, reviewed));
+      }
+      return results;
+    });
+  }
+
+  async assertManualPayableAlreadyLinked(actor: MaintenanceOrderActorContext, orderId: string): Promise<void> {
+    const unit = this.references.costUnit;
+    if (!unit) return;
+    await unit.run(actor, [orderId], async (orders, _items, finance) => {
+      const order = await this.getEntity(actor, orderId, orders);
+      if (finance && order.status === "concluida" && !(await hasFleetPayableHistory(finance, actor.tenantId, "maintenance_order", orderId))) {
+        throw new MaintenanceOrderError(409, "MAINTENANCE_ORDER_CONFLICT", "maintenance_review_required", "Confira e selecione a manutenção no inventário antes de lançar a primeira conta.");
+      }
+    });
+  }
+
+  private runPayableReview<T>(
+    actor: MaintenanceOrderActorContext,
+    ids: readonly string[],
+    work: (orders: MaintenanceOrderRepository, items: MaintenanceOrderItemRepository, finance: FinancialUowContext) => Promise<T>,
+  ): Promise<T> {
+    const unit = this.references.costUnit;
+    if (!unit) throw new MaintenanceOrderError(403, "MAINTENANCE_ORDER_FORBIDDEN", "module_not_enabled", "Financeiro não habilitado.");
+    const run = () => unit.run(actor, ids, (orders, items, finance, scope) =>
+      work(orders, items, requireFleetPayableReview(finance, scope)));
+    if (this.references.itemUnit) return run();
+
+    // Na memória, a trava da ordem precede o mutex financeiro, como em update().
+    return [...ids].sort().reduceRight(
+      (next, id) => () => withMemoryMaintenanceOrderLock(actor.tenantId, id, next), run,
+    )();
+  }
+
   async create(actor: MaintenanceOrderActorContext, body: RawRecord): Promise<MaintenanceOrder> {
     const vehicleId = parseRequiredUuid(body.vehicle_id ?? body.vehicleId, "vehicleId");
     await this.assertVehicleReference(actor, vehicleId);
@@ -417,23 +482,15 @@ export class MaintenanceOrderService {
           (nextStatus !== undefined || input.isActive !== undefined || cost !== undefined ||
            completedAt !== undefined || input.supplier !== undefined || input.supplierId !== undefined)) {
         const lines = await items.listByOrder(actor.tenantId, saved.id);
-        const amount = lines.length === 0 ? saved.cost ?? 0
-          : computeTotals(lines.filter((line) => line.itemType !== "stock")).total;
-        const incurredAt = saved.completedAt ?? saved.createdAt;
+        const cost = maintenancePayableCost(saved, lines, locked.status === "concluida");
         await reconcileFleetCostInUnit(finance, actor, {
-          sourceType: "maintenance_order", sourceId: saved.id,
-          active: saved.isActive, eligible: saved.status === "concluida" && saved.completedAt !== undefined,
-          legacy: locked.status === "concluida",
-          recreateAfterReactivation: !locked.isActive && saved.isActive,
-          amount, partyId: saved.supplierId, partyName: saved.supplier ?? "Oficina não informada",
-          incurredAt, dueDate: incurredAt,
-          description: "Manutenção da frota",
+          ...cost, recreateAfterReactivation: !locked.isActive && saved.isActive,
         }, (title) => assertFleetSourceTitleAccess(title, scope, actor.userId, locked.createdBy));
       }
       return saved;
     };
     const saveOrder = () => this.references.costUnit
-      ? this.references.costUnit.run(actor, orderId, save)
+      ? this.references.costUnit.run(actor, [orderId], save)
       : save(this.repository, this.itemRepository);
     const updated = await (this.references.itemUnit
       ? saveOrder()
@@ -727,8 +784,8 @@ export class MaintenanceOrderService {
     });
   }
 
-  private async getEntity(actor: MaintenanceOrderActorContext, maintenanceOrderId: string): Promise<MaintenanceOrder> {
-    const order = await this.repository.findById(actor.tenantId, parseRequiredUuid(maintenanceOrderId, "maintenanceOrderId"));
+  private async getEntity(actor: MaintenanceOrderActorContext, maintenanceOrderId: string, repo = this.repository): Promise<MaintenanceOrder> {
+    const order = await repo.findById(actor.tenantId, parseRequiredUuid(maintenanceOrderId, "maintenanceOrderId"));
 
     if (!order) {
       throw new MaintenanceOrderError(404, "MAINTENANCE_ORDER_NOT_FOUND", "not_found", "Maintenance order was not found.");
@@ -899,6 +956,21 @@ export function computeTotals(items: readonly MaintenanceOrderItem[]): Maintenan
   };
 }
 
+function maintenancePayableCost(order: MaintenanceOrder, lines: readonly MaintenanceOrderItem[], legacy: boolean): FleetCost {
+  const amount = lines.length === 0 ? order.cost ?? 0 : computeTotals(lines.filter((line) => line.itemType !== "stock")).total;
+  const incurredAt = order.completedAt ?? order.createdAt;
+  return {
+    sourceType: "maintenance_order", sourceId: order.id, legacy,
+    active: order.isActive, eligible: order.status === "concluida" && order.completedAt !== undefined,
+    amount, partyId: order.supplierId, partyName: order.supplier ?? "Oficina não informada",
+    incurredAt, dueDate: incurredAt, description: "Manutenção da frota",
+  };
+}
+
+function isReviewableMaintenanceCost(cost: FleetCost): boolean {
+  return cost.active && cost.eligible && cost.amount > 0;
+}
+
 const memoryOrderWrites = new Map<string, Promise<void>>();
 
 async function withMemoryMaintenanceOrderLock<T>(tenantId: string, orderId: string, work: () => Promise<T>): Promise<T> {
@@ -924,18 +996,18 @@ let defaultServicePromise: Promise<MaintenanceOrderService> | undefined;
 export function createMemoryMaintenanceOrderService(): MaintenanceOrderService {
   const references = createDefaultReferenceResolvers();
   const costUnit: MaintenanceCostUnit = {
-    async run(actor, orderId, work) {
+    async run(actor, orderIds, work) {
       const modules = await references.enabledModulesForTenant?.(actor);
       if (!modules?.includes("finance")) return work(memoryRepository, memoryItemRepository);
 
       const { createDefaultFinancialUnitOfWork } = await import("../financial-uow/index.js");
       const unit = await createDefaultFinancialUnitOfWork();
       return unit.run(actor.tenantId, async (finance) => {
-        const before = await memoryRepository.findById(actor.tenantId, orderId);
+        const before = await Promise.all(orderIds.map((id) => memoryRepository.findById(actor.tenantId, id)));
         try {
           return await work(memoryRepository, memoryItemRepository, finance);
         } catch (error) {
-          if (before) memoryRepository.restoreForCostUnit(before);
+          for (const order of before) if (order) memoryRepository.restoreForCostUnit(order);
           throw error;
         }
       });

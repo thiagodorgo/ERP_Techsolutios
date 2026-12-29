@@ -14,7 +14,7 @@ import { sweepTenant } from "./helpers/sweep-tenant.js";
 const databaseUrl = process.env.DATABASE_URL;
 const FROTA = [
   "maintenance_orders:create", "maintenance_orders:read", "maintenance_orders:update", "screen:fleet.maintenance",
-  "fines:create", "fines:read", "fines:update", "screen:fleet.fines",
+  "fines:create", "fines:read", "fines:update", "screen:fleet.fines", "financial_titles:create",
 ] as const;
 type Actor = { userId: string; token: string };
 
@@ -233,6 +233,32 @@ if (!databaseUrl) {
     assert.deepEqual(replay.data, first.data);
     assert.equal(await admin.financialTitle.count({ where: scope }), 2);
     assert.equal(await admin.financialTitleChange.count({ where: { ...scope, kind: "launched", actor_user_id: author.userId } }), 2);
+  });
+
+  test("T-F7-OFICINA-db — custo do estoque fica fora do título confirmado", async () => {
+    const { tenantId, vehicle, author } = await seedTenant();
+    const order = await admin.maintenanceOrder.create({
+      data: {
+        tenant_id: tenantId, vehicle_id: vehicle.id, type: "corretiva", status: "concluida",
+        completed_at: new Date("2026-11-08T13:00:00Z"), cost: 900, supplier: "Oficina",
+        description: "Conserto antigo", created_by: author.userId,
+      },
+    });
+    for (const [item_type, unit_value] of [["service", 101.25], ["product", 27.40], ["stock", 12.35]] as const) {
+      await admin.maintenanceOrderItem.create({
+        data: { tenant_id: tenantId, maintenance_order_id: order.id, item_type, unit_value, quantity: 1, description: item_type },
+      });
+    }
+    const path = "/maintenance-orders/payable-review";
+    const { items } = await json(200, call(author, path));
+    assert.equal(items.length, 1);
+    assert.equal(items[0].amountCents, 12865);
+    const first = await json(200, call(author, path, "POST", { items }));
+    const replay = await json(200, call(author, path, "POST", { items }));
+    assert.deepEqual(replay.data, first.data);
+    const titles = await admin.financialTitle.findMany({ where: { tenant_id: tenantId, source_type: "maintenance_order", source_id: order.id } });
+    assert.deepEqual(titles.map((title) => title.amount.toFixed(2)), ["128.65"]);
+    assert.equal(await admin.financialTitleChange.count({ where: { tenant_id: tenantId, kind: "launched" } }), 1);
   });
 
   test("T-F4-MULTA-db — conta do órgão e recuperação separada, com rollback após tentativa de lançar a conta", async () => {
