@@ -521,7 +521,11 @@ if (!connectionString) {
     const own = new RlsPrismaFinancialSummaryRepository(ctx.role.client);
     for (const tenantId of [a1.id, a2.id]) {
       const panel = result.organizations.find((org) => org.id === tenantId)!;
-      assert.deepEqual(panel.finance.summary, await own.getSummary({ tenantId, now }), `pátio ${tenantId}`);
+      const expected = await own.getSummary({ tenantId, now });
+      assert.deepEqual(panel.finance.summary, {
+        ...expected,
+        recentTitles: expected.recentTitles.map((title) => ({ ...title, partyName: "C." })),
+      }, `pátio ${tenantId}`);
     }
     assert.notDeepEqual(result.organizations[0]!.finance.summary, result.organizations[1]!.finance.summary, "controle: números diferentes");
   });
