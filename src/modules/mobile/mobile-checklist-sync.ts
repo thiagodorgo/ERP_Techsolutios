@@ -473,10 +473,6 @@ async function handleRunCreate(
 // cliente manda "por via das dúvidas" viraria autoridade silenciosa sobre dado de outra organização (§2.1).
 const YARD_RUN_CREATE_PAYLOAD_KEYS: readonly string[] = ["processId", "process_id", "phase"];
 
-// A SAÍDA (`custody_exit`) segue no contrato que o B-LEG-M02-01 entregou, para o B-LEG-M02-04: gate de
-// liberação e comparação entrada × saída não são antecipados nesta fatia (§0 do plano).
-const YARD_RUN_CREATE_PHASE = "entry";
-
 async function handleYardRunCreate(
   yard: ImpoundChecklistLinkService,
   service: ChecklistService,
@@ -500,12 +496,12 @@ async function handleYardRunCreate(
   );
   const phase = parseRequiredString(action.payload.phase, "phase");
 
-  if (phase !== YARD_RUN_CREATE_PHASE) {
+  if (phase !== "entry" && phase !== "exit") {
     throw routeError(
       422,
       "YARD_CHECKLIST_PHASE_NOT_AVAILABLE",
       "yard_checklist_phase_not_available",
-      "Somente a vistoria de entrada é criada pelo app nesta etapa.",
+      "Informe a fase de entrada ou saída da vistoria de pátio.",
     );
   }
 

@@ -2,7 +2,7 @@ import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
-import test from "node:test";
+import test, { after, before, type TestContext } from "node:test";
 
 import type { PrismaClient } from "@prisma/client";
 
@@ -111,7 +111,11 @@ async function seedCompletedExit(db: PrismaClient) {
   return { tenantId, actor, processId: process.id, releaseId: release.id, partyId: party.id, runId: run.id, spotId: spot.id };
 }
 
-test("T-22 corrigir só o telefone preserva a assinatura e a ciência no consume", async (t) => {
+const globals = globalThis as { prisma?: PrismaClient };
+let admin: PrismaClient;
+let runtimeRole: EphemeralRole;
+
+before(async () => {
   const url = process.env.DATABASE_URL;
   assert.ok(url, "Defina DATABASE_URL para o PostgreSQL descartável.");
   process.env.NODE_ENV = "test";
@@ -121,29 +125,33 @@ test("T-22 corrigir só o telefone preserva a assinatura e a ciência no consume
 
   const { createPrismaClient } = await import("../src/database/pg-connection.js");
   const adminUrl = process.env.ADMIN_DATABASE_URL ?? url;
-  const admin = createPrismaClient(adminUrl);
-  const globals = globalThis as { prisma?: PrismaClient };
+  admin = createPrismaClient(adminUrl);
+  runtimeRole = await createEphemeralRole(admin, adminUrl, createPrismaClient);
+  // O módulo Prisma guarda o primeiro cliente importado durante todos os testes deste arquivo.
+  globals.prisma = runtimeRole.client;
+});
+
+after(async () => {
+  try {
+    await runtimeRole?.drop();
+  } finally {
+    delete globals.prisma;
+    await admin?.$disconnect();
+  }
+});
+
+async function startExitFixture(t: TestContext) {
   let authorizationOwner: { tenant_id: string; user_id: string } | undefined;
-  let runtimeRole: EphemeralRole | undefined;
   let server: Server | undefined;
   t.after(async () => {
     try {
       if (server) await closeServer(server);
     } finally {
-      delete globals.prisma;
-      try {
-        await runtimeRole?.drop();
-      } finally {
-        try {
-          if (authorizationOwner) {
-            await admin.$transaction([
-              admin.userPermissionGrant.deleteMany({ where: authorizationOwner }),
-              admin.userRoleAssignment.deleteMany({ where: authorizationOwner }),
-            ]);
-          }
-        } finally {
-          await admin.$disconnect();
-        }
+      if (authorizationOwner) {
+        await admin.$transaction([
+          admin.userPermissionGrant.deleteMany({ where: authorizationOwner }),
+          admin.userRoleAssignment.deleteMany({ where: authorizationOwner }),
+        ]);
       }
     }
   });
@@ -170,9 +178,6 @@ test("T-22 corrigir só o telefone preserva a assinatura e a ciência no consume
     }),
   ]);
 
-  const role = await createEphemeralRole(admin, adminUrl, createPrismaClient);
-  runtimeRole = role;
-  globals.prisma = role.client;
   const [{ createApp }, { PrismaCoreSaasService }, { PrismaCoreSaasStore }, { signAccessToken }, { RlsPrismaReleaseRepository }] =
     await Promise.all([
       import("../src/app.js"),
@@ -181,7 +186,7 @@ test("T-22 corrigir só o telefone preserva a assinatura e a ciência no consume
       import("../src/modules/auth/services/jwt.service.js"),
       import("../src/modules/release/release-prisma.repository.js"),
     ]);
-  const core = new PrismaCoreSaasService(new PrismaCoreSaasStore(role.client), role.client);
+  const core = new PrismaCoreSaasService(new PrismaCoreSaasStore(runtimeRole.client), runtimeRole.client);
   server = createApp(core).listen(0, "127.0.0.1");
   const baseUrl = await getBaseUrl(server);
 
@@ -191,7 +196,7 @@ test("T-22 corrigir só o telefone preserva a assinatura e a ciência no consume
   const path = `/api/v1/impound-processes/${ctx.processId}/release`;
   const request = (suffix: string, body?: Record<string, unknown>) =>
     requestJson(baseUrl, path + suffix, { method: body ? "POST" : "GET", headers: { authorization: `Bearer ${token}` }, body });
-  const repo = new RlsPrismaReleaseRepository(role.client);
+  const repo = new RlsPrismaReleaseRepository(runtimeRole.client);
   const readRecipientVersion = () => repo.readRecipientVersion(ctx.tenantId, ctx.processId, ctx.releaseId);
   const countRecipientChanges = () => admin.custodyEvent.count({
     where: { tenant_id: ctx.tenantId, process_id: ctx.processId, type: "RELEASE_RECIPIENT_CHANGED" },
@@ -232,15 +237,7 @@ test("T-22 corrigir só o telefone preserva a assinatura e a ciência no consume
     readProof(),
   ]);
 
-  await t.test("T-17 consume recusa saída final sem ciência e preserva o estado", async () => {
-    const expectedVersion = await readReleaseVersion(false);
-    const beforeConsume = await snapshot();
-    const rejected = await request("/consume", { expected_version: expectedVersion });
-    assert.equal(rejected.status, 409, JSON.stringify(rejected.body));
-    assert.equal(rejected.body.error?.reason, "yard_exit_acknowledgement_pending");
-    assert.deepEqual(await snapshot(), beforeConsume);
-  });
-  await admin.checklistAcknowledgement.create({
+  const acknowledge = () => admin.checklistAcknowledgement.create({
     data: {
       tenant_id: ctx.tenantId,
       run_id: ctx.runId,
@@ -249,6 +246,53 @@ test("T-22 corrigir só o telefone preserva a assinatura e a ciência no consume
       metadata: { recipientPartyId: ctx.partyId, recipientVersion: 0 },
     },
   });
+
+  return {
+    admin, ctx, request, readRecipientVersion, countRecipientChanges,
+    readRecipient, readProof, readReleaseVersion, snapshot, acknowledge,
+  };
+}
+
+test("T-17/T-22 troca de nome pela rota invalida a prova anterior e o consume não grava", async (t) => {
+  const { request, readRecipient, readProof, readReleaseVersion, readRecipientVersion, snapshot, acknowledge } =
+    await startExitFixture(t);
+  await acknowledge();
+  const proofBeforeChange = await readProof();
+  const versionBeforeChange = await readRecipientVersion();
+  const changed = await request("/recipient", {
+    expected_version: await readReleaseVersion(),
+    recipient_name: "Outro retirante",
+  });
+  assert.equal(changed.status, 200, JSON.stringify(changed.body));
+  const recipient = await readRecipient();
+  assert.equal(recipient.recipient_name, "Outro retirante");
+  assert.equal(recipient.recipient_party_id, null);
+  assert.ok(await readRecipientVersion() > versionBeforeChange);
+  assert.deepEqual(await readProof(), proofBeforeChange);
+
+  const expectedVersion = await readReleaseVersion(false);
+  const beforeConsume = await snapshot();
+  const rejected = await request("/consume", { expected_version: expectedVersion });
+  assert.equal(rejected.status, 409, JSON.stringify(rejected.body));
+  assert.equal(rejected.body.error?.reason, "yard_exit_signature_recipient_changed");
+  assert.deepEqual(await snapshot(), beforeConsume);
+});
+
+test("T-22 corrigir só o telefone preserva a assinatura e a ciência no consume", async (t) => {
+  const {
+    admin, ctx, request, readRecipientVersion, countRecipientChanges,
+    readRecipient, readProof, readReleaseVersion, snapshot, acknowledge,
+  } = await startExitFixture(t);
+
+  await t.test("T-17 consume recusa saída final sem ciência e preserva o estado", async () => {
+    const expectedVersion = await readReleaseVersion(false);
+    const beforeConsume = await snapshot();
+    const rejected = await request("/consume", { expected_version: expectedVersion });
+    assert.equal(rejected.status, 409, JSON.stringify(rejected.body));
+    assert.equal(rejected.body.error?.reason, "yard_exit_acknowledgement_pending");
+    assert.deepEqual(await snapshot(), beforeConsume);
+  });
+  await acknowledge();
 
   const before = await readRecipient();
   assert.equal(before.recipient_party_id, ctx.partyId);
@@ -260,8 +304,6 @@ test("T-22 corrigir só o telefone preserva a assinatura e a ciência no consume
   const proof = await readProof();
   assert.equal(proof.signature.length, 1);
   assert.equal(proof.acknowledgement.length, 1);
-
-
   await t.test("T-17 consume recusa vistoria anterior à liberação sem deixar efeito", async () => {
     const where = { tenant_id_id: { tenant_id: ctx.tenantId, id: ctx.runId } };
     const run = await admin.checklistRun.findUniqueOrThrow({ where, select: { started_at: true } });
@@ -293,4 +335,50 @@ test("T-22 corrigir só o telefone preserva a assinatura e a ciência no consume
   assert.equal((consumed.body.data as { status: string }).status, "COMPLETED");
   const released = await admin.impoundProcess.findUniqueOrThrow({ where: { id: ctx.processId }, select: { status: true } });
   assert.equal(released.status, "RELEASED");
+});
+
+test("T-22 voltar ao primeiro retirante pela rota não recupera a prova antiga", async (t) => {
+  const {
+    admin, ctx, request, readRecipient, readRecipientVersion, countRecipientChanges,
+    readProof, readReleaseVersion, snapshot, acknowledge,
+  } = await startExitFixture(t);
+  await acknowledge();
+  const originalProof = await readProof();
+  const secondRecipient = await admin.party.create({
+    data: {
+      tenant_id: ctx.tenantId,
+      kind: "PERSON",
+      display_name: "Segundo retirante",
+      document_type: "NONE",
+      identity_confidence: "PROVISIONAL",
+    },
+  });
+
+  let version = await readRecipientVersion();
+  for (const [partyId, previouslySatisfied] of [[secondRecipient.id, true], [ctx.partyId, false]] as const) {
+    const changed = await request("/recipient", {
+      expected_version: await readReleaseVersion(previouslySatisfied),
+      recipient_party_id: partyId,
+      recipient_authorization: "Autorização sintética para a retirada",
+      recipient_phone: INITIAL_PHONE,
+      recipient_street: "Rua de teste",
+      recipient_number: "10",
+      recipient_city: "São Paulo",
+      recipient_state: "SP",
+    });
+    assert.equal(changed.status, 200, JSON.stringify(changed.body));
+    assert.equal((await readRecipient()).recipient_party_id, partyId);
+    const updatedVersion = await readRecipientVersion();
+    assert.ok(updatedVersion > version);
+    version = updatedVersion;
+  }
+  assert.equal(await countRecipientChanges(), 2);
+  assert.deepEqual(await readProof(), originalProof);
+
+  const expectedVersion = await readReleaseVersion(false);
+  const beforeConsume = await snapshot();
+  const rejected = await request("/consume", { expected_version: expectedVersion });
+  assert.equal(rejected.status, 409, JSON.stringify(rejected.body));
+  assert.equal(rejected.body.error?.reason, "yard_exit_signature_recipient_changed");
+  assert.deepEqual(await snapshot(), beforeConsume);
 });
