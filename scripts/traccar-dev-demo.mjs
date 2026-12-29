@@ -294,7 +294,7 @@ try {
       "try {",
       "  const service = await runtime.createCoreSaasService();",
       "  const suffix = Math.random().toString(16).slice(2, 10);",
-      "  const tenant = await service.createTenant({ name: 'Demo Traccar ' + suffix, modules: ['field_operations'] });",
+      "  const tenant = await service.createTenant({ name: 'Demo Traccar ' + suffix, modules: ['field_operations', 'vehicles', 'telemetry'] });",
       "  const tech = await service.createUser({ tenantId: tenant.id, name: 'Tecnico Demo Traccar', email: 'tecnico.trc.' + suffix + '@demo.invalid', roles: ['field_technician'], scopes: [{ scopeType: 'ORGANIZATION', resourceId: null }] });",
       "  const dispatcher = await service.createUser({ tenantId: tenant.id, name: 'Despacho Demo Traccar', email: 'despacho.trc.' + suffix + '@demo.invalid', roles: ['field_dispatcher'], scopes: [{ scopeType: 'ORGANIZATION', resourceId: null }] });",
       "  const pw = process.env.TRC_DEMO_PASSWORD;",
@@ -333,6 +333,7 @@ try {
     const yardId = randomUUID();
     const yardGroupId = randomUUID();
     const dispatchId = randomUUID();
+    const subscriptionId = randomUUID();
     psql(
       [
         `INSERT INTO branches (id, tenant_id, name, code, updated_at) VALUES ('${branchId}', '${seed.tenantId}', 'Filial demo Traccar', 'TRC-DEMO', now());`,
@@ -342,10 +343,16 @@ try {
         `INSERT INTO work_orders (id, tenant_id, code, title, vehicle_id, yard_id) VALUES ('${workOrderId}', '${seed.tenantId}', 'TRC-DEMO-01', 'OS demo Traccar', '${vehicleId}', '${yardId}');`,
         `INSERT INTO field_dispatches (id, tenant_id, work_order_id, operator_user_id, tow_vehicle_id, status) VALUES ('${dispatchId}', '${seed.tenantId}', '${workOrderId}', '${seed.techId}', '${vehicleId}', 'assigned');`,
         `INSERT INTO vehicle_tracking_bindings (tenant_id, vehicle_id, instance_key, external_device_key) VALUES ('${seed.tenantId}', '${vehicleId}', '${INSTANCE_KEY}', '${DEVICE_ID}');`,
+        // B-J5 (D-DONO-2212-CARRO-NO-MAPA-SO-COM-RASTREAMENTO): a viatura só aparece no mapa com Frota ligada E
+        // rastreamento contratado. A organização do demo nasce com os módulos acima e com este contrato vigente.
+        `INSERT INTO tenant_subscriptions (id, tenant_id, plan_id, valid_from) SELECT '${subscriptionId}', '${seed.tenantId}', id, now() - interval '1 hour' FROM subscription_plans WHERE code = 'starter';`,
+        `INSERT INTO tenant_subscription_addons (tenant_id, subscription_id, plan_id, valid_from) SELECT '${seed.tenantId}', '${subscriptionId}', id, now() - interval '1 hour' FROM subscription_plans WHERE code = 'tracking_basic';`,
       ].join(" "),
     );
     await sleep(1_100);
     psql(`UPDATE field_dispatches SET status = 'accepted', accepted_at = now() WHERE id = '${dispatchId}';`);
+    if (psql(`SELECT count(*)::text FROM tenant_subscription_addons WHERE tenant_id = '${seed.tenantId}';`) !== "1")
+      throw new Error("a organização do demo ficou sem o contrato de rastreamento");
     const check = psql(
       `SELECT (operator_assigned_at IS NOT NULL AND operator_assigned_at <= accepted_at)::text FROM field_dispatches WHERE id = '${dispatchId}';`,
     );
