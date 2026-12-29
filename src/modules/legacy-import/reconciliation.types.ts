@@ -26,6 +26,37 @@ export type M04ReconciliationMoneyEffect = {
   readonly cents: string;
 };
 
+export type M03ReconciliationMoneyFact = {
+  readonly obligationKey: string;
+  readonly settlementKey: string;
+  readonly currency: string;
+  readonly process: string;
+  readonly account: string;
+  readonly month: string;
+  readonly beneficiary: string;
+  readonly state: string;
+  readonly amounts: LegacyMoneyAmounts;
+};
+
+export type M03ReconciliationMoneySnapshot = {
+  readonly source: readonly M03ReconciliationMoneyFact[];
+  readonly target: readonly M03ReconciliationMoneyFact[];
+};
+
+type M03MoneyTotals = Record<LegacyReconciliationMoneyField, {
+  readonly sourceCents: string;
+  readonly targetCents: string;
+  readonly differenceCents: string;
+}>;
+
+export type M03ReconciliationMoneyReport = {
+  readonly currencies: readonly { readonly currency: string; readonly totals: M03MoneyTotals }[];
+  readonly groups: readonly { readonly groupRef: string; readonly currency: string; readonly totals: M03MoneyTotals }[];
+  readonly duplicateSettlementsIgnored: number;
+  readonly mismatchedSettlements: number;
+  readonly incompleteFacts: number;
+};
+
 export type LegacyMoneyExplanation = {
   readonly field: LegacyReconciliationMoneyField;
   readonly originalDifferenceCents: string;
@@ -57,6 +88,7 @@ export type LegacyReconciliationSnapshot = {
   }>;
   geography?: readonly { sourceTable: string; sourceKey: string; field: string; sourceValue: unknown; targetValue: unknown }[];
   moneyExplanations?: readonly LegacyMoneyExplanation[];
+  readonly m03Money?: M03ReconciliationMoneySnapshot;
   fiscal: Array<{
     documentKey: string;
     type: string;
@@ -106,6 +138,7 @@ export type LegacyReconciliationReport = {
     readonly unexpectedKeys: number;
   };
   readonly money: {
+    readonly m03?: M03ReconciliationMoneyReport;
     readonly totals: Record<LegacyReconciliationMoneyField, {
       readonly sourceCents: string;
       readonly targetCents: string;

@@ -64,7 +64,14 @@ export class LegacyReconciliationService {
       else groups.set(row.report_version, [row]);
     }
 
-    const reports = [...groups.keys()].sort().map((version) => readReport(groups.get(version)!));
+    const canReadFinancial = actor.permissions.includes("legacy_archive:read_financial");
+    const reports = [...groups.keys()].sort().map((version) => {
+      const report = readReport(groups.get(version)!);
+      const money = report.dimensions.money;
+      const data = money && typeof money === "object" && !Array.isArray(money) && money.data;
+      const hasM03 = data && typeof data === "object" && !Array.isArray(data) && Object.hasOwn(data, "m03");
+      return hasM03 && !canReadFinancial ? { ...report, dimensions: {} } : report;
+    });
     const expected = batchReports?.expectedVersions;
     const incomplete = expected !== undefined && (!Array.isArray(expected) || expected.length === 0 ||
       new Set(expected).size !== expected.length || !expected.every(version => groups.has(version)));
