@@ -165,17 +165,6 @@ export const APPEARANCE_SCREENS: readonly AppearanceScreen[] = [
       { value: "C", label: "Como o app vai ver" },
     ],
   },
-  // B-LEG-M11-08 (fatia 08b) — Acervo do sistema velho (referência `screen-refs/acervo-legado-3opcoes.reference.html`).
-  // Padrão A. Contêiner: `modules/legacy-archive/pages/LegacyArchivePage.tsx`.
-  {
-    key: "acervo-legado",
-    label: "Acervo do sistema velho",
-    options: [
-      { value: "A", label: "Lista padrão com indicadores" },
-      { value: "B", label: "Lista com painel analítico" },
-      { value: "C", label: "Conferência da migração" },
-    ],
-  },
 ];
 
 /** O escopo da tela; tela fora do registro conta como da organização (o comportamento de antes do escopo). */
@@ -203,4 +192,5 @@ export const READY_SCREENS: Readonly<Record<string, Appearance>> = Object.freeze
   "leiloes": "B",
   "vistoria-correcao": "B",
   "processo-dossie": "C",
+  "acervo-legado": "B",
 });
