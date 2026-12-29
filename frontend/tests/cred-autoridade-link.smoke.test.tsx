@@ -251,6 +251,19 @@ test("A-15 / M-02B-02 / M-02B-A15 situação ACTIVE/SUSPENDED/REVOKED na lista, 
     assert.doesNotMatch(text(rowOf("Agente Suspenso")), /Ativa|Revogada/);
     assert.match(text(rowOf("Agente Revogado")), /Revogada/);
 
+    await openRow("Agente Ativo");
+    button("Suspender");
+    button("Revogar");
+    silent("Reativar");
+    await openRow("Agente Suspenso");
+    button("Reativar");
+    button("Revogar");
+    silent("Suspender");
+    await openRow("Agente Revogado");
+    says("Revogada definitivamente");
+    silent("Reativar");
+    assert.equal(find(isButton("Revogar")), undefined);
+
     await click(card("Suspensas"));
     says("1 registro(s)");
     says("Agente Suspenso");

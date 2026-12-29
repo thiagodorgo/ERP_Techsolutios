@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
+import { tenantNavigation } from "../src/navigation/tenantNavigation";
 import { buildCommandDestinations } from "../src/components/command-palette/logic";
 import { buildSidebarNav, canAccessAuthorityUnits, computeHiddenNavPaths, MODULE_NAV } from "../src/layouts/appSidebarNav";
 
@@ -56,6 +57,10 @@ test("T-02B-05 / M-02B-01 — Credenciais da autoridade alinha menu, registro, a
   const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
   const route = app.slice(app.indexOf(`path="${credPath}"`), app.indexOf("<AuthorityCredentialsPage />"));
   assert.match(route, /permissions=\{\["authority_credentials:manage"\]\}/);
+
+  const entry = tenantNavigation.find((item) => item.path === credPath);
+  assert.ok(entry);
+  assert.deepEqual(entry.requiredPermissions, ["authority_credentials:manage"]);
 
   const navWithout = buildSidebarNav(["Administrador"], new Set([credPath])).some((g) => g.items.some((i) => i.path === credPath));
   const navWith = buildSidebarNav(["Administrador"], new Set()).some((g) => g.items.some((i) => i.path === credPath));

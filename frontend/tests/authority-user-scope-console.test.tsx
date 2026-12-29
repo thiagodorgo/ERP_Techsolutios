@@ -3,7 +3,7 @@ import test, { after } from "node:test";
 
 import { elements, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
 
-// B-LEG-M09-02 (02b) · T-02B-04: Usuários REAL montada em DOM nas aparências A, B e C, editando escopo de acesso via
+// B-LEG-M09-02 (02b) · T-02B-04: Usuários REAL montada em DOM na aparência A, editando escopo de acesso via
 // UserFormModal -> PUT /users/:id/access-scope, preservando campos em recusa e ocultando ação fora de alcance.
 
 process.env.VITE_USE_MOCKS = "false";
@@ -146,66 +146,63 @@ async function mountUsers(appearance: "A" | "B" | "C", putBehavior: PutBehavior 
   };
 }
 
-test("T-02B-04 / M-02B-05: UsersPage em A, B e C carrega e salva escopo via PUT /access-scope e oculta edição fora de alcance", async () => {
-  const markers: Record<"A" | "B" | "C", RegExp> = {
-    A: /Usuários da organização/,
-    B: /VISÃO ANALÍTICA/,
-    C: /SAÚDE DO ACESSO/,
-  };
+test("T-02B-04 / aparência única: UsersPage em A carrega e salva escopo via PUT /access-scope e oculta edição fora de alcance", async () => {
+  const app = "A";
+  const view = await mountUsers(app, "ok");
+  try {
+    const rootEl = elements(view.container, (el) => el.getAttribute("data-aparencia") === app)[0];
+    assert.ok(rootEl, `data-aparencia=${app} ausente`);
+    assert.match(view.content(), /Usuários da organização/, `cabeçalho da aparência ${app}`);
 
-  for (const app of ["A", "B", "C"] as const) {
-    const view = await mountUsers(app, "ok");
-    try {
-      const rootEl = elements(view.container, (el) => el.getAttribute("data-aparencia") === app)[0];
-      assert.ok(rootEl, `data-aparencia=${app} ausente`);
-      assert.match(view.content(), markers[app], `cabeçalho da aparência ${app}`);
+    // Usuário fora do alcance (manageable=false): Editar usuário não aparece.
+    await view.openRow("Beto Restrito");
+    assert.equal(view.button(/^Editar usuário$/), undefined, `${app}: ator fora do alcance não vê Editar usuário`);
 
-      // Usuário fora do alcance (manageable=false): Editar usuário não aparece.
-      await view.openRow("Beto Restrito");
-      assert.equal(view.button(/^Editar usuário$/), undefined, `${app}: ator fora do alcance não vê Editar usuário`);
+    // Usuário no alcance: abre Editar usuário -> Ajustar escopo -> marca pátio + Mais opções -> grava via PUT.
+    await view.openRow("Alice Alcance");
+    const editBtn = view.button(/^Editar usuário$/);
+    assert.ok(editBtn, `${app}: botão Editar usuário visível`);
+    await view.click(editBtn);
 
-      // Usuário no alcance: abre Editar usuário -> Ajustar escopo -> marca pátio + Mais opções -> grava via PUT.
-      await view.openRow("Alice Alcance");
-      const editBtn = view.button(/^Editar usuário$/);
-      assert.ok(editBtn, `${app}: botão Editar usuário visível`);
-      await view.click(editBtn);
+    const adjustBtn = view.button(/^Ajustar escopo de acesso$/);
+    assert.ok(adjustBtn, `${app}: botão Ajustar escopo de acesso visível`);
+    await view.click(adjustBtn);
 
-      const adjustBtn = view.button(/^Ajustar escopo de acesso$/);
-      assert.ok(adjustBtn, `${app}: botão Ajustar escopo de acesso visível`);
-      await view.click(adjustBtn);
+    const scopeField = view.byId("user-field-scope");
+    assert.equal(scopeField?.getAttribute("data-state"), "loaded", `${app}: escopo carregado via GET`);
+    assert.equal(propsOf(view.byId(`user-field-scope-yard-${YARD_1}`) as MiniDomElement).checked, true, `${app}: Pátio Alpha pré-marcado`);
+    assert.equal(propsOf(view.byId(`user-field-scope-yard-${YARD_2}`) as MiniDomElement).checked, false, `${app}: Pátio Beta desmarcado`);
 
-      const scopeField = view.byId("user-field-scope");
-      assert.equal(scopeField?.getAttribute("data-state"), "loaded", `${app}: escopo carregado via GET`);
-      assert.equal(propsOf(view.byId(`user-field-scope-yard-${YARD_1}`) as MiniDomElement).checked, true, `${app}: Pátio Alpha pré-marcado`);
-      assert.equal(propsOf(view.byId(`user-field-scope-yard-${YARD_2}`) as MiniDomElement).checked, false, `${app}: Pátio Beta desmarcado`);
+    await view.toggleCheckbox(`user-field-scope-yard-${YARD_2}`);
+    const moreBtn = view.button(/Mais opções/);
+    assert.ok(moreBtn, `${app}: Mais opções disponível`);
+    await view.click(moreBtn);
+    await view.select("user-field-scope-branch", BRANCH_1);
+    await view.select("user-field-scope-authority", AUTH_1);
+    await view.select("user-field-scope-team", TEAM_1);
+    await view.select("user-field-scope-team", "");
+    assert.equal(propsOf(view.byId(`user-field-scope-yard-${YARD_1}`) as MiniDomElement).checked, true);
+    assert.equal(propsOf(view.byId(`user-field-scope-yard-${YARD_2}`) as MiniDomElement).checked, true);
+    await view.select("user-field-scope-team", TEAM_1);
 
-      await view.toggleCheckbox(`user-field-scope-yard-${YARD_2}`);
-      const moreBtn = view.button(/Mais opções/);
-      assert.ok(moreBtn, `${app}: Mais opções disponível`);
-      await view.click(moreBtn);
-      await view.select("user-field-scope-branch", BRANCH_1);
-      await view.select("user-field-scope-authority", AUTH_1);
-      await view.select("user-field-scope-team", TEAM_1);
+    await view.submitModal();
 
-      await view.submitModal();
-
-      assert.equal(view.patches.length, 1, `${app}: PATCH /users executado`);
-      assert.equal(view.puts.length, 1, `${app}: PUT /access-scope executado`);
-      const sent = view.puts[0]!.scopes;
-      assert.ok(sent.some((s) => s.scope_type === "YARD" && s.resource_id === YARD_1));
-      assert.ok(sent.some((s) => s.scope_type === "YARD" && s.resource_id === YARD_2));
-      assert.ok(sent.some((s) => s.scope_type === "BRANCH" && s.resource_id === BRANCH_1));
-      assert.ok(sent.some((s) => s.scope_type === "AUTHORITY" && s.resource_id === AUTH_1));
-      assert.ok(sent.some((s) => s.scope_type === "TEAM" && s.resource_id === TEAM_1));
-      assert.equal(elements(view.container, (el) => el.localName === "form").length, 0, `${app}: modal fecha ao salvar com sucesso`);
-    } finally {
-      await view.unmount();
-    }
+    assert.equal(view.patches.length, 1, `${app}: PATCH /users executado`);
+    assert.equal(view.puts.length, 1, `${app}: PUT /access-scope executado`);
+    const sent = view.puts[0]!.scopes;
+    assert.ok(sent.some((s) => s.scope_type === "YARD" && s.resource_id === YARD_1));
+    assert.ok(sent.some((s) => s.scope_type === "YARD" && s.resource_id === YARD_2));
+    assert.ok(sent.some((s) => s.scope_type === "BRANCH" && s.resource_id === BRANCH_1));
+    assert.ok(sent.some((s) => s.scope_type === "AUTHORITY" && s.resource_id === AUTH_1));
+    assert.ok(sent.some((s) => s.scope_type === "TEAM" && s.resource_id === TEAM_1));
+    assert.equal(elements(view.container, (el) => el.localName === "form").length, 0, `${app}: modal fecha ao salvar com sucesso`);
+  } finally {
+    await view.unmount();
   }
 });
 
 test("T-02B-04 / M-02B-04: falha no PUT /access-scope mantém o modal aberto, ancora erro e preserva escolhas", async () => {
-  const view = await mountUsers("B", "fail422");
+  const view = await mountUsers("A", "fail422");
   try {
     await view.openRow("Alice Alcance");
     await view.click(view.button(/^Editar usuário$/));
