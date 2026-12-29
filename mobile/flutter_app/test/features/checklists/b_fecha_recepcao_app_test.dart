@@ -12,6 +12,71 @@ void main() {
     'odometerKm': '120.5',
   };
 
+  test('lê e salva os cinco campos de recepção com PUTs de um campo', () async {
+    const fields = [
+      ('bodyworkState', 'bodywork_state', 'Sem avarias', 'Amassado'),
+      ('paintState', 'paint_state', 'Original', 'Riscada'),
+      ('tiresState', 'tires_state', 'Bom estado', 'Desgastados'),
+      ('internalObjects', 'internal_objects', 'Nenhum', 'Mochila'),
+      ('missingEquipment', 'missing_equipment', 'Nenhum', 'Estepe'),
+    ];
+    final inspection = {
+      ...view,
+      for (final (name, _, initial, _) in fields) name: initial,
+      'unknownField': 'campo de uma versão mais nova do servidor',
+    };
+    const path = '/api/v1/impound-processes/proc%2F1/inspection';
+    final requests = <RequestOptions>[];
+    var revision = 1;
+    final client = Dio()
+      ..interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (request, handler) {
+            requests.add(request);
+            final data = request.method == 'GET'
+                ? {'inspection': inspection, 'draftRevision': 'r$revision'}
+                : {
+                    'data': {...inspection, 'draftRevision': 'r${++revision}'},
+                  };
+            handler.resolve(Response(requestOptions: request, data: data));
+          },
+        ),
+      );
+    addTearDown(client.close);
+    final api = YardReceptionApi(client);
+    var draft = await api.fetch('proc/1');
+    expect(requests.single.method, 'GET');
+    expect(requests.single.path, path);
+    expect(draft.fields.map((field, value) => MapEntry(field.name, value)), {
+      for (final (name, _, initial, _) in fields) name: initial,
+      'odometerKm': '120.5',
+      'observations': null,
+    });
+
+    final unknownEdit = <Object, String?>{
+      'unknownField': 'valor',
+    }.cast<YardReceptionField, String?>();
+    await expectLater(api.save(draft, unknownEdit), throwsA(isA<TypeError>()));
+    expect(requests, hasLength(1));
+
+    for (final (name, key, _, edited) in fields) {
+      final field = YardReceptionField.values.byName(name);
+      final expectedRevision = 'r$revision';
+      inspection[name] = edited;
+      draft = await api.save(draft, {field: edited});
+      final request = requests.last;
+      expect(request.method, 'PUT');
+      expect(request.path, path);
+      expect(request.data, {
+        'expected_draft_revision': expectedRevision,
+        key: edited,
+      });
+      expect(draft.fields[field], edited);
+      expect(draft.revision, 'r$revision');
+    }
+    expect(requests, hasLength(6));
+  });
+
   test('lê o rascunho e envia só alterações com a revisão vigente', () async {
     final requests = <RequestOptions>[];
     final client = Dio()
@@ -39,7 +104,15 @@ void main() {
     addTearDown(client.close);
     final api = YardReceptionApi(client);
     final draft = await api.fetch('proc/1');
-    expect(draft.fields[YardReceptionField.odometerKm], '120.5');
+    expect(draft.fields.map((field, value) => MapEntry(field.name, value)), {
+      'bodyworkState': 'Sem avarias',
+      'paintState': null,
+      'tiresState': null,
+      'internalObjects': null,
+      'missingEquipment': null,
+      'odometerKm': '120.5',
+      'observations': null,
+    });
     final saved = await api.save(draft, {
       YardReceptionField.observations: 'Anotação',
     });

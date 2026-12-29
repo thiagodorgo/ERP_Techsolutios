@@ -1,6 +1,8 @@
 enum YardReceptionField {
   bodyworkState('bodywork_state'),
+  paintState('paint_state'),
   tiresState('tires_state'),
+  internalObjects('internal_objects'),
   missingEquipment('missing_equipment'),
   odometerKm('odometer_km'),
   observations('observations');
