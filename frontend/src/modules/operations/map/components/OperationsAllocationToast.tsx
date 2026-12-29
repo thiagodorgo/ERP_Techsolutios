@@ -1,3 +1,5 @@
+import { formatToll } from "../allocation";
+
 /**
  * J-MAPAS-10 (PLANO-MAPA-PIXEL) — TOAST de alocação bottom-center (estilo verbatim do protótipo:
  * verde rgba(22,101,52,0.92), borda rgba(74,222,128,0.4), texto #dcfce7, some sozinho). A COPY é
@@ -27,7 +29,7 @@ export function OperationsAllocationToast({
     >
       {message}
       {message && toll ? (
-        <div>Pedágio estimado · {toll.amount.toLocaleString("pt-BR")} {toll.currency}</div>
+        <div>Pedágio estimado · {formatToll(toll.amount, toll.currency)}</div>
       ) : null}
     </div>
   );

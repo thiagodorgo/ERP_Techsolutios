@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
@@ -13,8 +14,8 @@ import { fileURLToPath } from "node:url";
 //   (b) a seção nova "Amazon Location" em `docs/maps/kb-mapas.md` (regra de ouro reescrita).
 // O item (a)/(b) é também o vermelho-controle real contra a base sem o bloco (seção ausente).
 //
-// G-TERCEIROS (zero terceiro no caminho operacional de mapa) NÃO mora aqui — ele nasce na F4
-// (B-MAPA-AWS-03), quando o código de mapa trocar de provedor (§7 do plano).
+// G-TERCEIROS (zero terceiro no caminho operacional de mapa) nasce na F4 (B-MAPA-AWS-03), quando
+// o código de mapa troca de provedor (§7 do plano).
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.join(HERE, "..");
@@ -66,5 +67,22 @@ test("G-SEM-PRECO — PD-008 e seções novas da KB sem preço", () => {
   assert.ok(
     !PRECO_USD.test(amazonLocation),
     'seção "Amazon Location" da KB traz preço (US$ + número) — o repo é público; valor vive só fora dele (A-D1)',
+  );
+});
+
+test("G-TERCEIROS — zero openfreemap/maps.googleapis/nominatim em frontend/src e src", () => {
+  const TERCEIROS = /openfreemap|maps\.googleapis|nominatim\.openstreetmap/;
+  const files = execFileSync("git", ["ls-files", "frontend/src", "src"], { cwd: REPO_ROOT, encoding: "utf8" })
+    .split(/\r?\n/)
+    .filter((linha) => linha.length > 0);
+  const ofensores: string[] = [];
+  for (const arquivo of files) {
+    const conteudo = fs.readFileSync(path.join(REPO_ROOT, arquivo), "utf8");
+    if (TERCEIROS.test(conteudo)) ofensores.push(arquivo);
+  }
+  assert.deepEqual(
+    ofensores,
+    [],
+    "arquivos de produto com terceiro no caminho de mapa (a F4 é a última fatia a tirar terceiro)",
   );
 });
