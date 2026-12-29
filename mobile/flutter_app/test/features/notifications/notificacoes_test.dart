@@ -531,7 +531,7 @@ void main() {
       addTearDown(db.close);
       expect(await DriftNoticesCache(db).load(_scope), isNull);
       final version = await db.customSelect('PRAGMA user_version').getSingle();
-      expect(version.read<int>('user_version'), 26);
+      expect(version.read<int>('user_version'), 27);
     });
   });
 }

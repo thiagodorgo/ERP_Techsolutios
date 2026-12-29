@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:erp_techsolutions_mobile/core/config/server_config.dart';
+import 'package:erp_techsolutions_mobile/core/evidence/evidence_picker.dart';
 import 'package:erp_techsolutions_mobile/core/network/connectivity_bridge.dart';
 import 'package:erp_techsolutions_mobile/core/network/connectivity_repository.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
@@ -11,6 +12,7 @@ import 'package:erp_techsolutions_mobile/features/authority/domain/authority_rem
 import 'package:erp_techsolutions_mobile/features/authority/domain/authority_session.dart';
 import 'package:erp_techsolutions_mobile/features/authority/state/authority_auth_notifier.dart';
 import 'package:erp_techsolutions_mobile/features/authority/state/authority_removals_controller.dart';
+import 'package:erp_techsolutions_mobile/features/authority_web/authority_web_photo.dart';
 import 'package:erp_techsolutions_mobile/features/authority_web/authority_web_scope.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -20,8 +22,10 @@ const row = {'plate': 'ABC1D23', 'situation': 'received'};
 const received = {'received': true};
 
 class AuthorityWebTestTab {
-  AuthorityWebTestTab({NetworkStatus initial = NetworkStatus.online})
-    : network = ManualConnectivitySource(initial) {
+  AuthorityWebTestTab({
+    NetworkStatus initial = NetworkStatus.online,
+    EvidencePickerService photoPicker = const AuthorityWebPhotoPicker(),
+  }) : network = ManualConnectivitySource(initial) {
     final dio = Dio();
     dio.interceptors.add(
       InterceptorsWrapper(
@@ -44,7 +48,7 @@ class AuthorityWebTestTab {
     );
     container = ProviderContainer(
       overrides: [
-        ...authorityWebOverrides(),
+        ...authorityWebOverrides(photoPicker: photoPicker),
         connectivitySourceProvider.overrideWithValue(network),
         authorityConfigurationErrorProvider.overrideWithValue(null),
         currentSyncUserIdProvider.overrideWithValue(null),
