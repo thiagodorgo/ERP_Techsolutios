@@ -121,9 +121,9 @@ async function withApi(callback: (ctx: Ctx) => Promise<void>): Promise<void> {
       const existente = catalogos.get(serviceType);
       if (existente) return existente;
       // F15 — a rota só cria serviço completo; o sem tipo é cadastro antigo e nasce direto no repositório.
-      if (!serviceType) {
+      if (serviceType !== "residencial") {
         const antigo = await serviceCatalog.getMemoryServiceCatalogRepositoryForTests().create({
-          tenantId: tenantA.id, name: `Serviço sem tipo ${randomUUID().slice(0, 4)}`, requiresDestination: false, status: "active", isActive: true,
+          tenantId: tenantA.id, name: `Serviço sem tipo ${randomUUID().slice(0, 4)}`, serviceType: serviceType || undefined, requiresDestination: false, status: "active", isActive: true,
         });
         catalogos.set(serviceType, antigo.id);
         return antigo.id;
@@ -140,7 +140,7 @@ async function withApi(callback: (ctx: Ctx) => Promise<void>): Promise<void> {
     },
     async osACaminho(corpo = { service_details: { plate: PLACA } }) {
       const detalhes = corpo.service_details as Record<string, unknown> | undefined;
-      const criada = await req("/api/v1/work-orders", { method: "POST", headers: hGestor, body: { title: "OS SAN3-26", ...corpo, ...VEICULO, service_details: { ...VEICULO.service_details, ...detalhes } } });
+      const criada = await req("/api/v1/work-orders", { method: "POST", headers: hGestor, body: { title: "OS SAN3-26", ...corpo, ...VEICULO, service_details: { ...VEICULO.service_details } } });
       assert.equal(criada.status, 201, JSON.stringify(criada.body));
       const id = criada.body.data.id as string;
       // O chamado novo de reboque só nasce com placa; a OS sem placa é a antiga, e o cadastro dela fica como era no repositório.
@@ -338,12 +338,14 @@ test("A5b — sem o resolver de catálogo (composição incompleta) a OS sem pla
   const { WorkOrderService } = await import("../src/modules/work-orders/work-order.service.js");
   const { InMemoryWorkOrderRepository } = await import("../src/modules/work-orders/work-order.repository.js");
   const residencialId = randomUUID();
-  const service = new WorkOrderService(new InMemoryWorkOrderRepository(), {
+  const repository = new InMemoryWorkOrderRepository();
+  const service = new WorkOrderService(repository, {
     resolveServiceCatalog: async () => true,
     // sem resolveServiceCatalogTypeInfo
   });
   const gestor = { tenantId: randomUUID(), userId: randomUUID(), roles: ["manager"], permissions: [] } as never;
-  const os = await service.create(gestor, { service_details: { is_vehicle: false }, title: "Residencial sem resolver", serviceCatalogId: residencialId });
+  const os = await service.create(gestor, { service_details: { is_vehicle: true, plate: PLACA }, title: "Residencial sem resolver", serviceCatalogId: residencialId });
+  await repository.update({ tenantId: os.tenantId, workOrderId: os.id, serviceDetails: {} } as never);
   for (const etapa of ["assigned", "accepted", "on_route"]) {
     await service.changeStatus(gestor, os.id, { status: etapa }).catch(() => undefined);
   }

@@ -367,7 +367,7 @@ test("[ajuste do operador] retirar exige motivo; vistoria já enviada ao técnic
     title: "Ajuste",
     checklists: [{ checklistId: templateA, role: "collection" }],
     // B-SAN3-26 (só fixture) — com placa, para o "No local" interno ter o que conferir.
-    service_details: { plate: "ABC1D23" },
+    service_details: { is_vehicle: true, plate: "ABC1D23" },
   });
 
   await assertRejectsWithReason(

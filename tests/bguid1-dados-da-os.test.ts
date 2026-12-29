@@ -102,9 +102,15 @@ async function withApi(callback: (ctx: Ctx) => Promise<void>): Promise<void> {
     h,
     req,
     async osDoTecnico(corpo = {}) {
-      const criada = await req("/api/v1/work-orders", { method: "POST", headers: hGestor, body: { title: "OS GUI-D1", ...corpo, service_details: { is_vehicle: Boolean((corpo as { service_details?: { plate?: string } }).service_details?.plate), ...(corpo as { service_details?: object }).service_details } } });
+      const details = (corpo as { service_details?: object }).service_details;
+      const criada = await req("/api/v1/work-orders", { method: "POST", headers: hGestor, body: { title: "OS GUI-D1", ...corpo, service_details: { is_vehicle: true, plate: "ABC1D23" } } });
       assert.equal(criada.status, 201, JSON.stringify(criada.body));
       const id = criada.body.data.id as string;
+      // Dados antigos, inclusive placas que a criação atual recusa.
+      const saved = await workOrders.getMemoryWorkOrderRepositoryForTests().update({
+        tenantId: tenantA.id, workOrderId: id, serviceDetails: details ?? {},
+      } as never);
+      assert.ok(saved);
       const despacho = await req("/api/v1/operations/dispatches", {
         method: "POST",
         headers: hGestor,
@@ -189,7 +195,7 @@ const CHAVES_DE_HOJE = [
   "checkinPlateTail",
   "serviceKind",
 ];
-const CHAVES_NOVAS = ["destinationAddress", "destinationLatitude", "destinationLongitude", "attendedVehicle", "yardId", "yardName"];
+const CHAVES_NOVAS = ["billingStatus", "destinationAddress", "destinationLatitude", "destinationLongitude", "attendedVehicle", "yardId", "yardName"];
 
 const OS_COMPLETA = {
   customerName: "Cliente GUI-D1",
