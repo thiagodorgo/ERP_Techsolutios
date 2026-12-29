@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "id": "money-report-screens",
+  "reason": "As duas telas de relatório preservam os papéis que já têm leitura de relatório e de valores.",
+  "decisionRef": "B-LEG-M13-01",
+  "operations": [
+    {
+      "kind": "grant",
+      "role": "auditor",
+      "permission": "screen:reports.financialTitles",
+      "after": "reports:money:read"
+    },
+    {
+      "kind": "grant",
+      "role": "finance",
+      "permission": "screen:reports.financialTitles",
+      "after": "reports:money:read"
+    },
+    {
+      "kind": "grant",
+      "role": "manager",
+      "permission": "screen:reports.financialTitles",
+      "after": "reports:money:read"
+    },
+    {
+      "kind": "grant",
+      "role": "platform_admin",
+      "permission": "screen:reports.financialTitles",
+      "after": "reports:money:read"
+    },
+    {
+      "kind": "grant",
+      "role": "super_admin",
+      "permission": "screen:reports.financialTitles",
+      "after": "reports:money:read"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "screen:reports.financialTitles",
+      "after": "screen:reports.noticeEdict"
+    },
+    {
+      "kind": "grant",
+      "role": "auditor",
+      "permission": "screen:reports.monthlyAuthority",
+      "after": "screen:reports.financialTitles"
+    },
+    {
+      "kind": "grant",
+      "role": "finance",
+      "permission": "screen:reports.monthlyAuthority",
+      "after": "screen:reports.financialTitles"
+    },
+    {
+      "kind": "grant",
+      "role": "manager",
+      "permission": "screen:reports.monthlyAuthority",
+      "after": "screen:reports.financialTitles"
+    },
+    {
+      "kind": "grant",
+      "role": "platform_admin",
+      "permission": "screen:reports.monthlyAuthority",
+      "after": "screen:reports.financialTitles"
+    },
+    {
+      "kind": "grant",
+      "role": "super_admin",
+      "permission": "screen:reports.monthlyAuthority",
+      "after": "screen:reports.financialTitles"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "screen:reports.monthlyAuthority",
+      "after": "screen:reports.financialTitles"
+    }
+  ]
+}

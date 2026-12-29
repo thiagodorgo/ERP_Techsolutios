@@ -258,6 +258,13 @@ const FROZEN_ALLOWLIST: ReadonlyMap<string, { readonly count: number; readonly r
       },
     ],
     [
+      "b-leg-m06-06-term-snapshot-db.test.ts",
+      {
+        count: 4,
+        reason: "B-LEG-M06-06 06b: duas menções no comentário e dois comandos sob withRoleCatalogLock. A falha de gravação da trilha usa o papel efêmero, e a permissão de INSERT é restaurada no finally.",
+      },
+    ],
+    [
       "b-leg-m08-06-print-atomicity-db.test.ts",
       {
         count: 12,
