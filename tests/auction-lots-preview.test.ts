@@ -17,6 +17,7 @@ type Snapshot = Awaited<ReturnType<AuctionEventBalanceSnapshotPort>>;
 const dayMs = 86_400_000;
 const read = "impound:read";
 const project = "charging:project";
+const chargingRead = "charging:read";
 
 function candidate(): AuctionEligibilityCandidateData {
   const enteredAt = new Date(Date.now() - 90 * dayMs);
@@ -107,6 +108,8 @@ async function fixture(t: TestContext) {
     state: () => structuredClone(Object.fromEntries(
       Object.entries(repo).filter(([, value]) => typeof value !== "function"))) as Record<string, unknown[]>,
     include: (processId: string) => svc.addLots({ tenantId, userId }, event.id, { process_ids: [processId] }),
+    preview: (permissions: readonly string[], processIds: readonly string[]) =>
+      svc.previewLots({ tenantId, userId, permissions }, event.id, { process_ids: processIds }),
     publish: () => repo.publish(tenantId, event.id, userId, new Date()),
     lots: async () => (await svc.listLots({ tenantId, userId }, event.id, {})).total,
   };
@@ -114,7 +117,7 @@ async function fixture(t: TestContext) {
 
 test("T-Y5-L8A soma só os IDs de páginas distintas, com centavos exatos e sem gravar lote", async (t) => {
   const f = await fixture(t);
-  const permissions = `${read},${project}`;
+  const permissions = `${read},${project},${chargingRead}`;
   const first = await f.call("/eligible?limit=1", permissions);
   const last = await f.call("/eligible?limit=1&offset=2", permissions);
   assert.equal(first.body.items[0].process_id, f.ids[0]);
@@ -131,9 +134,11 @@ test("T-Y5-L8A soma só os IDs de páginas distintas, com centavos exatos e sem 
 test("T-Y5-L8A M-Y5-L8A-1 nunca fornece subtotal quando falta um saldo autorizado", async (t) => {
   const f = await fixture(t);
   const input = { process_ids: f.ids.slice(0, 2) };
-  const permissions = `${read},${project}`;
+  const permissions = `${read},${project},${chargingRead}`;
   const unavailable = { status: 200, body: { count: 2, balance: null } };
   assert.deepEqual(await f.call("/lots/preview", read, input), unavailable);
+  assert.deepEqual(await f.call("/lots/preview", `${read},${project}`, input), unavailable);
+  assert.deepEqual(await f.call("/lots/preview", `${read},${chargingRead}`, input), unavailable);
 
   f.balances.set(f.ids[1], null);
   assert.deepEqual(await f.call("/lots/preview", permissions, input), unavailable);
@@ -143,9 +148,17 @@ test("T-Y5-L8A M-Y5-L8A-1 nunca fornece subtotal quando falta um saldo autorizad
   assert.equal(f.writes(), 0);
 });
 
+test("T-Y5-L8A serviço só devolve total com leitura de cobrança e alçada de projeção", async (t) => {
+  const f = await fixture(t);
+  const ids = [f.ids[1], f.ids[2]];
+  assert.deepEqual(await f.preview([read, project], ids), { count: 2, balance: null });
+  assert.deepEqual(await f.preview([read, chargingRead], ids), { count: 2, balance: null });
+  assert.deepEqual(await f.preview([read, chargingRead, project], ids), { count: 2, balance: "100.02" });
+});
+
 test("T-Y5-L8A aplica a guarda de leitura, o limite vigente e a régua de candidatos", async (t) => {
   const f = await fixture(t);
-  const permissions = `${read},${project}`;
+  const permissions = `${read},${project},${chargingRead}`;
   const input = { process_ids: [f.ids[0]] };
   assert.equal((await f.call("/lots/preview", project, input)).status, 403);
   const overLimit = await f.call("/lots/preview", permissions, { process_ids: Array.from({ length: 501 }, () => randomUUID()) });
@@ -176,7 +189,7 @@ test("T-Y5-L8A aplica a guarda de leitura, o limite vigente e a régua de candid
 // O censo o6r07c classifica este POST como LEITURA e não o exercita; esta é a prova de que ele não grava.
 test("T-Y5-L8A a prévia não muda evento, lotes nem trilha, no sucesso e na recusa", async (t) => {
   const f = await fixture(t);
-  const permissions = `${read},${project}`;
+  const permissions = `${read},${project},${chargingRead}`;
   await f.include(f.ids[1]);
   const before = f.state();
   for (const field of ["events", "lots", "changesRows"]) assert.ok(before[field]?.length > 0, `${field} vazio`);

@@ -10,7 +10,7 @@ import { formatDateTime } from "../../../patios/processes/processes.adapter";
 import type { RemovalItem, RequestsApiContext } from "../../../patios/requests/requests.types";
 import { operatorUserIdOf } from "../../map/allocation";
 import { isRingAvailable } from "../../map/map/mapMarkers";
-import { getLatestFieldLocations } from "../../map/operations-map.service";
+import { getLatestTechnicianLocations } from "../../map/operations-map.service";
 import { describeDispatchWriteError } from "../dispatches-view.logic";
 import type { AcceptedRemovalsState } from "../useAcceptedRemovals";
 
@@ -129,7 +129,7 @@ function CallDetail({ item, context, canAssign, canSeeTechnicians, canOpenWorkOr
     if (!choosing) return undefined;
     let alive = true;
     setTechnicians({ status: "loading", items: [] });
-    void getLatestFieldLocations(context).then(
+    void getLatestTechnicianLocations(context).then(
       (map) => {
         if (alive) setTechnicians(map.source === "fallback" ? { status: "error", items: [] } : { status: "ready", items: technicianOptions(map.locations) });
       },
@@ -202,7 +202,7 @@ function CallDetail({ item, context, canAssign, canSeeTechnicians, canOpenWorkOr
 }
 
 /** Os técnicos com posição recebida, disponíveis primeiro; um por pessoa. */
-function technicianOptions(locations: Awaited<ReturnType<typeof getLatestFieldLocations>>["locations"]): readonly Technician[] {
+function technicianOptions(locations: Awaited<ReturnType<typeof getLatestTechnicianLocations>>["locations"]): readonly Technician[] {
   const now = new Date();
   const rows = new Map(adaptFieldOperators(locations, now).map((row) => [row.id, row]));
   const seen = new Set<string>();

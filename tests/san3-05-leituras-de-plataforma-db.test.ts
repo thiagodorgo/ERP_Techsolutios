@@ -80,6 +80,12 @@ const SUPERFICIE: ReadonlyMap<string, Superficie> = new Map([
   [`POST ${P}/cloud-costs/imports/manual-csv`, S("SEM-FORCE", ["cloud_cost_imports", "cloud_cost_line_items", "cloud_cost_allocation_runs"], "excluída; a importação cria a run do rateio automático (B-ASS-09a) e enfileira o job, que tem diferencial próprio (P-SAN3-05-LISTA-SEM-ALLOCATION-RUNS, fechada pelo B-ASS-09)")],
   [`GET ${P}/cloud-costs/line-items`, S("SEM-FORCE", ["cloud_cost_line_items"], "excluída")],
   [`GET ${P}/cloud-costs/summary`, S("SEM-FORCE", ["cloud_cost_line_items"], "excluída")],
+  // B-LEG-M05-01 F2: taxa versionada por organização. O cadastro da organização é global.
+  [`GET ${P}/tenants/:tenantId/payout-share-rate`, S("FORCE-POR-TENANT", ["platform_payout_share_rates"], "findActive sob withTenantRls")],
+  [`GET ${P}/tenants/:tenantId/payout-share-rate/versions`, S("FORCE-POR-TENANT", ["platform_payout_share_rates"], "listVersions sob withTenantRls")],
+  [`POST ${P}/tenants/:tenantId/payout-share-rate/versions`, S("FORCE-POR-TENANT", ["platform_payout_share_rates", "platform_payout_share_action_receipts", "audit_logs"], "withVersionCreate grava versão, recibo e auditoria sob withTenantRls")],
+  [`POST ${P}/tenants/:tenantId/payout-share-rate/versions/:rateId/activate`, S("FORCE-POR-TENANT", ["platform_payout_share_rates", "platform_payout_share_action_receipts", "audit_logs"], "withVersionChange ativa versão e grava recibo e auditoria sob withTenantRls")],
+  [`POST ${P}/tenants/:tenantId/payout-share-rate/versions/:rateId/contract-approval`, S("FORCE-POR-TENANT", ["platform_payout_share_rates", "platform_payout_share_action_receipts", "audit_logs"], "withVersionChange grava aprovação contratual, recibo e auditoria sob withTenantRls")],
   [`GET ${P}/billing/additional-services`, S("SEM-FORCE", ["additional_service_catalog_items"], "B-LEG-M13-08e: catálogo global de serviços")],
   [`POST ${P}/billing/additional-services`, S("SEM-FORCE", ["additional_service_catalog_items"], "B-LEG-M13-08e: criação no catálogo global")],
   [`PATCH ${P}/billing/additional-services/:code`, S("SEM-FORCE", ["additional_service_catalog_items"], "B-LEG-M13-08e: atualização no catálogo global")],

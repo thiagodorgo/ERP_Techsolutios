@@ -132,16 +132,15 @@ export async function issueNfse(
  * arquivo vazio nunca vira "nota". O tipo é fixado aqui, para a aba nunca interpretar os bytes como outra coisa.
  */
 export async function fetchNfsePdf(context: FiscalApiContext, target: { readonly processId: string; readonly chargeId: string }): Promise<Blob> {
-  return fetchPdf(context, `/impound-processes/${encodeURIComponent(target.processId)}/charges/${encodeURIComponent(target.chargeId)}/nfse/pdf`);
+  return checkedPdf(await apiBlobRequest(`/impound-processes/${encodeURIComponent(target.processId)}/charges/${encodeURIComponent(target.chargeId)}/nfse/pdf`, context));
 }
 
 /** O arquivo oficial DESTA nota (`GET /fiscal/documents/:id/print`): só emitida ou cancelada tem um. */
 export async function fetchFiscalDocumentPdf(context: FiscalApiContext, documentId: string): Promise<Blob> {
-  return fetchPdf(context, `${documentPath(documentId)}/print`);
+  return checkedPdf(await apiBlobRequest(`/fiscal/documents/${encodeURIComponent(documentId)}/print`, context));
 }
 
-async function fetchPdf(context: FiscalApiContext, path: string): Promise<Blob> {
-  const file = await apiBlobRequest(path, context);
+function checkedPdf(file: Awaited<ReturnType<typeof apiBlobRequest>>): Blob {
   if (file.contentType?.split(";")[0]!.trim().toLowerCase() !== "application/pdf" || file.blob.size === 0) throw new FiscalContractError("arquivo da nota inválido");
   return new Blob([file.blob], { type: "application/pdf" });
 }
