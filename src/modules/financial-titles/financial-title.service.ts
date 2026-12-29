@@ -61,7 +61,7 @@ import {
   type FinancialTitleChangeRepository,
   type FinancialTitleHistoryItem,
 } from "./financial-title-change.repository.js";
-import { allowedTitleDirections, assertTitleDirection, canActOnTitle, directionForbiddenError } from "./financial-title.access.js";
+import { allowedTitleDirections, assertTitleDirection, assertTitleScreen, canActOnTitle, directionForbiddenError } from "./financial-title.access.js";
 import {
   createDefaultPartyBridge,
   invalidPartyReferenceError,
@@ -166,7 +166,8 @@ export function buildFinancialTitleListInput(actor: FinancialTitleActorContext, 
   // lados que o ator pode (itens E total). Quem tem a chave geral continua vendo os dois.
   const directions = allowedTitleDirections(actor, "read");
   const requestedDirection = parseFilterToken(query.direction);
-  if (actor.screenedDirections?.length === 0 || (requestedDirection !== undefined && !(directions as readonly string[]).includes(requestedDirection))) {
+  assertTitleScreen(actor, requestedDirection);
+  if (requestedDirection !== undefined && !(directions as readonly string[]).includes(requestedDirection)) {
     throw directionForbiddenError();
   }
   const includeDeleted = readOptionalBoolean(query.include_deleted ?? query.includeDeleted, "includeDeleted") ?? false;
@@ -203,6 +204,7 @@ export function buildFinancialTitleListInput(actor: FinancialTitleActorContext, 
   }
 
   const viewDirection = view === "receivable_open" ? "receivable" : "payable";
+  assertTitleScreen(actor, viewDirection);
   if (!canActOnTitle(actor, "read", viewDirection)) {
     throw directionForbiddenError();
   }
@@ -388,6 +390,7 @@ export class FinancialTitleService {
     // B-LEG-M04-02a (§3.1) — a direção do corpo decide o lado exigido. Vale para o lançamento simples e
     // para o cadastro rápido (`createWithParty`), ANTES de qualquer gravação ou cadastro de pessoa.
     const direction = parseDirection(body.direction);
+    assertTitleScreen(actor, direction);
     assertTitleDirection(actor, "create", direction);
     // §4.3 — o pátio que a pessoa ESCREVEU e não alcança é o primeiro 404, também na repetição.
     const requestedYardId = readRequestedYard(body);
@@ -550,6 +553,7 @@ export class FinancialTitleService {
    */
   async nextDocument(actor: FinancialTitleActorContext, query: RawRecord): Promise<{ suggestion: string }> {
     const direction = parseDirection(query.direction);
+    assertTitleScreen(actor, direction);
     assertTitleDirection(actor, "create", direction);
     const max = await this.repository.findMaxNumericDocument(actor.tenantId, direction);
     return { suggestion: max === undefined ? "1" : (BigInt(max) + 1n).toString() };
@@ -858,6 +862,7 @@ export class FinancialTitleService {
     // B-SEG-FINANCEIRO-PATIO (§4.3-1) — fora do alcance é inexistente, e o 404 vem antes do 403 de lado.
     if (!canSeeFinancialRow(await this.actorScope(actor), title.yardId)) throw titleNotFoundError(); // recorte detalhe de titulo
     // B-LEG-M04-02a (§3.1) — o 404 de outra organização vem SEMPRE antes do 403 de lado.
+    assertTitleScreen(actor, title.direction);
     assertTitleDirection(actor, "read", title.direction);
     return title;
   }

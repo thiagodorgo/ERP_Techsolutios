@@ -201,7 +201,7 @@ export class FinancialTitleController {
     // B-LEG-M04-02a (§3.1) — o ator leva as negações vigentes para a regra por lado do serviço.
     const actor = { ...context, deniedPermissions: readDeniedPermissions(context) };
     const screenedDirections = titleScreenDirections(actor, request.get("X-Screen-Path"),
-      request.method === "GET" || (request.method === "POST" && request.route?.path !== "/financial-titles/:financialTitleId/classification"));
+      request.method === "GET" || request.method === "HEAD" || (request.method === "POST" && request.route?.path !== "/financial-titles/:financialTitleId/classification"));
     return [await this.resolveService(), { ...actor, screenedDirections }] as const;
   }
 }

@@ -277,6 +277,28 @@ const CAIXA_DO_BALCAO = [
   "POST /api/v1/yard-cash-sessions/open",
 ];
 
+const TITULOS_POR_LADO = [
+  "GET /api/v1/financial-titles",
+  "GET /api/v1/financial-titles/:financialTitleId",
+  "GET /api/v1/financial-titles/next-document",
+  "POST /api/v1/financial-titles",
+  "POST /api/v1/financial-titles/:financialTitleId/pay",
+];
+
+test("T-TOP-02 títulos: um deny nominal preserva o portão da outra tela", async () => {
+  const telas = ["screen:finance.payables", "screen:finance.receivables"] as const;
+  for (const operacao of TITULOS_POR_LADO) {
+    const rota = rotas.find((item) => item.operacao === operacao);
+    assert.ok(rota, operacao);
+    for (const tela of telas) {
+      const quem = ator(["legacy_finance"], [tela]);
+      assert.equal(await respostaDaRota(rota, quem), null, `${operacao} sem ${tela}`);
+    }
+    const semTelas = ator(["legacy_finance"], [...telas]);
+    assert.equal(await respostaDaRota(rota, semTelas), "screen_permission_required", operacao);
+  }
+});
+
 test("T-TOP-02 cabeçalho não decide; sem nenhuma tela ligada é 403; perfil somado não perde acesso", async (t) => {
   // Cabeçalho: nenhum, falso, e o de cada tela do catálogo que mais confundia a regra antiga.
   for (const papel of ANTIGOS) {

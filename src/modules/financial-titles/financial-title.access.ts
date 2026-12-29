@@ -96,6 +96,15 @@ export function allowedTitleDirections(actor: TitleAccessActor, action: Financia
   return FINANCIAL_TITLE_DIRECTIONS.filter((direction) => canActOnTitle(actor, action, direction));
 }
 
+export function assertTitleScreen(actor: TitleAccessActor, direction?: string): void {
+  const screened = actor.screenedDirections;
+  const titleSide = FINANCIAL_TITLE_DIRECTIONS.find((side) => side === direction);
+  if (screened && (screened.length === 0 || (titleSide !== undefined && !screened.includes(titleSide)))) {
+    throw new FinancialTitleError(403, "FORBIDDEN", "screen_permission_required",
+      "A classified screen permission is required for this operation.");
+  }
+}
+
 export function directionForbiddenError(): FinancialTitleError {
   return new FinancialTitleError(
     403,
