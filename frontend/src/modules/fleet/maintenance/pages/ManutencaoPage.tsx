@@ -16,6 +16,7 @@ import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { useVehicles } from "../../../registry/vehicles/useVehicles";
 import type { Vehicle, VehiclesFilters } from "../../../registry/vehicles/vehicles.types";
+import { ReviewOldExpenses } from "../../shared/ReviewOldExpenses";
 import { MaintenanceCompletionModal } from "../components/MaintenanceCompletionModal";
 import { MaintenanceFormModal } from "../components/MaintenanceFormModal";
 import { WorkshopScheduleModal } from "../components/WorkshopScheduleModal";
@@ -485,6 +486,7 @@ export function ManutencaoPage() {
         canRead ? (
           <>
             <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por viatura, descrição ou fornecedor…" />
+            {can("financial_titles:create") ? <ReviewOldExpenses source="maintenance-orders" context={context} onLaunched={() => void refresh()} /> : null}
             {canCreate ? (
               <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
                 <Plus size={15} aria-hidden /> Nova manutenção

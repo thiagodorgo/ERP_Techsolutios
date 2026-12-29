@@ -57,6 +57,8 @@ export type FinancialSummary = {
   };
   readonly cashFlow: readonly CashFlowPoint[];
   readonly recentTitles: readonly RecentTitle[];
+  /** Contas nascidas na Frota, somadas no servidor. OPCIONAL (fail-closed): sem o bloco, o cartão não aparece. */
+  readonly fleet?: { readonly competencia: string; readonly monthAmount: number; readonly openAmount: number };
   // B-LEG-M13-08 (08a) — OPCIONAL (E4-A fail-closed): backend antigo/fallback que não traz o campo degrada SÓ o bloco de
   // meio ("indisponível"), sem derrubar o resumo. Presente, traz os seis meios + "Outro" quando houver.
   readonly settledByPaymentMethod?: readonly PaymentMethodSettlement[];

@@ -10663,3 +10663,6 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
   justify-content: space-between;
   gap: 12px;
 }
+
+/* B-FROTA-INTERLIGADA f2 — com o cartão da Frota são 7 indicadores: o valor inteiro tem de caber a 1366 px. */
+.financeiro-kpis-frota .pat-kpi__value { font-size: 15.5px; letter-spacing: -0.4px; white-space: nowrap; }

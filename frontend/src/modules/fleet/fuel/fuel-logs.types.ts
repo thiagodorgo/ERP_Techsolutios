@@ -5,6 +5,10 @@
 // EXTERNAL = posto/rede de terceiro (exige fornecedor); INTERNAL = tanque próprio da base.
 export type StationType = "internal" | "external";
 
+// Forma de pagamento do posto externo. "internal" é do posto próprio; "expense_report" só a prestação de contas
+// grava; "not_informed" é o registro antigo (não se inventa forma de pagamento).
+export type FuelPaymentMode = "on_account" | "paid_now" | "fleet_card" | "internal" | "expense_report" | "not_informed";
+
 export type FuelLog = {
   readonly id: string;
   readonly vehicleId: string;
@@ -21,6 +25,8 @@ export type FuelLog = {
   readonly stationType: StationType;
   readonly supplierId: string | null;
   readonly supplierName: string | null;
+  readonly paymentMode?: FuelPaymentMode;
+  readonly paymentDueDate?: string | null;
   readonly notes: string | null;
   readonly isActive: boolean;
   // Eficiência derivada entre abastecimentos consecutivos (R1.1). `null` no 1º lançamento (baseline).
@@ -91,6 +97,8 @@ export type FuelLogCreatePayload = {
   readonly station?: string;
   readonly stationType?: StationType;
   readonly supplierId?: string;
+  readonly paymentMode?: FuelPaymentMode;
+  readonly paymentDueDate?: string;
   // Ω4C PR-05 — "desconsiderar último KM": override TRANSIENTE (não persistido) que bypassa o guard
   // de odômetro monotônico no backend (1º abastecimento / correção).
   readonly ignorePreviousOdometer?: boolean;

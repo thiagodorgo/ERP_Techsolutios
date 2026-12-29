@@ -9,7 +9,7 @@ import type { FinancialTitle, FinancialTitleDirection, FinancialTitlesData } fro
 
 const PAGE_LIMIT = 100;
 
-export type TitleClassificationFilters = { readonly costCenterId?: string; readonly originCategoryId?: string; readonly withoutCostCenter?: boolean };
+export type TitleClassificationFilters = { readonly costCenterId?: string; readonly originCategoryId?: string; readonly withoutCostCenter?: boolean; readonly sourceGroup?: "fleet" };
 
 export type TitleClassificationOption = { readonly id: string; readonly name: string; readonly isActive: boolean };
 
@@ -85,7 +85,8 @@ export function useFinancialTitles(direction: FinancialTitleDirection, options: 
   const costCenterId = options.filters?.costCenterId;
   const originCategoryId = options.filters?.originCategoryId;
   const withoutCostCenter = options.filters?.withoutCostCenter;
-  const filterKey = `${costCenterId ?? ""}|${originCategoryId ?? ""}|${withoutCostCenter ? "1" : ""}`;
+  const sourceGroup = options.filters?.sourceGroup;
+  const filterKey = `${costCenterId ?? ""}|${originCategoryId ?? ""}|${withoutCostCenter ? "1" : ""}${sourceGroup ? "|frota" : ""}`;
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const [data, setData] = useState<FinancialTitlesData>({
@@ -140,7 +141,7 @@ export function useFinancialTitles(direction: FinancialTitleDirection, options: 
     const reached = Math.max(PAGE_LIMIT, dataRef.current.items.length);
     const offsets = Array.from({ length: Math.max(1, Math.ceil(reached / PAGE_LIMIT)) }, (_, index) => index * PAGE_LIMIT);
     const [pages, focus] = await Promise.all([
-      Promise.all(offsets.map((offset) => listFinancialTitlesFromApi(context, { direction, costCenterId, originCategoryId, withoutCostCenter, limit: PAGE_LIMIT, offset }))),
+      Promise.all(offsets.map((offset) => listFinancialTitlesFromApi(context, { direction, costCenterId, originCategoryId, withoutCostCenter, sourceGroup, limit: PAGE_LIMIT, offset }))),
       focusTitleId
         ? getFinancialTitle(context, focusTitleId).then(
             (title) => ({ title, failed: false }),
@@ -175,7 +176,7 @@ export function useFinancialTitles(direction: FinancialTitleDirection, options: 
       setLoading(false);
       setIsRefreshing(false);
     }
-  }, [activeContext, commitData, context, direction, enabled, focusTitleId, costCenterId, originCategoryId, withoutCostCenter, filterKey]);
+  }, [activeContext, commitData, context, direction, enabled, focusTitleId, costCenterId, originCategoryId, withoutCostCenter, sourceGroup, filterKey]);
 
   const loadMore = useCallback(async () => {
     if (!activeContext || !enabled || loadingMoreRef.current) return;
@@ -189,6 +190,7 @@ export function useFinancialTitles(direction: FinancialTitleDirection, options: 
       costCenterId,
       originCategoryId,
       withoutCostCenter,
+      sourceGroup,
       limit: PAGE_LIMIT,
       offset: current.items.length,
     });
@@ -214,7 +216,7 @@ export function useFinancialTitles(direction: FinancialTitleDirection, options: 
       setLoading(false);
       setIsRefreshing(false);
     }
-  }, [activeContext, commitData, context, direction, enabled, costCenterId, originCategoryId, withoutCostCenter]);
+  }, [activeContext, commitData, context, direction, enabled, costCenterId, originCategoryId, withoutCostCenter, sourceGroup]);
 
   useEffect(() => {
     void refresh();

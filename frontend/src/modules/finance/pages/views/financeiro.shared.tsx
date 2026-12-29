@@ -1,7 +1,8 @@
-import { Search } from "lucide-react";
+import { Search, Truck } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 
-import { TablePager } from "../../../../components/patterns";
+import { KpiStatCard, TablePager } from "../../../../components/patterns";
+import { monthName } from "../financeiro.state";
 import { SETTLED_PAYMENT_METHOD_OTHER, type PaymentMethodSettlement } from "../../dashboard/financial-summary.types";
 import { EntryDetail } from "../../entries/components/EntryDetail";
 import type { FinancialEntry } from "../../entries/financial-entries.types";
@@ -57,6 +58,27 @@ export function FinanceToolbar({
       </label>
       <span className="pat-os-count">{count}</span>
     </div>
+  );
+}
+
+/** Cartão "Frota": o total vem do servidor; clicar filtra as contas a pagar pela origem, clicar de novo tira o filtro. */
+export function FleetCard({ model }: { readonly model: FinanceiroViewModel }) {
+  const fleet = model.summary.fleet;
+  if (!fleet || model.summaryLoading || !model.access.readPayables) return null;
+  const pressed = model.state.tab === "pag" && model.state.fleet === true;
+  const month = fleet.competencia ? monthName(fleet.competencia) : "no mês";
+  return (
+    <KpiStatCard
+      icon={Truck}
+      iconColor="var(--tela-info)"
+      iconBg="var(--tela-info-fundo)"
+      value={formatBRL(fleet.openAmount)}
+      label="Frota em aberto"
+      hint={`${formatBRL(fleet.monthAmount)} lançados em ${month}`}
+      pressed={pressed}
+      onClick={() => model.onState({ ...model.state, tab: "pag", target: null, accountId: null, fleet: !pressed })}
+      ariaLabel={`Frota em aberto: ${formatBRL(fleet.openAmount)} — ${pressed ? "tirar o filtro" : "ver as contas a pagar da Frota"}`}
+    />
   );
 }
 
