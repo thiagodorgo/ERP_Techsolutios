@@ -41,7 +41,7 @@ import { PrismaImpoundPaymentRecoveryRepository } from "../../impound-payments/i
 import { createPatioFeeRecovery, readPatioRecoveryFee } from "../../impound-payments/impound-payment.recovery-fee.js";
 import { PrismaSettlementUnitRunner } from "../../charging/charge-prisma.repository.js";
 import { projectConfirmedStripe05bFee } from "../providers/provider-reconciliation.service.js";
-import { applyOnlinePayment, bindingMatches, type OnlinePaymentInput } from "../../impound-payments/impound-payment.online-apply.js";
+import { applyOnlinePayment, bindingMatches, findOnlineAct, type OnlinePaymentInput } from "../../impound-payments/impound-payment.online-apply.js";
 import type { ImpoundPaymentIntent, ResolvedImpoundPayment, TrustedImpoundPayment } from "../../impound-payments/impound-payment.types.js";
 import type { SettlementUnitRunner } from "../../charging/charge.types.js";
 
@@ -299,11 +299,10 @@ export function composePatioSettlement(deps: PatioSettlementDeps) {
       let ledgerId = committed?.ledgerId;
       if (!settlementId) {
         const read = await unit.onlinePayments.read(input, false);
-        if (!read || !bindingMatches(read, input) || !read.ledger || !read.intent.createdBy) return;
+        if (!read || !bindingMatches(read, input) || !read.ledger) return;
         const receipt = read.receipts.find(row => row.chargeId === input.chargeId && row.provider === input.provider);
         if (!receipt || receipt.isDuplicate || receipt.providerIntentId !== input.providerIntentId || receipt.nextActNumber < 2) return;
-        const act = await unit.settlements.findByAction(input.tenantId, read.intent.createdBy,
-          `online:${receipt.id}:${receipt.nextActNumber - 1}`);
+        const act = await findOnlineAct(unit, read.intent, receipt);
         if (!act) return;
         settlementId = act.id;
         ledgerId = read.ledger.id;

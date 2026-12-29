@@ -80,6 +80,7 @@ async function world(publicPrincipalId?: string) {
     const ledger = {
       id: randomUUID(), tenantId, yardId: yard.id, intentId: created.id, operation: "charge:pix", provider: "stripe",
       externalReference: "pcl_" + created.id, currency: "BRL", amountCents: 1100, serviceDueCents: 1000,
+      providerFeeCents: 100, platformMarginCents: 0,
     } as ImpoundPaymentLedgerSnapshot;
     await scope.enqueue({ tenantId, intentId: created.id, kind: "patio_charge_create", reference: "patio:" + created.id, ledgers: [ledger] });
     return created;
@@ -212,18 +213,24 @@ test("CA-X1 / CA-4: authenticated public process reuses the provider applicator 
   const statementService = new StatementService(statements, { resolve: async () => ({ kind: "skip", reason: "no_subscription" }) },
     { record: async () => {} });
   const events = new InMemoryWebhookEventRepository();
+  const projectedPrincipals: Array<string | undefined> = [];
   const requery = composePatioRequery({
     events, refs: new InMemoryStatementRefRepository(),
     settlement: new StatementSettlementService(statements, statementService),
     runner: w.runner, resolveReference: w.intents.resolveImpoundPaymentReference.bind(w.intents),
     findIntent: w.intents.findById.bind(w.intents), now: () => now,
     resolvePort: async () => port as unknown as PaymentProviderPort,
+    async projectConfirmedStripe05bFee(confirmed) {
+      projectedPrincipals.push(confirmed.publicPrincipalId);
+      if (projectedPrincipals.length === 1) throw new Error("Reprojection necessary");
+    },
   });
   const service = new ImpoundPaymentService(w.intents, undefined, { isEnabled: async () => true },
     () => now, undefined, undefined, undefined, w.runner, requery);
   const session = { tenantId: w.tenantId, processId: w.process.id };
   assert.deepEqual(await service.requeryPublicPayment(session), { status: "confirmed" });
   assert.deepEqual(await service.requeryPublicPayment(session), { status: "confirmed" });
+  assert.deepEqual(projectedPrincipals, [publicPrincipalId, publicPrincipalId]);
   const [settlement, ...duplicates] = await w.runner.listSettlementsByProcess(w.tenantId, w.process.id);
   assert.equal(duplicates.length, 0);
   assert.ok(settlement);

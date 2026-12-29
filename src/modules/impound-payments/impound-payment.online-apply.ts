@@ -856,13 +856,13 @@ async function saveAdjustment(
   });
 }
 
-async function findOnlineAct(unit: SettlementUnitContext, intent: ImpoundPaymentIntent, receipt: OnlinePaymentReceipt) {
+export async function findOnlineAct(unit: SettlementUnitContext, intent: ImpoundPaymentIntent, receipt: OnlinePaymentReceipt) {
   const number = receipt.nextActNumber - 1;
   const automatic = intent.createdBy && await unit.settlements.findByAction(
     intent.tenantId, intent.createdBy, `online:${receipt.id}:${number}`,
   );
   if (automatic) return automatic;
-  // E8 is authored by the confirming operator. Find the same act by its persisted receipt and number.
+  // Public and E8 acts are also identified by the persisted receipt and act number.
   for (const candidate of await unit.settlements.listByProcess(intent.tenantId, intent.processId)) {
     const act = await unit.settlements.findById(intent.tenantId, candidate.id);
     if (act?.receiptId === receipt.id && act.actNumber === number) return act;
