@@ -92,7 +92,7 @@ async function exerciseRequery(withWebhook: boolean, unrelated = false) {
   const event = {
     eventId: "evt_captura", kind: "payment_intent.succeeded", occurredAt: paidAt.toISOString(),
     externalReference: "patio:" + w.intent.id, chargeId: w.resourceId,
-    providerIntentId, providerChargeId: "ch_patio",
+    providerIntentId, providerChargeId: "ch_" + randomUUID().replaceAll("-", ""),
   };
   const charge = {
     status: "paid" as const, paidCents: 1100, paidAt: event.occurredAt, raw: {
