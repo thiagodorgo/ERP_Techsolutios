@@ -1823,6 +1823,15 @@ export const YARD_AREAS: readonly YardArea[] = [
   }, [
     "GET /mobile/checklist-runs",
   ]),
+  // Painel de vistorias: contadores, gráfico, lista e a linha aberta recortam os pátios da pessoa na mesma consulta.
+  ...area({
+    area: "painel-de-vistorias", class: "SEPARA", owner: null,
+    reach: ["checklist_runs:read"],
+    evidence: "tests/checklist-overview-db.test.ts",
+  }, [
+    "GET /checklist-runs/overview",
+    "GET /checklist-runs/:runId/overview",
+  ]),
   // As OS do painel e as aprovações com OS. As contagens de cadastro e a aprovação sem OS são da organização.
   ...area({
     area: "painel-e-aprovacoes", class: "SEPARA", owner: null,
