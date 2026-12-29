@@ -181,7 +181,7 @@ export function enableProviderFromApi(provider: string, confirm: string): Promis
   return write(`${BASE}/providers/${enc(provider)}/enable`, "POST", { confirm });
 }
 
-/** A tela não lê campo nenhum da resposta do desligar (E9 do plano: contrato × código divergem no #608); ela relê. */
+/** A tela não lê campo nenhum da resposta do desligar (E9 do plano: contrato × código divergem no PR 608); ela relê. */
 export function disableProviderFromApi(provider: string): Promise<unknown> {
   return write(`${BASE}/providers/${enc(provider)}/disable`, "POST", {}).then(() => undefined);
 }

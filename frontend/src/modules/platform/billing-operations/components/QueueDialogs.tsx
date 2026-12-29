@@ -8,7 +8,7 @@ import { StatementSummary, type StatementDialogBase } from "./StatementDialogs";
 import { queueReason } from "./queueText";
 
 // B-ASS-10c-OPERACAO — as janelas da fila de envio (§3.2): resolver a linha em revisão, reprocessar a linha com falha e
-// confirmar o cancelamento feito no painel do provedor (rota nova do #608). O `tenantId` é o da organização da LINHA
+// confirmar o cancelamento feito no painel do provedor (rota nova do PR 608). O `tenantId` é o da organização da LINHA
 // (R-ORG: a janela recebe a linha já com a organização dela).
 
 type QueueDialogProps = StatementDialogBase & { readonly line: QueueLine };
