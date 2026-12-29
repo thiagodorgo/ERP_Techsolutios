@@ -259,20 +259,6 @@
       "routeTemplate": "/api/v1/notifications/unread-count",
       "sourceFile": "frontend/src/modules/notifications/notification.adapter.ts",
       "reason": "Chamada da moldura, não da tela Repasse: contagem de não lidas do sino: AppShell.tsx:67-76 e :91-102 (getUnreadNotificationCount). Só lê com notifications:read; recusa vira zero no sino e não muda a tela."
-    },
-    {
-      "screenId": "patios.processDetail",
-      "method": "GET",
-      "routeTemplate": "/api/v1/fiscal/documents",
-      "sourceFile": "frontend/src/modules/finance/fiscal-documents/fiscal-documents.service.ts",
-      "reason": "O painel de notas e o aviso de liberação do dossiê reutiliza a lista de Documentos fiscais filtrada pelo processo. A leitura só ocorre com fiscal_documents:read e screen:finance.fiscalDocuments, que são as duas permissões exigidas em fiscal.routes.ts. A tela de pátio não concede acesso à operação fiscal."
-    },
-    {
-      "screenId": "patios.processes",
-      "method": "GET",
-      "routeTemplate": "/api/v1/fiscal/documents",
-      "sourceFile": "frontend/src/modules/finance/fiscal-documents/fiscal-documents.service.ts",
-      "reason": "O detalhe da linha na lista de processos reutiliza a lista de Documentos fiscais filtrada pelo processo. A leitura só ocorre com fiscal_documents:read e screen:finance.fiscalDocuments, que são as duas permissões exigidas em fiscal.routes.ts. A tela de pátio não concede acesso à operação fiscal."
     }
   ]
 }
