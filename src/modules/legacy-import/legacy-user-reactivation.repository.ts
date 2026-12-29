@@ -2,6 +2,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 
+import { acquireScopedTransactionLock } from "../../database/financial-period-lock.js";
 import { withTenantRls } from "../../database/rls.js";
 import { toPersistedScopeRow } from "../core-saas/access-scope/user-access-scope.js";
 import { isValidPermission, ORG_ROLE_SOURCE_ONLY_PERMISSIONS } from "../core-saas/permissions/catalog.js";
@@ -178,7 +179,7 @@ async function readSheet(tx: Prisma.TransactionClient, tenantId: string, account
 
 async function useReviewLock(tx: Prisma.TransactionClient, tenantId: string) {
   // Mesmo lock da persistência M11. A ficha e a origem não podem mudar durante a decisão.
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`legacy_user_review:${tenantId}`}, 0))`;
+  await acquireScopedTransactionLock(tx, `legacy_user_review:${tenantId}`, "exclusive");
 }
 
 export class LegacyUserReactivationRepository {
