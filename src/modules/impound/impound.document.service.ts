@@ -282,6 +282,22 @@ export class ImpoundDocumentService {
     const commitment = documentType === "AUCTION_COMMITMENT_TERM";
     const release = documentType === "AUCTION_RELEASE_TERM";
     if (isAuctionTermType(documentType)) this.assertAuctionTermAccess(actor, inYard);
+
+    let requestedVersion: number | undefined;
+    if (selectors.version !== undefined) {
+      if (selectors.documentId === undefined || typeof selectors.version !== "number") {
+        throw new ImpoundDocumentError(400, "IMPOUND_DOCUMENT_VERSION_INVALID", "invalid_document_version",
+          "Informe o documento e o número inteiro positivo da versão para reimprimir.");
+      }
+      requestedVersion = parseDocumentVersion(String(selectors.version));
+    }
+    const findReprintVersion = (
+      reader: Pick<ImpoundDocumentRepository, "findLatestByDocumentId" | "findByDocumentIdAndVersion">,
+      documentId: string,
+    ) => requestedVersion === undefined
+      ? reader.findLatestByDocumentId(actor.tenantId, validProcessId, documentId)
+      : reader.findByDocumentIdAndVersion(actor.tenantId, validProcessId, documentId, requestedVersion);
+
     if (release) {
       const act = await this.repository.findAuctionReleaseAct(actor.tenantId, validProcessId);
       if (!act) {
@@ -291,7 +307,7 @@ export class ImpoundDocumentService {
       const frozen = selectors.documentId === undefined
         ? (await this.repository.listDocumentsForProcess(actor.tenantId, validProcessId))
             .find((document) => document.documentType === "AUCTION_RELEASE_TERM")
-        : await this.repository.findLatestByDocumentId(actor.tenantId, validProcessId, parseRequiredUuid(selectors.documentId, "documentId"));
+        : await findReprintVersion(this.repository, parseRequiredUuid(selectors.documentId, "documentId"));
       if (selectors.documentId !== undefined && frozen?.documentType !== documentType) {
         throw new ImpoundDocumentError(404, "IMPOUND_DOCUMENT_NOT_FOUND", "document_not_found", "Document was not found for this process.");
       }
@@ -307,7 +323,7 @@ export class ImpoundDocumentService {
       if (documentType === "EXIT_INSPECTION_TERM" || documentType === "TRANSPORT_AUTHORIZATION") {
         return this.repository.runInTransaction(actor.tenantId, async (tx) => {
           await tx.assertEntryScope(actor, validProcessId);
-          const frozen = await tx.findLatestByDocumentId(actor.tenantId, validProcessId, validDocumentId);
+          const frozen = await findReprintVersion(tx, validDocumentId);
           if (!frozen || frozen.documentType !== documentType) {
             throw new ImpoundDocumentError(404, "IMPOUND_DOCUMENT_NOT_FOUND", "document_not_found", "Document was not found for this process.");
           }
@@ -317,7 +333,7 @@ export class ImpoundDocumentService {
           return this.registerPrint(tx, actor, validProcessId, documentType, frozen, person.partyId, person.withPersonalData);
         });
       }
-      const frozen = await this.repository.findLatestByDocumentId(actor.tenantId, validProcessId, validDocumentId);
+      const frozen = await findReprintVersion(this.repository, validDocumentId);
       if (!frozen || frozen.documentType !== documentType) {
         throw new ImpoundDocumentError(404, "IMPOUND_DOCUMENT_NOT_FOUND", "document_not_found", "Document was not found for this process.");
       }

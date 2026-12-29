@@ -237,6 +237,32 @@ if (!connectionString) {
     assert.equal(stored[0]!.versioned_document_id, issued.document.id, "a linha gravada guarda o vínculo com a versão");
   });
 
+  test("T-012-db: impressão histórica aponta no banco para a versão solicitada", async () => {
+    const service = await makeService();
+    const actor = actorA();
+    const original = (await service.issueAndRegisterDocumentPrint(actor, fx.processA, "RELEASE_RECEIPT", {})).document;
+    const corrected = await service.createDocumentVersion(actor, fx.processA, original.documentId, {
+      reason: "Correção para conferência da versão do termo",
+    });
+    assert.equal(corrected.version, 2);
+
+    const versionsBefore = await countVersions(fx.tenantA, fx.processA);
+    const printsBefore = await countPrints(fx.tenantA, fx.processA);
+    const reprinted = await service.issueAndRegisterDocumentPrint(actor, fx.processA, "RELEASE_RECEIPT", {
+      documentId: original.documentId,
+      version: original.version,
+    });
+    assert.equal(reprinted.document.id, original.id);
+    assert.deepEqual(reprinted.document.payload, original.payload);
+    const stored = await query<{ versioned_document_id: string | null }>(
+      `SELECT versioned_document_id FROM process_document_prints WHERE tenant_id = $1::uuid AND id = $2::uuid`,
+      [fx.tenantA, reprinted.print.id],
+    );
+    assert.equal(stored[0]?.versioned_document_id, original.id);
+    assert.equal(await countVersions(fx.tenantA, fx.processA), versionsBefore);
+    assert.equal(await countPrints(fx.tenantA, fx.processA), printsBefore + 1);
+  });
+
   // ── Rota HTTP real com serviço injetado (T-12A-08/09) ─────────────────────────────────────────────────
   // Monta o `createImpoundRouter` de produção (tenantContext + RBAC persistente + handleAsyncRoute) com o
   // serviço do teste injetado no 5º parâmetro (resolveDocumentService). O ator entra como JWT autenticado;

@@ -691,6 +691,7 @@ function prismaTransactionForwarders(executor: Prisma.TransactionClient): Impoun
   return {
     assertEntryScope,
     findLatestByDocumentId: (tenantId, processId, documentId) => repo.findLatestByDocumentId(tenantId, processId, documentId),
+    findByDocumentIdAndVersion: (tenantId, processId, documentId, version) => repo.findByDocumentIdAndVersion(tenantId, processId, documentId, version),
     findRepairPresentationSubject: (tenantId, processId, presentationId) => repo.findRepairPresentationSubject(tenantId, processId, presentationId),
     resolveExitInspection: async (actor, processId) => {
       await assertEntryScope(actor, processId);

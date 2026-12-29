@@ -326,6 +326,7 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     const result = await work({
       assertEntryScope,
       findLatestByDocumentId: (tenantId, processId, documentId) => this.findLatestByDocumentId(tenantId, processId, documentId),
+      findByDocumentIdAndVersion: (tenantId, processId, documentId, version) => this.findByDocumentIdAndVersion(tenantId, processId, documentId, version),
       findRepairPresentationSubject: (tenantId, processId, presentationId) => this.findRepairPresentationSubject(tenantId, processId, presentationId),
       resolveExitInspection: async (actor, processId) => {
         await assertEntryScope(actor, processId);

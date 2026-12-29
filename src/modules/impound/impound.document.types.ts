@@ -177,6 +177,7 @@ export type CreateImpoundDocumentVersionInput = {
 // é exata: qualquer outra chave do corpo é ignorada.
 export type DocumentSourceSelectors = {
   readonly documentId?: string;
+  readonly version?: unknown;
   // Só para o termo de reapresentação: identifica a obrigação da tela na emissão e no retrato congelado.
   readonly presentationId?: string;
   readonly partyId?: unknown;
@@ -247,6 +248,7 @@ export type ExitInspectionSnapshot = {
 
 export interface ImpoundDocumentTransaction {
   findLatestByDocumentId(tenantId: string, processId: string, documentId: string): Promise<ImpoundProcessDocument | undefined>;
+  findByDocumentIdAndVersion(tenantId: string, processId: string, documentId: string, version: number): Promise<ImpoundProcessDocument | undefined>;
   resolveExitInspection(actor: import("./impound.types.js").ImpoundActorContext, processId: string): Promise<ExitInspectionSnapshot & { issuerDisplayLabel: string }>;
   assertEntryScope(actor: import("./impound.types.js").ImpoundActorContext, processId: string): Promise<void>;
   findRepairPresentationSubject(tenantId: string, processId: string, presentationId?: string): Promise<RepairPresentationDocumentSubject | undefined>;

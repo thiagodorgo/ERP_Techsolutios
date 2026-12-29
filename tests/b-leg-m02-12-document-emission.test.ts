@@ -197,6 +197,53 @@ test("T-12A-06: reimpressão lê a versão congelada e não deriva do estado viv
   });
 });
 
+test("T-012 servidor: reimprime a versão solicitada depois de uma correção", async () => {
+  await withEmissionApi(async ({ baseUrl, seed, registerProcess, registerRelease, counts }) => {
+    const processId = randomUUID();
+    const headers = authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["release:process"]);
+    const documents = `/api/v1/impound-processes/${processId}/documents`;
+    const post = (path: string, body: Record<string, unknown>) =>
+      requestJson(baseUrl, path, { method: "POST", headers, body });
+    const printPath = `${documents}/RELEASE_RECEIPT/issue-and-print`;
+    registerProcess(seed.tenantA.id, processId);
+    registerRelease(seed.tenantA.id, processId);
+
+    const first = await post(printPath, {});
+    assert.equal(first.status, 201);
+    const original = first.body.data.document;
+    const { documentId } = original;
+    registerRelease(seed.tenantA.id, processId, {
+      recipientName: "DESTINATÁRIO CORRIGIDO",
+      releasedAt: new Date("2026-11-29T10:00:00.000Z"),
+      settledTotal: "120.50",
+      recipientPartyId: DEFAULT_PARTY_ID,
+    });
+    const correction = await post(`${documents}/${documentId}/versions`, { reason: "Correção do destinatário" });
+    assert.equal(correction.status, 201);
+    assert.equal(correction.body.data.version, 2);
+
+    const historical = await post(printPath, { documentId, version: 1 });
+    assert.equal(historical.status, 201);
+    assert.deepEqual(historical.body.data.document, original);
+
+    const latest = await post(printPath, { documentId });
+    assert.equal(latest.status, 201);
+    assert.equal(latest.body.data.document.version, 2);
+    assert.equal(latest.body.data.document.payload.recipientName, "DESTINATÁRIO CORRIGIDO");
+
+    const effects = () => [counts.versions(), counts.prints(), counts.logs()];
+    assert.deepEqual(effects(), [2, 3, 3]);
+    for (const body of [{ version: 1 }, { documentId, version: 0 }, { documentId, version: "1" }, { documentId, version: null }]) {
+      assert.equal((await post(printPath, body)).status, 400);
+      assert.deepEqual(effects(), [2, 3, 3]);
+    }
+    const missing = await post(printPath, { documentId, version: 3 });
+    assert.equal(missing.status, 404);
+    assert.equal(missing.body.error.reason, "document_not_found");
+    assert.deepEqual(effects(), [2, 3, 3]);
+  });
+});
+
 test("B-LEG-M02-11: termo de reapresentação com presentation_id só emite para a reapresentação escolhida pelo servidor", async () => {
   await withEmissionApi(async ({ baseUrl, seed, registerProcess, registerPresentation, counts }) => {
     const processId = randomUUID();
