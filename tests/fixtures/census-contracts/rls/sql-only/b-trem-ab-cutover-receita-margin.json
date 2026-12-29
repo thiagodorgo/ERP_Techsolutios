@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "tables": [
+    {
+      "table": "branch_receita_lookups",
+      "classification": "tenant-required-with-rls",
+      "reason": "Cache da consulta de situação da filial (CNPJ) no trem AB: tabela SQL-only (sem model Prisma), tenant_id obrigatório, RLS FORCE por política própria de isolamento.",
+      "decisionRef": "prisma/migrations/20270110150001_add_branch_receita_lookup/migration.sql"
+    },
+    {
+      "table": "vehicle_margin_ledger_entries",
+      "classification": "tenant-required-with-rls",
+      "reason": "Livro imutável de margem da plataforma (d15marg): tabela SQL-only (sem model Prisma), tenant_id obrigatório, RLS FORCE por política própria de isolamento; escrita via SQL, nunca por repositório Prisma.",
+      "decisionRef": "prisma/migrations/20270111020000_vehicle_margin_ledger/migration.sql"
+    },
+    {
+      "table": "legacy_cutover_admissions",
+      "classification": "tenant-required-with-rls",
+      "reason": "Admissões da virada (adapter de reversão antes do uso): tabela SQL-only (sem model Prisma), tenant_id obrigatório, RLS FORCE por política própria de isolamento.",
+      "decisionRef": "prisma/migrations/20270111050100_add_legacy_cutover_admissions/migration.sql"
+    },
+    {
+      "table": "legacy_cutover_notices",
+      "classification": "tenant-required-with-rls",
+      "reason": "Caixa durável dos avisos externos da virada: tabela SQL-only (sem model Prisma), tenant_id obrigatório, RLS FORCE por política própria de isolamento.",
+      "decisionRef": "prisma/migrations/20270111080000_add_legacy_cutover_notices/migration.sql"
+    }
+  ]
+}
