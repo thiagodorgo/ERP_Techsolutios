@@ -143,3 +143,32 @@ test("T-14: a porta fiscal geral continua exigindo início de vigência", () => 
     statusCode: 422, reason: "fiscal_vigency_required",
   });
 });
+
+test("T-14: a leitura de perfil entrega as regras exatas do pátio autorizado", async () => {
+  const reader = { ...actor, roles: ["finance"], permissions: ["payouts:read"] };
+  const rule: FiscalTaxRule = {
+    ...municipalRule, id: "regra-1", scopeType: "YARD", yardId,
+    tenantId: actor.tenantId, createdAt, status: "DRAFT",
+  };
+  const reads: [string, string, Date][] = [];
+  const repository = Object.assign(new InMemoryPayoutRepository(), {
+    async listYardTaxProfile(tenantId: string, requestedYardId: string, now: Date) {
+      reads.push([tenantId, requestedYardId, now]);
+      return [rule];
+    },
+  });
+  const scopes = {
+    async listByUserForTenant() { return [{ scope_type: "YARD", yard_id: yardId }]; },
+  };
+  const scoped = new PayoutService(repository, () => createdAt, scopes);
+
+  assert.deepEqual(await scoped.listYardTaxProfile(reader, yardId), [rule]);
+  await assert.rejects(scoped.listYardTaxProfile(reader, economicGroupId), { statusCode: 404 });
+  await assert.rejects(scoped.listYardTaxProfile({ ...reader, permissions: [] }, yardId), { statusCode: 403 });
+  await assert.rejects(scoped.listYardTaxProfile({ ...reader, roles: ["platform_admin"] }, yardId), { statusCode: 403 });
+  await assert.rejects(
+    new PayoutService(new InMemoryPayoutRepository(), () => createdAt, scopes).listYardTaxProfile(reader, yardId),
+    { statusCode: 503, reason: "tax_profile_unavailable" },
+  );
+  assert.deepEqual(reads, [[actor.tenantId, yardId, createdAt]]);
+});

@@ -58,7 +58,8 @@ type TaxProfileInput = Pick<FiscalTaxRule,
   "scopeType" | "economicGroupId" | "yardId" | "taxLevel" | "taxCode" | "ratePercent" | "regime" | "incidenceMunicipalityCode"
 > & { readonly source: string; readonly supersedesRuleId?: string };
 
-type TaxProfileWriter = {
+type TaxProfileRepository = {
+  listYardTaxProfile(tenantId: string, authorizedYardId: string, now: Date): Promise<readonly FiscalTaxRule[] | undefined>;
   createTaxProfileDraft(actor: FiscalActor, draft: FiscalTaxProfileDraft): Promise<FiscalTaxRule>;
 };
 
@@ -78,10 +79,26 @@ type ActivateRuleInput = {
 
 export class PayoutService {
   constructor(
-    private readonly repository: PayoutRepository & Partial<TaxProfileWriter>,
+    private readonly repository: PayoutRepository & Partial<TaxProfileRepository>,
     private readonly clock: () => Date = () => new Date(),
     private readonly scopes?: UserAccessScopeReader,
   ) {}
+
+  async listYardTaxProfile(actor: FiscalActor, yardId: string): Promise<readonly FiscalTaxRule[]> {
+    if (!actor.permissions.includes("payouts:read") || isPayoutPlatformIdentity(actor.roles)) {
+      throw new PayoutError(403, "forbidden", "A leitura de regras de repasse exige autorização da organização.");
+    }
+    const authorizedYardId = requiredUuid(yardId, "yardId");
+    if (!canAccessScopedResource(await this.actorReach(actor), { yardId: authorizedYardId })) {
+      throw notFound("not_found");
+    }
+    if (!this.repository.listYardTaxProfile) {
+      throw new PayoutError(503, "tax_profile_unavailable", "Leitura de perfil fiscal indisponível.");
+    }
+    const rules = await this.repository.listYardTaxProfile(actor.tenantId, authorizedYardId, this.clock());
+    if (!rules) throw notFound("not_found");
+    return rules;
+  }
 
   async createTaxProfileDraft(actor: FiscalActor, input: TaxProfileInput): Promise<FiscalTaxRule> {
     if (!actor.permissions.includes("payouts:manage_rules") || isPayoutPlatformIdentity(actor.roles)) {
