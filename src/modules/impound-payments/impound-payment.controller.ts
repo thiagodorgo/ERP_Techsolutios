@@ -15,9 +15,9 @@ export type ImpoundPaymentServiceResolver = () => Promise<ImpoundPaymentService>
 export class ImpoundPaymentController {
   constructor(private readonly resolveService: ImpoundPaymentServiceResolver) {}
 
-  async create(request: Request) {
+  async create(request: Request, reissue = false) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const intent = await guarded(() => service.create(actor, readRouteParam(request.params.processId), request.body ?? {}));
+    const intent = await guarded(() => service.create(actor, readRouteParam(request.params.processId), request.body ?? {}, reissue));
     // §2.8: só id, estado e escopo da conta na trilha — nunca o pagador, o documento, o valor ou os ids de conexão.
     await recordRequestAuditBestEffort(request, {
       action: "impound_payment.created",

@@ -22,6 +22,95 @@ import {
 // Alvos do plano §Tabela de entrega: T-01 (M-01), T-02 (M-06), T-05 (M-03), T-08 parcial (sem leitor → 503),
 // T-16 (devido zero) e T-17 (M-04). Idempotência: (tenant, ator, client_action_id) espelha o fluxo 017.
 
+test("T-04 · Stripe confirma antes da troca, serializa pedidos e preserva histórico", async () => {
+  const repository = fakeRepository(IN_RELEASE);
+  const user = actor(randomUUID());
+  const processId = randomUUID();
+  const connectionId = randomUUID();
+  let mode = "timeout";
+  let calls = 0;
+  const service = new ImpoundPaymentService(repository, {
+    resolve: async tenantId => ({ ok: true, provider: "stripe", methods: PAYMENT_METHODS,
+      account: { scope: "organization", connectionId, ownerTenantId: tenantId } }),
+  }, OPEN, undefined, ORGANIZATION_SCOPE_READER, ORG_PROCESS, undefined, undefined, undefined, async () => ({
+    async getCharge() {
+      calls++;
+      return { status: mode === "confirmed" ? "cancelled" : "pending", paidCents: 0, raw: {} };
+    },
+    async cancelCharge(chargeId) {
+      if (mode === "timeout") throw new Error("timeout");
+      if (mode === "success") mode = "confirmed";
+      return { chargeId, status: "cancelled" };
+    },
+  }));
+  const first = await service.create(user, processId, BODY);
+  const prior = { ...first, externalChargeId: "pi_test" };
+  repository.seedIntentForTests(prior);
+  const issue = (clientActionId: string) => service.create(user, processId, { ...BODY, methods: ["pix"], intentId: first.id, clientActionId }, true);
+  for (mode of ["timeout", "ambiguous"]) {
+    assert.equal(await reasonOf(issue("retry")), "cancellation_unconfirmed");
+    assert.deepEqual(repository.allIntentsForTests(), [prior]);
+    assert.equal(repository.outboxForTests().length, 1);
+  }
+  repository.seedIntentForTests({ ...prior, status: "funds_held", heldCents: 100 });
+  const before = calls;
+  assert.equal(await reasonOf(service.create(user, processId, {
+    ...BODY, intentId: first.id, clientActionId: "boleto", methods: ["boleto"],
+  }, true)), "payment_methods_insufficient");
+  assert.equal(await reasonOf(issue("retry")), "held_funds_pending");
+  assert.equal(calls, before);
+  repository.seedIntentForTests(prior);
+  mode = "success";
+  const keys = ["retry", "other"];
+  const results = await Promise.allSettled(keys.map(issue));
+  const won = results.findIndex(result => result.status === "fulfilled");
+  const winner = results[won];
+  const loser = results[1 - won];
+  assert.equal(winner?.status, "fulfilled");
+  assert.equal(loser?.status, "rejected");
+  assert.equal(loser.reason.reason, "cancellation_unconfirmed");
+  assert.notEqual(winner.value.id, prior.id);
+  assert.deepEqual(await issue(keys[won]!), winner.value);
+  assert.deepEqual(repository.allIntentsForTests().map(row => row.status), ["cancelled", "pending"]);
+  assert.equal(repository.outboxForTests().length, 2);
+  assert.deepEqual(repository.allRefsForTests().map(ref => ref.watch), ["none", "open"]);
+});
+
+test("T-04 · livro recusado preserva a cobrança no provedor e no ERP", async () => {
+  const repository = fakeRepository(IN_RELEASE);
+  const user = actor(randomUUID());
+  const processId = randomUUID();
+  const connectionId = randomUUID();
+  const connection: PaymentConnectionPort = {
+    resolve: async tenantId => ({ ok: true, provider: "stripe", methods: PAYMENT_METHODS,
+      account: { scope: "organization", connectionId, ownerTenantId: tenantId } }),
+  };
+  const issuer = new ImpoundPaymentService(repository, connection, OPEN, undefined, ORGANIZATION_SCOPE_READER, ORG_PROCESS);
+  const original = await issuer.create(user, processId, { ...BODY, methods: ["pix"] });
+  const prior = { ...original, externalChargeId: "cs_test" };
+  repository.seedIntentForTests(prior);
+  let cancellations = 0;
+  const reissuer = new ImpoundPaymentService(
+    repository, connection, OPEN, undefined, ORGANIZATION_SCOPE_READER, ORG_PROCESS,
+    { resolve: async () => ({ ok: false, reason: "provider_tariff_not_configured" }) },
+    undefined, undefined, async () => ({
+      getCharge: async () => ({ status: cancellations === 0 ? "pending" : "cancelled", paidCents: 0, raw: {} }),
+      cancelCharge: async chargeId => {
+        cancellations++;
+        return { chargeId, status: "cancelled" };
+      },
+    }),
+  );
+  const priorRefs = repository.allRefsForTests();
+  assert.equal(await reasonOf(reissuer.create(user, processId, {
+    ...BODY, methods: ["pix"], intentId: prior.id, clientActionId: "rejected-ledger",
+  }, true)), "provider_tariff_not_configured");
+  assert.equal(cancellations, 0, "a cobrança anterior deve continuar pagável no Stripe");
+  assert.deepEqual(repository.allIntentsForTests(), [prior]);
+  assert.deepEqual(repository.allRefsForTests(), priorRefs);
+  assert.equal(repository.outboxForTests().length, 1);
+});
+
 const CPF = "529.982.247-25";
 const BODY = { payerName: "Maria da Silva", payerDocument: CPF };
 const OPEN = { isEnabled: async () => true };

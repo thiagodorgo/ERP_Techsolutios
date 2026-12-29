@@ -174,6 +174,55 @@ test("T-DOM-13 · operator não gera cobrança on-line: 403 permission_required"
   });
 });
 
+test("T-04 · POST reissue mantém a intenção após timeout e devolve a nova no replay", async () => {
+  resetAll();
+  const tenantId = randomUUID();
+  const processId = await processInRelease(tenantId);
+  const connectionId = randomUUID();
+  let confirmed = false;
+  const service = createMemoryImpoundPaymentService({
+    gate: OPEN,
+    connections: { resolve: async () => ({ ok: true, provider: "stripe", methods: PAYMENT_METHODS,
+      account: { scope: "organization", connectionId, ownerTenantId: tenantId } }) },
+    resolveCancellation: async () => ({
+      getCharge: async () => {
+        if (!confirmed) throw new Error("timeout");
+        return { status: "cancelled", paidCents: 0, raw: {} };
+      },
+      cancelCharge: async chargeId => ({ chargeId, status: "cancelled" }),
+    }),
+  });
+  await withCustomApp(service, async baseUrl => {
+    const path = `/api/v1/impound-processes/${processId}/online-payment`;
+    const auth = headers(tenantId, "manager");
+    const body = { payerName: "Maria da Silva", payerDocument: CPF };
+    const created = await call(baseUrl, path, { method: "POST", headers: auth, body });
+    assert.equal(created.status, 202);
+    const repo = getMemoryImpoundPaymentRepositoryForTests();
+    const prior = { ...repo.allIntentsForTests()[0]!, externalChargeId: "pi_test" };
+    repo.seedIntentForTests(prior);
+    const send = () => call(baseUrl, path + "/reissue", { method: "POST", headers: auth,
+      body: { ...body, methods: ["pix"], intentId: prior.id, clientActionId: "retry-route" } });
+    assert.equal((await send()).status, 409);
+    assert.deepEqual(repo.allIntentsForTests(), [prior]);
+    confirmed = true;
+    const result = await send();
+    assert.equal(result.status, 202);
+    assert.deepEqual((await send()).body, result.body);
+    assert.deepEqual(repo.allIntentsForTests().map(row => row.status), ["cancelled", "pending"]);
+  });
+});
+
+test("T-04 · reemissão exige a permissão da emissão antes de avaliar o corpo", async () => {
+  resetAll();
+  await withApp(async baseUrl => {
+    const path = `/api/v1/impound-processes/${randomUUID()}/online-payment/reissue`;
+    const response = await call(baseUrl, path, { method: "POST", headers: headers(randomUUID(), "operator"), body: {} });
+    assert.equal(response.status, 403);
+    assert.equal((response.body.error as { reason?: string }).reason, "permission_required");
+  });
+});
+
 test("T-DOM-14 · charging:online_payment tem a MESMA distribuição de charging:settle (gestão + admins; nunca operator, finance, auditor)", () => {
   for (const [role, permissions] of Object.entries(ROLE_PERMISSIONS)) {
     if (role === "legacy_unit_authority_manager") continue;

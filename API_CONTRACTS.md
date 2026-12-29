@@ -2572,6 +2572,11 @@ contratado, a permissão do ato e a permissão `screen:*`; ausência de qualquer
   discriminam os movimentos com `occurred_at` e `posting_date` (`null` enquanto não houver lançamento).
   A mesma trilha de fatos acompanha `GET /api/v1/impound-processes/:processId/online-payments` mesmo se uma devolução
   esgotou o retido. A lista de retidos omite documento, link de pagamento e identificadores externos.
+- `POST /api/v1/impound-processes/:processId/online-payment/reissue` exige as permissões da emissão e o mesmo corpo
+  com `intentId` da cobrança anterior e `clientActionId` obrigatório. Retorna 202 com a intenção ou 409
+  `cancellation_unconfirmed` se faltar confirmação do cancelamento Stripe, ou 409 `held_funds_pending` se houver retido.
+  A reemissão exige escolher um meio, Pix ou crédito. O mesmo ator e a mesma chave devolvem a intenção já criada no processo.
+  Esta etapa exige um dublê injetado para a confirmação.
 - `POST /api/v1/impound-processes/:id/online-payments/:intentId/apply-held` (E8) exige `charging:settle` e
   `screen:impound_settlement`. Corpo `{ client_action_id, note? }`, com chave obrigatória e nota de até 1000 caracteres.
   Retorna 200 com `{ data: { receipt } }`. O recibo do primeiro ato é devolvido também ao repetir a mesma chave com o
