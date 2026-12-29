@@ -2,6 +2,7 @@ import { useMemo } from "react";
 
 import { ColumnBars, ProportionBars } from "../../../../../components/charts";
 import type { ColumnBarTone } from "../../../../../components/charts";
+import { SingleDesignNotice } from "../../../../appearance";
 import { formatCount } from "../../processes.adapter";
 import { destinationFilters, monthFilters, monthLongLabel, monthShortLabel, NO_SERVER_DATA, yardDaysFilters } from "../../exit-queue.list";
 import type { ExitAggregates, ProcessesFilters } from "../../processes.types";
@@ -18,14 +19,13 @@ import {
   type ExitQueueViewProps,
   ExitRetry,
   EXIT_QUEUE_COPY,
-} from "./ExitQueueViewA";
+} from "./exitQueue.shared";
 import { ListBanners } from "./processos.shared";
 
-// B-LEG-M01-01 (fatia 01c) — Outros destinos / Ordens judiciais, aparência B · "Lista com painel analítico" (referência
-// aprovada `screen-refs/outros-destinos-ordens-judiciais-3opcoes.reference.html`, opção B). Os mesmos indicadores e a
-// mesma lista da A, com três cartões analíticos que vêm prontos do servidor (GET /impound-processes/exit-aggregates, no
-// mesmo recorte de pátio e organização). Cada barra que tem filtro na lista é um botão que filtra; a contagem por vara não
-// tem filtro na lista e fica só para leitura.
+// B-LEG-M01-01 (fatia 01c) / B-CONFIGURACOES-USUARIO (F7) — Outros destinos / Ordens judiciais, desenho único: lista
+// com painel analítico. Os cartões vêm prontos do servidor (GET /impound-processes/exit-aggregates, no mesmo recorte de
+// pátio e organização). Cada barra que tem filtro na lista é um botão; a contagem por vara fica só para leitura.
+// Da antiga C veio "De onde saíram" (por pátio de origem).
 
 const YARD_DAY_TONES: readonly ColumnBarTone[] = ["age-recent", "age-week", "age-old", "age-critical", "age-critical"];
 const DESTINATION_COLORS: Readonly<Record<string, string>> = {
@@ -72,6 +72,7 @@ export function ExitQueueViewB(props: ExitQueueViewProps) {
   return (
     <div data-aparencia="B">
       <ExitQueueHeader queue={queue} actions={denied ? null : headerActions} />
+      <SingleDesignNotice screenKey={isOther ? "outros-destinos" : "ordens-judiciais"} />
       {denied ? (
         <ExitForbidden queue={queue} />
       ) : (
@@ -83,7 +84,7 @@ export function ExitQueueViewB(props: ExitQueueViewProps) {
           </p>
           <ExitRetry queue={queue} error={error} onRetry={props.onRetry} />
 
-          <div style={{ display: "grid", gridTemplateColumns: "1.1fr 1fr 1fr", gap: 12, marginBottom: 14 }}>
+          <div style={{ display: "grid", gridTemplateColumns: isOther ? "repeat(auto-fit, minmax(220px, 1fr))" : "1.1fr 1fr 1fr", gap: 12, marginBottom: 14 }}>
             <section style={analyticCardStyle} aria-label={isOther ? "Saídas por mês" : "Ordens por mês"} data-grafico="saidas-por-mes">
               <h3 style={analyticTitleStyle}>
                 {isOther ? "Saídas por mês" : "Ordens por mês"}
@@ -202,6 +203,31 @@ export function ExitQueueViewB(props: ExitQueueViewProps) {
                 <AggregatesFallback load={load} />
               )}
             </section>
+
+            {isOther ? (
+              <section style={analyticCardStyle} aria-label="De onde saíram" data-grafico="de-onde-sairam">
+                <h3 style={analyticTitleStyle}>
+                  De onde saíram<small style={analyticSmallStyle}>pátio de origem</small>
+                </h3>
+                {aggregates ? (
+                  aggregates.byYard.length === 0 ? (
+                    <p style={analyticNoteStyle}>Nenhuma saída no período.</p>
+                  ) : (
+                    <ProportionBars
+                      ariaLabel="Saídas por pátio de origem — filtrar a lista pelo pátio"
+                      pressedKey={focus?.key.startsWith("yard:") ? focus.key.slice(5) : null}
+                      onSelect={(key) => {
+                        const bucket = aggregates.byYard.find((item) => item.key === key);
+                        if (bucket) onFocus({ key: `yard:${key}`, label: `Saiu de ${bucket.label}`, filters: withAggregatePeriod(aggregates, { yardId: key }) });
+                      }}
+                      items={aggregates.byYard.map((bucket) => ({ key: bucket.key, label: bucket.label, value: bucket.count, displayValue: formatCount(bucket.count), color: "var(--color-status-info)" }))}
+                    />
+                  )
+                ) : (
+                  <AggregatesFallback load={load} />
+                )}
+              </section>
+            ) : null}
           </div>
 
           <ExitListCard {...props} />

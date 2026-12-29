@@ -1,17 +1,15 @@
-import { AlertTriangle, CalendarClock, Gavel, Inbox, RefreshCw, Warehouse, X } from "lucide-react";
+import { AlertTriangle, CalendarClock, Gavel, Inbox, RefreshCw, Warehouse } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import { useMemo } from "react";
 
 import type { DenseColumn, DenseListSort } from "../../../../../components/dense-list";
 import { DenseTable } from "../../../../../components/dense-list";
-import { KpiStatCard, PageHeader, StaleDataBanner, StatePanel } from "../../../../../components/patterns";
+import { StaleDataBanner, StatePanel } from "../../../../../components/patterns";
 import type { KpiStatTag } from "../../../../../components/patterns";
 import { Button, Card, EmptyState, Skeleton } from "../../../../../components/ui";
-import { indicatorFilters, PROCESS_INDICATOR_LABELS } from "../../processes.list";
+import { indicatorFilters } from "../../processes.list";
 import type { ProcessIndicatorKey } from "../../processes.list";
 import type { ProcessesFilters, ProcessListItem } from "../../processes.types";
-import { useProcessCounts } from "../../useProcesses";
 import { FocusChipBar, IndicatorCard } from "./processos.shared";
 import type { IndicatorTone, ListFocus } from "./processos.shared";
 import { formatCount } from "../../processes.adapter";
