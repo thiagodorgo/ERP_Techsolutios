@@ -306,6 +306,9 @@ test("T-04 · G-01 · POST reissue retoma a confirmação tardia e devolve a nov
     const waiting = before();
     assert.deepEqual(waiting.intents.map(intent => intent.status), ["cancel_requested"]);
     assert.deepEqual(await readInstructions(), ["cancel_requested", null, null]);
+    const competingCharge = await call(baseUrl, path, { method: "POST", headers: auth, body });
+    assert.equal(competingCharge.status, 409);
+    assert.equal((competingCharge.body.error as { reason?: string }).reason, "payment_already_pending");
     assert.deepEqual({ ...waiting, intents: original.intents }, original);
 
     try {
