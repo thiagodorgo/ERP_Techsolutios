@@ -146,7 +146,7 @@ export function WorkOrderActionBar({
       ) : null}
 
       {duplicateOpen ? (
-        <DuplicateWorkOrderModal workOrderId={workOrder.id} workOrderCode={workOrder.code} yardId={workOrder.yardId} context={context} onClose={() => setDuplicateOpen(false)} />
+        <DuplicateWorkOrderModal workOrderId={workOrder.id} workOrderCode={workOrder.code} yardId={workOrder.yardId} serviceCatalogId={workOrder.serviceCatalogId ?? workOrder.links?.serviceCatalog?.id} storedIsVehicle={workOrder.storedIsVehicle} storedPlate={workOrder.storedPlate} context={context} onClose={() => setDuplicateOpen(false)} />
       ) : null}
 
       {cancelOpen ? (

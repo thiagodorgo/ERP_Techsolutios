@@ -236,6 +236,7 @@ export async function duplicateWorkOrder(
       copy_checklist: payload.copyChecklist ?? false,
       client_action_id: payload.clientActionId,
       yard_id: payload.yardId || undefined,
+      service_details: payload.serviceDetails,
     },
   });
   const duplicated = adaptWorkOrderResponse(response);
