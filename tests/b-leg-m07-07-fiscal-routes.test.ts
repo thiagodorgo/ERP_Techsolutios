@@ -90,6 +90,38 @@ test("T-06 relatório preserva filtro e recusa mais de 100 documentos", async ()
   await assert.rejects(() => service.reportFiscalDocuments(actor, {}), (error: any) => error.reason === "report_limit_exceeded");
 });
 
+test("T-02/T-06 lista, resumo e relatório recusam parâmetros escalares repetidos antes da consulta", async () => {
+  let reads = 0;
+  const service = new FiscalDocumentService(
+    { listPaginated: async () => {
+      reads++;
+      return { items: [], pagination: { totalItems: 0 }, totalAmountCents: 0 };
+    }, listDailyTotals: async () => {
+      reads++;
+      return [];
+    } } as never,
+    {} as never, {} as never,
+    { resolveAccessScope: async () => ({ organizationWide: false, yardIds: new Set([yardId]) }) } as never,
+  );
+  const repeatedFilters = [
+    { status: ["CONFIRMED", "REJECTED"] },
+    { yard_id: [yardId, otherYardId] },
+    { archived: ["true", "false"] },
+    { page: ["1", "2"] },
+    { page_size: ["12", "12"] },
+  ];
+  for (const filters of repeatedFilters) {
+    for (const read of [
+      () => service.listFiscalDocuments(actor, filters),
+      () => service.dailyFiscalDocuments(actor, filters),
+      () => service.reportFiscalDocuments(actor, filters),
+    ]) {
+      await assert.rejects(read, { statusCode: 422, reason: "list_query_invalid" }, JSON.stringify(filters));
+    }
+  }
+  assert.equal(reads, 0);
+});
+
 test("T-P2-A as três rotas estão ligadas à tela fiscal", () => {
   for (const path of ["/api/v1/fiscal/documents", "/api/v1/fiscal/documents/report", "/api/v1/fiscal/documents/:id/print"]) {
     assert.ok(screensForOperation("GET", path, { routeTemplate: true }).some((screen) => screen.id === "finance.fiscalDocuments"), path);

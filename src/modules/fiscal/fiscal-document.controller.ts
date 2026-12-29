@@ -122,7 +122,13 @@ export class FiscalDocumentController {
     const page = await service.reportFiscalDocuments(actor, request.query ?? {});
     const filterNames = ["status", "issued_from", "issued_to", "q", "sort", "yard_id", "yardId", "branch_id", "jurisdiction_profile_id", "processId", "archived"];
     const filters = Object.fromEntries(filterNames.flatMap((key) => typeof request.query[key] === "string" ? [[key, request.query[key]]] : []));
-    await this.audit(request, "fiscal.document.report", "report", { count: page.pagination.totalItems, format: "data" });
+    const { q, ...auditFilters } = filters;
+    await this.audit(request, "fiscal.document.report", "report", {
+      count: page.pagination.totalItems,
+      format: "data",
+      filters: auditFilters,
+      hasSearch: Boolean(q?.trim()),
+    });
     return { status: 200, data: { filters, generated_at: new Date().toISOString(), items: page.items.map((item) => ({ ...toFiscalDocumentPageItemDto(item, readsPersonalData(actor)), amount_cents: safeAmountCents(item.totalAmount) })), total_amount_cents: page.totalAmountCents, total_items: page.pagination.totalItems } };
   }
 

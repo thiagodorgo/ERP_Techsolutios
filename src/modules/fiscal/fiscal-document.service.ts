@@ -105,7 +105,8 @@ function invalidListQuery(): FiscalDocumentError {
 
 function parseListIntegerParam(value: unknown, fallback: number, min: number, max: number): number {
   if (value === undefined || value === null || value === "") return fallback;
-  const text = Array.isArray(value) ? String(value[0] ?? "") : String(value);
+  if (Array.isArray(value)) throw invalidListQuery();
+  const text = String(value);
   if (!/^\d+$/.test(text)) throw invalidListQuery();
   const parsed = Number(text);
   if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max) throw invalidListQuery();
@@ -114,23 +115,20 @@ function parseListIntegerParam(value: unknown, fallback: number, min: number, ma
 
 function parseOptionalListStatus(value: unknown): FiscalDocumentStatus | undefined {
   if (value === undefined || value === null || value === "") return undefined;
-  const text = Array.isArray(value) ? String(value[0] ?? "") : String(value);
-  if (!(FISCAL_DOCUMENT_STATUSES as readonly string[]).includes(text)) throw invalidListQuery();
-  return text as FiscalDocumentStatus;
+  if (typeof value !== "string" || !(FISCAL_DOCUMENT_STATUSES as readonly string[]).includes(value)) throw invalidListQuery();
+  return value as FiscalDocumentStatus;
 }
 
 function parseOptionalListUuid(value: unknown): string | undefined {
   if (value === undefined || value === null || value === "") return undefined;
-  const text = Array.isArray(value) ? String(value[0] ?? "") : String(value);
-  if (!UUID.test(text)) throw invalidListQuery();
-  return text;
+  if (typeof value !== "string" || !UUID.test(value)) throw invalidListQuery();
+  return value;
 }
 
 // B-NFSE-TELA F5 — `archived=true` mostra só as arquivadas; ausente, as arquivadas ficam fora. Qualquer outro valor: 422.
 function parseOptionalListArchived(value: unknown): boolean | undefined {
   if (value === undefined || value === null || value === "") return undefined;
-  const text = Array.isArray(value) ? String(value[0] ?? "") : String(value);
-  if (text !== "true") throw invalidListQuery();
+  if (value !== "true") throw invalidListQuery();
   return true;
 }
 
