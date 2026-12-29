@@ -460,10 +460,12 @@ void main() {
         expect(borda.top.color, esquema.primaryContainer);
         expect(borda.bottom.color, esquema.primaryContainer);
 
-        // (4) Os rótulos: 10, 700, caixa alta, a cor dos rótulos (`.det__g small`).
+        // (4) Os rótulos: 700, caixa alta, a cor dos rótulos (`.det__g small`).
+        // A letra é 12, e não os 10 da opção A: o piso de letra do app é 12
+        // (regra do dono, posterior à referência).
         for (final rotulo in ['CÓDIGO', 'SALDO', 'RESPONSÁVEL']) {
           final estilo = t.widget<Text>(find.text(rotulo)).style;
-          expect(estilo?.fontSize, 10, reason: rotulo);
+          expect(estilo?.fontSize, 12, reason: rotulo);
           expect(estilo?.fontWeight, FontWeight.w700, reason: rotulo);
           expect(estilo?.color, ErpMobileTheme.inkFaint, reason: rotulo);
         }

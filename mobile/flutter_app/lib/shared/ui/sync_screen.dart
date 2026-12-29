@@ -1119,42 +1119,58 @@ class _DomainGroup extends StatelessWidget {
       children: [
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 8),
-          child: Row(
-            children: [
-              Icon(
-                _domainIcon(domain),
-                size: 16,
-                color: context.psCores.textoMudo,
-              ),
-              const SizedBox(width: 6),
-              Text(
-                domain,
-                style: const TextStyle(
-                  fontWeight: FontWeight.w700,
-                  fontSize: 13,
+          // Sem largura para tudo, as contagens descem para a linha de baixo.
+          child: SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      _domainIcon(domain),
+                      size: 16,
+                      color: context.psCores.textoMudo,
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        domain,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-              const Spacer(),
-              if (pending > 0)
-                _StatusPill(
-                  label: '$pending pendente(s)',
-                  color: context.psCores.atencao,
-                ),
-              if (failed > 0) ...[
-                const SizedBox(width: 4),
-                _StatusPill(
-                  label: '$failed erro(s)',
-                  color: context.psCores.erro,
+                Wrap(
+                  spacing: 4,
+                  runSpacing: 4,
+                  children: [
+                    if (pending > 0)
+                      _StatusPill(
+                        label: '$pending pendente(s)',
+                        color: context.psCores.atencao,
+                      ),
+                    if (failed > 0)
+                      _StatusPill(
+                        label: '$failed erro(s)',
+                        color: context.psCores.erro,
+                      ),
+                    if (conflicts > 0)
+                      _StatusPill(
+                        label: '$conflicts conflito(s)',
+                        color: context.psCores.erro,
+                      ),
+                  ],
                 ),
               ],
-              if (conflicts > 0) ...[
-                const SizedBox(width: 4),
-                _StatusPill(
-                  label: '$conflicts conflito(s)',
-                  color: context.psCores.erro,
-                ),
-              ],
-            ],
+            ),
           ),
         ),
         for (final action in actions)
