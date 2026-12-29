@@ -78,11 +78,21 @@ test("T-07 DB: sessão real respeita negação da tela e exige exportação no r
     assert.deepEqual(items.map(({ id, plate, partyName }) => ({ id, plate, partyName })), [{ id: ownNote.id, plate: "ABC1D23", partyName: "T. E." }], path);
     assert.equal((own.body.data as { total_amount_cents: number }).total_amount_cents, 1000, path);
   }
+  await db.rolePermission.create({ data: { role_id: roleId, permission_id: screen.id } });
   const detail = await requestJson(h.baseUrl, `${list}/${ownNote.id}`, { headers });
   assert.equal(detail.status, 200);
-  assert.deepEqual((detail.body.data as { origin: unknown }).origin, {
+  const { origin, ...detailWithoutOrigin } = detail.body.data as Record<string, unknown>;
+  assert.deepEqual(origin, {
     yardId: yardA.id, processId: ownNote.process_id, serviceDescription: "Guarda e remoção",
   });
+  // T-07c-ORIGEM-PERMISSAO: a negação da chave de tela preserva o detalhe sem Origem.
+  const deniedOriginScreen = await db.userPermissionGrant.create({
+    data: { tenant_id: tenantId, user_id: userId, permission_id: screen.id, effect: "deny", reason: "teste", created_by: userId, updated_by: userId },
+  });
+  const deniedDetail = await requestJson(h.baseUrl, `${list}/${ownNote.id}`, { headers });
+  assert.equal(deniedDetail.status, 200);
+  assert.deepEqual(deniedDetail.body.data, detailWithoutOrigin);
+  await db.userPermissionGrant.delete({ where: { id: deniedOriginScreen.id } });
   // Emissões por dia: 23:30 de 01/12 em São Paulo já é 02/12 em UTC, e a nota do outro pátio e da outra organização não somam.
   const issued = new Date("2026-12-02T02:30:00.000Z");
   for (const note of [ownNote, otherYardNote, otherOrgNote]) await db.fiscalDocument.update({ where: { id: note.id }, data: { issued_at: issued } });

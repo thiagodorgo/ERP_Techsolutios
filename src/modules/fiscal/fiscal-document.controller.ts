@@ -46,7 +46,7 @@ export class FiscalDocumentController {
     return { status: 200, data: toFiscalDocumentDto(document) };
   }
 
-  async read(request: Request) {
+  async read(request: Request, includeOrigin: boolean) {
     const [service, actor] = await this.context(request);
     const document = await service.read(actor, String(request.params.documentId));
     await this.audit(request, "fiscal.document.read", document.id, { status: document.status });
@@ -54,7 +54,7 @@ export class FiscalDocumentController {
       status: 200,
       data: {
         ...toFiscalDocumentReadDto(document, await service.readCapabilities(actor, document)),
-        origin: toFiscalDocumentOriginDto(document),
+        ...(includeOrigin ? { origin: toFiscalDocumentOriginDto(document) } : {}),
       },
     };
   }

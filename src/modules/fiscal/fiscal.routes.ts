@@ -2,7 +2,7 @@ import { Router, type Response } from "express";
 import type { AttachmentServiceResolver } from "../attachments/attachment.controller.js";
 
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
-import { requireAnyPermission, requirePermission, requireScreen } from "../core-saas/middleware/rbac.middleware.js";
+import { requireAnyPermission, requirePermission, requireScreen, requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { sendVerifiedFile } from "../evidence/serve-verified-file.js";
@@ -111,7 +111,11 @@ export function createFiscalRouter(
   router.get(
     "/fiscal/documents/:documentId",
     requirePermission(FISCAL_PERMISSIONS.read),
-    handleAsyncRoute(async (request, response) => send(response, await documentController.read(request))),
+    handleAsyncRoute(async (request, response) => {
+      const { permissions } = requireTenantContext(request);
+      const includeOrigin = permissions.includes(FISCAL_DOCUMENTS_LIST_SCREEN_PERMISSION);
+      send(response, await documentController.read(request, includeOrigin));
+    }),
   );
   router.post(
     "/fiscal/documents/:documentId/refresh",

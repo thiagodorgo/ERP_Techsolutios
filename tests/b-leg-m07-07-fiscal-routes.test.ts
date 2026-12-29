@@ -194,3 +194,44 @@ test("T-07 rotas exigem tela e relatório também exige exportação", async () 
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
 });
+
+test("T-07c-ORIGEM-PERMISSAO: detalhe fiscal só inclui Origem com a chave de tela", async (t) => {
+  const { default: express } = await import("express");
+  const { createFiscalRouter } = await import("../src/modules/fiscal/fiscal.routes.js");
+  const app = express();
+  const processId = randomUUID();
+  const document = {
+    id: documentId, processId, yardId, status: "CONFIRMED", totalAmount: "10.00",
+    currency: "BRL", recipientRole: "OWNER", documentType: "NFSE",
+    serviceSnapshot: { description: "Guarda e remoção" },
+  };
+  const service = {
+    read: async () => document,
+    readCapabilities: async () => ({ canRefresh: false, canCancel: false, canArchive: false }),
+  };
+  let permissions: ("fiscal_documents:read" | "screen:finance.fiscalDocuments")[] = ["fiscal_documents:read"];
+  app.use((request, _response, next) => {
+    request.actor = { userId: actor.userId, tenantId, roles: ["manager"], authType: "jwt" } as never;
+    next();
+  });
+  app.use("/api/v1", createFiscalRouter(async () => ({} as never), async () => service as never,
+    async () => ({ roles: ["manager"], permissions, deniedPermissions: [] })));
+  const server = app.listen(0, "127.0.0.1");
+  t.after(() => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())));
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  const url = `http://127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}/api/v1/fiscal/documents/${documentId}`;
+  const readDetail = async () => {
+    const response = await fetch(url);
+    assert.equal(response.status, 200);
+    return (await response.json() as { data: Record<string, unknown> }).data;
+  };
+
+  const withoutScreen = await readDetail();
+  assert.equal(withoutScreen.id, documentId);
+  assert.equal(withoutScreen.origin, undefined, "Origem presente sem a chave de tela");
+
+  permissions = ["fiscal_documents:read", "screen:finance.fiscalDocuments"];
+  const { origin, ...detail } = await readDetail();
+  assert.deepEqual(origin, { yardId, processId, serviceDescription: "Guarda e remoção" });
+  assert.deepEqual(detail, withoutScreen);
+});
