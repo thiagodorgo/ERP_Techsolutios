@@ -97,6 +97,8 @@ async function fixture(t: TestContext) {
   };
   const control = {
     state: initialState(), users, managers: new Set([manager, secondManager]), now: new Date("2027-01-10T12:00:00Z"),
+    // Vínculos persistidos independentes do contexto de papéis já resolvido pela sessão.
+    roleTenants: new Map(Object.entries(users).map(([id, row]) => [id, row.tenant ?? org])),
     afterRequestLock: null as (() => void) | null, beforeAppliedNotice: null as (() => void) | null,
     failOn: null as RegExp | null, afterAuthorize: null as (() => void) | null, statements: [] as string[],
   };
@@ -121,9 +123,12 @@ async function fixture(t: TestContext) {
     const clearPending = { pending_ciphertext: null, pending_iv: null, pending_auth_tag: null, pending_key_version: null };
     return {
       user: {
-        findFirst: async ({ where }: { where: { id: string; tenant_id: string } }) => {
+        findFirst: async ({ where }: { where: { id: string; tenant_id: string; role_assignments?: { some: { tenant_id: string } } } }) => {
           user = where.id;
-          return (users[user]?.tenant ?? org) === where.tenant_id ? { id: user } : null;
+          if (!users[user] || (users[user].tenant ?? org) !== where.tenant_id) return null;
+          const assignment = where.role_assignments?.some;
+          if (assignment && control.roleTenants.get(user) !== assignment.tenant_id) return null;
+          return { id: user };
         },
         findMany: async ({ where }: { where: { tenant_id: string } }) => Object.entries(users)
           .filter(([, row]) => (row.tenant ?? org) === where.tenant_id && row.roles.includes("tenant_admin")).map(([id]) => ({ id })),
@@ -451,6 +456,65 @@ test("F3b quem pede não confirma, e usuário comum não é segunda pessoa indep
     assert.deepEqual(outcome(await f.confirm(manager, created.body.id, created.body.stateHash, { reason: bad })), refused(422, "invalid_reason"));
   }
   assert.deepEqual(f.state, before);
+});
+
+for (const situation of ["sem papel", "com papel só em outra organização"]) {
+  test(`G-03: gestor ${situation} recebe 403 nas quatro portas antes de acessar segredos`, async t => {
+    const f = await fixture(t);
+    const pending = await f.create(admin, changes.rotate);
+    assert.equal(pending.status, 201);
+    const before = structuredClone(f.state);
+    const start = f.statements.length;
+    if (situation === "sem papel") {
+      f.roleTenants.delete(manager);
+      f.users[manager].roles = [];
+    } else {
+      f.roleTenants.set(manager, otherOrg);
+    }
+    const responses = [
+      await f.create(manager, changes.activate),
+      await f.list(manager),
+      await f.confirm(manager, pending.body.id, pending.body.stateHash),
+      await f.cancel(manager, pending.body.id),
+    ];
+    assert.deepEqual(responses.map(response => response.status), [403, 403, 403, 403]);
+    for (const response of responses) assert.deepEqual(outcome(response), refused(403, "forbidden"));
+    assert.equal(f.statements.slice(start).some(sql => /provider_change_requests|provider_connection_credentials/.test(sql)), false);
+    assert.deepEqual(f.state, before);
+  });
+}
+
+test("G-03: papel retirado após o pedido impede confirmar mesmo com sessão antiga", async t => {
+  const f = await fixture(t);
+  const pending = await f.create(admin, changes.rotate);
+  assert.equal(pending.status, 201);
+  const before = structuredClone(f.state);
+  f.roleTenants.delete(manager);
+  assert.deepEqual(outcome(await f.confirm(manager, pending.body.id, pending.body.stateHash)), refused(403, "forbidden"));
+  assert.deepEqual(f.state, before);
+});
+
+test("G-03: papel retirado durante a confirmação é relido na transação", async t => {
+  const f = await fixture(t);
+  const pending = await f.create(admin, changes.rotate);
+  assert.equal(pending.status, 201);
+  const before = structuredClone(f.state);
+  f.afterAuthorize = () => { f.roleTenants.delete(manager); };
+  assert.deepEqual(outcome(await f.confirm(manager, pending.body.id, pending.body.stateHash)), refused(403, "forbidden"));
+  assert.deepEqual(f.state, before);
+});
+
+test("G-03: gestor com papel local cria, lista, confirma e cancela sem permissão nominal", async t => {
+  const f = await fixture(t);
+  assert.equal((await f.create(manager, changes.activate)).body.status, "applied");
+  const pending = await f.create(admin, changes.rotate);
+  assert.equal(pending.status, 201);
+  assert.equal((await f.list(manager)).status, 200);
+  assert.equal((await f.confirm(manager, pending.body.id, pending.body.stateHash)).status, 200);
+  const other = await f.create(admin, changes.setDefault);
+  assert.equal(other.status, 201);
+  assert.equal((await f.cancel(manager, other.body.id)).status, 200);
+  assert.deepEqual(f.state.requests.map(row => row.status), ["applied", "applied", "cancelled"]);
 });
 
 test("F3b a marca retirada durante a espera pela trava derruba a confirmação com 403", async t => {

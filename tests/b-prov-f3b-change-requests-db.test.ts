@@ -70,24 +70,28 @@ test("F3b pedidos de mudança da conta de pagamento em banco migrado sem semente
     await owner.yard.createMany({ data: yardIds.map(id => ({ id, tenant_id, name: "Pátio F3b", address: "Rua de teste", active: true })) });
     if (inGroup) await owner.economicGroupMember.create({ data: { tenant_id, group_id: groupId, valid_from: new Date("2020-01-01T00:00:00Z") } });
 
-    async function person(name: string, roleKey: string, options: { group?: string; status?: string } = {}) {
+    async function person(name: string, roleKey: string | null, options: { group?: string; status?: string; identityId?: string } = {}) {
       const id = randomUUID();
       const email = id + "@example.invalid";
-      const globalRole = await owner.role.findFirstOrThrow({ where: { tenant_id: null, key: roleKey } });
       await owner.user.create({ data: { id, tenant_id, name, email, status: options.status ?? "active" } });
-      await owner.userRoleAssignment.create({ data: { tenant_id, user_id: id, role_id: globalRole.id } });
-      if (options.group) {
-        const identity = randomUUID();
-        await owner.$executeRaw`INSERT INTO auth_identities (id) VALUES (${identity}::uuid)`;
+      if (roleKey) {
+        const globalRole = await owner.role.findFirstOrThrow({ where: { tenant_id: null, key: roleKey } });
+        await owner.userRoleAssignment.create({ data: { tenant_id, user_id: id, role_id: globalRole.id } });
+      }
+      const identity = options.identityId ?? randomUUID();
+      if (options.group || options.identityId) {
+        if (!options.identityId) await owner.$executeRaw`INSERT INTO auth_identities (id) VALUES (${identity}::uuid)`;
         await owner.$executeRaw`INSERT INTO auth_identity_links (identity_id, tenant_id, user_id, attached_via)
           VALUES (${identity}::uuid, ${tenant_id}::uuid, ${id}::uuid, 'backfill')`;
+      }
+      if (options.group) {
         await owner.$executeRaw`INSERT INTO economic_group_managers (tenant_id, group_id, identity_id)
           VALUES (${platform.id}::uuid, ${options.group}::uuid, ${identity}::uuid)`;
       }
       const session = await owner.authSession.create({ data: {
         tenant_id, user_id: id, refresh_token_hash: randomUUID(), expires_at: new Date(Date.now() + 1_800_000),
       } });
-      return { id, token: signAccessToken({ tenant_id, user_id: id, email, session_id: session.id, roles: [] }) };
+      return { id, identity, token: signAccessToken({ tenant_id, user_id: id, email, session_id: session.id, roles: [] }) };
     }
     const admin = await person("admin", "tenant_admin");
     const otherAdmin = await person("outro admin", "tenant_admin");
@@ -257,6 +261,43 @@ test("F3b pedidos de mudança da conta de pagamento em banco migrado sem semente
     }
     assert.equal((await org.request(created.id)).status, "pending");
     assert.deepEqual(await org.target(), before);
+  });
+
+  await t.test("G-03: a marca exige papel na organização do pedido, inclusive na confirmação", async () => {
+    const org = await organization();
+    const withoutRole = await org.person("gestor sem papel", null, { group: org.groupId });
+    const pending = await org.pending(org.changes.rotate);
+    const before = await org.target();
+    const audits = await org.audits();
+    const notices = await org.notices();
+    const original = await org.request(pending.id);
+    const checkDenied = async () => {
+      const responses = [
+        await org.create(withoutRole, org.changes.activate),
+        await org.call(withoutRole),
+        await org.confirm(withoutRole, pending),
+        await org.call(withoutRole, `/${pending.id}/cancel`, { reason: decision }),
+      ];
+      for (const result of responses) assert.deepEqual(result, refused(403, "forbidden"));
+    };
+    await checkDenied();
+    const other = await organization();
+    await other.person("mesma identidade", "operator", { identityId: withoutRole.identity });
+    await checkDenied();
+    const removed = await owner.userRoleAssignment.deleteMany({
+      where: { tenant_id: org.tenant_id, user_id: org.manager.id },
+    });
+    assert.equal(removed.count, 1);
+    assert.deepEqual(await org.confirm(org.manager, pending), refused(403, "forbidden"));
+    const after = await org.request(pending.id);
+    assert.deepEqual([after.status, after.decided_by], ["pending", null]);
+    assert.equal(secretColumns(after).every((value, index) => Buffer.isBuffer(value)
+      ? value.equals(secretColumns(original)[index]) : value === secretColumns(original)[index]), true);
+    assert.deepEqual(await org.target(), before);
+    assert.deepEqual(await org.audits(), audits);
+    assert.deepEqual(await org.notices(), notices);
+    assert.equal((await org.confirm(org.secondManager, pending)).status, 200);
+    await org.assertApplied("rotate");
   });
 
   await t.test("T-FDC-06: a marca retirada durante a espera pela trava derruba a confirmação com 403", async () => {

@@ -45,14 +45,17 @@ async function manager(tx: Tx, actor: Actor) {
 export class ProviderStore {
   constructor(private readonly client: PrismaClient, private readonly actor: Actor, private readonly keys = new EnvVaultKeyProvider(env)) {}
 
-  private async authorize(tx: Tx, permission: ProviderPermission): Promise<"organization" | "delegated"> {
+  private async authorize(tx: Tx, permission: ProviderPermission): Promise<"organization" | "delegated" | "group_manager"> {
     const actor = this.actor;
     const user = await tx.user.findFirst({
-      where: { id: actor.userId, tenant_id: actor.tenantId, status: "active" },
+      where: {
+        id: actor.userId, tenant_id: actor.tenantId, status: "active",
+        role_assignments: { some: { tenant_id: actor.tenantId } },
+      },
       select: { id: true },
     });
     if (!user) rejectWrite("forbidden", 403);
-    if (await manager(tx, actor)) return "organization";
+    if (await manager(tx, actor)) return "group_manager";
 
     const eligiblePermissions = (permission === "provider_connections:read"
       ? [permission, "provider_connections:manage"] : [permission]).filter(key => actor.permissions.includes(key));
@@ -91,7 +94,7 @@ export class ProviderStore {
       const authority = await this.authorize(tx, permission);
       const repository = createProviderAssignmentsRepository((_, run) => run(assignmentTransaction(tx, actor)));
       const service = new ProviderAssignmentsService(repository, actor, async reader =>
-        authority === "organization" ? { type: "organization" } : reader.readActorYardScope());
+        authority === "delegated" ? reader.readActorYardScope() : { type: "organization" });
       return work(service);
     });
   }
@@ -101,7 +104,11 @@ export class ProviderStore {
     const { actor, keys } = this;
     const result = await withProviderChangeTransaction(this.client, actor.tenantId, tx => work(new ProviderChangeRequestsService(
       changeRequestTransaction(tx, actor, keys), actor, keys,
-      { authorize: permission => this.authorize(tx, permission), recognizeGroupManager: () => manager(tx, actor) })));
+      {
+        authorize: async permission => await this.authorize(tx, permission) === "delegated" ? "delegated" : "organization",
+        // A decisão relê o vínculo e a marca na mesma transação, inclusive depois da trava do pedido.
+        recognizeGroupManager: async () => await this.authorize(tx, "provider_connections:manage") === "group_manager",
+      })));
     if (result instanceof CommittedRefusal) rejectWrite(result.code, result.status);
     return result as Exclude<T, CommittedRefusal>;
   }
