@@ -2870,6 +2870,8 @@ Rotas tenant-scoped; a organização e o usuário vêm somente do ator autentica
 
 Filtros: `view`, `date_type=issue|due|payment`, `from`, `to`, `branch_id`, `yard_id`, `limit`, `offset`. Lista e arquivo usam a mesma consulta; o arquivo inclui a linha `TOTAL`. A auditoria não grava `tenant_id`, nome de pessoa, conteúdo de célula ou caminho de armazenamento.
 
+A resposta de `GET /api/v1/reports/financial-titles` inclui `data.pendingReviewCount`, a quantidade de títulos legados do mesmo recorte que aguardam conferência. Esses títulos ficam fora das linhas e dos totais. A exportação síncrona e a do job incluem uma linha com a quantidade pendente quando ela for maior que zero.
+
 #### Projeção diária de fluxo de caixa (B-LEG-M04-06a)
 
 `GET /api/v1/reports/cash-flow-projection` recebe `from` e `to` obrigatórios (`YYYY-MM-DD`, inclusivos, no máximo 366 dias), `branch_id` e `yard_id` opcionais (UUID) e `currency` opcional (padrão `BRL`). A organização vem do ator; `tenant_id` na query é ignorado. Filtro inválido: `400 REPORT_INVALID_REQUEST`; filtro fora do escopo: `403 scope_forbidden`; moedas incompatíveis: `409 REPORT_CURRENCY_MISMATCH`. A data-base é o dia atual no fuso de negócio `America/Sao_Paulo`; `from` anterior a ela retorna `422 projection_from_in_past`, sem inventar saldo histórico.
@@ -2890,19 +2892,18 @@ Resposta `data`: `items[] {source: entry|title, sourceId, date, direction: in|ou
 |---|---|---|---|
 | GET | `/api/v1/reports/stock` | `reports:read` + `reports:money:read` | Veículos em custódia com dias (motor de diárias, `asOf = min(now, frozen_at)`) e saldos lado a lado: `integralDue` (o mesmo `balance` da guia de débitos) e `cappedDue` (diárias até o teto `reports.stock_valuation_daily_cap_days`, padrão 180). Totais do conjunto inteiro, independentes de `limit`/`offset`. |
 
-A resposta de `GET /api/v1/reports/financial-titles` inclui `data.pendingReviewCount`, a quantidade de títulos legados do mesmo recorte que aguardam conferência. Esses títulos ficam fora das linhas e dos totais. A exportação síncrona e a do job incluem uma linha com a quantidade pendente quando ela for maior que zero.
+Filtros: `recorte=estoque|fora_do_estoque` (padrão `estoque`), `vehicle_type_id` (UUID), `limit` (1–200, padrão 50), `offset` (0–1.000.000). `recorte=fora_do_estoque` lista os excluídos da valorização (restrição THEFT/RENAJUD ativa ou status de leilão) com `hasActiveExclusion=true` e `days`, sem saldos; `total`, `totalIntegral` e `totalCapped` são sempre do conjunto `estoque` (na visão `fora_do_estoque` vêm zerados). A organização vem só do ator autenticado (`tenant_id` na query é ignorado) e o escopo do ator (filiais/pátios concedidos) é aplicado no servidor; a resposta nunca traz `tenant_id`, tarifa, valor unitário, tipo da restrição ou caso judicial.
 
-### Reativação de contas legadas (M11-09b)
+### 4.3 Edital mensal (B-LEG-M13-05a)
 
-As cinco rotas exigem sessão de administrador da organização e as permissões `legacy_import:read` e `legacy_import:read_holds`. A organização vem da sessão.
+Leitura PURA (nenhuma escrita de estado, nenhum `reports:money:read`). O kind é FIXO `COMPLEMENTARY_EDICT` — o cliente não o escolhe. Dois braços fundidos sob a mesma janela/ordenação/paginação: o **vivo** (notificações `COMPLEMENTARY_EDICT` atuais, competência do mês) e o **histórico** (`HistoricalRecord` legado `veiculos`), excluindo do histórico os registros já promovidos a processo vivo (anti-duplicação via vínculo `promoted_to_work`). A janela é o MÊS CIVIL no fuso da organização (semiaberto `[início local, início do mês seguinte)` em UTC); credor vem `null` no braço histórico (limitação documentada).
 
-| Método | Rota | Resposta |
-|---|---|---|
-| GET | `/api/v1/legacy-import/user-reactivations` | Lista paginada por `after`, quando informado. |
-| GET | `/api/v1/legacy-import/user-reactivations/:reconciliationId` | Ficha da conta e versão da revisão. |
-| POST | `/api/v1/legacy-import/user-reactivations/:reconciliationId/approve` | Exige também `legacy_import:hold_resolve`. Recebe `version`, `reason`, `yardIds` e `permissions`. Devolve `userId`, `approvalId`, `status` e `invitationStatus`. |
-| POST | `/api/v1/legacy-import/user-reactivations/:reconciliationId/resend-invitation` | Exige também `legacy_import:hold_resolve`. Recebe `requestId` UUID e devolve `invitationStatus`. |
-| GET | `/api/v1/legacy-import/user-reactivation-acceptance/:batchId` | Exige também `legacy_import:read_reconciliation`. Consulta o recibo de aceitação do lote. |
+| Método | Caminho | Permissões | Descrição |
+|---|---|---|---|
+| GET | `/api/v1/reports/notification-edicts` | `reports:read` + `impound:notice_edict` | Lista JSON `{data:{items,total,month,limit,offset}}` com as mesmas 11 colunas do documento. |
+| GET | `/api/v1/reports/notification-edicts/print` | `reports:read` + `reports:export` + `impound:notice_edict` | Documento de impressão síncrono (não passa pela fila de exportação): HTML INERTE A4-paisagem, escapado, sem script/form/link/recurso externo; `Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff` e `Content-Security-Policy: sandbox` (o CSP PELADO — não o `sandbox allow-downloads` do egresso de anexos). |
+
+Filtros: `month` (obrigatório, `YYYY-MM`), `status` (opcional, fechado `DUE|ISSUED|WAIVED|FAILED`), `branch_id`/`branchId` OU `yard_id`/`yardId` (console ERP; mutuamente exclusivos — nunca os dois juntos), `limit` (1–200, padrão 50), `offset` (0–1.000.000, padrão 0). O **documento assume `status=DUE` quando o filtro não vem**; lista e documento compartilham as mesmas linhas e o mesmo `total` (contagem do conjunto fundido ANTES da paginação). Colunas (na ordem): `drv`, `ownerName`, `creditorName`, `plate`, `chassis`, `brand`, `model`, `color`, `dueAt` (data ISO), `status`/`statusLabel`, `channel`/`channelLabel` (`channel` nulo no vivo ainda não emitido; no histórico é sempre `EDICT`). A organização vem somente do ator autenticado e o escopo do ator (filiais/pátios concedidos) é aplicado no servidor; o filtro `branch_id`/`yard_id` (conferido contra esse escopo, 403 `scope_forbidden` fora dele) restringe os dois braços. No histórico (B-GRV-TESTES-914), o pátio do registro antigo é o destino único do de-para do `ve_patio`, a filial é a do registro, e o registro já promovido a processo vivo usa a filial e o pátio desse processo; registro antigo sem vínculo só aparece na consulta da organização inteira; a resposta nunca traz `tenant_id`, `processId`, CPF/CNPJ, RENAVAM, endereço, chave de storage, token nem o `arm` interno (vivo/histórico).
 
 ### Prestação mensal da autoridade (M13-05)
 
@@ -2919,21 +2920,19 @@ Lista e exportação recebem `month=YYYY-MM`, `dateMode=entry|exit|both` (padrã
 
 A lista devolve `data` com `period`, `items`, `total`, `limit`, `offset`, `totals` e `coverage`. `items[].receiptsPartial: true` sinaliza comprovantes incompletos na ficha. Os valores confirmados permanecem nos totais e no XLSX. A exportação responde 200 até 10.000 linhas e 202 com `{data:{status:"queued",export_job_id}}` acima desse limite. A consulta retorna 202 enquanto o job estiver em fila e 200 com o XLSX pronto. Se o alcance mudar ou o job estiver fora do escopo do solicitante, retorna 404.
 
-
-Filtros: `recorte=estoque|fora_do_estoque` (padrão `estoque`), `vehicle_type_id` (UUID), `limit` (1–200, padrão 50), `offset` (0–1.000.000). `recorte=fora_do_estoque` lista os excluídos da valorização (restrição THEFT/RENAJUD ativa ou status de leilão) com `hasActiveExclusion=true` e `days`, sem saldos; `total`, `totalIntegral` e `totalCapped` são sempre do conjunto `estoque` (na visão `fora_do_estoque` vêm zerados). A organização vem só do ator autenticado (`tenant_id` na query é ignorado) e o escopo do ator (filiais/pátios concedidos) é aplicado no servidor; a resposta nunca traz `tenant_id`, tarifa, valor unitário, tipo da restrição ou caso judicial.
-
-### 4.3 Edital mensal (B-LEG-M13-05a)
-
-Leitura PURA (nenhuma escrita de estado, nenhum `reports:money:read`). O kind é FIXO `COMPLEMENTARY_EDICT` — o cliente não o escolhe. Dois braços fundidos sob a mesma janela/ordenação/paginação: o **vivo** (notificações `COMPLEMENTARY_EDICT` atuais, competência do mês) e o **histórico** (`HistoricalRecord` legado `veiculos`), excluindo do histórico os registros já promovidos a processo vivo (anti-duplicação via vínculo `promoted_to_work`). A janela é o MÊS CIVIL no fuso da organização (semiaberto `[início local, início do mês seguinte)` em UTC); credor vem `null` no braço histórico (limitação documentada).
-
-| Método | Caminho | Permissões | Descrição |
-|---|---|---|---|
-| GET | `/api/v1/reports/notification-edicts` | `reports:read` + `impound:notice_edict` | Lista JSON `{data:{items,total,month,limit,offset}}` com as mesmas 11 colunas do documento. |
-| GET | `/api/v1/reports/notification-edicts/print` | `reports:read` + `reports:export` + `impound:notice_edict` | Documento de impressão síncrono (não passa pela fila de exportação): HTML INERTE A4-paisagem, escapado, sem script/form/link/recurso externo; `Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff` e `Content-Security-Policy: sandbox` (o CSP PELADO — não o `sandbox allow-downloads` do egresso de anexos). |
-
-Filtros: `month` (obrigatório, `YYYY-MM`), `status` (opcional, fechado `DUE|ISSUED|WAIVED|FAILED`), `branch_id`/`branchId` OU `yard_id`/`yardId` (console ERP; mutuamente exclusivos — nunca os dois juntos), `limit` (1–200, padrão 50), `offset` (0–1.000.000, padrão 0). O **documento assume `status=DUE` quando o filtro não vem**; lista e documento compartilham as mesmas linhas e o mesmo `total` (contagem do conjunto fundido ANTES da paginação). Colunas (na ordem): `drv`, `ownerName`, `creditorName`, `plate`, `chassis`, `brand`, `model`, `color`, `dueAt` (data ISO), `status`/`statusLabel`, `channel`/`channelLabel` (`channel` nulo no vivo ainda não emitido; no histórico é sempre `EDICT`). A organização vem somente do ator autenticado e o escopo do ator (filiais/pátios concedidos) é aplicado no servidor; o filtro `branch_id`/`yard_id` (conferido contra esse escopo, 403 `scope_forbidden` fora dele) restringe os dois braços. No histórico (B-GRV-TESTES-914), o pátio do registro antigo é o destino único do de-para do `ve_patio`, a filial é a do registro, e o registro já promovido a processo vivo usa a filial e o pátio desse processo; registro antigo sem vínculo só aparece na consulta da organização inteira; a resposta nunca traz `tenant_id`, `processId`, CPF/CNPJ, RENAVAM, endereço, chave de storage, token nem o `arm` interno (vivo/histórico).
-
 ## 5. Nota de manutenção
+
+### Reativação de contas legadas (M11-09b)
+
+As cinco rotas exigem sessão de administrador da organização e as permissões `legacy_import:read` e `legacy_import:read_holds`. A organização vem da sessão.
+
+| Método | Rota | Resposta |
+|---|---|---|
+| GET | `/api/v1/legacy-import/user-reactivations` | Lista paginada por `after`, quando informado. |
+| GET | `/api/v1/legacy-import/user-reactivations/:reconciliationId` | Ficha da conta e versão da revisão. |
+| POST | `/api/v1/legacy-import/user-reactivations/:reconciliationId/approve` | Exige também `legacy_import:hold_resolve`. Recebe `version`, `reason`, `yardIds` e `permissions`. Devolve `userId`, `approvalId`, `status` e `invitationStatus`. |
+| POST | `/api/v1/legacy-import/user-reactivations/:reconciliationId/resend-invitation` | Exige também `legacy_import:hold_resolve`. Recebe `requestId` UUID e devolve `invitationStatus`. |
+| GET | `/api/v1/legacy-import/user-reactivation-acceptance/:batchId` | Exige também `legacy_import:read_reconciliation`. Consulta o recibo de aceitação do lote. |
 
 ### Cadastros oficiais da carta (B-LEG-M08-05C)
 
@@ -2946,6 +2945,21 @@ Base: `/api/v1/letter-cadastros`. A organização vem exclusivamente do ator aut
 As respostas são allowlists: nunca incluem `tenant_id`, chave/caminho de storage, base64 ou binário. Nome completo e carteira funcional de signatário só aparecem sob `authority_credentials:manage`. Assinaturas e selos usam anexos vinculados ao cadastro; upload aceita apenas `image/png` e `image/jpeg` e download exige `impound:notify`.
 
 `Branch.letterheadGeometry` aceita `letterhead_70x70_120x70` (default) ou `letterhead_270x99`.
+
+### Prestação mensal da autoridade (M13-05)
+
+| Método | Rota | Acesso | Resposta |
+|---|---|---|---|
+| GET | `/api/v1/reports/monthly-authority-information` | `reports:read` e `reports:money:read` | Lista paginada do alcance do ator. |
+| GET | `/api/v1/reports/monthly-authority-information/export` | Permissões da lista, mais `reports:export` e sessão ativa | XLSX ou 202 com job. |
+| GET | `/api/v1/reports/monthly-authority-information/exports/:exportJobId` | Permissões de exportação | Consulta ou baixa do job do solicitante. |
+| GET | `/portal/v1/authority/reports/monthly-information` | Sessão da autoridade e credencial ativa | Lista paginada do recorte da credencial. |
+| GET | `/portal/v1/authority/reports/monthly-information/export` | Sessão da autoridade e credencial ativa | XLSX ou 202 com job. |
+| GET | `/portal/v1/authority/reports/monthly-information/exports/:exportJobId` | Sessão da autoridade e credencial ativa | Consulta ou baixa do job da credencial. |
+
+Lista e exportação recebem `month=YYYY-MM`, `dateMode=entry|exit|both` (padrão `both`), e filtros opcionais `yardId`, `authorityUnitId`, `vehicleTypeId` e `transferredFromPreviousAgreement=true|false`. O console aceita também `branchId` e `origin`. A sessão define o recorte de organização e unidades. Parâmetros `tenantId`, `tenant_id`, `unitIds` e `unit_ids` retornam 400.
+
+A lista devolve `data` com `period`, `items`, `total`, `limit`, `offset`, `totals` e `coverage`. `items[].receiptsPartial: true` sinaliza comprovantes incompletos na ficha. Os valores confirmados permanecem nos totais e no XLSX. A exportação responde 200 até 10.000 linhas e 202 com `{data:{status:"queued",export_job_id}}` acima desse limite. A consulta retorna 202 enquanto o job estiver em fila e 200 com o XLSX pronto. Se o alcance mudar ou o job estiver fora do escopo do solicitante, retorna 404.
 
 ## 5. Nota de manutenção
 
