@@ -232,9 +232,9 @@ test("F11 prazo de 48 horas na linha; completar só com editavelSemLogin=true e 
     await press(rowOf(page.container, "Ana Ativa"));
     assert.match(text(page.container), /Faltam: CPF, Celular\. O prazo de 48 horas começa no primeiro acesso\./);
     await press(buttons(page.container, "Completar dados")[0]);
-    const input = (name: string) => elements(page.container, (el) => el.localName === "input" && el.getAttribute("name") === name)[0]!;
+    const input = (name: string) => elements(dom.doc.body, (el) => el.localName === "input" && el.getAttribute("id") === `complete-personal-${name}`)[0]!;
     await act(async () => (propsOf(input("phone")).onChange as (ev: unknown) => void)({ target: { value: "11987654321" } }));
-    const form = elements(page.container, (el) => el.localName === "form")[0]!;
+    const form = elements(dom.doc.body, (el) => el.localName === "form")[0]!;
     await act(async () => (propsOf(form).onSubmit as (ev: unknown) => void)({ preventDefault() {} }));
     await settle();
     assert.deepEqual(patches, [{ url: "/users/u-ana/personal-data", body: { phone: "11987654321" } }]);
