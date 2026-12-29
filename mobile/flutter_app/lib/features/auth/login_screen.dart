@@ -310,7 +310,7 @@ class _BrandCard extends StatelessWidget {
                 Text(
                   patiosulNome,
                   style: TextStyle(
-                    fontSize: 16,
+                    fontSize: PsLetra.rotulo,
                     fontWeight: FontWeight.w800,
                     color: context.psCores.texto,
                   ),
@@ -318,7 +318,7 @@ class _BrandCard extends StatelessWidget {
                 Text(
                   'Plataforma de operação em campo',
                   style: TextStyle(
-                    fontSize: 12.5,
+                    fontSize: PsLetra.rotulo,
                     color: context.psCores.textoMudo,
                   ),
                 ),
@@ -369,7 +369,7 @@ class _ErrorBox extends StatelessWidget {
               child: Text(
                 message,
                 style: TextStyle(
-                  fontSize: 12.5,
+                  fontSize: PsLetra.corpo,
                   color: context.psCores.textoSobreEstado(context.psCores.erro),
                 ),
               ),
@@ -414,7 +414,7 @@ class _EntrarCard extends StatelessWidget {
           Text(
             'Entrar',
             style: TextStyle(
-              fontSize: 17,
+              fontSize: PsLetra.tituloCartao,
               fontWeight: FontWeight.w800,
               color: context.psCores.texto,
             ),
@@ -438,7 +438,7 @@ class _EntrarCard extends StatelessWidget {
                 child: Text(
                   notice!,
                   style: TextStyle(
-                    fontSize: 12.5,
+                    fontSize: PsLetra.corpo,
                     color: context.psCores.textoSobreEstado(
                       context.psCores.sucesso,
                     ),
@@ -564,7 +564,7 @@ class _EscolhaCard extends StatelessWidget {
           Text(
             'Escolha a organização',
             style: TextStyle(
-              fontSize: 17,
+              fontSize: PsLetra.tituloTela,
               fontWeight: FontWeight.w800,
               color: context.psCores.texto,
             ),
@@ -574,7 +574,7 @@ class _EscolhaCard extends StatelessWidget {
             'Sua senha vale em ${choices.length} organizações. Toque na '
             'organização em que quer entrar.',
             style: TextStyle(
-              fontSize: 12.5,
+              fontSize: PsLetra.rotulo,
               height: 1.4,
               color: context.psCores.textoMudo,
             ),
@@ -591,7 +591,7 @@ class _EscolhaCard extends StatelessWidget {
               Text(
                 'Entrando como ',
                 style: TextStyle(
-                  fontSize: 12,
+                  fontSize: PsLetra.legenda,
                   color: context.psCores.textoMudo,
                 ),
               ),
@@ -601,7 +601,7 @@ class _EscolhaCard extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 12,
+                    fontSize: PsLetra.legenda,
                     fontWeight: FontWeight.w700,
                     color: context.psCores.texto,
                   ),
@@ -691,7 +691,7 @@ class _ChoiceRow extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 14,
+                          fontSize: PsLetra.rotulo,
                           fontWeight: FontWeight.w700,
                           color: context.psCores.texto,
                         ),
@@ -732,7 +732,7 @@ class _FieldLabel extends StatelessWidget {
       child: Text(
         text,
         style: TextStyle(
-          fontSize: 12,
+          fontSize: PsLetra.legenda,
           fontWeight: FontWeight.w600,
           color: context.psCores.textoMudo,
         ),
@@ -829,7 +829,7 @@ class _RecuperarSenhaSheetState extends ConsumerState<_RecuperarSenhaSheet> {
             'Esqueci minha senha',
             key: const Key('recuperar-titulo'),
             style: TextStyle(
-              fontSize: 17,
+              fontSize: PsLetra.tituloCartao,
               fontWeight: FontWeight.w800,
               color: c.texto,
             ),
@@ -837,7 +837,11 @@ class _RecuperarSenhaSheetState extends ConsumerState<_RecuperarSenhaSheet> {
           const SizedBox(height: 4),
           Text(
             _subtitle,
-            style: TextStyle(fontSize: 12.5, height: 1.4, color: c.textoMudo),
+            style: TextStyle(
+              fontSize: PsLetra.rotulo,
+              height: 1.4,
+              color: c.textoMudo,
+            ),
           ),
           const SizedBox(height: 14),
           if (_notice != null) ...[
@@ -870,7 +874,7 @@ class _RecuperarSenhaSheetState extends ConsumerState<_RecuperarSenhaSheet> {
                       child: Text(
                         _notice!,
                         style: TextStyle(
-                          fontSize: 12.5,
+                          fontSize: PsLetra.corpo,
                           color: _deliveryOff ? c.atencao : c.sucesso,
                         ),
                       ),

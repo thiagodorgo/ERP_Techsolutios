@@ -334,7 +334,7 @@ class CheckinOsCard extends StatelessWidget {
                 child: Text(
                   wo.code,
                   style: TextStyle(
-                    fontSize: 14.5,
+                    fontSize: PsLetra.legenda,
                     fontWeight: FontWeight.w800,
                     letterSpacing: 0.4,
                     color: context.psCores.link,
@@ -353,14 +353,17 @@ class CheckinOsCard extends StatelessWidget {
           Text(
             wo.customerName,
             style: TextStyle(
-              fontSize: 16,
+              fontSize: PsLetra.tituloCartao,
               fontWeight: FontWeight.w800,
               color: context.psCores.texto,
             ),
           ),
           Text(
             compacto ? detalheOsServico(wo) : 'Solicitante do atendimento',
-            style: TextStyle(fontSize: 13, color: context.psCores.textoMudo),
+            style: TextStyle(
+              fontSize: PsLetra.rotulo,
+              color: context.psCores.textoMudo,
+            ),
           ),
           if (vehicle != null) ...[
             Divider(height: 24, color: context.psCores.borda),
@@ -404,7 +407,10 @@ class _Linha extends StatelessWidget {
       Expanded(
         child: Text(
           text,
-          style: TextStyle(fontSize: 13.5, color: context.psCores.texto),
+          style: TextStyle(
+            fontSize: PsLetra.rotulo,
+            color: context.psCores.texto,
+          ),
         ),
       ),
     ],
@@ -446,7 +452,7 @@ class CheckinContatoCard extends StatelessWidget {
               Text(
                 props.wo.customerName,
                 style: TextStyle(
-                  fontSize: 15,
+                  fontSize: PsLetra.tituloCartao,
                   fontWeight: FontWeight.w700,
                   color: context.psCores.texto,
                 ),
@@ -454,7 +460,7 @@ class CheckinContatoCard extends StatelessWidget {
               Text(
                 'Contato · ${props.phone}',
                 style: TextStyle(
-                  fontSize: 13,
+                  fontSize: PsLetra.rotulo,
                   color: context.psCores.textoMudo,
                 ),
               ),
@@ -603,7 +609,7 @@ class _Faixa extends StatelessWidget {
                     chegada,
                     key: const Key('checkin-chegada'),
                     style: TextStyle(
-                      fontSize: 14,
+                      fontSize: PsLetra.rotulo,
                       fontWeight: FontWeight.w800,
                       color: context.psCores.texto,
                     ),
@@ -628,7 +634,7 @@ class _Faixa extends StatelessWidget {
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              fontSize: 14,
+              fontSize: PsLetra.rotulo,
               fontWeight: FontWeight.w700,
               color: context.psCores.texto,
             ),

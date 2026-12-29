@@ -31,6 +31,7 @@ import 'package:erp_techsolutions_mobile/features/auth/auth_models.dart';
 import 'package:erp_techsolutions_mobile/features/auth/change_password_screen.dart';
 import 'package:erp_techsolutions_mobile/features/auth/login_screen.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
+import 'package:erp_techsolutions_mobile/shared/theme/ps_letra.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -639,6 +640,8 @@ void main() {
         expect(h.path, '/change-password');
         expect(find.byType(ChangePasswordScreen), findsOneWidget);
         expect(find.text('Crie sua nova senha'), findsOneWidget);
+        final title = tester.widget<Text>(find.text('Crie sua nova senha'));
+        expect(title.style?.fontSize, PsLetra.tituloTela);
         expect(find.byType(LoginScreen), findsNothing);
       },
     );

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/theme/ps_cores.dart';
+import '../../../shared/theme/ps_letra.dart';
 import '../data/registry_options_remote_api.dart';
 import '../data/work_order_repository.dart';
 import '../domain/registry_options.dart';
@@ -240,7 +241,10 @@ class _RegistryAssignmentSectionState
           Text(
             'Nenhuma viatura ou equipe disponível para seleção no momento.',
             key: Key('registry-assignment-empty'),
-            style: TextStyle(fontSize: 12.5, color: context.psCores.textoMudo),
+            style: TextStyle(
+              fontSize: PsLetra.corpo,
+              color: context.psCores.textoMudo,
+            ),
           ),
           if (widget.workOrder.vehiclePlate != null ||
               widget.workOrder.teamName != null) ...[
@@ -263,7 +267,10 @@ class _RegistryAssignmentSectionState
             'Você não tem acesso às viaturas. '
             'Peça ao administrador da organização.',
             key: const Key('registry-assignment-vehicles-denied'),
-            style: TextStyle(fontSize: 12.5, color: context.psCores.textoMudo),
+            style: TextStyle(
+              fontSize: PsLetra.rotulo,
+              color: context.psCores.textoMudo,
+            ),
           )
         else if (options.vehiclesFailed)
           _ListLoadFailure(
@@ -350,12 +357,18 @@ class _RegistryAssignmentSectionState
         if (plate != null && plate.isNotEmpty)
           Text(
             'Viatura atual: $plate',
-            style: TextStyle(fontSize: 12.5, color: context.psCores.textoMudo),
+            style: TextStyle(
+              fontSize: PsLetra.rotulo,
+              color: context.psCores.textoMudo,
+            ),
           ),
         if (team != null && team.isNotEmpty)
           Text(
             'Equipe atual: $team',
-            style: TextStyle(fontSize: 12.5, color: context.psCores.textoMudo),
+            style: TextStyle(
+              fontSize: PsLetra.rotulo,
+              color: context.psCores.textoMudo,
+            ),
           ),
       ],
     );
@@ -385,7 +398,10 @@ class _ListLoadFailure extends StatelessWidget {
       children: [
         Text(
           message,
-          style: TextStyle(fontSize: 12.5, color: context.psCores.textoMudo),
+          style: TextStyle(
+            fontSize: PsLetra.corpo,
+            color: context.psCores.textoMudo,
+          ),
         ),
         TextButton.icon(
           key: retryKey,

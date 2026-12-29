@@ -10,6 +10,7 @@ import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_lo
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_repository.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_list_screen.dart';
+import 'package:erp_techsolutions_mobile/shared/theme/ps_letra.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -80,6 +81,18 @@ Widget _wrap(List<WorkOrder> seed) {
 }
 
 void main() {
+  testWidgets('MB-3b lista usa a escala no cabeçalho e no cartão da OS', (
+    t,
+  ) async {
+    await t.pumpWidget(_wrap([_wo('a')]));
+    await t.pumpAndSettle();
+
+    final header = t.widget<Text>(find.text('Ordens de Serviço'));
+    final title = t.widget<Text>(find.text('OS a'));
+    expect(header.style?.fontSize, PsLetra.tituloTela);
+    expect(title.style?.fontSize, PsLetra.tituloCartao);
+  });
+
   group('WorkOrderListScreen — badges tipo/sync (B-114)', () {
     testWidgets('1. Card sem badges nao exibe Guincho nem icone de sync', (
       t,

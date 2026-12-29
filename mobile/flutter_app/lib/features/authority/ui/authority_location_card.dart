@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/network/connectivity_repository.dart';
 import '../../../shared/theme/ps_cores.dart';
+import '../../../shared/theme/ps_letra.dart';
 import '../../../shared/theme/ps_medidas.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/mobile_kit.dart';
@@ -185,14 +186,21 @@ class _AuthorityLocationCardState extends ConsumerState<AuthorityLocationCard>
         if (fix != null && !_mapFailed)
           Positioned(
             left: 6,
+            right: 68,
             bottom: 4,
-            child: DecoratedBox(
-              decoration: BoxDecoration(color: c.superficie),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: Text(
-                  kAuthorityMapAttribution,
-                  style: TextStyle(fontSize: 9, color: c.textoMudo),
+            child: Align(
+              alignment: Alignment.bottomLeft,
+              child: DecoratedBox(
+                decoration: BoxDecoration(color: c.superficie),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Text(
+                    kAuthorityMapAttribution,
+                    style: TextStyle(
+                      fontSize: PsLetra.legenda,
+                      color: c.textoMudo,
+                    ),
+                  ),
                 ),
               ),
             ),

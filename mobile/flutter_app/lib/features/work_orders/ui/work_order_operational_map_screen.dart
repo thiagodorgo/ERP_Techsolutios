@@ -14,6 +14,7 @@ import '../../../core/permissions/permission_resolver.dart';
 import '../../../core/sync/sync_models.dart';
 import '../../../core/sync/sync_providers.dart';
 import '../../../shared/theme/ps_cores.dart';
+import '../../../shared/theme/ps_letra.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../data/work_order_repository.dart';
@@ -539,7 +540,7 @@ class _OperationalMapPainter extends CustomPainter {
         text: label,
         style: TextStyle(
           color: color,
-          fontSize: 12,
+          fontSize: PsLetra.legenda,
           fontWeight: FontWeight.w700,
         ),
       ),

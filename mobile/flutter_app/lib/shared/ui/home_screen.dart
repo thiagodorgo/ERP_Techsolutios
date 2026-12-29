@@ -24,6 +24,7 @@ import '../../features/work_orders/domain/work_order_conclusion.dart';
 import '../../features/work_orders/domain/work_order_models.dart';
 import '../../features/work_orders/ui/abrir_no_gps_button.dart';
 import '../theme/ps_cores.dart';
+import '../theme/ps_letra.dart';
 import '../theme/ps_medidas.dart';
 import 'erp_scaffold.dart';
 import 'mobile_kit.dart';
@@ -467,7 +468,7 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                               child: Text(
                                 'Ver todas',
                                 style: TextStyle(
-                                  fontSize: PsMedidas.letra14,
+                                  fontSize: PsLetra.rotulo,
                                   fontWeight: FontWeight.w700,
                                   color: context.psCores.link,
                                 ),
@@ -531,7 +532,7 @@ class _HomeShortcut extends StatelessWidget {
               child: Text(
                 label,
                 style: TextStyle(
-                  fontSize: PsMedidas.letra16,
+                  fontSize: PsLetra.rotulo,
                   fontWeight: FontWeight.w700,
                   color: c.texto,
                 ),
@@ -618,7 +619,7 @@ class _UserCard extends StatelessWidget {
                         Text(
                           nomeExibido,
                           style: TextStyle(
-                            fontSize: PsMedidas.letra16,
+                            fontSize: PsLetra.tituloCartao,
                             fontWeight: FontWeight.w700,
                             color: c.texto,
                           ),
@@ -626,7 +627,7 @@ class _UserCard extends StatelessWidget {
                       Text(
                         funcao,
                         style: TextStyle(
-                          fontSize: PsMedidas.letra14,
+                          fontSize: PsLetra.rotulo,
                           fontWeight: FontWeight.w700,
                           color: c.texto,
                         ),
@@ -634,7 +635,7 @@ class _UserCard extends StatelessWidget {
                       Text(
                         email,
                         style: TextStyle(
-                          fontSize: PsMedidas.letra13,
+                          fontSize: PsLetra.legenda,
                           color: c.texto,
                         ),
                       ),
@@ -670,7 +671,7 @@ class _UserCard extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: PsMedidas.letra13,
+                      fontSize: PsLetra.corpo,
                       fontWeight: FontWeight.w700,
                       color: c.texto,
                     ),
@@ -680,7 +681,7 @@ class _UserCard extends StatelessWidget {
                   Text(
                     'Atualizado às ${_hhmm(lastPulledAt!)}',
                     style: TextStyle(
-                      fontSize: PsMedidas.letra12,
+                      fontSize: PsLetra.legenda,
                       color: c.textoMudo,
                     ),
                   ),
@@ -759,7 +760,7 @@ class _NextOsCard extends StatelessWidget {
                             ? 'Próxima, às ${_hhmm(order.scheduledAt!)}'
                             : 'Próxima'),
                   style: TextStyle(
-                    fontSize: PsMedidas.letra14,
+                    fontSize: PsLetra.rotulo,
                     fontWeight: FontWeight.w700,
                     color: c.textoMudo,
                   ),
@@ -775,7 +776,7 @@ class _NextOsCard extends StatelessWidget {
           Text(
             order.title,
             style: TextStyle(
-              fontSize: PsMedidas.letra22,
+              fontSize: PsLetra.tituloCartao,
               fontWeight: FontWeight.w800,
               height: 1.2,
               color: c.texto,
@@ -784,7 +785,7 @@ class _NextOsCard extends StatelessWidget {
           const SizedBox(height: 2),
           Text(
             '${order.customerName} · ${order.code}',
-            style: TextStyle(fontSize: PsMedidas.letra14, color: c.textoMudo),
+            style: TextStyle(fontSize: PsLetra.rotulo, color: c.textoMudo),
           ),
           const SizedBox(height: 4),
           Row(
@@ -794,10 +795,7 @@ class _NextOsCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   order.serviceAddress,
-                  style: TextStyle(
-                    fontSize: PsMedidas.letra14,
-                    color: c.textoMudo,
-                  ),
+                  style: TextStyle(fontSize: PsLetra.corpo, color: c.textoMudo),
                 ),
               ),
             ],
@@ -907,7 +905,7 @@ class _WoPullErrorBanner extends StatelessWidget {
             child: Text(
               message,
               style: TextStyle(
-                fontSize: PsMedidas.letra12,
+                fontSize: PsLetra.corpo,
                 color: context.psCores.textoSobreEstado(context.psCores.erro),
               ),
             ),

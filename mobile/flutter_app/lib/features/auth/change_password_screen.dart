@@ -7,6 +7,7 @@ import '../../core/auth/auth_repository.dart';
 import '../../core/network/connectivity_repository.dart';
 import '../../shared/brand/patiosul_brand.dart';
 import '../../shared/theme/ps_cores.dart';
+import '../../shared/theme/ps_letra.dart';
 
 // B-USERS-ACESSO-SEG (T2) — troca da senha provisória no app de campo, OPÇÃO A
 // ("Padrão fiel": o cartão do login com outro título). Referência aprovada:
@@ -120,7 +121,7 @@ class _ChangePasswordScreenState extends ConsumerState<ChangePasswordScreen> {
                                   ? 'Senha provisória vencida'
                                   : 'Crie sua nova senha',
                               style: TextStyle(
-                                fontSize: 17,
+                                fontSize: PsLetra.tituloTela,
                                 fontWeight: FontWeight.w800,
                                 color: context.psCores.texto,
                                 height: 1.25,
@@ -133,7 +134,7 @@ class _ChangePasswordScreenState extends ConsumerState<ChangePasswordScreen> {
                                 ? 'Para continuar, saia e entre com a nova senha provisória.'
                                 : 'Por segurança, troque a senha provisória antes de continuar.',
                             style: TextStyle(
-                              fontSize: 13,
+                              fontSize: PsLetra.corpo,
                               color: context.psCores.textoMudo,
                               height: 1.35,
                             ),
@@ -147,7 +148,7 @@ class _ChangePasswordScreenState extends ConsumerState<ChangePasswordScreen> {
                             key: ChangePasswordScreen.accountLineKey,
                             softWrap: true,
                             style: TextStyle(
-                              fontSize: 12,
+                              fontSize: PsLetra.legenda,
                               fontWeight: FontWeight.w600,
                               color: context.psCores.textoMudo,
                               height: 1.3,
@@ -210,7 +211,7 @@ class _ChangePasswordScreenState extends ConsumerState<ChangePasswordScreen> {
                             Text(
                               'Use pelo menos 8 caracteres, diferente do seu e-mail e da senha provisória.',
                               style: TextStyle(
-                                fontSize: 12,
+                                fontSize: PsLetra.legenda,
                                 color: context.psCores.textoMudo,
                                 height: 1.35,
                               ),
@@ -396,7 +397,7 @@ class _BrandCard extends StatelessWidget {
                 Text(
                   patiosulNome,
                   style: TextStyle(
-                    fontSize: 16,
+                    fontSize: PsLetra.rotulo,
                     fontWeight: FontWeight.w800,
                     color: context.psCores.texto,
                   ),
@@ -404,7 +405,7 @@ class _BrandCard extends StatelessWidget {
                 Text(
                   'Plataforma de operação em campo',
                   style: TextStyle(
-                    fontSize: 12.5,
+                    fontSize: PsLetra.rotulo,
                     color: context.psCores.textoMudo,
                   ),
                 ),
@@ -432,7 +433,7 @@ class _FieldLabel extends StatelessWidget {
         child: Text(
           text,
           style: TextStyle(
-            fontSize: 12,
+            fontSize: PsLetra.rotulo,
             fontWeight: FontWeight.w600,
             color: context.psCores.textoMudo,
           ),
@@ -479,7 +480,7 @@ class _Banner extends StatelessWidget {
               child: Text(
                 text,
                 style: TextStyle(
-                  fontSize: 12.5,
+                  fontSize: PsLetra.corpo,
                   color: context.psCores.textoSobreEstado(context.psCores.erro),
                   height: 1.35,
                 ),
@@ -554,7 +555,7 @@ class _PasswordFieldState extends State<_PasswordField> {
         inputFormatters: [FilteringTextInputFormatter.deny(RegExp(r'[\n\r]'))],
         onChanged: widget.onChanged,
         onSubmitted: widget.onSubmitted,
-        style: TextStyle(fontSize: 16, color: context.psCores.texto),
+        style: TextStyle(fontSize: PsLetra.corpo, color: context.psCores.texto),
         decoration: InputDecoration(
           // A dica é decorativa: fora da semântica, para o leitor de tela ler
           // só o rótulo do campo.

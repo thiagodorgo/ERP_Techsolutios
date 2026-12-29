@@ -513,7 +513,7 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
                     child: Text(
                       obrigatorios,
                       style: TextStyle(
-                        fontSize: PsMedidas.letra13,
+                        fontSize: PsLetra.rotulo,
                         color: context.psCores.textoMudo,
                       ),
                     ),
@@ -1264,7 +1264,10 @@ class _PhotoUploadFieldState extends State<_PhotoUploadField> {
               const SizedBox(width: 4),
               Text(
                 'Foto registrada',
-                style: TextStyle(color: context.psCores.sucesso, fontSize: 13),
+                style: TextStyle(
+                  color: context.psCores.sucesso,
+                  fontSize: PsLetra.rotulo,
+                ),
               ),
               const SizedBox(width: 8),
               const Chip(label: Text('Aguardando envio')),
@@ -1526,7 +1529,7 @@ class _SignatureField extends StatelessWidget {
                   color: refused
                       ? context.psCores.atencao
                       : context.psCores.sucesso,
-                  fontSize: 13,
+                  fontSize: PsLetra.rotulo,
                 ),
               ),
             ],
@@ -1607,7 +1610,7 @@ class _PhotoRow extends StatelessWidget {
                   color: hasAttachment
                       ? context.psCores.sucesso
                       : context.psCores.textoMudo,
-                  fontSize: 12,
+                  fontSize: PsLetra.legenda,
                 ),
               ),
             ],

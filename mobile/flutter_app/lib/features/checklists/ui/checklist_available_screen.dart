@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/bootstrap/bootstrap_repository.dart';
 import '../../../core/permissions/mobile_gates.dart';
 import '../../../shared/theme/ps_cores.dart';
+import '../../../shared/theme/ps_letra.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
@@ -242,7 +243,7 @@ class _TemplateCard extends StatelessWidget {
                   child: Text(
                     template.title,
                     style: TextStyle(
-                      fontSize: 15,
+                      fontSize: PsLetra.tituloCartao,
                       fontWeight: FontWeight.w800,
                       color: context.psCores.texto,
                     ),
@@ -257,7 +258,7 @@ class _TemplateCard extends StatelessWidget {
               Text(
                 template.description!,
                 style: TextStyle(
-                  fontSize: 12.5,
+                  fontSize: PsLetra.rotulo,
                   color: context.psCores.textoMudo,
                 ),
               ),
