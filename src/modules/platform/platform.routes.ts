@@ -60,6 +60,8 @@ import {
 
 import type { CreatePlatformTenantDto } from "./platform.types.js";
 
+import { createVehicleMarginReportRepository, type VehicleMarginReportReader } from "../impound-payments/vehicle-margin-report.prisma.js";
+
 // B-LEG-M05-01 F2 (EF2-07): store da taxa de repasse versionada da fatia comercial. O padrão é
 // persistence-aware: caminho Prisma só com CORE_SAAS_PERSISTENCE=prisma (singleton preguiçoso — sem
 // Postgres não sobe caminho Prisma); em memória a porta falha fechada e os testes injetam o store
@@ -79,6 +81,19 @@ export function createDefaultPlatformPayoutShareStore(): Promise<PlatformPayoutS
   payoutShareStorePromise ??= import("../../database/prisma.js")
     .then(({ prisma }) => createPlatformPayoutSharePrismaRepository(prisma));
   return payoutShareStorePromise;
+}
+
+let vehicleMarginReportReaderPromise: Promise<VehicleMarginReportReader> | undefined;
+
+function resolveVehicleMarginReportReader(): Promise<VehicleMarginReportReader> {
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
+    return Promise.reject(
+      new PayoutError(503, "persistence_unavailable", "Vehicle margin report requires database persistence."),
+    );
+  }
+  vehicleMarginReportReaderPromise ??= import("../../database/prisma.js")
+    .then(({ prisma }) => createVehicleMarginReportRepository(prisma));
+  return vehicleMarginReportReaderPromise;
 }
 
 const SHARE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -465,6 +480,20 @@ export function createPlatformRouter(
       const body = parsePlatformPayoutShareActivateBody(request.body as unknown);
       const result = await activatePlatformPayoutShareVersion(store, shareContext(request), readShareRateId(request), body);
       response.status(result.status).json({ data: result.data });
+    }),
+  );
+
+  router.get(
+    "/vehicle-margins",
+    requirePlatformPermission("platform:billing:read"),
+    handleAsyncRoute(async (request, response) => {
+      const tenantId = typeof request.query.tenantId === "string" ? request.query.tenantId : "";
+      if (!SHARE_UUID_RE.test(tenantId)) {
+        throw new PayoutError(400, "invalid_tenant_id", "tenantId must be a valid UUID.");
+      }
+      const reader = await resolveVehicleMarginReportReader();
+      const report = await reader.read(tenantId);
+      response.status(200).json({ data: report });
     }),
   );
 

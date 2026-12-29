@@ -4,6 +4,7 @@ import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js
 import { readRouteParam } from "../core-saas/routes/http.js";
 import { PayoutLedgerService } from "./payout-ledger.service.js";
 import { EmptyPayoutLedgerReader } from "./payout-ledger.types.js";
+import { EmptyPayoutReconciliationReader, PayoutReconciliationService } from "./payout-reconciliation.service.js";
 import { parseEmptyQuery, parseLedgerQuery, parsePayoutId } from "./payout.validators.js";
 
 export type PayoutLedgerResolver = () => Promise<PayoutLedgerService>;
@@ -14,8 +15,19 @@ export async function createDefaultPayoutLedgerService(): Promise<PayoutLedgerSe
   return new PayoutLedgerService(new RlsPrismaPayoutLedgerReader(prisma));
 }
 
+export type PayoutReconciliationResolver = () => Promise<PayoutReconciliationService>;
+
+export async function createDefaultPayoutReconciliationService(): Promise<PayoutReconciliationService> {
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma") return new PayoutReconciliationService(new EmptyPayoutReconciliationReader());
+  const [{ prisma }, { RlsPrismaPayoutReconciliationReader }] = await Promise.all([import("../../database/prisma.js"), import("./payout-reconciliation-prisma.repository.js")]);
+  return new PayoutReconciliationService(new RlsPrismaPayoutReconciliationReader(prisma));
+}
+
 export class PayoutLedgerController {
-  constructor(private readonly resolveLedger: PayoutLedgerResolver = createDefaultPayoutLedgerService) {}
+  constructor(
+    private readonly resolveLedger: PayoutLedgerResolver = createDefaultPayoutLedgerService,
+    private readonly resolveReconciliation: PayoutReconciliationResolver = createDefaultPayoutReconciliationService,
+  ) {}
 
   async list(request: Request) {
     const actor = requireTenantContext(request);
@@ -34,5 +46,11 @@ export class PayoutLedgerController {
     const actor = requireTenantContext(request);
     parseEmptyQuery(request.query);
     return (await this.resolveLedger()).get(actor, parsePayoutId(readRouteParam(request.params.payoutId)));
+  }
+
+  async reconciliation(request: Request) {
+    const actor = requireTenantContext(request);
+    parseEmptyQuery(request.query);
+    return (await this.resolveReconciliation()).get(actor, parsePayoutId(readRouteParam(request.params.intentId)));
   }
 }

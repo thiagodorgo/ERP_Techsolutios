@@ -40,7 +40,15 @@ async function setup() {
   };
   const activate = (userId: string, id: string, body: Record<string, unknown> = {}) => call(userId, `/rules/${id}/activate`, { reason: "primeira regra", ...body });
   const active = async () => (await call(ana, "/rules?scope=YARD")).body;
-  return { ana, bia, draft, activate, active, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+  const draftFromProfile = async () => {
+    const { createDefaultPayoutService } = await import("../src/modules/payouts/index.js");
+    const service = await createDefaultPayoutService();
+    const profile = await service.publishYardPayoutProfile({ tenantId, userId: ana }, {
+      yardId: yard.id, receiptMode: "PLATFORM_ACCOUNT", shares: [{ recipientId: recipient.body.id, percentage: "100" }],
+    });
+    return call(ana, "/rules", { scope: "YARD", profileId: profile.id, reason: "regra por perfil", effectiveFrom });
+  };
+  return { ana, bia, draft, draftFromProfile, activate, active, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
 }
 
 test("GR-01 quem viu o pátio sem regra não troca a regra que outra pessoa ativou no meio", async () => {
@@ -103,5 +111,25 @@ test("GR-02 reenvio da mesma ativação devolve a regra já criada, sem versão 
     const superseded = await h.activate(h.ana, mine, { expectedActiveRuleId: null });
     assert.deepEqual([superseded.status, superseded.body.error.reason], [409, "payout_rule_superseded"]);
     assert.equal((await h.active()).id, other.body.id);
+  } finally { await h.close(); }
+});
+
+test("T-D15SOC-API: rascunho por perfil exige percentual do patio ao publicar", async () => {
+  const h = await setup();
+  try {
+    const draft = await h.draftFromProfile();
+    assert.equal(draft.status, 201, JSON.stringify(draft.body));
+    assert.equal(draft.body.yardPercentage, null);
+    const denied = await h.activate(h.ana, draft.body.id);
+    assert.equal(denied.status, 422, JSON.stringify(denied.body));
+    assert.equal(denied.body.error.reason, "payout_yard_percentage_required");
+    assert.equal(await h.active(), null);
+    const published = await h.activate(h.ana, draft.body.id, { yardPercentage: "80" });
+    assert.equal(published.status, 200, JSON.stringify(published.body));
+    assert.equal(published.body.profileId, draft.body.profileId);
+    assert.equal(published.body.yardPercentage, "80.000000");
+    const active = await h.active();
+    assert.equal(active.yardPercentage, "80.000000");
+    assert.equal(active.shares[0].percentage, "100.000000");
   } finally { await h.close(); }
 });

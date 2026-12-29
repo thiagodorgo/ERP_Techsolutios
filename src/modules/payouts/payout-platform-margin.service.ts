@@ -27,7 +27,9 @@ export function resolvePlatformMarginSnapshot(
   }
   const eligible = rules.filter((rule) =>
     rule.status === "ACTIVE" &&
-    rule.contractApprovedAt != null &&
+    // 0% explícito vale sem aprovação contratual (a taxa ativa pode ser zero de propósito);
+    // taxa maior que zero exige contrato aprovado. Sem taxa vigente, o id volta nulo e a cobrança é recusada.
+    (rule.contractApprovedAt != null || Number(rule.percentage) === 0) &&
     rule.validFrom <= businessDate &&
     (rule.validTo === null || businessDate < rule.validTo),
   );

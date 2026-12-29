@@ -7,7 +7,7 @@ import { ApiError } from "../../../../services/api/client";
 import { formatBranchAddress } from "../../../registry/branches/branches.adapter";
 import { isIssuingLetterheadSettled, useIssuingLetterhead, type IssuingLetterheadState } from "../../processes/useIssuingLetterhead";
 import { formatInstantDate, formatInstantDateTime, isAccessRefusal, isUnanswered, presentationErrorText, presentationVehicleLabel, termMatches } from "../presentations.adapter";
-import { issueAndPrintRepairTerm, listRepairTerms } from "../presentations.service";
+import { fetchPresentationHistory, issueAndPrintRepairTerm, listRepairTerms } from "../presentations.service";
 import type { PresentationItem, PresentationsApiContext, RepairTerm } from "../presentations.types";
 
 // Termo de reapresentação (REPAIR_PRESENTATION_TERM): o mesmo caminho dos outros documentos do processo
@@ -28,7 +28,7 @@ const PRINT_STYLE = `@page { size: A4; margin: 0; }
   .repair-term-noprint { display: none !important; }
 }`;
 
-export function RepairTermSheet({ item, term, letterhead }: { readonly item: PresentationItem; readonly term: RepairTerm | null; readonly letterhead: IssuingLetterheadState }) {
+export function RepairTermSheet({ item, term, letterhead, originLabel }: { readonly item: PresentationItem; readonly term: RepairTerm | null; readonly letterhead: IssuingLetterheadState; readonly originLabel?: string | null }) {
   const issuer = letterhead.status === "ready" ? letterhead.letterhead : null;
   const dueAt = term ? term.dueAt : item.dueAt;
   const presentedAt = term ? term.presentedAt : item.presentedAt;
@@ -47,6 +47,7 @@ export function RepairTermSheet({ item, term, letterhead }: { readonly item: Pre
         <div><strong>Prazo de apresentação:</strong> {formatInstantDate(dueAt)}</div>
         <div><strong>Apresentado em:</strong> {presentedAt ? formatInstantDateTime(presentedAt) : "ainda não apresentado"}</div>
         {term ? <div><strong>Termo emitido em:</strong> {formatInstantDateTime(term.issuedAt)}</div> : null}
+        {originLabel ? <div><strong>Origem do registro:</strong> {originLabel}</div> : null}
       </div>
       <div style={signature}>Responsável pelo veículo</div>
     </div>
@@ -61,6 +62,15 @@ export function RepairTermPrint({ item, context, onClose }: { readonly item: Pre
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pendingPrint, setPendingPrint] = useState(false);
+  // Origem do registro (importado do sistema antigo): a folha diz. `undefined` = ainda consultando; falha não inventa.
+  const [originLabel, setOriginLabel] = useState<string | null | undefined>(undefined);
+  useEffect(() => {
+    let active = true;
+    fetchPresentationHistory(context, item.processId, item.id)
+      .then((events) => { if (active) setOriginLabel(events.find((event) => event.originLabel)?.originLabel ?? null); })
+      .catch(() => { if (active) setOriginLabel(null); });
+    return () => { active = false; };
+  }, [context, item.processId, item.id, item.version]);
 
   // Sem resposta, o termo pode ter sido guardado: a releitura acha o já emitido antes de oferecer outro.
   const read = useCallback(async () => {
@@ -78,7 +88,7 @@ export function RepairTermPrint({ item, context, onClose }: { readonly item: Pre
 
   const settled = isIssuingLetterheadSettled(letterhead);
   const term = load.status === "ready" ? load.term : null;
-  const ready = load.status === "ready" && settled && !busy && !pendingPrint;
+  const ready = load.status === "ready" && settled && originLabel !== undefined && !busy && !pendingPrint;
 
   useEffect(() => {
     if (!pendingPrint || !settled) return;
@@ -149,7 +159,7 @@ export function RepairTermPrint({ item, context, onClose }: { readonly item: Pre
             ) : null}
             {letterhead.status === "unavailable" ? <Alert title="Cabeçalho da empresa indisponível" tone="warning">O termo sai sem o cabeçalho.</Alert> : null}
           </div>
-          {load.status === "ready" ? <RepairTermSheet item={item} term={term} letterhead={letterhead} /> : null}
+          {load.status === "ready" ? <RepairTermSheet item={item} term={term} letterhead={letterhead} originLabel={originLabel} /> : null}
         </div>
       </section>
     </div>

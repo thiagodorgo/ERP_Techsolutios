@@ -106,7 +106,7 @@ test("T-R2-04: concurrent replay has one intent, reference and outbox; a differe
   const { service, repository, payer, session, changePayer, changeDue } = fixture();
   const input = { clientActionId: randomUUID(), method: "pix" as const };
   assert.deepEqual(await service.projectPublicPayment(session, "pix"), {
-    yardAmountCents: 10_000, platformFeeCents: 250, providerFeeCents: 100, totalPayableCents: 10_350, currency: "BRL",
+    yardAmountCents: 10_000, platformFeeCents: 0, providerFeeCents: 100, totalPayableCents: 10_100, currency: "BRL",
   });
   assert.equal(repository.allIntentsForTests().length, 0);
   assert.equal(repository.allRefsForTests().length, 0);
@@ -125,7 +125,7 @@ test("T-R2-04: concurrent replay has one intent, reference and outbox; a differe
   const [line, ...duplicates] = repository.outboxForTests();
   assert.equal(duplicates.length, 0);
   assert.equal(line.ledgers[0].tariff.paymentMethod, "pix");
-  assert.equal(line.ledgers[0].amountCents, 10_350);
+  assert.equal(line.ledgers[0].amountCents, 10_100);
   changeDue(20_000);
   assert.equal((await service.createOrReplayPublic(session, input)).id, first.id);
   await assert.rejects(service.createOrReplayPublic(session, { ...input, method: "credit_card" }),
@@ -167,8 +167,8 @@ test("CA-4: portal status reads the frozen ledger after the current debt changes
   changeDue(20_000);
   assert.deepEqual(await service.readPublicPayment(session), {
     method: "pix", status: "pending", expiresAt: "2026-12-29T15:00:00.000Z",
-    yardAmountCents: 10_000, platformFeeCents: 250, providerFeeCents: 100,
-    totalPayableCents: 10_350, currency: "BRL", checkoutAvailable: false,
+    yardAmountCents: 10_000, platformFeeCents: 0, providerFeeCents: 100,
+    totalPayableCents: 10_100, currency: "BRL", checkoutAvailable: false,
   });
   assert.equal(repository.outboxForTests().length, 1);
   changePayer(undefined);

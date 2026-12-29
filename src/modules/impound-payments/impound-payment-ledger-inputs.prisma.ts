@@ -38,8 +38,8 @@ export function createPrismaImpoundLedgerInputs(tx: Prisma.TransactionClient): I
           store.listRuleHistory(tenantId, yardId),
           tx.tenantPayoutSetting.findMany({ where: { tenant_id: tenantId, ...taxPeriod } }),
           tx.yardPayoutTaxSetting.findMany({ where: { ...where, ...taxPeriod } }),
-          tx.payoutPlatformMarginRule.findMany({ where: { tenant_id: tenantId, status: "ACTIVE",
-            contract_approved_at: { not: null }, effective_from: { lte: at },
+          tx.platformPayoutShareRate.findMany({ where: { tenant_id: tenantId, status: "ACTIVE",
+            effective_from: { lte: at },
             OR: [{ effective_to: null }, { effective_to: { gt: at } }] } }),
           tx.payoutRecipient.findMany({ where: { tenant_id: tenantId, kind: { in: ["ORGANIZATION", "PLATFORM"] }, status: "ACTIVE" },
             orderBy: { id: "asc" } }),
@@ -56,7 +56,7 @@ export function createPrismaImpoundLedgerInputs(tx: Prisma.TransactionClient): I
               share.recipient.yard_id !== yardId || share.recipient.kind !== "YARD")) {
             return { ok: false, reason: "recipient_resolution_failed" };
           }
-          rule = { kind: "PROFILE", id: selected.id, version: selected.version, profileId: profile.id, profileVersion: profile.version };
+          rule = { kind: "PROFILE", id: selected.id, version: selected.version, profileId: profile.id, profileVersion: profile.version, yardPercentage: selected.yardPercentage };
           profileShares = profile.shares.map(share => ({
             recipientId: share.recipient_id, percentage: share.percentage.toString(),
             enteredProfileAt: share.entered_profile_at, entrySeq: share.entry_seq, recipient: account(share.recipient),
@@ -75,10 +75,14 @@ export function createPrismaImpoundLedgerInputs(tx: Prisma.TransactionClient): I
         });
         const tax = resolvePayoutTaxSnapshot(orgTaxes.map(row => ({ ...mapTax(row), invoiceTaxRate: row.invoice_tax_rate.toString() })),
           yardTaxes.map(mapTax), at);
-        const { platformMarginRate, platformMarginRuleId } = resolvePlatformMarginSnapshot(margins.map(row => ({
-          id: row.id, version: row.version, status: "ACTIVE", percentage: row.percentage.toString(),
-          validFrom: row.effective_from, validTo: row.effective_to, contractApprovedAt: row.contract_approved_at,
-        })), at);
+        const { platformMarginRate, platformMarginRuleId } = resolvePlatformMarginSnapshot(margins.flatMap(row => {
+          if (row.effective_from === null) return [];
+          return [{
+            id: row.id, version: row.version, status: "ACTIVE" as const,
+            percentage: row.rate_percent.toFixed(6),
+            validFrom: row.effective_from, validTo: row.effective_to, contractApprovedAt: row.contract_approved_at,
+          }];
+        }), at);
         if (platformMarginRuleId === null) return { ok: false, reason: "platform_margin_not_configured" };
         const plan = calculatePayoutPlan({ ...tax, platformMarginRate, rule, profileShares,
           yardActive: yard.active, serviceDueCents: BigInt(serviceDueCents), gatewayFeeCents: 0n });

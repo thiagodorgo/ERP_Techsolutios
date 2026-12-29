@@ -142,7 +142,7 @@ test("T-03 -db: pátio ativo com perfil PLATFORM gera UMA DRAFT por perfil; apag
   assert.deepEqual((await counts(org.tenant)).rules, after.rules, "falha sem escrita");
   // A guarda do banco também recusa, sem passar pelo serviço: ACTIVE por perfil com parte sem conta confirmada.
   await assert.rejects(withTenantRls(role.client as PrismaClient, org.tenant, (tx) => tx.payoutRule.create({ data: {
-    tenant_id: org.tenant, yard_id: org.yard, scope: "YARD", profile_id: org.profile!.id, status: "ACTIVE", version: 1,
+    tenant_id: org.tenant, yard_id: org.yard, scope: "YARD", profile_id: org.profile!.id, yard_percentage: "100", status: "ACTIVE", version: 1,
     reason: "sonda", confirmed_by: org.user, confirmed_at: NOW, effective_from: NOW, created_by: org.user, updated_by: org.user,
   } })), /payout_recipient_not_eligible/);
   assert.deepEqual((await counts(org.tenant)).rules, after.rules);
@@ -158,10 +158,27 @@ test("T-20 -db: ativação depois da conta confirmada referencia o mesmo perfil,
   await assert.rejects(payouts().activateDraftRule(org.actor, draft.id, { reason: "confirmação" }),
     { statusCode: 422, reason: "payout_rule_vigency_required" });
   assert.equal(await admin.payoutRule.count({ where: { tenant_id: org.tenant, status: "ACTIVE" } }), 0);
-  const active = await payouts().activateDraftRule(org.actor, draft.id, { reason: "confirmação", effectiveFrom: NOW });
+  const activate = { reason: "confirmação", effectiveFrom: NOW };
+  await assert.rejects(payouts().activateDraftRule(org.actor, draft.id, activate),
+    { statusCode: 422, reason: "payout_yard_percentage_required" });
+  const published = {
+    tenant_id: org.tenant, yard_id: org.yard, scope: "YARD", profile_id: org.profile!.id,
+    status: "ACTIVE", version: 1, reason: "Publicação", confirmed_by: org.user, confirmed_at: NOW,
+    effective_from: NOW, created_by: org.user, updated_by: org.user,
+  };
+  await assert.rejects(admin.payoutRule.create({ data: published }), /payout_yard_percentage_required/);
+  for (const yard_percentage of ["-0.000001", "100.000001"]) {
+    await assert.rejects(admin.payoutRule.create({ data: { ...published, yard_percentage } }), /payout_rules_yard_percentage_check/);
+  }
+  const active = await payouts().activateDraftRule(org.actor, draft.id, { ...activate, yardPercentage: "80" });
   assert.deepEqual([active.status, active.profileId, active.recipientId, active.percentage], ["ACTIVE", org.profile!.id, undefined, undefined]);
   const row = await admin.payoutRule.findUniqueOrThrow({ where: { id: active.id } });
   assert.deepEqual([row.status, row.profile_id, row.recipient_id, row.percentage, row.effective_from], ["ACTIVE", org.profile!.id, null, null, NOW]);
+  assert.equal(row.yard_percentage?.toFixed(6), "80.000000");
+  await assert.rejects(admin.payoutRule.update({
+    where: { id: active.id },
+    data: { status: "ARCHIVED", effective_to: NOW, yard_percentage: "70" },
+  }), /payout_rule_content_is_immutable/);
   const archived = await admin.payoutRule.findUniqueOrThrow({ where: { id: draft.id } });
   assert.equal(archived.status, "ARCHIVED");
   assert.equal(archived.effective_from, null, "arquivar a versão legada preserva seu conteúdo");
@@ -279,4 +296,27 @@ test("T-11 -db: RLS FORCE, política, FKs, CHECKs e índices do perfil de repass
     "yard_payout_profile_shares_no_delete_trigger", "yard_payout_profile_shares_no_update_trigger", "yard_payout_profile_shares_sum_trigger",
     "yard_payout_profiles_immutable_trigger", "yard_payout_profiles_no_delete_trigger", "yard_payout_profiles_sum_trigger",
   ]);
+});
+
+test("T-F3-DB-05/06 -db: rascunho importado depois da regra em vigor não a substitui e fica na lista de pendências", async () => {
+  const org = await organization("tf3", { profile: "platform", confirmed: true });
+  const manual = await payouts().createDraftRule(org.actor, {
+    yardId: org.yard, scope: "YARD", recipientId: org.recipient.id, percentage: "60", effectiveFrom: "2026-01-01T00:00:00Z", reason: "regra criada aqui",
+  });
+  const active = await payouts().activateDraftRule(org.actor, manual.id, { reason: "primeira regra" });
+  await importer().projectM05Archive(org.tenant, input(org, [{ pa_id: "1", pa_perc: "75,25" }]));
+  const before = (await counts(org.tenant)).rules;
+  const imported = before.find((rule) => rule.status === "DRAFT")!;
+  assert.equal(await admin.legacyRecordMap.count({ where: { tenant_id: org.tenant, target_model: "PayoutRule", target_id: imported.id } }), 1);
+  const audits = () => admin.auditLog.count({ where: { tenant_id: org.tenant, action: "payout_rule.activate" } });
+  assert.equal(await audits(), 1);
+
+  for (const expectedActiveRuleId of [undefined, active.id]) {
+    await assert.rejects(payouts().activateDraftRule(org.actor, imported.id, { reason: "confirmação", effectiveFrom: NOW, expectedActiveRuleId, yardPercentage: "100" }),
+      { statusCode: 409, reason: "payout_rule_history_not_confirmable" });
+  }
+  assert.deepEqual((await counts(org.tenant)).rules, before, "a recusa vem antes de toda escrita");
+  assert.equal(await audits(), 1);
+  assert.deepEqual((await payouts().listDraftRulesMissingVigency(org.actor, org.yard)).map((rule) => [rule.id, rule.pendingReason]),
+    [[imported.id, "active_rule_exists"]]);
 });

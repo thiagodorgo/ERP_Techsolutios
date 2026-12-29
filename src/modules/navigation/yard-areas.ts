@@ -109,6 +109,10 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /payouts/yards/:yardId/rules",
     "POST /payouts/yards/:yardId/rules/:ruleId/activate",
   ]),
+  ...area({ area: "repasses-do-patio", class: "SEPARA", owner: null, reach: ["payouts:read"],
+    evidence: "tests/leg-m05-01-routes.test.ts" }, ["GET /payouts/yards/:yardId/tax-profile"]),
+  ...area({ area: "repasses-do-patio", class: "SEPARA", owner: null, reach: ["payouts:manage_rules"],
+    evidence: "tests/leg-m05-01-routes.test.ts" }, ["POST /payouts/yards/:yardId/tax-profile"]),
 
   // A busca de CEP devolve dado público, sem escrita e sem dado da organização: quem é restrito a pátio ou filial também
   // cadastra endereço. A rota pede uma das permissões das telas com endereço.

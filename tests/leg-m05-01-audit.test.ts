@@ -129,7 +129,8 @@ function activationHarness(failAudit = false) {
     reason: "motivo anterior", confirmed_by: null, confirmed_at: null, effective_from: null, effective_to: null,
     created_by: actorId, updated_by: actorId, created_at: date, updated_at: date,
   });
-  let committedRules = [row(draftId, "DRAFT", 0, "12.500000"), row(activeId, "ACTIVE", 1, "10.000000")];
+  // Criado na tela, o rascunho traz a vigência; sem ela é histórico e não troca a regra em vigor.
+  let committedRules = [{ ...row(draftId, "DRAFT", 0, "12.500000"), effective_from: date as Date | null }, row(activeId, "ACTIVE", 1, "10.000000")];
   const committedAudits: Record<string, unknown>[] = [];
   const client = {
     async $transaction(work: (tx: unknown) => Promise<unknown>) {
@@ -139,6 +140,7 @@ function activationHarness(failAudit = false) {
       const tx = {
         async $executeRaw() { return 1; },
         async $queryRaw() { query++; return query === 1 ? [rules[0]] : [rules[1]]; },
+        legacyRecordMap: { async findFirst() { return null; } },
         payoutRule: {
           async update({ where, data }: { where: { id: string }; data: Record<string, unknown> }) {
             const target = rules.find((r) => r.id === where.id);

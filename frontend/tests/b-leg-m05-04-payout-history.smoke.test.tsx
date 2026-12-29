@@ -1,0 +1,147 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { elements, installMiniDom, propsOf, text, type MiniDomElement } from "./helpers/mini-dom";
+
+// B-LEG-M05-04b / M05-10 (F2) — "Repasse do sistema antigo", só leitura. O grupo abaixo tem valores que não fecham entre si
+// de propósito: se a tela somasse ou recalculasse, apareceria outro número.
+const dom = installMiniDom();
+const React = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { MemoryRouter } = await import("react-router-dom");
+const { LegacyPayoutHistoryContent } = await import("../src/modules/legacy-archive/components/LegacyPayoutHistoryPanel");
+const service = await import("../src/modules/legacy-archive/legacy-payout-history.service");
+const { VehicleDossieModal } = await import("../src/modules/patios/processes/components/VehicleDossieModal");
+const { AuthProvider } = await import("../src/providers/AuthProvider");
+const { TenantProvider } = await import("../src/providers/TenantProvider");
+const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+const { setStoredSessionPermissions } = await import("./helpers/session-permissions");
+const { mockSession } = await import("../src/mocks/auth/context");
+type Props = import("../src/modules/legacy-archive/components/LegacyPayoutHistoryPanel").LegacyPayoutHistoryContentProps;
+
+const act = React.act;
+const h = React.createElement as unknown as (type: unknown, props?: unknown, ...children: unknown[]) => never;
+const settle = async (rounds = 10) => { for (let round = 0; round < rounds; round += 1) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); }); };
+
+const part = { status: "Pago", amountCents: 11000, balanceCents: 4651, feeCents: 199, taxCents: 700, municipalTaxCents: 202, issuedAt: "2019-05-02", dueAt: "2019-05-09", paidAt: "2019-05-07" };
+const group = {
+  id: "11111111-1111-4111-8111-111111111111", processId: null, legacyChargeLabel: "Cobrança 901 / 902", date: "2019-05-07", status: "Pago",
+  amountCents: 11000, taxCents: 700, municipalTaxCents: 202, incomplete: false, warning: "Valor histórico; o sistema antigo usava percentual fixo.",
+  parts: [{ role: "yard", ...part }, { role: "manager", ...part, balanceCents: 6150, paidAt: null }],
+  tenant_id: "org-secreta", accountRef: "conta-opaca-123", payload: { cc_valor: "bruto" },
+};
+const RAW = { data: [group], meta: { total: 40, nextCursor: "abc" } };
+const clean = (value: string) => value.replace(/\u00a0/g, " ");
+
+async function mountNode(node: unknown) {
+  const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+  const root = createRoot(container as unknown as Element);
+  await act(async () => root.render(node as never));
+  await settle();
+  const shown = () => clean(text(container));
+  const button = (label: RegExp) => elements(container, (el) => el.localName === "button").find((item) => label.test(`${propsOf(item)["aria-label"] ?? ""} ${text(item)}`)) as MiniDomElement;
+  const click = async (item: MiniDomElement) => { await act(async () => item.click()); await settle(); };
+  return { container, shown, button, click, close: async () => { await act(async () => root.unmount()); dom.doc.body.removeChild(container); } };
+}
+
+async function content(change: Partial<Props> = {}) {
+  const calls: unknown[][] = [];
+  const spy = (name: string) => (...args: unknown[]) => { calls.push([name, ...args]); };
+  const props: Props = {
+    status: "ready", page: service.adaptLegacyPayoutPage(RAW), stale: false, updatedAt: null, loadingMore: false, filters: {},
+    onFilters: spy("filters"), onRetry: spy("retry"), onMore: spy("more"), ...change,
+  };
+  return { ...(await mountNode(h(MemoryRouter, null, h(LegacyPayoutHistoryContent, props)))), calls };
+}
+
+test("T-UI01 / A-07: o par Pátio e Gestor aparece campo a campo, com o aviso, sem recalcular", async () => {
+  const view = await content();
+  assert.match(view.shown(), /Valor histórico; o sistema antigo usava percentual fixo\./);
+  assert.match(view.shown(), /Cobrança 901 \/ 902/);
+  await view.click(elements(view.container, (el) => el.getAttribute("data-row-key") === group.id)[0]!);
+  // matriz acervo → rótulo → valor exibido
+  for (const [label, value] of [["Parte", "Pátio"], ["Parte", "Gestor"], ["Valor", "R$ 110,00"], ["Saldo", "R$ 46,51"], ["Saldo", "R$ 61,50"], ["Tarifa", "R$ 1,99"], ["Impostos", "R$ 7,00"], ["Imposto do município", "R$ 2,02"], ["Emissão", "02/05/2019"], ["Vencimento", "09/05/2019"], ["Pagamento", "07/05/2019"]]) {
+    assert.ok(view.shown().includes(label!), label);
+    assert.ok(view.shown().includes(value!), `${label}: ${value}`);
+  }
+  assert.doesNotMatch(view.shown(), /R\$ 220,00|R\$ 108,01/, "a tela não soma as partes");
+  assert.equal(elements(view.container, (el) => /pagar|baixar|reenviar|recalcular/i.test(text(el)) && el.localName === "button").length, 0, "nenhuma ação de dinheiro");
+  await view.close();
+});
+
+test("A-14: nada além da allowlist chega à tela, e resposta fora do contrato é erro", async () => {
+  const view = await content();
+  await view.click(elements(view.container, (el) => el.getAttribute("data-row-key") === group.id)[0]!);
+  assert.doesNotMatch(view.shown(), /org-secreta|conta-opaca|bruto/);
+  await view.close();
+  const adapted = service.adaptLegacyPayoutPage(RAW);
+  assert.doesNotMatch(JSON.stringify(adapted), /org-secreta|conta-opaca|tenant_id|payload/);
+  for (const bad of [{ ...RAW, meta: { total: "40", nextCursor: null } }, { data: [{ ...group, amountCents: "11000" }], meta: RAW.meta }, { data: [{ ...group, parts: [{ role: "patio", ...part }] }], meta: RAW.meta }]) {
+    assert.throws(() => service.adaptLegacyPayoutPage(bad), service.LegacyPayoutContractError);
+  }
+});
+
+test("T-UI02: carregando, vazio, erro, sem acesso e desatualizado são saídas distintas", async () => {
+  for (const [change, expected] of [
+    [{ status: "loading", page: null }, /^(?!.*Nenhum)/],
+    [{ status: "empty", page: { groups: [], total: 0, nextCursor: null } }, /Nenhum repasse do sistema antigo/],
+    [{ status: "error", page: null }, /Não foi possível carregar o repasse antigo/],
+    [{ status: "forbidden", page: null }, /Acesso não permitido/],
+    [{ stale: true, updatedAt: "2026-07-20T12:00:00.000Z" }, /Tentar|desatualizad/i],
+  ] as const) {
+    const view = await content(change as Partial<Props>);
+    assert.match(view.shown(), expected);
+    if (change.status === "loading") assert.equal(elements(view.container, (el) => el.getAttribute("data-state") === "loading").length, 1);
+    await view.close();
+  }
+});
+
+test("T-UI04: o resumo limpa os filtros, o filtro aparece em cima e sai com um clique", async () => {
+  const view = await content({ filters: { from: "2019-01-01", status: "Pago" } });
+  assert.match(view.shown(), /De 01\/01\/2019/);
+  assert.match(view.shown(), /Situação: Pago/);
+  await view.click(view.button(/Repasses gravados/));
+  assert.deepEqual(view.calls.at(-1), ["filters", { processId: undefined }]);
+  await view.click(view.button(/Carregar mais/));
+  assert.deepEqual(view.calls.at(-1), ["more"]);
+  await view.close();
+});
+
+test("caminho do pedido: filtros, limite e cursor, nunca a organização", () => {
+  assert.equal(service.buildLegacyPayoutsPath({ processId: "p1", from: "2019-01-01", to: "2019-02-01", status: "Pago" }, "c1"), "/legacy-archive/payouts?processId=p1&from=2019-01-01&to=2019-02-01&status=Pago&limit=25&cursor=c1");
+  assert.equal(service.canReadLegacyPayouts(["legacy_archive:read", "legacy_archive:read_yard"]), false);
+  assert.equal(service.canReadLegacyPayouts([...service.LEGACY_PAYOUT_PERMISSIONS]), true);
+});
+
+// T-UI05 / T-UI06 — o detalhe do processo, na aba Débitos.
+const ID = "00000000-0000-4000-8000-0000000000f1";
+async function openDossie(permissions: readonly string[]) {
+  const asked: string[] = [];
+  const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input).replace(/^.*\/api\/v1/, "");
+    asked.push(url);
+    if (url.startsWith("/legacy-archive/payouts")) return json(RAW);
+    if (url === `/impound-processes/${ID}`) return json({ data: { id: ID, vehiclePlate: "TST1A23", vehicleUnidentified: false, status: "IN_CUSTODY", statusLabel: "Em custódia", originAuthority: "Autoridade de teste", enteredAt: "2026-12-20T11:00:00.000Z", yardId: null } });
+    return json({ data: [], items: [] });
+  }) as typeof fetch;
+  const context = { tenantId: "org-teste", tenantName: "Organização Sintética", tenantStatus: "active", branchId: "fil-01", branchName: "Matriz", role: "Operador de Pátio", permissions, enabledModules: ["patios"], scope: "tenant" };
+  dom.storage.clear();
+  setStoredSessionPermissions({ ...mockSession, user: { ...mockSession.user, roles: [] } }, permissions);
+  dom.win.localStorage.setItem("erp-techsolutions.active-context", JSON.stringify(context));
+  const view = await mountNode(h(MemoryRouter, null, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(VehicleDossieModal, { processId: ID, onClose: () => undefined }))))));
+  await view.click(view.button(/^ ?Débitos/));
+  return { ...view, asked };
+}
+
+test("T-UI05/06: quem pode ler vê o repasse antigo do processo; quem não pode nem pergunta", async () => {
+  const allowed = await openDossie(["impound:read", ...service.LEGACY_PAYOUT_PERMISSIONS]);
+  assert.ok(allowed.asked.some((url) => url.startsWith(`/legacy-archive/payouts?processId=${ID}&`)), allowed.asked.join(" "));
+  assert.match(allowed.shown(), /Repasse do sistema antigo/);
+  assert.match(allowed.shown(), /Cobrança 901 \/ 902/);
+  await allowed.close();
+  const denied = await openDossie(["impound:read", "legacy_archive:read"]);
+  assert.equal(denied.asked.filter((url) => url.startsWith("/legacy-archive/payouts")).length, 0);
+  assert.doesNotMatch(denied.shown(), /Repasse do sistema antigo/);
+  await denied.close();
+});
