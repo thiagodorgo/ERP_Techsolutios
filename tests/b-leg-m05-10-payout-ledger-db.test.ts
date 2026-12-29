@@ -1,4 +1,3 @@
-import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
