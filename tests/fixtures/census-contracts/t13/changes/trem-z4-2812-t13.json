@@ -43,6 +43,11 @@
       "kind": "remove",
       "key": "L1\tsrc/modules/legacy-import/importers/m02-media.import.ts\t-.resolveCustody\ttx.impoundProcess\timpoundProcess.findFirst\timpound_processes\tPARAMETRO(tx)\t×1",
       "reason": "Autorização de 29/12 04:13 (M02-15b): resolve o processo por tenant_id e fatos do registro. A leitura anterior faz parte das três medidas atuais."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reactivation.repository.ts\t-.useReviewLock\ttx\tRAW-SQL($executeRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "M11-09b (29/12 01:16): a trava de revisão por organização usa o emissor central existente. A chamada SQL direta autorizada deixou de existir."
     }
   ]
 }
