@@ -19,6 +19,7 @@ export type RemovalTrackingRecord = {
 export type FindOwnRemovalTrackingInput = {
   readonly tenantId: string;
   readonly credentialId: string;
+  /** Referência pública que a listagem retorna como callId. */
   readonly requestId: string;
 };
 
@@ -131,7 +132,7 @@ export class PrismaAuthorityRemovalTrackingRepository implements AuthorityRemova
              LIMIT 1
           ) loc ON true
          WHERE r.tenant_id = ${input.tenantId}::uuid
-           AND r.id = ${input.requestId}::uuid
+           AND r.photo_target_ref = ${input.requestId}::uuid
            AND r.credential_id = ${input.credentialId}::uuid
          ORDER BY d.created_at DESC, d.id DESC
          LIMIT 1`;
@@ -146,7 +147,7 @@ export class PrismaAuthorityRemovalTrackingRepository implements AuthorityRemova
           LEFT JOIN work_orders o
             ON o.tenant_id = p.tenant_id AND o.id = p.work_order_id
          WHERE r.tenant_id = ${input.tenantId}::uuid
-           AND r.id = ${input.requestId}::uuid
+           AND r.photo_target_ref = ${input.requestId}::uuid
            AND r.credential_id = ${input.credentialId}::uuid
            AND p.status IN ('OPEN', 'RECEIVED')
            AND (o.id IS NULL OR o.status NOT IN ('completed', 'cancelled', 'rejected'))`;

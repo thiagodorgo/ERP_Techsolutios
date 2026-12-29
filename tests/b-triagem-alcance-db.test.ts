@@ -187,7 +187,7 @@ if (!databaseUrl) {
   });
 
   const EM_ANALISE = "under_review";
-  const acompanhar = (m: MundoTriagem, credencial: string, id: string) => noPortal(m, credencial, "GET", `/removals/${id}/tracking`);
+  const acompanhar = (m: MundoTriagem, credencial: string, callId: string) => noPortal(m, credencial, "GET", `/removals/${callId}/tracking`);
 
   async function despachar(m: MundoTriagem, os: string): Promise<void> {
     const operador = await pessoa(m, "field_technician", "empresa");
@@ -197,18 +197,42 @@ if (!databaseUrl) {
       VALUES (${m.org}::uuid, ${os}::uuid, ${operador.userId}::uuid, ${viatura.id}::uuid, 'on_route', '{}'::jsonb)`;
   }
 
-  test("TRI em análise: enquanto não há guincho, o órgão lê que o pedido foi recebido; de outro órgão, 404", async () => {
+  test("T-G01-01 · Meus chamados abre o mesmo pedido em análise e após o despacho", async () => {
     const m = await mundo();
     const pedido = await entrar(m, m.unidade);
     const alheia = await novaCredencial(m, m.unidade);
-    const antes = await acompanhar(m, pedido.credential_id, pedido.id);
-    assert.deepEqual([antes.status, antes.body.data.status, antes.body.data.statusLabel], [200, EM_ANALISE, "Pedido recebido, em análise"]);
+    const lista = await noPortal(m, pedido.credential_id, "GET", "/removals");
+    assert.equal(lista.status, 200, JSON.stringify(lista.body));
+    const item = (lista.body.data.items as Array<{ plate: string; callId: string }>).find(({ plate }) => plate === pedido.plate);
+    assert.ok(item, "o pedido criado aparece em Meus chamados");
+    const { callId } = item;
+    assert.equal(callId, pedido.photo_target_ref);
+    assert.notEqual(callId, pedido.id);
+    assert.ok(!JSON.stringify(item).includes(pedido.id));
+
+    const antes = await acompanhar(m, pedido.credential_id, callId);
+    assert.equal(antes.status, 200, JSON.stringify(antes.body));
+    assert.deepEqual([antes.body.data.status, antes.body.data.statusLabel], [EM_ANALISE, "Pedido recebido, em análise"]);
     assert.equal((await noConsole(m, m.gestor, "POST", `/${pedido.id}/receive`)).status, 200);
-    assert.equal((await acompanhar(m, pedido.credential_id, pedido.id)).body.data.status, EM_ANALISE);
-    assert.equal((await acompanhar(m, alheia, pedido.id)).status, 404);
+    assert.equal((await acompanhar(m, pedido.credential_id, callId)).body.data.status, EM_ANALISE);
+    assert.equal((await acompanhar(m, alheia, callId)).status, 404);
     await despachar(m, (await linha(m, pedido.id)).work_order_id!);
-    const depois = await acompanhar(m, pedido.credential_id, pedido.id);
-    assert.deepEqual([depois.status, depois.body.data.status === EM_ANALISE], [200, false]);
+    const depois = await acompanhar(m, pedido.credential_id, callId);
+    assert.equal(depois.status, 200, JSON.stringify(depois.body));
+    assert.equal(depois.body.data.status, "on_route");
+    assert.ok(!JSON.stringify(depois.body).includes(pedido.id));
+    assert.equal((await acompanhar(m, alheia, callId)).status, 404);
+  });
+
+  test("T-G01-02 · Referência pública inexistente retorna 404", async () => {
+    const m = await mundo();
+    const pedido = await entrar(m, m.unidade);
+    const inexistente = await acompanhar(m, pedido.credential_id, randomUUID());
+    assert.deepEqual(inexistente, {
+      status: 404,
+      body: { error: { code: "NOT_FOUND", message: "Recurso não encontrado." } },
+    });
+    assert.deepEqual(await acompanhar(m, pedido.credential_id, pedido.id), inexistente);
   });
 
   // Dois órgãos, o mesmo veículo, uma OS; e uma terceira credencial que não pediu nada.
@@ -233,13 +257,13 @@ if (!databaseUrl) {
   test("TRI segundo órgão: acompanhamento", async () => {
     const m = await mundo();
     const { a, b, terceira, pa, pb } = await doisOrgaos(m);
-    for (const [c, p] of [[a, pa], [b, pb]] as const) assert.equal((await acompanhar(m, c, p.id)).body.data.status, EM_ANALISE);
+    for (const [c, p] of [[a, pa], [b, pb]] as const) assert.equal((await acompanhar(m, c, p.photo_target_ref)).body.data.status, EM_ANALISE);
     assert.equal((await noConsole(m, m.gestor, "POST", `/${pa.id}/receive`)).status, 200);
     await despachar(m, (await linha(m, pa.id)).work_order_id!);
-    const [doA, doB] = [await acompanhar(m, a, pa.id), await acompanhar(m, b, pb.id)];
+    const [doA, doB] = [await acompanhar(m, a, pa.photo_target_ref), await acompanhar(m, b, pb.photo_target_ref)];
     assert.deepEqual([doA.status, doB.status, doB.body.data.status], [200, 200, doA.body.data.status]);
     assert.notEqual(doB.body.data.status, EM_ANALISE);
-    assert.deepEqual([(await acompanhar(m, b, pa.id)).status, (await acompanhar(m, terceira, pb.id)).status], [404, 404]);
+    assert.deepEqual([(await acompanhar(m, b, pa.photo_target_ref)).status, (await acompanhar(m, terceira, pb.photo_target_ref)).status], [404, 404]);
   });
 
   test("TRI segundo órgão: liberação", async () => {
@@ -276,7 +300,7 @@ if (!databaseUrl) {
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.deepEqual([(await linha(m, pa.id)).merged_into_id, (await linha(m, pb.id)).merged_into_id], [destino.id, destino.id]);
     assert.ok(JSON.stringify((await linha(m, destino.id)).joined_entries).includes("do segundo"));
-    for (const [c, p] of [[a, pa], [b, pb], [destino.credential_id, destino]] as const) assert.equal((await acompanhar(m, c, p.id)).body.data.status, EM_ANALISE);
+    for (const [c, p] of [[a, pa], [b, pb], [destino.credential_id, destino]] as const) assert.equal((await acompanhar(m, c, p.photo_target_ref)).body.data.status, EM_ANALISE);
   });
   test("TRI pátio nulo exige empresa inteira e recusa sem alterar o pedido", async () => {
     const m = await mundo();

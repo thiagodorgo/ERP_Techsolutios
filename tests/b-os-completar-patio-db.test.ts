@@ -354,7 +354,7 @@ if (!connectionString) {
       const os = await novaOs({ authority_unit_id: unidade, ...(yard_id ? { yard_id } : {}) });
       const pedido = await um(
         `INSERT INTO authority_removal_requests (tenant_id, credential_id, work_order_id, plate, authority_unit_id, status)
-         VALUES ($1::uuid, $2::uuid, $3::uuid, 'AAA0A00', $4::uuid, 'DISPATCHED') RETURNING id::text`,
+         VALUES ($1::uuid, $2::uuid, $3::uuid, 'AAA0A00', $4::uuid, 'DISPATCHED') RETURNING photo_target_ref::text AS id`,
         org,
         credencial,
         os,
