@@ -66,6 +66,19 @@ if (!url) {
     const whole = await org.listCashFlowProjection(actor, day, now);
     assert.equal(whole.totals.confirmedIn, "5.00"); assert.equal(whole.openingConfirmedBalance, "105.00");
   });
+  test("T-07F-01-db os quatro períodos conservam o acumulado após o último movimento", async () => {
+    const from = "2026-12-26";
+    const ends = [[7, "2027-01-01"], [30, "2027-01-24"], [60, "2027-02-23"], [90, "2027-03-25"]] as const;
+    for (const [days, to] of ends) {
+      const result = await org.listCashFlowProjection(actor, { from, to, currency: "BRL" }, now);
+      assert.equal(result.days.length, days);
+      assert.equal(result.days[0]?.date, from);
+      assert.equal(result.days.at(-1)?.date, to);
+      assert.deepEqual(result.totals, { confirmedIn: "5.00", confirmedOut: "0.00", forecastIn: "1006.30", forecastOut: "0.00" });
+      assert.equal(result.days.at(-1)?.projectedBalance, "1111.30");
+    }
+  });
+
   test("-db from passado recusa 422", async () => {
     await assert.rejects(org.listCashFlowProjection(actor, { from: "2026-12-25", to: "2026-12-26", currency: "BRL" }, now), (error: unknown) => error instanceof ReportError && error.statusCode === 422 && error.reason === "projection_from_in_past");
   });
