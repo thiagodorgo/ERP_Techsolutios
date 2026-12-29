@@ -119,6 +119,151 @@
       "key": "L2\tsrc/modules/impound/impound.presentation-prisma.repository.ts\tnew PrismaImpoundRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×3",
       "reason": "Mesmo construtor; só mudou a origem citada no texto da chave. Conferido e autorizado em 28/12.",
       "reabre": "trem-y2-2812-t13"
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/platform/platform-payout-share-prisma.repository.ts\t-.activateDraft\ttx.platformPayoutShareRate\tplatformPayoutShareRate.update\tplatform_payout_share_rates\tPARAMETRO(tx)\t×1",
+      "reason": "28/12 23:42, M05-01 F2. Organização na transação, tenant_id nas versões, id no cadastro."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/platform/platform-payout-share-prisma.repository.ts\t-.activateDraft\ttx.platformPayoutShareRate\tplatformPayoutShareRate.updateMany\tplatform_payout_share_rates\tPARAMETRO(tx)\t×1",
+      "reason": "28/12 23:42, M05-01 F2. Organização na transação, tenant_id nas versões, id no cadastro."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/platform/platform-payout-share-prisma.repository.ts\t-.approveDraft\ttx.platformPayoutShareRate\tplatformPayoutShareRate.update\tplatform_payout_share_rates\tPARAMETRO(tx)\t×1",
+      "reason": "28/12 23:42, M05-01 F2. Organização na transação, tenant_id nas versões, id no cadastro."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/platform/platform-payout-share-prisma.repository.ts\t-.findVersion\ttx.platformPayoutShareRate\tplatformPayoutShareRate.findUnique\tplatform_payout_share_rates\tPARAMETRO(tx)\t×1",
+      "reason": "28/12 23:42, M05-01 F2. Organização na transação, tenant_id nas versões, id no cadastro."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound-payments/impound-payment.provider-event.ts\tnew PrismaPayoutObligationRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "28/12 23:46, M05-03 F1. Organização e pátio no livro de liquidação. Construtores usam o tx do evento."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound-payments/impound-payment.provider-event.ts\tnew PrismaPayoutSettlementRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "28/12 23:46, M05-03 F1. Organização e pátio no livro de liquidação. Construtores usam o tx do evento."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-change-requests-prisma.repository.ts\t-.appendRequestAudit\ttx.auditLog\tauditLog.create\taudit_logs\tPARAMETRO(tx)\t×1",
+      "reason": "29/12 00:31, M10-01 F3b. Ponto autorizado no voto j1d3provf3bfix2, em transação da organização com filtro tenant_id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-change-requests-prisma.repository.ts\t-.closeRequest\ttx\tRAW-SQL($executeRaw)\tprovider_change_requests\tPARAMETRO(tx)\t×1",
+      "reason": "29/12 00:31, M10-01 F3b. Ponto autorizado no voto j1d3provf3bfix2, em transação da organização com filtro tenant_id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-change-requests-prisma.repository.ts\t-.expireOverdue\ttx\tRAW-SQL($queryRaw)\tprovider_change_requests\tPARAMETRO(tx)\t×1",
+      "reason": "29/12 00:31, M10-01 F3b. Ponto autorizado no voto j1d3provf3bfix2, em transação da organização com filtro tenant_id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-change-requests-prisma.repository.ts\t-.findByAction\ttx\tRAW-SQL($queryRaw)\tprovider_change_requests\tPARAMETRO(tx)\t×1",
+      "reason": "29/12 00:31, M10-01 F3b. Ponto autorizado no voto j1d3provf3bfix2, em transação da organização com filtro tenant_id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-change-requests-prisma.repository.ts\t-.insertNotices\ttx.notification\tnotification.createMany\tnotifications\tPARAMETRO(tx)\t×1",
+      "reason": "29/12 00:31, M10-01 F3b. Ponto autorizado no voto j1d3provf3bfix2, em transação da organização com filtro tenant_id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-change-requests-prisma.repository.ts\t-.insertRequest\ttx\tRAW-SQL($queryRaw)\tprovider_change_requests\tPARAMETRO(tx)\t×1",
+      "reason": "29/12 00:31, M10-01 F3b. Ponto autorizado no voto j1d3provf3bfix2, em transação da organização com filtro tenant_id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-change-requests-prisma.repository.ts\t-.listActiveAdministratorIds\ttx.user\tuser.findMany\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "29/12 00:31, M10-01 F3b. Ponto autorizado no voto j1d3provf3bfix2, em transação da organização com filtro tenant_id. Mesma consulta: usuário e vínculo filtrados por tenant_id; papel comparado a tenant_admin."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-change-requests-prisma.repository.ts\t-.listActiveAdministratorIds\ttx.user\tuser.findMany.where.role_assignments\tuser_role_assignments\tPARAMETRO(tx)\t×1",
+      "reason": "29/12 00:31, M10-01 F3b. Ponto autorizado no voto j1d3provf3bfix2, em transação da organização com filtro tenant_id. Mesma consulta: usuário e vínculo filtrados por tenant_id; papel comparado a tenant_admin."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-change-requests-prisma.repository.ts\t-.listActiveAdministratorIds\ttx.user\tuser.findMany.where.role_assignments.some.role\troles\tPARAMETRO(tx)\t×1",
+      "reason": "29/12 00:31, M10-01 F3b. Ponto autorizado no voto j1d3provf3bfix2, em transação da organização com filtro tenant_id. Mesma consulta: usuário e vínculo filtrados por tenant_id; papel comparado a tenant_admin."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-change-requests-prisma.repository.ts\t-.listRequests\ttx\tRAW-SQL($queryRaw)\tprovider_change_requests\tPARAMETRO(tx)\t×1",
+      "reason": "29/12 00:31, M10-01 F3b. Ponto autorizado no voto j1d3provf3bfix2, em transação da organização com filtro tenant_id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-change-requests-prisma.repository.ts\t-.lockRequest\ttx\tRAW-SQL($queryRaw)\tprovider_change_requests\tPARAMETRO(tx)\t×1",
+      "reason": "29/12 00:31, M10-01 F3b. Ponto autorizado no voto j1d3provf3bfix2, em transação da organização com filtro tenant_id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-change-requests-prisma.repository.ts\t-.readConnection\ttx\tRAW-SQL($queryRaw)\tprovider_connections\tPARAMETRO(tx)\t×1",
+      "reason": "29/12 00:31, M10-01 F3b. Ponto autorizado no voto j1d3provf3bfix2, em transação da organização com filtro tenant_id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-change-requests-prisma.repository.ts\t-.readCurrentDefaultId\ttx\tRAW-SQL($queryRaw)\tprovider_connections\tPARAMETRO(tx)\t×1",
+      "reason": "29/12 00:31, M10-01 F3b. Ponto autorizado no voto j1d3provf3bfix2, em transação da organização com filtro tenant_id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-change-requests-prisma.repository.ts\t-.readLiveAssignments\ttx\tRAW-SQL($queryRaw)\tyard_provider_assignments\tPARAMETRO(tx)\t×1",
+      "reason": "29/12 00:31, M10-01 F3b. Ponto autorizado no voto j1d3provf3bfix2, em transação da organização com filtro tenant_id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-change-requests-prisma.repository.ts\t-.readLiveCredentials\ttx\tRAW-SQL($queryRaw)\tprovider_connection_credentials\tPARAMETRO(tx)\t×1",
+      "reason": "29/12 00:31, M10-01 F3b. Ponto autorizado no voto j1d3provf3bfix2, em transação da organização com filtro tenant_id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-connection-writes.ts\t-.activateConnection\ttx\tRAW-SQL($executeRaw)\tprovider_connections\tPARAMETRO(tx)\t×1",
+      "reason": "29/12 00:31, M10-01 F3b. Ponto autorizado no voto j1d3provf3bfix2, em transação da organização com filtro tenant_id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-connection-writes.ts\t-.auditProviderConnection\ttx.auditLog\tauditLog.create\taudit_logs\tPARAMETRO(tx)\t×1",
+      "reason": "29/12 00:31, M10-01 F3b. Ponto autorizado no voto j1d3provf3bfix2, em transação da organização com filtro tenant_id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-connection-writes.ts\t-.lockLiveCredential\ttx\tRAW-SQL($queryRaw)\tprovider_connection_credentials\tPARAMETRO(tx)\t×1",
+      "reason": "29/12 00:31, M10-01 F3b. Ponto autorizado no voto j1d3provf3bfix2, em transação da organização com filtro tenant_id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-connection-writes.ts\t-.lockProviderConnection\ttx\tRAW-SQL($queryRaw)\tprovider_connections\tPARAMETRO(tx)\t×1",
+      "reason": "29/12 00:31, M10-01 F3b. Ponto autorizado no voto j1d3provf3bfix2, em transação da organização com filtro tenant_id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-connection-writes.ts\t-.makeConnectionDefault\ttx\tRAW-SQL($executeRaw)\tprovider_connections\tPARAMETRO(tx)\t×2",
+      "reason": "29/12 00:31, M10-01 F3b. Ponto autorizado no voto j1d3provf3bfix2, em transação da organização com filtro tenant_id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-connection-writes.ts\t-.openLiveApiToken\ttx\tRAW-SQL($queryRaw)\tprovider_connection_credentials\tPARAMETRO(tx)\t×1",
+      "reason": "29/12 00:31, M10-01 F3b. Ponto autorizado no voto j1d3provf3bfix2, em transação da organização com filtro tenant_id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-connection-writes.ts\t-.replaceCredential\ttx\tRAW-SQL($executeRaw)\tprovider_connection_credentials\tPARAMETRO(tx)\t×1",
+      "reason": "29/12 00:31, M10-01 F3b. Ponto autorizado no voto j1d3provf3bfix2, em transação da organização com filtro tenant_id. Revogação por tenant_id e id da credencial, e criação com tenant_id da mesma organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-connection-writes.ts\t-.replaceCredential\ttx\tRAW-SQL($queryRaw)\tprovider_connection_credentials\tPARAMETRO(tx)\t×1",
+      "reason": "29/12 00:31, M10-01 F3b. Ponto autorizado no voto j1d3provf3bfix2, em transação da organização com filtro tenant_id. Revogação por tenant_id e id da credencial, e criação com tenant_id da mesma organização."
     }
   ]
 }
