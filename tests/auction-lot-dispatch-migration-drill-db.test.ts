@@ -110,6 +110,48 @@ test("B-LEG-M06-09 · drill da migração 20261216000000_add_auction_lot_dispatc
       assert.ok(row.relforcerowsecurity, `${row.relname} deve ter RLS FORÇADO`);
     }
 
+    // 2b. F1 completo após todas as migrações do fluxo: colunas e unicidade das 5 tabelas.
+    const requiredColumns: ReadonlyArray<readonly [string, string]> = [
+      ["official_auctioneers", "email"],
+      ["auction_lot_dispatches", "artifact_ref"],
+      ["auction_lot_dispatches", "artifact_sha256"],
+      ["auction_lot_dispatches", "artifact_bytes"],
+      ["auction_lot_dispatches", "confirmed_at"],
+      ["auction_lot_dispatches", "confirmed_ip_prefix"],
+      ["auction_lot_dispatch_attempts", "attempt_no"],
+      ["auction_lot_dispatch_attempts", "cc_emails"],
+      ["auction_lot_dispatch_tokens", "attempt_id"],
+      ["auction_lot_dispatch_tokens", "download_count"],
+      ["auction_lot_dispatch_tokens", "downloaded_at"],
+      ["auction_lot_dispatch_tokens", "used_at"],
+      ["auction_lot_dispatch_tokens", "revoked_at"],
+      ["auction_lot_dispatch_outboxes", "attempts"],
+      ["auction_lot_dispatch_outboxes", "next_attempt_at"],
+      ["auction_lot_dispatch_outboxes", "processed_at"],
+      ["auction_lot_dispatch_outboxes", "last_error_code"],
+    ];
+    const presentCols = await db.$queryRawUnsafe<Array<{ table_name: string; column_name: string }>>(
+      `SELECT table_name, column_name FROM information_schema.columns
+       WHERE table_schema = 'public'
+         AND table_name = ANY($1::text[])`,
+      ["official_auctioneers", ...TABLES],
+    );
+    const colSet = new Set(presentCols.map((c) => `${c.table_name}.${c.column_name}`));
+    for (const [table, col] of requiredColumns) {
+      assert.equal(colSet.has(`${table}.${col}`), true, `coluna ${table}.${col} deve existir após migrate deploy`);
+    }
+    const attemptUnique = await db.$queryRawUnsafe<Array<{ def: string }>>(
+      `SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint
+       WHERE conrelid = 'auction_lot_dispatch_attempts'::regclass AND contype IN ('u')
+       UNION ALL
+       SELECT pg_get_indexdef(indexrelid) AS def FROM pg_index
+       WHERE indrelid = 'auction_lot_dispatch_attempts'::regclass AND indisunique`,
+    );
+    assert.ok(
+      attemptUnique.some((r) => r.def.includes("tenant_id") && r.def.includes("dispatch_id") && r.def.includes("attempt_no")),
+      "auction_lot_dispatch_attempts deve garantir unicidade em (tenant_id, dispatch_id, attempt_no)",
+    );
+
     // 3. idempotency_key do outbox é ÚNICA e NOT NULL.
     const uniqueRows = await db.$queryRawUnsafe<Array<{ conname: string; def: string }>>(
       `SELECT conname, pg_get_constraintdef(oid) AS def

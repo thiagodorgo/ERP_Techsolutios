@@ -4,19 +4,28 @@ import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import path from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
 
 import type { PrismaClient } from "@prisma/client";
+import { Jimp } from "jimp";
 
+import { env } from "../src/config/env.js";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { PrismaAuctionLotDispatchRepository } from "../src/modules/auction/auction-lot-dispatch-prisma.repository.js";
 import { AuctionLotDispatchService } from "../src/modules/auction/auction-lot-dispatch.service.js";
 import { issueLotLink } from "../src/modules/auction/auction-lot-link.js";
 import { FakeAuctionLotMailer } from "../src/modules/auction/auction-lot-mailer.js";
+import { createAuctioneerLinkRouter, PrismaAuctionLotPublicRepository } from "../src/modules/auction/auction-lot-public.routes.js";
 import { createAuctionLotDispatchPrepareJobHandler, createAuctionLotDispatchSendJobHandler } from "../src/modules/auction/auction-lot-send.job.js";
+import { createPortalApp } from "../src/portal-app.js";
+import { zipEntries } from "./helpers/leilao-pacote-zip.js";
 import { lotArtifactMetadata, lotArtifactStore } from "./helpers/auction-lot-artifact.fixture.js";
 import {
   cleanupIdentityFixture,
@@ -32,6 +41,8 @@ const connectionString = process.env.DATABASE_URL;
 if (!connectionString) throw new Error("auction-lot-dispatch-db requer DATABASE_URL");
 
 const DOMAIN_TABLES = [
+  "attachments",
+  "impound_intake_inspections",
   "auction_lot_dispatch_items",
   "auction_lot_dispatch_outboxes",
   "auction_lot_dispatch_tokens",
@@ -715,3 +726,200 @@ async function attemptState(client: PrismaClient, tenantId: string, dispatchId: 
     return { dispatch: rows[0].dispatch, attempt: rows[0].attempt, activeTokens: rows[0].active_tokens };
   });
 }
+
+test("F7 ponta a ponta DB+HTTP: create -> prepare (foto EXIF6 >1600 + PNG) -> send (FakeMailer + CC escopo) -> download ZIP -> confirm POST único", async () => {
+  const admin = createPrismaClient(connectionString!);
+  const role = await createEphemeralRole(admin, connectionString!);
+  const orgs: OrgFixture[] = [];
+  let storageTenantDir: string | undefined;
+  let portalServer: Server | undefined;
+  try {
+    const org = await createOrgWithUser(admin, {
+      name: "Org F7 E2E", slug: `lot-f7-${randomUUID().slice(0, 8)}`,
+      email: `actor-f7-${randomUUID().slice(0, 8)}@test.invalid`, password: "P@ssw0rd-f7",
+      roleKey: "tenant_admin",
+    });
+    orgs.push(org);
+    const branchA = await seedBranch(admin, org.tenantId, `FA${randomUUID().slice(0, 4)}`);
+    const branchB = await seedBranch(admin, org.tenantId, `FB${randomUUID().slice(0, 4)}`);
+    const sendPerm = await admin.permission.findUniqueOrThrow({ where: { key: "auction:send_lot" } });
+    const managerRole = await admin.role.findFirst({ where: { key: "manager", OR: [{ tenant_id: null }, { tenant_id: org.tenantId }] }, orderBy: { tenant_id: "desc" } })
+      ?? await admin.role.create({ data: { tenant_id: org.tenantId, key: "manager", name: "Gestor F7", scope: "tenant" } });
+    await admin.rolePermission.upsert({
+      where: { role_id_permission_id: { role_id: managerRole.id, permission_id: sendPerm.id } },
+      create: { role_id: managerRole.id, permission_id: sendPerm.id },
+      update: {},
+    });
+    const copySameBranch = await admin.user.create({
+      data: { tenant_id: org.tenantId, name: "Cópia Filial A", email: `copy-a-${randomUUID().slice(0, 8)}@test.invalid`, status: "active" },
+    });
+    const copyOtherBranch = await admin.user.create({
+      data: { tenant_id: org.tenantId, name: "Cópia Filial B", email: `copy-b-${randomUUID().slice(0, 8)}@test.invalid`, status: "active" },
+    });
+    await admin.userRoleAssignment.createMany({
+      data: [
+        { tenant_id: org.tenantId, user_id: copySameBranch.id, role_id: managerRole.id },
+        { tenant_id: org.tenantId, user_id: copyOtherBranch.id, role_id: managerRole.id },
+      ],
+    });
+    const profileId = await seedProfile(admin, org.tenantId);
+    const processId = await seedProcess(admin, org.tenantId, profileId);
+    const proc = await admin.impoundProcess.findUniqueOrThrow({ where: { id: processId } });
+    await admin.yard.update({ where: { id: proc.yard_id! }, data: { branch_id: branchA } });
+    await admin.userAccessScope.createMany({
+      data: [
+        { tenant_id: org.tenantId, user_id: copySameBranch.id, scope_type: "BRANCH", branch_id: branchA, created_by: org.userId, updated_by: org.userId },
+        { tenant_id: org.tenantId, user_id: copyOtherBranch.id, scope_type: "BRANCH", branch_id: branchB, created_by: org.userId, updated_by: org.userId },
+      ],
+    });
+
+    // Fotos reais em disco local via impound_intake_inspections + attachments
+    const tiff = Buffer.alloc(38, 0);
+    tiff.write("II", 0, "ascii");
+    tiff.writeUInt16LE(42, 2);
+    tiff.writeUInt32LE(8, 4);
+    tiff.writeUInt16LE(1, 8);
+    tiff.writeUInt16LE(0x0112, 10);
+    tiff.writeUInt16LE(3, 12);
+    tiff.writeUInt32LE(1, 14);
+    tiff.writeUInt16LE(6, 18); // Orientation 6 (90 CW)
+    const exifBody = Buffer.concat([Buffer.from("Exif\0\0", "ascii"), tiff]);
+    const app1 = Buffer.concat([Buffer.from([0xff, 0xe1]), Buffer.from([(2 + exifBody.length) >> 8, (2 + exifBody.length) & 0xff]), exifBody]);
+    const bigRaw = await new Jimp({ width: 1200, height: 2400, color: 0x336699ff }).getBuffer("image/jpeg", { quality: 85 });
+    const bigExifJpeg = Buffer.concat([bigRaw.subarray(0, 2), app1, bigRaw.subarray(2)]);
+    const smallPng = await new Jimp({ width: 320, height: 240, color: 0x229944ff }).getBuffer("image/png");
+
+    const storageBase = path.resolve(process.cwd(), env.CHECKLIST_STORAGE_LOCAL_DIR);
+    storageTenantDir = path.join(storageBase, org.tenantId);
+    const inspectionRows = await withTenantRls(role.client, org.tenantId, async (tx) => {
+      const [ins] = await tx.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO impound_intake_inspections (tenant_id, process_id, inspected_at, bodywork_state, paint_state, tires_state, internal_objects, missing_equipment, signature_status, completed_at, completed_by)
+        VALUES (${org.tenantId}::uuid, ${processId}::uuid, now(), 'Bom', 'Original', 'Bons', 'nenhum', 'nenhum', 'ABSENT', now(), ${org.userId}::uuid)
+        RETURNING id
+      `;
+      const key1 = path.posix.join(org.tenantId, ins.id, "foto1.jpg");
+      const key2 = path.posix.join(org.tenantId, ins.id, "foto2.png");
+      await mkdir(path.dirname(path.join(storageBase, key1)), { recursive: true });
+      await writeFile(path.join(storageBase, key1), bigExifJpeg);
+      await writeFile(path.join(storageBase, key2), smallPng);
+      await tx.$executeRaw`
+        INSERT INTO attachments (tenant_id, entity_type, entity_id, file_url, file_name, content_type, size_bytes, storage_provider, storage_key, status, metadata)
+        VALUES
+          (${org.tenantId}::uuid, 'impound_intake_inspection', ${ins.id}::uuid, ${`local://checklist-attachments/${key1}`}, 'foto1.jpg', 'image/jpeg', ${bigExifJpeg.length}, 'local', ${key1}, 'stored', '{}'::jsonb),
+          (${org.tenantId}::uuid, 'impound_intake_inspection', ${ins.id}::uuid, ${`local://checklist-attachments/${key2}`}, 'foto2.png', 'image/png', ${smallPng.length}, 'local', ${key2}, 'stored', '{}'::jsonb)
+      `;
+      return [ins];
+    });
+    assert.equal(inspectionRows.length, 1);
+
+    const eventId = await seedEvent(admin, org.tenantId, org.userId, branchA, "Leilão F7 E2E");
+    await seedLot(admin, org.tenantId, eventId, processId, org.userId, "0001");
+    const [lot] = await admin.$queryRawUnsafe<Array<{ id: string }>>(`SELECT id::text FROM auction_lots WHERE event_id=$1::uuid`, eventId);
+    const auctioneerId = await seedAuctioneer(admin, org.tenantId, org.userId, "Leiloeiro F7", "leiloeiro-f7@test.invalid");
+
+    const artifacts = new Map<string, Buffer>();
+    const store = {
+      retention: "permanent" as const,
+      put: async (input: { dispatchId: string; version: number; filePath: string }) => {
+        const ref = `${input.dispatchId}/v${input.version}.zip`;
+        artifacts.set(ref, await readFile(input.filePath));
+        return { ref };
+      },
+      head: async (location: { ref: string }) => {
+        const buf = artifacts.get(location.ref);
+        if (!buf) throw new Error("missing");
+        return { bytes: buf.length };
+      },
+      open: async (location: { ref: string }) => {
+        const buf = artifacts.get(location.ref);
+        if (!buf) throw new Error("missing");
+        return Readable.from([buf]);
+      },
+      assertPermanentRetention: async () => undefined,
+    };
+
+    const repository = new PrismaAuctionLotDispatchRepository(role.client);
+    const scopeReader = { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" as const }] };
+    const service = new AuctionLotDispatchService(repository, scopeReader);
+    const actor = { tenantId: org.tenantId, userId: org.userId };
+    const created = await service.create(actor, eventId, { auctioneer_id: auctioneerId });
+
+    await createAuctionLotDispatchPrepareJobHandler({ client: role.client, store, accessScopes: scopeReader })(
+      { dispatch_id: created.id }, prepareJob(org.tenantId, created.id),
+    );
+    const ccEmails = await repository.listAuthorizedCopyEmails(org.tenantId, branchA);
+    assert.ok(ccEmails.includes(copySameBranch.email.toLowerCase()), "cópia autorizada da mesma filial incluída");
+    assert.equal(ccEmails.includes(copyOtherBranch.email.toLowerCase()), false, "outra filial excluída");
+
+    const dlId = randomUUID();
+    const cfId = randomUUID();
+    const now = new Date();
+    const [dlToken, cfToken] = await Promise.all([
+      issueLotLink({ tenantId: org.tenantId, tokenId: dlId, kind: "DOWNLOAD", now }),
+      issueLotLink({ tenantId: org.tenantId, tokenId: cfId, kind: "CONFIRM", now }),
+    ]);
+    const attempt = await repository.createSendAttempt({
+      tenantId: org.tenantId, dispatchId: created.id, actorId: org.userId,
+      senderEmail: "leilao@test.invalid", ccEmails, subject: "Lote F7 E2E",
+      downloadToken: { id: dlId, hash: dlToken.nonceHash, expiresAt: dlToken.expiresAt },
+      confirmToken: { id: cfId, hash: cfToken.nonceHash, expiresAt: cfToken.expiresAt },
+      resend: false,
+    });
+
+    const mailer = new FakeAuctionLotMailer();
+    await createAuctionLotDispatchSendJobHandler({ client: role.client, store, mailer })(
+      { attempt_id: attempt.attemptId }, job(org.tenantId, attempt.attemptId),
+    );
+    assert.equal(mailer.messages.length, 1);
+    assert.equal(mailer.messages[0].to, "leiloeiro-f7@test.invalid");
+    assert.deepEqual(mailer.messages[0].cc, ccEmails);
+
+    const links = [...mailer.messages[0].text.matchAll(/\/portal\/v1\/auctioneer\/links\/([A-Za-z0-9._-]+)/g)].map((m) => m[1]);
+    assert.equal(links.length, 2, "e-mail traz os 2 links opacos");
+
+    const app = createPortalApp({ auctioneerRouter: createAuctioneerLinkRouter(new PrismaAuctionLotPublicRepository(role.client), store) });
+    portalServer = app.listen(0, "127.0.0.1");
+    await new Promise<void>((resolve) => portalServer!.once("listening", resolve));
+    const baseUrl = `http://127.0.0.1:${(portalServer.address() as AddressInfo).port}`;
+
+    // Download via HTTP + conferência do ZIP real com fotos 1600px sem EXIF e SHA-256
+    assert.equal((await fetch(`${baseUrl}/portal/v1/auctioneer/links/${links[0]}`)).status, 200);
+    const dlRes = await fetch(`${baseUrl}/portal/v1/auctioneer/links/${links[0]}/download`, { method: "POST" });
+    assert.equal(dlRes.status, 200);
+    const zipBytes = Buffer.from(await dlRes.arrayBuffer());
+    const [dispatchAfterPrepare] = await withTenantRls(role.client, org.tenantId, (tx) => tx.$queryRawUnsafe<Array<{ artifact_sha256: string }>>(
+      `SELECT artifact_sha256 FROM auction_lot_dispatches WHERE id=$1::uuid`, created.id,
+    ));
+    assert.equal(createHash("sha256").update(zipBytes).digest("hex"), dispatchAfterPrepare.artifact_sha256);
+
+    const entries = zipEntries(zipBytes);
+    const dirPrefix = `0001-${lot.id.replaceAll("-", "").slice(0, 8)}`;
+    const photo1 = entries.get(`${dirPrefix}/fotos/001.jpg`)!;
+    const photo2 = entries.get(`${dirPrefix}/fotos/002.jpg`)!;
+    assert.equal(photo1.includes(Buffer.from("Exif\0\0")), false);
+    const img1 = await Jimp.read(photo1);
+    const img2 = await Jimp.read(photo2);
+    assert.deepEqual([img1.width, img1.height], [1600, 800]);
+    assert.deepEqual([img2.width, img2.height], [320, 240]);
+    assert.match(entries.get("indice.csv")!.toString("utf8"), new RegExp(`^0001;${lot.id.replaceAll("-", "").slice(0, 8)};`, "m"));
+
+    // Confirmação via HTTP: GET /confirm 404, POST único grava CONFIRMED + downloadedAt + IP
+    assert.equal((await fetch(`${baseUrl}/portal/v1/auctioneer/links/${links[1]}/confirm`, { method: "GET" })).status, 404);
+    assert.equal((await fetch(`${baseUrl}/portal/v1/auctioneer/links/${links[1]}/confirm`, { method: "POST" })).status, 200);
+    assert.equal((await fetch(`${baseUrl}/portal/v1/auctioneer/links/${links[1]}/confirm`, { method: "POST" })).status, 200);
+
+    const listed = await service.list(actor, eventId);
+    assert.equal(listed[0]?.status, "CONFIRMED");
+    assert.ok(listed[0]?.downloadedAt instanceof Date);
+    assert.ok(listed[0]?.confirmedAt instanceof Date);
+    assert.equal(listed[0]?.confirmedIpPrefix, "127.0.0.0/24");
+  } finally {
+    if (portalServer) await new Promise<void>((resolve) => portalServer!.close(() => resolve()));
+    if (storageTenantDir) await rm(storageTenantDir, { recursive: true, force: true });
+    for (const org of orgs) await admin.userAccessScope.deleteMany({ where: { tenant_id: org.tenantId } });
+    await role.drop();
+    await cleanupDomain(admin, orgs.map((o) => o.tenantId));
+    await cleanupIdentityFixture(admin, orgs.map((o) => o.tenantId));
+    await admin.$disconnect();
+  }
+});

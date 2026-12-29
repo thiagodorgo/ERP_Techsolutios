@@ -167,3 +167,92 @@ async function createPublicFixture(kind: "DOWNLOAD" | "CONFIRM") {
     },
   };
 }
+
+
+test("F5: resumo de IP (IPv4 /24, IPv4-mapeado, IPv6 /56 e desconhecido) e uso único no HTTP", async () => {
+  const { createServer } = await import("node:http");
+  const { createPortalApp } = await import("../src/portal-app.js");
+  const { createAuctioneerLinkRouter } = await import("../src/modules/auction/auction-lot-public.routes.js");
+  const { issueLotLink } = await import("../src/modules/auction/auction-lot-link.js");
+
+  const tenantId = "ten-ip";
+  const tokenId = "tok-ip";
+  const issued = await issueLotLink({ tenantId, tokenId, kind: "CONFIRM", now: new Date() });
+  let row: {
+    token_id: string; token_hash: string; kind: "DOWNLOAD" | "CONFIRM"; expires_at: Date;
+    revoked_at: Date | null; used_at: Date | null; dispatch_id: string; artifact_ref: string | null;
+    event_id: string; version: number;
+  } = {
+    token_id: tokenId, token_hash: issued.nonceHash, kind: "CONFIRM", expires_at: issued.expiresAt,
+    revoked_at: null, used_at: null, dispatch_id: "disp-ip", artifact_ref: "zip-ip",
+    event_id: "evt-ip", version: 1,
+  };
+
+  const capturedIps: string[] = [];
+  const repository = {
+    findToken: async () => row,
+    countDownload: async () => true,
+    confirm: async (_tid: string, _lid: string, ip: string) => {
+      capturedIps.push(ip);
+      if (row.used_at) return true;
+      row.used_at = new Date();
+      return true;
+    },
+  };
+  const router = createAuctioneerLinkRouter(repository, {
+    retention: "permanent",
+    put: async () => ({ ref: "zip-ip" }),
+    head: async () => ({ bytes: 0 }),
+    open: async () => { throw new Error("não abre ZIP em confirm"); },
+    assertPermanentRetention: async () => {},
+  });
+
+  // Testa diretamente a extração de ipPrefix com remoteAddress simulado no socket HTTP antes do app.
+  const server = createServer((req, res) => {
+    const fakeIp = req.headers["x-test-ip"];
+    if (typeof fakeIp === "string") {
+      Object.defineProperty(req.socket, "remoteAddress", { configurable: true, value: fakeIp });
+    }
+    const app = createPortalApp({ auctioneerRouter: router });
+    app(req, res);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const { port } = server.address() as { port: number };
+    const confirmUrl = `http://127.0.0.1:${port}/portal/v1/auctioneer/links/${issued.envelope}/confirm`;
+    const linkUrl = `http://127.0.0.1:${port}/portal/v1/auctioneer/links/${issued.envelope}`;
+
+    // M-11: GET no endpoint de ação (/confirm ou /download) não confirma nem existe; só GET na raiz do envelope mostra formulário.
+    const badGetConfirm = await fetch(confirmUrl, { method: "GET" });
+    assert.equal(badGetConfirm.status, 404);
+    assert.equal(row.used_at, null);
+
+    // GET na página móvel do envelope NÃO consome o token.
+    const getPage = await fetch(linkUrl, { method: "GET" });
+    assert.equal(getPage.status, 200);
+    const html = await getPage.text();
+    assert.match(html, /name=viewport content='width=device-width'/);
+    assert.equal(row.used_at, null);
+
+    // Loopback real IPv4 -> 127.0.0.0/24; 1ª gravação registra used_at.
+    assert.equal((await fetch(confirmUrl, { method: "POST" })).status, 200);
+    assert.equal(capturedIps.at(-1), "127.0.0.0/24");
+    const firstUsedAt = row.used_at;
+    assert.ok(firstUsedAt);
+
+    // IPv4-mapeado em IPv6 ::ffff:203.0.113.42 -> 203.0.113.0/24; reuso não altera used_at.
+    assert.equal((await fetch(confirmUrl, { method: "POST", headers: { "x-test-ip": "::ffff:203.0.113.42" } })).status, 200);
+    assert.equal(capturedIps.at(-1), "203.0.113.0/24");
+    assert.equal(row.used_at, firstUsedAt);
+
+    // IPv6 -> /56
+    assert.equal((await fetch(confirmUrl, { method: "POST", headers: { "x-test-ip": "2001:0db8:85a3:0123:4567:89ab:cdef:0001" } })).status, 200);
+    assert.equal(capturedIps.at(-1), "2001:0db8:85a3:0123::/56");
+
+    // Endereço ausente/desconhecido -> "unknown"
+    assert.equal((await fetch(confirmUrl, { method: "POST", headers: { "x-test-ip": "" } })).status, 200);
+    assert.equal(capturedIps.at(-1), "unknown");
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve())));
+  }
+});
