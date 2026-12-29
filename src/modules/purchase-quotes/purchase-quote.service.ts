@@ -138,9 +138,10 @@ export class PurchaseQuoteService {
   async share(actor: PurchaseQuoteActorContext, quoteId: string): Promise<{ token: string; expiresAt: string }> {
     const id = parseRequiredUuid(quoteId, "quoteId");
     const scope = await this.scopeOf(actor);
+    const costsVisible = await (this.deps.resolveCostsVisible ?? resolveCostsVisibleForActor)(actor);
     return this.repository.withTenant(actor.tenantId, async (store) => {
       const quote = await findScoped(store, actor, scope, id);
-      if (!await (this.deps.resolveCostsVisible ?? resolveCostsVisibleForActor)(actor)) {
+      if (!costsVisible) {
         throw new PurchaseQuoteError(403, "PURCHASE_QUOTE_FORBIDDEN", "costs_hidden", "Você não pode compartilhar uma cotação cujo custo não pode visualizar.");
       }
       const token = randomUUID();

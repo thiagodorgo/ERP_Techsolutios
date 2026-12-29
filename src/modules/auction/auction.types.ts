@@ -430,6 +430,7 @@ export type RecordSaleResult = {
   readonly attempt: AuctionAttempt;
   readonly created: boolean;
   readonly status: ImpoundStatus;
+  readonly frozenAt?: Date | null;
 };
 
 // closeAuctionAtomic: AUCTIONED→AUCTION_CLOSED (congela no encerramento). Guarda: pagamento confirmado (consumação ≤3d + nota).

@@ -65,7 +65,7 @@ export class PrismaPurchaseQuoteStore implements PurchaseQuoteStore {
     const locked = await this.client.$queryRaw<{ id: string }[]>`SELECT id FROM purchase_quotes WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid FOR UPDATE`;
     if (!locked.length) return false;
     const quote = await this.findById(tenantId, id);
-    if (!quote || quote.yard_id !== yardId) return false;
+    if (!quote || quote.yard_id !== yardId || quote.status === "void") return false;
     await this.client.purchaseQuote.updateMany({
       where: { tenant_id: tenantId, id },
       data: { share_token_hash: hash, share_token_expires_at: expiresAt, share_token_used_at: null, share_revoked_at: null, share_snapshot: makeShareSnapshot(quote) as unknown as Prisma.InputJsonValue },

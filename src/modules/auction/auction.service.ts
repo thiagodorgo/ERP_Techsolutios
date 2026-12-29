@@ -620,7 +620,8 @@ export class AuctionService {
           tenantId: actor.tenantId, processId: normalizedId, roundNumber, eventId, ...declaredSale, ...winner,
         });
       }
-      return { attempt: existing, created: false, status: saved.status };
+      const current = await this.assertAuctionProcessScope(actor, normalizedId);
+      return { attempt: existing, created: false, status: current.status, frozenAt: current.frozenAt };
     }
     const gate = {
       winnerMissing: !auctioneerSale && winnerRef === undefined,

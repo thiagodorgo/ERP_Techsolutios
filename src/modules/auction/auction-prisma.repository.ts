@@ -808,7 +808,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     await new PrismaAuctionWinnerRepository().save(this.client, {
       ...input.winner, tenantId: input.tenantId, saleId: sale.id, recordedBy: input.actorId,
     });
-    return { attempt: sale, created: false, status: locked.status as ImpoundStatus };
+    return { attempt: sale, created: false, status: locked.status as ImpoundStatus, frozenAt: locked.frozen_at };
   }
 
   async getSaleCalendar(tenantId: string, processId: string, eventId?: string, lockEvent = false): Promise<AuctionSaleCalendar> {
@@ -877,7 +877,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
             ...input.winner, tenantId: input.tenantId, saleId: existing.id, recordedBy: input.actorId,
           });
         }
-        return { attempt: existing, created: false, status: locked.status as ImpoundStatus };
+        return { attempt: existing, created: false, status: locked.status as ImpoundStatus, frozenAt: locked.frozen_at };
       }
       throw new AuctionError(409, "AUCTION_CONFLICT", "auction_round_conflict", "This round already has a recorded outcome; the sale cannot overwrite it.");
     }
@@ -957,7 +957,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
       payload: buildOutboxPayloadFromCustodyEvent(appended),
       occurredAt: input.occurredAt,
     });
-    return { attempt, created: true, status: "AUCTIONED" };
+    return { attempt, created: true, status: "AUCTIONED", frozenAt: saleStopAt };
   }
 
   // CONSUMAÇÃO (AUCTIONED→AUCTION_CLOSED): a confirmação de pagamento/nota é validada no serviço (sem fonte persistida
