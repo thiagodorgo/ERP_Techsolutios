@@ -418,7 +418,8 @@ test("B-LEG-M09-07c · chamado importado chega à custódia e à liberação; re
         create: { role_id: org.roleId, permission_id: permission.id }, update: {} });
     }
     const revertBody = { reason: "Reanálise do ato", reference: "OF-APROV", client_action_id: randomUUID() };
-    const reverted = accepted(await operator("POST", `${proc}/release/revert`, revertBody), 200) as { status: string; returnProcessId?: string };
+    const revertOperator = await diaryApi(h, org);
+    const reverted = accepted(await revertOperator("POST", `${proc}/release/revert`, revertBody), 200) as { status: string; returnProcessId?: string };
     assert.equal(reverted.status, "COMPLETED");
     assert.equal(typeof reverted.returnProcessId, "string", "a revogação depois da saída faz nascer o processo de retorno");
     const after = { money: await moneyRows(), decisions: await decisionRows(), releases: await releaseRows(), events: await eventRows() };
