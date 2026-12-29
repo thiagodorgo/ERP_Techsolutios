@@ -54,6 +54,13 @@ final class YardReceptionDraft {
     );
   }
 
+  Map<YardReceptionField, String?> changesFrom(
+    Map<YardReceptionField, String?> edits,
+  ) => {
+    for (final entry in edits.entries)
+      if (entry.value != fields[entry.key]) entry.key: entry.value,
+  };
+
   final String processId;
   final String revision;
   final Map<YardReceptionField, String?> fields;

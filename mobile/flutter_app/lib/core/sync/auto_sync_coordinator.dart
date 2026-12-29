@@ -6,6 +6,7 @@ import '../../features/auth/auth_models.dart';
 import '../../features/checklists/data/checklist_attachment_upload.dart';
 import '../../features/checklists/data/checklist_repository.dart';
 import '../../features/checklists/data/yard_entry_photo_upload.dart';
+import '../../features/checklists/data/yard_reception_store.dart';
 import '../../features/work_orders/data/field_dispatch_repository.dart';
 import '../auth/auth_notifier.dart';
 import '../bootstrap/bootstrap_repository.dart';
@@ -487,6 +488,12 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
         await ref.read(yardEntryPhotoServiceProvider).uploadTenant(tenantId);
       } catch (_) {
         // Falha isolada: as fotos continuam guardadas para a próxima passada.
+      }
+      if (superseded()) return;
+      try {
+        await ref.read(yardReceptionStoreProvider)?.flush(tenantId);
+      } catch (_) {
+        // A fila permanece disponível se a recepção não puder sincronizar.
       }
       if (superseded()) return;
       // Evidence metadata sync

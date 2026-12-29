@@ -564,6 +564,7 @@ void main() {
     for (final sql in [
       'DROP TABLE yard_entry_photo_drafts',
       'DROP TABLE yard_entry_photo_plans',
+      'DROP TABLE yard_reception_drafts',
       'INSERT INTO sync_actions (tenant_id, user_id, type, '
           'payload_json, status, client_action_id, created_at, retry_count) VALUES '
           "('org-1', 'ana', 'x', '{}', 'pending', 'c1', 1, 0)",
@@ -580,7 +581,11 @@ void main() {
         .get();
     expect(fila.single.read<String>('client_action_id'), 'c1');
     final versao = await novo.customSelect('PRAGMA user_version').getSingle();
-    expect(versao.read<int>('user_version'), 25);
+    expect(versao.read<int>('user_version'), 26);
+    final receptionQueue = await novo
+        .customSelect('SELECT id FROM yard_reception_drafts')
+        .get();
+    expect(receptionQueue, isEmpty);
     expect(await DriftYardEntryPhotoStore(novo).loadWithFile(_ana), isEmpty);
     expect(
       await DriftYardEntryPhotoStore(novo).loadPlan(_ana, _processo),

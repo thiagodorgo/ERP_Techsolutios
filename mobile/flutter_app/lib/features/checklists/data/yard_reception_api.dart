@@ -29,21 +29,29 @@ final class YardReceptionApi {
     YardReceptionDraft draft,
     Map<YardReceptionField, String?> edits,
   ) async {
-    final changes = {
-      for (final entry in edits.entries)
-        if (entry.value != draft.fields[entry.key])
-          entry.key.requestKey: entry.value,
-    };
+    final changes = draft.changesFrom(edits);
     if (changes.isEmpty) return draft;
+    return saveChanges(draft.processId, draft.revision, changes);
+  }
+
+  Future<YardReceptionDraft> saveChanges(
+    String processId,
+    String revision,
+    Map<YardReceptionField, String?> changes,
+  ) async {
     final body = await _request(
       () => _client.put(
-        YardEntryPhotoApiEndpoints.inspection(draft.processId),
-        data: {'expected_draft_revision': draft.revision, ...changes},
+        YardEntryPhotoApiEndpoints.inspection(processId),
+        data: {
+          'expected_draft_revision': revision,
+          for (final entry in changes.entries)
+            entry.key.requestKey: entry.value,
+        },
       ),
     );
     final saved = body['data'];
     return YardReceptionDraft.fromResponse(
-      draft.processId,
+      processId,
       saved is Map ? saved['draftRevision'] : null,
       saved,
     );
