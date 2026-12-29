@@ -3,6 +3,9 @@ import test from "node:test";
 import { renderToString } from "react-dom/server";
 import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
 
+import { resolvePermissionsForRoles } from "../../src/modules/core-saas/permissions/catalog";
+import { getGovernedNavigationPaths, getMenuForCurrentUser } from "../../src/modules/navigation/navigation.service";
+import { composeEffectiveScreenPermissions } from "../../src/modules/navigation/screen-access.registry";
 import { TariffsRouteGuard } from "../src/guards/TariffsRouteGuard";
 import { buildSidebarNav, computeHiddenNavPaths } from "../src/layouts/appSidebarNav";
 import type { ReportNavigationOutletContext } from "../src/modules/navigation/report-navigation.access";
@@ -10,12 +13,17 @@ import type { ReportNavigationOutletContext } from "../src/modules/navigation/re
 const path = "/cadastros/tarifas";
 
 test("menu e rota web de Tarifas seguem o acesso efetivo da Consulta gerencial", () => {
+  const roles = ["legacy_management_consultation"] as const;
+  const base = resolvePermissionsForRoles(roles);
+  const enabledModules = ["master_data"];
   for (const allowed of [false, true]) {
-    const menu = {
-      items: allowed ? [{ path, status: "implemented" }] : [],
-      governedPaths: [path],
-      enabledModules: ["master_data"],
-    };
+    const adjusted = allowed ? [...base, "screen:billing_catalog"] : base;
+    const items = getMenuForCurrentUser({
+      userId: "consulta", tenantId: "empresa", roles: [...roles], enabledModules,
+      permissions: composeEffectiveScreenPermissions(adjusted, enabledModules, []),
+    });
+    assert.equal(items.some((item) => item.path === path), allowed);
+    const menu = { items, governedPaths: getGovernedNavigationPaths(), enabledModules };
     // A sessão inicial conserva somente a ação. O ajuste individual vem no menu do servidor.
     const context: ReportNavigationOutletContext = {
       reportSession: { backendRoles: ["legacy_management_consultation"], permissions: ["tariffs:read"], menu },
