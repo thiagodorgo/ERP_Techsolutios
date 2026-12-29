@@ -796,7 +796,7 @@ test("T-NAC-08 servidor [CA-02/CA-03/CA-08] recupera DPS, consulta, imprime, can
       await tx.fiscalServiceClassification.update({
         where: { tenant_id_id: { tenant_id: tenantId, id: input.classification.id } },
         data: {
-          all_branches: true, service_municipality_code: "3550308", municipal_service_code: "06.04",
+          all_branches: true, effective_from: new Date("2026-01-01T00:00:00Z"), service_municipality_code: "3550308", municipal_service_code: "06.04",
           municipal_source_ref: "https://municipio.example/diario/2026-01/lei-1#06.04",
         },
       });
