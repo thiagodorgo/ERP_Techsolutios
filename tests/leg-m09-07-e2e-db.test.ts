@@ -431,17 +431,19 @@ test("B-LEG-M09-07c · chamado importado chega à custódia e à liberação; re
     } });
     const revertBody = { reason: "Reanálise do ato", reference: "OF-APROV", client_action_id: randomUUID() };
     const revertOperator = await diaryApi(h, { ...revoker, tenantId: org.tenantId });
-    const reverted = accepted(await revertOperator("POST", `${proc}/release/revert`, revertBody), 200) as { status: string; returnProcessId?: string };
+    const revertReply = await revertOperator("POST", `${proc}/release/revert`, revertBody);
+    const reverted = accepted(revertReply, 200) as { status: string };
+    const { returnProcessId } = revertReply.json as { returnProcessId?: string };
     assert.equal(reverted.status, "COMPLETED");
-    assert.equal(typeof reverted.returnProcessId, "string", "a revogação depois da saída faz nascer o processo de retorno");
+    assert.ok(typeof returnProcessId === "string", "a revogação depois da saída faz nascer o processo de retorno");
     const after = { money: await moneyRows(), decisions: await decisionRows(), releases: await releaseRows(), events: await eventRows() };
     const eventsAfterCount = await tenantEventCount();
     const eventsBeforeCount = await eventsBefore;
     const originAfter = await admin.impoundProcess.findFirstOrThrow({ where: { tenant_id: org.tenantId, id: processId },
       select: { status: true, entered_at: true, frozen_at: true, yard_id: true, vehicle_plate: true } });
-    const nextRow = await admin.impoundProcess.findFirstOrThrow({ where: { tenant_id: org.tenantId, id: reverted.returnProcessId! } });
+    const nextRow = await admin.impoundProcess.findFirstOrThrow({ where: { tenant_id: org.tenantId, id: returnProcessId } });
     const reversals = await admin.$queryRaw<Array<{ id: string; decision: string; actor_user_id: string | null; reason: string; reference: string | null }>>`SELECT id, release_id, reverses_decision_id, decision, actor_user_id, reason, reference FROM release_authority_reversals WHERE tenant_id = ${org.tenantId}::uuid ORDER BY created_at`;
-    const chargesOfReturn = await admin.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM process_charges WHERE tenant_id = ${org.tenantId}::uuid AND process_id = ${reverted.returnProcessId}::uuid`;
+    const chargesOfReturn = await admin.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM process_charges WHERE tenant_id = ${org.tenantId}::uuid AND process_id = ${returnProcessId}::uuid`;
     const withoutReentry = [
       wo.code === "LEG-CHM-1",
       processRow.service_order_id === wo.id,
@@ -456,6 +458,7 @@ test("B-LEG-M09-07c · chamado importado chega à custódia e à liberação; re
       JSON.stringify((before.events as unknown[]).slice()) === JSON.stringify((after.events as unknown[]).slice(0, (before.events as unknown[]).length)),
       (after.events as unknown[]).length >= (before.events as unknown[]).length,
       reversals.length === 1,
+      reversals[0]?.actor_user_id === revoker.userId,
       originAfter.status === "RELEASED",
       String(originAfter.entered_at?.toISOString?.() ?? originAfter.entered_at) === String(originBefore.entered_at?.toISOString?.() ?? originBefore.entered_at),
       (chargesOfReturn as Array<{ n: number }>)[0]!.n === 0,
