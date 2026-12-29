@@ -35,6 +35,15 @@ class SyncActionResult {
         deferredByPersonalData: true,
       );
 
+  const SyncActionResult.cutoverDeferred(String clientActionId)
+    : this(
+        clientActionId: clientActionId,
+        status: 'deferred',
+        errorCode: cutoverInProgressCode,
+      );
+
+  bool get deferredByCutover => errorCode == cutoverInProgressCode;
+
   final String clientActionId;
 
   // 'processed' | 'conflict' | 'error'
@@ -85,20 +94,29 @@ Future<List<SyncActionResult>> sendSyncChunks(
   for (var start = 0; start < actions.length; start += batchSize) {
     final end = (start + batchSize).clamp(0, actions.length);
     var firstDeferred = start;
+    var cutover = false;
     try {
       final chunkResults = await send(actions.sublist(start, end));
       results.addAll(chunkResults);
-      if (!chunkResults.any((result) => result.deferredByPersonalData)) {
+      cutover = chunkResults.any((result) => result.deferredByCutover);
+      if (!cutover &&
+          !chunkResults.any((result) => result.deferredByPersonalData)) {
         continue;
       }
       firstDeferred = end;
+    } on ApiCutoverInProgressError {
+      cutover = true;
     } on ApiPersonalDataRestrictedError {
       // O lote atual também foi recusado.
     }
     results.addAll(
       actions
           .skip(firstDeferred)
-          .map((action) => SyncActionResult.deferred(action.clientActionId)),
+          .map(
+            (action) => cutover
+                ? SyncActionResult.cutoverDeferred(action.clientActionId)
+                : SyncActionResult.deferred(action.clientActionId),
+          ),
     );
     break;
   }
@@ -181,10 +199,12 @@ class DioExpenseSyncBatchApi implements ExpenseSyncBatchApi {
     } on DioException catch (e) {
       final status = e.response?.statusCode;
       final reason = _expenseErrorReason(e.response?.data);
+      final mapped = mapDioError(e);
+      if (mapped is ApiCutoverInProgressError) throw mapped;
       if (status != null && reason != null && _isExpenseDomainRefusal(status)) {
         throw ExpenseSyncDomainError(status, reason);
       }
-      throw mapDioError(e);
+      throw mapped;
     }
   }
 
@@ -548,6 +568,12 @@ class SyncReplayService {
     for (final action in syncing) {
       final result = resultMap[action.clientActionId];
       if (result?.deferredByPersonalData == true) continue;
+      if (result?.deferredByCutover == true) {
+        await _queue.update(
+          backToPendingDeferred(action, const ApiCutoverInProgressError()),
+        );
+        continue;
+      }
       final SyncAction next;
 
       if (result == null) {
@@ -1487,6 +1513,12 @@ class WorkOrderSyncReplayService {
 
     for (final a in syncing) {
       final result = resultMap[a.clientActionId];
+      if (result?.deferredByCutover == true) {
+        await _queue.update(
+          backToPendingDeferred(a, const ApiCutoverInProgressError()),
+        );
+        continue;
+      }
       final SyncAction next;
 
       if (result == null) {
@@ -2490,7 +2522,14 @@ class ChecklistSyncReplayService {
     final conflicts = <SyncAction>[];
 
     for (final a in syncing) {
+      if (!alive()) return _defer(marked);
       final result = resultMap[a.clientActionId];
+      if (result?.deferredByCutover == true) {
+        await _queue.update(
+          backToPendingDeferred(a, const ApiCutoverInProgressError()),
+        );
+        continue;
+      }
       final SyncAction next;
 
       if (result == null) {

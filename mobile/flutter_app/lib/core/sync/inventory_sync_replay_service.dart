@@ -329,6 +329,12 @@ class InventorySyncReplayService {
     for (final action in syncing) {
       final result = byId[action.clientActionId];
       if (result?.deferredByPersonalData == true) continue;
+      if (result?.deferredByCutover == true) {
+        await _queue.update(
+          backToPendingDeferred(action, const ApiCutoverInProgressError()),
+        );
+        continue;
+      }
       if (result == null) {
         final next = _failed(
           action,

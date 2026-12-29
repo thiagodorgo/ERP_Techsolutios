@@ -99,8 +99,8 @@ Dio createAuthenticatedHttpClient(
 String? _noLiveSessionKey() => null;
 
 /// B-APP-ORG-2 (CA182-09): o `reason` do envelope `{error:{code, reason}}` de um
-/// 403, só se for um identificador curto (nunca texto livre do servidor).
-String? _forbiddenReason(Object? data) {
+/// 403 ou 409, só se for um identificador curto (nunca texto livre do servidor).
+String? _responseReason(Object? data) {
   if (data is! Map) return null;
   final error = data['error'];
   if (error is! Map) return null;
@@ -130,7 +130,9 @@ ApiError mapDioError(DioException e) {
     DioExceptionType.connectionError => const ApiNetworkError(),
     DioExceptionType.badResponse => switch (status) {
       401 => const ApiSessionExpiredError(),
-      403 => ApiForbiddenError(reason: _forbiddenReason(e.response?.data)),
+      403 => ApiForbiddenError(reason: _responseReason(e.response?.data)),
+      409 when _responseReason(e.response?.data) == cutoverInProgressCode =>
+        const ApiCutoverInProgressError(),
       409 => const ApiConflictError(),
       _ when status != null && status >= 500 => ApiServerError(
         statusCode: status,
