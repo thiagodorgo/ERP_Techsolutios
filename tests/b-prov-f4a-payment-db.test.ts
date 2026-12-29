@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import test from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
+import { PrismaImpoundPaymentRepository } from "../src/modules/impound-payments/impound-payment-prisma.repository.js";
 import { sealProviderCredential } from "../src/modules/provider-connections/provider-connections.vault.js";
 import { createPrismaProviderResolverReader } from "../src/modules/provider-connections/provider-resolver-prisma.reader.js";
 import { resolveProviderForYard } from "../src/modules/provider-connections/provider-resolver.js";
@@ -43,7 +44,7 @@ test("F4a leitor Prisma aplica tipo e ambiente, preserva a atribuição e exige 
       { ...base, id: defaultId, label: "Padrão", environment: "sandbox", is_default: true },
       { ...base, id: productionId, label: "Produção", environment: "production", is_default: true },
     ] });
-    await tx.yardProviderAssignment.create({ data: {
+    const assignment = await tx.yardProviderAssignment.create({ data: {
       tenant_id: tenantId, yard_id: yardId, kind: "payment", environment: "sandbox",
       connection_id: assignedId, assigned_by: actorId, reason: "Semente do teste",
     } });
@@ -60,7 +61,8 @@ test("F4a leitor Prisma aplica tipo e ambiente, preserva a atribuição e exige 
     const request = { tenantId, yardId, kind: "payment", environment: "sandbox" } as const;
     const reader = createPrismaProviderResolverReader(tx, keys, request);
     assert.equal((await reader.findDefaultConnection())?.id, defaultId);
-    assert.deepEqual(await resolveProviderForYard(reader, request, () => true), {
+    const resolved = await resolveProviderForYard(reader, request, () => true);
+    assert.deepEqual(resolved, {
       connectionId: assignedId, provider: "stripe", environment: "sandbox", source: "yard",
     });
     const production = createPrismaProviderResolverReader(tx, keys, { ...request, environment: "production" });
@@ -69,6 +71,40 @@ test("F4a leitor Prisma aplica tipo e ambiente, preserva a atribuição e exige 
     const invoice = createPrismaProviderResolverReader(tx, keys, { ...request, kind: "invoice" });
     assert.equal(await invoice.findAssignedConnection(yardId), null);
     assert.equal(await invoice.findDefaultConnection(), null);
+
+    await tx.$executeRaw`SAVEPOINT payment_history`;
+    await t.test("T-F4A-09 a origem e a conexão da cobrança sobrevivem à troca de atribuição", async () => {
+      const profile = await tx.jurisdictionProfile.create({ data: { tenant_id: tenantId, name: "Perfil teste", scope: "PUBLIC_AGREEMENT" } });
+      const now = new Date();
+      const process = await tx.impoundProcess.create({ data: {
+        tenant_id: tenantId, yard_id: yardId, profile_id: profile.id, origin_authority: "Autoridade",
+        vehicle_unidentified: true, unidentified_reason: "Em identificação", status: "ACTIVE_CUSTODY",
+        entered_at: now, regime_scope: profile.scope, regime_owner_notif_days: profile.owner_notif_days,
+        regime_notice_edict_day: profile.notice_edict_day, regime_auction_eligible_day: profile.auction_eligible_day,
+        regime_auction_edict_business_days: profile.auction_edict_business_days, regime_daily_model: profile.daily_model,
+        regime_daily_cap: profile.daily_cap, regime_release_requirements: [],
+      } });
+      const repository = new PrismaImpoundPaymentRepository(tx);
+      const account = { scope: "organization", connectionId: resolved.connectionId } as const;
+      const stamp = { tenantId, provider: resolved.provider, providerSource: resolved.source, account };
+      const intent = await repository.insertIntent({
+        ...stamp, processId: process.id, amountCents: 35000, currency: "BRL", methods: ["pix"],
+        payerName: "Pagador", payerDocument: "00000000000", occurredAt: now, expiresAt: new Date(now.getTime() + 60000),
+      });
+      await repository.insertRef({ ...stamp, intentId: intent.id, watch: "open" });
+
+      await tx.yardProviderAssignment.update({ where: { id: assignment.id }, data: { ended_at: now, ended_by: actorId } });
+      await tx.yardProviderAssignment.create({ data: {
+        tenant_id: tenantId, yard_id: yardId, kind: "payment", environment: "sandbox",
+        connection_id: defaultId, assigned_by: actorId, reason: "Troca de teste",
+      } });
+      assert.equal((await reader.findAssignedConnection(yardId))?.id, defaultId);
+      const select = { payment_connection_id: true, provider: true, provider_source: true } as const;
+      const expected = { payment_connection_id: assignedId, provider: "stripe", provider_source: "yard" };
+      assert.deepEqual(await tx.impoundPaymentIntent.findUnique({ where: { id: intent.id }, select }), expected);
+      assert.deepEqual(await tx.impoundPaymentRef.findUnique({ where: { intent_id: intent.id }, select }), expected);
+    });
+    await tx.$executeRaw`ROLLBACK TO SAVEPOINT payment_history`;
 
     await tx.providerConnectionCredential.update({
       where: { id: credentialId }, data: { revoked_at: new Date() },
