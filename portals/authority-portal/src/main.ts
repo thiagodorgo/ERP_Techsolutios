@@ -8,6 +8,10 @@ import {
   listApprovals,
   listPresentations,
   listQueue,
+  listRemovalYards,
+  listRepairPhotos,
+  downloadRepairPhoto,
+  uploadRepairPhoto,
   listQueues,
   login,
   redeemAccessLink,
@@ -22,6 +26,9 @@ import {
   type PortalQueueMeta,
   type ReadOutcome,
   type RemovalInput,
+  type PortalYards,
+  type RepairPhoto,
+  type RepairTarget,
 } from "./api.js";
 
 // Ω5P PR-18a/b — shell do authority-portal (PWA mobile-first, white-label, PT-BR). LOGIN (18a) + SOLICITAR REMOÇÃO
@@ -38,6 +45,21 @@ let authorityName: string | null = null;
 // B-LEG-M09-02 (fatia 3) — filas do órgão DESCOBERTAS em GET /queues (nunca lista fixa). null = ainda não lidas
 // (ou a leitura não concluiu); [] = credencial sem unidade vinculada (falha fechada no servidor).
 let portalQueues: readonly PortalQueueMeta[] | null = null;
+
+type YardsState = { readonly kind: "loading" } | { readonly kind: "failed" } | { readonly kind: "ok"; readonly value: PortalYards };
+let removalYards: YardsState = { kind: "loading" };
+// Endereços temporários das fotos abertas: liberados ao sair da tela ou da sessão.
+let photoUrls: string[] = [];
+
+function releasePhotoUrls(): void {
+  for (const url of photoUrls) URL.revokeObjectURL(url);
+  photoUrls = [];
+}
+
+function forgetSessionData(): void {
+  removalYards = { kind: "loading" };
+  releasePhotoUrls();
+}
 
 // Guarda contra resposta atrasada: cada tela pedida incrementa o contador; a resposta de uma tela que o usuário já
 // deixou é descartada (troca rápida de aba não mostra a fila errada).
@@ -94,6 +116,7 @@ function renderLogin(prefillUsername = "", success = ""): void {
   if (!root) return;
   viewSeq += 1;
   portalQueues = null; // fora da sessão nenhuma fila do órgão fica em memória
+  forgetSessionData();
   root.replaceChildren();
 
   const usernameInput = el("input", {
@@ -245,6 +268,7 @@ function onLogin(outcome: LoginOutcome, username: string): void {
     authoritySession = outcome.session;
     authorityName = outcome.authorityName;
     portalQueues = null;
+    forgetSessionData();
     noticeRequired = outcome.locationNoticeRequired;
     evaluateLocationGate();
     return;
@@ -664,6 +688,8 @@ function renderRemovalForm(error = "", typed?: RemovalInput, refusal = ""): void
   });
   basisInput.setAttribute("aria-label", "Fundamento legal");
 
+  const yardField = yardChoice(typed);
+
   if (typed) {
     plateInput.value = typed.plate;
     locationInput.value = typed.location ?? "";
@@ -682,6 +708,7 @@ function renderRemovalForm(error = "", typed?: RemovalInput, refusal = ""): void
     cepStatus,
     el("label", { class: "field-label", htmlFor: "location" }, ["Local do veículo"]),
     locationInput,
+    yardField.node,
     el("label", { class: "field-label", htmlFor: "legalBasis" }, ["Fundamento legal"]),
     basisInput,
     el("p", { class: "field-hint" }, ["A solicitação origina o atendimento e é registrada de forma auditada. O órgão é identificado pela sua credencial."]),
@@ -705,6 +732,7 @@ function renderRemovalForm(error = "", typed?: RemovalInput, refusal = ""): void
       plate,
       location: locationInput.value.trim() || undefined,
       legalBasis: (basisInput as HTMLTextAreaElement).value.trim() || undefined,
+      yardId: yardField.chosen(),
     });
   });
 
@@ -724,6 +752,80 @@ function renderRemovalForm(error = "", typed?: RemovalInput, refusal = ""): void
   // Em tela baixa a mensagem ficaria abaixo da dobra, e a recusa passaria despercebida.
   if (error) errorNode.scrollIntoView({ block: "center" });
   refusalNode?.focus();
+}
+
+// ── PÁTIO DE DESTINO (B-LEG-M09-04b, 3B) ──────────────────────────────────────────────────────────────────────────
+// Só aparecem os pátios que o servidor devolve para a unidade da credencial. Um só já vai escolhido, sem pergunta; com
+// vários, o padrão da unidade vem marcado. Sem a lista, o pedido segue sem pátio e o servidor aplica o padrão.
+function yardChoice(typed?: RemovalInput): { readonly node: HTMLElement; readonly chosen: () => string | undefined } {
+  const node = el("div", { class: "yard-field" });
+  let chosen: string | undefined = typed?.yardId;
+  const paint = (): void => {
+    const title = el("span", { class: "field-label" }, ["Pátio de destino"]);
+    if (removalYards.kind === "loading") {
+      node.replaceChildren(title, el("p", { class: "field-hint", role: "status" }, ["Carregando os pátios…"]));
+      return;
+    }
+    if (removalYards.kind === "failed") {
+      chosen = undefined;
+      const retry = el("button", { class: "btn-secondary yard-retry", type: "button", onclick: () => load() }, ["Carregar os pátios"]);
+      node.replaceChildren(
+        title,
+        el("p", { class: "field-static" }, ["Sem pátio definido"]),
+        el("p", { class: "field-hint", role: "status" }, [
+          isOffline()
+            ? "Você está sem internet. Conecte-se para carregar os pátios."
+            : "Não foi possível carregar os pátios. Se enviar assim, vale o pátio padrão da sua unidade.",
+        ]),
+        retry,
+      );
+      return;
+    }
+    const { items, defaultYardId } = removalYards.value;
+    if (items.length === 0) {
+      chosen = undefined;
+      node.replaceChildren(title, el("p", { class: "field-static" }, ["Sem pátio definido"]), el("p", { class: "field-hint" }, ["Sua unidade não tem pátio liberado para escolha."]));
+      return;
+    }
+    if (items.length === 1) {
+      chosen = items[0]!.id;
+      node.replaceChildren(title, el("p", { class: "field-static" }, [items[0]!.name]));
+      return;
+    }
+    if (chosen === undefined || !items.some((yard) => yard.id === chosen)) chosen = defaultYardId ?? undefined;
+    const select = el("select", { class: "field-input", id: "yard", name: "yard" }, [
+      ...(defaultYardId ? [] : [el("option", { value: "" }, ["Sem pátio definido"])]),
+      ...items.map((yard) => el("option", { value: yard.id }, [yard.id === defaultYardId ? `${yard.name} (padrão)` : yard.name])),
+    ]);
+    select.value = chosen ?? "";
+    select.setAttribute("aria-label", "Pátio de destino");
+    select.addEventListener("change", () => {
+      chosen = select.value || undefined;
+    });
+    node.replaceChildren(el("label", { class: "field-label", htmlFor: "yard" }, ["Pátio de destino"]), select);
+  };
+  const load = (): void => {
+    const session = authoritySession;
+    if (!session) return;
+    const seq = viewSeq;
+    removalYards = { kind: "loading" };
+    paint();
+    const request = isOffline() ? Promise.resolve({ kind: "error" } as const) : listRemovalYards(session);
+    void request.then((outcome) => {
+      if (seq !== viewSeq || session !== authoritySession) return;
+      if (outcome.kind === "notice_required") {
+        evaluateLocationGate();
+        return;
+      }
+      // 401 aqui não derruba a sessão: o servidor usa o mesmo código para unidade sem pátio liberado.
+      removalYards = outcome.kind === "ok" ? { kind: "ok", value: outcome.value } : { kind: "failed" };
+      paint();
+    });
+  };
+  // Formulário devolvido por recusa reaproveita a lista já lida; formulário novo lê de novo.
+  if (typed && removalYards.kind === "ok") paint();
+  else load();
+  return { node, chosen: () => chosen };
 }
 
 // O pedido recusado é o mais importante da tela: quadro próprio, acima do formulário, com foco para o leitor de tela.
@@ -1252,11 +1354,13 @@ type RowSpec = {
   readonly badge: { readonly text: string; readonly tone: RowTone };
   readonly summary: string;
   readonly details: readonly (readonly [string, string])[];
+  /** Conteúdo e ações do detalhe aberto; montado só quando a linha abre. */
+  readonly extra?: () => Node[];
 };
 
 let rowDetailSeq = 0;
 
-function rowList(gridClass: string, columns: readonly string[], rows: readonly RowSpec[]): HTMLElement {
+function rowList(gridClass: string, columns: readonly string[], rows: readonly RowSpec[], openAt = -1): HTMLElement {
   const head = el("div", { class: `row-head ${gridClass}`, ariaHidden: "true" }, columns.map((column) => el("span", { class: "row-cell" }, [column])));
   let open: { readonly row: HTMLButtonElement; readonly detail: HTMLElement } | null = null;
   const close = (): void => {
@@ -1266,7 +1370,7 @@ function rowList(gridClass: string, columns: readonly string[], rows: readonly R
     open.detail.hidden = true;
     open = null;
   };
-  const items = rows.map((spec) => {
+  const items = rows.map((spec, index) => {
     rowDetailSeq += 1;
     const detailId = `detalhe-${rowDetailSeq}`;
     const row = el("button", { class: `row ${gridClass}`, type: "button" }, [
@@ -1279,15 +1383,23 @@ function rowList(gridClass: string, columns: readonly string[], rows: readonly R
     const detail = el("div", { class: "row-detail", id: detailId, hidden: true }, [
       el("dl", { class: "detail-list" }, spec.details.flatMap(([term, value]) => [el("dt", {}, [term]), el("dd", {}, [value])])),
     ]);
-    row.addEventListener("click", () => {
-      const wasOpen = open !== null && open.row === row;
-      close();
-      if (wasOpen) return;
+    let extraShown = false;
+    const show = (): void => {
+      if (spec.extra && !extraShown) {
+        extraShown = true;
+        detail.append(el("div", { class: "row-extra" }, spec.extra()));
+      }
       row.setAttribute("aria-expanded", "true");
       row.classList.add("row-open");
       detail.hidden = false;
       open = { row, detail };
+    };
+    row.addEventListener("click", () => {
+      const wasOpen = open !== null && open.row === row;
+      close();
+      if (!wasOpen) show();
     });
+    if (index === openAt) show();
     return el("li", { class: "row-item" }, [row, detail]);
   });
   const list = el("ul", { class: "row-list" }, items);
@@ -1408,7 +1520,7 @@ function renderPresentations(meta: PortalQueueMeta, offset: number, fromDashboar
       emptyText: "Nenhum veículo a apresentar no momento.",
       gridClass: "grid-presentation",
       columns: ["Placa", "Prazo", "Situação"],
-      rows: page.items.map(presentationRow),
+      rows: page.items.map((item) => presentationRow(item, () => renderRepairPhotos(meta, item, () => go(offset)))),
       page,
       fromDashboard,
       go,
@@ -1416,7 +1528,7 @@ function renderPresentations(meta: PortalQueueMeta, offset: number, fromDashboar
   );
 }
 
-function presentationRow(item: PortalPresentationItem): RowSpec {
+function presentationRow(item: PortalPresentationItem, openPhotos: () => void): RowSpec {
   const plate = plateLabel(item.vehiclePlate);
   const overdue = item.state === "OVERDUE";
   const situation = overdue ? "Vencida" : "No prazo";
@@ -1429,7 +1541,244 @@ function presentationRow(item: PortalPresentationItem): RowSpec {
       ["Prazo para apresentar", formatDate(item.dueAt, true)],
       ["Situação", overdue ? "Vencida: o prazo de apresentação já passou." : "No prazo: apresentação pendente dentro do prazo."],
     ],
+    ...(item.processId ? { extra: () => [el("button", { class: "btn-primary", type: "button", onclick: openPhotos }, ["Fotos do reparo"])] } : {}),
   };
+}
+
+// ── FOTOS DO REPARO (B-RAP-REPARO-REAPRESENTACAO) ─────────────────────────────────────────────────────────────────
+// As posições são as da etapa Reparos da vistoria (as mesmas do console do pátio). A autoridade vê cada posição, envia
+// foto e vê a situação; o envio recusado mostra o motivo. Foto enviada não se apaga.
+const REPAIR_POSITIONS = Array.from({ length: 18 }, (_, index) => ({
+  code: `PHOTO_${String(index + 1).padStart(2, "0")}`,
+  label: `Reparo ${index + 1}`,
+}));
+
+type RepairFilter = "all" | "sent" | "missing";
+
+type RepairView = {
+  readonly target: RepairTarget;
+  readonly plate: string;
+  readonly dueAt: string;
+  readonly nav: NavKey;
+  readonly back: () => void;
+  photos: readonly RepairPhoto[];
+  /** Motivo da última recusa de cada posição, só enquanto a tela está aberta. */
+  readonly refused: Map<string, string>;
+  /** Número do envio de cada arquivo escolhido: a tela se redesenha, o número não muda. */
+  readonly attempts: WeakMap<File, string>;
+  /** Por que não se envia mais nada nesta tela (credencial sem permissão ou reapresentação encerrada). */
+  blocked: string;
+  filter: RepairFilter;
+  notice: string;
+};
+
+function renderRepairPhotos(meta: PortalQueueMeta, item: PortalPresentationItem, back: () => void): void {
+  const view: RepairView = {
+    target: { processId: item.processId!, presentationId: item.presentationId },
+    plate: plateLabel(item.vehiclePlate),
+    dueAt: item.dueAt,
+    nav: `queue:${meta.id}`,
+    back,
+    photos: [],
+    refused: new Map(),
+    attempts: new WeakMap(),
+    blocked: "",
+    filter: "all",
+    notice: "",
+  };
+  loadRepairPhotos(view);
+}
+
+function repairHeader(view: RepairView): Node[] {
+  return [
+    el("button", { class: "btn-secondary back-button", type: "button", onclick: () => { releasePhotoUrls(); view.back(); } }, ["Voltar aos veículos a apresentar"]),
+    screenTitle("Fotos do reparo"),
+    el("p", { class: "screen-lead" }, [`${view.plate} · apresentar até ${formatDate(view.dueAt, false)}`]),
+  ];
+}
+
+function repairMessage(view: RepairView, title: string, body: string, retry: (() => void) | null): void {
+  renderQueueScreen(view.nav, [
+    ...repairHeader(view),
+    el("div", { class: "card message", role: "alert" }, [el("h2", { class: "message-title" }, [title]), el("p", { class: "message-body" }, [body])]),
+    ...(retry ? [el("button", { class: "btn-primary", type: "button", onclick: retry }, ["Tentar novamente"])] : []),
+  ]);
+}
+
+function loadRepairPhotos(view: RepairView, openPosition = ""): void {
+  const session = authoritySession;
+  if (!session) {
+    renderLogin();
+    return;
+  }
+  const seq = ++viewSeq;
+  releasePhotoUrls();
+  const retry = (): void => loadRepairPhotos(view, openPosition);
+  if (isOffline()) {
+    repairMessage(view, "Você está offline", "Conecte-se à internet para ver e enviar as fotos do reparo.", retry);
+    return;
+  }
+  renderQueueScreen(view.nav, [
+    ...repairHeader(view),
+    el("div", { class: "card loading", role: "status", ariaLive: "polite" }, [
+      el("div", { class: "spinner", ariaHidden: "true" }),
+      el("p", { class: "loading-text" }, ["Carregando as fotos do reparo…"]),
+    ]),
+  ]);
+  void listRepairPhotos(session, view.target).then((outcome) => {
+    if (seq !== viewSeq) return;
+    if (outcome.kind === "ok") {
+      view.photos = outcome.value;
+      drawRepairPhotos(view, openPosition);
+      return;
+    }
+    if (outcome.kind === "session_expired") expireSession();
+    else if (outcome.kind === "notice_required") evaluateLocationGate();
+    else if (outcome.kind === "not_found") repairMessage(view, "Acesso não permitido", "Só quem pediu a remoção deste veículo vê e envia as fotos do reparo.", null);
+    else if (outcome.kind === "rate_limited") repairMessage(view, "Muitas consultas", "Muitas consultas em pouco tempo. Aguarde alguns minutos e tente novamente.", retry);
+    else repairMessage(view, "Não foi possível carregar", "Não foi possível carregar as fotos do reparo. Confira a conexão e tente de novo.", retry);
+  });
+}
+
+function drawRepairPhotos(view: RepairView, openPosition = ""): void {
+  const byPosition = (code: string): readonly RepairPhoto[] => view.photos.filter((photo) => photo.position === code);
+  const sent = REPAIR_POSITIONS.filter((position) => byPosition(position.code).length > 0);
+  const missing = REPAIR_POSITIONS.filter((position) => byPosition(position.code).length === 0);
+  const block = (filter: RepairFilter, label: string, count: number, unit: string): HTMLButtonElement => {
+    const card = el("button", {
+      class: view.filter === filter ? "dash-card dash-card-active" : "dash-card",
+      type: "button",
+      onclick: () => {
+        view.filter = view.filter === filter ? "all" : filter;
+        drawRepairPhotos(view);
+      },
+    }, [el("span", { class: "dash-card-label" }, [label]), el("span", { class: "dash-card-count" }, [String(count)]), el("span", { class: "dash-card-unit" }, [unit])]);
+    card.setAttribute("aria-pressed", view.filter === filter ? "true" : "false");
+    card.setAttribute("aria-label", `${label}: ${count} ${unit}`);
+    return card;
+  };
+  const shown = view.filter === "sent" ? sent : view.filter === "missing" ? missing : REPAIR_POSITIONS;
+  const rows = shown.map((position) => repairRow(view, position, byPosition(position.code)));
+  const content: Node[] = [...repairHeader(view)];
+  if (view.notice) content.push(el("p", { class: "form-success", role: "status" }, [view.notice]));
+  if (view.blocked) content.push(el("div", { class: "gate-notice", role: "alert" }, [el("p", { class: "gate-notice-body" }, [view.blocked])]));
+  content.push(
+    el("div", { class: "dash-grid" }, [
+      block("sent", "Com foto", sent.length, sent.length === 1 ? "posição" : "posições"),
+      block("missing", "Sem foto", missing.length, missing.length === 1 ? "posição" : "posições"),
+    ]),
+  );
+  if (view.filter !== "all") {
+    const remove = el("button", { class: "chip-remove", type: "button", onclick: () => { view.filter = "all"; drawRepairPhotos(view); } }, ["✕"]);
+    remove.setAttribute("aria-label", "Tirar o filtro");
+    content.push(el("div", { class: "chip" }, [el("span", { class: "chip-text" }, [view.filter === "sent" ? "Só com foto" : "Só sem foto"]), remove]));
+  }
+  if (view.photos.length === 0) {
+    content.push(el("p", { class: "screen-lead" }, [view.blocked ? "Nenhuma foto enviada." : "Nenhuma foto enviada ainda. Toque numa posição para enviar a primeira."]));
+  }
+  content.push(
+    rows.length === 0
+      ? el("div", { class: "card message" }, [el("p", { class: "message-body" }, ["Nenhuma posição neste filtro."])])
+      : rowList("grid-presentation", ["Posição", "Enviada em", "Situação"], rows, shown.findIndex((position) => position.code === openPosition)),
+  );
+  renderQueueScreen(view.nav, content);
+}
+
+function repairRow(view: RepairView, position: { readonly code: string; readonly label: string }, photos: readonly RepairPhoto[]): RowSpec {
+  const last = photos[photos.length - 1];
+  const reason = view.refused.get(position.code);
+  const situation = reason ? "Recusada" : photos.length > 0 ? "Enviada" : "Sem foto";
+  const sentAt = last ? formatDate(last.capturedAt, false) : "—";
+  return {
+    cells: [position.label, sentAt],
+    badge: { text: situation, tone: reason ? "danger" : photos.length > 0 ? "ok" : "neutral" },
+    summary: `${position.label}, ${situation}`,
+    details: [
+      ["Posição", position.label],
+      ["Situação", reason ? "O último envio foi recusado." : photos.length > 0 ? `${photos.length} ${photos.length === 1 ? "foto enviada" : "fotos enviadas"}.` : "Nenhuma foto enviada."],
+      ...(last ? [["Última foto", formatDate(last.capturedAt, true)] as const] : []),
+      ...(reason ? [["Motivo", reason] as const] : []),
+    ],
+    extra: () => [...photos.map((photo, index) => repairThumb(view, photo, `${position.label}, foto ${index + 1}`)), ...(view.blocked ? [] : repairUpload(view, position))],
+  };
+}
+
+function repairThumb(view: RepairView, photo: RepairPhoto, label: string): Node {
+  const box = el("figure", { class: "photo-thumb" }, [el("p", { class: "field-hint", role: "status" }, ["Carregando a foto…"])]);
+  const load = (): void => {
+    const session = authoritySession;
+    if (!session) return;
+    const seq = viewSeq;
+    void downloadRepairPhoto(session, view.target, photo.opaqueRef).then((blob) => {
+      if (seq !== viewSeq) return;
+      if (!blob) {
+        box.replaceChildren(
+          el("p", { class: "field-hint", role: "alert" }, ["Não foi possível abrir esta foto."]),
+          el("button", { class: "btn-secondary", type: "button", onclick: load }, ["Abrir de novo"]),
+        );
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      photoUrls.push(url);
+      box.replaceChildren(el("img", { src: url, alt: label }), el("figcaption", { class: "field-hint" }, [`Enviada em ${formatDate(photo.capturedAt, true)}`]));
+    });
+  };
+  load();
+  return box;
+}
+
+function repairUpload(view: RepairView, position: { readonly code: string; readonly label: string }): Node[] {
+  const inputId = `foto-${position.code}`;
+  const input = el("input", { class: "field-input", id: inputId, type: "file", accept: "image/jpeg,image/png,image/webp" });
+  input.setAttribute("aria-label", `Foto de ${position.label}`);
+  const error = el("p", { class: "form-error", role: "alert" });
+  const send = el("button", { class: "btn-primary", type: "button" }, ["Enviar foto"]);
+  send.addEventListener("click", () => {
+    const session = authoritySession;
+    if (!session) {
+      renderLogin();
+      return;
+    }
+    if (send.disabled) return;
+    const file = input.files?.[0];
+    if (!file) {
+      error.textContent = "Escolha a foto antes de enviar.";
+      return;
+    }
+    if (isOffline()) {
+      error.textContent = "Você está sem internet. Conecte-se e toque em Enviar foto de novo.";
+      return;
+    }
+    // Reenviar o mesmo arquivo usa o mesmo número: não cria foto em dobro.
+    const clientActionId = view.attempts.get(file) ?? crypto.randomUUID();
+    view.attempts.set(file, clientActionId);
+    error.textContent = "";
+    send.disabled = true;
+    send.textContent = "Enviando…";
+    const seq = viewSeq;
+    void uploadRepairPhoto(session, view.target, { position: position.code, clientActionId, file }).then((outcome) => {
+      if (seq !== viewSeq) return;
+      view.notice = "";
+      if (outcome.kind === "created") {
+        view.refused.delete(position.code);
+        view.notice = `Foto de ${position.label} enviada.`;
+        loadRepairPhotos(view, position.code);
+        return;
+      }
+      if (outcome.kind === "session_expired") return expireSession();
+      if (outcome.kind === "notice_required") return evaluateLocationGate();
+      if (outcome.kind === "not_found") return repairMessage(view, "Acesso não permitido", "Só quem pediu a remoção deste veículo vê e envia as fotos do reparo.", null);
+      if (outcome.kind === "forbidden") {
+        view.blocked = "Sua credencial não permite enviar fotos. Fale com a empresa do pátio.";
+      } else if (outcome.kind === "closed") {
+        view.blocked = "Esta reapresentação já foi encerrada. Não é possível enviar mais fotos.";
+      } else if (outcome.kind === "refused") {
+        view.refused.set(position.code, outcome.message);
+      }
+      drawRepairPhotos(view, position.code);
+    });
+  });
+  return [el("label", { class: "field-label", htmlFor: inputId }, ["Nova foto"]), input, error, send];
 }
 
 function signOut(): void {
