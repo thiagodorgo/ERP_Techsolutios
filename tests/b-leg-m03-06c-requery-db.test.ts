@@ -389,3 +389,55 @@ test("T-2 DB · recorte, rollback antes do commit e recuperação da projeção 
     await once(server, "close");
   }
 });
+
+test("T-06 F1 DB · webhook assinado confirma uma baixa e um recibo PRIMARY retido, com replay inerte", async () => {
+  const w = await fixture(10, true);
+  const repo = new RlsPrismaImpoundPaymentRepository(db);
+  const resolveReference = repo.resolveImpoundPaymentReference.bind(repo);
+  const events = new PrismaWebhookEventRepository(db);
+  const obligationKey = w.tenantId + ":origem:fixture";
+  const impoundPayments = composePatioSettlement({
+    runner: w.runner, resolveReference, findIntent: repo.findById.bind(repo), now: () => registeredAt,
+    async readPayoutConfirmation(notice) {
+      return {
+        payment: {
+          tenantId: w.tenantId, yardId: w.yard.id, obligationKey, channel: "NEW", paymentRef: w.input.chargeId,
+          expectedCents: 1100, accumulatedCents: 1100, state: "PAID", confirmedAt: paidAt.toISOString(),
+          evidenceRef: notice.externalEventId, currency: "BRL", recipientCredits: [],
+        },
+        legacyChargePosition: undefined,
+        legacyConfirmation: { async findBySource() { return undefined; } },
+      };
+    },
+  });
+  const receipts = () => withTenantRls(db, w.tenantId, tx => tx.payoutObligationReceipt.findMany({
+    where: { tenant_id: w.tenantId, process_id: w.process.id },
+  }));
+  const before = await w.rows();
+  await withSignedF1Webhook({ events, resolveImpoundPaymentReference: resolveReference, impoundPayments }, {
+    reference: w.input.reference, resourceId: w.input.providerIntentId, chargeId: w.input.chargeId,
+    ledgerReference: w.ledgerReference, paidAt, receivedAt: registeredAt,
+  }, async ({ eventId, post, drain }) => {
+    assert.equal(await post(false), 401);
+    assert.equal(await events.find("stripe", eventId), undefined);
+    assert.deepEqual(await w.rows(), before);
+    assert.deepEqual(await receipts(), []);
+
+    assert.equal(await post(true), 200);
+    assert.equal((await events.find("stripe", eventId))?.signatureOk, true);
+    assert.equal(await drain(), "settled");
+    const applied = await w.rows();
+    assert.equal(applied.acts.length, 1);
+    assert.equal(applied.receipts.length, 1);
+    assert.equal(applied.intent?.status, "settled");
+    const paid = await receipts();
+    assert.equal(paid.length, 1);
+    assert.equal(paid[0]?.kind, "PRIMARY");
+    assert.equal(paid[0]?.payout, "HELD");
+    assert.equal(paid[0]?.accumulated_cents, 1100n);
+
+    assert.equal(await post(true), 200);
+    assert.deepEqual(await w.rows(), applied);
+    assert.deepEqual(await receipts(), paid);
+  });
+});
