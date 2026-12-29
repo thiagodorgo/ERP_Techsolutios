@@ -733,13 +733,21 @@ class _WorkOrderExecuteScreenState
           showAppBar: false,
           body: Column(
             children: [
-              MobileScreenHeader(
-                title: 'Atendimento',
-                subtitle: '${wo.code} · ${wo.customerName}',
-                onBack: () => context.go('/work-orders/${widget.workOrderId}'),
-                trailing: MobilePill(
-                  label: wo.status.label,
-                  tone: pillToneFromStatus(wo.status.statusTone),
+              LayoutBuilder(
+                builder: (context, constraints) => MobileScreenHeader(
+                  title: 'Atendimento',
+                  subtitle: '${wo.code} · ${wo.customerName}',
+                  onBack: () =>
+                      context.go('/work-orders/${widget.workOrderId}'),
+                  trailing: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: constraints.maxWidth / 3,
+                    ),
+                    child: MobilePill(
+                      label: wo.status.label,
+                      tone: pillToneFromStatus(wo.status.statusTone),
+                    ),
+                  ),
                 ),
               ),
               if (offline)
