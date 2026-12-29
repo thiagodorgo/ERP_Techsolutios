@@ -104,6 +104,7 @@ test("T-MO-16: reciclagem antiga após transferência sinaliza cobertura no pát
   const { PrismaMonthlyAuthorityRepository } = await import("../src/modules/reports/monthly-authority.repository.js");
   const tenantId = "00000000-0000-4000-8000-000000000001";
   const context = { credentialId: "credential", ip: "ip-hash", credKey: "credential-hash", unitIds: ["unit"] };
+  const historyBindings: unknown[][] = [];
   const tx = {
     yard: { findMany: async () => [{ id: "yard-a" }, { id: "yard-b" }] },
     impoundProcess: { findMany: async () => [{
@@ -122,7 +123,10 @@ test("T-MO-16: reciclagem antiga após transferência sinaliza cobertura no pát
       }],
       process_exits: [],
     }] },
-    $queryRaw: async () => [],
+    $queryRaw: async (_sql: TemplateStringsArray, ...bindings: unknown[]) => {
+      historyBindings.push(bindings);
+      return [];
+    },
   };
   const repository = new PrismaMonthlyAuthorityRepository(
     {} as ConstructorParameters<typeof PrismaMonthlyAuthorityRepository>[0],
@@ -137,10 +141,16 @@ test("T-MO-16: reciclagem antiga após transferência sinaliza cobertura no pát
   assert.deepEqual(destination.rows, []);
   assert.equal(destination.total, 0);
   assert.deepEqual(destination.totals, { recolhidos: 0, liberados: 0, emPatio: 0 });
-  assert.ok(destination.custodies.some(({ position }) => position.coverage.includes("legacy_recycling_exit_unverified")),
+  assert.equal(destination.custodyCoveragePartial, true,
     "o aviso de reciclagem deve sobreviver sem criar movimento no pátio de destino");
+  assert.deepEqual(destination.custodies, []);
+
+  assert.equal(historyBindings.length, 1);
+  assert.ok(historyBindings[0]?.every((binding) => !Array.isArray(binding) || !binding.includes("process")),
+    "uma posição só de cobertura não amplia a seleção de fichas do acervo");
 
   const origin = await read("yard-a");
   assert.deepEqual(origin.totals, { recolhidos: 1, liberados: 0, emPatio: 0 });
+  assert.equal(origin.custodyCoveragePartial, undefined);
   assert.ok(origin.custodies.every(({ position }) => !position.coverage.includes("legacy_recycling_exit_unverified")));
 });
