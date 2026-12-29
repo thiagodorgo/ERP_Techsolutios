@@ -97,6 +97,7 @@ async function fixture(t: TestContext) {
   };
   const control = {
     state: initialState(), users, managers: new Set([manager, secondManager]), now: new Date("2027-01-10T12:00:00Z"),
+    afterRequestLock: null as (() => void) | null, beforeAppliedNotice: null as (() => void) | null,
     failOn: null as RegExp | null, afterAuthorize: null as (() => void) | null, statements: [] as string[],
   };
   const yards = [{ id: yardA, tenant: org, active: true }, { id: yardB, tenant: org, active: true },
@@ -104,6 +105,8 @@ async function fixture(t: TestContext) {
   let queue: Promise<unknown> = Promise.resolve();
 
   function transaction(state: State) {
+    const transactionStartedAt = control.now;
+    const dbTime = (sql: string) => sql.includes("clock_timestamp()") ? control.now : transactionStartedAt;
     let tenant = "";
     let user = "";
     let defaultTarget = "";
@@ -137,6 +140,7 @@ async function fixture(t: TestContext) {
         state.audits.push(data);
       } },
       notification: { createMany: async ({ data }: { data: Notice[] }) => {
+        if (data.some(row => row.type === "provider_change.applied")) control.beforeAppliedNotice?.();
         const fresh = data.filter(row => !state.notices.some(old => old.recipient_user_id === row.recipient_user_id
           && old.idempotency_key === row.idempotency_key));
         state.notices.push(...fresh);
@@ -192,7 +196,8 @@ async function fixture(t: TestContext) {
         if (text.includes("FROM provider_change_requests")) {
           const rows = state.requests.filter(row => row.tenant_id === values[0]);
           if (text.includes("AS overdue")) {
-            return structuredClone(rows.filter(row => row.id === values[1])).map(row => ({ ...row, overdue: row.expires_at <= control.now }));
+            control.afterRequestLock?.();
+            return structuredClone(rows.filter(row => row.id === values[1])).map(row => ({ ...row, overdue: row.expires_at <= dbTime(text) }));
           }
           if (text.includes("client_action_id = ?")) {
             return structuredClone(rows.filter(row => row.proposed_by === values[1] && row.client_action_id === values[2]));
@@ -237,7 +242,7 @@ async function fixture(t: TestContext) {
           const [status] = values as string[];
           const [tenantId, id] = values.slice(-3) as string[];
           const row = state.requests.find(item => item.tenant_id === tenantId && item.id === id && item.status === "pending"
-            && (status !== "applied" || item.expires_at > control.now));
+            && (status !== "applied" || item.expires_at > dbTime(text)));
           if (!row) return 0;
           const decided = values.slice(1, -3);
           Object.assign(row, clearPending, { status, updated_at: control.now });
@@ -464,6 +469,26 @@ test("F3b pedido vencido: recusa, vira expirado, apaga o segredo e nada muda", a
   assert.deepEqual(target(f.state), before);
   assert.deepEqual([actions(f).at(-1), f.state.audits.at(-1)?.actor_user_id], ["provider_change.expired", null]);
   assert.deepEqual(outcome(await f.confirm(manager, created.body.id, created.body.stateHash)), refused(409, "request_not_pending"));
+});
+
+test("F3b prazo real depois da trava do pedido expira antes de aplicar", async t => {
+  const f = await fixture(t);
+  const created = await f.create(admin, changes.activate);
+  const before = target(f.state);
+  f.afterRequestLock = () => { f.now = new Date(created.body.expiresAt); };
+  assert.deepEqual(outcome(await f.confirm(manager, created.body.id, created.body.stateHash)), refused(409, "request_expired"));
+  assert.equal(f.state.requests[0].status, "expired");
+  assert.deepEqual(target(f.state), before);
+  assert.deepEqual(f.state.notices, []);
+});
+
+test("F3b prazo real atingido durante aplicação desfaz alvo, trilha e aviso", async t => {
+  const f = await fixture(t);
+  const created = await f.create(admin, changes.activate);
+  const before = structuredClone(f.state);
+  f.beforeAppliedNotice = () => { f.now = new Date(created.body.expiresAt); };
+  assert.deepEqual(outcome(await f.confirm(manager, created.body.id, created.body.stateHash)), refused(409, "request_not_pending"));
+  assert.deepEqual(f.state, before);
 });
 
 test("F3b toda leitura encerra os vencidos da própria organização, uma vez", async t => {

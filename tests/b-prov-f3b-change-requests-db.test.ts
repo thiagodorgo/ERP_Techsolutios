@@ -295,6 +295,36 @@ test("F3b pedidos de mudança da conta de pagamento em banco migrado sem semente
     assert.equal((await org.request(listed.id)).status, "expired");
   });
 
+  await t.test("T-FDC-07: prazo cruzado enquanto a confirmação espera a linha do pedido", async () => {
+    const org = await organization();
+    const before = await org.target();
+    const created = await org.pending(org.changes.rotate);
+    await db.query("BEGIN");
+    let answer: ReturnType<typeof org.confirm> | undefined;
+    try {
+      await db.query("SELECT id FROM provider_change_requests WHERE id = $1::uuid FOR UPDATE", [created.id]);
+      answer = org.confirm(org.manager, created);
+      assert.equal(await waitLockWaiters(1), true, "a confirmação deve ter começado antes da nova data-limite");
+      // Reposiciona a janela exatamente no instante atual do banco enquanto a rota está na trava.
+      await db.query(`
+        WITH cutoff AS MATERIALIZED (SELECT clock_timestamp() AS at_time)
+        UPDATE provider_change_requests
+        SET proposed_at = cutoff.at_time - interval '24 hours', expires_at = cutoff.at_time
+        FROM cutoff WHERE id = $1::uuid
+      `, [created.id]);
+      await db.query("COMMIT");
+    } catch (error) {
+      await db.query("ROLLBACK");
+      if (answer) await answer;
+      throw error;
+    }
+    assert.deepEqual(await answer, refused(409, "request_expired"));
+    const row = await org.request(created.id);
+    assert.deepEqual([row.status, ...secretColumns(row)], ["expired", ...noSecret]);
+    assert.deepEqual(await org.target(), before);
+    assert.deepEqual(await org.notices(), []);
+  });
+
   await t.test("T-FDC-08: dois gestores confirmam ao mesmo tempo; um aplica, o outro recebe request_not_pending", async () => {
     const org = await organization();
     const created = await org.pending(org.changes.setDefault);

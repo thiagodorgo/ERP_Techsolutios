@@ -120,8 +120,11 @@ export function changeRequestTransaction(tx: Tx, actor: ProviderChangeActor, key
     async lockRequest(id) {
       if (!uuid.test(id)) return null;
       const [row] = await tx.$queryRaw<(RequestRow & { overdue: boolean })[]>`
-        SELECT ${columns}, expires_at <= now() AS overdue FROM provider_change_requests
-        WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid FOR UPDATE`;
+        WITH locked AS MATERIALIZED (
+          SELECT ${columns} FROM provider_change_requests
+          WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid FOR UPDATE
+        )
+        SELECT locked.*, expires_at <= clock_timestamp() AS overdue FROM locked`;
       return row ? { ...toRequest(row), overdue: row.overdue } : null;
     },
     async listRequests(status) {
@@ -133,10 +136,12 @@ export function changeRequestTransaction(tx: Tx, actor: ProviderChangeActor, key
     },
     async closeRequest(id, closing) {
       const count = await tx.$executeRaw`
-        UPDATE provider_change_requests SET status = ${closing.status}, ${closingColumns(closing)} updated_at = now(),
+        WITH decision AS MATERIALIZED (SELECT clock_timestamp() AS observed_at)
+        UPDATE provider_change_requests SET status = ${closing.status}, ${closingColumns(closing)} updated_at = decision.observed_at,
           pending_ciphertext = NULL, pending_iv = NULL, pending_auth_tag = NULL, pending_key_version = NULL
+        FROM decision
         WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid AND status = 'pending'
-          AND (${closing.status}::text <> 'applied' OR expires_at > now())`; // confirm
+          AND (${closing.status}::text <> 'applied' OR expires_at > decision.observed_at)`; // confirm
       return count === 1;
     },
 
@@ -220,9 +225,9 @@ export function changeRequestTransaction(tx: Tx, actor: ProviderChangeActor, key
 
   function closingColumns(closing: ProviderChangeClosing) {
     if (closing.status === "expired") return Prisma.empty;
-    if (closing.status === "stale") return Prisma.sql`decided_by = ${userId}::uuid, decided_at = now(),`;
+    if (closing.status === "stale") return Prisma.sql`decided_by = ${userId}::uuid, decided_at = decision.observed_at,`;
     const basis = closing.status === "applied" ? closing.approvalBasis : null;
-    return Prisma.sql`approval_basis = ${basis}, decided_by = ${closing.decidedBy}::uuid, decided_at = now(),
+    return Prisma.sql`approval_basis = ${basis}, decided_by = ${closing.decidedBy}::uuid, decided_at = decision.observed_at,
           decision_reason = ${closing.decisionReason},`;
   }
 }
