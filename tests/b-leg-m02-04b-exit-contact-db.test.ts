@@ -331,3 +331,49 @@ test("T-22 corrigir só o telefone preserva a assinatura e a ciência no consume
   const released = await admin.impoundProcess.findUniqueOrThrow({ where: { id: ctx.processId }, select: { status: true } });
   assert.equal(released.status, "RELEASED");
 });
+
+test("T-22 voltar ao primeiro retirante pela rota não recupera a prova antiga", async (t) => {
+  const {
+    admin, ctx, request, readRecipient, readRecipientVersion, countRecipientChanges,
+    readProof, readReleaseVersion, snapshot, acknowledge,
+  } = await startExitFixture(t);
+  await acknowledge();
+  const originalProof = await readProof();
+  const secondRecipient = await admin.party.create({
+    data: {
+      tenant_id: ctx.tenantId,
+      kind: "PERSON",
+      display_name: "Segundo retirante",
+      document_type: "NONE",
+      identity_confidence: "PROVISIONAL",
+    },
+  });
+
+  let version = await readRecipientVersion();
+  for (const [partyId, previouslySatisfied] of [[secondRecipient.id, true], [ctx.partyId, false]] as const) {
+    const changed = await request("/recipient", {
+      expected_version: await readReleaseVersion(previouslySatisfied),
+      recipient_party_id: partyId,
+      recipient_authorization: "Autorização sintética para a retirada",
+      recipient_phone: INITIAL_PHONE,
+      recipient_street: "Rua de teste",
+      recipient_number: "10",
+      recipient_city: "São Paulo",
+      recipient_state: "SP",
+    });
+    assert.equal(changed.status, 200, JSON.stringify(changed.body));
+    assert.equal((await readRecipient()).recipient_party_id, partyId);
+    const updatedVersion = await readRecipientVersion();
+    assert.ok(updatedVersion > version);
+    version = updatedVersion;
+  }
+  assert.equal(await countRecipientChanges(), 2);
+  assert.deepEqual(await readProof(), originalProof);
+
+  const expectedVersion = await readReleaseVersion(false);
+  const beforeConsume = await snapshot();
+  const rejected = await request("/consume", { expected_version: expectedVersion });
+  assert.equal(rejected.status, 409, JSON.stringify(rejected.body));
+  assert.equal(rejected.body.error?.reason, "yard_exit_signature_recipient_changed");
+  assert.deepEqual(await snapshot(), beforeConsume);
+});

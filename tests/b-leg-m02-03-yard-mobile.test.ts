@@ -593,10 +593,10 @@ test("T-04 · tenant, modelo, papel e entidade forjados no payload não são aut
     });
     assert.deepEqual(dossier.body.items, []);
 
-    // Fase fora do contrato desta fatia (a SAÍDA é do B-LEG-M02-04) também não passa pelo app.
-    const saida = await syncUma(ctx, guincheiroHeaders, acaoYard(`yard-${randomUUID()}`, seed.processos.TRUCK, "exit"));
-    assert.equal(saida.onde, "rejected", JSON.stringify(saida.recibo));
-    assert.equal(saida.recibo.error.reason, "yard_checklist_phase_not_available");
+    // A fase de coleta da OS continua fora do contrato de vistoria de pátio.
+    const faseInvalida = await syncUma(ctx, guincheiroHeaders, acaoYard(`yard-${randomUUID()}`, seed.processos.TRUCK, "collection"));
+    assert.equal(faseInvalida.onde, "rejected", JSON.stringify(faseInvalida.recibo));
+    assert.equal(faseInvalida.recibo.error.reason, "yard_checklist_phase_not_available");
 
     // Sem processId a ação é recusada, nunca resolvida por aproximação.
     const semAlvo = await syncUma(ctx, guincheiroHeaders, {
@@ -606,6 +606,38 @@ test("T-04 · tenant, modelo, papel e entidade forjados no payload não são aut
     });
     assert.equal(semAlvo.onde, "rejected", JSON.stringify(semAlvo.recibo));
     assert.equal(semAlvo.recibo.error.reason, "required_field");
+  });
+});
+
+test("M02-04 T-09/T-11 · fila móvel cria a saída e repete o mesmo vínculo após reiniciar", async () => {
+  await withYardApi(async (ctx) => {
+    const { seed } = ctx;
+    const processId = seed.processos.TRUCK;
+    ctx.repo.registerYardTemplateForTests(seed.tenantA.id, "TRUCK", "custody_exit", seed.modelos.TRUCK);
+    const headers = cabecalhos(seed.tenantA.id, seed.guincheiroA.id, "field_technician");
+    const clientActionId = `yard-${randomUUID()}`;
+    const action = acaoYard(clientActionId, processId, "exit");
+
+    const created = await syncUma(ctx, headers, action);
+    assert.equal(created.onde, "accepted", JSON.stringify(created.recibo));
+    const runId = created.recibo.server_run_id;
+    assert.ok(runId);
+
+    ctx.reiniciarSync();
+    const replay = await syncUma(ctx, headers, action);
+    assert.equal(replay.onde, "already_applied", JSON.stringify(replay.recibo));
+    assert.equal(replay.recibo.server_run_id, runId);
+
+    const conflict = await syncUma(ctx, headers, acaoYard(clientActionId, processId, "entry"));
+    assert.equal(conflict.onde, "conflicts", JSON.stringify(conflict.recibo));
+    assert.equal(conflict.recibo.conflict.conflict_type, "idempotency_payload_mismatch");
+
+    const dossier = await requestJson(ctx.baseUrl, `/api/v1/impound-processes/${processId}/checklist-runs`, {
+      headers: cabecalhos(seed.tenantA.id, seed.gestorA.id, "tenant_admin"),
+    });
+    assert.equal(dossier.status, 200, JSON.stringify(dossier.body));
+    assert.deepEqual(dossier.body.items.map((item: Json) => [item.id, item.role, item.relatedEntityId]),
+      [[runId, "custody_exit", processId]]);
   });
 });
 
