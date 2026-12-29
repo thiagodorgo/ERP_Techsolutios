@@ -5,6 +5,8 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { ProportionBars } from "../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../components/dense-list";
 import { DenseListPagination, DenseTable, useDenseList } from "../../../components/dense-list";
+import { normalizeText } from "../../../components/command-palette/logic";
+import { usePaletteSource } from "../../../components/command-palette/sources";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../components/patterns";
 import { Button, Card, Skeleton } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
@@ -45,6 +47,7 @@ import { isChecklistRefusal } from "./ChecklistRunsPage";
 import { ChecklistToast, useChecklistToast } from "../components/ChecklistToast";
 import type {
   ApplicabilityRule,
+  CreateTenantChecklistInput,
   TenantChecklist,
   TenantChecklistBuilderDraft,
   TenantChecklistComponentCatalogItem,
@@ -156,13 +159,13 @@ export function formatChecklistUpdatedAt(iso: string, now: Date = new Date()): s
  */
 export function rowActionVisibility(input: {
   readonly canUpdate: boolean;
-  readonly canWrite: boolean;
+  readonly canCreate: boolean;
   readonly canReadRuns: boolean;
 }): { readonly open: "edit" | "view"; readonly toggleStatus: boolean; readonly duplicate: boolean; readonly runs: boolean } {
   return {
     open: input.canUpdate ? "edit" : "view",
     toggleStatus: input.canUpdate,
-    duplicate: input.canWrite,
+    duplicate: input.canCreate,
     // Leitura de execuções tem gate PRÓPRIO — não herda o de escrita.
     runs: input.canReadRuns,
   };
@@ -244,6 +247,8 @@ export function TenantChecklistsPage({
   const [statusFilter, setStatusFilter] = useState<ChecklistFilter>("all");
   const [typeFilter, setTypeFilter] = useState<TenantChecklistType | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(initialExpandedId ?? null);
+  // Item escolhido na busca da barra lateral: a lista mostra só ele, aberto, até "Limpar filtro".
+  const [focusId, setFocusId] = useState<string | null>(null);
   const [refused, setRefused] = useState(false);
   const [loadedAt, setLoadedAt] = useState<string | null>(null);
   // "Onde vale": regras e nomes de pátio são lidos quando a primeira linha abre; `null` = ainda não lido.
@@ -321,10 +326,28 @@ export function TenantChecklistsPage({
         const matchesStatus =
           statusFilter === "all" ||
           (statusFilter === "pending_changes" ? hasChecklistPendingChanges(checklist) : checklist.status === statusFilter);
-        return matchesStatus && (!typeFilter || checklist.type === typeFilter);
+        return matchesStatus && (!typeFilter || checklist.type === typeFilter) && (!focusId || checklist.id === focusId);
       }),
-    [checklists, statusFilter, typeFilter],
+    [checklists, statusFilter, typeFilter, focusId],
   );
+
+  const paletteSource = useCallback(
+    (query: string) =>
+      checklists
+        .filter((checklist) => normalizeText(checklist.name).includes(normalizeText(query)))
+        .map((checklist) => ({
+          id: checklist.id,
+          label: checklist.name,
+          open: () => {
+            setStatusFilter("all");
+            setTypeFilter(null);
+            setFocusId(checklist.id);
+            setExpandedId(checklist.id);
+          },
+        })),
+    [checklists],
+  );
+  usePaletteSource(refused ? null : paletteSource);
 
   async function loadChecklists(background = false) {
     if (!apiContext) {
@@ -390,6 +413,23 @@ export function TenantChecklistsPage({
       openChecklist(saved);
     } catch (item) {
       showToast(item instanceof Error ? item.message : "Falha ao criar o checklist.", "warn");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  // "Duplicar": rascunho novo "Cópia de …", com os mesmos campos, pela criação que já existe; abre no editor.
+  async function handleDuplicate(checklist: TenantChecklist) {
+    if (!apiContext) return;
+
+    setSaving(true);
+    try {
+      const saved = await createTenantChecklist(apiContext, buildDuplicateInput(checklist, checklists));
+      request.current += 1;
+      setChecklists((current) => [saved, ...current]);
+      openChecklist(saved);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Falha ao duplicar o checklist.", "warn");
     } finally {
       setSaving(false);
     }
@@ -516,10 +556,12 @@ export function TenantChecklistsPage({
   const showErrorCard = !loading && loadError !== null && !hasData;
   const countByType = (type: TenantChecklistType) => checklists.filter((checklist) => checklist.type === type).length;
   const toggleStatusFilter = (filter: ChecklistFilter) => {
+    setFocusId(null);
     setStatusFilter((current) => (current === filter ? "all" : filter));
     setExpandedId(null);
   };
   const toggleType = (type: TenantChecklistType) => {
+    setFocusId(null);
     setTypeFilter((current) => (current === type ? null : type));
     setExpandedId(null);
   };
@@ -527,6 +569,7 @@ export function TenantChecklistsPage({
     [
       statusFilter === "all" ? null : FILTER_LABELS[statusFilter],
       typeFilter ? checklistTypeLabel[typeFilter] : null,
+      focusId ? (checklists.find((checklist) => checklist.id === focusId)?.name ?? null) : null,
     ]
       .filter(Boolean)
       .join(" · ") || null;
@@ -555,7 +598,7 @@ export function TenantChecklistsPage({
       {header}
 
       {refused ? (
-        <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem acesso aos checklists de checklist. Peça ao administrador da organização." />
+        <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem acesso à montagem de checklists. Peça ao administrador da organização." />
       ) : null}
 
       {!refused && showSkeleton ? <ChecklistListSkeleton /> : null}
@@ -624,6 +667,7 @@ export function TenantChecklistsPage({
                 onClear={() => {
                   setStatusFilter("all");
                   setTypeFilter(null);
+                  setFocusId(null);
                   setExpandedId(null);
                 }}
               />
@@ -677,7 +721,7 @@ export function TenantChecklistsPage({
   );
 
   function renderChecklistDetail(checklist: TenantChecklist) {
-    const rowActions = rowActionVisibility({ canUpdate, canWrite, canReadRuns });
+    const rowActions = rowActionVisibility({ canUpdate, canCreate, canReadRuns });
     const where = rules ? summarizeApplicability(rules, checklist.id, yardNames) : null;
     const canPublishRow = canPublish && checklist.status !== "inactive" && (checklist.status !== "published" || hasChecklistPendingChanges(checklist));
     const filled = orderedComponents(checklist);
@@ -728,7 +772,7 @@ export function TenantChecklistsPage({
             <Eye size={14} aria-hidden /> Ver
           </Button>
           {rowActions.duplicate ? (
-            <Button type="button" size="sm" variant="ghost" onClick={() => showToast("Duplicar checklist estará disponível em breve.", "info")}>
+            <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={() => void handleDuplicate(checklist)}>
               <Copy size={14} aria-hidden /> Duplicar
             </Button>
           ) : null}
@@ -748,6 +792,29 @@ export function TenantChecklistsPage({
       </div>
     );
   }
+}
+
+/** O corpo da cópia. O servidor recusa nome repetido entre os ativos, então a cópia seguinte é "Cópia 2 de …". */
+export function buildDuplicateInput(checklist: TenantChecklist, existing: readonly TenantChecklist[]): CreateTenantChecklistInput {
+  const taken = new Set(existing.filter((item) => item.status !== "inactive" && item.status !== "archived").map((item) => item.name));
+  let name = `Cópia de ${checklist.name}`;
+  for (let copy = 2; taken.has(name); copy += 1) name = `Cópia ${copy} de ${checklist.name}`;
+  return {
+    name,
+    description: checklist.description ?? undefined,
+    type: checklist.type,
+    schema: checklist.schema,
+    components: orderedComponents(checklist).map(({ componentKey, type, label, required, orderIndex, config, validationRules, visibilityRules }) => ({
+      componentKey,
+      type,
+      label,
+      required,
+      orderIndex,
+      config,
+      validationRules,
+      visibilityRules,
+    })),
+  };
 }
 
 function orderedComponents(checklist: TenantChecklist) {

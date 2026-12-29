@@ -629,9 +629,8 @@ const CASOS_INSPECTOR: readonly {
       /Utilitário/,
       /Imagem de referência da vistoria/,
       /Silhueta padrão por tipo de veículo/,
-      /Enviar imagem própria — em breve/,
     ],
-    ausentes: [/Tipos de avaria que o técnico pode marcar/],
+    ausentes: [/Tipos de avaria que o técnico pode marcar/, /em breve/i],
   },
   {
     tipo: "damage_map",

@@ -25,6 +25,8 @@ export type WorkOrderListItem = {
   readonly priority: WorkOrderPriority;
   readonly customerName?: string | null;
   readonly customerPhone?: string | null;
+  /** Placa do veículo atendido, quando a OS a informa. */
+  readonly vehiclePlate?: string;
   readonly serviceAddress?: string | null;
   readonly serviceCity?: string | null;
   readonly serviceState?: string | null;

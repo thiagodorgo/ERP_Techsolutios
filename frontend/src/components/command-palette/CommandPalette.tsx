@@ -12,6 +12,7 @@ import {
   resolvePaletteKey,
   type CommandDestination,
 } from "./logic";
+import { findPaletteItems, type PaletteItem } from "./sources";
 
 const LIST_ID = "command-palette-list";
 
@@ -79,7 +80,7 @@ export function CommandPaletteView({
                 >
                   <span>{destination.label}</span>
                   {/* O módulo só aparece quando dois destinos têm o mesmo nome; para o leitor de tela, sempre. */}
-                  <span className={repeated?.has(destination.label) ? "command-palette__option-path" : "sr-only"}>{destination.group}</span>
+                  {destination.group ? <span className={repeated?.has(destination.label) ? "command-palette__option-path" : "sr-only"}>{destination.group}</span> : null}
                 </li>
               ))}
             </ul>
@@ -120,7 +121,28 @@ export function CommandPalette({
     [provided, roles, can, reportSession, groupPanelOrganizations],
   );
   const repeated = useMemo(() => repeatedLabels(destinations), [destinations]);
-  const results = useMemo(() => filterDestinations(destinations, query), [destinations, query]);
+  // Itens da tela aberta (vêm antes dos destinos). `for` guarda o texto a que pertencem: resposta atrasada não aparece.
+  const [found, setFound] = useState<{ readonly for: string; readonly items: readonly PaletteItem[] }>({ for: "", items: [] });
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    const timer = setTimeout(() => {
+      void findPaletteItems(query).then((items) => {
+        if (active) setFound({ for: query, items });
+      });
+    }, 200);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [open, query]);
+  const results = useMemo<readonly CommandDestination[]>(
+    () => [
+      ...(found.for === query ? found.items.map((item) => ({ label: item.label, path: `item:${item.id}`, group: "", open: item.open })) : []),
+      ...filterDestinations(destinations, query),
+    ],
+    [destinations, found, query],
+  );
 
   // Ao abrir: limpa a busca, reseta a seleção e prende o foco no input.
   useEffect(() => {
@@ -161,7 +183,8 @@ export function CommandPalette({
   if (!open) return null;
 
   function go(destination: CommandDestination) {
-    navigate(destination.path);
+    if (destination.open) destination.open();
+    else navigate(destination.path);
     onClose();
   }
 
@@ -176,10 +199,7 @@ export function CommandPalette({
     event.preventDefault();
     if (action.type === "close") onClose();
     else if (action.type === "move") setActiveIndex(action.index);
-    else if (action.type === "navigate") {
-      navigate(action.path);
-      onClose();
-    }
+    else if (action.type === "navigate") go(results[activeIndex]!);
   }
 
   return (

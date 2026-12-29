@@ -30,7 +30,7 @@ Object.assign(globalThis, {
 
 const { MemoryRouter, Outlet, Route, Routes } = await import("react-router-dom");
 const { App } = await import("../src/App");
-const { buildCommandDestinations, filterDestinations } = await import("../src/components/command-palette/logic");
+const { buildCommandDestinations, filterDestinations, openableNav } = await import("../src/components/command-palette/logic");
 const { canOpenDestination, platformDestinations } = await import("../src/components/command-palette/route-access");
 const { buildSidebarNav, computeHiddenNavPaths, MVP_NAV_PATHS } = await import("../src/layouts/appSidebarNav");
 const { platformMenuGroups } = await import("../src/navigation/platformNavigation");
@@ -203,4 +203,26 @@ test("operador de pátio procurando o financeiro só acha o que ele abre", () =>
   assert.deepEqual(found["financeiro"], []);
   assert.deepEqual(found["títulos"], []);
   console.log(`# operador de pátio: ${JSON.stringify(found)}`);
+});
+
+test("menu lateral: para cada perfil, só os itens cuja rota abre, pela mesma decisão da busca", () => {
+  let removed = 0;
+  for (const role of DEFAULT_ROLES) {
+    const session = sessionOf(role);
+    const menu = menuOf(session, MODULES);
+    const reportSession = { backendRoles: [role], permissions: session.permissions, menu };
+    const hidden = computeHiddenNavPaths(menu.items, menu.governedPaths, session.permissions, [role]);
+    const before = buildSidebarNav(session.roles, hidden, 2, [], reportSession);
+    const after = openableNav(before, canOf(session), reportSession);
+    const paths = after.flatMap((group) => group.items.map((item) => item.path));
+    removed += before.flatMap((group) => group.items).length - paths.length;
+    for (const path of paths) assert.equal(open(path, session, menu, false), true, `${role}: ${path} está no menu e a rota nega`);
+    assert.ok(after.every((group) => group.items.length > 0), `${role}: grupo vazio no menu`);
+    assert.deepEqual(
+      [...new Set(paths)].sort(),
+      buildCommandDestinations(session.roles, canOf(session), reportSession, 2).map((item) => item.path).sort(),
+      `${role}: menu e busca`,
+    );
+  }
+  assert.ok(removed > 0, "o caso só vale se o filtro tirar algum item que a rota nega");
 });

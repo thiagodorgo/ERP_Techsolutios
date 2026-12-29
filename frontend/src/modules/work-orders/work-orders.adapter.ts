@@ -320,6 +320,12 @@ export function toApiDateTime(value: string): string | null {
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
+/** Placa do veículo atendido (campo por tipo de serviço); a chave só existe quando o servidor a mandou. */
+function readVehiclePlate(item: Record<string, unknown>): { vehiclePlate?: string } {
+  const plate = readString(readRecord(item.serviceDetails ?? item.service_details) ?? {}, ["plate"]);
+  return plate ? { vehiclePlate: plate } : {};
+}
+
 function adaptWorkOrderItem(input: unknown): WorkOrderDetail | null {
   const item = readRecord(input);
   if (!item) return null;
@@ -342,6 +348,7 @@ function adaptWorkOrderItem(input: unknown): WorkOrderDetail | null {
     customerName: readNullableString(item, ["customerName", "customer_name"]),
     customerDocument: readNullableString(item, ["customerDocument", "customer_document"]),
     customerPhone: readNullableString(item, ["customerPhone", "customer_phone"]),
+    ...readVehiclePlate(item),
     serviceAddress: readNullableString(item, ["serviceAddress", "service_address"]),
     serviceCity: readNullableString(item, ["serviceCity", "service_city"]),
     serviceState: readNullableString(item, ["serviceState", "service_state"]),

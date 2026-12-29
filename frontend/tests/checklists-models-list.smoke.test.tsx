@@ -222,7 +222,7 @@ test("esconde-fino das ações de LINHA: cada gate decide a sua ação (leitura 
   const { rowActionVisibility } = await import("../src/modules/checklists/pages/TenantChecklistsPage");
 
   // Papel completo: edita, inativa, duplica e alcança as execuções.
-  assert.deepEqual(rowActionVisibility({ canUpdate: true, canWrite: true, canReadRuns: true }), {
+  assert.deepEqual(rowActionVisibility({ canUpdate: true, canCreate: true, canReadRuns: true }), {
     open: "edit",
     toggleStatus: true,
     duplicate: true,
@@ -230,7 +230,7 @@ test("esconde-fino das ações de LINHA: cada gate decide a sua ação (leitura 
   });
 
   // Somente-leitura de modelos: o ícone vira "ver", ZERO ação de escrita — nem inativar, nem duplicar.
-  assert.deepEqual(rowActionVisibility({ canUpdate: false, canWrite: false, canReadRuns: false }), {
+  assert.deepEqual(rowActionVisibility({ canUpdate: false, canCreate: false, canReadRuns: false }), {
     open: "view",
     toggleStatus: false,
     duplicate: false,
@@ -238,7 +238,7 @@ test("esconde-fino das ações de LINHA: cada gate decide a sua ação (leitura 
   });
 
   // Quem só LÊ execuções alcança a tela de acompanhamento sem ganhar nenhuma escrita.
-  assert.deepEqual(rowActionVisibility({ canUpdate: false, canWrite: false, canReadRuns: true }), {
+  assert.deepEqual(rowActionVisibility({ canUpdate: false, canCreate: false, canReadRuns: true }), {
     open: "view",
     toggleStatus: false,
     duplicate: false,
@@ -246,7 +246,7 @@ test("esconde-fino das ações de LINHA: cada gate decide a sua ação (leitura 
   });
 
   // Quem cria mas não atualiza: duplica (escrita), mas NÃO inativa nem edita.
-  const criador = rowActionVisibility({ canUpdate: false, canWrite: true, canReadRuns: false });
+  const criador = rowActionVisibility({ canUpdate: false, canCreate: true, canReadRuns: false });
   assert.equal(criador.open, "view");
   assert.equal(criador.toggleStatus, false);
   assert.equal(criador.duplicate, true);
@@ -333,10 +333,10 @@ test("ChecklistToast: região aria-live polite, mensagem do protótipo; sem toas
   const { ChecklistToast } = await import("../src/modules/checklists/components/ChecklistToast");
 
   const html = renderToString(
-    <ChecklistToast toast={{ message: "Duplicar checklist estará disponível em breve.", kind: "info" }} />,
+    <ChecklistToast toast={{ message: "Checklist duplicado.", kind: "info" }} />,
   );
   assert.match(html, /aria-live="polite"/);
-  assert.match(html, /Duplicar checklist estará disponível em breve\./);
+  assert.match(html, /Checklist duplicado\./);
   assert.match(html, /ckb-toast/);
 
   const emptyHtml = renderToString(<ChecklistToast toast={null} />);

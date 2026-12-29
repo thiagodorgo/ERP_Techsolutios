@@ -47,6 +47,7 @@ const { eventBus } = await import("../src/services/realtime/eventBus");
 const { setStoredAuthSession, authSessionStorageKey } = await import("../src/modules/auth/auth.storage");
 const { mockSession } = await import("../src/mocks/auth/context");
 const nav = await import("../src/layouts/appSidebarNav");
+const { openableNav } = await import("../src/components/command-palette/logic");
 const { adaptBackendNavigationMenu } = await import("../src/modules/navigation/navigation.adapter");
 const { getMockNavigationMenu } = await import("../src/modules/navigation/navigation.mock");
 
@@ -155,14 +156,18 @@ const MENU_PROFILES: ReadonlyArray<readonly [string, string[]]> = [
 test("T-S2 para cada um dos 6 perfis, o nav desenha os grupos e as rotas de buildSidebarNav, na mesma ordem", async (t) => {
   t.mock.method(globalThis, "fetch", async () => Response.json({ data: [] }));
   const menu = { items: adaptBackendNavigationMenu(getMockNavigationMenu(undefined)), governedPaths: [], enabledModules: [] };
+  // Com as rotas que negam fora do menu, cada perfil precisa de ao menos uma chave de um item dele.
+  const permissions = [...BASE_PERMISSIONS, "notifications:read"];
   const backendRoles = mockSession.user.backendRoles;
-  const hidden = nav.computeHiddenNavPaths(menu.items, menu.governedPaths, BASE_PERMISSIONS, backendRoles);
+  const hidden = nav.computeHiddenNavPaths(menu.items, menu.governedPaths, permissions, backendRoles);
   for (const [kind, roles] of MENU_PROFILES) {
     assert.equal(nav.roleKindFor(roles), kind);
-    seed({ roles });
+    seed({ roles, permissions });
     const view = await mount("/dashboard");
     try {
-      const expected = nav.buildSidebarNav(roles, hidden, null, [], { permissions: BASE_PERMISSIONS, backendRoles, menu }).map((group) => ({ label: group.label, paths: group.items.map((item) => item.path) }));
+      // Quem não abre a rota não vê o item: o menu é o de buildSidebarNav depois da mesma decisão da busca.
+      const session = { permissions: permissions, backendRoles, menu };
+      const expected = openableNav(nav.buildSidebarNav(roles, hidden, null, [], session), (key) => permissions.includes(key), session).map((group) => ({ label: group.label, paths: group.items.map((item) => item.path) }));
       assert.ok(expected.length > 0, `${kind}: o menu tem grupos`);
       assert.deepEqual(groupsOf(navOf(view.container)), expected, `${kind}: o nav é o buildSidebarNav`);
     } finally {
@@ -182,7 +187,7 @@ test("T-S3 um e só um item com aria-current='page', também no mapa (sem títul
     ["/work-orders/123", "Ordens de Serviço"],
   ];
   for (const [path, label] of cases) {
-    seed({ roles: ["Administrador"], permissions: ["dashboard:view", "cheques:read", "financial_receivables:read", "screen:finance.receivables"] });
+    seed({ roles: ["Administrador"], permissions: ["dashboard:view", "work_orders:read", "field_location:read", "cheques:read", "financial_receivables:read", "screen:finance.receivables"] });
     const view = await mount(path);
     try {
       const current = elements(navOf(view.container), (el) => el.getAttribute("aria-current") === "page");
@@ -421,7 +426,7 @@ test("T-11 troca de organização: Cheques some no carregamento e permanece ocul
     data: hasCheques ? [dashboard, menuItem] : [dashboard],
     metadata: { governedPaths: [path] },
   });
-  seed({ roles: ["Financeiro"], permissions: ["dashboard:view", "cheques:read", "financial_receivables:read", "screen:finance.receivables"] });
+  seed({ roles: ["Financeiro"], permissions: ["dashboard:view", "work_orders:read", "field_location:read", "cheques:read", "financial_receivables:read", "screen:finance.receivables"] });
   const session = JSON.parse(dom.storage.get(authSessionStorageKey)! as string) as typeof mockSession;
 
   const requests: string[] = [];

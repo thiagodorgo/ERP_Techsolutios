@@ -3,7 +3,24 @@ import type { ReportNavigationSession } from "../../modules/navigation/report-na
 import { canOpenDestination } from "./route-access";
 
 // Destino navegável da paleta (Ctrl+K): rótulo PT-BR + rota real + grupo (seção) PT-BR.
-export type CommandDestination = { label: string; path: string; group: string };
+export type CommandDestination = {
+  label: string;
+  path: string;
+  group: string;
+  /** Item da tela aberta (ver `sources.ts`): abre por aqui em vez de navegar. */
+  open?: () => void;
+};
+
+/** O que a pessoa abre entre os itens de um menu: a MESMA decisão para o menu lateral e para a busca. */
+export function openableNav<Group extends { readonly items: readonly { readonly path: string }[] }>(
+  groups: readonly Group[],
+  can: (permission: string) => boolean,
+  session?: ReportNavigationSession,
+): Group[] {
+  return groups
+    .map((group) => ({ ...group, items: group.items.filter((item) => canOpenDestination(item.path, { can, session })) }))
+    .filter((group) => group.items.length > 0);
+}
 
 // A busca só oferece o que está no menu da pessoa E cuja rota abre para ela (`route-access.ts`). Destino sem regra
 // conhecida não é oferecido (fail-closed, D-DONO-2912-BUSCA-SO-O-QUE-ENXERGA).
@@ -21,9 +38,9 @@ export function buildCommandDestinations(
     ? computeHiddenNavPaths(reportSession.menu.items, reportSession.menu.governedPaths, reportSession.permissions, reportSession.backendRoles)
     : new Set<string>();
 
-  for (const group of buildSidebarNav(roles, hidden, groupPanelOrganizations, [], reportSession)) {
+  for (const group of openableNav(buildSidebarNav(roles, hidden, groupPanelOrganizations, [], reportSession), can, reportSession)) {
     for (const item of group.items) {
-      if (seen.has(item.path) || !canOpenDestination(item.path, { can, session: reportSession })) continue;
+      if (seen.has(item.path)) continue;
       seen.add(item.path);
       destinations.push({ label: item.label, path: item.path, group: group.label });
     }

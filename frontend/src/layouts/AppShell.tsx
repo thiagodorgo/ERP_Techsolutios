@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 
 import { PATIOSUL_MARCA_CURTA } from "../brand/patiosul";
-import { CommandPalette, useCommandPalette } from "../components/command-palette";
+import { CommandPalette, openableNav, useCommandPalette } from "../components/command-palette";
 import { ScreenRefusalBanner } from "../components/patterns";
 import { RecordBoundary, Sidebar, activeSidebarPath, type SidebarCount } from "../components/shell";
 import { ACCOUNT_PATH, TextSizeFrame, useAccountShell } from "../modules/account";
@@ -25,7 +25,7 @@ import { buildSidebarNav, computeHiddenNavPaths, roleSubtitleFor } from "./appSi
 export function AppShell() {
   const { isAuthenticated, isLoading, session, signOut } = useAuth();
   const { activeContext, clearContext } = useTenantContext();
-  const { permissions } = usePermissions();
+  const { permissions, can } = usePermissions();
   const navigate = useNavigate();
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(false);
@@ -60,8 +60,9 @@ export function AppShell() {
     // Ω-ACESSO — esconde "planned" + gating dinâmico por provisionamento (governedPaths não visíveis).
     // B-LEG-M06-01 01c-R — Leilões usa o predicado único alimentado pelos papéis técnicos da sessão.
     const hidden = computeHiddenNavPaths(menu.items, menu.governedPaths, permissions, session?.user?.backendRoles);
-    return buildSidebarNav(session?.user?.roles ?? [], hidden, groupPanelOrganizations, [], reportSession);
-  }, [session?.user?.roles, session?.user?.backendRoles, menu.items, menu.governedPaths, menu.loading, permissions, groupPanelOrganizations, reportSession]);
+    // Quem não abre a rota não vê o item: a mesma decisão da busca (`route-access.ts`).
+    return openableNav(buildSidebarNav(session?.user?.roles ?? [], hidden, groupPanelOrganizations, [], reportSession), can, reportSession);
+  }, [session?.user?.roles, session?.user?.backendRoles, menu.items, menu.governedPaths, menu.loading, permissions, can, groupPanelOrganizations, reportSession]);
 
   const notificationContext = useMemo(() => {
     if (!activeContext || !permissions.includes("notifications:read")) return null;

@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 
 import { PATIOSUL_MARCA_CURTA } from "../brand/patiosul";
-import { CommandPalette, useCommandPalette, type CommandDestination } from "../components/command-palette";
+import { CommandPalette, openableNav, useCommandPalette, type CommandDestination } from "../components/command-palette";
 import { RecordBoundary, Sidebar, activeSidebarPath, type SidebarGroup } from "../components/shell";
 import { PlatformGuard } from "../guards/PlatformGuard";
 import { ACCOUNT_PAGE_TITLE, PLATFORM_ACCOUNT_PATH, TextSizeFrame, useAccountShell } from "../modules/account";
@@ -12,7 +12,7 @@ import { useAuth } from "../providers/AuthProvider";
 import { platformDestinations } from "../components/command-palette/route-access";
 import { PlatformPermissionScope, usePermissions } from "../providers/PermissionProvider";
 import { useTenantContext } from "../providers/TenantProvider";
-import { platformMenuGroups, type PlatformMenuGroup } from "../navigation/platformNavigation";
+import { platformAccessAllows, platformMenuGroups, type PlatformMenuGroup } from "../navigation/platformNavigation";
 
 // B-PLAT-SIDEBAR-NOVA (F1) — o console da plataforma monta a MESMA sidebar do ERP (components/shell/Sidebar), com os itens,
 // as permissões e os rótulos próprios dele (`platformMenuGroups`). Marca só da fonte única (`PATIOSUL_MARCA_CURTA`).
@@ -37,10 +37,13 @@ export function PlatformLayout() {
   const { open: paletteOpen, openPalette, closePalette } = useCommandPalette();
   const { nickname, photoUrl, textSize, listDensity } = useAccountShell(setCollapsed);
   const PLATFORM_NAV = platformMenuGroups({ roles, permissions });
-  const groups: readonly SidebarGroup[] = PLATFORM_NAV.map((group) => ({
-    label: group.label,
-    items: group.items.map((item) => ({ label: item.label, path: item.path, icon: item.iconComponent ?? Activity })),
-  }));
+  const groups: readonly SidebarGroup[] = openableNav(
+    PLATFORM_NAV.map((group) => ({
+      label: group.label,
+      items: group.items.map((item) => ({ label: item.label, path: item.path, icon: item.iconComponent ?? Activity })),
+    })),
+    (permission) => platformAccessAllows({ roles, permissions }, [permission]),
+  );
 
   // Destinos da busca = os itens que o menu mostra E cuja rota abre (mesma régua das rotas do console).
   const destinations: CommandDestination[] = platformDestinations(groups, { roles, permissions });

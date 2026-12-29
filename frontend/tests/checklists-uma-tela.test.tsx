@@ -131,3 +131,23 @@ test("faixa de fotos: conta, marca o que falta sem foto de exemplo, legenda e ne
   for (const caption of ["Frente", "Traseira", "Lateral"]) assert.match(html, new RegExp(`<figcaption[^>]*>${caption}</figcaption>`));
   assert.doesNotMatch(html, /Próximas fotos|Fotos anteriores|role="dialog"/);
 });
+
+test("duplicar: rascunho novo com os mesmos campos, na ordem, e nome que o servidor aceita", async () => {
+  const { buildDuplicateInput } = await import("../src/modules/checklists/pages/TenantChecklistsPage");
+  const component = (componentKey: string, orderIndex: number) => ({
+    id: `id-${componentKey}`, componentKey, type: "observation", label: componentKey, required: true, orderIndex,
+    config: { sectionIndex: 0 }, validationRules: { min: 1 }, visibilityRules: {},
+  });
+  const source = {
+    id: "c1", name: "Coleta", description: "d", type: "towing_collection", status: "published", schema: { sections: ["A"] },
+    components: [component("b", 1), component("a", 0)],
+  } as unknown as Parameters<typeof buildDuplicateInput>[0];
+  const input = buildDuplicateInput(source, [source]);
+  assert.equal(input.name, "Cópia de Coleta");
+  assert.deepEqual([input.type, input.description, input.schema], ["towing_collection", "d", { sections: ["A"] }]);
+  assert.deepEqual(input.components.map((item) => item.componentKey), ["a", "b"]);
+  assert.deepEqual(input.components[0], { componentKey: "a", type: "observation", label: "a", required: true, orderIndex: 0, config: { sectionIndex: 0 }, validationRules: { min: 1 }, visibilityRules: {} });
+  const taken = (name: string, status = "draft") => ({ ...source, name, status });
+  assert.equal(buildDuplicateInput(source, [taken("Cópia de Coleta")]).name, "Cópia 2 de Coleta");
+  assert.equal(buildDuplicateInput(source, [taken("Cópia de Coleta", "inactive")]).name, "Cópia de Coleta");
+});

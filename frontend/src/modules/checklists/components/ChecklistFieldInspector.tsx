@@ -314,15 +314,12 @@ function TypedFieldConfig({ component, frozen, lock, onExplain, onConfigChange }
           onToggle={(value) => onConfigChange({ kind: "list_toggle", key: "vehicleTypes", value })}
         />
         <span className="ckb-ed-label">Imagem de referência da vistoria</span>
-        {/* Slot do PR-07 (imagem própria da organização). Cartão INERTE e assumidamente futuro —
-            nada de botão que promete um envio que ainda não existe (D-007). */}
         <div className="ckb-ed-insp-slot">
           <span className="ckb-ed-insp-slot-tile" aria-hidden="true">
             <ImageIcon size={16} />
           </span>
           <span>
             <span className="ckb-ed-insp-slot-title">Silhueta padrão por tipo de veículo</span>
-            <span className="ckb-ed-insp-slot-sub">Enviar imagem própria — em breve</span>
           </span>
         </div>
       </div>

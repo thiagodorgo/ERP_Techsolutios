@@ -307,7 +307,8 @@ export function ChecklistRuntimePage() {
   }
 
   return (
-    <div className="page-stack">
+    <div className="ckl-run">
+      <div className="ckl-run__body scrl page-stack">
       {header}
       {schema && stale ? (
         <StaleDataBanner
@@ -400,6 +401,8 @@ export function ChecklistRuntimePage() {
           />
         </div>
       ) : null}
+
+      </div>
 
       {schema && run ? (
         <StickyActionBar>

@@ -5,6 +5,8 @@ import { useNavigate } from "react-router-dom";
 import { ProportionBars } from "../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../components/dense-list";
 import { DenseListPagination, DenseTable, useDenseList } from "../../../components/dense-list";
+import { normalizeText } from "../../../components/command-palette/logic";
+import { usePaletteSource } from "../../../components/command-palette/sources";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../components/patterns";
 import { Button, Card, Skeleton } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
@@ -44,6 +46,8 @@ export function ChecklistRunsPage({ tabs = null }: { readonly tabs?: ReactNode }
   const [loadedData, setLoadedData] = useState<Loaded | null>(null);
   const [typeFilter, setTypeFilter] = useState<TenantChecklistType | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  // Item escolhido na busca da barra lateral: a lista mostra só ele, aberto, até "Limpar filtro".
+  const [focusId, setFocusId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [refused, setRefused] = useState(false);
@@ -96,9 +100,26 @@ export function ChecklistRunsPage({ tabs = null }: { readonly tabs?: ReactNode }
   const items = useMemo(() => data?.items ?? [], [data]);
 
   const denseFilter = useCallback(
-    (list: readonly ChecklistAvailableItem[]) => list.filter((item) => !typeFilter || item.type === typeFilter),
-    [typeFilter],
+    (list: readonly ChecklistAvailableItem[]) => list.filter((item) => (!typeFilter || item.type === typeFilter) && (!focusId || item.id === focusId)),
+    [typeFilter, focusId],
   );
+
+  const paletteSource = useCallback(
+    (query: string) =>
+      items
+        .filter((item) => normalizeText(item.name).includes(normalizeText(query)))
+        .map((item) => ({
+          id: item.id,
+          label: item.name,
+          open: () => {
+            setTypeFilter(null);
+            setFocusId(item.id);
+            setExpandedId(item.id);
+          },
+        })),
+    [items],
+  );
+  usePaletteSource(refused ? null : paletteSource);
 
   const columns: DenseColumn<ChecklistAvailableItem>[] = [
     { key: "name", header: "Checklist", sortable: true, sortValue: (item) => item.name, render: (item) => <strong>{item.name}</strong> },
@@ -119,6 +140,7 @@ export function ChecklistRunsPage({ tabs = null }: { readonly tabs?: ReactNode }
   const noData = !data;
   const countOf = (type: TenantChecklistType) => scoped.filter((item) => item.type === type).length;
   const toggleType = (type: TenantChecklistType | null) => {
+    setFocusId(null);
     setTypeFilter((current) => (current === type ? null : type));
     setExpandedId(null);
   };
@@ -188,7 +210,7 @@ export function ChecklistRunsPage({ tabs = null }: { readonly tabs?: ReactNode }
         </Card>
       ) : null}
 
-      <FilterChip label={typeFilter ? typeLabel[typeFilter] : null} onClear={() => toggleType(null)} />
+      <FilterChip label={focusId ? (items.find((item) => item.id === focusId)?.name ?? null) : typeFilter ? typeLabel[typeFilter] : null} onClear={() => toggleType(null)} />
 
       <Card title="Checklists publicados">
         {loading && !data ? <Skeleton lines={4} /> : null}
