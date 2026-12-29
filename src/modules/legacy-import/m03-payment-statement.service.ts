@@ -74,7 +74,7 @@ function splitState(value: string): SplitState {
   return invalidRow();
 }
 
-function paymentFact(group: readonly StatementRow[]): M03StatementFact {
+function paymentFact(group: readonly StatementRow[], accountCredits: Map<string, Credit & { currency: string }>): M03StatementFact {
   const first = group[0]!;
   const grossCents = positiveInteger(first.gross_cents);
   const oldChargeRef = reference(first.old_charge_ref);
@@ -82,7 +82,7 @@ function paymentFact(group: readonly StatementRow[]): M03StatementFact {
   if (!isoCurrencies.has(currency) ||
       settledAt !== settledAt.trim() || !timestamp.safeParse(settledAt).success) invalidRow();
 
-  const credits = new Map<string, Credit>();
+  const credits: Credit[] = [];
   // Currency is fixed for the group. Mixing currencies within a payment is rejected below.
   const recipientTotals = new Map<string, bigint>();
   const splitStates = new Set<SplitState>();
@@ -102,20 +102,22 @@ function paymentFact(group: readonly StatementRow[]): M03StatementFact {
     const recipientRef = reference(row.recipient_ref);
     const creditRef = reference(row.recipient_credit_ref);
     const cents = positiveInteger(row.recipient_credit_cents);
-    const existing = credits.get(creditRef);
+    const existing = accountCredits.get(creditRef);
     if (existing) {
-      if (existing.recipientRef !== recipientRef || existing.cents !== cents) {
+      if (existing.recipientRef !== recipientRef || existing.currency !== currency || existing.cents !== cents) {
         throw new M03PaymentStatementError("credit_fact_divergent", 409);
       }
       continue;
     }
-    credits.set(creditRef, { recipientRef, creditRef, cents });
+    const credit = { recipientRef, creditRef, cents };
+    accountCredits.set(creditRef, { ...credit, currency });
+    credits.push(credit);
     recipientTotals.set(recipientRef, (recipientTotals.get(recipientRef) ?? 0n) + cents);
     totalCredits += cents;
   }
   return {
     kind: "payment", oldChargeRef, paymentRef: first.payment_ref, currency, settledAt,
-    grossCents, credits: [...credits.values()], splitStates: [...splitStates],
+    grossCents, credits, splitStates: [...splitStates],
     recipientTotals: [...recipientTotals].map(([recipientRef, cents]) => ({ recipientRef, currency, cents })),
     ...(totalCredits > grossCents && { holdReason: "MONEY_UNEXPLAINED" }),
   };
@@ -169,5 +171,7 @@ export function parseM03PaymentStatement(version: string, csv: string): readonly
     }
     group.push(row);
   }
-  return ordered.map(entry => Array.isArray(entry) ? paymentFact(entry) : entry);
+  // O extrato pertence a uma conta. O pagamento pode mudar de referência, o crédito não.
+  const accountCredits = new Map<string, Credit & { currency: string }>();
+  return ordered.map(entry => Array.isArray(entry) ? paymentFact(entry, accountCredits) : entry);
 }

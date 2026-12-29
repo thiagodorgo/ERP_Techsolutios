@@ -52,6 +52,7 @@ export interface IntentWriteScope {
   findByClientAction(tenantId: string, actorId: string, clientActionId: string): Promise<ImpoundPaymentIntent | undefined>;
   insertIntent(input: NewIntentInput): Promise<ImpoundPaymentIntent>;
   insertRef(ref: ImpoundPaymentRef): Promise<void>;
+  validateEnqueue?(ledgers: PatioOutboxLine["ledgers"]): void;
   enqueue(line: PatioOutboxLine, payout?: ImpoundPayoutReservation): Promise<void>;
   releasePayoutReservation?(intentId: string, actorId: string, now: Date): Promise<void>;
   checkReissueConstraints?(): Promise<void>;
