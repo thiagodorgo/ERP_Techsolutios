@@ -219,6 +219,17 @@ void main() {
     });
   }
 
+  testWidgets('voltar da execução reabre o diagnóstico da mesma OS', (t) async {
+    final container = await _abrirExecucao(t, _repo());
+    await t.tap(find.byIcon(Icons.arrow_back));
+    await t.pumpAndSettle();
+    expect(gateRoute(container), '/work-orders/$_wo/service');
+    final diagnostico = find.byKey(const Key('prestador-diagnostico'));
+    expect(
+      t.widget<TextField>(diagnostico).controller!.text,
+      'Diagnóstico válido',
+    );
+  });
   group('d14mbp · troca de rota', () {
     testWidgets(
       'as rotas /service, /technician-stock e /materiais abrem as telas novas',

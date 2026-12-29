@@ -100,14 +100,15 @@ CampoCabecalho _cabecalho(
   String? subtitulo,
   String selo,
   CampoSituacao s,
-  VoidCallback? onVoltar,
-) => CampoCabecalho(
+  VoidCallback? onVoltar, {
+  String rotuloVoltar = 'Voltar para a OS',
+}) => CampoCabecalho(
   titulo: titulo,
   subtitulo: subtitulo,
   selo: s.bloqueiaConteudo
       ? null
       : (seloEnvio(s) ?? CampoSelo(selo, CampoTom.informacao)),
-  rotuloVoltar: 'Voltar para a OS',
+  rotuloVoltar: rotuloVoltar,
   onVoltar: onVoltar,
 );
 
@@ -365,6 +366,7 @@ class _PrestadorExecucaoTelaState extends State<PrestadorExecucaoTela> {
         'Execução',
         w.situacao,
         w.onVoltar,
+        rotuloVoltar: 'Voltar para o diagnóstico',
       ),
       passos: CampoPassos(nomes: CampoPassos.prestador, atual: 2),
       rotuloCarregando: 'Carregando o atendimento',

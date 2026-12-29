@@ -233,7 +233,7 @@ class _PrestadorAtendimentoScreenState
         onTirarMaterial: _removerMaterial,
         onVerMateriais: _openMateriais,
         onVerFila: _verFila,
-        onVoltar: _voltar,
+        onVoltar: () => setState(() => _fase = _Fase.diagnostico),
         onTentarDeNovo: _tentarDeNovo,
         onAtualizar: _tentarDeNovo,
       ),
