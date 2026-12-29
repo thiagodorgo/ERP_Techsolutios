@@ -434,6 +434,76 @@
       "routeTemplate": "/api/v1/financial-entries/:financialEntryId/reconcile",
       "sourceFile": "frontend/src/modules/finance/entries/financial-entries.service.ts",
       "reason": "Escrita de dinheiro. O painel não deve habilitar a conciliação para quem tem a tela de conciliação negada (decisão 29/12 07:24; P-FINANCEIRO-CONCILIA-TELA)."
+    },
+    {
+      "screenId": "finance.cheques",
+      "method": "GET",
+      "routeTemplate": "/api/v1/financial-accounts/:financialAccountId",
+      "sourceFile": "frontend/src/modules/finance/accounts/financial-accounts.service.ts",
+      "reason": "Leitura protegida pela permissão da rota; cadastrar a tela mudaria a negação medida por T-TOP-01/02/04; decisão do orquestrador 29/12 07:30. frontend/src/modules/finance/accounts/financial-accounts.service.ts:31."
+    },
+    {
+      "screenId": "finance.dashboard",
+      "method": "GET",
+      "routeTemplate": "/api/v1/financial-accounts/:financialAccountId",
+      "sourceFile": "frontend/src/modules/finance/accounts/financial-accounts.service.ts",
+      "reason": "Leitura protegida pela permissão da rota; cadastrar a tela mudaria a negação medida por T-TOP-01/02/04; decisão do orquestrador 29/12 07:30. frontend/src/modules/finance/accounts/financial-accounts.service.ts:31."
+    },
+    {
+      "screenId": "finance.dashboard",
+      "method": "GET",
+      "routeTemplate": "/api/v1/financial-accounts/:financialAccountId/statement",
+      "sourceFile": "frontend/src/modules/finance/accounts/account-statement.service.ts",
+      "reason": "Leitura protegida pela permissão da rota; cadastrar a tela mudaria a negação medida por T-TOP-01/02/04; decisão do orquestrador 29/12 07:30. frontend/src/modules/finance/accounts/account-statement.service.ts:73."
+    },
+    {
+      "screenId": "finance.dashboard",
+      "method": "GET",
+      "routeTemplate": "/api/v1/financial-entries/reconciliation-policy",
+      "sourceFile": "frontend/src/modules/finance/entries/financial-entries.service.ts",
+      "reason": "Leitura protegida pela permissão da rota; cadastrar a tela mudaria a negação medida por T-TOP-01/02/04; decisão do orquestrador 29/12 07:30. frontend/src/modules/finance/entries/financial-entries.service.ts:120."
+    },
+    {
+      "screenId": "finance.dashboard",
+      "method": "GET",
+      "routeTemplate": "/api/v1/legacy-archive/summary",
+      "sourceFile": "frontend/src/modules/finance/financial-archive/financial-archive.service.ts",
+      "reason": "Leitura protegida pela permissão da rota; cadastrar a tela mudaria a negação medida por T-TOP-01/02/04; decisão do orquestrador 29/12 07:30. frontend/src/modules/finance/financial-archive/financial-archive.service.ts:17."
+    },
+    {
+      "screenId": "reports.financialTitles",
+      "method": "GET",
+      "routeTemplate": "/api/v1/cost-centers",
+      "sourceFile": "frontend/src/modules/registry/financial-classifications/financial-classifications.service.ts",
+      "reason": "Leitura protegida pela permissão da rota; cadastrar a tela mudaria a negação medida por T-TOP-01/02/04; decisão do orquestrador 29/12 07:30. frontend/src/modules/registry/financial-classifications/financial-classifications.service.ts:39."
+    },
+    {
+      "screenId": "reports.financialTitles",
+      "method": "GET",
+      "routeTemplate": "/api/v1/financial-accounts",
+      "sourceFile": "frontend/src/modules/finance/accounts/financial-accounts.service.ts",
+      "reason": "Leitura protegida pela permissão da rota; cadastrar a tela mudaria a negação medida por T-TOP-01/02/04; decisão do orquestrador 29/12 07:30. frontend/src/modules/finance/accounts/financial-accounts.service.ts:22."
+    },
+    {
+      "screenId": "tenant.legacyArchive",
+      "method": "GET",
+      "routeTemplate": "/api/v1/legacy-archive/summary",
+      "sourceFile": "frontend/src/modules/legacy-archive/legacy-archive.service.ts",
+      "reason": "Leitura protegida pela permissão da rota; cadastrar a tela mudaria a negação medida por T-TOP-01/02/04; decisão do orquestrador 29/12 07:30. frontend/src/modules/legacy-archive/legacy-archive.service.ts:86."
+    },
+    {
+      "screenId": "tenant.legacyArchiveAccessLog",
+      "method": "GET",
+      "routeTemplate": "/api/v1/legacy-archive/summary",
+      "sourceFile": "frontend/src/modules/legacy-archive/legacy-archive.service.ts",
+      "reason": "Leitura protegida pela permissão da rota; cadastrar a tela mudaria a negação medida por T-TOP-01/02/04; decisão do orquestrador 29/12 07:30. frontend/src/modules/legacy-archive/legacy-archive.service.ts:86."
+    },
+    {
+      "screenId": "tenant.legacyArchiveMedia",
+      "method": "GET",
+      "routeTemplate": "/api/v1/legacy-archive/summary",
+      "sourceFile": "frontend/src/modules/legacy-archive/legacy-archive.service.ts",
+      "reason": "Leitura protegida pela permissão da rota; cadastrar a tela mudaria a negação medida por T-TOP-01/02/04; decisão do orquestrador 29/12 07:30. frontend/src/modules/legacy-archive/legacy-archive.service.ts:86."
     }
   ]
 }
