@@ -42,6 +42,8 @@ const { AppShell } = await import("../src/layouts/AppShell");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+const { EventProvider, useEvents } = await import("../src/providers/EventProvider");
+const { eventBus } = await import("../src/services/realtime/eventBus");
 const { setStoredAuthSession, authSessionStorageKey } = await import("../src/modules/auth/auth.storage");
 const { mockSession } = await import("../src/mocks/auth/context");
 const nav = await import("../src/layouts/appSidebarNav");
@@ -332,5 +334,98 @@ test("T-S12 o sino só aparece com notifications:read e leva a /notifications", 
     assert.equal(bells(view.container).length, 0, "sem notifications:read, sem sino");
   } finally {
     await view.unmount();
+  }
+});
+
+
+test("M10-05 troca de pessoa limpa os contadores do shell e descarta respostas anteriores", async () => {
+  seed({ roles: ["Administrador"], permissions: [...BASE_PERMISSIONS, "notifications:read"] });
+  const previousSession = JSON.parse(dom.storage.get(authSessionStorageKey)! as string) as typeof mockSession;
+  const originalFetch = globalThis.fetch;
+  const pending: Array<{ endpoint: string; resolve: (response: Response) => void }> = [];
+  globalThis.fetch = (input) => {
+    const endpoint = new URL(String(input), "http://example.test").pathname;
+    if (!endpoint.endsWith("/notifications/unread-count") && !endpoint.endsWith("/approvals/pending")) {
+      return Promise.resolve(Response.json({ data: [] }));
+    }
+    return new Promise<Response>((resolve) => pending.push({ endpoint, resolve }));
+  };
+  const answer = async (count: number) => {
+    const requests = pending.splice(0);
+    assert.equal(requests.length, 2);
+    await act(async () => {
+      for (const { endpoint, resolve } of requests) {
+        const data = endpoint.endsWith("/unread-count") ? { count } : Array.from({ length: count }, (_, index) => ({
+          id: String(index), entity_type: "work_order", entity_id: "os-1", status: "pending_approval",
+          requested_by: "pessoa", requested_at: "2026-12-29T00:00:00Z", pending_reason: "Conferir",
+          safe_message: "Aprovação pendente",
+        }));
+        resolve(Response.json({ data }));
+      }
+    });
+  };
+  const view = await mount("/dashboard");
+  const labels = () => elements(view.container, (el) => el.localName === "a").map(named).join("|");
+  try {
+    await answer(4);
+    assert.match(labels(), /Abrir notificações, 4 não lidas/);
+    assert.match(labels(), /Aprovações, 4 pendentes/);
+    await act(async () => {
+      dom.win.dispatchEvent(new Event("notifications:changed"));
+      dom.win.dispatchEvent(new Event("approvals:changed"));
+    });
+    const stale = pending.splice(0);
+    assert.equal(stale.length, 2);
+    await act(async () => {
+      setStoredAuthSession({ ...previousSession, accessToken: "sessao-de-teste-b", user: { ...previousSession.user, id: "pessoa-b" } });
+    });
+    assert.doesNotMatch(labels(), /4 (não lidas|pendentes)/);
+    await answer(1);
+    await act(async () => {
+      for (const { endpoint, resolve } of stale) {
+        resolve(Response.json({ data: endpoint.endsWith("/unread-count") ? { count: 9 } : [] }));
+      }
+    });
+    assert.match(labels(), /Abrir notificações, 1 não lida/);
+    assert.match(labels(), /Aprovações, 1 pendente/);
+  } finally {
+    await view.unmount();
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("M10-05 troca de pessoa limpa o histórico do provedor sem remontar os filhos", async () => {
+  seed({ roles: ["Administrador"] });
+  const previousSession = JSON.parse(dom.storage.get(authSessionStorageKey)! as string) as typeof mockSession;
+  let mounts = 0;
+  function EventsProbe() {
+    const { events } = useEvents();
+    React.useEffect(() => { mounts += 1; }, []);
+    return h("p", null, events.map(({ id }) => id).join(","));
+  }
+  const container = dom.doc.createElement("div");
+  dom.doc.body.appendChild(container);
+  const root = createRoot(container as unknown as Element);
+  const publish = (id: string) => eventBus.publish({
+    id, name: "WorkOrderUpdated", aggregateId: "os", aggregateType: "work-order",
+    tenantId: "org-exemplo", branchId: "fil-1", occurredAt: "2026-12-29T00:00:00Z",
+    state: "reconciled", payload: {},
+  });
+  try {
+    await act(async () => {
+      root.render(h(AuthProvider, null, h(TenantProvider, null, h(EventProvider, null, h(EventsProbe)))));
+    });
+    await act(async () => { publish("evento-a"); });
+    assert.match(text(container), /evento-a/);
+    await act(async () => {
+      setStoredAuthSession({ ...previousSession, accessToken: "sessao-de-teste-b", user: { ...previousSession.user, id: "pessoa-b" } });
+    });
+    assert.equal(text(container), "");
+    await act(async () => { publish("evento-b"); });
+    assert.equal(text(container), "evento-b");
+    assert.equal(mounts, 1);
+  } finally {
+    await act(async () => root.unmount());
+    container.parentNode?.removeChild(container);
   }
 });

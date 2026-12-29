@@ -3,6 +3,7 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import type { CommandEnvelope, DomainEvent } from "../modules/events/types";
 import { eventBus } from "../services/realtime/eventBus";
 import { createPollingClient, createSseEndpointUrl } from "../services/realtime/pollingClient";
+import { useAuth } from "./AuthProvider";
 import { useTenantContext } from "./TenantProvider";
 
 type EventContextValue = {
@@ -15,28 +16,34 @@ type EventContextValue = {
 const EventContext = createContext<EventContextValue | null>(null);
 
 export function EventProvider({ children }: { children: ReactNode }) {
+  const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  const [events, setEvents] = useState<DomainEvent[]>([]);
+  const scope = session && activeContext
+    ? JSON.stringify([session.user.id, activeContext.tenantId, activeContext.branchId])
+    : null;
+  const [recent, setRecent] = useState<{ scope: string; events: DomainEvent[] } | null>(null);
   const [commands, setCommands] = useState<CommandEnvelope[]>([]);
 
   useEffect(() => {
-    const unsubscribeBus = eventBus.subscribe((event) => {
-      setEvents((current) => [event, ...current].slice(0, 20));
+    setRecent(null);
+    if (!scope) return;
+
+    const unsubscribe = eventBus.subscribe((event) => {
+      setRecent((current) => ({
+        scope,
+        events: [event, ...(current?.scope === scope ? current.events : [])].slice(0, 20),
+      }));
     });
-
-    return unsubscribeBus;
-  }, []);
-
-  useEffect(() => {
-    if (!activeContext) return undefined;
-
-    const pollingClient = createPollingClient();
-    return pollingClient.start((event) => eventBus.publish(event));
-  }, [activeContext]);
+    const stopPolling = createPollingClient().start((event) => eventBus.publish(event));
+    return () => {
+      stopPolling();
+      unsubscribe();
+    };
+  }, [scope]);
 
   const value = useMemo<EventContextValue>(
     () => ({
-      events,
+      events: recent?.scope === scope ? recent.events : [],
       commands,
       enqueueCommand(command) {
         eventBus.enqueueCommand(command);
@@ -44,7 +51,7 @@ export function EventProvider({ children }: { children: ReactNode }) {
       },
       sseEndpoint: activeContext ? createSseEndpointUrl(activeContext.tenantId, activeContext.branchId) : null,
     }),
-    [activeContext, commands, events],
+    [activeContext, commands, recent, scope],
   );
 
   return <EventContext.Provider value={value}>{children}</EventContext.Provider>;
