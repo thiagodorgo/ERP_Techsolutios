@@ -2,12 +2,15 @@ import {
   FISCAL_DOCUMENT_STATUSES,
   FISCAL_RECIPIENT_ROLES,
   type FiscalActionResult,
+  type FiscalDaily,
+  type FiscalDailyTotals,
   type FiscalDocument,
   type FiscalDocumentCapabilities,
   type FiscalDocumentDetail,
   type FiscalDocumentsPage,
   type FiscalDocumentStatus,
   type FiscalRecipientRole,
+  type FiscalReport,
   type NfseEligibility,
 } from "./fiscal-documents.types";
 
@@ -74,6 +77,44 @@ export function adaptFiscalDocument(raw: unknown): FiscalDocument {
     recipientRole: adaptRole(item.recipientRole),
     number: optStr(item.number),
     issuedAt: optStr(item.issuedAt),
+    plate: optStr(item.plate),
+    partyName: optStr(item.partyName),
+  };
+}
+
+function cents(value: unknown, what: string): number {
+  if (!Number.isSafeInteger(value)) throw new FiscalContractError(`${what} não está em centavos`);
+  return value as number;
+}
+
+/** O relatório só vale inteiro: linha a menos ou soma diferente do total é retrato quebrado, nunca impresso. */
+export function adaptFiscalReport(body: unknown): FiscalReport {
+  const data = record(unwrap(body), "relatório");
+  if (!Array.isArray(data.items)) throw new FiscalContractError("itens inválidos");
+  const items = data.items.map((raw) => ({ ...adaptFiscalDocument(raw), amountCents: cents((raw as Record<string, unknown>).amount_cents, "valor") }));
+  const totalItems = int(data.total_items, "total de itens");
+  const totalAmountCents = cents(data.total_amount_cents, "total");
+  if (items.length !== totalItems || items.reduce((sum, item) => sum + item.amountCents, 0) !== totalAmountCents) throw new FiscalContractError("o relatório não fecha com o total");
+  return { generatedAt: str(data.generated_at, "data do relatório"), items, totalItems, totalAmountCents };
+}
+
+function adaptDailyTotals(raw: Record<string, unknown>): FiscalDailyTotals {
+  return { totalItems: int(raw.total_items, "quantidade"), totalAmountCents: cents(raw.total_amount_cents, "total") };
+}
+
+export function adaptFiscalDaily(body: unknown): FiscalDaily {
+  const data = record(unwrap(body), "emissões por dia");
+  const previous = record(data.previous, "período anterior");
+  if (!Array.isArray(data.days)) throw new FiscalContractError("dias inválidos");
+  return {
+    from: str(data.from, "início"),
+    to: str(data.to, "fim"),
+    ...adaptDailyTotals(data),
+    days: data.days.map((raw) => {
+      const day = record(raw, "dia");
+      return { date: str(day.date, "dia"), ...adaptDailyTotals(day) };
+    }),
+    previous: { from: str(previous.from, "início"), to: str(previous.to, "fim"), ...adaptDailyTotals(previous) },
   };
 }
 
@@ -104,6 +145,7 @@ export function adaptFiscalDocumentsPage(body: unknown): FiscalDocumentsPage {
       totalItems: int(pagination.totalItems, "total de itens"),
       totalPages: int(pagination.totalPages, "total de páginas"),
     },
+    totalAmountCents: data.total_amount_cents === undefined ? null : cents(data.total_amount_cents, "total"),
   };
 }
 

@@ -10175,6 +10175,14 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .sem-patio__period { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12.5px; color: var(--text-secondary); }
 .sem-patio__period label { display: inline-flex; align-items: center; gap: 6px; }
 .sem-patio .sem-patio__period .ui-input { width: auto; min-height: 44px; }
+/* Documentos fiscais: emissões por dia, no painel padrão do Financeiro (B-LEG-M07-07) */
+.financeiro-bc__toolbar .sem-patio__period .ui-input { width: auto; min-height: 34px; }
+.fiscal-dias { background: var(--surface-panel); border: 1px solid var(--border-subtle); border-radius: 14px; padding: 12px 18px; margin-bottom: 16px; }
+.fiscal-dias__head { display: flex; align-items: baseline; gap: 4px 14px; flex-wrap: wrap; margin-bottom: 8px; font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.fiscal-dias__head b { font-size: 14px; color: var(--text-strong); }
+.fiscal-dias__head small { margin-left: auto; font-size: 11.5px; }
+.fiscal-dias__note { margin: 0; font-size: 12.5px; color: var(--text-secondary); }
+.fiscal-dias .ui-column-bars { gap: 1px; }
 .sem-patio__search { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
 .sem-patio .sem-patio__search .ui-field { flex: 1 1 260px; margin-bottom: 0; }
 .sem-patio .sem-patio__search .ui-input { width: 100%; min-height: 44px; }
