@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import type { Request } from "express";
+import type { Prisma } from "@prisma/client";
 
+import { env } from "../src/config/env.js";
+import { JobQueue } from "../src/infra/jobs/job.queue.js";
 import { InMemoryCteCancelRepository, type CteDocument } from "../src/modules/fiscal/cte-cancel.repository.js";
 import { CteCancellationService } from "../src/modules/fiscal/cte-cancel.service.js";
 import { ClosedCTeIssuer, type CTeIssuerPort } from "../src/modules/fiscal/cte-issuer.port.js";
@@ -39,7 +42,7 @@ function fixture(port: Partial<CTeIssuerPort> = {}, status = "CONFIRMED") {
   );
   const controller = new FiscalDocumentController(async () => service);
   const request = (body: object, documentId = document.id) => ({
-    body, params: { documentId }, tenantContext: actor,
+    body, params: { documentId }, tenantContext: actor, header: () => undefined,
   } as Request);
   const cancel = (value = reason, actionId = "action-01") => controller.cancel(request({ reason: value, client_action_id: actionId }));
   return { actor, cancel, controller, document, repo, request, service };
@@ -157,18 +160,53 @@ test("T04B-11 D7 recusa estorno com CT-e vivo", async () => {
   }
 });
 
-test("T04B-13 resposta mínima sem leitura e sem chave nem motivo com leitura", async () => {
+test("T04B-13 resposta e auditoria sem chave nem motivo", async (t) => {
   const f = fixture({ cancel: async () => ({ kind: "accepted" }) });
   const uncertain = fixture({ cancel: async () => ({ kind: "unknown" }) });
-  const pending = await uncertain.cancel();
-  assert.equal(pending.status, 202);
-  assert.deepEqual(pending.data, { id: uncertain.document.id, status: "CONFIRMED" });
+  process.env.DATABASE_URL ??= "postgresql://unused:unused@127.0.0.1:1/unused";
+  const { prisma } = await import("../src/database/prisma.js");
+  const records: Prisma.AuditLogUncheckedCreateInput[] = [];
+  t.mock.method(prisma, "$transaction", async (run: (tx: unknown) => Promise<unknown>) => run({
+    $executeRaw: async () => 0,
+    auditLog: {
+      async create({ data }: { data: Prisma.AuditLogUncheckedCreateInput }) {
+        records.push(data);
+        return { ...data, id: randomUUID(), created_at: new Date() };
+      },
+    },
+  }));
+  t.mock.method(JobQueue.prototype, "enqueue", async () => ({ id: randomUUID() }));
 
-  const receipt = await f.cancel();
-  assert.deepEqual(receipt.data, { id: f.document.id, status: "CANCELLED" });
-  f.actor.permissions.push("fiscal_documents:read");
-  const { data } = await f.cancel();
-  assert.deepEqual(Object.keys(data).sort(), ["cancelPending", "cancelledAt", "documentType", "id", "number", "replayed", "status"]);
+  const previousPersistence = env.CORE_SAAS_PERSISTENCE;
+  env.CORE_SAAS_PERSISTENCE = "prisma";
+  try {
+    const pending = await uncertain.cancel();
+    assert.equal(pending.status, 202);
+    assert.deepEqual(pending.data, { id: uncertain.document.id, status: "CONFIRMED" });
+
+    const receipt = await f.cancel();
+    assert.deepEqual(receipt.data, { id: f.document.id, status: "CANCELLED" });
+    f.actor.permissions.push("fiscal_documents:read");
+    const { data } = await f.cancel();
+    assert.deepEqual(Object.keys(data).sort(), ["cancelPending", "cancelledAt", "documentType", "id", "number", "replayed", "status"]);
+  } finally {
+    env.CORE_SAAS_PERSISTENCE = previousPersistence;
+  }
+
+  assert.deepEqual(records.map(({ action, entity, entity_id, metadata }) => {
+    assert.ok(metadata && typeof metadata === "object" && !Array.isArray(metadata));
+    assert.deepEqual(Object.keys(metadata).sort(), [
+      "actorType", "correlationId", "outcome", "replayed", "resourceId", "resourceType", "severity", "status",
+    ]);
+    const fiscal = metadata as Prisma.InputJsonObject;
+    assert.equal(fiscal.resourceId, entity_id);
+    assert.equal(fiscal.resourceType, entity);
+    return [action, entity_id, fiscal.status, fiscal.replayed];
+  }), [
+    ["fiscal.cte.cancel_pending", uncertain.document.id, "CONFIRMED", false],
+    ["fiscal.cte.cancelled", f.document.id, "CANCELLED", false],
+    ["fiscal.cte.cancelled", f.document.id, "CANCELLED", true],
+  ]);
 });
 
 test("T04B-14 tamanho do motivo", async () => {

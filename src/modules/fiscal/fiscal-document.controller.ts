@@ -73,7 +73,7 @@ export class FiscalDocumentController {
     if ("kind" in result) {
       const { document, cancelPending, replayed } = result;
       await this.audit(request, cancelPending ? "fiscal.cte.cancel_pending" : "fiscal.cte.cancelled", document.id, {
-        status: document.status, replayed,
+        status: result.document.status, replayed: result.replayed, // CTE_CANCEL_AUDIT_ALLOWLIST
       });
       const data = actor.permissions.includes("fiscal_documents:read")
         ? { ...document, cancelPending, replayed }
