@@ -64,6 +64,15 @@ if (!connectionString) {
       assert.equal(preparing.rows[0]?.operational_mode, "PREPARING");
       assert.ok(preparing.rows[0]?.prepared_at instanceof Date);
       assert.equal(preparing.audit, 1);
+      await assert.rejects(h.withTenantRls(h.client, tenantId, (tx) => tx.$executeRaw`
+        UPDATE public.legacy_cutover_states SET prepared_at = NULL
+        WHERE tenant_id = ${tenantId}::uuid AND import_batch_id = ${batchId}::uuid
+      `), /legacy_cutover_states_preparing_chk/);
+      await assert.rejects(h.withTenantRls(h.client, tenantId, (tx) => tx.$executeRaw`
+        UPDATE public.legacy_cutover_states SET policy_version = -1
+        WHERE tenant_id = ${tenantId}::uuid AND import_batch_id = ${batchId}::uuid
+      `), /legacy_cutover_states_policy_version_chk/);
+      assert.deepEqual(await state(), preparing);
       const admission = createPrismaCutoverAdmission(h.client);
       const admitted = await admission.begin(tenantId, "job");
       assert.ok(admitted);
