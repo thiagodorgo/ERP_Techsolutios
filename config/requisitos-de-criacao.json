@@ -1428,6 +1428,9 @@
         "arquivo": "src/modules/legacy-import/rollback-prisma.repository.ts",
         "funcao": "appendRollbackEvent"
       },
+      "tela": null,
+      "teste": null,
+      "falta": null,
       "rotas": [],
       "motivo": "Registra cada ato de reversão na trilha do lote legado existente."
     },
@@ -1439,6 +1442,9 @@
         "arquivo": "src/modules/legacy-import/cutover-state-prisma.repository.ts",
         "funcao": "transition"
       },
+      "tela": null,
+      "teste": null,
+      "falta": null,
       "rotas": [],
       "motivo": "Grava o estado operacional e as evidências do lote existente durante a virada da organização."
     },
@@ -1450,6 +1456,9 @@
         "arquivo": "src/modules/legacy-import/cutover-admission-prisma.ts",
         "funcao": "insert"
       },
+      "tela": null,
+      "teste": null,
+      "falta": null,
       "rotas": [],
       "motivo": "Grava a admissão de trabalho durante a política de virada para permitir a drenagem de escritas."
     },
@@ -1461,6 +1470,9 @@
         "arquivo": "src/modules/branches/branch-receita.ts",
         "funcao": "lookupReceita"
       },
+      "tela": null,
+      "teste": null,
+      "falta": null,
       "rotas": [
         "POST /api/v1/branches/receita-lookup"
       ],
@@ -1474,6 +1486,9 @@
         "arquivo": "src/modules/branches/branch-receita.ts",
         "funcao": "lookupReceita"
       },
+      "tela": null,
+      "teste": null,
+      "falta": null,
       "rotas": [],
       "motivo": "Contabiliza as consultas ao provedor no mês da reserva e mantém o limite mensal."
     },
@@ -1485,6 +1500,9 @@
         "arquivo": "src/modules/impound/legacy-sale-regularization.service.ts",
         "funcao": "request"
       },
+      "tela": null,
+      "teste": null,
+      "falta": null,
       "rotas": [
         "POST /api/v1/impound-processes/:processId/legacy-sale-regularization/request",
         "POST /api/v1/impound-processes/:processId/legacy-sale-regularization/approve"
@@ -1499,6 +1517,9 @@
         "arquivo": "src/modules/release/release.routes.ts",
         "funcao": "createReleaseRouter"
       },
+      "tela": null,
+      "teste": null,
+      "falta": null,
       "rotas": [
         "POST /api/v1/impound-processes/legacy-billed-periods/batch"
       ],
@@ -1512,6 +1533,9 @@
         "arquivo": "src/modules/checklists/checklist.service.ts",
         "funcao": "recordCollectionJustification"
       },
+      "tela": null,
+      "teste": null,
+      "falta": null,
       "rotas": [
         "POST /api/v1/mobile/checklist-runs/:runId/collection-justification"
       ],
