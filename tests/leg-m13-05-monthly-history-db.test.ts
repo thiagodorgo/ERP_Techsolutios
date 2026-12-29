@@ -280,3 +280,29 @@ test("M-MO-10 composição focal: preserva a chave da ficha e uma linha por proc
   assert.equal(rows.filter((row) => matchesPreviousAgreement(row, false)).length, 0);
   assert.equal(rows.filter((row) => matchesPreviousAgreement(row, undefined)).length, 2);
 });
+
+
+test("T-MO-04/05: o marcador legado de saída ausente preserva custódia comprovada no corte", async () => {
+  const window = { from: new Date("2026-11-01T03:00:00Z"), toExclusive: new Date("2026-12-01T03:00:00Z") };
+  const request = { tenantId: "tenant", window, timeZone: zone, allowedYardIds: ["yard"], unitIds: undefined, filters: {} };
+  const source = {
+    source_system: sourceSystem, yard_id: "yard", yard_name: "Pátio", unit_id: null, unit_name: null,
+    vehicle_type_id: null, vehicle_type_name: null, promoted_process_id: null, explicit_marker: null,
+    entry_date: "2026-11-05", entry_time: "16:00", exit_time: null,
+    open_custody: true, source_fields: {},
+  };
+  const tx = { $queryRaw: async () => [
+    { ...source, record_id: "sentinela", source_key: "1", exit_date: "0000-00-00" },
+    { ...source, record_id: "ausente", source_key: "2", exit_date: null },
+    { ...source, record_id: "invalida", source_key: "3", exit_date: "2026-11-31" },
+    { ...source, record_id: "saida", source_key: "4", exit_date: "2026-11-20" },
+    { ...source, record_id: "encerrada", source_key: "5", exit_date: "0000-00-00", open_custody: false },
+    { ...source, record_id: "sentinela-com-hora", source_key: "6", exit_date: "0000-00-00 00:00:00" },
+  ] } as unknown as Prisma.TransactionClient;
+
+  const history = await readMonthlyAuthorityHistory(tx, request, []);
+  const rows = composeMonthlyAuthorityCustody([], history);
+  const stock = rows.filter(({ position }) => position.inYardId !== null).map(({ processId }) => processId);
+  assert.deepEqual(stock, ["sentinela", "ausente", "sentinela-com-hora"]);
+  assert.deepEqual(rows.filter(({ position }) => position.liberado).map(({ processId }) => processId), ["saida"]);
+});
