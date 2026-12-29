@@ -223,9 +223,10 @@ test("G1 · A-10 atendimento fecha a partição conforme o estado", () => {
   const { input, snapshot } = readinessFixture();
   const table = "atendimento";
   const cases = [
-    { label: "histórico ou trabalho preservado", counts: [1, 1, 0, 0, 0], completed: [], open: [] },
+    { label: "preservado sem alvo vivo", counts: [1, 1, 0, 0, 0], completed: [], open: ["partition_invalid"] },
     { label: "espera com aceite", counts: [1, 0, 1, 0, 0], completed: [], open: [] },
-    { label: "preservado mais espera", counts: [2, 1, 1, 0, 0], completed: [], open: [] },
+    { label: "preservado sem alvo vivo mais espera", counts: [2, 1, 1, 0, 0], completed: [], open: ["partition_invalid"] },
+    { label: "alvo vivo mais espera", counts: [2, 1, 1, 0, 1], completed: ["partition_invalid"], open: [] },
     { label: "somente estrutura", counts: [1, 0, 0, 1, 0], completed: ["completed_attendance_without_history"], open: ["partition_invalid"] },
     { label: "preservado mais estrutura", counts: [2, 1, 0, 1, 0], completed: ["completed_attendance_without_history"], open: ["partition_invalid"] },
     { label: "efeito vivo preservado", counts: [1, 1, 0, 0, 1], completed: ["partition_invalid"], open: [] },
