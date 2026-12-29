@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -12,6 +13,7 @@ import 'package:erp_techsolutions_mobile/core/local_db/drift_sync_action_store.d
 import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_attachment_upload.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -24,7 +26,7 @@ class _Schema24 extends GeneratedDatabase {
   @override
   Iterable<TableInfo<Table, dynamic>> get allTables => const [];
 
-  // As duas tabelas vêm da versão anterior à migração para o schema 25.
+  // As tabelas vêm da versão anterior à migração para o schema 25.
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (m) async {
@@ -60,8 +62,41 @@ class _Schema24 extends GeneratedDatabase {
           upload_error_code TEXT
         )
       ''');
+      await m.database.customStatement('''
+        CREATE TABLE checklist_runs (
+          local_id TEXT NOT NULL PRIMARY KEY,
+          server_id TEXT,
+          tenant_id TEXT NOT NULL,
+          checklist_id TEXT NOT NULL,
+          work_order_id TEXT NOT NULL,
+          schema_version TEXT NOT NULL,
+          status TEXT NOT NULL,
+          executed_by_user_id TEXT NOT NULL,
+          started_at INTEGER NOT NULL,
+          completed_at INTEGER,
+          sync_status TEXT NOT NULL,
+          answers_json TEXT NOT NULL DEFAULT '{}',
+          kind TEXT NOT NULL DEFAULT 'collection'
+        )
+      ''');
     },
   );
+}
+
+class _UploadAfterUpgrade implements ChecklistAttachmentUploadApi {
+  final requests = <ChecklistAttachmentUploadRequest>[];
+
+  @override
+  Future<ChecklistAttachmentUploadResponse> upload(
+    ChecklistAttachmentUploadRequest request,
+  ) async {
+    requests.add(request);
+    if (requests.length == 2) throw TimeoutException('sem recibo');
+    return ChecklistAttachmentUploadResponse(
+      attachmentId: 'anexo-servidor',
+      status: requests.length == 1 ? 'pending_review' : 'stored',
+    );
+  }
 }
 
 void main() {
@@ -130,6 +165,16 @@ void main() {
         ''',
           [bytes.length, ref],
         );
+        await old.customStatement(
+          '''
+          INSERT INTO checklist_runs
+            (local_id, server_id, tenant_id, checklist_id, work_order_id,
+             schema_version, status, executed_by_user_id, started_at, sync_status)
+          VALUES ('vistoria-local', 'vistoria-servidor', ?, 'modelo', 'ordem',
+                  '1', 'in_progress', ?, 1, 'synced')
+        ''',
+          [tenant, user],
+        );
         final oldVersion = await old
             .customSelect('PRAGMA user_version')
             .getSingle();
@@ -172,16 +217,49 @@ void main() {
       expect(conflict.lastSafeError, 'revisar vistoria');
       expect(pending.type, ChecklistSyncActionTypes.attachmentAttach);
       expect(conflict.type, ChecklistSyncActionTypes.runComplete);
-      final attachments = await DriftChecklistLocalStore(current)
-          .loadAttachments('vistoria-local', 'foto');
-      final attachment = attachments.single;
+      final checklist = DriftChecklistLocalStore(current);
+      final blobs = FileEvidenceBlobStore(rootPath: temp.path);
+      Future<String?> readRef() async => (await checklist.loadAttachments(
+        'vistoria-local',
+        'foto',
+      )).single.localBlobRef;
+      final attachment = (await checklist.loadAttachments(
+        'vistoria-local',
+        'foto',
+      )).single;
       expect(attachment.localId, pending.payload['local_att_id']);
-      expect(attachment.localBlobRef, ref);
-      expect(
-        await FileEvidenceBlobStore(rootPath: temp.path)
-            .load(attachment.localBlobRef!),
-        bytes,
+      expect(await readRef(), ref);
+      expect(await blobs.load(ref), bytes);
+
+      final api = _UploadAfterUpgrade();
+      final upload = ChecklistAttachmentUploadService(
+        store: checklist,
+        blobStore: blobs,
+        api: api,
       );
+      for (final status in [SyncStatus.pending, SyncStatus.failed]) {
+        final result = await upload.uploadTenant(session.user.tenantId);
+        expect(result.uploaded, isEmpty);
+        expect(result.failed.single.uploadStatus, status);
+        expect(await readRef(), ref);
+        expect(await blobs.load(ref), bytes);
+      }
+      final result = await upload.uploadTenant(session.user.tenantId);
+      expect(result.uploaded.single.serverId, 'anexo-servidor');
+      expect(await readRef(), isNull);
+      expect(await blobs.load(ref), isNull);
+      expect(
+        (await upload.uploadTenant(session.user.tenantId)).uploaded,
+        isEmpty,
+      );
+      expect(api.requests.map((request) => request.runServerId), [
+        'vistoria-servidor',
+        'vistoria-servidor',
+        'vistoria-servidor',
+      ]);
+      for (final request in api.requests) {
+        expect(request.bytes, bytes);
+      }
     },
   );
 }
