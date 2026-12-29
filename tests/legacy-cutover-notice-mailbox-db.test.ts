@@ -27,8 +27,8 @@ test("T-caixa-db: recepção durável, sem consumo congelado e consumo único ap
   const otherTenantId = randomUUID();
   const batchId = randomUUID();
   try {
-    const tenant = await client.tenant.create({ data: { name: `Caixa cutover ${randomUUID()}`, slug: `caixa-cutover-${randomUUID()}` } });
-    const other = await client.tenant.create({ data: { name: `Caixa cutover outra ${randomUUID()}`, slug: `caixa-cutover-outra-${randomUUID()}` } });
+    const tenant = await client.tenant.create({ data: { id: tenantId, name: `Caixa cutover ${randomUUID()}`, slug: `caixa-cutover-${randomUUID()}` } });
+    const other = await client.tenant.create({ data: { id: otherTenantId, name: `Caixa cutover outra ${randomUUID()}`, slug: `caixa-cutover-outra-${randomUUID()}` } });
     assert.equal(tenant.id, tenantId);
     assert.equal(other.id, otherTenantId);
     await withTenantRls(client, tenantId, async (tx) => {

@@ -40,8 +40,8 @@ test("T-04/T-05: a rota da volta antes da abertura é atômica e não cruza orga
   const rollbackId = "rollback_1";
   const now = new Date("2026-12-29T21:00:00Z");
   try {
-    await client.tenant.create({ data: { name: `Volta ${randomUUID()}`, slug: `volta-${randomUUID()}` } });
-    await client.tenant.create({ data: { name: `Volta outra ${randomUUID()}`, slug: `volta-outra-${randomUUID()}` } });
+    await client.tenant.create({ data: { id: tenantId, name: `Volta ${randomUUID()}`, slug: `volta-${randomUUID()}` } });
+    await client.tenant.create({ data: { id: otherTenantId, name: `Volta outra ${randomUUID()}`, slug: `volta-outra-${randomUUID()}` } });
     const scope = { tenantId, importBatchId: batchId, rollbackId };
     await withTenantRls(client, tenantId, async (tx) => {
       await tx.$executeRaw`
