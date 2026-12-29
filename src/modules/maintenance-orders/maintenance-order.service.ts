@@ -46,6 +46,7 @@ import type {
   ListMaintenanceOrdersResult,
   MaintenanceOrder,
   MaintenanceOrderActorContext,
+  MaintenanceStatus,
   UpdateMaintenanceOrderInput,
   WorkshopStatus,
 } from "./maintenance-order.types.js";
@@ -151,14 +152,18 @@ export type MaintenanceOrderReferenceResolvers = {
   ) => Promise<readonly TraccarOdometerSample[]>;
 };
 
+// A unidade lê a situação da ordem sob a mesma trava usada na conclusão.
 export interface MaintenanceItemUnitOfWork {
   run<T>(
     actor: MaintenanceOrderActorContext,
+    orderId: string,
     work: (
       items: MaintenanceOrderItemRepository,
       postExit: (input: MaintenanceStockExitInput) => Promise<void>,
       reverseExit: (id: string) => Promise<void>,
       lockStockItem: (id: string) => Promise<void>,
+      lockedOrderStatus: MaintenanceStatus | undefined,
+      hasActiveStockExit: (id: string) => Promise<boolean>,
     ) => Promise<T>,
   ): Promise<T>;
 }
@@ -340,7 +345,6 @@ export class MaintenanceOrderService {
     };
     assertWorkshopEditable(current);
 
-
     const odometer = parseOptionalOdometer(body.odometer);
     if (odometer !== undefined) {
       await this.assertOdometerMonotonic(actor, current.vehicleId, odometer);
@@ -358,19 +362,27 @@ export class MaintenanceOrderService {
     const nextDueAt = parseOptionalDate(body.next_due_at ?? body.nextDueAt, "nextDueAt");
     const nextDueOdometerProvided = body.next_due_odometer !== undefined || body.nextDueOdometer !== undefined;
     const nextDueOdometer = parseOptionalOdometer(body.next_due_odometer ?? body.nextDueOdometer);
-    const supplierLink = await this.resolveSupplierLink(actor, body);
     const supplierLabel = parseOptionalSupplier(body.supplier);
+    const supplierKey = Object.hasOwn(body, "supplierId") ? "supplierId" : Object.hasOwn(body, "supplier_id") ? "supplier_id" : undefined;
+    const requestedSupplier = supplierKey && body[supplierKey];
+    const requestedSupplierId = typeof requestedSupplier === "string" ? requestedSupplier.trim() || undefined : requestedSupplier ?? undefined;
+    const changesSupplierLink = (order: MaintenanceOrder) => supplierKey !== undefined && requestedSupplierId !== order.supplierId;
+    const supplierLink = current.status === "concluida" && changesSupplierLink(current)
+      ? undefined
+      : await this.resolveSupplierLink(actor, body);
+    const supplier = supplierLabel ?? supplierLink?.name;
+    const orderId = current.id;
 
     const input: UpdateMaintenanceOrderInput = {
       tenantId: actor.tenantId,
-      maintenanceOrderId: parseRequiredUuid(maintenanceOrderId, "maintenanceOrderId"),
+      maintenanceOrderId: orderId,
       type: parseOptionalMaintenanceType(body.type),
       status: nextStatus,
       scheduledFor,
       completedAt,
       cost,
-      supplier: supplierLabel ?? supplierLink?.name ?? undefined,
-      supplierId: supplierLink === undefined ? undefined : (supplierLink?.id ?? null),
+      supplier,
+      supplierId: supplierLink === undefined ? undefined : supplierLink?.id ?? null,
       odometer,
       nextDueAt: nextDueProvided ? nextDueAt : undefined,
       nextDueOdometer: nextDueOdometerProvided ? nextDueOdometer : undefined,
@@ -387,6 +399,11 @@ export class MaintenanceOrderService {
       const locked = await orders.findById(actor.tenantId, input.maintenanceOrderId);
       if (!locked) return undefined;
 
+      if (changesSupplierLink(locked) || (cost !== undefined && cost !== locked.cost) ||
+          (input.supplier !== undefined && input.supplier !== locked.supplier) ||
+          (input.supplierId !== undefined && input.supplierId !== (locked.supplierId ?? null))) {
+        this.assertOrderItemsOpen(locked.status);
+      }
       assertWorkshopEditable(locked);
       if (nextStatus !== undefined && nextStatus !== locked.status) {
         assertMaintenanceStatusTransition(locked.status, nextStatus);
@@ -414,9 +431,12 @@ export class MaintenanceOrderService {
       }
       return saved;
     };
-    const updated = await (this.references.costUnit
-      ? this.references.costUnit.run(actor, input.maintenanceOrderId, save)
-      : save(this.repository, this.itemRepository));
+    const saveOrder = () => this.references.costUnit
+      ? this.references.costUnit.run(actor, orderId, save)
+      : save(this.repository, this.itemRepository);
+    const updated = await (this.references.itemUnit
+      ? saveOrder()
+      : withMemoryMaintenanceOrderLock(actor.tenantId, orderId, saveOrder));
 
     if (!updated) {
       throw new MaintenanceOrderError(404, "MAINTENANCE_ORDER_NOT_FOUND", "not_found", "Maintenance order was not found.");
@@ -466,9 +486,9 @@ export class MaintenanceOrderService {
     const stockItemId = itemType === "stock" ? parseOptionalUuid(body.stock_item_id ?? body.stockItemId, "stockItemId") : undefined;
     const clientActionId = parseOptionalUuid(body.client_action_id ?? body.clientActionId, "client_action_id")?.toLowerCase();
     const fingerprint = clientActionId ? createHash("sha256").update(JSON.stringify([actor.userId, order.id, itemType, description, unitValue, quantity, stockItemId ?? null, notes ?? null])).digest("hex") : undefined;
-    const findReplay = async (): Promise<MaintenanceOrderItem | undefined> => {
+    const findReplay = async (items = this.itemRepository): Promise<MaintenanceOrderItem | undefined> => {
       if (!clientActionId) return undefined;
-      const existing = await this.itemRepository.findByClientAction(actor.tenantId, clientActionId);
+      const existing = await items.findByClientAction(actor.tenantId, clientActionId);
       if (existing && existing.clientActionFingerprint !== fingerprint) {
         throw new MaintenanceOrderError(409, "MAINTENANCE_ORDER_CONFLICT", "client_action_conflict", "Esta ação já foi usada com outros dados.");
       }
@@ -502,21 +522,32 @@ export class MaintenanceOrderService {
         return item;
       };
       if (this.references.itemUnit) {
-        const item = await this.references.itemUnit.run(actor, async (items, postExit, _reverseExit, lockStockItem) => {
+        return await this.references.itemUnit.run(actor, order.id, async (items, postExit, _reverseExit, lockStockItem, lockedOrderStatus) => {
+          if (lockedOrderStatus === "concluida") {
+            const winner = await findReplay(items);
+            if (winner) return { item: winner, replayed: true };
+          }
+          this.assertOrderItemsOpen(lockedOrderStatus);
           // A FK do INSERT pede KEY SHARE. Pegue FOR UPDATE antes para evitar que inclusões se bloqueiem na promoção.
           if (shouldDecrement) await lockStockItem(stockItemId);
-          return create(items, postExit);
+          return { item: await create(items, postExit), replayed: false };
         });
-        return { item, replayed: false };
       }
-      // The in-memory adapter has no transaction, so retain the existing compensation behavior.
-      if (shouldDecrement) await this.postStockExit(actor, { sourceId: itemId, stockItemId, quantity, vehicleId: order.vehicleId });
-      return { item: await create(this.itemRepository, async () => {}), replayed: false };
+      return await withMemoryMaintenanceOrderLock(actor.tenantId, order.id, async () => {
+        const winner = await findReplay();
+        if (winner) return { item: winner, replayed: true };
+        this.assertOrderItemsOpen((await this.getEntity(actor, order.id)).status);
+        try {
+          if (shouldDecrement) {
+            await this.postStockExit(actor, { sourceId: itemId, stockItemId, quantity, vehicleId: order.vehicleId });
+          }
+          return { item: await create(this.itemRepository, async () => {}), replayed: false };
+        } catch (error) {
+          if (shouldDecrement) await this.reverseStockExit(actor, itemId);
+          throw error;
+        }
+      });
     } catch (error) {
-      // Saga com compensação (R1): o EXIT já foi postado mas o insert do item falhou → estorna e re-lança.
-      if (!this.references.itemUnit && shouldDecrement) {
-        await this.reverseStockExit(actor, itemId);
-      }
       if (this.references.itemUnit && error instanceof MaintenanceItemActionTakenError) {
         const winner = await findReplay();
         if (winner) return { item: winner, replayed: true };
@@ -531,32 +562,44 @@ export class MaintenanceOrderService {
     itemId: string,
     body: RawRecord,
   ): Promise<MaintenanceOrderItem> {
-    await this.getEntity(actor, maintenanceOrderId);
+    const order = await this.getEntity(actor, maintenanceOrderId);
     const normalizedItemId = parseRequiredUuid(itemId, "itemId");
-    await this.assertItemBelongsToOrder(actor, maintenanceOrderId, normalizedItemId);
-
-    // Ω4C PR-08b (RN-BAIXA-07) — com uma baixa ATIVA, os campos que a determinam (quantity/stock_item_id/item_type)
-    // ficam TRAVADOS (409 stock_baixa_locked). Excluir o item (removeItem) reverte a baixa e destrava.
     const editsStockField = bodyHasField(body, "quantity", "stock_item_id", "stockItemId", "item_type", "itemType");
-    if (editsStockField && (await this.hasActiveStockExit(actor, normalizedItemId))) {
-      throw stockBaixaLockedError();
-    }
+    const applyUpdate = async (
+      items: MaintenanceOrderItemRepository,
+      hasActiveStockExit: (id: string) => Promise<boolean>,
+    ): Promise<MaintenanceOrderItem> => {
+      await this.assertItemBelongsToOrder(items, actor, order.id, normalizedItemId);
+      // RN-BAIXA-07: os campos que determinam uma baixa ativa ficam travados.
+      if (editsStockField && await hasActiveStockExit(normalizedItemId)) throw stockBaixaLockedError();
 
-    const updated = await this.itemRepository.update({
-      tenantId: actor.tenantId,
-      itemId: normalizedItemId,
-      itemType: parseOptionalItemType(body.item_type ?? body.itemType),
-      description: parseOptionalItemDescription(body.description),
-      unitValue: parseOptionalUnitValue(body.unit_value ?? body.unitValue),
-      quantity: parseOptionalQuantity(body.quantity),
-      notes: body.notes === undefined ? undefined : (parseOptionalItemNotes(body.notes) ?? ""),
-      updatedBy: actor.userId,
+      const updated = await items.update({
+        tenantId: actor.tenantId,
+        itemId: normalizedItemId,
+        itemType: parseOptionalItemType(body.item_type ?? body.itemType),
+        description: parseOptionalItemDescription(body.description),
+        unitValue: parseOptionalUnitValue(body.unit_value ?? body.unitValue),
+        quantity: parseOptionalQuantity(body.quantity),
+        notes: body.notes === undefined ? undefined : (parseOptionalItemNotes(body.notes) ?? ""),
+        updatedBy: actor.userId,
+      });
+
+      if (!updated) {
+        throw itemNotFoundError();
+      }
+      return updated;
+    };
+
+    if (this.references.itemUnit) {
+      return this.references.itemUnit.run(actor, order.id, async (items, _postExit, _reverseExit, _lockStockItem, lockedOrderStatus, hasActiveStockExit) => {
+        this.assertOrderItemsOpen(lockedOrderStatus);
+        return applyUpdate(items, hasActiveStockExit);
+      });
+    }
+    return withMemoryMaintenanceOrderLock(actor.tenantId, order.id, async () => {
+      this.assertOrderItemsOpen((await this.getEntity(actor, order.id)).status);
+      return applyUpdate(this.itemRepository, (id) => this.hasActiveStockExit(actor, id));
     });
-
-    if (!updated) {
-      throw itemNotFoundError();
-    }
-    return updated;
   }
 
   async removeItem(
@@ -564,27 +607,26 @@ export class MaintenanceOrderService {
     maintenanceOrderId: string,
     itemId: string,
   ): Promise<MaintenanceOrderItem> {
-    await this.getEntity(actor, maintenanceOrderId);
+    const order = await this.getEntity(actor, maintenanceOrderId);
     const normalizedItemId = parseRequiredUuid(itemId, "itemId");
-    await this.assertItemBelongsToOrder(actor, maintenanceOrderId, normalizedItemId);
+    const remove = async (items: MaintenanceOrderItemRepository, reverseExit: (id: string) => Promise<void>) => {
+      await this.assertItemBelongsToOrder(items, actor, order.id, normalizedItemId);
+      const deleted = await items.softDelete(actor.tenantId, normalizedItemId);
+      if (!deleted) throw itemNotFoundError();
+      await reverseExit(normalizedItemId);
+      return deleted;
+    };
 
     if (this.references.itemUnit) {
-      return this.references.itemUnit.run(actor, async (items, _postExit, reverseExit) => {
-        const deleted = await items.softDelete(actor.tenantId, normalizedItemId);
-        if (!deleted) throw itemNotFoundError();
-        await reverseExit(normalizedItemId);
-        return deleted;
+      return this.references.itemUnit.run(actor, order.id, async (items, _postExit, reverseExit, _lockStockItem, lockedOrderStatus) => {
+        this.assertOrderItemsOpen(lockedOrderStatus);
+        return remove(items, reverseExit);
       });
     }
-    const deleted = await this.itemRepository.softDelete(actor.tenantId, normalizedItemId);
-    if (!deleted) {
-      throw itemNotFoundError();
-    }
-
-    // Ω4C PR-08b (RN-BAIXA-05) — excluir o item reverte a baixa (estorno compensatório; no-op se não houver EXIT).
-    await this.reverseStockExit(actor, normalizedItemId);
-
-    return deleted;
+    return withMemoryMaintenanceOrderLock(actor.tenantId, order.id, async () => {
+      this.assertOrderItemsOpen((await this.getEntity(actor, order.id)).status);
+      return remove(this.itemRepository, (id) => this.reverseStockExit(actor, id));
+    });
   }
 
   private async postStockExit(actor: MaintenanceOrderActorContext, input: MaintenanceStockExitInput): Promise<void> {
@@ -694,12 +736,27 @@ export class MaintenanceOrderService {
     return order;
   }
 
+  private assertOrderItemsOpen(status: MaintenanceStatus | undefined): void {
+    if (status === undefined) {
+      throw new MaintenanceOrderError(404, "MAINTENANCE_ORDER_NOT_FOUND", "not_found", "Maintenance order was not found.");
+    }
+    if (status === "concluida") {
+      throw new MaintenanceOrderError(
+        409,
+        "MAINTENANCE_ORDER_CONFLICT",
+        "completed_order_locked",
+        "Manutenção concluída: itens, estoque, custo e fornecedor estão fechados.",
+      );
+    }
+  }
+
   private async assertItemBelongsToOrder(
+    items: MaintenanceOrderItemRepository,
     actor: MaintenanceOrderActorContext,
     maintenanceOrderId: string,
     itemId: string,
   ): Promise<MaintenanceOrderItem> {
-    const item = await this.itemRepository.findById(actor.tenantId, itemId);
+    const item = await items.findById(actor.tenantId, itemId);
     if (!item || item.maintenanceOrderId !== maintenanceOrderId) {
       throw itemNotFoundError();
     }
@@ -839,6 +896,24 @@ export function computeTotals(items: readonly MaintenanceOrderItem[]): Maintenan
     total: roundMoney(totalServices + totalProducts),
     itemCount: items.length,
   };
+}
+
+const memoryOrderWrites = new Map<string, Promise<void>>();
+
+async function withMemoryMaintenanceOrderLock<T>(tenantId: string, orderId: string, work: () => Promise<T>): Promise<T> {
+  const key = `${tenantId}:${orderId}`;
+  const previous = memoryOrderWrites.get(key) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const tail = previous.then(() => gate);
+  memoryOrderWrites.set(key, tail);
+  await previous;
+  try {
+    return await work();
+  } finally {
+    release();
+    if (memoryOrderWrites.get(key) === tail) memoryOrderWrites.delete(key);
+  }
 }
 
 const memoryRepository = new InMemoryMaintenanceOrderRepository();

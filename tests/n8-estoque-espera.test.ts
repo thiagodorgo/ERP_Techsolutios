@@ -67,13 +67,19 @@ function harness(afterWork: (attempt: number, advance: (ms: number) => void) => 
             assert.equal(tenantId, actor.tenantId);
             tenantContextSet = true;
           },
-          $queryRaw: async (sql: TemplateStringsArray, tenantId: string, itemId: string) => {
+          $queryRaw: async (sql: TemplateStringsArray, tenantId: string, targetId: string) => {
             assert.ok(tenantContextSet);
-            assert.match(sql.join("?"), /inventory_items.*FOR UPDATE/s);
             assert.equal(tenantId, actor.tenantId);
-            assert.equal(itemId, stockItemId);
+            const text = sql.join("?");
+            if (/maintenance_orders.*FOR NO KEY UPDATE/s.test(text)) {
+              // G2 — a unidade trava a ordem e relê a situação na transação antes de qualquer escrita de item.
+              attempt.steps.push("order");
+              return [{ status: "agendada" }];
+            }
+            assert.match(text, /inventory_items.*FOR UPDATE/s);
+            assert.equal(targetId, stockItemId);
             attempt.steps.push("lock");
-            return [{ id: itemId, tenant_id: tenantId }];
+            return [{ id: targetId, tenant_id: tenantId }];
           },
           tenant: { findUniqueOrThrow: async () => ({ modules: [] }) },
           maintenanceOrderItem: { create },
@@ -105,7 +111,7 @@ function harness(afterWork: (attempt: number, advance: (ms: number) => void) => 
 
 const orderId = randomUUID();
 const writers = {
-  oficina: ({ db, clock }: ReturnType<typeof harness>) => new PrismaMaintenanceItemUnit(db, clock).run(actor, (items) =>
+  oficina: ({ db, clock }: ReturnType<typeof harness>) => new PrismaMaintenanceItemUnit(db, clock).run(actor, orderId, (items) =>
     items.create({
       id: randomUUID(), tenantId: actor.tenantId, maintenanceOrderId: orderId,
       itemType: "stock", description: "Correia", unitValue: 5, quantity: 1,
@@ -201,7 +207,7 @@ test("N8-T4 · oficina trava antes da FK e a mesma ação relê o vencedor após
   assert.equal(replay.item.id, first.item.id);
   assert.deepEqual(h.committed.map(({ id }) => id), [first.item.id]);
   assert.deepEqual(h.attempts.map(({ writes }) => writes), [1, 0]);
-  assert.deepEqual(h.attempts.map(({ steps }) => steps), [["lock", "insert", "lock", "debit"], ["lock", "insert"]]);
+  assert.deepEqual(h.attempts.map(({ steps }) => steps), [["order", "lock", "insert", "lock", "debit"], ["order", "lock", "insert"]]);
   assert.deepEqual(h.movements.map(({ source_id, quantidade_sinalizada }) => [source_id, quantidade_sinalizada]), [[first.item.id, -1]]);
   assert.deepEqual(h.waits, []);
 });

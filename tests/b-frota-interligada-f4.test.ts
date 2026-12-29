@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { once } from "node:events";
 import test from "node:test";
 
+import type { MaintenanceItemUnitOfWork } from "../src/modules/maintenance-orders/maintenance-order.service.js";
 import { grantFleetScreensForRouteTests } from "./helpers/fleet-screen-test-grants.js";
 
 grantFleetScreensForRouteTests();
@@ -187,4 +188,106 @@ test("T-F4-MULTA-G1 — correção do valor ajusta o débito do responsável na 
   assert.equal(untouched.length, 1);
   assert.equal(untouched[0]?.amount, 132.51);
   assert.equal(untouched[0]?.status, "settled");
+});
+
+test("T-F4-OFICINA-G2 — ordem concluída preserva itens, custo, fornecedor e título", async (t) => {
+  const { tenant, vehicle, titles, request } = await fixture(t);
+  const created = await request("/maintenance-orders", "POST", {
+    vehicle_id: vehicle.id, type: "preventiva", supplier: "Oficina de teste", description: "Revisão",
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const path = `/maintenance-orders/${created.body.data.id}`;
+  const serviceBody = {
+    item_type: "service", unit_value: 101.25, quantity: 1, description: "service", client_action_id: randomUUID(),
+  };
+  const service = await request(`${path}/items`, "POST", serviceBody);
+  assert.equal(service.status, 201, JSON.stringify(service.body));
+  const itemPath = `${path}/items/${service.body.data.id}`;
+  assert.equal((await request(`${path}/items`, "POST", {
+    item_type: "stock", unit_value: 12.35, quantity: 1, description: "stock",
+  })).status, 201);
+  assert.equal((await request(path, "PATCH", { status: "em_execucao" })).status, 200);
+  const completion = { status: "concluida", cost: 900, completed_at: "2026-11-08T13:00:00Z" };
+  assert.equal((await request(path, "PATCH", completion)).status, 200);
+
+  const writes = [
+    ["incluir", `${path}/items`, "POST", { item_type: "service", unit_value: 50, quantity: 1, description: "extra" }],
+    ["editar", itemPath, "PATCH", { unit_value: 200, quantity: 2 }],
+    ["excluir", itemPath, "DELETE", undefined],
+    ["trocar fornecedor", path, "PATCH", { supplier: "Outra oficina" }],
+    ["trocar vínculo do fornecedor", path, "PATCH", { supplier_id: randomUUID() }],
+    ["alterar custo", path, "PATCH", { cost: 850 }],
+  ] as const;
+  for (const [name, target, method, body] of writes) {
+    await t.test(name, async () => {
+      const response = await request(target, method, body);
+      assert.equal(response.status, 409, JSON.stringify(response.body));
+      assert.equal(response.body.error.reason, "completed_order_locked");
+    });
+  }
+
+  const replay = await request(`${path}/items`, "POST", serviceBody);
+  assert.equal(replay.status, 200, JSON.stringify(replay.body));
+  assert.equal(replay.body.data.id, service.body.data.id);
+  const detail = (await request(path)).body.data;
+  assert.equal(detail.totals.itemCount, 2);
+  assert.equal(detail.totals.total, 113.60);
+  assert.equal(Number(detail.cost), 900);
+  assert.equal(detail.supplier, "Oficina de teste");
+  const title = await titles.findActiveBySource(tenant.id, "maintenance_order", created.body.data.id, "payable");
+  assert.equal(title?.amount, 101.25);
+  assert.equal(title?.partyName, "Oficina de teste");
+});
+
+// G2 · CA-F4-OFICINA — inclusão concorrente com a conclusão: a porta relê a situação no momento da escrita
+// (no Prisma, SOB TRAVA da ordem na mesma transação); com a conclusão já commitada, o item em curso recusa.
+test("T-F4-OFICINA-G2-CONCORRENTE — inclusão em curso vê a conclusão commitada e recusa 409", async () => {
+  const {
+    MaintenanceOrderService,
+    getMemoryMaintenanceOrderRepositoryForTests,
+    getMemoryMaintenanceOrderItemRepositoryForTests,
+  } = await import("../src/modules/maintenance-orders/maintenance-order.service.js");
+  const { MaintenanceOrderError } = await import("../src/modules/maintenance-orders/maintenance-order.types.js");
+  const orders = getMemoryMaintenanceOrderRepositoryForTests();
+  const items = getMemoryMaintenanceOrderItemRepositoryForTests();
+  const tenantId = randomUUID();
+  const actor = { tenantId, userId: randomUUID(), roles: [] as string[], permissions: [] as string[] };
+  const order = await orders.create({
+    tenantId, vehicleId: randomUUID(), type: "corretiva", status: "em_execucao", description: "Revisão",
+  });
+
+  let release!: () => void;
+  let arrived!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const atGate = new Promise<void>((resolve) => { arrived = resolve; });
+  const unit: MaintenanceItemUnitOfWork = {
+    async run(context, orderId, work) {
+      arrived();
+      await gate; // a conclusão commita enquanto a porta espera a trava
+      const locked = await orders.findById(context.tenantId, orderId);
+      return work(items, async () => {}, async () => {}, async () => {}, locked?.status, async () => false);
+    },
+  };
+  const service = new MaintenanceOrderService(orders, { itemUnit: unit }, items);
+  const pending = service.addItemOrReplay(actor, order.id, {
+    item_type: "service", description: "Item concorrente", unit_value: 50, quantity: 1,
+  });
+
+  const result = assert.rejects(pending, (error: unknown) => {
+    assert.ok(error instanceof MaintenanceOrderError);
+    assert.equal(error.statusCode, 409);
+    assert.equal(error.reason, "completed_order_locked");
+    return true;
+  });
+  await atGate;
+  try {
+    const completed = await service.update(actor, order.id, {
+      status: "concluida", completed_at: "2026-11-08T13:00:00Z", cost: 100,
+    });
+    assert.equal(completed.status, "concluida");
+  } finally {
+    release();
+  }
+  await result;
+  assert.deepEqual(await items.listByOrder(tenantId, order.id), []);
 });

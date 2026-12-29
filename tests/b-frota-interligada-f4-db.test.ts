@@ -208,4 +208,86 @@ if (!databaseUrl) {
       assert.equal(await admin.financialTitle.count({ where: source }), 1);
     }
   });
+
+  test("T-F4-OFICINA-G2-db — concluída fecha as portas de item e a corrida com a conclusão preserva o título", async () => {
+    const { tenantId, vehicle, author } = await seedTenant();
+    const { data: order } = await json(201, call(author, "/maintenance-orders", "POST", {
+      vehicle_id: vehicle.id, type: "preventiva", supplier: "Oficina de teste", description: "Revisão",
+    }));
+    const path = `/maintenance-orders/${order.id}`;
+    const piece = await admin.inventoryItem.create({
+      data: { tenant_id: tenantId, sku: randomUUID(), name: "Correia", unit: "UN", avg_cost: 12.35 },
+    });
+    await admin.stockMovement.create({
+      data: { tenant_id: tenantId, item_id: piece.id, type: "entrada", quantidade_sinalizada: 2, unit_cost: 12.35 },
+    });
+    for (const [item_type, unit_value] of [["service", 101.25], ["product", 27.40], ["stock", 12.35]] as const) {
+      await json(201, call(author, `${path}/items`, "POST", { item_type, unit_value, quantity: 1, description: item_type, stock_item_id: item_type === "stock" ? piece.id : undefined }));
+    }
+    await json(200, call(author, path, "PATCH", { status: "em_execucao" }));
+    await json(200, call(author, path, "PATCH", { status: "concluida", completed_at: "2026-11-08T13:00:00Z", cost: 900 }));
+    const source = { tenant_id: tenantId, source_type: "maintenance_order", source_id: order.id };
+    assert.equal((await admin.financialTitle.findFirstOrThrow({ where: source })).amount.toFixed(2), "128.65");
+    const serviceItem = await admin.maintenanceOrderItem.findFirstOrThrow({
+      where: { tenant_id: tenantId, maintenance_order_id: order.id, item_type: "service", deleted_at: null },
+    });
+
+    const stockItem = await admin.maintenanceOrderItem.findFirstOrThrow({
+      where: { tenant_id: tenantId, maintenance_order_id: order.id, item_type: "stock", deleted_at: null },
+    });
+    const stockMovements = () => admin.stockMovement.findMany({
+      where: { tenant_id: tenantId, item_id: piece.id, source_type: "maintenance_item" },
+    });
+    const exits = await stockMovements();
+    assert.equal(exits.length, 1);
+    assert.equal(exits[0]?.source_id, stockItem.id);
+    assert.equal(exits[0]?.quantidade_sinalizada.toNumber(), -1);
+
+    const writes = [
+      [`${path}/items`, "POST", { item_type: "stock", unit_value: 12.35, quantity: 1, stock_item_id: piece.id, description: "extra" }],
+      [`${path}/items/${serviceItem.id}`, "PATCH", { unit_value: 200, quantity: 2 }],
+      [`${path}/items/${stockItem.id}`, "DELETE", undefined],
+      [path, "PATCH", { supplier: "Outra oficina" }],
+      [path, "PATCH", { cost: 850 }],
+    ] as const;
+    for (const [url, method, body] of writes) {
+      const result = await json(409, call(author, url, method, body));
+      assert.equal(result.error.reason, "completed_order_locked");
+    }
+    assert.deepEqual(await stockMovements(), exits);
+    assert.equal(await admin.maintenanceOrderItem.count({ where: { tenant_id: tenantId, maintenance_order_id: order.id, deleted_at: null } }), 3);
+    assert.equal((await admin.maintenanceOrderItem.findUniqueOrThrow({ where: { id: serviceItem.id } })).unit_value.toFixed(2), "101.25");
+    const preserved = await admin.financialTitle.findFirstOrThrow({ where: source });
+    assert.equal(preserved.amount.toFixed(2), "128.65");
+    assert.equal(preserved.party_name, "Oficina de teste");
+
+    // Corrida inclusão×conclusão: a trava da ordem decide quem vai primeiro; nos DOIS desfechos o título fecha
+    // igual à soma dos itens não-estoque ativos (nunca menor que a ordem — repro do julgador).
+    const { data: race } = await json(201, call(author, "/maintenance-orders", "POST", {
+      vehicle_id: vehicle.id, type: "corretiva", description: "Corrida",
+    }));
+    const racePath = `/maintenance-orders/${race.id}`;
+    await json(201, call(author, `${racePath}/items`, "POST", { item_type: "service", unit_value: 101.25, quantity: 1, description: "base" }));
+    await json(200, call(author, racePath, "PATCH", { status: "em_execucao" }));
+    const [completed, concurrent] = await Promise.all([
+      call(author, racePath, "PATCH", { status: "concluida", completed_at: "2026-11-08T14:00:00Z", cost: 500 }),
+      call(author, `${racePath}/items`, "POST", { item_type: "service", unit_value: 50, quantity: 1, description: "concorrente" }),
+    ]);
+    const completedText = await completed.text();
+    const concurrentText = await concurrent.text();
+    assert.equal(completed.status, 200, completedText);
+    assert.ok(concurrent.status === 201 || concurrent.status === 409, `status inesperado ${concurrent.status}: ${concurrentText}`);
+    if (concurrent.status === 409) assert.equal(JSON.parse(concurrentText).error.reason, "completed_order_locked");
+
+    const raceItems = await admin.maintenanceOrderItem.findMany({
+      where: { tenant_id: tenantId, maintenance_order_id: race.id, deleted_at: null },
+    });
+    const expectedCents = raceItems.filter((item) => item.item_type !== "stock")
+      .reduce((sum, item) => sum + Math.round(item.unit_value.toNumber() * item.quantity.toNumber() * 100), 0);
+    const raceTitle = await admin.financialTitle.findFirstOrThrow({
+      where: { tenant_id: tenantId, source_type: "maintenance_order", source_id: race.id },
+    });
+    assert.equal(Math.round(Number(raceTitle.amount) * 100), expectedCents);
+    assert.equal(raceItems.some((item) => item.description === "concorrente"), concurrent.status === 201);
+  });
 }
