@@ -13,7 +13,7 @@ function migrationSql(rel: string): string {
   return readFileSync(path.join(process.cwd(), rel), "utf8");
 }
 
-const FORBIDDEN_DDL = /\b(DROP|ALTER\s+TABLE[^;]*\s+DROP|TRUNCATE|UPDATE\b|DELETE\b)/i;
+const FORBIDDEN_DDL = /\b(DROP|TRUNCATE|(?<!\bON\s)(?:UPDATE|DELETE))\b/i;
 
 test("T-R12 estático: migração F1 é aditiva, BEGIN/COMMIT, RLS FORCE e índice por nome", () => {
   const sql = migrationSql(F1);
@@ -32,7 +32,7 @@ test("T-R23 estático: migração F2 é aditiva e anulável em branches", () => 
   assert.match(sql, /COMMIT;/);
   assert.doesNotMatch(sql, FORBIDDEN_DDL);
   for (const column of ["receita_status text", "receita_status_date date", "receita_checked_at timestamptz(6)", "receita_lookup_id uuid"]) {
-    assert.match(sql, new RegExp(`ADD COLUMN ${column}`));
+    assert.ok(sql.includes(`ADD COLUMN ${column}`), column);
   }
   assert.match(sql, /ADD CONSTRAINT branches_receita_lookup_fk FOREIGN KEY \(tenant_id,receita_lookup_id\)/i);
 });
