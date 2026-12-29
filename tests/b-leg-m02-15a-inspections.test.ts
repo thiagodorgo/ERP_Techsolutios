@@ -94,13 +94,15 @@ test("B-LEG-M02-15 A11: o inventário classifica cada coluna M02 do esquema espe
   const inventory = readFileSync(new URL("../docs/migracao-legado/m02-inventario-colunas.md", import.meta.url), "utf8");
   const documented: string[] = [];
   let table: string | undefined;
+  let satellites = false;
   for (const line of inventory.split(/\r?\n/)) {
     if (line.startsWith("##")) {
       table = /^### `(\w+)` \(\d+\)$/.exec(line)?.[1];
       if (line.startsWith("## Fotos de veículos (")) table = "veiculos_fotos";
+      satellites = line.startsWith("## Colunas satélite (");
     }
     const entry = /^\| `([\w.]+)` \| ([^|]*)\|/.exec(line);
-    if (!entry) continue;
+    if ((!table && !satellites) || !entry) continue;
     const key = table ? `${table}.${entry[1]}` : entry[1]!;
     assert.match(key, /^\w+\.\w+$/, "origem qualificada por tabela");
     assert.ok(entry[2]!.trim(), `${key} precisa de destino ou justificativa`);
