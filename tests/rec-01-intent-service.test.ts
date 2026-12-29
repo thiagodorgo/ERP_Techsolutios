@@ -239,6 +239,31 @@ test("T-DOM-7 · (a) canal desligado por PADRÃO → 422 channel_disabled; nada 
   assert.equal(repository.outboxForTests().length, 0);
 });
 
+test("T-F4A-11 recusa o pátio alterado após a resolução da conta", async () => {
+  const tenantId = randomUUID();
+  const processId = randomUUID();
+  const resolvedYardId = randomUUID();
+  const actualYardId = randomUUID();
+  const repository = new InMemoryImpoundPaymentRepository({
+    processState: async () => ({ ...IN_RELEASE, yardId: actualYardId }),
+    settleableDue: async () => ({ dueCents: 35_000, overAccruedUnreconciled: false, currency: "BRL" }),
+    findYardAccount: async () => ({ status: "active", isActive: true, currency: "BRL" }),
+  });
+  const resolve = orgPort().resolve;
+  const calls: unknown[][] = [];
+  const connections: PaymentConnectionPort = {
+    resolve: async (...args) => { calls.push(args); return resolve(args[0]); },
+  };
+  const service = new ImpoundPaymentService(repository, connections, OPEN, undefined, ORGANIZATION_SCOPE_READER, {
+    get: async () => ({ yardId: resolvedYardId }),
+  });
+
+  assert.equal(await reasonOf(service.create(actor(tenantId), processId, BODY)), "yard_changed");
+  assert.deepEqual(calls, [[tenantId, resolvedYardId]]);
+  assert.equal(repository.allIntentsForTests().length, 0);
+  assert.equal(repository.outboxForTests().length, 0);
+});
+
 test("T-DOM-8 · (b) cada recusa do resolvedor vira 422 com o motivo, sem gravar nada", async () => {
   for (const refusal of PAYMENT_RESOLVER_REASONS) {
     const repository = fakeRepository(IN_RELEASE);
