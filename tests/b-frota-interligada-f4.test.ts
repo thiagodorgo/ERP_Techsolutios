@@ -459,3 +459,36 @@ test("T-F7-POSTO — conferência mostra a conta que ficou ativa e lança só a 
   assert.equal((await titles.findActiveBySource(tenant.id, "fuel_log", inactive.id, "payable"))?.id, kept.id);
   assert.equal(await titles.findActiveBySource(tenant.id, "fuel_log", withoutDueDate.id, "payable"), undefined);
 });
+
+test("T-F7-POSTO-BAIXA — inventário mostra gasto pago na hora que ainda exige conferência da baixa", async (t) => {
+  const { tenant, vehicle, driver, titles, request } = await fixture(t);
+  const { getMemoryFuelLogRepositoryForTests } = await import("../src/modules/fuel-logs/fuel-log.service.js");
+  const logs = getMemoryFuelLogRepositoryForTests();
+  const common = {
+    tenantId: tenant.id, vehicleId: vehicle.id, operatorId: driver.id, fuelType: "diesel",
+    stationType: "external", liters: 20, odometer: 1000, fueledAt: new Date("2026-11-08T13:00:00Z"),
+    paymentMode: "paid_now", paymentDueDate: "2026-11-08",
+  } as const;
+  const needsReview = await logs.create({ ...common, totalValue: 37.5 });
+  const linked = await logs.create({ ...common, totalValue: 90 });
+  await logs.create({ ...common, totalValue: 51, isActive: false });
+  await titles.create({
+    tenantId: tenant.id, direction: "payable", partyType: "other", partyName: "Posto",
+    amount: 90, currency: "BRL", status: "open", sourceType: "fuel_log", sourceId: linked.id,
+    issueDate: common.fueledAt, dueDate: common.fueledAt, competencia: "2026-11", createdBy: driver.id,
+  });
+
+  const inventory = await request("/fuel-logs/payable-review");
+  assert.equal(inventory.status, 200, JSON.stringify(inventory.body));
+  assert.deepEqual(inventory.body.needsSettlementReview, [{
+    id: needsReview.id, sourceType: "fuel_log", incurredAt: common.fueledAt.toISOString(), amountCents: 3750,
+  }]);
+  assert.deepEqual(inventory.body.items, []);
+
+  const attempted = await request("/fuel-logs/payable-review", "POST", { items: [{
+    id: needsReview.id, sourceType: "fuel_log", amountCents: 3750, incurredAt: common.fueledAt.toISOString(),
+    dueDate: common.fueledAt.toISOString(), partyName: "Posto", description: "Abastecimento da frota",
+  }] });
+  assert.equal(attempted.status, 409, JSON.stringify(attempted.body));
+  assert.equal(await titles.findActiveBySource(tenant.id, "fuel_log", needsReview.id, "payable"), undefined);
+});

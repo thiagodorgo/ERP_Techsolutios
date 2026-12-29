@@ -471,6 +471,7 @@ export class FuelLogService {
       });
       const items = [];
       const needsDueDate = [];
+      const needsSettlementReview = [];
       const inactiveWithPayable = [];
       for (const log of page.items) {
         if (!log.isActive) {
@@ -479,13 +480,19 @@ export class FuelLogService {
           }
           continue;
         }
-        if (!isFuelPayableReviewCandidate(log) || await hasFleetPayableHistory(finance, actor.tenantId, "fuel_log", log.id)) continue;
+        const paidNow = log.stationType === "external" && log.totalValue > 0 && log.paymentMode === "paid_now";
+        if (!paidNow && !isFuelPayableReviewCandidate(log)) continue;
+        if (await hasFleetPayableHistory(finance, actor.tenantId, "fuel_log", log.id)) continue;
+        if (paidNow) {
+          needsSettlementReview.push(fuelReviewSummary(log));
+          continue;
+        }
         const cost = await readFuelReviewCost(finance, log);
         if (cost) items.push(fleetPayableSnapshot(cost));
         else needsDueDate.push(fuelReviewSummary(log));
       }
       const nextOffset = page.offset + page.items.length;
-      return { items, needsDueDate, inactiveWithPayable, nextOffset: nextOffset < page.total ? nextOffset : null };
+      return { items, needsDueDate, needsSettlementReview, inactiveWithPayable, nextOffset: nextOffset < page.total ? nextOffset : null };
     });
   }
 

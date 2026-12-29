@@ -279,6 +279,7 @@ if (!databaseUrl) {
     };
     const fuel = await admin.fuelLog.create({ data });
     const inactive = await admin.fuelLog.create({ data: { ...data, is_active: false } });
+    const paidNow = await admin.fuelLog.create({ data: { ...data, payment_mode: "paid_now", total_value: 37.5, payment_due_date: data.fueled_at } });
     const kept = await admin.financialTitle.create({
       data: {
         tenant_id: tenantId, direction: "payable", party_type: "other", party_name: "Posto",
@@ -291,6 +292,9 @@ if (!databaseUrl) {
     const page = await json(200, call(actor, path));
     assert.deepEqual(page.items.map(({ id }: { id: string }) => id), [fuel.id]);
     assert.deepEqual(page.inactiveWithPayable.map(({ id }: { id: string }) => id), [inactive.id]);
+    assert.deepEqual(page.needsSettlementReview, [{
+      id: paidNow.id, sourceType: "fuel_log", incurredAt: data.fueled_at.toISOString(), amountCents: 3750,
+    }]);
     const first = await json(200, call(actor, path, "POST", { items: page.items }));
     const replay = await json(200, call(actor, path, "POST", { items: page.items }));
     assert.deepEqual(replay.data, first.data);
