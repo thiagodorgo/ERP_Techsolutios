@@ -32,7 +32,7 @@ const paidAt = new Date("2027-02-13T15:00:00Z");
 const now = new Date("2027-02-14T15:00:00Z");
 const permissions = [M03_POWER_PERMISSIONS.requeryPayment, M03_SCREEN_PERMISSIONS.onlinePayment];
 
-async function world() {
+async function world(resourceId: string) {
   const tenantId = randomUUID();
   const userId = randomUUID();
   const impound = getMemoryImpoundRepositoryForTests();
@@ -65,7 +65,6 @@ async function world() {
     async findYardAccount() { return undefined; },
   });
   const connection = { scope: "organization", connectionId: randomUUID() } as const;
-  const resourceId = "pi_patio";
   const intent = await intents.withProcessLock(tenantId, process.id, async scope => {
     const created = await scope.insertIntent({
       tenantId, processId: process.id, amountCents: 1100, currency: "BRL", methods: ["pix"], payerName: "Pagador",
@@ -86,17 +85,19 @@ async function world() {
   return { tenantId, userId, impound, process, otherYard, yard, intents, intent, runner, resourceId };
 }
 
-test("T-09 / T-2 · POST usa a baixa real e o worker reaplica o mesmo evt_ sem novo efeito", async () => {
-  const w = await world();
+async function exerciseRequery(withWebhook: boolean, unrelated = false) {
+  const providerIntentId = "pi_patio";
+  const providerSessionId = withWebhook ? "cs_patio" : undefined;
+  const w = await world(providerSessionId ?? providerIntentId);
   const event = {
     eventId: "evt_captura", kind: "payment_intent.succeeded", occurredAt: paidAt.toISOString(),
     externalReference: "patio:" + w.intent.id, chargeId: w.resourceId,
-    providerIntentId: w.resourceId, providerChargeId: "ch_patio",
+    providerIntentId, providerChargeId: "ch_patio",
   };
   const charge = {
     status: "paid" as const, paidCents: 1100, paidAt: event.occurredAt, raw: {
       id: event.chargeId, externalReference: event.externalReference, providerIntentId: event.providerIntentId,
-      providerChargeId: event.providerChargeId, method: "pix", ledgerReference: "pcl_" + w.intent.id, adjustmentPending: false,
+      providerChargeId: event.providerChargeId, providerSessionId, method: "pix", ledgerReference: "pcl_" + w.intent.id, adjustmentPending: false,
     },
   };
   let lookups = 0;
@@ -108,7 +109,7 @@ test("T-09 / T-2 · POST usa a baixa real e o worker reaplica o mesmo evt_ sem n
       assert.equal(id, event.eventId);
       return proved ? { status: "confirmed", event, charge } : { status: "pending" };
     },
-    async getCharge() { return charge; },
+    async getCharge(resource) { return { ...charge, raw: { ...charge.raw, id: resource } }; },
   } satisfies Pick<PaymentProviderPort, "listPatioEvents" | "observePatioPayment" | "getCharge">;
   const events = new InMemoryWebhookEventRepository();
   const statements = new InMemoryStatementRepository(() => now);
@@ -169,13 +170,25 @@ test("T-09 / T-2 · POST usa a baixa real e o worker reaplica o mesmo evt_ sem n
     assert.equal((await acts()).length, 0);
     assert.equal(await events.find("stripe", event.eventId), undefined);
 
+    if (withWebhook) {
+      await events.insertIfAbsent({
+        provider: "stripe", externalEventId: event.eventId, externalReference: event.externalReference,
+        externalResourceId: unrelated ? "pi_other" : providerIntentId, bodyDigest: "fixture_webhook", signatureOk: true,
+      }, now);
+    }
     proved = true;
+    if (unrelated) {
+      assert.deepEqual(await call(), { status: 200, body: { data: { status: "pending_reconciliation" } } });
+      assert.equal((await acts()).length, 0);
+      assert.equal((await entries()).length, 0);
+      return;
+    }
     assert.deepEqual(await call(), { status: 200, body: { data: { status: "confirmed" } } });
     const after = { acts: await acts(), entries: await entries(), intent: await w.intents.findById(w.tenantId, w.intent.id) };
     assert.equal(after.acts.length, 1);
     assert.equal(after.entries.length, 1);
     assert.equal(after.intent?.appliedCents, 1000);
-    assert.equal((await events.find("stripe", event.eventId))?.provenance, "stripe_api");
+    assert.equal((await events.find("stripe", event.eventId))?.provenance, withWebhook ? "webhook" : "stripe_api");
     assert.equal(await reconcileWebhookEvent({ ...deps, impoundPayments: composePatioSettlement(settlementDeps) },
       { provider: "stripe", externalEventId: event.eventId }), "no_op");
     assert.deepEqual({ acts: await acts(), entries: await entries(), intent: await w.intents.findById(w.tenantId, w.intent.id) }, after);
@@ -184,4 +197,11 @@ test("T-09 / T-2 · POST usa a baixa real e o worker reaplica o mesmo evt_ sem n
     server.close();
     await once(server, "close");
   }
-});
+}
+
+test("T-09 / T-2 · POST usa a baixa real e o worker reaplica o mesmo evt_ sem novo efeito",
+  () => exerciseRequery(false));
+test("T-09 · POST da sessão reaproveita o recibo do webhook já recebido pela intenção Stripe",
+  () => exerciseRequery(true));
+test("T-09 · outra intenção no recibo do mesmo evento impede a baixa",
+  () => exerciseRequery(true, true));

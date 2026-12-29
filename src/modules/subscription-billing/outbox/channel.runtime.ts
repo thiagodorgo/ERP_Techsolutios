@@ -272,10 +272,11 @@ export function composePatioSettlement(deps: PatioSettlementDeps) {
     const methods = intent.methods.filter(method => method === stripe.method ||
       (stripe.method === "card" && (method === "credit_card" || method === "debit_card")));
     if (methods.length !== 1) return;
+    const providerSessionId = notice.externalResourceId.startsWith("cs_") ? notice.externalResourceId : stripe.sessionId;
     return {
       tenantId: notice.tenantId, intentId: intent.id, provider: PATIO_CHARGE_PROVIDER, chargeId: stripe.chargeId,
       providerIntentId: stripe.intentId, reference: `patio:${intent.id}`,
-      ...(notice.externalResourceId.startsWith("cs_") ? { providerSessionId: notice.externalResourceId } : {}),
+      ...(providerSessionId ? { providerSessionId } : {}),
       ledgerReference: stripe.ledgerReference, method: methods[0], account: intent.account,
       grossCents: notice.paidCents, providerAdjustmentPending: stripe.adjustmentPending,
       registeredAt: deps.now?.(), retainOnIngressRetry: true,
