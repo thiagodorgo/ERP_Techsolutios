@@ -149,6 +149,7 @@ class _YardProcessesScreenState extends ConsumerState<YardProcessesScreen> {
       processId: item.processId,
       vehicleLabel: item.plateLabel,
       offline: _offline,
+      canOverrideAmount: session.permissions.contains('charging:create'),
     );
   }
 
