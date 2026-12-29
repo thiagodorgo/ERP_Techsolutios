@@ -68,6 +68,7 @@ const INVOICE_PILHA: Record<string, { sem_resposta?: string; fonte?: string; def
 
 // (a3) Os middlewares de roteador que alcançam o faturamento — verbatim da sonda (Emenda 1 §E1.3 (a3)).
 const INVOICE_MW_DE_ROTEADOR: Record<string, string> = {
+  createLegacyUserReactivationRouter: "src/modules/legacy-import/legacy-user-reactivation.routes.ts",
   tenantContextMiddleware: "src/modules/core-saas/middleware/tenant-context.middleware.ts",
   createPersistentRbacContextMiddleware: "src/modules/core-saas/middleware/persistent-rbac-context.middleware.ts",
 };
@@ -595,7 +596,9 @@ test("[E1] (iv) pisos do extrator (só pegam extrator quebrado)", () => {
   assert.ok(r.sitios >= 80, `sitios=${r.sitios} (piso 80)`);
   assert.ok(r.pilhaAlcanca >= 40, `pilha_alcanca=${r.pilhaAlcanca} (piso 40)`);
   assert.ok(r.roteadores >= 30, `roteadores=${r.roteadores} (piso 30)`);
-  for (const [k, n] of Object.entries(r.mwDeRoteador)) {
+  const { createLegacyUserReactivationRouter: montagensReativacao, ...middlewaresComuns } = r.mwDeRoteador;
+  assert.equal(montagensReativacao, 1, "a pilha contém uma única montagem do roteador de reativação");
+  for (const [k, n] of Object.entries(middlewaresComuns)) {
     assert.ok(n >= 25, `mw_de_roteador ${k}=${n} (piso 25)`);
   }
 });
