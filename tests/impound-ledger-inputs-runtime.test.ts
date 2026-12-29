@@ -46,9 +46,9 @@ test("T-REISSUE-RUNTIME · Pix usa tarifa vigente e compõe os dois livros", asy
   const charge = buildLedgerSnapshot({
     ...result.value, tenantId: "org", intentId: "intent", operation: "charge:pix", createdBy: null,
   });
-  assert.deepEqual([charge.amountCents, charge.providerFeeCents, charge.platformMarginCents], [10_350, 250, 100]);
+  assert.deepEqual([charge.amountCents, charge.providerFeeCents, charge.platformMarginCents], [10_250, 250, 0]);
   assert.deepEqual(charge.parts.map(part => [part.kind, part.amountCents]), [
-    ["YARD", 8_000], ["MANAGER", 2_000], ["PLATFORM_MARGIN", 100],
+    ["YARD", 8_000], ["MANAGER", 2_000],
   ]);
 });
 
@@ -118,19 +118,19 @@ async function compose(input: {
   };
 }
 
-test("T-02B-DIRETA · regra direta leva 60% da base ao pátio, e os dois livros têm as mesmas partes", async () => {
+test("T-02B-DIRETA · regra direta leva 60% da base ao pátio; sem divisão o livro da cobrança não leva a margem", async () => {
   assert.deepEqual(await compose({ direct: { percentage: "60" } }), {
     rule: { id: "rule", profileId: undefined },
     allocations: [["RULE", "direct", 4_800n], ["RESIDUAL", null, 5_200n], ["PLATFORM_MARGIN", null, 100n]],
     holds: [],
-    ledger: [["YARD", 4_800], ["MANAGER", 5_200], ["PLATFORM_MARGIN", 100]],
-    charged: 10_350,
+    ledger: [["YARD", 4_800], ["MANAGER", 5_200]],
+    charged: 10_250,
   });
   const waiting = await compose({ direct: { percentage: "60", recipient: { confirmed: false } } });
   assert.deepEqual([waiting.allocations, waiting.holds, waiting.ledger], [
     [["RESIDUAL", null, 2_000n], ["PLATFORM_MARGIN", null, 100n]],
     [["direct", 8_000n, "PENDING_ACCOUNT"]],
-    [["YARD", 8_000], ["MANAGER", 2_000], ["PLATFORM_MARGIN", 100]],
+    [["YARD", 8_000], ["MANAGER", 2_000]],
   ], "sem conta confirmada, a base inteira fica retida em nome do pátio");
 });
 
@@ -159,11 +159,11 @@ test("T-MARGEM-FONTE · cobrança distingue zero explícito (sem aprovação) de
 test("T-02B-EXTREMOS · pátio 100% e gestora 100% fecham o total sem criar centavo", async () => {
   const all = await compose({ taxRate: 0, direct: { percentage: "100" } });
   assert.deepEqual([all.allocations, all.charged], [
-    [["RULE", "direct", 10_000n], ["RESIDUAL", null, 0n], ["PLATFORM_MARGIN", null, 100n]], 10_350,
+    [["RULE", "direct", 10_000n], ["RESIDUAL", null, 0n], ["PLATFORM_MARGIN", null, 100n]], 10_250,
   ]);
   const none = await compose({ taxRate: 0, direct: { percentage: "0" } });
   assert.deepEqual([none.allocations, none.holds, none.charged], [
-    [["RULE", "direct", 0n], ["RESIDUAL", null, 10_000n], ["PLATFORM_MARGIN", null, 100n]], [], 10_350,
+    [["RULE", "direct", 0n], ["RESIDUAL", null, 10_000n], ["PLATFORM_MARGIN", null, 100n]], [], 10_250,
   ], "0% confirmado é regra, não ausência de regra");
 });
 
@@ -172,8 +172,8 @@ test("T-02B-PERFIL · o perfil divide por recebedor; a parte sem conta fica reti
     rule: { id: "rule", profileId: "profile" },
     allocations: [["RULE", "a", 4_800n], ["RESIDUAL", null, 2_000n], ["PLATFORM_MARGIN", null, 100n]],
     holds: [["b", 3_200n, "PENDING_ACCOUNT"]],
-    ledger: [["YARD", 8_000], ["MANAGER", 2_000], ["PLATFORM_MARGIN", 100]],
-    charged: 10_350,
+    ledger: [["YARD", 8_000], ["MANAGER", 2_000]],
+    charged: 10_250,
   });
   assert.deepEqual(await compose({ shares: [{ id: "a", percentage: "60" }, { id: "b", percentage: "39.999999" }] }),
     { reason: "payout_profile_shares_not_100" }, "perfil que não soma 100% recusa");

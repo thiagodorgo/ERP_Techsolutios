@@ -76,6 +76,7 @@ async function fixture(t: TestContext) {
       serviceDueCents: 10_000, platformMarginPercentage: "2.5",
       yardAmountCents: 8_000, managerAmountCents: 2_000,
       yardRecipientRef: "yard-ref", managerRecipientRef: "manager-ref", platformRecipientRef: "PLATFORM_MARGIN",
+      hasPlatformSplit: true,
       chargeBusinessAt: queuedAt, createdBy: actor.id,
       tariff: {
         id: tariff.id, provider: "stripe", currency: "BRL", paymentMethod: "pix", cardRegion: "not_applicable",

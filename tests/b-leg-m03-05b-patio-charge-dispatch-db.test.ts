@@ -132,7 +132,7 @@ if (!connectionString) {
         createdBy: null,
         createdAt: tariffRow!.created_at,
       };
-      const snapshotFor = (intentId: string, chargeBusinessAt: Date) => buildLedgerSnapshot({
+      const snapshotFor = (intentId: string, chargeBusinessAt: Date, hasPlatformSplit = false) => buildLedgerSnapshot({
         tenantId: tenant.id,
         yardId: yard!.id,
         intentId,
@@ -144,6 +144,7 @@ if (!connectionString) {
         yardRecipientRef: "yard-ref",
         managerRecipientRef: "manager-ref",
         platformRecipientRef: "PLATFORM_MARGIN",
+        ...(hasPlatformSplit ? { hasPlatformSplit: true } : {}),
         tariff,
         chargeBusinessAt,
         createdBy: null,
@@ -228,7 +229,7 @@ if (!connectionString) {
       assert.equal(provider.createCalls.length, 1);
       await handler({}, {} as never);
       assert.equal(provider.createCalls.length, 1);
-      assert.equal(provider.createCalls[0]!.amountCents, 10_350);
+      assert.equal(provider.createCalls[0]!.amountCents, 10_100);
       assert.equal(provider.createCalls[0]!.method, "pix");
       assert.equal(provider.createCalls[0]!.externalReference, snapshot.externalReference);
       assert.equal(provider.createCalls[0]!.idempotencyKey, snapshot.externalReference);
@@ -313,13 +314,15 @@ if (!connectionString) {
       assert.deepEqual(await admin.impoundPaymentIntent.findUniqueOrThrow({ where: replacementWhere }), previous);
       assert.deepEqual(await admin.impoundPaymentLedger.findUniqueOrThrow({ where: ledgerWhere }), previousLedger);
 
-      // Simula uma linha antiga, gravada antes da validação na emissão.
+      // Simula uma linha antiga, gravada antes da validação na emissão: um livro COM margem (divisão) cuja parcela
+      // PLATFORM_MARGIN aponta para um destino externo — precisa ser bloqueado antes do provedor.
+      const legacySplit = snapshotFor(replacement.id, now, true);
       const legacySnapshot = {
-        ...replacementSnapshot,
+        ...legacySplit,
         id: randomUUID(),
         operation: "charge:legacy",
         externalReference: "pcl_" + randomUUID().replaceAll("-", ""),
-        parts: replacementSnapshot.parts.map(part => part.kind === "PLATFORM_MARGIN"
+        parts: legacySplit.parts.map(part => part.kind === "PLATFORM_MARGIN"
           ? { ...part, recipientRef: "acct_external" }
           : part),
       };

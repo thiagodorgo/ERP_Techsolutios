@@ -76,7 +76,7 @@ function context(patch: Partial<PatioChargeContext> = {}): PatioChargeContext {
     intentId: randomUUID(),
     ledgerId: randomUUID(),
     provider: "stripe",
-    amountCents: 10350,
+    amountCents: 10100,
     method: "pix",
     dueDate: "2026-12-28",
     externalReference: "pcl_0123456789abcdef0123456789abcdef",
@@ -110,7 +110,7 @@ test("T-cons-01 dispatch de sucesso: DONE e um createCharge com input exato, sem
   const input = provider.createCalls[0]!;
   // "sem split nativo": o input tem EXATAMENTE estas chaves — nenhum campo Connect/destination/transfer_data.
   assert.deepEqual(Object.keys(input).sort(), [...NO_SPLIT_KEYS].sort());
-  assert.equal(input.amountCents, 10350);
+  assert.equal(input.amountCents, 10100);
   assert.equal(input.externalReference, ctx.externalReference);
   assert.equal(input.reconciliationReference, `patio:${ctx.intentId}`);
   assert.equal(input.idempotencyKey, ctx.externalReference);

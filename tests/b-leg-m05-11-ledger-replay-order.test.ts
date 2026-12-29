@@ -19,6 +19,7 @@ const original = buildLedgerSnapshot({
   yardRecipientRef: "yard:server",
   managerRecipientRef: "manager:server",
   platformRecipientRef: "PLATFORM_MARGIN",
+  hasPlatformSplit: true,
   tariff: {
     id: "00000000-0000-4000-8000-000000000004",
     provider: "stripe",
