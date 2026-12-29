@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 
-import type { PrismaClient } from "@prisma/client";
+import type { EconomicGroupManager, PrismaClient } from "@prisma/client";
 
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { businessDateAtRequest } from "./helpers/business-date.js";
@@ -577,7 +577,7 @@ if (!connectionString) {
           assert.equal(criadoF20.status, 201, JSON.stringify(criadoF20.body));
           const grupoF20 = criadoF20.body.data as { id: string; name: string; memberCount: number };
           assert.equal(grupoF20.name, nomeGrupoF20);
-          const gestorF20 = await admin.economicGroupManager.findFirstOrThrow({
+          const gestorF20: Pick<EconomicGroupManager, "tenant_id" | "origin_tenant_id" | "origin_user_id"> = await admin.economicGroupManager.findFirstOrThrow({
             where: { group_id: grupoF20.id, identity_id: identityF20 },
             select: { tenant_id: true, origin_tenant_id: true, origin_user_id: true },
           });
@@ -1038,6 +1038,7 @@ if (!connectionString) {
         {
           const [
             { runBillingDispatch, runBillingReconcileEvent, runBillingPollPending, runBillingPollSettled },
+            { createPersistedDispatchAuditSink },
             { PrismaOutboxRepository },
             { PrismaWebhookEventRepository },
             { PrismaStatementRefRepository },
@@ -1045,6 +1046,7 @@ if (!connectionString) {
             { StatementSettlementService },
           ] = await Promise.all([
             import("../src/modules/subscription-billing/outbox/channel.jobs.js"),
+            import("../src/modules/subscription-billing/outbox/dispatch-audit.js"),
             import("../src/modules/subscription-billing/outbox/outbox.prisma.js"),
             import("../src/modules/subscription-billing/webhooks/webhook-events.prisma.js"),
             import("../src/modules/subscription-billing/webhooks/statement-refs.prisma.js"),
@@ -1125,6 +1127,7 @@ if (!connectionString) {
             statements: runtimeCanal.repository,
             listTenantIds: async () => orgs,
             invoiceRecovery: runtimeCanal.service,
+            onAudit: createPersistedDispatchAuditSink(appClient, { throttle: new Map() }),
             now: () => agoraCanal,
           };
           const projetarDemonstrativos = async () =>
@@ -1234,7 +1237,12 @@ if (!connectionString) {
           await admin.billingOutbox.deleteMany({ where: { tenant_id: { in: orgs } } });
           await admin.subscriptionStatementCharge.deleteMany({ where: { tenant_id: { in: orgs } } });
           await admin.billingStatementRef.deleteMany({ where: { tenant_id: { in: orgs } } });
-          await admin.auditLog.deleteMany({ where: { tenant_id: { in: orgs }, action: { startsWith: "subscription_" } } });
+          await admin.auditLog.deleteMany({
+            where: {
+              tenant_id: { in: orgs },
+              OR: [{ action: { startsWith: "subscription_" } }, { action: { startsWith: "billing_outbox." } }],
+            },
+          });
           await admin.subscriptionCredit.deleteMany({ where: { tenant_id: { in: orgs } } });
           await admin.subscriptionStatementPayment.deleteMany({ where: { tenant_id: { in: orgs } } });
           await admin.subscriptionStatement.deleteMany({ where: { id: { in: [...st.values()] } } });
