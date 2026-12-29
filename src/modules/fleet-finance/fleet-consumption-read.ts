@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { deriveBusinessDate, parseBusinessDate } from "../../config/business-time.js";
+import { env } from "../../config/env.js";
 import { withTenantRls } from "../../database/rls.js";
 import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
 import { canSeeFinancialRow, UUID_RE } from "../financial-entries/financial-yard-scope.js";
@@ -15,6 +16,9 @@ export async function readFleetConsumption(
   query: Record<string, unknown>,
   authorizedWorkOrderId?: string,
 ) {
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
+    throw new FuelLogError(503, "FUEL_LOG_INVALID", "fleet_consumption_unavailable", "A leitura de consumo requer dados persistidos da Frota.");
+  }
   const { prisma } = await import("../../database/prisma.js");
   const { tenantId, userId } = actor;
   const today = deriveBusinessDate(new Date());
@@ -32,21 +36,33 @@ export async function readFleetConsumption(
       where: { tenant_id: tenantId, is_active: true, fueled_at: period, work_order_id: authorizedWorkOrderId },
       select: { id: true, fueled_at: true, payment_mode: true, station_type: true, total_value: true, vehicle_id: true },
     });
-    const maintenance = authorizedWorkOrderId ? [] : await tx.maintenanceOrder.findMany({
-      where: { tenant_id: tenantId, is_active: true, status: "concluida", completed_at: period },
+    const maintenance = await tx.maintenanceOrder.findMany({
+      where: {
+        tenant_id: tenantId, is_active: true, status: "concluida", completed_at: period,
+        ...(damageIds ? { damage_id: { in: damageIds } } : {}),
+      },
       select: {
-        id: true, completed_at: true, vehicle_id: true, cost: true,
+        id: true, completed_at: true, vehicle_id: true, cost: true, damage_id: true,
         items: { where: { tenant_id: tenantId, is_active: true, deleted_at: null }, select: { item_type: true, unit_value: true, quantity: true } },
       },
     });
+    const approvedReport = { tenant_id: tenantId, status: { in: ["approved_manager", "approved_finance", "scheduled_for_payment", "paid"] } };
     const expenses = await tx.expenseItem.findMany({
       where: {
         tenant_id: tenantId, vehicle_id: { not: null }, spent_at: period,
         ...(damageIds ? { fleet_effect_kind: "damage", fleet_effect_id: { in: damageIds } } : {}),
-        report: { tenant_id: tenantId, status: { in: ["approved_manager", "approved_finance", "scheduled_for_payment", "paid"] } },
+        report: approvedReport,
       },
       select: { id: true, spent_at: true, amount: true, vehicle_id: true, fleet_effect_kind: true, fleet_effect_id: true },
     });
+    const repairedDamageIds = maintenance.flatMap((row) => row.damage_id ? [row.damage_id] : []);
+    const damagesFromExpenses = repairedDamageIds.length === 0 ? [] : await tx.expenseItem.findMany({
+      where: {
+        tenant_id: tenantId, fleet_effect_kind: "damage", fleet_effect_id: { in: repairedDamageIds }, report: approvedReport,
+      },
+      select: { fleet_effect_id: true },
+    });
+    const damageCostsInExpenses = new Set(damagesFromExpenses.map((row) => row.fleet_effect_id));
     const recoveries = period ? await readRecoveries(tx, tenantId, period) : [];
     const titles = authorizedWorkOrderId ? [] : await tx.financialTitle.findMany({
       where: {
@@ -84,7 +100,7 @@ export async function readFleetConsumption(
     }
     for (const row of maintenance) {
       const yardId = yards.get(`maintenance_order/${row.id}`) ?? null;
-      if (row.completed_at === null || !canSeeFinancialRow(scope, yardId)) continue;
+      if (row.completed_at === null || damageCostsInExpenses.has(row.damage_id) || !canSeeFinancialRow(scope, yardId)) continue;
       const totals = { service: 0, product: 0, stock: 0 };
       for (const item of row.items) {
         const type = item.item_type;
@@ -133,7 +149,7 @@ async function readRecoveries(tx: Prisma.TransactionClient, tenantId: string, pe
     select: { source_id: true, yard_id: true },
   });
   const fineYards = new Map(fineTitles.map((title) => [title.source_id, title.yard_id]));
-  const vehicles = new Map([
+  const vehicles = new Map<string, string>([
     ...fines.map(({ id, vehicle_id }) => [`fine/${id}`, vehicle_id] as const),
     ...damages.map(({ id, vehicle_id }) => [`damage/${id}`, vehicle_id] as const),
   ]);

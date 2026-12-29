@@ -79,7 +79,7 @@ export class WorkOrderController {
 
   async fleetCost(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const { workOrder } = await service.getWithLinks(actor, readRouteParam(request.params.workOrderId));
+    const workOrder = await service.getForRead(actor, readRouteParam(request.params.workOrderId));
     const { costCents, unpricedFuelCount } = await readFleetConsumption(actor, {}, workOrder.id);
     return { data: { costCents, unpricedFuelCount } };
   }

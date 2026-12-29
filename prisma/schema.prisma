@@ -2024,6 +2024,7 @@ model MaintenanceOrder {
   id            String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id     String                 @db.Uuid
   vehicle_id    String                 @db.Uuid
+  damage_id     String?                @db.Uuid
   type          String
   status        String                 @default("agendada")
   scheduled_for DateTime?              @db.Timestamptz(6)
@@ -2052,10 +2053,12 @@ model MaintenanceOrder {
   updated_at    DateTime               @default(now()) @updatedAt @db.Timestamptz(6)
   tenant        Tenant                 @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   vehicle       Vehicle                @relation(fields: [tenant_id, vehicle_id], references: [tenant_id, id], onDelete: Restrict)
+  damage        Damage?                @relation(fields: [tenant_id, damage_id, vehicle_id], references: [tenant_id, id, vehicle_id], onDelete: Restrict, map: "maintenance_orders_damage_fkey")
   linked_supplier Supplier?            @relation(fields: [tenant_id, supplier_id], references: [tenant_id, id], onDelete: Restrict, map: "maintenance_orders_tenant_id_supplier_id_fkey")
   items         MaintenanceOrderItem[]
 
   @@unique([tenant_id, id])
+  @@index([tenant_id, damage_id], map: "maintenance_orders_damage_idx")
   @@index([tenant_id, vehicle_id, status])
   @@index([tenant_id, status, scheduled_for])
   @@index([tenant_id, status, next_due_odometer], map: "maintenance_orders_tenant_status_next_due_odometer_idx")
@@ -2207,8 +2210,10 @@ model Damage {
   // FK composta (tenant_id, responsible_operator_profile_id) → operator_profiles(tenant_id, id) RESTRICT.
   responsible_operator            OperatorProfile?   @relation(fields: [tenant_id, responsible_operator_profile_id], references: [tenant_id, id], onDelete: Restrict, map: "damages_responsible_operator_fkey")
   attachments                     DamageAttachment[]
+  repairs                         MaintenanceOrder[]
 
   @@unique([tenant_id, id])
+  @@unique([tenant_id, id, vehicle_id], map: "damages_tenant_id_vehicle_key")
   @@index([tenant_id, status])
   @@index([tenant_id, vehicle_id])
   @@index([tenant_id, work_order_id])

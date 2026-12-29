@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { deriveCompetencia } from "../../config/business-time.js";
 
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { assertFleetSourceTitleAccess, reconcileFleetCostInUnit } from "../fleet-finance/fleet-cost-link.js";
@@ -6,6 +7,8 @@ import {
   confirmReviewedPayable, fleetPayableSnapshot, isFleetPayableReviewPending, parseFleetPayableSelection, requireFleetPayableReview,
 } from "../fleet-finance/fleet-payable-review.js";
 import type { FleetCost } from "../fleet-finance/fleet-cost.types.js";
+import { periodClosedError } from "../financial-titles/financial-title.repository.js";
+import { FinancialTitleError } from "../financial-titles/financial-title.types.js";
 import type { FinancialUowContext } from "../financial-uow/financial-uow.js";
 import type { MaintenanceCostUnit } from "./maintenance-cost-unit.js";
 import { env } from "../../config/env.js";
@@ -290,6 +293,10 @@ export class MaintenanceOrderService {
 
   async create(actor: MaintenanceOrderActorContext, body: RawRecord): Promise<MaintenanceOrder> {
     const vehicleId = parseRequiredUuid(body.vehicle_id ?? body.vehicleId, "vehicleId");
+    const damageId = parseOptionalUuid(body.damage_id ?? body.damageId, "damageId");
+    if (damageId && (!actor.permissions.includes("damages:read") || !actor.permissions.includes("screen:fleet.damages"))) {
+      throw new MaintenanceOrderError(403, "MAINTENANCE_FORBIDDEN", "permission_required", "É necessário acesso aos danos da Frota.");
+    }
     await this.assertVehicleReference(actor, vehicleId);
 
     const odometer = parseOptionalOdometer(body.odometer);
@@ -307,6 +314,7 @@ export class MaintenanceOrderService {
     const created = await this.repository.create({
       tenantId: actor.tenantId,
       vehicleId,
+      damageId,
       type: parseMaintenanceType(body.type),
       status: DEFAULT_MAINTENANCE_STATUS,
       scheduledFor: parseOptionalDate(body.scheduled_for ?? body.scheduledFor, "scheduledFor"),
@@ -482,10 +490,21 @@ export class MaintenanceOrderService {
           (nextStatus !== undefined || input.isActive !== undefined || cost !== undefined ||
            completedAt !== undefined || input.supplier !== undefined || input.supplierId !== undefined)) {
         const lines = await items.listByOrder(actor.tenantId, saved.id);
-        const cost = maintenancePayableCost(saved, lines, locked.status === "concluida");
-        await reconcileFleetCostInUnit(finance, actor, {
-          ...cost, recreateAfterReactivation: !locked.isActive && saved.isActive,
+        const actualCost = maintenancePayableCost(saved, lines, locked.status === "concluida");
+        const existing = await finance.titles.findActiveBySource(actor.tenantId, "maintenance_order", saved.id, "payable");
+        const closesOrder = locked.status !== "concluida" && saved.status === "concluida";
+        const postingCost = existing && locked.completedAt?.getTime() === saved.completedAt?.getTime()
+          ? { ...actualCost, incurredAt: existing.issueDate, dueDate: existing.dueDate }
+          : closesOrder && isReviewableMaintenanceCost(actualCost)
+            ? await maintenancePostingCost(finance, actualCost, new Date())
+            : actualCost;
+        const outcome = await reconcileFleetCostInUnit(finance, actor, {
+          ...postingCost, recreateAfterReactivation: !locked.isActive && saved.isActive,
         }, (title) => assertFleetSourceTitleAccess(title, scope, actor.userId, locked.createdBy));
+        const incurredPeriod = deriveCompetencia(actualCost.incurredAt);
+        if ("title" in outcome && outcome.kind !== "removed" && outcome.title.competencia !== incurredPeriod) {
+          return { ...saved, accountingPosting: { incurredPeriod, postedPeriod: outcome.title.competencia } };
+        }
       }
       return saved;
     };
@@ -971,6 +990,18 @@ function isReviewableMaintenanceCost(cost: FleetCost): boolean {
   return cost.active && cost.eligible && cost.amount > 0;
 }
 
+async function maintenancePostingCost(finance: FinancialUowContext, cost: FleetCost, now: Date): Promise<FleetCost> {
+  const originalPeriod = deriveCompetencia(cost.incurredAt);
+  try {
+    await finance.assertPeriodOpenShared(originalPeriod, periodClosedError);
+    return cost;
+  } catch (error) {
+    if (!(error instanceof FinancialTitleError) || error.reason !== "period_closed" || deriveCompetencia(now) <= originalPeriod) throw error;
+    // A data da manutenção permanece na origem. A obrigação entra na competência corrente se estiver aberta.
+    return { ...cost, incurredAt: now };
+  }
+}
+
 const memoryOrderWrites = new Map<string, Promise<void>>();
 
 async function withMemoryMaintenanceOrderLock<T>(tenantId: string, orderId: string, work: () => Promise<T>): Promise<T> {
@@ -989,7 +1020,10 @@ async function withMemoryMaintenanceOrderLock<T>(tenantId: string, orderId: stri
   }
 }
 
-const memoryRepository = new InMemoryMaintenanceOrderRepository();
+const memoryRepository = new InMemoryMaintenanceOrderRepository(async (tenantId, damageId, vehicleId) => {
+  const { hasActiveMemoryDamageForVehicle } = await import("../damages/damage.service.js");
+  return hasActiveMemoryDamageForVehicle(tenantId, damageId, vehicleId);
+});
 const memoryItemRepository = new InMemoryMaintenanceOrderItemRepository();
 let defaultServicePromise: Promise<MaintenanceOrderService> | undefined;
 
