@@ -355,11 +355,11 @@ export function IntegrationsPage() {
 
   // ── Listas ─────────────────────────────────────────────────────────────────────────────────────────────────────
   const connectionColumns: DenseColumn<ProviderConnection>[] = [
-    { key: "label", header: "Conexão", width: "32%", render: (item) => <strong>{item.label}</strong> },
-    { key: "provider", header: "Provedor", width: "20%", render: (item) => providerLabel(item.provider) },
+    { key: "label", header: "Conexão", width: "28%", render: (item) => <strong>{item.label}</strong> },
+    { key: "provider", header: "Provedor", width: "18%", render: (item) => providerLabel(item.provider) },
     { key: "kind", header: "Tipo", width: "16%", render: (item) => KIND_LABELS[item.kind] },
-    { key: "status", header: "Situação", width: "16%", render: (item) => <Chip tone={CONNECTION_STATUS[item.status].tone}>{CONNECTION_STATUS[item.status].label}</Chip> },
-    { key: "default", header: "Padrão do grupo", width: "16%", render: (item) => (item.isDefault ? <Chip tone="success">Padrão</Chip> : "—") },
+    { key: "status", header: "Situação", width: "22%", render: (item) => <Chip tone={CONNECTION_STATUS[item.status].tone}>{CONNECTION_STATUS[item.status].label}</Chip> },
+    { key: "default", header: "Padrão", width: "16%", render: (item) => (item.isDefault ? <Chip tone="success">Padrão</Chip> : "—") },
   ];
   const connectionsCard = (
     <div className="pat-table" key="conexoes">
@@ -381,7 +381,7 @@ export function IntegrationsPage() {
           expandedKey={expanded}
           renderDetail={(item) => (
             <div className="pat-ab-detail-content">
-              <div className="pat-ab-detail-grid">
+              <div className="pat-ab-detail-grid pat-detalhe-fluido">
                 <div className="pat-ab-detail-col">
                   <DetailProp label="Ambiente">{ENVIRONMENT_LABELS[item.environment]}</DetailProp>
                   <DetailProp label="Integração">{item.adapterAvailable ? "Disponível" : "Ainda não disponível"}</DetailProp>
@@ -454,7 +454,7 @@ export function IntegrationsPage() {
             expandedKey={expanded}
             renderDetail={(item) => (
               <div className="pat-ab-detail-content">
-                <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
+                <div className="pat-ab-detail-grid pat-detalhe-fluido">
                   <div className="pat-ab-detail-col">
                     <DetailProp label="Motivo">{item.reason}</DetailProp>
                     {item.yardIds.length > 0 ? <DetailProp label="Pátios">{item.yardIds.map(yardName).join(", ")}</DetailProp> : null}
@@ -505,7 +505,7 @@ export function IntegrationsPage() {
           expandedKey={expanded}
           renderDetail={(row) => (
             <div className="pat-ab-detail-content">
-              <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
+              <div className="pat-ab-detail-grid pat-detalhe-fluido">
                 <div className="pat-ab-detail-col"><DetailProp label="Usa">{connectionName(row.connectionId)}</DetailProp></div>
                 <div className="pat-ab-detail-col"><DetailProp label="Desde">{dateTime(row.assignedAt)}</DetailProp></div>
               </div>
