@@ -1,0 +1,92 @@
+// B-LEG-M12-11R · d16cnpj — drill das migrações F1 (branch_receita_lookups/monthly_usage) e F2
+// (colunas de situação em branches). T-R12 e T-R23. A parte estática sempre roda (lê o arquivo da
+// migração); a parte de banco roda no job backend-postgres (DATABASE_URL).
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import test from "node:test";
+
+const F1 = "prisma/migrations/20270110150001_add_branch_receita_lookup/migration.sql";
+const F2 = "prisma/migrations/20270110150002_add_branch_receita_status/migration.sql";
+
+function migrationSql(rel: string): string {
+  return readFileSync(path.join(process.cwd(), rel), "utf8");
+}
+
+const FORBIDDEN_DDL = /\b(DROP|ALTER\s+TABLE[^;]*\s+DROP|TRUNCATE|UPDATE\b|DELETE\b)/i;
+
+test("T-R12 estático: migração F1 é aditiva, BEGIN/COMMIT, RLS FORCE e índice por nome", () => {
+  const sql = migrationSql(F1);
+  assert.match(sql, /BEGIN;/);
+  assert.match(sql, /COMMIT;/);
+  assert.doesNotMatch(sql, FORBIDDEN_DDL);
+  assert.match(sql, /ALTER TABLE branch_receita_lookups\s+FORCE ROW LEVEL SECURITY/i);
+  assert.match(sql, /CREATE POLICY branch_receita_tenant ON branch_receita_lookups/i);
+  assert.match(sql, /CREATE INDEX branch_receita_cache ON branch_receita_lookups\(tenant_id,cnpj,created_at DESC\)/i);
+  assert.match(sql, /CREATE TABLE branch_receita_monthly_usage/i);
+});
+
+test("T-R23 estático: migração F2 é aditiva e anulável em branches", () => {
+  const sql = migrationSql(F2);
+  assert.match(sql, /BEGIN;/);
+  assert.match(sql, /COMMIT;/);
+  assert.doesNotMatch(sql, FORBIDDEN_DDL);
+  for (const column of ["receita_status text", "receita_status_date date", "receita_checked_at timestamptz(6)", "receita_lookup_id uuid"]) {
+    assert.match(sql, new RegExp(`ADD COLUMN ${column}`));
+  }
+  assert.match(sql, /ADD CONSTRAINT branches_receita_lookup_fk FOREIGN KEY \(tenant_id,receita_lookup_id\)/i);
+});
+
+test("T-R12/T-R23 banco: tabelas, RLS FORCE, política, FK tenant-first, índice e colunas", { skip: !process.env.DATABASE_URL }, async () => {
+  const { prisma } = await import("../src/database/prisma.js");
+
+  const [lookup] = await prisma.$queryRaw<Array<{ relrowsecurity: boolean; relforcerowsecurity: boolean; relname: string }>>`
+    SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity
+      FROM pg_class c
+     WHERE c.oid = 'public.branch_receita_lookups'::regclass
+  `;
+  assert.ok(lookup, "branch_receita_lookups deve existir");
+  assert.deepEqual({ relrowsecurity: lookup.relrowsecurity, relforcerowsecurity: lookup.relforcerowsecurity }, { relrowsecurity: true, relforcerowsecurity: true });
+
+  const [monthly] = await prisma.$queryRaw<Array<{ relname: string }>>`
+    SELECT c.relname FROM pg_class c WHERE c.oid = 'public.branch_receita_monthly_usage'::regclass
+  `;
+  assert.ok(monthly, "branch_receita_monthly_usage deve existir");
+
+  const policies = await prisma.$queryRaw<Array<{ policyname: string; cmd: string }>>`
+    SELECT policyname, cmd FROM pg_policies
+     WHERE schemaname = 'public' AND tablename = 'branch_receita_lookups'
+  `;
+  const tenantPolicy = policies.find((p) => p.policyname === "branch_receita_tenant");
+  assert.ok(tenantPolicy, "política branch_receita_tenant deve existir");
+  assert.ok(tenantPolicy!.cmd.includes("ALL") || tenantPolicy!.cmd === "*", "política cobre ALL");
+
+  const [fk] = await prisma.$queryRaw<Array<{ confdeltype: string }>>`
+    SELECT confdeltype::text FROM pg_constraint
+     WHERE conname = 'branch_receita_lookups_tenant_id_fkey'
+  `;
+  assert.equal(fk?.confdeltype, "r", "FK tenant-first RESTRICT");
+
+  const [idx] = await prisma.$queryRaw<Array<{ indexdef: string }>>`
+    SELECT indexdef FROM pg_indexes
+     WHERE schemaname = 'public' AND tablename = 'branch_receita_lookups' AND indexname = 'branch_receita_cache'
+  `;
+  assert.ok(idx, "índice branch_receita_cache por nome");
+  assert.match(idx!.indexdef.replace(/\s+/g, " "), /\(tenant_id, cnpj, created_at DESC\)/i);
+
+  const columns = await prisma.$queryRaw<Array<{ column_name: string; is_nullable: string; data_type: string }>>`
+    SELECT column_name, is_nullable, data_type FROM information_schema.columns
+     WHERE table_schema = 'public' AND table_name = 'branches'
+       AND column_name IN ('receita_status','receita_status_date','receita_checked_at','receita_lookup_id')
+  `;
+  const byName = new Map(columns.map((c) => [c.column_name, c]));
+  assert.equal(byName.get("receita_status")?.is_nullable, "YES");
+  assert.equal(byName.get("receita_status_date")?.is_nullable, "YES");
+  assert.equal(byName.get("receita_checked_at")?.is_nullable, "YES");
+  assert.equal(byName.get("receita_lookup_id")?.is_nullable, "YES");
+
+  const [branchFk] = await prisma.$queryRaw<Array<{ conname: string }>>`
+    SELECT conname FROM pg_constraint WHERE conname = 'branches_receita_lookup_fk'
+  `;
+  assert.ok(branchFk, "FK composta branches_receita_lookup_fk deve existir");
+});
