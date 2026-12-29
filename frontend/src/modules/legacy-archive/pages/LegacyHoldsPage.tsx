@@ -3,6 +3,8 @@ import { useCallback, useMemo, useRef, useState } from "react";
 
 import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../components/patterns";
 import { Alert, Button, ErrorState, Modal, Skeleton } from "../../../components/ui";
+import { resolveFrontendRoles } from "../../auth/auth.adapter";
+import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { LegacyArchiveDetail } from "../components/LegacyArchiveDetail";
 import { LegacyHoldsTable, type LegacyHoldDecision } from "../components/LegacyHoldsTable";
@@ -35,7 +37,14 @@ const CARDS = [
 ] as const;
 export function LegacyHoldsPage() {
   const { permissions } = usePermissions();
-  const canResolve = permissions.includes("legacy_import:hold_resolve");
+  const { session } = useAuth();
+  const backendRoles = session?.user.backendRoles;
+  const roles = backendRoles ? resolveFrontendRoles(backendRoles) : session?.user.roles;
+  const canResolveHolds = ["legacy_import:read", "legacy_import:read_holds", "legacy_import:hold_resolve"]
+    .every((permission) => permissions.includes(permission));
+  const canReconcile = permissions.includes("payouts:reconcile") && !roles?.includes("Super Admin");
+  const canResolve = (issue: LegacyImportIssue) =>
+    canResolveHolds && (issue.issueCode !== "M05_E02" || canReconcile);
   const [activeIssueCode, setActiveIssueCode] = useState<string | null>(null);
   const holdsFilter = useMemo<LegacyHoldsFilter>(() => (activeIssueCode ? { issueCode: activeIssueCode } : {}), [activeIssueCode]);
   const { data, loading, refresh, context } = useLegacyHolds(holdsFilter);
@@ -93,7 +102,7 @@ export function LegacyHoldsPage() {
   };
 
   const submit = async () => {
-    if (!action || !note.trim()) return;
+    if (!action || !canResolve(action.issue) || !note.trim()) return;
     setBusy(true);
     setMessage(null);
     try {
@@ -110,6 +119,7 @@ export function LegacyHoldsPage() {
   };
 
   const onDecide = (issue: LegacyImportIssue, decision: LegacyHoldDecision) => {
+    if (!canResolve(issue)) return;
     setAction({ issue, decision });
     setNote("");
     setMessage(null);

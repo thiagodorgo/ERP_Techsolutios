@@ -125,6 +125,9 @@ export class PrismaLegacyImportIssueRepository implements LegacyImportIssueRepos
       // EM-1130: portão financeiro no MESMO tx que decide; o perfil fica travado (FOR SHARE) até o commit.
       await assertLegacyImportIssuePayoutGate(current.issue_code as LegacyImportIssueCode, input.canReconcilePayouts,
         () => hasValidActivePayoutProfileInTransaction(tx, tenantId, current));
+      const testArchiveId = current.issue_code === "M05_E02"
+        ? await requireTestRecipientArchive(tx, current)
+        : undefined;
       const resolvedAt = new Date();
       const changed = await tx.legacyImportIssue.updateMany({
         where: { tenant_id: tenantId, id: issueId, state: current.state, resolved_at: current.resolved_at },
@@ -148,6 +151,10 @@ export class PrismaLegacyImportIssueRepository implements LegacyImportIssueRepos
             issue_code: current.issue_code,
             previous_state: current.state,
             next_state: input.state,
+            ...(testArchiveId && {
+              historical_record_id: testArchiveId,
+              reconciliation_decision: "preserve_test_outside_financial_totals",
+            }),
             ...(review && {
               permission_review: { ...review, source_key_ref: current.source_key_ref, decided_at: resolvedAt.toISOString() },
             }),
@@ -157,6 +164,21 @@ export class PrismaLegacyImportIssueRepository implements LegacyImportIssueRepos
       return tx.legacyImportIssue.findFirstOrThrow({ where: { tenant_id: tenantId, id: issueId } });
     });
   }
+}
+
+async function requireTestRecipientArchive(tx: Prisma.TransactionClient, issue: LegacyImportIssue) {
+  // Uma repetição da carga pode ter preservado o original em um lote anterior.
+  const [archive, ambiguous] = await tx.$queryRaw<{ id: string; record_class: string }[]>`
+    SELECT r.id, r.record_class
+    FROM historical_records r
+    WHERE r.tenant_id = ${issue.tenant_id}::uuid AND r.source_table = ${issue.source_table}
+      AND r.source_table IN ('patio_split', 'pessoas')
+      AND encode(sha256(convert_to(r.source_system || chr(10) || r.source_table || chr(10) || r.source_key, 'UTF8')), 'hex') = ${issue.source_key_ref}
+    LIMIT 2 FOR SHARE`;
+  if (ambiguous || archive?.record_class !== "test") {
+    throw new LegacyImportIssueRepositoryError("test_recipient_archive_proof_required");
+  }
+  return archive.id;
 }
 
 async function findIssueForDecisionInTransaction(

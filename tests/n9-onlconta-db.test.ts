@@ -79,7 +79,7 @@ test("N9-TDB · cobrança nova exige conta apta e saldo retido impede retirada",
             ok: true,
             value: {
               yardId, serviceDueCents, platformMarginPercentage: "0", yardAmountCents, managerAmountCents: serviceDueCents - yardAmountCents,
-              yardRecipientRef: "yard:test", managerRecipientRef: "manager:test", platformRecipientRef: "platform:test",
+              yardRecipientRef: "yard:test", managerRecipientRef: "manager:test", platformRecipientRef: "PLATFORM_MARGIN",
               tariff, chargeBusinessAt: at,
             },
           };

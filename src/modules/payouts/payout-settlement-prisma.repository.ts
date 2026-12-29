@@ -16,7 +16,7 @@ export class PrismaPayoutSettlementRepository implements PayoutCreditStore {
           payment_group_id: true, payment_group_connection_id: true,
         } },
         allocations: { select: {
-          id: true, recipient_id: true, payment_account_ref: true, amount: true, status: true,
+          id: true, kind: true, recipient_id: true, payment_account_ref: true, amount: true, status: true,
         } },
       },
     });
@@ -35,7 +35,7 @@ export class PrismaPayoutSettlementRepository implements PayoutCreditStore {
       currency: intent.currency,
       provider: intent.provider,
       account,
-      allocations: charge.allocations.map(part => ({
+      allocations: charge.allocations.filter(part => part.kind !== "PLATFORM_MARGIN").map(part => ({
         id: part.id, recipientRef: part.recipient_id, accountRef: part.payment_account_ref,
         amountCents: moneyToCents(part.amount.toFixed(2)), status: part.status,
       })),

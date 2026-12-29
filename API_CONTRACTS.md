@@ -2685,7 +2685,7 @@ contratado, a permissão do ato e a permissão `screen:*`; ausência de qualquer
     422 `ONLINE_PAYMENT_UNAVAILABLE` com `reason` na lista fechada `ledger_inputs_unset`, `ledger_yard_unset`,
     `provider_tariff_not_configured`, `provider_tariff_invalid`, `provider_tariff_overflow`,
     `provider_tariff_dimensions_unresolved`, `provider_not_found`, `ledger_amount_mismatch`,
-    `recipient_resolution_failed`, `platform_margin_invalid`, `split_amount_mismatch`, `split_destination_invalid`;
+    `recipient_resolution_failed`, `platform_margin_invalid`, `platform_margin_external_destination`, `split_amount_mismatch`, `split_destination_invalid`;
     409 `ONLINE_PAYMENT_CONFLICT` (`ledger_replay_conflict`); falha de banco → 500 `unknown_error`, sem o texto do
     erro nem nome de tabela no corpo. Sem a porta de entradas configurada, a composição de produção recusa com
     `ledger_inputs_unset`.

@@ -27,6 +27,8 @@ export type LegacyImportSourceApproval = SnapshotIdentity & LegacyImportSourceBi
     readonly sourceOrganizationMap: NonNullable<RunLegacyImportInput["sourceOrganizationMap"]>;
     /** Obrigatório para F6. Aprovações apenas de recorte podem não contemplar M01. */
     readonly m01Projection?: LegacyImportApprovedM01Projection;
+    /** A projeção fiscal usa as linhas de patios do snapshot vinculado a esta aprovação. */
+    readonly m05Projection?: Pick<NonNullable<RunLegacyImportInput["m05Projection"]>, "inventory" | "paidYardSourceKeys">;
   };
 
 export type LegacyImportApprovedSnapshot = LegacyImportYardSnapshot & SnapshotIdentity &

@@ -10,6 +10,7 @@ import {
   LIVE_LINK_STATUSES,
   type ImpoundPaymentIntent,
   type ImpoundPaymentRef,
+  type ImpoundPayoutReservation,
   type NewIntentInput,
   type PatioOutboxLine,
   type ProcessReleaseState,
@@ -48,7 +49,9 @@ export interface IntentWriteScope {
   findByClientAction(tenantId: string, actorId: string, clientActionId: string): Promise<ImpoundPaymentIntent | undefined>;
   insertIntent(input: NewIntentInput): Promise<ImpoundPaymentIntent>;
   insertRef(ref: ImpoundPaymentRef): Promise<void>;
-  enqueue(line: PatioOutboxLine): Promise<void>;
+  enqueue(line: PatioOutboxLine, payout?: ImpoundPayoutReservation): Promise<void>;
+  releasePayoutReservation?(intentId: string, actorId: string, now: Date): Promise<void>;
+  checkReissueConstraints?(): Promise<void>;
   readonly expiry?: ImpoundExpiryWriteScope;
 }
 
@@ -167,6 +170,11 @@ export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepositor
     );
   }
 
+  private readonly payoutReservations = new Map<string, {
+    readonly reservation: ImpoundPayoutReservation;
+    readonly cancellation?: { readonly actorId: string; readonly at: Date; readonly reason: "reissue" };
+  }>();
+
   async withProcessLock<T>(tenantId: string, processId: string, work: (scope: IntentWriteScope) => Promise<T>): Promise<T | undefined> {
     const key = `${tenantId}:${processId}`;
     const previous = this.locks.get(key) ?? Promise.resolve();
@@ -177,6 +185,7 @@ export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepositor
       const runAtomic = async () => {
         const originals = await scope.listByProcess();
         const refs = new Map(originals.map(intent => [intent.id, this.refs.get(intent.id)]));
+        const reservations = new Map(originals.map(intent => [intent.id, this.payoutReservations.get(intent.id)]));
         try {
           return await work(scope);
         } catch (error) {
@@ -186,6 +195,7 @@ export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepositor
             this.intents.delete(intent.id);
             this.refs.delete(intent.id);
             this.outboxExpiry.delete(intent.id);
+            this.payoutReservations.delete(intent.id);
             const index = this.outbox.findIndex(line => line.intentId === intent.id);
             if (index >= 0) this.outbox.splice(index, 1);
           }
@@ -193,6 +203,8 @@ export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepositor
             this.intents.set(intent.id, intent);
             const ref = refs.get(intent.id);
             if (ref) this.refs.set(intent.id, ref);
+            const reservation = reservations.get(intent.id);
+            if (reservation) this.payoutReservations.set(intent.id, reservation);
           }
           throw error;
         }
@@ -261,7 +273,12 @@ export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepositor
     return [...this.outbox];
   }
 
+  payoutReservationsForTests() {
+    return [...this.payoutReservations.entries()];
+  }
+
   reset(): void {
+    this.payoutReservations.clear();
     this.intents.clear();
     this.refs.clear();
     this.outbox.length = 0;
@@ -381,10 +398,19 @@ export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepositor
       insertRef: async (ref) => {
         this.refs.set(ref.intentId, ref);
       },
-      enqueue: async (line) => {
+      enqueue: async (line, payout) => {
+        if (payout) this.payoutReservations.set(line.intentId, { reservation: payout });
         this.outbox.push(line);
         this.outboxExpiry.set(line.intentId, { status: "PENDING" });
       },
+      releasePayoutReservation: async (intentId, actorId, now) => {
+        const intent = await this.findById(tenantId, intentId);
+        const reservation = this.payoutReservations.get(intentId);
+        if (intent?.processId === processId && intent.status === "cancelled" && reservation && !reservation.cancellation) {
+          this.payoutReservations.set(intentId, { ...reservation, cancellation: { actorId, at: now, reason: "reissue" } });
+        }
+      },
+      checkReissueConstraints: async () => {},
       expiry: this.expiryScope(tenantId, processId),
     };
   }

@@ -61,7 +61,7 @@ function issue(over: Partial<LegacyImportIssue> = {}): LegacyImportIssue {
 
 function holdsHtml(expandedId: string | null, canResolve: boolean, issues: readonly LegacyImportIssue[] = [issue()]): string {
   return renderToStaticMarkup(
-    <LegacyHoldsTable issues={issues} expandedId={expandedId} onToggle={() => undefined} canResolve={canResolve} onDecide={() => undefined} />,
+    <LegacyHoldsTable issues={issues} expandedId={expandedId} onToggle={() => undefined} canResolve={() => canResolve} onDecide={() => undefined} />,
   );
 }
 
@@ -219,6 +219,7 @@ const ARCHIVE_RECORD = {
 
 type Call = { readonly method: string; readonly url: string };
 const calls: Call[] = [];
+let extraHolds: readonly WireIssue[] = [];
 let summaryMode: "completo" | "sem-resumo" | "sem-carga" = "completo";
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -234,7 +235,8 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   calls.push({ method: init?.method ?? "GET", url });
   if (url.includes("/legacy-import/issues")) {
     const issueCode = new URL(url, "http://servidor").searchParams.get("issue_code");
-    const rows = issueCode ? ALL_HOLDS.filter((hold) => hold.issueCode === issueCode) : ALL_HOLDS;
+    const holds = [...ALL_HOLDS, ...extraHolds];
+    const rows = issueCode ? holds.filter((hold) => hold.issueCode === issueCode) : holds;
     // O servidor só inclui `summary` para ator de alcance organizacional (service.listWithSummary); sem ele, a chave
     // nem vem na resposta — é o caso "sem-resumo".
     return json(200, summaryMode === "sem-resumo" ? { data: rows } : { data: rows, summary: summaryFor(issueCode) });
@@ -266,11 +268,11 @@ const FULL_PERMISSIONS = ["legacy_import:read", "legacy_import:read_holds", "leg
 
 type Mounted = { readonly container: MiniDomElement; readonly html: () => string; readonly unmount: () => Promise<void> };
 
-async function mountPage(permissions: readonly string[] = FULL_PERMISSIONS): Promise<Mounted> {
+async function mountPage(permissions: readonly string[] = FULL_PERMISSIONS, backendRoles = ["tenant_admin"]): Promise<Mounted> {
   dom.storage.clear();
   dom.intervals.length = 0;
   calls.length = 0;
-  setStoredSessionPermissions({ ...mockSession, user: { ...mockSession.user, roles: [] } }, permissions);
+  setStoredSessionPermissions({ ...mockSession, user: { ...mockSession.user, roles: [], backendRoles } }, permissions);
   dom.win.localStorage.setItem(
     "erp-techsolutions.active-context",
     JSON.stringify({
@@ -317,6 +319,30 @@ async function click(root: MiniDomElement, tag: string, needle: string): Promise
   await settle();
   return target;
 }
+
+test("M05-05 F4: acoes E02 seguem a permissao de conciliacao da sessao", async () => {
+  summaryMode = "completo";
+  extraHolds = [wireIssue({ id: "iss-e02", sourceTable: "patio_split", issueCode: "M05_E02", severity: "info" })];
+  try {
+    const scenarios = [
+      { permissions: FULL_PERMISSIONS, roles: ["tenant_admin"], allowed: false },
+      { permissions: [...FULL_PERMISSIONS, "payouts:reconcile"], roles: ["finance"], allowed: true },
+      { permissions: [...FULL_PERMISSIONS, "payouts:reconcile"], roles: ["platform_admin"], allowed: false },
+    ];
+    for (const { permissions, roles, allowed } of scenarios) {
+      const page = await mountPage(permissions, roles);
+      try {
+        await click(page.container, "tr", "Recebedor de teste");
+        assert.equal(byText(page.container, "button", "Resolver").length, Number(allowed), roles.join(","));
+        assert.equal(byText(page.container, "button", "Aceitar no arquivo").length, Number(allowed), roles.join(","));
+      } finally {
+        await page.unmount();
+      }
+    }
+  } finally {
+    extraHolds = [];
+  }
+});
 
 test("area de espera: contagem por motivo e rotulo de excluido", async () => {
   summaryMode = "completo";

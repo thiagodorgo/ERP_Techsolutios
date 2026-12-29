@@ -55,7 +55,7 @@ test("T-18 intenção Stripe nasce só com boleto", async () => {
         value: {
           yardId, serviceDueCents, platformMarginPercentage: "0",
           yardAmountCents: 800, managerAmountCents: 200,
-          yardRecipientRef: "yard-test", managerRecipientRef: "manager-test", platformRecipientRef: "platform-test",
+          yardRecipientRef: "yard-test", managerRecipientRef: "manager-test", platformRecipientRef: "PLATFORM_MARGIN",
           tariff: {
             id: randomUUID(), provider: "stripe", currency: "BRL", paymentMethod: "boleto", cardRegion: "not_applicable",
             installmentCount: 0, fixedFeeCents: 100, percentageRateMicros: 0, calculationRule: "gross_up_minimum_net_v1",

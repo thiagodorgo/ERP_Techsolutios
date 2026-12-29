@@ -5,6 +5,7 @@ import { PrismaChargeRepository } from "../charging/charge-prisma.repository.js"
 import { ChargeService } from "../charging/charge.service.js";
 import { centsToMoney, moneyToCents } from "../charging/charge.validators.js";
 import type { PartyRoleSnapshot } from "../parties/process-party.types.js";
+import { PrismaPayoutAllocationRepository } from "../payouts/payout-allocation-prisma.repository.js";
 import { PrismaReleaseRepository } from "../release/release-prisma.repository.js";
 import type { TariffResolver } from "../tariffs/tariff-resolution.js";
 import type { HeldPaymentQuery, ImpoundExpiryRepository, ImpoundExpiryWriteScope, ImpoundPaymentRepository, IntentWriteScope, YardPaymentAccount } from "./impound-payment.repository.js";
@@ -287,15 +288,51 @@ export class RlsPrismaImpoundPaymentRepository implements ImpoundPaymentReposito
         insertIntent: (input) => repository.insertIntent(input),
         insertRef: (ref) => repository.insertRef(ref),
         expiry: prismaExpiryScope(tx, tenantId, processId),
+        releasePayoutReservation: async (intentId, actorId, now) => {
+          try {
+            await tx.$executeRaw`
+              UPDATE payout_charges
+              SET status = 'CANCELLED', cancelled_by = ${actorId}::uuid, cancelled_at = ${now},
+                  cancel_reason = 'reissue', updated_at = ${now}
+              WHERE tenant_id = ${tenantId}::uuid AND process_id = ${processId}::uuid
+                AND intent_id = ${intentId}::uuid AND status <> 'CANCELLED'
+            `;
+            await tx.$executeRaw`
+              UPDATE payout_allocations SET status = 'CANCELLED'
+              WHERE tenant_id = ${tenantId}::uuid AND process_id = ${processId}::uuid
+                AND intent_id = ${intentId}::uuid AND status IN ('CALCULATED', 'SENT')
+            `;
+            await tx.$executeRaw`
+              UPDATE payout_holds SET status = 'CANCELLED'
+              WHERE tenant_id = ${tenantId}::uuid AND process_id = ${processId}::uuid
+                AND intent_id = ${intentId}::uuid AND status = 'DUE'
+            `;
+          } catch (error) {
+            throw ledgerWriteError(error);
+          }
+        },
+        checkReissueConstraints: async () => {
+          try {
+            await tx.$executeRaw`SET CONSTRAINTS ALL IMMEDIATE`;
+          } catch (error) {
+            throw ledgerWriteError(error);
+          }
+        },
         // Sem retrato do livro (2 ou 3 meios, PERGUNTA-DONO-05b-1 aberta; ou sem porta de entradas) não há onde gravar a
         // linha: falha FECHADA com a MESMA recusa de antes, e o `tx` desfaz a intenção e a referência. Com retrato (um meio
         // só, 05b-1-R2), o livro, as partes e a linha de `patio_charge_outbox` nascem neste MESMO `tx` (R2.4 item 4).
-        enqueue: async (line) => {
+        enqueue: async (line, payout) => {
           if (line.ledgers.length === 0) {
             throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", "channel_disabled", "Online payment is not enabled.");
           }
           assertRowsBelongToTenant(line.ledgers, tenantId, "impound_payment_ledgers");
           try {
+            if (payout) {
+              if (!locked.yardId) throw new ImpoundPaymentLedgerError(422, "ledger_yard_unset", "The process has no yard.");
+              await new PrismaPayoutAllocationRepository().reservePlan(tx, {
+                ...payout, tenantId, processId, intentId: line.intentId, yardId: locked.yardId,
+              });
+            }
             for (const ledger of line.ledgers) await writeLedgerInTx(tx, ledger);
           } catch (error) {
             throw ledgerWriteError(error);

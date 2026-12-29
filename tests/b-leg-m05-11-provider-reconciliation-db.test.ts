@@ -70,7 +70,7 @@ if (!connectionString) {
     return (await new PrismaImpoundPaymentLedgerRepository(db).createOrReplay(buildLedgerSnapshot({
       tenantId: tenant, yardId: yard, intentId: intent, operation: "charge", serviceDueCents: 10000,
       platformMarginPercentage: "2.5", yardAmountCents: 8000, managerAmountCents: 2000,
-      yardRecipientRef: "yard:server", managerRecipientRef: "manager:server", platformRecipientRef: "platform:server",
+      yardRecipientRef: "yard:server", managerRecipientRef: "manager:server", platformRecipientRef: "PLATFORM_MARGIN",
       tariff, chargeBusinessAt: new Date("2030-01-02T00:00:00.000Z"), createdBy: null,
     }))).snapshot;
   }
