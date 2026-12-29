@@ -38,3 +38,25 @@ for (const [rota, arquivo, cartoes] of TELAS) {
     assert.match(ler("scripts/padrao-cards-medir.mjs"), new RegExp(`"${rota}"`));
   });
 }
+
+test("B-PADRAO-TRAVA-a: a grade canônica tem teto de 280 px a partir de 924 px", () => {
+  const css = ler("frontend/src/styles/app.css");
+  const start = css.indexOf("/* B-PADRAO-TRAVA-a:");
+  assert.notEqual(start, -1, "bloco da grade de indicadores");
+  const end = css.indexOf("\n}", start);
+  assert.ok(end > start, "fim da regra de 924 px");
+  const grade = css.slice(start, end);
+
+  assert.match(grade, /@media \(min-width: 924px\) \{/);
+  assert.match(grade, /--pat-kpi-max:\s*280px;/);
+  assert.match(grade, /--pat-kpi-gap:\s*12px;/);
+  assert.match(grade, /gap:\s*var\(--pat-kpi-gap\);/);
+  assert.ok(grade.includes("max-width: calc(var(--pat-kpi-cols) * var(--pat-kpi-max) + (var(--pat-kpi-cols) - 1) * var(--pat-kpi-gap));"));
+
+  for (const columns of [2, 3, 4, 5, 6]) {
+    const selector = `.pat-kpi-row--${columns} {`;
+    const declarations = `--pat-kpi-cols: ${columns}; grid-template-columns: repeat(${columns}, minmax(0, 1fr));`;
+    assert.ok(grade.includes(`${selector} ${declarations}`), `regra de ${columns} colunas`);
+  }
+  assert.match(grade, /@media \(max-width: 1180px\) \{\s*\.pat-kpi-row--5, \.pat-kpi-row--6 \{ --pat-kpi-cols: 3; grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);/);
+});

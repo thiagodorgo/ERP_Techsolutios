@@ -8126,6 +8126,25 @@ button.opmap-os--atd {
 
 /* Linha de KPIs (4 ou 5 colunas) */
 .pat-kpi-row { display: grid; gap: 12px; margin-bottom: 14px; }
+
+/* B-PADRAO-TRAVA-a: linhas de indicadores de 924 px para cima. */
+@media (min-width: 924px) {
+  .pat-kpi-row {
+    --pat-kpi-max: 280px;
+    --pat-kpi-gap: 12px;
+    gap: var(--pat-kpi-gap);
+    max-width: calc(var(--pat-kpi-cols) * var(--pat-kpi-max) + (var(--pat-kpi-cols) - 1) * var(--pat-kpi-gap));
+  }
+  .pat-kpi-row--2 { --pat-kpi-cols: 2; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pat-kpi-row--3 { --pat-kpi-cols: 3; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .pat-kpi-row--4 { --pat-kpi-cols: 4; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .pat-kpi-row--5 { --pat-kpi-cols: 5; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .pat-kpi-row--6 { --pat-kpi-cols: 6; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+
+  @media (max-width: 1180px) {
+    .pat-kpi-row--5, .pat-kpi-row--6 { --pat-kpi-cols: 3; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+}
 .pat-kpi-row--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .pat-kpi-row--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .pat-kpi-row--5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
@@ -8300,8 +8319,10 @@ a.pat-mini--ocupada:focus-visible { outline: 2px solid var(--tela-info); outline
 
 @media (max-width: 1180px) {
   .pat-analitico, .pat-mesa, .pat-b-detalhe { grid-template-columns: minmax(0, 1fr); }
-  .pat-kpi-row--5 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .pat-board { position: static; }
+}
+@media (width < 924px) {
+  .pat-kpi-row--5 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 /* B-LEG-M01-10 (V6/V7) — KPIs da aparência B de Pátios: os 6 (ou 5) indicadores ficam na mesma linha no desktop e
    empilham pela LARGURA DO CONTÊINER em tela estreita (o mesmo recurso da aparência A: auto-fit com mínimo legível),
@@ -8600,7 +8621,7 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 .financeiro-b__top { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 12px; margin-bottom: 12px; }
 .financeiro-b__months { margin-bottom: 12px; }
 
-.financeiro-c__loading, .financeiro-c > .pat-kpi-row--4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+.financeiro-c__loading, .financeiro-c > .pat-kpi-row--4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; max-width: none; }
 .financeiro-c .pat-kpi { min-width: 0; padding: 12px; }
 .financeiro-c .pat-kpi--clickable { transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease; }
 .financeiro-c .pat-kpi--clickable:hover { border-color: var(--tela-info); transform: translateY(-1px); box-shadow: 0 4px 12px var(--tela-sombra-acao-1); }
