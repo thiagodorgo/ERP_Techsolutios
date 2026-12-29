@@ -107,6 +107,9 @@ export type PeriodTitleRow = {
   readonly direction: string;
   readonly amount: number;
   readonly paidAmount: number;
+  // G1 P-SNAPSHOT-FECHAMENTO-ABATIMENTO-2112: o abatimento quitado não é pago (paidAmount), mas reduz o
+  // saldo em aberto — sumOpen desconta de amount − paidAmount.
+  readonly abatementAmount: number;
   readonly status: string;
 };
 

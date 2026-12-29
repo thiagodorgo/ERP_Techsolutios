@@ -42,7 +42,7 @@ function sumPaid(rows: readonly PeriodTitleRow[]): number {
 // o checksum re-derivável; só o `balance.*` derivado exclui — senão o Dashboard (Ω4-8) superestima o A receber/A pagar.
 function sumOpen(rows: readonly PeriodTitleRow[]): number {
   return roundMoney(
-    rows.filter((row) => row.status !== "cancelled").reduce((total, row) => total + (row.amount - row.paidAmount), 0),
+    rows.filter((row) => row.status !== "cancelled").reduce((total, row) => total + (row.amount - row.paidAmount - row.abatementAmount), 0),
   );
 }
 
