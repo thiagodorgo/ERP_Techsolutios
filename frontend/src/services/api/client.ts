@@ -1,5 +1,5 @@
 import { isMockMode, readFrontendEnv } from "../../config/env";
-import { clearStoredAuthSession, getStoredToken, personalDataRestrictedEvent } from "../../modules/auth/auth.storage";
+import { clearStoredAuthSession, getStoredAuthSession, personalDataRestrictedEvent } from "../../modules/auth/auth.storage";
 import { refreshSession } from "../../modules/auth/auth.service";
 import { screenOrganization } from "./screen-organization";
 import { currentPage, reportScreenRefusal } from "./screen-refusal";
@@ -284,11 +284,11 @@ type RequestOptions = ApiReadOptions & {
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const method = options.method ?? "GET";
   const call = { method, path, page: currentPage(), suppressScreenRefusal: method === "GET" && options.suppressScreenRefusal };
-  const response = await fetchWithAuthRetry(path, options, (forceStoredToken) => ({
+  const response = await fetchWithAuthRetry(path, options, (token) => ({
     method: options.method ?? "GET",
     headers: {
       "Content-Type": "application/json",
-      ...buildAuthHeaders(options, forceStoredToken),
+      ...buildAuthHeaders(options, token),
     },
     body: options.body ? JSON.stringify(options.body) : undefined,
     signal: options.signal,
@@ -309,9 +309,9 @@ export async function apiData<T>(path: string, options: RequestOptions = {}): Pr
 
 export async function apiFormDataRequest<T>(path: string, options: Omit<RequestOptions, "body"> & { body: FormData }): Promise<T> {
   const call = { method: options.method ?? "POST", path, page: currentPage() };
-  const response = await fetchWithAuthRetry(path, options, (forceStoredToken) => ({
+  const response = await fetchWithAuthRetry(path, options, (token) => ({
     method: options.method ?? "POST",
-    headers: buildAuthHeaders(options, forceStoredToken),
+    headers: buildAuthHeaders(options, token),
     body: options.body,
   }));
 
@@ -322,9 +322,9 @@ export async function apiFormDataRequest<T>(path: string, options: Omit<RequestO
 
 export async function apiBlobRequest(path: string, options: RequestOptions & { signal?: AbortSignal } = {}): Promise<{ blob: Blob; fileName?: string; contentType?: string }> {
   const call = { method: options.method ?? "GET", path, page: currentPage() };
-  const response = await fetchWithAuthRetry(path, options, (forceStoredToken) => ({
+  const response = await fetchWithAuthRetry(path, options, (token) => ({
     method: options.method ?? "GET",
-    headers: buildAuthHeaders(options, forceStoredToken),
+    headers: buildAuthHeaders(options, token),
     signal: options.signal,
   }));
 
@@ -340,19 +340,30 @@ export async function apiBlobRequest(path: string, options: RequestOptions & { s
 async function fetchWithAuthRetry(
   path: string,
   options: RequestOptions,
-  buildInit: (forceStoredToken: boolean) => RequestInit,
+  buildInit: (token: string | undefined) => RequestInit,
 ): Promise<Response> {
-  // A organização é a do INÍCIO do pedido. A repetição depois do 401 leva a mesma: se a pessoa trocou nesse meio tempo, a
-  // sessão já é outra e o servidor recusa, em vez de gravar na nova o que foi pedido na tela da anterior.
-  const organization = isMockMode() ? null : (options.tenantId ?? screenOrganization());
-  const send = async (forceStoredToken: boolean) => {
-    const init = buildInit(forceStoredToken);
+  // A repetição só pode usar credenciais da pessoa e da organização que iniciaram o pedido.
+  const initialSession = typeof window === "undefined" ? null : getStoredAuthSession();
+  const initialScreenOrganization = screenOrganization();
+  const organization = isMockMode() ? null : (options.tenantId ?? initialScreenOrganization);
+  const matchesInitialSession = (session: ReturnType<typeof getStoredAuthSession>) =>
+    session?.user.id === initialSession?.user.id &&
+    session?.tenant?.id === initialSession?.tenant?.id &&
+    screenOrganization() === initialScreenOrganization;
+  const sessionChanged = () => new ApiError(
+    409,
+    "A sessão mudou. Nada foi gravado. Saia do sistema e entre de novo.",
+    "ORGANIZATION_CHANGED",
+    OTHER_ORGANIZATION,
+  );
+  const send = async (token: string | undefined) => {
+    const init = buildInit(token);
     if (organization) init.headers = { ...(init.headers as Record<string, string>), "X-Screen-Organization": organization };
     const response = await fetch(`${apiBaseUrl()}${path}`, init);
     if (response.status === 403) options.onForbidden?.();
     return response;
   };
-  const response = await send(false);
+  const response = await send(options.token ?? initialSession?.accessToken);
   options.signal?.throwIfAborted();
 
   if (response.status !== 401 || options.retryOnUnauthorized === false || !shouldAttemptRefresh(path, options)) {
@@ -360,25 +371,34 @@ async function fetchWithAuthRetry(
     return response;
   }
 
+  if (typeof window === "undefined") return response;
+  if (!matchesInitialSession(getStoredAuthSession()) ||
+      (options.token !== undefined && options.token !== initialSession?.accessToken)) {
+    throw sessionChanged();
+  }
+
   try {
     await refreshSession();
   } catch {
     options.signal?.throwIfAborted();
-    // A renovação decide se deve limpar a sessão que iniciou o pedido.
+    // A renovação pode limpar a sessão original ao falhar ou preservar uma que entrou no meio.
+    const currentSession = getStoredAuthSession();
+    if (currentSession && !matchesInitialSession(currentSession)) throw sessionChanged();
     return response;
   }
 
   options.signal?.throwIfAborted();
-  const retryResponse = await send(true);
+  const renewedSession = getStoredAuthSession();
+  if (!renewedSession || !matchesInitialSession(renewedSession)) throw sessionChanged();
+  const retryResponse = await send(renewedSession.accessToken);
   options.signal?.throwIfAborted();
   handleUnauthorized(retryResponse, path);
 
   return retryResponse;
 }
 
-function buildAuthHeaders(options: RequestOptions, forceStoredToken = false): Record<string, string> {
+function buildAuthHeaders(options: RequestOptions, token: string | undefined): Record<string, string> {
   const headers: Record<string, string> = {};
-  const token = forceStoredToken ? getStoredToken() : options.token ?? getStoredToken();
 
   if (token) headers.Authorization = `Bearer ${token}`;
   if (typeof window !== "undefined" && window.location?.pathname) {
