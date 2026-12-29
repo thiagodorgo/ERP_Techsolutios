@@ -223,7 +223,7 @@ test("identidade financeira M04 conserva a chave exata, o tipo de efeito e a ord
 });
 
 
-test("T-21/T-30: uma obrigação cria um título e o mesmo destino volta em outro retrato", async () => {
+test("T-21/T-30/T-62: uma obrigação cria um título e o mesmo destino volta em outro retrato", async () => {
   const { randomUUID } = await import("node:crypto");
   const { createDefaultFinancialUnitOfWork } = await import("../src/modules/financial-uow/financial-uow.js");
   const { applyLegacyM04Finance, buildM04ClaimInput, buildM04MoneyProjection, decideM04AccountCandidate } =
@@ -283,6 +283,19 @@ test("T-21/T-30: uma obrigação cria um título e o mesmo destino volta em outr
   assert.equal(adjustment.kind, "adjusted");
   assert.ok(adjustment.kind === "adjusted");
   assert.equal(adjustment.titleId, created.titleId);
+  const competeWithConfirmedCorrection = {
+    ...corrected, sourceSnapshot: "comprovante-concorrente", actorUserId: randomUUID(),
+  };
+  const competing = await uow.run(tenantId, (ctx) =>
+    applyLegacyM04Finance(ctx, competeWithConfirmedCorrection, created.titleId));
+  assert.deepEqual(competing, { kind: "hold", motive: "predecessor_superado" },
+    "T-62: valor coincidente não confirma um segundo comprovante");
+  const confirmedReplay = await uow.run(tenantId, (ctx) => applyLegacyM04Finance(ctx, {
+    ...corrected, sourceSnapshot: "repeticao-confirmada", actorUserId: randomUUID(),
+    correction: { ...corrected.correction, confirmedChangeId: adjustment.changeId },
+  }, created.titleId));
+  assert.deepEqual(confirmedReplay, { kind: "replayed", titleId: created.titleId },
+    "T-62: comprovante original confirmado pode ser repetido");
   const obsolete = await uow.run(tenantId, (ctx) => applyLegacyM04Finance(ctx, facts, created.titleId));
   assert.deepEqual(obsolete, { kind: "hold", motive: "ajuste_sem_predecessor" });
   const historicalAuthorId = randomUUID();

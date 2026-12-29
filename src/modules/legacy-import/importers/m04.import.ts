@@ -1246,6 +1246,11 @@ export async function applyLegacyM04Finance(
       }
       return { kind: "replayed", titleId: title.id, entryId: entry.id } as const;
     }
+    // O mesmo valor nao confirma um comprovante ainda nao aplicado.
+    if (current === cents && correction && !correction.confirmedChangeId && correction.previousCents !== current) {
+      return { kind: "hold", motive: "predecessor_superado" } as const;
+    }
+
     if (current !== cents) {
       if (paid !== 0n || settlement) return { kind: "hold", motive: "caixa_ja_efetivado" } as const;
       if (!correction) return { kind: "hold", motive: "ajuste_sem_predecessor" } as const;
