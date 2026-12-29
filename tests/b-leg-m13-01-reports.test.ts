@@ -128,6 +128,8 @@ test("T-03/T-10 exportação usa uma única spec, ordem estável e total global 
   repository.financialQueries.length = 0;
   const exported = await new ReportService(repository).requestExport(actor, filters, "csv");
   assert.equal(exported.status, 200);
+  assert.equal(page.items[0]!.partyName, "C. B.");
+  assert.doesNotMatch(exported.file.body.toString("utf8"), /Cliente [abc]/);
   assert.ok(repository.financialQueries.length >= 2);
   assert.ok(repository.financialQueries.every((query) => query.spec === repository.financialQueries[0]!.spec));
 });

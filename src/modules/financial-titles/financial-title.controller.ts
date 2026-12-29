@@ -1,3 +1,4 @@
+import { maskName } from "../parties/party.dto.js";
 import type { Request } from "express";
 
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
@@ -23,7 +24,9 @@ export class FinancialTitleController {
   async list(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const result = await service.list(actor, request.query as Record<string, unknown>);
-    return { body: toFinancialTitleListDto(result) };
+    const body = toFinancialTitleListDto(result);
+    if (actor.permissions.includes("parties:read_personal")) return { body };
+    return { body: { ...body, items: body.items.map((item) => ({ ...item, partyName: maskName(item.partyName) })) } };
   }
 
   async create(request: Request) {
@@ -116,7 +119,9 @@ export class FinancialTitleController {
   async get(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const item = await service.get(actor, readRouteParam(request.params.financialTitleId));
-    return { data: toFinancialTitleDto(item) };
+    const data = toFinancialTitleDto(item);
+    if (actor.permissions.includes("parties:read_personal")) return { data };
+    return { data: { ...data, partyName: maskName(data.partyName), description: "Título" } };
   }
 
   /** B-LEG-M04-02c (§3.8) — histórico do título (leitura; vale também para o título excluído). */

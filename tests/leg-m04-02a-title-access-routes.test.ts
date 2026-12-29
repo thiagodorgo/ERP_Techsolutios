@@ -228,6 +228,16 @@ test("T-A5: a lista de quem só tem um lado traz só aquele lado, nos itens E no
       assert.equal(list.body.pagination.total, side.total);
       assert.deepEqual([...new Set(list.body.items.map((item: { direction: string }) => item.direction))], [side.direction]);
 
+      const first = list.body.items[0];
+      const initials = side.direction === "receivable" ? "C. 0." : "F. 0.";
+      assert.equal(first.partyName, initials);
+      const path = `/api/v1/financial-titles/${first.id}`;
+      const detail = await requestJson(baseUrl, path, { headers });
+      assert.equal(detail.body.data.partyName, initials);
+      const personal = permissionHeaders(tenantA, "tenant_admin", [...side.keys, "parties:read_personal"]);
+      const full = await requestJson(baseUrl, path, { headers: personal });
+      assert.equal(full.body.data.partyName, side.direction === "receivable" ? "Cliente 02a" : "Fornecedor 02a");
+
       const filtered = await requestJson(baseUrl, `/api/v1/financial-titles?direction=${side.direction}`, { headers });
       assert.equal(filtered.status, 200);
       assert.equal(filtered.body.pagination.total, side.total);
