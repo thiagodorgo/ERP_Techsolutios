@@ -283,17 +283,20 @@ class EvidenceSyncReplayService {
     required EvidenceSyncBatchApi api,
     this.maxRetry = 5,
     EvidenceSyncEntityUpdater? entityUpdater,
+    Future<Set<String>> Function(String tenantId)? pendingReceiptIds,
     bool Function() Function()? beginSession,
     Future<void> Function(SyncAction, SyncAction)? restorePending,
   }) : _queue = queue,
        _api = api,
        _entityUpdater = entityUpdater,
+       _pendingReceiptIds = pendingReceiptIds,
        _beginSession = beginSession,
        _restorePending = restorePending;
 
   final SyncQueueRepository _queue;
   final EvidenceSyncBatchApi _api;
   final EvidenceSyncEntityUpdater? _entityUpdater;
+  final Future<Set<String>> Function(String tenantId)? _pendingReceiptIds;
   final bool Function() Function()? _beginSession;
   final Future<void> Function(SyncAction, SyncAction)? _restorePending;
   final _activeTenants = <String>{};
@@ -340,6 +343,8 @@ class EvidenceSyncReplayService {
   Future<void> _recoverReceipts(String tenantId, bool Function() alive) async {
     final update = _entityUpdater;
     if (update == null) return;
+    final pendingIds = await _pendingReceiptIds?.call(tenantId);
+    if (!alive() || pendingIds?.isEmpty == true) return;
     final queue = _queue;
     final actions = queue is UserScopedSyncQueueRepository
         ? await queue.ownedActionsForTenant(tenantId)
@@ -353,6 +358,12 @@ class EvidenceSyncReplayService {
       }
       final id = action.payload['evidence_id'];
       if (id is! String || id.trim().isEmpty) continue;
+      final localId =
+          action.payload['local_evidence_id'] ?? action.clientActionId;
+      if (pendingIds != null &&
+          (localId is! String || !pendingIds.contains(localId.trim()))) {
+        continue;
+      }
       await update(
         action,
         EvidenceSyncItemResult(

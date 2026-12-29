@@ -467,6 +467,7 @@ final evidenceSyncReplayServiceProvider = Provider<EvidenceSyncReplayService>((
       (actions) => ref.read(evidenceSyncBatchApiProvider).sendBatch(actions),
     ),
     entityUpdater: buildEvidenceSyncEntityUpdater(store),
+    pendingReceiptIds: store.pendingEvidenceReceiptIds,
     beginSession: () => _beginQueueSession(ref),
     restorePending: (marked, pending) =>
         restoreInterruptedReplay(recoveryQueue, marked, pending),

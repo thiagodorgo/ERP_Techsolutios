@@ -599,13 +599,25 @@ class _HeldEvidenceApi implements EvidenceSyncBatchApi {
   }
 }
 
+class _CountingEvidenceStore extends DriftWorkOrderLocalStore {
+  _CountingEvidenceStore(super.db);
+
+  int lookups = 0;
+
+  @override
+  Future<WorkOrderEvidence?> findEvidence(String localId) {
+    lookups++;
+    return super.findEvidence(localId);
+  }
+}
+
 void _sessionReplayTests() {
   group('T-AV-1 evidências com sessão viva', () {
     late ProviderContainer container;
     late _SessionAuth auth;
     late _ObservedQueue queue;
     late _HeldEvidenceApi api;
-    late DriftWorkOrderLocalStore store;
+    late _CountingEvidenceStore store;
     late InMemoryEvidenceBlobStore blobs;
     late List<SyncAction> actions;
     late Map<String, String> blobRefs;
@@ -649,7 +661,7 @@ void _sessionReplayTests() {
     setUp(() async {
       final db = AppDatabase.openInMemory();
       addTearDown(db.close);
-      store = DriftWorkOrderLocalStore(db);
+      store = _CountingEvidenceStore(db);
       auth = _SessionAuth();
       queue = _ObservedQueue();
       api = _HeldEvidenceApi();
@@ -736,6 +748,61 @@ void _sessionReplayTests() {
         expect((await queue.actionsForTenant(_tenant)).last, conflict);
         await service.replayTenant(_tenant);
         expect(remote.sendCount, 1);
+      },
+    );
+
+    test(
+      'G1 reinício com recibo persistido e fila sem pendências envia a foto',
+      () async {
+        final persisted = InMemorySyncActionStore([
+          for (final action in actions)
+            action.copyWith(
+              status: SyncStatus.synced,
+              payload: {
+                ...action.payload,
+                'evidence_id': 'server-${action.clientActionId}',
+              },
+            ),
+        ]);
+        final restarted = PersistentSyncQueueRepository(persisted);
+        final service = EvidenceSyncReplayService(
+          queue: restarted,
+          api: api,
+          entityUpdater: buildEvidenceSyncEntityUpdater(store),
+          pendingReceiptIds: store.pendingEvidenceReceiptIds,
+        );
+        await service.replayTenant(_tenant);
+        expect(api.sent, isEmpty);
+        for (final id in ids) {
+          final photo = (await store.findEvidence(id))!;
+          expect(photo.serverId, 'server-$id');
+          expect(photo.syncStatus, SyncStatus.synced);
+          expect(await blobs.load(blobRefs[id]!), bytes);
+        }
+        final upload = _PhotoUploadApi()..status = 'stored';
+        await EvidenceBinaryUploadService(
+          store: store,
+          blobStore: blobs,
+          api: upload,
+          canUpload: (item) async =>
+              photoUploadBlockReason(
+                item,
+                await restarted.actionsForTenant(_tenant),
+                'evidence-owner',
+              ) ==
+              null,
+        ).uploadTenant(_tenant);
+        expect(
+          upload.uploaded,
+          unorderedEquals(['server-photo-1', 'server-photo-2']),
+        );
+        for (final id in ids) {
+          expect(await blobs.load(blobRefs[id]!), isNull);
+        }
+        store.lookups = 0;
+        await service.replayTenant(_tenant);
+        expect(store.lookups, 0);
+        expect(api.sent, isEmpty);
       },
     );
 

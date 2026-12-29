@@ -217,6 +217,22 @@ class DriftWorkOrderLocalStore implements WorkOrderLocalStore {
     return rows.map(_evidenceFromRow).toList();
   }
 
+  Future<Set<String>> pendingEvidenceReceiptIds(String tenantId) async {
+    final rows = await _db
+        .customSelect(
+          'SELECT local_id FROM work_order_evidence '
+          'WHERE tenant_id = ? AND server_id IS NULL '
+          'AND sync_status = ? AND upload_status = ?',
+          variables: [
+            Variable<String>(tenantId),
+            Variable<String>(SyncStatus.pending.name),
+            Variable<String>(SyncStatus.pending.name),
+          ],
+        )
+        .get();
+    return {for (final row in rows) row.read<String>('local_id')};
+  }
+
   @override
   Future<WorkOrderEvidence?> findEvidence(String localId) async {
     final rows = await _db
