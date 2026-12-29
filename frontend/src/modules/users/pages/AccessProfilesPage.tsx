@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 
 import { DenseExpandableRow } from "../../../components/dense-list/DenseExpandableRow";
 import { KpiStatCard, PageHeader, StatusPill } from "../../../components/patterns";
+import { Select } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
@@ -695,7 +696,7 @@ export function AccessProfilesView({ model }: { readonly model: AccessProfilesVi
             </div>
           ) : null}
 
-          <div style={{ display: "flex", gap: "var(--space-12)", flexWrap: "wrap", alignItems: "center", margin: "0 0 var(--space-12)" }}>
+          <div style={{ display: "flex", gap: "var(--space-12)", flexWrap: "wrap", alignItems: "flex-end", margin: "0 0 var(--space-12)" }}>
             <div className="pat-os-tabs" role="tablist" aria-label="Visão">
               {VIEW_LABELS.map(([key, label]) => (
                 <button key={key} type="button" role="tab" aria-selected={model.view === key} className={`pat-os-tab${model.view === key ? " pat-os-tab--active" : ""}`} onClick={() => model.onView(key)}>
@@ -704,13 +705,13 @@ export function AccessProfilesView({ model }: { readonly model: AccessProfilesVi
               ))}
             </div>
             {model.view === "painel" ? (
-              <div className="pat-os-tabs" role="tablist" aria-label="Tipo de perfil">
+              <Select label="Tipo de perfil" value={model.tab} onChange={(event) => model.onTab(event.target.value as ProfilesTab)}>
                 {(Object.keys(TAB_LABELS) as ProfilesTab[]).map((key) => (
-                  <button key={key} type="button" role="tab" aria-selected={model.tab === key} className={`pat-os-tab${model.tab === key ? " pat-os-tab--active" : ""}`} onClick={() => model.onTab(key)}>
+                  <option key={key} value={key}>
                     {`${TAB_LABELS[key]} ${roles.filter((role) => KIND_TAB[key].includes(role.kind)).length}`}
-                  </button>
+                  </option>
                 ))}
-              </div>
+              </Select>
             ) : null}
           </div>
 
