@@ -252,7 +252,7 @@ async function rerunSettleExpectsNoPending(
   );
 }
 // ── (i) libera só com TUDO cumprido → RELEASED + RELEASE na cadeia + vaga liberada ────────────────────────────
-test("T-M02-14-04: liberação preserva os portões próprios sem exigir vistoria de recepção", async () => {
+test("T-M02-14-04 / T-M03-10-13: entrada, guia, quitação, recibo e liberação preservam os portões próprios", async () => {
   const tenantId = await reset();
   const ctx = await makeActiveProcess(tenantId, {
     t0: new Date(Date.now() - 3_600_000),
@@ -276,10 +276,23 @@ test("T-M02-14-04: liberação preserva os portões próprios sem exigir vistori
   assert.ok(frozen?.frozenAt, "frozen_at set no salto A");
 
   await release.setRequirement(who, ctx.processId, { code: "MANUAL_RELEASE_CHECK", satisfied: true });
+  await release.approve(who, ctx.processId, { authority_reference: "OFICIO-2026-0042", ...(await attachReleaseDocument(who, ctx.processId)) });
+
+  const before = await charge.getStatement(who, ctx.processId);
+  assert.equal(before.balance, "150.00");
+  assert.equal(before.paidTotal, "0.00");
+  await expectReason(release.consume(who, ctx.processId), "release_debts_unsettled");
+  assert.equal((await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, ctx.processId))?.status, frozen?.status);
+
   const settle = await quitFull(charge, tenantId, ctx.processId, who);
   assert.equal(settle.receipt.settledCount, 1);
   assert.equal(settle.receipt.settledTotal, "150.00");
-  await release.approve(who, ctx.processId, { authority_reference: "OFICIO-2026-0042", ...(await attachReleaseDocument(who, ctx.processId)) });
+  const after = await charge.getStatement(who, ctx.processId);
+  assert.equal(after.balance, "0.00");
+  assert.equal(after.paidTotal, before.balance);
+  const receipt = await charge.getSettlementReceipt(who, ctx.processId, settle.receipt.settlementId);
+  assert.deepEqual(receipt.chargeIds, before.lines.map((line) => line.id));
+  assert.equal(receipt.amount, after.paidTotal);
 
   const consumed = await release.consume(who, ctx.processId);
   assert.equal(consumed.release.status, "COMPLETED");

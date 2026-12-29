@@ -22,6 +22,7 @@ export type DossieSections = {
   readonly documents: ReactNode;
   readonly checklist: ReactNode;
   readonly fsm: ReactNode;
+  readonly entryComposition?: ReactNode;
   readonly debts: ReactNode;
   readonly release: ReactNode;
   readonly auction: ReactNode;
@@ -220,6 +221,7 @@ export function ProcessoDossieViewA({ process, header, banners, sections, releas
       {sections.documents}
       {sections.checklist}
       {sections.fsm}
+      {sections.entryComposition}
       {sections.debts}
       <ReleaseChecksCard release={release} failed={releaseFailed} status={process.status} />
       {sections.release}
