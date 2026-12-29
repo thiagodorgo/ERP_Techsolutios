@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../checklists/ui/signature_pad.dart';
-import 'campo_kit.dart';
+import '../../../shared/ui/campo_kit.dart';
 
 /// Equipamento do cliente atendido pelo prestador.
 ///

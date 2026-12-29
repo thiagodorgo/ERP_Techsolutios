@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../../../shared/theme/ps_cores.dart';
+
 import '../domain/campo_os.dart';
-import 'campo_kit.dart';
+import '../../../shared/ui/campo_kit.dart';
 
 /// Topo da OS: código, prioridade, serviço, cliente e solicitante.
 class CampoTopoOs extends StatelessWidget {
@@ -14,7 +16,7 @@ class CampoTopoOs extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = Theme.of(context).colorScheme;
+    final c = context.psCores;
     final t = Theme.of(context).textTheme;
     final s =
         selo ??
@@ -42,12 +44,12 @@ class CampoTopoOs extends StatelessWidget {
         const SizedBox(height: 6),
         Row(
           children: [
-            Icon(Icons.build_outlined, size: 16, color: c.onSurfaceVariant),
+            Icon(Icons.build_outlined, size: 16, color: c.textoMudo),
             const SizedBox(width: 6),
             Expanded(
               child: Text(
                 os.servico,
-                style: t.bodyMedium?.copyWith(color: c.onSurfaceVariant),
+                style: t.bodyMedium?.copyWith(color: c.textoMudo),
               ),
             ),
           ],
@@ -57,10 +59,7 @@ class CampoTopoOs extends StatelessWidget {
           os.cliente,
           style: t.titleMedium?.copyWith(fontWeight: FontWeight.w700),
         ),
-        Text(
-          os.solicitante,
-          style: t.bodySmall?.copyWith(color: c.onSurfaceVariant),
-        ),
+        Text(os.solicitante, style: t.bodySmall?.copyWith(color: c.textoMudo)),
       ],
     );
   }
@@ -88,7 +87,7 @@ class CampoCartaoGps extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = Theme.of(context).colorScheme;
+    final c = context.psCores;
     return CampoCartao(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -110,7 +109,7 @@ class CampoCartaoGps extends StatelessWidget {
               'O GPS do aparelho abre com o endereço. Ao chegar, volte ao app e toque em Cheguei no local.',
               style: Theme.of(
                 context,
-              ).textTheme.bodySmall?.copyWith(color: c.onSurfaceVariant),
+              ).textTheme.bodySmall?.copyWith(color: c.textoMudo),
             ),
         ],
       ),

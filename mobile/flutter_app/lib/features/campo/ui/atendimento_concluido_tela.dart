@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import 'campo_kit.dart';
+import '../../../shared/ui/campo_kit.dart';
 
 /// Quem concluiu: guincho (com veículo) ou prestador (com equipamento).
 enum TipoAtendimento { guincho, prestador }

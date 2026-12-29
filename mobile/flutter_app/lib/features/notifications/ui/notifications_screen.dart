@@ -10,7 +10,7 @@ import '../../../shared/theme/ps_medidas.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/mobile_kit.dart';
 import '../../../shared/ui/ps_componentes.dart';
-import '../../campo/ui/campo_kit.dart';
+import '../../../shared/ui/campo_kit.dart';
 import '../../work_orders/data/work_order_repository.dart';
 import '../domain/app_notice.dart';
 import '../state/notices_controller.dart';

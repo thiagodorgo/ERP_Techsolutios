@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../../../shared/theme/ps_cores.dart';
+
 import '../../checklists/ui/signature_pad.dart';
-import 'campo_kit.dart';
+import '../../../shared/ui/campo_kit.dart';
 
 /// Momento do registro da evidência.
 enum MomentoEvidencia { antes, durante, depois }
@@ -108,7 +110,7 @@ class RegistroEvidenciaTela extends StatelessWidget {
     VoidCallback? onTap,
   ) {
     final t = Theme.of(context).textTheme;
-    final c = Theme.of(context).colorScheme;
+    final c = context.psCores;
     final ok = campoTom(context, CampoTom.sucesso);
     final feita = hora != null;
     return Expanded(
@@ -124,10 +126,10 @@ class RegistroEvidenciaTela extends StatelessWidget {
           child: Container(
             height: 96,
             decoration: BoxDecoration(
-              color: feita ? ok.fundo : c.surfaceContainerLow,
+              color: feita ? ok.fundo : c.superficie,
               borderRadius: BorderRadius.circular(12),
               border: Border.all(
-                color: feita ? ok.frente : c.outline,
+                color: feita ? ok.frente : c.textoMudo,
                 width: feita ? 2 : 1,
               ),
             ),
@@ -136,13 +138,13 @@ class RegistroEvidenciaTela extends StatelessWidget {
               children: [
                 Icon(
                   Icons.photo_camera_outlined,
-                  color: feita ? ok.frente : c.onSurfaceVariant,
+                  color: feita ? ok.frente : c.textoMudo,
                 ),
                 const SizedBox(height: 4),
                 Text(
                   feita ? '$rotulo · $hora' : '$rotulo · obrigatório',
                   style: t.labelMedium?.copyWith(
-                    color: feita ? ok.frente : c.onSurfaceVariant,
+                    color: feita ? ok.frente : c.textoMudo,
                   ),
                 ),
               ],
@@ -429,7 +431,7 @@ class _AssinaturaPaisagemTelaState extends State<AssinaturaPaisagemTela> {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    final c = Theme.of(context).colorScheme;
+    final c = context.psCores;
     final semAcesso = widget.situacao == CampoSituacao.semAcesso;
 
     final Widget area;
@@ -438,7 +440,7 @@ class _AssinaturaPaisagemTelaState extends State<AssinaturaPaisagemTela> {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.lock_outline, color: c.onSurfaceVariant),
+            Icon(Icons.lock_outline, color: c.textoMudo),
             const SizedBox(width: 8),
             Flexible(
               child: Text(
@@ -488,16 +490,14 @@ class _AssinaturaPaisagemTelaState extends State<AssinaturaPaisagemTela> {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.draw_outlined, color: c.onSurfaceVariant),
+                      Icon(Icons.draw_outlined, color: c.textoMudo),
                       const SizedBox(width: 6),
                       // Letra grande: a instrução quebra em vez de transbordar.
                       Flexible(
                         child: Text(
                           'Assine no quadro',
                           textAlign: TextAlign.center,
-                          style: t.titleMedium?.copyWith(
-                            color: c.onSurfaceVariant,
-                          ),
+                          style: t.titleMedium?.copyWith(color: c.textoMudo),
                         ),
                       ),
                     ],
@@ -554,9 +554,9 @@ class _AssinaturaPaisagemTelaState extends State<AssinaturaPaisagemTela> {
               Expanded(
                 child: Container(
                   decoration: BoxDecoration(
-                    color: c.surfaceContainerLowest,
+                    color: c.superficie,
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: c.outline),
+                    border: Border.all(color: c.textoMudo),
                   ),
                   clipBehavior: Clip.antiAlias,
                   child: area,

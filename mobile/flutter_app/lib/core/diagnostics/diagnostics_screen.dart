@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../features/campo/ui/campo_kit.dart';
+import '../../shared/ui/campo_kit.dart';
 import '../../features/campo/ui/diagnostico_app_tela.dart';
 import '../../shared/ui/erp_components.dart';
 import '../bootstrap/bootstrap_repository.dart';

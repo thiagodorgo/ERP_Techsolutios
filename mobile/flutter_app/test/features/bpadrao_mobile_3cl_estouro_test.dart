@@ -1,6 +1,5 @@
 // MB-3 (CA-07/T-06): as telas e peças convertidas para PsLetra não transbordam
 // em 360x640 e 390x812, nas escalas 1,0 / 1,3 / 2,0 e nos três temas.
-import 'dart:async';
 
 import 'package:erp_techsolutions_mobile/authority_web/authority_web_login_screen.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
