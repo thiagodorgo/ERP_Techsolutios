@@ -77,6 +77,16 @@ const gateNewNoticeVersion = '2026-12.b-loc-gate.v3';
 LocationConsentOwner? gateOwnerResolver() => gateOwner;
 
 BootstrapSession gateSession({bool send = true}) => BootstrapSession(
+  mobileAppAllowed: true,
+  screenAccess: MobileScreenAccess.fromFields(
+    towAllowed: true,
+    home: 'mobile.workOrders',
+    screens: [
+      'mobile.workOrders',
+      'mobile.towExecution',
+      'mobile.towInspection',
+    ],
+  ),
   activeTenant: const TenantContext(
     tenantId: gateTenant,
     displayName: gateOrganizationName,

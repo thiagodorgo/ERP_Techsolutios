@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import '../core/auth/auth_notifier.dart';
 import '../core/auth/session_renewal.dart';
 import '../core/bootstrap/app_entry_provider.dart';
+import '../core/bootstrap/bootstrap_session.dart';
 import '../core/config/app_config.dart';
 import '../core/location/location_gate.dart';
 import '../core/diagnostics/diagnostics_screen.dart';
@@ -74,21 +75,62 @@ Widget _fieldVehicleQr(BuildContext context, GoRouterState state) =>
       onVoltar: () => context.canPop() ? context.pop() : context.go('/'),
     );
 
+const _mobileScreensByRoute = {
+  '/': MobileScreen.workOrders,
+  '/work-orders': MobileScreen.workOrders,
+  '/work-orders/new': MobileScreen.workOrders,
+  '/work-orders/:workOrderId': MobileScreen.workOrders,
+  '/received-work-orders/:dispatchId': MobileScreen.workOrders,
+  '/work-orders/:workOrderId/technician-stock': MobileScreen.workOrders,
+  '/work-orders/:workOrderId/approval-request': MobileScreen.workOrders,
+  fieldVehicleQrRoutePath: MobileScreen.workOrders,
+  '/field-map': MobileScreen.workOrders,
+  '/work-orders/:workOrderId/execute': MobileScreen.towExecution,
+  '/work-orders/:workOrderId/service': MobileScreen.towExecution,
+  '/work-orders/:workOrderId/conclusion': MobileScreen.towExecution,
+  '/work-orders/:workOrderId/checklists': MobileScreen.towInspection,
+  '/checklists/:checklistId/run': MobileScreen.towInspection,
+  '/checklists/:checklistId/comparison': MobileScreen.towInspection,
+  '/checklists/:checklistId/run/damage-map': MobileScreen.towInspection,
+  '/checklists/:checklistId/run/acknowledgement': MobileScreen.towInspection,
+};
+
+bool _allowsMobileScreen(GoRouterState state, MobileScreenAccess access) {
+  final path = state.fullPath;
+  if (path == '/') return access.allowedHome == MobileScreen.workOrders;
+  // A mesma rota atende as vistorias do guincho. A fase de pátio é da web.
+  if (path == '/checklists/:checklistId/run' &&
+      MobileChecklistRunKind.fromApiValue(state.uri.queryParameters['kind']) ==
+          MobileChecklistRunKind.yardEntry) {
+    return false;
+  }
+  final screen = _mobileScreensByRoute[path];
+  return screen != null && access.allows(screen);
+}
+
+GoRouterWidgetBuilder _mobileScreenBuilder(GoRouterWidgetBuilder builder) =>
+    (_, state) => Consumer(
+      builder: (context, ref, _) {
+        // A página anterior continua montada durante a transição do Navigator.
+        final access = ref.watch(mobileScreenAccessProvider);
+        if (!_allowsMobileScreen(state, access)) return const SizedBox.shrink();
+        return builder(context, state);
+      },
+    );
+
 final appRouterProvider = Provider<GoRouter>((ref) {
   final notifier = ref.watch(routerNotifierProvider);
 
-  // B-APP-SO-CAMPO: a resposta do servidor chega depois da sessão; o roteador
-  // reavalia quando ela muda.
-  final webOnly = ValueNotifier<bool>(false);
-  ref.onDispose(webOnly.dispose);
-  ref.listen<bool>(
-    appWebOnlyProvider,
-    (_, value) => webOnly.value = value,
-    fireImmediately: true,
+  final accessChanged = ChangeNotifier();
+  ref.onDispose(accessChanged.dispose);
+  ref.listen(
+    mobileScreenAccessProvider,
+    (_, _) => accessChanged.notifyListeners(),
   );
+  ref.listen(appWebOnlyProvider, (_, _) => accessChanged.notifyListeners());
 
   return GoRouter(
-    refreshListenable: Listenable.merge([notifier, webOnly]),
+    refreshListenable: Listenable.merge([notifier, accessChanged]),
     initialLocation: '/splash',
     redirect: (context, state) {
       final authAsync = ref.read(authStateProvider);
@@ -150,23 +192,48 @@ final appRouterProvider = Provider<GoRouter>((ref) {
 
       // B-APP-SO-CAMPO: quem usa o sistema pela web só tem esta tela, antes do
       // portão de localização (dele não se captura localização).
-      final isWebOnly = loc == '/web-only';
-      if (ref.read(appWebOnlyProvider)) return isWebOnly ? null : '/web-only';
-      if (isWebOnly) return '/';
+      String? withEntry() {
+        final isWebOnly = loc == '/web-only';
+        if (ref.read(appWebOnlyProvider)) return isWebOnly ? null : '/web-only';
 
-      final gate = ref.read(locationGateProvider);
-      unawaited(ref.read(locationGateProvider.notifier).recheck());
-      if (!gate.isOpen) {
-        return loc == '/location-gate' ? null : '/location-gate';
+        final access = ref.read(mobileScreenAccessProvider);
+        final home = access.allowedHome == MobileScreen.workOrders
+            ? '/'
+            : '/web-only';
+        if (isWebOnly) return home == loc ? null : home;
+        if (_mobileScreensByRoute.containsKey(state.fullPath) &&
+            !_allowsMobileScreen(state, access)) {
+          return home;
+        }
+        if (!access.towAllowed ||
+            loc == '/authority' ||
+            loc.startsWith('/authority/')) {
+          return home;
+        }
+
+        final gate = ref.read(locationGateProvider);
+        unawaited(ref.read(locationGateProvider.notifier).recheck());
+        if (!gate.isOpen) {
+          return loc == '/location-gate' ? null : '/location-gate';
+        }
+
+        // B-APP-ORG (69): a organização já foi escolhida no login (a senha decidiu,
+        // ou a pessoa escolheu no 409). Trocar é um ato voluntário: B-APP-ORG-2
+        // (A2) tirou a rota da Seleção; troca-se tocando num chamado ou num bloco
+        // de "Outros pátios", na lista de chamados.
+        if (isLoginRoute || loc == '/location-gate') return home;
+
+        return null;
       }
 
-      // B-APP-ORG (69): a organização já foi escolhida no login (a senha decidiu,
-      // ou a pessoa escolheu no 409). Trocar é um ato voluntário: B-APP-ORG-2
-      // (A2) tirou a rota da Seleção; troca-se tocando num chamado ou num bloco
-      // de "Outros pátios", na lista de chamados.
-      if (isLoginRoute || loc == '/location-gate') return '/';
-
-      return null;
+      if (ref.read(appEntryKnownProvider)) return withEntry();
+      return ref.read(appEntryProvider.future).then((entry) {
+        if (!ref.mounted) return '/location-gate';
+        if (entry == null || entry.key != ref.read(sessionKeyProvider)) {
+          return loc == '/location-gate' ? null : '/location-gate';
+        }
+        return withEntry();
+      });
     },
     routes: [
       GoRoute(
@@ -213,8 +280,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       // dados pessoais pendentes (abre uma vez por login, até completar).
       GoRoute(
         path: '/',
-        builder: (context, state) =>
-            const PersonalDataReminderHost(child: HomeScreen()),
+        builder: _mobileScreenBuilder(
+          (context, state) =>
+              const PersonalDataReminderHost(child: HomeScreen()),
+        ),
       ),
       GoRoute(
         path: '/web-only',
@@ -303,105 +372,138 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/work-orders',
-        builder: (context, state) => WorkOrderListScreen(
-          grupoInicial: state.uri.queryParameters['grupo'],
+        builder: _mobileScreenBuilder(
+          (context, state) => WorkOrderListScreen(
+            grupoInicial: state.uri.queryParameters['grupo'],
+          ),
         ),
       ),
       // B-APP-ACEITE-DESPACHO — a OS que a central mandou: aceitar ou recusar com motivo.
       GoRoute(
         path: '/received-work-orders/:dispatchId',
-        builder: (context, state) => FieldDispatchDecisionScreen(
-          dispatchId: state.pathParameters['dispatchId']!,
+        builder: _mobileScreenBuilder(
+          (context, state) => FieldDispatchDecisionScreen(
+            dispatchId: state.pathParameters['dispatchId']!,
+          ),
         ),
       ),
       GoRoute(
         path: '/work-orders/new',
-        builder: (context, state) => const NewWorkOrderScreen(),
+        builder: _mobileScreenBuilder(
+          (context, state) => const NewWorkOrderScreen(),
+        ),
       ),
       GoRoute(
         path: '/work-orders/:workOrderId',
-        builder: (context, state) => WorkOrderDetailScreen(
-          workOrderId: state.pathParameters['workOrderId']!,
+        builder: _mobileScreenBuilder(
+          (context, state) => WorkOrderDetailScreen(
+            workOrderId: state.pathParameters['workOrderId']!,
+          ),
         ),
       ),
       GoRoute(
         path: '/work-orders/:workOrderId/execute',
-        builder: (context, state) => WorkOrderExecuteScreen(
-          workOrderId: state.pathParameters['workOrderId']!,
+        builder: _mobileScreenBuilder(
+          (context, state) => WorkOrderExecuteScreen(
+            workOrderId: state.pathParameters['workOrderId']!,
+          ),
         ),
       ),
       GoRoute(
         path: '/work-orders/:workOrderId/service',
-        builder: (context, state) => PrestadorServiceScreen(
-          workOrderId: state.pathParameters['workOrderId']!,
+        builder: _mobileScreenBuilder(
+          (context, state) => PrestadorServiceScreen(
+            workOrderId: state.pathParameters['workOrderId']!,
+          ),
         ),
       ),
       GoRoute(
         path: '/work-orders/:workOrderId/conclusion',
-        builder: (context, state) => WorkOrderConclusionScreen(
-          workOrderId: state.pathParameters['workOrderId']!,
+        builder: _mobileScreenBuilder(
+          (context, state) => WorkOrderConclusionScreen(
+            workOrderId: state.pathParameters['workOrderId']!,
+          ),
         ),
       ),
       GoRoute(
         path: '/work-orders/:workOrderId/technician-stock',
-        builder: (context, state) => TechnicianStockScreen(
-          workOrderId: state.pathParameters['workOrderId']!,
+        builder: _mobileScreenBuilder(
+          (context, state) => TechnicianStockScreen(
+            workOrderId: state.pathParameters['workOrderId']!,
+          ),
         ),
       ),
       GoRoute(
         path: '/work-orders/:workOrderId/approval-request',
-        builder: (context, state) => WorkOrderApprovalRequestScreen(
-          workOrderId: state.pathParameters['workOrderId']!,
+        builder: _mobileScreenBuilder(
+          (context, state) => WorkOrderApprovalRequestScreen(
+            workOrderId: state.pathParameters['workOrderId']!,
+          ),
         ),
       ),
       GoRoute(
         path: '/work-orders/:workOrderId/checklists',
-        builder: (context, state) => ChecklistAvailableScreen(
-          workOrderId: state.pathParameters['workOrderId']!,
+        builder: _mobileScreenBuilder(
+          (context, state) => ChecklistAvailableScreen(
+            workOrderId: state.pathParameters['workOrderId']!,
+          ),
         ),
       ),
       GoRoute(
         path: '/checklists/:checklistId/run',
-        builder: (context, state) => ChecklistRunScreen(
-          checklistId: state.pathParameters['checklistId']!,
-          workOrderId: state.uri.queryParameters['workOrderId'] ?? '',
-          // As navegações do guincheiro (OS/execução/checklists disponíveis)
-          // nunca passam `?kind=` — ausência é legado legítimo e significa
-          // coleta. Valor PRESENTE mas não reconhecido vira `unknown`, nunca
-          // um palpite de coleta (P-CHK-FLUTTER-KIND-COLAPSA).
-          kind: MobileChecklistRunKind.fromLegacyApiValue(
-            state.uri.queryParameters['kind'],
+        builder: _mobileScreenBuilder(
+          (context, state) => ChecklistRunScreen(
+            checklistId: state.pathParameters['checklistId']!,
+            workOrderId: state.uri.queryParameters['workOrderId'] ?? '',
+            // As navegações do guincheiro (OS/execução/checklists disponíveis)
+            // nunca passam `?kind=` — ausência é legado legítimo e significa
+            // coleta. Valor PRESENTE mas não reconhecido vira `unknown`, nunca
+            // um palpite de coleta (P-CHK-FLUTTER-KIND-COLAPSA).
+            kind: MobileChecklistRunKind.fromLegacyApiValue(
+              state.uri.queryParameters['kind'],
+            ),
           ),
         ),
       ),
       GoRoute(
         path: '/checklists/:checklistId/comparison',
-        builder: (context, state) => ChecklistComparisonScreen(
-          checklistId: state.pathParameters['checklistId']!,
-          workOrderId: state.uri.queryParameters['workOrderId'] ?? '',
+        builder: _mobileScreenBuilder(
+          (context, state) => ChecklistComparisonScreen(
+            checklistId: state.pathParameters['checklistId']!,
+            workOrderId: state.uri.queryParameters['workOrderId'] ?? '',
+          ),
         ),
       ),
       GoRoute(
         path: '/checklists/:checklistId/run/damage-map',
-        builder: (context, state) => ChecklistDamageMapScreen(
-          checklistId: state.pathParameters['checklistId']!,
-          runId: state.uri.queryParameters['runId'] ?? '',
-          vehicleType: state.uri.queryParameters['vehicleType'] ?? 'sedan',
-          componentId: state.uri.queryParameters['componentId'],
+        builder: _mobileScreenBuilder(
+          (context, state) => ChecklistDamageMapScreen(
+            checklistId: state.pathParameters['checklistId']!,
+            runId: state.uri.queryParameters['runId'] ?? '',
+            vehicleType: state.uri.queryParameters['vehicleType'] ?? 'sedan',
+            componentId: state.uri.queryParameters['componentId'],
+          ),
         ),
       ),
       GoRoute(
         path: '/checklists/:checklistId/run/acknowledgement',
-        builder: (context, state) => ChecklistAcknowledgementScreen(
-          checklistId: state.pathParameters['checklistId']!,
-          runId: state.uri.queryParameters['runId'] ?? '',
+        builder: _mobileScreenBuilder(
+          (context, state) => ChecklistAcknowledgementScreen(
+            checklistId: state.pathParameters['checklistId']!,
+            runId: state.uri.queryParameters['runId'] ?? '',
+          ),
         ),
       ),
-      GoRoute(path: fieldVehicleQrRoutePath, builder: _fieldVehicleQr),
+      GoRoute(
+        path: fieldVehicleQrRoutePath,
+        builder: _mobileScreenBuilder(_fieldVehicleQr),
+      ),
       GoRoute(
         path: '/field-map',
-        builder: (context, state) => WorkOrderOperationalMapScreen(
-          workOrderId: state.uri.queryParameters['workOrderId'],
+        builder: _mobileScreenBuilder(
+          (context, state) => WorkOrderOperationalMapScreen(
+            workOrderId: state.uri.queryParameters['workOrderId'],
+          ),
         ),
       ),
       GoRoute(

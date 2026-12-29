@@ -3,6 +3,50 @@ import 'package:equatable/equatable.dart';
 import '../permissions/permission_resolver.dart';
 import 'bootstrap_expanded_session.dart';
 
+enum MobileScreen {
+  workOrders('mobile.workOrders'),
+  towExecution('mobile.towExecution'),
+  towInspection('mobile.towInspection');
+
+  const MobileScreen(this.id);
+  final String id;
+}
+
+/// Projeção do catálogo do servidor usada somente para navegação.
+class MobileScreenAccess extends Equatable {
+  const MobileScreenAccess.closed()
+    : towAllowed = false,
+      home = null,
+      screens = const {};
+
+  MobileScreenAccess.fromFields({
+    required this.towAllowed,
+    required Object? home,
+    required Object? screens,
+  }) : home = MobileScreen.values
+           .where((screen) => screen.id == home)
+           .firstOrNull,
+       screens = Set.unmodifiable({
+         if (screens is List<Object?> && screens.every((id) => id is String))
+           for (final screen in MobileScreen.values)
+             if (screens.contains(screen.id)) screen,
+       });
+
+  final bool towAllowed;
+  final MobileScreen? home;
+  final Set<MobileScreen> screens;
+
+  bool allows(MobileScreen screen) => towAllowed && screens.contains(screen);
+
+  MobileScreen? get allowedHome {
+    final candidate = home;
+    return candidate != null && allows(candidate) ? candidate : null;
+  }
+
+  @override
+  List<Object?> get props => [towAllowed, home, screens];
+}
+
 class AuthenticatedUser extends Equatable {
   const AuthenticatedUser({
     required this.userId,
@@ -145,6 +189,7 @@ class BootstrapSession extends Equatable {
     this.syncCursors = SyncCursors.empty,
     this.ownerKey,
     this.mobileAppAllowed,
+    this.screenAccess = const MobileScreenAccess.closed(),
   });
 
   final TenantContext activeTenant;
@@ -169,6 +214,7 @@ class BootstrapSession extends Equatable {
   /// B-APP-SO-CAMPO: o que o servidor disse sobre esta pessoa usar o app.
   /// `null` = o servidor (ou o cache antigo) não disse: não recusa.
   final bool? mobileAppAllowed;
+  final MobileScreenAccess screenAccess;
 
   /// Uma cópia com o dono [key].
   BootstrapSession withOwnerKey(String key) => BootstrapSession(
@@ -186,6 +232,7 @@ class BootstrapSession extends Equatable {
     syncCursors: syncCursors,
     ownerKey: key,
     mobileAppAllowed: mobileAppAllowed,
+    screenAccess: screenAccess,
   );
 
   /// Returns true only when the backend explicitly enabled this flag.
@@ -213,6 +260,7 @@ class BootstrapSession extends Equatable {
     syncCursors,
     ownerKey,
     mobileAppAllowed,
+    screenAccess,
   ];
 }
 
