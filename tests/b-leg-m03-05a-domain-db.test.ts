@@ -369,17 +369,21 @@ if (!connectionString) {
 
       // Falha no INSERT real da fila, depois de gravadas as três partes no mesmo tx.
       const fault = `t04_outbox_${randomUUID().replace(/-/g, "")}`;
-      await h.admin.$executeRawUnsafe(
-        `CREATE FUNCTION ${fault}() RETURNS trigger LANGUAGE plpgsql AS $fn$
-         BEGIN
-           IF (SELECT count(*) FROM impound_payment_ledger_parts
-               WHERE tenant_id = NEW.tenant_id AND ledger_id = NEW.ledger_id) = 3 THEN
-             RAISE EXCEPTION 'T-04-OUTBOX-FAILURE';
-           END IF;
-           RETURN NEW;
-         END $fn$`,
-      );
+      const attempts = `${fault}_attempts`;
+      // A sequência mantém a observação mesmo com o rollback da transação da rota.
       try {
+        await h.admin.$executeRawUnsafe(`CREATE SEQUENCE ${attempts}`);
+        await h.admin.$executeRawUnsafe(
+          `CREATE FUNCTION ${fault}() RETURNS trigger LANGUAGE plpgsql AS $fn$
+           BEGIN
+             IF (SELECT count(*) FROM impound_payment_ledger_parts
+                 WHERE tenant_id = NEW.tenant_id AND ledger_id = NEW.ledger_id) = 3 THEN
+               PERFORM nextval('${attempts}'::regclass);
+               RAISE EXCEPTION 'T-04-OUTBOX-FAILURE';
+             END IF;
+             RETURN NEW;
+           END $fn$`,
+        );
         await h.admin.$executeRawUnsafe(
           `CREATE TRIGGER ${fault} BEFORE INSERT ON patio_charge_outbox FOR EACH ROW
            WHEN (NEW.tenant_id = '${tenantId}'::uuid) EXECUTE FUNCTION ${fault}()`,
@@ -389,9 +393,15 @@ if (!connectionString) {
         assert.deepEqual(await failed.json(), {
           error: { code: "INTERNAL_SERVER_ERROR", reason: "unknown_error", message: "Unexpected error." },
         });
+        const failureAttempts = await h.admin.$queryRawUnsafe<Array<{ last_value: bigint; is_called: boolean }>>(
+          `SELECT last_value, is_called FROM ${attempts}`,
+        );
+        assert.deepEqual(failureAttempts, [{ last_value: 1n, is_called: true }],
+          "o 500 deve vir da falha injetada na fila após a gravação do livro completo");
       } finally {
         await h.admin.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${fault} ON patio_charge_outbox`);
         await h.admin.$executeRawUnsafe(`DROP FUNCTION IF EXISTS ${fault}()`);
+        await h.admin.$executeRawUnsafe(`DROP SEQUENCE IF EXISTS ${attempts}`);
       }
       assert.equal(providerStatus, "cancelled");
       assert.equal(cancellations, 1);
