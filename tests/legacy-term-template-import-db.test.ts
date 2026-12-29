@@ -149,4 +149,30 @@ if (!url) {
       assert.deepEqual(await state(), edited, `reprocesso ${run} após edição do pátio sem filial`);
     }
   });
+
+  if (historicalYardFixture) {
+    test("T-F2d-D7-db: primeira carga trata NULL e FALSE como não escolhidos e preserva TRUE", async (t) => {
+      await assertYardFixturePhase(admin);
+      const yard = await admin.yard.findFirstOrThrow({ where: { tenant_id: A, name: "sem filial, empresa 2" } });
+      const input = {
+        sourceSystem: "legado-teste",
+        importBatchId: (await newBatch()).id,
+        sourceOrganizationMap: { "2": branches.f2 },
+        patioRows: [{ pa_id: 10, pa_empresa: 2 }],
+      };
+      for (const marker of [null, false, true]) {
+        await t.test(`filial e pátio com marcador ${marker}`, async () => {
+          const seed = { term_template: "DEFAULT", term_template_user_selected: marker };
+          await admin.branch.update({ where: { id: branches.f2 }, data: seed });
+          await admin.yard.update({ where: { id: yard.id }, data: seed });
+          await repository.projectTermTemplates(A, input);
+          const select = { term_template: true, term_template_user_selected: true };
+          const branch = await admin.branch.findUniqueOrThrow({ where: { id: branches.f2 }, select });
+          const updatedYard = await admin.yard.findUniqueOrThrow({ where: { id: yard.id }, select });
+          const expected = { ...seed, term_template: marker === true ? "DEFAULT" : "PRF" };
+          assert.deepEqual([branch, updatedYard], [expected, expected], "filial e pátio, nessa ordem");
+        });
+      }
+    });
+  }
 }

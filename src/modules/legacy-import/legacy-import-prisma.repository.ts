@@ -2162,9 +2162,15 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       const hold = holdMissingCriteria(tx, tenantId, input);
       for (const item of plan.held) await hold(item.sourceTable, item.sourceKey, HELD_TERM_TEMPLATE_REASONS[item.reason]);
 
+      // Cadastros anteriores ao marcador têm NULL e ainda podem receber o modelo da carga.
       if (plan.prfBranchId) {
         await tx.branch.updateMany({
-          where: { tenant_id: tenantId, id: plan.prfBranchId, term_template: "DEFAULT", term_template_user_selected: false },
+          where: {
+            tenant_id: tenantId,
+            id: plan.prfBranchId,
+            term_template: "DEFAULT",
+            OR: [{ term_template_user_selected: false }, { term_template_user_selected: null }],
+          },
           data: { term_template: LEGACY_PRF_TERM_TEMPLATE },
         });
       }
@@ -2188,7 +2194,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           AND "id" IN (${Prisma.join(mappings.map(({ target_id }) => Prisma.sql`${target_id}::uuid`))})
           AND "branch_id" IS NULL
           AND "term_template" = 'DEFAULT'
-          AND "term_template_user_selected" IS FALSE
+          AND "term_template_user_selected" IS NOT TRUE
       `;
     });
   }
