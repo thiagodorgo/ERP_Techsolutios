@@ -1,37 +1,20 @@
-import "dotenv/config";
-
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { Client } from "pg";
 
-// B-LEG-M02-13 (13b) — EM-B01: drill ESTÁTICO da migração de concessão da chave de tela
-// `screen:patios:processo:ficha-avaliacao` (`20261214110000_add_impound_ficha_avaliacao_permission`).
-// A migração é transacional (BEGIN/COMMIT), aditiva e idempotente (ON CONFLICT ... DO NOTHING) e concede
-// EXATAMENTE aos papéis operacionais enumerados pela EM-M0213-DONO — sem negação e sem grant que neutralize a
-// herança dos três administradores (super_admin/platform_admin/tenant_admin herdam pelo catálogo; a migração
-// inclui o marcador `EM_M0213_TENANT_ADMIN_LIBERADO` documentando que o admin NÃO recebe linha aqui).
-//
-// O deploy real da migração é exercido pelo próprio job `backend-postgres` (`prisma migrate deploy` antes dos
-// testes); o efetivo por papel é provado em `tests/b-leg-m02-13-ficha-effective-permission-db.test.ts`.
-// Molde do drill estático: tests/b-leg-m02-13-assessment-fields-migration-drill-db.test.ts (T-A01a).
+import { DEFAULT_ROLES, isAdminRole, ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MIGRATION_NAME = "20261214110000_add_impound_ficha_avaliacao_permission";
-const MIGRATION = path.join(ROOT, "prisma", "migrations", MIGRATION_NAME, "migration.sql");
+const MIGRATION = new URL(`../prisma/migrations/${MIGRATION_NAME}/migration.sql`, import.meta.url);
 const MIGRACAO_ANTERIOR = "20261214100000_add_intake_inspection_assessment_fields";
-
-const GRANTED_ROLES = [
-  "manager",
-  "operator",
-  "legacy_yard_operator",
-  "legacy_release_operator",
-  "legacy_yard_supervisor",
-  "legacy_unit_manager",
-  "legacy_unit_authority_manager",
-] as const;
-const ADMIN_ROLES = ["super_admin", "platform_admin", "tenant_admin"] as const;
+const FICHA = "screen:patios:processo:ficha-avaliacao";
+const OPERATIONAL_GRANTS = DEFAULT_ROLES
+  .filter((role) => !isAdminRole(role) && ROLE_PERMISSIONS[role].includes(FICHA))
+  .sort();
+const ABSENT_ROLE = "operator";
+const TENANT_ID = "00000000-0000-4000-8000-000000000001";
+const connectionString = process.env.DATABASE_URL?.trim();
 
 const migrationSql = (): string => readFileSync(MIGRATION, "utf8").replace(/\r\n/g, "\n");
 
@@ -46,16 +29,14 @@ test("EM-B01 (estático): migração de concessão transacional, idempotente, ex
   assert.match(sql, /INSERT INTO permissions \(key,\s*description\)[\s\S]*?ON CONFLICT \(key\) DO NOTHING/, "INSERT de permissions idempotente");
   assert.match(sql, /ON CONFLICT \(role_id,\s*permission_id\) DO NOTHING/, "grant de role_permissions idempotente");
 
-  // Concessão exata: os SETE papéis operacionais, na ordem da EM-M0213-DONO, sem pedir mais que eles.
-  const roleList = sql.match(/r\.key IN \(([\s\S]*?)\)/);
-  assert.ok(roleList, "a migração lista os papéis concedidos por `r.key IN (...)`");
-  const listed = [...(roleList![1].matchAll(/'([^']+)'/g))].map((m) => m[1]).filter((_k, i, a) => a.indexOf(_k) === i);
-  assert.deepEqual(listed, [...GRANTED_ROLES], "exatamente os sete papéis operacionais enumerados");
+  // Mede somente o INSERT executável. O comentário de rollback tem outra lista.
+  const executableSql = sql.replace(/^\s*--[^\n]*$/gm, "");
+  const roleList = executableSql.match(/r\.key IN \(([\s\S]*?)\)/);
+  assert.ok(roleList, "o INSERT da migração enumera os papéis concedidos");
+  const listed = [...roleList[1]!.matchAll(/'([^']+)'/g)].map(([, role]) => role).sort();
+  assert.equal(OPERATIONAL_GRANTS.length, 7, "o catálogo contém os sete papéis operacionais");
+  assert.deepEqual(listed, OPERATIONAL_GRANTS, "o INSERT concede exatamente aos papéis operacionais do catálogo");
 
-  // Nenhum admin recebe linha aqui (a herança deles vem do catálogo, não da migração).
-  for (const admin of ADMIN_ROLES) {
-    assert.equal(listed.includes(admin), false, `${admin} NÃO é concedido na migração (herda pelo catálogo)`);
-  }
   // O marcador que documenta a exceção da herança dos admins está presente (âncora da mutação M25).
   assert.match(sql, /EM_M0213_TENANT_ADMIN_LIBERADO/, "a migração declara que o admin da organização é liberado por herança");
 
@@ -65,4 +46,73 @@ test("EM-B01 (estático): migração de concessão transacional, idempotente, ex
   // Runbook de descida manual — nunca automático.
   assert.match(sql, /-- ROLLBACK/, "runbook de descida presente");
   assert.doesNotMatch(sql, /\bDROP\s+(TABLE|TRIGGER|ROLE)\b/i, "sem DDL destrutiva na migração");
+});
+
+type GrantRow = {
+  readonly role: string;
+  readonly tenantId: string | null;
+  readonly permission: string;
+  readonly grantId: string;
+  readonly permissionId: string;
+};
+
+test("EM-B01 (-db): aplica a migração real com papéis preexistentes, papel ausente e replay", {
+  skip: connectionString ? false : "DATABASE_URL do PostgreSQL de teste é necessária",
+}, async () => {
+  const db = new Client({ connectionString, statement_timeout: 15_000 });
+  await db.connect();
+  try {
+    // Clona o schema migrado e mantém a transação original do arquivo.
+    // O search_path e as FKs locais isolam a migração do catálogo compartilhado.
+    await db.query(`
+      SET search_path TO pg_temp;
+      CREATE TEMP TABLE tenants (LIKE public.tenants INCLUDING ALL);
+      CREATE TEMP TABLE roles (LIKE public.roles INCLUDING ALL);
+      CREATE TEMP TABLE permissions (LIKE public.permissions INCLUDING ALL);
+      CREATE TEMP TABLE role_permissions (LIKE public.role_permissions INCLUDING ALL);
+      ALTER TABLE roles ADD FOREIGN KEY (tenant_id) REFERENCES tenants (id);
+      ALTER TABLE role_permissions ADD FOREIGN KEY (role_id) REFERENCES roles (id);
+      ALTER TABLE role_permissions ADD FOREIGN KEY (permission_id) REFERENCES permissions (id);
+    `);
+    await db.query("INSERT INTO tenants (id, name, slug) VALUES ($1::uuid, 'Drill Ficha', 'drill-ficha')", [TENANT_ID]);
+    await db.query(
+      "INSERT INTO roles (tenant_id, key, name, scope) VALUES ($1::uuid, $2, $2, 'tenant')",
+      [TENANT_ID, ABSENT_ROLE],
+    );
+    const insertGlobalRoles = (roles: readonly string[]) => db.query(`
+      INSERT INTO roles (key, name, scope)
+      SELECT key, key, CASE WHEN starts_with(key, 'legacy_') THEN 'tenant' ELSE 'system' END
+      FROM unnest($1::text[]) AS seed(key)
+    `, [roles]);
+
+    assert.ok(OPERATIONAL_GRANTS.includes(ABSENT_ROLE));
+    await insertGlobalRoles(DEFAULT_ROLES.filter((role) => role !== ABSENT_ROLE));
+    const sql = migrationSql();
+    const readGrants = async () => (await db.query<GrantRow>(`
+      SELECT r.key AS role, r.tenant_id AS "tenantId", p.key AS permission,
+             rp.id AS "grantId", p.id AS "permissionId"
+      FROM role_permissions rp
+      JOIN roles r ON r.id = rp.role_id
+      JOIN permissions p ON p.id = rp.permission_id
+      ORDER BY r.key COLLATE "C", r.tenant_id, p.key COLLATE "C"
+    `)).rows;
+
+    for (const expectedRoles of [
+      OPERATIONAL_GRANTS.filter((role) => role !== ABSENT_ROLE),
+      OPERATIONAL_GRANTS,
+    ]) {
+      if (expectedRoles.includes(ABSENT_ROLE)) await insertGlobalRoles([ABSENT_ROLE]);
+      await db.query(sql);
+      const first = await readGrants();
+      assert.deepEqual(first.map(({ role, tenantId, permission }) => ({ role, tenantId, permission })),
+        expectedRoles.map((role) => ({ role, tenantId: null, permission: FICHA })),
+        "pares gravados coincidem com os papéis operacionais globais presentes no catálogo");
+      assert.deepEqual((await db.query("SELECT key FROM permissions")).rows, [{ key: FICHA }]);
+
+      await db.query(sql);
+      assert.deepEqual(await readGrants(), first, "a segunda aplicação preserva os grants e seus IDs");
+    }
+  } finally {
+    await db.end();
+  }
 });
