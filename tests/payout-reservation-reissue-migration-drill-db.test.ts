@@ -12,7 +12,7 @@ test("T-REISSUE-DDL · 141200 reverte prefixos, restaura as guardas e preserva b
   skip: !databaseUrl && "DATABASE_URL ausente",
 }, async () => {
   const [migration, previousSettlement, previousAllocation] = await Promise.all([
-    "20270110141200_payout_reservation_reissue",
+    "20270110141507_payout_reservation_reissue",
     "20270110135700_leg_m05_03_payout_settlement",
     "20270110134600_leg_m05_02_payout_allocation",
   ].map(name => readFile(new URL(name + "/migration.sql", migrations), "utf8")));

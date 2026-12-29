@@ -266,7 +266,7 @@ test("T-E3 · seleção só YARD recusa ambiguidade e desconsidera regra de item
 
 test("T-G1-DESTINOS · captura exige conta do residual e plataforma interna", () => {
   const recipientMigration = readFileSync(new URL(
-    "../prisma/migrations/20270110140300_payout_platform_internal_recipient/migration.sql",
+    "../prisma/migrations/20270110141501_payout_platform_internal_recipient/migration.sql",
     import.meta.url,
   ), "utf8").replaceAll("\r\n", "\n");
   const [forward, rollback] = recipientMigration.split(/^-- ROLLBACK[^\n]*\n/m);

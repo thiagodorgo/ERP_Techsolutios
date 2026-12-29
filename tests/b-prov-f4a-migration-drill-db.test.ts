@@ -5,8 +5,8 @@ import test from "node:test";
 import { Client } from "pg";
 import { splitStatements } from "../scripts/migration-transaction-guard.mjs";
 
-const stamp = "20270110141000_provider_payment_stamp";
-const links = "20270110141100_provider_links_payment";
+const stamp = "20270110141504_provider_payment_stamp";
+const links = "20270110141506_provider_links_payment";
 
 async function migration(name: string) {
   const sql = await readFile(new URL(`../prisma/migrations/${name}/migration.sql`, import.meta.url), "utf8");

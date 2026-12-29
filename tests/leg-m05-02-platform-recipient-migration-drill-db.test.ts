@@ -4,7 +4,7 @@ import test from "node:test";
 import { Client } from "pg";
 
 const migration = new URL(
-  "../prisma/migrations/20270110140300_payout_platform_internal_recipient/migration.sql",
+  "../prisma/migrations/20270110141501_payout_platform_internal_recipient/migration.sql",
   import.meta.url,
 );
 const previousMigration = new URL(

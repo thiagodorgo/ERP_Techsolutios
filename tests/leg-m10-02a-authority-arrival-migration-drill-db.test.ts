@@ -10,7 +10,7 @@ const migrations = new URL("../prisma/migrations/", import.meta.url);
 const sql = readFileSync(new URL("20270110135500_leg_m10_02a_authority_arrival_confirmation/migration.sql", migrations), "utf8");
 const previousActions = readFileSync(new URL("20270108085700_m03_07_owner_payment_actions/migration.sql", migrations), "utf8")
   .match(/ADD CONSTRAINT "portal_access_logs_action_chk" CHECK [^;]+;/)?.[0];
-const listActionSql = readFileSync(new URL("20270110141001_leg_m10_02a_removal_calls_listed/migration.sql", migrations), "utf8");
+const listActionSql = readFileSync(new URL("20270110141505_leg_m10_02a_removal_calls_listed/migration.sql", migrations), "utf8");
 const databaseUrl = process.env.DATABASE_URL;
 
 const PAIR = "CHECK (((authority_arrival_confirmed_at IS NULL) = (authority_arrival_confirmed_by IS NULL)))";
