@@ -413,6 +413,21 @@ test("07a D-M14-11 só admite pendência não crítica com aceite escrito", () =
   ]) assert.ok(evaluateM09CutoverReadiness({ ...withHeld, pending }).blockerCodes.includes("pending_issues_blocking"));
 });
 
+test("T-07B-07: o recibo M09 exige o hash do conteúdo reconciliado pelo M14", () => {
+  const { input } = readinessFixture();
+  const original = input.reconciliation;
+  assert.equal(evaluateM09CutoverReadiness(input).status, "ready");
+  const changedReports = [
+    ["hash trocado", { ...original, integritySha256: ref("hash de outro conteúdo") }],
+    ["mídia alterada", { ...original, media: { ...original.media, objects: original.media.objects + 1 } }],
+  ] as const;
+  for (const [label, reconciliation] of changedReports) {
+    const result = evaluateM09CutoverReadiness({ ...input, reconciliation });
+    assert.equal(result.status, "blocked", label);
+    assert.deepEqual(result.blockerCodes, ["reconciliation_invalid"], label);
+  }
+});
+
 test("T-07A-06 recibo de prontidão contém somente a allowlist", () => {
   const { input, snapshot } = readinessFixture();
   const contaminatedSample = { ...input.sampleChains[0]!, storageKey: "private/bucket", cpf: "CPF-SINTETICO" };
