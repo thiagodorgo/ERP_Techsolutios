@@ -9,7 +9,8 @@ SET LOCAL lock_timeout = '5s';
 ALTER TABLE public.legacy_cutover_states
   ADD COLUMN operational_mode TEXT NOT NULL DEFAULT 'PRE_FREEZE',
   ADD CONSTRAINT legacy_cutover_states_operational_mode_chk CHECK (
-    operational_mode IN ('PRE_FREEZE', 'FROZEN_FOR_LOAD', 'OPEN', 'FROZEN_FOR_ROLLBACK')
+    operational_mode IN ('PRE_FREEZE', 'PREPARING', 'FROZEN_FOR_LOAD', 'OPEN', 'FROZEN_FOR_ROLLBACK')
+    AND (operational_mode <> 'PREPARING' OR phase = 'BEFORE_OPEN')
   );
 
 -- Carry forward the policy of rows written before this column existed.

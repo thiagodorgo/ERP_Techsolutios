@@ -12,11 +12,13 @@ export async function admitCutoverWork(
   tenantId: string,
   id: string,
   edge: CutoverAdmissionEdge,
-): Promise<boolean> {
+): Promise<string | null | undefined> {
   const mode = await store.readMode(tenantId, "shared");
-  if (mode !== undefined && mode !== "PRE_FREEZE" && mode !== "OPEN") return false;
+  // null: fluxo normal sem baixa. undefined: recusa. Só PREPARING gera recibo.
+  if (mode === undefined || mode === "PRE_FREEZE" || mode === "OPEN") return null;
+  if (mode !== "PREPARING") return undefined;
   await store.insert(tenantId, id, edge);
-  return true;
+  return id;
 }
 
 /** A carga consulta no mesmo executor que vai gravar e conserva a trava até o commit. */

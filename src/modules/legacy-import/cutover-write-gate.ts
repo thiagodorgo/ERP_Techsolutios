@@ -12,7 +12,8 @@ type CutoverWritePolicy = {
 
 export function blocksSettlement(state: CutoverWritePolicy | null): boolean {
   return state !== null
-    && !(state.operational_mode === "PRE_FREEZE" && state.phase === "BEFORE_OPEN")
+    && !((state.operational_mode === "PRE_FREEZE" || state.operational_mode === "PREPARING")
+      && state.phase === "BEFORE_OPEN")
     && !(state.operational_mode === "OPEN" && state.phase === "AFTER_OPEN");
 }
 

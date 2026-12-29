@@ -7,7 +7,7 @@ import {
 } from "../src/modules/legacy-import/cutover-admission.js";
 
 test("trabalho admitido continua contado após congelar, e novas admissões param", async () => {
-  const states = new Map([["alpha", "PRE_FREEZE"], ["beta", "PRE_FREEZE"]]);
+  const states = new Map([["alpha", "PREPARING"], ["beta", "PRE_FREEZE"]]);
   const active = new Map<string, Set<string>>();
   const calls: string[] = [];
   const store: CutoverAdmissionStore = {
@@ -25,13 +25,13 @@ test("trabalho admitido continua contado após congelar, e novas admissões para
       return BigInt(active.get(tenantId)?.size ?? 0);
     },
   };
-  assert.equal(await admitCutoverWork(store, "alpha", "old", "http"), true);
+  assert.equal(await admitCutoverWork(store, "alpha", "old", "http"), "old");
   assert.deepEqual(calls, ["mode:alpha:shared", "insert:alpha:http"]);
   states.set("alpha", "FROZEN_FOR_LOAD");
   for (const edge of ["http", "job", "dispatch"] as const) {
-    assert.equal(await admitCutoverWork(store, "alpha", "new", edge), false);
+    assert.equal(await admitCutoverWork(store, "alpha", "new", edge), undefined);
   }
-  assert.equal(await admitCutoverWork(store, "beta", "work", "job"), true);
+  assert.equal(await admitCutoverWork(store, "beta", "work", "job"), null);
   assert.deepEqual(await readCutoverDrain(store, "alpha"), { ready: false, active: 1n });
   active.get("alpha")!.delete("old");
   assert.deepEqual(await readCutoverDrain(store, "alpha"), { ready: true, active: 0n });
@@ -45,6 +45,25 @@ test("estado desconhecido não admite trabalho nem habilita a carga", async () =
     async insert() { throw new Error("inserção indevida"); },
     async count() { throw new Error("contagem indevida"); },
   };
-  assert.equal(await admitCutoverWork(store, "alpha", "new", "dispatch"), false);
+  assert.equal(await admitCutoverWork(store, "alpha", "new", "dispatch"), undefined);
   assert.deepEqual(await readCutoverDrain(store, "alpha"), { ready: false });
+});
+
+test("T-2912-02 organização comum faz uma leitura e nunca grava admissão", async () => {
+  for (const mode of [undefined, "PRE_FREEZE", "OPEN"]) {
+    const calls: string[] = [];
+    const store: CutoverAdmissionStore = {
+      async readMode(tenant, lock) {
+        calls.push(tenant + ":" + lock);
+        return mode;
+      },
+      async insert() { calls.push("insert"); },
+      async count() { calls.push("count"); return 0n; },
+    };
+    for (const edge of ["http", "job", "dispatch"] as const) {
+      calls.length = 0;
+      assert.equal(await admitCutoverWork(store, "normal", "id", edge), null);
+      assert.deepEqual(calls, ["normal:shared"]);
+    }
+  }
 });

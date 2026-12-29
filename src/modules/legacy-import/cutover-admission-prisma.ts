@@ -14,6 +14,7 @@ function admissionStore(tx: Prisma.TransactionClient): CutoverAdmissionStore {
       const { operational_mode: mode, phase } = state;
       switch (mode) {
         case "PRE_FREEZE":
+        case "PREPARING":
         case "FROZEN_FOR_LOAD":
           return phase === "BEFORE_OPEN" ? mode : "inconsistent";
         case "OPEN":
@@ -43,23 +44,24 @@ export function readPrismaCutoverDrain(tx: Prisma.TransactionClient, tenantId: s
   return readCutoverDrain(admissionStore(tx), tenantId);
 }
 
+async function complete(tx: Prisma.TransactionClient, tenantId: string, id: string) {
+  await tx.$executeRaw`
+    DELETE FROM public.legacy_cutover_admissions
+    WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid
+  `;
+}
+
 export function createPrismaCutoverAdmission(client: PrismaClient) {
   return {
     async begin(tenantId: string, edge: CutoverAdmissionEdge) {
       const id = randomUUID();
-      const admitted = await withTenantRls(client, tenantId, (tx) =>
+      return withTenantRls(client, tenantId, (tx) =>
         admitCutoverWork(admissionStore(tx), tenantId, id, edge),
       { isolationLevel: "ReadCommitted" });
-      return admitted ? id : undefined;
     },
     /** Chamar só após o trabalho terminar com resultado conhecido. */
     async complete(tenantId: string, id: string) {
-      await withTenantRls(client, tenantId, async (tx) => {
-        await tx.$executeRaw`
-          DELETE FROM public.legacy_cutover_admissions
-          WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid
-        `;
-      });
+      await withTenantRls(client, tenantId, (tx) => complete(tx, tenantId, id));
     },
   };
 }

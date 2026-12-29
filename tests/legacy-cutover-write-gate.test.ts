@@ -149,6 +149,8 @@ test("T-10B-EST-W: modo governa a escrita inclusive na volta fechada após abert
   assert.equal(blocksSettlement(null), false);
   const cases = [
     ["PRE_FREEZE", "BEFORE_OPEN", false],
+    ["PREPARING", "BEFORE_OPEN", false],
+    ["PREPARING", "AFTER_OPEN", true],
     ["FROZEN_FOR_LOAD", "BEFORE_OPEN", true],
     ["OPEN", "AFTER_OPEN", false],
     ["FROZEN_FOR_ROLLBACK", "BEFORE_OPEN", true],

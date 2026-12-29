@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "d15vir10c-2912-t13",
+  "reason": "M14-10 · política e admissões sob RLS, autorizadas em 29/12 13:04.",
+  "decisionRef": "EXEC/acessos-autorizados-2712.md 29/12 13:04",
+  "operations": [
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/legacy-import/cutover-write-gate.ts\t-.observeCutover\ttx.legacyCutoverState\tlegacyCutoverState.findFirst\tlegacy_cutover_states\tPARAMETRO(tx)\t×1",
+      "reason": "Leitura substituída por readCutoverPolicy."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/cutover-write-gate.ts\t-.readCutoverPolicy\ttx\tRAW-SQL($queryRaw)\tlegacy_cutover_states\tPARAMETRO(tx)\t×1",
+      "reason": "Lê a política corrente por tenant_id após a trava."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/cutover-admission-prisma.ts\t-.insert\ttx\tRAW-SQL($executeRaw)\tlegacy_cutover_admissions\tPARAMETRO(tx)\t×1",
+      "reason": "admissionStore.insert grava tenant_id sob withTenantRls."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/cutover-admission-prisma.ts\t-.count\ttx\tRAW-SQL($queryRaw)\tlegacy_cutover_admissions\tPARAMETRO(tx)\t×1",
+      "reason": "admissionStore.count conta por tenant_id no executor da carga."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/cutover-admission-prisma.ts\t-.complete\ttx\tRAW-SQL($executeRaw)\tlegacy_cutover_admissions\tPARAMETRO(tx)\t×1",
+      "reason": "createPrismaCutoverAdmission.complete apaga por tenant_id e id sob withTenantRls."
+    }
+  ]
+}

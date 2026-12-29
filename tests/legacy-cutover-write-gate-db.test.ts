@@ -40,8 +40,7 @@ if (!connectionString) {
       const { createPrismaCutoverAdmission, readPrismaCutoverDrain } =
         await import("../src/modules/legacy-import/cutover-admission-prisma.js");
       const admission = createPrismaCutoverAdmission(h.client);
-      const admittedBeforeFreeze = await admission.begin(tenantId, "http");
-      assert.ok(admittedBeforeFreeze);
+      assert.equal(await admission.begin(tenantId, "http"), null);
       const batchId = randomUUID();
       let pending!: ReturnType<typeof settle>;
       const settle = () => captureSettled(h.charge.settle(s.actor, s.processId, body));
@@ -58,7 +57,16 @@ if (!connectionString) {
              contract_version, transformer_version, is_current, t0, operational_mode)
           VALUES (${tenantId}::uuid, ${batchId}::uuid, ${identity.batch_ref}, ${identity.snapshot_sha256},
                   ${identity.manifest_sha256}, ${identity.approved_head}, ${identity.contract_version},
-                  ${identity.transformer_version}, true, ${t0}, 'FROZEN_FOR_LOAD')
+                  ${identity.transformer_version}, true, NULL, 'PREPARING')
+        `;
+      });
+      const admittedBeforeFreeze = await admission.begin(tenantId, "http");
+      assert.ok(admittedBeforeFreeze);
+      await h.withTenantRls(h.client, tenantId, async (tx) => {
+        await acquireScopedTransactionLock(tx, cutoverLockKey(tenantId), "exclusive");
+        await tx.$executeRaw`
+          UPDATE public.legacy_cutover_states SET operational_mode = 'FROZEN_FOR_LOAD', t0 = ${t0}
+          WHERE tenant_id = ${tenantId}::uuid AND is_current
         `;
         pending = settle();
         await waitForOwnBlockedStatement(h.client, { applicationName, fragment: "pg_advisory_xact_lock_shared", label: "balcão aguarda virada" });
@@ -71,15 +79,17 @@ if (!connectionString) {
       const normal = await seedCustody(h, "outside-cutover", new Date(Date.now() - 3_600_000));
       await seedRemoval(h, normal, "123.45");
       const normalAccount = await seedAccount(h, normal.tenantId);
-      const normalAdmission = await admission.begin(normal.tenantId, "job");
-      assert.ok(normalAdmission);
+      assert.equal(await admission.begin(normal.tenantId, "job"), null);
+      const normalCount = await h.withTenantRls(h.client, normal.tenantId, (tx) =>
+        tx.$queryRaw`SELECT count(*) AS active FROM public.legacy_cutover_admissions
+          WHERE tenant_id = ${normal.tenantId}::uuid`);
+      assert.deepEqual(normalCount, [{ active: 0n }]);
       assert.equal(await admission.begin(tenantId, "dispatch"), undefined);
       const readDrain = () => h.withTenantRls(h.client, tenantId, (tx) =>
         readPrismaCutoverDrain(tx, tenantId), { isolationLevel: "ReadCommitted" });
       assert.deepEqual(await readDrain(), { ready: false, active: 1n });
       await admission.complete(tenantId, admittedBeforeFreeze);
       assert.deepEqual(await readDrain(), { ready: true, active: 0n });
-      await admission.complete(normal.tenantId, normalAdmission);
       const normalResult = await h.charge.settle(normal.actor, normal.processId, {
         ...body, account_id: normalAccount, client_action_id: randomUUID(),
       });
