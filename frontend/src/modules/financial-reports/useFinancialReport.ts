@@ -14,7 +14,7 @@ import {
 } from "./financial-reports.service";
 
 export type FinancialStatus = "loading" | "ready" | "empty" | "error" | "forbidden";
-export type ViewSummary = { readonly total: number; readonly amount: string };
+export type ViewSummary = { readonly total: number; readonly amount: string; readonly currency: string | null };
 export type FinancialOptions = FinancialScopes & {
   readonly accounts: readonly ScopeOption[];
   readonly histories: readonly ScopeOption[];
@@ -26,7 +26,18 @@ export const NO_OPTIONS: FinancialOptions = { ...NO_FINANCIAL_SCOPES, accounts: 
 type Loaded = { readonly key: string; readonly summaryKey: string; readonly list: FinancialReport; readonly summaries: Partial<Record<FinancialView, ViewSummary>>; readonly at: string };
 type Failure = { readonly key: string; readonly forbidden: boolean; readonly message: string | null };
 const IDLE: ReportActionState = { busy: false, error: null };
-const amountOf = (view: FinancialView, report: FinancialReport): string => (view.endsWith("_paid") ? report.totalPaidAmount : report.totalAmount);
+/**
+ * O total do servidor soma todos os títulos da visão e não traz moeda. Só há símbolo quando a página carregada contém todos
+ * eles e todos têm a mesma moeda; fora disso o número sai sem símbolo, nunca com o símbolo de outra visão.
+ */
+export function guaranteedCurrency(report: FinancialReport | null): string | null {
+  if (!report || report.items.length !== report.total) return null;
+  const currencies = new Set(report.items.map((row) => row.currency));
+  return currencies.size === 1 ? [...currencies][0] : null;
+}
+const summaryOf = (view: FinancialView, report: FinancialReport): ViewSummary => ({
+  total: report.total, amount: view.endsWith("_paid") ? report.totalPaidAmount : report.totalAmount, currency: guaranteedCurrency(report),
+});
 
 /**
  * Lista da visão escolhida e os quatro blocos (cada um é uma consulta de uma linha, para o total vir do servidor). A resposta
@@ -56,11 +67,11 @@ export function useFinancialReport(filters: FinancialFilters, online: boolean) {
       const list = fetchFinancialReport(filters, context);
       const others = VIEWS.filter((view) => view.id !== filters.view).map(async (view) => {
         const report = await fetchFinancialReport({ ...filters, view: view.id, limit: 1, offset: 0 }, context);
-        return [view.id, { total: report.total, amount: amountOf(view.id, report) }] as const;
+        return [view.id, summaryOf(view.id, report)] as const;
       });
       const [listData, settled] = await Promise.all([list, Promise.allSettled(others)]);
       if (current !== sequence.current) return;
-      const summaries: Partial<Record<FinancialView, ViewSummary>> = { [filters.view]: { total: listData.total, amount: amountOf(filters.view, listData) } };
+      const summaries: Partial<Record<FinancialView, ViewSummary>> = { [filters.view]: summaryOf(filters.view, listData) };
       for (const result of settled) if (result.status === "fulfilled") summaries[result.value[0]] = result.value[1];
       setLoaded({ key, summaryKey, list: listData, summaries, at: new Date().toISOString() });
       setFailure(null);

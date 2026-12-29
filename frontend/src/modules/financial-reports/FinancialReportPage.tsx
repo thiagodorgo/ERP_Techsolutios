@@ -17,7 +17,7 @@ import {
   financialFiltersFromSearch, isPaidView, searchFromFinancialFilters, VIEWS,
   type FinancialFilters, type FinancialReport, type FinancialRow, type FinancialView, type IdFilterKey, type OpenDateBasis,
 } from "./financial-reports.service";
-import { NO_OPTIONS, useFinancialReport, type FinancialOptions, type FinancialStatus, type ViewSummary } from "./useFinancialReport";
+import { guaranteedCurrency, NO_OPTIONS, useFinancialReport, type FinancialOptions, type FinancialStatus, type ViewSummary } from "./useFinancialReport";
 
 export const FINANCIAL_REPORT_ROUTE = "/relatorios/financeiro";
 const REQUIRED = ["reports:read", "reports:money:read"] as const;
@@ -127,8 +127,7 @@ const BLOCK_ICONS: Readonly<Record<FinancialView, LucideIcon>> = {
   receivable_open: ArrowDownCircle, receivable_paid: CircleCheck, payable_open: ArrowUpCircle, payable_paid: CircleDollarSign,
 };
 
-function ViewBlocks({ filters, summaries, list, onFilters }: FinancialReportContentProps) {
-  const currency = sharedCurrency(list);
+function ViewBlocks({ filters, summaries, onFilters }: FinancialReportContentProps) {
   return (
     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "var(--space-12)" }}>
       {VIEWS.map((view) => {
@@ -137,7 +136,7 @@ function ViewBlocks({ filters, summaries, list, onFilters }: FinancialReportCont
         return (
           <KpiStatCard
             key={view.id} icon={BLOCK_ICONS[view.id]} iconColor="var(--color-core-primary)" iconBg="var(--surface-subtle)"
-            value={summary ? formatMoney(summary.amount, currency) : "—"} label={view.short}
+            value={summary ? formatMoney(summary.amount, summary.currency) : "—"} label={view.short}
             hint={summary ? `${integer(summary.total)} ${summary.total === 1 ? "título" : "títulos"}` : undefined}
             ariaLabel={`${view.label}: ver a lista`} pressed={on} border={on ? "var(--color-status-info)" : undefined}
             onClick={() => onFilters({ view: view.id })}
@@ -216,7 +215,7 @@ function FinancialList(props: FinancialReportContentProps) {
             <button key={tab.id} type="button" role="tab" aria-selected={filters.view === tab.id} className={filters.view === tab.id ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"} onClick={() => props.onFilters({ view: tab.id })}>{tab.label}</button>
           ))}
         </div>
-        {list ? <span className="pat-os-count" data-totais=""><b>{integer(list.total)}</b> {list.total === 1 ? "título" : "títulos"} · {view.paid ? "valor pago" : "valor"} <b>{formatMoney(view.paid ? list.totalPaidAmount : list.totalAmount, sharedCurrency(list))}</b></span> : null}
+        {list ? <span className="pat-os-count" data-totais=""><b>{integer(list.total)}</b> {list.total === 1 ? "título" : "títulos"} · {view.paid ? "valor pago" : "valor"} <b>{formatMoney(view.paid ? list.totalPaidAmount : list.totalAmount, guaranteedCurrency(list))}</b></span> : null}
       </div>
       {status === "loading" ? <div className="pat-skel" data-state="loading"><Skeleton lines={8} /></div> : null}
       {status === "error" ? <StatePanel embedded tone="error" title={props.online ? "Não foi possível carregar as contas" : "Sem conexão"} detail={props.errorDetail ?? (props.online ? "Tente novamente para consultar os dados do servidor." : "Conecte-se à internet para consultar as contas.")} actions={props.online ? <StatePanelAction label="Tentar novamente" onClick={props.onRetry} /> : undefined} /> : null}
@@ -301,10 +300,5 @@ function FinancialDetail({ row, view }: { readonly row: FinancialRow; readonly v
   );
 }
 
-/** Os totais do servidor não trazem moeda: só há símbolo quando as linhas concordam. */
-function sharedCurrency(list: FinancialReport | null): string | null {
-  const currencies = new Set(list?.items.map((row) => row.currency) ?? []);
-  return currencies.size === 1 ? [...currencies][0] : null;
-}
 function integer(value: number): string { return value.toLocaleString("pt-BR"); }
 function records(value: number): string { return `${integer(value)} ${value === 1 ? "título" : "títulos"}`; }

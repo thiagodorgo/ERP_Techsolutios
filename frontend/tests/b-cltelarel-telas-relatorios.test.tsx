@@ -88,8 +88,9 @@ test("o menu esconde os dois relatórios sem a permissão de valores e os mostra
 test("contas: os blocos mostram o total do servidor, filtram a vista e a linha abre o detalhe", async () => {
   handler = financial;
   const view = await mount(FinancialReportPage as never, MONEY);
-  assert.match(plain(view.root), /R\$ 98\.765,43/);
-  assert.match(plain(view.root), /R\$ 777,77/);
+  assert.match(plain(view.root), /98\.765,43/);
+  assert.match(plain(view.root), /777,77/);
+  assert.doesNotMatch(plain(view.root), /R\$ (98\.765,43|777,77)/, "a página não traz todos os títulos: a moeda do total não é garantida");
   assert.match(plain(view.root), /4 títulos do acervo em revisão ficam fora/);
   assert.equal(button(view.root, "Exportar"), undefined, "sem reports:export não há arquivo");
   await press(card(view.root, "Contas a pagar"), "bloco a pagar");
@@ -99,6 +100,38 @@ test("contas: os blocos mostram o total do servidor, filtram a vista e a linha a
   assert.equal(elements(rows(view.root)[0], (el) => el.localName === "button").length, 0, "sem botão na linha");
   await act(async () => (propsOf(rows(view.root)[0]).onClick as (event: unknown) => void)({ preventDefault() {}, stopPropagation() {} })); await idle();
   assert.equal(elements(view.root, (el) => el.getAttribute("data-financial-detail-expanded") !== null).length, 1);
+  await view.close();
+});
+
+test("contas: cada total usa a moeda da própria visão; sem garantia de uma moeda só, não há símbolo", async () => {
+  const one = (currency: string, amount: string) => ({ items: [title(currency, { currency, amount })], total: 1, totalAmount: amount, totalPaidAmount: amount });
+  handler = (path, query) => {
+    if (path !== "/reports/financial-titles") return financial(path, query);
+    const asked = query.get("view");
+    const body = asked === "receivable_open" ? one("BRL", "200.00")
+      : asked === "payable_open" ? one("USD", "100.00")
+      : asked === "payable_paid" ? { items: [title("a"), title("b", { currency: "USD" })], total: 2, totalAmount: "300.00", totalPaidAmount: "300.00" }
+      : { items: [title("c")], total: 7, totalAmount: "400.00", totalPaidAmount: "400.00" };
+    return json({ ...body, pendingReviewCount: 0, limit: Number(query.get("limit")), offset: 0 });
+  };
+  const view = await mount(FinancialReportPage as never, MONEY);
+  const value = (label: string) => plain(card(view.root, label)!);
+  const check = () => {
+    assert.match(value("Contas a receber"), /R\$ 200,00/);
+    assert.match(value("Contas a pagar"), /US\$ 100,00/);
+    for (const label of ["Contas recebidas", "Contas pagas"]) assert.doesNotMatch(value(label), /R\$|US\$/, label);
+    assert.match(value("Contas recebidas"), /400,00/);
+    assert.match(value("Contas pagas"), /300,00/);
+  };
+  const totals = () => plain(elements(view.root, (el) => el.getAttribute("data-totais") !== null)[0]);
+  check();
+  await press(card(view.root, "Contas a pagar"), "bloco a pagar");
+  check();
+  assert.match(totals(), /US\$ 100,00/);
+  await press(card(view.root, "Contas pagas"), "bloco pagas");
+  check();
+  assert.match(totals(), /300,00/);
+  assert.doesNotMatch(totals(), /R\$|US\$/);
   await view.close();
 });
 
