@@ -424,3 +424,41 @@ test("M10-05 T1: totais da fila usam toda a seleção e contam processos com res
   const normal = toImpoundProcessListDto(await service.list(current, { status: "RELEASE_IN_PROGRESS" }));
   assert.equal(normal.queueTotals, undefined);
 });
+
+test("M10-05 T-05D-03: o agregado de Liberações usa o mesmo alcance da lista comum", async () => {
+  resetImpoundRuntimeForTests();
+  const repo = getMemoryImpoundRepositoryForTests();
+  const current = actor();
+  const unassigned = actor(current.tenantId);
+  const yardId = randomUUID();
+  const branchId = randomUUID();
+  const profileId = randomUUID();
+  const service = new ImpoundService(repo, undefined, {
+    listByUserForTenant: async (userId) => userId === current.userId ? [
+      { scope_type: "YARD", yard_id: yardId },
+      { scope_type: "BRANCH", branch_id: branchId },
+      { scope_type: "AUTHORITY", jurisdiction_profile_id: profileId },
+    ] : [],
+  });
+  const status = "RELEASE_IN_PROGRESS";
+  const byYard = seededProcess(current.tenantId, { status, yardId, originAuthority: "PRF" });
+  const byBranch = seededProcess(current.tenantId, { status, branchId, yardId: randomUUID(), originAuthority: "PC" });
+  const byAuthority = seededProcess(current.tenantId, { status, profileId, yardId: randomUUID(), originAuthority: "PC" });
+  const outside = seededProcess(current.tenantId, { status, yardId: randomUUID(), originAuthority: "PM" });
+  for (const row of [byYard, byBranch, byAuthority, outside]) repo.seedProcessForTests(row);
+  await addRestriction(repo, current.tenantId, byAuthority.id, "BLOCK");
+
+  const common = await service.list(current, { status });
+  assert.deepEqual(common.items.map(({ id }) => id).sort(), [byYard.id, byBranch.id, byAuthority.id].sort());
+  const aggregated = await service.list(current, { status, queue_totals: true, limit: 1, offset: 3 });
+  assert.deepEqual(aggregated.items, []);
+  assert.equal(aggregated.total, common.total);
+  assert.deepEqual(aggregated.queueTotals?.map(({ total, withRestriction, byAuthority }) => ({ total, withRestriction, byAuthority })), [{
+    total: 3, withRestriction: 1, byAuthority: [{ originAuthority: "PC", count: 2 }, { originAuthority: "PRF", count: 1 }],
+  }]);
+
+  const empty = await service.list(unassigned, { status, queue_totals: true });
+  assert.equal(empty.total, 0);
+  assert.deepEqual(empty.items, []);
+  assert.deepEqual(empty.queueTotals, []);
+});

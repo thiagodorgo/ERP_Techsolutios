@@ -239,6 +239,17 @@ if (!connectionString) {
       assert.deepEqual(recorteSetor.items.map((item) => item.id), [p1], "o recorte AUTHORITY exclui o outro setor");
       assert.equal(recorteSetor.total, 1);
 
+      const totaisRecorteSetor = await scopedRoleService.list(a.manager, {
+        restriction_type: "ANY", queue_totals: true, limit: 1, offset: 1,
+      });
+      assert.deepEqual(totaisRecorteSetor.items, []);
+      assert.equal(totaisRecorteSetor.total, recorteSetor.total, "T-05D-03-db: agregado e lista usam o mesmo alcance");
+      assert.deepEqual(totaisRecorteSetor.queueTotals, [{
+        status: recorteSetor.items[0]!.status, total: 1, withRestriction: 1,
+        byYard: [{ yardId: a.yardId, count: 1 }],
+        byAuthority: [{ originAuthority: "Autoridade de teste", count: 1 }],
+      }]);
+
       const filtroCombinado = await roleService.list(a.manager, {
         restriction_type: "ANY",
         yard_id: a.yardId,

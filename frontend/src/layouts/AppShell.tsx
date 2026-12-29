@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 
 import { PATIOSUL_MARCA_CURTA } from "../brand/patiosul";
@@ -30,8 +30,6 @@ export function AppShell() {
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(false);
   const { nickname, photoUrl } = useAccountShell(setCollapsed);
-  const [unread, setUnread] = useState(0);
-  const [pendingApprovals, setPendingApprovals] = useState(0);
   // Paleta de comandos (Ctrl+K / ⌘K) — destinos filtrados pela permissão do papel.
   const { open: paletteOpen, openPalette, closePalette } = useCommandPalette();
 
@@ -87,43 +85,9 @@ export function AppShell() {
     };
   }, [activeContext, permissions, session?.accessToken]);
 
-  const refreshUnread = useCallback(async () => {
-    if (!notificationContext) {
-      setUnread(0);
-      return;
-    }
-    try {
-      const result = await getUnreadNotificationCount(notificationContext);
-      setUnread(result.count);
-    } catch {
-      setUnread(0);
-    }
-  }, [notificationContext]);
-
-  const refreshPendingApprovals = useCallback(async () => {
-    if (!approvalContext) {
-      setPendingApprovals(0);
-      return;
-    }
-    try {
-      const items = await listAllPendingApprovals(approvalContext);
-      setPendingApprovals(items.length);
-    } catch {
-      setPendingApprovals(0);
-    }
-  }, [approvalContext]);
-
-  useEffect(() => {
-    void refreshUnread();
-    window.addEventListener("notifications:changed", refreshUnread);
-    return () => window.removeEventListener("notifications:changed", refreshUnread);
-  }, [refreshUnread]);
-
-  useEffect(() => {
-    void refreshPendingApprovals();
-    window.addEventListener("approvals:changed", refreshPendingApprovals);
-    return () => window.removeEventListener("approvals:changed", refreshPendingApprovals);
-  }, [refreshPendingApprovals]);
+  const counterOwner = JSON.stringify([session?.user.id, activeContext?.tenantId, activeContext?.branchId]);
+  const unread = useSidebarCount(counterOwner, notificationContext, "notifications:changed", readUnread);
+  const pendingApprovals = useSidebarCount(counterOwner, approvalContext, "approvals:changed", readPendingApprovals);
 
   if (isLoading) return null;
   if (!isAuthenticated) return <Navigate to="/login" replace />;
@@ -170,4 +134,41 @@ export function AppShell() {
       <CommandPalette open={paletteOpen} onClose={closePalette} reportSession={reportSession} />
     </div>
   );
+}
+
+async function readUnread(context: Parameters<typeof getUnreadNotificationCount>[0]): Promise<number> {
+  return (await getUnreadNotificationCount(context)).count;
+}
+
+async function readPendingApprovals(context: Parameters<typeof listAllPendingApprovals>[0]): Promise<number> {
+  return (await listAllPendingApprovals(context)).length;
+}
+
+function useSidebarCount<Context>(
+  owner: string,
+  context: Context | null,
+  changedEvent: string,
+  read: (context: Context) => Promise<number>,
+): number {
+  const [count, setCount] = useState<{ owner: string; value: number } | null>(null);
+
+  useEffect(() => {
+    setCount((current) => context && current?.owner === owner ? current : null);
+    if (!context) return;
+
+    let latestRequest = 0;
+    const refresh = async () => {
+      const request = ++latestRequest;
+      const value = await read(context).catch(() => 0);
+      if (request === latestRequest) setCount({ owner, value });
+    };
+    void refresh();
+    window.addEventListener(changedEvent, refresh);
+    return () => {
+      latestRequest += 1;
+      window.removeEventListener(changedEvent, refresh);
+    };
+  }, [owner, context, changedEvent, read]);
+
+  return context && count?.owner === owner ? count.value : 0;
 }
