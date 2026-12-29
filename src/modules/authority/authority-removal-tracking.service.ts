@@ -84,8 +84,9 @@ export class AuthorityRemovalTrackingService {
 }
 
 function toTrackingView(record: RemovalTrackingRecord, nowMs: number, status: string, terminal: boolean): RemovalTrackingView {
-  const capturedAt = terminal ? null : record.capturedAt;
-  const hasPosition = !terminal && record.latitude !== null && record.longitude !== null;
+  const isTracking = status === "on_route" && !terminal;
+  const capturedAt = isTracking ? record.capturedAt : null;
+  const hasPosition = isTracking && record.latitude !== null && record.longitude !== null;
   const hasYard = record.yardLatitude !== null && record.yardLongitude !== null;
   const distanceKm = hasPosition && hasYard
     ? haversineMeters(
@@ -100,7 +101,7 @@ function toTrackingView(record: RemovalTrackingRecord, nowMs: number, status: st
     towVehicleLabel: record.towVehicleLabel,
     position: hasPosition ? { latitude: record.latitude!, longitude: record.longitude! } : null,
     capturedAt: capturedAt?.toISOString() ?? null,
-    isStale: !terminal && (capturedAt === null || nowMs - capturedAt.getTime() > STALE_THRESHOLD_MS),
+    isStale: isTracking && (capturedAt === null || nowMs - capturedAt.getTime() > STALE_THRESHOLD_MS),
     yardLabel: record.yardLabel,
     travel: estimateTowTravel(distanceKm),
   };

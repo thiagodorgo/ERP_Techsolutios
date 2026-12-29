@@ -24,13 +24,14 @@ test("T-J5-04 · projeção calcula linha reta e marca posição antiga sem inve
   const credentialId = randomUUID();
   const requestId = randomUUID();
   const secret = "b-j5-tracking-unit-session-secret";
+  let status = "on_route";
   let yardArrived = false;
   const repository: AuthorityRemovalTrackingRepository = {
     async findOwnTracking(input) {
       assert.equal(input.credentialId, credentialId);
       assert.equal(input.requestId, requestId);
       return {
-        status: "on_route",
+        status,
         yardArrived,
         driverLabel: "Equipe operacional",
         towVehicleLabel: "TOW1A23 · Guincho",
@@ -71,6 +72,17 @@ test("T-J5-04 · projeção calcula linha reta e marca posição antiga sem inve
     "yardLabel",
   ]);
 
+  status = "accepted";
+  const beforeRoute = await service.getRemovalTracking({ authorization: `Bearer ${token}`, requestId });
+  assert.equal(beforeRoute.kind, "ok");
+  assert.equal(beforeRoute.value.status, "accepted");
+  assert.equal(beforeRoute.value.terminal, false);
+  assert.equal(beforeRoute.value.position, null, "J1-01A: o aceite ainda não libera o ponto exato");
+  assert.equal(beforeRoute.value.travel, null);
+  assert.equal(beforeRoute.value.capturedAt, null);
+  assert.equal(beforeRoute.value.isStale, false);
+
+  status = "on_route";
   yardArrived = true;
   const afterArrival = await service.getRemovalTracking({ authorization: 'Bearer ' + token, requestId });
   assert.equal(afterArrival.kind, "ok");

@@ -204,7 +204,7 @@ if (!connectionString) {
           where: { id: a.tenantId },
           data: { modules: ["vehicles", "telemetry"] },
         });
-        assert.ok((await get(serverA, rA2.request, cA2)).data.position);
+        assert.equal((await get(serverA, rA2.request, cA2)).data.position, null);
 
         const basePlan = await admin.subscriptionPlan.findUniqueOrThrow({ where: { code: "starter" } });
         const trackingPlan = await admin.subscriptionPlan.findUniqueOrThrow({ where: { code: "tracking_basic" } });
@@ -231,12 +231,20 @@ if (!connectionString) {
             valid_from: new Date("2026-02-01T00:00:00Z"),
           },
         });
-        assert.ok((await get(serverA, rA2.request, cA2)).data.position);
+        const accepted = await get(serverA, rA2.request, cA2);
+        assert.equal(accepted.status, 200);
+        assert.equal(accepted.data.status, "accepted");
+        assert.equal(accepted.data.position, null);
+        assert.equal(accepted.data.travel, null);
+        assert.equal(accepted.data.capturedAt, null);
+
+        await repo(a.tenantId, (r) => r.changeStatus({ tenantId: a.tenantId, dispatchId: dA2, status: "on_route" }));
       });
 
       await t.test("positivo · cA2 acompanha rA2 em andamento com a posição do próprio serviço", async () => {
         const own = await get(serverA, rA2.request, cA2);
         assert.equal(own.status, 200);
+        assert.equal(own.data.status, "on_route");
         assert.equal(own.data.terminal, false);
         assert.deepEqual(own.data.position, { latitude: -23.79, longitude: -46.79 });
         assert.ok(own.data.travel, "distância/tempo seguem para o serviço em andamento");
