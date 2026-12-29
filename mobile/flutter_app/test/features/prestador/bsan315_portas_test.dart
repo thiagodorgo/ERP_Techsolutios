@@ -319,7 +319,7 @@ void main() {
         const Offset(120, 20),
       );
       await t.pumpAndSettle();
-      await t.tap(find.text('Salvar assinatura'));
+      await t.tap(find.text('Confirmar assinatura'));
       await t.pumpAndSettle();
       await t.tap(find.text('Concluir'));
       await t.pumpAndSettle();

@@ -438,7 +438,7 @@ void main() {
             items: const [
               TechnicianStockItem(
                 sku: 'XYZ-1234',
-                name: 'Cabo flexivel',
+                name: 'Cabo flexível',
                 available: 2.5,
                 unit: 'm',
               ),
@@ -457,6 +457,8 @@ void main() {
 
       expect(find.textContaining('2,5 m'), findsOneWidget);
 
+      await t.tap(find.text('Cabo flexível'));
+      await t.pumpAndSettle();
       await t.tap(find.widgetWithText(OutlinedButton, 'Adicionar'));
       await t.pumpAndSettle();
       await t.tap(find.widgetWithIcon(IconButton, Icons.add));

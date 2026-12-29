@@ -7,6 +7,13 @@ import '../../campo/ui/prestador_telas.dart';
 import '../data/prestador_repository.dart';
 import '../domain/prestador_models.dart';
 
+String _quando(DateTime dt) {
+  final local = dt.toLocal();
+  String dois(int n) => n.toString().padLeft(2, '0');
+  return '${dois(local.hour)}:${dois(local.minute)} de '
+      '${dois(local.day)}/${dois(local.month)}';
+}
+
 String _fmtQty(num value) {
   if (value == value.roundToDouble()) return value.toInt().toString();
   return value.toString().replaceAll('.', ',');
@@ -73,6 +80,8 @@ class _EstoqueTecnicoScreenState extends ConsumerState<EstoqueTecnicoScreen> {
 
   Future<void> _confirm(List<TechnicianStockItem> catalog) async {
     if (_selCount <= 0 || _confirming) return;
+    final total = _selCount;
+    final avisos = ScaffoldMessenger.of(context);
     setState(() => _confirming = true);
     try {
       await _repo!.addSelection(
@@ -80,7 +89,18 @@ class _EstoqueTecnicoScreenState extends ConsumerState<EstoqueTecnicoScreen> {
         selection: Map.of(_selection),
         catalog: catalog,
       );
-      if (mounted) context.pop(true);
+      if (mounted) {
+        context.pop(true);
+        avisos.showSnackBar(
+          SnackBar(
+            content: Text(
+              total == 1
+                  ? '1 item adicionado ao serviço.'
+                  : '$total itens adicionados ao serviço.',
+            ),
+          ),
+        );
+      }
     } finally {
       if (mounted) setState(() => _confirming = false);
     }
@@ -129,24 +149,16 @@ class _EstoqueTecnicoScreenState extends ConsumerState<EstoqueTecnicoScreen> {
         ? 'Base da organização'
         : custody.label;
 
-    final q = _busca.trim().toLowerCase();
-    final visible = q.isEmpty
-        ? items
-        : items
-              .where(
-                (i) =>
-                    i.name.toLowerCase().contains(q) ||
-                    i.sku.toLowerCase().contains(q),
-              )
-              .toList();
-
     final pecas = [
-      for (final item in visible)
+      for (final item in items)
         PecaEstoque(
           nome: item.name,
           saldo: '${_fmtQty(item.available)} ${item.unit}',
           selecionada: _selection[item.sku] ?? 0,
           codigo: item.sku,
+          disponivel: item.available,
+          unidade: item.unit,
+          ultimaUnidade: isLastUnit(item),
         ),
     ];
 
@@ -156,6 +168,8 @@ class _EstoqueTecnicoScreenState extends ConsumerState<EstoqueTecnicoScreen> {
       busca: _busca,
       situacao: cache ? CampoSituacao.desatualizado : CampoSituacao.normal,
       semCustodia: load.isFresh && custody == null,
+      responsavel: custody == null ? null : viatura,
+      atualizadoEm: cache ? _quando(load.cached!.fetchedAt) : null,
       onBuscar: (v) => setState(() => _busca = v),
       onAdicionar: (p) {
         final sku = p.codigo;

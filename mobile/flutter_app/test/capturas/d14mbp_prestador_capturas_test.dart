@@ -2,6 +2,8 @@
 // conferência visual do orquestrador. Não é golden: grava PNG fora do
 // repositório, na pasta de `ERP_CAPTURAS_DIR` (E:/ERP/tmp/d14mbp-2812/capturas);
 // sem a variável, o teste é pulado (o CI e a suíte não gravam nada).
+import 'dart:io';
+
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/permissions/permission_resolver.dart';
@@ -20,6 +22,7 @@ import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_re
 import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -67,7 +70,7 @@ WorkOrderMaterial _material() => const WorkOrderMaterial(
   tenantId: _tenant,
   workOrderLocalId: _wo,
   sku: 'ELE-0031',
-  name: 'Fusivel 20A',
+  name: 'Fusível 20A',
   quantity: 2,
   unit: 'un',
   syncStatus: SyncStatus.synced,
@@ -91,12 +94,42 @@ Widget _app(Widget child, PrestadorRepository repo) => ProviderScope(
     key: capturaKey,
     child: MaterialApp(
       debugShowCheckedModeBanner: false,
-      theme: ErpMobileTheme.light(),
+      theme: _comFonte(ErpMobileTheme.light()),
       themeAnimationDuration: Duration.zero,
       home: child,
     ),
   ),
 );
+
+/// A Roboto do repositório nos botões e nos chips, como o
+/// `bmarca_capturas_test` faz: o tema do app não crava `fontFamily` ali, e sem
+/// isso o texto sai em tarjas na captura.
+ThemeData _comFonte(ThemeData base) {
+  ButtonStyle fonte(ButtonStyle? s) => (s ?? const ButtonStyle()).copyWith(
+    textStyle: WidgetStatePropertyAll(
+      (s?.textStyle?.resolve(const {}) ?? const TextStyle()).copyWith(
+        fontFamily: 'Roboto',
+      ),
+    ),
+  );
+  return base.copyWith(
+    filledButtonTheme: FilledButtonThemeData(
+      style: fonte(base.filledButtonTheme.style),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: fonte(base.outlinedButtonTheme.style),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: fonte(base.textButtonTheme.style),
+    ),
+    elevatedButtonTheme: ElevatedButtonThemeData(
+      style: fonte(base.elevatedButtonTheme.style),
+    ),
+    chipTheme: base.chipTheme.copyWith(
+      labelStyle: base.chipTheme.labelStyle?.copyWith(fontFamily: 'Roboto'),
+    ),
+  );
+}
 
 void main() {
   final skip = capturasDir == null
@@ -107,21 +140,26 @@ void main() {
     if (skip != null) return;
     await loadRoboto();
     await loadMaterialIcons();
+    // O código da peça sai em `monospace`, que o teste não tem.
+    await (FontLoader('monospace')..addFont(
+          File(
+            'test/assets/fonts/roboto/roboto-regular.ttf',
+          ).readAsBytes().then(ByteData.sublistView),
+        ))
+        .load();
   });
 
-  testWidgets(
-    'diagnóstico do prestador (MB-4e)',
-    skip: skip != null,
-    (t) async {
-      fixarTela(t, const Size(360, 800));
-      final repo = _repo();
-      await t.pumpWidget(
-        _app(const PrestadorAtendimentoScreen(workOrderId: _wo), repo),
-      );
-      await t.pumpAndSettle();
-      await capturar(t, 'd14mbp-diagnostico-360x800', pixelRatio: 1);
-    },
-  );
+  testWidgets('diagnóstico do prestador (MB-4e)', skip: skip != null, (
+    t,
+  ) async {
+    fixarTela(t, const Size(360, 800));
+    final repo = _repo();
+    await t.pumpWidget(
+      _app(const PrestadorAtendimentoScreen(workOrderId: _wo), repo),
+    );
+    await t.pumpAndSettle();
+    await capturar(t, 'd14mbp-diagnostico-360x800', pixelRatio: 1);
+  });
 
   testWidgets(
     'execução do prestador com material lançado (MB-4e)',
@@ -144,30 +182,35 @@ void main() {
     },
   );
 
-  testWidgets(
-    'materiais usados (MB-4d)',
-    skip: skip != null,
-    (t) async {
-      fixarTela(t, const Size(360, 800));
-      final repo = _repo(materiais: [_material()]);
-      await t.pumpWidget(
-        _app(const MateriaisUsadosScreen(workOrderId: _wo), repo),
-      );
-      await t.pumpAndSettle();
-      await capturar(t, 'd14mbp-materiais-360x800', pixelRatio: 1);
-    },
-  );
+  testWidgets('materiais usados (MB-4d)', skip: skip != null, (t) async {
+    fixarTela(t, const Size(360, 800));
+    final repo = _repo(materiais: [_material()]);
+    await t.pumpWidget(
+      _app(const MateriaisUsadosScreen(workOrderId: _wo), repo),
+    );
+    await t.pumpAndSettle();
+    await capturar(t, 'd14mbp-materiais-360x800', pixelRatio: 1);
+  });
 
-  testWidgets(
-    'estoque do técnico (MB-4e)',
-    skip: skip != null,
-    (t) async {
-      fixarTela(t, const Size(360, 800));
-      await t.pumpWidget(
-        _app(const EstoqueTecnicoScreen(workOrderId: _wo), _repo()),
-      );
-      await t.pumpAndSettle();
-      await capturar(t, 'd14mbp-estoque-360x800', pixelRatio: 1);
-    },
-  );
+  testWidgets('estoque do técnico (MB-4e)', skip: skip != null, (t) async {
+    fixarTela(t, const Size(360, 800));
+    await t.pumpWidget(
+      _app(const EstoqueTecnicoScreen(workOrderId: _wo), _repo()),
+    );
+    await t.pumpAndSettle();
+    await capturar(t, 'd14mbp-estoque-360x800', pixelRatio: 1);
+  });
+
+  testWidgets('estoque do técnico com o detalhe aberto', skip: skip != null, (
+    t,
+  ) async {
+    fixarTela(t, const Size(360, 800));
+    await t.pumpWidget(
+      _app(const EstoqueTecnicoScreen(workOrderId: _wo), _repo()),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.text('Disjuntor tripolar 25A'));
+    await t.pumpAndSettle();
+    await capturar(t, 'd14mbp-estoque-detalhe-360x800', pixelRatio: 1);
+  });
 }

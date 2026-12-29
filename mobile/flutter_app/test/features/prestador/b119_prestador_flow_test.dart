@@ -35,7 +35,7 @@ const _session = BootstrapSession(
 const _catalog = [
   TechnicianStockItem(
     sku: 'ELE-0031',
-    name: 'Fusivel 20A',
+    name: 'Fusível 20A',
     category: 'Protecao',
     available: 24,
     unit: 'un',
@@ -147,7 +147,7 @@ void main() {
           tenantId: _tenant,
           workOrderLocalId: _wo,
           sku: 'ELE-0031',
-          name: 'Fusivel 20A',
+          name: 'Fusível 20A',
           quantity: 3,
           unit: 'un',
           syncStatus: SyncStatus.synced,
@@ -213,7 +213,7 @@ void main() {
         tenantId: _tenant,
         workOrderLocalId: _wo,
         sku: 'ELE-0031',
-        name: 'Fusivel 20A',
+        name: 'Fusível 20A',
         quantity: 4,
         unit: 'un',
         syncStatus: SyncStatus.pending,
@@ -251,7 +251,9 @@ void main() {
       );
       expect(btnBefore.onPressed, isNull);
 
-      await t.tap(find.widgetWithText(OutlinedButton, 'Adicionar').first);
+      await t.tap(find.text('Disjuntor tripolar 25A'));
+      await t.pumpAndSettle();
+      await t.tap(find.widgetWithText(OutlinedButton, 'Adicionar'));
       await t.pumpAndSettle();
       expect(find.text('Adicionar 1 peça à OS'), findsOneWidget);
     });
@@ -263,7 +265,9 @@ void main() {
       );
       await t.pumpAndSettle();
 
-      await t.tap(find.widgetWithText(OutlinedButton, 'Adicionar').first);
+      await t.tap(find.text('Disjuntor tripolar 25A'));
+      await t.pumpAndSettle();
+      await t.tap(find.widgetWithText(OutlinedButton, 'Adicionar'));
       await t.pumpAndSettle();
       await t.tap(find.widgetWithIcon(IconButton, Icons.add));
       await t.pumpAndSettle();
@@ -321,18 +325,18 @@ void main() {
         await t.pumpAndSettle();
 
         await t.dragUntilVisible(
-          find.text('Fusivel 20A · 2 un'),
+          find.text('Fusível 20A · 2 un'),
           find.byType(ListView),
           const Offset(0, -200),
         );
         expect(find.text('ELE-0031'), findsOneWidget);
-        expect(find.text('Fusivel 20A · 2 un'), findsOneWidget);
+        expect(find.text('Fusível 20A · 2 un'), findsOneWidget);
         expect((await actionStore.load()).single, before);
         expect(find.text('Editar'), findsNothing);
 
-        await t.ensureVisible(find.byTooltip('Tirar Fusivel 20A da lista'));
+        await t.ensureVisible(find.byTooltip('Tirar Fusível 20A da lista'));
         await t.pumpAndSettle();
-        await t.tap(find.byTooltip('Tirar Fusivel 20A da lista'));
+        await t.tap(find.byTooltip('Tirar Fusível 20A da lista'));
         await t.pumpAndSettle();
 
         expect(find.text('ELE-0031'), findsNothing);
@@ -356,7 +360,7 @@ void main() {
           tenantId: _tenant,
           workOrderLocalId: _wo,
           sku: 'ELE-0031',
-          name: 'Fusivel 20A',
+          name: 'Fusível 20A',
           quantity: 2,
           unit: 'un',
           syncStatus: SyncStatus.failed,
@@ -395,11 +399,11 @@ void main() {
           await t.pumpAndSettle();
 
           await t.dragUntilVisible(
-            find.text('Fusivel 20A · 2 un'),
+            find.text('Fusível 20A · 2 un'),
             find.byType(ListView),
             const Offset(0, -200),
           );
-          expect(find.text('Fusivel 20A · 2 un'), findsOneWidget);
+          expect(find.text('Fusível 20A · 2 un'), findsOneWidget);
           final fechar = find.widgetWithIcon(IconButton, Icons.close);
           expect(t.getSize(fechar).height, greaterThanOrEqualTo(44));
           expect(t.getSize(fechar).width, greaterThanOrEqualTo(44));

@@ -688,10 +688,9 @@ void main() {
 
         final icons = find.byIcon(Icons.inventory_2_outlined);
         expect(icons, findsNWidgets(4));
-        // A tela aprovada não fixa cor no ícone da linha: ele herda o ícone do
-        // tema ativo (a mesma prova de que não há `PsCores.claro` fixo).
-        final ctx = tester.element(icons.first);
-        expect(IconTheme.of(ctx).color, mode.cores.texto);
+        for (final el in icons.evaluate()) {
+          expect((el.widget as Icon).color, mode.cores.textoMudo);
+        }
       }
     },
   );

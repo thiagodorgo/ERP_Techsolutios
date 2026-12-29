@@ -41,7 +41,7 @@ const _session = BootstrapSession(
 const _catalog = [
   TechnicianStockItem(
     sku: 'ELE-0031',
-    name: 'Fusivel 20A',
+    name: 'Fusível 20A',
     category: 'Protecao',
     available: 24,
     unit: 'un',
@@ -146,12 +146,12 @@ void main() {
 
         // A lista aprovada mostra o lançamento e nenhuma ação nova caiu na
         // fila só de abrir a tela.
-        expect(find.text('Fusivel 20A'), findsOneWidget);
+        expect(find.text('Fusível 20A'), findsOneWidget);
         expect((await actionStore.load()).single, before);
 
         await t.tap(find.text('Remover'));
         await t.pumpAndSettle();
-        expect(find.text('Remover Fusivel 20A?'), findsOneWidget);
+        expect(find.text('Remover Fusível 20A?'), findsOneWidget);
 
         await t.tap(
           find.descendant(
@@ -161,7 +161,7 @@ void main() {
         );
         await t.pumpAndSettle();
 
-        expect(find.text('Fusivel 20A'), findsNothing);
+        expect(find.text('Fusível 20A'), findsNothing);
         expect(await store.loadMaterials(_wo), isEmpty);
         final discarded = (await actionStore.load()).single;
         expect(discarded.clientActionId, before.clientActionId);
