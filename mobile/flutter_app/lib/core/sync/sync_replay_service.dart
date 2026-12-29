@@ -1964,7 +1964,9 @@ class ChecklistSyncCodec {
     return switch (action.type) {
       'checklist.yard_run_create' => {
         'process_id': action.payload['process_id'],
-        'phase': 'entry',
+        // B-LEG-M02-04b — a fase é a declarada ao criar a run (entry/exit);
+        // nunca mais um `entry` fixo que rebaixaria a vistoria de saída.
+        'phase': action.payload['phase'] == 'exit' ? 'exit' : 'entry',
       },
       ChecklistSyncActionTypes.answerUpsert => _answerPayload(
         action.payload,
@@ -2041,6 +2043,22 @@ class ChecklistSyncCodec {
 
   Map<String, Object?> _acknowledgementPayload(Map<String, Object?> source) {
     final localRunId = _readNonEmptyString(source['local_run_id']);
+    // B-LEG-M02-04b — a ciência da SAÍDA carrega a identidade do retirante e a
+    // recusa documentada (motivo + testemunhas). O backend lê esses campos em
+    // camelCase dentro de `metadata` (checklist.service.ts acknowledgeRun).
+    final metadata = <String, Object?>{
+      ..._syncMetadata(source),
+      if (_readNonEmptyString(source['recipient_party_id']) != null)
+        'recipientPartyId': _readNonEmptyString(source['recipient_party_id']),
+      if (source['recipient_version'] is int)
+        'recipientVersion': source['recipient_version'],
+      if (source['refused'] == true) 'refused': true,
+      if (_readNonEmptyString(source['refusal_reason']) != null)
+        'refusalReason': _readNonEmptyString(source['refusal_reason']),
+      if (source['witnesses'] is List &&
+          (source['witnesses'] as List).isNotEmpty)
+        'witnesses': List<Object?>.from(source['witnesses'] as List),
+    };
     return Map.unmodifiable(
       <String, Object?>{
         'run_id': _serverRunId(source),
@@ -2049,7 +2067,7 @@ class ChecklistSyncCodec {
             _readNonEmptyString(source['message']) ??
             _readNonEmptyString(source['observation']),
         'observation': _readNonEmptyString(source['observation']),
-        'metadata': _syncMetadata(source),
+        'metadata': metadata,
       }..removeWhere((_, value) => value == null),
     );
   }
