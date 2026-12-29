@@ -98,11 +98,11 @@ class _NativeAuthorityMapState extends State<_NativeAuthorityMap> {
         _timeout?.cancel();
         _timeout = null;
       }
-      if (_map?.cameraPosition != frozen) {
-        unawaited(
-          _moveCamera(CameraUpdate.newCameraPosition(frozen), animate: false),
-        );
-      }
+      // A animação pode estar pendente mesmo na posição congelada.
+      // O reposicionamento imediato substitui essa animação.
+      unawaited(
+        _moveCamera(CameraUpdate.newCameraPosition(frozen), animate: false),
+      );
     } else if (!now.offline &&
         (moved || before.offline || before.recenter != now.recenter)) {
       unawaited(_moveCamera(CameraUpdate.newLatLng(_target)));

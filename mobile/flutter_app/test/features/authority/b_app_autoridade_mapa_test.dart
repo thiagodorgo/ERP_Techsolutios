@@ -278,6 +278,44 @@ void main() {
       expect(find.text('Pedir remoção aqui'), findsOneWidget);
     });
 
+    testWidgets('queda de rede cancela animação ainda sem evento de câmera', (
+      t,
+    ) async {
+      late MapLibreMap map;
+      final mundo = Mundo(
+        mapBuilder: (spec) => buildAuthorityMap(
+          spec,
+          platformView: (widget) {
+            map = widget;
+            return const SizedBox.expand();
+          },
+        ),
+      );
+      await _abre(t, mundo, _inicio());
+      final camera = _CameraPendente(map.initialCameraPosition!);
+      map.onMapCreated!(camera);
+      map.onStyleLoadedCallback!();
+      map.onMapIdle!();
+      await t.pumpAndSettle();
+
+      mundo.gps.leitura = const AuthorityPositionReading.at(
+        AuthorityFix(latitude: -23.96, longitude: -46.33, accuracy: 9),
+      );
+      await _le(t, AuthorityHomeScreen);
+      expect(camera.animacoes, hasLength(1));
+
+      final rede =
+          _container(
+                t,
+                AuthorityHomeScreen,
+              ).read(networkStatusProvider.notifier)
+              as Rede;
+      rede.mudar(NetworkStatus.offline);
+      await t.pumpAndSettle();
+      expect(camera.animacoes.length, 0);
+      expect(camera.reposicionamentos, hasLength(1));
+    });
+
     testWidgets('estilo pronto sem renderização cai no estado de falha', (
       t,
     ) async {
@@ -521,6 +559,49 @@ void main() {
       expect(estilo['layers'], hasLength(13));
     }
   });
+}
+
+class _CameraPendente implements MapLibreMapController {
+  _CameraPendente(this.cameraPosition);
+
+  @override
+  final CameraPosition cameraPosition;
+  final animacoes = <CameraUpdate>[];
+  final reposicionamentos = <CameraUpdate>[];
+
+  @override
+  Future<bool?> animateCamera(CameraUpdate update, {Duration? duration}) async {
+    animacoes.add(update);
+    return true;
+  }
+
+  @override
+  Future<bool?> moveCamera(CameraUpdate update) async {
+    reposicionamentos.add(update);
+    animacoes.clear();
+    return true;
+  }
+
+  @override
+  Future<void> clearFills() async {}
+
+  @override
+  Future<void> clearCircles() async {}
+
+  @override
+  Future<Fill> addFill(
+    FillOptions options, [
+    Map<String, dynamic>? data,
+  ]) async => Fill('fill', options, data);
+
+  @override
+  Future<Circle> addCircle(
+    CircleOptions options, [
+    Map<String, dynamic>? data,
+  ]) async => Circle('circle', options, data);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _Adaptador implements HttpClientAdapter {
