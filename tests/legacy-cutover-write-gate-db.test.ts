@@ -43,11 +43,14 @@ if (!connectionString) {
       const { createPrismaCutoverAdmission } = await import("../src/modules/legacy-import/cutover-admission-prisma.js");
       let actorId = randomUUID();
       let approved = true;
+      let lifetimeVerified = false;
       const transitions = createPrismaCutoverTransitions(h.client, {
         async readApproval() {
-          return approved ? { ...scope, actorId, t0, coverageApproved: true, openingApproved: false } : undefined;
+          return approved ? { ...scope, actorId, t0, coverageApproved: true, openingApproved: true } : undefined;
         },
-        async readPreviousWork() { return {}; },
+        async readPreviousWork() {
+          return lifetimeVerified ? { maximumLifetimeMs: 100, previousJobs: 0, previousDispatches: 0 } : {};
+        },
       });
       const state = () => h.withTenantRls(h.client, tenantId, async (tx) => ({
         rows: await tx.legacyCutoverState.findMany({ where: { tenant_id: tenantId, is_current: true } }),
@@ -61,11 +64,33 @@ if (!connectionString) {
       assert.equal(preparing.rows[0]?.operational_mode, "PREPARING");
       assert.ok(preparing.rows[0]?.prepared_at instanceof Date);
       assert.equal(preparing.audit, 1);
-      assert.ok(await createPrismaCutoverAdmission(h.client).begin(tenantId, "job"));
+      const admission = createPrismaCutoverAdmission(h.client);
+      const admitted = await admission.begin(tenantId, "job");
+      assert.ok(admitted);
       await assert.rejects(transitions.freeze(scope), /cutover_lifetime_unverified/);
       approved = false;
       await assert.rejects(transitions.freeze(scope), /cutover_approval_missing/);
       assert.deepEqual(await state(), preparing);
+
+      // Fixa o instante sintético da preparação para provar o prazo sem esperar o relógio.
+      await h.withTenantRls(h.client, tenantId, (tx) => tx.legacyCutoverState.update({
+        where: { tenant_id_import_batch_id: { tenant_id: tenantId, import_batch_id: batchId } },
+        data: { prepared_at: new Date("2000-01-01T00:00:00.000Z") },
+      }));
+      approved = true;
+      lifetimeVerified = true;
+      assert.deepEqual(await transitions.freeze(scope), { mode: "FROZEN_FOR_LOAD", version: 2 });
+      const frozen = await state();
+      assert.equal(frozen.rows[0]?.t0, t0);
+      assert.equal(frozen.audit, 2);
+      await assert.rejects(transitions.open(scope), /cutover_drain_pending/);
+      assert.deepEqual(await state(), frozen);
+      await admission.complete(tenantId, admitted);
+      assert.deepEqual(await transitions.open(scope), { mode: "OPEN", version: 3 });
+      const opened = await state();
+      assert.equal(opened.rows[0]?.phase, "AFTER_OPEN");
+      assert.equal(opened.rows[0]?.t0, t0);
+      assert.equal(opened.audit, 3);
     } finally {
       await h.client.$disconnect();
     }
