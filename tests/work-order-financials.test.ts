@@ -87,7 +87,7 @@ async function seedTariff(tenantId: string, opts: SeedOptions) {
 test("financeiro: lançar da Tarifa publicada congela unit/total com proveniência (source=tariff)", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
   const serviceCatalogId = randomUUID();
   const { tariffId, priceTableId } = await seedTariff(ctx.tenantId, { serviceCatalogId, unitPrice: 150 });
   const item = await s.financials.create(ctx, wo.id, { service_catalog_id: serviceCatalogId, description: "Guincho leve", quantity: 2 });
@@ -103,7 +103,7 @@ test("financeiro: lançar da Tarifa publicada congela unit/total com proveniênc
 test("INVARIANTE anti-refaturamento: alterar a Tarifa DEPOIS não muda o item lançado", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
   const serviceCatalogId = randomUUID();
   const { tariffId } = await seedTariff(ctx.tenantId, { serviceCatalogId, unitPrice: 100 });
   const item = await s.financials.create(ctx, wo.id, { service_catalog_id: serviceCatalogId, description: "Item", quantity: 2 });
@@ -120,7 +120,7 @@ test("INVARIANTE anti-refaturamento: alterar a Tarifa DEPOIS não muda o item la
 test("A1: preço da Tarifa com >2 casas congela arredondado (2 casas)", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
   const serviceCatalogId = randomUUID();
   await seedTariff(ctx.tenantId, { serviceCatalogId, unitPrice: 33.333 });
   const item = await s.financials.create(ctx, wo.id, { service_catalog_id: serviceCatalogId, description: "Item", quantity: 3 });
@@ -131,7 +131,7 @@ test("A1: preço da Tarifa com >2 casas congela arredondado (2 casas)", async ()
 test("description do corpo prevalece; sem corpo usa o nome da Tarifa; sem ambos → 400 required_description", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
   const withName = randomUUID();
   await seedTariff(ctx.tenantId, { serviceCatalogId: withName, unitPrice: 10, name: "Km rodado" });
   const fromTariffName = await s.financials.create(ctx, wo.id, { service_catalog_id: withName, client_action_id: "a-1" });
@@ -152,7 +152,7 @@ test("description do corpo prevalece; sem corpo usa o nome da Tarifa; sem ambos 
 test("item manual (pedágio): description + unit_amount + notes, sem proveniência de tarifa", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
   const item = await s.financials.create(ctx, wo.id, {
     source: "manual",
     description: "Pedágio BR-101",
@@ -172,7 +172,7 @@ test("item manual (pedágio): description + unit_amount + notes, sem proveniênc
 test("manual sem unit_amount → 400 required_unit_price; sem description → 400 required_description", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
   await assert.rejects(
     () => s.financials.create(ctx, wo.id, { source: "manual", description: "Pedágio" }),
     (e: unknown) => e instanceof WorkOrderFinancialError && e.statusCode === 400 && e.reason === "required_unit_price",
@@ -186,7 +186,7 @@ test("manual sem unit_amount → 400 required_unit_price; sem description → 40
 test("source inválido → 400 invalid_price_source", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
   await assert.rejects(
     () => s.financials.create(ctx, wo.id, { source: "chute", description: "x", unit_amount: 1 }),
     (e: unknown) => e instanceof WorkOrderFinancialError && e.statusCode === 400 && e.reason === "invalid_price_source",
@@ -196,7 +196,7 @@ test("source inválido → 400 invalid_price_source", async () => {
 test("homogeneidade de moeda por OS: 1º item fixa a moeda; divergente → 422 currency_mismatch (achado J-Ω3F-3A)", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
   // 1º item fixa BRL.
   const brl = await s.financials.create(ctx, wo.id, { source: "manual", description: "Pedágio", unit_amount: 10, currency: "BRL" });
   assert.equal(brl.currency, "BRL");
@@ -215,7 +215,7 @@ test("homogeneidade de moeda por OS: 1º item fixa a moeda; divergente → 422 c
 test("quantity=0 e negativa → 400 invalid_quantity (precedente do orçamento, NÃO 422)", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
   for (const quantity of [0, -2]) {
     await assert.rejects(
       () => s.financials.create(ctx, wo.id, { source: "manual", description: "x", unit_amount: 10, quantity }),
@@ -227,7 +227,7 @@ test("quantity=0 e negativa → 400 invalid_quantity (precedente do orçamento, 
 test("total acima do teto Decimal(12,2) → 422 financial_total_overflow", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
   await assert.rejects(
     () => s.financials.create(ctx, wo.id, { source: "manual", description: "x", unit_amount: 9999999999.99, quantity: 2 }),
     (e: unknown) => e instanceof WorkOrderFinancialError && e.statusCode === 422 && e.reason === "financial_total_overflow",
@@ -237,7 +237,7 @@ test("total acima do teto Decimal(12,2) → 422 financial_total_overflow", async
 test("quantity acima do teto Decimal(12,2) → 422 (não 500), mesmo com total baixo", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
   await assert.rejects(
     () => s.financials.create(ctx, wo.id, { source: "manual", description: "x", unit_amount: 0.01, quantity: 100000000000 }),
     (e: unknown) => e instanceof WorkOrderFinancialError && e.statusCode === 422 && e.reason === "financial_total_overflow",
@@ -249,7 +249,7 @@ test("quantity acima do teto Decimal(12,2) → 422 (não 500), mesmo com total b
 test("sem tarifa aplicável (source=tariff) → 422 tariff_not_found_for_service", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
   await assert.rejects(
     () => s.financials.create(ctx, wo.id, { service_catalog_id: randomUUID(), description: "x" }),
     (e: unknown) => e instanceof WorkOrderFinancialError && e.statusCode === 422 && e.reason === "tariff_not_found_for_service",
@@ -259,7 +259,7 @@ test("sem tarifa aplicável (source=tariff) → 422 tariff_not_found_for_service
 test("tarifa em tabela NÃO publicada (draft) não é aplicável → 422", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
   const serviceCatalogId = randomUUID();
   await seedTariff(ctx.tenantId, { serviceCatalogId, unitPrice: 100, tableStatus: "draft" });
   await assert.rejects(
@@ -277,7 +277,7 @@ test("isolamento: tarifa existente SÓ em outro tenant é invisível → 422 (nu
   const serviceCatalogId = randomUUID();
   // A tarifa vive no tenant do owner; a OS e o lançamento são do intruder.
   await seedTariff(owner.tenantId, { serviceCatalogId, unitPrice: 100, name: "Tarifa alheia" });
-  const wo = await s.workOrders.create(intruder, { title: "OS" });
+  const wo = await s.workOrders.create(intruder, { title: "OS", serviceDetails: { is_vehicle: false } });
   await assert.rejects(
     () => s.financials.create(intruder, wo.id, { service_catalog_id: serviceCatalogId, description: "x" }),
     (e: unknown) => e instanceof WorkOrderFinancialError && e.statusCode === 422 && e.reason === "tariff_not_found_for_service",
@@ -287,7 +287,7 @@ test("isolamento: tarifa existente SÓ em outro tenant é invisível → 422 (nu
 test("isolamento: OS de outro tenant → 404 work_order_not_found (create/list/update)", async () => {
   const s = setup();
   const owner = actor();
-  const wo = await s.workOrders.create(owner, { title: "OS" });
+  const wo = await s.workOrders.create(owner, { title: "OS", serviceDetails: { is_vehicle: false } });
   const item = await s.financials.create(owner, wo.id, { source: "manual", description: "x", unit_amount: 10 });
   const intruder = actor();
   await assert.rejects(
@@ -309,7 +309,7 @@ test("isolamento: OS de outro tenant → 404 work_order_not_found (create/list/u
 test("409 idempotência: replay do mesmo client_action_id → duplicate_financial_item", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
   await s.financials.create(ctx, wo.id, { source: "manual", description: "Pedágio", unit_amount: 10, client_action_id: "act-1" });
   await assert.rejects(
     () => s.financials.create(ctx, wo.id, { source: "manual", description: "Pedágio", unit_amount: 10, client_action_id: "act-1" }),
@@ -320,7 +320,7 @@ test("409 idempotência: replay do mesmo client_action_id → duplicate_financia
 test("idempotência liberada após delete lógico (unique parcial só entre ativos)", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
   const first = await s.financials.create(ctx, wo.id, { source: "manual", description: "Pedágio", unit_amount: 10, client_action_id: "act-2" });
   await s.financials.delete(ctx, wo.id, first.id);
   const second = await s.financials.create(ctx, wo.id, { source: "manual", description: "Pedágio", unit_amount: 10, client_action_id: "act-2" });
@@ -332,7 +332,7 @@ test("idempotência liberada após delete lógico (unique parcial só entre ativ
 test("B1: total agregado soma SÓ itens não-deletados; delete lógico some da lista e do total", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
   const kept = await s.financials.create(ctx, wo.id, { source: "manual", description: "Guincho", unit_amount: 150.5, quantity: 2 });
   const removedItem = await s.financials.create(ctx, wo.id, { source: "manual", description: "Pedágio", unit_amount: 12.25 });
   let listed = await s.financials.list(ctx, wo.id);
@@ -351,7 +351,7 @@ test("B1: total agregado soma SÓ itens não-deletados; delete lógico some da l
 test("re-delete e PATCH de item deletado → 404 financial_item_not_found", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
   const item = await s.financials.create(ctx, wo.id, { source: "manual", description: "x", unit_amount: 10 });
   await s.financials.delete(ctx, wo.id, item.id);
   await assert.rejects(
@@ -369,7 +369,7 @@ test("re-delete e PATCH de item deletado → 404 financial_item_not_found", asyn
 test("PATCH quantity recomputa total do preço JÁ CONGELADO (não relê a tarifa)", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
   const serviceCatalogId = randomUUID();
   const { tariffId } = await seedTariff(ctx.tenantId, { serviceCatalogId, unitPrice: 50 });
   const item = await s.financials.create(ctx, wo.id, { service_catalog_id: serviceCatalogId, description: "Item", quantity: 1 });
@@ -383,7 +383,7 @@ test("PATCH quantity recomputa total do preço JÁ CONGELADO (não relê a tarif
 test("PATCH unit_amount em item MANUAL recomputa total; notes/description editáveis inline", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
   const item = await s.financials.create(ctx, wo.id, { source: "manual", description: "Pedágio", unit_amount: 10, quantity: 2 });
   const updated = await s.financials.update(ctx, wo.id, item.id, { unit_amount: 12.5, description: "Pedágio atualizado", notes: "conferido" });
   assert.equal(updated.unitAmount, 12.5);
@@ -395,7 +395,7 @@ test("PATCH unit_amount em item MANUAL recomputa total; notes/description editá
 test("PATCH unit_amount em item de TARIFA → 422 unit_amount_not_editable (preço congelado)", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
   const serviceCatalogId = randomUUID();
   await seedTariff(ctx.tenantId, { serviceCatalogId, unitPrice: 50 });
   const item = await s.financials.create(ctx, wo.id, { service_catalog_id: serviceCatalogId, description: "Item" });
@@ -408,7 +408,7 @@ test("PATCH unit_amount em item de TARIFA → 422 unit_amount_not_editable (pre�
 test("PATCH quantity acima do teto → 422 financial_total_overflow (não 500)", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
   const item = await s.financials.create(ctx, wo.id, { source: "manual", description: "x", unit_amount: 0.01 });
   await assert.rejects(
     () => s.financials.update(ctx, wo.id, item.id, { quantity: 100000000000 }),
@@ -421,7 +421,7 @@ test("PATCH quantity acima do teto → 422 financial_total_overflow (não 500)",
 test("Ω4-3 trava: PATCH e DELETE de item FATURADO → 422 item_invoiced; item não faturado segue editável/removível", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
   const invoiced = await s.financials.create(ctx, wo.id, { source: "manual", description: "Guincho", unit_amount: 100 });
   const free = await s.financials.create(ctx, wo.id, { source: "manual", description: "Pedágio", unit_amount: 20 });
   // Carimba SÓ o primeiro item como faturado (simula o markInvoiced do faturamento).
@@ -453,7 +453,7 @@ test("Ω4-3 trava: PATCH e DELETE de item FATURADO → 422 item_invoiced; item n
 test("Ω4-3 markInvoiced é idempotente: não re-carimba item já faturado nem toca item deletado", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
   const a = await s.financials.create(ctx, wo.id, { source: "manual", description: "A", unit_amount: 10 });
   const b = await s.financials.create(ctx, wo.id, { source: "manual", description: "B", unit_amount: 20 });
   const repo = getMemoryWorkOrderFinancialRepositoryForTests();
@@ -469,7 +469,7 @@ test("Ω4-3 markInvoiced é idempotente: não re-carimba item já faturado nem t
 test("Ω4-3 listInvoiceable exclui itens já faturados e deletados (fonte do agregado faturável)", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
   const invoiced = await s.financials.create(ctx, wo.id, { source: "manual", description: "Faturado", unit_amount: 100 });
   const deleted = await s.financials.create(ctx, wo.id, { source: "manual", description: "Deletado", unit_amount: 50 });
   const open = await s.financials.create(ctx, wo.id, { source: "manual", description: "Aberto", unit_amount: 30 });
@@ -496,7 +496,7 @@ async function cancelWO(
 test("P-Ω3F6-TERMINAL-GUARD: CREATE de item em OS cancelada → 422 work_order_cancelled", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
   await cancelWO(s.workOrders, ctx, wo.id, "keep");
   await assert.rejects(
     () => s.financials.create(ctx, wo.id, { source: "manual", description: "tardio", unit_amount: 50 }),
@@ -507,7 +507,7 @@ test("P-Ω3F6-TERMINAL-GUARD: CREATE de item em OS cancelada → 422 work_order_
 test("P-Ω3F6-TERMINAL-GUARD: UPDATE de item em OS cancelada → 422 work_order_cancelled", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
   const item = await s.financials.create(ctx, wo.id, { source: "manual", description: "item", unit_amount: 100 });
   await cancelWO(s.workOrders, ctx, wo.id, "keep"); // keep preserva o item
   await assert.rejects(
@@ -520,7 +520,7 @@ test("P-Ω3F6-TERMINAL-GUARD: INVOICE de OS cancelada → 422 work_order_cancell
   const s = setup();
   const ctx = actor();
   const invoicing = createMemoryWorkOrderInvoicingService();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
   await s.financials.create(ctx, wo.id, { source: "manual", description: "item", unit_amount: 100 });
   await cancelWO(s.workOrders, ctx, wo.id, "keep");
   await assert.rejects(
@@ -532,7 +532,7 @@ test("P-Ω3F6-TERMINAL-GUARD: INVOICE de OS cancelada → 422 work_order_cancell
 test("P-Ω3F6-ZERO-ATOMICIDADE: cancel(zero) soft-deleta TODOS os itens ativos numa operação (total → 0)", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
   await s.financials.create(ctx, wo.id, { source: "manual", description: "A", unit_amount: 100 });
   await s.financials.create(ctx, wo.id, { source: "manual", description: "B", unit_amount: 250 });
   const before = await s.financials.list(ctx, wo.id);
@@ -548,7 +548,7 @@ test("P-Ω3F6-ZERO-ATOMICIDADE: cancel(zero) soft-deleta TODOS os itens ativos n
 test("P-Ω3F6 (ataque ALTA): cancel(zero) com item FATURADO → 422 has_invoiced_items (não destrói o lastro do Título)", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
   const invoiced = await s.financials.create(ctx, wo.id, { source: "manual", description: "faturado", unit_amount: 300 });
   // Carimba o item como faturado (simula o markInvoiced do faturamento).
   await getMemoryWorkOrderFinancialRepositoryForTests().markInvoiced({

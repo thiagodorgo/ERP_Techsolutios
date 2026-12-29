@@ -43,7 +43,7 @@ test("create com slaDueAt persiste e o DETALHE + LISTA retornam o prazo (ISO)", 
   const { workOrders } = setup();
   const ctx = actor();
 
-  const wo = await workOrders.create(ctx, { title: "OS com SLA", slaDueAt: SLA_ISO });
+  const wo = await workOrders.create(ctx, { title: "OS com SLA", slaDueAt: SLA_ISO, serviceDetails: { is_vehicle: false } });
   assert.ok(wo.slaDueAt instanceof Date);
   assert.equal((wo.slaDueAt as Date).toISOString(), SLA_ISO);
 
@@ -62,7 +62,7 @@ test("update seta o slaDueAt de uma OS que nasceu sem prazo (espelho de schedule
   const { workOrders } = setup();
   const ctx = actor();
 
-  const wo = await workOrders.create(ctx, { title: "OS sem prazo no início" });
+  const wo = await workOrders.create(ctx, { title: "OS sem prazo no início", serviceDetails: { is_vehicle: false } });
   assert.equal(wo.slaDueAt, undefined);
 
   const updated = await workOrders.update(ctx, wo.id, { slaDueAt: SLA_ISO });
@@ -78,7 +78,7 @@ test("OS lançada JÁ VENCIDA é aceita (sem regra de futuro): prazo no passado 
   const ctx = actor();
   const passado = "2020-01-01T00:00:00.000Z";
 
-  const wo = await workOrders.create(ctx, { title: "OS já vencida", slaDueAt: passado });
+  const wo = await workOrders.create(ctx, { title: "OS já vencida", slaDueAt: passado, serviceDetails: { is_vehicle: false } });
   assert.equal((wo.slaDueAt as Date).toISOString(), passado);
 });
 
@@ -88,8 +88,8 @@ test("toWorkOrderListDto sempre inclui a chave slaDueAt (o mapa recebe o prazo o
   const { workOrders } = setup();
   const ctx = actor();
 
-  await workOrders.create(ctx, { title: "OS A", slaDueAt: SLA_ISO });
-  await workOrders.create(ctx, { title: "OS B (sem prazo)" });
+  await workOrders.create(ctx, { title: "OS A", slaDueAt: SLA_ISO, serviceDetails: { is_vehicle: false } });
+  await workOrders.create(ctx, { title: "OS B (sem prazo)", serviceDetails: { is_vehicle: false } });
 
   const listDto = toWorkOrderListDto(await workOrders.list(ctx, {}));
   assert.equal(listDto.items.length, 2);
@@ -105,7 +105,7 @@ test("[isolamento] manager-B não seta nem lê o slaDueAt de uma OS do tenant-A 
   const ctxA = actor();
   const ctxB = actor();
 
-  const wo = await workOrders.create(ctxA, { title: "OS do tenant A", slaDueAt: SLA_ISO });
+  const wo = await workOrders.create(ctxA, { title: "OS do tenant A", slaDueAt: SLA_ISO, serviceDetails: { is_vehicle: false } });
 
   // B não lê (get cross-tenant → 404).
   await assert.rejects(
@@ -143,7 +143,7 @@ test("400 invalid_date para slaDueAt malformado (create e update)", async () => 
   const ctx = actor();
 
   await assert.rejects(
-    () => workOrders.create(ctx, { title: "OS SLA ruim", slaDueAt: "não-é-data" }),
+    () => workOrders.create(ctx, { title: "OS SLA ruim", slaDueAt: "não-é-data", serviceDetails: { is_vehicle: false } }),
     (error: WorkOrderError) => {
       assert.equal(error.statusCode, 400);
       assert.equal(error.reason, "invalid_date");
@@ -151,7 +151,7 @@ test("400 invalid_date para slaDueAt malformado (create e update)", async () => 
     },
   );
 
-  const wo = await workOrders.create(ctx, { title: "OS válida" });
+  const wo = await workOrders.create(ctx, { title: "OS válida", serviceDetails: { is_vehicle: false } });
   await assert.rejects(
     () => workOrders.update(ctx, wo.id, { slaDueAt: "31/12/2026" }),
     (error: WorkOrderError) => {
@@ -168,7 +168,7 @@ test("OS sem prazo → slaDueAt null no DETALHE e na LISTA (null-safe)", async (
   const { workOrders } = setup();
   const ctx = actor();
 
-  const wo = await workOrders.create(ctx, { title: "OS sem SLA" });
+  const wo = await workOrders.create(ctx, { title: "OS sem SLA", serviceDetails: { is_vehicle: false } });
 
   const detail = toWorkOrderDto(await workOrders.get(ctx, wo.id));
   assert.equal(detail.slaDueAt, null);

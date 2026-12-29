@@ -507,7 +507,7 @@ async function withRealComposition(cb: (ctx: RealCompositionContext) => Promise<
     createWorkOrder: async (checklists) => {
       const workOrder = await workOrderService.create(workOrderActor, {
         title: "OS com conjunto de vistorias",
-        checklists: checklists.map((link) => ({ checklistId: link.checklistId, role: link.role })),
+        checklists: checklists.map((link) => ({ checklistId: link.checklistId, role: link.role })), serviceDetails: { is_vehicle: false },
       });
       return { id: workOrder.id };
     },

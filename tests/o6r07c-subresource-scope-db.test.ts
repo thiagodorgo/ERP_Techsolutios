@@ -212,7 +212,7 @@ async function montarCenario(connection: string) {
     comentarios,
     campo: (userId: string) => atorDe(userId, "field_technician") as never,
     async criarOs(atribuicao: { operatorId: string } | { userId: string }): Promise<string> {
-      const criada = await ordens.create(gestao as never, { title: "OS 07c-a no banco" });
+      const criada = await ordens.create(gestao as never, { title: "OS 07c-a no banco", serviceDetails: { is_vehicle: false } });
       await ordens.assign(gestao as never, criada.id, atribuicao);
       return criada.id;
     },

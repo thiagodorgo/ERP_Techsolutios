@@ -490,10 +490,13 @@ class _AssinaturaPaisagemTelaState extends State<AssinaturaPaisagemTela> {
                     children: [
                       Icon(Icons.draw_outlined, color: c.onSurfaceVariant),
                       const SizedBox(width: 6),
-                      Text(
-                        'Assine no quadro',
-                        style: t.titleMedium?.copyWith(
-                          color: c.onSurfaceVariant,
+                      Flexible(
+                        child: Text(
+                          'Assine no quadro',
+                          textAlign: TextAlign.center,
+                          style: t.titleMedium?.copyWith(
+                            color: c.onSurfaceVariant,
+                          ),
                         ),
                       ),
                     ],

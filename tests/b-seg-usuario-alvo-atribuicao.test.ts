@@ -43,7 +43,7 @@ function setup() {
   const orders = createMemoryWorkOrderService(reach);
   const dispatch = createMemoryFieldDispatchService(adapter, undefined, reach);
   const performance = new TechnicianPerformanceService(new InMemoryTechnicianPerformanceRepository(), async () => ({}), reach);
-  const create = () => orders.create(actor, { title: "OS" });
+  const create = () => orders.create(actor, { title: "OS", serviceDetails: { is_vehicle: false } });
   return { actor, a, b, orders, dispatch, performance, create, expand: () => { wide = true; }, restrict: () => { wide = false; }, fail: () => { unavailable = true; } };
 }
 

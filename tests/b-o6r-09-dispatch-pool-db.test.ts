@@ -110,7 +110,7 @@ if (!connectionString) {
     const tecB = await usuario("tec-b");
     await garantirPatioDaOs(admin, tenant.id, { userId: gestorId });
     const gestao = { tenantId: tenant.id, userId: gestorId, roles: ["manager"], permissions: resolvePermissionsForRoles(["manager"]), explicitPermissions: true } as never;
-    const os = (await ordensPrep.create(gestao, { title: `OS pool ${tag}` })).id;
+    const os = (await ordensPrep.create(gestao, { title: `OS pool ${tag}`, serviceDetails: { is_vehicle: false } })).id;
     return { tenantId: tenant.id, gestao, despachos, despachosPrep, os, tecA, tecB };
   }
 

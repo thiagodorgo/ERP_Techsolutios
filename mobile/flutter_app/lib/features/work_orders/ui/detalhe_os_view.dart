@@ -469,6 +469,9 @@ class DetalheOsEtapas extends StatelessWidget {
 
 TextStyle _estiloDaEtapa(PsCores c, WorkOrderStepInfo step) => TextStyle(
   fontSize: PsLetra.rotulo,
+  // O espaço entre letras não encolhe com a escala: sem zerar, a palavra
+  // passava da coluna a 360 com letra de 130% e a etapa saía cortada.
+  letterSpacing: 0,
   fontWeight: step.isActive ? FontWeight.w700 : c.peso(FontWeight.w500),
   color: step.isActive ? c.texto : c.textoMudo,
 );

@@ -32,10 +32,10 @@ test("work orders service cria, lista, atualiza, atribui, muda status e isola te
       serviceLatitude: -25.4284,
       serviceLongitude: -49.2733,
       priority: "high",
-      scheduledFor: "2026-06-09T15:00:00.000Z",
+      scheduledFor: "2026-06-09T15:00:00.000Z", serviceDetails: { is_vehicle: false },
     });
     const second = await service.create(managerA, {
-      title: "Atendimento tecnico",
+      title: "Atendimento tecnico", serviceDetails: { is_vehicle: false },
     });
 
     assert.equal(first.code, "OS-000001");
@@ -91,9 +91,9 @@ test("work orders service valida payloads e filtros", async () => {
   const manager = actor(randomUUID(), randomUUID(), ["manager"], ["work_orders:create", "work_orders:read"]);
 
   try {
-    await assert.rejects(() => service.create(manager, { title: "" }), /title is required/);
-    await assert.rejects(() => service.create(manager, { title: "OS", priority: "critical" }), /priority is invalid/);
-    await assert.rejects(() => service.create(manager, { title: "OS", serviceLatitude: -91 }), /serviceLatitude/);
+    await assert.rejects(() => service.create(manager, { title: "", serviceDetails: { is_vehicle: false } }), /title is required/);
+    await assert.rejects(() => service.create(manager, { title: "OS", priority: "critical", serviceDetails: { is_vehicle: false } }), /priority is invalid/);
+    await assert.rejects(() => service.create(manager, { title: "OS", serviceLatitude: -91, serviceDetails: { is_vehicle: false } }), /serviceLatitude/);
     await assert.rejects(() => service.list(manager, { limit: "0" }), /limit must be between 1 and 100/);
   } finally {
     resetWorkOrderRuntimeForTests();

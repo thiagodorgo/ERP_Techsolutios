@@ -461,7 +461,7 @@ async function montarCenario(connection: string) {
   await garantirPatioDaOs(client, tenantId, { userId: gestor.id });
   const gestao = atorDe(gestor.id, "manager");
   const sql = async (texto: string, params: readonly unknown[] = []): Promise<any[]> => client.$queryRawUnsafe(texto, ...params);
-  const criarOs = async (): Promise<string> => (await ordens.create(gestao as never, { title: "OS 07c-b1 no banco" })).id;
+  const criarOs = async (): Promise<string> => (await ordens.create(gestao as never, { title: "OS 07c-b1 no banco", serviceDetails: { is_vehicle: false } })).id;
   const despacho = async (workOrderId: string, operatorUserId: string, status: string, createdAt: Date): Promise<string> =>
     (
       await client.fieldDispatch.create({
