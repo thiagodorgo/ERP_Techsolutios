@@ -142,7 +142,7 @@ class MobileNavyHeader extends StatelessWidget {
                 Text(
                   greeting,
                   style: TextStyle(
-                    fontSize: 22,
+                    fontSize: PsLetra.tituloTela,
                     fontWeight: FontWeight.w800,
                     color: context.psCores.sobreCabecalho,
                   ),
@@ -151,7 +151,7 @@ class MobileNavyHeader extends StatelessWidget {
                 Text(
                   subtitle,
                   style: TextStyle(
-                    fontSize: 12.5,
+                    fontSize: PsLetra.rotulo,
                     color: context.psCores.sobreCabecalho,
                   ),
                 ),
@@ -280,7 +280,7 @@ class MobileScreenHeader extends StatelessWidget {
                 Text(
                   title,
                   style: TextStyle(
-                    fontSize: 18,
+                    fontSize: PsLetra.tituloCartao,
                     fontWeight: FontWeight.w800,
                     color: context.psCores.texto,
                   ),
@@ -289,7 +289,7 @@ class MobileScreenHeader extends StatelessWidget {
                   Text(
                     subtitle!,
                     style: TextStyle(
-                      fontSize: 12,
+                      fontSize: PsLetra.rotulo,
                       color: context.psCores.textoMudo,
                     ),
                   ),
@@ -381,7 +381,7 @@ class MobileStatTile extends StatelessWidget {
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              fontSize: 12.5,
+              fontSize: PsLetra.rotulo,
               fontWeight: FontWeight.w800,
               height: 1.28,
               color: c.texto,
@@ -411,7 +411,7 @@ class MobileStatTile extends StatelessWidget {
           Text(
             value,
             style: TextStyle(
-              fontSize: 24,
+              fontSize: PsLetra.tituloTela,
               fontWeight: FontWeight.w800,
               color: color,
             ),
@@ -476,7 +476,7 @@ class MobileActionTile extends StatelessWidget {
               label,
               textAlign: TextAlign.center,
               style: TextStyle(
-                fontSize: 12,
+                fontSize: PsLetra.rotulo,
                 fontWeight: FontWeight.w700,
                 color: context.psCores.texto,
               ),
@@ -565,7 +565,7 @@ class MobileOsCard extends StatelessWidget {
                                 Text(
                                   code,
                                   style: TextStyle(
-                                    fontSize: 12,
+                                    fontSize: PsLetra.legenda,
                                     fontWeight: FontWeight.w700,
                                     color: context.psCores.textoMudo,
                                   ),
@@ -586,7 +586,7 @@ class MobileOsCard extends StatelessWidget {
                       Text(
                         title,
                         style: TextStyle(
-                          fontSize: 15.5,
+                          fontSize: PsLetra.tituloCartao,
                           fontWeight: FontWeight.w800,
                           color: context.psCores.texto,
                         ),
@@ -595,7 +595,7 @@ class MobileOsCard extends StatelessWidget {
                       Text(
                         customerLine,
                         style: TextStyle(
-                          fontSize: 12.5,
+                          fontSize: PsLetra.rotulo,
                           color: context.psCores.textoMudo,
                         ),
                       ),
@@ -662,7 +662,10 @@ class _IconLine extends StatelessWidget {
             text,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 12.5, color: context.psCores.textoMudo),
+            style: TextStyle(
+              fontSize: PsLetra.legenda,
+              color: context.psCores.textoMudo,
+            ),
           ),
         ),
       ],
@@ -716,8 +719,8 @@ class MobileStickyBar extends StatelessWidget {
                   text,
                   textAlign: TextAlign.center,
                   style: TextStyle(
-                    fontSize: 12,
-                    height: 16 / 12,
+                    fontSize: PsLetra.rotulo,
+                    height: 16 / PsLetra.rotulo,
                     color: supportingTextColor ?? context.psCores.textoMudo,
                   ),
                 ),
@@ -1074,7 +1077,7 @@ class MobileIntroHeader extends StatelessWidget {
             title,
             textAlign: TextAlign.center,
             style: TextStyle(
-              fontSize: 19,
+              fontSize: PsLetra.tituloTela,
               fontWeight: FontWeight.w800,
               height: 1.25,
               color: context.psCores.texto,
@@ -1087,8 +1090,8 @@ class MobileIntroHeader extends StatelessWidget {
               message,
               textAlign: TextAlign.center,
               style: TextStyle(
-                fontSize: 13.5,
-                height: 19 / 13.5,
+                fontSize: PsLetra.corpo,
+                height: 19 / PsLetra.corpo,
                 color: context.psCores.textoMudo,
               ),
             ),
@@ -1109,7 +1112,6 @@ class MobileStatusBlock extends StatelessWidget {
     this.onTap,
     this.selected = false,
     this.showDot = true,
-    this.valueFontSize = 13,
     super.key,
   });
 
@@ -1118,10 +1120,6 @@ class MobileStatusBlock extends StatelessWidget {
 
   /// Sem a bolinha do tom (o "Sua decisão" da opção B, como a maquete).
   final bool showDot;
-
-  /// O tamanho do valor (13 px; menos quando a palavra mais longa não cabe:
-  /// [mobileStatusBlockFontSize]).
-  final double valueFontSize;
 
   /// [PillTone.done] verde, [PillTone.warning] âmbar, [PillTone.danger]
   /// vermelho; o resto, neutro.
@@ -1180,10 +1178,10 @@ class MobileStatusBlock extends StatelessWidget {
                 child: Text(
                   value,
                   style: TextStyle(
-                    fontSize: valueFontSize,
+                    fontSize: PsLetra.legenda,
                     fontWeight: FontWeight.w800,
                     letterSpacing: 0,
-                    height: 17 / valueFontSize,
+                    height: 17 / PsLetra.legenda,
                     color: text,
                   ),
                 ),
@@ -1202,45 +1200,6 @@ class MobileStatusBlock extends StatelessWidget {
       child: block,
     );
   }
-}
-
-/// O tamanho do valor de um [MobileStatusBlock] com [blockWidth] de largura:
-/// 13 px, ou menos (até 10,5 px) quando a palavra mais longa não cabe. Assim a
-/// palavra nunca quebra no meio (CV-1 da conferência visual do #583:
-/// "Consentimento" em 3 colunas a 360 px). Quem monta a fileira de blocos mede
-/// a largura (`LayoutBuilder` por fora do `IntrinsicHeight`).
-double mobileStatusBlockFontSize(
-  BuildContext context,
-  String value, {
-  required double blockWidth,
-  bool showDot = true,
-}) {
-  const size = 13.0;
-  // o recuo interno (10 + 10), a borda (1 + 1), a bolinha (7 + 5) e 2 px de
-  // folga para o arredondamento do texto
-  final maxWidth = blockWidth - 24 - (showDot ? 12 : 0);
-  if (!maxWidth.isFinite || maxWidth <= 0) return size;
-  const style = TextStyle(
-    fontSize: size,
-    fontWeight: FontWeight.w800,
-    letterSpacing: 0,
-  );
-  var widest = 0.0;
-  for (final word in value.split(' ')) {
-    final painter = TextPainter(
-      text: TextSpan(
-        text: word,
-        style: DefaultTextStyle.of(context).style.merge(style),
-      ),
-      maxLines: 1,
-      textDirection: Directionality.of(context),
-      textScaler: MediaQuery.textScalerOf(context),
-    )..layout();
-    if (painter.width > widest) widest = painter.width;
-    painter.dispose();
-  }
-  if (widest <= maxWidth) return size;
-  return (size * maxWidth / widest).clamp(10.5, size);
 }
 
 /// O cartão de situação (opção B, depois da decisão): verde, com o ícone num
@@ -1299,9 +1258,9 @@ class MobileStatusCard extends StatelessWidget {
                 Text(
                   title,
                   style: TextStyle(
-                    fontSize: 15,
+                    fontSize: PsLetra.tituloCartao,
                     fontWeight: FontWeight.w800,
-                    height: 20 / 15,
+                    height: 20 / PsLetra.tituloCartao,
                     color: success
                         ? context.psCores.sucesso
                         : context.psCores.texto,
@@ -1311,8 +1270,8 @@ class MobileStatusCard extends StatelessWidget {
                 Text(
                   subtitle,
                   style: TextStyle(
-                    fontSize: 12.5,
-                    height: 17 / 12.5,
+                    fontSize: PsLetra.rotulo,
+                    height: 17 / PsLetra.rotulo,
                     color: success
                         ? context.psCores.sucesso
                         : context.psCores.textoMudo,
@@ -1437,7 +1396,11 @@ class MobileNoticeBanner extends StatelessWidget {
           Expanded(
             child: Text(
               message,
-              style: TextStyle(fontSize: 12.5, height: 17 / 12.5, color: ink),
+              style: TextStyle(
+                fontSize: PsLetra.corpo,
+                height: 17 / PsLetra.corpo,
+                color: ink,
+              ),
             ),
           ),
         ],
@@ -1632,7 +1595,7 @@ class _PhaseNodeView extends StatelessWidget {
                             semanticsLabel:
                                 '${node.title}, ${node.state.spoken}',
                             style: TextStyle(
-                              fontSize: 15,
+                              fontSize: PsLetra.tituloCartao,
                               height: 1.25,
                               fontWeight: FontWeight.w700,
                               color: todo
@@ -1653,8 +1616,8 @@ class _PhaseNodeView extends StatelessWidget {
                     Text(
                       node.meta!,
                       style: TextStyle(
-                        fontSize: 12.5,
-                        height: 17 / 12.5,
+                        fontSize: PsLetra.legenda,
+                        height: 17 / PsLetra.legenda,
                         color: context.psCores.textoMudo,
                       ),
                     ),
@@ -1778,8 +1741,8 @@ class MobilePhaseCard extends StatelessWidget {
             Text(
               message!,
               style: TextStyle(
-                fontSize: 12.5,
-                height: 17 / 12.5,
+                fontSize: PsLetra.corpo,
+                height: 17 / PsLetra.corpo,
                 color: context.psCores.textoMudo,
               ),
             )
@@ -1791,7 +1754,7 @@ class MobilePhaseCard extends StatelessWidget {
                     TextSpan(
                       text: value,
                       style: TextStyle(
-                        fontSize: 24,
+                        fontSize: PsLetra.tituloTela,
                         height: 1.1,
                         fontWeight: FontWeight.w800,
                         color: context.psCores.texto,
@@ -1839,8 +1802,8 @@ class MobilePhaseCard extends StatelessWidget {
                   ],
                 ),
                 style: TextStyle(
-                  fontSize: 12,
-                  height: 16 / 12,
+                  fontSize: PsLetra.legenda,
+                  height: 16 / PsLetra.legenda,
                   color: context.psCores.textoMudo,
                 ),
               ),
@@ -1973,7 +1936,11 @@ class _RequirementRow extends StatelessWidget {
           child: Text(
             item.text,
             semanticsLabel: '${item.text}$spoken',
-            style: TextStyle(fontSize: 13.5, height: 19 / 13.5, color: ink),
+            style: TextStyle(
+              fontSize: PsLetra.corpo,
+              height: 19 / PsLetra.corpo,
+              color: ink,
+            ),
           ),
         ),
       ],

@@ -551,33 +551,25 @@ class LocationConsentView extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          LayoutBuilder(
-            builder: (context, constraints) => IntrinsicHeight(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(
-                    child: MobileStatusBlock(
-                      key: const Key('consent-status-card'),
-                      label: 'Aviso',
-                      value: props.decisionTitle,
-                      showDot: false,
-                      valueFontSize: mobileStatusBlockFontSize(
-                        context,
-                        props.decisionTitle,
-                        blockWidth: (constraints.maxWidth - 16) / 3,
-                        showDot: false,
-                      ),
-                      selected: props.openRow == 'mudar',
-                      onTap: () => props.onOpenRow('mudar'),
-                    ),
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: MobileStatusBlock(
+                    key: const Key('consent-status-card'),
+                    label: 'Aviso',
+                    value: props.decisionTitle,
+                    showDot: false,
+                    selected: props.openRow == 'mudar',
+                    onTap: () => props.onOpenRow('mudar'),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(child: _organizationBlock()),
-                  const SizedBox(width: 8),
-                  Expanded(child: _gpsBlock()),
-                ],
-              ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(child: _organizationBlock()),
+                const SizedBox(width: 8),
+                Expanded(child: _gpsBlock()),
+              ],
             ),
           ),
           if (props.showReconfirm)
