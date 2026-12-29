@@ -72,7 +72,11 @@ export type MonthlyAuthorityRowSource = {
   readonly [Column in MonthlyAuthorityColumn as Column["key"]]?: SourceByFormat[Column["format"]] | null;
 };
 
-export type MonthlyAuthorityRow = Readonly<Record<MonthlyAuthorityColumn["key"], string | null>>;
+type MonthlyAuthorityCells = Readonly<Record<MonthlyAuthorityColumn["key"], string | null>>;
+
+export type MonthlyAuthorityRow = MonthlyAuthorityCells & {
+  readonly receiptsPartial?: true;
+};
 
 export interface MonthlyAuthorityPeriod {
   readonly from: string;
@@ -89,6 +93,8 @@ export interface MonthlyAuthorityTotals {
 export interface MonthlyAuthorityCoverage {
   readonly receiptsPartial?: boolean;
   readonly custodyPartial?: boolean;
+  readonly personalFieldsPending?: boolean;
+  readonly groupClassificationPending?: boolean;
 }
 
 export function projectMonthlyAuthorityRow(source: MonthlyAuthorityRowSource, timeZone: string): MonthlyAuthorityRow {
@@ -98,7 +104,7 @@ export function projectMonthlyAuthorityRow(source: MonthlyAuthorityRowSource, ti
 
   return Object.fromEntries(monthlyAuthorityColumns.map((column) => [
     column.key, projectCell(source, column, formatter),
-  ])) as MonthlyAuthorityRow;
+  ])) as MonthlyAuthorityCells;
 }
 
 function projectCell(

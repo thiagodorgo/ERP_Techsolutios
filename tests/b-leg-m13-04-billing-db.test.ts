@@ -33,6 +33,18 @@ test("T-04a-08/09: usa o valor guardado no pré-virada e conta separadamente o v
     assert.equal(result.total, 1);
     assert.equal(result.items[0]?.source, "historical");
     assert.equal(result.items[0] && "lines" in result.items[0] && result.items[0].lines?.[0]?.selected, false);
+
+    // T-H2: nem data de quitação e item consistente, nem o item do dia da
+    // virada podem somar como caixa. A revisão só conta o recorte pré-virada.
+    const actor = { tenantId, userId: randomUUID(), roles: ["manager"] };
+    const query = { view: "services", from: "2026-01-01", to: "2026-01-31", serviceCatalogId: randomUUID() } as const;
+    const services = await service.list(actor, query);
+    assert.equal(services.totals.total, "0.00");
+    assert.equal(services.totals.quantity, "0.00");
+    assert.deepEqual(services.items, []);
+    assert.equal(services.pendingReviewCount, 2);
+    const afterCutover = await service.list(actor, { ...query, from: "2026-01-10" });
+    assert.equal(afterCutover.pendingReviewCount, 0);
   } finally {
     try {
       await withTenantRls(db, tenantId, (tx) => tx.historicalRecord.deleteMany({ where: { tenant_id: tenantId } }));

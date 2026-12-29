@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import type { BillingReportQuery } from "./billing/billing.validators.js";
+import type { MonthlyAuthorityFilters } from "./monthly-authority.validators.js";
 import { JOB_TTL_MS } from "./report.service.js";
 import type { ReportExportFile } from "./report.types.js";
 import type { ProcessExportKind } from "./report.process.types.js";
@@ -8,7 +9,7 @@ import type { ProcessExportKind } from "./report.process.types.js";
 // B-LEG-M13-02 — loja de jobs de exportacao DOS RELATORIOS NOVOS. O TTL e reusado do M13-01 e o dono
 // do job e a tripla tenant+usuario+tipo (kind). Um id de job do relatorio financeiro NAO baixa por
 // aqui (T-14), e um job de outro tenant/usuario retorna null antes de expor qualquer arquivo (M13).
-export type ExportJobKind = ProcessExportKind | "financial_titles" | "billing" | "auction_pickups";
+export type ExportJobKind = ProcessExportKind | "financial_titles" | "billing" | "auction_pickups" | "monthly_authority_console" | "monthly_authority_portal";
 // B-LEG-M13-04 — visão do Faturamento gravada ao enfileirar. Jobs antigos sem visão exigem nova exportação.
 export type ExportJobView = BillingReportQuery["view"];
 export type ExportJob = {
@@ -20,6 +21,7 @@ export type ExportJob = {
   readonly file?: ReportExportFile;
   readonly scopeKey?: string;
   readonly view?: ExportJobView;
+  readonly monthlyFilters?: MonthlyAuthorityFilters;
 };
 
 export class ExportJobStore {
@@ -27,9 +29,11 @@ export class ExportJobStore {
 
   constructor(private readonly now: () => number = () => Date.now()) {}
 
-  enqueue(tenantId: string, userId: string, kind: ExportJobKind, scopeKey?: string, view?: ExportJobView): string {
+  enqueue(tenantId: string, userId: string, kind: ExportJobKind, scopeKey?: string, view?: ExportJobView, monthlyFilters?: MonthlyAuthorityFilters): string {
     const jobId = randomUUID();
-    this.jobs.set(jobId, { tenantId, userId, kind, ...(scopeKey === undefined ? {} : { scopeKey }), ...(view === undefined ? {} : { view }), status: "queued", expiresAt: this.now() + JOB_TTL_MS });
+    this.jobs.set(jobId, {
+      tenantId, userId, kind, scopeKey, view, monthlyFilters, status: "queued", expiresAt: this.now() + JOB_TTL_MS,
+    });
     return jobId;
   }
 
@@ -48,6 +52,10 @@ export class ExportJobStore {
   markFailed(jobId: string): void {
     const job = this.jobs.get(jobId);
     if (job) this.jobs.set(jobId, { ...job, status: "failed" });
+  }
+
+  discard(jobId: string): void {
+    this.jobs.delete(jobId);
   }
 
   reset(): void {

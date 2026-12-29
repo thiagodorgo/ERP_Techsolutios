@@ -52,6 +52,15 @@ export class PrismaBillingSource {
     return listHistoricalVehicleBilling(this.client, tenantId, scope, query, this.cutoverDate);
   }
 
+  async countHistoricalServicesForReview(tenantId: string, scope: EffectiveUserAccessScope, query: Extract<BillingReportQuery, { view: "services" }>) {
+    const { from, to, yardId, branchId } = query;
+    const report = await listHistoricalVehicleBilling(
+      this.client, tenantId, scope, { view: "vehicles", from, to, yardId, branchId },
+      this.cutoverDate, { reviewOnly: true },
+    );
+    return report.pendingReviewCount;
+  }
+
   async listMonthlySeries(tenantId: string, scope: EffectiveUserAccessScope, query: Extract<BillingReportQuery, { view: "monthly_dailies" }>) {
     const months = buildMonthlySeries(query.competence, []);
     const first = new Date(`${months[0].competence}-01T00:00:00.000Z`);
