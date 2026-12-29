@@ -1,0 +1,124 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-z-2812-t13",
+  "reason": "Acessos autorizados do trem Z de 28/12.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.projectM04Archive\ttx.legacyImportBatch\tlegacyImportBatch.update\tlegacy_import_batches\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+      "reason": "O acesso passou para o caminho novo, registrado neste evento."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/charging/charge-prisma.repository.ts\tnew PrismaYardRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/charging/charge-locked-reader.ts:new PrismaChargeRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "O mesmo construtor segue com outra origem no texto da chave, registrada neste evento."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/checklists/checklist-prisma.repository.ts\tnew PrismaChecklistApplicabilityRepository(this.clientasunknownasPrismaTypes.Transa)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaChecklistRepository(executor) PARAMETRO(executor))\t×1",
+      "reason": "O mesmo construtor segue com outra origem no texto da chave, registrada neste evento."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaImpoundChecklistLinkRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaImpoundRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "O mesmo construtor segue com outra origem no texto da chave, registrada neste evento."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaVehicleIdentityRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaImpoundRepository(tx) PARAMETRO(tx))\t×2",
+      "reason": "O mesmo construtor segue com outra origem no texto da chave, registrada neste evento."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaYardRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaImpoundRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "O mesmo construtor segue com outra origem no texto da chave, registrada neste evento."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/impound/impound.presentation-prisma.repository.ts\tnew PrismaImpoundRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaImpoundDocumentRepository(executor) PARAMETRO(executor))\t×3",
+      "reason": "O mesmo construtor segue com outra origem no texto da chave, registrada neste evento."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.commitM04MoneyRow\ttx.customer\tcustomer.findFirst\tcustomers\tPARAMETRO(tx)\t×1",
+      "reason": "Carga financeira do M04-08: leitura com a organização no filtro, dentro da transação da unidade. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.commitM04MoneyRow\ttx.financialAccount\tfinancialAccount.findFirst\tfinancial_accounts\tPARAMETRO(tx)\t×1",
+      "reason": "Carga financeira do M04-08: leitura com a organização no filtro, dentro da transação da unidade. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.commitM04MoneyRow\ttx.historicalRecord\thistoricalRecord.findUniqueOrThrow\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "Carga financeira do M04-08: leitura com a organização no filtro, dentro da transação da unidade. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.commitM04MoneyRow\ttx.supplier\tsupplier.findFirst\tsuppliers\tPARAMETRO(tx)\t×1",
+      "reason": "Carga financeira do M04-08: leitura com a organização no filtro, dentro da transação da unidade. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.commitM04MoneyRow\ttx.user\tuser.findFirst\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "Carga financeira do M04-08: leitura com a organização no filtro, dentro da transação da unidade. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.mapsFor\ttx.legacyRecordMap\tlegacyRecordMap.findMany\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "Carga financeira do M04-08: vínculo entre a origem e o destino, com a organização na chave. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.writeMap\ttx.legacyRecordMap\tlegacyRecordMap.create\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "Carga financeira do M04-08: vínculo entre a origem e o destino, com a organização na chave. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.persist\ttx.legacyImportBatch\tlegacyImportBatch.update\tlegacy_import_batches\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×2",
+      "reason": "Avanço ou pausa do lote pela chave composta com a organização; o miolo saiu de projectM04Archive. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/auction/auction-prisma.repository.ts\tnew PrismaImpoundDocumentRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaAuctionSettledWithdrawal(tx) PARAMETRO(tx))\t×1",
+      "reason": "O termo de liberação nasce na transação da retirada, com a organização do ator. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/charging/charge-prisma.repository.ts\tnew PrismaYardRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/charging/charge.accrual.service.ts:new PrismaChargeRepository(client) PARAMETRO(client))\t×1",
+      "reason": "Mesmo construtor; só mudou a origem citada no texto da chave. Conferido e autorizado em 28/12.",
+      "reabre": "trem-y-2812-t13"
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/checklists/checklist-prisma.repository.ts\tnew PrismaChecklistApplicabilityRepository(this.clientasunknownasPrismaTypes.Transa)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "Mesmo construtor; só mudou a origem citada no texto da chave. Conferido e autorizado em 28/12.",
+      "reabre": "trem-y2-2812-t13"
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaImpoundChecklistLinkRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.presentation-prisma.repository.ts:new PrismaImpoundRepository(this.client) INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx)))\t×1",
+      "reason": "Mesmo construtor; só mudou a origem citada no texto da chave. Conferido e autorizado em 28/12.",
+      "reabre": "trem-y2-2812-t13"
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaVehicleIdentityRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.presentation-prisma.repository.ts:new PrismaImpoundRepository(this.client) INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx)))\t×2",
+      "reason": "Mesmo construtor; só mudou a origem citada no texto da chave. Conferido e autorizado em 28/12.",
+      "reabre": "trem-y2-2812-t13"
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaYardRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.presentation-prisma.repository.ts:new PrismaImpoundRepository(this.client) INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx)))\t×1",
+      "reason": "Mesmo construtor; só mudou a origem citada no texto da chave. Conferido e autorizado em 28/12.",
+      "reabre": "trem-y2-2812-t13"
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound.presentation-prisma.repository.ts\tnew PrismaImpoundRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×3",
+      "reason": "Mesmo construtor; só mudou a origem citada no texto da chave. Conferido e autorizado em 28/12.",
+      "reabre": "trem-y2-2812-t13"
+    }
+  ]
+}
