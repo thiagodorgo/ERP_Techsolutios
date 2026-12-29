@@ -502,7 +502,7 @@ test('POST /financial-titles: replay da chave de outro usuario cria titulo propr
     });
     assert.equal(r2.status, 201, 'U2 cria titulo proprio com 201 (nao recebe replay do alheio)');
     assert.notEqual(r2.body.data.id, tituloU1Id, 'id diferente do titulo de U1');
-    assert.notEqual(r2.body.data.partyName, 'SegredoU1', 'partyName nao vaza o nome do titulo de U1');
+    assert.equal(r2.body.data.partyName, 'FornecedorU2', 'U2 recebe o nome integral do próprio fornecedor');
   });
 });
 

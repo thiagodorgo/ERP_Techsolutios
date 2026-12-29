@@ -265,6 +265,7 @@ function analisarArquivo(arquivo, arvore, existentes = new Set()) {
       if (bindings && ts.isNamedImports(bindings)) {
         for (const entrada of bindings.elements) {
           const local = entrada.name.text;
+          if (!importacaoBiblioteca) objetosDeEstilo.add(local);
           nomes.set(local, entrada.propertyName?.text ?? local);
           componenteLocal ||= !importacaoBiblioteca && NOMES_DE_PECA.has(local);
           if (destino && !clausula.isTypeOnly && !entrada.isTypeOnly) {
@@ -272,6 +273,7 @@ function analisarArquivo(arquivo, arvore, existentes = new Set()) {
           }
         }
       }
+      if (clausula?.name && !importacaoBiblioteca) objetosDeEstilo.add(clausula.name.text);
       if (clausula?.name) componenteLocal ||= !importacaoBiblioteca && NOMES_DE_PECA.has(clausula.name.text);
       if (bindings && ts.isNamespaceImport(bindings)) componenteLocal ||= !importacaoBiblioteca && NOMES_DE_PECA.has(bindings.name.text);
     }
