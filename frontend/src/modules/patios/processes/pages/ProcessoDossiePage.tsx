@@ -393,7 +393,7 @@ function ProcessoDossiePageContent() {
       ),
       // P-DOSSIE-PAGE-TABS — Checklist do Guincho (PR-08): só para quem tem checklist_runs:read (gate duplo).
       checklist: canReadChecklist ? (
-        <ChecklistRunsPanel runs={checklistRuns} loading={checklistLoading} error={checklistError} denied={checklistDenied} onRetry={() => void reloadChecklist()} />
+        <ChecklistRunsPanel runs={checklistRuns} loading={checklistLoading} error={checklistError} denied={checklistDenied} onRetry={() => void reloadChecklist()} showStage />
       ) : null,
       fsm: (
         <>

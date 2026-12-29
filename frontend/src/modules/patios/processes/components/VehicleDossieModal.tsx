@@ -514,7 +514,7 @@ function DossieContent({
             aparece sem a permissão — dossieTabsFor); o painel ainda defende com o estado "denied" (backend é a
             autoridade do gate duplo). Somente leitura: o guincheiro preenche no mobile. */}
         {effectiveTab === "checklist" && canReadChecklist && !correction ? (
-          <ChecklistRunsPanel runs={checklistRuns} loading={checklistLoading} error={checklistError} denied={checklistDenied} onRetry={onReloadChecklist} />
+          <ChecklistRunsPanel runs={checklistRuns} loading={checklistLoading} error={checklistError} denied={checklistDenied} onRetry={onReloadChecklist} showStage />
         ) : null}
 
 
