@@ -167,9 +167,10 @@ export async function runCutoverDryRun<UnitOfWork>(
   if (!isCutoverStage(input.stage)) return { ...measuredState(evidence), report: validateCutoverReadiness(request) };
 
   const { importBatchId: batchId } = evidence;
+  const canReadUnderLock = returnRequirements(evidence).status === "ready";
   const originBlockers: StateBlocker[] = [];
   let origins: Awaited<ReturnType<CutoverDryRunOriginsPort<UnitOfWork>["readOrigins"]>> | undefined;
-  if (originSource) {
+  if (originSource && canReadUnderLock) {
     try {
       const observed = await originSource.readOrigins(input.unitOfWork, input.tenantId, input.identity, input.stage);
       if (observed && !matchesIdentity(observed.identity, input.identity)) {
@@ -185,7 +186,7 @@ export async function runCutoverDryRun<UnitOfWork>(
     ...origins,
     identity: input.identity,
     rehearsalTimings: "origin" in evidence.rehearsal ? evidence.rehearsal.origin : undefined,
-    combinedReconciliation: batchId && source.readCombinedReconciliation
+    combinedReconciliation: canReadUnderLock && batchId && source.readCombinedReconciliation
       ? await source.readCombinedReconciliation(input.unitOfWork, input.tenantId, input.identity, batchId)
       : undefined,
   });
