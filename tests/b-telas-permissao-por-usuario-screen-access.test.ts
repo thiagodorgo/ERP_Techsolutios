@@ -9,13 +9,16 @@ import express from "express";
 import { createUsersRouter } from "../src/modules/core-saas/routes/users.routes.js";
 import type { ICoreSaasService } from "../src/modules/core-saas/services/core-saas-service.interface.js";
 import { CoreSaasError, type AuthenticatedActor, type User, type UserPermissionGrant } from "../src/modules/core-saas/types/core-saas.types.js";
-import { getMenuForCurrentUser } from "../src/modules/navigation/navigation.service.js";
+import { getGovernedNavigationPaths, getMenuForCurrentUser } from "../src/modules/navigation/navigation.service.js";
 import { composeEffectiveScreenPermissions, getUserScreenPresentation, SCREEN_ACCESS_CATALOG } from "../src/modules/navigation/screen-access.registry.js";
 import { readUserScreenAccess } from "../src/modules/core-saas/routes/users-screen-access.js";
 import { NAVIGATION_REGISTRY } from "../src/modules/navigation/navigation.registry.js";
 import type { NavigationItem } from "../src/modules/navigation/navigation.types.js";
 import { CANONICAL_MODULE_KEYS } from "../src/modules/platform/platform-modules.service.js";
 import { STANDARD_ROLES, resolvePermissionsForRoles } from "../src/modules/core-saas/permissions/catalog.js";
+import { canAccessGovernedMenuPath } from "../frontend/src/modules/navigation/report-navigation.access.js";
+import { buildDashboardKpiDetail } from "../frontend/src/modules/dashboard/dashboard-kpi-detail.js";
+import { emptyTimeseries } from "../frontend/src/modules/dashboard/work-order-timeseries.types.js";
 
 test("C-E1: cada gate individual do catálogo pertence a uma única tela da organização", () => {
   const owners = new Map<string, string>();
@@ -103,23 +106,72 @@ test("T-E1/2/3/5 · diagnóstico, guarda, ajustes, paridade do menu e 404 fixo",
 });
 
 
+// Passivo de E-b.2 medido em eb0199680. Para guardas inline com todos os módulos,
+// as chaves registram diagnóstico/menu/rota (1 = aberto, 0 = fechado, - = sem item de menu).
+// Cada valor nomeia todos os papéis com aquela diferença, em ordem alfabética.
+const knownInlineDifferences: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  // Menu da Logística é planejado e usa logistics:read; a rota usa logistics:dispatch.
+  "logistics.dashboard": { 110: "tenant_admin" },
+  // O núcleo abre no menu; a rota aceita dashboard:read ou dashboard:view sem gate individual.
+  "tenant.dashboard": { "011": "field_dispatcher field_technician manager technician viewer" },
+  // A rota aceita também tenant.manage ou tenant:manage e dispensa gate individual.
+  "tenant.settings": { "011": "manager" },
+  // billing:read abre menu e rota; o catálogo sem módulo não deriva o gate individual.
+  "tenant.billing": { "011": "manager" },
+  // Menu do núcleo sem ação; a rota exige users.read ou users:read.
+  "tenant.usersWeb": { "011": "manager viewer", "010": "field_dispatcher field_technician technician" },
+  // Menu do núcleo sem ação; a rota exige leitura de auditoria.
+  "tenant.userAccess": { 110: "legacy_management_consultation", "011": "manager", "010": "field_dispatcher field_technician technician viewer" },
+  // Menu do núcleo sem ação; a rota exige sessions:read.
+  "tenant.userSessions": { 110: "legacy_management_consultation", "010": "field_dispatcher field_technician manager technician viewer" },
+  // Entrada só de rota sem módulo para derivar gate individual; rota exige legacy_archive:read_media.
+  "tenant.legacyArchiveMedia": { "0-1": "manager" },
+  // A página de Estoque em custódia não tem PermissionGuard inline; o menu aplica módulo e gates financeiros.
+  "reports.stock": { "001": "field_dispatcher field_technician legacy_management_consultation technician viewer" },
+  // Faturamento não tem guarda inline; o menu aplica gates financeiros e recorte de papéis.
+  "reports.billing": { "001": "field_dispatcher field_technician legacy_management_consultation technician viewer" },
+  // Edital não tem guarda inline; o menu verifica Pátios, impound:notice_edict e gate da tela.
+  "reports.noticeEdict": { "001": "field_dispatcher field_technician legacy_management_consultation technician viewer" },
+  // Menu por módulo de Estoque; a rota exige inventory_items:read.
+  "inventory.items": { 110: "field_dispatcher field_technician legacy_management_consultation technician" },
+  // Menu pelo Financeiro; a rota exige commissions:read ou commissions:read_own.
+  "finance.commissions": { 110: "field_dispatcher legacy_management_consultation viewer" },
+  // Menu pelo módulo Auditoria; a rota exige ação de leitura de auditoria.
+  "tenant.auditWeb": { 110: "field_dispatcher field_technician legacy_management_consultation technician viewer" },
+  // Menu pelo módulo Aprovações; a rota exige work_orders:read.
+  "operations.approvals": { 110: "legacy_management_consultation" },
+  // Menu pelo módulo Clientes; a rota exige customers:read.
+  "registry.customers": { 110: "legacy_management_consultation" },
+  // Menu pelo módulo Cadastros; a rota exige tags:read.
+  "registry.tags": { 110: "legacy_management_consultation" },
+  // Menu pelo módulo Cadastros; a rota exige vehicle_types:read.
+  "registry.vehicleTypes": { 110: "legacy_management_consultation" },
+  // Menu pelo módulo Cadastros; a rota exige geographic:read.
+  "registry.cities": { 110: "legacy_management_consultation" },
+  // Menu pelo módulo Cadastros; a rota exige pois:read.
+  "registry.pois": { 110: "legacy_management_consultation" },
+};
+
 test("G3 · diagnóstico e menu nas telas da organização, com a porta web de Serviços", async (t) => {
   const tenantId = "org";
   const userId = "user";
   const screens = SCREEN_ACCESS_CATALOG.filter(({ id }) => !id.startsWith("platform."));
   const app = await readFile(new URL("../frontend/src/App.tsx", import.meta.url), "utf8");
+  const tariffsGuard = await readFile(new URL("../frontend/src/guards/TariffsRouteGuard.tsx", import.meta.url), "utf8");
+  const governedPath = (source: string) => source.match(/<GovernedMenuRouteGuard\s+path="([^"]+)"/)?.[1];
   const routes = new Map(
     app.split(/<Route\b/).flatMap((declaration) => {
       const path = declaration.match(/^\s+path="([^"]+)"/)?.[1];
       if (!path) return [];
-      const guards = [...declaration.matchAll(/<PermissionGuard permissions=\{\[([^\]]*)\]\}>/g)]
+      const guards = [...declaration.matchAll(/<PermissionGuard\s+permissions\s*=\s*\{\s*\[([^\]]*)\]\s*\}\s*>/g)]
         .map(([, values]) => [...values!.matchAll(/"([^"]+)"/g)].map(([, key]) => key!));
-      const menuPath = declaration.match(/<GovernedMenuRouteGuard path="([^"]+)"/)?.[1]
-        ?? (/<TariffsRouteGuard>/.test(declaration) ? path : null);
+      const menuPath = governedPath(declaration)
+        ?? (/<TariffsRouteGuard\b/.test(declaration) ? governedPath(tariffsGuard) : undefined);
       const custom = [...declaration.matchAll(/<([A-Z]\w*(?:Guard|Gate))\b/g)]
         .map(([, name]) => name)
         .filter((name) => name !== "PermissionGuard");
-      return [[path, { guards, menuPath, custom, redirect: /<Navigate\b/.test(declaration) }] as const];
+      const redirect = declaration.match(/<Navigate\s+to="([^"]+)"/)?.[1];
+      return [[path, { guards, menuPath, custom, redirect }] as const];
     }),
   );
   const services = screens.find(({ id }) => id === "registry.serviceCatalog")!;
@@ -141,12 +193,29 @@ test("G3 · diagnóstico e menu nas telas da organização, com a porta web de S
     assert.equal(NAVIGATION_REGISTRY.find((item) => item.id === id)?.status, status);
   }
 
-  const differences = new Map<string, Set<string>>();
-  const record = (screenId: string, contrast: string) => {
-    const contrasts = differences.get(screenId) ?? new Set<string>();
-    contrasts.add(contrast);
-    differences.set(screenId, contrasts);
-  };
+  const inlineDifferences = new Map<string, Map<string, string[]>>();
+  // Abas, redirecionamentos e guardas próprias têm cálculo fora dos PermissionGuard inline de App.tsx.
+  const structuralCases = new Map<string, string>();
+  for (const { id, path } of screens) {
+    const [routePath, query] = path.split("?");
+    const route = routes.get(routePath!);
+    if (!route) continue;
+    if (query) structuralCases.set(id, path);
+    else if (route.redirect) structuralCases.set(id, "redireciona para " + route.redirect);
+    else if (!route.menuPath && route.custom.length) structuralCases.set(id, route.custom.join(", "));
+  }
+  assert.deepEqual(Object.fromEntries(structuralCases), {
+    "tenant.legacyArchive": "LegacyArchiveRouteGuard",
+    "finance.charges": "redireciona para /finance?aba=rec",
+    "finance.invoices": "redireciona para /finance/documentos-fiscais",
+    "finance.payments": "redireciona para /finance?aba=pag",
+    "patios.otherDestinations": "ExitQueueRouteGuard",
+    "patios.judicialRemovals": "ExitQueueRouteGuard",
+    "patios.auctions": "LeiloesRouteGuard",
+    "finance.receivables": "/finance?aba=rec",
+    "finance.payables": "/finance?aba=pag",
+  }, "classificação das telas cuja entrada não é um PermissionGuard inline");
+  const governedPaths = getGovernedNavigationPaths();
   const roles = [...new Set([...STANDARD_ROLES.filter((role) => role !== "super_admin"), "field_technician", "legacy_management_consultation"] as const)];
   for (const modules of [[], CANONICAL_MODULE_KEYS]) {
     const service = {
@@ -159,9 +228,11 @@ test("G3 · diagnóstico e menu nas telas da organização, com a porta web de S
       const permissions = composeEffectiveScreenPermissions(resolvePermissionsForRoles(target.roles), modules, []);
       const access = new Set(permissions);
       const menu = getMenuForCurrentUser({ userId, tenantId, roles: target.roles, permissions, enabledModules: modules });
-      const flattenIds = (items: readonly NavigationItem[]): string[] =>
-        items.flatMap(({ id, children }) => [id, ...flattenIds(children ?? [])]);
-      const menuIds = new Set(flattenIds(menu));
+      const flatten = (items: readonly NavigationItem[]): NavigationItem[] =>
+        items.flatMap((item) => [item, ...flatten(item.children ?? [])]);
+      const flattenedMenu = flatten(menu);
+      const menuIds = new Set(flattenedMenu.map(({ id }) => id));
+      const canAccessGovernedPath = (path: string) => canAccessGovernedMenuPath({ items: flattenedMenu, governedPaths }, path);
       const diagnosis = await readUserScreenAccess(service, target);
       assert.deepEqual(diagnosis.screens.map(({ screenId }) => screenId), screens.map(({ id }) => id));
 
@@ -177,21 +248,25 @@ test("G3 · diagnóstico e menu nas telas da organização, com a porta web de S
         assert.equal(row.default, row.result, context);
         assert.equal(row.blockedByAction, individual && row.result === "closed", context);
 
-        const [routePath, query] = screen.path.split("?");
-        const route = routes.get(routePath!);
-        if (!route) {
-          record(screen.id, "sem rota web (" + withoutWebRoute.get(screen.id) + ")");
-        } else if (query) {
-          record(screen.id, "aba de " + routePath + " (" + query + ")");
-        } else if (route.menuPath) {
+        const route = routes.get(screen.path);
+        const inlineOpen = route?.guards.every((alternatives) => alternatives.some((key) => access.has(key)));
+        if (route?.menuPath) {
           assert.equal(route.menuPath, screen.path, context);
-          assert.equal(visible, row.result === "open", context);
-        } else if (route.redirect || route.custom.length) {
-          record(screen.id, route.redirect ? "redirecionamento web" : "guarda própria: " + route.custom.join(", "));
-        } else if (modules.length) {
-          const webOpen = route.guards.every((alternatives) => alternatives.some((key) => access.has(key)));
-          if (webOpen !== (row.result === "open")) record(screen.id, "diverge dos PermissionGuard declarados");
-          if (listed && webOpen !== visible) record(screen.id, "menu diverge dos PermissionGuard declarados");
+          const webOpen = inlineOpen && canAccessGovernedPath(route.menuPath);
+          assert.equal(webOpen, visible, context);
+          assert.equal(webOpen, row.result === "open", context);
+        } else if (route && !structuralCases.has(screen.id) && modules.length) {
+          const webOpen = inlineOpen;
+          const diagnosed = row.result === "open";
+          if (webOpen !== diagnosed || (listed && webOpen !== visible)) {
+            const state = [diagnosed, listed ? visible : null, webOpen]
+              .map((open) => open === null ? "-" : open ? "1" : "0").join("");
+            const states = inlineDifferences.get(screen.id) ?? new Map<string, string[]>();
+            const affectedRoles = states.get(state) ?? [];
+            affectedRoles.push(role);
+            states.set(state, affectedRoles);
+            inlineDifferences.set(screen.id, states);
+          }
         }
 
         if (screen.id === services.id) {
@@ -200,10 +275,28 @@ test("G3 · diagnóstico e menu nas telas da organização, com a porta web de S
           assert.equal(visible, expected, context);
           assert.equal(row.result, expected ? "open" : "closed", context);
           assert.equal(row.blockedByAction, individual && !expected, context);
+          const shortcut = buildDashboardKpiDetail(
+            { id: "services", label: "Serviços", value: "0", delta: "", tone: "default" },
+            "api", emptyTimeseries("api"), (permission) => access.has(permission), canAccessGovernedPath,
+          ).cta?.to;
+          assert.equal(shortcut, expected ? screen.path : undefined, context + " / atalho do Dashboard");
         }
       }
     }
   }
   t.diagnostic(screens.length + " telas × " + roles.length + " papéis × 2 configurações de módulos");
-  for (const [id, contrasts] of differences) t.diagnostic(id + ": " + [...contrasts].join("; "));
+  const actualInlineDifferences = Object.fromEntries(
+    [...inlineDifferences].map(([id, states]) => [
+      id, Object.fromEntries([...states].map(([state, affectedRoles]) => [state, affectedRoles.sort().join(" ")])),
+    ]),
+  );
+  for (const id of new Set([...Object.keys(knownInlineDifferences), ...Object.keys(actualInlineDifferences)])) {
+    assert.deepEqual(
+      actualInlineDifferences[id],
+      knownInlineDifferences[id],
+      "mudou a paridade diagnóstico × menu × rota inline: " + id,
+    );
+  }
+  t.diagnostic(Object.keys(knownInlineDifferences).length + " diferenças inline herdadas, com estados e papéis fixados");
+
 });
