@@ -35,6 +35,33 @@ const actor: FuelLogActorContext = {
 const isActiveOperator: NonNullable<FuelLogReferenceResolvers["isActiveOperator"]> =
   async (requester, id) => requester.tenantId === TENANT && id === USER;
 
+test("T-F3-BAIXA: conta válida, rollback e reenvio sem segunda baixa", async () => {
+  const { getMemoryFinancialAccountRepositoryForTests } = await import("../src/modules/financial-accounts/financial-account.service.js");
+  const { getMemoryFinancialTitleRepositoryForTests } = await import("../src/modules/financial-titles/financial-title.service.js");
+  const accounts = getMemoryFinancialAccountRepositoryForTests();
+  const repository = new InMemoryFuelLogRepository();
+  const service: FuelLogService = new FuelLogService(repository, {
+    resolveVehicle: async () => true, isActiveOperator,
+    unit: { run: (requester, work) => service.runMemoryUnit(requester, work, true) },
+  });
+  const payer: FuelLogActorContext = { ...actor, permissions: ["financial_entries:create"] };
+  const account = await accounts.create({
+    tenantId: TENANT, name: "Conta do abastecimento", kind: "bank", currency: "BRL", openingBalance: 0, status: "active",
+  });
+  const body = {
+    vehicle_id: VEHICLE_V, operator_id: USER, liters: 12, total_value: 80.50, odometer: 1000,
+    payment_mode: "paid_now", payment_method: "pix", financial_account_id: account.id, client_action_id: randomUUID(),
+  };
+  await assert.rejects(() => service.create(payer, { ...body, financial_account_id: randomUUID() }), { reason: "account_not_found" });
+  assert.equal((await service.list(payer, {})).total, 0);
+  const { entry } = await service.createOrReplay(payer, body);
+  const retry = await service.createOrReplay(payer, body);
+  assert.equal(retry.replayed, true);
+  assert.equal(retry.entry.fuelLog.id, entry.fuelLog.id);
+  const title = await getMemoryFinancialTitleRepositoryForTests().findActiveBySource(TENANT, "fuel_log", entry.fuelLog.id, "payable");
+  assert.deepEqual([title?.status, title?.paidAmount], ["paid", 80.50]);
+});
+
 test("[F1] forma reservada expense_report não pode ser enviada pelo corpo", async () => {
   const service = new FuelLogService(new InMemoryFuelLogRepository(), { resolveVehicle: async () => true, isActiveOperator });
   await assert.rejects(

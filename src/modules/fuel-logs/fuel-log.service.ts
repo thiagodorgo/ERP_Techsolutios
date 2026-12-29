@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { deriveBusinessDate, deriveCompetencia } from "../../config/business-time.js";
 import { canSeeFinancialRow } from "../financial-entries/financial-yard-scope.js";
+import { accountInactiveError, currencyMismatchError } from "../financial-entries/financial-entry.repository.js";
 import { periodClosedError, titleNotFoundError } from "../financial-titles/financial-title.repository.js";
 import { FinancialTitleError, type FinancialTitle } from "../financial-titles/financial-title.types.js";
 import { reconcileFleetCostInUnit } from "../fleet-finance/fleet-cost-link.js";
@@ -11,6 +12,7 @@ import type { FleetCost } from "../fleet-finance/fleet-cost.types.js";
 import { parseBusinessDate } from "../../config/business-time.js";
 import { registerMemoryFuelOwnerReader } from "../fleet-finance/fleet-cost-owner.js";
 import type { FinancialUowContext } from "../financial-uow/financial-uow.js";
+import { assertFuelPaymentReach, fuelPaymentRequired, readFuelPayment, settleFuelPayment } from "./fuel-log-payment.js";
 
 import { env } from "../../config/env.js";
 import { canReadUserTarget, isSamePerson } from "../core-saas/access-scope/user-access-scope.js";
@@ -111,6 +113,8 @@ export type FuelLogUnit = {
   readonly fuelLogs: FuelLogRepository;
   readonly finance?: FinancialUowContext;
   readonly readVehicleBaseYard?: (vehicleId: string) => Promise<string | undefined>;
+  readonly requireOpenDrawer?: (yardId: string, accountId: string) => Promise<void>;
+  readonly validatePaymentAccount?: (accountId: string, currency: string) => Promise<void>;
   /** Apenas no dublê em memória: verifica chave antes de baixar. Prisma trava estoque primeiro. */
   readonly createBeforeStock?: boolean;
   readonly postExit: (input: FuelLogStockExitInput) => Promise<void>;
@@ -227,6 +231,12 @@ export class FuelLogService {
             return typeof value === "function" ? value.bind(target) : value;
           } });
           return work({ ...unit, fuelLogs, finance: ctx, createBeforeStock: true,
+            validatePaymentAccount: async (accountId, currency) => {
+              const { createMemoryFinancialAccountService } = await import("../financial-accounts/financial-account.service.js");
+              const account = await createMemoryFinancialAccountService().get(actor, accountId);
+              if (!account.isActive) throw accountInactiveError();
+              if (account.currency !== currency) throw currencyMismatchError();
+            },
             postExit: async (input) => { captureStock(input.sourceId); await unit.postExit(input); },
             reverseExit: async (sourceId) => { captureStock(sourceId); await unit.reverseExit(sourceId); },
           });
@@ -285,14 +295,21 @@ export class FuelLogService {
     if (paymentMode !== undefined && !["on_account", "paid_now", "fleet_card", "internal"].includes(paymentMode as string)) {
       throw new FuelLogError(400, "FUEL_LOG_INVALID", "invalid_payment_mode", "Forma de pagamento inválida.");
     }
-    const key = readClientActionKey(actor, body);
+    const payment = readFuelPayment(body);
+    if (payment && (paymentMode !== "paid_now" || !actor.permissions.includes("financial_entries:create"))) {
+      throw new FuelLogError(403, "FUEL_LOG_INVALID", "fuel_payment_forbidden", "A baixa à vista exige permissão de pagamento do Financeiro.");
+    }
+    const key = readClientActionKey(actor, body, payment);
+    if (payment && !key) {
+      throw new FuelLogError(400, "FUEL_LOG_INVALID", "client_action_id_required", "Informe a chave do pedido para registrar a baixa à vista.");
+    }
 
     // A repetição vem ANTES das demais validações: o pedido já gravado não volta a ser julgado pelo hodômetro de agora.
     const recorded = key ? await this.findRecorded(actor, key) : undefined;
     if (recorded) return { entry: recorded, replayed: true };
 
     try {
-      return { entry: await this.createNew(actor, body, key), replayed: false };
+      return { entry: await this.createNew(actor, body, key, undefined, payment), replayed: false };
     } catch (error) {
       // Corrida: o mesmo pedido gravou primeiro e o nosso foi desfeito inteiro (a releitura é fora da transação). Vale para
       // qualquer recusa: com o tanque no fim, o segundo envio esbarra no saldo que o primeiro acabou de usar.
@@ -321,7 +338,11 @@ export class FuelLogService {
     body: RawRecord,
     key: ClientActionKey | undefined,
     internalPaymentMode?: "expense_report",
+    payment?: ReturnType<typeof readFuelPayment>,
   ): Promise<FuelLogWithEfficiency> {
+    if (payment && !this.references.unit) {
+      throw new FuelLogError(422, "FUEL_LOG_INVALID", "fuel_payment_unavailable", "A baixa exige uma unidade financeira.");
+    }
     const vehicleId = parseRequiredUuid(body.vehicle_id ?? body.vehicleId, "vehicleId");
     await this.assertVehicleReference(actor, vehicleId);
 
@@ -422,10 +443,14 @@ export class FuelLogService {
           const isCurrentDayPayable = unit.finance && input.isActive && input.stationType === "external" &&
             input.paymentMode !== "expense_report" && input.totalValue > 0 &&
             deriveBusinessDate(input.fueledAt) === businessDay;
-          const yardId = isCurrentDayPayable ? await unit.readVehicleBaseYard?.(vehicleId) : undefined;
-          if (yardId && unit.finance && !canSeeFinancialRow(await unit.finance.lockActorYardScope(actor.userId), yardId)) {
-            throw new FuelLogError(404, "FUEL_LOG_NOT_FOUND", "not_found", "Abastecimento não encontrado.");
+          const settleNow = unit.finance && input.isActive && input.paymentMode === "paid_now" &&
+            input.totalValue > 0 && actor.permissions.includes("financial_entries:create");
+          if (settleNow && !payment) throw fuelPaymentRequired();
+          if (payment && !settleNow) {
+            throw new FuelLogError(422, "FUEL_LOG_INVALID", "fuel_payment_unavailable", "A baixa exige abastecimento ativo e Financeiro habilitado.");
           }
+          const yardId = isCurrentDayPayable ? await unit.readVehicleBaseYard?.(vehicleId) : undefined;
+          if (unit.finance && (yardId || settleNow)) await assertFuelPaymentReach(unit.finance, actor, yardId);
           // A baixa PRIMEIRO: ela trava o item do estoque. Gravar o abastecimento antes deixaria dois lançamentos do mesmo
           // tanque, cada um com a trava leve da referência ao item, esperando um pelo outro (impasse).
           const precreated = unit.createBeforeStock ? await unit.fuelLogs.create(input) : undefined;
@@ -433,7 +458,16 @@ export class FuelLogService {
 
           const created = precreated ?? await unit.fuelLogs.create(input);
           const supplier = created.supplierId ? await unit.finance?.suppliers.findById(actor.tenantId, created.supplierId) : undefined;
-          if (unit.finance) await reconcileFleetCostInUnit(unit.finance, actor, toFuelCost(created, supplier?.name, { yardId }));
+          if (unit.finance) {
+            const outcome = await reconcileFleetCostInUnit(unit.finance, actor, toFuelCost(created, supplier?.name, { yardId }));
+            if (payment) {
+              if (outcome.kind !== "created") {
+                throw new FuelLogError(422, "FUEL_LOG_INVALID", "fuel_payment_unavailable", "A baixa exige uma conta a pagar nova.");
+              }
+              await unit.validatePaymentAccount?.(payment.accountId, outcome.title.currency);
+              await settleFuelPayment(unit.finance, actor, outcome.title, payment, created.fueledAt, unit.requireOpenDrawer);
+            }
+          }
           return created;
         })
       : this.createWithCompensation(actor, input, exit));
@@ -991,7 +1025,7 @@ function clientActionConflictError(): FuelLogError {
 }
 
 /** A chave do pedido e a impressão digital dele, com os mesmos leitores e padrões da gravação. Sem chave → `undefined`. */
-function readClientActionKey(actor: FuelLogActorContext, body: RawRecord): ClientActionKey | undefined {
+function readClientActionKey(actor: FuelLogActorContext, body: RawRecord, payment: ReturnType<typeof readFuelPayment>): ClientActionKey | undefined {
   const clientActionId = parseOptionalUuid(body.client_action_id ?? body.clientActionId, "client_action_id");
   if (clientActionId === undefined) return undefined;
   const dueDate = body.payment_due_date ?? body.paymentDueDate;
@@ -1022,6 +1056,8 @@ function readClientActionKey(actor: FuelLogActorContext, body: RawRecord): Clien
       isActive: readOptionalBoolean(body.is_active ?? body.isActive) ?? true,
       paymentMode: paymentMode === defaultPaymentMode ? undefined : paymentMode as string | undefined,
       paymentDueDate: dueDate === defaultDueDate ? undefined : dueDate as string | undefined,
+      paymentAccountId: payment?.accountId,
+      settlementMethod: payment?.paymentMethod,
     }),
   };
 }
