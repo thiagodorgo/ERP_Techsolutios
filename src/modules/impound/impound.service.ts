@@ -1627,6 +1627,17 @@ export class ImpoundService {
     return { process, scope };
   }
 
+  async releaseQueueExportScopeKey(actor: ImpoundActorContext): Promise<string> {
+    const scope = await this.resolveScope(actor);
+    return JSON.stringify([
+      actor.permissions.includes("parties:read_personal"),
+      scope.organizationWide,
+      [...scope.branchIds].sort(),
+      [...scope.yardIds].sort(),
+      [...scope.authorityIds].sort(),
+    ]);
+  }
+
   private async resolveScope(actor: ImpoundActorContext): Promise<EffectiveUserAccessScope> {
     if (!this.accessScopes) {
       return {

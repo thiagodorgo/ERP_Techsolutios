@@ -194,6 +194,7 @@ export const ROUTE_MODULE_OVERRIDES: readonly RouteOverride[] = [
   { pattern: "/reports/cash-flow-projection", modules: ["finance"] },
   { pattern: "/reports/process-movements", modules: ["patios"] },
   { pattern: "/reports/removals", modules: ["patios"] },
+  { pattern: "/reports/release-queue", modules: ["patios"] },
   { pattern: "/reports/exports", modules: ["finance"] },
   // B-LEG-M13-03 F1 (Emenda C747) — estoque em custódia com dias e saldo devedor é leitura financeira.
   { pattern: "/reports/stock", modules: ["finance"] },
