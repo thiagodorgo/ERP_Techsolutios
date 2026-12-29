@@ -4,8 +4,10 @@ import type {
   AuctionPickupFilters,
   AuctionPickupPage,
   AuctionPickupQuery,
+  AuctionPickupReleaseTerm,
   AuctionPickupRow,
   AuctionPickupSortKey,
+  LegacyAuctionPickupPage,
 } from "./auction-pickups.types";
 
 // B-LEG-M06-06 (06c) — funções PURAS da aba "Retirados": leitura da resposta do servidor, filtros no endereço da
@@ -20,23 +22,10 @@ type Json = Readonly<Record<string, unknown>>;
 const asRecord = (value: unknown): Json | null => (value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Json) : null);
 const asText = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value.trim() : null);
 
-
-function formatPickupMoney(value: string | null, currency: string): string {
-  const decimal = value?.match(/^(-?)(\d+)(?:\.(\d{1,2}))?$/);
-  if (currency !== "BRL" || !decimal) return formatMoney(value, currency);
-  const [, sign, whole, fraction = ""] = decimal;
-  const units = BigInt(whole);
-  const signedUnits = sign ? (units === 0n ? -0 : -units) : units;
-  const formatter = new Intl.NumberFormat("pt-BR", { style: "currency", currency });
-  return formatter.formatToParts(signedUnits)
-    .map((part) => part.type === "fraction" ? fraction.padEnd(2, "0") : part.value)
-    .join("");
-}
-
 // O valor só aparece quando o servidor diz, com todas as letras, que não está restrito. Restrito nunca vira zero.
 function adaptAmount(value: unknown, restricted: boolean, currency: string): AuctionPickupAmount {
   if (restricted) return { kind: "restricted" };
-  const text = formatPickupMoney(asText(value), currency);
+  const text = formatMoney(asText(value), currency);
   return text === "—" ? { kind: "missing" } : { kind: "value", text };
 }
 
@@ -46,16 +35,22 @@ function adaptTotalSold(value: unknown, restricted: boolean): string | null {
   return amount.kind === "value" ? amount.text : null;
 }
 
-function adaptRow(input: unknown, restricted: boolean): AuctionPickupRow | null {
-  const item = asRecord(input);
-  const id = asText(item?.id);
-  const processId = asText(item?.process_id);
-  if (!item || !id || !processId) return null;
+function adaptReleaseTerm(value: unknown, processId: string): AuctionPickupReleaseTerm | null {
+  const term = asRecord(value);
+  if (term?.available !== true) return null;
+  const documentId = asText(term.document_id);
+  const issuedAt = asText(term.issued_at);
+  const version = term.version;
+  return documentId && issuedAt && typeof version === "number" && Number.isSafeInteger(version) && version > 0
+    ? { kind: "release", processId, documentId, version, issuedAt }
+    : null;
+}
+
+function adaptRow(item: Json, id: string, restricted: boolean): Omit<AuctionPickupRow, "processId" | "releaseTerm"> {
   const invoice = asRecord(item.dfe);
   const vehicle = [asText(item.vehicle_brand), asText(item.vehicle_model), asText(item.vehicle_color)].filter(Boolean).join(" ");
   return {
     id,
-    processId,
     plate: asText(item.plate),
     sealNumber: asText(item.seal),
     vehicleLabel: vehicle || "Sem dados do veículo",
@@ -65,18 +60,46 @@ function adaptRow(input: unknown, restricted: boolean): AuctionPickupRow | null 
     enteredAt: asText(item.entered_at),
     releasedAt: asText(item.released_at),
     transportLabel: TRANSPORT_LABELS[asText(asRecord(item.transport)?.modality) ?? ""] ?? null,
+    collectorName: asText(item.collector_name),
     invoice: invoice ? { number: asText(invoice.number), issuedAt: asText(invoice.issued_at), cancelled: invoice.status === "CANCELLED" } : null,
     amount: adaptAmount(item.sold_amount, restricted, asText(item.currency) ?? "BRL"),
   };
 }
 
 export function adaptAuctionPickupPage(response: unknown): AuctionPickupPage {
+  return adaptPickupPage(response, (item, id, restricted) => {
+    const processId = asText(item.process_id);
+    return processId ? {
+      ...adaptRow(item, id, restricted),
+      processId,
+      releaseTerm: adaptReleaseTerm(item.release_term, processId),
+    } : null;
+  });
+}
+
+export function adaptLegacyAuctionPickupPage(response: unknown): LegacyAuctionPickupPage {
+  return adaptPickupPage(response, (item, id, restricted) => item.source === "legacy" ? {
+    ...adaptRow(item, id, restricted),
+    processId: asText(item.process_id),
+    releaseTerm: null,
+    buyer: asText(item.buyer),
+    amountPendingReview: item.amount_pending_review === true,
+  } : null);
+}
+
+function adaptPickupPage<Row>(response: unknown, adaptItem: (item: Json, id: string, restricted: boolean) => Row | null) {
   const envelope = asRecord(response);
   const payload = asRecord(envelope?.data) ?? envelope;
   if (!payload || !Array.isArray(payload.items) || typeof payload.total !== "number") throw new Error("Resposta inesperada da lista de retirados.");
   const restricted = payload.money_restricted !== false;
   return {
-    items: payload.items.map((item) => adaptRow(item, restricted)).filter((row): row is AuctionPickupRow => row !== null),
+    items: payload.items.flatMap((raw) => {
+      const item = asRecord(raw);
+      const id = asText(item?.id);
+      if (!item || !id) return [];
+      const row = adaptItem(item, id, restricted);
+      return row === null ? [] : [row];
+    }),
     total: payload.total,
     totalSold: adaptTotalSold(payload.total_sold_amount, restricted),
   };

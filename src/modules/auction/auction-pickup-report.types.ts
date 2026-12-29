@@ -21,6 +21,12 @@ export type PickupFiscalHead = {
   readonly status: string | null;
 };
 
+export type PickupReleaseTermHead = {
+  readonly documentId: string;
+  readonly version: number;
+  readonly issuedAt: Date;
+};
+
 export type AuctionPickupReportRow = {
   readonly id: string;
   readonly processId: string | null;
@@ -39,6 +45,7 @@ export type AuctionPickupReportRow = {
   readonly ownerPartyId?: string | null;
   readonly collectorName?: string | null;
   readonly collectorPartyId?: string | null;
+  readonly releaseTerm?: PickupReleaseTermHead;
   readonly uopName: string | null;
   readonly yardId: string | null;
   readonly yardName: string | null;

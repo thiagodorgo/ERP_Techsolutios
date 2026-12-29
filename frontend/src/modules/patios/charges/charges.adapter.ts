@@ -109,6 +109,16 @@ export function getDailyCapLabel(cap: DailyCap | string | null | undefined): str
 // ADJUSTMENT de redução vem negativo ("-50.00") e é formatado como -R$ 50,00.
 export function formatMoney(value: string | null | undefined, currency = "BRL"): string {
   if (value == null || value.trim() === "") return "—";
+  const decimal = currency === "BRL" ? /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(value.trim()) : null;
+  if (decimal) {
+    const [, sign, whole, fraction = ""] = decimal;
+    const units = BigInt(whole);
+    const signedUnits = sign ? (units === 0n ? -0 : -units) : units;
+    const formatter = new Intl.NumberFormat("pt-BR", { style: "currency", currency });
+    return formatter.formatToParts(signedUnits)
+      .map((part) => part.type === "fraction" ? fraction.padEnd(2, "0") : part.value)
+      .join("");
+  }
   const amount = Number(value);
   if (!Number.isFinite(amount)) return "—";
   try {
