@@ -6217,13 +6217,15 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
 .opmap-page {
   display: flex;
   flex-direction: column;
-  height: 100%;
+  /* A margem negativa anula o respiro do cartão nos quatro lados: a altura soma os dois que ela anula, senão sobra
+     uma faixa vazia sob a legenda. */
+  height: calc(100% + var(--space-24) * 2);
   min-height: 0;
   margin: calc(var(--space-24) * -1);
 }
 
 @media (max-width: 860px) {
-  .opmap-page { margin: calc(var(--space-16) * -1); }
+  .opmap-page { margin: calc(var(--space-16) * -1); height: calc(100% + var(--space-16) * 2); }
 }
 
 .opmap-stage__map {
