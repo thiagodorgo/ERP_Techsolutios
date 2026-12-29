@@ -170,6 +170,16 @@ test("T-P01: fábrica de produção preserva total e páginas sem uma consulta p
       ({ process_id, reasons: ["classification_required"] })));
     assert.equal(await count(), 0);
 
+    const { createPrismaAuctionEventRepository } = await import("../src/modules/auction/auction-prisma.repository.js");
+    const repository = await createPrismaAuctionEventRepository();
+    await assert.rejects(repository.addLot(tenantId, eventId, ids[0], userId, null, null), {
+      statusCode: 422, items: [{ process_id: ids[0], reasons: ["classification_required"] }],
+    });
+    await assert.rejects(repository.addLots(tenantId, eventId, ids.slice(0, 2), userId, new Map()), {
+      statusCode: 422, items: ids.slice(0, 2).map((process_id) => ({ process_id, reasons: ["classification_required"] })),
+    });
+    assert.equal(await count(), 0);
+
     const single = await post({ process_id: ids[0], classification: "SCRAP" });
     assert.equal(single.status, 201, JSON.stringify(single.body));
     assert.equal(single.body.lot_number, "001");
