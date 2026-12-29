@@ -10381,3 +10381,20 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .acessos-tela__erro { color: var(--tela-perigo); }
 .acessos-tela__salvo { color: var(--ps-ok); }
 .acessos-tela__vazio { padding: var(--space-12); text-align: center; color: var(--text-secondary); }
+
+/* M11-09b — contas antigas para reativar: fila em cima, ficha na linha aberta; as permissões rolam na própria caixa. */
+.contas-antigas { display: grid; gap: var(--space-8); }
+.contas-antigas__lista { max-height: 72vh; overflow: auto; }
+.contas-antigas__lista .pat-ab-row > td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.contas-antigas__aviso { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-12); color: var(--ps-ok); }
+.contas-antigas__decisao { display: grid; gap: var(--space-8); }
+.contas-antigas__cabecalho, .contas-antigas__confirmar { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-8); }
+.contas-antigas__cabecalho { align-items: center; }
+.contas-antigas__confirmar > p { flex: 1 1 100%; }
+.contas-antigas__permissoes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4) var(--space-12); list-style: none; margin: 0; padding: var(--space-8); max-height: 22vh; overflow: auto; border: 1px solid var(--border-subtle); border-radius: var(--radius-8); }
+.contas-antigas__permissoes li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-4); }
+.contas-antigas__permissoes li > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.contas-antigas__patios { display: flex; flex-wrap: wrap; gap: var(--space-12); border: 0; margin: 0; padding: 0; }
+.contas-antigas__erro { color: var(--tela-perigo); }
+.contas-antigas__vazio { text-align: center; color: var(--text-secondary); }
+@media (max-width: 900px) { .contas-antigas__permissoes { grid-template-columns: 1fr; } }
