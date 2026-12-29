@@ -191,6 +191,9 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
   gap: var(--space-16);
 }
 
+/* A coluna da página cabe na janela: conteúdo largo (tabela) rola dentro do próprio cartão, não a página. */
+.page-stack { grid-template-columns: minmax(0, 1fr); }
+
 .text-action {
   border: 0;
   background: transparent;
@@ -421,8 +424,15 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
 }
 
 .ui-button--primary {
-  background: var(--color-core-primary);
-  color: var(--text-inverse);
+  /* A mesma cor do botão principal da página (.pat-btn--primary), também em janelas e formulários. */
+  background: var(--tela-acao);
+  border-color: var(--tela-acao);
+  color: var(--tela-sobre-cor);
+}
+
+.ui-button--primary:hover:not(:disabled) {
+  background: var(--tela-acao-forte);
+  border-color: var(--tela-acao-forte);
 }
 
 .ui-button--secondary {
@@ -3048,7 +3058,12 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
 
 /* ── KPI card de decisão (tile 30px + tag pill; valor 27px/800 tabular) ── */
 .pat-kpi {
-  display: block;
+  /* Coluna a partir do topo: o <button> centraliza o conteúdo na vertical quando a grade estica o cartão, e o
+     ícone e o número saíam da linha dos vizinhos. */
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
   width: 100%;
   background: var(--surface-panel);
   border: 1px solid var(--tela-fio);
@@ -8057,6 +8072,11 @@ button.opmap-os--atd {
 .pat-ab-table thead th { padding: 8px 12px; background: var(--surface-panel-muted); border-bottom: 1px solid var(--tela-fio); font-size: 10.5px; font-weight: 800; letter-spacing: .07em; color: var(--tela-texto-3); text-align: left; white-space: nowrap; overflow: hidden; }
 /* Processos: em tela estreita a tabela rola na horizontal em vez de cortar todas as colunas. */
 .processos-table-scroll { overflow-x: auto; }
+.saidas-table-scroll { overflow-x: auto; contain: inline-size; }
+.saidas-table-scroll .pat-ab-table { min-width: 780px; }
+/* Três cartões de gráfico lado a lado; na janela estreita quebram em vez de vazar. */
+.graficos-tres { display: grid; grid-template-columns: 1.1fr 1fr 1fr; gap: 12px; margin-bottom: 14px; }
+@media (max-width: 1100px) { .graficos-tres { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); } }
 @media (max-width: 1180px) { .processos-table-scroll { contain: inline-size; } .processos-table-scroll .pat-ab-table { min-width: 900px; } }
 /* Reboques: abaixo da largura das 6 colunas (placa e selo de autorização inteiros) a tabela rola na horizontal em vez de cortar. */
 .reboques-table-scroll { overflow-x: auto; }
@@ -10060,6 +10080,10 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .fiscal-dias .ui-column-bars__label { min-height: 2lh; flex-shrink: 0; }
 .fiscal-kpis .pat-kpi__head { gap: 4px 8px; flex-wrap: wrap; }
 .fiscal-kpis .pat-kpi__tag { max-width: 100%; white-space: normal; }
+/* De 901 a 1180 px o selo desce para baixo do ícone: todos os cartões da linha reservam a mesma altura. */
+@media (min-width: 901px) and (max-width: 1180px) {
+  .fiscal-kpis:has(.pat-kpi__tag) .pat-kpi__head { min-height: 68px; align-content: flex-start; }
+}
 .sem-patio__search { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
 .sem-patio .sem-patio__search .ui-field { flex: 1 1 260px; margin-bottom: 0; }
 .sem-patio .sem-patio__search .ui-input { width: 100%; min-height: 44px; }
@@ -10099,7 +10123,7 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .ui-modal--lg > .ui-modal__body:has(> .leiloes-incluir) { display: flex; min-height: 0; }
 .leiloes-incluir { display: flex; flex-direction: column; gap: var(--space-8); flex: 1; min-width: 0; min-height: 0; }
 .leiloes-incluir__cartoes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-8); }
-.leiloes-incluir__cartoes .pat-kpi { display: flex; align-items: center; gap: var(--space-12); padding: var(--space-8) var(--space-12); text-align: left; }
+.leiloes-incluir__cartoes .pat-kpi { display: flex; flex-direction: row; align-items: center; gap: var(--space-12); padding: var(--space-8) var(--space-12); text-align: left; }
 .leiloes-incluir__cartoes .pat-kpi[aria-pressed="true"] { border-color: var(--color-status-info); box-shadow: 0 0 0 1px var(--color-status-info); }
 .leiloes-incluir__cartoes .pat-kpi__value { margin: 0; }
 .leiloes-incluir__barra { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-8); }
@@ -10615,12 +10639,6 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .comparacao-saida__indicadores, .comparacao-saida__tabela { overflow-x: auto; contain: inline-size; }
 .comparacao-saida__tabela .pat-ab-table { min-width: 340px; }
 @media (max-width: 760px) { .comparacao-saida .pat-kpi__value { font-size: 20px; letter-spacing: -0.4px; } }
-
-/* Janelas da Frota: o botão principal usa a mesma cor do botão principal da página. */
-.acao-pagina .ui-button--primary,
-.frota-janela .ui-button--primary { background: var(--tela-acao); border-color: var(--tela-acao); color: var(--tela-sobre-cor); }
-.acao-pagina .ui-button--primary:hover:not(:disabled),
-.frota-janela .ui-button--primary:hover:not(:disabled) { background: var(--tela-acao-forte); border-color: var(--tela-acao-forte); }
 
 /* Partes do repasse antigo: cabem inteiras em 1366; em tela menor viram pares campo e valor. */
 .rep-ant-partes { width: 100%; font-size: 12px; }

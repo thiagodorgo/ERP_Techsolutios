@@ -455,6 +455,11 @@ body {
   grid-template-columns: 90px minmax(0, 1fr) minmax(0, 96px);
 }
 
+/* O nome do documento é a coluna larga; a data curta cabe em 68px. */
+.grid-documents {
+  grid-template-columns: minmax(0, 1fr) 68px minmax(0, 96px);
+}
+
 .grid-calls {
   grid-template-columns: 68px minmax(74px, 1fr) 54px minmax(0, 96px);
 }
@@ -897,7 +902,8 @@ body {
   margin-top: 12px;
 }
 
-.row-extra .btn-primary {
+.row-extra .btn-primary,
+.row-extra .btn-secondary {
   margin-top: 0;
 }
 
