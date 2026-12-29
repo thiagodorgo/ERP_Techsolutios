@@ -122,7 +122,7 @@ test("T-19-db · CA-F10-5: prévia conserva as tabelas e divergência por tipo d
   const { batches: [failed], leases } = await readControl();
   assert.ok(failed);
   assert.equal(failed.state, "failed");
-  assert.equal(failed.finished_at, null);
+  assert.ok(failed.finished_at instanceof Date && Number.isFinite(failed.finished_at.getTime()));
   assert.equal(failed.rows_read, failed.rows_written + failed.rows_held + failed.rows_skipped_structure_only);
   assert.equal((failed.checkpoint as { nextTableIndex: number }).nextTableIndex, 3);
   assert.deepEqual(leases, []);

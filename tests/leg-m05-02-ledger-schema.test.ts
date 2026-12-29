@@ -13,11 +13,12 @@ const migration = readFileSync(new URL(
 ), "utf8").replaceAll("\r\n", "\n");
 const schema = readFileSync(new URL("../prisma/schema.prisma", import.meta.url), "utf8");
 
-test("recipient_kind é calculado pelo PostgreSQL e não tem DEFAULT no Prisma", () => {
+test("recipient_kind é calculado pelo PostgreSQL e o Prisma declara a mesma expressão gerada", () => {
   assert.match(migration, /"recipient_kind" TEXT GENERATED ALWAYS AS \([\s\S]*?\) STORED/);
   const allocation = schema.match(/^model PayoutAllocation \{([\s\S]*?)^\}/m)?.[1];
   assert.ok(allocation);
-  assert.match(allocation, /^\s+recipient_kind\s+String[ \t]*$/m);
+  assert.equal(allocation.split("\n").find(line => line.trimStart().startsWith("recipient_kind "))?.trim().replace(/^recipient_kind +String +/, "recipient_kind String "),
+    String.raw`recipient_kind String @default(dbgenerated("\nCASE kind\n    WHEN 'RULE'::text THEN 'YARD'::text\n    WHEN 'RESIDUAL'::text THEN 'ORGANIZATION'::text\n    ELSE 'PLATFORM'::text\nEND"))`);
 });
 
 test("T-08 · a guarda de criação e avanço cobre a cabeça e as partes", () => {
