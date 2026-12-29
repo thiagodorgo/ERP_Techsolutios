@@ -614,15 +614,8 @@ test("T-E8 · base zero por imposto de 100% fecha sem gravar reserva de zero", a
 const accountRef = "fixture-motor-direta";
 const centavos = (amount: bigint) => Number(amount) / 100;
 
-async function writeMotorPlan(
-  tx: Prisma.TransactionClient,
-  base: Base,
-  organizationId: string,
-  snapshot: ChargeSnapshot,
-  plan: PayoutPlan,
-  platformId?: string,
-) {
-  await createCharge(tx, base, {
+function createMotorCharge(tx: Prisma.TransactionClient, base: Base, snapshot: ChargeSnapshot, plan: PayoutPlan) {
+  return createCharge(tx, base, {
     ...snapshot,
     service_due_amount: centavos(plan.serviceDueCents),
     platform_margin_amount: centavos(plan.platformMarginCents),
@@ -632,6 +625,17 @@ async function writeMotorPlan(
     tax_municipal_amount: centavos(plan.municipalTaxCents),
     distributable_base_amount: centavos(plan.distributableBaseCents),
   });
+}
+
+async function writeMotorPlan(
+  tx: Prisma.TransactionClient,
+  base: Base,
+  organizationId: string,
+  snapshot: ChargeSnapshot,
+  plan: PayoutPlan,
+  platformId?: string,
+) {
+  await createMotorCharge(tx, base, snapshot, plan);
   await tx.payoutAllocation.createMany({ data: plan.allocations.map((part) => {
     const recipientId = part.kind === "PLATFORM_MARGIN" ? platformId : part.recipientId ?? organizationId;
     assert.ok(recipientId, `Recebedor da parte ${part.kind}`);
@@ -969,7 +973,7 @@ for (const scenario of [
     if (scenario.due === 9000n) {
       const adjustment = { ...paid!, kind: "ADJUSTMENT" };
       await assert.rejects(asTenant(base.tenantId, async (tx) => {
-        await createCharge(tx, base, snapshot);
+        await createMotorCharge(tx, base, snapshot, plan);
         await tx.payoutAllocation.create({ data: {
           ...partKey(base), kind: adjustment.kind, recipient_id: due.id, amount: centavos(adjustment.amountCents),
         } });
