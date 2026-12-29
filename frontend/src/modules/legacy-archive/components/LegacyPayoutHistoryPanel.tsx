@@ -130,7 +130,7 @@ function LegacyGroupDetail({ group }: { readonly group: LegacyPayoutGroup }) {
       {group.incomplete ? <div role="note" className="pat-banner pat-banner--warning" style={{ marginBottom: 12 }}><span>O registro antigo está incompleto: o par Pátio e Gestor não veio inteiro. Campos ausentes aparecem como "—".</span></div> : null}
       <div style={{ overflowX: "auto" }}>
         <table className="ui-table" aria-label="Partes gravadas pelo sistema antigo">
-          <thead><tr>{["Parte", "Situação", "Valor", "Saldo", "Tarifa", "Impostos", "Imposto do município", "Emissão", "Vencimento", "Pagamento"].map((header) => <th key={header} scope="col">{header}</th>)}</tr></thead>
+          <thead><tr>{["Parte", "Situação", "Valor", "Saldo", "Tarifa", "Impostos", "Imposto do município", "Emissão", "Vencimento", "Pagamento"].map((header) => <th key={header} scope="col" style={{ whiteSpace: "normal" }}>{header}</th>)}</tr></thead>
           <tbody>
             {group.parts.map((part, index) => (
               <tr key={index}>

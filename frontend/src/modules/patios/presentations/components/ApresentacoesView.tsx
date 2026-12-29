@@ -48,12 +48,12 @@ function MonthlyPanel({ list }: { readonly list: PresentationList }) {
     { key: `${point.month}-prazo`, label: `${monthLabel(point.month)} no prazo`, value: point.onTime, displayValue: String(point.onTime), color: "var(--color-status-success)" },
     { key: `${point.month}-atraso`, label: `${monthLabel(point.month)} atrasadas`, value: point.late, displayValue: String(point.late), color: "var(--color-status-danger)" },
   ]);
-  return <div className="pat-table" data-grafico-apresentacoes="">
+  return <div className="pat-table" data-grafico-apresentacoes="" style={{ marginBottom: 16 }}>
     <div className="pat-table__topbar"><div>
       <div className="pat-table__title">Apresentações no prazo × atrasadas, por mês</div>
       <div className="pat-table__subtitle">Fonte: apresentações baixadas no sistema, pelo mês da apresentação. Anuladas e em aberto não entram.</div>
     </div></div>
-    {items.length === 0 ? <p className="pat-ab-detail-note" style={{ padding: "12px 16px" }}>Sem dados</p> : <div style={{ padding: "12px 16px" }}><ProportionBars kind="list" ariaLabel="Apresentações no prazo e atrasadas por mês" items={items} /></div>}
+    {items.length === 0 ? <p className="pat-ab-detail-note" style={{ padding: "12px 16px" }}>Sem dados</p> : <div style={{ padding: "12px 16px", maxWidth: 420 }}><ProportionBars kind="list" ariaLabel="Apresentações no prazo e atrasadas por mês" items={items} /></div>}
   </div>;
 }
 

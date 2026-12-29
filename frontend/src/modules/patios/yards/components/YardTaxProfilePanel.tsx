@@ -181,7 +181,7 @@ function YardTaxDraftModal({ yardId, context, base, onClose, onSaved }: {
         <p className="pat-ab-detail-note">O rascunho não tem vigência: aprovação e vigência são feitas no fluxo fiscal.</p>
         {error ? <div role="alert"><Alert title="Não gravado" tone="danger">{error}</Alert></div> : null}
         <div className="pat-ab-detail-actions">
-          <button type="submit" className="pat-btn pat-btn--primary" disabled={!ready} aria-busy={busy || undefined}>Gravar rascunho</button>
+          <Button type="submit" disabled={!ready} aria-busy={busy || undefined}>Gravar rascunho</Button>
           <button type="button" className="pat-btn" disabled={busy} onClick={onClose}>Cancelar</button>
         </div>
       </form>
