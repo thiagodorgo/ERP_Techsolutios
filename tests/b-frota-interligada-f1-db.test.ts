@@ -135,6 +135,29 @@ if (!databaseUrl) {
     return { tenant_id: tenantId, source_type: "fuel_log" };
   }
 
+  test("[F3-PATIO-db] títulos automáticos preservam o pátio do lançamento", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date() });
+    const { tenantId, vehicle, seedActor } = await seedTenant();
+    const author = await seedActor("Autor", FROTA);
+    await concederOrganizacao(admin, tenantId, author.userId);
+    const firstYard = await admin.yard.create({ data: { tenant_id: tenantId, name: "Primeiro pátio", address: "Endereço de teste" } });
+    const secondYard = await admin.yard.create({ data: { tenant_id: tenantId, name: "Segundo pátio", address: "Endereço de teste" } });
+    const setVehicleYard = (yardId: string) => admin.vehicle.update({ where: { id: vehicle.id }, data: { base_yard_id: yardId } });
+    const title = (id: string) => admin.financialTitle.findFirstOrThrow({ where: { ...fuelTitles(tenantId), source_id: id } });
+    const input = { ...fuelInput(vehicle.id, author.userId), fueled_at: new Date().toISOString() };
+
+    await setVehicleYard(firstYard.id);
+    const { data: first } = await json(201, call(author, "/fuel-logs", "POST", input));
+    assert.equal((await title(first.id)).yard_id, firstYard.id);
+
+    await setVehicleYard(secondYard.id);
+    await json(200, call(author, `/fuel-logs/${first.id}`, "PATCH", { total_value: 310 }));
+    assert.equal((await title(first.id)).yard_id, firstYard.id);
+    assert.equal((await title(first.id)).amount.toFixed(2), "310.00");
+    const { data: second } = await json(201, call(author, "/fuel-logs", "POST", { ...input, odometer: 50001 }));
+    assert.equal((await title(second.id)).yard_id, secondYard.id);
+  });
+
   test("[FI-02-db] replay concorrente de posto externo grava um abastecimento e um título, sem movimento", async () => {
     const { tenantId, vehicle, seedActor } = await seedTenant();
     const author = await seedActor("Autor", FROTA);

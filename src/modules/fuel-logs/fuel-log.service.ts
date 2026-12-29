@@ -107,6 +107,7 @@ export type FuelLogStockExitInput = {
 export type FuelLogUnit = {
   readonly fuelLogs: FuelLogRepository;
   readonly finance?: FinancialUowContext;
+  readonly readVehicleBaseYard?: (vehicleId: string) => Promise<string | undefined>;
   /** Apenas no dublê em memória: verifica chave antes de baixar. Prisma trava estoque primeiro. */
   readonly createBeforeStock?: boolean;
   readonly postExit: (input: FuelLogStockExitInput) => Promise<void>;
@@ -125,6 +126,7 @@ export type FuelLogReferenceResolvers = {
   readonly unit?: FuelLogUnitOfWork;
   readonly isActiveOperator?: (actor: FuelLogActorContext, id: string) => Promise<boolean>;
   readonly resolveVehicle?: (actor: FuelLogActorContext, id: string) => Promise<boolean>;
+  readonly readVehicleBaseYard?: (actor: FuelLogActorContext, id: string) => Promise<string | undefined>;
   /**
    * Ω4C PR-05 — resolve o fornecedor no tenant do ator (espelha resolveVehicle). Devolve o registro
    * (id+nome) quando existe no tenant, ou `null` (cross-tenant / inexistente) → 400 na fronteira.
@@ -385,8 +387,17 @@ export class FuelLogService {
         ? { sourceId: fuelLogId, stockItemId, quantity: liters, vehicleId }
         : undefined;
 
+    const businessDay = deriveBusinessDate(new Date());
     const fuelLog = await (this.references.unit
       ? this.references.unit.run(actor, async (unit) => {
+          // A base corrente comprova o pátio do dia. Uma data retroativa precisa do histórico de base.
+          const isCurrentDayPayable = unit.finance && input.isActive && input.stationType === "external" &&
+            input.paymentMode !== "expense_report" && input.totalValue > 0 &&
+            deriveBusinessDate(input.fueledAt) === businessDay;
+          const yardId = isCurrentDayPayable ? await unit.readVehicleBaseYard?.(vehicleId) : undefined;
+          if (yardId && unit.finance && !canSeeFinancialRow(await unit.finance.lockActorYardScope(actor.userId), yardId)) {
+            throw new FuelLogError(404, "FUEL_LOG_NOT_FOUND", "not_found", "Abastecimento não encontrado.");
+          }
           // A baixa PRIMEIRO: ela trava o item do estoque. Gravar o abastecimento antes deixaria dois lançamentos do mesmo
           // tanque, cada um com a trava leve da referência ao item, esperando um pelo outro (impasse).
           const precreated = unit.createBeforeStock ? await unit.fuelLogs.create(input) : undefined;
@@ -394,7 +405,7 @@ export class FuelLogService {
 
           const created = precreated ?? await unit.fuelLogs.create(input);
           const supplier = created.supplierId ? await unit.finance?.suppliers.findById(actor.tenantId, created.supplierId) : undefined;
-          if (unit.finance) await reconcileFleetCostInUnit(unit.finance, actor, toFuelCost(created, supplier?.name));
+          if (unit.finance) await reconcileFleetCostInUnit(unit.finance, actor, toFuelCost(created, supplier?.name, { yardId }));
           return created;
         })
       : this.createWithCompensation(actor, input, exit));
@@ -611,6 +622,7 @@ export class FuelLogService {
     run: (actor, work) =>
       work({
         fuelLogs: this.repository,
+        readVehicleBaseYard: (id) => this.references.readVehicleBaseYard?.(actor, id) ?? Promise.resolve(undefined),
         postExit: (input) => this.postStockExit(actor, input),
         reverseExit: (fuelLogId) => this.reverseStockExit(actor, fuelLogId),
         // Abastecimento com item de estoque sempre nasceu com baixa: sem baixa ATIVA, ela já foi devolvida.
@@ -1000,6 +1012,7 @@ function createDefaultReferenceResolvers(core?: ICoreSaasService): FuelLogRefere
         return false;
       }
     },
+    readVehicleBaseYard: async (actor, id) => (await (await createDefaultVehicleService()).get(actor, id)).baseYardId,
     // Ω4C PR-05 — resolve o fornecedor via SupplierService.get (tenant-scoped, sem gate próprio, igual
     // ao resolver de veículo). Em memória compartilha o singleton do módulo suppliers.
     resolveSupplier: async (actor, id) => {
