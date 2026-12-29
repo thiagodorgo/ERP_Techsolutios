@@ -2471,6 +2471,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/auction-events/:eventId/lots/preview": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA POST /api/v1/auction-events/:eventId/publish": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1

@@ -103,6 +103,10 @@ async function fixture(t: TestContext) {
   }
   return {
     ids, candidates, balances, projection, projected, call, writes: () => writes,
+    // Todo o estado guardado pelo repositório: evento, lotes, trilha e o que vier a ser acrescentado.
+    state: () => structuredClone(Object.fromEntries(
+      Object.entries(repo).filter(([, value]) => typeof value !== "function"))) as Record<string, unknown[]>,
+    include: (processId: string) => svc.addLots({ tenantId, userId }, event.id, { process_ids: [processId] }),
     publish: () => repo.publish(tenantId, event.id, userId, new Date()),
     lots: async () => (await svc.listLots({ tenantId, userId }, event.id, {})).total,
   };
@@ -167,4 +171,18 @@ test("T-Y5-L8A aplica a guarda de leitura, o limite vigente e a régua de candid
   assert.equal(published.status, 422);
   assert.equal(published.body.error.reason, "event_not_draft");
   assert.equal(f.writes(), 0);
+});
+
+// O censo o6r07c classifica este POST como LEITURA e não o exercita; esta é a prova de que ele não grava.
+test("T-Y5-L8A a prévia não muda evento, lotes nem trilha, no sucesso e na recusa", async (t) => {
+  const f = await fixture(t);
+  const permissions = `${read},${project}`;
+  await f.include(f.ids[1]);
+  const before = f.state();
+  for (const field of ["events", "lots", "changesRows"]) assert.ok(before[field]?.length > 0, `${field} vazio`);
+
+  assert.equal((await f.call("/lots/preview", permissions, { process_ids: [f.ids[0], f.ids[2]] })).status, 200);
+  assert.deepEqual(f.state(), before);
+  assert.equal((await f.call("/lots/preview", permissions, { process_ids: [randomUUID()] })).status, 404);
+  assert.deepEqual(f.state(), before);
 });

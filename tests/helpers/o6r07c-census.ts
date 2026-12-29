@@ -486,7 +486,11 @@ export function classificar(c3: any, s3: any, snap: Instantaneo | null): Classif
     const semAlc = ["field_technician", "technician"].every((p) => !r[p].alcanca && /^(401|403):/.test(r[p].k));
     // O QR chega no corpo de um POST, mas o handler só consulta a projeção da OS atribuída.
     const leituraQr = k === "ROTA POST /api/v1/work-orders/field-vehicle/resolve-qr";
-    Object.assign(v, { r, leitura: leituraQr || r.method === "GET" || r.method === "HEAD", prop: leituraQr || SEG.test(r.path) || r.path.endsWith("/mobile/evidence-uploads") || Boolean(r.tocaCaminho), semAlcance: semAlc });
+    // A prévia de lotes recebe os IDs no corpo do POST, mas só soma saldos: não grava nem audita, e a trava FOR SHARE
+    // é a mesma do GET …/eligible, já LEITURA. A fase 2 do censo só exercita GET/HEAD; por isso a lista destes POST é
+    // fechada (T15 do guard) e `tests/auction-lots-preview.test.ts` prova que a prévia não muda evento, lotes nem trilha.
+    const leituraPrevia = k === "ROTA POST /api/v1/auction-events/:eventId/lots/preview";
+    Object.assign(v, { r, leitura: leituraQr || leituraPrevia || r.method === "GET" || r.method === "HEAD", prop: leituraQr || SEG.test(r.path) || r.path.endsWith("/mobile/evidence-uploads") || Boolean(r.tocaCaminho), semAlcance: semAlc });
   }
   for (const p of s3.pares) {
     const k = "PAR " + p.lote + " · " + p.type;
