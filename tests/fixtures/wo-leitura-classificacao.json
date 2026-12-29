@@ -326,6 +326,9 @@
   "GET /api/v1/fines/:id/payable": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/fines/payable-review": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/fiscal/configuration": {
     "classe": "NAO-ALCANCADA"
   },
@@ -357,6 +360,9 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/fuel-logs/:id/payable": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/fuel-logs/payable-review": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/fuel-logs/summary": {
@@ -624,6 +630,9 @@
   "GET /api/v1/impound-processes/legacy-billed-periods/queue": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/impound-processes/spot-options": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/impound-processes/yard-transfers": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -730,6 +739,9 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/maintenance-orders/odometer-suggestion": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/maintenance-orders/payable-review": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/me": {
