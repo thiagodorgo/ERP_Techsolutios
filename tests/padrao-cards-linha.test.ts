@@ -60,3 +60,14 @@ test("B-PADRAO-TRAVA-a: a grade canônica tem teto de 280 px a partir de 924 px"
   }
   assert.match(grade, /@media \(max-width: 1180px\) \{\s*\.pat-kpi-row--5, \.pat-kpi-row--6 \{ --pat-kpi-cols: 3; grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);/);
 });
+
+test("G3 Pátios A e B usam a grade automática da biblioteca", () => {
+  const base = "frontend/src/modules/patios/yards/components/aparencias";
+  for (const name of ["PatiosViewA", "PatiosViewB"]) {
+    const source = ler(`${base}/${name}.tsx`);
+    assert.match(source, /className="pat-kpi-row pat-kpi-row--auto" aria-live="polite"/, name);
+  }
+  const css = ler("frontend/src/styles/app.css");
+  assert.match(css, /\.pat-kpi-row--auto \{ grid-template-columns: repeat\(auto-fill, minmax\(170px, 1fr\)\); max-width: none; \}/);
+  assert.match(css, /\.pat-kpi-row--auto > \* \{ width: 100%; max-width: var\(--pat-kpi-max\); \}/);
+});

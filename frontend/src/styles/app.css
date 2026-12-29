@@ -8126,6 +8126,10 @@ button.opmap-os--atd {
 
 /* Linha de KPIs (4 ou 5 colunas) */
 .pat-kpi-row { display: grid; gap: 12px; margin-bottom: 14px; }
+@media (width < 924px) {
+  .pat-kpi-row--auto { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+  [data-aparencia="B"] > .pat-kpi-row--auto { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+}
 
 /* B-PADRAO-TRAVA-a: linhas de indicadores de 924 px para cima. */
 @media (min-width: 924px) {
@@ -8140,6 +8144,8 @@ button.opmap-os--atd {
   .pat-kpi-row--4 { --pat-kpi-cols: 4; grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .pat-kpi-row--5 { --pat-kpi-cols: 5; grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .pat-kpi-row--6 { --pat-kpi-cols: 6; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .pat-kpi-row--auto { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); max-width: none; }
+  .pat-kpi-row--auto > * { width: 100%; max-width: var(--pat-kpi-max); }
 
   @media (max-width: 1180px) {
     .pat-kpi-row--5, .pat-kpi-row--6 { --pat-kpi-cols: 3; grid-template-columns: repeat(3, minmax(0, 1fr)); }
