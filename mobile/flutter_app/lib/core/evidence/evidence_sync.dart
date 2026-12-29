@@ -411,7 +411,6 @@ class EvidenceSyncReplayService {
       // dart format off
     } on ApiSessionExpiredError { // sessão morta: lote de evidência
       // dart format on
-      if (!alive()) return _defer(marked);
       return _defer(marked, backToPendingSessionExpired);
     } on ApiPersonalDataRestrictedError {
       return _defer(marked);

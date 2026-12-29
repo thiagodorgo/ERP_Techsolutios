@@ -2385,12 +2385,15 @@ class ChecklistSyncReplayService {
 
   static const _empty = SyncReplayResult(synced: [], failed: [], conflicts: []);
 
-  Future<SyncReplayResult> _defer(List<SyncAction> marked) async {
+  Future<SyncReplayResult> _defer(
+    List<SyncAction> marked, [
+    SyncAction Function(SyncAction)? toPending,
+  ]) async {
     for (final action in marked) {
       await restoreInterruptedReplay(
         recoveryQueue ?? _queue,
         action,
-        action.copyWith(status: SyncStatus.pending),
+        toPending?.call(action) ?? action.copyWith(status: SyncStatus.pending),
       );
     }
     return _empty;
@@ -2452,11 +2455,7 @@ class ChecklistSyncReplayService {
       // dart format off
     } on ApiSessionExpiredError { // sessão morta: lote de checklist
       // dart format on
-      for (final a in syncing) {
-        if (!alive()) return _defer(marked);
-        await _queue.update(backToPendingSessionExpired(a));
-      }
-      return const SyncReplayResult(synced: [], failed: [], conflicts: []);
+      return _defer(marked, backToPendingSessionExpired);
     } on ApiReplayDeferredError catch (error) {
       for (final a in syncing) {
         if (!alive()) return _defer(marked);
