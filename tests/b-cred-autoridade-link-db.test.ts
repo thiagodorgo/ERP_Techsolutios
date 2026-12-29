@@ -331,9 +331,18 @@ if (!databaseUrl) {
     };
     const createdUnit = await project(4);
     assert.equal(createdUnit.default_yard_id, a.yard);
-    const updated = await project(8);
-    assert.equal(updated.id, createdUnit.id);
-    assert.equal(updated.default_yard_id, secondYard.id);
+    const preserved = await project(8);
+    assert.equal(preserved.id, createdUnit.id);
+    assert.equal(preserved.default_yard_id, a.yard);
+
+    await h.admin.yard.update({ where: { id: a.yard }, data: { active: false } });
+    try {
+      const updated = await project(8);
+      assert.equal(updated.id, createdUnit.id);
+      assert.equal(updated.default_yard_id, secondYard.id);
+    } finally {
+      await h.admin.yard.update({ where: { id: a.yard }, data: { active: true } });
+    }
 
     const inactive = await h.admin.yard.create({
       data: { tenant_id: a.id, branch_id: await insertFilialSql(h.admin, a.id), name: "Pátio inativo da importação", address: "Rua Sintética", active: false },
