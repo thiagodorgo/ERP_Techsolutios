@@ -57,6 +57,7 @@ export class InMemoryFinancialSummaryRepository implements FinancialSummaryRepos
         status: t.status,
         amount: t.amount,
         paidAmount: t.paidAmount,
+        abatementAmount: t.abatementAmount,
         dueDate: t.dueDate,
         partyName: t.partyName,
         createdAt: t.createdAt,

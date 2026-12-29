@@ -17,6 +17,7 @@ import {
   overpaymentError,
   roundMoney,
   titleAlreadyPaidError,
+  titleOpenBalanceCents,
   titleCancelledError,
   titleNotFoundError,
   type FinancialTitle,
@@ -745,10 +746,12 @@ export class ChequeService {
 }
 
 // B-SAN3-12a (§4.2, decisão do dono 25/10 "Só cheque do valor exato") — o cheque só se vincula se o valor for IGUAL ao
-// saldo aberto do título (amount − paidAmount, roundMoney): qualquer baixa manual sobre título com cheque pendente é,
+// saldo aberto do título (amount − paidAmount − abatementAmount, via titleOpenBalanceCents): qualquer baixa manual sobre título com cheque pendente é,
 // por construção, TROCA de instrumento, nunca complemento.
 function assertExactOpenBalance(title: FinancialTitle, chequeAmount: number): void {
-  const openBalance = roundMoney(title.amount - title.paidAmount);
+  // Saldo aberto pela MESMA função do recorte (titleOpenBalanceCents): valor − pago − abatimento. Título
+  // quitado com abatimento fica com saldo 0 — o cheque pelo valor certo (pago) é aceito e o pelo errado recusado.
+  const openBalance = roundMoney(titleOpenBalanceCents(title) / 100);
   if (roundMoney(chequeAmount) !== openBalance) throw chequeAmountMismatchError(roundMoney(chequeAmount), openBalance);
 }
 
