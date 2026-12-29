@@ -28,9 +28,9 @@ test("F3b pedidos de mudança da conta de pagamento em banco migrado sem semente
   const previousClient = singleton.prisma;
   let kit: PrismaKit | undefined;
   let checks: Client | undefined;
-  let server: Server | undefined;
+  const servers: Server[] = [];
   t.after(async () => {
-    if (server) await closeServer(server);
+    await Promise.all(servers.map(closeServer));
     await checks?.end();
     singleton.prisma = previousClient;
     await kit?.close();
@@ -59,9 +59,6 @@ test("F3b pedidos de mudança da conta de pagamento em banco migrado sem semente
   checks = new Client({ connectionString: databaseUrl.toString() });
   await checks.connect();
   const db = checks;
-
-  server = express().use(express.json()).use("/api/v1", attachAuthenticatedActor(), createProviderRouter()).listen(0, "127.0.0.1");
-  const baseUrl = await getBaseUrl(server);
 
   const createGroup = async () => (await owner.economicGroup.create({ data: { name: "Grupo " + randomUUID() } })).id as string;
 
@@ -118,9 +115,18 @@ test("F3b pedidos de mudança da conta de pagamento em banco migrado sem semente
       tenant_id, yard_id: yardIds[0], ...production, connection_id: current, assigned_by: admin.id,
     } });
 
-    const call = (who: { token: string }, suffix = "", body?: Row, headers: Row = {}) => requestJson(baseUrl, path + suffix, {
-      method: body === undefined ? "GET" : "POST", body, headers: { ...headers, authorization: "Bearer " + who.token },
-    }) as Promise<{ status: number; body: any }>;
+    let baseUrl: Promise<string> | undefined;
+    async function call(who: { token: string }, suffix = "", body?: Row, headers: Row = {}) {
+      if (!baseUrl) {
+        const server = express().use(express.json())
+          .use("/api/v1", attachAuthenticatedActor(), createProviderRouter()).listen(0, "127.0.0.1");
+        servers.push(server);
+        baseUrl = getBaseUrl(server);
+      }
+      return requestJson(await baseUrl, path + suffix, {
+        method: body === undefined ? "GET" : "POST", body, headers: { ...headers, authorization: "Bearer " + who.token },
+      }) as Promise<{ status: number; body: any }>;
+    }
     const create = (who: { token: string }, change: Row, headers?: Row) =>
       call(who, "", { clientActionId: randomUUID(), reason, ...change }, headers);
     const confirm = (who: { token: string }, request: Row) =>
