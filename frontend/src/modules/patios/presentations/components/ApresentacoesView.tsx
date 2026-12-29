@@ -1,9 +1,10 @@
 import { AlarmClock, BellRing, CalendarClock, CheckCircle2, XCircle, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { DenseTable } from "../../../../components/dense-list/DenseTable";
+import { ProportionBars } from "../../../../components/charts";
 import type { DenseColumn } from "../../../../components/dense-list/types";
 import { KpiStatCard, PageHeader, StatePanel, StatePanelAction, StaleDataBanner, StatusPill, TablePager } from "../../../../components/patterns";
-import { formatInstantDate, presentationDueLabel, presentationNotificationLabel, presentationVehicleLabel, presentationState, presentationStateTone, STATE_LABELS, TARGET_LABELS } from "../presentations.adapter";
+import { formatInstantDate, monthLabel, presentationDueLabel, presentationNotificationLabel, presentationVehicleLabel, presentationState, presentationStateTone, STATE_LABELS, TARGET_LABELS } from "../presentations.adapter";
 import type { LoadStatus, PresentationCounts, PresentationItem, PresentationList, PresentationTarget } from "../presentations.types";
 
 export type ApresentacoesViewModel = {
@@ -40,6 +41,22 @@ function body(model: ApresentacoesViewModel) {
   return <DenseTable columns={columns(model.list.serverNow)} rows={model.list.items} keyForRow={(item) => item.id} sort={null} onSort={() => undefined} onRowClick={(item) => model.onToggle(item.id)} expandedKey={model.openKey} renderDetail={model.renderDetail} cellTitle={(item, key) => key === "veiculo" ? presentationVehicleLabel(item.vehicle) : key === "prazo" ? `${formatInstantDate(item.dueAt)} · ${presentationDueLabel(item, model.list.serverNow)}` : key === "notificacao" ? presentationNotificationLabel(item.notification) : undefined} />;
 }
 
+// Só leitura: o servidor não filtra por mês, então a barra não finge ser clicável. Os seis meses mais recentes.
+function MonthlyPanel({ list }: { readonly list: PresentationList }) {
+  const months = (list.monthly ?? []).slice(-6);
+  const items = months.flatMap((point) => [
+    { key: `${point.month}-prazo`, label: `${monthLabel(point.month)} no prazo`, value: point.onTime, displayValue: String(point.onTime), color: "var(--color-status-success)" },
+    { key: `${point.month}-atraso`, label: `${monthLabel(point.month)} atrasadas`, value: point.late, displayValue: String(point.late), color: "var(--color-status-danger)" },
+  ]);
+  return <div className="pat-table" data-grafico-apresentacoes="">
+    <div className="pat-table__topbar"><div>
+      <div className="pat-table__title">Apresentações no prazo × atrasadas, por mês</div>
+      <div className="pat-table__subtitle">Fonte: apresentações baixadas no sistema, pelo mês da apresentação. Anuladas e em aberto não entram.</div>
+    </div></div>
+    {items.length === 0 ? <p className="pat-ab-detail-note" style={{ padding: "12px 16px" }}>Sem dados</p> : <div style={{ padding: "12px 16px" }}><ProportionBars kind="list" ariaLabel="Apresentações no prazo e atrasadas por mês" items={items} /></div>}
+  </div>;
+}
+
 export function ApresentacoesView({ model }: { readonly model: ApresentacoesViewModel }) {
   const first = model.list.total === 0 ? 0 : (model.page - 1) * model.pageSize + 1;
   const last = Math.min(model.page * model.pageSize, model.list.total);
@@ -51,6 +68,7 @@ export function ApresentacoesView({ model }: { readonly model: ApresentacoesView
       <KpiStatCard icon={BLOCKS[2].icon} iconColor={BLOCKS[2].color} iconBg="var(--surface-panel-muted)" value={model.counts["sem-notificacao"]} label={BLOCKS[2].label} hint={BLOCKS[2].hint} onClick={() => model.onTarget(model.target === "sem-notificacao" ? null : "sem-notificacao")} pressed={model.target === "sem-notificacao"} ariaLabel={`${BLOCKS[2].label}: ${model.counts["sem-notificacao"]}. Filtrar a lista`} />
       {BLOCKS.slice(3).map((block) => <KpiStatCard key={block.target} icon={block.icon} iconColor={block.color} iconBg="var(--surface-panel-muted)" value={model.counts[block.target]} label={block.label} hint={block.hint} onClick={() => model.onTarget(model.target === block.target ? null : block.target)} pressed={model.target === block.target} ariaLabel={`${block.label}: ${model.counts[block.target]}. Filtrar a lista`} />)}
     </div>}
+    {model.status === "ready" ? <MonthlyPanel list={model.list} /> : null}
     <div className="pat-table">
       <div className="pat-table__topbar">
         <div>
