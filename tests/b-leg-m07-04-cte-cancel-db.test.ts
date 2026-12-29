@@ -1,9 +1,12 @@
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import type { Server } from "node:http";
 import test from "node:test";
 import type { Prisma, PrismaClient } from "@prisma/client";
+import express from "express";
 
+import { env } from "../src/config/env.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { PrismaCteReservationRepository } from "../src/modules/fiscal/cte-reservation.repository.js";
 import { PrismaCteCancelRepository } from "../src/modules/fiscal/cte-cancel-prisma.repository.js";
@@ -11,18 +14,22 @@ import { CteCancellationService } from "../src/modules/fiscal/cte-cancel.service
 import { ClosedCTeIssuer } from "../src/modules/fiscal/cte-issuer.port.js";
 import { assertFiscalRitoInTx } from "../src/modules/fiscal/fiscal-reversal.guard.js";
 import { openPrismaKit } from "./helpers/ass-08c3-prisma-kit.js";
+import { closeServer, getBaseUrl } from "./helpers/auth-identity-fixture.js";
+import { ensurePermission } from "./helpers/db-permissions.js";
+import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 
 const issuerDocument = "00000000000000";
 const environment = "HOMOLOGATION";
-const series = "007";
-
-async function seedFixture(db: PrismaClient) {
-  const tenant = await db.tenant.create({ data: { name: "Matriz sintética", slug: `cte-cancel-${randomUUID()}` } });
-  const tenant_id = tenant.id;
-  const user = await db.user.create({ data: { tenant_id, name: "Operador", email: `${tenant.id}@test.invalid` } });
-  const yard = await db.yard.create({ data: { tenant_id, name: "Pátio sintético", address: "Rua X, 1", city_ibge_code: "3550308" } });
+async function seedFixture(db: PrismaClient, tenantId?: string) {
+  const tag = randomUUID();
+  const tenant_id = tenantId ?? (await db.tenant.create({
+    data: { name: "Matriz sintética", slug: `cte-cancel-${tag}`, status: "active", modules: ["patios"] },
+  })).id;
+  const series = tenantId ? "008" : "007";
+  const user = await db.user.create({ data: { tenant_id, name: "Operador", email: `${tag}@test.invalid`, status: "active" } });
+  const yard = await db.yard.create({ data: { tenant_id, name: `Pátio ${series}`, address: "Rua X, 1", city_ibge_code: "3550308" } });
   const p = await db.jurisdictionProfile.create({
-    data: { tenant_id, name: "Perfil sintético", scope: "PUBLIC_AGREEMENT", daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS" },
+    data: { tenant_id, name: `Perfil ${series}`, scope: "PUBLIC_AGREEMENT", daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS" },
   });
   const [process] = await db.$queryRaw<Array<{ id: string }>>`
     INSERT INTO impound_processes (tenant_id, profile_id, yard_id, origin_authority, vehicle_unidentified, unidentified_reason, status)
@@ -36,7 +43,7 @@ async function seedFixture(db: PrismaClient) {
     credential_secret_ref: "synthetic-not-a-secret", created_by: user.id, status: "DRAFT",
   } });
   const profile = await db.fiscalCteProfile.create({ data: {
-    tenant_id, issuer_setting_id: issuer.id, version: 1, model: 57, uf: "SP", cfop: "9999",
+    tenant_id, issuer_setting_id: issuer.id, version: tenantId ? 2 : 1, model: 57, uf: "SP", cfop: "9999",
     nature: "Operação sintética", series, environment, source_ref: "fixtures/cte-synthetic.txt:12", created_by: user.id,
   } });
   const confirmation = await db.fiscalCteTransportConfirmation.create({ data: {
@@ -45,11 +52,11 @@ async function seedFixture(db: PrismaClient) {
     destination_city: "Santos", destination_uf: "SP", destination_ibge: "3548500",
   } });
   const classification = await db.fiscalServiceClassification.create({ data: {
-    tenant_id, service_code: "06.04", description: "Transporte sintético", is_cte: true,
+    tenant_id, service_code: tenantId ? "06.06" : "06.04", description: "Transporte sintético", is_cte: true,
     created_by: user.id, updated_by: user.id,
   } });
   const municipalClass = await db.fiscalServiceClassification.create({ data: {
-    tenant_id, service_code: "06.05", description: "Serviço sintético", is_cte: false,
+    tenant_id, service_code: tenantId ? "06.07" : "06.05", description: "Serviço sintético", is_cte: false,
     created_by: user.id, updated_by: user.id,
   } });
   const rule = await db.fiscalTaxRule.create({ data: {
@@ -257,6 +264,144 @@ test("04b PostgreSQL: intenção durável, ocupação, D7 e sequência na mesma 
       });
     });
   } finally {
+    await kit.close();
+  }
+});
+
+test("04b PostgreSQL: cancelamento CT-e por HTTP com sessão e autorização persistidas", async (t) => {
+  const url = process.env.DATABASE_URL;
+  assert.ok(url, "DATABASE_URL é obrigatória");
+  const kit = await openPrismaKit(url, "cte_cancel_http");
+  const owner: PrismaClient = kit.owner;
+  const runtime = kit.role.client;
+  const globalPrisma = globalThis as { prisma?: PrismaClient };
+  const previousPrisma = globalPrisma.prisma;
+  const previousPersistence = env.CORE_SAAS_PERSISTENCE;
+  globalPrisma.prisma = runtime;
+  env.CORE_SAAS_PERSISTENCE = "prisma";
+  let server: Server | undefined;
+  try {
+    const [
+      { attachAuthenticatedActor }, { signAccessToken }, { createFiscalRouter },
+      { FiscalDocumentService, FiscalPersonalYardScope, AllowMemoryFiscalYardAuthorizer }, { PrismaFiscalDocumentRepository },
+      { RlsUserAccessScopeRepository }, { JobQueue }, { prisma },
+    ] = await Promise.all([
+      import("../src/modules/auth/middleware/authenticated-actor.middleware.js"),
+      import("../src/modules/auth/services/jwt.service.js"),
+      import("../src/modules/fiscal/fiscal.routes.js"),
+      import("../src/modules/fiscal/fiscal-document.service.js"),
+      import("../src/modules/fiscal/fiscal-document-prisma.repository.js"),
+      import("../src/modules/core-saas/repositories/user-access-scope.repository.js"),
+      import("../src/infra/jobs/job.queue.js"),
+      import("../src/database/prisma.js"),
+    ]);
+    assert.equal(prisma, runtime, "a sessão, o RBAC e a auditoria usam o mesmo cliente do teste");
+    t.mock.method(JobQueue.prototype, "enqueue", async () => ({ id: randomUUID() }));
+
+    let calls = 0;
+    const cte = new CteCancellationService(new PrismaCteCancelRepository(runtime), Object.assign(new ClosedCTeIssuer(), {
+      async cancel() { calls += 1; return { kind: "accepted" } as const; },
+    }));
+    const service = new FiscalDocumentService(
+      new PrismaFiscalDocumentRepository(runtime), {} as never, {} as never, new AllowMemoryFiscalYardAuthorizer(),
+      undefined, undefined, new FiscalPersonalYardScope(new RlsUserAccessScopeRepository(runtime)), undefined, cte,
+    );
+    const app = express();
+    app.use(express.json());
+    app.use("/api/v1", attachAuthenticatedActor(), createFiscalRouter(undefined, async () => service));
+    server = app.listen(0, "127.0.0.1");
+    const baseUrl = await getBaseUrl(server);
+    const post = async (token: string, documentId: string) => {
+      const response = await fetch(`${baseUrl}/api/v1/fiscal/documents/${documentId}/cancel`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+        body: JSON.stringify({ client_action_id: randomUUID(), reason: "Documento emitido em duplicidade" }),
+      });
+      return {
+        status: response.status,
+        body: await response.json() as { data?: { id: string; status: string }; error?: { reason: string } },
+      };
+    };
+    async function session(
+      fixture: Awaited<ReturnType<typeof seedFixture>>,
+      roleKey: string,
+      delegatedPermissions: readonly string[],
+    ) {
+      const { tenant_id, document } = fixture;
+      const user = await owner.user.create({
+        data: { tenant_id, name: "Operador HTTP", email: `${randomUUID()}@test.invalid`, status: "active" },
+      });
+      const role = await ensureSharedGlobalRole(owner, { key: roleKey, scope: roleKey === "platform_admin" ? "system" : "tenant" });
+      await owner.userRoleAssignment.create({ data: { tenant_id, user_id: user.id, role_id: role.id } });
+      await owner.userAccessScope.create({
+        data: { tenant_id, user_id: user.id, scope_type: "YARD", yard_id: document.yard_id, created_by: user.id, updated_by: user.id },
+      });
+      const expires_at = new Date(Date.now() + 3_600_000);
+      for (const key of delegatedPermissions) {
+        const permission = await ensurePermission(owner, key);
+        await owner.userPermissionGrant.create({
+          data: { tenant_id, user_id: user.id, permission_id: permission.id, effect: "allow",
+            reason: "Prova fiscal sintética", expires_at, created_by: user.id, updated_by: user.id },
+        });
+      }
+      const stored = await owner.authSession.create({
+        data: { tenant_id, user_id: user.id, refresh_token_hash: randomUUID(), expires_at },
+      });
+      return signAccessToken({ tenant_id, user_id: user.id, email: user.email, roles: [roleKey], session_id: stored.id });
+    }
+    const successfulAudits = (ids: string[]) => owner.auditLog.count({
+      where: { entity_id: { in: ids }, action: "fiscal.cte.cancelled" },
+    });
+    const intents = (ids: string[]) => owner.fiscalCteCancelAction.count({ where: { document_id: { in: ids } } });
+
+    await t.test("T04B-07 cancelar CT-e exige a permissão delegada", async () => {
+      const fixture = await seedFixture(owner);
+      const documentId = fixture.document.id;
+      const before = calls;
+      for (const [role, grants] of [
+        ["manager", []],
+        ["manager", ["fiscal_documents:read", "fiscal_documents:refresh"]],
+        ["tenant_admin", []],
+        ["super_admin", []],
+        ["platform_admin", []],
+      ] as const) {
+        const denied = await post(await session(fixture, role, grants), documentId);
+        assert.equal(denied.status, 403, JSON.stringify(denied.body));
+        assert.equal(denied.body.error?.reason, "permission_required");
+      }
+      assert.equal(calls, before);
+      assert.equal(await intents([documentId]), 0);
+      const allowed = await post(await session(fixture, "manager", ["fiscal_documents:cancel"]), documentId);
+      assert.equal(allowed.status, 200, JSON.stringify(allowed.body));
+      assert.deepEqual(allowed.body.data, { id: documentId, status: "CANCELLED" });
+      assert.equal(calls, before + 1);
+    });
+
+    await t.test("T04B-08 cancela no próprio pátio e mantém 404 uniforme fora do escopo", async () => {
+      const own = await seedFixture(owner);
+      const otherYard = await seedFixture(owner, own.tenant_id);
+      const otherTenant = await seedFixture(owner);
+      const token = await session(own, "manager", ["fiscal_documents:cancel"]);
+      const before = calls;
+      const positive = await post(token, own.document.id);
+      assert.equal(positive.status, 200, JSON.stringify(positive.body));
+      assert.deepEqual(positive.body.data, { id: own.document.id, status: "CANCELLED" });
+      assert.equal(calls, before + 1);
+      assert.equal(await intents([own.document.id]), 1);
+      assert.equal(await successfulAudits([own.document.id]), 1);
+
+      const foreignIds = [otherYard.document.id, otherTenant.document.id];
+      const missing = await post(token, randomUUID());
+      assert.equal(missing.status, 404);
+      for (const id of foreignIds) assert.deepEqual(await post(token, id), missing);
+      assert.equal(calls, before + 1);
+      assert.equal(await intents(foreignIds), 0);
+      assert.equal(await successfulAudits(foreignIds), 0);
+    });
+  } finally {
+    if (server) await closeServer(server);
+    env.CORE_SAAS_PERSISTENCE = previousPersistence;
+    globalPrisma.prisma = previousPrisma;
     await kit.close();
   }
 });
