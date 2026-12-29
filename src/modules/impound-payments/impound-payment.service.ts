@@ -103,7 +103,12 @@ type ResolveReissueCancellation = (intent: ImpoundPaymentIntent) => Promise<Impo
 // Reserva tempo para gravar dentro da transação interativa depois da confirmação do provedor.
 const REISSUE_CONFIRMATION_TIMEOUT_MS = 2_000;
 
-async function confirmedCancellation(resolvePort: ResolveReissueCancellation, intent: ImpoundPaymentIntent, id: string): Promise<boolean> {
+async function checkReissueCancellation(
+  resolvePort: ResolveReissueCancellation,
+  intent: ImpoundPaymentIntent,
+  id: string,
+  mode: "preflight" | "expire",
+): Promise<boolean> {
   const signal = AbortSignal.timeout(REISSUE_CONFIRMATION_TIMEOUT_MS);
   const deadline = new Promise<boolean>(resolve => {
     signal.addEventListener("abort", () => resolve(false), { once: true });
@@ -116,14 +121,11 @@ async function confirmedCancellation(resolvePort: ResolveReissueCancellation, in
     signal.throwIfAborted();
     if (hasChargePaymentActivity(before)) return false;
     if (before.status === "cancelled") return true;
-    if (intent.status === "cancelled") return false;
-    if (before.status === "pending" || before.status === "overdue") {
-      const result = await port.cancelCharge(id);
-      signal.throwIfAborted();
-      if (result.chargeId !== id || result.status !== "cancelled") return false;
-    } else {
-      return false;
-    }
+    if (intent.status === "cancelled" || (before.status !== "pending" && before.status !== "overdue")) return false;
+    if (mode === "preflight") return true;
+    const result = await port.cancelCharge(id);
+    signal.throwIfAborted();
+    if (result.chargeId !== id || result.status !== "cancelled") return false;
     const after = await port.getCharge(id);
     return after.status === "cancelled" && !hasChargePaymentActivity(after);
   };
@@ -286,13 +288,14 @@ export class ImpoundPaymentService {
         nextIntentId = randomUUID();
         reissueLedgers = await buildIntentLedgers(nextIntentId);
         if (prior.status === "pending") {
-          if (!prepareCancellation) throw conflict;
+          if (!prepareCancellation ||
+              !(await checkReissueCancellation(this.resolveCancellation, prior, prior.externalChargeId, "preflight"))) throw conflict;
           // A expiração no Stripe é definitiva. Registre o pedido em sua própria transação para que
           // uma queda de rede ou rollback da fila deixe trabalho retomável pelo job de expiração.
           await expiry.requestCancellation({ ...prior, cancelReason: "cancel" }, now);
           return pendingCancellation;
         }
-        if (!(await confirmedCancellation(this.resolveCancellation, prior, prior.externalChargeId))) throw conflict;
+        if (!(await checkReissueCancellation(this.resolveCancellation, prior, prior.externalChargeId, "expire"))) throw conflict;
         if (prior.status === "cancel_requested") {
           await expiry.confirmCancellation(prior, now);
           if ((await expiry.findIntent(prior.id))?.status !== "cancelled") throw conflict;

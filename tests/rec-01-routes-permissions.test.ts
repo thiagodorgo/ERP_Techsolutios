@@ -209,10 +209,7 @@ test("T-04 · POST reissue recusa PaymentIntent, retoma Checkout e devolve a nov
     const checkout = { ...prior, externalChargeId: "cs_test" };
     repo.seedIntentForTests(checkout);
     assert.equal((await send()).status, 409);
-    const [requested] = repo.allIntentsForTests();
-    assert.deepEqual(repo.allIntentsForTests(), [{
-      ...checkout, status: "cancel_requested", cancelReason: "cancel", updatedAt: requested!.updatedAt,
-    }]);
+    assert.deepEqual(repo.allIntentsForTests(), [checkout], "a falha da primeira leitura precede o pedido de cancelamento");
     confirmed = true;
     const result = await send();
     assert.equal(result.status, 202);
