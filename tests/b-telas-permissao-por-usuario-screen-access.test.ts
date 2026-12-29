@@ -163,7 +163,6 @@ const knownAdditionalDifferences: typeof knownInlineDifferences = {
   "tenant.notifications": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
   "tenant.notificationsCentral": { "sem:001": "field_dispatcher manager tenant_admin" },
   "operations.checklists": { "sem:001": "field_technician manager technician tenant_admin viewer" },
-  "operations.checklistRun": { "sem:001": "manager tenant_admin" },
   "operations.workOrders": { "sem:001": "field_dispatcher field_technician manager technician tenant_admin viewer" },
   "operations.map": { "sem:001": "field_dispatcher manager tenant_admin viewer" },
   "operations.quotes": { "sem:001": "field_dispatcher field_technician manager technician tenant_admin viewer" },
@@ -399,13 +398,14 @@ test("G3 · diagnóstico, menu e autorização da rota web nas telas da organiza
   }, "classificação das telas cuja entrada não é um PermissionGuard inline");
   const governedPaths = getGovernedNavigationPaths();
   const roles = [...new Set([...STANDARD_ROLES.filter((role) => role !== "super_admin"), "field_technician", "legacy_management_consultation"] as const)];
+  const checklistRoles = ["legacy_unit_manager", "legacy_yard_supervisor"] as const;
   for (const modules of [[], CANONICAL_MODULE_KEYS]) {
     const service = {
       async getTenantForActor() { return { modules }; },
       async listUserPermissionGrants() { return []; },
     } as unknown as ICoreSaasService;
 
-    for (const role of roles) {
+    for (const role of [...roles, ...checklistRoles]) {
       const target = { id: userId, tenantId, status: "active", roles: [role] } as User;
       const permissions = composeEffectiveScreenPermissions(resolvePermissionsForRoles(target.roles), modules, []);
       const access = new Set(permissions);
@@ -436,6 +436,8 @@ test("G3 · diagnóstico, menu e autorização da rota web nas telas da organiza
       assert.deepEqual(diagnosis.screens.map(({ screenId }) => screenId), screens.map(({ id }) => id));
 
       for (const [index, screen] of screens.entries()) {
+        const checklistRole = role === "legacy_unit_manager" || role === "legacy_yard_supervisor";
+        if (checklistRole && screen.id !== "operations.checklistRun") continue;
         const row = diagnosis.screens[index]!;
         const context = [role, modules.length ? "todos os módulos" : "sem módulos", screen.id].join(" / ");
         const listed = getUserScreenPresentation(screen.id).listedInMenu;
@@ -468,6 +470,12 @@ test("G3 · diagnóstico, menu e autorização da rota web nas telas da organiza
             states.set(stateKey, affectedRoles);
             differences.set(screen.id, states);
           }
+        }
+
+        if (checklistRole) {
+          assert.equal(routeOpen("/operations/checklists/vistoria/:runId"), true, context + " / consulta");
+          assert.equal(access.has("checklist_runs:execute_collection_exception"),
+            role === "legacy_unit_manager", context + " / execução de coleta com justificativa");
         }
 
         if (screen.id === services.id) {
