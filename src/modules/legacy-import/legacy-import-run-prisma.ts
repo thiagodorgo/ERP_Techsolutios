@@ -1,4 +1,4 @@
-import { assertCutoverLoad, type ApprovedCutoverLoad } from "./cutover-admission-prisma.js";
+import { assertCutoverLoad, type ReadApprovedCutoverLoad } from "./cutover-admission-prisma.js";
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { acquireScopedTransactionLock } from "../../database/financial-period-lock.js";
@@ -8,10 +8,12 @@ import { LegacyImportInProgressError } from "./legacy-import-lease.js";
 import type { LegacyImportRunTarget } from "./legacy-import-run.runtime.js";
 import { LegacyImportError, type CreateLegacyImportBatchInput } from "./legacy-import.types.js";
 
-export function createPrismaLegacyImportRunTarget(client: PrismaClient, load?: ApprovedCutoverLoad): LegacyImportRunTarget {
+export function createPrismaLegacyImportRunTarget(
+  client: PrismaClient, readApproval?: ReadApprovedCutoverLoad,
+): LegacyImportRunTarget {
   return {
     repository: createPrismaLegacyImportRepositoryWithYards(client, guardNewYardBatch,
-      (tx, tenantId, batchId) => assertCutoverLoad(tx, tenantId, batchId, load)),
+      (tx, tenantId, batchId) => assertCutoverLoad(tx, tenantId, batchId, readApproval)),
     findExistingBatch: (input) => withTenantRls(client, input.tenantId, (tx) =>
       findYardBatch(tx, input.tenantId, input, input.sourceSystem)),
   };

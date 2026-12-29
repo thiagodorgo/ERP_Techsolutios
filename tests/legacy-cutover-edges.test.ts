@@ -92,17 +92,18 @@ test("T-2912-03 carga exige a identidade, o lote e o dreno no executor", async (
       return query.join("").includes("admissions") ? [{ active }] : [state];
     },
   } as never;
-  await assertCutoverLoad(tx, "org", "batch", load);
+  const readApproval = async () => load;
+  await assertCutoverLoad(tx, "org", "batch", readApproval);
   for (const [tenant, batch] of [["other", "batch"], ["org", "other"]]) {
-    await assert.rejects(assertCutoverLoad(tx, tenant!, batch, load), { reason: "cutover_in_progress" });
+    await assert.rejects(assertCutoverLoad(tx, tenant!, batch, readApproval), { reason: "cutover_in_progress" });
   }
   for (const mode of ["PREPARING", "OPEN", "FROZEN_FOR_ROLLBACK"]) {
     state.operational_mode = mode;
-    await assert.rejects(assertCutoverLoad(tx, "org", "batch", load), { reason: "cutover_in_progress" });
+    await assert.rejects(assertCutoverLoad(tx, "org", "batch", readApproval), { reason: "cutover_in_progress" });
   }
   state.operational_mode = "FROZEN_FOR_LOAD";
   active = 1n;
-  await assert.rejects(assertCutoverLoad(tx, "org", "batch", load), { reason: "cutover_in_progress" });
+  await assert.rejects(assertCutoverLoad(tx, "org", "batch", readApproval), { reason: "cutover_in_progress" });
 });
 
 test("despacho incerto mantém admissão e ocioso dá baixa", async () => {

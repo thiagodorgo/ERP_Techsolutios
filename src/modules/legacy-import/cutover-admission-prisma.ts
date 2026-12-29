@@ -14,16 +14,15 @@ export type ApprovedCutoverLoad = {
   readonly identity: CutoverIdentity;
 };
 
-function admissionStore(tx: Prisma.TransactionClient, load?: ApprovedCutoverLoad): CutoverAdmissionStore {
+export type ReadApprovedCutoverLoad = (
+  tx: Prisma.TransactionClient, tenantId: string, batchId: string,
+) => Promise<ApprovedCutoverLoad | undefined>;
+
+function admissionStore(tx: Prisma.TransactionClient): CutoverAdmissionStore {
   return {
     async readMode(tenantId, lock) {
       const state = await readCutoverPolicy(tx, tenantId, lock);
       if (!state) return undefined;
-      if (load && (!state.t0 || load.tenantId !== tenantId || load.batchId !== state.import_batch_id ||
-          !isCutoverIdentity(load.identity) || !matchesCutoverIdentity(state, load.identity))) {
-        return "inconsistent";
-      }
-
       const { operational_mode: mode, phase } = state;
       switch (mode) {
         case "PRE_FREEZE":
@@ -58,14 +57,19 @@ export function readPrismaCutoverDrain(tx: Prisma.TransactionClient, tenantId: s
 }
 
 export async function assertCutoverLoad(
-  tx: Prisma.TransactionClient, tenantId: string, batchId: string | undefined, load?: ApprovedCutoverLoad,
+  tx: Prisma.TransactionClient, tenantId: string, batchId: string | undefined, readApproval?: ReadApprovedCutoverLoad,
 ) {
-  const store = admissionStore(tx, load);
-  if (!load || !batchId || batchId !== load.batchId) {
-    await store.readMode(tenantId, "exclusive");
+  const state = await readCutoverPolicy(tx, tenantId, "shared");
+  if (!readApproval || !batchId || !state || state.import_batch_id !== batchId ||
+      state.phase !== "BEFORE_OPEN" || state.operational_mode !== "FROZEN_FOR_LOAD" || !state.t0) {
     throw new CutoverInProgress();
   }
-  if (!(await readCutoverDrain(store, tenantId)).ready) throw new CutoverInProgress();
+  const load = await readApproval(tx, tenantId, batchId);
+  if (!load || load.tenantId !== tenantId || load.batchId !== batchId ||
+      !isCutoverIdentity(load.identity) || !matchesCutoverIdentity(state, load.identity) ||
+      await admissionStore(tx).count(tenantId) !== 0n) {
+    throw new CutoverInProgress();
+  }
 }
 
 async function complete(tx: Prisma.TransactionClient, tenantId: string, id: string) {

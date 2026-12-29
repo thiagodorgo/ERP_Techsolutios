@@ -12,11 +12,21 @@ test("carga e retomada verificam novamente a aprovação a cada unidade", async 
   process.env.DATABASE_URL ??= "postgresql://unused:unused@127.0.0.1:1/unused";
   const { createPrismaLegacyImportRunTarget } = await import("../src/modules/legacy-import/legacy-import-run-prisma.js");
   let approved = true;
+  const calls: string[] = [];
   let writes = 0;
   const tx = {
-    async $executeRaw() {},
+    async $executeRaw(query: TemplateStringsArray) {
+      if (query.join("").includes("set_config")) return;
+      assert.match(query.join(""), /pg_advisory_xact_lock_shared\(/);
+      calls.push("lock");
+    },
     async $queryRaw(query: TemplateStringsArray) {
-      return query.join("").includes("legacy_cutover_admissions") ? [{ active: 0n }] : [{
+      if (query.join("").includes("legacy_cutover_admissions")) {
+        calls.push("drain");
+        return [{ active: 0n }];
+      }
+      calls.push("policy");
+      return [{
         ...identity, import_batch_id: "batch", phase: "BEFORE_OPEN", operational_mode: "FROZEN_FOR_LOAD",
         t0: "2027-01-01T00:00:00.000Z",
       }];
@@ -25,18 +35,25 @@ test("carga e retomada verificam novamente a aprovação a cada unidade", async 
   };
   const target = createPrismaLegacyImportRunTarget({
     async $transaction(work: (tx: unknown) => unknown) { return work(tx); },
-  } as never, approval, async () => approved ? approval : undefined);
+  } as never, async (executor, tenantId, batchId) => {
+    assert.equal(executor, tx);
+    assert.equal(tenantId, "org");
+    assert.equal(batchId, "batch");
+    calls.push("approval");
+    return approved ? approval : undefined;
+  });
   await assert.rejects(target.repository.acquireLeaseForBatch!("org", "batch"), /reached_batch/);
   approved = false;
   await assert.rejects(target.repository.acquireLeaseForBatch!("org", "batch"), { reason: "cutover_in_progress" });
   assert.equal(writes, 1);
+  assert.deepEqual(calls, ["lock", "policy", "approval", "drain", "lock", "policy", "approval"]);
 });
 
-test("a autorização da carga é específica do comando e da organização", async () => {
+test("o caminho HTTP da carga também é recusado enquanto não há concessão de ingresso", async () => {
   const port = { async begin() { return undefined; }, async complete() {} };
-  const handler = createCutoverHttpGuard(port, async (tenantId: string) => tenantId === approval.tenantId);
+  const handler = createCutoverHttpGuard(port);
   for (const [tenantId, method, path, result] of [
-    ["org", "POST", "/legacy-import/run", "next"],
+    ["org", "POST", "/legacy-import/run", "blocked"],
     ["other", "POST", "/legacy-import/run", "blocked"],
     ["org", "PATCH", "/legacy-import/run", "blocked"],
     ["org", "POST", "/legacy-import/run/other", "blocked"],
