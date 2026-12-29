@@ -23,7 +23,7 @@ import { sweepTenant } from "./helpers/sweep-tenant.js";
 const connection = process.env.DATABASE_URL;
 assert.ok(connection, "DATABASE_URL do PostgreSQL descartável é obrigatório");
 
-test("F6 via HTTP grava uma única recepção e reverte o ato quando a baixa falha", { timeout: 180_000 }, async () => {
+test("F6 via HTTP grava uma única recepção e reverte o ato quando a baixa falha", { timeout: 180_000 }, async (t) => {
   Object.assign(process.env, {
     NODE_ENV: "test",
     LOG_LEVEL: "silent",
@@ -36,6 +36,18 @@ test("F6 via HTTP grava uma única recepção e reverte o ato quando a baixa fal
   const tenantId = randomUUID();
   const where = { tenant_id: tenantId };
   let server: Server | undefined;
+  t.after(async () => {
+    try {
+      // A prova cria eventos append-only. Remova só os eventos da organização sintética antes da varredura com FKs ativas.
+      await db.$transaction(async (tx) => {
+        await tx.$executeRaw`SET LOCAL session_replication_role = 'replica'`;
+        await tx.$executeRaw`DELETE FROM custody_events WHERE tenant_id = ${tenantId}::uuid`;
+      });
+      await sweepTenant(db, tenantId, []);
+    } finally {
+      await db.$disconnect();
+    }
+  });
   try {
     const [
       { createApp }, { PrismaCoreSaasService }, { PrismaCoreSaasStore }, { signAccessToken },
@@ -230,11 +242,6 @@ test("F6 via HTTP grava uma única recepção e reverte o ato quando a baixa fal
     assert.equal(excludedProcess.declared_entered_at?.toISOString(), "2020-04-12T03:00:00.000Z");
     assert.equal((await snapshot()).charges, 0);
   } finally {
-    try {
-      if (server) await closeServer(server);
-      await sweepTenant(db, tenantId, []);
-    } finally {
-      await db.$disconnect();
-    }
+    if (server) await closeServer(server);
   }
 });
