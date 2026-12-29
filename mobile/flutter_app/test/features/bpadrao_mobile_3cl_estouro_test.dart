@@ -2,6 +2,7 @@
 // em 360x640 e 390x812, nas escalas 1,0 / 1,3 / 2,0 e nos três temas.
 
 import 'package:erp_techsolutions_mobile/authority_web/authority_web_login_screen.dart';
+import 'package:erp_techsolutions_mobile/core/bootstrap/app_entry_provider.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/network/connectivity_repository.dart';
@@ -126,6 +127,10 @@ Widget _simples(
   NetworkStatus rede = NetworkStatus.offline,
 }) => ProviderScope(
   overrides: [
+    // A tela "só pela web" mostra o texto do perfil que usa o sistema pela
+    // web; a montagem direta não tem a decisão de entrada do servidor, então
+    // fixa o perfil web aqui.
+    appWebOnlyProvider.overrideWithValue(true),
     authStateProvider.overrideWith(_Dados.new),
     networkStatusProvider.overrideWith(() => _Rede(rede)),
     themeModeStoreProvider.overrideWithValue(InMemoryThemeModeStore()),

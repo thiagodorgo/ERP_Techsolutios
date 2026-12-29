@@ -1,3 +1,4 @@
+import 'package:erp_techsolutions_mobile/core/bootstrap/app_entry_provider.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_error.dart';
@@ -253,6 +254,20 @@ Widget _app(WorkOrder wo, ChecklistRepository clRepo, {ThemeData? theme}) {
   );
   return ProviderScope(
     overrides: [
+      // A execução do guincho abre a seção "Vistorias" só com o acesso de
+      // vistoria do guincho; o arnês deste teste monta a tela direto (sem o
+      // roteador do app), então o portão entra aqui, aberto.
+      mobileScreenAccessProvider.overrideWithValue(
+        MobileScreenAccess.fromFields(
+          towAllowed: true,
+          home: 'mobile.workOrders',
+          screens: [
+            'mobile.workOrders',
+            'mobile.towExecution',
+            'mobile.towInspection',
+          ],
+        ),
+      ),
       bootstrapSessionProvider.overrideWith((ref) async => _session),
       workOrderRepositoryProvider.overrideWithValue(woRepo),
       checklistRepositoryProvider.overrideWithValue(clRepo),

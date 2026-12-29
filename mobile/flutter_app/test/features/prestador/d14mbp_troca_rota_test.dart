@@ -7,6 +7,7 @@
 // (materialAdd descartada com o mesmo id e conteúdo).
 import 'package:erp_techsolutions_mobile/app/router.dart';
 import 'package:erp_techsolutions_mobile/core/auth/auth_notifier.dart';
+import 'package:erp_techsolutions_mobile/core/bootstrap/app_entry_provider.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
@@ -122,6 +123,23 @@ Future<ProviderContainer> _montarRoteador(
     overrides: [
       ...world.overrides,
       ...locationGateOpenOverrides,
+      // As sessões falsas deste teste não trazem a decisão do servidor
+      // (mobileAppAllowed/screenAccess). O roteador do app exige a resposta
+      // "entra no app" para liberar as telas: abre o portão aqui, como nas
+      // sessões reais de campo.
+      appEntryKnownProvider.overrideWithValue(true),
+      appWebOnlyProvider.overrideWithValue(false),
+      mobileScreenAccessProvider.overrideWithValue(
+        MobileScreenAccess.fromFields(
+          towAllowed: true,
+          home: 'mobile.workOrders',
+          screens: [
+            'mobile.workOrders',
+            'mobile.towExecution',
+            'mobile.towInspection',
+          ],
+        ),
+      ),
       prestadorRepositoryProvider.overrideWithValue(repo),
       workOrderRepositoryProvider.overrideWithValue(_woRepo()),
     ],

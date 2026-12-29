@@ -27,7 +27,9 @@ Future<void> _montar(WidgetTester t, Widget tela) async {
 }
 
 AtendimentoConcluidoTela _tela(int? fotos) => AtendimentoConcluidoTela(
-  tipo: TipoAtendimento.prestador,
+  // O resumo que conta as fotos ("3 fotos") é o do guincho; o do prestador
+  // (d14mbp) fala a assinatura volátil e não enumera as fotos.
+  tipo: TipoAtendimento.guincho,
   codigoOs: 'OS-2891',
   servico: 'Manutenção',
   cliente: 'Indústria Alfa',
