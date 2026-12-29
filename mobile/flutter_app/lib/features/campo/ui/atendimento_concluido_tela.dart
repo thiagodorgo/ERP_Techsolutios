@@ -107,7 +107,10 @@ class AtendimentoConcluidoTela extends StatelessWidget {
           onTap: onTap,
           borderRadius: BorderRadius.circular(12),
           child: CampoCartao(
-            margin: const EdgeInsets.symmetric(horizontal: 4),
+            // Sozinho, o cartão alinha com os demais.
+            margin: EdgeInsets.symmetric(
+              horizontal: distanciaKm != null && tempo != null ? 4 : 0,
+            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [

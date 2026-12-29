@@ -202,6 +202,7 @@ class CampoCabecalho extends StatelessWidget {
                         style: t.titleMedium?.copyWith(
                           fontWeight: FontWeight.w700,
                         ),
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),
                       if (subtitulo != null)
