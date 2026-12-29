@@ -55,7 +55,7 @@ export function WorkOrdersPage() {
   );
   // B-SAN3-01 (P-008) — `status` decide o painel (§7): vazio ≠ erro ≠ sem permissão; `stale` acende a faixa
   // "dados desatualizados" sem apagar a lista. Nada aqui recebe OS fabricada.
-  const { items, allItems, pagination, loading, source, status, error, stale, lastUpdatedAt, refresh, context } = useWorkOrders(apiFilters);
+  const { items, allItems, current, pagination, loading, source, status, error, stale, lastUpdatedAt, refresh, context } = useWorkOrders(apiFilters);
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
   useAutoRefresh(refresh, { enabled: Boolean(context.tenantId) });
   // A contagem é relida quando a lista é relida (inclusive depois de completar um pátio pela janela).
@@ -242,7 +242,7 @@ export function WorkOrdersPage() {
           </div>
         ) : null}
         {filterCard}
-        {customerId ? <FilterChip label={`Cliente: ${allItems[0]?.customerName ?? "o escolhido no cadastro"}`} onClear={clearCustomer} /> : null}
+        {customerId ? <FilterChip label={`Cliente: ${(current && allItems[0]?.customerName) || "o escolhido no cadastro"}`} onClear={clearCustomer} /> : null}
       </>
     ),
     expandedId,

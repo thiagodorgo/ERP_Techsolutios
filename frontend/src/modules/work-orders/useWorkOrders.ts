@@ -16,6 +16,8 @@ export function useWorkOrders(filters: WorkOrdersFilters) {
   const [loading, setLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const requestSeq = useRef(0);
+  // O recorte da última leitura que deu certo: diferente do de agora, a lista guardada ainda é a do anterior.
+  const [loadedFor, setLoadedFor] = useState<WorkOrdersFilters | null>(null);
 
   const context = useMemo(
     () => ({
@@ -40,6 +42,7 @@ export function useWorkOrders(filters: WorkOrdersFilters) {
     const result = await listWorkOrdersFromApi(context, filters);
     if (seq !== requestSeq.current) return;
     setState((prev) => nextListState(prev, result, background));
+    if (result.source !== "fallback") setLoadedFor(filters);
     setLoading(false);
     setIsRefreshing(false);
   }, [activeContext, context, filters]);
@@ -53,6 +56,8 @@ export function useWorkOrders(filters: WorkOrdersFilters) {
     items: filterWorkOrders(state.data.items, filters),
     allItems: state.data.items,
     status: state.status,
+    /** A lista guardada é a resposta dos filtros de agora. */
+    current: loadedFor === filters,
     loading,
     isRefreshing,
     error: state.error,

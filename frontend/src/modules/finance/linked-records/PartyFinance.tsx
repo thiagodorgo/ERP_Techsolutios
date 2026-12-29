@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
-import { DetailProp, TablePager } from "../../../components/patterns";
+import { DetailProp, StaleDataBanner, TablePager } from "../../../components/patterns";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useFinanceApiContext } from "../accounts/useFinancialAccounts";
 import { listSettlements } from "../settlements/settlements.service";
@@ -43,8 +43,12 @@ export function PartyFinance({ party, partyId }: { readonly party: keyof typeof 
     : titles && { count: titles.count, items: titles.items.map((title) => ({ id: title.id, dueDate: title.dueDate, text: titleText(title.document, title.balance) })) };
   const unit = showAll ? (["título", "títulos"] as const) : (["título em aberto", "títulos em aberto"] as const);
   const failed = open.status === "error" || settled.status === "error" || (showAll && every.status === "error");
+  const retry = () => void Promise.all([open.refresh(), settled.refresh(), every.refresh()]);
+  // Relido e sem resposta: os números na tela são os da última leitura que deu certo, e a tela diz isso.
+  const stale = [open, ...(showAll ? [every] : []), ...(readSettled ? [settled] : [])].filter((read) => read.stale);
   return (
     <section aria-label="Financeiro" className="pat-ab-detail-content">
+      {stale.length > 0 ? <StaleDataBanner lastUpdatedAt={stale.map((read) => read.lastUpdatedAt).sort()[0] ?? null} onRetry={retry} /> : null}
       <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
         <div className="pat-ab-detail-col">
           <DetailProp label={copy.open}>
@@ -93,7 +97,7 @@ export function PartyFinance({ party, partyId }: { readonly party: keyof typeof 
           </Link>
         ) : null}
         {failed ? (
-          <button type="button" className="pat-btn" onClick={() => void Promise.all([open.refresh(), settled.refresh(), every.refresh()])}>
+          <button type="button" className="pat-btn" onClick={retry}>
             Tentar de novo
           </button>
         ) : null}

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { all, button, calls, details, FINANCE, json, link, mount, plain, press, refuse, row, title, uuid, type Call } from "./helpers/finance-live";
+import { all, button, calls, details, FINANCE, json, link, mount, plain, press, refuse, release, row, title, uuid, type Call } from "./helpers/finance-live";
 
 // B-LEG-M04-07 (07e) — o financeiro da pessoa no detalhe do cadastro e o faturamento no resumo da OS concluída.
 const { ClientesPage } = await import("../src/modules/registry/customers/pages/ClientesPage");
@@ -9,6 +9,8 @@ const { FornecedoresPage } = await import("../src/modules/registry/suppliers/pag
 const { ProfissionaisPage } = await import("../src/modules/registry/operator-profiles/pages/ProfissionaisPage");
 const { WorkOrdersPage } = await import("../src/modules/work-orders/pages/WorkOrdersPage");
 const { FinanceiroPage } = await import("../src/modules/finance/pages/FinanceiroPage");
+const { createElement, Fragment } = await import("react");
+const { useNavigate } = await import("react-router-dom");
 
 const ID = uuid(501);
 const base = { id: ID, name: "Pessoa Um", document: "11.222.333/0001-81", phone: "11999990000", email: null, isActive: true, createdAt: "2026-10-01T12:00:00.000Z", updatedAt: "2026-10-01T12:00:00.000Z" };
@@ -219,6 +221,49 @@ test("07e OS concluída sem faturar abre o destino financeiro", async () => {
     await press(row(container, ID));
     assert.equal(asked(), 0);
     assert.equal(button(container, /Abrir o financeiro/), undefined);
+    await unmount();
+  }
+});
+
+test("07e a releitura que falha mantém os números e avisa que estão desatualizados", async () => {
+  let down: readonly string[] = ["/financial-settlements"];
+  const { container, unmount } = await mount(ClientesPage, { url: "/customers", permissions: [...FINANCE, "customers:read"], respond: (call) => (down.includes(call.path) ? refuse(500, "internal") : registry("/customers")(call)) });
+  await press(row(container, ID));
+  const text = () => plain(details(container)[0]);
+  assert.match(text(), /R\$ 9\.876,54 em 6 títulos/);
+  assert.doesNotMatch(text(), /Dados desatualizados/);
+  down = ["/financial-settlements", "/financial-titles"];
+  await press(button(container, "Tentar de novo"));
+  assert.match(text(), /Dados desatualizados — última atualização às/);
+  assert.match(text(), /R\$ 9\.876,54 em 6 títulos/);
+  down = [];
+  await press(button(container, "Tentar de novo"));
+  assert.doesNotMatch(text(), /Dados desatualizados/);
+  await unmount();
+});
+
+test("07e trocar de cliente nas OS: o filtro nunca mostra o nome do cliente anterior", async () => {
+  const OTHER = uuid(502);
+  let deliver: (response: Response) => void = () => undefined;
+  const respond = (call: Call) => {
+    if (call.path !== "/work-orders") return null;
+    if (call.query.get("customer_id") !== OTHER) return list([order()]);
+    if (call.query.get("yard") !== null) return list([]);
+    return new Promise<Response>((resolve) => { deliver = resolve; });
+  };
+  function Screen() {
+    const navigate = useNavigate();
+    return createElement(Fragment, null, createElement("button", { onClick: () => navigate(`/work-orders?cliente=${OTHER}`) }, "outro cliente"), createElement(WorkOrdersPage));
+  }
+  for (const answer of [() => list([order({ id: uuid(601), customerName: "Pessoa Dois" })]), () => refuse(500, "internal"), () => list([])]) {
+    const { container, unmount } = await mount(Screen, { url: `/work-orders?cliente=${ID}`, permissions: ["work_orders:read"], modules: ["work_orders"], respond });
+    assert.match(plain(container), /Filtro: Cliente: Pessoa Um/);
+    await press(button(container, "outro cliente"));
+    assert.match(plain(container), /Filtro: Cliente: o escolhido no cadastro/, "enquanto a resposta não chega");
+    const response = answer();
+    const expected = response.status === 200 && (await response.clone().json()).items.length > 0 ? /Filtro: Cliente: Pessoa Dois/ : /Filtro: Cliente: o escolhido no cadastro/;
+    await release(() => deliver(response));
+    assert.match(plain(container), expected);
     await unmount();
   }
 });
