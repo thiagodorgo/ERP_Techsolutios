@@ -4,7 +4,7 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 import express from "express";
-import type { PayoutObligationReceipt } from "../src/modules/payouts/payout-obligation.types.js";
+import type { PayoutObligationReceiptDecision } from "../src/modules/payouts/payout-obligation.types.js";
 import { settleConfirmedPayoutCredits } from "../src/modules/payouts/payout-settlement.service.js";
 import { withSignedF1Webhook } from "./helpers/m05-03-signed-webhook.js";
 
@@ -372,7 +372,7 @@ test("T-06 F1 · webhook assinado e reconsultado confirma uma única baixa e con
   const events = new InMemoryWebhookEventRepository();
   const resolveReference = w.intents.resolveImpoundPaymentReference.bind(w.intents);
   const obligationKey = w.tenantId + ":origem:fixture";
-  const receipts: PayoutObligationReceipt[] = [];
+  const receipts: Array<Extract<PayoutObligationReceiptDecision, { status: "NEW_RECEIPT" }>> = [];
   const impoundPayments = composePatioSettlement({
     resolveReference, findIntent: w.intents.findById.bind(w.intents), now: () => now,
     runner: {
@@ -383,9 +383,9 @@ test("T-06 F1 · webhook assinado e reconsultado confirma uma única baixa e con
             legacyConfirmation: facts.legacyConfirmation,
             receipts: {
               async lockObligation() { return true; },
-              async findPrimary() { return receipts.find(receipt => receipt.kind === "PRIMARY"); },
-              async findBySource(source) { return receipts.find(receipt => receipt.paymentRef === source.paymentRef); },
-              async save(decision) { receipts.push(decision.receipt); },
+              async findPrimary() { return receipts.find(({ receipt }) => receipt.kind === "PRIMARY")?.receipt; },
+              async findBySource(source) { return receipts.find(({ receipt }) => receipt.paymentRef === source.paymentRef)?.receipt; },
+              async save(decision) { receipts.push(decision); },
             },
             credits: {
               async readCharge() {
@@ -425,9 +425,9 @@ test("T-06 F1 · webhook assinado e reconsultado confirma uma única baixa e con
     assert.equal((await events.find("stripe", eventId))?.signatureOk, true);
     assert.equal(await drain(), "settled");
     assert.equal(receipts.length, 1);
-    assert.equal(receipts[0]?.kind, "PRIMARY");
+    assert.equal(receipts[0]?.receipt.kind, "PRIMARY");
     assert.equal(receipts[0]?.payout, "HELD");
-    assert.equal(receipts[0]?.accumulatedCents, 1100);
+    assert.equal(receipts[0]?.receipt.accumulatedCents, 1100);
     const settled = await acts();
     assert.equal(settled.length, 1);
     assert.equal((await w.intents.findById(w.tenantId, w.intent.id))?.appliedCents, 1000);

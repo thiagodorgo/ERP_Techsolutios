@@ -63,8 +63,8 @@ export async function withSignedF1Webhook(
     async resolveTarget() {
       return {
         provider: "stripe",
-        async verify({ headers, rawBody, query }) {
-          const result = await stripe.verifyWebhook({ headers, rawBody, query });
+        async verify({ headers, rawBody }) {
+          const result = await stripe.verifyWebhook({ headers, rawBody, query: {} });
           return { ...result, externalResourceId: result.chargeId };
         },
       };
