@@ -264,7 +264,7 @@ test("T-F4A-11 recusa o pátio alterado após a resolução da conta", async () 
   assert.equal(repository.outboxForTests().length, 0);
 });
 
-test("T-F4A-16 mudança da seleção sob a trava recusa sem intenção ou fila", async () => {
+test("T-F4A-17 (memoria) mudança da seleção sob a trava recusa sem intenção ou fila", async () => {
   const tenantId = randomUUID();
   const processId = randomUUID();
   const yardId = randomUUID();
@@ -293,6 +293,17 @@ test("T-F4A-16 mudança da seleção sob a trava recusa sem intenção ou fila",
 
   assert.equal(await reasonOf(service.create(actor(tenantId), processId, BODY)), "provider_changed");
   assert.deepEqual(calls, [[tenantId, yardId], [tenantId, yardId]]);
+  assert.equal(repository.allIntentsForTests().length, 0);
+  assert.equal(repository.outboxForTests().length, 0);
+});
+
+test("P-894-RECIPIENTREF-SERVIDOR campos de conta e recebedor do cliente são recusados", async () => {
+  const tenantId = randomUUID();
+  const repository = fakeRepository(IN_RELEASE);
+  const service = new ImpoundPaymentService(repository, orgPort(), OPEN, undefined, ORGANIZATION_SCOPE_READER, ORG_PROCESS);
+  for (const field of ["recipientRef", "platformRecipientRef", "connectionId", "destinations"]) {
+    assert.equal(await reasonOf(service.create(actor(tenantId), randomUUID(), { ...BODY, [field]: "externo" })), "unknown_field");
+  }
   assert.equal(repository.allIntentsForTests().length, 0);
   assert.equal(repository.outboxForTests().length, 0);
 });
