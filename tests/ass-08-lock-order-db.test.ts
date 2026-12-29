@@ -75,6 +75,7 @@ const PREFIX = "src/modules/subscription-billing/";
  * a linha da chamada na pilha de abertura; `sem-tabela-do-mapa` vale só se o ARQUIVO não cita as tabelas do mapa, os
  * delegates, `StatementTx` nem `.transaction(`; `dublê-em-memória` só dentro de classe `InMemory*`. */
 const FROZEN: Readonly<Record<string, string>> = {
+  "src/modules/subscription-billing/additional-services/additional-service-prisma.repository.ts#PrismaAdditionalServiceRepository.submit#withTenantRls": "sem-tabela-do-mapa",
   "src/modules/subscription-billing/charges/charge-intent.prisma.ts#PrismaChargeIntentRepository.transaction#withTenantRlsBudget": "cenario:charge-intent.prisma.transaction",
   "src/modules/subscription-billing/charges/charge-intent.repository.ts#InMemoryChargeIntentRepository.transaction#.transaction": "dublê-em-memória",
   "src/modules/subscription-billing/charges/charge-request.service.ts#requestChargeCreate#.transaction": "cenario:charge-request.service.requestChargeCreate",
