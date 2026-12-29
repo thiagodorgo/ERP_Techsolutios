@@ -20,6 +20,7 @@ import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { useScreenAppearance } from "../../appearance";
 import { LegacyArchiveDetail } from "../components/LegacyArchiveDetail";
+import { LegacyOriginCountersButton } from "../components/LegacyOriginCounters";
 import { formatLegacyBusinessDate, legacyMonthShort, legacyPeriodStateLabel, legacyRecordClassLabel, legacySourceLabel } from "../legacy-archive.labels";
 import type { LegacyArchiveApiContext, LegacyArchiveData, LegacyArchiveRecord, LegacyArchiveScreen } from "../legacy-archive.types";
 import { LEGACY_ARCHIVE_PAGE_SIZES, useLegacyArchive } from "../useLegacyArchive";
@@ -273,6 +274,7 @@ export function LegacyArchivePage({ fixedScreen }: { readonly fixedScreen?: Lega
 
   const headerActions = (
     <>
+      <LegacyOriginCountersButton context={list.context} />
       {isPeople ? (
         <label className="pat-header-search">
           <Search size={15} aria-hidden="true" />
