@@ -120,7 +120,7 @@ const binding: PayoutCreditBinding = {
   ...obligation, processId: "fixture-process", intentId: "fixture-intent", provider: "stripe",
   paymentRef: newPayment.paymentRef, account: { scope: "organization", connectionId: "fixture-connection" },
 };
-test("T-PLAT-04: a conciliação externa conserva o bruto e exclui a margem interna", async () => {
+test("T-PLAT-04: o esperado da baixa é o total do livro (com tarifa); o repasse conserva o bruto sem margem interna", async () => {
   const money = (value: string) => ({ toFixed: () => value });
   const tx = {
     payoutCharge: { async findFirst() {
@@ -129,6 +129,7 @@ test("T-PLAT-04: a conciliação externa conserva o bruto e exclui a margem inte
         intent: {
           currency: "BRL", provider: "stripe", payment_connection_id: "fixture-connection",
           payment_group_id: null, payment_group_connection_id: null,
+          payment_ledgers: [{ amount_cents: 10_500 }],
         },
         allocations: [
           { id: "residual", kind: "RESIDUAL", recipient_id: "manager", payment_account_ref: "external", amount: money("7.00"), status: "SENT" },
@@ -138,10 +139,26 @@ test("T-PLAT-04: a conciliação externa conserva o bruto e exclui a margem inte
     } },
   } as unknown as Prisma.TransactionClient;
   const charge = await new PrismaPayoutSettlementRepository(tx).readCharge(binding);
-  assert.equal(charge?.grossCents, 10_250);
+  assert.equal(charge?.grossCents, 10_500);
   assert.deepEqual(charge?.allocations, [
     { id: "residual", recipientRef: "manager", accountRef: "external", amountCents: 700, status: "SENT" },
   ]);
+});
+
+test("T-PLAT-04b: sem livro de cobrança, o esperado cai no bruto do repasse (sem tarifa)", async () => {
+  const money = (value: string) => ({ toFixed: () => value });
+  const tx = {
+    payoutCharge: { async findFirst() {
+      return {
+        gross_amount: money("102.50"),
+        intent: { currency: "BRL", provider: "stripe", payment_connection_id: "fixture-connection",
+          payment_group_id: null, payment_group_connection_id: null, payment_ledgers: [] },
+        allocations: [],
+      };
+    } },
+  } as unknown as Prisma.TransactionClient;
+  const charge = await new PrismaPayoutSettlementRepository(tx).readCharge(binding);
+  assert.equal(charge?.grossCents, 10_250);
 });
 
 const firstCredit = { ...legacyCredit, creditRef: "credit-one", accountRef: "account-one" };

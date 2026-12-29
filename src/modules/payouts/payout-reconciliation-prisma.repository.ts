@@ -24,17 +24,23 @@ export class RlsPrismaPayoutReconciliationReader implements PayoutReconciliation
     return withTenantRls(this.client, reach.tenantId, async (tx) => {
       const [charge] = await tx.$queryRaw<ChargeRecord[]>(Prisma.sql`
         SELECT c."id", c."process_id", i."status" = 'settled' AND i."settled_at" IS NOT NULL AS "settled", i."settled_at",
-               ${cents(Prisma.sql`c."gross_amount"`)} AS "gross_cents", part."parts", part."settled_parts",
-               part."amount_cents", part."credited_cents", held."retained_cents"
+               COALESCE(ledger."amount_cents", ${cents(Prisma.sql`c."gross_amount"`)}) AS "gross_cents",
+               part."parts", part."settled_parts", part."amount_cents", part."credited_cents", held."retained_cents"
         FROM "payout_charges" c
         JOIN "impound_payment_intents" i ON i."tenant_id" = c."tenant_id" AND i."id" = c."intent_id"
+        LEFT JOIN LATERAL (
+          SELECT l."amount_cents" FROM "impound_payment_ledgers" l
+          WHERE l."tenant_id" = c."tenant_id" AND l."yard_id" = c."yard_id" AND l."intent_id" = c."intent_id"
+            AND l."operation" LIKE 'charge:%'
+          ORDER BY l."operation" LIMIT 1
+        ) ledger ON true
         CROSS JOIN LATERAL (
           SELECT count(*)::int AS "parts", (count(*) FILTER (WHERE a."status" = 'SETTLED'))::int AS "settled_parts",
                  ${cents(Prisma.sql`SUM(a."amount")`)} AS "amount_cents", ${cents(Prisma.sql`SUM(s."credited_amount")`)} AS "credited_cents"
           FROM "payout_allocations" a
           LEFT JOIN "payout_settlements" s ON s."tenant_id" = a."tenant_id" AND s."allocation_id" = a."id"
           WHERE a."tenant_id" = c."tenant_id" AND a."charge_id" = c."id" AND a."kind" <> 'PLATFORM_MARGIN'
-            AND a."status" NOT IN ('CANCELLED', 'REVERSED')
+            AND a."status" NOT IN ('CANCELLED', 'REVERSED') AND a."amount" > 0
         ) part
         CROSS JOIN LATERAL (
           SELECT ${cents(Prisma.sql`SUM(h."remaining_amount")`)} AS "retained_cents" FROM "payout_holds" h

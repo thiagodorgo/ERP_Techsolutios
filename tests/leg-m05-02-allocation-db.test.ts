@@ -9,6 +9,8 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { calculatePayoutPlan } from "../src/modules/payouts/payout-allocation.engine.js";
 import { PrismaPayoutAllocationRepository } from "../src/modules/payouts/payout-allocation-prisma.repository.js";
+import { RlsPrismaPayoutReconciliationReader } from "../src/modules/payouts/payout-reconciliation-prisma.repository.js";
+import { toPayoutReconciliation } from "../src/modules/payouts/payout-reconciliation.service.js";
 import type { PayoutCalculationInput } from "../src/modules/payouts/payout-allocation.types.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 
@@ -84,18 +86,18 @@ function createRecipient(base: Fixture, kind: "YARD" | "ORGANIZATION" | "PLATFOR
   });
 }
 
-async function createDirectRule(base: Fixture) {
+async function createDirectRule(base: Fixture, percentage = "80") {
   const partner = await createRecipient(base, "YARD");
   const rule = await admin.payoutRule.create({
     data: {
       tenant_id: base.tenantId, yard_id: base.yardId, scope: "YARD", recipient_id: partner.id,
-      percentage: 80, status: "ACTIVE", version: 1, effective_from: effectiveFrom,
+      percentage: Number(percentage), status: "ACTIVE", version: 1, effective_from: effectiveFrom,
       reason: "Regra de teste", confirmed_by: base.actorId, confirmed_at: effectiveFrom,
       created_by: base.actorId, updated_by: base.actorId,
     },
   });
   return {
-    kind: "DIRECT" as const, id: rule.id, recipientId: partner.id, version: rule.version, percentage: "80",
+    kind: "DIRECT" as const, id: rule.id, recipientId: partner.id, version: rule.version, percentage,
     recipient: { status: "ACTIVE" as const, accountConfirmed: true, paymentAccountRef: "acct-YARD" },
   };
 }
@@ -226,7 +228,27 @@ test("T-26-db · regra e conta aptas em pátio inativo gravam reserva integral s
   assert.deepEqual(await Promise.all(controls.map(readBook)), before);
 });
 
-test("T-33-db · perfil grava versão da RULE e conserva o destino de cada reserva", async () => {
+test("T-26c-db GRAVE-2 · regra direta a 0% grava parte zerada que a conferência não conta como parte a creditar", async () => {
+  const base = await seed();
+  await createRecipient(base, "ORGANIZATION");
+  const rule = await createDirectRule(base, "0");
+  const chargeId = await inTenant(base.tenantId, reserve(base, { rule }));
+  const book = await readBook(base);
+  assert.equal(book.charges.length, 1);
+  assert.deepEqual(book.allocations.map((part) => [part.kind, part.amount.toFixed(2)]), [
+    ["RESIDUAL", "100.00"],
+    ["RULE", "0.00"],
+  ]);
+  assert.deepEqual(book.holds, []);
+
+  const reader = new RlsPrismaPayoutReconciliationReader(role!.client);
+  const facts = await reader.find({ tenantId: base.tenantId }, base.intentId);
+  assert.ok(facts);
+  const view = toPayoutReconciliation(facts);
+  assert.equal(view.payoutId, chargeId);
+  // A linha de R$ 0,00 existe no plano, mas não vira parte a creditar nem retido que impeça fechar.
+  assert.deepEqual(view.credits, { parts: 1, settledParts: 0, amount: "100.00", creditedAmount: "0.00", retainedAmount: "0.00" });
+});
   const base = await seed();
   await createRecipient(base, "ORGANIZATION");
   const partners: Array<{ recipient: Awaited<ReturnType<typeof createRecipient>>; percentage: string }> = [];
