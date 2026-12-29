@@ -209,7 +209,7 @@ test("04b PostgreSQL: intenção durável, ocupação, D7 e sequência na mesma 
         const steps = (chargeId: string, confirmationVersion = 1, stateRegistration: string | null = "123456789") => ({
           authorize: async (_tx: Prisma.TransactionClient, yardId: string | null) => assert.equal(yardId, fixture.document.yard_id),
           prepare: async () => ({
-            sequence: { issuerDocument, series, environment }, yardId: fixture.document.yard_id,
+            sequence: { issuerDocument, series: fixture.document.series, environment }, yardId: fixture.document.yard_id,
             profileVersion: 1, confirmationVersion, recipient,
             stateRegistration: stateRegistration ?? undefined, serviceSnapshot: {},
             items: [{ chargeId, classificationId: fixture.classification.id }],
