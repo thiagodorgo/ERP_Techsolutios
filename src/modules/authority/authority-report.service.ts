@@ -88,9 +88,9 @@ export class AuthorityReportService {
     return this.settle(startMs, { kind: "ok" as const, value });
   }
 
-  // GET /reports/notification-edicts — lista JSON. Janela = mês civil no FUSO DA ORGANIZAÇÃO (mesmo intervalo
-  // do braço ERP); sem `status` ⇒ os quatro estados; escopo = unitIds da credencial (fail-closed). Neutraliza o
-  // timing no piso (revogada×válida não é oráculo), como as filas.
+  // A lista usa o mês civil do pátio de entrada para notificações vivas.
+  // Sem `status`, lista os quatro estados para as unidades autorizadas. Preserva o piso de latência
+  // das filas.
   async listEdicts(ctx: PortalReportRequestContext): Promise<PortalReportResult<NotificationEdictResult>> {
     const startMs = this.clock();
     const authorized = await this.readContext.resolve(ctx, "QUEUE_LISTED");
@@ -114,9 +114,8 @@ export class AuthorityReportService {
     return this.settle(startMs, { kind: "ok", value: file });
   }
 
-  // Constrói a query JÁ resolvida para o serviço do relatório: a janela do mês civil vem do FUSO da organização
-  // (sem um AuthenticatedActor completo — resolveOrganizationTimezone recebe só o tenantId). Escopo = unitIds;
-  // NUNCA branch/yard e NUNCA organização inteira (unitIds é um array presente, vazio ⇒ conjunto vazio).
+  // A janela da organização vale para fichas históricas e notificações sem fuso de entrada.
+  // O conjunto de unidades vem da credencial autorizada.
   private async buildQuery(authorized: AuthorityReadContext, ctx: PortalReportRequestContext): Promise<NotificationEdictQuery> {
     const timeZone = await resolveOrganizationTimezone(this.deps.tenantId);
     const { from, toExclusive } = civilMonthRangeUtc(ctx.month, timeZone);
@@ -126,6 +125,7 @@ export class AuthorityReportService {
       kind: NOTIFICATION_EDICT_KIND,
       from,
       toExclusive,
+      useProcessTimezone: true,
       ...(ctx.status !== undefined ? { status: ctx.status } : {}),
       unitIds: authorized.unitIds,
       limit: ctx.limit,
