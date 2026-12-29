@@ -1,3 +1,4 @@
+import { getMockNavigationMenu } from "../src/modules/navigation/navigation.mock";
 import { fixtureMenuMetadata } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
@@ -47,7 +48,7 @@ async function mount(t: TestContext, entry: string, appearance = "A", grants = p
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
     const url = new URL(String(input), "http://localhost");
     const path = url.pathname.replace("/api/v1", "");
-    if (path === "/navigation/menu") return respond({ data: [], metadata: { ...fixtureMenuMetadata(), governedPaths: [] } });
+    if (path === "/navigation/menu") return respond({ data: getMockNavigationMenu().data, metadata: { ...fixtureMenuMetadata(), governedPaths: [] } });
     if (path === `/impound-processes/${processId}`) {
       return respond({ data: { id: processId, vehiclePlate: "TST0A00", status: "IN_REMOVAL", custodySeqHead: 1 } });
     }

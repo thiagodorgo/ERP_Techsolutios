@@ -1,3 +1,4 @@
+import { getMockNavigationMenu } from "../../src/modules/navigation/navigation.mock";
 import { getStoredAuthSession } from "../../src/modules/auth/auth.storage";
 
 // Nos cenários sem exceções individuais, a lista de telas da fixture representa
@@ -10,5 +11,5 @@ export function fixtureMenuMetadata() {
 export function fixtureMenuResponse(input: unknown, method = "GET") {
   const url = new URL(String(input instanceof Request ? input.url : input), "http://localhost");
   if (method !== "GET" || url.pathname !== "/api/v1/navigation/menu") return undefined;
-  return Response.json({ data: [], metadata: fixtureMenuMetadata() });
+  return Response.json({ data: getMockNavigationMenu().data, metadata: fixtureMenuMetadata() });
 }

@@ -1,3 +1,4 @@
+import { getMockNavigationMenu } from "../../src/modules/navigation/navigation.mock";
 import { fixtureMenuMetadata } from "./fixture-menu";
 import assert from "node:assert/strict";
 
@@ -54,7 +55,7 @@ export function servidor(reply: (call: Call) => Reply) {
       body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
       organization: new Headers(init?.headers).get("x-screen-organization"),
     };
-    if (call.method === "GET" && call.path === "/navigation/menu") return Response.json({ data: [], metadata: fixtureMenuMetadata() });
+    if (call.method === "GET" && call.path === "/navigation/menu") return Response.json({ data: getMockNavigationMenu().data, metadata: fixtureMenuMetadata() });
     calls.push(call);
     const answer = (await reply(call)) ?? { status: 404, body: { error: { code: "NOT_FOUND", reason: "not_found", message: "não previsto no teste" } } };
     return new Response(JSON.stringify(answer.body), { status: answer.status ?? 200, headers: { "content-type": "application/json", ...answer.headers } });
