@@ -26,7 +26,7 @@ import {
 // Alvos do plano §Tabela de entrega: T-01 (M-01), T-02 (M-06), T-05 (M-03), T-08 parcial (sem leitor → 503),
 // T-16 (devido zero) e T-17 (M-04). Idempotência: (tenant, ator, client_action_id) espelha o fluxo 017.
 
-test("G-01 · a composição de produção recusa reemissão sem cancelar a cobrança anterior", async () => {
+test("G-01 · Prisma só cancela o Checkout anterior e reemite com o canal ligado", async () => {
   const repository = fakeRepository(IN_RELEASE);
   const user = actor(randomUUID());
   const processId = randomUUID();
@@ -53,26 +53,31 @@ test("G-01 · a composição de produção recusa reemissão sem cancelar a cobr
   const compiled = ts.transpileModule(factory.getText(source), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  const build = new Function("require", "buildPrismaImpoundPaymentService", compiled + String.fromCharCode(10) + "return createPrismaImpoundPaymentService();");
+  const flags = { BILLING_PROVIDERS_ENABLED: false };
+  const build = new Function("require", "buildPrismaImpoundPaymentService", "env", compiled + String.fromCharCode(10) + "return createPrismaImpoundPaymentService();");
   let providerCalls = 0;
   let cancelled = false;
   const service: ImpoundPaymentService = await build((specifier: string) => {
     if (specifier === "../../database/prisma.js") return { prisma: {} };
     assert.equal(specifier, "../subscription-billing/outbox/channel.runtime.js");
     return {
-      resolvePatioReissueCancellation: async () => ({
-        getCharge: async () => {
-          providerCalls++;
-          return { status: cancelled ? "cancelled" : "pending", paidCents: 0, raw: {} };
-        },
-        cancelCharge: async (chargeId: string) => {
-          providerCalls++;
-          cancelled = true;
-          return { chargeId, status: "cancelled" };
-        },
-      }),
+      resolvePatioReissueCancellation: async (intent: typeof previous) => {
+        assert.equal(intent.id, previous.id);
+        assert.equal(intent.externalChargeId, previous.externalChargeId);
+        return {
+          getCharge: async () => {
+            providerCalls++;
+            return { status: cancelled ? "cancelled" : "pending", paidCents: 0, raw: {} };
+          },
+          cancelCharge: async (chargeId: string) => {
+            providerCalls++;
+            cancelled = true;
+            return { chargeId, status: "cancelled" };
+          },
+        };
+      },
     };
-  }, (_client: unknown, ports: ImpoundPaymentPorts) => makeService(ports));
+  }, (_client: unknown, ports: ImpoundPaymentPorts) => makeService(ports), flags);
 
   const reissue = (body: typeof BODY & { intentId: string; clientActionId: string }) =>
     service.create(user, processId, { ...body, methods: ["pix"] }, true);
@@ -82,6 +87,12 @@ test("G-01 · a composição de produção recusa reemissão sem cancelar a cobr
   assert.deepEqual(repository.allIntentsForTests(), [previous]);
   assert.equal(repository.outboxForTests().length, 1);
   assert.equal(providerCalls, 0);
+  flags.BILLING_PROVIDERS_ENABLED = true;
+  const replacement = await reissue({ ...BODY, intentId: previous.id, clientActionId: "reemitir" });
+  assert.notEqual(replacement.id, previous.id);
+  assert.equal(cancelled, true);
+  assert.deepEqual(repository.allIntentsForTests().map(row => row.status), ["cancelled", "pending"]);
+  assert.equal(repository.outboxForTests().length, 2);
 });
 
 
