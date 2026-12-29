@@ -22,8 +22,8 @@ before(async () => {
   rotas = collectPortalRouteCensus(createPortalApp());
 });
 
-test("B-M2: o portal monta exatamente as 57 rotas fechadas", () => {
-  assert.equal(rotas.length, 57, `rotas enumeradas: ${rotas.length}`);
+test("B-M2: o portal monta exatamente as 58 rotas fechadas", () => {
+  assert.equal(rotas.length, 58, `rotas enumeradas: ${rotas.length}`);
   assert.deepEqual(rotas, CLOSED_PORTAL_ROTAS);
 });
 

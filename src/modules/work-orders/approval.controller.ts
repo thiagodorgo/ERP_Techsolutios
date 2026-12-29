@@ -1,30 +1,34 @@
 import type { Request } from "express";
 
+import { canReadUserTarget, isSamePerson } from "../core-saas/access-scope/user-access-scope.js";
+import { resolveUsersReach } from "../core-saas/access-scope/user-target-reach.js";
+import { resolveUserNames, type UserNameResolver } from "../core-saas/users/user-name-resolver.js";
 import { extractAuditRequestContext } from "../core-saas/audit/audit-request-context.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
 import type { ApprovalService } from "./approval.service.js";
 import { createDefaultApprovalService } from "./approval.service.js";
-import type { ApprovalAuditContext, OperationalApproval } from "./approval.types.js";
+import type { ApprovalActorContext, ApprovalAuditContext, OperationalApproval } from "./approval.types.js";
 
 export type ApprovalServiceResolver = () => Promise<ApprovalService>;
 
 export class ApprovalController {
   constructor(
     private readonly resolveService: ApprovalServiceResolver = createDefaultApprovalService,
+    private readonly resolveUserName?: UserNameResolver,
   ) {}
 
   async listPending(request: Request) {
     const [service, actor] = await this.resolveWithActor(request);
     const approvals = await service.listPending(actor, request.query as Record<string, unknown>);
-    return { data: approvals.map(toApprovalDto) };
+    return { data: await this.toDtos(actor, approvals) };
   }
 
   async get(request: Request) {
     const [service, actor] = await this.resolveWithActor(request);
-    return {
-      data: toApprovalDto(await service.get(actor, readRouteParam(request.params.approvalId))),
-    };
+    const approval = await service.get(actor, readRouteParam(request.params.approvalId));
+    const [data] = await this.toDtos(actor, [approval]);
+    return { data };
   }
 
   async approve(request: Request) {
@@ -35,7 +39,8 @@ export class ApprovalController {
       request.body ?? {},
       auditContextOf(request),
     );
-    return { data: toApprovalDto(approval) };
+    const [data] = await this.toDtos(actor, [approval]);
+    return { data };
   }
 
   async reject(request: Request) {
@@ -46,7 +51,32 @@ export class ApprovalController {
       request.body ?? {},
       auditContextOf(request),
     );
-    return { data: toApprovalDto(approval) };
+    const [data] = await this.toDtos(actor, [approval]);
+    return { data };
+  }
+
+  private async toDtos(actor: ApprovalActorContext, approvals: readonly OperationalApproval[]) {
+    const names = await this.readVisibleNames(actor, approvals);
+    return approvals.map((approval) => toApprovalDto(approval, names));
+  }
+
+  private async readVisibleNames(actor: ApprovalActorContext, approvals: readonly OperationalApproval[]) {
+    if (!this.resolveUserName || !actor.permissions.includes("users.read") || approvals.length === 0) {
+      return new Map<string, string>();
+    }
+    const userIds = [...new Set(approvals.flatMap(({ requestedByUserId, decidedByUserId }) =>
+      decidedByUserId ? [requestedByUserId, decidedByUserId] : [requestedByUserId],
+    ))];
+    try {
+      const reach = await resolveUsersReach({ tenantId: actor.tenantId, actorUserId: actor.userId, userIds });
+      const visibleIds = userIds.filter((id) =>
+        canReadUserTarget(reach.actorScope, reach.scopeOf(id), isSamePerson(id, actor.userId)),
+      );
+      return await resolveUserNames(this.resolveUserName, actor.tenantId, visibleIds);
+    } catch {
+      // A projeção é opcional. Uma falha de alcance omite os nomes, inclusive na resposta de uma decisão já gravada.
+      return new Map<string, string>();
+    }
   }
 
   private resolveWithActor(request: Request) {
@@ -69,7 +99,7 @@ function auditContextOf(request: Request): ApprovalAuditContext {
   };
 }
 
-export function toApprovalDto(approval: OperationalApproval) {
+export function toApprovalDto(approval: OperationalApproval, names?: ReadonlyMap<string, string>) {
   return {
     id: approval.id,
     entity_type: approval.entityType,
@@ -77,17 +107,20 @@ export function toApprovalDto(approval: OperationalApproval) {
     work_order_id: approval.workOrderId ?? null,
     status: approval.status,
     requested_by: approval.requestedByUserId,
+    requested_by_name: names?.get(approval.requestedByUserId) ?? null,
+    record_number: approval.recordNumber ?? null,
     requested_at: approval.requestedAt.toISOString(),
     pending_reason: approval.pendingReason,
     decided_by: approval.decidedByUserId ?? null,
+    decided_by_name: approval.decidedByUserId ? names?.get(approval.decidedByUserId) ?? null : null,
     decided_at: approval.decidedAt?.toISOString() ?? null,
     note: approval.decisionNote ?? null,
     reason: approval.rejectionReason ?? null,
     safe_message:
       approval.status === "pending_approval"
-        ? "Aprovacao pendente."
+        ? "Aprovação pendente."
         : approval.status === "approved"
-          ? "Aprovacao registrada."
-          : "Reprovacao registrada.",
+          ? "Aprovação registrada."
+          : "Reprovação registrada.",
   };
 }

@@ -29,6 +29,7 @@ import { runPipeline as runPhotoPipeline, withTimeout as withPhotoPipelineTimeou
 import type { PhotoLruCache } from "./owner-portal.photo-cache.js";
 import type { OwnerPortalPartyRepository, OwnerPortalPayer, OwnerPortalPayerWriteResult } from "./owner-portal.party.types.js";
 import { resolveOwnerSession } from "./owner-portal.session.js";
+import type { CepService } from "../registry/geo/cep.service.js";
 import type { PortalReleaseRequestRepository } from "./portal-release-request.types.js";
 import { normalizeOwnerDocument, type LookupRequest } from "./owner-portal.validators.js";
 
@@ -107,6 +108,7 @@ export type OwnerPortalDeps = {
   readonly yard: OwnerPortalYardPort;
   readonly jurisdiction: OwnerPortalJurisdictionPort; // Ω5P PR-17 — prazos/exigências do dossiê
   readonly payerRepository?: OwnerPortalPartyRepository;
+  readonly lookupCep?: CepService["lookupByCep"];
   readonly releaseRequests: PortalReleaseRequestRepository; // Ω5P PR-17 — intenção de liberação
   readonly accessLog: PortalAccessLogRepository;
   readonly antiAbuse: AntiAbuse;
@@ -484,23 +486,35 @@ export class OwnerPortalService {
     userAgent?: string;
   }): Promise<OwnerPortalPayerWriteResult | "session_invalid" | "rate_limited"> {
     const startMs = this.clock();
-    const ip = ipHash(this.deps.logSecret, ctx.ip);
-    const session = await resolveOwnerSession(ctx.authorization, this.deps.sessionSecret);
-    const readKey = session ? sessionRateKey(this.deps.logSecret, session.processId) : "anon";
-    if (this.deps.antiAbuse.checkReadRate(readKey, ip, this.clock()).limited) {
-      return this.settle(startMs, "rate_limited");
-    }
-    if (!session) return this.settle(startMs, "session_invalid");
+    const access = await this.authorizePayerRequest(ctx);
+    if (typeof access === "string") return this.settle(startMs, access);
     if (!this.deps.payerRepository) throw new Error("Owner portal payer repository is unavailable.");
 
     const result = await this.deps.payerRepository.record({
       tenantId: this.deps.tenantId,
-      processId: session.processId,
+      processId: access.processId,
       payer: ctx.payer,
-      ipHash: ip,
+      ipHash: access.ip,
       userAgent: truncateUa(ctx.userAgent),
     });
     return this.settle(startMs, result);
+  }
+
+  async payerCep(ctx: { authorization?: string; ip: string; cep: string }) {
+    const startMs = this.clock();
+    const access = await this.authorizePayerRequest(ctx);
+    if (typeof access === "string") return this.settle(startMs, access);
+    if (!this.deps.lookupCep) return this.settle(startMs, "unavailable" as const);
+    return this.settle(startMs, await this.deps.lookupCep(ctx.cep));
+  }
+
+  private async authorizePayerRequest(ctx: { authorization?: string; ip: string }) {
+    const ip = ipHash(this.deps.logSecret, ctx.ip);
+    const session = await resolveOwnerSession(ctx.authorization, this.deps.sessionSecret);
+    const readKey = session ? sessionRateKey(this.deps.logSecret, session.processId) : "anon";
+    if (this.deps.antiAbuse.checkReadRate(readKey, ip, this.clock()).limited) return "rate_limited" as const;
+    if (!session) return "session_invalid" as const;
+    return { processId: session.processId, ip };
   }
 
   // POST /portal/v1/owner/release-request — registra a INTENÇÃO de liberação (nota curta opcional; SEM upload). O

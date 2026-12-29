@@ -202,8 +202,21 @@ if (!connectionString) {
     assert.equal(await fotografia(), antes, "a recusa não grava nada");
 
     assert.equal((await chamar(m, p1, `/approvals/${aprovacao.p1}`)).status, 200);
+    const pendencia = await ok(m, p1, `/approvals/${aprovacao.p1}`);
+    const os = await m.h.admin.workOrder.findFirstOrThrow({ where: { tenant_id: m.org, id: m.doP1[1] } });
+    const solicitante = await m.h.admin.user.findFirstOrThrow({ where: { tenant_id: m.org, id: administrador.userId } });
+    assert.equal(pendencia.record_number, os.code);
+    assert.equal(pendencia.requested_by_name, solicitante.name);
+    assert.equal(pendencia.decided_by_name, null);
+    const semAlcanceDePessoa = await ok(m, nenhum, `/approvals/${aprovacao.semOs}`);
+    assert.equal(semAlcanceDePessoa.requested_by_name, null);
+    assert.equal(semAlcanceDePessoa.record_number, null);
     assert.equal((await chamar(m, empresa, `/approvals/${aprovacao.p2}`)).status, 200);
     assert.equal((await chamar(m, p1, `/approvals/${aprovacao.p1}/approve`, "POST", { note: "ok" })).status, 200, "a do pátio dele segue sendo decidida");
+    const decidida = await ok(m, p1, `/approvals/${aprovacao.p1}`);
+    const decisor = await m.h.admin.user.findFirstOrThrow({ where: { tenant_id: m.org, id: p1.userId } });
+    assert.equal(decidida.record_number, os.code);
+    assert.equal(decidida.decided_by_name, decisor.name);
     // OS antiga, sem pátio e sem unidade: não fica presa. Decide quem vê a empresa inteira ou o administrador sem acesso gravado.
     assert.equal((await chamar(m, administrador, `/approvals/${aprovacao.semPatio}/approve`, "POST", { note: "ok" })).status, 200);
     assert.equal((await chamar(m, empresa, `/approvals/${aprovacao.p2}/reject`, "POST", { reason: "não" })).status, 200);
