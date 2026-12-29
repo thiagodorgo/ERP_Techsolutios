@@ -4,6 +4,7 @@ import '../../../core/sync/sync_models.dart';
 import '../../../shared/theme/ps_cores.dart';
 import '../data/entry_charge_repository.dart';
 import '../domain/entry_charge_models.dart';
+import '../../../shared/theme/ps_letra.dart';
 
 Future<void> showEntryChargeSheet({
   required BuildContext context,
@@ -305,7 +306,10 @@ class _EntryChargeSheetState extends State<EntryChargeSheet> {
         const SizedBox(height: 8),
         Text(
           'O valor final é calculado pelo servidor.',
-          style: TextStyle(fontSize: 12, color: context.psCores.textoMudo),
+          style: TextStyle(
+            fontSize: PsLetra.legenda,
+            color: context.psCores.textoMudo,
+          ),
         ),
         if (_currentAttempt?.status == SyncStatus.conflict) ...[
           const SizedBox(height: 12),

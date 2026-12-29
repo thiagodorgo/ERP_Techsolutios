@@ -8,7 +8,7 @@ import '../../../core/permissions/mobile_gates.dart';
 import '../../../core/sync/sync_providers.dart';
 import '../data/field_vehicle_qr_reader.dart';
 import '../data/field_vehicle_qr_repository.dart';
-import 'campo_kit.dart';
+import '../../../shared/ui/campo_kit.dart';
 import 'field_vehicle_qr_screen.dart';
 
 /// B-PATIO-ETIQUETA-QR F3 (CA-QR-13, T-QR-14) — ler a etiqueta e ver a ficha.

@@ -148,7 +148,7 @@ class _AuthorityLocationCardState extends ConsumerState<AuthorityLocationCard>
         : Theme.of(context).brightness == Brightness.dark
         ? AuthorityMapTheme.dark
         : AuthorityMapTheme.light;
-    final muted = TextStyle(fontSize: PsMedidas.letra13, color: c.textoMudo);
+    final muted = TextStyle(fontSize: PsLetra.rotulo, color: c.textoMudo);
     Widget empty(String message) => ColoredBox(
       color: c.superficie2,
       child: Center(
@@ -234,8 +234,8 @@ class _AuthorityLocationCardState extends ConsumerState<AuthorityLocationCard>
   }
 
   Widget _caption(PsCores c, AuthorityPositionState position) {
-    final muted = TextStyle(fontSize: PsMedidas.letra13, color: c.textoMudo);
-    final body = TextStyle(fontSize: PsMedidas.letra14, color: c.texto);
+    final muted = TextStyle(fontSize: PsLetra.rotulo, color: c.textoMudo);
+    final body = TextStyle(fontSize: PsLetra.rotulo, color: c.texto);
 
     Widget blocked(
       String label,

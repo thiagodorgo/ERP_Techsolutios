@@ -59,7 +59,7 @@ class _ThemeSelector extends ConsumerWidget {
             const SizedBox(height: 10),
             Text(
               'Lendo a sua escolha',
-              style: TextStyle(fontSize: 12, color: c.textoMudo),
+              style: TextStyle(fontSize: PsLetra.legenda, color: c.textoMudo),
             ),
           ],
         ),
@@ -102,7 +102,7 @@ class _ThemeSelector extends ConsumerWidget {
               : 'Escolha pessoal: vale só para você, até sair ou fechar esta '
                     'aba.',
           key: const Key('theme-note'),
-          style: TextStyle(fontSize: 12, color: c.textoMudo),
+          style: TextStyle(fontSize: PsLetra.legenda, color: c.textoMudo),
         ),
       ],
     );
@@ -168,7 +168,7 @@ class _ThemeOptionCard extends StatelessWidget {
                       mode.label,
                       textAlign: TextAlign.center,
                       style: TextStyle(
-                        fontSize: 13,
+                        fontSize: PsLetra.rotulo,
                         fontWeight: c.peso(FontWeight.w700),
                         color: c.texto,
                       ),
@@ -320,7 +320,7 @@ class _ThemeStatusLine extends StatelessWidget {
               child: Text(
                 'Não foi possível guardar a escolha neste aparelho. Ela vale até fechar o app.',
                 style: TextStyle(
-                  fontSize: 12.5,
+                  fontSize: PsLetra.legenda,
                   fontWeight: c.peso(FontWeight.w400),
                   color: c.textoSobreEstado(c.atencao),
                 ),
@@ -366,7 +366,7 @@ class _ThemeStatusLine extends StatelessWidget {
           Expanded(
             child: Text(
               text,
-              style: TextStyle(fontSize: 12, color: c.textoMudo),
+              style: TextStyle(fontSize: PsLetra.legenda, color: c.textoMudo),
             ),
           ),
         ],

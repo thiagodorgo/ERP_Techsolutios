@@ -639,7 +639,7 @@ void main() {
   // (`PsCores`, tabela aprovada de 14/12); os tamanhos e o lugar ficam.
   group('J-546 C3-F3 · as cores da opção A, nos tokens do tema', () {
     testWidgets(
-      'a nota da trava: texto e cadeado na cor de atenção, no tamanho de legenda',
+      'a nota da trava: texto e cadeado na cor de atenção, no degrau de legenda',
       (t) async {
         final repo = await _repoWith(_FakeRemoteApi(runs: _online), [
           _collectionDone(),
@@ -660,7 +660,7 @@ void main() {
     );
 
     testWidgets('a faixa de dados desatualizados: fundo e borda de atenção, '
-        'texto de atenção no tamanho de corpo, fora de cartão', (t) async {
+        'texto de atenção no degrau de corpo, fora de cartão', (t) async {
       final repo = await _repoWith(
         _FakeRemoteApi(error: const ApiTimeoutError()),
         [_collectionDone(), _delivery()],

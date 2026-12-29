@@ -25,7 +25,7 @@ import '../../../shared/ui/mobile_kit.dart';
 import '../../checklists/data/checklist_repository.dart';
 import '../../checklists/domain/checklist_models.dart';
 import '../../campo/domain/campo_os.dart';
-import '../../campo/ui/campo_kit.dart';
+import '../../../shared/ui/campo_kit.dart';
 import '../../campo/ui/checkin_chegada_tela.dart';
 import '../../checklists/ui/checklist_navigation.dart';
 import '../../prestador/domain/prestador_flow.dart';

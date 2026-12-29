@@ -1,4 +1,4 @@
-import '../ui/campo_kit.dart';
+import '../../../shared/ui/campo_kit.dart';
 
 /// B-LEG-M10-07 — o que as telas do guincho mostram de uma OS. A tela não
 /// busca dado: quem a abre monta este objeto a partir da OS do aparelho

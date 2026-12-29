@@ -13,6 +13,7 @@ import '../state/authority_auth_notifier.dart';
 import '../state/authority_removals_controller.dart';
 import 'authority_layout.dart';
 import 'authority_removal_photos.dart';
+import '../../../shared/theme/ps_letra.dart';
 
 /// Rótulo e tom de cada situação (maquete aprovada).
 extension AuthoritySituationLabel on AuthorityRequestSituation {
@@ -100,7 +101,7 @@ class AuthorityNotice extends StatelessWidget {
                   child: Text(
                     message,
                     style: TextStyle(
-                      fontSize: PsMedidas.letra13,
+                      fontSize: PsLetra.rotulo,
                       fontWeight: FontWeight.w600,
                       color: fg,
                     ),
@@ -207,7 +208,7 @@ class _AuthorityRequestsListState extends ConsumerState<AuthorityRequestsList> {
     final lastUpdate = updatedAt == null
         ? null
         : 'Última atualização: ${authorityWhen(updatedAt).toLowerCase()}.';
-    final muted = TextStyle(fontSize: PsMedidas.letra12, color: c.textoMudo);
+    final muted = TextStyle(fontSize: PsLetra.legenda, color: c.textoMudo);
     final stale =
         !offline &&
         state.failure == AuthoritySendFailure.transient &&
@@ -341,7 +342,7 @@ class _RequestCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.psCores;
-    final muted = TextStyle(fontSize: PsMedidas.letra13, color: c.textoMudo);
+    final muted = TextStyle(fontSize: PsLetra.rotulo, color: c.textoMudo);
     final missing = item.missingLabels;
     return PsCard(
       padding: const EdgeInsets.all(14),
@@ -354,7 +355,7 @@ class _RequestCard extends StatelessWidget {
                 child: Text(
                   item.plate ?? 'Sem placa',
                   style: TextStyle(
-                    fontSize: PsMedidas.letra16,
+                    fontSize: PsLetra.corpo,
                     fontWeight: FontWeight.w800,
                     color: c.texto,
                   ),

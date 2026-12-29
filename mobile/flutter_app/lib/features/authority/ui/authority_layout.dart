@@ -12,6 +12,7 @@ import '../../../shared/theme/ps_medidas.dart';
 import '../../../shared/ui/erp_components.dart';
 
 import '../../../shared/theme/erp_mobile_theme.dart';
+import '../../../shared/theme/ps_letra.dart';
 
 // M-08 (`kAuthorityMinTouchTarget`): todo alvo de toque da superfície da
 // autoridade respeita no mínimo 48 dp — a âncora da fatia a no Flutter.
@@ -242,7 +243,7 @@ class _AuthoritySideNavigation extends StatelessWidget {
                     child: Text(
                       entry.label,
                       style: TextStyle(
-                        fontSize: PsMedidas.letra14,
+                        fontSize: PsLetra.rotulo,
                         fontWeight: c.peso(
                           selected ? FontWeight.w700 : FontWeight.w500,
                         ),
