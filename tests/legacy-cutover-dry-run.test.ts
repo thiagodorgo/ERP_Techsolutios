@@ -102,3 +102,25 @@ test("T-10B-RET: retorno pré-abertura independe de medição, abertura exige me
   const measured = await runCutoverDryRun({ readUnderLock: async () => ({ ...state, rehearsal }) }, request);
   assert.equal(measured.status, "measured");
 });
+test("T-2912-05 medição de outra execução não habilita a abertura", async () => {
+  const state = observation("other-run");
+  const verify = (execution_ref: string) => runCutoverDryRun({ readUnderLock: async () => state },
+    { ...input, stage: "opening" }, {
+      async readOrigins() {
+        return {
+          identity,
+          acceptanceRehearsal: { identity, content: {
+            kind: "acceptance", started_at_utc: "2026-12-22T03:00:00.000Z", evaluated_at_utc: "2026-12-22T04:00:00.000Z",
+            first_rehearsal: { execution_ref: "first-run" }, second_rehearsal: { execution_ref }, receipts: [],
+          } },
+        };
+      },
+    });
+  const mismatch = await verify("approved-run");
+  assert.equal(mismatch.report.status, "blocked");
+  assert.equal(mismatch.report.gates.gate_14.passed, false);
+  assert.ok(mismatch.report.blockers.includes("rehearsal_measurement_execution_mismatch"));
+  const matching = await verify("other-run");
+  assert.equal(matching.report.gates.gate_14.passed, true);
+  assert.equal(matching.report.status, "blocked");
+});

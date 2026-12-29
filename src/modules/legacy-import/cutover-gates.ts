@@ -218,6 +218,8 @@ function collectRehearsalEvidence(origins: CutoverOrigins): Partial<Record<Cutov
     return proofs.map((proof) => (proof as Record<string, unknown>).integrity_sha256).sort();
   });
   if (rehearsalTimings) evidence.gate_14 = checkOrigin(identity, rehearsalTimings, (timings) => {
+    if (origins.acceptanceRehearsal &&
+        timings.execution_ref !== origins.acceptanceRehearsal.content.second_rehearsal.execution_ref) return;
     const minimum = computeCutoverWindow(timings.phase_durations_ms, timings.tests_and_acceptance_ms);
     if (Number.isSafeInteger(timings.agreed_window_ms) && timings.agreed_window_ms >= minimum) return [minimum, timings.agreed_window_ms];
   });
