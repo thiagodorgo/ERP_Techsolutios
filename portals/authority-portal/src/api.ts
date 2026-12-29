@@ -804,7 +804,7 @@ function parseRepairPhoto(raw: unknown): RepairPhoto | null {
   const position = str(raw.position);
   const capturedAt = str(raw.capturedAt);
   const status = str(raw.status) || "stored";
-  const rejectionReason = raw.rejectionReason == null ? null : str(raw.rejectionReason);
+  const rejectionReason = raw.rejectionReason == null ? null : (str(raw.rejectionReason) ?? null);
   return opaqueRef && position && capturedAt ? { opaqueRef, position, capturedAt, status, rejectionReason } : null;
 }
 
