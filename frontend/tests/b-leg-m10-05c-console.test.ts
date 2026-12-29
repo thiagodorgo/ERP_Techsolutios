@@ -52,26 +52,18 @@ const rede = (over: Rede = {}) => (call: Call): Reply => {
   return lista([processo(), P2, P3].filter((item) => !status || item.status === status));
 };
 const PROCESSOS = { page: ProcessosPage, route: "/patios/processos", permissions: ["impound:read"] };
-const ROTULOS = { A: "A · Lista padrão com indicadores", B: "B · Lista com painel analítico", C: "C · Fila de trabalho por etapa" } as const;
 const listas = () => calls.filter((call) => call.path === "/impound-processes" && call.query.get("limit") !== "1");
 
-test("T-05C-01 Processos e Ficha registrados, a A é a de partida, e as aparências mostram as mesmas linhas e o mesmo detalhe", async () => {
-  for (const key of ["processos", "processo-dossie"]) {
-    assert.deepEqual(APPEARANCE_SCREENS.find((screen) => screen.key === key)?.options.map((option) => option.value), ["A", "B", "C"], key);
-    assert.equal((SCREEN_DEFAULT_APPEARANCE as Record<string, string>)[key] ?? "A", "A", key);
-  }
+test("T-05C-01 Ficha registrada com a A de partida; Processos é um desenho só, com as mesmas linhas e o detalhe", async () => {
+  assert.equal(APPEARANCE_SCREENS.find((screen) => screen.key === "processos"), undefined);
+  assert.deepEqual(APPEARANCE_SCREENS.find((screen) => screen.key === "processo-dossie")?.options.map((option) => option.value), ["A", "B", "C"]);
+  assert.equal((SCREEN_DEFAULT_APPEARANCE as Record<string, string>)["processo-dossie"] ?? "A", "A");
   servidor(rede());
   const tela = await montar(PROCESSOS);
-  const raiz = () => all(tela.main(), (el) => el.hasAttribute("data-aparencia"))[0]?.getAttribute("data-aparencia");
-  assert.equal(raiz(), "A");
-  for (const letra of ["B", "C", "A"] as const) {
-    await tela.appearance(ROTULOS[letra]);
-    assert.equal(raiz(), letra);
-    assert.deepEqual([...tela.rowKeys()].sort(), ["proc-1", "proc-2", "proc-3"], letra);
-    await tela.press(tela.row(ID), "linha");
-    assert.ok(all(tela.main(), (el) => el.localName === "a" && el.getAttribute("href") === `/patios/processos/${ID}`)[0], `${letra}: o detalhe leva à ficha`);
-    await tela.press(tela.row(ID), "linha");
-  }
+  assert.equal(all(tela.main(), (el) => el.hasAttribute("data-aparencia"))[0]?.getAttribute("data-aparencia"), "B");
+  assert.deepEqual([...tela.rowKeys()].sort(), ["proc-1", "proc-2", "proc-3"]);
+  await tela.press(tela.row(ID), "linha");
+  assert.ok(all(tela.main(), (el) => el.localName === "a" && el.getAttribute("href") === `/patios/processos/${ID}`)[0], "o detalhe leva à ficha");
   await tela.unmount();
 });
 

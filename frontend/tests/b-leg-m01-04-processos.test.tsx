@@ -178,7 +178,7 @@ function seed(userId = mockSession.user.id) {
   );
 }
 
-async function mount(options: { readonly appearance?: "A" | "B" | "C" } = {}) {
+async function mount() {
   seed();
   installFetch();
   dom.intervals.length = 0;
@@ -189,11 +189,10 @@ async function mount(options: { readonly appearance?: "A" | "B" | "C" } = {}) {
       h(MemoryRouter, { initialEntries: ["/patios/processos"] },
         h(AuthProvider, null,
           h(TenantProvider, null,
-            h(PermissionProvider, null, h("div", { "data-menu": "" }, h(AppearanceChoices, { onChosen: () => undefined })), h(ProcessosPage))))),
+            h(PermissionProvider, null, h(ProcessosPage))))),
     );
   });
   await settle();
-  if (options.appearance && options.appearance !== "A") await choose(container, options.appearance);
   return {
     container,
     unmount: async () => {
@@ -203,7 +202,6 @@ async function mount(options: { readonly appearance?: "A" | "B" | "C" } = {}) {
   };
 }
 
-const LABELS = { A: "A · Lista padrão com indicadores", B: "B · Lista com painel analítico", C: "C · Fila de trabalho por etapa" } as const;
 const pageRoot = (container: MiniDomNode) => elements(container, (el) => el.hasAttribute("data-aparencia"))[0];
 const tableRow = (container: MiniDomNode, id: string) => elements(container, (el) => el.localName === "tr" && el.getAttribute("data-row-key") === id)[0];
 const kpi = (container: MiniDomNode, label: string) => elements(container, (el) => el.localName === "button" && el.getAttribute("aria-label") === label)[0];
@@ -212,14 +210,6 @@ const countCalls = () => calls.filter((call) => call.url.startsWith("/impound-pr
 const listCalls = () => calls.filter((call) => call.url.startsWith("/impound-processes?") && new URL(`http://x${call.url}`).searchParams.get("limit") !== "1").map((call) => new URL(`http://x${call.url}`).searchParams);
 const restrictionSelect = (container: MiniDomNode) =>
   elements(container, (el) => el.localName === "select" && elements(el, (option) => option.localName === "option" && text(option).includes("Com restrição ativa (qualquer tipo)")).length > 0)[0];
-
-async function choose(container: MiniDomNode, letter: "A" | "B" | "C") {
-  const item = elements(container, (el) => el.getAttribute("role") === "group" && el.getAttribute("aria-labelledby") === "aparencia-processos")
-    .flatMap((group) => elements(group, (el) => el.getAttribute("role") === "menuitemradio" && text(el).includes(LABELS[letter])))[0];
-  assert.ok(item, `opção ${LABELS[letter]} no menu de aparência`);
-  await press(item);
-  assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), letter);
-}
 
 async function press(el: MiniDomElement | undefined) {
   assert.ok(el, "elemento a acionar não encontrado");
@@ -335,43 +325,36 @@ test("T-25 UI filtra por restrição ativa e mantém Lacre opcional, total pagin
   }
 });
 
-test("T-32 o indicador de restrição ativa faz uma chamada com ANY e mostra o total (A: Com restrição ativa; C: Restrição a tratar)", async () => {
-  for (const [letter, label] of [["A", "Com restrição ativa"], ["C", "Restrição a tratar"]] as const) {
-    const { container, unmount } = await mount({ appearance: letter });
-    try {
-      calls.length = 0;
-      // Remonta a vista para medir só as consultas dela: volta e vai de novo pelo menu.
-      await choose(container, letter === "A" ? "C" : "A");
-      calls.length = 0;
-      await choose(container, letter);
-      const restrictionCounts = countCalls().filter((params) => params.has("restriction_type"));
-      assert.equal(restrictionCounts.length, 1, `${letter}: UMA consulta de contagem com restrição`);
-      assert.equal(restrictionCounts[0]?.get("restriction_type"), "ANY", `${letter}: a consulta é com ANY`);
-      assert.equal(restrictionCounts[0]?.get("limit"), "1");
-      const indicator = kpi(container, label);
-      assert.ok(indicator, `${letter}: indicador "${label}"`);
-      assert.equal(kpiValue(indicator), String(TOTAL_ANY), `${letter}: o número é o pagination.total da consulta com ANY (não a soma dos tipos, ${Object.values(TYPE_TOTALS).reduce((a, b) => a + b, 0)})`);
+test("T-32 o indicador de restrição ativa faz uma chamada com ANY e mostra o total (desenho único)", async () => {
+  const { container, unmount } = await mount();
+  try {
+    const restrictionCounts = countCalls().filter((params) => params.get("restriction_type") === "ANY");
+    assert.equal(restrictionCounts.length, 1, "UMA consulta de contagem com restrição");
+    assert.equal(restrictionCounts[0]?.get("limit"), "1");
+    const label = "Com restrição ativa";
+    const indicator = kpi(container, label);
+    assert.ok(indicator, `indicador "${label}"`);
+    assert.equal(kpiValue(indicator), String(TOTAL_ANY), `o número é o pagination.total da consulta com ANY (não a soma dos tipos, ${Object.values(TYPE_TOTALS).reduce((a, b) => a + b, 0)})`);
 
-      // Clicar no indicador filtra a lista por ANY; o filtro aparece acima da lista e sai com um clique.
-      await press(indicator);
-      assert.equal(listCalls().at(-1)?.get("restriction_type"), "ANY");
-      assert.equal(kpi(container, label)?.getAttribute("aria-pressed"), "true");
-      const clear = elements(container, (el) => el.localName === "button" && el.getAttribute("aria-label") === "Limpar o filtro")[0];
-      assert.ok(clear, "chip do filtro com botão de limpar");
-      await press(clear);
-      assert.equal(listCalls().at(-1)?.get("restriction_type"), null);
-    } finally {
-      await unmount();
-    }
+    // Clicar no indicador filtra a lista por ANY; o filtro aparece acima da lista e sai com um clique.
+    await press(indicator);
+    assert.equal(listCalls().at(-1)?.get("restriction_type"), "ANY");
+    assert.equal(kpi(container, label)?.getAttribute("aria-pressed"), "true");
+    const clear = elements(container, (el) => el.localName === "button" && el.getAttribute("aria-label") === "Limpar o filtro")[0];
+    assert.ok(clear, "chip do filtro com botão de limpar");
+    await press(clear);
+    assert.equal(listCalls().at(-1)?.get("restriction_type"), null);
+  } finally {
+    await unmount();
   }
 });
 
-test("T-33 os agregados sem servidor mostram \"Sem dado do servidor\" (Processos B e C)", async () => {
-  const b = await mount({ appearance: "B" });
+test("T-33 os agregados sem servidor mostram \"Sem dado do servidor\" (Processos)", async () => {
+  const b = await mount();
   try {
     const all = text(b.container);
     assert.match(all, /Tendência[^]*?Sem dado do servidor/, "B: tendência sem endpoint");
-    assert.match(all, /Entradas e saídas por dia[^]*?Sem dado do servidor/, "B: série diária sem endpoint");
+    assert.match(all, /84 de 120 vagas/, "ocupação por pátio vem do resumo do servidor, rotulada como vagas");
     // Restrição por tipo: 5 consultas, uma por tipo, barras sem total somado.
     const typed = countCalls().filter((params) => params.has("restriction_type") && params.get("restriction_type") !== "ANY").map((params) => params.get("restriction_type")).sort();
     assert.deepEqual(typed, ["BLOCK", "FINANCING", "JUDICIAL_CASE", "RENAJUD", "THEFT"]);
@@ -400,15 +383,12 @@ test("T-33 os agregados sem servidor mostram \"Sem dado do servidor\" (Processos
     await b.unmount();
   }
 
-  const c = await mount({ appearance: "C" });
+  const c = await mount();
   try {
-    const all = text(c.container);
-    assert.match(all, /Por tipo de veículo[^]*?Sem dado do servidor/, "C: tipo de veículo sem endpoint");
-    assert.match(all, /84 de 120 vagas/, "C: ocupação por pátio vem do resumo do servidor, rotulada como vagas");
+    assert.equal(kpiValue(kpi(c.container, "Elegíveis a leilão")), String(TOTAL_AUCTION), "indicador de leilão com o total do servidor");
     await press(tableRow(c.container, "proc-1"));
     const detail = elements(c.container, (el) => el.getAttribute("data-detalhe-de") === "proc-1")[0];
-    assert.match(text(detail!), /Próximo passo[^]*?Sem dado do servidor/, "C: próximo passo sem frase inventada");
-    assert.match(text(detail!), /Custódia ativa/, "C: a etapa (situação) é dado real");
+    assert.match(text(detail!), /Etapa:[^]*?Custódia ativa/, "a etapa (situação) é dado real");
   } finally {
     await c.unmount();
   }
