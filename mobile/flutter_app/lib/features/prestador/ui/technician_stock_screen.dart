@@ -520,7 +520,7 @@ class _StockDetail extends StatelessWidget {
                 child: Text(
                   'Quantidade',
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    fontSize: 13,
+                    fontSize: PsLetra.rotulo,
                     fontWeight: FontWeight.w700,
                     color: context.psCores.texto,
                   ),
@@ -598,12 +598,20 @@ class _DetailField extends StatelessWidget {
           value,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: textTheme.bodyMedium?.copyWith(
-            fontFamily: mono ? 'monospace' : null,
-            fontSize: mono ? 12.5 : 13,
-            fontWeight: mono ? FontWeight.w500 : FontWeight.w700,
-            color: context.psCores.texto,
-          ),
+          style: textTheme.bodyMedium
+              ?.merge(
+                mono
+                    ? const TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: PsLetra.legenda,
+                        fontWeight: FontWeight.w500,
+                      )
+                    : const TextStyle(
+                        fontSize: PsLetra.rotulo,
+                        fontWeight: FontWeight.w700,
+                      ),
+              )
+              .copyWith(color: context.psCores.texto),
         ),
       ],
     );
