@@ -1,6 +1,6 @@
 import { Trash2, UserPlus } from "lucide-react";
 import type { CSSProperties, FormEvent } from "react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
@@ -67,6 +67,7 @@ export function TeamFormModal({
   onClose,
   onSaved,
   onMembersChanged,
+  onMemberReadRefused,
   allowTypeChoice = false,
   accessRefused = false,
 }: {
@@ -78,6 +79,7 @@ export function TeamFormModal({
   // Callers legados (`() => void`) seguem válidos — o argumento extra é ignorado.
   readonly onSaved: (created?: Team) => void;
   readonly onMembersChanged?: () => void;
+  readonly onMemberReadRefused?: (teamId: string) => void;
   // Só o cadastro de Equipes escolhe o tipo. O cadastro rápido da OS cria sempre equipe operacional: departamento não atende OS.
   readonly accessRefused?: boolean;
   readonly allowTypeChoice?: boolean;
@@ -97,7 +99,7 @@ export function TeamFormModal({
   const [serverError, setServerError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const [members, setMembers] = useState<TeamMember[]>(team?.members ?? []);
+  const [members, setMembers] = useState<TeamMember[]>(accessRefused ? [] : team?.members ?? []);
   const [memberError, setMemberError] = useState<string | null>(null);
   const [newMemberUserId, setNewMemberUserId] = useState("");
   const [newMemberRole, setNewMemberRole] = useState("");
@@ -109,23 +111,63 @@ export function TeamFormModal({
   const [opened, setOpened] = useState({ name, type, leaderUserId, branchId, status, notes, isActive });
   const isDepartment = type === "administrative";
 
-  const usersById = useMemo(() => new Map(users.map((user) => [user.id, user.name])), [users]);
+  const [memberReadRefused, setMemberReadRefused] = useState(false);
+  const readRefused = useRef(false);
+  const membersRefused = accessRefused || memberReadRefused;
+  const teamId = team?.id;
+  const mounted = useRef(false);
+
+  const discardMembers = useCallback(() => {
+    // Uma leitura iniciada antes da recusa não pode devolver os membros ao modal.
+    readRefused.current = true;
+    setMemberReadRefused(true);
+    setMembers([]);
+    setLeaderUserId("");
+    setOpened((previous) => ({ ...previous, leaderUserId: "" }));
+    setMemberError(null);
+    setNewMemberUserId("");
+    setNewMemberRole("");
+    setRemovingUserId(null);
+  }, []);
+
+  useEffect(() => {
+    if (accessRefused) discardMembers();
+  }, [accessRefused, discardMembers]);
+
+  const readMembers = useCallback(async (signal?: AbortSignal) => {
+    if (!teamId || accessRefused || readRefused.current || !mounted.current) return;
+    const isCurrent = () => mounted.current && !signal?.aborted && !readRefused.current;
+    try {
+      const detail = await getTeam(context, teamId);
+      if (isCurrent() && detail) setMembers(detail.members);
+    } catch (error) {
+      if (!isCurrent()) return;
+      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+        discardMembers();
+        onMemberReadRefused?.(teamId);
+        return;
+      }
+      throw error;
+    }
+  }, [teamId, context, accessRefused, discardMembers, onMemberReadRefused]);
 
   // Ao editar, recarrega o detalhe para obter a lista atual de membros.
   useEffect(() => {
-    if (!team) return;
-    let active = true;
-    void getTeam(context, team.id)
-      .then((detail) => {
-        if (active && detail) setMembers(detail.members);
-      })
-      .catch(() => {
-        /* mantém os membros já conhecidos; a falha de leitura não bloqueia o formulário */
-      });
+    mounted.current = true;
+    const request = new AbortController();
+    void readMembers(request.signal).catch(() => {
+      /* Falha de conexão mantém a última leitura válida. */
+    });
     return () => {
-      active = false;
+      mounted.current = false;
+      request.abort();
     };
-  }, [team, context]);
+  }, [readMembers]);
+
+  const usersById = useMemo(
+    () => new Map(membersRefused ? [] : users.map((user) => [user.id, user.name])),
+    [membersRefused, users],
+  );
 
   useEffect(() => {
     let active = true;
@@ -146,24 +188,25 @@ export function TeamFormModal({
   const noUsersLoaded = users.length === 0;
 
   const leaderOptions = useMemo(() => {
+    if (membersRefused) return [];
     const options = users.map((user) => ({ value: user.id, label: user.name }));
     if (team?.leaderUserId && !options.some((option) => option.value === team.leaderUserId)) {
       const currentName = members.find((member) => member.userId === team.leaderUserId)?.userName ?? "Líder atual";
       options.unshift({ value: team.leaderUserId, label: currentName });
     }
     return options;
-  }, [users, team?.leaderUserId, members]);
+  }, [membersRefused, users, team?.leaderUserId, members]);
 
   const availableUsers = useMemo(
-    () => users.filter((user) => !members.some((member) => member.userId === user.id)),
-    [users, members],
+    () => membersRefused ? [] : users.filter((user) => !members.some((member) => member.userId === user.id)),
+    [membersRefused, users, members],
   );
 
   function buildPayload(): TeamCreatePayload {
     return {
       name: name.trim(),
       ...(allowTypeChoice ? { type } : {}),
-      leaderUserId: leaderUserId.trim() || undefined,
+      leaderUserId: membersRefused ? undefined : leaderUserId.trim() || undefined,
       branchId: branchId || undefined,
       status: status.trim() || undefined,
       notes: notes.trim() || undefined,
@@ -175,7 +218,7 @@ export function TeamFormModal({
     return {
       ...(name.trim() !== opened.name ? { name: name.trim() } : {}),
       ...(allowTypeChoice && type !== opened.type ? { type } : {}),
-      ...(leaderUserId !== opened.leaderUserId ? { leaderUserId } : {}),
+      ...(!membersRefused && leaderUserId !== opened.leaderUserId ? { leaderUserId } : {}),
       ...(branchId !== opened.branchId ? { branchId } : {}),
       ...(status !== opened.status ? { status } : {}),
       ...(notes.trim() !== opened.notes.trim() ? { notes: notes.trim() } : {}),
@@ -211,9 +254,10 @@ export function TeamFormModal({
           patch.leaderUserId === "" && updated?.leaderUserId ? "o líder" : null,
         ].filter(Boolean);
         if (updated && kept.length > 0) {
-          setOpened({ name: name.trim(), type, leaderUserId: updated.leaderUserId ?? "", branchId, status, notes: updated.notes ?? "", isActive });
+          const restoredLeader = readRefused.current ? "" : updated.leaderUserId ?? "";
+          setOpened({ name: name.trim(), type, leaderUserId: restoredLeader, branchId, status, notes: updated.notes ?? "", isActive });
           setNotes(updated.notes ?? "");
-          setLeaderUserId(updated.leaderUserId ?? "");
+          setLeaderUserId(restoredLeader);
           setServerError(`O sistema ainda não permite apagar ${kept.join(" nem ")}. O valor anterior foi mantido; troque por outro. As demais mudanças foram salvas.`);
           onMembersChanged?.();
           return;
@@ -235,14 +279,9 @@ export function TeamFormModal({
     }
   }
 
-  async function refreshMembers() {
-    if (!team) return;
-    const detail = await getTeam(context, team.id);
-    if (detail) setMembers(detail.members);
-  }
 
   async function handleAddMember() {
-    if (!team) return;
+    if (!team || membersRefused || readRefused.current) return;
     if (!newMemberUserId) {
       setMemberError("Selecione um usuário para adicionar.");
       return;
@@ -255,11 +294,13 @@ export function TeamFormModal({
     setAddingMember(true);
     try {
       await addTeamMember(context, team.id, { userId: newMemberUserId, roleInTeam: newMemberRole.trim() });
-      await refreshMembers();
+      await readMembers();
+      if (readRefused.current || !mounted.current) return;
       setNewMemberUserId("");
       setNewMemberRole("");
       onMembersChanged?.();
     } catch (error) {
+      if (readRefused.current || !mounted.current) return;
       const statusCode = error instanceof ApiError ? error.status : undefined;
       setMemberError(statusCode === 409 ? "Este usuário já faz parte da equipe." : error instanceof Error ? error.message : "Não foi possível adicionar o membro.");
     } finally {
@@ -268,14 +309,16 @@ export function TeamFormModal({
   }
 
   async function handleRemoveMember(member: TeamMember) {
-    if (!team) return;
+    if (!team || membersRefused || readRefused.current) return;
     setMemberError(null);
     setRemovingUserId(member.userId);
     try {
       await removeTeamMember(context, team.id, member.userId);
-      await refreshMembers();
+      await readMembers();
+      if (readRefused.current || !mounted.current) return;
       onMembersChanged?.();
     } catch (error) {
+      if (readRefused.current || !mounted.current) return;
       setMemberError(error instanceof Error ? error.message : "Não foi possível remover o membro.");
     } finally {
       setRemovingUserId(null);
@@ -286,13 +329,13 @@ export function TeamFormModal({
     return member.userName ?? usersById.get(member.userId) ?? "Usuário";
   }
 
-  const missing = team ? teamMissingFields(team) : [];
-  const outsideScopeLabel = team && teamLeaderOutsideScopeLabel(team);
+  const missing = team ? teamMissingFields(team).filter((field) => !membersRefused || field !== "líder") : [];
+  const outsideScopeLabel = team && !membersRefused && teamLeaderOutsideScopeLabel(team);
 
   return (
     <Modal title={!team ? "Nova equipe" : isAdministrativeTeam(team) ? "Editar departamento" : "Editar equipe"} open onClose={onClose} size="lg">
       <form onSubmit={handleSubmit} noValidate>
-        {accessRefused ? <div role="alert">Acesso recusado na atualização. Seu texto foi mantido; confira seu acesso antes de salvar.</div> : null}
+        {membersRefused ? <div role="alert">Acesso recusado na atualização. Seu texto foi mantido; confira seu acesso antes de salvar.</div> : null}
         {serverError ? (
           <Alert title="Não foi possível salvar" tone="danger">
             {serverError}
@@ -348,7 +391,7 @@ export function TeamFormModal({
             </Select>
           </div>
 
-          {!outsideScopeLabel ? (
+          {!membersRefused && !outsideScopeLabel ? (
             <div>
               <Select id={FIELD_ID.leaderUserId} label="Líder *" value={leaderUserId} aria-required aria-invalid={fieldErrors.leaderUserId ? true : undefined} onChange={(event) => setLeaderUserId(event.target.value)}>
                 <option value="">Selecione o líder</option>
@@ -404,7 +447,7 @@ export function TeamFormModal({
           {!isEdit ? <p style={{ ...hintStyle, gridColumn: "1 / -1" }}>Salve a equipe para adicionar membros.</p> : null}
         </div>
 
-        {isEdit && team && !accessRefused ? (
+        {isEdit && team && !membersRefused ? (
           <section style={{ marginTop: "var(--space-16)" }}>
             <h3 style={{ fontSize: "var(--text-sm)", fontWeight: 700, marginBottom: "var(--space-8)" }}>{isDepartment ? "Membros do departamento" : "Membros da equipe"}</h3>
 

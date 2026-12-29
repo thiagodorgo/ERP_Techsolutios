@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
@@ -12,6 +12,7 @@ export function useTeams(filters: TeamsFilters) {
   const [loading, setLoading] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const sequence = useRef(0);
 
   const context = useMemo(
     () => ({
@@ -28,11 +29,13 @@ export function useTeams(filters: TeamsFilters) {
   // visível, sem flicker no auto-refresh); só a 1ª carga / refresh explícito usa `loading`.
   const refresh = useCallback(async (background = false) => {
     if (!activeContext) return;
+    const request = ++sequence.current;
 
     if (background) setIsRefreshing(true);
     else setLoading(true);
     setError(null);
     const nextData = await listTeamsFromApi(context, filters);
+    if (request !== sequence.current) return;
     // A recusa vale até uma leitura boa: a queda que vier depois dela não devolve a lista à tela.
     setData((previous) => (nextData.source === "fallback" && previous.refused ? { ...nextData, refused: true } : nextData));
     if (nextData.source === "fallback") setError(nextData.fallbackReason ?? "Fallback local ativo.");
