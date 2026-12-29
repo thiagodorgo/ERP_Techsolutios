@@ -20,7 +20,34 @@ test("F11c D-2 conta o bruto uma vez e conserva os créditos por recebedor", () 
     { recipientRef: "recipient-1", creditRef: "credit-1", cents: 6_000n },
     { recipientRef: 'recipient,"2"', creditRef: "credit-2", cents: 4_000n },
   ]);
+  assert.deepEqual(event.recipientTotals, [
+    { recipientRef: "recipient-1", currency: "BRL", cents: 6_000n },
+    { recipientRef: 'recipient,"2"', currency: "BRL", cents: 4_000n },
+  ]);
   assert.equal(event.holdReason, undefined);
+});
+
+test("J1-11C-D2 soma dois créditos distintos e separa moedas no extrato", () => {
+  const second = [...payment];
+  second.splice(6, 2, "credit-2", "4000");
+  const usd = [...payment];
+  usd[1] = "payment-2";
+  usd[3] = "USD";
+  usd[6] = "credit-3";
+
+  const [brlFact, usdFact] = parse([payment, second, usd, second]);
+  assert.ok(brlFact?.kind === "payment");
+  assert.ok(usdFact?.kind === "payment");
+  assert.deepEqual(brlFact.credits, [
+    { recipientRef: "recipient-1", creditRef: "credit-1", cents: 6_000n },
+    { recipientRef: "recipient-1", creditRef: "credit-2", cents: 4_000n },
+  ]);
+  assert.deepEqual(brlFact.recipientTotals, [
+    { recipientRef: "recipient-1", currency: "BRL", cents: 10_000n },
+  ]);
+  assert.deepEqual(usdFact.recipientTotals, [
+    { recipientRef: "recipient-1", currency: "USD", cents: 6_000n },
+  ]);
 });
 
 test("F11c D-2 rejeita grupo incoerente e indica excesso para espera", () => {
@@ -67,6 +94,7 @@ test("F11c D-3 crédito sem distribuição conhecida conserva o bruto e crédito
   assert.ok(event?.kind === "payment");
   assert.equal(event.grossCents, 9_007_199_254_740_993n);
   assert.deepEqual(event.credits, []);
+  assert.deepEqual(event.recipientTotals, []);
   assert.deepEqual(event.splitStates, ["unknown"]);
 
   const differentRecipient = [...payment];

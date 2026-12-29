@@ -11,6 +11,7 @@ type StatementRow = Record<(typeof columns)[number], string>;
 const timestamp = z.string().datetime({ offset: true });
 
 type Credit = { readonly recipientRef: string; readonly creditRef: string; readonly cents: bigint };
+type RecipientTotal = { readonly recipientRef: string; readonly currency: string; readonly cents: bigint };
 type SplitState = "credited" | "not_distributed" | "unknown";
 
 export type M03StatementFact =
@@ -22,6 +23,7 @@ export type M03StatementFact =
       readonly currency: string;
       readonly grossCents: bigint;
       readonly credits: readonly Credit[];
+      readonly recipientTotals: readonly RecipientTotal[];
       readonly splitStates: readonly SplitState[];
       readonly holdReason?: "MONEY_UNEXPLAINED";
     }
@@ -69,6 +71,8 @@ function paymentFact(group: readonly StatementRow[]): M03StatementFact {
       settledAt !== settledAt.trim() || !timestamp.safeParse(settledAt).success) invalidRow();
 
   const credits = new Map<string, Credit>();
+  // Currency is fixed for the group. Mixing currencies within a payment is rejected below.
+  const recipientTotals = new Map<string, bigint>();
   const splitStates = new Set<SplitState>();
   let totalCredits = 0n;
   for (const row of group) {
@@ -94,11 +98,13 @@ function paymentFact(group: readonly StatementRow[]): M03StatementFact {
       continue;
     }
     credits.set(creditRef, { recipientRef, creditRef, cents });
+    recipientTotals.set(recipientRef, (recipientTotals.get(recipientRef) ?? 0n) + cents);
     totalCredits += cents;
   }
   return {
     kind: "payment", oldChargeRef, paymentRef: first.payment_ref, currency, settledAt,
     grossCents, credits: [...credits.values()], splitStates: [...splitStates],
+    recipientTotals: [...recipientTotals].map(([recipientRef, cents]) => ({ recipientRef, currency, cents })),
     ...(totalCredits > grossCents && { holdReason: "MONEY_UNEXPLAINED" }),
   };
 }
