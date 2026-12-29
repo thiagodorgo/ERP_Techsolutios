@@ -13,6 +13,10 @@ test("carga e retomada verificam novamente a aprovação a cada unidade", async 
   const { createPrismaLegacyImportRunTarget } = await import("../src/modules/legacy-import/legacy-import-run-prisma.js");
   let approved = true;
   const calls: string[] = [];
+  const policy = {
+    ...identity, import_batch_id: "batch", phase: "BEFORE_OPEN", operational_mode: "FROZEN_FOR_LOAD",
+    t0: "2027-01-01T00:00:00.000Z",
+  };
   let writes = 0;
   const tx = {
     async $executeRaw(query: TemplateStringsArray) {
@@ -26,10 +30,7 @@ test("carga e retomada verificam novamente a aprovação a cada unidade", async 
         return [{ active: 0n }];
       }
       calls.push("policy");
-      return [{
-        ...identity, import_batch_id: "batch", phase: "BEFORE_OPEN", operational_mode: "FROZEN_FOR_LOAD",
-        t0: "2027-01-01T00:00:00.000Z",
-      }];
+      return [policy];
     },
     legacyImportBatch: { async findFirst() { writes++; throw new Error("reached_batch"); } },
   };
@@ -47,6 +48,14 @@ test("carga e retomada verificam novamente a aprovação a cada unidade", async 
   await assert.rejects(target.repository.acquireLeaseForBatch!("org", "batch"), { reason: "cutover_in_progress" });
   assert.equal(writes, 1);
   assert.deepEqual(calls, ["lock", "policy", "approval", "drain", "lock", "policy", "approval"]);
+
+  approved = true;
+  policy.operational_mode = "FROZEN_FOR_ROLLBACK";
+  await assert.rejects(target.repository.acquireLeaseForBatch!("org", "batch"), { reason: "cutover_in_progress" });
+  policy.operational_mode = "FROZEN_FOR_LOAD";
+  policy.import_batch_id = "another-batch";
+  await assert.rejects(target.repository.acquireLeaseForBatch!("org", "batch"), { reason: "cutover_in_progress" });
+  assert.equal(writes, 1);
 });
 
 test("o caminho HTTP da carga também é recusado enquanto não há concessão de ingresso", async () => {
