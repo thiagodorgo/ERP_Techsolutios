@@ -52,11 +52,11 @@ export function parseFleetPayableSelection(value: unknown, origin: FinancialTitl
   return items;
 }
 
-export async function hasFleetPayableHistory(finance: FinancialUowContext, tenantId: string, sourceType: string, sourceId: string): Promise<boolean> {
+export async function isFleetPayableReviewPending(finance: FinancialUowContext, tenantId: string, sourceType: FinancialTitleSourceType, sourceId: string): Promise<boolean> {
   const page = await finance.titles.list({
     tenantId, sourceTypes: [sourceType], sourceId, direction: "payable", includeDeleted: true, limit: 1, offset: 0,
   });
-  return page.total > 0;
+  return page.total === 0;
 }
 
 export async function confirmReviewedPayable(
@@ -81,7 +81,7 @@ export async function confirmReviewedPayable(
     ) return { id: cost.sourceId, titleId: title.id };
     throw changedReview(reviewed.sourceType);
   }
-  if (await hasFleetPayableHistory(finance, actor.tenantId, cost.sourceType, cost.sourceId)) {
+  if (!(await isFleetPayableReviewPending(finance, actor.tenantId, cost.sourceType, cost.sourceId))) {
     throw changedReview(reviewed.sourceType);
   }
 

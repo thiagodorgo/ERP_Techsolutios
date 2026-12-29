@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { assertFleetSourceTitleAccess, reconcileFleetCostInUnit } from "../fleet-finance/fleet-cost-link.js";
 import {
-  confirmReviewedPayable, fleetPayableSnapshot, hasFleetPayableHistory, parseFleetPayableSelection, requireFleetPayableReview,
+  confirmReviewedPayable, fleetPayableSnapshot, isFleetPayableReviewPending, parseFleetPayableSelection, requireFleetPayableReview,
 } from "../fleet-finance/fleet-payable-review.js";
 import type { FleetCost } from "../fleet-finance/fleet-cost.types.js";
 import type { FinancialUowContext } from "../financial-uow/financial-uow.js";
@@ -342,7 +342,7 @@ export class FineService {
       const items = [];
       for (const fine of page.items) {
         const cost = reviewableFineCost(fine);
-        if (cost && !(await hasFleetPayableHistory(finance, actor.tenantId, "fine", fine.id))) {
+        if (cost && await isFleetPayableReviewPending(finance, actor.tenantId, "fine", fine.id)) {
           items.push(fleetPayableSnapshot(cost));
         }
       }
@@ -365,7 +365,7 @@ export class FineService {
 
   async assertManualPayableAlreadyLinked(actor: FineActorContext, fineId: string): Promise<void> {
     await this.runCostUnit(actor, fineId, async ({ finance }) => {
-      if (finance && !(await hasFleetPayableHistory(finance, actor.tenantId, "fine", fineId))) {
+      if (finance && await isFleetPayableReviewPending(finance, actor.tenantId, "fine", fineId)) {
         throw new FineError(409, "FINE_CONFLICT", "fine_review_required", "Confira e selecione a multa no inventário antes de lançar a primeira conta.");
       }
     });

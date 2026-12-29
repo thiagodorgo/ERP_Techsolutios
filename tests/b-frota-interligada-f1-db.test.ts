@@ -295,6 +295,13 @@ if (!databaseUrl) {
     assert.deepEqual(page.needsSettlementReview, [{
       id: paidNow.id, sourceType: "fuel_log", incurredAt: data.fueled_at.toISOString(), amountCents: 3750,
     }]);
+    const refused = await json(409, call(actor, `/fuel-logs/${paidNow.id}/payable`, "POST", {
+      amount: 37.5, due_date: "2026-11-09",
+    }));
+    assert.equal(refused.error.reason, "fuel_log_settlement_review_required");
+    assert.equal(await admin.financialTitle.count({ where: { ...fuelTitles(tenantId), source_id: paidNow.id } }), 0);
+    assert.deepEqual(await admin.fuelLog.findUniqueOrThrow({ where: { id: paidNow.id } }), paidNow);
+
     const first = await json(200, call(actor, path, "POST", { items: page.items }));
     const replay = await json(200, call(actor, path, "POST", { items: page.items }));
     assert.deepEqual(replay.data, first.data);

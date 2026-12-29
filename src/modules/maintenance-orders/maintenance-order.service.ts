@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { assertFleetSourceTitleAccess, reconcileFleetCostInUnit } from "../fleet-finance/fleet-cost-link.js";
 import {
-  confirmReviewedPayable, fleetPayableSnapshot, hasFleetPayableHistory, parseFleetPayableSelection, requireFleetPayableReview,
+  confirmReviewedPayable, fleetPayableSnapshot, isFleetPayableReviewPending, parseFleetPayableSelection, requireFleetPayableReview,
 } from "../fleet-finance/fleet-payable-review.js";
 import type { FleetCost } from "../fleet-finance/fleet-cost.types.js";
 import type { FinancialUowContext } from "../financial-uow/financial-uow.js";
@@ -237,7 +237,7 @@ export class MaintenanceOrderService {
       const items = [];
       for (const order of page.items) {
         const cost = maintenancePayableCost(order, lines.filter(({ maintenanceOrderId }) => maintenanceOrderId === order.id), true);
-        if (isReviewableMaintenanceCost(cost) && !(await hasFleetPayableHistory(finance, actor.tenantId, cost.sourceType, order.id))) {
+        if (isReviewableMaintenanceCost(cost) && await isFleetPayableReviewPending(finance, actor.tenantId, cost.sourceType, order.id)) {
           items.push(fleetPayableSnapshot(cost));
         }
       }
@@ -265,7 +265,7 @@ export class MaintenanceOrderService {
     if (!unit) return;
     await unit.run(actor, [orderId], async (orders, _items, finance) => {
       const order = await this.getEntity(actor, orderId, orders);
-      if (finance && order.status === "concluida" && !(await hasFleetPayableHistory(finance, actor.tenantId, "maintenance_order", orderId))) {
+      if (finance && order.status === "concluida" && await isFleetPayableReviewPending(finance, actor.tenantId, "maintenance_order", orderId)) {
         throw new MaintenanceOrderError(409, "MAINTENANCE_ORDER_CONFLICT", "maintenance_review_required", "Confira e selecione a manutenção no inventário antes de lançar a primeira conta.");
       }
     });

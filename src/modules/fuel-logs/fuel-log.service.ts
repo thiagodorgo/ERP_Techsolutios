@@ -5,7 +5,7 @@ import { periodClosedError, titleNotFoundError } from "../financial-titles/finan
 import { FinancialTitleError, type FinancialTitle } from "../financial-titles/financial-title.types.js";
 import { reconcileFleetCostInUnit } from "../fleet-finance/fleet-cost-link.js";
 import {
-  confirmReviewedPayable, fleetPayableSnapshot, hasFleetPayableHistory, parseFleetPayableSelection, requireFleetPayableReview,
+  confirmReviewedPayable, fleetPayableSnapshot, isFleetPayableReviewPending, parseFleetPayableSelection, requireFleetPayableReview,
 } from "../fleet-finance/fleet-payable-review.js";
 import type { FleetCost } from "../fleet-finance/fleet-cost.types.js";
 import { parseBusinessDate } from "../../config/business-time.js";
@@ -163,6 +163,10 @@ function toFuelCost(log: FuelLog, supplierName?: string, options?: { readonly la
 function isFuelPayableReviewCandidate(log: FuelLog): boolean {
   return log.isActive && log.stationType === "external" && log.totalValue > 0 &&
     (log.paymentMode === undefined || log.paymentMode === "not_informed" || log.paymentMode === "on_account");
+}
+
+function isFuelSettlementReviewCandidate(log: FuelLog): boolean {
+  return log.isActive && log.stationType === "external" && log.totalValue > 0 && log.paymentMode === "paid_now";
 }
 
 async function readFuelReviewCost(
@@ -480,9 +484,9 @@ export class FuelLogService {
           }
           continue;
         }
-        const paidNow = log.stationType === "external" && log.totalValue > 0 && log.paymentMode === "paid_now";
+        const paidNow = isFuelSettlementReviewCandidate(log);
         if (!paidNow && !isFuelPayableReviewCandidate(log)) continue;
-        if (await hasFleetPayableHistory(finance, actor.tenantId, "fuel_log", log.id)) continue;
+        if (!(await isFleetPayableReviewPending(finance, actor.tenantId, "fuel_log", log.id))) continue;
         if (paidNow) {
           needsSettlementReview.push(fuelReviewSummary(log));
           continue;
@@ -552,6 +556,11 @@ export class FuelLogService {
       if (!locked) throw new FuelLogError(404, "FUEL_LOG_NOT_FOUND", "fuel_log_not_found", "Abastecimento não encontrado.");
       if (deriveCompetencia(locked.fueledAt) !== period) throw new FuelLogError(409, "FUEL_LOG_CONFLICT", "fuel_log_changed", "O abastecimento mudou; tente novamente.");
       if (await unit.finance.titles.findActiveBySource(actor.tenantId, "fuel_log", fuelLogId, "payable")) throw sourceAlreadyLaunchedError();
+      if (isFuelSettlementReviewCandidate(locked) &&
+          await isFleetPayableReviewPending(unit.finance, actor.tenantId, "fuel_log", locked.id)) {
+        throw new FinancialTitleError(409, "FINANCIAL_TITLE_CONFLICT", "fuel_log_settlement_review_required",
+          "Confira a baixa do abastecimento pago na hora antes de lançar uma conta.");
+      }
       if (roundMoney(locked.totalValue) !== roundMoney(amount)) throw new FinancialTitleError(422, "FINANCIAL_TITLE_INVALID", "payable_amount_mismatch", "O valor deve ser o do abastecimento.");
       if (!locked.isActive || locked.stationType === "internal" || locked.paymentMode === "internal" || locked.paymentMode === "expense_report" || locked.totalValue <= 0) {
         throw new FinancialTitleError(422, "FINANCIAL_TITLE_INVALID", "fuel_log_not_payable", "Este abastecimento não gera conta.");

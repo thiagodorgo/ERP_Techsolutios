@@ -415,6 +415,12 @@ test("T-F7-OFICINA — conferência usa serviço e peças compradas e preserva r
   assert.equal(inventory.status, 200, JSON.stringify(inventory.body));
   const items = inventory.body.items as Array<{ id: string; amountCents: number }>;
   assert.deepEqual(new Map(items.map(({ id, amountCents }) => [id, amountCents])), new Map([[first.id, 12865], [second.id, 3300]]));
+  const manual = await request(`/maintenance-orders/${first.id}/payable`, "POST", {
+    party_type: "other", party_name: "Oficina", amount: 128.65, due_date: "2026-11-08",
+  });
+  assert.equal(manual.status, 409, JSON.stringify(manual.body));
+  assert.equal(manual.body.error.reason, "maintenance_review_required");
+  assert.equal((await titles.list({ tenantId: tenant.id, includeDeleted: true, limit: 10, offset: 0 })).total, 0);
   const accepted = await request(path, "POST", { items });
   assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
   const replay = await request(path, "POST", { items });
@@ -491,4 +497,45 @@ test("T-F7-POSTO-BAIXA — inventário mostra gasto pago na hora que ainda exige
   }] });
   assert.equal(attempted.status, 409, JSON.stringify(attempted.body));
   assert.equal(await titles.findActiveBySource(tenant.id, "fuel_log", needsReview.id, "payable"), undefined);
+});
+
+test("J1-F7-POSTO-AVULSO — gasto histórico pago na hora permanece sem conta aberta", async (t) => {
+  const { tenant, vehicle, driver, titles, request } = await fixture(t);
+  const { getMemoryFuelLogRepositoryForTests } = await import("../src/modules/fuel-logs/fuel-log.service.js");
+  const logs = getMemoryFuelLogRepositoryForTests();
+  const common = {
+    tenantId: tenant.id, vehicleId: vehicle.id, operatorId: driver.id, fuelType: "diesel",
+    stationType: "external", liters: 20, odometer: 1000, fueledAt: new Date("2026-11-08T13:00:00Z"),
+    paymentDueDate: "2026-11-08", totalValue: 37.50,
+  } as const;
+  const paidNow = await logs.create({ ...common, paymentMode: "paid_now" });
+  const onAccount = await logs.create({ ...common, paymentMode: "on_account" });
+  const reviewPath = "/fuel-logs/payable-review";
+  const inventory = await request(reviewPath);
+  assert.equal(inventory.status, 200, JSON.stringify(inventory.body));
+  assert.deepEqual(inventory.body.needsSettlementReview.map(({ id }: { id: string }) => id), [paidNow.id]);
+  const titlesFor = (sourceId: string) => titles.list({
+    tenantId: tenant.id, sourceTypes: ["fuel_log"], sourceId, direction: "payable", includeDeleted: true, limit: 10, offset: 0,
+  });
+  assert.equal((await titlesFor(paidNow.id)).total, 0);
+
+  const payload = { amount: 37.50, due_date: "2026-11-09" };
+  const refused = await request(`/fuel-logs/${paidNow.id}/payable`, "POST", payload);
+  const after = await titlesFor(paidNow.id);
+  assert.equal(after.total, 0, JSON.stringify({
+    http: refused.status, titles: after.items.map(({ amount, status, paidAmount }) => ({ amount, status, paidAmount })),
+  }));
+  assert.equal(refused.status, 409, JSON.stringify(refused.body));
+  assert.equal(refused.body.error.reason, "fuel_log_settlement_review_required");
+  assert.equal(refused.body.error.message, "Confira a baixa do abastecimento pago na hora antes de lançar uma conta.");
+  assert.deepEqual(await logs.findById(tenant.id, paidNow.id), paidNow);
+  assert.deepEqual((await request(reviewPath)).body.needsSettlementReview, inventory.body.needsSettlementReview);
+
+  const launched = await request(`/fuel-logs/${onAccount.id}/payable`, "POST", payload);
+  assert.equal(launched.status, 201, JSON.stringify(launched.body));
+  const { items, total } = await titlesFor(onAccount.id);
+  assert.equal(total, 1);
+  assert.equal(items[0]?.amount, 37.5);
+  assert.equal(items[0]?.status, "open");
+  assert.equal((await logs.findById(tenant.id, onAccount.id))?.paymentDueDate, payload.due_date);
 });
