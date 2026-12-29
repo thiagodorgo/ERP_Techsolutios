@@ -103,6 +103,10 @@ async function dispatchOne(deps: PatioChargeDispatchDeps, row: PatioChargeOutbox
     return registerFailure(deps, row, lease, error, clock);
   }
 
+  if (context.hasExternalPlatformMargin) {
+    return await deps.repo.markFailed(row, lease, "platform_margin_external_destination") ? "failed" : "lease_lost";
+  }
+
   const port = deps.ports[context.provider];
   if (!port) {
     // Provedor ausente/desligado (fail-closed, sem rede): a linha não pode nascer cobrança. FAILED definitiva, sem gastar

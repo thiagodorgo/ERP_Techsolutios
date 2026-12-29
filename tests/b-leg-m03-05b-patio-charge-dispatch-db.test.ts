@@ -193,7 +193,7 @@ if (!connectionString) {
       assert.ok(stripe instanceof StripePaymentAdapter);
       assert.equal(channel.ports.stripe, undefined);
       const provider = new RecordingProvider();
-      t.mock.method(stripe, "ensureCustomer", provider.ensureCustomer.bind(provider));
+      const ensureCustomer = t.mock.method(stripe, "ensureCustomer", provider.ensureCustomer.bind(provider));
       const createCharge = t.mock.method(stripe, "createCharge", provider.createCharge.bind(provider));
       const now = new Date(Date.now() + 60000);
       const first = await repo.claimNext(now, 30000);
@@ -310,6 +310,31 @@ if (!connectionString) {
       assert.equal((await channel.events.find(event.provider, event.externalEventId))?.status, "received");
       assert.deepEqual(await admin.impoundPaymentIntent.findUniqueOrThrow({ where: replacementWhere }), previous);
       assert.deepEqual(await admin.impoundPaymentLedger.findUniqueOrThrow({ where: ledgerWhere }), previousLedger);
+
+      // Simula uma linha antiga, gravada antes da validação na emissão.
+      const legacySnapshot = {
+        ...replacementSnapshot,
+        id: randomUUID(),
+        operation: "charge:legacy",
+        externalReference: "pcl_" + randomUUID().replaceAll("-", ""),
+        parts: replacementSnapshot.parts.map(part => part.kind === "PLATFORM_MARGIN"
+          ? { ...part, recipientRef: "acct_external" }
+          : part),
+      };
+      await admin.$transaction(tx => writeLedgerInTx(tx, legacySnapshot));
+      const customerCallsBefore = ensureCustomer.mock.callCount();
+      const chargeCallsBefore = createCharge.mock.callCount();
+      const rejected = await runPatioChargeDispatch({ ...channel.patioDispatch!, now: () => now });
+      assert.equal(rejected.outcomes.failed, 1);
+      assert.equal(ensureCustomer.mock.callCount(), customerCallsBefore);
+      assert.equal(createCharge.mock.callCount(), chargeCallsBefore);
+      const blocked = await admin.patioChargeOutbox.findFirstOrThrow({
+        where: { tenant_id: tenant.id, ledger_id: legacySnapshot.id },
+      });
+      assert.equal(blocked.status, "FAILED");
+      assert.equal(blocked.last_error_code, "platform_margin_external_destination");
+      assert.deepEqual(await admin.impoundPaymentIntent.findUniqueOrThrow({ where: replacementWhere }), previous);
+
     } finally {
       await admin.$disconnect();
     }
