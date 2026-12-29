@@ -329,3 +329,19 @@ test("rotas reais exigem permissão monetária e ignoram tenant_id fornecido pel
 function close(server: Server): Promise<void> {
   return new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
 }
+
+test("07c: relatório autorizado mantém o nome e exportação restrita entrega as iniciais", async () => {
+  const repository = new InMemoryReportRepository();
+  repository.setRows(TENANT_A, [row("ana", "10.25")]);
+  const service = new ReportService(repository);
+  const personal: ReportActor = { ...actor, permissions: [...actor.permissions, "parties:read_personal"] };
+  const page = await service.listFinancialTitles(personal, filters, { limit: 1, offset: 0 });
+  assert.equal(page.items[0]?.partyName, "Cliente ana");
+  const result = await service.requestExport(actor, filters, "csv");
+  assert.equal(result.status, 200);
+  if (result.status === 200) {
+    const csv = result.file.body.toString("utf8");
+    assert.match(csv, /C\. A\./);
+    assert.doesNotMatch(csv, /Cliente ana/);
+  }
+});
