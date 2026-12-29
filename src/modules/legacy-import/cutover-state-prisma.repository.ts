@@ -1,7 +1,9 @@
 import type { Prisma } from "@prisma/client";
 
+import { runCutoverDryRun } from "./cutover.service.js";
 import type { CutoverIdentity } from "./cutover-origins.js";
 import type {
+  CutoverDryRunInput,
   CutoverPhase,
   CutoverRehearsalMeasurement,
   CutoverStateObservation,
@@ -53,3 +55,8 @@ export const prismaCutoverStateRepository: CutoverStatePort<CutoverExecutor> = {
     };
   },
 };
+
+/** Ensaio operacional. O comando fornece a transação já vinculada à organização. */
+export function runPrismaCutoverDryRun(input: CutoverDryRunInput<Prisma.TransactionClient>) {
+  return runCutoverDryRun(prismaCutoverStateRepository, input);
+}
