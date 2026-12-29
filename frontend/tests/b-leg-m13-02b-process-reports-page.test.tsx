@@ -8,7 +8,7 @@ import { MemoryRouter } from "react-router-dom";
 
 import { ProcessReportPrint, MOVEMENT_PRINT_HEADERS, REMOVAL_PRINT_HEADERS } from "../src/modules/process-reports/components/ProcessReportPrint";
 import { adaptProcessMovements } from "../src/modules/process-reports/process-reports.adapter";
-import { ProcessMovementsContent } from "../src/modules/process-reports/pages/ProcessMovementsPage";
+import { FiltersButton, ProcessMovementsContent } from "../src/modules/process-reports/pages/ProcessMovementsPage";
 import { RemovalsContent } from "../src/modules/process-reports/pages/RemovalsPage";
 import { buildProcessMovementsPath, canExportProcessReport } from "../src/modules/process-reports/process-reports.service";
 import type { ProcessMovementsReport, RemovalsReport } from "../src/modules/process-reports/process-reports.types";
@@ -26,6 +26,11 @@ const removals: RemovalsReport = {
   pagination: { limit: 50, offset: 0, total: 1 },
   totalVehicles: 1,
 };
+
+test("Filtrar usa a mesma dimensão de letra dos botões pequenos", () => {
+  const html = renderToString(<FiltersButton open={false} />);
+  assert.match(html, /font-size:var\(--text-sm\)/);
+});
 
 test("T-02b-P1 menu, rota e esconde-fino pelo mesmo predicado", async () => {
   assert.equal(canAccessProcessReport(["reports:read", "screen:reports.processMovements"], "movements"), true);

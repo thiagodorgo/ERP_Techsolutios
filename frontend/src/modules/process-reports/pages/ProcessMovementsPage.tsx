@@ -192,7 +192,7 @@ export function PeriodSelect({ period, onPeriod, onCustom }: { readonly period: 
 }
 
 export function FiltersButton({ open, onToggle }: { readonly open: boolean; readonly onToggle?: () => void }) {
-  return <button type="button" className={`pat-btn${open ? " pat-btn--engaged" : ""}`} aria-expanded={open} aria-controls="rel-filtros" onClick={onToggle}><Filter size={14} aria-hidden="true" />Filtrar</button>;
+  return <button type="button" className={`pat-btn${open ? " pat-btn--engaged" : ""}`} style={{ fontSize: "var(--text-sm)" }} aria-expanded={open} aria-controls="rel-filtros" onClick={onToggle}><Filter size={14} aria-hidden="true" />Filtrar</button>;
 }
 
 /** Card do Filtrar (modelo: card de filtros da Auditoria): data considerada, início e fim do período. `lead` vem numa grade própria, acima; `children` são campos da mesma grade. */
