@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { Prisma, type PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../src/database/rls.js";
 import { PrismaCteReservationRepository } from "../src/modules/fiscal/cte-reservation.repository.js";
@@ -187,11 +187,21 @@ test("04b PostgreSQL: intenção durável, ocupação, D7 e sequência na mesma 
           authorize: async (_tx: Prisma.TransactionClient, yardId: string | null) => assert.equal(yardId, fixture.document.yard_id),
           prepare: async () => ({
             sequence: { issuerDocument, series, environment }, yardId: fixture.document.yard_id,
-            profileVersion: 1, confirmationVersion, currency: "BRL", recipientRole: "OWNER",
+            profileVersion: 1, confirmationVersion, recipientRole: "OWNER",
             recipientSnapshot: {}, serviceSnapshot: {},
-            items: [{ chargeId, classificationId: fixture.classification.id, grossAmount: new Prisma.Decimal("100.00") }],
+            items: [{ chargeId, classificationId: fixture.classification.id }],
           }),
         });
+        await assert.rejects(reserve.reserve(identity, steps(charge.id)), {
+          statusCode: 422, reason: "process_not_released",
+        });
+        await owner.impoundProcess.update({ where: { id: process_id }, data: { status: "RELEASED" } });
+        await owner.processCharge.update({ where: { id: charge.id }, data: { settled_at: null } });
+        await assert.rejects(reserve.reserve(identity, steps(charge.id)), {
+          statusCode: 422, reason: "charge_not_settled",
+        });
+        assert.deepEqual(await owner.fiscalSequence.findFirstOrThrow({ where: { tenant_id } }), sequence);
+        await owner.processCharge.update({ where: { id: charge.id }, data: { settled_at: new Date() } });
         await assert.rejects(reserve.reserve(identity, steps(otherCharge.id)), {
           statusCode: 409, reason: "cte_reservation_conflict",
         });

@@ -19,11 +19,10 @@ type PreparedCte = {
   yardId: string;
   profileVersion: number;
   confirmationVersion: number;
-  currency: string;
   recipientRole: string;
   recipientSnapshot: Prisma.InputJsonObject;
   serviceSnapshot: Prisma.InputJsonObject;
-  items: readonly { chargeId: string; classificationId: string; grossAmount: Prisma.Decimal }[];
+  items: readonly { chargeId: string; classificationId: string }[];
 };
 
 type ReservationSteps = {
@@ -33,6 +32,39 @@ type ReservationSteps = {
 
 function failure(status: number, reason: string, message: string): FiscalDocumentError {
   return new FiscalDocumentError(status, reason.toUpperCase(), reason, message);
+}
+
+type CteLedgerRow = { id: string; total_amount: Prisma.Decimal; currency: string; settled_at: Date | null };
+
+export async function readSettledCteLedgerInTx(
+  tx: Pick<Prisma.TransactionClient, "$queryRaw">,
+  scope: { tenantId: string; processId: string },
+  chargeIds: readonly string[],
+) {
+  if (!chargeIds.length || new Set(chargeIds).size !== chargeIds.length) {
+    throw failure(422, "cte_without_billable_transport", "Informe os encargos distintos de transporte para emissão.");
+  }
+  const ids = Prisma.join(chargeIds.map((id) => Prisma.sql`${id}::uuid`));
+  const rows = await tx.$queryRaw<CteLedgerRow[]>`
+    SELECT id, total_amount, currency, settled_at FROM process_charges
+    WHERE tenant_id = ${scope.tenantId}::uuid AND process_id = ${scope.processId}::uuid AND id IN (${ids})
+    ORDER BY id FOR UPDATE
+  `;
+  if (rows.length !== chargeIds.length || rows.some((row) => !row.total_amount.gt(0))) {
+    throw failure(422, "cte_without_billable_transport", "O CT-e exige encargos de transporte com valor positivo.");
+  }
+  if (rows.some((row) => !row.settled_at)) {
+    throw failure(422, "charge_not_settled", "Liquide todos os encargos de transporte antes de emitir.");
+  }
+  const currency = rows[0]!.currency;
+  if (rows.some((row) => row.currency !== currency)) {
+    throw failure(422, "cte_mixed_currency", "Os encargos do CT-e devem ter a mesma moeda.");
+  }
+  return {
+    currency,
+    amounts: new Map(rows.map((row) => [row.id, row.total_amount])),
+    total: rows.reduce((total, row) => total.plus(row.total_amount), new Prisma.Decimal(0)),
+  };
 }
 
 export class PrismaCteReservationRepository {
@@ -52,8 +84,8 @@ export class PrismaCteReservationRepository {
       return { document: previous, replayed: true as const };
     };
     return withTenantRls(this.client, tenantId, async (tx) => {
-      const [process] = await tx.$queryRaw<Array<{ id: string; yard_id: string | null }>>`
-        SELECT id, yard_id FROM impound_processes
+      const [process] = await tx.$queryRaw<Array<{ id: string; yard_id: string | null; status: string }>>`
+        SELECT id, yard_id, status FROM impound_processes
         WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid
         FOR UPDATE
       `;
@@ -73,18 +105,18 @@ export class PrismaCteReservationRepository {
       if (documentType !== "CTE") {
         throw failure(422, "cte_route_requires_nfse", "O transporte no mesmo município segue a emissão de NFS-e.");
       }
-      const items = [...prepared.items].sort((left, right) => left.chargeId.localeCompare(right.chargeId));
-      if (!items.length || items.some((item) => !item.grossAmount.gt(0))) {
-        throw failure(422, "cte_without_billable_transport", "O CT-e exige encargos de transporte com valor positivo.");
+      if (process.status !== "RELEASED") {
+        throw failure(422, "process_not_released", "Libere o processo antes de emitir CT-e.");
       }
-      const total = items.reduce((sum, item) => sum.plus(item.grossAmount), new Prisma.Decimal(0));
+      const items = [...prepared.items].sort((left, right) => left.chargeId.localeCompare(right.chargeId));
+      const { total, currency, amounts } = await readSettledCteLedgerInTx(tx, { tenantId, processId }, items.map((item) => item.chargeId));
       const number = await reserveCteNumberInTx(tx, { ...prepared.sequence, tenantId });
       const document = await tx.fiscalCteDocument.create({
         data: {
           ...key, process_id: processId, yard_id: prepared.yardId, payload_digest: payloadDigest,
           profile_version: prepared.profileVersion, confirmation_version: prepared.confirmationVersion,
           issuer_document: prepared.sequence.issuerDocument, series: prepared.sequence.series,
-          environment: prepared.sequence.environment, number, total_amount: total, currency: prepared.currency,
+          environment: prepared.sequence.environment, number, total_amount: total, currency,
           recipient_role: prepared.recipientRole, recipient_snapshot: prepared.recipientSnapshot,
           service_snapshot: {
             ...prepared.serviceSnapshot, origin: { ...route.origin }, destination: { ...route.destination },
@@ -95,7 +127,7 @@ export class PrismaCteReservationRepository {
       });
       await tx.fiscalCteItem.createMany({ data: items.map((item) => ({
         tenant_id: tenantId, document_id: document.id, charge_id: item.chargeId,
-        classification_id: item.classificationId, amount_snapshot: item.grossAmount,
+        classification_id: item.classificationId, amount_snapshot: amounts.get(item.chargeId)!,
       })) });
       return { document, replayed: false as const };
     }, { isolationLevel: "ReadCommitted" }).catch(async (error: unknown) => {

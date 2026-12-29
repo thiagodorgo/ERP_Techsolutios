@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { Prisma } from "@prisma/client";
+import { readSettledCteLedgerInTx } from "../src/modules/fiscal/cte-reservation.repository.js";
 import { reserveCteNumberInTx } from "../src/modules/fiscal/fiscal-sequence.repository.js";
 import { classifyConfirmedCteTransportRoute } from "../src/modules/fiscal/fiscal-document.types.js";
 import { parseCteIssueBody } from "../src/modules/fiscal/fiscal-document.validators.js";
@@ -74,4 +76,27 @@ test("T-06 o número atribuído é a posição anterior ao incremento da série"
 test("T-08 série ainda não confirmada recusa a reserva sem criar contador", async () => {
   const tx = { async $queryRaw<T>(): Promise<T> { return [] as T; } };
   await assert.rejects(reserveCteNumberInTx(tx, key), { statusCode: 422, reason: "sequence_not_initialized" });
+});
+
+const chargeIds = ["00000000-0000-4000-8000-000000000011", "00000000-0000-4000-8000-000000000012"];
+const ledgerScope = { tenantId: key.tenantId, processId: "00000000-0000-4000-8000-000000000002" };
+
+function ledger(first: string, second: string, settled = true) {
+  const rows = [
+    { id: chargeIds[0], total_amount: new Prisma.Decimal(first), currency: "BRL", settled_at: new Date() },
+    { id: chargeIds[1], total_amount: new Prisma.Decimal(second), currency: "BRL", settled_at: settled ? new Date() : null },
+  ];
+  return { async $queryRaw<T>(): Promise<T> { return rows as T; } };
+}
+
+test("T-02 soma os valores brutos persistidos do CT-e com Decimal", async () => {
+  const result = await readSettledCteLedgerInTx(ledger("80.01", "39.99"), ledgerScope, chargeIds);
+  assert.equal(result.total.toFixed(2), "120.00");
+  assert.equal(result.currency, "BRL");
+  assert.equal(result.amounts.get(chargeIds[0]!)?.toFixed(2), "80.01");
+});
+
+test("T-02b um encargo pendente impede a reserva de todo o conjunto", async () => {
+  await assert.rejects(readSettledCteLedgerInTx(ledger("80.00", "40.00", false), ledgerScope, chargeIds),
+    { statusCode: 422, reason: "charge_not_settled" });
 });
