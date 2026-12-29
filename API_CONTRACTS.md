@@ -3272,3 +3272,27 @@ Exige `maintenance_orders:update`, `maintenance_orders:workshop` e `screen:fleet
 `GET /api/v1/fiscal/documents/report` exige `fiscal_documents:read`, `screen:finance.fiscalDocuments`, `reports:read`, `reports:money:read` e `reports:export`. Aceita os filtros da listagem e devolve `data` com `filters`, `generated_at`, `items`, `total_items` e `total_amount_cents`; cada item tem `amount_cents`. O relatório usa os documentos no alcance do usuário, sem paginação, até 100 itens. Acima desse limite responde 422 `report_limit_exceeded`, sem truncamento silencioso.
 
 `GET /api/v1/fiscal/documents/:id/print` exige `fiscal_documents:read` e `screen:finance.fiscalDocuments`; devolve o PDF verificado de documento confirmado ou cancelado. Documento inexistente ou fora da organização ou pátio acessível responde 404; outros estados respondem 409. As respostas de relatório e impressão não são armazenadas em cache.
+
+## Configuração comercial da fatia da plataforma
+
+As cinco rotas em `/api/v1/platform/tenants/:tenantId/payout-share-rate` exigem a permissão
+`platform:payout-share:manage` e o papel `platform_admin`. A organização vem do parâmetro UUID
+`tenantId`. Os corpos rejeitam campos que não constam na tabela.
+
+| Método e caminho relativo | Corpo | Sucesso |
+|---|---|---|
+| GET / | — | 200, versão vigente ou `{ "data": null }` |
+| GET /versions | — | 200, versões em ordem decrescente de versão |
+| POST /versions | `rate_percent` decimal em texto de 0 a 100, com até seis casas, `reason`, `client_action_id` | 201, versão DRAFT |
+| POST /versions/:rateId/contract-approval | `approval_reference`, `reason`, `client_action_id` | 200, versão com aprovação registrada |
+| POST /versions/:rateId/activate | `reason`, `client_action_id` | 200, versão ACTIVE. Zero desliga a cobrança adicional e pode ser ativado sem aprovação. |
+
+`reason` tem de 1 a 500 caracteres, `client_action_id` de 1 a 128 e `approval_reference`
+de 1 a 200. A versão pública traz `id`, `rate_percent`, `status`, `version`, `effective_from`,
+`contract_approved_at`, `contract_approval_present` e `updated_at`, dentro de `data`.
+O replay idêntico devolve o status e o corpo originais. A reutilização da chave para outro
+conteúdo no mesmo tipo de operação devolve 409 `client_action_conflict`.
+
+Erros de autorização retornam 403. UUID de organização inválido ou campo de corpo indevido
+retorna 400. Recurso ausente retorna 404. Percentual inválido, versão fora de DRAFT e tentativa
+de ativar percentual superior a zero sem aprovação retornam 422.

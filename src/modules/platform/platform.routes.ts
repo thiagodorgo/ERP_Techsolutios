@@ -38,7 +38,71 @@ import {
   parseUpdateTenantStatusDto,
 } from "./platform-tenants.validator.js";
 
+import { normalizeRole } from "../core-saas/permissions/catalog.js";
+import { env } from "../../config/env.js";
+import { PayoutError } from "../payouts/payout.types.js";
+import { createPlatformPayoutSharePrismaRepository } from "./platform-payout-share-prisma.repository.js";
+import {
+  parsePlatformPayoutShareActivateBody,
+  parsePlatformPayoutShareContractApproveBody,
+  parsePlatformPayoutShareVersionCreateBody,
+} from "./platform-payout-share.controller.js";
+import {
+  activatePlatformPayoutShareVersion,
+  approvePlatformPayoutShareContract,
+  createPlatformPayoutShareVersion,
+  getActivePlatformPayoutShare,
+  listPlatformPayoutShareVersions,
+  type PlatformPayoutShareReadRepository,
+  type PlatformPayoutShareVersionChangeRepository,
+  type PlatformPayoutShareVersionCreateRepository,
+} from "./platform-payout-share.service.js";
+
 import type { CreatePlatformTenantDto } from "./platform.types.js";
+
+// B-LEG-M05-01 F2 (EF2-07): store da taxa de repasse versionada da fatia comercial. O padrão é
+// persistence-aware: caminho Prisma só com CORE_SAAS_PERSISTENCE=prisma (singleton preguiçoso — sem
+// Postgres não sobe caminho Prisma); em memória a porta falha fechada e os testes injetam o store
+// pelo 6º parâmetro do createPlatformRouter (padrão da porta vizinha payout-platform-margin).
+export type PlatformPayoutShareStore = PlatformPayoutShareReadRepository &
+  PlatformPayoutShareVersionCreateRepository &
+  PlatformPayoutShareVersionChangeRepository;
+
+let payoutShareStorePromise: Promise<PlatformPayoutShareStore> | undefined;
+
+export function createDefaultPlatformPayoutShareStore(): Promise<PlatformPayoutShareStore> {
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
+    return Promise.reject(
+      new PayoutError(503, "persistence_unavailable", "Platform payout share requires database persistence."),
+    );
+  }
+  payoutShareStorePromise ??= import("../../database/prisma.js")
+    .then(({ prisma }) => createPlatformPayoutSharePrismaRepository(prisma));
+  return payoutShareStorePromise;
+}
+
+const SHARE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// EF2-02 portão 2 (plano:471, D13/EM4/Q15-A): "platform_admin como único gestor" da fatia.
+// Middleware simples SEM a propriedade `platformPermission` de propósito — o censo plat-perm (R1)
+// exige exatamente UM portão por rota. super_admin (ou qualquer outro papel) → 403
+// platform_admin_required; sem ator → platform_actor_required (fail-closed).
+function requirePlatformAdminOnly(request: Request, response: Response, next: NextFunction): void {
+  const actor = resolveRequestActor(request);
+  if (!actor) {
+    response.status(403).json({
+      error: { code: "FORBIDDEN", reason: "platform_actor_required", message: "Platform actor is required." },
+    });
+    return;
+  }
+  if (!actor.roles.map(normalizeRole).includes("platform_admin")) {
+    response.status(403).json({
+      error: { code: "FORBIDDEN", reason: "platform_admin_required", message: "Only platform_admin manages the commercial slice." },
+    });
+    return;
+  }
+  next();
+}
 
 // `coreSaasService` (injetado em app.ts) alimenta a contagem de usuários REAL por organização no
 // caminho Prisma — cada contagem passa por listUsersForTenant (withTenantRls por org). O agregado é
@@ -53,6 +117,7 @@ export function createPlatformRouter(
     createDefaultPlatformTenantDetailService(coreSaasService),
   resolveAccountSecurityService: () => Promise<AccountSecurityService> = getAccountSecurityService,
   resolveFleetAccessService: PlatformFleetAccessServiceResolver = createDefaultPlatformFleetAccessService,
+  resolvePayoutShareStore: () => Promise<PlatformPayoutShareStore> = createDefaultPlatformPayoutShareStore,
 ): Router {
   const router = Router();
 
@@ -315,6 +380,91 @@ export function createPlatformRouter(
       } catch (error) {
         sendAccountSecurityError(response, error);
       }
+    }),
+  );
+
+  // B-LEG-M05-01 F2 (EF2-07/CA-F2-07): porta da fatia comercial — taxa de repasse da plataforma por
+  // organização, versionada (DRAFT → aprovação contratual → ACTIVE), gerida SOMENTE por platform_admin.
+  const payoutShareRate = "/tenants/:tenantId/payout-share-rate";
+  const requireShareManage = requirePlatformPermission("platform:payout-share:manage");
+
+  const readShareTenantId = (request: Request): string => {
+    const tenantId = readRouteParam(request.params.tenantId);
+    if (!SHARE_UUID_RE.test(tenantId)) {
+      throw new PayoutError(400, "invalid_tenant_id", "tenantId must be a valid UUID.");
+    }
+    return tenantId;
+  };
+  // rateId fora do formato UUID ≈ inexistente: 404 rate_not_found OPACO (EF2-07: "inexistente ou de
+  // outra organização — opaco"); nunca um erro de driver vazado pela consulta.
+  const readShareRateId = (request: Request): string => {
+    const rateId = readRouteParam(request.params.rateId);
+    if (!SHARE_UUID_RE.test(rateId)) {
+      throw new PayoutError(404, "rate_not_found", "Platform payout share version was not found.");
+    }
+    return rateId;
+  };
+  const shareContext = (request: Request) => {
+    const actor = resolveRequestActor(request);
+    if (!actor?.userId) {
+      throw new PayoutError(403, "platform_actor_required", "Platform actor is required.");
+    }
+    return { tenantId: readShareTenantId(request), actorUserId: actor.userId };
+  };
+
+  router.get(
+    payoutShareRate,
+    requireShareManage,
+    requirePlatformAdminOnly,
+    handleAsyncRoute(async (request, response) => {
+      const store = await resolvePayoutShareStore();
+      response.status(200).json({ data: await getActivePlatformPayoutShare(store, readShareTenantId(request)) });
+    }),
+  );
+
+  router.get(
+    `${payoutShareRate}/versions`,
+    requireShareManage,
+    requirePlatformAdminOnly,
+    handleAsyncRoute(async (request, response) => {
+      const store = await resolvePayoutShareStore();
+      response.status(200).json({ data: await listPlatformPayoutShareVersions(store, readShareTenantId(request)) });
+    }),
+  );
+
+  router.post(
+    `${payoutShareRate}/versions`,
+    requireShareManage,
+    requirePlatformAdminOnly,
+    handleAsyncRoute(async (request, response) => {
+      const store = await resolvePayoutShareStore();
+      const body = parsePlatformPayoutShareVersionCreateBody(request.body as unknown);
+      const result = await createPlatformPayoutShareVersion(store, shareContext(request), body);
+      response.status(result.status).json({ data: result.data });
+    }),
+  );
+
+  router.post(
+    `${payoutShareRate}/versions/:rateId/contract-approval`,
+    requireShareManage,
+    requirePlatformAdminOnly,
+    handleAsyncRoute(async (request, response) => {
+      const store = await resolvePayoutShareStore();
+      const body = parsePlatformPayoutShareContractApproveBody(request.body as unknown);
+      const result = await approvePlatformPayoutShareContract(store, shareContext(request), readShareRateId(request), body);
+      response.status(result.status).json({ data: result.data });
+    }),
+  );
+
+  router.post(
+    `${payoutShareRate}/versions/:rateId/activate`,
+    requireShareManage,
+    requirePlatformAdminOnly,
+    handleAsyncRoute(async (request, response) => {
+      const store = await resolvePayoutShareStore();
+      const body = parsePlatformPayoutShareActivateBody(request.body as unknown);
+      const result = await activatePlatformPayoutShareVersion(store, shareContext(request), readShareRateId(request), body);
+      response.status(result.status).json({ data: result.data });
     }),
   );
 
