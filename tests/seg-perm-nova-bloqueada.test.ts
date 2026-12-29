@@ -88,6 +88,25 @@ test("T-R7-CLASS: P3 catraca, P4 grant vivo, P5 tenant_admin sem platform:*", ()
   assert.deepEqual([...gated("tenant_admin")].filter((key) => key.startsWith("platform:")), [], "P5");
 });
 
+test("T-R7-CLASS: as ações antigas não substituem a concessão nominal de cada tela financeira", () => {
+  const grants = ADMIN_EXPLICIT_GRANTS as Array<(typeof ADMIN_EXPLICIT_GRANTS)[number]>;
+  for (const permission of ["screen:reports.financialTitles", "screen:reports.monthlyAuthority"] as const) {
+    const index = grants.findIndex((grant) => grant.permission === permission);
+    const grant = grants[index];
+    assert.ok(grant, permission);
+    grants.splice(index, 1);
+    try {
+      for (const role of ADMINS) {
+        assert.equal(isAdminPermissionAllowedForRole(role, "reports:read"), true);
+        assert.equal(isAdminPermissionAllowedForRole(role, "reports:money:read"), true);
+        assert.equal(isAdminPermissionAllowedForRole(role, permission), false, `${role} · ${permission}`);
+      }
+    } finally {
+      grants.splice(index, 0, grant);
+    }
+  }
+});
+
 type Grant = { effect: "allow" | "deny"; key: string };
 function persistent(roleKeys: readonly string[], grants: readonly Grant[] = [], modules?: readonly string[]) {
   const rows = roleKeys.map((key) => ({ role: { id: `role-${key}`, key } }));

@@ -1196,11 +1196,12 @@ const ADMIN_INHERITANCE_BASELINE_SET: ReadonlySet<string> = new Set(ADMIN_INHERI
 
 export function isAdminPermissionAllowedForRole(role: AdminRole, permission: Permission): boolean {
   if (ADMIN_POST_MARK_WITHDRAWN.some((item) => item.role === role && item.permission === permission)) return false;
-  // As duas telas herdam apenas o acesso que os administradores já têm às ações do relatório.
+  const hasNominalGrant = ADMIN_EXPLICIT_GRANTS.some((grant) => grant.permission === permission && grant.roles.includes(role));
+  // O desdobramento exige a inscrição nominal e as duas ações do relatório.
   if ((MONEY_REPORT_SCREEN_KEYS as readonly Permission[]).includes(permission)) {
-    return MONEY_REPORT_ACTION_KEYS.every((action) => isAdminPermissionAllowedForRole(role, action));
+    return hasNominalGrant && MONEY_REPORT_ACTION_KEYS.every((action) => isAdminPermissionAllowedForRole(role, action));
   }
-  return ADMIN_INHERITANCE_BASELINE_SET.has(permission) || ADMIN_EXPLICIT_GRANTS.some((grant) => grant.permission === permission && grant.roles.includes(role));
+  return ADMIN_INHERITANCE_BASELINE_SET.has(permission) || hasNominalGrant;
 }
 
 {
