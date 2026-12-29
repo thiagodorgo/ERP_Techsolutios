@@ -122,7 +122,7 @@ export function AppShell() {
             navigate("/login", { replace: true });
           }}
           onOpenSearch={openPalette}
-          searchPanel={<CommandPalette open={paletteOpen} onClose={closePalette} reportSession={reportSession} />}
+          searchPanel={<CommandPalette open={paletteOpen} onClose={closePalette} destinations={menu.loading ? [] : undefined} reportSession={reportSession} groupPanelOrganizations={groupPanelOrganizations} />}
           bell={notificationContext ? { href: "/notifications", unread } : null}
           appearance={<AppearanceMenu />}
         />

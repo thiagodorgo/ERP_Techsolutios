@@ -144,7 +144,7 @@ test("paleta: a11y (combobox, listbox, option ativo) e rótulos PT-BR permitidos
 test("paleta: o que o menu lateral esconde por módulo desligado não é oferecido", () => {
   const all = buildCommandDestinations(GESTOR_ROLES, canAll).map((d) => d.path);
   assert.ok(all.includes("/finance") && all.includes("/cadastros/viaturas"));
-  const permissions = ["financial_entries:read", "vehicles:read", "dashboard:read"];
+  const permissions = ["financial_entries:read", "vehicles:read", "screen:registry.vehicles", "dashboard:read"];
   const can = (permission: string) => permissions.includes(permission);
   const session = (items: readonly string[]) => ({
     permissions,
@@ -157,6 +157,9 @@ test("paleta: o que o menu lateral esconde por módulo desligado não é ofereci
   // Módulo desligado: o servidor governa o caminho e não o devolve no menu.
   assert.equal(offered(["/cadastros/viaturas"]).includes("/finance"), false, "Financeiro oculto");
   assert.ok(offered(["/cadastros/viaturas"]).includes("/cadastros/viaturas"));
+  // Sem a chave da tela a rota nega: não é oferecido, mesmo com a leitura.
+  const semTela = (permission: string) => permission !== "screen:registry.vehicles" && can(permission);
+  assert.equal(buildCommandDestinations(GESTOR_ROLES, semTela, session(["/cadastros/viaturas"])).some((d) => d.path === "/cadastros/viaturas"), false);
   // Vale para todas as entradas: menu vazio com tudo governado não oferece nada.
   assert.deepEqual(offered([]), []);
 });

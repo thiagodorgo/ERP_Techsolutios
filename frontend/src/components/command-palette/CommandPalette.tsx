@@ -1,4 +1,4 @@
-import { CornerDownLeft, Search } from "lucide-react";
+import { Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { useNavigate } from "react-router-dom";
 
@@ -8,6 +8,7 @@ import {
   buildCommandDestinations,
   filterDestinations,
   optionId,
+  repeatedLabels,
   resolvePaletteKey,
   type CommandDestination,
 } from "./logic";
@@ -24,6 +25,7 @@ export function CommandPaletteView({
   activeIndex,
   inputRef,
   panelRef,
+  repeated,
   onQueryChange,
   onKeyDown,
   onSelect,
@@ -33,6 +35,8 @@ export function CommandPaletteView({
   activeIndex: number;
   inputRef?: RefObject<HTMLInputElement | null>;
   panelRef?: RefObject<HTMLDivElement | null>;
+  /** Nomes que se repetem entre os destinos da pessoa: só eles mostram o módulo embaixo. */
+  repeated?: ReadonlySet<string>;
   onQueryChange: (value: string) => void;
   onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void;
   onSelect: (destination: CommandDestination) => void;
@@ -59,16 +63,14 @@ export function CommandPaletteView({
         </div>
 
         <div className="command-palette__popup">
-        {results.length > 0 ? (
-          <ul className="command-palette__list" id={LIST_ID} role="listbox" aria-label="Destinos">
-            {results.map((destination, index) => {
-              const selected = index === activeIndex;
-              return (
+          {results.length > 0 ? (
+            <ul className="command-palette__list" id={LIST_ID} role="listbox" aria-label="Destinos">
+              {results.map((destination, index) => (
                 <li
                   key={destination.path}
                   id={optionId(LIST_ID, index)}
                   role="option"
-                  aria-selected={selected}
+                  aria-selected={index === activeIndex}
                   className="command-palette__option"
                   onMouseDown={(event) => {
                     event.preventDefault();
@@ -76,23 +78,14 @@ export function CommandPaletteView({
                   }}
                 >
                   <span>{destination.label}</span>
-                  <span className="command-palette__option-path">{destination.group}</span>
+                  {/* O módulo só aparece quando dois destinos têm o mesmo nome; para o leitor de tela, sempre. */}
+                  <span className={repeated?.has(destination.label) ? "command-palette__option-path" : "sr-only"}>{destination.group}</span>
                 </li>
-              );
-            })}
-          </ul>
-        ) : (
-          <p className="command-palette__empty">Nenhum resultado</p>
-        )}
-
-        <div className="command-palette__hint">
-          <span className="command-kbd">
-            <CornerDownLeft size={12} aria-hidden /> Enter
-          </span>
-          <span>para abrir</span>
-          <span className="command-kbd">Esc</span>
-          <span>para fechar</span>
-        </div>
+              ))}
+            </ul>
+          ) : (
+            <p className="command-palette__empty">Nenhum resultado</p>
+          )}
         </div>
     </div>
   );
@@ -106,11 +99,14 @@ export function CommandPalette({
   onClose,
   destinations: provided,
   reportSession,
+  groupPanelOrganizations = null,
 }: {
   open: boolean;
   onClose: () => void;
   destinations?: readonly CommandDestination[];
   reportSession?: ReportNavigationSession;
+  /** Pátios no Painel do grupo: com menos de 2 ele não está no menu nem na busca. */
+  groupPanelOrganizations?: number | null;
 }) {
   const navigate = useNavigate();
   const { roles, can } = usePermissions();
@@ -119,7 +115,11 @@ export function CommandPalette({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
 
-  const destinations = useMemo(() => provided ?? buildCommandDestinations(roles, can, reportSession), [provided, roles, can, reportSession]);
+  const destinations = useMemo(
+    () => provided ?? buildCommandDestinations(roles, can, reportSession, groupPanelOrganizations),
+    [provided, roles, can, reportSession, groupPanelOrganizations],
+  );
+  const repeated = useMemo(() => repeatedLabels(destinations), [destinations]);
   const results = useMemo(() => filterDestinations(destinations, query), [destinations, query]);
 
   // Ao abrir: limpa a busca, reseta a seleção e prende o foco no input.
@@ -189,6 +189,7 @@ export function CommandPalette({
       activeIndex={activeIndex}
       inputRef={inputRef}
       panelRef={panelRef}
+      repeated={repeated}
       onQueryChange={setQuery}
       onKeyDown={onKeyDown}
       onSelect={go}
