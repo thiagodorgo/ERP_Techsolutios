@@ -110,7 +110,7 @@ export function sumLegacyM04ByTable(rows: readonly { readonly table: string; rea
 const M04_HOLD_CODES = {
   destino_previo_sem_claim: ["MONEY_UNEXPLAINED", "blocking"], revisao_obsoleta: ["MONEY_UNEXPLAINED", "blocking"], predecessor_superado: ["MONEY_UNEXPLAINED", "blocking"], ajuste_sem_predecessor: ["MONEY_UNEXPLAINED", "blocking"], sobrepagamento: ["MONEY_UNEXPLAINED", "blocking"], periodo_fechado: ["MONEY_UNEXPLAINED", "blocking"], caixa_ja_efetivado: ["MONEY_UNEXPLAINED", "blocking"], valor_invalido: ["MONEY_UNEXPLAINED", "blocking"], estorno_ou_cancelamento_de_origem_promovida: ["MONEY_UNEXPLAINED", "blocking"],
   encerrado_reaparece_aberto: ["AMBIGUOUS_OPEN_STATE", "blocking"],
-  par_incompleto: ["ORPHAN_PARENT", "blocking"], par_recombinado: ["ORPHAN_PARENT", "blocking"], referencia_de_outra_organizacao: ["ORPHAN_PARENT", "blocking"],
+  par_disputado: ["ORPHAN_PARENT", "blocking"], par_incompleto: ["ORPHAN_PARENT", "blocking"], par_recombinado: ["ORPHAN_PARENT", "blocking"], referencia_de_outra_organizacao: ["ORPHAN_PARENT", "blocking"],
   autor_baixa_ausente: ["UNKNOWN_CODE", "blocking"], autor_baixa_ambiguo: ["UNKNOWN_CODE", "blocking"], status_desconhecido: ["UNKNOWN_CODE", "blocking"], campo_desconhecido: ["UNKNOWN_CODE", "blocking"], chave_reservada: ["UNKNOWN_CODE", "blocking"], campo_estrutural_preenchido: ["UNKNOWN_CODE", "review"],
   documento_invalido: ["DOCUMENTO_INVALIDO", "review"], conta_bancaria_a_confirmar: ["CONTA_BANCARIA_A_CONFIRMAR", "review"], linha_de_teste: ["TEST_ROW", "info"], credencial_de_gateway: ["CREDENTIAL_REMOVED", "info"],
 } as const satisfies Readonly<Record<string, readonly [LegacyImportIssueCode, LegacyImportIssueSeverity]>>;
@@ -156,7 +156,7 @@ export function readLegacyM04Columns(
 
 /** Classificação conservadora: somente contas explicitamente abertas são candidatas a trabalho. */
 export function classifyLegacyM04Row(input: { readonly table: string; readonly state: string; readonly isTest: boolean }): "work" | "history" | "hold" {
-  if (input.isTest || input.table !== "contas") return "hold";
+  if (input.isTest || (input.table !== "contas" && input.table !== "conta_corrente")) return "hold";
   if (input.state === "open") return "work";
   if (input.state === "closed" || input.state === "cancelled" || input.state === "deleted") return "history";
   return "hold";
@@ -195,11 +195,21 @@ export type LegacyM04AccountRowProjection =
   | { readonly kind: "hold"; readonly reason: string; readonly original: Readonly<Record<string, unknown>> };
 
 /** Compõe leitura e conversão sem efeitos externos nem gravação de dinheiro. */
-export function projectLegacyM04AccountRow(plan: readonly LegacyColumnPlan[], input: Readonly<Record<string, unknown>>): LegacyM04AccountRowProjection {
-  const read = readLegacyM04Columns(plan, "contas", input);
+const M04_ROW_AMOUNT_COLUMNS: Readonly<Record<string, string>> = Object.freeze({
+  contas: "ct_valor",
+  conta_corrente: "cc_valor",
+});
+
+/** Compõe leitura e conversão sem efeitos externos nem gravação de dinheiro. `table` padrão = porta C. */
+export function projectLegacyM04AccountRow(
+  plan: readonly LegacyColumnPlan[], input: Readonly<Record<string, unknown>>,
+  table: "contas" | "conta_corrente" = "contas",
+): LegacyM04AccountRowProjection {
+  const read = readLegacyM04Columns(plan, table, input);
   if (read.kind === "hold") return { ...read, original: input };
-  if (!Object.hasOwn(read.values, "ct_valor")) return { kind: "ready", values: read.values };
-  const amount = projectLegacyM04AccountAmount(read.values.ct_valor);
+  const amountColumn = M04_ROW_AMOUNT_COLUMNS[table]!;
+  if (!Object.hasOwn(read.values, amountColumn)) return { kind: "ready", values: read.values };
+  const amount = projectLegacyM04AccountAmount(read.values[amountColumn]);
   if (amount.kind === "hold") return { kind: "hold", reason: amount.reason, original: input };
   return { kind: "ready", values: read.values, amount };
 }

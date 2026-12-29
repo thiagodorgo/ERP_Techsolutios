@@ -4,7 +4,7 @@ import { useAuth } from "../../providers/AuthProvider";
 import { useTenantContext } from "../../providers/TenantProvider";
 import { ApiError } from "../../services/api/client";
 import { listVehicleTypesFromApi } from "../registry/vehicle-types/vehicle-types.service";
-import { buildStockReportPath, collectStockForPrint, fetchStockReport, fetchYardOptions, StockChangedError, summaryFilters, type StockPrintData } from "./stock-custody.service";
+import { buildStockReportPath, collectStockForPrint, fetchStockReport, fetchYardOptions, StockChangedError, StockPrintLimitError, summaryFilters, type StockPrintData } from "./stock-custody.service";
 import type { StockFilters, StockOption, StockReport, StockStatus } from "./stock-custody.types";
 
 type Loaded = { readonly key: string; readonly summaryKey: string; readonly list: StockReport; readonly summary: StockReport; readonly at: string };
@@ -66,7 +66,10 @@ export function useStockCustody(filters: StockFilters, canReadVehicleTypes: bool
       setPrintData(await collectStockForPrint(filters, (page) => fetchStockReport(page, context)));
       setPrintState({ busy: false, error: null });
     } catch (cause) {
-      setPrintState({ busy: false, error: cause instanceof StockChangedError ? cause.message : "Não foi possível preparar a impressão. Tente de novo." });
+      const message = cause instanceof StockChangedError || cause instanceof StockPrintLimitError
+        ? cause.message
+        : "Não foi possível preparar a impressão. Tente de novo.";
+      setPrintState({ busy: false, error: message });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, context]);

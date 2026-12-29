@@ -3,6 +3,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import type { PrismaClient } from "@prisma/client";
 
 import { createApp } from "../src/app.js";
 import type { PersistedUserAccessScope } from "../src/modules/core-saas/access-scope/user-access-scope.js";
@@ -12,7 +13,7 @@ import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-
 import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
 import { buildReportExport, registerQueriedFinancialSpec } from "../src/modules/reports/report.export.js";
 import { ExportJobStore, type ExportExecutor } from "../src/modules/reports/report.export-jobs.js";
-import { InMemoryReportRepository } from "../src/modules/reports/report.repository.js";
+import { InMemoryReportRepository, PrismaReportRepository } from "../src/modules/reports/report.repository.js";
 import { buildFinancialReportSpec, ReportService, resetReportRuntimeForTests, getMemoryReportRepositoryForTests } from "../src/modules/reports/report.service.js";
 import { FINANCIAL_VIEW_PROFILES, type FinancialReportFilters, type FinancialReportRow, type ReportActor } from "../src/modules/reports/report.types.js";
 import { ReportError } from "../src/modules/reports/report.types.js";
@@ -326,3 +327,54 @@ test("rotas reais exigem permissão monetária e ignoram tenant_id fornecido pel
 function close(server: Server): Promise<void> {
   return new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
 }
+test("T-21 export paginado mantém a confirmação e a contagem da primeira página", async () => {
+  const importedId = "importado";
+  const amounts = (value: string) => ({ toFixed: () => value });
+  const ledger = [importedId, ...Array.from({ length: 2_001 }, (_, index) => `nativo-${index}`)]
+    .map((id) => ({ id, party_name: id, direction: "receivable", status: "open",
+      amount: amounts(id === importedId ? "7.00" : "1.00"), paid_amount: amounts("0.00"),
+      due_date: new Date("2026-11-30"), financial_entries: [] }));
+  let confirmed = false;
+  const client = {
+    async $transaction<T>(work: (tx: unknown) => Promise<T>, options?: { isolationLevel: string }) {
+      // Cada transação enxerga o estado de confirmação da sua versão do razão.
+      const confirmedAtStart = confirmed;
+      const selected = (where: { AND?: unknown[] }) => {
+        const ids = (where.AND?.[1] as { id?: { in?: string[]; notIn?: string[] } } | undefined)?.id;
+        return ledger.filter(({ id }) => ids?.in ? ids.in.includes(id) : !ids?.notIn?.includes(id));
+      };
+      return work({
+        $executeRaw: async () => 0,
+        $queryRaw: async () => (options?.isolationLevel === "RepeatableRead" ? confirmedAtStart : confirmed)
+          ? [] : [{ id: importedId }],
+        financialTitle: {
+          findMany: async ({ where, skip, take }: { where: { AND?: unknown[] }; skip: number; take: number }) => {
+            const page = selected(where).slice(skip, skip + take);
+            if (skip === 0 && take === 2_000) confirmed = true;
+            return page;
+          },
+          count: async ({ where }: { where: { AND?: unknown[] } }) => selected(where).length,
+          aggregate: async () => ({ _sum: { amount: null, paid_amount: null } }),
+        },
+        auditLog: { create: async () => ({}) },
+      });
+    },
+  };
+  const service = new ReportService(new PrismaReportRepository(client as unknown as PrismaClient));
+  const result = await service.requestExport(actor, filters, "csv");
+  assert.ok(result.status === 200);
+  assert.equal(confirmed, true);
+  const csv = result.file.body.toString("utf8");
+  assert.ok(csv.includes("nativo-2000"), "a última linha nativa precisa constar no arquivo");
+  assert.equal(csv.match(/nativo-1999/g)?.length, 1);
+  assert.doesNotMatch(csv, /importado/);
+  assert.match(csv, /Pendentes de conferência: 1/);
+  assert.match(csv, /TOTAL;;;;2001\.00;;/);
+
+  const next = await service.requestExport(actor, filters, "csv");
+  assert.ok(next.status === 200);
+  const nextCsv = next.file.body.toString("utf8");
+  assert.match(nextCsv, /importado/);
+  assert.doesNotMatch(nextCsv, /Pendentes de conferência/);
+  assert.match(nextCsv, /TOTAL;;;;2008\.00;;/);
+});

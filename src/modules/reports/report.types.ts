@@ -135,6 +135,7 @@ export type FinancialReportResult = {
   readonly total: number;
   readonly totalAmount: string;
   readonly totalPaidAmount: string;
+  readonly pendingReviewCount: number;
   readonly limit: number;
   readonly offset: number;
 };
