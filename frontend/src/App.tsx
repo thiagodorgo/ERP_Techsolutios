@@ -1,12 +1,12 @@
 import { lazy, Suspense, type ReactNode } from "react";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useSearchParams } from "react-router-dom";
 
 import { PermissionGuard } from "./guards/PermissionGuard";
 import { PersonalDataGate } from "./modules/personal-data/PersonalDataGate";
 import { AppProviders } from "./providers/AppProviders";
 import { useAuth } from "./providers/AuthProvider";
 import { usePermissions } from "./providers/PermissionProvider";
-import { canAccessExitQueue, canAccessLeiloes } from "./layouts/appSidebarNav";
+import { canAccessExitQueue, canAccessLeiloes, canReactivateLegacyAccounts } from "./layouts/appSidebarNav";
 import { ErrorState } from "./components/ui";
 import { AppShell } from "./layouts/AppShell";
 import { PlatformLayout } from "./layouts/PlatformLayout";
@@ -156,6 +156,7 @@ const FiscalConfigurationPage = lazy(() => import("./modules/finance/fiscal-conf
 const MySubscriptionPage = lazy(() => import("./modules/settings/subscription/MySubscriptionPage").then((m) => ({ default: m.MySubscriptionPage })));
 const LegacyArchivePage = lazy(() => import("./modules/legacy-archive/pages/LegacyArchivePage").then((m) => ({ default: m.LegacyArchivePage })));
 const LegacyHoldsPage = lazy(() => import("./modules/legacy-archive/pages/LegacyHoldsPage").then((m) => ({ default: m.LegacyHoldsPage })));
+const LegacyReactivationPage = lazy(() => import("./modules/legacy-reactivation/LegacyReactivationPage").then((m) => ({ default: m.LegacyReactivationPage })));
 
 const PlatformCloudBillingPage = lazy(() =>
   import("./modules/platform/cloud-billing/pages/PlatformCloudBillingPage").then((m) => ({
@@ -230,6 +231,20 @@ export function LegacyArchiveRouteGuard({ children }: { readonly children: React
   const { can } = usePermissions();
   const byGrant = can("legacy_archive:read") && can("legacy_archive:read_people") && can("users.read");
   return <PermissionGuard permissions={byGrant ? ["legacy_archive:read"] : ["legacy_archive:read_yard"]}>{children}</PermissionGuard>;
+}
+
+// M11-09 — a reativação de contas antigas é uma vista da Área de espera (mesma tela e mesma rota). Só o administrador da
+// empresa, com as duas chaves de leitura, pelo papel técnico da sessão; o servidor repete a regra e é a autoridade.
+export function LegacyHoldsRoute() {
+  const [search] = useSearchParams();
+  const { session } = useAuth();
+  const { permissions } = usePermissions();
+
+  if (search.get("vista") !== "contas") return <LegacyHoldsPage />;
+  if (!canReactivateLegacyAccounts(permissions, session?.user?.backendRoles)) {
+    return <ErrorState title="Acesso não autorizado" detail="Só o administrador da empresa reativa contas do sistema antigo." />;
+  }
+  return <LegacyReactivationPage />;
 }
 
 // B-LEG-M06-01 01c-R (D-DONO-1512-GESTOR-VE-LEILOES) — a rota de Leilões usa o MESMO predicado da Sidebar/do
@@ -1183,7 +1198,7 @@ export function App() {
               path="/legacy-import/holds"
               element={
                 <PermissionGuard permissions={["legacy_import:read_holds"]}>
-                  <LegacyHoldsPage />
+                  <LegacyHoldsRoute />
                 </PermissionGuard>
               }
             />

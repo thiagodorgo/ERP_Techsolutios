@@ -141,6 +141,11 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     relatedEndpoints: [
       "GET /api/v1/legacy-import/issues",
       "POST /api/v1/legacy-import/issues/:issueId/resolve",
+      // M11-09 — a vista "Contas antigas" da mesma tela.
+      "GET /api/v1/legacy-import/user-reactivations",
+      "GET /api/v1/legacy-import/user-reactivations/:reconciliationId",
+      "POST /api/v1/legacy-import/user-reactivations/:reconciliationId/approve",
+      "POST /api/v1/legacy-import/user-reactivations/:reconciliationId/resend-invitation",
     ],
   },
   {
