@@ -95,6 +95,7 @@ if (!connectionString) {
           await tx.impoundPaymentLedger.deleteMany({ where: { tenant_id: { in: ids } } });
           await tx.billingProviderTariff.deleteMany({ where: { id: { in: h.tariffIds } } });
           const where = { tenant_id: { in: ids } };
+          await tx.auditLog.deleteMany({ where });
           await tx.payoutAllocation.deleteMany({ where });
           await tx.payoutHold.deleteMany({ where });
           await tx.payoutCharge.deleteMany({ where });
