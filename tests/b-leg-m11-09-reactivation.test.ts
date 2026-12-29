@@ -4,9 +4,12 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import express from "express";
-import type { PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { DEFAULT_ROLES, type Role } from "../src/modules/core-saas/permissions/catalog.js";
+import { LEGACY_ACCESS_ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/legacy-access.catalog.js";
+import type { CoreSaasError } from "../src/modules/core-saas/types/core-saas.types.js";
+import { LEGACY_PROFILE_CATEGORY_PERMISSIONS } from "../src/modules/legacy-import/legacy-permission-mapping.js";
 import { LegacyUserReactivationRepository } from "../src/modules/legacy-import/legacy-user-reactivation.repository.js";
 
 const tenantId = randomUUID();
@@ -101,4 +104,128 @@ test("T-REAT-02 · consulta filtrada devolve a mesma falta de conta para outra o
   assert.equal((await repository.readSheet(tenantId, reconciliationId)).reconciliationId, reconciliationId);
   await assert.rejects(repository.readSheet(otherTenantId, randomUUID()), expected);
   await assert.rejects(repository.readSheet(otherTenantId, reconciliationId), expected);
+});
+
+test("T-REAT-03 · grava só Contas a Pagar com todas as permissões de Consulta negadas", async () => {
+  const roleKey = "legacy_consultation";
+  const consultation = LEGACY_ACCESS_ROLE_PERMISSIONS[roleKey];
+  const payables = "financial_payables:read";
+  const extraRolePermission = "authority_units:read";
+  const yardId = randomUUID();
+  const approvalId = randomUUID();
+  const targetId = randomUUID();
+  const assignments: unknown[] = [];
+  const grants: Record<string, string> = {};
+  const account = {
+    id: reconciliationId, user_id: null as string | null,
+    status: "blocked_historical", normalized_email: "historical@example.invalid",
+    import_batch: { dry_run: false }, historical_record: { payload: { us_autoridade: 0, us_nome: "Pessoa sintética" } },
+    mapped_role_keys: [roleKey], mapped_permission_keys: [...LEGACY_PROFILE_CATEGORY_PERMISSIONS.PAGAR], withheld_capabilities: [],
+    organization_mapping_version: "org-v1", permission_mapping_version: "map-v1", permission_mapping_issue: null,
+  };
+  const tx = {
+    $executeRaw: async () => 0,
+    legacyUserReconciliation: {
+      findFirst: async () => account,
+      update: async ({ data }: { data: { status: string; user_id: string } }) => Object.assign(account, data),
+    },
+    user: {
+      findFirst: async () => ({ id: userId }),
+      findMany: async () => [],
+      create: async () => ({ id: targetId }),
+      updateMany: async () => ({ count: 1 }),
+    },
+    role: { findMany: async () => [{
+      id: roleKey, key: roleKey,
+      role_permissions: [consultation[0], extraRolePermission].map((key) => ({ permission: { key } })),
+    }] },
+    yard: { findMany: async () => [{ id: yardId, name: "Pátio sintético" }] },
+    permission: { findMany: async ({ where }: { where: { key: { in: string[] } } }) =>
+      where.key.in.map((key) => ({ id: key, key })) },
+    userRoleAssignment: { createMany: async ({ data }: { data: unknown[] }) => assignments.push(...data) },
+    userPermissionGrant: { createMany: async ({ data }: { data: { permission_id: string; effect: string }[] }) => {
+      for (const { permission_id, effect } of data) grants[permission_id] = effect;
+    } },
+    userAccessScope: { createMany: async () => ({ count: 1 }) },
+    auditLog: {
+      findFirst: async () => null,
+      create: async ({ data }: { data: { metadata: { roleKeys: string[] } } }) => {
+        assert.deepEqual(data.metadata.roleKeys, []);
+        return { id: approvalId };
+      },
+    },
+  };
+  const client = { $transaction: async (operation: (client: typeof tx) => unknown) => operation(tx) };
+  const repository = new LegacyUserReactivationRepository(client as unknown as PrismaClient);
+  const actor = { tenantId, userId };
+  const sheet = await repository.readSheet(tenantId, reconciliationId);
+  const review = {
+    version: sheet.version, reason: "Revisão sintética", yardIds: [yardId],
+    permissions: sheet.permissions.map((key) => ({ key, decision: key === payables ? "approved" as const : "denied" as const })),
+  };
+
+  for (const permissions of [
+    review.permissions.slice(1),
+    [...review.permissions.slice(1), { key: "users:create", decision: "approved" as const }],
+  ]) {
+    await assert.rejects(repository.approve(actor, reconciliationId, { ...review, permissions }),
+      { reason: "legacy_user_permission_review_incomplete" });
+  }
+  await assert.rejects(repository.approve(actor, reconciliationId, {
+    ...review, permissions: review.permissions.map(({ key }) => ({ key, decision: "denied" })),
+  }), { reason: "legacy_user_permission_review_ineligible" });
+  await assert.rejects(repository.approve(actor, reconciliationId, {
+    ...review, yardIds: [randomUUID()],
+    permissions: review.permissions.map(({ key, decision }) => ({
+      key, decision: key === consultation[0] ? "approved" : decision,
+    })),
+  }), { reason: "legacy_user_yard_review_invalid" });
+  account.user_id = userId;
+  await assert.rejects(repository.approve(actor, reconciliationId, review), { reason: "legacy_user_self_reactivation" });
+  account.user_id = null;
+  assert.deepEqual(grants, {});
+  assert.deepEqual(assignments, []);
+
+  const outcome = await repository.approve(actor, reconciliationId, review).then(
+    (approval) => approval,
+    (error: CoreSaasError) => ({ statusCode: error.statusCode, reason: error.reason }),
+  );
+  assert.deepEqual(outcome, { userId: targetId, approvalId });
+  assert.equal(account.status, "awaiting_invitation");
+  assert.deepEqual(assignments, [{ tenant_id: tenantId, user_id: targetId, role_id: roleKey }]);
+  assert.deepEqual(grants, Object.fromEntries([
+    ...sheet.permissions.filter((key) => key !== payables).map((key) => [key, "deny"]),
+    [extraRolePermission, "deny"],
+    [payables, "allow"],
+  ]));
+});
+
+test("T-REAT-FILA · normaliza autoridade e pagina somente contas da empresa", async () => {
+  const authorities = ["9", " 9 ", "00", " \t0\n", " \t", null, 0, "0",
+    ...Array.from({ length: 48 }, () => "0")];
+  const rows = authorities.map((authority, index) => ({
+    id: String(index).padStart(3, "0"),
+    historical_record: { payload: { us_autoridade: authority, us_nome: "Pessoa sintética" } },
+    legacy_profile_key: "12", last_activity_at: null, reason: "outside_activity_window",
+  }));
+  const tx = {
+    $executeRaw: async () => 0,
+    legacyUserReconciliation: {
+      findMany: async ({ where, take }: {
+        where: { id?: { gt: string }; historical_record?: { OR: { payload: { equals: unknown } }[] } }; take: number;
+      }) => rows.filter((row) =>
+        (where.id === undefined || row.id > where.id.gt) &&
+        (where.historical_record === undefined || where.historical_record.OR.some(({ payload }) =>
+          row.historical_record.payload.us_autoridade === (payload.equals === Prisma.JsonNull ? null : payload.equals)))).slice(0, take),
+    },
+  };
+  const client = { $transaction: async (operation: (client: typeof tx) => unknown) => operation(tx) };
+  const repository = new LegacyUserReactivationRepository(client as unknown as PrismaClient);
+  const expected = rows.slice(3).map(({ historical_record, ...item }) => item);
+
+  const first = await repository.list(tenantId);
+  assert.deepEqual(first.items.map(({ id }) => id), expected.slice(0, 50).map(({ id }) => id));
+  assert.deepEqual(first.items, expected.slice(0, 50));
+  assert.equal(first.next, expected[49].id);
+  assert.deepEqual(await repository.list(tenantId, first.next), { items: expected.slice(50), next: null });
 });

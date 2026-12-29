@@ -1,4 +1,4 @@
-import { Prisma, type PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 
@@ -12,6 +12,7 @@ import {
 import { CoreSaasError } from "../core-saas/types/core-saas.types.js";
 import { LEGACY_ARCHIVE_SOURCE_SYSTEM } from "../legacy-archive/legacy-archive.types.js";
 import { positiveLegacyId } from "./legacy-import-yard-selection.js";
+import { isLegacyAuthorityUser } from "./legacy-permission-mapping.js";
 
 const approvedAction = "legacy_import.user_reactivation_approved";
 const invitationAction = "legacy_import.user_reactivation_invitation";
@@ -77,14 +78,16 @@ async function readAccount(tx: Prisma.TransactionClient, tenantId: string, id: s
 
 type Account = Awaited<ReturnType<typeof readAccount>>;
 
-function historicalProfile(account: Account) {
-  return z.object({
-    us_autoridade: z.union([z.string(), z.number(), z.null()]),
-    us_nome: z.string().trim().min(1).max(255),
-    us_patio: z.union([z.string(), z.number(), z.null()]).optional(),
-    us_setor: z.union([z.string(), z.number(), z.null()]).optional(),
-  }).safeParse(account.historical_record.payload);
-}
+const companyAuthority = z.object({
+  us_autoridade: z.union([z.string(), z.number(), z.null()])
+    .refine((us_autoridade) => !isLegacyAuthorityUser({ us_autoridade })),
+});
+
+const historicalProfile = companyAuthority.extend({
+  us_nome: z.string().trim().min(1).max(255),
+  us_patio: z.union([z.string(), z.number(), z.null()]).optional(),
+  us_setor: z.union([z.string(), z.number(), z.null()]).optional(),
+});
 
 const decisionRecord = z.object({
   userId: uuid,
@@ -117,9 +120,8 @@ async function readApproval(tx: Prisma.TransactionClient, tenantId: string, id: 
 }
 
 async function readSheet(tx: Prisma.TransactionClient, tenantId: string, account: Account) {
-  const profile = historicalProfile(account);
-  const authority = profile.success ? String(profile.data.us_autoridade ?? "").trim() : null;
-  if (!profile.success || (authority !== "" && authority !== "0")) throw notFound();
+  const profile = historicalProfile.safeParse(account.historical_record.payload);
+  if (!profile.success) throw notFound();
 
   const roleKeys = account.mapped_role_keys.filter((key): key is LegacyAccessRole =>
     Object.hasOwn(LEGACY_ACCESS_ROLE_PERMISSIONS, key) && key !== "legacy_unit_authority_manager");
@@ -183,21 +185,31 @@ export class LegacyUserReactivationRepository {
 
   list(tenantId: string, after?: string) {
     return withTenantRls(this.client, tenantId, async (tx) => {
-      const rows = await tx.legacyUserReconciliation.findMany({
-        where: {
-          tenant_id: tenantId, source_system: LEGACY_ARCHIVE_SOURCE_SYSTEM, source_table: "usuarios",
-          import_batch: { dry_run: false }, status: "blocked_historical", ...(after && { id: { gt: after } }),
-          historical_record: { OR: [0, "0", "", Prisma.JsonNull].map((value) => ({
-            payload: { path: ["us_autoridade"], equals: value },
-          })) },
-        },
-        select: { id: true, legacy_profile_key: true, last_activity_at: true, reason: true },
-        orderBy: { id: "asc" },
-        take: 51,
-      });
-      const items = rows.slice(0, 50);
-      return { items, next: rows.length > 50 ? items[49].id : null };
-    });
+      const pageSize = 50;
+      const items: Pick<Account, "id" | "legacy_profile_key" | "last_activity_at" | "reason">[] = [];
+      let cursor = after;
+      for (;;) {
+        const rows = await tx.legacyUserReconciliation.findMany({
+          where: {
+            tenant_id: tenantId, source_system: LEGACY_ARCHIVE_SOURCE_SYSTEM, source_table: "usuarios",
+            import_batch: { dry_run: false }, status: "blocked_historical", ...(cursor && { id: { gt: cursor } }),
+          },
+          select: {
+            id: true, legacy_profile_key: true, last_activity_at: true, reason: true,
+            historical_record: { select: { payload: true } },
+          },
+          orderBy: { id: "asc" },
+          take: pageSize + 1,
+        });
+        for (const { historical_record, ...item } of rows) {
+          if (companyAuthority.safeParse(historical_record.payload).success) items.push(item);
+          if (items.length > pageSize) return { items: items.slice(0, pageSize), next: items[pageSize - 1].id };
+        }
+        if (rows.length <= pageSize) break;
+        cursor = rows[rows.length - 1].id;
+      }
+      return { items, next: null };
+    }, { isolationLevel: "RepeatableRead" });
   }
 
   readSheet(tenantId: string, id: string) {
@@ -227,15 +239,22 @@ export class LegacyUserReactivationRepository {
         sheet.permissions.some((key) => !decisions.has(key))) throw conflict("legacy_user_permission_review_incomplete");
       const approved = sheet.permissions.filter((key) => decisions.get(key) === "approved");
       const approvedKeys = new Set<string>(approved);
-      const roles = sheet.rolePermissions.filter((role) => {
+      const matchedRoles = sheet.rolePermissions.filter((role) => {
         const suggested = LEGACY_ACCESS_ROLE_PERMISSIONS[role.key as LegacyAccessRole];
         return suggested.some((key) => approvedKeys.has(key));
       });
-      const roleGranted = new Set(roles.flatMap((role) => role.permissions));
-      const individualKeys = approved.filter((key) => !roleGranted.has(key));
-      if (roles.length === 0 || individualKeys.some((key) => ORG_ROLE_SOURCE_ONLY_PERMISSIONS.has(key))) {
+      const matchedRolePermissions = new Set(matchedRoles.flatMap((role) => role.permissions));
+      if (approved.length === 0 ||
+        approved.some((key) => !matchedRolePermissions.has(key) && ORG_ROLE_SOURCE_ONLY_PERMISSIONS.has(key))) {
         throw conflict("legacy_user_permission_review_ineligible");
       }
+      // O ERP exige um papel para a sessão. Na ficha CONS + PAGAR, Consulta sustenta
+      // a sessão e suas permissões rejeitadas são negadas individualmente abaixo.
+      const roles = matchedRoles.length > 0 ? matchedRoles :
+        sheet.rolePermissions.filter(({ key }) => key === "legacy_consultation");
+      if (roles.length === 0) throw conflict("legacy_user_permission_review_ineligible");
+      const roleGranted = matchedRoles.length > 0 ? matchedRolePermissions : new Set(roles.flatMap((role) => role.permissions));
+      const individualKeys = approved.filter((key) => !roleGranted.has(key));
       // Negações individuais prevalecem sobre categoria, complementos e telas derivadas.
       const deniedKeys = [...new Set([...sheet.permissions, ...roleGranted])].filter((key) => !approvedKeys.has(key));
       const grantKeys = [...individualKeys, ...deniedKeys];

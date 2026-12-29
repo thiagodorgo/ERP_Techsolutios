@@ -10,6 +10,7 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { LEGACY_ACCESS_ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/legacy-access.catalog.js";
 import { LEGACY_ARCHIVE_SOURCE_SYSTEM } from "../src/modules/legacy-archive/legacy-archive.types.js";
+import { LEGACY_PROFILE_CATEGORY_PERMISSIONS } from "../src/modules/legacy-import/legacy-permission-mapping.js";
 import { LegacyUserReactivationRepository } from "../src/modules/legacy-import/legacy-user-reactivation.repository.js";
 
 const databaseUrl = process.env.DATABASE_URL;
@@ -17,6 +18,7 @@ const postgres = { skip: databaseUrl ? false : "Executado no backend-postgres do
 const roleKey = "legacy_consultation";
 const approvedKey = LEGACY_ACCESS_ROLE_PERMISSIONS[roleKey][0];
 const payables = "financial_payables:read";
+const payablesCategory = LEGACY_PROFILE_CATEGORY_PERMISSIONS.PAGAR;
 const requiredPermissions = [
   "legacy_import:read", "legacy_import:read_holds", "legacy_import:hold_resolve", "legacy_import:read_reconciliation",
 ];
@@ -63,7 +65,7 @@ test("T-REAT-DB · aprovação HTTP, escopo nominal, rollback e convite após co
         data: { tenant_id, name: "Admin sintético", email: `${randomUUID()}@example.invalid` },
       });
       await tx.userRoleAssignment.create({ data: { tenant_id, user_id: admin.id, role_id: adminRole.id } });
-      for (const key of [...new Set([...LEGACY_ACCESS_ROLE_PERMISSIONS[roleKey], payables, ...requiredPermissions])]) {
+      for (const key of [...new Set([...LEGACY_ACCESS_ROLE_PERMISSIONS[roleKey], ...payablesCategory, ...requiredPermissions])]) {
         const permission = await tx.permission.upsert({ where: { key }, create: { key, description: key }, update: {} });
         const grantRoleId = requiredPermissions.includes(key) ? adminRole.id : key === approvedKey ? legacyRole.id : null;
         if (grantRoleId) {
@@ -89,14 +91,14 @@ test("T-REAT-DB · aprovação HTTP, escopo nominal, rollback e convite após co
 
   const org = await organization();
   const other = await organization();
-  async function createAccount(email = `${randomUUID()}@example.invalid`) {
+  async function createAccount(usAutoridade: string, email = `${randomUUID()}@example.invalid`) {
     return withTenantRls(client, org.tenantId, async (tx) => {
       const source_key = randomUUID();
       const historical = await tx.historicalRecord.create({
         data: {
           tenant_id: org.tenantId, source_key, source_system: LEGACY_ARCHIVE_SOURCE_SYSTEM, source_table: "usuarios",
-          record_class: "historical", period_state: "closed", payload_schema_version: "1",
-          payload: { us_nome: "Pessoa sintética", us_autoridade: "0", us_patio: "0", us_setor: "0" }, import_batch_id: org.batch.id,
+          record_class: "historical", period_state: "closed", payload_schema_version: "usuarios@1",
+          payload: { us_nome: "Pessoa sintética", us_autoridade: usAutoridade, us_patio: "0", us_setor: "0" }, import_batch_id: org.batch.id,
         },
       });
       return tx.legacyUserReconciliation.create({
@@ -105,15 +107,16 @@ test("T-REAT-DB · aprovação HTTP, escopo nominal, rollback e convite após co
           status: "blocked_historical", reason: "outside_activity_window", next_action: "request_reactivation_review",
           normalized_email: email, cutoff_at: new Date(), business_timezone: "UTC",
           organization_mapping_version: "org-v1", permission_mapping_version: "map-v1", legacy_profile_key: "12",
-          mapped_role_keys: [roleKey], mapped_permission_keys: [payables], withheld_capabilities: ["F10", "F11"],
+          mapped_role_keys: [roleKey], mapped_permission_keys: [...payablesCategory], withheld_capabilities: ["F10", "F11"],
           historical_record_id: historical.id, import_batch_id: org.batch.id,
         },
       });
     });
   }
-  const account = await createAccount();
-  const rollback = await createAccount();
-  const self = await createAccount(org.admin.email);
+  const account = await createAccount(" \t0\n");
+  const rollback = await createAccount(" \t");
+  const self = await createAccount("0", org.admin.email);
+  await createAccount(" 9 ");
   let failAudit = false;
   const testClient = new Proxy(client, {
     get(target, key, receiver) {
@@ -165,6 +168,12 @@ test("T-REAT-DB · aprovação HTTP, escopo nominal, rollback e convite após co
     });
     return { status: response.status, body: await response.json() };
   }
+  const listed = await call("user-reactivations");
+  assert.equal(listed.status, 200);
+  assert.deepEqual(listed.body.data.items.map(({ id }: { id: string }) => id),
+    [account.id, rollback.id, self.id].sort());
+  assert.equal(listed.body.data.next, null);
+
   const missing = await call(path(randomUUID()), otherToken);
   assert.equal(missing.status, 404);
   assert.deepEqual(await call(path(account.id), otherToken), missing);
@@ -188,7 +197,7 @@ test("T-REAT-DB · aprovação HTTP, escopo nominal, rollback e convite após co
   assert.equal(acceptedReport.body.data.state, "accepted");
   assert.deepEqual(acceptedReport.body.data.acceptance, receipt);
 
-  async function approvalFor(id: string) {
+  async function approvalFor(id: string, onlyPayables = false) {
     const response = await call(path(id));
     assert.equal(response.status, 200);
     const sheet = response.body.data;
@@ -196,11 +205,11 @@ test("T-REAT-DB · aprovação HTTP, escopo nominal, rollback e convite após co
     return {
       version: sheet.version, yardIds: [org.yards[0].id, org.yards[1].id], reason: "Revisão sintética",
       permissions: (sheet.permissions as string[]).map((key) => ({
-        key, decision: key === approvedKey || key === payables ? "approved" : "denied",
+        key, decision: key === payables || (!onlyPayables && key === approvedKey) ? "approved" : "denied",
       })),
     };
   }
-  const review = await approvalFor(account.id);
+  const review = await approvalFor(account.id, true);
   assert.deepEqual(await call(`${path(account.id)}/approve`, otherToken, review),
     await call(`${path(randomUUID())}/approve`, otherToken, review));
   assert.equal((await call(`${path(account.id)}/approve`, token, { ...review, yardIds: [other.yards[0].id] })).status, 409);
@@ -227,9 +236,9 @@ test("T-REAT-DB · aprovação HTTP, escopo nominal, rollback e convite após co
   assert.equal(approved.status, 200);
   assert.equal(approved.body.data.invitationStatus, "sent");
   const effective = await createPersistentAuthorizationResolver(client)({ tenantId: org.tenantId, userId: approved.body.data.userId });
-  assert.ok(effective.permissions.includes(approvedKey));
+  assert.deepEqual(effective.roles, [roleKey]);
   assert.ok(effective.permissions.includes(payables));
-  for (const key of LEGACY_ACCESS_ROLE_PERMISSIONS[roleKey].filter((permission) => permission !== approvedKey)) {
+  for (const key of [...LEGACY_ACCESS_ROLE_PERMISSIONS[roleKey], ...payablesCategory].filter((key) => key !== payables)) {
     assert.ok(!effective.permissions.includes(key), key);
   }
   const resend = { requestId: randomUUID() };
