@@ -5,6 +5,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after, before } from "node:test";
 
+import { RlsPrismaBranchRepository } from "../src/modules/branches/branch-prisma.repository.js";
+import { RlsPrismaYardRepository } from "../src/modules/yard/yard-prisma.repository.js";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { assertLegacyImportBranch } from "../src/modules/legacy-import/legacy-import-branch-binding.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
@@ -99,6 +101,27 @@ if (!url) {
     assert.match(issues[0]!.reason, /mais de uma empresa/);
   });
 
+  test("T-F2d-D7-db: editar PRF para DEFAULT preserva a filial nos dois reprocessos", async () => {
+    const { id: branchId } = await admin.branch.create({ data: { tenant_id: A, name: "Filial D7", code: "D7" } });
+    try {
+      assert.ok(role);
+      const registry = new RlsPrismaBranchRepository(role.client);
+      const batch = await newBatch();
+      const input = { sourceSystem: "legado-teste", importBatchId: batch.id, sourceOrganizationMap: { "2": branchId }, patioRows: [] };
+
+      await repository.projectTermTemplates(A, input);
+      assert.equal((await registry.findById(A, branchId))?.termTemplate, "PRF");
+      assert.equal((await registry.update({ tenantId: A, branchId, termTemplate: "DEFAULT" }))?.termTemplate, "DEFAULT");
+      const edited = await state();
+      for (const run of [1, 2]) {
+        await repository.projectTermTemplates(A, input);
+        assert.deepEqual(await state(), edited, `reprocesso ${run} após edição da filial`);
+      }
+    } finally {
+      await admin.branch.delete({ where: { id: branchId } });
+    }
+  });
+
   test("T-F2d-db-02: marca a filial da empresa 2 e o pátio sem filial; repetir o lote não muda nada", async (t) => {
     if (!historicalYardFixture) {
       t.diagnostic(await runHistoricalYardFixture(url, import.meta.url));
@@ -115,5 +138,15 @@ if (!url) {
     });
     await repository.projectTermTemplates(A, input);
     assert.deepEqual(await state(), first, "a segunda rodada não grava em nenhuma linha");
+
+    assert.ok(role);
+    const registry = new RlsPrismaYardRepository(role.client);
+    const yard = await admin.yard.findFirstOrThrow({ where: { tenant_id: A, name: "sem filial, empresa 2" } });
+    assert.equal((await registry.updateYard({ tenantId: A, yardId: yard.id, termTemplate: "DEFAULT" }))?.termTemplate, "DEFAULT");
+    const edited = await state();
+    for (const run of [1, 2]) {
+      await repository.projectTermTemplates(A, input);
+      assert.deepEqual(await state(), edited, `reprocesso ${run} após edição do pátio sem filial`);
+    }
   });
 }

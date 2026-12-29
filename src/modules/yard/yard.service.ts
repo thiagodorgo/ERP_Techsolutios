@@ -112,7 +112,7 @@ export class YardService {
       capacityHint: parseOptionalCapacityHint(body.capacity_hint ?? body.capacityHint) ?? undefined,
       timezone: parseTimezone(body.timezone),
       active: readOptionalBoolean(body.active) ?? true,
-      termTemplate: parseYardTermTemplate(body.term_template !== undefined ? body.term_template : body.termTemplate) ?? "DEFAULT",
+      termTemplate: parseYardTermTemplate(body.term_template !== undefined ? body.term_template : body.termTemplate),
       policeStationId: parseOptionalUuid(body.police_station_id ?? body.policeStationId, "policeStationId"),
       financialAccountId,
       accountLink: accountLinkOf(actor, body, financialAccountId),

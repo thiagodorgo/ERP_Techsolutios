@@ -105,7 +105,7 @@ export class BranchService {
       kind,
       status: parseOptionalStatus(body.status) ?? "active",
       letterheadGeometry: parseLetterheadGeometry(body.letterhead_geometry ?? body.letterheadGeometry) ?? "letterhead_70x70_120x70",
-      termTemplate: parseTermTemplate(body.term_template !== undefined ? body.term_template : body.termTemplate) ?? "DEFAULT",
+      termTemplate: parseTermTemplate(body.term_template !== undefined ? body.term_template : body.termTemplate),
       cnpj: company.cnpj ?? null,
       tradeName: company.tradeName ?? null,
       stateRegistration: company.stateRegistration ?? null,

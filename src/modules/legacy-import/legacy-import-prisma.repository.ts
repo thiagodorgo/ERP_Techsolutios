@@ -2164,7 +2164,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
 
       if (plan.prfBranchId) {
         await tx.branch.updateMany({
-          where: { tenant_id: tenantId, id: plan.prfBranchId, term_template: "DEFAULT" },
+          where: { tenant_id: tenantId, id: plan.prfBranchId, term_template: "DEFAULT", term_template_user_selected: false },
           data: { term_template: LEGACY_PRF_TERM_TEMPLATE },
         });
       }
@@ -2188,6 +2188,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           AND "id" IN (${Prisma.join(mappings.map(({ target_id }) => Prisma.sql`${target_id}::uuid`))})
           AND "branch_id" IS NULL
           AND "term_template" = 'DEFAULT'
+          AND "term_template_user_selected" IS FALSE
       `;
     });
   }
