@@ -1147,9 +1147,11 @@ export function App() {
             <Route
               path="/operations/checklists/:checklistId/run"
               element={
-                <PermissionGuard permissions={["checklist_runs:create", "checklist_runs:execute_collection_exception"]}>
-                  <ChecklistRuntimePage />
-                </PermissionGuard>
+                <GovernedMenuRouteGuard path="/operations/checklists/:checklistId/run">
+                  <PermissionGuard permissions={["checklist_runs:create", "checklist_runs:execute_collection_exception"]}>
+                    <ChecklistRuntimePage />
+                  </PermissionGuard>
+                </GovernedMenuRouteGuard>
               }
             />
             {/* "Abrir" uma vistoria da lista: a mesma execução, carregada em vez de criada. */}
