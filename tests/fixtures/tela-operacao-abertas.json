@@ -220,6 +220,9 @@
   },
   "abremPerfisSomados": [
     "GET /api/v1/field-locations/history",
+    "GET /api/v1/fiscal/documents",
+    "GET /api/v1/fiscal/documents/:id/print",
+    "GET /api/v1/fiscal/documents/daily-summary",
     "GET /api/v1/fiscal/documents/report",
     "GET /api/v1/impound-processes/entry-charge-preview",
     "GET /api/v1/impound-processes/entry-charge-suggestion",

@@ -347,6 +347,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/auction-pickups/export": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/auction-pickups/exports/:exportJobId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/audit-events": {
   "classe": "LEITURA",
   "n": 1
@@ -728,6 +736,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/fiscal/documents/:id/print": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/fiscal/documents/daily-summary": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1628,6 +1640,14 @@
   "n": 1
  },
  "ROTA GET /api/v1/platform/tenants/:tenantId/modules": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/platform/tenants/:tenantId/payout-share-rate": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/platform/tenants/:tenantId/payout-share-rate/versions": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -3612,6 +3632,18 @@
   "n": 1
  },
  "ROTA POST /api/v1/platform/tenants/:tenantId/admin-user/:userId/invite": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/platform/tenants/:tenantId/payout-share-rate/versions": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/platform/tenants/:tenantId/payout-share-rate/versions/:rateId/activate": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/platform/tenants/:tenantId/payout-share-rate/versions/:rateId/contract-approval": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

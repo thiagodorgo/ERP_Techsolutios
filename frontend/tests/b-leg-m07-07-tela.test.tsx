@@ -284,9 +284,10 @@ test("T-V3b: a sidebar de produção põe Documentos fiscais em Gestão e usa a 
     assert.ok(buildSidebarNav([role], hidden).every((group) => group.items.every((item) => item.path !== path)));
   }
   assert.ok(computeHiddenNavPaths(visible, [path], []).has(path));
+  const effective = [...READ, "screen:finance.fiscalDocuments"];
   const destinations = (items: typeof visible) => buildCommandDestinations(
-    ["Financeiro"], (permission) => READ.includes(permission),
-    { permissions: READ, menu: { items, governedPaths: [path], enabledModules: ["finance"] } },
+    ["Financeiro"], (permission) => effective.includes(permission),
+    { permissions: effective, menu: { items, governedPaths: [path], enabledModules: ["finance"] } },
   );
   assert.ok(destinations(visible).some((item) => item.path === path));
   assert.ok(destinations([]).every((item) => item.path !== path));
