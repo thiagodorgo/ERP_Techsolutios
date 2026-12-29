@@ -132,6 +132,26 @@
     "timezone": "Fuso horário"
   },
   "cadastros": {
+    "payoutYardTaxProfileDraft": {
+      "classe": "CADASTRO",
+      "exige": [
+        "scope",
+        "tax_code",
+        "rate_percent",
+        "regime",
+        "source"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/payouts/payout.service.ts",
+        "funcao": "prepareTaxProfileDraft"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/payouts/yards/:yardId/tax-profile"
+      ],
+      "falta": null
+    },
     "platformPayoutShareRate": {
       "classe": "CADASTRO",
       "exige": [
@@ -1400,6 +1420,103 @@
     }
   },
   "internos": {
+    "legacyCutoverEvent": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/legacy-import/rollback-prisma.repository.ts",
+        "funcao": "appendRollbackEvent"
+      },
+      "rotas": [],
+      "motivo": "Registra cada ato de reversão na trilha do lote legado existente."
+    },
+    "legacyCutoverState": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/legacy-import/cutover-state-prisma.repository.ts",
+        "funcao": "transition"
+      },
+      "rotas": [],
+      "motivo": "Grava o estado operacional e as evidências do lote existente durante a virada da organização."
+    },
+    "legacy_cutover_admissions": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/legacy-import/cutover-admission-prisma.ts",
+        "funcao": "insert"
+      },
+      "rotas": [],
+      "motivo": "Grava a admissão de trabalho durante a política de virada para permitir a drenagem de escritas."
+    },
+    "branch_receita_lookups": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/branches/branch-receita.ts",
+        "funcao": "lookupReceita"
+      },
+      "rotas": [
+        "POST /api/v1/branches/receita-lookup"
+      ],
+      "motivo": "Reserva e registra o resultado da consulta externa de CNPJ pedida por uma sessão autorizada."
+    },
+    "branch_receita_monthly_usage": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/branches/branch-receita.ts",
+        "funcao": "lookupReceita"
+      },
+      "rotas": [],
+      "motivo": "Contabiliza as consultas ao provedor no mês da reserva e mantém o limite mensal."
+    },
+    "legacySaleRegularization": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/impound/legacy-sale-regularization.service.ts",
+        "funcao": "request"
+      },
+      "rotas": [
+        "POST /api/v1/impound-processes/:processId/legacy-sale-regularization/request",
+        "POST /api/v1/impound-processes/:processId/legacy-sale-regularization/approve"
+      ],
+      "motivo": "Registra pedido e aprovação de atos distintos na trilha de um processo com venda importada."
+    },
+    "legacyBilledPeriodBatch": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/release/release.routes.ts",
+        "funcao": "createReleaseRouter"
+      },
+      "rotas": [
+        "POST /api/v1/impound-processes/legacy-billed-periods/batch"
+      ],
+      "motivo": "Confere em lote períodos já cobrados do sistema legado, com alcance e evidência conferidos por item."
+    },
+    "collectionJustification": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/checklists/checklist.service.ts",
+        "funcao": "recordCollectionJustification"
+      },
+      "rotas": [
+        "POST /api/v1/mobile/checklist-runs/:runId/collection-justification"
+      ],
+      "motivo": "Grava a justificativa de execução pela web em uma vistoria já existente e dentro do alcance do gestor."
+    },
     "fleetPayableReviewConfirmation": {
       "classe": "INTERNO",
       "door": "internal",
