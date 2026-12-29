@@ -308,3 +308,17 @@ test("T-F4A-09 o despacho usa a mesma conexão gravada para cliente e cobrança"
   assert.equal(repo.get(missing.id)?.status, "FAILED");
   assert.equal(currentDefault.ensureCalls.length + currentDefault.createCalls.length, 0);
 });
+
+test("T-M05-11-FILA-MARGEM recusa snapshot existente com destino externo antes do provedor", async () => {
+  const now = new Date("2030-01-01T00:00:00Z");
+  const repo = new InMemoryPatioChargeRepository();
+  const provider = new RecordingProvider();
+  const row = repo.add({ ...context(), hasExternalPlatformMargin: true }, now);
+
+  const result = await runPatioChargeDispatch({ repo, ports: { stripe: provider }, now: () => now });
+
+  assert.equal(result.outcomes.failed, 1);
+  assert.equal(repo.get(row.id)?.lastErrorCode, "platform_margin_external_destination");
+  assert.deepEqual(provider.ensureCalls, []);
+  assert.deepEqual(provider.createCalls, []);
+});

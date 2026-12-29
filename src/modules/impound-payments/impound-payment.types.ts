@@ -1,5 +1,6 @@
 import type { ChargeLookup } from "../subscription-billing/providers/payment/payment-provider.port.js";
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
+import type { ReservePayoutPlanInput } from "../payouts/payout-allocation.repository.js";
 import type { CreateLedgerInput, ImpoundPaymentLedgerSnapshot } from "./impound-payment-ledger.service.js";
 
 // B-PATIO-REC-01 (plano v3 §4, emenda 1 §3.1/§6.2.2/§8.2.5) — domínio da intenção de pagamento on-line da taxa de pátio.
@@ -221,8 +222,10 @@ export type ImpoundLedgerInputsRequest = {
 
 export type ImpoundLedgerInputs = Omit<CreateLedgerInput, "tenantId" | "intentId" | "operation" | "createdBy">;
 
+export type ImpoundPayoutReservation = Pick<ReservePayoutPlanInput, "yardActive" | "rule" | "plan">;
+
 export type ImpoundLedgerInputsResolution =
-  | { readonly ok: true; readonly value: ImpoundLedgerInputs }
+  | { readonly ok: true; readonly value: ImpoundLedgerInputs; readonly payout?: ImpoundPayoutReservation }
   | { readonly ok: false; readonly reason: string };
 
 export interface ImpoundLedgerInputsPort {

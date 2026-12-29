@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leg-m05-02-allocation-db.test.ts",
+  "destination": "postgres",
+  "reason": "Prova o gravador real da reserva e os predicados do livro de repasses no PostgreSQL."
+}

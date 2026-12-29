@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { env } from "../../config/env.js";
 import { assertRowsBelongToTenant } from "../../database/rls.js";
@@ -18,6 +18,7 @@ import { getMemoryProcessPartyRoleRepositoryForTests } from "../parties/process-
 import { getMemoryReleaseRepositoryForTests } from "../release/release.service.js";
 import type { TariffResolver } from "../tariffs/tariff-resolution.js";
 import { SplitAmountMismatchError, SplitDestinationInvalidError } from "../subscription-billing/providers/payment/payment-errors.js";
+import { calculatePlatformMarginCents } from "../subscription-billing/providers/payment/split-payment-provider.port.js";
 import { ProviderTariffError } from "../subscription-billing/providers/provider-tariff.service.js";
 import { YardPaymentConnectionPort } from "../provider-connections/yard-payment-connection.port.js";
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
@@ -35,8 +36,10 @@ import {
   LIVE_LINK_STATUSES,
   PAYMENT_METHODS,
   type ImpoundPaymentActorContext,
+  type ImpoundLedgerInputs,
   type ImpoundLedgerInputsPort,
   type ImpoundPaymentIntent,
+  type ImpoundPayoutReservation,
   type IntentAccount,
   type OnlinePaymentChannelGate,
   type PaymentConnectionPort,
@@ -93,6 +96,7 @@ export const LEDGER_REFUSAL_REASONS = [
   "ledger_amount_mismatch",
   "recipient_resolution_failed",
   "platform_margin_invalid",
+  "platform_margin_external_destination",
   "split_amount_mismatch",
   "split_destination_invalid",
 ] as const;
@@ -106,36 +110,25 @@ export type ImpoundProcessScopePort = {
 
 type ResolveReissueCancellation = (intent: ImpoundPaymentIntent) => Promise<ImpoundExpiryPort | undefined>;
 
-// Reserva tempo para gravar dentro da transação interativa depois da confirmação do provedor.
 const REISSUE_CONFIRMATION_TIMEOUT_MS = 2_000;
 
-async function checkReissueCancellation(
-  resolvePort: ResolveReissueCancellation,
-  intent: ImpoundPaymentIntent,
-  id: string,
-  mode: "preflight" | "expire",
-): Promise<boolean> {
+async function withinReissueDeadline<T>(operation: (signal: AbortSignal) => Promise<T>): Promise<T | undefined> {
   const signal = AbortSignal.timeout(REISSUE_CONFIRMATION_TIMEOUT_MS);
-  const deadline = new Promise<boolean>(resolve => {
-    signal.addEventListener("abort", () => resolve(false), { once: true });
+  const deadline = new Promise<undefined>(resolve => {
+    signal.addEventListener("abort", () => resolve(undefined), { once: true });
   });
-  const confirm = async () => {
-    const port = await resolvePort(intent);
-    signal.throwIfAborted();
-    if (!port) return false;
-    const before = await port.getCharge(id);
-    signal.throwIfAborted();
-    if (hasChargePaymentActivity(before)) return false;
-    if (before.status === "cancelled") return true;
-    if (intent.status === "cancelled" || (before.status !== "pending" && before.status !== "overdue")) return false;
-    if (mode === "preflight") return true;
-    const result = await port.cancelCharge(id);
-    signal.throwIfAborted();
-    if (result.chargeId !== id || result.status !== "cancelled") return false;
-    const after = await port.getCharge(id);
-    return after.status === "cancelled" && !hasChargePaymentActivity(after);
-  };
-  return Promise.race([deadline, confirm().catch(() => false)]);
+  return Promise.race([deadline, operation(signal).catch(() => undefined)]);
+}
+
+type PreparedReissue = {
+  readonly prior: ImpoundPaymentIntent;
+  readonly port: ImpoundExpiryPort;
+  readonly checkoutId: string;
+  readonly alreadyCancelled: boolean;
+};
+
+function cancellationUnconfirmed() {
+  return new ImpoundPaymentError(409, "ONLINE_PAYMENT_CONFLICT", "cancellation_unconfirmed", "Cancellation was not confirmed.");
 }
 
 export class ImpoundPaymentService {
@@ -149,7 +142,7 @@ export class ImpoundPaymentService {
     private readonly scopeReader?: UserAccessScopeReader,
     private readonly processes?: ImpoundProcessScopePort,
     // B-LEG-M03-05 (05b-1-R2) — as entradas do livro. Ausente = nenhum retrato montado (`ledgers: []`): o caminho durável
-    // recusa como hoje (`channel_disabled`) e a memória guarda a linha como hoje. A composição Prisma liga a que RECUSA.
+    // recusa como hoje, e a memória guarda a linha como hoje.
     private readonly ledgerInputs?: ImpoundLedgerInputsPort,
     private readonly settlementUnit?: SettlementUnitRunner,
     private readonly requeryPayment?: ImpoundPaymentRequery,
@@ -207,10 +200,11 @@ export class ImpoundPaymentService {
       if (!account || !account.isActive || account.status !== "active" || account.currency !== "BRL") {
         throw ledgerUnavailable("ledger_yard_unset");
       }
-      const [ledger] = await this.buildLedgers([method], {
+      const snapshot = await this.buildLedger(scope.ledgerInputs, method, {
         tenantId, processId, yardId: state.yardId, serviceDueCents: due.dueCents, intentId: randomUUID(), at: this.clock(),
       });
-      if (!ledger) throw ledgerUnavailable("ledger_inputs_unset");
+      if (!snapshot) throw ledgerUnavailable("ledger_inputs_unset");
+      const { ledger } = snapshot;
       return {
         yardAmountCents: ledger.serviceDueCents,
         platformFeeCents: ledger.platformMarginCents,
@@ -290,8 +284,9 @@ export class ImpoundPaymentService {
       throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", "payment_methods_insufficient", "Debit is not available for Stripe online payments.");
     }
     const now = this.clock();
-    const pendingCancellation = Symbol("pending cancellation");
-    const attempt = (prepareCancellation: boolean) => this.repository.withProcessLock<ImpoundPaymentIntent | typeof pendingCancellation>(tenantId, normalizedId, async (scope) => {
+    const write = (confirmed?: PreparedReissue) => this.repository.withProcessLock<
+      ImpoundPaymentIntent | PreparedReissue
+    >(tenantId, normalizedId, async (scope) => {
       // (c0) idempotência (tenant, ator, client_action_id) — fluxo 017. A MESMA chave no MESMO processo devolve a
       // intenção original (replay, sem nova fila/referência); a mesma chave em OUTRO processo é recusada (409). A
       // UNIQUE parcial `impound_payment_intents_actor_action_client_key` é o backstop sob corrida cross-process.
@@ -371,72 +366,117 @@ export class ImpoundPaymentService {
         : { actorId: internal!.actorId, clientActionId: internalInput?.clientActionId };
       // A recusa financeira antecede a primeira escrita. Pedidos internos com vários meios mantêm a fila sem livro.
       const id = randomUUID();
-      const ledgerMethods = input.methods.length === 1 ? input.methods : [];
-      const ledgers = await this.buildLedgers(ledgerMethods, {
+      const snapshot = await this.buildLedger(scope.ledgerInputs, input.methods.length === 1 ? input.methods[0] : undefined, {
         tenantId, processId: normalizedId, yardId: state.yardId, serviceDueCents: due.dueCents,
         intentId: id, actorId: internal?.actorId, at: now,
       });
-      if (publicAction && ledgers.length === 0) throw ledgerUnavailable("ledger_inputs_unset");
-      if (reissue) {
-        const prior = siblings.find(intent => intent.id === previousId);
-        const expiry = scope.expiry;
-        const conflict = new ImpoundPaymentError(409, "ONLINE_PAYMENT_CONFLICT", "cancellation_unconfirmed", "Cancellation was not confirmed.");
-        const resuming = prior?.cancelReason === "cancel" &&
-          (prior.status === "cancel_requested" || (prior.status === "cancelled" && siblings.at(-1)?.id === prior.id));
-        if (!prior || !(prior.status === "pending" || resuming) || prior.paidCents !== 0 || prior.heldCents !== 0 ||
-            prior.refundedCents !== 0 || !prior.externalChargeId?.startsWith("cs_") || prior.provider !== "stripe" || resolution.provider !== "stripe" ||
-            prior.account.scope !== "organization" || prior.account.connectionId !== intentAccount.connectionId ||
-            !expiry || live.some(intent => intent.id !== prior.id) || !this.resolveCancellation) throw conflict;
-        // Valida o livro antes de solicitar a expiração. Na retomada, recalcula o devido sob a mesma trava.
-        if (prior.status === "pending") {
-          if (!prepareCancellation ||
-              !(await checkReissueCancellation(this.resolveCancellation, prior, prior.externalChargeId, "preflight"))) throw conflict;
-          // A expiração no Stripe é definitiva. Registre o pedido em sua própria transação para que
-          // uma queda de rede ou rollback da fila deixe trabalho retomável pelo job de expiração.
-          await expiry.requestCancellation({ ...prior, cancelReason: "cancel" }, now);
-          return pendingCancellation;
+      if ((publicAction && !snapshot) || (reissue && !snapshot?.payout)) throw ledgerUnavailable("ledger_inputs_unset");
+
+      const insertReplacement = async () => {
+        const intent = await scope.insertIntent({
+          id,
+          tenantId,
+          processId: normalizedId,
+          amountCents: due.dueCents,
+          currency: due.currency,
+          methods: input.methods,
+          payerName: input.payerName,
+          payerDocument: input.payerDocument,
+          provider: resolution.provider,
+          providerSource: resolution.source,
+          account: intentAccount,
+          expiresAt: new Date(now.getTime() + ONLINE_PAYMENT_TTL_MS),
+          ...actor,
+          occurredAt: now,
+        });
+        await scope.insertRef({
+          intentId: intent.id,
+          tenantId,
+          provider: resolution.provider,
+          providerSource: resolution.source,
+          account: intentAccount,
+          watch: "open",
+          nextCheckAt: new Date(now.getTime() + OPEN_WATCH_INTERVAL_MS),
+        });
+        await scope.enqueue({
+          kind: "patio_charge_create", tenantId, intentId: intent.id, reference: `patio:${intent.id}`,
+          ledgers: snapshot ? [snapshot.ledger] : [],
+        }, snapshot?.payout);
+        return intent;
+      };
+      if (!reissue) return insertReplacement();
+
+      const prior = siblings.find(intent => intent.id === previousId);
+      const expiry = scope.expiry;
+      const resolveCancellation = this.resolveCancellation;
+      const releaseReservation = scope.releasePayoutReservation;
+      const checkConstraints = scope.checkReissueConstraints;
+      const validateReissue = scope.validateReissue;
+      const resuming = prior?.cancelReason === "cancel" &&
+        (prior.status === "cancel_requested" || (prior.status === "cancelled" && siblings.at(-1)?.id === prior.id));
+      if (!prior || !(prior.status === "pending" || resuming) || prior.paidCents !== 0 || prior.heldCents !== 0 ||
+          prior.refundedCents !== 0 || !prior.externalChargeId?.startsWith("cs_") || prior.provider !== "stripe" ||
+          resolution.provider !== "stripe" || prior.account.scope !== "organization" ||
+          prior.account.connectionId !== intentAccount.connectionId || !expiry || !releaseReservation ||
+          !checkConstraints || !validateReissue || live.some(intent => intent.id !== prior.id) || !resolveCancellation) {
+        throw cancellationUnconfirmed();
+      }
+      const checkoutId = prior.externalChargeId;
+      const requestCancellation = () => expiry.requestCancellation({ ...prior, cancelReason: "cancel" }, now, internal!.actorId);
+      const replace = async () => {
+        if (prior.status !== "cancelled") {
+          const requested = prior.status === "pending" ? await requestCancellation() : prior;
+          if (!await expiry.confirmCancellation(requested, now)) throw cancellationUnconfirmed();
         }
-        if (!(await checkReissueCancellation(this.resolveCancellation, prior, prior.externalChargeId, "expire"))) throw conflict;
-        if (prior.status === "cancel_requested") {
-          await expiry.confirmCancellation(prior, now);
-          if ((await expiry.findIntent(prior.id))?.status !== "cancelled") throw conflict;
+        await releaseReservation(prior.id, internal!.actorId, now);
+        const intent = await insertReplacement();
+        await checkConstraints();
+        return intent;
+      };
+
+      if (confirmed) {
+        // Releia o devido, o dinheiro e as irmãs sob a trava depois de confirmar o Stripe.
+        if (prior.id !== confirmed.prior.id || checkoutId !== confirmed.checkoutId || prior.status === "pending") {
+          throw cancellationUnconfirmed();
         }
+        return replace();
       }
 
-      const intent = await scope.insertIntent({
-        id,
-        tenantId,
-        processId: normalizedId,
-        amountCents: due.dueCents,
-        currency: due.currency,
-        methods: input.methods,
-        payerName: input.payerName,
-        payerDocument: input.payerDocument,
-        provider: resolution.provider,
-        providerSource: resolution.source,
-        account: intentAccount,
-        expiresAt: new Date(now.getTime() + ONLINE_PAYMENT_TTL_MS),
-        ...actor,
-        occurredAt: now,
+      await validateReissue(async () => { await replace(); });
+      const prepared = await withinReissueDeadline(async signal => {
+        const port = await resolveCancellation(prior);
+        signal.throwIfAborted();
+        if (!port) return undefined;
+        const before = await port.getCharge(checkoutId);
+        if (hasChargePaymentActivity(before)) return undefined;
+        if (before.status === "cancelled") return { prior, checkoutId, port, alreadyCancelled: true };
+        if (prior.status === "cancelled" || (before.status !== "pending" && before.status !== "overdue")) return undefined;
+        return { prior, checkoutId, port, alreadyCancelled: false };
       });
-      await scope.insertRef({
-        intentId: intent.id,
-        tenantId,
-        provider: resolution.provider,
-        providerSource: resolution.source,
-        account: intentAccount,
-        watch: "open",
-        nextCheckAt: new Date(now.getTime() + OPEN_WATCH_INTERVAL_MS),
-      });
-      await scope.enqueue({ kind: "patio_charge_create", tenantId, intentId: intent.id, reference: `patio:${intent.id}`, ledgers });
-      return intent;
+      if (!prepared) throw cancellationUnconfirmed();
+      // A confirmação pode se perder depois que o Stripe recebe o POST. Grave o pedido
+      // antes de enviá-lo, deixando a intenção anterior fora de circulação e a nova sem fila.
+      if (prior.status === "pending") await requestCancellation();
+      return prepared;
     });
-    const first = await attempt(true);
-    const created = first === pendingCancellation ? await attempt(false) : first;
-    if (!created) throw notFound();
-    if (created === pendingCancellation) {
-      throw new ImpoundPaymentError(409, "ONLINE_PAYMENT_CONFLICT", "cancellation_unconfirmed", "Cancellation was not confirmed.");
+
+    const prepared = await write();
+    if (!prepared) throw notFound();
+    if (!("port" in prepared)) return prepared;
+    if (!prepared.alreadyCancelled) {
+      const { port, checkoutId } = prepared;
+      const confirmed = await withinReissueDeadline(async signal => {
+        const result = await port.cancelCharge(checkoutId);
+        signal.throwIfAborted();
+        if (result.chargeId !== checkoutId || result.status !== "cancelled") return false;
+        const after = await port.getCharge(checkoutId);
+        return after.status === "cancelled" && !hasChargePaymentActivity(after);
+      });
+      if (!confirmed) throw cancellationUnconfirmed();
     }
+    const created = await write(prepared);
+    if (!created) throw notFound();
+    if ("port" in created) throw cancellationUnconfirmed();
     return created;
   }
 
@@ -592,11 +632,10 @@ export class ImpoundPaymentService {
     return intents;
   }
 
-  // B-LEG-M03-05 (05b-1-R2, R2.4 item 2) — um retrato por meio de `ledgerMethods`, dentro da trava e do `tx` da intenção.
-  // As entradas vêm da porta; organização, intenção, operação, autor, pátio e devido vêm do SERVIDOR e vencem o que a porta
-  // devolver (a conta do livro confere `YARD + MANAGER = devido`). Toda recusa vira 422 com o `reason` da lista fechada.
-  private async buildLedgers(
-    methods: readonly PaymentMethod[],
+  // A porta resolve os valores dentro da trava, antes das escritas da intenção.
+  private async buildLedger(
+    scopedInputs: ImpoundLedgerInputsPort | undefined,
+    method: PaymentMethod | undefined,
     context: {
       readonly tenantId: string;
       readonly processId: string;
@@ -606,42 +645,29 @@ export class ImpoundPaymentService {
       readonly actorId?: string;
       readonly at: Date;
     },
-  ): Promise<readonly ImpoundPaymentLedgerSnapshot[]> {
-    if (methods.length === 0 || !this.ledgerInputs) return [];
-    const yardId = context.yardId;
-    if (!yardId) {
-      throw ledgerUnavailable("ledger_yard_unset");
-    }
-    const ledgers: ImpoundPaymentLedgerSnapshot[] = [];
-    for (const method of methods) {
-      const resolution = await this.ledgerInputs.resolve({
-        tenantId: context.tenantId,
-        yardId,
-        processId: context.processId,
-        serviceDueCents: context.serviceDueCents,
-        method,
-        at: context.at,
+  ) {
+    const ledgerInputs = scopedInputs ?? this.ledgerInputs;
+    if (!method || !ledgerInputs) return undefined;
+    const { yardId, serviceDueCents } = context;
+    if (!yardId) throw ledgerUnavailable("ledger_yard_unset");
+
+    const resolution = await ledgerInputs.resolve({ ...context, yardId, method });
+    if (!resolution.ok) throw ledgerUnavailable(resolution.reason);
+
+    const value = {
+      ...resolution.value, yardId, serviceDueCents,
+      chargeBusinessAt: resolution.payout ? context.at : resolution.value.chargeBusinessAt,
+    };
+    try {
+      if (resolution.payout) assertPayoutMatchesLedger(resolution.payout.plan, value);
+      const ledger: ImpoundPaymentLedgerSnapshot = buildLedgerSnapshot({
+        ...value, tenantId: context.tenantId, intentId: context.intentId,
+        operation: `charge:${method}`, createdBy: context.actorId ?? null,
       });
-      if (!resolution.ok) {
-        throw ledgerUnavailable(resolution.reason);
-      }
-      try {
-        ledgers.push(
-          buildLedgerSnapshot({
-            ...resolution.value,
-            tenantId: context.tenantId,
-            yardId,
-            intentId: context.intentId,
-            operation: `charge:${method}`,
-            serviceDueCents: context.serviceDueCents,
-            createdBy: context.actorId ?? null,
-          }),
-        );
-      } catch (error) {
-        throw ledgerBuildError(error);
-      }
+      return { ledger, payout: resolution.payout };
+    } catch (error) {
+      throw ledgerBuildError(error);
     }
-    return ledgers;
   }
 
   // E3-b — o leitor é conferido ANTES de delegar: sem ele, nem o portão de processo nem o repositório são chamados.
@@ -665,6 +691,26 @@ export class ImpoundPaymentService {
       }
       throw error;
     }
+  }
+}
+
+function assertPayoutMatchesLedger(plan: ImpoundPayoutReservation["plan"], ledger: ImpoundLedgerInputs): void {
+  const { serviceDueCents, yardAmountCents, managerAmountCents, platformMarginPercentage } = ledger;
+  if (![serviceDueCents, yardAmountCents, managerAmountCents].every(cents => Number.isSafeInteger(cents) && cents >= 0)) {
+    throw ledgerUnavailable("ledger_amount_mismatch");
+  }
+
+  const due = BigInt(serviceDueCents);
+  const margin = BigInt(calculatePlatformMarginCents(serviceDueCents, platformMarginPercentage));
+  const sumParts = (kind: (typeof plan.allocations)[number]["kind"]) =>
+    plan.allocations.reduce((sum, part) => part.kind === kind ? sum + part.amountCents : sum, 0n);
+  const held = plan.holds.reduce((sum, hold) => sum + hold.amountCents, 0n);
+  const yard = BigInt(yardAmountCents);
+  const manager = BigInt(managerAmountCents);
+  if (yard + manager !== due || plan.serviceDueCents !== due || plan.gatewayFeeCents !== 0n ||
+      plan.grossCents !== due + margin || plan.platformMarginCents !== margin || sumParts("PLATFORM_MARGIN") !== margin ||
+      sumParts("RESIDUAL") !== manager || sumParts("RULE") + held !== yard) {
+    throw ledgerUnavailable("ledger_amount_mismatch");
   }
 }
 
@@ -700,6 +746,7 @@ export type ImpoundPaymentPorts = {
   readonly gate?: OnlinePaymentChannelGate;
   readonly clock?: () => Date;
   readonly ledgerInputs?: ImpoundLedgerInputsPort;
+  readonly ledgerInputsInTransaction?: (tx: Prisma.TransactionClient) => ImpoundLedgerInputsPort;
   readonly requery?: ImpoundPaymentRequery;
   readonly resolveCancellation?: ResolveReissueCancellation;
 };
@@ -758,7 +805,7 @@ export function resetImpoundPaymentRuntimeForTests(): void {
   defaultServicePromise = undefined;
 }
 
-// Sem o REC-04 e o REC-02a, as portas são as de PADRÃO FAIL-CLOSED: nenhuma cobrança nasce em produção.
+// A ativação do canal e a conexão seguem o portão de produção do REC-02a/REC-04.
 export async function createDefaultImpoundPaymentService(): Promise<ImpoundPaymentService> {
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
     return createMemoryImpoundPaymentService();
@@ -768,8 +815,16 @@ export async function createDefaultImpoundPaymentService(): Promise<ImpoundPayme
 }
 
 async function createPrismaImpoundPaymentService(): Promise<ImpoundPaymentService> {
-  const { prisma } = await import("../../database/prisma.js");
+  const [{ prisma }, { createPrismaImpoundLedgerInputs }] = await Promise.all([
+    import("../../database/prisma.js"),
+    import("./impound-payment-ledger-inputs.prisma.js"),
+  ]);
   return buildPrismaImpoundPaymentService(prisma, {
+    ledgerInputsInTransaction: createPrismaImpoundLedgerInputs,
+    async resolveCancellation(intent) {
+      const { resolvePatioReissueCancellation } = await import("../subscription-billing/outbox/channel.runtime.js");
+      return resolvePatioReissueCancellation(intent);
+    },
     async requery(intent, revalidateScope) {
       const { createRuntimePatioRequery } = await import("../subscription-billing/outbox/channel.runtime.js");
       return createRuntimePatioRequery(prisma, intent, revalidateScope);
@@ -792,10 +847,9 @@ export async function buildPrismaImpoundPaymentService(client: PrismaClient, por
   ]);
   const scopeReader: UserAccessScopeReader | undefined = new RlsUserAccessScopeRepository(client); // segrecorte:F01 wire
   const processes = scopeReader ? new ImpoundService(new RlsPrismaImpoundRepository(client), undefined, scopeReader) : undefined;
-  // B-LEG-M03-05 (05b-1-R2, R2.4 item 7) — sem porta de entradas injetada, a que RECUSA: nenhuma cobrança de um meio nasce
-  // em produção até a fatia que liga a regra de repasse, a tarifa e a margem do M05-01 F2.
+  // A montagem explícita sem resolvedor de entradas recusa a criação sem retrato.
   return new ImpoundPaymentService(
-    new RlsPrismaImpoundPaymentRepository(client),
+    new RlsPrismaImpoundPaymentRepository(client, ports.ledgerInputsInTransaction),
     ports.connections ?? new YardPaymentConnectionPort(client),
     ports.gate,
     ports.clock,

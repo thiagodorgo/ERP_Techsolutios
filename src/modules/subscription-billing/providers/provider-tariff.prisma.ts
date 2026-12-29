@@ -8,7 +8,7 @@ import type {
 } from "./provider-tariff.repository.js";
 
 export class PrismaProviderTariffRepository implements ProviderTariffRepository {
-  constructor(private readonly prisma: PrismaClient) {}
+  constructor(private readonly prisma: Pick<PrismaClient, "billingProviderTariff">) {}
 
   async list(provider: string): Promise<readonly ProviderTariff[]> {
     const rows = await this.prisma.billingProviderTariff.findMany({ where: { provider }, orderBy: [{ effective_from: "desc" }, { id: "asc" }] });

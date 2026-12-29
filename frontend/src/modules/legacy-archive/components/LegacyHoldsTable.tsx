@@ -77,7 +77,7 @@ export function LegacyHoldsTable({
   readonly issues: readonly LegacyImportIssue[];
   readonly expandedId: string | null;
   readonly onToggle: (issue: LegacyImportIssue) => void;
-  readonly canResolve: boolean;
+  readonly canResolve: (issue: LegacyImportIssue) => boolean;
   readonly onDecide: (issue: LegacyImportIssue, decision: LegacyHoldDecision) => void;
   /** F5 — o vínculo ao arquivo pelo ID opaco; `canOpenArchive` é o predicado de leitura da página (rota do servidor). */
   readonly onOpenArchive?: (issue: LegacyImportIssue) => void;
@@ -114,7 +114,7 @@ export function LegacyHoldsTable({
       onRowClick={onToggle}
       expandedKey={expandedId}
       renderDetail={(issue) => (
-        <LegacyHoldDetail issue={issue} canResolve={canResolve} onDecide={onDecide} onOpenArchive={onOpenArchive} canOpenArchive={canOpenArchive} />
+        <LegacyHoldDetail issue={issue} canResolve={canResolve(issue)} onDecide={onDecide} onOpenArchive={onOpenArchive} canOpenArchive={canOpenArchive} />
       )}
       cellTitle={(issue, columnKey) => (columnKey === "issueCode" ? (issue.sourceTable === "veiculos" ? legacyHoldReasonLabel(issue.reason) : issue.reason) : undefined)}
     />

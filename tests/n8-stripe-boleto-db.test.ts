@@ -95,7 +95,7 @@ test("T-11-db boleto passa no CHECK, preserva os artefatos no markDone e fica fo
   const snapshot = buildLedgerSnapshot({
     tenantId: tenant.id, yardId: yard!.id, intentId, operation: "charge:boleto",
     serviceDueCents: 10_000, platformMarginPercentage: "0", yardAmountCents: 8_000, managerAmountCents: 2_000,
-    yardRecipientRef: "yard-test", managerRecipientRef: "manager-test", platformRecipientRef: "platform-test",
+    yardRecipientRef: "yard-test", managerRecipientRef: "manager-test", platformRecipientRef: "PLATFORM_MARGIN",
     tariff: {
       id: tariff!.id, provider: "stripe", currency: "BRL", paymentMethod: "boleto", cardRegion: "not_applicable",
       installmentCount: 0, fixedFeeCents: 100, percentageRateMicros: 0, calculationRule: "gross_up_minimum_net_v1",

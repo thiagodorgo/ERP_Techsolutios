@@ -9,7 +9,9 @@ automático ao parceiro ficam desligados. Todos os métodos da porta de split fa
 
 O cliente não envia conta, `recipientRef`, organização, pátio, tarifa, margem ou partes. Organização e usuário vêm do
 ator autenticado; o pátio e os destinatários são resolvidos no servidor a partir da intenção. A referência externa é
-opaca e derivada do fingerprint persistido. Esta regra fecha `P-894-RECIPIENTREF-SERVIDOR`.
+opaca e derivada do fingerprint persistido. O ledger exige referências fornecidas pelo servidor. A composição Prisma
+padrão ainda usa `REFUSING_LEDGER_INPUTS_PORT`. O fechamento de `P-894-RECIPIENTREF-SERVIDOR` depende da porta
+persistente de origem da cobrança e da comprovação da titularidade da conta de margem.
 
 ## Fontes oficiais consultadas
 
@@ -58,8 +60,9 @@ e [`:204`](../tests/n9-tarifa-plataforma-db.test.ts#L204).
 imutável e fecha OPEN→CLOSED sem efeito monetário automático. A fila é sem RLS, como `billing_statement_refs`, e fica
 exposta somente pelas rotas do Console da Plataforma.
 
-A confirmação da homologação do ERP deve ser obtida por ambiente operacional autorizado. O TAP registra os resultados
-dos testes automatizados. O Pix realizado diretamente no provedor é evidência externa parcial.
+A homologação pelo ERP exige ambiente autorizado e evidência da confirmação e reversão por destinatário. O Pix
+realizado diretamente no provedor cobre parte da verificação externa. Os aceites finais dependem da homologação
+pelo ERP e dos resultados do CI no head integrado.
 
 ## Travas do adaptador antes de ligar o Stripe
 
@@ -84,7 +87,7 @@ pendente de homologação. O Stripe segue desligado: nenhuma destas travas o lig
 
 Limites conhecidos, a resolver antes de ligar:
 
-- O reembolso não envia chave de idempotência, porque a porta comum não a
-  recebe. Se a resposta de um parcial se perder e ele for repetido, o segundo parcial é aceito enquanto couber no saldo.
+- O adaptador exige chave de idempotência para reembolso parcial e a envia no cabeçalho `Idempotency-Key`. A prova
+  automatizada de reenvio fica em `tests/n8-stripe-reembolso-repetido-db.test.ts`. A homologação no ERP continua pendente.
 - A busca por referência usa a API de busca do Stripe, que não garante ver uma cobrança recém-criada
   (`https://docs.stripe.com/search`, atualização dos dados). Lista vazia logo depois de um POST não prova ausência.

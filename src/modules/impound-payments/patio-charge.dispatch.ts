@@ -101,6 +101,9 @@ async function dispatchOne(deps: PatioChargeDispatchDeps, row: PatioChargeOutbox
   let port: PaymentProviderPort | undefined;
   try {
     context = await deps.repo.loadContext(row, clock());
+    if (context.hasExternalPlatformMargin) {
+      return await deps.repo.markFailed(row, lease, "platform_margin_external_destination") ? "failed" : "lease_lost";
+    }
     port = deps.resolvePort
       ? await deps.resolvePort({ tenantId: row.tenantId, intentId: context.intentId }, context.provider)
       : deps.ports[context.provider];

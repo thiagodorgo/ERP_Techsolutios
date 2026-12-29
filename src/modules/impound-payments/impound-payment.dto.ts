@@ -33,6 +33,8 @@ export type ImpoundPaymentIntentDto = {
 };
 
 export function toImpoundPaymentIntentDto(intent: ImpoundPaymentIntent): ImpoundPaymentIntentDto {
+  const cancellingCheckout = intent.provider === "stripe" && intent.cancelReason === "cancel" &&
+    (intent.status === "cancel_requested" || intent.status === "cancelled");
   return {
     id: intent.id,
     status: intent.status,
@@ -49,10 +51,10 @@ export function toImpoundPaymentIntentDto(intent: ImpoundPaymentIntent): Impound
     payerName: intent.payerName,
     payerDocument: maskPayerDocument(intent.payerDocument),
     accountScope: intent.account.scope,
-    payUrl: intent.payUrl ?? null,
-    pixCopyPaste: intent.pixCopyPaste ?? null,
-    boletoLine: intent.boletoLine ?? null,
-    boletoUrl: intent.boletoUrl ?? null,
+    payUrl: cancellingCheckout ? null : intent.payUrl ?? null,
+    pixCopyPaste: cancellingCheckout ? null : intent.pixCopyPaste ?? null,
+    boletoLine: cancellingCheckout ? null : intent.boletoLine ?? null,
+    boletoUrl: cancellingCheckout ? null : intent.boletoUrl ?? null,
     expiresAt: intent.expiresAt.toISOString(),
     settledAt: intent.settledAt?.toISOString() ?? null,
     reversedAt: intent.reversedAt?.toISOString() ?? null,
