@@ -135,6 +135,29 @@ if (!databaseUrl) {
     return { tenant_id: tenantId, source_type: "fuel_log" };
   }
 
+  test("[F3-PATIO-db] títulos automáticos preservam o pátio do lançamento", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date() });
+    const { tenantId, vehicle, seedActor } = await seedTenant();
+    const author = await seedActor("Autor", FROTA);
+    await concederOrganizacao(admin, tenantId, author.userId);
+    const firstYard = await admin.yard.create({ data: { tenant_id: tenantId, name: "Primeiro pátio", address: "Endereço de teste" } });
+    const secondYard = await admin.yard.create({ data: { tenant_id: tenantId, name: "Segundo pátio", address: "Endereço de teste" } });
+    const setVehicleYard = (yardId: string) => admin.vehicle.update({ where: { id: vehicle.id }, data: { base_yard_id: yardId } });
+    const title = (id: string) => admin.financialTitle.findFirstOrThrow({ where: { ...fuelTitles(tenantId), source_id: id } });
+    const input = { ...fuelInput(vehicle.id, author.userId), fueled_at: new Date().toISOString() };
+
+    await setVehicleYard(firstYard.id);
+    const { data: first } = await json(201, call(author, "/fuel-logs", "POST", input));
+    assert.equal((await title(first.id)).yard_id, firstYard.id);
+
+    await setVehicleYard(secondYard.id);
+    await json(200, call(author, `/fuel-logs/${first.id}`, "PATCH", { total_value: 310 }));
+    assert.equal((await title(first.id)).yard_id, firstYard.id);
+    assert.equal((await title(first.id)).amount.toFixed(2), "310.00");
+    const { data: second } = await json(201, call(author, "/fuel-logs", "POST", { ...input, odometer: 50001 }));
+    assert.equal((await title(second.id)).yard_id, secondYard.id);
+  });
+
   test("[FI-02-db] replay concorrente de posto externo grava um abastecimento e um título, sem movimento", async () => {
     const { tenantId, vehicle, seedActor } = await seedTenant();
     const author = await seedActor("Autor", FROTA);
@@ -237,8 +260,116 @@ if (!databaseUrl) {
     const changed = await admin.fuelLog.findUniqueOrThrow({ where: { id: legacy.id } });
     assert.equal(changed.payment_mode, "not_informed");
     assert.equal(changed.total_value.toString(), "95");
+
+    await json(200, call(author, `/fuel-logs/${legacy.id}`, "PATCH", { payment_mode: "on_account" }));
+    const reviewed = await admin.fuelLog.findUniqueOrThrow({ where: { id: legacy.id } });
+    assert.equal(reviewed.payment_mode, "on_account");
     assert.equal(await admin.fuelLog.count({ where: { tenant_id: tenantId } }), 3);
     assert.equal(await admin.financialTitle.count({ where: fuelTitles(tenantId) }), 0, "correção do legado");
+  });
+
+  test("T-F7-POSTO-db — revisões separam conta inativa e confirmam só a seleção", async () => {
+    const { tenantId, vehicle, seedActor } = await seedTenant();
+    const actor = await seedActor("Conferente", ["fuel_logs:read", "screen:fleet.fuel", "financial_titles:create"]);
+    await concederOrganizacao(admin, tenantId, actor.userId);
+    const data = {
+      tenant_id: tenantId, vehicle_id: vehicle.id, operator_id: actor.userId, created_by: actor.userId,
+      fueled_at: new Date("2026-11-08T13:00:00Z"), liters: 20, total_value: 123.45, odometer: 1000,
+      payment_mode: "not_informed", payment_due_date: new Date("2026-12-08T00:00:00Z"),
+    };
+    const fuel = await admin.fuelLog.create({ data });
+    const inactive = await admin.fuelLog.create({ data: { ...data, is_active: false } });
+    const paidNow = await admin.fuelLog.create({ data: { ...data, payment_mode: "paid_now", total_value: 37.5, payment_due_date: data.fueled_at } });
+    const kept = await admin.financialTitle.create({
+      data: {
+        tenant_id: tenantId, direction: "payable", party_type: "other", party_name: "Posto",
+        description: "Conta antiga", amount: 123.45, currency: "BRL", status: "open",
+        issue_date: data.fueled_at, due_date: data.payment_due_date, competencia: "2026-11",
+        source_type: "fuel_log", source_id: inactive.id, created_by: actor.userId, updated_by: actor.userId,
+      },
+    });
+    const path = "/fuel-logs/payable-review";
+    const page = await json(200, call(actor, path));
+    assert.deepEqual(page.items.map(({ id }: { id: string }) => id), [fuel.id]);
+    assert.deepEqual(page.inactiveWithPayable.map(({ id }: { id: string }) => id), [inactive.id]);
+    assert.deepEqual(page.needsSettlementReview, [{
+      id: paidNow.id, sourceType: "fuel_log", incurredAt: data.fueled_at.toISOString(), amountCents: 3750,
+    }]);
+    const refused = await json(409, call(actor, `/fuel-logs/${paidNow.id}/payable`, "POST", {
+      amount: 37.5, due_date: "2026-11-09",
+    }));
+    assert.equal(refused.error.reason, "fuel_log_settlement_review_required");
+    assert.equal(await admin.financialTitle.count({ where: { ...fuelTitles(tenantId), source_id: paidNow.id } }), 0);
+    assert.deepEqual(await admin.fuelLog.findUniqueOrThrow({ where: { id: paidNow.id } }), paidNow);
+
+    const first = await json(200, call(actor, path, "POST", { items: page.items }));
+    const replay = await json(200, call(actor, path, "POST", { items: page.items }));
+    assert.deepEqual(replay.data, first.data);
+    assert.equal(await admin.financialTitle.count({ where: fuelTitles(tenantId) }), 2);
+    assert.equal((await admin.financialTitle.findUniqueOrThrow({ where: { id: kept.id } })).status, "open");
+    assert.equal(await admin.financialTitleChange.count({ where: { tenant_id: tenantId, kind: "launched" } }), 1);
+  });
+
+  test("T-F5-RDV-db — aprovação usa sessão persistida, respeita pátio e registra um único ato", async () => {
+    const { tenantId, seedActor } = await seedTenant(["expense_management"]);
+    const approve = ["expense_report:read", "expense_report:approve_manager"] as const;
+    const author = await seedActor("Autor RDV", [
+      ...approve, "expense_report:create", "expense_report:update", "expense_report:submit",
+    ]);
+    const manager = await seedActor("Gestor RDV", approve);
+    const outsider = await seedActor("Gestor de outro pátio", approve);
+    const reader = await seedActor("Leitor RDV", ["expense_report:read"]);
+    await concederOrganizacao(admin, tenantId, reader.userId);
+
+    for (const [label, actors] of [["Norte", [author, manager]], ["Sul", [outsider]]] as const) {
+      const yard = await admin.yard.create({ data: { tenant_id: tenantId, name: label, address: label } });
+      for (const actor of actors) {
+        await admin.userAccessScope.create({
+          data: {
+            tenant_id: tenantId, user_id: actor.userId, scope_type: "YARD", yard_id: yard.id,
+            created_by: actor.userId, updated_by: actor.userId,
+          },
+        });
+      }
+    }
+
+    const { data: report } = await json(201, call(author, "/expense-reports", "POST", {
+      periodStart: "2026-06-01", periodEnd: "2026-06-30", origin: "field", cost_center: "Operação",
+      advanceAmount: 50,
+    }));
+    const path = `/expense-reports/${report.id}`;
+    await json(201, call(author, `${path}/items`, "POST", { categoryKey: "meal", spentAt: "2026-06-11T10:00:00Z", amount: 120 }));
+    await json(200, call(author, `${path}/submit`, "POST"));
+    const decide = (actor: Actor) => call(actor, `${path}/manager-approval`, "POST");
+
+    await json(403, decide(reader));
+    assert.equal((await json(403, decide(author))).error.reason, "self_approval_forbidden");
+    assert.equal((await json(404, decide(outsider))).error.reason, "not_found");
+    assert.equal((await admin.expenseReport.findUniqueOrThrow({ where: { id: report.id } })).status, "submitted");
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { data } = await json(200, decide(manager));
+      assert.equal(data.status, "approved_manager");
+      assert.equal(data.reimbursementAmount, 70);
+    }
+
+    const events = await admin.expenseEvent.findMany({
+      where: { tenant_id: tenantId, aggregate_id: report.id, event_type: "expense_report.approved_manager" },
+    });
+    assert.deepEqual(events.map(({ actor_user_id }) => actor_user_id), [manager.userId]);
+    const { data: advanceToReturn } = await json(201, call(author, "/expense-reports", "POST", {
+      periodStart: "2026-06-01", periodEnd: "2026-06-30", origin: "field", cost_center: "Operação",
+      advanceAmount: 50,
+    }));
+    const returnPath = `/expense-reports/${advanceToReturn.id}`;
+    await json(201, call(author, `${returnPath}/items`, "POST", { categoryKey: "meal", spentAt: "2026-06-11T10:00:00Z", amount: 30 }));
+    await json(200, call(author, `${returnPath}/submit`, "POST"));
+    // Simula a coluna salva pela versão anterior, que guardava a diferença em módulo.
+    await admin.expenseReport.update({ where: { id: advanceToReturn.id }, data: { reimbursement_amount: 20 } });
+    const { data: returned } = await json(200, call(manager, `${returnPath}/manager-approval`, "POST"));
+    assert.equal(returned.reimbursementAmount, 0);
+    assert.equal(returned.advanceReturnAmount, 20);
+    assert.equal((await admin.expenseReport.findUniqueOrThrow({ where: { id: advanceToReturn.id } })).reimbursement_amount.toFixed(2), "0.00");
+    assert.equal(await admin.financialTitle.count({ where: { tenant_id: tenantId } }), 0);
   });
 
   test("[FI-09-db] cada organização vê no resumo apenas seus próprios abastecimentos e títulos", async () => {
@@ -275,6 +406,7 @@ if (!databaseUrl) {
       id: randomUUID(), tenant_id: tenantId, vehicle_id: vehicle.id, operator_id: reader.userId,
       fueled_at: fueledAt, liters: 1, total_value: index === 0 ? "91.23" : "0.29", odometer: 1000 + index,
       payment_mode: "paid_now", payment_due_date: fueledAt,
+      station: index === 0 ? "Posto da amostra" : "Outro posto",
     }));
     await admin.fuelLog.createMany({ data: logs });
     await admin.financialTitle.createMany({
@@ -295,6 +427,14 @@ if (!databaseUrl) {
     assert.equal(fuelSummary.totalValueCents, Number(storedFuel._sum.total_value!.mul(100).toFixed(0)));
     assert.equal(fuelSummary.totalValueCents, 12_574);
     assert.equal(fuelSummary.liters, Number(storedFuel._sum.liters));
+
+    const stationFilter = "station=Posto%20da%20amostra&payment_mode=paid_now";
+    const stationPage = await json(200, call(reader, `/fuel-logs?${stationFilter}`));
+    assert.deepEqual(stationPage.items.map(({ id }: { id: string }) => id), [logs[0]!.id]);
+    const { data: stationSummary } = await json(200, call(reader, `/fuel-logs/summary?${stationFilter}`));
+    assert.equal(stationSummary.totalValueCents, 9_123);
+    const { data: differentMode } = await json(200, call(reader, "/fuel-logs/summary?payment_mode=on_account"));
+    assert.equal(differentMode.totalValueCents, 0);
 
     const storedTitles = await admin.financialTitle.aggregate({
       where: { ...fuelTitles(tenantId), status: "open" }, _sum: { amount: true }, _count: true,

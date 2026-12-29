@@ -75,6 +75,68 @@ test("T-86 POST de relatório exige a decisão de centro de custo", async () => 
   });
 });
 
+test("T-F5-RDV — gestor aprova uma vez, com o saldo conferido e sem autoaprovação", async () => {
+  await withExpenseApi(async ({ baseUrl, seed }) => {
+    const { getMemoryExpenseManagementRepositoryForTests } = await import("../src/modules/expense-management/expense-management.service.js");
+    const report = await createReport(baseUrl, seed.tenantA, seed.technicianA, "technician");
+    const own = await createReport(baseUrl, seed.tenantA, seed.managerA, "manager");
+    const send = (id: unknown, suffix: string, user: User, role: string, body?: object) =>
+      fetch(`${baseUrl}/api/v1/expense-reports/${id}/${suffix}`, {
+        method: "POST", headers: jsonHeaders(seed.tenantA, user, role),
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    const decide = (id: unknown, user: User, role: string) => send(id, "manager-approval", user, role);
+
+    assert.equal((await decide(report.id, seed.managerA, "manager")).status, 409);
+    for (const [id, user, role] of [[report.id, seed.technicianA, "technician"], [own.id, seed.managerA, "manager"]] as const) {
+      const item = { categoryKey: "meal", spentAt: "2026-06-11T10:00:00Z", amount: 120 };
+      assert.equal((await send(id, "items", user, role, item)).status, 201);
+      assert.equal((await send(id, "submit", user, role)).status, 200);
+    }
+
+    const self = await decide(own.id, seed.managerA, "manager");
+    assert.equal(self.status, 403);
+    assert.equal((await self.json()).error.reason, "self_approval_forbidden");
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const accepted = await decide(report.id, seed.managerA, "manager");
+      assert.equal(accepted.status, 200, await accepted.clone().text());
+      const { data } = await readJson(accepted);
+      assert.equal(data?.status, "approved_manager");
+      assert.equal(data?.reimbursementAmount, 70);
+    }
+
+    const events = getMemoryExpenseManagementRepositoryForTests().listEventsForTests(seed.tenantA.id)
+      .filter((event) => event.eventType === "expense_report.approved_manager");
+    assert.deepEqual(events.map(({ aggregateId, actorUserId }) => [aggregateId, actorUserId]), [[report.id, seed.managerA.id]]);
+  });
+});
+
+test("T-F5-SALDO — aprovação separa adiantamento a devolver de reembolso a pagar", async () => {
+  await withExpenseApi(async ({ baseUrl, seed }) => {
+    const report = await createReport(baseUrl, seed.tenantA, seed.technicianA, "technician");
+    const path = `${baseUrl}/api/v1/expense-reports/${report.id}`;
+    const actorHeaders = jsonHeaders(seed.tenantA, seed.technicianA, "technician");
+    const item = await fetch(`${path}/items`, {
+      method: "POST", headers: actorHeaders,
+      body: JSON.stringify({ categoryKey: "meal", spentAt: "2026-06-11T10:00:00Z", amount: 30 }),
+    });
+    assert.equal(item.status, 201, await item.clone().text());
+    const submitted = await fetch(`${path}/submit`, { method: "POST", headers: actorHeaders });
+    assert.equal(submitted.status, 200, await submitted.clone().text());
+    const approved = await fetch(`${path}/manager-approval`, {
+      method: "POST", headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+    });
+    assert.equal(approved.status, 200, await approved.clone().text());
+    const { data } = await readJson(approved);
+    assert.equal(data?.status, "approved_manager");
+    assert.equal(data?.totalAmount, 30);
+    assert.equal(data?.advanceAmount, 50);
+    assert.equal(data?.reimbursementAmount, 0);
+    assert.equal(data?.advanceReturnAmount, 20);
+  });
+});
+
 test("expense routes deny missing permission", async () => {
   await withExpenseApi(async ({ baseUrl, seed }) => {
     const response = await fetch(`${baseUrl}/api/v1/expense-policies`, {

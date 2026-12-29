@@ -7,14 +7,18 @@ import type {
 // e deleted_at. NUNCA CNH/dado sensível do profissional. entryType/direction/status/sourceType/competencia são
 // valores de NEGÓCIO (não segredo/UUID) → OK expor. operatorProfileId/groupId são ids do PRÓPRIO tenant (mesma
 // exposição que workOrderId). amount sai como number. runningBalance/saldo são DERIVADOS server-side.
-export function toProfessionalStatementEntryDto(entry: ProfessionalStatementEntry, runningBalance?: number) {
+function visibleDescription(entry: ProfessionalStatementEntry, canReadFines: boolean) {
+  return entry.sourceType === "fine" && !canReadFines ? "Multa" : entry.description ?? null;
+}
+
+export function toProfessionalStatementEntryDto(entry: ProfessionalStatementEntry, canReadFines: boolean, runningBalance?: number) {
   return {
     id: entry.id,
     operatorProfileId: entry.operatorProfileId,
     groupId: entry.groupId,
     entryType: entry.entryType,
     direction: entry.direction,
-    description: entry.description ?? null,
+    description: visibleDescription(entry, canReadFines),
     amount: entry.amount,
     currency: entry.currency,
     installmentNumber: entry.installmentNumber,
@@ -41,7 +45,7 @@ export function toProfessionalStatementLedgerDto(input: {
   readonly limit: number;
   readonly offset: number;
   readonly total: number;
-}) {
+}, canReadFines: boolean) {
   return {
     operatorProfileId: input.operatorProfileId,
     professionalName: input.professionalName ?? null,
@@ -52,7 +56,7 @@ export function toProfessionalStatementLedgerDto(input: {
       totalCredits: input.summary.totalCredits,
       count: input.summary.count,
     },
-    items: input.items.map(({ entry, runningBalance }) => toProfessionalStatementEntryDto(entry, runningBalance)),
+    items: input.items.map(({ entry, runningBalance }) => toProfessionalStatementEntryDto(entry, canReadFines, runningBalance)),
     pagination: {
       limit: input.limit,
       offset: input.offset,
@@ -63,7 +67,7 @@ export function toProfessionalStatementLedgerDto(input: {
 
 // Um LANÇAMENTO (grupo) + suas parcelas. Usado no GET /:groupId e nas respostas de create/patch/delete. O
 // cabeçalho vem do snapshot imutável (idêntico em todas as parcelas do grupo).
-export function toProfessionalStatementGroupDto(entries: readonly ProfessionalStatementEntry[]) {
+export function toProfessionalStatementGroupDto(entries: readonly ProfessionalStatementEntry[], canReadFines = false) {
   const head = entries[0]!;
   const installments = [...entries].sort((left, right) => left.installmentNumber - right.installmentNumber);
   const totalAmount = installments.reduce((sum, entry) => Math.round((sum + entry.amount) * 100) / 100, 0);
@@ -72,12 +76,12 @@ export function toProfessionalStatementGroupDto(entries: readonly ProfessionalSt
     operatorProfileId: head.operatorProfileId,
     entryType: head.entryType,
     direction: head.direction,
-    description: head.description ?? null,
+    description: visibleDescription(head, canReadFines),
     currency: head.currency,
     sourceType: head.sourceType ?? null,
     installmentTotal: head.installmentTotal,
     totalAmount,
-    installments: installments.map((entry) => toProfessionalStatementEntryDto(entry)),
+    installments: installments.map((entry) => toProfessionalStatementEntryDto(entry, canReadFines)),
     createdAt: head.createdAt.toISOString(),
   };
 }

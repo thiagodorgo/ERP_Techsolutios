@@ -1,5 +1,7 @@
 import { deriveCompetencia } from "../../config/business-time.js";
-import { periodClosedError } from "../financial-titles/financial-title.repository.js";
+import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { canSeeFinancialRow } from "../financial-entries/financial-yard-scope.js";
+import { periodClosedError, titleNotFoundError } from "../financial-titles/financial-title.repository.js";
 import { FinancialTitleError, type FinancialTitle } from "../financial-titles/financial-title.types.js";
 import type { FinancialUowContext } from "../financial-uow/financial-uow.js";
 import { roundMoney } from "../financial-titles/financial-title.validators.js";
@@ -7,6 +9,17 @@ import type { FleetCost, FleetCostActor, FleetCostOutcome } from "./fleet-cost.t
 
 function costAlreadyPaid(): FinancialTitleError {
   return new FinancialTitleError(409, "FINANCIAL_TITLE_CONFLICT", "fleet_cost_already_paid", "Já foi pago. Peça ao Financeiro para estornar antes.");
+}
+
+export function assertFleetSourceTitleAccess(
+  title: FinancialTitle,
+  scope: EffectiveUserAccessScope | undefined,
+  userId: string,
+  sourceCreatedBy: string | undefined,
+): void {
+  if (canSeeFinancialRow(scope, title.yardId)) return;
+  if (!title.yardId && title.createdBy === userId && sourceCreatedBy === userId) return;
+  throw titleNotFoundError();
 }
 
 /** Concilia o estado desejado usando exclusivamente o contexto da transação da origem. */
@@ -18,11 +31,16 @@ export async function reconcileFleetCostInUnit(
 ): Promise<FleetCostOutcome> {
   const current = await ctx.titles.findActiveBySource(actor.tenantId, cost.sourceType, cost.sourceId, "payable");
   const amount = roundMoney(cost.amount);
-  const wanted = cost.active && cost.eligible && amount > 0 && (!cost.legacy || current !== undefined || !!cost.launchLegacy);
+  const payable = cost.active && cost.eligible && amount > 0;
+  // Reativação repõe uma obrigação já conhecida. Sem histórico, só um lançamento explícito pode adotá-la.
+  const previous = !current && payable && cost.legacy && cost.recreateAfterReactivation
+    ? (await ctx.titles.list({
+        tenantId: actor.tenantId, sourceTypes: [cost.sourceType], sourceId: cost.sourceId,
+        direction: "payable", includeDeleted: true, limit: 1, offset: 0,
+      })).items[0]
+    : undefined;
+  const wanted = payable && (!cost.legacy || current !== undefined || !!cost.launchLegacy || previous?.deletedAt !== undefined);
   const competencia = deriveCompetencia(cost.incurredAt);
-  const same = (title: FinancialTitle): boolean => wanted && title.amount === amount &&
-    title.dueDate.getTime() === cost.dueDate.getTime() && title.partyId === cost.partyId &&
-    title.partyType === (cost.partyId ? "supplier" : "other") && title.issueDate.getTime() === cost.incurredAt.getTime() && title.competencia === competencia;
   if (!current && !wanted) return { kind: "not_required" };
 
   for (const period of [...new Set([competencia, ...(current ? [current.competencia] : [])])].sort()) {
@@ -32,7 +50,22 @@ export async function reconcileFleetCostInUnit(
     const locked = await ctx.titles.findByIdForUpdate(actor.tenantId, current.id);
     if (!locked || locked.deletedAt) throw new FinancialTitleError(409, "FINANCIAL_TITLE_CONFLICT", "title_status_conflict", "A conta mudou; tente novamente.");
     assertCurrentTitleAccess?.(locked);
-    if (same(locked)) return { kind: "unchanged" };
+    const preserve = cost.preserveExisting;
+    const next: Pick<FinancialTitle, "amount" | "dueDate" | "issueDate" | "competencia" | "partyId" | "partyType" | "partyName"> = {
+      amount: preserve?.amount ? locked.amount : amount,
+      dueDate: preserve?.dueDate ? locked.dueDate : cost.dueDate,
+      issueDate: preserve?.issueDate ? locked.issueDate : cost.incurredAt,
+      competencia: preserve?.issueDate ? locked.competencia : competencia,
+      partyId: preserve?.party ? locked.partyId : cost.partyId,
+      partyType: preserve?.party ? locked.partyType : cost.partyId ? "supplier" : "other",
+      partyName: preserve?.party ? locked.partyName : cost.partyName,
+    };
+    if (wanted && locked.amount === next.amount && locked.dueDate.getTime() === next.dueDate.getTime() &&
+        locked.partyId === next.partyId && locked.partyType === next.partyType &&
+        (cost.sourceType === "fuel_log" || locked.partyName === next.partyName) &&
+        locked.issueDate.getTime() === next.issueDate.getTime() && locked.competencia === next.competencia) {
+      return { kind: "unchanged" };
+    }
     if (locked.paidAmount > 0 || locked.abatementAmount > 0 ||
         await ctx.abatements.findActiveByTitle(actor.tenantId, locked.id) ||
         (await ctx.cheques.findPendingByTitle(actor.tenantId, locked.id)).length > 0) throw costAlreadyPaid();
@@ -42,8 +75,7 @@ export async function reconcileFleetCostInUnit(
       await ctx.titleChanges.record({ tenantId: actor.tenantId, titleId: locked.id, kind: "deleted", changes: { status: locked.status, amount: locked.amount }, actorUserId: actor.userId });
       return { kind: "removed", title: deleted.title };
     }
-    const result = await ctx.titles.update({ tenantId: actor.tenantId, financialTitleId: locked.id, amount,
-      dueDate: cost.dueDate, issueDate: cost.incurredAt, competencia, partyType: cost.partyId ? "supplier" : "other", partyId: cost.partyId, partyName: cost.partyName, updatedBy: actor.userId });
+    const result = await ctx.titles.update({ tenantId: actor.tenantId, financialTitleId: locked.id, ...next, updatedBy: actor.userId });
     if (result.outcome !== "updated") throw costAlreadyPaid();
     const changes: Record<string, unknown> = {};
     if (locked.issueDate.getTime() !== result.title.issueDate.getTime()) changes.issueDate = { from: locked.issueDate.toISOString(), to: result.title.issueDate.toISOString() };
@@ -55,10 +87,11 @@ export async function reconcileFleetCostInUnit(
     if (Object.keys(changes).length) await ctx.titleChanges.record({ tenantId: actor.tenantId, titleId: locked.id, kind: "updated", changes, actorUserId: actor.userId });
     return { kind: "updated", title: result.title };
   }
+  if (previous) assertCurrentTitleAccess?.(previous);
   const title = await ctx.titles.create({
     tenantId: actor.tenantId, direction: "payable", partyType: cost.partyId ? "supplier" : "other", partyId: cost.partyId,
     partyName: cost.partyName, description: cost.description, amount, currency: "BRL",
-    issueDate: cost.incurredAt, dueDate: cost.dueDate, status: "open", competencia, sourceType: cost.sourceType, sourceId: cost.sourceId, yardId: cost.yardId,
+    issueDate: cost.incurredAt, dueDate: cost.dueDate, status: "open", competencia, sourceType: cost.sourceType, sourceId: cost.sourceId, yardId: previous?.yardId ?? cost.yardId,
     createdBy: actor.userId, updatedBy: actor.userId,
   });
   await ctx.titleChanges.record({ tenantId: actor.tenantId, titleId: title.id, kind: "launched",

@@ -31,11 +31,22 @@ export class PrismaFuelLogUnitOfWork implements FuelLogUnitOfWork {
     try {
       return await runStockTransaction(prisma, actor.tenantId, async (tx) => {
         const tenant = await tx.tenant.findUniqueOrThrow({ where: { id: actor.tenantId }, select: { modules: true } });
-        return work(bindUnit(actor, {
+        const unit = bindUnit(actor, {
           fuelLogs: new PrismaFuelLogRepository(tx),
           inventory: new PrismaInventoryRepository(tx),
           finance: normalizeModuleKeys(tenant.modules).includes("finance") ? createFinancialUowContextForTx(tx, actor.tenantId, prisma) : undefined,
-        }));
+        });
+        return work({
+          ...unit,
+          readVehicleBaseYard: async (vehicleId) => {
+            const [vehicle] = await tx.$queryRaw<Array<{ base_yard_id: string | null }>>`
+              SELECT base_yard_id FROM vehicles
+              WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${vehicleId}::uuid
+              FOR SHARE
+            `;
+            return vehicle?.base_yard_id ?? undefined;
+          },
+        });
       }, this.retryClock);
     } catch (error) {
       // Aqui a transação já foi desfeita: quem chama pode reler o vencedor numa transação nova.

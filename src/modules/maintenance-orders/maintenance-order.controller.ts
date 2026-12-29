@@ -50,6 +50,16 @@ export class MaintenanceOrderController {
     };
   }
 
+  async listPayableReview(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    return { body: await service.listPayableReview(actor, request.query as Record<string, unknown>) };
+  }
+
+  async confirmPayableReview(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    return { data: await service.confirmPayableReview(actor, request.body ?? {}) };
+  }
+
   async get(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const detail = await service.getWithDetail(actor, readRouteParam(request.params.maintenanceOrderId));
