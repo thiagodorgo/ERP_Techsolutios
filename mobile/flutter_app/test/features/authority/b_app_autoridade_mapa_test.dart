@@ -136,6 +136,23 @@ void main() {
     },
   );
 
+  test('fonte nativa verifica a permissão ao abrir o fluxo de GPS', () async {
+    final session = sessao('a');
+    final denied = _Sensor();
+    denied.permission.complete(geo.LocationPermission.denied);
+    final deniedSource = DeviceAuthorityPositionSource(denied, () => session);
+
+    expect(await deniedSource.updates().toList(), isEmpty);
+    expect(denied.streams, 0, reason: 'GPS não abre sem permissão nativa');
+
+    final allowed = _Sensor();
+    allowed.permission.complete(geo.LocationPermission.whileInUse);
+    final allowedSource = DeviceAuthorityPositionSource(allowed, () => session);
+
+    await allowedSource.updates().drain<void>();
+    expect(allowed.streams, 1);
+  });
+
   group('Início', () {
     testWidgets('cartão com mapa, "Você está aqui", endereço e pedir aqui', (
       t,
