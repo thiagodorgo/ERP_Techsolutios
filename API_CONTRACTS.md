@@ -2643,6 +2643,13 @@ contratado, a permissão do ato e a permissão `screen:*`; ausência de qualquer
   409 `held_amount_short`, 409 `online_ingress_pending`, 422 `period_closed`. A E8 aloca ingressos efetivados na conta
   de origem, com a competência do ato resolvida a partir das fontes, e preserva duplicados para devolução.
 - Catálogo de serviços e tarifas: poder CRUD correspondente + `screen:billing_catalog`.
+  `GET /api/v1/tariffs/:tariffId?example_quantity=30` inclui `data.example` para comparar tarifas por quantidade.
+  Exige também `service_catalog:read`. A quantidade é decimal positiva, com até duas casas, e inteira para `UNIT`.
+  A prévia aplica franquia e teto do serviço, com consumo inicial zero. Retorna `informedQuantity`, `chargedQuantity`,
+  `franchiseApplied`, `capApplied`, `capReached`, `unitAmount` e `totalAmount` (`capReached` é booleano e os
+  demais são decimais em texto). Moeda e vigência ficam no detalhe da tarifa. O exemplo é nulo para tarifas sem
+  serviço específico, sem modalidade ou `AMOUNT` (valor digitado no lançamento). Sem o parâmetro, o detalhe mantém
+  seu formato. A prévia não grava cobranças nem confirma a aplicabilidade da tarifa a um veículo.
 - O gestor de unidade ligado à autoridade pode ler, projetar e lançar encargos, mas não quitar, estornar,
   cancelar ou gerar cobrança on-line.
 - Os fluxos legados `013`, `015`, `017`–`023`, `025` e `034` têm família de erro e escopo de idempotência

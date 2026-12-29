@@ -4,6 +4,7 @@ import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/p
 import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
+import { SERVICE_CATALOG_PERMISSIONS } from "../service-catalog/service-catalog.routes.js";
 import { TariffController, type TariffServiceResolver } from "./tariff.controller.js";
 import { createDefaultTariffService } from "./tariff.service.js";
 import { M03_SCREEN_PERMISSIONS } from "../charging/m03-access.contract.js";
@@ -25,6 +26,7 @@ export function createTariffRouter(
 ): Router {
   const router = Router();
   const controller = new TariffController(resolveService);
+  const requireCatalogRead = requirePermission(SERVICE_CATALOG_PERMISSIONS.read);
 
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
@@ -51,6 +53,10 @@ export function createTariffRouter(
     "/tariffs/:tariffId",
     requirePermission(M03_SCREEN_PERMISSIONS.billingCatalog),
     requirePermission(TARIFF_PERMISSIONS.read),
+    (request, response, next) => {
+      if (request.query.example_quantity === undefined) return next();
+      return requireCatalogRead(request, response, next);
+    },
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.get(request));
     }),
