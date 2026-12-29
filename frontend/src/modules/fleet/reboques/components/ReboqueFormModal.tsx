@@ -1,16 +1,18 @@
-import { useState, type CSSProperties, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type CSSProperties, type FormEvent } from "react";
 
 import { DENSE_LIST_FETCH_LIMIT } from "../../../../components/dense-list";
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
+import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useSuppliers } from "../../../registry/suppliers/useSuppliers";
 import type { SuppliersFilters } from "../../../registry/suppliers/suppliers.types";
 import { useYards } from "../../../patios/yards/useYards";
 import type { YardsFilters } from "../../../patios/yards/yards.types";
 import { describeReboqueError } from "../reboques.adapter";
-import { createReboque, updateReboque } from "../reboques.service";
+import { createReboque, listTransportadores, updateReboque } from "../reboques.service";
 import { reboqueChanges } from "../reboques.changes";
 import { getProviderVehicleKindLabel, PROVIDER_VEHICLE_KINDS } from "../reboques.types";
-import type { ReboqueCreatePayload, ReboqueItem, ReboqueUpdatePayload, ReboquesApiContext } from "../reboques.types";
+import type { ReboqueCreatePayload, ReboqueItem, ReboqueUpdatePayload, ReboquesApiContext, TransportadorOption } from "../reboques.types";
+import { TransportadorFormModal } from "./TransportadorFormModal";
 
 // Pop-up em PAISAGEM (D-POPUP-PAISAGEM): centralizado, com os campos em colunas e o rodapé de
 // ações sempre à vista, sem rolar a página. Mesmo padrão de AuthorityCredentialFormModal.
@@ -45,6 +47,28 @@ export function ReboqueFormModal({ reboque, context, onClose, onSaved }: Props) 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // B-FECHA-BOLETO-TRANSPORTE (F5b) — transportador: só com a chave de tela dele; sem ela, nenhum pedido sai e o
+  // formulário salva sem o campo (o vínculo que existir fica como está). O servidor é quem valida o vínculo.
+  const { can } = usePermissions();
+  const canPickTransporter = can("parties:screen_authorized_transporters");
+  const [transporterPartyId, setTransporterPartyId] = useState(reboque?.transporterPartyId ?? "");
+  const [transporters, setTransporters] = useState<{ readonly status: "loading" | "ready" | "error"; readonly items: TransportadorOption[] }>({ status: "loading", items: [] });
+  const [newTransporterOpen, setNewTransporterOpen] = useState(false);
+  const loadTransporters = useCallback(async () => {
+    setTransporters((current) => ({ status: "loading", items: current.items }));
+    try {
+      const items = await listTransportadores(context);
+      setTransporters({ status: "ready", items });
+    } catch {
+      setTransporters((current) => ({ status: "error", items: current.items }));
+    }
+  }, [context]);
+  useEffect(() => {
+    if (canPickTransporter) void loadTransporters();
+  }, [canPickTransporter, loadTransporters]);
+  // O vínculo gravado que não vem na lista (papel encerrado) continua visível, sem parecer "sem transportador".
+  const unknownCurrent = transporterPartyId !== "" && transporters.status === "ready" && !transporters.items.some((item) => item.id === transporterPartyId);
+
   // Cadastro NOVO nasce completo: fornecedor, pátio e validade são obrigatórios (linha 14 da tabela do dono).
   function buildCreatePayload(): ReboqueCreatePayload {
     return {
@@ -54,6 +78,7 @@ export function ReboqueFormModal({ reboque, context, onClose, onSaved }: Props) 
       authorizedUntil: authorizedUntil,
       supplierId: supplierId,
       yardId: yardId,
+      ...(canPickTransporter ? { transporterPartyId } : {}),
     };
   }
 
@@ -105,6 +130,7 @@ export function ReboqueFormModal({ reboque, context, onClose, onSaved }: Props) 
   }
 
   return (
+    <>
     <Modal size="lg" open title={isEdit ? "Editar reboque" : "Novo reboque"} onClose={onClose}>
       <form onSubmit={submit} noValidate className="page-stack">
         {error ? (
@@ -141,6 +167,28 @@ export function ReboqueFormModal({ reboque, context, onClose, onSaved }: Props) 
               </option>
             ))}
           </Select>
+          {canPickTransporter ? (
+            <div style={{ display: "grid", gap: "var(--space-8)", alignContent: "start" }}>
+              <Select id="reboque-transporter" label="Transportador (proprietário do reboque)" value={transporterPartyId} disabled={transporters.status === "loading"} onChange={(event) => setTransporterPartyId(event.target.value)}>
+                <option value="">{transporters.status === "loading" ? "Carregando transportadores…" : "Sem transportador"}</option>
+                {unknownCurrent ? <option value={transporterPartyId}>Transportador atual (fora da lista)</option> : null}
+                {transporters.items.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.document ? `${item.name} · ${item.document}` : item.name}
+                  </option>
+                ))}
+              </Select>
+              {transporters.status === "error" ? (
+                <div role="alert">
+                  Não foi possível carregar os transportadores. <Button type="button" variant="ghost" size="sm" onClick={() => void loadTransporters()}>Tentar novamente</Button>
+                </div>
+              ) : null}
+              {transporters.status === "ready" && transporters.items.length === 0 ? <small>Nenhum transportador autorizado cadastrado.</small> : null}
+              <div>
+                <Button type="button" variant="secondary" size="sm" onClick={() => setNewTransporterOpen(true)}>Novo transportador</Button>
+              </div>
+            </div>
+          ) : null}
           <Checkbox label="Reboque ativo" checked={isActive} onChange={(event) => setIsActive(event.target.checked)} />
         </div>
         <div className="pat-ab-detail-actions">
@@ -153,5 +201,17 @@ export function ReboqueFormModal({ reboque, context, onClose, onSaved }: Props) 
         </div>
       </form>
     </Modal>
+    {newTransporterOpen && canPickTransporter ? (
+      <TransportadorFormModal
+        context={context}
+        onClose={() => setNewTransporterOpen(false)}
+        onCreated={(created) => {
+          setNewTransporterOpen(false);
+          setTransporters((current) => ({ status: "ready", items: [...current.items.filter((item) => item.id !== created.id), created] }));
+          setTransporterPartyId(created.id);
+        }}
+      />
+    ) : null}
+    </>
   );
 }

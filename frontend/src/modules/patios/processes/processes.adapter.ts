@@ -56,6 +56,10 @@ import type {
   SignatureStatus,
   VerifyResult,
   VehicleLookupApplication,
+  OwnerLookupApplication,
+  OwnerLookupCall,
+  OwnerLookupResult,
+  OwnerLookupStatus,
   VehicleLookupAvailability,
   VehicleLookupField,
   VehicleLookupItem,
@@ -1600,4 +1604,42 @@ export function adaptVehicleLookupQuota(response: unknown): VehicleLookupQuota |
     remainingToday: readNumber(data, ["remainingToday"]) ?? null,
     resetsAt: readString(data, ["resetsAt"]) ?? null,
   };
+}
+
+const OWNER_LOOKUP_STATUSES: readonly OwnerLookupStatus[] = ["FOUND", "NOT_FOUND", "FAILED"];
+const OWNER_LOOKUP_APPLICATIONS: readonly OwnerLookupApplication[] = ["OWNER_CREATED", "OWNER_LINKED", "CONTACTS_MERGED", "SUGGESTION_MISMATCH", "SUGGESTION_UNCONFIRMED", "NOT_APPLIED"];
+
+function adaptOwnerLookupBase(record: Record<string, unknown>): { status: OwnerLookupStatus; application: OwnerLookupApplication | null; contactsAdded: number } | null {
+  const status = readString(record, ["status"]) as OwnerLookupStatus | undefined;
+  if (!status || !OWNER_LOOKUP_STATUSES.includes(status)) return null;
+  const application = readString(record, ["application"]) as OwnerLookupApplication | undefined;
+  return { status, application: application && OWNER_LOOKUP_APPLICATIONS.includes(application) ? application : null, contactsAdded: readNumber(record, ["contactsAdded"]) ?? 0 };
+}
+
+export function adaptOwnerLookupResult(response: unknown): OwnerLookupResult | null {
+  const data = readRecord(readRecord(response)?.data);
+  const base = data ? adaptOwnerLookupBase(data) : null;
+  if (!data || !base) return null;
+  const suggestion = readRecord(data.ownerSuggestion);
+  const reason = readString(suggestion, ["reason"]);
+  return {
+    ...base,
+    suggestion: suggestion && (reason === "IDENTITY_MISMATCH" || reason === "IDENTITY_UNCONFIRMED")
+      ? { reason, documentMasked: readString(suggestion, ["externalDocumentMasked"]) ?? null, nameMasked: readString(suggestion, ["externalDisplayNameMasked"]) ?? null }
+      : null,
+    remainingToday: readNumber(data, ["remainingToday"]) ?? null,
+  };
+}
+
+export function adaptOwnerLookupPage(response: unknown): { readonly items: OwnerLookupCall[]; readonly nextCursor: string | null } {
+  const data = readRecord(readRecord(response)?.data);
+  const items = (readArray(data?.items) ?? []).flatMap((input): OwnerLookupCall[] => {
+    const record = readRecord(input);
+    const id = readString(record, ["id"]);
+    const occurredAt = readString(record, ["occurredAt"]);
+    const base = record ? adaptOwnerLookupBase(record) : null;
+    if (!record || !id || !occurredAt || !base) return [];
+    return [{ id, occurredAt, ...base, performedByName: readString(readRecord(record.performedBy), ["name"]) ?? null }];
+  });
+  return { items, nextCursor: readString(data, ["nextCursor"]) ?? null };
 }

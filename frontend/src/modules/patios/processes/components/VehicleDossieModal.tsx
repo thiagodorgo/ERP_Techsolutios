@@ -879,6 +879,7 @@ export function VehicleDossieModal({
             appearance={peopleAppearance}
             financialInstitutionName={process.financialInstitutionName}
             enteredAt={process.enteredAt}
+            vehiclePlate={process.vehiclePlate}
           />
         ) : null}
         manualNotesSection={process ? <ManualNotesPanel key={process.id} processId={process.id} onWindowChange={setManualNoteWindowOpen} /> : null}
