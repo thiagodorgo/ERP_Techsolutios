@@ -179,3 +179,13 @@ function movementProps(status: "loading" | "ready" | "empty" | "error" | "forbid
 function removalProps(status: "loading" | "ready" | "empty" | "error" | "forbidden", permissions: string[]) {
   return { status, data: removals, stale: false, permissions, expandedId: null, onExpand: () => undefined, onRetry: () => undefined, onPage: () => undefined, onExport: () => undefined, onPrint: () => undefined, period: { ...PERIOD, dateType: "entry" } } as React.ComponentProps<typeof RemovalsContent>;
 }
+
+test("P-BOTOES-ENTRADAS-SAIDAS: ações usam o mesmo tamanho pequeno", () => {
+  const html = renderMovements("ready", ["reports:read", "reports:export"], null, null, null);
+  const buttons = [...html.matchAll(/<button\b[^>]*>[\s\S]*?<\/button>/g)].map((match) => match[0]);
+  for (const label of ["Exportar", "Imprimir"]) {
+    const button = buttons.find((item) => item.includes(label));
+    assert.ok(button, label);
+    assert.match(button, /ui-button--sm/, label);
+  }
+});
