@@ -254,7 +254,7 @@ for (const incomplete of [false, true]) {
     }
 
     // Simula a parada após o commit da tarifa, mantendo a posse e o cursor gravados.
-    const close = t.mock.method(repo, "finish", async (claim, outcome) => {
+    const close = t.mock.method(repo, "finish", async (...[claim, outcome]: Parameters<typeof repo.finish>) => {
       assert.equal(claim.kind, "B");
       assert.equal(outcome.kind, "close");
       assert.equal((await readFee())[0]?.actual_provider_fee_cents, 0);
