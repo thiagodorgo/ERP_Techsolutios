@@ -351,6 +351,40 @@ test("04c · tomada e atribuição HTTP preservam chamado, despacho, OS e evento
     expectation(409, "call_cancelled", await a.request(a.first, claimRoute(entry.callId), {}));
     assert.deepEqual(await a.snapshot(entry), before);
   });
+
+  await t.test("T-040C-OSb / emenda 28/12 · OPEN sem OS fica na triagem; OPEN e RECEIVED com OS vão juntos para tomada", async () => {
+    const d = await setup("CLAIM");
+    const triageOnly = await d.call("EMENDA-TRIAGEM", "OPEN", false);
+    const openWithOs = await d.call("EMENDA-OPEN-OS", "OPEN", true);
+    const receivedWithOs = await d.call("EMENDA-RECEIVED-OS", "RECEIVED", true);
+
+    const triageQueue = await d.request(d.dispatcher, "/authority-removals?status=OPEN");
+    assert.equal(triageQueue.status, 200, JSON.stringify(triageQueue.json));
+    const triageIds = triageQueue.json.data.map(({ id }: { id: string }) => id);
+    assert.ok(triageIds.includes(triageOnly.callId), "OPEN sem OS deve permanecer visível na fila de triagem");
+
+    const claimQueue = await d.request(d.first, "/authority-removals/claims");
+    assert.equal(claimQueue.status, 200, JSON.stringify(claimQueue.json));
+    assert.equal(claimQueue.json.pagination.total, 2);
+    assert.deepEqual(
+      claimQueue.json.data.map(({ id }: { id: string }) => id).sort(),
+      [openWithOs.callId, receivedWithOs.callId].sort(),
+    );
+
+    const triageBefore = await d.snapshot(triageOnly);
+    expectation(404, "authority_removal_not_found", await d.request(d.first, claimRoute(triageOnly.callId), {}));
+    assert.deepEqual(await d.snapshot(triageOnly), triageBefore);
+
+    const claimedOpen = await d.request(d.first, claimRoute(openWithOs.callId), {});
+    assert.equal(claimedOpen.status, 200, JSON.stringify(claimedOpen.json));
+    assert.equal(claimedOpen.json.data.kind, "accepted");
+    assert.equal(claimedOpen.json.data.workOrderId, openWithOs.workOrderId);
+
+    const claimedReceived = await d.request(d.first, claimRoute(receivedWithOs.callId), {});
+    assert.equal(claimedReceived.status, 200, JSON.stringify(claimedReceived.json));
+    assert.equal(claimedReceived.json.data.kind, "accepted");
+    assert.equal(claimedReceived.json.data.workOrderId, receivedWithOs.workOrderId);
+  });
 });
 
 async function cleanup(prisma: PrismaClient, tenantId: string): Promise<void> {

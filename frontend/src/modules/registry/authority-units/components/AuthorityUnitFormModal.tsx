@@ -120,7 +120,7 @@ export function AuthorityUnitFormModal({ context, unit, parentUnitId = null, uni
             ))}
           </Select>
           <div>
-            <Input id="unit-name" label="Nome *" value={draft.name} maxLength={200} autoComplete="off" aria-invalid={errors.name ? true : undefined} onChange={(event) => change({ name: event.target.value })} />
+            <Input autoFocus id="unit-name" label="Nome *" value={draft.name} maxLength={200} autoComplete="off" aria-invalid={errors.name ? true : undefined} onChange={(event) => change({ name: event.target.value })} />
             {errors.name ? <small className="form-error" role="alert">{errors.name}</small> : null}
           </div>
           <Select id="unit-parent" label="Unidade superior" value={draft.parentUnitId ?? ""} onChange={(event) => change({ parentUnitId: event.target.value || null })}>
