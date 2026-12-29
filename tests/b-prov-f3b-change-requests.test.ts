@@ -733,6 +733,41 @@ test("F3b dizer que é gestor do grupo no corpo não aplica: o pedido nasce pend
   assert.equal(f.state.connections.find(row => row.id === draft)!.status, "draft");
 });
 
+test("G-02: confirmação e cancelamento fora do recorte equivalem a pedido inexistente, sem escrita", async t => {
+  const f = await fixture(t);
+  const create = async () => {
+    const answer = await f.create(admin, { operation: "assign_yards", connectionId: next, yardIds: [yardB] });
+    assert.equal(answer.status, 201);
+    return answer.body;
+  };
+  const pending = await create();
+  const closed = await create();
+  assert.equal((await f.cancel(admin, closed.id)).status, 200);
+  const overdue = await create();
+  const overdueRow = f.state.requests.find(row => row.id === overdue.id)!;
+  overdueRow.proposed_at = new Date(overdueRow.proposed_at.getTime() - 25 * 60 * 60 * 1000);
+  overdueRow.expires_at = new Date(overdueRow.expires_at.getTime() - 25 * 60 * 60 * 1000);
+  const before = structuredClone(f.state);
+
+  const decisions = {
+    confirmar: (request: { id: string; stateHash: string }) => f.confirm(delegate, request.id, request.stateHash),
+    cancelar: (request: { id: string }) => f.cancel(delegate, request.id),
+  };
+  for (const [name, decide] of Object.entries(decisions)) {
+    await t.test(name, async () => {
+      const start = f.statements.length;
+      const missing = await decide({ id: randomUUID(), stateHash: pending.stateHash });
+      assert.deepEqual(outcome(missing), refused(404, "change_request_not_found"));
+      for (const [status, request] of [["pendente", pending], ["encerrado", closed], ["vencido", overdue]] as const) {
+        assert.deepEqual(await decide(request), missing, status);
+      }
+      assert.deepEqual(f.state, before);
+      assert.ok(!f.statements.slice(start).some(sql => sql.includes("UPDATE provider_change_requests")),
+        "uma decisão recusada por alcance não executa a varredura nem fecha o pedido");
+    });
+  }
+});
+
 test("F3b cancelar: quem gere cancela o pendente, e o cancelado recusa a confirmação e o novo cancelamento", async t => {
   const f = await fixture(t);
   for (const userId of [admin, otherAdmin, manager]) {

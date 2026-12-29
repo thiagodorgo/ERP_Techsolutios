@@ -118,14 +118,13 @@ export class ProviderChangeRequestsService {
     const decisionReason = parseChangeReason(input.reason);
 
     const request = await this.lockRequest(requestId);
+    // Releia o alcance com a linha travada, antes de consultar estado ou prazo e antes de qualquer escrita.
+    await this.assertReach(request); // confirm
     await this.expireOverdue(request.id);
     if (request.status !== "pending") throw changeRequestError(409, "request_not_pending");
     if (request.overdue) return this.markExpired(request);
 
-    // A autoridade é lida de novo com a linha do pedido travada: a espera pela trava pode ter durado o bastante para a
-    // permissão ou a marca de gestor do grupo ter sido retirada.
     if (request.proposedBy === actor.userId) throw changeRequestError(409, "same_actor");
-    await this.assertReach(request); // confirm
     if (!(await isIndependentConfirmer(gate, request, actor))) throw changeRequestError(409, "confirmer_not_independent");
     if (input.stateHash !== request.stateHash) throw changeRequestError(409, "hash_mismatch");
 
@@ -140,10 +139,10 @@ export class ProviderChangeRequestsService {
     const { tx, actor, gate } = this;
     await gate.authorize("provider_connections:manage");
     const decisionReason = parseChangeReason((body as { reason?: unknown } | null | undefined)?.reason);
-    await this.expireOverdue();
     const request = await this.lockRequest(requestId);
     await this.assertReach(request);
-    if (request.status !== "pending") throw changeRequestError(409, "request_not_pending");
+    if (request.status !== "pending" || request.overdue) throw changeRequestError(409, "request_not_pending");
+    await this.expireOverdue(request.id);
     if (!await tx.closeRequest(request.id, { status: "cancelled", decidedBy: actor.userId, decisionReason })) {
       throw changeRequestError(409, "request_not_pending");
     }
