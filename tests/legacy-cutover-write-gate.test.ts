@@ -126,17 +126,18 @@ test("T-10B-EST-W: balcão recusa antes das escritas e aceita após abertura", a
   });
   const before = await snapshot();
   const daily = t.mock.method(service, "accrueProcess");
-  const t0 = new Date().toISOString();
   let phase = "BEFORE_OPEN";
+  let mode = "FROZEN_FOR_LOAD";
   t.mock.method(repo, "observeManualCutover", async (tenant: string) => {
     assert.equal(tenant, tenantId);
-    return blocksSettlement({ phase, t0 });
+    return blocksSettlement({ phase, operational_mode: mode });
   });
   await assert.rejects(service.settle(who, processId, body), { reason: "cutover_in_progress" });
   assert.equal(daily.mock.callCount(), 0);
   assert.equal(await getMemoryManualSettlementStoreForTests().findByAction(tenantId, who.userId, String(body.client_action_id)), undefined);
   assert.deepEqual(await snapshot(), before);
   phase = "AFTER_OPEN";
+  mode = "OPEN";
   const result = await service.settle(who, processId, body);
   assert.ok(result && result.kind === "settlement");
   assert.equal(result.replayed, false);
@@ -144,9 +145,21 @@ test("T-10B-EST-W: balcão recusa antes das escritas e aceita após abertura", a
   assert.equal((await listEntries(tenantId)).length, 1);
 });
 
-test("T-10B-EST-W: sem estado ou sem T0 permite quitação", () => {
+test("T-10B-EST-W: modo governa a escrita inclusive na volta fechada após abertura", () => {
   assert.equal(blocksSettlement(null), false);
-  assert.equal(blocksSettlement({ phase: "BEFORE_OPEN", t0: null }), false);
+  const cases = [
+    ["PRE_FREEZE", "BEFORE_OPEN", false],
+    ["FROZEN_FOR_LOAD", "BEFORE_OPEN", true],
+    ["OPEN", "AFTER_OPEN", false],
+    ["FROZEN_FOR_ROLLBACK", "BEFORE_OPEN", true],
+    ["FROZEN_FOR_ROLLBACK", "AFTER_OPEN", true],
+    ["OPEN", "BEFORE_OPEN", true],
+    ["PRE_FREEZE", "AFTER_OPEN", true],
+    ["UNKNOWN", "AFTER_OPEN", true],
+  ] as const;
+  for (const [operational_mode, phase, blocked] of cases) {
+    assert.equal(blocksSettlement({ operational_mode, phase }), blocked, `${operational_mode}/${phase}`);
+  }
 });
 
 test("T-10B-EST-W: leitura simples depois da trava na mesma unidade, erro propagado", async () => {
@@ -158,12 +171,11 @@ test("T-10B-EST-W: leitura simples depois da trava na mesma unidade, erro propag
       assert.equal(key, "legacy_cutover:org-a");
       calls.push("shared");
     },
-    legacyCutoverState: {
-      async findFirst(query: unknown) {
-        assert.deepEqual(query, { where: { tenant_id: "ORG-A", is_current: true }, select: { phase: true, t0: true } });
-        calls.push("read");
-        throw failure;
-      },
+    async $queryRaw(sql: TemplateStringsArray, tenant: string) {
+      assert.match(sql.join("?"), /WHERE tenant_id = \?::uuid AND is_current/);
+      assert.equal(tenant, "ORG-A");
+      calls.push("read");
+      throw failure;
     },
   };
   await assert.rejects(observeCutover(tx as unknown as Parameters<typeof observeCutover>[0], "ORG-A"), (err) => err === failure);

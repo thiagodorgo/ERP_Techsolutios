@@ -9647,6 +9647,7 @@ model LegacyCutoverState {
   contract_version       String
   transformer_version    String
   phase                  String  @default("BEFORE_OPEN")
+  operational_mode       String  @default("PRE_FREEZE")
   is_current             Boolean @default(false)
   // Conserva o valor exato da evidência congelada para validação do ISO UTC pelo serviço.
   t0                     String?

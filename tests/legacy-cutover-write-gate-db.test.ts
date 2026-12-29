@@ -50,10 +50,10 @@ if (!connectionString) {
         await tx.$executeRaw`
           INSERT INTO public.legacy_cutover_states
             (tenant_id, import_batch_id, batch_ref, snapshot_sha256, manifest_sha256, approved_head,
-             contract_version, transformer_version, is_current, t0)
+             contract_version, transformer_version, is_current, t0, operational_mode)
           VALUES (${tenantId}::uuid, ${batchId}::uuid, ${identity.batch_ref}, ${identity.snapshot_sha256},
                   ${identity.manifest_sha256}, ${identity.approved_head}, ${identity.contract_version},
-                  ${identity.transformer_version}, true, ${t0})
+                  ${identity.transformer_version}, true, ${t0}, 'FROZEN_FOR_LOAD')
         `;
         pending = settle();
         await waitForOwnBlockedStatement(h.client, { applicationName, fragment: "pg_advisory_xact_lock_shared", label: "balcão aguarda virada" });
@@ -62,9 +62,24 @@ if (!connectionString) {
       assert.equal(refused.status, "rejected");
       assert.equal((refused.reason as { reason: string }).reason, "cutover_in_progress");
       assert.deepEqual(await snapshot(h, tenantId, s.processId), before);
+
+      const normal = await seedCustody(h, "outside-cutover", new Date(Date.now() - 3_600_000));
+      await seedRemoval(h, normal, "123.45");
+      const normalAccount = await seedAccount(h, normal.tenantId);
+      const normalResult = await h.charge.settle(normal.actor, normal.processId, {
+        ...body, account_id: normalAccount, client_action_id: randomUUID(),
+      });
+      assert.ok(normalResult && normalResult.kind === "settlement");
+      assert.equal(normalResult.receipt.amount, "123.45");
+      assert.deepEqual(await snapshot(h, tenantId, s.processId), before);
+
       await h.withTenantRls(h.client, tenantId, async (tx) => {
         await acquireScopedTransactionLock(tx, cutoverLockKey(tenantId), "exclusive");
-        await tx.legacyCutoverState.updateMany({ where: { tenant_id: tenantId, is_current: true }, data: { phase: "AFTER_OPEN" } });
+        await tx.$executeRaw`
+          UPDATE public.legacy_cutover_states
+          SET phase = 'AFTER_OPEN', operational_mode = 'OPEN'
+          WHERE tenant_id = ${tenantId}::uuid AND is_current
+        `;
       });
       // Ordem inversa: a quitação já passou pela porta e aguarda o processo.
       let exclusive!: Promise<void>;
@@ -82,6 +97,20 @@ if (!connectionString) {
       const result = accepted.value;
       assert.ok(result && result.kind === "settlement");
       assert.equal(result.receipt.amount, "123.45");
+
+      const beforeRollback = await snapshot(h, tenantId, s.processId);
+      await h.withTenantRls(h.client, tenantId, async (tx) => {
+        await acquireScopedTransactionLock(tx, cutoverLockKey(tenantId), "exclusive");
+        await tx.$executeRaw`
+          UPDATE public.legacy_cutover_states
+          SET operational_mode = 'FROZEN_FOR_ROLLBACK'
+          WHERE tenant_id = ${tenantId}::uuid AND is_current
+        `;
+      });
+      await assert.rejects(h.charge.settle(s.actor, s.processId, {
+        ...body, client_action_id: randomUUID(),
+      }), { reason: "cutover_in_progress" });
+      assert.deepEqual(await snapshot(h, tenantId, s.processId), beforeRollback);
     } finally {
       // A evidência é imutável. A janela descarta a base de integração.
       await h.client.$disconnect();
