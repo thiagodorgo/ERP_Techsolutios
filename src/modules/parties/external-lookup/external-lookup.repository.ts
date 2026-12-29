@@ -200,7 +200,7 @@ export class InMemoryExternalLookupRepository implements ExternalLookupRepositor
     const outcome: ExternalLookupOutcome = { id: randomUUID(), status: "FAILED", source: input.source, occurredAt: new Date(), partyCreated: false, contactsAdded: null, application: null };
     this.outcomes.push(outcome);
     this.calls.push({ ...outcome, tenantId: input.tenantId, userId: input.userId, processId: input.processId, reservationId: input.reservation.id, failureReason: reason, lookupKind: input.lookupKind ?? "OWNER" });
-    if (input.lookupKind === "VEHICLE") this.vehicleCalls.push({ id: outcome.id, occurredAt: outcome.occurredAt, status: "FAILED", source: input.source, failureReason: publicFailureReason(reason), vehicleApplication: null, filledFields: null, vehicle: null, restrictions: null, observedAt: null, performedBy: { userId: input.userId, name: this.users.get(`${input.tenantId}:${input.userId}`) ?? "" } });
+    if (input.lookupKind === "VEHICLE") this.vehicleCalls.push({ id: outcome.id, occurredAt: outcome.occurredAt, status: "FAILED", source: input.source, failureReason: publicFailureReason(reason), vehicleApplication: null, filledFields: null, vehicle: null, restrictions: null, observedAt: null, unitCost: input.unitCost, currency: input.currency, performedBy: { userId: input.userId, name: this.users.get(`${input.tenantId}:${input.userId}`) ?? "" } });
     return outcome;
   }
 
@@ -231,6 +231,8 @@ export class InMemoryExternalLookupRepository implements ExternalLookupRepositor
     const observedAt = input.result.status === "FOUND" ? input.result.observedAt : null;
     const call: VehicleLookupCallItem = { id, occurredAt, status: input.result.status, source: input.source,
       failureReason: null, vehicleApplication, filledFields, vehicle, restrictions, observedAt,
+      unitCost: input.unitCost,
+      currency: input.currency,
       performedBy: { userId: input.userId, name: this.users.get(`${input.tenantId}:${input.userId}`) ?? "" } };
     this.vehicleCalls.push(call);
     this.calls.push({ id, occurredAt, status: input.result.status, source: input.source, partyCreated: false, contactsAdded: null, application: null,
@@ -247,6 +249,8 @@ export class InMemoryExternalLookupRepository implements ExternalLookupRepositor
       vehicleApplication: input.result.status === "FOUND" ? "NOT_APPLIED" : null, filledFields: null,
       vehicle, restrictions: input.result.status === "FOUND" ? input.result.restrictions.slice(0, 50).map(({ code }) => ({ code })) : null,
       observedAt: input.result.status === "FOUND" ? input.result.observedAt : null,
+      unitCost: input.unitCost,
+      currency: input.currency,
       performedBy: { userId: input.userId, name: this.users.get(`${input.tenantId}:${input.userId}`) ?? "" } };
     this.vehicleCalls.push(call);
     this.calls.push({ id, occurredAt, status: input.result.status, source: input.source, partyCreated: false, contactsAdded: null, application: null,

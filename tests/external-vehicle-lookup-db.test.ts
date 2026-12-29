@@ -8,6 +8,7 @@ import test, { before, after } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
+import { RlsUserAccessScopeRepository } from "../src/modules/core-saas/repositories/user-access-scope.repository.js";
 import { PrismaExternalLookupRepository } from "../src/modules/parties/external-lookup/external-lookup-prisma.repository.js";
 import { ExternalVehicleLookupService } from "../src/modules/parties/external-lookup/external-vehicle-lookup.service.js";
 import { ExternalLookupError } from "../src/modules/parties/external-lookup/external-lookup.types.js";
@@ -16,7 +17,7 @@ import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity
 
 const connectionString = process.env.DATABASE_URL;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const providerResult = { status: "FOUND" as const, vehicle: { brand: "Marca Externa", model: "Modelo Externo", color: "Azul", year: 2020, chassis: "9BWZZZ377VT004251", renavam: "12345678901" }, restrictions: [{ code: "ALERTA" }], observedAt: new Date("2026-12-07T00:00:00Z") };
+const providerResult = { status: "FOUND" as const, vehicle: { brand: "Marca Externa", model: "Modelo Externo", color: "Azul", year: 2020, chassis: "9BWZZZ377VT004251", renavam: "12345678901" }, restrictions: [{ code: "JUDICIAL_HOLD" }], observedAt: new Date("2026-12-07T00:00:00Z") };
 if (!connectionString) {
   test("B-LEG-M01-13a1 exige DATABASE_URL para testes de banco", { skip: "DATABASE_URL ausente" });
 } else {
@@ -62,8 +63,20 @@ if (!connectionString) {
     await db.$executeRawUnsafe(`UPDATE impound_processes SET vehicle_brand='Marca Manual' WHERE id=$1::uuid`, f.processId);
     const result = await lookup(f);
     assert.equal(result.status, "FOUND"); assert.equal(result.vehicleApplication, "FILLED");
-    const [process] = await rows<{ vehicle_brand: string; vehicle_model: string; updated_by: string; custody_seq_head: number }>(`SELECT vehicle_brand,vehicle_model,updated_by::text,custody_seq_head FROM impound_processes WHERE id=$1::uuid`, f.processId);
+    assert.equal(result.unitCost, "2.000000");
+    assert.equal(result.currency, "BRL");
+    const history = await f.service.listVehicleCalls(f.actor, f.processId, 1, undefined);
+    assert.equal(history.items.length, 1);
+    const [entry] = history.items;
+    assert.equal(entry!.id, result.id);
+    assert.equal(entry!.unitCost, "2.000000");
+    assert.equal(entry!.currency, "BRL");
+    assert.equal(entry!.source, "synthetic");
+    assert.deepEqual(entry!.observedAt, providerResult.observedAt);
+    assert.deepEqual(entry!.restrictions, providerResult.restrictions);
+    const [process] = await rows<{ vehicle_brand: string; vehicle_model: string; updated_by: string; status: string }>(`SELECT vehicle_brand,vehicle_model,updated_by::text,status FROM impound_processes WHERE id=$1::uuid`, f.processId);
     assert.equal(process!.vehicle_brand, "Marca Manual"); assert.equal(process!.vehicle_model, "Modelo Externo"); assert.equal(process!.updated_by, f.userId);
+    assert.equal(process!.status, "ACTIVE_CUSTODY");
     const events = await rows<{ type: string; payload: object }>(`SELECT type,payload FROM custody_events WHERE process_id=$1::uuid ORDER BY seq`, f.processId);
     assert.equal(events.at(-1)?.type, "ADJUSTMENT");
     assert.equal(JSON.stringify(events.at(-1)?.payload).includes("Marca Externa"), false);
@@ -84,6 +97,19 @@ if (!connectionString) {
     await lookup(active);
     assert.deepEqual(await rows<object>(`SELECT * FROM third_party_vehicle_identities WHERE tenant_id IN ($1::uuid,$2::uuid) ORDER BY id`, f.tenantId, active.tenantId), before);
     assert.deepEqual(await rows<object>(`SELECT * FROM third_party_vehicle_identity_merge_events WHERE tenant_id=$1::uuid ORDER BY id`, f.tenantId), beforeEvents);
+  });
+
+  test("[V1 alcance] histórico usa o alcance efetivo do administrador persistido", async () => {
+    const f = await fixture();
+    const result = await lookup(f);
+    const slug = `historico-${randomUUID()}`;
+    const person = await db.user.create({ data: { tenant_id: f.tenantId, name: "Administrador sintético", email: `${slug}@example.invalid`, status: "ACTIVE" } });
+    const role = await db.role.create({ data: { tenant_id: f.tenantId, key: "tenant_admin", name: "Administrador sintético", scope: "tenant" } });
+    await db.userRoleAssignment.create({ data: { tenant_id: f.tenantId, user_id: person.id, role_id: role.id } });
+
+    const service = new ExternalVehicleLookupService(repository, f.provider, new RlsUserAccessScopeRepository(db));
+    const history = await service.listVehicleCalls({ ...f.actor, userId: person.id }, f.processId, 1, undefined);
+    assert.deepEqual(history.items.map(({ id }) => id), [result.id]);
   });
 
   test("[V3] erro na escrita deixa ficha intacta, preserva custo e responde erro", async () => {

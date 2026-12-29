@@ -46,7 +46,8 @@ export class ExternalLookupController {
     const svc = await this.resolveVehicle();
     const body = request.body as Record<string, unknown> | undefined;
     const clientActionId = typeof body?.client_action_id === "string" ? body.client_action_id : "";
-    const result = await svc.lookupVehicle(requireTenantContext(request), readRouteParam(request.params.processId), clientActionId);
+    const actor = requireTenantContext(request);
+    const result = await svc.lookupVehicle(actor, readRouteParam(request.params.processId), clientActionId);
     return {
       status: 201,
       data: { id: result.id, lookupKind: "VEHICLE",
@@ -59,6 +60,7 @@ export class ExternalLookupController {
         restrictions: result.restrictions,
         observedAt: result.observedAt?.toISOString() ?? null,
         remainingToday: result.remainingToday,
+        ...(actor.permissions.includes("parties:external_lookup") ? { unitCost: result.unitCost, currency: result.currency } : {}),
       },
     };
   }
@@ -66,22 +68,30 @@ export class ExternalLookupController {
   async listVehicleCalls(request: Request) {
     if (!this.resolveVehicle) throw new ExternalLookupError(503, "EXTERNAL_LOOKUP_UNAVAILABLE", "provider_unavailable", "External lookup is temporarily unavailable.");
     const svc = await this.resolveVehicle();
-    const result = await svc.listVehicleCalls(requireTenantContext(request), readRouteParam(request.params.processId), request.query.limit, request.query.cursor);
+    const actor = requireTenantContext(request);
+    const canConsult = actor.permissions.includes("parties:external_lookup");
+    const result = await svc.listVehicleCalls(actor, readRouteParam(request.params.processId), request.query.limit, request.query.cursor);
     return {
       data: {
-        items: result.items.map((item) => ({
-          id: item.id,
-          occurredAt: item.occurredAt.toISOString(),
-          status: item.status,
-          source: item.source,
-          failureReason: item.failureReason,
-          vehicleApplication: item.vehicleApplication,
-          filledFields: item.filledFields,
-          vehicle: item.vehicle,
-          restrictions: item.restrictions,
-          observedAt: item.observedAt?.toISOString() ?? null,
-          performedBy: { userId: item.performedBy.userId, name: item.performedBy.name },
-        })),
+        items: result.items.map((item) => {
+          const summary = {
+            id: item.id, source: item.source, occurredAt: item.occurredAt.toISOString(),
+            observedAt: item.observedAt?.toISOString() ?? null,
+          };
+          if (!canConsult) return summary;
+          return {
+            ...summary,
+            status: item.status,
+            failureReason: item.failureReason,
+            vehicleApplication: item.vehicleApplication,
+            filledFields: item.filledFields,
+            vehicle: item.vehicle,
+            restrictions: item.restrictions,
+            performedBy: { userId: item.performedBy.userId, name: item.performedBy.name },
+            unitCost: item.unitCost,
+            currency: item.currency,
+          };
+        }),
         nextCursor: result.nextCursor,
       },
     };
