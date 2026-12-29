@@ -1,5 +1,5 @@
 import { ArrowDownCircle, ArrowUpCircle, CircleCheck, CircleDollarSign, RefreshCw, type LucideIcon } from "lucide-react";
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import { DenseTable, type DenseColumn } from "../../components/dense-list";
@@ -8,10 +8,11 @@ import { Skeleton } from "../../components/ui";
 import { usePermissions } from "../../providers/PermissionProvider";
 import { formatMoney } from "../billing-report/BillingReportPage";
 import { formatDay } from "../process-reports/components/ProcessReportPrint";
-import { ActionAlerts, ActiveFilterChips, ExportButton, FiltersButton, ProcessReportStyles } from "../process-reports/pages/ProcessMovementsPage";
+import { ActionAlerts, ActiveFilterChips, ExportButton, FiltersButton, PrintButton, ProcessReportStyles } from "../process-reports/pages/ProcessMovementsPage";
 import { canExportProcessReport } from "../process-reports/process-reports.service";
 import type { ReportActionState } from "../process-reports/process-reports.types";
 import { useOnline } from "../report-common/useOnline";
+import { FinancialReportPrintPortal } from "./components/FinancialReportPrint";
 import { FilterSelect, useNarrowScreen } from "../stock-custody/pages/StockCustodyPage";
 import {
   financialFiltersFromSearch, isPaidView, searchFromFinancialFilters, VIEWS,
@@ -43,13 +44,18 @@ function FinancialReportScreen() {
   const compact = useNarrowScreen();
   const model = useFinancialReport(filters, online);
   const go = (next: FinancialFilters) => { setExpandedKey(null); setParams(searchFromFinancialFilters(next), { replace: true }); };
+  const { clearPrint } = model;
+  const onPrinted = useCallback(() => clearPrint(), [clearPrint]);
   return (
+    <>
     <FinancialReportContent
       {...model} permissions={permissions} filters={filters} online={online} filtersOpen={filtersOpen} expandedKey={expandedKey} compact={compact}
       onFilters={(change) => go({ ...filters, ...change, offset: 0 })} onPage={(offset) => go({ ...filters, offset })}
       onToggleFilters={() => setFiltersOpen((open) => !open)} onExpand={(key) => setExpandedKey((current) => (current === key ? null : key))}
-      onRetry={() => void model.refresh()} onExport={(format) => void model.runExport(format)}
+      onRetry={() => void model.refresh()} onExport={(format) => void model.runExport(format)} onPrint={() => void model.runPrint()}
     />
+    {model.print ? <FinancialReportPrintPortal {...model.print} onDone={onPrinted} /> : null}
+    </>
   );
 }
 
@@ -68,6 +74,8 @@ export type FinancialReportContentProps = {
   readonly filtersOpen: boolean;
   readonly expandedKey: string | null;
   readonly exportState: ReportActionState;
+  readonly printState?: ReportActionState;
+  readonly onPrint?: () => void;
   readonly compact?: boolean;
   readonly onFilters: (change: FilterPatch) => void;
   readonly onPage: (offset: number) => void;
@@ -83,7 +91,10 @@ export function FinancialReportContent(props: FinancialReportContentProps) {
   const actions = (
     <div className="process-report-actions">
       <FiltersButton open={props.filtersOpen} onToggle={props.onToggleFilters} />
-      {canExportProcessReport(props.permissions) && props.online ? <ExportButton total={list?.total ?? 0} status={status === "forbidden" ? "forbidden" : status} state={props.exportState} onExport={props.onExport} /> : null}
+      {canExportProcessReport(props.permissions) && props.online ? <>
+        <ExportButton total={list?.total ?? 0} status={status} state={props.exportState} onExport={props.onExport} />
+        <PrintButton total={list?.total ?? 0} status={status} state={props.printState ?? { busy: false, error: null }} onPrint={() => props.onPrint?.()} />
+      </> : null}
     </div>
   );
   return (
@@ -96,7 +107,7 @@ export function FinancialReportContent(props: FinancialReportContentProps) {
         <>
           {!props.online ? <div role="status" className="pat-banner pat-banner--warning" data-sem-conexao=""><span>Sem conexão com a internet. Os valores voltam a atualizar quando ela retornar.</span></div> : null}
           {props.filtersOpen ? <FinancialFilterCard {...props} /> : null}
-          <ActionAlerts exportState={props.exportState} />
+          <ActionAlerts exportState={props.exportState} printState={props.printState} />
           {props.stale ? <StaleDataBanner lastUpdatedAt={props.updatedAt} onRetry={props.onRetry} /> : <UpdatedLine at={list ? props.updatedAt : null} onRefresh={props.onRetry} />}
           <ViewBlocks {...props} />
           {list && list.pendingReviewCount > 0 ? (
@@ -153,6 +164,7 @@ const ID_FILTERS: readonly { readonly key: IdFilterKey; readonly id: string; rea
   { key: "uopId", id: "con-uop", label: "Unidade operacional", all: "Todas as unidades", options: "uops" },
   { key: "authorityId", id: "con-delegacia", label: "Delegacia", all: "Todas as delegacias", options: "authorities" },
   { key: "accountId", id: "con-conta", label: "Conta ou caixa", all: "Todas as contas", options: "accounts" },
+  { key: "documentTypeId", id: "con-tipo", label: "Tipo de documento", all: "Todos os tipos", options: "documentTypes" },
   { key: "historyCategoryId", id: "con-historico", label: "Histórico", all: "Todos os históricos", options: "histories" },
   { key: "costCenterId", id: "con-centro", label: "Centro de custo", all: "Todos os centros", options: "costCenters" },
   { key: "originCategoryId", id: "con-origem", label: "Origem", all: "Todas as origens", options: "origins" },

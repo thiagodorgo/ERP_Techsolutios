@@ -8,7 +8,7 @@ export const FINANCIAL_PAGE_SIZE = 50;
 
 export type FinancialView = "receivable_open" | "receivable_paid" | "payable_open" | "payable_paid";
 export type OpenDateBasis = "due" | "issue";
-export type IdFilterKey = "branchId" | "yardId" | "uopId" | "authorityId" | "accountId" | "historyCategoryId" | "costCenterId" | "originCategoryId";
+export type IdFilterKey = "branchId" | "yardId" | "uopId" | "authorityId" | "accountId" | "documentTypeId" | "historyCategoryId" | "costCenterId" | "originCategoryId";
 
 export type FinancialFilters = {
   readonly view: FinancialView;
@@ -61,7 +61,7 @@ export const isPaidView = (view: FinancialView): boolean => view === "receivable
 
 const ID_PARAMS: Readonly<Record<IdFilterKey, readonly [string, string]>> = {
   branchId: ["filial", "branch_id"], yardId: ["patio", "yard_id"], uopId: ["uop", "uop_id"], authorityId: ["delegacia", "authority_id"],
-  accountId: ["conta", "account_id"], historyCategoryId: ["historico", "history_category_id"], costCenterId: ["centro", "cost_center_id"],
+  accountId: ["conta", "account_id"], documentTypeId: ["tipo", "document_type_id"], historyCategoryId: ["historico", "history_category_id"], costCenterId: ["centro", "cost_center_id"],
   originCategoryId: ["origem", "origin_category_id"],
 };
 export const ID_KEYS = Object.keys(ID_PARAMS) as readonly IdFilterKey[];
