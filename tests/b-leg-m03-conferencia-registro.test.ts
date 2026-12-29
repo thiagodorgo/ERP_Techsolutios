@@ -15,6 +15,7 @@ import { ImpoundError } from "../src/modules/impound/impound.types.js";
 import {
   LegacyCatalogChargeAlreadyPostedError,
   LegacyDaysSettledError,
+  RlsPrismaLegacyCheckRepository,
   registerLegacyCheckInTx,
   type LegacyCheckRepository,
   type RegisterLegacyCheckInput,
@@ -509,4 +510,33 @@ test("duplicidade: manual não relança catálogo anterior com nome equivalente"
   const item = { kind: "ADDITIONAL", description: "distancia especial", amount: "90.00" };
   await assert.rejects(db.register(confirmed({ other_charges: { answer: "posted", new_items: [item] } })), (error: any) => error.statusCode === 422 && /quantidade/i.test(error.message));
   assert.deepEqual([db.charges.length, db.checks.length, db.audits.length], [1, 0, 0]);
+});
+
+test("fila rápida consulta cartões, total e página em um só retrato", async () => {
+  const queries: string[] = [];
+  const tx = {
+    $executeRaw: async () => 1,
+    userAccessScope: { findMany: async () => [{ scope_type: "ORGANIZATION" }] },
+    $queryRaw: async (strings: TemplateStringsArray) => {
+      const sql = strings.join("?");
+      queries.push(sql);
+      return sql.includes("queue_rows AS MATERIALIZED")
+        ? [{ id: null, total: 1, summary: [{ conference: "pending", yard_id: YARD, yard_name: "Pátio A", n: 2 }] }]
+        : [];
+    },
+  };
+  const client = { $transaction: async (work: (transaction: typeof tx) => Promise<unknown>) => work(tx) };
+  const repo = new RlsPrismaLegacyCheckRepository(client as never);
+  const result = await repo.queue(
+    { tenantId: TENANT, userId: USER, roles: ["manager"], permissions: [] } as never,
+    { status: "pending", limit: 50, offset: 50 },
+    NOW,
+  );
+
+  assert.equal(queries.length, 1, "a mesma instrução deve produzir a página e seus contadores");
+  assert.match(queries[0]!, /FROM queue_rows[\s\S]+FROM matching[\s\S]+FROM queue_rows/);
+  assert.deepEqual(result, {
+    rows: [], total: 1, counts: { pending: 2, divergent: 0, confirmed: 0, promoted: 0 },
+    pendingByYard: [{ yardId: YARD, yardName: "Pátio A", count: 2 }],
+  });
 });
