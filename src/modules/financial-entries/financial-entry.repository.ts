@@ -16,7 +16,7 @@ import type {
   ReconcileFinancialEntryInput,
   UpdateFinancialEntryInput,
 } from "./financial-entry.types.js";
-import { FinancialEntryError } from "./financial-entry.types.js";
+import { FINANCIAL_ENTRY_PAYMENT_METHODS, FinancialEntryError } from "./financial-entry.types.js";
 
 export interface FinancialEntryRepository {
   create(input: CreateFinancialEntryInput): Promise<FinancialEntry>;
@@ -144,6 +144,10 @@ export function yardRequiredError(): FinancialEntryError {
 
 export function accountNotLinkedToYardError(): FinancialEntryError {
   return new FinancialEntryError(422, "FINANCIAL_ENTRY_UNPROCESSABLE", "account_not_linked_to_yard", "The financial account is not linked to the yard.");
+}
+
+export function assertEntryYardLinked(linked: boolean): void {
+  if (!linked) throw accountNotLinkedToYardError();
 }
 
 /** D-DONO-2212-CINCO, item 3: receber em dinheiro exige caixa; a saída e o estorno entram no caixa se houver um aberto. */
@@ -334,10 +338,21 @@ export function reconciliationStaleError(): FinancialEntryError {
   );
 }
 
+const STANDARD_PAYMENT_METHODS = new Set<string>(FINANCIAL_ENTRY_PAYMENT_METHODS);
+
 export class InMemoryFinancialEntryRepository implements FinancialEntryRepository, FinancialEntryAggregateReader, FinancialEntryReplayReader, FinancialStatementReader {
   private readonly entries = new Map<string, FinancialEntry>();
 
+  constructor(private readonly hasLinkedYard: (tenantId: string, accountId: string, yardId: string) => boolean = () => false) {}
+
   async create(input: CreateFinancialEntryInput): Promise<FinancialEntry> {
+    // A consulta e a gravação são síncronas para que o PUT não possa intercalar outra edição.
+    // G-03 (D-DONO-2712-SAIDA-ERRADA-GAVETA-FECHADA): a correção de lançamento existente (undo —
+    // contrapartida de estorno/devolução) usa a conta e o pátio do ORIGINAL e não exige vínculo
+    // atual; dinheiro novo (sem undo) segue exigindo. Espelho do repositório prisma.
+    if (input.yardId !== undefined && !input.undo) {
+      assertEntryYardLinked(this.hasLinkedYard(input.tenantId, input.accountId.toLowerCase(), input.yardId.toLowerCase()));
+    }
     // SIMULA o índice PARCIAL do Postgres (unique (tenant_id, title_id, client_action_id) WHERE
     // client_action_id IS NOT NULL AND deleted_at IS NULL): rejeita um replay do mesmo pagamento. NULLs são
     // distintos no índice → só vale para liquidação (title_id preenchido); avulso (title_id NULL) não colide.
@@ -375,6 +390,7 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
   }
 
   async list(input: ListFinancialEntryInput): Promise<ListFinancialEntryResult> {
+    const { paymentMethod } = input;
     const filtered = this.sorted()
       .filter((entry) => entry.tenantId === input.tenantId)
       .filter((entry) => (input.includeDeleted ? true : entry.deletedAt == null))
@@ -382,6 +398,12 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
       .filter((entry) => isInYards(entry, input.yardIds))
       .filter((entry) => input.direction === undefined || entry.direction === input.direction)
       .filter((entry) => input.category === undefined || entry.category === input.category)
+      .filter((entry) => {
+        if (paymentMethod === undefined) return true;
+        return paymentMethod === "other"
+          ? !STANDARD_PAYMENT_METHODS.has(entry.paymentMethod)
+          : entry.paymentMethod === paymentMethod;
+      })
       .filter((entry) => input.reconciled === undefined || entry.reconciled === input.reconciled)
       .filter((entry) => input.divergenceType === undefined || entry.divergenceType === input.divergenceType)
       .filter((entry) => input.occurredFrom === undefined || entry.occurredAt.getTime() >= input.occurredFrom.getTime())

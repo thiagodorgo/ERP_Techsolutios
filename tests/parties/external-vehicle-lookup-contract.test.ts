@@ -29,29 +29,42 @@ test("[C1] POST sem permissão retorna 403 antes do serviço", async () => {
     assert.equal(response.status, 403); assert.equal(calls, 0);
   } finally { await http.close(); }
 });
-test("[C2] GET sem permissão retorna 403 antes do serviço", async () => {
-  let calls = 0; const http = await httpWith({ listVehicleCalls: async () => { calls++; return {}; } });
+test("[C2] leitura do dossiê recebe fonte e data sem custo e sem permissão de consulta", async () => {
+  let calls = 0; const http = await httpWith({ listVehicleCalls: async () => { calls++; return { items: [{ id: randomUUID(), occurredAt: new Date("2026-12-07T00:00:00Z"), observedAt: new Date("2026-12-07T00:00:00Z"), source: "synthetic", unitCost: "2.500000", currency: "BRL", restrictions: [{ code: "ALERTA" }], vehicle: { brand: "Marca" }, performedBy: { userId: randomUUID(), name: "Operador" } }], nextCursor: null }; } });
   try {
     const response = await fetch(http.url("external-vehicle-lookups"), { headers: http.headers("auditor") });
-    assert.equal(response.status, 403); assert.equal(calls, 0);
+    assert.equal(response.status, 200); assert.equal(calls, 1);
+    const { data } = await response.json() as { data: { items: Record<string, unknown>[] } };
+    assert.equal(data.items[0]?.source, "synthetic");
+    assert.equal(data.items[0]?.observedAt, "2026-12-07T00:00:00.000Z");
+    assert.equal(Object.hasOwn(data.items[0]!, "unitCost"), false);
+    assert.equal(Object.hasOwn(data.items[0]!, "currency"), false);
+    assert.deepEqual(Object.keys(data.items[0]!).sort(), ["id", "observedAt", "occurredAt", "source"]);
+    const denied = await fetch(http.url("external-vehicle-lookups"), { headers: http.headers("support") });
+    assert.equal(denied.status, 403);
+    assert.equal(calls, 1);
   } finally { await http.close(); }
 });
 test("[C3] POST e GET expõem exatamente a allowlist", async () => {
   const id = randomUUID(); const observedAt = new Date("2026-12-07T00:00:00Z");
   const vehicle = { brand: "Marca", model: null, color: null, year: null, chassis: null, renavam: null };
   const http = await httpWith({
-    lookupVehicle: async () => ({ id, lookupKind: "VEHICLE", status: "FOUND", source: "synthetic", occurredAt: observedAt, vehicleApplication: "FILLED", filledFields: ["vehicleBrand"], vehicle, restrictions: [{ code: "ALERTA" }], observedAt, remainingToday: 1, unitCost: "SECRET" }),
-    listVehicleCalls: async () => ({ items: [{ id, occurredAt: observedAt, status: "FOUND", source: "synthetic", failureReason: null, vehicleApplication: "FILLED", filledFields: ["vehicleBrand"], vehicle, restrictions: [{ code: "ALERTA" }], observedAt, performedBy: { userId: randomUUID(), name: "Operador" }, unitCost: "SECRET" }], nextCursor: null }),
+    lookupVehicle: async () => ({ id, lookupKind: "VEHICLE", status: "FOUND", source: "synthetic", occurredAt: observedAt, vehicleApplication: "FILLED", filledFields: ["vehicleBrand"], vehicle, restrictions: [{ code: "ALERTA" }], observedAt, remainingToday: 1, unitCost: "2.500000", currency: "BRL", resultOpaque: "SECRET" }),
+    listVehicleCalls: async () => ({ items: [{ id, occurredAt: observedAt, status: "FOUND", source: "synthetic", failureReason: null, vehicleApplication: "FILLED", filledFields: ["vehicleBrand"], vehicle, restrictions: [{ code: "ALERTA" }], observedAt, performedBy: { userId: randomUUID(), name: "Operador" }, unitCost: "2.500000", currency: "BRL", resultOpaque: "SECRET" }], nextCursor: null }),
   });
   try {
     const post = await fetch(http.url("external-vehicle-lookup"), { method: "POST", headers: http.headers(), body: JSON.stringify({ client_action_id: randomUUID() }) });
     assert.equal(post.status, 201);
     const postBody = (await post.json()) as { data: Record<string, unknown> };
-    assert.deepEqual(Object.keys(postBody.data).sort(), ["filledFields", "id", "lookupKind", "observedAt", "occurredAt", "remainingToday", "restrictions", "source", "status", "vehicle", "vehicleApplication"].sort());
+    assert.deepEqual(Object.keys(postBody.data).sort(), ["filledFields", "id", "lookupKind", "observedAt", "occurredAt", "remainingToday", "restrictions", "source", "status", "vehicle", "vehicleApplication", "unitCost", "currency"].sort());
     const get = await fetch(http.url("external-vehicle-lookups"), { headers: http.headers() });
     assert.equal(get.status, 200);
     const getBody = (await get.json()) as { data: { items: Record<string, unknown>[]; nextCursor: null } };
-    assert.deepEqual(Object.keys(getBody.data.items[0]!).sort(), ["id", "occurredAt", "status", "source", "failureReason", "vehicleApplication", "filledFields", "vehicle", "restrictions", "observedAt", "performedBy"].sort());
+    assert.deepEqual(Object.keys(getBody.data.items[0]!).sort(), ["id", "occurredAt", "status", "source", "failureReason", "vehicleApplication", "filledFields", "vehicle", "restrictions", "observedAt", "performedBy", "unitCost", "currency"].sort());
+    for (const item of [postBody.data, getBody.data.items[0]!]) {
+      assert.equal(item.unitCost, "2.500000");
+      assert.equal(item.currency, "BRL");
+    }
     assert.equal(JSON.stringify({ postBody, getBody }).includes("SECRET"), false);
   } finally { await http.close(); }
 });

@@ -42,6 +42,34 @@ test("T-N8-01 Stripe do pátio exige flag, cofre e configuração, separado da a
   const ports = await runtime.enabledPatioPaymentPorts(vault);
   assert.deepEqual(Object.keys(ports), ["stripe"]);
   assert.ok(ports.stripe instanceof StripePaymentAdapter);
+  await t.test("T-REISSUE-RUNTIME · só consulta e cancela o Checkout Stripe da intenção persistida", async (t) => {
+    const intent = { id: "intent_test", provider: "stripe", externalChargeId: "cs_test" };
+    let reference = "patio:intent_other";
+    const get = t.mock.method(StripePaymentAdapter.prototype, "getCharge", async (id: string) => ({
+      status: "pending" as const, raw: { id, externalReference: reference },
+    }));
+    const cancel = t.mock.method(StripePaymentAdapter.prototype, "cancelCharge", async (id: string) => ({
+      status: "cancelled" as const, chargeId: id,
+    }));
+    assert.equal(await runtime.resolvePatioReissueCancellation({ ...intent, provider: "legacy" }), undefined);
+    assert.equal(await runtime.resolvePatioReissueCancellation({ ...intent, externalChargeId: "pi_test" }), undefined);
+    const port = await runtime.resolvePatioReissueCancellation(intent);
+    assert.ok(port);
+    await assert.rejects(port.getCharge("cs_other"));
+    assert.equal(get.mock.callCount(), 0);
+    await assert.rejects(port.getCharge("cs_test"));
+    reference = "patio:intent_test";
+    assert.equal((await port.getCharge("cs_test")).status, "pending");
+    await assert.rejects(port.cancelCharge("cs_other"));
+    assert.equal(cancel.mock.callCount(), 0);
+    assert.deepEqual(await port.cancelCharge("cs_test"), { status: "cancelled", chargeId: "cs_test" });
+    flags.BILLING_PROVIDERS_ENABLED = false;
+    try {
+      assert.equal(await runtime.resolvePatioReissueCancellation(intent), undefined);
+    } finally {
+      flags.BILLING_PROVIDERS_ENABLED = true;
+    }
+  });
   assert.deepEqual(await runtime.enabledPaymentPorts(vault), {});
   assert.equal((await runtime.createChannelRuntime()).patioDispatch, undefined);
   flags.BILLING_PROVIDERS_ENABLED = false;

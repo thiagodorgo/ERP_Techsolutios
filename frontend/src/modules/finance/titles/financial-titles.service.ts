@@ -1,16 +1,21 @@
 import { isMockMode } from "../../../config/env";
 import { ApiError, apiRequest } from "../../../services/api/client";
-import { adaptFinancialTitleHistory, adaptFinancialTitleResponse, adaptFinancialTitlesResponse } from "./financial-titles.adapter";
+import { adaptFinancialTitleHistory, adaptFinancialTitleResponse, adaptFinancialTitlesResponse, adaptInstallmentPreview } from "./financial-titles.adapter";
 import type {
   ClassificationSuggestion,
   ClassifyFinancialTitlePayload,
+  CreateFinancialTitlePayload,
+  CreateInstallmentsPayload,
   FinancialTitle,
+  FinancialTitleDirection,
   FinancialTitleHistoryItem,
   FinancialTitlesApiContext,
   FinancialTitlesData,
   FinancialTitlesFilters,
+  InstallmentPreview,
   PatchFinancialTitlePayload,
   PayFinancialTitlePayload,
+  PreviewInstallmentsPayload,
 } from "./financial-titles.types";
 
 const EMPTY_PAGINATION = { limit: 20, offset: 0, total: 0 } as const;
@@ -54,6 +59,28 @@ export async function getFinancialTitle(context: FinancialTitlesApiContext, titl
 // B-LEG-M04-07 — o histórico do título, do mais novo para o mais antigo. O erro propaga: a tela diz que não conseguiu ler.
 export async function getFinancialTitleHistory(context: FinancialTitlesApiContext, titleId: string): Promise<FinancialTitleHistoryItem[]> {
   return adaptFinancialTitleHistory(await apiRequest<unknown>(`/financial-titles/${encodeURIComponent(titleId)}/history`, context));
+}
+
+// B-LEG-M04-07 (07c) — nova conta a pagar. Os erros propagam: a tela decide pela razão. A divisão em parcelas é só do
+// servidor: a prévia devolve a grade, e o lançamento envia a mesma grade de volta.
+export async function createFinancialTitle(context: FinancialTitlesApiContext, payload: CreateFinancialTitlePayload): Promise<void> {
+  await apiRequest<unknown>("/financial-titles", { ...context, method: "POST", body: payload });
+}
+
+export async function previewTitleInstallments(context: FinancialTitlesApiContext, payload: PreviewInstallmentsPayload): Promise<InstallmentPreview> {
+  return adaptInstallmentPreview(await apiRequest<unknown>("/financial-titles/installments/preview", { ...context, method: "POST", body: payload }));
+}
+
+export async function createTitleInstallments(context: FinancialTitlesApiContext, payload: CreateInstallmentsPayload): Promise<void> {
+  await apiRequest<unknown>("/financial-titles/installments", { ...context, method: "POST", body: payload });
+}
+
+/** Sugestão do próximo número de documento (não reserva nada). */
+export async function getNextTitleDocument(context: FinancialTitlesApiContext, direction: FinancialTitleDirection): Promise<string | null> {
+  if (isMockMode()) return null;
+  const response = await apiRequest<{ data?: { suggestion?: unknown } }>(`/financial-titles/next-document?direction=${direction}`, context);
+  const suggestion = response?.data?.suggestion;
+  return typeof suggestion === "string" && suggestion ? suggestion : null;
 }
 
 // B-SAN3-12b — a BAIXA (F1): POST /financial-titles/:id/pay. O ERRO do backend NÃO é engolido: a razão (422/409/400)

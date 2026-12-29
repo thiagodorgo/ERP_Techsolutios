@@ -39,12 +39,14 @@ class AuthorityBootstrap {
     required this.locationNoticeRequired,
     required this.capabilities,
     this.unitId,
+    this.canUploadPhotos = false,
   });
 
   final String authorityName;
   final bool locationNoticeRequired;
   final String? unitId;
   final Set<String> capabilities;
+  final bool canUploadPhotos;
 
   bool allows(String capability) => capabilities.contains(capability);
 }
@@ -57,6 +59,7 @@ class AuthoritySession {
     required this.locationNoticeRequired,
     required this.capabilities,
     this.unitId,
+    this.canUploadPhotos = false,
     this.credentialKey = '',
   });
 
@@ -74,6 +77,7 @@ class AuthoritySession {
   final bool locationNoticeRequired;
   final String? unitId;
   final Set<String> capabilities;
+  final bool canUploadPhotos;
 
   /// Dono da fila e do retrato no aparelho: resumo do usuário digitado no
   /// login (o token muda a cada entrada; o dono não). Nunca sai do aparelho.
@@ -86,5 +90,6 @@ class AuthoritySession {
     locationNoticeRequired: locationNoticeRequired,
     unitId: unitId,
     capabilities: capabilities,
+    canUploadPhotos: canUploadPhotos,
   );
 }

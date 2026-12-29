@@ -21,6 +21,7 @@ export class PrismaFineRepository implements FineRepository {
     try {
       const fine = await this.client.fine.create({
         data: {
+          id: input.id,
           tenant_id: input.tenantId,
           vehicle_id: input.vehicleId,
           driver_id: input.driverId ?? null,

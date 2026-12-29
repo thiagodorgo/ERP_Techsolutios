@@ -1,13 +1,119 @@
 import type { ChargeLookup } from "../subscription-billing/providers/payment/payment-provider.port.js";
+import { sameAccount } from "../impound-payments/impound-payment.online-apply.js";
+import type { IntentAccount } from "../impound-payments/impound-payment.types.js";
 import type { LegacyObligationConfirmationPort } from "./payout-legacy-confirmation.port.js";
 import type {
   LegacyChargePosition,
+  NewObligationPaymentConfirmation,
+  PayoutObligationRecipientCredit,
   PayoutObligationScope,
   PayoutObligationPaymentConfirmation,
   PayoutObligationPaymentEvidence,
   PayoutObligationReceiptDecision,
   PayoutObligationReceiptReader,
 } from "./payout-obligation.types.js";
+
+export interface PayoutCreditBinding extends PayoutObligationScope {
+  processId: string;
+  intentId: string;
+  provider: string;
+  paymentRef: string;
+  account: IntentAccount;
+}
+
+export interface ConfirmedPayoutCredit extends PayoutObligationRecipientCredit {
+  accountRef: string;
+}
+
+interface FrozenPayoutPart {
+  id: string;
+  recipientRef: string;
+  accountRef: string | null;
+  amountCents: number;
+  status: string;
+}
+
+export interface PayoutCreditStore {
+  readCharge(binding: PayoutCreditBinding): Promise<{
+    grossCents: number;
+    currency: string;
+    provider: string;
+    account: IntentAccount;
+    allocations: readonly FrozenPayoutPart[];
+  } | undefined>;
+  hasRecordedCredit(tenantId: string, allocationId: string, credit: ConfirmedPayoutCredit): Promise<boolean>;
+  insertCredit(binding: PayoutCreditBinding, allocationId: string, credit: ConfirmedPayoutCredit): Promise<void>;
+}
+
+/** Consumes individually verified credits inside the caller's tenant transaction and process lock. */
+export async function settleConfirmedPayoutCredits(
+  binding: PayoutCreditBinding,
+  payment: Omit<NewObligationPaymentConfirmation, "recipientCredits"> & {
+    recipientCredits: readonly ConfirmedPayoutCredit[];
+  },
+  legacyChargePosition: LegacyChargePosition | undefined,
+  context: {
+    receipts: PayoutObligationReceiptStore;
+    credits: PayoutCreditStore;
+    legacyConfirmation: LegacyObligationConfirmationPort;
+  },
+  mode: "validate" | "record" = "record",
+): Promise<PayoutObligationReceiptDecision> {
+  const review = { status: "REVIEW", reason: "CONFLICTING_EVIDENCE" } as const;
+  if (!isCanonicalObligationKey(payment.obligationKey)) {
+    return { status: "REVIEW", reason: "INVALID_OBLIGATION_KEY" };
+  }
+  if (!isVerifiedPaid(payment, payment.expectedCents)) {
+    return { status: "REVIEW", reason: "UNVERIFIED_PAYMENT" };
+  }
+  if (payment.tenantId !== binding.tenantId || payment.yardId !== binding.yardId ||
+      payment.obligationKey !== binding.obligationKey || payment.paymentRef !== binding.paymentRef ||
+      !(await context.receipts.lockObligation(binding))) return review;
+
+  const charge = await context.credits.readCharge(binding);
+  if (!charge || charge.grossCents !== payment.expectedCents || charge.currency !== payment.currency ||
+      charge.provider !== binding.provider || !sameAccount(charge.account, binding.account)) return review;
+
+  const matchedParts = new Map<string, { part: FrozenPayoutPart; credit: ConfirmedPayoutCredit }>();
+  const creditRefs = new Set<string>();
+  for (const credit of payment.recipientCredits) {
+    const matching = charge.allocations.filter(part =>
+      part.recipientRef === credit.recipientRef && part.accountRef === credit.accountRef &&
+      part.amountCents === credit.creditedCents);
+    const [part] = matching;
+    if (!hasReference(credit.accountRef) || matching.length !== 1 || !part ||
+        matchedParts.has(part.id) || creditRefs.has(credit.creditRef)) return review;
+    matchedParts.set(part.id, { part, credit });
+    creditRefs.add(credit.creditRef);
+  }
+
+  // O recibo guarda os fatos monetários allowlisted, sem a referência de conta.
+  const receiptPayment = {
+    ...payment,
+    recipientCredits: payment.recipientCredits.map(({ recipientRef, creditRef, creditedCents, creditedAt }) =>
+      ({ recipientRef, creditRef, creditedCents, creditedAt })),
+  };
+  const decision = await decidePayoutObligationReceipt(
+    { payment: receiptPayment, ...(legacyChargePosition && { legacyChargePosition }) }, context);
+  if (decision.status === "REVIEW") return decision;
+  const writes = new Map<string, ConfirmedPayoutCredit>();
+  if (decision.receipt.kind === "PRIMARY" && newPayoutDisposition(binding.obligationKey, legacyChargePosition) === "RELEASABLE") {
+    for (const { part, credit } of matchedParts.values()) {
+      if (part.status === "SETTLED") {
+        if (!(await context.credits.hasRecordedCredit(binding.tenantId, part.id, credit))) return review;
+      } else if (part.status === "SENT") {
+        writes.set(part.id, credit);
+      } else {
+        return review;
+      }
+    }
+  }
+  if (mode === "record") {
+    if (decision.status === "NEW_RECEIPT") await context.receipts.save(decision);
+    for (const [part, credit] of writes) await context.credits.insertCredit(binding, part, credit);
+  }
+  return decision;
+}
 
 /** Preserva a diferença entre valor desconhecido e zero informado pelo provedor. */
 export function parsePaidCentsPreserveAbsent(

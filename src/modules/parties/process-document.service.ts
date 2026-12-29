@@ -152,8 +152,13 @@ export class ProcessDocumentService {
     const documentType = "TRANSPORT_AUTHORIZATION";
     const process = await this.requireProcess(actor, processId);
     assertDocumentAllowed(process, documentType);
+    const roles = await this.readers?.processParties?.findActiveByRole(actor.tenantId, process.id, "TRANSPORTER") ?? [];
+    const partyIds = new Set(roles.map((role) => role.partyId));
+    if (partyId !== undefined && !partyIds.has(partyId)) {
+      throw transporterNotAuthorized();
+    }
     const party = partyId === undefined
-      ? await this.findSoleAuthorizedTransporter(actor.tenantId, process.id)
+      ? await this.findSoleAuthorizedTransporter(actor.tenantId, partyIds)
       : await this.findAuthorizedTransporter(actor.tenantId, partyId);
     if (!party) {
       throw transporterNotAuthorized();
@@ -203,9 +208,7 @@ export class ProcessDocumentService {
     return undefined;
   }
 
-  private async findSoleAuthorizedTransporter(tenantId: string, processId: string): Promise<Party | undefined> {
-    const roles = await this.readers?.processParties?.findActiveByRole(tenantId, processId, "TRANSPORTER") ?? [];
-    const partyIds = new Set(roles.map((role) => role.partyId));
+  private async findSoleAuthorizedTransporter(tenantId: string, partyIds: ReadonlySet<string>): Promise<Party | undefined> {
     let selected: Party | undefined;
     for (const partyId of partyIds) {
       const party = await this.findAuthorizedTransporter(tenantId, partyId);

@@ -9,7 +9,7 @@ import type { WorkOrderAuditLog, WorkOrderAuditLogApiContext } from "../../audit
 // quem [actorName, ou "Sistema" quando nulo] · o quê [action humanizada em PT-BR] · quando [data-hora].
 // §11.2: mostra o NOME do autor, nunca o UUID. §7: loading / erro / vazio.
 
-const card: CSSProperties = { background: "#fff", border: "1px solid #E2E8F0", borderRadius: 14 };
+const card: CSSProperties = { background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 14 };
 
 // Mapa action → rótulo PT-BR de negócio (acentuado, §11). Cobre as ações de OS conhecidas; ações
 // desconhecidas caem no humanizador (nunca o enum cru).
@@ -86,26 +86,26 @@ export function LogsTab({
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       <div style={{ ...card, padding: 20 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <div style={{ width: 38, height: 38, borderRadius: 10, background: "#EFF6FF", display: "flex", alignItems: "center", justifyContent: "center", color: "#2563EB", flexShrink: 0 }}>
+          <div style={{ width: 38, height: 38, borderRadius: 10, background: "var(--tela-info-fundo)", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--tela-info)", flexShrink: 0 }}>
             <History size={19} aria-hidden />
           </div>
           <div>
             <div style={{ fontSize: 15, fontWeight: 800 }}>Logs</div>
-            <div style={{ fontSize: 12.5, color: "#64748B", marginTop: 2 }}>Trilha de auditoria desta ordem de serviço: quem fez, o quê e quando.</div>
+            <div style={{ fontSize: 12.5, color: "var(--tela-texto-3)", marginTop: 2 }}>Trilha de auditoria desta ordem de serviço: quem fez, o quê e quando.</div>
           </div>
         </div>
       </div>
 
       {error ? (
-        <div style={{ ...card, padding: "12px 16px", background: "#FEF2F2", borderColor: "#FECACA", fontSize: 12.5, color: "#B91C1C" }}>{error}</div>
+        <div style={{ ...card, padding: "12px 16px", background: "var(--tela-perigo-fundo)", borderColor: "var(--tela-perigo-borda)", fontSize: 12.5, color: "var(--tela-perigo)" }}>{error}</div>
       ) : null}
 
       {loading ? (
-        <div style={{ ...card, padding: 20, fontSize: 13, color: "#94A3B8" }}>Carregando registros de auditoria…</div>
+        <div style={{ ...card, padding: 20, fontSize: 13, color: "var(--tela-texto-4)" }}>Carregando registros de auditoria…</div>
       ) : items.length === 0 ? (
         <div style={{ ...card, padding: "28px 20px", textAlign: "center", borderStyle: "dashed" }}>
-          <div style={{ fontSize: 13.5, fontWeight: 700, color: "#334155" }}>Nenhum registro de auditoria</div>
-          <div style={{ fontSize: 12.5, color: "#94A3B8", marginTop: 4 }}>As ações realizadas nesta ordem de serviço aparecerão aqui.</div>
+          <div style={{ fontSize: 13.5, fontWeight: 700, color: "var(--tela-texto)" }}>Nenhum registro de auditoria</div>
+          <div style={{ fontSize: 12.5, color: "var(--tela-texto-4)", marginTop: 4 }}>As ações realizadas nesta ordem de serviço aparecerão aqui.</div>
         </div>
       ) : (
         <div style={{ ...card, padding: 6 }}>
@@ -113,14 +113,14 @@ export function LogsTab({
             {items.map((log, index) => (
               <li
                 key={log.id}
-                style={{ display: "flex", alignItems: "flex-start", gap: 12, padding: "13px 14px", borderTop: index === 0 ? "none" : "1px solid #F1F5F9" }}
+                style={{ display: "flex", alignItems: "flex-start", gap: 12, padding: "13px 14px", borderTop: index === 0 ? "none" : "1px solid var(--tela-neutro-fundo)" }}
               >
-                <span aria-hidden style={{ width: 8, height: 8, borderRadius: 99, background: "#2563EB", marginTop: 6, flexShrink: 0 }} />
+                <span aria-hidden style={{ width: 8, height: 8, borderRadius: 99, background: "var(--tela-info)", marginTop: 6, flexShrink: 0 }} />
                 <div style={{ minWidth: 0 }}>
-                  <div style={{ fontSize: 13.5, fontWeight: 700, color: "#0F172A" }}>{humanizeAction(log.action)}</div>
-                  <div style={{ fontSize: 12, color: "#64748B", marginTop: 3 }}>
+                  <div style={{ fontSize: 13.5, fontWeight: 700, color: "var(--text-strong)" }}>{humanizeAction(log.action)}</div>
+                  <div style={{ fontSize: 12, color: "var(--tela-texto-3)", marginTop: 3 }}>
                     {/* §11.2 — NOME do autor (resolvido no backend); nulo → "Sistema". Nunca o UUID. */}
-                    <span style={{ fontWeight: 600, color: "#475569" }}>{log.actorName ?? "Sistema"}</span>
+                    <span style={{ fontWeight: 600, color: "var(--tela-texto-2)" }}>{log.actorName ?? "Sistema"}</span>
                     {log.createdAt ? <span> · {formatDateTime(log.createdAt)}</span> : null}
                   </div>
                 </div>

@@ -1,3 +1,5 @@
+import type { AuthorityUnitService } from "./authority-unit.service.js";
+
 import {
   credentialRateKey,
   ipHash,
@@ -261,6 +263,12 @@ export class AuthorityPortalService {
     const credential = await this.activeCredentialFor(authorization);
     if (!credential) return "pass";
     return this.isLocationNoticeRequired(credential) ? "notice_required" : "pass";
+  }
+
+  async listRemovalYards(authorization: string | undefined, units: Pick<AuthorityUnitService, "listPortalYards">) {
+    const credential = await this.activeCredentialFor(authorization);
+    if (!credential?.authorityUnitId) return undefined;
+    return units.listPortalYards(this.deps.tenantId, credential.authorityUnitId);
   }
 
   async authenticatePhotoAuthor(authorization: string | undefined) {

@@ -1,8 +1,9 @@
-import type {
-  ImpoundDocumentType,
-  ImpoundProcessDocument,
-  IssuedDocumentPrint,
-  ProcessDocumentPrintRecord,
+import {
+  AUCTION_RELEASE_TERM_TITLE,
+  type ImpoundDocumentType,
+  type ImpoundProcessDocument,
+  type IssuedDocumentPrint,
+  type ProcessDocumentPrintRecord,
 } from "./impound.document.types.js";
 
 // B-LEG-M01-07 — §allowlist: tenant_id NUNCA é exposto. issued_by é id interno do ator (já visível ao operador),
@@ -18,6 +19,7 @@ export const DOCUMENT_TYPE_LABELS: Record<ImpoundDocumentType, string> = {
   REPAIR_SHOP_TERM: "Termo da oficina",
   ENTRY_INSPECTION_TERM: "Termo de vistoria de entrada",
   EXIT_INSPECTION_TERM: "Termo de vistoria de saída",
+  AUCTION_RELEASE_TERM: AUCTION_RELEASE_TERM_TITLE,
 };
 
 // Débito (recebido, em aberto) e dinheiro da venda têm quem os vê decidido em separado (B-OPERADOR-VE-DEBITOS-LIBERACAO).
@@ -26,6 +28,8 @@ export type DocumentMoneyVisibility = { readonly chargingRead: boolean; readonly
 const NO_MONEY: DocumentMoneyVisibility = { chargingRead: false, nonDebtMoneyRead: false, commitmentTermRead: false };
 
 export function toImpoundDocumentDto(document: ImpoundProcessDocument, money: DocumentMoneyVisibility = NO_MONEY) {
+  const payload = redactDocumentMoney(document.payload, money);
+  delete payload.recipientPartyId;
   return {
     id: document.id,
     documentId: document.documentId,
@@ -35,14 +39,14 @@ export function toImpoundDocumentDto(document: ImpoundProcessDocument, money: Do
     title: document.title,
     version: document.version,
     reason: document.reason ?? null,
-    payload: redactDocumentMoney(document.payload, money),
+    payload,
     issuedBy: document.issuedBy ?? null,
     issuedAt: document.issuedAt.toISOString(),
   };
 }
 
 export function toImpoundDocumentListDto(documents: readonly ImpoundProcessDocument[], money: DocumentMoneyVisibility = NO_MONEY) {
-  return { items: documents.map((document) => toListItem(document, money)) };
+  return { items: documents.map((document) => toListItem(document, money, "collection")) };
 }
 
 export function toImpoundDocumentVersionsDto(latest: ImpoundProcessDocument | null, versions: readonly ImpoundProcessDocument[], money: DocumentMoneyVisibility = NO_MONEY) {
@@ -50,13 +54,36 @@ export function toImpoundDocumentVersionsDto(latest: ImpoundProcessDocument | nu
     documentId: latest?.documentId ?? null,
     documentType: latest?.documentType ?? null,
     documentTypeLabel: latest ? DOCUMENT_TYPE_LABELS[latest.documentType] : null,
-    title: latest?.title ?? null,
-    versions: versions.map((document) => toListItem(document, money)),
+    title: latest ? DOCUMENT_TYPE_LABELS[latest.documentType] : null,
+    versions: versions.map((document) => toListItem(document, money, "history")),
   };
 }
 
-function toListItem(document: ImpoundProcessDocument, money: DocumentMoneyVisibility) {
-  const dto = toImpoundDocumentDto(document, money);
+export function toImpoundDocumentVersionHistoryDto(
+  latest: ImpoundProcessDocument | null,
+  versions: readonly ImpoundProcessDocument[],
+  nextBeforeVersion: number | null,
+) {
+  return {
+    documentId: latest?.documentId ?? null,
+    documentType: latest?.documentType ?? null,
+    documentTypeLabel: latest ? DOCUMENT_TYPE_LABELS[latest.documentType] : null,
+    title: latest ? DOCUMENT_TYPE_LABELS[latest.documentType] : null,
+    versions: versions.map((version) => ({
+      documentId: version.documentId,
+      documentType: version.documentType,
+      documentTypeLabel: DOCUMENT_TYPE_LABELS[version.documentType],
+      title: DOCUMENT_TYPE_LABELS[version.documentType],
+      version: version.version,
+      issuedAt: version.issuedAt.toISOString(),
+    })),
+    nextBeforeVersion,
+  };
+}
+
+function toListItem(document: ImpoundProcessDocument, money: DocumentMoneyVisibility, scope: "collection" | "history") {
+  const detail = toImpoundDocumentDto(document, money);
+  const dto = { ...detail, title: detail.documentTypeLabel, reason: null };
   if (document.documentType === "TRANSPORT_AUTHORIZATION") {
     // O seletor de reimpressão é documentId. O id da linha de versão fica restrito ao fluxo imprimível.
     return {
@@ -73,10 +100,28 @@ function toListItem(document: ImpoundProcessDocument, money: DocumentMoneyVisibi
   if (document.documentType === "ENTRY_INSPECTION_TERM" || document.documentType === "EXIT_INSPECTION_TERM") {
     return { ...dto, payload: null };
   }
-  // B-LEG-M06-06 (E-03) — coleção mista: o compromisso sem as duas chaves sai só com metadados seguros
-  // (id/tipo/título/versão/data), mesmo contrato da vistoria; os outros fluxos preservam a própria política.
-  if (document.documentType === "AUCTION_COMMITMENT_TERM" && !money.commitmentTermRead) return { ...dto, payload: null }; // compromisso:METADADOS-SEGUROS
-  return dto;
+  // B-LEG-M06-06 (E-03) — coleção mista: os termos do leilão (compromisso e liberação) sem as duas chaves saem só
+  // com metadados seguros (id/tipo/título/versão/data), mesmo contrato da vistoria; os outros fluxos preservam a
+  // própria política. O predicado é o compartilhado (canReadAuctionCommitmentTerm, D-DONO-2712-TERMOS-LEILAO).
+  if ((document.documentType === "AUCTION_COMMITMENT_TERM" || document.documentType === "AUCTION_RELEASE_TERM") && !money.commitmentTermRead) return { ...dto, payload: null }; // compromisso:METADADOS-SEGUROS
+  // Coleções preservam os valores autorizados e marcos do ato. Nomes e campos livres só saem no documento.
+  const payload: Record<string, unknown> = {};
+  for (const field of ["settledTotal", "debtOpenAmount", "soldAmount"]) {
+    const amount = dto.payload[field];
+    if (amount === null || typeof amount === "string" && /^-?\d+(?:\.\d+)?$/.test(amount)) payload[field] = amount;
+  }
+  for (const field of ["releasedAt", "dueAt", "presentedAt"]) {
+    const date = dto.payload[field];
+    if (typeof date === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(date)) payload[field] = date;
+  }
+  if (typeof dto.payload.roundNumber === "number") payload.roundNumber = dto.payload.roundNumber;
+  if (scope === "collection" && document.documentType === "REPAIR_PRESENTATION_TERM") {
+    const sourceAct = dto.payload.sourceAct as { kind?: unknown; id?: unknown; version?: unknown } | undefined;
+    if (sourceAct?.kind === "REPAIR_PRESENTATION" && typeof sourceAct.id === "string" && typeof sourceAct.version === "number") {
+      payload.sourceAct = { kind: sourceAct.kind, id: sourceAct.id, version: sourceAct.version };
+    }
+  }
+  return { ...dto, payload };
 }
 
 // B-LEG-M02-12 (12a) — §2.8: o registro de impressão NÃO leva dado pessoal (só ids, papel, quem/quando e o

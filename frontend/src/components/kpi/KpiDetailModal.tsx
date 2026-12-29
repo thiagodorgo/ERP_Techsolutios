@@ -90,17 +90,17 @@ export function KpiDetailModal({ detail, open, onClose }: { detail: KpiDetail | 
       >
         <header style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, marginBottom: 12 }}>
           <div>
-            <h2 id={titleId} style={{ fontSize: 15, fontWeight: 800, color: "#0F172A", margin: 0 }}>{detail.title}</h2>
-            <div style={{ fontSize: 22, fontWeight: 800, color: "#0F172A", marginTop: 4 }}>{detail.value}</div>
-            {detail.caption ? <div style={{ fontSize: 12, color: "#64748B", marginTop: 2 }}>{detail.caption}</div> : null}
+            <h2 id={titleId} style={{ fontSize: 15, fontWeight: 800, color: "var(--text-strong)", margin: 0 }}>{detail.title}</h2>
+            <div style={{ fontSize: 22, fontWeight: 800, color: "var(--text-strong)", marginTop: 4 }}>{detail.value}</div>
+            {detail.caption ? <div style={{ fontSize: 12, color: "var(--tela-texto-3)", marginTop: 2 }}>{detail.caption}</div> : null}
           </div>
-          <button type="button" onClick={onClose} aria-label="Fechar" style={{ background: "none", border: "none", cursor: "pointer", color: "#64748B", padding: 4, flexShrink: 0 }}>
+          <button type="button" onClick={onClose} aria-label="Fechar" style={{ background: "none", border: "none", cursor: "pointer", color: "var(--tela-texto-3)", padding: 4, flexShrink: 0 }}>
             <X size={18} />
           </button>
         </header>
 
         {sourceNote ? (
-          <div style={{ fontSize: 11.5, fontWeight: 700, color: "#a96b00", background: "#FEF9EC", border: "1px solid #F5E6C8", borderRadius: 8, padding: "6px 10px", marginBottom: 12 }}>
+          <div style={{ fontSize: 11.5, fontWeight: 700, color: "var(--color-status-warning)", background: "var(--tela-nota-fundo)", border: "1px solid var(--tela-nota-borda)", borderRadius: 8, padding: "6px 10px", marginBottom: 12 }}>
             {sourceNote}
           </div>
         ) : null}
@@ -124,7 +124,7 @@ function KpiDetailBodyView({ detail, suppressChart }: { detail: KpiDetail; suppr
 
   // Fonte não-confiável (mock/fallback) → suprime o gráfico e explica (coerente com D-007).
   if (body.kind === "chart" && suppressChart) {
-    return <p style={{ fontSize: 13, color: "#475569", lineHeight: 1.5, margin: 0 }}>A série temporal fica indisponível enquanto os dados não vêm do servidor.</p>;
+    return <p style={{ fontSize: 13, color: "var(--tela-texto-2)", lineHeight: 1.5, margin: 0 }}>A série temporal fica indisponível enquanto os dados não vêm do servidor.</p>;
   }
 
   if (body.kind === "chart") {
@@ -144,10 +144,10 @@ function KpiDetailBodyView({ detail, suppressChart }: { detail: KpiDetail; suppr
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
         {body.parts.map((part) => (
-          <div key={part.label} style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12, padding: "8px 0", borderBottom: "1px solid #F1F5F9" }}>
+          <div key={part.label} style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12, padding: "8px 0", borderBottom: "1px solid var(--tela-neutro-fundo)" }}>
             <div style={{ minWidth: 0 }}>
-              <span style={{ fontSize: 13, fontWeight: 600, color: "#334155" }}>{part.label}</span>
-              {part.hint ? <div style={{ fontSize: 11, color: "#94A3B8", marginTop: 1 }}>{part.hint}</div> : null}
+              <span style={{ fontSize: 13, fontWeight: 600, color: "var(--tela-texto)" }}>{part.label}</span>
+              {part.hint ? <div style={{ fontSize: 11, color: "var(--tela-texto-4)", marginTop: 1 }}>{part.hint}</div> : null}
             </div>
             <span style={{ fontSize: 13.5, fontWeight: 800, color: toneColor(part.tone), whiteSpace: "nowrap" }}>{part.value}</span>
           </div>
@@ -156,16 +156,16 @@ function KpiDetailBodyView({ detail, suppressChart }: { detail: KpiDetail; suppr
     );
   }
 
-  return <p style={{ fontSize: 13, color: "#475569", lineHeight: 1.5, margin: 0 }}>{body.text}</p>;
+  return <p style={{ fontSize: 13, color: "var(--tela-texto-2)", lineHeight: 1.5, margin: 0 }}>{body.text}</p>;
 }
 
 function toneColor(tone?: string): string {
   switch (tone) {
-    case "success": return "#1f8a5b";
-    case "warning": return "#a96b00";
-    case "danger": return "#DC2626";
-    case "info": return "#206bc4";
-    case "pending": return "#7652b7";
-    default: return "#0F172A";
+    case "success": return "var(--color-status-success)";
+    case "warning": return "var(--color-status-warning)";
+    case "danger": return "var(--tela-perigo-marca)";
+    case "info": return "var(--color-status-info)";
+    case "pending": return "var(--color-status-pending)";
+    default: return "var(--text-strong)";
   }
 }

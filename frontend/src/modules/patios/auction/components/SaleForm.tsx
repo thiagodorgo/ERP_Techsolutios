@@ -58,8 +58,8 @@ export function SaleForm({
 
   return (
     <Card title="Registrar arremate">
-      <p style={{ fontSize: 13, color: "#475569", margin: "0 0 10px", display: "flex", alignItems: "center", gap: 6 }}>
-        <Gavel size={14} aria-hidden color="#2563EB" /> O valor arrematado precisa alcançar o lance mínimo da rodada
+      <p style={{ fontSize: 13, color: "var(--tela-texto-2)", margin: "0 0 10px", display: "flex", alignItems: "center", gap: 6 }}>
+        <Gavel size={14} aria-hidden color="var(--tela-info)" /> O valor arrematado precisa alcançar o lance mínimo da rodada
         lotada (verificado no servidor).
       </p>
 

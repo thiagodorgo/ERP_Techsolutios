@@ -21,6 +21,8 @@ import {
   adaptRepairPresentationPage,
   adaptVerifyResponse,
   adaptVehicleLookupPage,
+  adaptOwnerLookupPage,
+  adaptOwnerLookupResult,
   adaptVehicleLookupQuota,
   adaptVehicleLookupResult,
 } from "./processes.adapter";
@@ -67,6 +69,8 @@ import type {
   ProcessesData,
   ProcessesFilters,
   VerifyResult,
+  OwnerLookupCall,
+  OwnerLookupResult,
   VehicleLookupItem,
   VehicleLookupQuota,
 } from "./processes.types";
@@ -310,6 +314,11 @@ export async function confirmReceptionDocuments(
   const result = adaptReceptionDocumentsResponse(response);
   if (!result) throw new Error("Resposta da conferência sem dados.");
   return result;
+}
+
+/** FP-7: recusa ou pendência do recebimento, só com o motivo. O estado do processo não muda. */
+export async function recordReceptionPending(context: ProcessesApiContext, processId: string, reason: string): Promise<void> {
+  await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/reception-pending`, { ...context, method: "POST", body: { reason } });
 }
 
 // F2 — o que o guincheiro respondeu no app. Só leitura: `suggestion: null` = não há vistoria concluída no app. Erros
@@ -628,6 +637,7 @@ export function buildQuery(params: Partial<ProcessesFilters>): string {
   if (params.periodStart?.trim()) query.set("period_start", params.periodStart.trim());
   if (params.periodEnd?.trim()) query.set("period_end", params.periodEnd.trim());
   // B-LEG-M01-04 (04b) — campo de data do período (entrada/saída) e filtro de restrição ativa (um tipo ou ANY).
+  if (params.nfseSituation) query.set("nfse_situation", params.nfseSituation);
   if (params.periodField) query.set("period_field", params.periodField);
   if (params.restrictionType) query.set("restriction_type", params.restrictionType);
   if (params.missingRequiredEntryPhotos === true) query.set("missing_required_entry_photos", "true");
@@ -668,6 +678,17 @@ export async function runVehicleLookup(context: ProcessesApiContext, processId: 
     body: { client_action_id: clientActionId },
   });
   return adaptVehicleLookupResult(response);
+}
+
+// B-LEG-M08-10b (10b2) — proprietário pela placa do processo. Mock → histórico vazio e nada de POST dublado. A consulta é
+// paga: o POST não tem repetição automática (quem chama pede a confirmação da pessoa).
+export async function listExternalOwnerLookups(context: ProcessesApiContext, processId: string): Promise<{ readonly items: OwnerLookupCall[]; readonly nextCursor: string | null }> {
+  if (isMockMode()) return { items: [], nextCursor: null };
+  return adaptOwnerLookupPage(await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/external-owner-lookups?limit=${VEHICLE_LOOKUP_PAGE_LIMIT}`, context));
+}
+
+export async function lookupExternalOwner(context: ProcessesApiContext, processId: string): Promise<OwnerLookupResult | null> {
+  return adaptOwnerLookupResult(await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/external-owner-lookup`, { ...context, method: "POST" }));
 }
 
 // ─────────────── B-LEG-M01-01 (fatia 01c) — filas de saída e registro do ato de saída ───────────────

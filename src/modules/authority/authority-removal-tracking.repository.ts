@@ -1,11 +1,13 @@
 import type { PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { normalizeModuleKeys } from "../platform/platform-modules.service.js";
 
 export type RemovalTrackingRecord = {
   readonly status: string;
+  readonly yardArrived: boolean;
   readonly driverLabel: string;
-  readonly towVehicleLabel: string;
+  readonly towVehicleLabel: string | null;
   readonly latitude: number | null;
   readonly longitude: number | null;
   readonly capturedAt: Date | null;
@@ -17,6 +19,7 @@ export type RemovalTrackingRecord = {
 export type FindOwnRemovalTrackingInput = {
   readonly tenantId: string;
   readonly credentialId: string;
+  /** Referência pública que a listagem retorna como callId. */
   readonly requestId: string;
 };
 
@@ -31,12 +34,52 @@ export interface AuthorityRemovalTrackingRepository {
 export class PrismaAuthorityRemovalTrackingRepository implements AuthorityRemovalTrackingRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
 
+  canShowTracking(tenantId: string, at: Date): Promise<boolean> {
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      const tenant = await tx.tenant.findUnique({
+        where: { id: tenantId },
+        select: { modules: true },
+      });
+      const modules = normalizeModuleKeys(tenant?.modules);
+      if (!modules.includes("vehicles") || !modules.includes("telemetry")) return false;
+
+      const subscription = await tx.tenantSubscription.findFirst({
+        where: {
+          tenant_id: tenantId,
+          valid_from: { lte: at },
+          OR: [{ valid_to: null }, { valid_to: { gt: at } }],
+        },
+        orderBy: { valid_from: "desc" },
+        select: {
+          addons: {
+            where: {
+              tenant_id: tenantId,
+              valid_from: { lte: at },
+              OR: [{ valid_to: null }, { valid_to: { gt: at } }],
+              plan: { kind: "addon_tracking" },
+            },
+            select: { id: true },
+            take: 1,
+          },
+        },
+      });
+      return subscription !== null && subscription.addons.length > 0;
+    });
+  }
+
   findOwnTracking(input: FindOwnRemovalTrackingInput): Promise<OwnRemovalTracking> {
     return withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
       const rows = await tx.$queryRaw<RemovalTrackingRecord[]>`
         SELECT d.status AS status,
+               EXISTS (
+                 SELECT 1
+                   FROM work_order_events arrival
+                  WHERE arrival.tenant_id = w.tenant_id
+                    AND arrival.work_order_id = w.id
+                    AND arrival.event_type = 'work_order_yard_arrival'
+               ) AS "yardArrived",
                u.name AS "driverLabel",
-               concat_ws(' · ', v.plate, NULLIF(v.model, '')) AS "towVehicleLabel",
+               CASE WHEN v.id IS NOT NULL THEN concat_ws(' · ', v.plate, NULLIF(v.model, '')) END AS "towVehicleLabel",
                loc.latitude AS latitude,
                loc.longitude AS longitude,
                loc.recorded_at AS "capturedAt",
@@ -55,11 +98,10 @@ export class PrismaAuthorityRemovalTrackingRepository implements AuthorityRemova
           JOIN field_dispatches d
             ON d.tenant_id = p.tenant_id
            AND d.work_order_id = p.work_order_id
-           AND d.tow_vehicle_id IS NOT NULL
           JOIN users u
             ON u.tenant_id = d.tenant_id
            AND u.id = d.operator_user_id
-          JOIN vehicles v
+          LEFT JOIN vehicles v
             ON v.tenant_id = d.tenant_id
            AND v.id = d.tow_vehicle_id
           JOIN work_orders w
@@ -90,7 +132,7 @@ export class PrismaAuthorityRemovalTrackingRepository implements AuthorityRemova
              LIMIT 1
           ) loc ON true
          WHERE r.tenant_id = ${input.tenantId}::uuid
-           AND r.id = ${input.requestId}::uuid
+           AND r.photo_target_ref = ${input.requestId}::uuid
            AND r.credential_id = ${input.credentialId}::uuid
          ORDER BY d.created_at DESC, d.id DESC
          LIMIT 1`;
@@ -105,7 +147,7 @@ export class PrismaAuthorityRemovalTrackingRepository implements AuthorityRemova
           LEFT JOIN work_orders o
             ON o.tenant_id = p.tenant_id AND o.id = p.work_order_id
          WHERE r.tenant_id = ${input.tenantId}::uuid
-           AND r.id = ${input.requestId}::uuid
+           AND r.photo_target_ref = ${input.requestId}::uuid
            AND r.credential_id = ${input.credentialId}::uuid
            AND p.status IN ('OPEN', 'RECEIVED')
            AND (o.id IS NULL OR o.status NOT IN ('completed', 'cancelled', 'rejected'))`;

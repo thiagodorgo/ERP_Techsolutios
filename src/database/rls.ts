@@ -39,7 +39,7 @@ export async function withTenantRls<T>(
   client: PrismaClient,
   tenantId: string,
   work: (tx: Prisma.TransactionClient) => Promise<T>,
-  options?: { isolationLevel: Prisma.TransactionIsolationLevel },
+  options?: { isolationLevel: Prisma.TransactionIsolationLevel; timeout?: number },
 ): Promise<T> {
   return client.$transaction(async (tx) => {
     await setTenantRlsContext(tx, tenantId);

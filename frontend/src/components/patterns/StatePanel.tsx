@@ -22,11 +22,11 @@ type ToneSpec = {
 };
 
 const TONES: Readonly<Record<StatePanelTone, ToneSpec>> = {
-  error: { border: "#FECACA", circleBg: "#FEF2F2", iconColor: "#DC2626", icon: AlertTriangle, iconSize: 28, padding: "50px 32px", detailMaxWidth: 340 },
-  forbidden: { border: "#E2E8F0", circleBg: "#F1F5F9", iconColor: "#94A3B8", icon: Shield, iconSize: 26, padding: "50px 32px", detailMaxWidth: 340 },
-  empty: { border: "#E2E8F0", circleBg: "#F1F5F9", iconColor: "#94A3B8", icon: ClipboardList, iconSize: 28, padding: "54px 32px", detailMaxWidth: 330 },
+  error: { border: "var(--tela-perigo-borda)", circleBg: "var(--tela-perigo-fundo)", iconColor: "var(--tela-perigo-marca)", icon: AlertTriangle, iconSize: 28, padding: "50px 32px", detailMaxWidth: 340 },
+  forbidden: { border: "var(--tela-fio)", circleBg: "var(--tela-neutro-fundo)", iconColor: "var(--tela-texto-4)", icon: Shield, iconSize: 26, padding: "50px 32px", detailMaxWidth: 340 },
+  empty: { border: "var(--tela-fio)", circleBg: "var(--tela-neutro-fundo)", iconColor: "var(--tela-texto-4)", icon: ClipboardList, iconSize: 28, padding: "54px 32px", detailMaxWidth: 330 },
   // "não encontrada" usa o ícone de OS do protótipo (`w-os` = prancheta): nada inventado.
-  "not-found": { border: "#E2E8F0", circleBg: "#F1F5F9", iconColor: "#94A3B8", icon: ClipboardList, iconSize: 28, padding: "50px 32px", detailMaxWidth: 340 },
+  "not-found": { border: "var(--tela-fio)", circleBg: "var(--tela-neutro-fundo)", iconColor: "var(--tela-texto-4)", icon: ClipboardList, iconSize: 28, padding: "50px 32px", detailMaxWidth: 340 },
 };
 
 export function StatePanel({
@@ -51,7 +51,7 @@ export function StatePanel({
       role={tone === "error" ? "alert" : undefined}
       data-state={tone}
       style={{
-        background: "#fff",
+        background: "var(--surface-panel)",
         ...frame,
         padding: spec.padding,
         textAlign: "center",
@@ -67,8 +67,8 @@ export function StatePanel({
       >
         <Icon size={spec.iconSize} />
       </div>
-      <div style={{ fontSize: 16, fontWeight: 800, color: "#334155" }}>{title}</div>
-      <div style={{ fontSize: 13, color: "#94A3B8", maxWidth: spec.detailMaxWidth, lineHeight: 1.5 }}>{detail}</div>
+      <div style={{ fontSize: 16, fontWeight: 800, color: "var(--tela-texto)" }}>{title}</div>
+      <div style={{ fontSize: 13, color: "var(--tela-texto-4)", maxWidth: spec.detailMaxWidth, lineHeight: 1.5 }}>{detail}</div>
       {actions ? <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>{actions}</div> : null}
     </div>
   );

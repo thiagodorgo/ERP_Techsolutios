@@ -58,7 +58,7 @@ before(async () => {
   ({ tenantId, profileId } = primary);
   otherTenantId = secondary.tenantId;
   otherProfileId = secondary.profileId;
-  const yard = async (orgId: string) => (await admin.yard.create({ data: { tenant_id: orgId, name: "Pátio de teste", address: "Rua de teste", timezone: "America/Sao_Paulo" } })).id as string;
+  const yard = async (orgId: string) => (await admin.yard.create({ data: { tenant_id: orgId, branch_id: await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, orgId), name: "Pátio de teste", address: "Rua de teste", timezone: "America/Sao_Paulo" } })).id as string;
   yardA = await yard(tenantId);
   yardB = await yard(tenantId);
   foreignYard = await yard(otherTenantId);

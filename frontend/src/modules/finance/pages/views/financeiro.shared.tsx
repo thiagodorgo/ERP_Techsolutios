@@ -73,8 +73,7 @@ export function AnalyticCard({ title, hint, className, children }: { readonly ti
 }
 
 // B-LEG-M13-08 (08a) — blocos de MEIO DE PAGAMENTO liquidado na competência corrente, as mesmas nas três aparências
-// (D-PADRAO-BLOCOS-CLICAVEIS). Cada um dos SEIS meios do allowlist é um <button> clicável (teclado/foco nativos) que
-// filtra o extrato por aquele meio NO SERVIDOR; "Outro" (dado legado) aparece como resumo NÃO clicável (P-R1850-1 parada).
+// (D-PADRAO-BLOCOS-CLICAVEIS). Os botões filtram o extrato no servidor. "Outro" seleciona os meios legados (P-R1850-1).
 // O dinheiro (`net`) vem pronto do servidor — a view não soma (F8). `settled` ausente (E4-A) degrada SÓ este bloco.
 export function PaymentMethodSettlementBlocks({
   settled,
@@ -92,15 +91,7 @@ export function PaymentMethodSettlementBlocks({
     <div className="pat-os-tabs" role="group" aria-label="Liquidado por meio de pagamento — clique para filtrar o extrato" style={{ flexWrap: "wrap" }}>
       {settled.map((item) => {
         const net = formatBRL(item.net);
-        if (item.paymentMethod === SETTLED_PAYMENT_METHOD_OTHER) {
-          return (
-            <span key="outro" className="pat-os-tab" aria-disabled="true" aria-label={`Outro: líquido ${net} em ${item.entryCount} lançamentos (resumo, sem filtro)`} style={{ cursor: "default", opacity: 0.75 }}>
-              Outro
-              <b style={{ marginLeft: 6 }}>{net}</b>
-            </span>
-          );
-        }
-        const label = paymentMethodLabel(item.paymentMethod);
+        const label = item.paymentMethod === SETTLED_PAYMENT_METHOD_OTHER ? "Outro" : paymentMethodLabel(item.paymentMethod);
         const pressed = activeMethod === item.paymentMethod;
         return (
           <button

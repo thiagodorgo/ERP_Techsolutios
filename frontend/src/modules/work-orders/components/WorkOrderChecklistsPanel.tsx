@@ -111,16 +111,16 @@ const TARGET_LABELS: Readonly<Record<Target, string>> = {
   conferir: "Em uso nesta OS",
 };
 
-const sectionTitle: CSSProperties = { fontSize: 15, fontWeight: 800, color: "#0F172A" };
-const sectionSub: CSSProperties = { fontSize: 12.5, color: "#64748B", marginTop: 3, lineHeight: 1.45 };
-const card: CSSProperties = { background: "#fff", border: "1px solid #E2E8F0", borderRadius: 14, overflow: "hidden", minWidth: 0 };
+const sectionTitle: CSSProperties = { fontSize: 15, fontWeight: 800, color: "var(--text-strong)" };
+const sectionSub: CSSProperties = { fontSize: 12.5, color: "var(--tela-texto-3)", marginTop: 3, lineHeight: 1.45 };
+const card: CSSProperties = { background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 14, overflow: "hidden", minWidth: 0 };
 const tag = (bg: string, color: string): CSSProperties => ({ background: bg, color });
 const SELO = {
-  falta: tag("#FEF3C7", "#B45309"),
-  definida: tag("#DBEAFE", "#1D4ED8"),
-  definidaEntrega: tag("#EDE9FE", "#6D28D9"),
-  opcional: tag("#F1F5F9", "#64748B"),
-  proximo: tag("#FEF3C7", "#B45309"),
+  falta: tag("var(--tela-aviso-fundo-2)", "var(--tela-aviso)"),
+  definida: tag("var(--tela-info-fundo-2)", "var(--tela-info-forte)"),
+  definidaEntrega: tag("var(--tela-violeta-fundo-2)", "var(--tela-violeta-forte)"),
+  opcional: tag("var(--tela-neutro-fundo)", "var(--tela-texto-3)"),
+  proximo: tag("var(--tela-aviso-fundo-2)", "var(--tela-aviso)"),
 };
 
 // ---------- o contêiner ----------
@@ -478,8 +478,8 @@ export function WorkOrderChecklistsPanel({
             </div>
             {templates.status === "ready" && published.length > 0 ? (
               <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 12 }}>
-                <MiniKpi icon={<Camera size={16} />} bg="#F0F9FF" color="#0369A1" value={photoCount} label="modelos pedem fotos" pressed={target === "fotos"} onClick={() => toggleTarget("fotos")} />
-                <MiniKpi icon={<PenLine size={16} />} bg="#F0FDF4" color="#15803D" value={signatureCount} label="modelos pedem assinatura" pressed={target === "assin"} onClick={() => toggleTarget("assin")} />
+                <MiniKpi icon={<Camera size={16} />} bg="var(--tela-ceu-fundo)" color="var(--tela-ceu)" value={photoCount} label="modelos pedem fotos" pressed={target === "fotos"} onClick={() => toggleTarget("fotos")} />
+                <MiniKpi icon={<PenLine size={16} />} bg="var(--tela-ok-fundo)" color="var(--tela-ok)" value={signatureCount} label="modelos pedem assinatura" pressed={target === "assin"} onClick={() => toggleTarget("assin")} />
               </div>
             ) : null}
           </>
@@ -509,8 +509,8 @@ export function WorkOrderChecklistsPanel({
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 10, padding: "0 18px 14px" }}>
           <KpiBlock
             icon={<Car size={16} />}
-            color="#2563EB"
-            bg="#EFF6FF"
+            color="var(--tela-info)"
+            bg="var(--tela-info-fundo)"
             value={collectionView ? collectionView.name : "Não definida"}
             label="Vistoria de coleta"
             hint={collectionView ? (collectionView.requirements ? requirementsSentence(collectionView.requirements) : (collectionView.nameHint ?? "")) : "o guincheiro não terá vistoria na retirada"}
@@ -521,8 +521,8 @@ export function WorkOrderChecklistsPanel({
           />
           <KpiBlock
             icon={<Truck size={16} />}
-            color="#7652b7"
-            bg="#F3EEFB"
+            color="var(--color-status-pending)"
+            bg="var(--tela-pendente-fundo)"
             value={deliveryView ? deliveryView.name : "Não pedida"}
             label="Vistoria de entrega"
             hint={deliveryView ? (deliveryView.requirements ? requirementsSentence(deliveryView.requirements) : (deliveryView.nameHint ?? "")) : "opcional: sem ela, o app não mostra a entrega"}
@@ -533,8 +533,8 @@ export function WorkOrderChecklistsPanel({
           />
           {templates.status === "ready" ? (
             <>
-              <KpiBlock icon={<Camera size={16} />} color="#0369A1" bg="#F0F9FF" value={String(photoCount)} label="Modelos que pedem fotos" hint="com número mínimo de fotos" pressed={target === "fotos"} onClick={() => toggleTarget("fotos")} />
-              <KpiBlock icon={<PenLine size={16} />} color="#15803D" bg="#F0FDF4" value={String(signatureCount)} label="Modelos com assinatura" hint="cliente, motorista ou quem recebe" pressed={target === "assin"} onClick={() => toggleTarget("assin")} />
+              <KpiBlock icon={<Camera size={16} />} color="var(--tela-ceu)" bg="var(--tela-ceu-fundo)" value={String(photoCount)} label="Modelos que pedem fotos" hint="com número mínimo de fotos" pressed={target === "fotos"} onClick={() => toggleTarget("fotos")} />
+              <KpiBlock icon={<PenLine size={16} />} color="var(--tela-ok)" bg="var(--tela-ok-fundo)" value={String(signatureCount)} label="Modelos com assinatura" hint="cliente, motorista ou quem recebe" pressed={target === "assin"} onClick={() => toggleTarget("assin")} />
             </>
           ) : null}
         </div>
@@ -570,8 +570,8 @@ function ManageTemplatesLink({ show }: { readonly show: boolean }) {
 }
 
 const bannerBase: CSSProperties = { marginBottom: 10 };
-const bannerDanger: CSSProperties = { ...bannerBase, background: "#FEF2F2", border: "1px solid #FECACA", color: "#B91C1C" };
-const bannerNeutral: CSSProperties = { ...bannerBase, background: "#F8FAFC", border: "1px solid #E2E8F0", color: "#475569" };
+const bannerDanger: CSSProperties = { ...bannerBase, background: "var(--tela-perigo-fundo)", border: "1px solid var(--tela-perigo-borda)", color: "var(--tela-perigo)" };
+const bannerNeutral: CSSProperties = { ...bannerBase, background: "var(--surface-panel-muted)", border: "1px solid var(--tela-fio)", color: "var(--tela-texto-2)" };
 
 function PanelBanners({
   dispatched,
@@ -673,7 +673,7 @@ function KpiBlock({
   );
 }
 
-const pressedRing: CSSProperties = { borderColor: "#2563EB", boxShadow: "0 0 0 3px #DBEAFE" };
+const pressedRing: CSSProperties = { borderColor: "var(--tela-info)", boxShadow: "0 0 0 3px var(--tela-info-fundo-2)" };
 const kpiTextValue: CSSProperties = { fontSize: 15, letterSpacing: 0, lineHeight: 1.25, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" };
 
 function MiniKpi({ icon, bg, color, value, label, pressed, onClick }: { readonly icon: ReactNode; readonly bg: string; readonly color: string; readonly value: number; readonly label: string; readonly pressed: boolean; readonly onClick: () => void }) {
@@ -711,7 +711,7 @@ type LineView = {
 
 function SlotButton({ phase, view, dispatched, pressed, onClick }: { readonly phase: IncludablePhase; readonly view: LineView | null; readonly dispatched: boolean; readonly pressed: boolean; readonly onClick: () => void }) {
   const isCollection = phase === "collection";
-  const color = isCollection ? "#2563EB" : "#7652b7";
+  const color = isCollection ? "var(--tela-info)" : "var(--color-status-pending)";
   const etapa = isCollection ? "Coleta · na retirada do veículo" : "Entrega · ao deixar o veículo";
   const selo: Selo = view
     ? view.nextDispatch
@@ -733,9 +733,9 @@ function SlotButton({ phase, view, dispatched, pressed, onClick }: { readonly ph
         flexDirection: "column",
         gap: 6,
         textAlign: "left",
-        background: empty ? "#F8FAFC" : "#fff",
-        border: `1px ${empty ? "dashed" : "solid"} ${pressed ? "#2563EB" : "#E2E8F0"}`,
-        boxShadow: pressed ? "0 0 0 3px #DBEAFE" : undefined,
+        background: empty ? "var(--surface-panel-muted)" : "var(--surface-panel)",
+        border: `1px ${empty ? "dashed" : "solid"} ${pressed ? "var(--tela-info)" : "var(--tela-fio)"}`,
+        boxShadow: pressed ? "0 0 0 3px var(--tela-info-fundo-2)" : undefined,
         borderRadius: 14,
         padding: "14px 16px",
         cursor: "pointer",
@@ -751,13 +751,13 @@ function SlotButton({ phase, view, dispatched, pressed, onClick }: { readonly ph
       </span>
       {view ? (
         <>
-          <span style={{ fontSize: 16, fontWeight: 800, color: "#0F172A", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={view.name}>
+          <span style={{ fontSize: 16, fontWeight: 800, color: "var(--text-strong)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={view.name}>
             {view.name}
           </span>
-          <span style={{ fontSize: 12, color: "#64748B", lineHeight: 1.45 }}>
+          <span style={{ fontSize: 12, color: "var(--tela-texto-3)", lineHeight: 1.45 }}>
             {view.requirements ? <RequirementIcons req={view.requirements} /> : (view.nameHint ?? "")}
           </span>
-          <span style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5, color: "#94A3B8", fontWeight: 600, marginTop: 2 }}>
+          <span style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5, color: "var(--tela-texto-4)", fontWeight: 600, marginTop: 2 }}>
             <History size={12} aria-hidden="true" />
             {view.inclusion ? `Incluída em ${fmtDate(view.inclusion.createdAt)}` : "Inclusão sem data registrada"}
             {view.template ? ` · v${view.template.version}` : ""}
@@ -766,8 +766,8 @@ function SlotButton({ phase, view, dispatched, pressed, onClick }: { readonly ph
         </>
       ) : (
         <>
-          <span style={{ fontSize: 16, fontWeight: 800, color: "#94A3B8" }}>{isCollection ? "Nenhuma vistoria de coleta" : "Nenhuma vistoria de entrega"}</span>
-          <span style={{ fontSize: 12, color: "#64748B", lineHeight: 1.45 }}>
+          <span style={{ fontSize: 16, fontWeight: 800, color: "var(--tela-texto-4)" }}>{isCollection ? "Nenhuma vistoria de coleta" : "Nenhuma vistoria de entrega"}</span>
+          <span style={{ fontSize: 12, color: "var(--tela-texto-3)", lineHeight: 1.45 }}>
             {isCollection ? "O guincheiro não fará vistoria na retirada." : "O app não mostra a etapa de entrega ao guincheiro."} Clique para ver os modelos que servem.
           </span>
         </>
@@ -779,10 +779,10 @@ function SlotButton({ phase, view, dispatched, pressed, onClick }: { readonly ph
 function StepButton({ n, title, line, hint, tone, pressed, onClick }: { readonly n: number; readonly title: string; readonly line: string; readonly hint: string; readonly tone: "done" | "warn" | "idle"; readonly pressed: boolean; readonly onClick: () => void }) {
   const ball: CSSProperties =
     tone === "done"
-      ? { background: "#2563EB", borderColor: "#2563EB", color: "#fff" }
+      ? { background: "var(--tela-acao)", borderColor: "var(--tela-acao)", color: "var(--tela-sobre-cor)" }
       : tone === "warn"
-        ? { borderColor: "#D97706", color: "#B45309", background: "#FFFBEB" }
-        : { borderColor: "#CBD5E1", color: "#64748B", background: "#fff" };
+        ? { borderColor: "var(--tela-aviso-marca)", color: "var(--tela-aviso)", background: "var(--tela-aviso-fundo)" }
+        : { borderColor: "var(--tela-fio-forte)", color: "var(--tela-texto-3)", background: "var(--surface-panel)" };
   return (
     <button
       type="button"
@@ -795,9 +795,9 @@ function StepButton({ n, title, line, hint, tone, pressed, onClick }: { readonly
         alignItems: "flex-start",
         gap: 10,
         textAlign: "left",
-        background: "#fff",
-        border: `1px solid ${pressed ? "#2563EB" : "#E2E8F0"}`,
-        boxShadow: pressed ? "0 0 0 3px #DBEAFE" : undefined,
+        background: "var(--surface-panel)",
+        border: `1px solid ${pressed ? "var(--tela-info)" : "var(--tela-fio)"}`,
+        boxShadow: pressed ? "0 0 0 3px var(--tela-info-fundo-2)" : undefined,
         borderRadius: 12,
         padding: "11px 12px",
         cursor: "pointer",
@@ -809,11 +809,11 @@ function StepButton({ n, title, line, hint, tone, pressed, onClick }: { readonly
         {tone === "done" ? <Check size={13} aria-hidden="true" /> : n}
       </span>
       <span style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
-        <b style={{ fontSize: 12.5, fontWeight: 800, color: "#0F172A" }}>{title}</b>
-        <span style={{ fontSize: 12, fontWeight: 600, color: "#334155", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={line}>
+        <b style={{ fontSize: 12.5, fontWeight: 800, color: "var(--text-strong)" }}>{title}</b>
+        <span style={{ fontSize: 12, fontWeight: 600, color: "var(--tela-texto)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={line}>
           {line}
         </span>
-        <small style={{ fontSize: 11, color: "#94A3B8", fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={hint}>
+        <small style={{ fontSize: 11, color: "var(--tela-texto-4)", fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={hint}>
           {hint}
         </small>
       </span>
@@ -844,44 +844,44 @@ function AppPreview({ workOrder, collection, delivery, dispatched }: { readonly 
         <span style={previewText}>
           {view.requirements ? `${capitalize(requirementsSentence(view.requirements))}. ${view.requirements.requiredFields} campos obrigatórios.` : "O que o modelo pede não está disponível para o seu perfil."}
         </span>
-        {dispatched && view.nextDispatch ? <span style={{ ...previewSeal, background: "#FEF3C7", color: "#B45309" }}>chega no próximo envio</span> : null}
+        {dispatched && view.nextDispatch ? <span style={{ ...previewSeal, background: "var(--tela-aviso-fundo-2)", color: "var(--tela-aviso)" }}>chega no próximo envio</span> : null}
       </div>
     ) : (
       <div style={{ ...previewItem, ...previewOff }}>
-        <b style={{ ...previewTitle, color: "#94A3B8" }}>{title} · não pedida</b>
+        <b style={{ ...previewTitle, color: "var(--tela-texto-4)" }}>{title} · não pedida</b>
         <span style={previewText}>{empty}</span>
       </div>
     );
   return (
-    <aside aria-label="Prévia do que o app do guincheiro vai mostrar" style={{ background: "#0F172A", borderRadius: 18, padding: 10, minWidth: 0 }}>
-      <div style={{ background: "#F8FAFC", borderRadius: 12, padding: 12, display: "flex", flexDirection: "column", gap: 8 }}>
-        <div style={{ fontSize: 12, fontWeight: 800, color: "#0F172A", display: "flex", alignItems: "center", gap: 6 }}>
+    <aside aria-label="Prévia do que o app do guincheiro vai mostrar" style={{ background: "var(--text-strong)", borderRadius: 18, padding: 10, minWidth: 0 }}>
+      <div style={{ background: "var(--surface-panel-muted)", borderRadius: 12, padding: 12, display: "flex", flexDirection: "column", gap: 8 }}>
+        <div style={{ fontSize: 12, fontWeight: 800, color: "var(--text-strong)", display: "flex", alignItems: "center", gap: 6 }}>
           <Smartphone size={14} aria-hidden="true" />
           No app do guincheiro
         </div>
-        <div style={{ fontSize: 11, color: "#64748B", lineHeight: 1.4 }}>
+        <div style={{ fontSize: 11, color: "var(--tela-texto-3)", lineHeight: 1.4 }}>
           {workOrder.code} · {workOrder.title}
         </div>
         {item("Coleta", collection, "O guincheiro segue sem vistoria na retirada.")}
         {item("Entrega", delivery, "O app não mostra a etapa de entrega.")}
         <div style={{ ...previewItem, ...(comparison ? {} : previewOff) }}>
-          <b style={{ ...previewTitle, ...(comparison ? {} : { color: "#94A3B8" }) }}>Comparação do veículo · {comparison ? "ligada" : "desligada"}</b>
+          <b style={{ ...previewTitle, ...(comparison ? {} : { color: "var(--tela-texto-4)" }) }}>Comparação do veículo · {comparison ? "ligada" : "desligada"}</b>
           <span style={previewText}>
             {comparison ? "Coleta e entrega usam o mesmo modelo: o app compara o estado do veículo." : "Liga quando a coleta e a entrega usam o mesmo modelo."}
           </span>
         </div>
       </div>
-      <div style={{ fontSize: 10.5, fontWeight: 700, color: "#94A3B8", textAlign: "center", marginTop: 6, letterSpacing: ".04em" }}>
+      <div style={{ fontSize: 10.5, fontWeight: 700, color: "var(--tela-texto-4)", textAlign: "center", marginTop: 6, letterSpacing: ".04em" }}>
         {collection ? "PRONTA PARA ENVIAR" : "FALTA A COLETA"}
       </div>
     </aside>
   );
 }
 
-const previewItem: CSSProperties = { background: "#fff", border: "1px solid #E2E8F0", borderRadius: 10, padding: "9px 10px", display: "flex", flexDirection: "column", gap: 4 };
-const previewOff: CSSProperties = { background: "#F1F5F9", borderStyle: "dashed" };
-const previewTitle: CSSProperties = { fontSize: 11.5, fontWeight: 800, color: "#0F172A" };
-const previewText: CSSProperties = { fontSize: 11, color: "#475569", lineHeight: 1.4 };
+const previewItem: CSSProperties = { background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 10, padding: "9px 10px", display: "flex", flexDirection: "column", gap: 4 };
+const previewOff: CSSProperties = { background: "var(--tela-neutro-fundo)", borderStyle: "dashed" };
+const previewTitle: CSSProperties = { fontSize: 11.5, fontWeight: 800, color: "var(--text-strong)" };
+const previewText: CSSProperties = { fontSize: 11, color: "var(--tela-texto-2)", lineHeight: 1.4 };
 const previewSeal: CSSProperties = { display: "inline-flex", alignItems: "center", fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 99, width: "fit-content" };
 
 function capitalize(text: string): string {
@@ -892,7 +892,7 @@ function RequirementIcons({ req }: { readonly req: TemplateRequirements }) {
   const parts: ReactNode[] = [];
   const item = (key: string, icon: ReactNode, label: string) => (
     <span key={key} style={{ display: "inline", marginRight: 10, whiteSpace: "nowrap" }}>
-      <span style={{ color: "#94A3B8", verticalAlign: -2, marginRight: 4, display: "inline-flex" }} aria-hidden="true">
+      <span style={{ color: "var(--tela-texto-4)", verticalAlign: -2, marginRight: 4, display: "inline-flex" }} aria-hidden="true">
         {icon}
       </span>
       {label}
@@ -904,7 +904,7 @@ function RequirementIcons({ req }: { readonly req: TemplateRequirements }) {
   if (req.signature) parts.push(item("assin", <PenLine size={13} />, "assinatura"));
   if (req.comparison) parts.push(item("comp", <Repeat size={13} />, "compara"));
   if (parts.length === 0) parts.push(item("perg", <ListChecks size={13} />, req.fields === 1 ? "1 pergunta" : `${req.fields} perguntas`));
-  return <span style={{ display: "inline", color: "#475569", fontSize: 12 }}>{parts}</span>;
+  return <span style={{ display: "inline", color: "var(--tela-texto-2)", fontSize: 12 }}>{parts}</span>;
 }
 
 function SkeletonBlocks({ count, columns }: { readonly count: number; readonly columns: number }) {
@@ -941,7 +941,7 @@ function TemplatesArea({
   const navigate = useNavigate();
   if (templates.status === "skipped") {
     // Sem a leitura dos modelos: o que a OS já traz, só para leitura (a frase do perfil está nas faixas).
-    return unlisted ?? <div style={{ padding: "18px", fontSize: 12.5, color: "#94A3B8" }}>{readOnlyMessage ? "Nenhuma vistoria ligada a esta OS." : ""}</div>;
+    return unlisted ?? <div style={{ padding: "18px", fontSize: 12.5, color: "var(--tela-texto-4)" }}>{readOnlyMessage ? "Nenhuma vistoria ligada a esta OS." : ""}</div>;
   }
   if (templates.status === "error") {
     return (
@@ -1022,9 +1022,9 @@ const COLUMNS: Readonly<Record<Appearance, readonly { readonly label: string; re
 };
 
 const GROUPS: readonly { readonly label: string; readonly match: (template: TenantChecklist) => boolean; readonly color: string; readonly bg: string }[] = [
-  { label: "Para a coleta", match: (template) => template.type === "towing_collection", color: "#2563EB", bg: "#EFF6FF" },
-  { label: "Para a entrega", match: (template) => template.type === "towing_delivery", color: "#7652b7", bg: "#F3EEFB" },
-  { label: "Uso geral", match: (template) => template.type === "custom" || template.type === "technical_evidence", color: "#475569", bg: "#F1F5F9" },
+  { label: "Para a coleta", match: (template) => template.type === "towing_collection", color: "var(--tela-info)", bg: "var(--tela-info-fundo)" },
+  { label: "Para a entrega", match: (template) => template.type === "towing_delivery", color: "var(--color-status-pending)", bg: "var(--tela-pendente-fundo)" },
+  { label: "Uso geral", match: (template) => template.type === "custom" || template.type === "technical_evidence", color: "var(--tela-texto-2)", bg: "var(--tela-neutro-fundo)" },
 ];
 
 function TemplateTable(props: TemplateTableProps) {
@@ -1062,7 +1062,7 @@ function TemplateTable(props: TemplateTableProps) {
         <tbody>
           {templates.length === 0 ? (
             <tr>
-              <td colSpan={colSpan} style={{ padding: 24, textAlign: "center", color: "#94A3B8", fontSize: 13 }}>
+              <td colSpan={colSpan} style={{ padding: 24, textAlign: "center", color: "var(--tela-texto-4)", fontSize: 13 }}>
                 Nenhum modelo para este filtro.
               </td>
             </tr>
@@ -1094,7 +1094,7 @@ function GroupRows({ label, color, bg, count, colSpan, children }: { readonly la
   return (
     <>
       <tr>
-        <td colSpan={colSpan} style={{ padding: "9px 14px 7px", background: "#fff", borderBottom: "1px solid #E2E8F0", fontSize: 11, fontWeight: 800, letterSpacing: ".06em", textTransform: "uppercase", whiteSpace: "nowrap", color }}>
+        <td colSpan={colSpan} style={{ padding: "9px 14px 7px", background: "var(--surface-panel)", borderBottom: "1px solid var(--tela-fio)", fontSize: 11, fontWeight: 800, letterSpacing: ".06em", textTransform: "uppercase", whiteSpace: "nowrap", color }}>
           {label}
           <span style={{ display: "inline-flex", marginLeft: 8, padding: "1px 8px", borderRadius: 99, fontSize: 10.5, letterSpacing: 0, background: bg, color }}>{count}</span>
         </td>
@@ -1106,14 +1106,14 @@ function GroupRows({ label, color, bg, count, colSpan, children }: { readonly la
 
 function usageChip(uses: readonly WorkOrderChecklistLink[], nextDispatchOf: (line: WorkOrderChecklistLink) => boolean): { readonly text: string; readonly style: CSSProperties } {
   const chip = (bg: string, color: string): CSSProperties => ({ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 10.5, fontWeight: 700, padding: "3px 9px", borderRadius: 99, whiteSpace: "nowrap", lineHeight: 1.3, background: bg, color });
-  if (uses.length === 0) return { text: "Não usado", style: chip("#F1F5F9", "#94A3B8") };
+  if (uses.length === 0) return { text: "Não usado", style: chip("var(--tela-neutro-fundo)", "var(--tela-texto-4)") };
   const roles = new Set(uses.map((line) => line.role));
-  if (roles.has("collection") && roles.has("delivery")) return { text: "Coleta e entrega", style: chip("#ECFDF5", "#059669") };
+  if (roles.has("collection") && roles.has("delivery")) return { text: "Coleta e entrega", style: chip("var(--tela-sucesso-fundo)", "var(--tela-ok-marca)") };
   const first = uses[0];
   const phase = first.role ? PHASE_LABELS[first.role] : "etapa não informada";
-  if (nextDispatchOf(first)) return { text: `Na ${phase} · próximo envio`, style: chip("#FFFBEB", "#B45309") };
-  if (first.role === "delivery") return { text: `Na ${phase}`, style: chip("#F3EEFB", "#7652b7") };
-  return { text: `Na ${phase}`, style: chip("#EFF6FF", "#2563EB") };
+  if (nextDispatchOf(first)) return { text: `Na ${phase} · próximo envio`, style: chip("var(--tela-aviso-fundo)", "var(--tela-aviso)") };
+  if (first.role === "delivery") return { text: `Na ${phase}`, style: chip("var(--tela-pendente-fundo)", "var(--color-status-pending)") };
+  return { text: `Na ${phase}`, style: chip("var(--tela-info-fundo)", "var(--tela-info)") };
 }
 
 function TemplateRow({ template, colSpan, ...props }: TemplateTableProps & { readonly template: TenantChecklist; readonly colSpan: number }) {
@@ -1125,8 +1125,8 @@ function TemplateRow({ template, colSpan, ...props }: TemplateTableProps & { rea
   const usage = usageChip(uses, nextDispatchOf);
   const name = (
     <>
-      <span style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>{template.name}</span>
-      {appearance === "A" ? <span style={{ fontSize: 11.5, color: "#94A3B8", marginLeft: 8 }}>{TEMPLATE_TYPE_LABELS[template.type]}</span> : null}
+      <span style={{ fontSize: 13, fontWeight: 700, color: "var(--text-strong)" }}>{template.name}</span>
+      {appearance === "A" ? <span style={{ fontSize: 11.5, color: "var(--tela-texto-4)", marginLeft: 8 }}>{TEMPLATE_TYPE_LABELS[template.type]}</span> : null}
     </>
   );
   const fullTitle = `${template.name} · ${TEMPLATE_TYPE_LABELS[template.type]} · ${requirementsSentence(req)}`;
@@ -1230,7 +1230,7 @@ function TemplateDetail({
     }
     if (collectionLocked) {
       actions.push(
-        <span key="coleta-travada" data-coleta-travada style={{ fontSize: 12, color: "#64748B", fontWeight: 600 }}>
+        <span key="coleta-travada" data-coleta-travada style={{ fontSize: 12, color: "var(--tela-texto-3)", fontWeight: 600 }}>
           {COLLECTION_LOCKED_MESSAGE}
         </span>,
       );
@@ -1253,7 +1253,7 @@ function TemplateDetail({
         </div>
         <div className="pat-ab-detail-col">
           <DetailField label="O app vai pedir" value={requirementsSentence(req)} />
-          {template.description ? <div className="pat-ab-detail-field" style={{ color: "#64748B" }}>{template.description}</div> : null}
+          {template.description ? <div className="pat-ab-detail-field" style={{ color: "var(--tela-texto-3)" }}>{template.description}</div> : null}
         </div>
         <div className="pat-ab-detail-col" style={appearance === "C" ? { gridColumn: "1 / -1", flexDirection: "row", flexWrap: "wrap", gap: "6px 18px" } : undefined}>
           <DetailField label="Nesta OS" value={usage} />
@@ -1274,8 +1274,8 @@ function TemplateDetail({
 /** Emenda 2.1 (A2) — a frase da coleta travada na OS já enviada. */
 export const COLLECTION_LOCKED_MESSAGE = "Esta OS já foi enviada: a vistoria de coleta não pode mais ser trocada.";
 
-const dangerButton: CSSProperties = { color: "#B91C1C", borderColor: "#FECACA" };
-const errorStrip: CSSProperties = { padding: "10px 13px", background: "#FEF2F2", border: "1px solid #FECACA", borderRadius: 9, fontSize: 12.5, color: "#B91C1C" };
+const dangerButton: CSSProperties = { color: "var(--tela-perigo)", borderColor: "var(--tela-perigo-borda)" };
+const errorStrip: CSSProperties = { padding: "10px 13px", background: "var(--tela-perigo-fundo)", border: "1px solid var(--tela-perigo-borda)", borderRadius: 9, fontSize: 12.5, color: "var(--tela-perigo)" };
 
 function DetailField({ label, value }: { readonly label: string; readonly value: string }) {
   return (
@@ -1288,8 +1288,8 @@ function DetailField({ label, value }: { readonly label: string; readonly value:
 /** As vistorias da OS cujo modelo não está na lista: só leitura, com o que a OS e a linha do tempo dizem. */
 function LinkedLinesTable({ lines }: { readonly lines: readonly LineView[] }) {
   return (
-    <div style={{ borderTop: "1px solid #F1F5F9" }}>
-      <div style={{ padding: "12px 18px 6px", fontSize: 11, fontWeight: 800, letterSpacing: ".06em", textTransform: "uppercase", color: "#64748B" }}>Vistorias ligadas a esta OS</div>
+    <div style={{ borderTop: "1px solid var(--tela-neutro-fundo)" }}>
+      <div style={{ padding: "12px 18px 6px", fontSize: 11, fontWeight: 800, letterSpacing: ".06em", textTransform: "uppercase", color: "var(--tela-texto-3)" }}>Vistorias ligadas a esta OS</div>
       <table className="pat-ab-table">
         <colgroup>
           <col style={{ width: "26%" }} />
@@ -1307,11 +1307,11 @@ function LinkedLinesTable({ lines }: { readonly lines: readonly LineView[] }) {
         </thead>
         <tbody>
           {lines.map((view, index) => (
-            <tr key={`${view.line.checklistId}:${view.line.role ?? "sem-etapa"}:${index}`} style={{ height: 40, borderBottom: "1px solid #F1F5F9" }}>
+            <tr key={`${view.line.checklistId}:${view.line.role ?? "sem-etapa"}:${index}`} style={{ height: 40, borderBottom: "1px solid var(--tela-neutro-fundo)" }}>
               <td style={linkedCell}>{view.line.role ? getWorkOrderChecklistRoleLabel(view.line.role) : "Etapa não informada"}</td>
               <td style={linkedCell} title={view.nameHint ? `${view.name} (${view.nameHint})` : view.name}>
-                <span style={{ fontWeight: 700, color: "#0F172A" }}>{view.name}</span>
-                {view.nameHint ? <span style={{ color: "#94A3B8", marginLeft: 6 }}>{view.nameHint}</span> : null}
+                <span style={{ fontWeight: 700, color: "var(--text-strong)" }}>{view.name}</span>
+                {view.nameHint ? <span style={{ color: "var(--tela-texto-4)", marginLeft: 6 }}>{view.nameHint}</span> : null}
               </td>
               <td style={linkedCell}>{getWorkOrderChecklistSourceLabel(view.line.source) ?? "—"}</td>
               <td style={linkedCell}>{view.inclusion ? fmtDate(view.inclusion.createdAt) : "—"}</td>
@@ -1323,7 +1323,7 @@ function LinkedLinesTable({ lines }: { readonly lines: readonly LineView[] }) {
   );
 }
 
-const linkedCell: CSSProperties = { padding: "0 12px", fontSize: 12, color: "#475569", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" };
+const linkedCell: CSSProperties = { padding: "0 12px", fontSize: 12, color: "var(--tela-texto-2)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" };
 
 function ChecklistDialog({
   dialog,
@@ -1363,7 +1363,7 @@ function ChecklistDialog({
           </p>
         )}
         {needsReason ? (
-          <label className="ui-field" style={{ display: "grid", gap: 6, fontSize: 13, fontWeight: 700, color: "#334155" }}>
+          <label className="ui-field" style={{ display: "grid", gap: 6, fontSize: 13, fontWeight: 700, color: "var(--tela-texto)" }}>
             Motivo *
             <textarea
               className="ui-input"
@@ -1374,7 +1374,7 @@ function ChecklistDialog({
               placeholder="Ex.: o cliente pediu outro modelo"
               style={{ minHeight: 72, resize: "vertical" }}
             />
-            <small style={{ fontWeight: 500, color: "#64748B", fontSize: 11.5 }}>Fica no histórico da OS. Até 500 caracteres.</small>
+            <small style={{ fontWeight: 500, color: "var(--tela-texto-3)", fontSize: 11.5 }}>Fica no histórico da OS. Até 500 caracteres.</small>
           </label>
         ) : null}
         {reasonError ? (
@@ -1401,11 +1401,11 @@ function ChecklistDialog({
   );
 }
 
-const dialogText: CSSProperties = { fontSize: 13, color: "#475569", lineHeight: 1.5, margin: 0 };
+const dialogText: CSSProperties = { fontSize: 13, color: "var(--tela-texto-2)", lineHeight: 1.5, margin: 0 };
 
 function toastStyle(visible: boolean): CSSProperties {
   return visible
-    ? { position: "fixed", left: "50%", bottom: 24, transform: "translateX(-50%)", zIndex: 99, background: "#0F172A", color: "#F8FAFC", border: "1px solid #334155", borderRadius: 10, padding: "10px 16px", fontSize: 13, fontWeight: 600, boxShadow: "0 12px 30px rgba(0,0,0,.4)", maxWidth: 640 }
+    ? { position: "fixed", left: "50%", bottom: 24, transform: "translateX(-50%)", zIndex: 99, background: "var(--tela-flutuante)", color: "var(--text-inverse)", border: "1px solid var(--tela-neutro-solido)", borderRadius: 10, padding: "10px 16px", fontSize: 13, fontWeight: 600, boxShadow: "var(--tela-sombra-flutuante)", maxWidth: 640 }
     : { position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" };
 }
 

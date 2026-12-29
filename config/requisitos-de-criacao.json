@@ -144,7 +144,7 @@
       },
       "tela": null,
       "teste": "tests/leg-m05-01-platform-share-input.test.ts",
-      "rotas": [],
+      "rotas": ["POST /api/v1/platform/tenants/:tenantId/payout-share-rate/versions"],
       "falta": null
     },
     "providerConnection": {
@@ -1407,6 +1407,248 @@
     }
   },
   "internos": {
+    "fleetPayableReviewConfirmation": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["items", "id", "sourceType", "amountCents", "incurredAt", "dueDate", "partyName", "description"],
+      "conferidoEm": {
+        "arquivo": "src/modules/fleet-finance/fleet-payable-review.ts",
+        "funcao": "parseFleetPayableSelection"
+      },
+      "tela": null,
+      "teste": "tests/b-frota-interligada-f4-db.test.ts",
+      "rotas": [
+        "POST /api/v1/fines/payable-review",
+        "POST /api/v1/fuel-logs/payable-review",
+        "POST /api/v1/maintenance-orders/payable-review"
+      ],
+      "falta": null,
+      "motivo": "Confirma a seleção de custos existentes de multa, abastecimento ou manutenção. O servidor confere o retrato enviado contra o custo atual antes de criar o título a pagar."
+    },
+    "expenseReportManagerApproval": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["reportId"],
+      "conferidoEm": {
+        "arquivo": "src/modules/expense-management/expense-management.service.ts",
+        "funcao": "approveReportAsManager"
+      },
+      "tela": null,
+      "teste": "tests/b-frota-interligada-f1-db.test.ts",
+      "rotas": ["POST /api/v1/expense-reports/:reportId/manager-approval"],
+      "falta": null,
+      "motivo": "Aprova um relatório de despesas já enviado. Exige alcance sobre o responsável e impede a aprovação do próprio relatório."
+    },
+    "authorityUnitYard": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["tenant_id", "unit_id", "yard_id"],
+      "conferidoEm": {
+        "arquivo": "src/modules/authority/authority-unit.repository.ts",
+        "funcao": "replaceUnitYards"
+      },
+      "tela": null,
+      "teste": "tests/leg-m09-04b3-authority-unit-yards-migration-drill-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Vincula uma unidade existente a um pátio existente da mesma organização; a escrita exige alcance da organização."
+    },
+    "fiscalCteDocument": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["tenant_id", "process_id", "yard_id", "profile_version", "confirmation_version", "issuer_document", "environment", "series", "number", "recipient_role", "recipient_snapshot", "service_snapshot", "total_amount", "actor_id", "client_action_id", "payload_digest"],
+      "conferidoEm": {
+        "arquivo": "src/modules/fiscal/cte-reservation.repository.ts",
+        "funcao": "reserve"
+      },
+      "tela": null,
+      "teste": "tests/b-leg-m07-03-cte-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Reserva um documento fiscal para um processo liberado e autorizado, a partir da rota de transporte e dos valores já quitados."
+    },
+    "fiscalCteItem": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["tenant_id", "document_id", "charge_id", "classification_id", "amount_snapshot"],
+      "conferidoEm": {
+        "arquivo": "src/modules/fiscal/cte-reservation.repository.ts",
+        "funcao": "reserve"
+      },
+      "tela": null,
+      "teste": "tests/b-leg-m07-03-cte-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Grava o valor quitado da cobrança e sua classificação no retrato do CT-e, na mesma transação da reserva."
+    },
+    "fiscalCteCancelAction": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["tenant_id", "document_id", "actor_id", "client_action_id", "payload_digest", "reason", "stable_key"],
+      "conferidoEm": {
+        "arquivo": "src/modules/fiscal/cte-cancel-prisma.repository.ts",
+        "funcao": "reserveCteCancel"
+      },
+      "tela": null,
+      "teste": "tests/b-leg-m07-04-cte-cancel.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Registra a intenção auditável de cancelar um CT-e existente, com motivo e chave de repetição."
+    },
+    "userPermissionGrant": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["tenant_id", "user_id", "permission_id", "effect", "reason"],
+      "conferidoEm": {
+        "arquivo": "src/modules/core-saas/repositories/user-permission-grant.repository.ts",
+        "funcao": "upsert"
+      },
+      "tela": null,
+      "teste": "tests/b-leg-m11-09-reactivation-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Grava a decisão individual sobre uma permissão existente para um usuário existente; a autoria acompanha a decisão."
+    },
+    "legacyUserReactivationApproval": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["reconciliationId", "version", "reason", "yardIds", "permissions"],
+      "conferidoEm": {
+        "arquivo": "src/modules/legacy-import/legacy-user-reactivation.repository.ts",
+        "funcao": "reactivationApproval"
+      },
+      "tela": null,
+      "teste": "tests/b-leg-m11-09-reactivation.test.ts",
+      "rotas": ["POST /api/v1/legacy-import/user-reactivations/:reconciliationId/approve"],
+      "falta": null,
+      "motivo": "Aprova a reativação do usuário conciliado, com versão da ficha, pátios e decisões explícitas do administrador."
+    },
+    "legacyUserReactivationInvitationResend": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["reconciliationId", "requestId"],
+      "conferidoEm": {
+        "arquivo": "src/modules/legacy-import/legacy-user-reactivation.routes.ts",
+        "funcao": "createLegacyUserReactivationRouter"
+      },
+      "tela": null,
+      "teste": "tests/b-leg-m11-09-reactivation.test.ts",
+      "rotas": ["POST /api/v1/legacy-import/user-reactivations/:reconciliationId/resend-invitation"],
+      "falta": null,
+      "motivo": "Reenvia o convite de uma reativação existente, com uma chave de solicitação para impedir repetição do envio."
+    },
+    "approvePlatformPayoutShareContract": {
+      "classe": "INTERNO",
+      "exige": [
+        "approval_reference",
+        "reason",
+        "client_action_id"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/platform/platform-payout-share.controller.ts",
+        "funcao": "parsePlatformPayoutShareContractApproveBody"
+      },
+      "tela": null,
+      "teste": "tests/leg-m05-01-platform-share-input.test.ts",
+      "rotas": [
+        "POST /api/v1/platform/tenants/:tenantId/payout-share-rate/versions/:rateId/contract-approval"
+      ],
+      "falta": null,
+      "motivo": "Registra a aprovação contratual de uma versão existente e o recibo da ação."
+    },
+    "activatePlatformPayoutShareVersion": {
+      "classe": "INTERNO",
+      "exige": [
+        "reason",
+        "client_action_id"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/platform/platform-payout-share.controller.ts",
+        "funcao": "parsePlatformPayoutShareActivateBody"
+      },
+      "tela": null,
+      "teste": "tests/leg-m05-01-platform-share-input.test.ts",
+      "rotas": [
+        "POST /api/v1/platform/tenants/:tenantId/payout-share-rate/versions/:rateId/activate"
+      ],
+      "falta": null,
+      "motivo": "Ativa uma versão existente com aprovação contratual e registra o recibo da ação."
+    },
+    "payoutSettlement": {
+      "classe": "INTERNO",
+      "exige": [
+        "tenant_id",
+        "allocation_id",
+        "receipt_id",
+        "credit_ref",
+        "credited_amount",
+        "credited_at"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/payouts/payout-settlement-prisma.repository.ts",
+        "funcao": "insertCredit"
+      },
+      "tela": null,
+      "teste": "tests/leg-m05-03-settlement-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "O servidor registra o crédito confirmado de uma alocação existente, ligado ao recibo primário da obrigação."
+    },
+    "impoundOnlinePaymentReissue": {
+      "classe": "INTERNO",
+      "exige": [
+        "intentId",
+        "clientActionId",
+        "payerName",
+        "payerDocument",
+        "methods"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/impound-payments/impound-payment.service.ts",
+        "funcao": "create"
+      },
+      "tela": null,
+      "teste": "tests/b-leg-m03-05a-domain-db.test.ts",
+      "rotas": [
+        "POST /api/v1/impound-processes/:processId/online-payment/reissue"
+      ],
+      "falta": null,
+      "motivo": "Substitui uma cobrança existente do mesmo processo após confirmar o cancelamento, preservando o histórico."
+    },
+    "auctionLotsPreview": {
+      "classe": "INTERNO",
+      "exige": [
+        "process_ids"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/auction/auction.service.ts",
+        "funcao": "previewLots"
+      },
+      "tela": null,
+      "teste": "tests/auction-lots-preview.test.ts",
+      "rotas": [
+        "POST /api/v1/auction-events/:eventId/lots/preview"
+      ],
+      "falta": null,
+      "motivo": "Prévia do saldo dos processos escolhidos: só lê e soma, não cria lote nem outro registro. Usa POST porque a seleção pode ter até 500 processos."
+    },
+    "financialAccountYard": {
+      "classe": "INTERNO",
+      "exige": [
+        "tenant_id",
+        "account_id",
+        "yard_id"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/financial-accounts/financial-account-prisma.repository.ts",
+        "funcao": "replaceLinkedYards"
+      },
+      "tela": null,
+      "teste": "tests/b-j4-conta-patios-rota-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Vínculo entre uma conta e um pátio que já existem, gravado pela troca da lista de pátios da conta. A conta e o pátio é que são os cadastros, com os critérios deles."
+    },
     "platformPayoutShareActionReceipt": {
       "classe": "INTERNO",
       "exige": [
@@ -2774,6 +3016,19 @@
       "falta": null,
       "motivo": "catálogo de preços da própria plataforma, não cadastro da organização: só quem administra a cobrança da plataforma escreve, e o servidor recusa item sem código, nome, descrição, situação ou preço"
     },
+    "additional_service_requests": {
+      "classe": "INTERNO",
+      "exige": ["code", "client_action_id"],
+      "conferidoEm": {
+        "arquivo": "src/modules/subscription-billing/additional-services/additional-service.service.ts",
+        "funcao": "createRequest"
+      },
+      "tela": null,
+      "teste": "tests/b-leg-m13-08f-additional-service-request.test.ts",
+      "rotas": ["POST /api/v1/billing/subscription/additional-service-requests"],
+      "falta": null,
+      "motivo": "Registra uma tarefa interna de solicitação de oferta existente. Organização e solicitante vêm da sessão, e o retrato de preço vem do catálogo ativo."
+    },
     "yard_provider_assignments": {
       "classe": "INTERNO",
       "exige": [
@@ -2819,6 +3074,48 @@
       "rotas": ["POST /api/v1/provider-assignments/end"],
       "falta": null,
       "motivo": "Encerra o vínculo vigente entre pátios e conexão de provedor, com motivo obrigatório; não cria cadastro nenhum."
+    },
+    "providerChangeRequest": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["operation", "connectionId", "yardIds", "credentialKind", "clientActionId", "reason"],
+      "conferidoEm": {
+        "arquivo": "src/modules/provider-connections/provider-connections.validators.ts",
+        "funcao": "parseProviderChange"
+      },
+      "tela": null,
+      "teste": "tests/b-prov-f3b-change-requests.test.ts",
+      "rotas": ["POST /api/v1/provider-change-requests"],
+      "falta": null,
+      "motivo": "Pedido de mudança sobre conexão e pátios que já existem, não cadastro: nasce completo ou é recusado, com a operação, o alvo dela, a ação do cliente e o motivo."
+    },
+    "providerChangeConfirmation": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["requestId", "stateHash", "reason"],
+      "conferidoEm": {
+        "arquivo": "src/modules/provider-connections/provider-change-requests.service.ts",
+        "funcao": "confirm"
+      },
+      "tela": null,
+      "teste": "tests/b-prov-f3b-change-requests.test.ts",
+      "rotas": ["POST /api/v1/provider-change-requests/:requestId/confirm"],
+      "falta": null,
+      "motivo": "Confirma um pedido pendente que já existe, por outra pessoa e com motivo; aplica a mudança na conexão ou no pátio existente e não cria cadastro."
+    },
+    "providerChangeCancellation": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["requestId", "reason"],
+      "conferidoEm": {
+        "arquivo": "src/modules/provider-connections/provider-change-requests.service.ts",
+        "funcao": "cancel"
+      },
+      "tela": null,
+      "teste": "tests/b-prov-f3b-change-requests.test.ts",
+      "rotas": ["POST /api/v1/provider-change-requests/:requestId/cancel"],
+      "falta": null,
+      "motivo": "Cancela um pedido pendente que já existe, com motivo obrigatório; não cria cadastro nenhum."
     }
   },
   "semCriterio": [

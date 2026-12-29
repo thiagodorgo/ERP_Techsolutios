@@ -1,6 +1,7 @@
 import "dotenv/config";
 
 import assert from "node:assert/strict";
+import { seedAuctionReleaseTermData } from "./helpers/auction-release-term-fixture.js";
 import { randomUUID } from "node:crypto";
 import test, { after, afterEach } from "node:test";
 
@@ -123,9 +124,10 @@ if (!connectionString) {
   async function seedProcess(tenantId: string, profileId: string, userId: string, options: { status?: string; frozen?: boolean; sold?: boolean } = {}) {
     const enteredAt = new Date(Date.now() - 90 * DAY);
     const frozenAt = new Date(Date.now() - 2 * DAY);
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantId);
     return withTenantRls(admin, tenantId, async (tx) => {
       const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
-        INSERT INTO yards (tenant_id, name, address, timezone) VALUES (${tenantId}::uuid, 'Pátio Leilão', 'Rua Y, 2', 'America/Sao_Paulo') RETURNING id`;
+        INSERT INTO yards (tenant_id, branch_id, name, address, timezone) VALUES (${tenantId}::uuid, ${branchId}::uuid, 'Pátio Leilão', 'Rua Y, 2', 'America/Sao_Paulo') RETURNING id`;
       const [area] = await tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO yard_areas (tenant_id, yard_id, kind, name) VALUES (${tenantId}::uuid, ${yard.id}::uuid, 'BLOCK', 'Q1') RETURNING id`;
       const [process] = await tx.$queryRaw<Array<{ id: string }>>`
@@ -152,6 +154,7 @@ if (!connectionString) {
       await tx.$executeRaw`
         INSERT INTO process_charges (tenant_id, process_id, kind, quantity, unit_amount, total_amount, settled_at)
         VALUES (${tenantId}::uuid, ${process.id}::uuid, 'REMOVAL', 1, 150.00, 150.00, now())`;
+      if (options.sold !== false) await seedAuctionReleaseTermData(tx, tenantId, process.id, userId);
       return { processId: process.id, yardId: yard.id, spotId: spot.id, frozenAt };
     });
   }
@@ -184,6 +187,7 @@ if (!connectionString) {
         await tx.$executeRawUnsafe(`DELETE FROM "${table}" WHERE tenant_id = $1::uuid`, tenantId);
       }
     }, { timeout: 120_000 });
+    await admin.branch.deleteMany({ where: { tenant_id: tenantId } });
     await admin.tenant.deleteMany({ where: { id: tenantId } });
   }
 
@@ -218,7 +222,7 @@ if (!connectionString) {
   }
 
   function thirdBody(ctx: Ctx, overrides: Record<string, unknown> = {}): Record<string, unknown> {
-    return { winner_party_id: ctx.winnerId, collector_party_id: ctx.thirdId, collector_relationship: "Procurador", authorization_document_reference: "PROC-2026/01", ...overrides };
+    return { winner_party_id: ctx.winnerId, collector_party_id: ctx.thirdId, collector_relationship: "Procurador", authorization_document_reference: "PROC-2026/01", transport: { modality: "TOWED", plate: "ABC1D23", carrier_name: "Transportadora Teste" }, ...overrides };
   }
 
   function isAuction(status: number, reason: string) {
@@ -333,8 +337,9 @@ if (!connectionString) {
     const [branch] = await admin.$queryRawUnsafe<Array<{ id: string }>>(
       "INSERT INTO branches (tenant_id, name, code) VALUES ($1::uuid, 'Filial Leilão', $2) RETURNING id", ctx.tenantId, `FIL-${randomUUID().slice(0, 8)}`);
     await admin.$executeRawUnsafe("UPDATE yards SET branch_id = $1::uuid WHERE tenant_id = $2::uuid AND id = $3::uuid", branch!.id, ctx.tenantId, ctx.yardId);
+    const otherBranch = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, ctx.tenantId);
     const otherYard = (await admin.$queryRawUnsafe<Array<{ id: string }>>(
-      "INSERT INTO yards (tenant_id, name, address, timezone) VALUES ($1::uuid, 'Outro Pátio', 'Rua Z, 3', 'America/Sao_Paulo') RETURNING id", ctx.tenantId))[0]!.id;
+      "INSERT INTO yards (tenant_id, branch_id, name, address, timezone) VALUES ($1::uuid, $2::uuid, 'Outro Pátio', 'Rua Z, 3', 'America/Sao_Paulo') RETURNING id", ctx.tenantId, otherBranch))[0]!.id;
     const otherProfile = (await admin.$queryRawUnsafe<Array<{ id: string }>>(
       `INSERT INTO jurisdiction_profiles (tenant_id, name, scope, daily_model, daily_cap, required_photo_sets) VALUES ($1::uuid, 'Outra Autoridade', 'PUBLIC_AGREEMENT', 'ROLLING_24H', 'SIX_MONTHS', '["FRONT"]'::jsonb) RETURNING id`, ctx.tenantId))[0]!.id;
     const allowed: Array<[string, Scope]> = [
@@ -377,8 +382,9 @@ if (!connectionString) {
     const ctx = await seed("a31");
     const foreign = await seed("a31-estrangeira");
     const service = await freshService();
+    const otherBranch = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, ctx.tenantId);
     const otherYard = (await admin.$queryRawUnsafe<Array<{ id: string }>>(
-      "INSERT INTO yards (tenant_id, name, address, timezone) VALUES ($1::uuid, 'Outro Pátio', 'Rua Z, 3', 'America/Sao_Paulo') RETURNING id", ctx.tenantId))[0]!.id;
+      "INSERT INTO yards (tenant_id, branch_id, name, address, timezone) VALUES ($1::uuid, $2::uuid, 'Outro Pátio', 'Rua Z, 3', 'America/Sao_Paulo') RETURNING id", ctx.tenantId, otherBranch))[0]!.id;
     const outOfYard = await scopedUser(ctx, "fora-do-patio", { scope_type: "YARD", yard_id: otherYard });
     await grantRevoke(ctx, outOfYard);
     const admitted = actorOf(ctx.tenantId, ctx.userId);

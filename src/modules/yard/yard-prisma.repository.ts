@@ -714,7 +714,7 @@ function buildYardWhere(input: ListYardInput): Prisma.YardWhereInput {
 function mapYard(record: {
   readonly id: string;
   readonly tenant_id: string;
-  readonly branch_id: string | null;
+  readonly branch_id: string;
   readonly yard_group_id: string | null;
   readonly name: string;
   readonly address: string;
@@ -755,7 +755,7 @@ function mapYard(record: {
   return {
     id: record.id,
     tenantId: record.tenant_id,
-    branchId: record.branch_id ?? undefined,
+    branchId: record.branch_id,
     yardGroupId: record.yard_group_id ?? undefined,
     name: record.name,
     address: record.address,

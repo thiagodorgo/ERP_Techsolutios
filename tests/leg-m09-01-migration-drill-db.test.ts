@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import type { PrismaClient } from "@prisma/client";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
+import { legacyIssueKeyRef } from "../src/modules/legacy-import/legacy-import-issues.service.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { grantStatements } from "./helpers/migration-grant-statements.js";
@@ -241,7 +242,7 @@ if (!connectionString) {
     });
     const branch = await db.branch.create({ data: { tenant_id: t, name: `Filial ${suffix}`, code: `F-${suffix}`, kind: "FILIAL", status: "active" } });
     const supplier = await db.supplier.create({ data: { tenant_id: t, name: `Prestador ${suffix}` } });
-    const yard = await db.yard.create({ data: { tenant_id: t, name: `Patio ${suffix}`, address: "Endereco sintatico" } });
+    const yard = await db.yard.create({ data: { tenant_id: t, branch_id: branch.id, name: `Patio ${suffix}`, address: "Endereco sintatico" } });
     const user = await db.user.create({ data: { tenant_id: t, name: "Motorista Sintetico", email: `motorista-${suffix}@example.invalid`, status: "active" } });
     // B-CADASTROS-COMPLETOS (F7): o guincheiro exige pátio único no alcance do usuário vinculado.
     await db.userAccessScope.create({ data: { tenant_id: t, user_id: user.id, scope_type: "YARD", yard_id: yard.id, created_by: user.id, updated_by: user.id } });
@@ -307,6 +308,77 @@ if (!connectionString) {
     assert.equal(call.occurrence_type, "Acidente");
     assert.equal(call.removal_requested_at?.toISOString(), "2026-01-15T13:30:00.000Z");
     assert.equal(await db.fieldDispatchEvent.count({ where: { tenant_id: t, event_type: "field_dispatch_created" } }), 1);
+
+    // Repara uma pendência aberta por versões que criavam a OS sem baixar a espera.
+    const hold = await db.legacyImportIssue.create({ data: {
+      tenant_id: t,
+      import_batch_id: batch.id,
+      source_table: "atendimento",
+      source_key_ref: legacyIssueKeyRef(input.sourceSystem, "atendimento", "1"),
+      issue_code: "ORPHAN_PARENT",
+      severity: "blocking",
+      reason: "Chamado sem pátio resolvido.",
+    } });
+    for (let replay = 0; replay < 2; replay++) {
+      await repository.projectM09Foundation!(t, { ...input, actorUserId: user.id });
+    }
+    const resolved = await db.legacyImportIssue.findUniqueOrThrow({ where: { id: hold.id } });
+    assert.equal(resolved.state, "resolved");
+    assert.equal(resolved.resolved_by, user.id);
+    assert.ok(resolved.resolved_at);
+    assert.equal(await db.auditLog.count({ where: { tenant_id: t, action: "legacy_import.issue.decided", entity_id: hold.id } }), 1);
+    assert.equal((await db.workOrder.findFirstOrThrow({ where: { tenant_id: t, code: "LEG-CHM-1" } })).id, call.id);
+
+    const reloadBatch = await repository.createBatch(t, {
+      sourceSnapshot: "synthetic-m09-corrected", extractorVersion: "v1", transformerVersion: "v1", dictionaryVersion: "v1", scope: "archive",
+    });
+    const seedYardHold = (sourceKey: string) => db.legacyImportIssue.create({ data: {
+      tenant_id: t,
+      import_batch_id: batch.id,
+      source_table: "atendimento",
+      source_key_ref: legacyIssueKeyRef(input.sourceSystem, "atendimento", sourceKey),
+      issue_code: "ORPHAN_PARENT",
+      severity: "blocking",
+      reason: "Chamado sem pátio resolvido.",
+    } });
+    const originalHold = await seedYardHold("2");
+    const legacyHold = await seedYardHold("3");
+    await seedMap("atendimento", "3", "WorkOrder", veiculoWorkOrder.id);
+    const originalRow = projection.atendimentoRows[0]!;
+    const reload = {
+      ...input,
+      importBatchId: reloadBatch.id,
+      actorUserId: user.id,
+      atendimentoRows: [{ ...originalRow, at_id: 2 }, { ...originalRow, at_id: 3 }],
+    };
+    assert.equal(await db.workOrder.count({ where: { tenant_id: t, code: "LEG-CHM-2" } }), 0);
+    for (let replay = 0; replay < 2; replay++) {
+      await repository.projectM09Foundation!(t, reload);
+    }
+
+    const createdCalls = await db.workOrder.findMany({ where: { tenant_id: t, code: "LEG-CHM-2" } });
+    assert.deepEqual(createdCalls.map((order) => order.yard_id), [yard.id]);
+    const originalDecision = await db.legacyImportIssue.findUniqueOrThrow({ where: { id: originalHold.id } });
+    assert.equal(originalDecision.import_batch_id, batch.id);
+    assert.equal(originalDecision.state, "resolved");
+    assert.equal(originalDecision.resolved_by, user.id);
+    assert.ok(originalDecision.resolved_at);
+    const decisions = await db.auditLog.findMany({
+      where: { tenant_id: t, action: "legacy_import.issue.decided", entity_id: { in: [originalHold.id, legacyHold.id] } },
+    });
+    assert.deepEqual(decisions.map((decision) => [decision.entity_id, decision.actor_user_id]), [[originalHold.id, user.id]]);
+
+    const unchangedHold = await db.legacyImportIssue.findUniqueOrThrow({ where: { id: legacyHold.id } });
+    assert.equal(unchangedHold.state, "open");
+    assert.equal(unchangedHold.resolved_at, null);
+    assert.equal((await db.workOrder.findUniqueOrThrow({ where: { id: veiculoWorkOrder.id } })).yard_id, null);
+
+    const currentYard = await db.yard.create({ data: { tenant_id: t, branch_id: branch.id, name: `Pátio corrigido ${suffix}`, address: "Endereço sintético" } });
+    const uop = await db.authorityUnit.findFirstOrThrow({ where: { tenant_id: t, kind: "UOP" } });
+    await db.authorityUnit.update({ where: { id: uop.id }, data: { default_yard_id: currentYard.id, updated_by: user.id } });
+    await repository.projectM09Foundation!(t, { ...input, actorUserId: user.id });
+    const rebuilt = await db.authorityUnit.findUniqueOrThrow({ where: { id: uop.id } });
+    assert.equal(rebuilt.default_yard_id, currentYard.id);
   });
 
   test("B-LEG-M09-01 D6: projeção persiste e repara a filial de reboque e motorista sem cruzar organização", async () => {
@@ -318,7 +390,7 @@ if (!connectionString) {
     const branchA1 = await db.branch.create({ data: { tenant_id: tenantA.id, name: `Filial A1 ${suffix}`, code: `FA1-${suffix}` } });
     const branchB = await db.branch.create({ data: { tenant_id: tenantB.id, name: `Filial B ${suffix}`, code: `FB-${suffix}` } });
     const supplierA = await db.supplier.create({ data: { tenant_id: tenantA.id, name: `Prestador A ${suffix}` } });
-    const yardA = await db.yard.create({ data: { tenant_id: tenantA.id, name: `Patio A ${suffix}`, address: "Endereco sintatico" } });
+    const yardA = await db.yard.create({ data: { tenant_id: tenantA.id, branch_id: branchA1.id, name: `Patio A ${suffix}`, address: "Endereco sintatico" } });
     const userA1 = await db.user.create({ data: { tenant_id: tenantA.id, name: "Motorista A1 Sintetico", email: `ma1-${suffix}@example.invalid`, status: "active" } });
     const userA2 = await db.user.create({ data: { tenant_id: tenantA.id, name: "Motorista A2 Sintetico", email: `ma2-${suffix}@example.invalid`, status: "active" } });
     // B-CADASTROS-COMPLETOS (F7): cada guincheiro precisa de pátio único no alcance do usuário vinculado.

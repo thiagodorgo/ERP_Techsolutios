@@ -100,13 +100,17 @@ if (!connectionString) {
     // ── semente: organização com módulo patios, pátio alcançável, dois processos arrematados ──────────────
     const slug = `compromisso-${randomUUID().slice(0, 8)}`;
     tenantId = await one(`INSERT INTO tenants (name, slug, modules) VALUES ($1, $1, ARRAY['patios']) RETURNING id`, slug);
+    const issuer = await one(
+      `INSERT INTO parties (tenant_id, kind, display_name, document_type, document_key, identity_confidence, is_active)
+       VALUES ($1::uuid, 'COMPANY', 'Matriz Teste', 'CNPJ', '11222333000181', 'CONFIRMED', true) RETURNING id`, tenantId);
+    await run(`UPDATE tenants SET legal_party_id = $2::uuid WHERE id = $1::uuid`, tenantId, issuer);
     const branch = await one(`INSERT INTO branches (tenant_id, name, code) VALUES ($1::uuid, 'Filial', 'F1') RETURNING id`, tenantId);
     const account = await one(
       `INSERT INTO financial_accounts (tenant_id, name, kind, currency, opening_balance, status, is_active)
        VALUES ($1::uuid, 'Conta do pátio', 'bank', 'BRL', 0, 'active', true) RETURNING id`, tenantId);
     yardId = await one(
-      `INSERT INTO yards (tenant_id, branch_id, name, address, timezone, financial_account_id)
-       VALUES ($1::uuid, $2::uuid, 'Pátio Leilão', 'Rua 1', 'America/Sao_Paulo', $3::uuid) RETURNING id`, tenantId, branch, account);
+      `INSERT INTO yards (tenant_id, branch_id, name, address, timezone, financial_account_id, address_city, address_state)
+       VALUES ($1::uuid, $2::uuid, 'Pátio Leilão', 'Rua 1', 'America/Sao_Paulo', $3::uuid, 'Cidade Teste', 'PR') RETURNING id`, tenantId, branch, account);
     const profile = await one(
       `INSERT INTO jurisdiction_profiles (tenant_id, name, scope, daily_model, daily_cap, release_requirements)
        VALUES ($1::uuid, 'Perfil', 'PUBLIC_AGREEMENT', 'ROLLING_24H', 'SIX_MONTHS', '[]'::jsonb) RETURNING id`, tenantId);
@@ -164,18 +168,24 @@ if (!connectionString) {
   async function seedAuctionProcess(profile: string, withAuthorization: boolean): Promise<string> {
     const processId = await one(
       `INSERT INTO impound_processes (tenant_id, profile_id, yard_id, origin_authority, vehicle_unidentified, unidentified_reason,
-                                       status, entered_at, frozen_at, custody_seq_head)
+                                       status, entered_at, frozen_at, custody_seq_head, vehicle_brand, vehicle_model)
        VALUES ($1::uuid, $2::uuid, $3::uuid, 'Autoridade', true, 'Placa adulterada', 'AUCTION_CLOSED',
-               now() - interval '90 days', now() - interval '2 days', 0) RETURNING id`, tenantId, profile, yardId);
-    await run(
+               now() - interval '90 days', now() - interval '2 days', 0, 'Marca Teste', 'Modelo Teste') RETURNING id`, tenantId, profile, yardId);
+    const saleId = await one(
       `INSERT INTO auction_attempts (tenant_id, process_id, round_number, outcome, winner_ref, sold_amount, recorded_by)
-       VALUES ($1::uuid, $2::uuid, 1, 'SOLD', 'Arrematante 01', 9500.00, $3::uuid)`, tenantId, processId, chefe.userId);
+       VALUES ($1::uuid, $2::uuid, 1, 'SOLD', 'Arrematante 01', 9500.00, $3::uuid) RETURNING id`, tenantId, processId, chefe.userId);
+    documentSeq += 1;
+    const cpf = String(documentSeq).padStart(11, "0");
+    const partyId = await one(
+      `INSERT INTO parties (tenant_id, kind, display_name, document_type, document_key, identity_confidence, is_active)
+       VALUES ($1::uuid, 'PERSON', 'Arrematante Um', 'CPF', $2, 'CONFIRMED', true) RETURNING id`, tenantId, cpf);
+    await run(
+      `INSERT INTO party_contacts (tenant_id, party_id, kind, source, street, city, state, is_current)
+       VALUES ($1::uuid, $2::uuid, 'ADDRESS', 'test', 'Rua Teste', 'Cidade Teste', 'PR', true)`, tenantId, partyId);
+    await run(
+      `INSERT INTO auction_sale_winners (tenant_id, sale_id, name, document_type, document_number, recorded_by)
+       VALUES ($1::uuid, $2::uuid, 'Arrematante Um', 'CPF', $3, $4::uuid)`, tenantId, saleId, cpf, chefe.userId);
     if (withAuthorization) {
-      documentSeq += 1;
-      const cpf = `${Date.now().toString().slice(-9)}${documentSeq}`.padStart(11, "0");
-      const partyId = await one(
-        `INSERT INTO parties (tenant_id, kind, display_name, document_type, document_key, identity_confidence, is_active)
-         VALUES ($1::uuid, 'PERSON', 'Arrematante Um', 'CPF', $2, 'CONFIRMED', true) RETURNING id`, tenantId, cpf);
       const roleId = await one(
         `INSERT INTO process_party_roles (tenant_id, process_id, party_id, role, snapshot, source)
          VALUES ($1::uuid, $2::uuid, $3::uuid, 'AUCTION_WINNER', '{}'::jsonb, 'AUCTION_PICKUP') RETURNING id`, tenantId, processId, partyId);
@@ -226,6 +236,7 @@ if (!connectionString) {
     assert.equal(criouB.status, 201, JSON.stringify(criouB.body));
     assert.equal(criouB.body.data.payload.winnerRef, "Arrematante 01");
     assert.equal(criouB.body.data.payload.soldAmount, "9500.00");
+    assert.equal(criouB.body.data.payload.snapshot.signer.street, "Rua Teste");
     assert.equal(await docsCount(procB), 1);
     assert.equal(await actAudits(), baseAuditB + 1, "trilha (b) gravada na mesma transação da criação");
     const [auditB] = await query<{ actor_user_id: string; entity: string; entity_id: string; metadata: any }>(
@@ -298,7 +309,8 @@ if (!connectionString) {
 
     const versions = await call(chefe, "GET", `${doc(procA, documentId)}/versions`);
     assert.equal(versions.status, 200, JSON.stringify(versions.body));
-    assert.equal(versions.body.versions[0].payload.winnerRef, "Arrematante 01");
+    assert.equal(versions.body.versions[0].payload.soldAmount, "9500.00");
+    assert.equal(versions.body.versions[0].payload.winnerRef, undefined);
     assert.equal(await partyLogs(chefe.userId), baseParty + 3, "histórico positivo trilha cada versão");
 
     for (const negado of [semPessoal, semDinheiro]) {
@@ -316,7 +328,8 @@ if (!connectionString) {
     const colecaoChefe = await call(chefe, "GET", docs(procA));
     assert.equal(colecaoChefe.status, 200, JSON.stringify(colecaoChefe.body));
     const itemChefe = colecaoChefe.body.items.find((item: any) => item.documentType === "AUCTION_COMMITMENT_TERM");
-    assert.equal(itemChefe.payload.winnerRef, "Arrematante 01", "com as duas chaves a coleção entrega o conteúdo");
+    assert.equal(itemChefe.payload.soldAmount, "9500.00");
+    assert.equal(itemChefe.payload.winnerRef, undefined, "a coleção não entrega o nome");
 
     for (const negado of [semPessoal, semDinheiro]) {
       const antesTrilha = await partyLogs(negado.userId);

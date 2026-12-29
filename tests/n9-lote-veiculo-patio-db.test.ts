@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import { RlsYardBranchReader } from "../src/modules/core-saas/access-scope/branch-resource-scope.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -51,7 +52,7 @@ test("envio verifica o pacote inteiro e uma falha definitiva permite outro prepa
       data: { tenant_id: tenantId, branch_id: branch.id, name: "Operador", email: tag + "@example.test", status: "active" },
     });
     const yard = await tx.yard.create({ data: { tenant_id: tenantId, branch_id: branch.id, name: "A", address: "Rua A" } });
-    const outsideYard = await tx.yard.create({ data: { tenant_id: tenantId, name: "B", address: "Rua B" } });
+    const outsideYard = await tx.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(tx, tenantId), name: "B", address: "Rua B" } });
     const profile = await tx.jurisdictionProfile.create({ data: { tenant_id: tenantId, name: "Perfil", scope: "PUBLIC_AGREEMENT" } });
     const makeEvent = () => tx.auctionEvent.create({
       data: { tenant_id: tenantId, branch_id: branch.id, name: "Leilão", auction_on: new Date(), status: "DRAFT",

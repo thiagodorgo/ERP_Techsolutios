@@ -94,6 +94,24 @@ test("T-MO-01 writer posiciona títulos e grupos conforme fixture do PHP", async
   ]);
 });
 
+test("T-MO-02 G2 · XLSX marca somente a ficha parcial e conserva o valor comprovado", async () => {
+  const { buildMonthlyAuthorityXlsx } = await import("../src/modules/reports/monthly-authority.export.js");
+  const { projectMonthlyAuthorityRow } = await import("../src/modules/reports/monthly-authority.types.js");
+  const first = projectMonthlyAuthorityRow({ plate: "PARCIAL", receivedAmount: 10_000n }, "America/Sao_Paulo");
+  const second = projectMonthlyAuthorityRow({ plate: "COMPLETA", receivedAmount: 5000n }, "America/Sao_Paulo");
+  const parts = readStoredXlsx(buildMonthlyAuthorityXlsx({
+    period, totals: { ...totals, receivedCents: 15_000n },
+    rows: [{ ...first, receiptsPartial: true }, second], coverage: { receiptsPartial: true },
+  }));
+  const xml = sheetXml(parts);
+  assert.match(xml.match(/<c r="AD5"[^>]*>.*?<\/c>/)?.[0] ?? "", /<c r="AD5" s="1" t="inlineStr"><is><t>100,00<\/t>/);
+  assert.match(xml, /<c r="AD6" t="inlineStr"><is><t>50,00<\/t>/);
+  assert.match(xml, /<c r="E10" t="inlineStr"><is><t>150,00<\/t>/);
+  assert.match(xml, /Cobertura parcial de valores recebidos\./);
+  assert.match(xml, /A coluna Valor Recebido destaca as fichas com cobertura parcial\./);
+  assert.match(parts.get("xl/styles.xml") ?? "", /<cellXfs count="2">/);
+});
+
 test("T-MO-02 writer conserva posição, zeros, centavos, textos inertes e quatro rodapés", async () => {
   const { buildMonthlyAuthorityXlsx } = await import("../src/modules/reports/monthly-authority.export.js");
   const { projectMonthlyAuthorityRow } = await import("../src/modules/reports/monthly-authority.types.js");

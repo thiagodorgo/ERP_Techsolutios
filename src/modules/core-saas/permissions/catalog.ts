@@ -1,5 +1,6 @@
 import {
   FLEET_SCREEN_PERMISSION_KEYS,
+  FINANCE_SUBSCREEN_READ,
   LEGACY_ACCESS_PERMISSION_KEYS,
   LEGACY_ACCESS_ROLE_KEYS,
   LEGACY_ACCESS_ROLE_PERMISSIONS,
@@ -12,6 +13,8 @@ const SCREEN_REPORTS_PROCESS_MOVEMENTS = "screen:reports.processMovements" as co
 const SCREEN_REPORTS_REMOVALS = "screen:reports.removals" as const;
 const SCREEN_REPORTS_STOCK = "screen:reports.stock" as const;
 const SCREEN_REPORTS_BILLING = "screen:reports.billing" as const;
+const MONEY_REPORT_SCREEN_KEYS = ["screen:reports.financialTitles", "screen:reports.monthlyAuthority"] as const;
+const MONEY_REPORT_ACTION_KEYS = ["reports:read", "reports:money:read"] as const;
 const SCREEN_REPORTS_NOTICE_EDICT = "screen:reports.noticeEdict" as const;
 
 export const PERMISSION_CATALOG = [
@@ -30,6 +33,7 @@ export const PERMISSION_CATALOG = [
   "platform:audit:read",
   "platform:billing:read",
   "platform:billing:manage",
+  "platform:payout-share:manage",
   // B-ASS-04 — baixa manual, estorno, reabrir, cancelar, ajustar e créditos do demonstrativo (plano §3.7).
   "platform:billing:settle",
   // B-ASS-05 — cofre de credenciais e configuração dos provedores de pagamento e nota (plano §3.7).
@@ -146,6 +150,7 @@ export const PERMISSION_CATALOG = [
   // B-LEG-M05-10 — SEÇÃO "Repasse do pátio" na ficha do pátio, sem menu nem rota próprios: por isso fica fora do registro
   // de telas e não é derivada. Só tenant_admin (ADMIN_EXPLICIT_GRANTS) e finance (Q14); gestor, auditor e plataforma não.
   "screen:patios.yardPayoutRules",
+  "screen:finance.payouts",
   "payouts:reconcile",
   // Ω5P PR-02 (D-Ω5P-JUR-03) — Perfis normativos (parametrização nacional white-label). Distribuição IDÊNTICA a
   // yard:*/branches:* (read amplo; create/update = gestão+admins). jurisdiction:manage NÃO existe (sem rota/guard).
@@ -256,6 +261,7 @@ export const PERMISSION_CATALOG = [
   // Chave INDIVIDUAL: nasce no catálogo e na tabela de permissões com ZERO grants (nenhum papel, perfil ou
   // composição a herda, nem os três admins); só concessão individual vigente e explícita, deny prevalece.
   "auction:pickup_authorization_revoke",
+  "auction:pickup_report_export",
   // Ω-VID PR-04 (D-Ω-VID-01) — merge manual de ThirdPartyVehicleIdentity: fundir 2 identidades de veículo de
   // terceiro (irreversível na prática — move ImpoundProcess.identity_id + marca a origem MERGED). EIXO PRÓPRIO,
   // NÃO coberto por impound:update (mesmo padrão de release:approve/auction:appraise: ato de peso maior que
@@ -358,6 +364,7 @@ export const PERMISSION_CATALOG = [
   SCREEN_REPORTS_STOCK,
   SCREEN_REPORTS_BILLING,
   SCREEN_REPORTS_NOTICE_EDICT,
+  ...MONEY_REPORT_SCREEN_KEYS,
   "reports:export",
   "commissions:read",
   "commissions:read_own",
@@ -493,6 +500,7 @@ export const PERMISSION_CATALOG = [
   "presentation:void",
   "screen:patios.presentations",
   ...LEGACY_ACCESS_PERMISSION_KEYS,
+  ...(Object.keys(FINANCE_SUBSCREEN_READ) as (keyof typeof FINANCE_SUBSCREEN_READ)[]),
 ] as const;
 
 export type Permission = (typeof PERMISSION_CATALOG)[number];
@@ -746,6 +754,10 @@ const tenantAssignableRoleSet = new Set<string>(TENANT_ASSIGNABLE_ROLES);
 
 export function isPlatformRole(role: string): role is PlatformRole {
   return platformRoleSet.has(normalizeRole(role));
+}
+
+export function isPlatformAdminRole(role: string): boolean {
+  return normalizeRole(role) === "platform_admin";
 }
 
 export function isTenantAssignableRole(role: string): role is TenantAssignableRole {
@@ -1064,9 +1076,17 @@ export type AdminExplicitGrant = {
   decisionRef: string;
 };
 
-const ADMIN_GRANT_REF_REGEX = /^(?:B-PROVEDORES-POR-PATIO-P3|decisoes-dono\.md:(1186|1206|1212|1216|1217|1393|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631|2834|2916|2996|3429))$/;
+const ADMIN_GRANT_REF_REGEX = /^(?:B-PROVEDORES-POR-PATIO-P3|B-LEG-M04-07a|8e01d80f6|decisoes-dono\.md:(491|1186|1206|1212|1216|1217|1393|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631|2834|2916|2996|3424|3429))$/;
 
 export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
+  { permission: "platform:payout-share:manage", roles: ["super_admin", "platform_admin"], decisionRef: "decisoes-dono.md:491" },
+  { permission: "auction:pickup_report_export", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:3424" },
+  ...Object.keys(FINANCE_SUBSCREEN_READ).map((permission) => ({
+    permission, roles: ALL_ADMIN_ROLES, decisionRef: "B-LEG-M04-07a",
+  })),
+  // /relatorios/financeiro e /relatorios/autoridade-mensal já exigiam reports:read e reports:money:read.
+  { permission: "screen:reports.financialTitles", roles: ALL_ADMIN_ROLES, decisionRef: "8e01d80f6" },
+  { permission: "screen:reports.monthlyAuthority", roles: ALL_ADMIN_ROLES, decisionRef: "8e01d80f6" },
   { permission: "impound:notice_edict", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2996" },
   { permission: "provider_connections:read", roles: ALL_ADMIN_ROLES, decisionRef: "B-PROVEDORES-POR-PATIO-P3" },
   { permission: "provider_connections:manage", roles: ALL_ADMIN_ROLES, decisionRef: "B-PROVEDORES-POR-PATIO-P3" },
@@ -1150,6 +1170,8 @@ export const ADMIN_POST_MARK_WITHDRAWN = [
   { permission: "payouts:manage_rules", role: "platform_admin", decisionRef: "decisoes-dono.md:1186" },
   { permission: "screen:patios.yardPayoutRules", role: "super_admin", decisionRef: "decisoes-dono.md:1186" },
   { permission: "screen:patios.yardPayoutRules", role: "platform_admin", decisionRef: "decisoes-dono.md:1186" },
+  { permission: "screen:finance.payouts", role: "super_admin", decisionRef: "decisoes-dono.md:1186" },
+  { permission: "screen:finance.payouts", role: "platform_admin", decisionRef: "decisoes-dono.md:1186" },
   { permission: "payouts:reconcile", role: "super_admin", decisionRef: "decisoes-dono.md:1217" },
   { permission: "payouts:reconcile", role: "platform_admin", decisionRef: "decisoes-dono.md:1217" },
   { permission: "screen:reports.stock", role: "super_admin", decisionRef: "decisoes-dono.md:2631" },
@@ -1174,6 +1196,10 @@ const ADMIN_INHERITANCE_BASELINE_SET: ReadonlySet<string> = new Set(ADMIN_INHERI
 
 export function isAdminPermissionAllowedForRole(role: AdminRole, permission: Permission): boolean {
   if (ADMIN_POST_MARK_WITHDRAWN.some((item) => item.role === role && item.permission === permission)) return false;
+  // As duas telas herdam apenas o acesso que os administradores já têm às ações do relatório.
+  if ((MONEY_REPORT_SCREEN_KEYS as readonly Permission[]).includes(permission)) {
+    return MONEY_REPORT_ACTION_KEYS.every((action) => isAdminPermissionAllowedForRole(role, action));
+  }
   return ADMIN_INHERITANCE_BASELINE_SET.has(permission) || ADMIN_EXPLICIT_GRANTS.some((grant) => grant.permission === permission && grant.roles.includes(role));
 }
 
@@ -1208,7 +1234,7 @@ export const ADMIN_ROLE_PERMISSIONS_UNGATED = {
   ),
 } as const;
 
-export const ROLE_PERMISSIONS = {
+const BASE_ROLE_PERMISSIONS = {
   super_admin: ADMIN_ROLE_PERMISSIONS_UNGATED.super_admin.filter((permission) => isAdminPermissionAllowedForRole("super_admin", permission)),
   tenant_admin: ADMIN_ROLE_PERMISSIONS_UNGATED.tenant_admin.filter((permission) => isAdminPermissionAllowedForRole("tenant_admin", permission)),
   manager: [
@@ -1221,6 +1247,7 @@ export const ROLE_PERMISSIONS = {
     "screen:ajuda:manuais",
     "geographic:read",
     "payouts:read",
+    "screen:finance.payouts", // B-LEG-M05-10 (F1)
     "legacy_archive:read",
     "legacy_archive:read_financial",
     "legacy_archive:read_yard",
@@ -1411,6 +1438,7 @@ export const ROLE_PERMISSIONS = {
     SCREEN_REPORTS_PROCESS_MOVEMENTS,
     "screen:reports.removals",
     "reports:money:read",
+    ...MONEY_REPORT_SCREEN_KEYS,
     SCREEN_REPORTS_STOCK,
     SCREEN_REPORTS_BILLING,
     SCREEN_REPORTS_NOTICE_EDICT,
@@ -1761,6 +1789,7 @@ export const ROLE_PERMISSIONS = {
     "payouts:read",
     "payouts:manage_rules",
     "screen:patios.yardPayoutRules", // B-LEG-M05-10 (Q14)
+    "screen:finance.payouts", // B-LEG-M05-10 (F1)
     "payouts:reconcile",
     "legacy_archive:read",
     "legacy_archive:read_financial",
@@ -1811,6 +1840,7 @@ export const ROLE_PERMISSIONS = {
     "purchase_orders:approve",
     "reports:read",
     "reports:money:read",
+    ...MONEY_REPORT_SCREEN_KEYS,
     SCREEN_REPORTS_STOCK,
     SCREEN_REPORTS_BILLING,
     "reports:export",
@@ -1988,6 +2018,7 @@ export const ROLE_PERMISSIONS = {
     "screen:ajuda:manuais",
     "geographic:read",
     "payouts:read",
+    "screen:finance.payouts", // B-LEG-M05-10 (F1)
     "legacy_archive:read",
     "legacy_archive:read_financial",
     "legacy_archive:read_yard",
@@ -2057,6 +2088,7 @@ export const ROLE_PERMISSIONS = {
     SCREEN_REPORTS_PROCESS_MOVEMENTS,
     SCREEN_REPORTS_REMOVALS,
     "reports:money:read",
+    ...MONEY_REPORT_SCREEN_KEYS,
     SCREEN_REPORTS_STOCK,
     SCREEN_REPORTS_BILLING,
     "work_orders:read",
@@ -2081,6 +2113,21 @@ export const ROLE_PERMISSIONS = {
   ...legacyAccessRolePermissions,
   organization_view: [], // B-USERS-CONCESSAO:sem-chave
 } as const satisfies Record<Role, readonly Permission[]>;
+
+// Mantém a concessão da tela igual à leitura efetiva do papel, inclusive para o provisionador.
+const rolePermissions: Record<Role, readonly Permission[]> = { ...BASE_ROLE_PERMISSIONS };
+const financeSubscreenKeys = Object.keys(FINANCE_SUBSCREEN_READ) as (keyof typeof FINANCE_SUBSCREEN_READ)[];
+for (const role of DEFAULT_ROLES) {
+  const permissions = rolePermissions[role];
+  const screens = financeSubscreenKeys.filter((screen) =>
+    FINANCE_SUBSCREEN_READ[screen].every((read) => permissions.includes(read)),
+  );
+  rolePermissions[role] = [...new Set([
+    ...permissions.filter((key) => !Object.hasOwn(FINANCE_SUBSCREEN_READ, key)),
+    ...screens,
+  ])];
+}
+export const ROLE_PERMISSIONS: Readonly<typeof rolePermissions> = rolePermissions;
 
 // B-SAN3-04a (item 15, P-RBAC-CHECKLIST-DRIFT) — REVOGAÇÕES DELIBERADAS, NOMEADAS. `scripts/provision-rbac.ts` é
 // aditivo e nunca remove concessão (revogar às cegas em deploy derrubaria acesso concedido de propósito). Tirar uma

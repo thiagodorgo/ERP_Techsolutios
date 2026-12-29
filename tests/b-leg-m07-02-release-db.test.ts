@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -25,10 +26,10 @@ test("T-10A/B · PostgreSQL projeta o ato real, separa evento divergente e prese
         data: { tenant_id: tenantId, name: "Perfil", scope: "PUBLIC_AGREEMENT" },
       });
       const { id: yardId } = await tx.yard.create({
-        data: { tenant_id: tenantId, name: "Pátio", address: "Rua A", city_ibge_code: "3550308" },
+        data: { tenant_id: tenantId, branch_id: await insertFilialSql(tx, tenantId), name: "Pátio", address: "Rua A", city_ibge_code: "3550308" },
       });
       const { id: otherYardId } = await tx.yard.create({
-        data: { tenant_id: tenantId, name: "Outro pátio", address: "Rua B", city_ibge_code: "3550308" },
+        data: { tenant_id: tenantId, branch_id: await insertFilialSql(tx, tenantId), name: "Outro pátio", address: "Rua B", city_ibge_code: "3550308" },
       });
       const { id: userId } = await tx.user.create({
         data: { tenant_id: tenantId, name: "Operador", email: `${tenantId}@example.invalid`, status: "active" },

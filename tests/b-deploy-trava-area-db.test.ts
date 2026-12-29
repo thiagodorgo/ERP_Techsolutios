@@ -305,7 +305,30 @@ if (!connectionString) {
     // A carga por pátio grava na organização inteira e fica na mesma área trancada.
     const cargaPorPatio = fechadas.find((linha) => linha.method === "POST" && linha.pattern === "/legacy-import/run");
     assert.equal(cargaPorPatio?.area, "importacao-do-antigo");
-    assert.equal(fechadas.length, 117, "quantidade de rotas trancadas registrada para o trem Y");
+    const patiosDaConta = fechadas.find((linha) => linha.method === "PUT" && linha.pattern === "/financial-accounts/:financialAccountId/yards");
+    assert.equal(patiosDaConta?.area, "financeiro");
+    const reativacao = fechadas
+      .filter((linha) => linha.area === "importacao-do-antigo" && linha.pattern.startsWith("/legacy-import/user-reactivation"))
+      .map((linha) => `${linha.method} ${linha.pattern}`).sort();
+    assert.deepEqual(reativacao, [
+      "GET /legacy-import/user-reactivation-acceptance/:batchId",
+      "GET /legacy-import/user-reactivations",
+      "GET /legacy-import/user-reactivations/:reconciliationId",
+      "POST /legacy-import/user-reactivations/:reconciliationId/approve",
+      "POST /legacy-import/user-reactivations/:reconciliationId/resend-invitation",
+    ]);
+    const revisaoFrota = fechadas
+      .filter((linha) => linha.area === "valores-da-os-e-da-frota" && linha.pattern.endsWith("/payable-review"))
+      .map((linha) => `${linha.method} ${linha.pattern}`).sort();
+    assert.deepEqual(revisaoFrota, [
+      "GET /fines/payable-review",
+      "GET /fuel-logs/payable-review",
+      "GET /maintenance-orders/payable-review",
+      "POST /fines/payable-review",
+      "POST /fuel-logs/payable-review",
+      "POST /maintenance-orders/payable-review",
+    ]);
+    assert.equal(fechadas.length, 129, "123 rotas anteriores e seis portas de revisão de valores da frota");
 
     await t.test("toda rota trancada dá a mesma recusa a pátio, filial e sem pátio, exista ou não o recurso, e nada é gravado", async () => {
       const antes = await retrato();

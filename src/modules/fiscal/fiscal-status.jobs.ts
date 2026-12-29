@@ -1,3 +1,4 @@
+import type { AssertNfseChannelOpen } from "./nfse-issuer.port.js";
 import type { FiscalDocumentRepository } from "./fiscal-document.repository.js";
 import { FiscalDocumentError, type FiscalDocument } from "./fiscal-document.types.js";
 
@@ -11,13 +12,22 @@ export type FiscalStatusJobResult = {
   readonly outcome: "idle" | "refreshed" | "closed";
 };
 
+export type FiscalStatusJobOptions = {
+  readonly now?: Date;
+  readonly leaseMs?: number;
+  readonly providerCode?: "NATIONAL";
+  readonly assertChannelOpen?: AssertNfseChannelOpen;
+};
+
 // A seleção e a posse são uma operação atômica no repositório. A chamada externa ocorre depois do commit.
 export async function refreshNextFiscalDocument(
   tenantId: string,
   dependencies: FiscalStatusDependencies,
-  options: { now?: Date; leaseMs?: number } = {},
+  options: FiscalStatusJobOptions = {},
 ): Promise<FiscalStatusJobResult> {
-  const claimed = await dependencies.repository.claimNextDueRefresh(tenantId, options.now ?? new Date(), options.leaseMs ?? 30_000);
+  const claimed = await dependencies.repository.claimNextDueRefresh(
+    tenantId, options.now ?? new Date(), options.leaseMs ?? 30_000, options.providerCode,
+  );
   if (!claimed) return { outcome: "idle" };
   try {
     await dependencies.refreshClaimed(claimed);

@@ -65,7 +65,7 @@ export const CHANGE_PASSWORD_SUPPORT = "Por segurança, troque a senha provisór
 
 /** Estilos da família do login (`LoginPage.tsx:52-57` e estilos em linha), com os estados da referência; escopo `.troca-senha`. */
 export const CHANGE_PASSWORD_BASE_CSS = `
-.troca-senha{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:40px 24px;background:#F1F5F9;font-family:Inter,system-ui,-apple-system,'Segoe UI',sans-serif;color:#0F172A}
+.troca-senha{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:40px 24px;background:var(--tela-neutro-fundo);font-family:Inter,system-ui,-apple-system,'Segoe UI',sans-serif;color:var(--text-strong)}
 .troca-senha [hidden]{display:none!important}
 .troca-senha .ts-col{width:100%;max-width:420px}
 .troca-senha .nw{white-space:nowrap}
@@ -73,43 +73,43 @@ export const CHANGE_PASSWORD_BASE_CSS = `
 .troca-senha .lg-marca__in{display:flex;align-items:center;gap:12px}
 .troca-senha .lg-marca__logo{display:block;height:44px;width:auto;flex-shrink:0;mix-blend-mode:multiply}
 .troca-senha .lg-marca__txt{display:flex;flex-direction:column}
-.troca-senha .lg-marca__nome{font-size:22px;font-weight:800;color:#0F172A;letter-spacing:-.3px;white-space:nowrap}
-.troca-senha .lg-marca__sub{font-size:13px;font-weight:500;color:#64748B;margin-top:2px}
-.troca-senha .lg-card{background:#fff;border:1px solid #E2E8F0;border-radius:16px;padding:36px;box-shadow:0 4px 24px rgba(0,0,0,.06)}
-.troca-senha .lg-titulo{margin:0 0 4px;font-size:24px;font-weight:800;color:#0F172A}
-.troca-senha .lg-apoio{margin:0 0 20px;font-size:14px;color:#64748B;line-height:1.45}
+.troca-senha .lg-marca__nome{font-size:22px;font-weight:800;color:var(--text-strong);letter-spacing:-.3px;white-space:nowrap}
+.troca-senha .lg-marca__sub{font-size:13px;font-weight:500;color:var(--tela-texto-3);margin-top:2px}
+.troca-senha .lg-card{background:var(--surface-panel);border:1px solid var(--tela-fio);border-radius:16px;padding:36px;box-shadow:var(--tela-sombra-cartao)}
+.troca-senha .lg-titulo{margin:0 0 4px;font-size:24px;font-weight:800;color:var(--text-strong)}
+.troca-senha .lg-apoio{margin:0 0 20px;font-size:14px;color:var(--tela-texto-3);line-height:1.45}
 .troca-senha .lg-apoio--conta{margin-bottom:6px}
-.troca-senha .lg-conta{margin:0 0 20px;font-size:12.5px;font-weight:500;color:#64748B;line-height:1.45;overflow-wrap:anywhere}
+.troca-senha .lg-conta{margin:0 0 20px;font-size:12.5px;font-weight:500;color:var(--tela-texto-3);line-height:1.45;overflow-wrap:anywhere}
 .troca-senha .lg-conta b{font-weight:600}
-.troca-senha .lg-faixa{display:flex;align-items:center;gap:9px;padding:11px 14px;border-radius:10px;background:#FEF2F2;border:1px solid #FECACA;margin-bottom:18px}
-.troca-senha .lg-faixa__ponto{width:7px;height:7px;border-radius:50%;background:#DC2626;flex-shrink:0}
-.troca-senha .lg-faixa__txt{font-size:12.5px;font-weight:600;color:#B91C1C;line-height:1.45}
+.troca-senha .lg-faixa{display:flex;align-items:center;gap:9px;padding:11px 14px;border-radius:10px;background:var(--tela-perigo-fundo);border:1px solid var(--tela-perigo-borda);margin-bottom:18px}
+.troca-senha .lg-faixa__ponto{width:7px;height:7px;border-radius:50%;background:var(--tela-perigo-marca);flex-shrink:0}
+.troca-senha .lg-faixa__txt{font-size:12.5px;font-weight:600;color:var(--tela-perigo);line-height:1.45}
 .troca-senha form{margin:0}
 .troca-senha .lg-campo{margin-bottom:16px}
 .troca-senha .lg-campo--ultimo{margin-bottom:10px}
-.troca-senha .lg-input{display:block;width:100%;padding:12px 14px;border:1.5px solid #E2E8F0;border-radius:10px;background:#fff;font-size:14px;color:#0F172A;font-family:inherit;outline:none}
-.troca-senha .lg-input:focus{border-color:#2563EB;box-shadow:0 0 0 3px rgba(37,99,235,.1)}
-.troca-senha .lg-input::placeholder{color:#94A3B8}
+.troca-senha .lg-input{display:block;width:100%;padding:12px 14px;border:1.5px solid var(--tela-fio);border-radius:10px;background:var(--surface-panel);font-size:14px;color:var(--text-strong);font-family:inherit;outline:none}
+.troca-senha .lg-input:focus{border-color:var(--tela-info);box-shadow:0 0 0 3px var(--tela-anel-acao)}
+.troca-senha .lg-input::placeholder{color:var(--tela-texto-4)}
 .troca-senha .lg-input:disabled{opacity:.55;cursor:not-allowed}
-.troca-senha .lg-input[readonly]{background:#F8FAFC}
-.troca-senha .lg-input[aria-invalid="true"]{border-color:#DC2626}
-.troca-senha .lg-input[aria-invalid="true"]:focus{box-shadow:0 0 0 3px rgba(220,38,38,.1)}
+.troca-senha .lg-input[readonly]{background:var(--surface-panel-muted)}
+.troca-senha .lg-input[aria-invalid="true"]{border-color:var(--tela-perigo-marca)}
+.troca-senha .lg-input[aria-invalid="true"]:focus{box-shadow:0 0 0 3px var(--tela-anel-perigo)}
 .troca-senha .ui-field{display:block}
-.troca-senha .ui-field>span:not(.ui-password){display:block;font-size:12.5px;font-weight:700;color:#374151;margin-bottom:6px}
-.troca-senha .ui-password{display:block;position:relative;font-size:14px;font-weight:400;color:#0F172A}
+.troca-senha .ui-field>span:not(.ui-password){display:block;font-size:12.5px;font-weight:700;color:var(--tela-rotulo);margin-bottom:6px}
+.troca-senha .ui-password{display:block;position:relative;font-size:14px;font-weight:400;color:var(--text-strong)}
 .troca-senha .ui-password .lg-input{padding-right:46px}
-.troca-senha .ui-password button{position:absolute;right:5px;top:50%;transform:translateY(-50%);width:34px;height:34px;border:0;border-radius:8px;background:transparent;color:#64748B;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0}
-.troca-senha .ui-password button:hover{background:#F1F5F9;color:#0F172A}
-.troca-senha .ui-password button:focus-visible{outline:2px solid #2563EB;outline-offset:0}
-.troca-senha .lg-dica{margin:0 0 24px;font-size:12.5px;font-weight:500;color:#64748B;line-height:1.45}
-.troca-senha .lg-btn{width:100%;padding:13px;background:#2563EB;border:none;border-radius:10px;font-size:14px;font-weight:700;color:#fff;cursor:pointer;font-family:inherit;margin-bottom:16px;display:flex;align-items:center;justify-content:center;gap:8px}
-.troca-senha .lg-btn:focus-visible,.troca-senha .lg-btn2:focus-visible{outline:2px solid #2563EB;outline-offset:2px}
+.troca-senha .ui-password button{position:absolute;right:5px;top:50%;transform:translateY(-50%);width:34px;height:34px;border:0;border-radius:8px;background:transparent;color:var(--tela-texto-3);display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0}
+.troca-senha .ui-password button:hover{background:var(--tela-neutro-fundo);color:var(--text-strong)}
+.troca-senha .ui-password button:focus-visible{outline:2px solid var(--tela-info);outline-offset:0}
+.troca-senha .lg-dica{margin:0 0 24px;font-size:12.5px;font-weight:500;color:var(--tela-texto-3);line-height:1.45}
+.troca-senha .lg-btn{width:100%;padding:13px;background:var(--tela-acao);border:none;border-radius:10px;font-size:14px;font-weight:700;color:var(--tela-sobre-cor);cursor:pointer;font-family:inherit;margin-bottom:16px;display:flex;align-items:center;justify-content:center;gap:8px}
+.troca-senha .lg-btn:focus-visible,.troca-senha .lg-btn2:focus-visible{outline:2px solid var(--tela-info);outline-offset:2px}
 .troca-senha .lg-btn:disabled{cursor:not-allowed;opacity:.55}
 .troca-senha .lg-btn.is-carregando:disabled{opacity:1;cursor:default}
-.troca-senha .lg-spin{width:16px;height:16px;border-radius:50%;border:2px solid rgba(255,255,255,.4);border-top-color:#fff;animation:ts-spin .7s linear infinite;flex-shrink:0}
+.troca-senha .lg-spin{width:16px;height:16px;border-radius:50%;border:2px solid var(--tela-sobre-cor-leve);border-top-color:var(--tela-sobre-cor);animation:ts-spin .7s linear infinite;flex-shrink:0}
 @keyframes ts-spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.troca-senha .lg-spin{animation:none}}
-.troca-senha .lg-btn2{width:100%;padding:12px;background:#fff;border:1.5px solid #E2E8F0;border-radius:10px;font-size:14px;font-weight:600;color:#374151;cursor:pointer;font-family:inherit;display:flex;align-items:center;justify-content:center;gap:10px}
+.troca-senha .lg-btn2{width:100%;padding:12px;background:var(--surface-panel);border:1.5px solid var(--tela-fio);border-radius:10px;font-size:14px;font-weight:600;color:var(--tela-rotulo);cursor:pointer;font-family:inherit;display:flex;align-items:center;justify-content:center;gap:10px}
 .troca-senha .lg-btn2:disabled{cursor:not-allowed;opacity:.55}
 `;
 

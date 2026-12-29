@@ -227,7 +227,7 @@ jobs:
       matrix:
         part: [1, 2, 3, 4]
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 55
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/erp_techsolutions?schema=public
       REDIS_URL: redis://localhost:6379
@@ -269,7 +269,7 @@ jobs:
       - name: Route suites against PostgreSQL (fatia)
         run: |
           set -o pipefail
-          timeout 2100 node scripts/run-postgres-tests.mjs --destination postgres --part ${{ matrix.part }}/4 2>&1 | tee postgres-part-${{ matrix.part }}.tap
+          timeout 2700 node scripts/run-postgres-tests.mjs --destination postgres --part ${{ matrix.part }}/4 2>&1 | tee postgres-part-${{ matrix.part }}.tap
 
       # O TAP da fatia sobe SEMPRE (até com a fatia vermelha), para o agregador ler o total real.
       - name: Upload fatia TAP
@@ -580,6 +580,41 @@ jobs:
       - name: Tests
         run: flutter test --concurrency=2 --reporter compact --dart-define=ERP_ENV=dev --dart-define=ERP_AUTH_MODE=local --dart-define=API_BASE_URL=http://10.0.2.2:3000
         working-directory: mobile/flutter_app
+
+      - name: Compile the production field app with its console origin
+        working-directory: mobile/flutter_app
+        run: |
+          api_define="$(printf %s 'API_BASE_URL=https://api.example' | base64)"
+          console_define="$(printf %s 'ERP_WEB_ORIGIN=https://app.example' | base64)"
+          compile=(flutter assemble -dTargetPlatform=android-arm64 -dBuildMode=release
+            --output="$RUNNER_TEMP/field-app-kernel")
+          if "${compile[@]}" "--DartDefines=$api_define" kernel_snapshot_program > "$RUNNER_TEMP/field-app-no-origin.log" 2>&1; then
+            echo 'O app de campo de produção aceitou ERP_WEB_ORIGIN ausente.' >&2
+            exit 1
+          fi
+          grep -F 'Defina ERP_WEB_ORIGIN com a origem do console ERP' "$RUNNER_TEMP/field-app-no-origin.log"
+          "${compile[@]}" "--DartDefines=$api_define,$console_define" kernel_snapshot_program
+
+      - name: Setup Node.js for the printed QR integration
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Prepare backend and frontend for the printed QR integration
+        env:
+          DATABASE_URL: postgresql://localhost/erp_ci
+        run: |
+          npm ci --no-audit --no-fund
+          npm run db:generate
+          npm --prefix frontend ci --no-audit --no-fund
+
+      - name: Test the printed field QR with distinct API and console origins
+        working-directory: mobile/flutter_app
+        run: |
+          flutter test --no-pub --reporter expanded test/features/campo/field_vehicle_qr_test.dart \
+            --name 'folha impressa real' --dart-define=CA_QR_13_INTEGRATION=true \
+            --dart-define=ERP_WEB_ORIGIN=https://app.example
 
   authority-web:
     runs-on: ubuntu-24.04

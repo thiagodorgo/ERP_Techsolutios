@@ -93,6 +93,7 @@ import { runEntryCorrection, type EntryCorrectionFacts } from "./impound-entry-c
 import {
   createDefaultEntryOptionReaders,
   loadEntryOptions,
+  loadSpotOptions,
   type EntryChargeSuggestion,
   type EntryOptionReaders,
   type EntryOptions,
@@ -102,7 +103,7 @@ import {
   parseLegalRestrictionUpdate,
 } from "./impound.legal-restrictions.validators.js";
 import { parseOperationalProfileBody } from "./impound.operational-profile.validators.js";
-import { duplicateNotSameFactError, InMemoryImpoundRepository, type ImpoundRepository } from "./impound.repository.js";
+import { duplicateNotSameFactError, InMemoryImpoundRepository, receptionPendingContext, type ImpoundRepository } from "./impound.repository.js";
 import type { ImpoundExitService } from "./impound.exit.service.js";
 import { CLOSED_DESTINATIONS, exitAuthorizationRequired, exitNotFound, isExitDebtChanged,
   isExitDebtsUnsettled, parseExitAuthorization } from "./impound-exit-authorization.js";
@@ -122,7 +123,7 @@ import {
   type YardTransferStarted,
   type YardTransferView,
 } from "./impound-yard-transfer.js";
-import { assertHoldableOrigin, resolveTransition } from "./impound.transitions.js";
+import { assertHoldableOrigin, isDistinctReceptionActor, resolveTransition } from "./impound.transitions.js";
 import type {
   RefusedExitDebtInput,
   CustodyEvent,
@@ -716,9 +717,9 @@ export class ImpoundService {
       ...(scope.organizationWide
         ? {}
         : {
-            allowedBranchIds: includeQueueTotals ? [] : [...scope.branchIds],
+            allowedBranchIds: [...scope.branchIds],
             allowedYardIds: [...scope.yardIds],
-            allowedProfileIds: includeQueueTotals ? [] : [...scope.authorityIds],
+            allowedProfileIds: [...scope.authorityIds],
           }),
       plate: parsePlate(query.plate ?? query.vehicle_plate),
       search: parseSearch(query.search ?? query.q),
@@ -898,6 +899,11 @@ export class ImpoundService {
   async listEntryOptions(actor: ImpoundActorContext): Promise<EntryOptions> {
     const scope = await this.resolveScope(actor);
     return loadEntryOptions(actor.tenantId, scope, this.entryOptionReaders ?? (await createDefaultEntryOptionReaders()));
+  }
+
+  async listSpotOptions(actor: ImpoundActorContext, query: RawRecord) {
+    const yardId = parseOptionalUuid(query.yard_id, "yardId");
+    return loadSpotOptions(actor.tenantId, await this.resolveScope(actor), yardId);
   }
 
   // B-FECHA-RECEPCAO-TELA F0 — a MESMA conta da prévia, sem quantia nenhuma, para quem não vê preço. O recorte é mais
@@ -2314,7 +2320,7 @@ export class ImpoundService {
   // A5 — dossiê: processo + restrições + perfil operacional. caseNumber só aparece nesta superfície (A9/E6).
   async getDetail(actor: ImpoundActorContext, processId: string): Promise<ImpoundProcessDetail> {
     this.assertPermission(actor, "impound:read", "legal_read_forbidden", "A leitura do dossiê exige permissão.");
-    const { process } = await this.getWithScope(actor, processId);
+    const { process, scope } = await this.getWithScope(actor, processId);
     const [named, legalRestrictions, operationalProfile, [yardTransfer], activeAuctionEvent] = await Promise.all([
       this.withEntryBranchNames(actor.tenantId, process),
       this.repository.listLegalRestrictions(actor.tenantId, process.id),
@@ -2322,7 +2328,20 @@ export class ImpoundService {
       this.repository.listYardTransfersInTransit({ tenantId: actor.tenantId, processId: process.id }),
       this.repository.findActiveAuctionLot(actor.tenantId, process.id),
     ]);
-    return { process: named, legalRestrictions, operationalProfile, activeAuctionEvent, ...(yardTransfer ? { yardTransfer } : {}), ...(await this.exitView(actor, process)) };
+    return { process: named, legalRestrictions, operationalProfile, activeAuctionEvent, ...(yardTransfer ? { yardTransfer } : {}), ...(await this.exitView(actor, process)), ...(await this.receptionPendingView(actor, process, scope)) };
+  }
+
+  // O mesmo recorte do ato de registrar a pendência; a tela só esconde o botão, quem decide é o ato.
+  private async receptionPendingView(
+    actor: ImpoundActorContext,
+    process: ImpoundProcess,
+    scope: EffectiveUserAccessScope,
+  ): Promise<Pick<ImpoundProcessDetail, "canRegisterReceptionPending">> {
+    if (process.status !== "RECEPTION") return {};
+    const allowed = actor.permissions.includes("impound:transition")
+      && receptionPendingContext(process, scope) === "eligible"
+      && isDistinctReceptionActor(await this.resolveReceptionDeliveredBy(process), actor.userId);
+    return { canRegisterReceptionPending: allowed };
   }
 
   // O que a ficha mostra da saída a quem a registra (documentos para escolher) e a quem já a vê (o ato gravado). O pátio

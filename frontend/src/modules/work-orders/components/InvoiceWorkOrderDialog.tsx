@@ -22,7 +22,7 @@ const statusStyle: CSSProperties = { margin: 0, fontSize: "var(--text-sm)", colo
 const listStyle: CSSProperties = { listStyle: "none", margin: 0, padding: 0, display: "grid", gap: "var(--space-4)" };
 const rowStyle: CSSProperties = { display: "flex", justifyContent: "space-between", gap: "var(--space-12)", fontSize: "var(--text-sm)" };
 const moneyStyle: CSSProperties = { fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" };
-const totalStyle: CSSProperties = { ...rowStyle, paddingTop: "var(--space-8)", borderTop: "1px solid var(--border-subtle, #E2E8F0)", fontWeight: 800 };
+const totalStyle: CSSProperties = { ...rowStyle, paddingTop: "var(--space-8)", borderTop: "1px solid var(--border-subtle)", fontWeight: 800 };
 const touchTarget: CSSProperties = { minHeight: 44 };
 
 export function InvoiceWorkOrderDialog({

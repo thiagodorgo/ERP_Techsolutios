@@ -4,6 +4,7 @@ import test from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { toPresentationHistoryDto } from "../src/modules/impound/impound.presentation.dto.js";
 import { PrismaPresentationRepository } from "../src/modules/impound/impound.presentation-prisma.repository.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 test("M05-08a T-A02: contador de vencidas sem aviso considera a declaração histórica", async () => {
   const url = process.env.DATABASE_URL;
@@ -19,8 +20,9 @@ test("M05-08a T-A02: contador de vencidas sem aviso considera a declaração his
       await tx.$executeRaw`INSERT INTO tenants (id, name, slug) VALUES (${tenantId}::uuid, 'Teste', ${tenantId})`;
       await tx.$executeRaw`INSERT INTO jurisdiction_profiles (id, tenant_id, name, scope)
         VALUES (${profile}::uuid, ${tenantId}::uuid, 'Teste', 'PUBLIC_AGREEMENT')`;
-      await tx.$executeRaw`INSERT INTO yards (id, tenant_id, name, address)
-        VALUES (${yard}::uuid, ${tenantId}::uuid, 'Teste', 'Teste')`;
+      const fixtureBranchId = await insertFilialSql(tx, tenantId);
+      await tx.$executeRaw`INSERT INTO yards (id, tenant_id, name, address, branch_id)
+        VALUES (${yard}::uuid, ${tenantId}::uuid, 'Teste', 'Teste', ${fixtureBranchId}::uuid)`;
 
       async function seed(index: number, options: { payload?: object; issued?: boolean; outside?: boolean; today?: boolean; versioned?: boolean } = {}) {
         const processId = randomUUID();

@@ -65,7 +65,7 @@ function findMatches(
 const srcFiles = listFilesRecursive(srcRoot, [".ts"]);
 
 test("guard — pg_advisory em src/** vive SÓ em src/database/financial-period-lock.ts", () => {
-  const outsiders = findMatches(srcFiles, /pg_advisory/).filter((match) => match.file !== LOCK_HOME);
+  const outsiders = findMatches(srcFiles, /pg_(?:try_)?advisory/).filter((match) => match.file !== LOCK_HOME);
   assert.deepEqual(
     outsiders,
     [],

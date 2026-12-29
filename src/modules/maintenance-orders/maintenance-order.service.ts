@@ -1,5 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
 
+import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { assertFleetSourceTitleAccess, reconcileFleetCostInUnit } from "../fleet-finance/fleet-cost-link.js";
+import {
+  confirmReviewedPayable, fleetPayableSnapshot, isFleetPayableReviewPending, parseFleetPayableSelection, requireFleetPayableReview,
+} from "../fleet-finance/fleet-payable-review.js";
+import type { FleetCost } from "../fleet-finance/fleet-cost.types.js";
+import type { FinancialUowContext } from "../financial-uow/financial-uow.js";
+import type { MaintenanceCostUnit } from "./maintenance-cost-unit.js";
 import { env } from "../../config/env.js";
 import { databaseErrorCodes } from "../../database/transient-db-error.js";
 import { createDefaultFuelLogService } from "../fuel-logs/fuel-log.service.js";
@@ -42,6 +50,7 @@ import type {
   ListMaintenanceOrdersResult,
   MaintenanceOrder,
   MaintenanceOrderActorContext,
+  MaintenanceStatus,
   UpdateMaintenanceOrderInput,
   WorkshopStatus,
 } from "./maintenance-order.types.js";
@@ -112,6 +121,7 @@ export type MaintenanceResolvedSupplier = { readonly id: string; readonly name: 
 
 export type MaintenanceOrderReferenceResolvers = {
   readonly itemUnit?: MaintenanceItemUnitOfWork;
+  readonly costUnit?: MaintenanceCostUnit;
   readonly resolveVehicle?: (actor: MaintenanceOrderActorContext, id: string) => Promise<boolean>;
   readonly resolveWorkshopVehicle?: (actor: MaintenanceOrderActorContext, id: string) => Promise<boolean>;
   readonly resolveWorkshopSupplier?: (actor: MaintenanceOrderActorContext, id: string) => Promise<boolean>;
@@ -146,14 +156,18 @@ export type MaintenanceOrderReferenceResolvers = {
   ) => Promise<readonly TraccarOdometerSample[]>;
 };
 
+// A unidade lê a situação da ordem sob a mesma trava usada na conclusão.
 export interface MaintenanceItemUnitOfWork {
   run<T>(
     actor: MaintenanceOrderActorContext,
+    orderId: string,
     work: (
       items: MaintenanceOrderItemRepository,
       postExit: (input: MaintenanceStockExitInput) => Promise<void>,
       reverseExit: (id: string) => Promise<void>,
       lockStockItem: (id: string) => Promise<void>,
+      lockedOrderStatus: MaintenanceStatus | undefined,
+      hasActiveStockExit: (id: string) => Promise<boolean>,
     ) => Promise<T>,
   ): Promise<T>;
 }
@@ -211,6 +225,67 @@ export class MaintenanceOrderService {
       result.set(orderId, computeTotals(orderItems));
     }
     return result;
+  }
+
+  async listPayableReview(actor: MaintenanceOrderActorContext, query: RawRecord) {
+    return this.runPayableReview(actor, [], async (orders, orderItems, finance) => {
+      const page = await orders.list({
+        tenantId: actor.tenantId, status: "concluida", isActive: true,
+        limit: parseLimit(query.limit), offset: parseOffset(query.offset),
+      });
+      const lines = await orderItems.listByOrderIds(actor.tenantId, page.items.map(({ id }) => id));
+      const items = [];
+      for (const order of page.items) {
+        const cost = maintenancePayableCost(order, lines.filter(({ maintenanceOrderId }) => maintenanceOrderId === order.id), true);
+        if (isReviewableMaintenanceCost(cost) && await isFleetPayableReviewPending(finance, actor.tenantId, cost.sourceType, order.id)) {
+          items.push(fleetPayableSnapshot(cost));
+        }
+      }
+      const nextOffset = page.offset + page.items.length;
+      return { items, nextOffset: nextOffset < page.total ? nextOffset : null };
+    });
+  }
+
+  async confirmPayableReview(actor: MaintenanceOrderActorContext, body: RawRecord) {
+    const items = parseFleetPayableSelection(body.items, "maintenance_order");
+    return this.runPayableReview(actor, items.map(({ id }) => id), async (orders, orderItems, finance) => {
+      const results = [];
+      for (const reviewed of items) {
+        const order = await this.getEntity(actor, reviewed.id, orders);
+        const lines = await orderItems.listByOrder(actor.tenantId, order.id);
+        const cost = maintenancePayableCost(order, lines, true);
+        results.push(await confirmReviewedPayable(finance, actor, isReviewableMaintenanceCost(cost) ? cost : undefined, reviewed));
+      }
+      return results;
+    });
+  }
+
+  async assertManualPayableAlreadyLinked(actor: MaintenanceOrderActorContext, orderId: string): Promise<void> {
+    const unit = this.references.costUnit;
+    if (!unit) return;
+    await unit.run(actor, [orderId], async (orders, _items, finance) => {
+      const order = await this.getEntity(actor, orderId, orders);
+      if (finance && order.status === "concluida" && await isFleetPayableReviewPending(finance, actor.tenantId, "maintenance_order", orderId)) {
+        throw new MaintenanceOrderError(409, "MAINTENANCE_ORDER_CONFLICT", "maintenance_review_required", "Confira e selecione a manutenção no inventário antes de lançar a primeira conta.");
+      }
+    });
+  }
+
+  private runPayableReview<T>(
+    actor: MaintenanceOrderActorContext,
+    ids: readonly string[],
+    work: (orders: MaintenanceOrderRepository, items: MaintenanceOrderItemRepository, finance: FinancialUowContext) => Promise<T>,
+  ): Promise<T> {
+    const unit = this.references.costUnit;
+    if (!unit) throw new MaintenanceOrderError(403, "MAINTENANCE_ORDER_FORBIDDEN", "module_not_enabled", "Financeiro não habilitado.");
+    const run = () => unit.run(actor, ids, (orders, items, finance, scope) =>
+      work(orders, items, requireFleetPayableReview(finance, scope)));
+    if (this.references.itemUnit) return run();
+
+    // Na memória, a trava da ordem precede o mutex financeiro, como em update().
+    return [...ids].sort().reduceRight(
+      (next, id) => () => withMemoryMaintenanceOrderLock(actor.tenantId, id, next), run,
+    )();
   }
 
   async create(actor: MaintenanceOrderActorContext, body: RawRecord): Promise<MaintenanceOrder> {
@@ -326,11 +401,15 @@ export class MaintenanceOrderService {
     body: RawRecord,
   ): Promise<MaintenanceOrder> {
     const current = await this.getEntity(actor, maintenanceOrderId);
+    const changesWorkshop = body.is_active === false || body.isActive === false ||
+      body.supplier_id !== undefined || body.supplierId !== undefined;
+    const assertWorkshopEditable = (order: MaintenanceOrder): void => {
+      if (changesWorkshop && (order.workshopStatus === "confirmed" || order.workshopStatus === "in_service")) {
+        throw new MaintenanceOrderError(409, "MAINTENANCE_CONFLICT", "workshop_active", "Finish the workshop appointment first.");
+      }
+    };
+    assertWorkshopEditable(current);
 
-    if ((current.workshopStatus === "confirmed" || current.workshopStatus === "in_service") &&
-      (body.is_active === false || body.isActive === false || body.supplier_id !== undefined || body.supplierId !== undefined)) {
-      throw new MaintenanceOrderError(409, "MAINTENANCE_CONFLICT", "workshop_active", "Finish the workshop appointment first.");
-    }
     const odometer = parseOptionalOdometer(body.odometer);
     if (odometer !== undefined) {
       await this.assertOdometerMonotonic(actor, current.vehicleId, odometer);
@@ -348,28 +427,27 @@ export class MaintenanceOrderService {
     const nextDueAt = parseOptionalDate(body.next_due_at ?? body.nextDueAt, "nextDueAt");
     const nextDueOdometerProvided = body.next_due_odometer !== undefined || body.nextDueOdometer !== undefined;
     const nextDueOdometer = parseOptionalOdometer(body.next_due_odometer ?? body.nextDueOdometer);
-    const supplierLink = await this.resolveSupplierLink(actor, body);
     const supplierLabel = parseOptionalSupplier(body.supplier);
-
-    if (nextStatus !== undefined && nextStatus !== current.status) {
-      // R2.1 — restricted state machine (422 on invalid transition).
-      assertMaintenanceStatusTransition(current.status, nextStatus);
-      // Completion requires a non-negative cost AND a completion date, taken from the PATCH or already present.
-      if (nextStatus === "concluida") {
-        this.assertCompletionRequirements(cost ?? current.cost, completedAt ?? current.completedAt);
-      }
-    }
+    const supplierKey = Object.hasOwn(body, "supplierId") ? "supplierId" : Object.hasOwn(body, "supplier_id") ? "supplier_id" : undefined;
+    const requestedSupplier = supplierKey && body[supplierKey];
+    const requestedSupplierId = typeof requestedSupplier === "string" ? requestedSupplier.trim() || undefined : requestedSupplier ?? undefined;
+    const changesSupplierLink = (order: MaintenanceOrder) => supplierKey !== undefined && requestedSupplierId !== order.supplierId;
+    const supplierLink = current.status === "concluida" && changesSupplierLink(current)
+      ? undefined
+      : await this.resolveSupplierLink(actor, body);
+    const supplier = supplierLabel ?? supplierLink?.name;
+    const orderId = current.id;
 
     const input: UpdateMaintenanceOrderInput = {
       tenantId: actor.tenantId,
-      maintenanceOrderId: parseRequiredUuid(maintenanceOrderId, "maintenanceOrderId"),
+      maintenanceOrderId: orderId,
       type: parseOptionalMaintenanceType(body.type),
       status: nextStatus,
       scheduledFor,
       completedAt,
       cost,
-      supplier: supplierLabel ?? supplierLink?.name ?? undefined,
-      supplierId: supplierLink === undefined ? undefined : (supplierLink?.id ?? null),
+      supplier,
+      supplierId: supplierLink === undefined ? undefined : supplierLink?.id ?? null,
       odometer,
       nextDueAt: nextDueProvided ? nextDueAt : undefined,
       nextDueOdometer: nextDueOdometerProvided ? nextDueOdometer : undefined,
@@ -377,7 +455,46 @@ export class MaintenanceOrderService {
       isActive: readOptionalBoolean(body.is_active ?? body.isActive),
       updatedBy: actor.userId,
     };
-    const updated = await this.repository.update(input);
+    const save = async (
+      orders: MaintenanceOrderRepository,
+      items: MaintenanceOrderItemRepository,
+      finance?: FinancialUowContext,
+      scope?: EffectiveUserAccessScope,
+    ) => {
+      const locked = await orders.findById(actor.tenantId, input.maintenanceOrderId);
+      if (!locked) return undefined;
+
+      if (changesSupplierLink(locked) || (cost !== undefined && cost !== locked.cost) ||
+          (input.supplier !== undefined && input.supplier !== locked.supplier) ||
+          (input.supplierId !== undefined && input.supplierId !== (locked.supplierId ?? null))) {
+        this.assertOrderItemsOpen(locked.status);
+      }
+      assertWorkshopEditable(locked);
+      if (nextStatus !== undefined && nextStatus !== locked.status) {
+        assertMaintenanceStatusTransition(locked.status, nextStatus);
+        if (nextStatus === "concluida") {
+          this.assertCompletionRequirements(cost ?? locked.cost, completedAt ?? locked.completedAt);
+        }
+      }
+
+      const saved = await orders.update(input);
+      if (saved && finance && (locked.status === "concluida" || saved.status === "concluida") &&
+          (nextStatus !== undefined || input.isActive !== undefined || cost !== undefined ||
+           completedAt !== undefined || input.supplier !== undefined || input.supplierId !== undefined)) {
+        const lines = await items.listByOrder(actor.tenantId, saved.id);
+        const cost = maintenancePayableCost(saved, lines, locked.status === "concluida");
+        await reconcileFleetCostInUnit(finance, actor, {
+          ...cost, recreateAfterReactivation: !locked.isActive && saved.isActive,
+        }, (title) => assertFleetSourceTitleAccess(title, scope, actor.userId, locked.createdBy));
+      }
+      return saved;
+    };
+    const saveOrder = () => this.references.costUnit
+      ? this.references.costUnit.run(actor, [orderId], save)
+      : save(this.repository, this.itemRepository);
+    const updated = await (this.references.itemUnit
+      ? saveOrder()
+      : withMemoryMaintenanceOrderLock(actor.tenantId, orderId, saveOrder));
 
     if (!updated) {
       throw new MaintenanceOrderError(404, "MAINTENANCE_ORDER_NOT_FOUND", "not_found", "Maintenance order was not found.");
@@ -427,9 +544,9 @@ export class MaintenanceOrderService {
     const stockItemId = itemType === "stock" ? parseOptionalUuid(body.stock_item_id ?? body.stockItemId, "stockItemId") : undefined;
     const clientActionId = parseOptionalUuid(body.client_action_id ?? body.clientActionId, "client_action_id")?.toLowerCase();
     const fingerprint = clientActionId ? createHash("sha256").update(JSON.stringify([actor.userId, order.id, itemType, description, unitValue, quantity, stockItemId ?? null, notes ?? null])).digest("hex") : undefined;
-    const findReplay = async (): Promise<MaintenanceOrderItem | undefined> => {
+    const findReplay = async (items = this.itemRepository): Promise<MaintenanceOrderItem | undefined> => {
       if (!clientActionId) return undefined;
-      const existing = await this.itemRepository.findByClientAction(actor.tenantId, clientActionId);
+      const existing = await items.findByClientAction(actor.tenantId, clientActionId);
       if (existing && existing.clientActionFingerprint !== fingerprint) {
         throw new MaintenanceOrderError(409, "MAINTENANCE_ORDER_CONFLICT", "client_action_conflict", "Esta ação já foi usada com outros dados.");
       }
@@ -463,21 +580,32 @@ export class MaintenanceOrderService {
         return item;
       };
       if (this.references.itemUnit) {
-        const item = await this.references.itemUnit.run(actor, async (items, postExit, _reverseExit, lockStockItem) => {
+        return await this.references.itemUnit.run(actor, order.id, async (items, postExit, _reverseExit, lockStockItem, lockedOrderStatus) => {
+          if (lockedOrderStatus === "concluida") {
+            const winner = await findReplay(items);
+            if (winner) return { item: winner, replayed: true };
+          }
+          this.assertOrderItemsOpen(lockedOrderStatus);
           // A FK do INSERT pede KEY SHARE. Pegue FOR UPDATE antes para evitar que inclusões se bloqueiem na promoção.
           if (shouldDecrement) await lockStockItem(stockItemId);
-          return create(items, postExit);
+          return { item: await create(items, postExit), replayed: false };
         });
-        return { item, replayed: false };
       }
-      // The in-memory adapter has no transaction, so retain the existing compensation behavior.
-      if (shouldDecrement) await this.postStockExit(actor, { sourceId: itemId, stockItemId, quantity, vehicleId: order.vehicleId });
-      return { item: await create(this.itemRepository, async () => {}), replayed: false };
+      return await withMemoryMaintenanceOrderLock(actor.tenantId, order.id, async () => {
+        const winner = await findReplay();
+        if (winner) return { item: winner, replayed: true };
+        this.assertOrderItemsOpen((await this.getEntity(actor, order.id)).status);
+        try {
+          if (shouldDecrement) {
+            await this.postStockExit(actor, { sourceId: itemId, stockItemId, quantity, vehicleId: order.vehicleId });
+          }
+          return { item: await create(this.itemRepository, async () => {}), replayed: false };
+        } catch (error) {
+          if (shouldDecrement) await this.reverseStockExit(actor, itemId);
+          throw error;
+        }
+      });
     } catch (error) {
-      // Saga com compensação (R1): o EXIT já foi postado mas o insert do item falhou → estorna e re-lança.
-      if (!this.references.itemUnit && shouldDecrement) {
-        await this.reverseStockExit(actor, itemId);
-      }
       if (this.references.itemUnit && error instanceof MaintenanceItemActionTakenError) {
         const winner = await findReplay();
         if (winner) return { item: winner, replayed: true };
@@ -492,32 +620,44 @@ export class MaintenanceOrderService {
     itemId: string,
     body: RawRecord,
   ): Promise<MaintenanceOrderItem> {
-    await this.getEntity(actor, maintenanceOrderId);
+    const order = await this.getEntity(actor, maintenanceOrderId);
     const normalizedItemId = parseRequiredUuid(itemId, "itemId");
-    await this.assertItemBelongsToOrder(actor, maintenanceOrderId, normalizedItemId);
-
-    // Ω4C PR-08b (RN-BAIXA-07) — com uma baixa ATIVA, os campos que a determinam (quantity/stock_item_id/item_type)
-    // ficam TRAVADOS (409 stock_baixa_locked). Excluir o item (removeItem) reverte a baixa e destrava.
     const editsStockField = bodyHasField(body, "quantity", "stock_item_id", "stockItemId", "item_type", "itemType");
-    if (editsStockField && (await this.hasActiveStockExit(actor, normalizedItemId))) {
-      throw stockBaixaLockedError();
-    }
+    const applyUpdate = async (
+      items: MaintenanceOrderItemRepository,
+      hasActiveStockExit: (id: string) => Promise<boolean>,
+    ): Promise<MaintenanceOrderItem> => {
+      await this.assertItemBelongsToOrder(items, actor, order.id, normalizedItemId);
+      // RN-BAIXA-07: os campos que determinam uma baixa ativa ficam travados.
+      if (editsStockField && await hasActiveStockExit(normalizedItemId)) throw stockBaixaLockedError();
 
-    const updated = await this.itemRepository.update({
-      tenantId: actor.tenantId,
-      itemId: normalizedItemId,
-      itemType: parseOptionalItemType(body.item_type ?? body.itemType),
-      description: parseOptionalItemDescription(body.description),
-      unitValue: parseOptionalUnitValue(body.unit_value ?? body.unitValue),
-      quantity: parseOptionalQuantity(body.quantity),
-      notes: body.notes === undefined ? undefined : (parseOptionalItemNotes(body.notes) ?? ""),
-      updatedBy: actor.userId,
+      const updated = await items.update({
+        tenantId: actor.tenantId,
+        itemId: normalizedItemId,
+        itemType: parseOptionalItemType(body.item_type ?? body.itemType),
+        description: parseOptionalItemDescription(body.description),
+        unitValue: parseOptionalUnitValue(body.unit_value ?? body.unitValue),
+        quantity: parseOptionalQuantity(body.quantity),
+        notes: body.notes === undefined ? undefined : (parseOptionalItemNotes(body.notes) ?? ""),
+        updatedBy: actor.userId,
+      });
+
+      if (!updated) {
+        throw itemNotFoundError();
+      }
+      return updated;
+    };
+
+    if (this.references.itemUnit) {
+      return this.references.itemUnit.run(actor, order.id, async (items, _postExit, _reverseExit, _lockStockItem, lockedOrderStatus, hasActiveStockExit) => {
+        this.assertOrderItemsOpen(lockedOrderStatus);
+        return applyUpdate(items, hasActiveStockExit);
+      });
+    }
+    return withMemoryMaintenanceOrderLock(actor.tenantId, order.id, async () => {
+      this.assertOrderItemsOpen((await this.getEntity(actor, order.id)).status);
+      return applyUpdate(this.itemRepository, (id) => this.hasActiveStockExit(actor, id));
     });
-
-    if (!updated) {
-      throw itemNotFoundError();
-    }
-    return updated;
   }
 
   async removeItem(
@@ -525,27 +665,26 @@ export class MaintenanceOrderService {
     maintenanceOrderId: string,
     itemId: string,
   ): Promise<MaintenanceOrderItem> {
-    await this.getEntity(actor, maintenanceOrderId);
+    const order = await this.getEntity(actor, maintenanceOrderId);
     const normalizedItemId = parseRequiredUuid(itemId, "itemId");
-    await this.assertItemBelongsToOrder(actor, maintenanceOrderId, normalizedItemId);
+    const remove = async (items: MaintenanceOrderItemRepository, reverseExit: (id: string) => Promise<void>) => {
+      await this.assertItemBelongsToOrder(items, actor, order.id, normalizedItemId);
+      const deleted = await items.softDelete(actor.tenantId, normalizedItemId);
+      if (!deleted) throw itemNotFoundError();
+      await reverseExit(normalizedItemId);
+      return deleted;
+    };
 
     if (this.references.itemUnit) {
-      return this.references.itemUnit.run(actor, async (items, _postExit, reverseExit) => {
-        const deleted = await items.softDelete(actor.tenantId, normalizedItemId);
-        if (!deleted) throw itemNotFoundError();
-        await reverseExit(normalizedItemId);
-        return deleted;
+      return this.references.itemUnit.run(actor, order.id, async (items, _postExit, reverseExit, _lockStockItem, lockedOrderStatus) => {
+        this.assertOrderItemsOpen(lockedOrderStatus);
+        return remove(items, reverseExit);
       });
     }
-    const deleted = await this.itemRepository.softDelete(actor.tenantId, normalizedItemId);
-    if (!deleted) {
-      throw itemNotFoundError();
-    }
-
-    // Ω4C PR-08b (RN-BAIXA-05) — excluir o item reverte a baixa (estorno compensatório; no-op se não houver EXIT).
-    await this.reverseStockExit(actor, normalizedItemId);
-
-    return deleted;
+    return withMemoryMaintenanceOrderLock(actor.tenantId, order.id, async () => {
+      this.assertOrderItemsOpen((await this.getEntity(actor, order.id)).status);
+      return remove(this.itemRepository, (id) => this.reverseStockExit(actor, id));
+    });
   }
 
   private async postStockExit(actor: MaintenanceOrderActorContext, input: MaintenanceStockExitInput): Promise<void> {
@@ -645,8 +784,8 @@ export class MaintenanceOrderService {
     });
   }
 
-  private async getEntity(actor: MaintenanceOrderActorContext, maintenanceOrderId: string): Promise<MaintenanceOrder> {
-    const order = await this.repository.findById(actor.tenantId, parseRequiredUuid(maintenanceOrderId, "maintenanceOrderId"));
+  private async getEntity(actor: MaintenanceOrderActorContext, maintenanceOrderId: string, repo = this.repository): Promise<MaintenanceOrder> {
+    const order = await repo.findById(actor.tenantId, parseRequiredUuid(maintenanceOrderId, "maintenanceOrderId"));
 
     if (!order) {
       throw new MaintenanceOrderError(404, "MAINTENANCE_ORDER_NOT_FOUND", "not_found", "Maintenance order was not found.");
@@ -655,12 +794,27 @@ export class MaintenanceOrderService {
     return order;
   }
 
+  private assertOrderItemsOpen(status: MaintenanceStatus | undefined): void {
+    if (status === undefined) {
+      throw new MaintenanceOrderError(404, "MAINTENANCE_ORDER_NOT_FOUND", "not_found", "Maintenance order was not found.");
+    }
+    if (status === "concluida") {
+      throw new MaintenanceOrderError(
+        409,
+        "MAINTENANCE_ORDER_CONFLICT",
+        "completed_order_locked",
+        "Manutenção concluída: itens, estoque, custo e fornecedor estão fechados.",
+      );
+    }
+  }
+
   private async assertItemBelongsToOrder(
+    items: MaintenanceOrderItemRepository,
     actor: MaintenanceOrderActorContext,
     maintenanceOrderId: string,
     itemId: string,
   ): Promise<MaintenanceOrderItem> {
-    const item = await this.itemRepository.findById(actor.tenantId, itemId);
+    const item = await items.findById(actor.tenantId, itemId);
     if (!item || item.maintenanceOrderId !== maintenanceOrderId) {
       throw itemNotFoundError();
     }
@@ -802,12 +956,64 @@ export function computeTotals(items: readonly MaintenanceOrderItem[]): Maintenan
   };
 }
 
+function maintenancePayableCost(order: MaintenanceOrder, lines: readonly MaintenanceOrderItem[], legacy: boolean): FleetCost {
+  const amount = lines.length === 0 ? order.cost ?? 0 : computeTotals(lines.filter((line) => line.itemType !== "stock")).total;
+  const incurredAt = order.completedAt ?? order.createdAt;
+  return {
+    sourceType: "maintenance_order", sourceId: order.id, legacy,
+    active: order.isActive, eligible: order.status === "concluida" && order.completedAt !== undefined,
+    amount, partyId: order.supplierId, partyName: order.supplier ?? "Oficina não informada",
+    incurredAt, dueDate: incurredAt, description: "Manutenção da frota",
+  };
+}
+
+function isReviewableMaintenanceCost(cost: FleetCost): boolean {
+  return cost.active && cost.eligible && cost.amount > 0;
+}
+
+const memoryOrderWrites = new Map<string, Promise<void>>();
+
+async function withMemoryMaintenanceOrderLock<T>(tenantId: string, orderId: string, work: () => Promise<T>): Promise<T> {
+  const key = `${tenantId}:${orderId}`;
+  const previous = memoryOrderWrites.get(key) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const tail = previous.then(() => gate);
+  memoryOrderWrites.set(key, tail);
+  await previous;
+  try {
+    return await work();
+  } finally {
+    release();
+    if (memoryOrderWrites.get(key) === tail) memoryOrderWrites.delete(key);
+  }
+}
+
 const memoryRepository = new InMemoryMaintenanceOrderRepository();
 const memoryItemRepository = new InMemoryMaintenanceOrderItemRepository();
 let defaultServicePromise: Promise<MaintenanceOrderService> | undefined;
 
 export function createMemoryMaintenanceOrderService(): MaintenanceOrderService {
-  return new MaintenanceOrderService(memoryRepository, createDefaultReferenceResolvers(), memoryItemRepository);
+  const references = createDefaultReferenceResolvers();
+  const costUnit: MaintenanceCostUnit = {
+    async run(actor, orderIds, work) {
+      const modules = await references.enabledModulesForTenant?.(actor);
+      if (!modules?.includes("finance")) return work(memoryRepository, memoryItemRepository);
+
+      const { createDefaultFinancialUnitOfWork } = await import("../financial-uow/index.js");
+      const unit = await createDefaultFinancialUnitOfWork();
+      return unit.run(actor.tenantId, async (finance) => {
+        const before = await Promise.all(orderIds.map((id) => memoryRepository.findById(actor.tenantId, id)));
+        try {
+          return await work(memoryRepository, memoryItemRepository, finance);
+        } catch (error) {
+          for (const order of before) if (order) memoryRepository.restoreForCostUnit(order);
+          throw error;
+        }
+      });
+    },
+  };
+  return new MaintenanceOrderService(memoryRepository, { ...references, costUnit }, memoryItemRepository);
 }
 
 export function getMemoryMaintenanceOrderRepositoryForTests(): InMemoryMaintenanceOrderRepository {
@@ -852,6 +1058,7 @@ export async function createDefaultMaintenanceOrderRepository(): Promise<Mainten
 async function createPrismaMaintenanceOrderService(): Promise<MaintenanceOrderService> {
   const { createPrismaMaintenanceOrderRepository } = await import("./maintenance-order-prisma.repository.js");
   const { createPrismaMaintenanceOrderItemRepository } = await import("./maintenance-order-item-prisma.repository.js");
+  const { PrismaMaintenanceCostUnit } = await import("./maintenance-cost-unit.js");
   const { PrismaMaintenanceItemUnit } = await import("./maintenance-order-item-unit.js");
   const { prisma } = await import("../../database/prisma.js");
   const [repository, itemRepository] = await Promise.all([
@@ -859,7 +1066,11 @@ async function createPrismaMaintenanceOrderService(): Promise<MaintenanceOrderSe
     createPrismaMaintenanceOrderItemRepository(),
   ]);
 
-  return new MaintenanceOrderService(repository, { ...createDefaultReferenceResolvers(), itemUnit: new PrismaMaintenanceItemUnit(prisma) }, itemRepository);
+  return new MaintenanceOrderService(repository, {
+    ...createDefaultReferenceResolvers(),
+    itemUnit: new PrismaMaintenanceItemUnit(prisma),
+    costUnit: new PrismaMaintenanceCostUnit(prisma),
+  }, itemRepository);
 }
 
 /**

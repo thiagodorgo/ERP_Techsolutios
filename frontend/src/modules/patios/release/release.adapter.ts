@@ -182,10 +182,16 @@ export function dailyUnpostableMessage(blockedBy: string | null | undefined): st
   return "Não foi possível lançar as diárias. Confira o serviço de diária no perfil do convênio e a tarifa por diária desse serviço na data de entrada do veículo.";
 }
 
+/** O servidor recusou ANTES da ação, por estar ocupado: nada foi gravado e tentar de novo é seguro. */
+export const SERVER_BUSY_REASON = "authorization_context_busy";
+export const SERVER_BUSY_MESSAGE = "O sistema está ocupado. Tente de novo em instantes.";
+
 export function releaseActionErrorMessage(reason: string | null | undefined, status?: number): string {
   switch (reason) {
     case "yard_transfer_in_transit":
       return YARD_TRANSFER_IN_TRANSIT_MESSAGE;
+    case SERVER_BUSY_REASON:
+      return SERVER_BUSY_MESSAGE;
     // Perfil do pátio: o servidor também confere se a operação está liberada na tela de onde ela foi pedida.
     case "screen_permission_required":
       return SCREEN_OPERATION_DENIED_MESSAGE;
@@ -367,7 +373,10 @@ export function deriveReleaseGate(
   checks: readonly ReleaseCheckDto[],
   statement: ChargeStatementView | null,
   carrierState: CarrierState = "none",
+  amountsHidden = false,
 ): ReleaseGatePrecondition[] {
+  // Sem acesso aos valores não se sabe se há pendência: a linha diz isso, em vez de acusar uma.
+  const hidden = amountsHidden && statement == null;
   const reconciliationConsistent = statement != null && !statement.reconciliationPending && statement.overAccruedDailies <= 0;
   // Débito exigível = qualquer linha que NÃO seja ADJUSTMENT ainda sem settledAt (espelha o ledger do backend).
   const debtsSettled = statement != null && !statement.lines.some((line) => line.kind !== "ADJUSTMENT" && !line.settledAt);
@@ -383,10 +392,13 @@ export function deriveReleaseGate(
       label: "Reconciliação do valor",
       detail: reconciliationConsistent
         ? "Sem diárias acumuladas além do congelamento."
-        : statement == null
-          ? "Guia de débitos indisponível — não é possível confirmar a reconciliação."
-          : "Há diárias acumuladas além do congelamento a estornar na quitação.",
+        : hidden
+          ? `${AMOUNT_NOT_AVAILABLE_MESSAGE}.`
+          : statement == null
+            ? "Guia de débitos indisponível — não é possível confirmar a reconciliação."
+            : "Há diárias acumuladas além do congelamento a estornar na quitação.",
       satisfied: reconciliationConsistent,
+      ...(hidden ? { hidden } : {}),
     },
     {
       key: "debts_unsettled",
@@ -394,10 +406,13 @@ export function deriveReleaseGate(
       label: "Débitos quitados",
       detail: debtsSettled
         ? "Todos os débitos exigíveis estão quitados (ou dispensados)."
-        : statement == null
-          ? "Guia de débitos indisponível — não é possível confirmar a quitação."
-          : "Há débitos exigíveis em aberto. Registre a quitação.",
+        : hidden
+          ? `${AMOUNT_NOT_AVAILABLE_MESSAGE}.`
+          : statement == null
+            ? "Guia de débitos indisponível — não é possível confirmar a quitação."
+            : "Há débitos exigíveis em aberto. Registre a quitação.",
       satisfied: debtsSettled,
+      ...(hidden ? { hidden } : {}),
     },
     {
       key: "requirement_unmet",
@@ -470,8 +485,13 @@ export function isConsumeEnabled(preconditions: readonly ReleaseGatePrecondition
   return preconditions.length > 0 && preconditions.every((precondition) => precondition.satisfied);
 }
 
+/** Pendente de verdade: o que o perfil não vê não conta como pendência (e também não habilita a conclusão). */
+export function isGatePending(precondition: ReleaseGatePrecondition): boolean {
+  return !precondition.satisfied && !precondition.hidden;
+}
+
 export function pendingGateCount(preconditions: readonly ReleaseGatePrecondition[]): number {
-  return preconditions.filter((precondition) => !precondition.satisfied).length;
+  return preconditions.filter(isGatePending).length;
 }
 
 // ── Fila /patios/liberacoes ──────────────────────────────────────────────────────────────────────────────────

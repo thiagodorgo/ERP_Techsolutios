@@ -10,6 +10,7 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 import type { LegacyM09Row } from "../src/modules/legacy-import/importers/m09.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-CADASTROS-COMPLETOS (correção) — o ESCRITOR Prisma real de `ensureTowDriver`: repetir a carga não
@@ -42,7 +43,8 @@ async function montarCenario(admin: PrismaClient, client: PrismaClient, tag: str
   const supplier = await admin.supplier.create({ data: { tenant_id: tenantId, name: `Prestador ${suffix}` } });
   const branch = await admin.branch.create({ data: { tenant_id: tenantId, name: `Filial ${suffix}`, code: `F-${suffix}` } });
   const yard = await admin.yard.create({ data: { tenant_id: tenantId, branch_id: branch.id, name: `Pátio ${suffix}`, address: "Endereço sintético" } });
-  const yard2 = await admin.yard.create({ data: { tenant_id: tenantId, name: `Pátio 2 ${suffix}`, address: "Endereço sintético" } });
+  const branch2 = await insertFilialSql(admin, tenantId);
+  const yard2 = await admin.yard.create({ data: { tenant_id: tenantId, branch_id: branch2, name: `Pátio 2 ${suffix}`, address: "Endereço sintético" } });
 
   const novoLote = () => repository.createBatch(tenantId, {
     sourceSnapshot: `s-${randomUUID()}`, extractorVersion: "v1", transformerVersion: "v1", dictionaryVersion: "v1", scope: "archive",
@@ -201,7 +203,8 @@ if (!connectionString) {
   test("T-14-de-para: pátio de outra organização, inexistente ou mal formado vira espera da linha sem derrubar a carga", () =>
     comBanco("depara", async (c, admin) => {
       const outra = await admin.tenant.create({ data: { name: `Outra ${randomUUID()}`, slug: `cad-outra-${randomUUID()}` } });
-      const patioAlheio = await admin.yard.create({ data: { tenant_id: outra.id, name: "Pátio alheio", address: "Endereço sintético" } });
+      const branchAlheia = await insertFilialSql(admin, outra.id);
+      const patioAlheio = await admin.yard.create({ data: { tenant_id: outra.id, branch_id: branchAlheia, name: "Pátio alheio", address: "Endereço sintético" } });
       for (const mtId of [1, 2, 3, 4]) await c.ligarPessoa(mtId, `Motorista ${mtId}`);
 
       await c.carregar({

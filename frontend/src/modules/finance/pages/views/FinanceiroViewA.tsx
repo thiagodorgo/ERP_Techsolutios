@@ -66,6 +66,7 @@ export type FinanceiroViewModel = {
   readonly onState: (next: FinanceState) => void;
   readonly summary: FinancialSummary;
   readonly summaryLoading: boolean;
+  readonly summaryAllowed?: boolean;
   readonly accounts: FinanceListState<FinancialAccount>;
   readonly balances: Readonly<Record<string, FinancialAccountBalance | null>>;
   readonly receivables: FinanceTitleListState;
@@ -115,9 +116,9 @@ export type FinanceiroViewModel = {
   readonly onDeleteTitle: (title: FinancialTitle) => void;
 };
 
-const card = { background: "#fff", border: "1px solid #E2E8F0", borderRadius: 14, padding: 16 } as const;
-const cardTitle = { fontSize: 14, fontWeight: 800, color: "#0F172A", marginBottom: 2 } as const;
-const cardSub = { fontSize: 11.5, color: "#94A3B8", marginBottom: 12 } as const;
+const card = { background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 14, padding: 16 } as const;
+const cardTitle = { fontSize: 14, fontWeight: 800, color: "var(--text-strong)", marginBottom: 2 } as const;
+const cardSub = { fontSize: 11.5, color: "var(--tela-texto-4)", marginBottom: 12 } as const;
 const MONTH_SHORT = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
 
 /** Nomes das consultas de agregado que o `FinanceiroPage` pede (chaves do `aggregates`). */
@@ -164,7 +165,7 @@ function SkeletonRows({ columns }: { readonly columns: number }) {
   return (
     <div aria-busy="true" aria-label="Carregando">
       {Array.from({ length: 6 }).map((_, row) => (
-        <div key={row} style={{ display: "flex", gap: 14, padding: "12px 18px", borderBottom: "1px solid #F1F5F9" }}>
+        <div key={row} style={{ display: "flex", gap: 14, padding: "12px 18px", borderBottom: "1px solid var(--tela-neutro-fundo)" }}>
           {Array.from({ length: columns }).map((__, col) => (
             <span key={col} className="pat-skel" style={{ width: col === 1 ? "30%" : "12%", height: 12 }} />
           ))}
@@ -219,7 +220,9 @@ function Block({ label, count, unavailableLabel = "contagem indisponível", pres
   );
 }
 
-export function FinanceiroViewA(model: FinanceiroViewModel) {
+export function FinanceiroViewA({
+  readStatement = true, readReconciliation = true, ...model
+}: FinanceiroViewModel & { readStatement?: boolean; readReconciliation?: boolean }) {
   const { state, onState, summary, access } = model;
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [titleSearch, setTitleSearch] = useState("");
@@ -265,7 +268,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
 
   if (model.failed) {
     return (
-      <div data-aparencia="A" style={{ color: "#0F172A" }}>
+      <div data-aparencia="A" style={{ color: "var(--text-strong)" }}>
         {header}
         <StatePanel
           tone="error"
@@ -302,71 +305,75 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
         <>
           <KpiStatCard
             icon={Wallet}
-            iconColor="#2563EB"
-            iconBg="#EFF6FF"
+            iconColor="var(--tela-info)"
+            iconBg="var(--tela-info-fundo)"
             value={cash.value}
             label="Saldo em caixa"
             hint={cash.hint}
-            tag={{ label: "agora", bg: "#F1F5F9", fg: "#475569" }}
+            tag={{ label: "agora", bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-2)" }}
             pressed={isPressed("ext", null)}
-            onClick={() => go({ tab: "ext", target: null, accountId: null })}
+            onClick={readStatement ? () => go({ tab: "ext", target: null, accountId: null }) : undefined}
             ariaLabel={`Saldo em caixa: ${cash.value}${cash.partial ? `, ${cash.hint}` : ""} — ver as contas e o extrato`}
           />
           <KpiStatCard
             icon={ArrowUpRight}
-            iconColor="#15803D"
-            iconBg="#DCFCE7"
+            iconColor="var(--tela-ok)"
+            iconBg="var(--tela-ok-fundo-2)"
             value={formatBRL(summary.settledThisMonth.inflow)}
             label={`Entradas em ${mes}`}
             hint={previous ? `${monthName(previous.competencia)}: ${formatCompactBRL(previous.inflow)}` : "lançamentos do mês"}
             pressed={isPressed("ext", `mes:${competencia}:in`)}
-            onClick={() => go({ tab: "ext", target: competencia ? `mes:${competencia}:in` : null, accountId: null })}
+            onClick={readStatement ? () => go({ tab: "ext", target: competencia ? `mes:${competencia}:in` : null, accountId: null }) : undefined}
             ariaLabel={`Entradas em ${mes}: ${formatBRL(summary.settledThisMonth.inflow)} — ver as entradas do mês`}
           />
           <KpiStatCard
             icon={ArrowDownRight}
-            iconColor="#B91C1C"
-            iconBg="#FEF2F2"
+            iconColor="var(--tela-perigo)"
+            iconBg="var(--tela-perigo-fundo)"
             value={formatBRL(summary.settledThisMonth.outflow)}
             label={`Saídas em ${mes}`}
             hint={previous ? `${monthName(previous.competencia)}: ${formatCompactBRL(previous.outflow)}` : "lançamentos do mês"}
             pressed={isPressed("ext", `mes:${competencia}:out`)}
-            onClick={() => go({ tab: "ext", target: competencia ? `mes:${competencia}:out` : null, accountId: null })}
+            onClick={readStatement ? () => go({ tab: "ext", target: competencia ? `mes:${competencia}:out` : null, accountId: null }) : undefined}
             ariaLabel={`Saídas em ${mes}: ${formatBRL(summary.settledThisMonth.outflow)} — ver as saídas do mês`}
           />
+          {access.readReceivables ? (
           <KpiStatCard
             icon={AlertTriangle}
-            iconColor="#DC2626"
-            iconBg="#FEF2F2"
+            iconColor="var(--tela-perigo-marca)"
+            iconBg="var(--tela-perigo-fundo)"
             value={formatBRL(summary.receivable.overdueAmount)}
             label="A receber vencido"
             hint={`${plural(summary.receivable.overdueCount, "título", "títulos")} para cobrar ou baixar`}
-            tag={{ label: plural(summary.receivable.overdueCount, "título", "títulos"), bg: "#FEF2F2", fg: "#B91C1C" }}
+            tag={{ label: plural(summary.receivable.overdueCount, "título", "títulos"), bg: "var(--tela-perigo-fundo)", fg: "var(--tela-perigo)" }}
             pressed={isPressed("rec", "venc")}
             onClick={() => go({ tab: "rec", target: "venc" })}
             ariaLabel={`A receber vencido: ${formatBRL(summary.receivable.overdueAmount)} — filtrar os títulos vencidos`}
           />
+          ) : null}
+          {access.readPayables ? (
           <KpiStatCard
             icon={Clock}
-            iconColor="#B45309"
-            iconBg="#FFFBEB"
+            iconColor="var(--tela-aviso)"
+            iconBg="var(--tela-aviso-fundo)"
             value={formatBRL(summary.payable.overdueAmount)}
             label="A pagar vencido"
             hint={`${plural(summary.payable.overdueCount, "título", "títulos")} para pagar ou baixar`}
-            tag={{ label: plural(summary.payable.overdueCount, "título", "títulos"), bg: "#FFFBEB", fg: "#B45309" }}
+            tag={{ label: plural(summary.payable.overdueCount, "título", "títulos"), bg: "var(--tela-aviso-fundo)", fg: "var(--tela-aviso)" }}
             pressed={isPressed("pag", "venc")}
             onClick={() => go({ tab: "pag", target: "venc" })}
             ariaLabel={`A pagar vencido: ${formatBRL(summary.payable.overdueAmount)} — filtrar os títulos vencidos`}
           />
+          ) : null}
           <KpiStatCard
             icon={CheckCircle2}
-            iconColor="#2563EB"
-            iconBg="#EFF6FF"
+            iconColor="var(--tela-info)"
+            iconBg="var(--tela-info-fundo)"
             value={pendingCount ?? "Indisponível"}
             label="A conciliar"
             hint={pendingAgg && pendingCount !== null ? `${formatBRL(pendingAgg.items[0].inflow)} a entrar · ${formatBRL(pendingAgg.items[0].outflow)} a sair` : "o servidor não respondeu a contagem"}
             pressed={isPressed("conc", "conc:pendente")}
-            onClick={() => go({ tab: "conc", target: "conc:pendente", accountId: null })}
+            onClick={readReconciliation ? () => go({ tab: "conc", target: "conc:pendente", accountId: null }) : undefined}
             ariaLabel={`A conciliar: ${pendingCount === null ? "contagem indisponível" : plural(pendingCount, "lançamento", "lançamentos")} — ver a conciliação`}
           />
         </>
@@ -374,7 +381,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
     </div>
   );
 
-  const faixa = model.summaryLoading ? null : (
+  const faixa = model.summaryLoading || !readStatement || !readReconciliation ? null : (
     <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.25fr) minmax(0, 1fr)", gap: 16, marginBottom: 16 }}>
       <div style={card}>
         <div style={cardTitle}>Entradas × saídas · 6 meses</div>
@@ -416,9 +423,9 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
         <div style={cardTitle}>Conciliação por conta</div>
         <div style={cardSub}>Lançamentos a conciliar em cada conta (contagem do servidor).</div>
         {!access.readAccounts ? (
-          <p style={{ fontSize: 12.5, color: "#64748B" }}>Seu perfil não inclui as contas desta organização.</p>
+          <p style={{ fontSize: 12.5, color: "var(--tela-texto-3)" }}>Seu perfil não inclui as contas desta organização.</p>
         ) : activeAccounts.length === 0 ? (
-          <p style={{ fontSize: 12.5, color: "#64748B" }}>{model.accounts.loading ? "Carregando…" : "Nenhuma conta cadastrada."}</p>
+          <p style={{ fontSize: 12.5, color: "var(--tela-texto-3)" }}>{model.accounts.loading ? "Carregando…" : "Nenhuma conta cadastrada."}</p>
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
             {activeAccounts.map((account) => {
@@ -449,7 +456,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
 
   // B-LEG-M13-08 (08a) — liquidado por meio na competência corrente; clicar filtra o extrato por aquele meio (R-1850.1).
   const meioAtivo = state.target?.startsWith("meio:") ? state.target.slice(5) : null;
-  const meios = model.summaryLoading ? null : (
+  const meios = model.summaryLoading || !readStatement ? null : (
     <div style={{ ...card, marginBottom: 16 }}>
       <div style={cardTitle}>{`Liquidado por meio de pagamento${competencia ? ` · ${monthName(competencia)}` : ""}`}</div>
       <div style={cardSub}>Resumo do servidor. Clique num meio para ver o extrato filtrado por ele.</div>
@@ -464,8 +471,8 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
   const openRec = model.receivables.items.filter(isOpenTitle);
   const openPag = model.payables.items.filter(isOpenTitle);
   const tabs: readonly { readonly id: FinanceTab; readonly label: string; readonly count: number | null }[] = [
-    { id: "rec", label: "A receber", count: access.readTitles && !model.receivables.failed && !model.summaryLoading ? summary.receivable.openCount : null },
-    { id: "pag", label: "A pagar", count: access.readTitles && !model.payables.failed && !model.summaryLoading ? summary.payable.openCount : null },
+    { id: "rec", label: "A receber", count: access.readReceivables && !model.receivables.failed && !model.summaryLoading && model.summaryAllowed !== false ? summary.receivable.openCount : null },
+    { id: "pag", label: "A pagar", count: access.readPayables && !model.payables.failed && !model.summaryLoading && model.summaryAllowed !== false ? summary.payable.openCount : null },
     { id: "ext", label: "Contas e extrato", count: null },
     { id: "conc", label: "Conciliação", count: pendingCount },
   ];
@@ -523,7 +530,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
       const count = (target: string) => openBase.filter((title) => titleMatchesTarget(title, target, todayIso)).length;
       const complete = list.items.length >= list.total;
       // Com filtro de classificação o total da organização não vale para esta lista: conta só o que foi carregado.
-      const overdueCount = model.titleFilterActive ? (complete ? count("venc") : null) : model.summaryLoading ? null : receivable ? summary.receivable.overdueCount : summary.payable.overdueCount;
+      const overdueCount = model.titleFilterActive ? (complete ? count("venc") : null) : (model.summaryLoading || model.summaryAllowed === false) ? null : receivable ? summary.receivable.overdueCount : summary.payable.overdueCount;
       intro = (
         <>
           <div className="pat-os-toolbar">
@@ -569,7 +576,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
           </BlockGroup>
           <ClassificationNotice text={model.classificationNotice} />
           {summary.cheques.linkedPendingCount > 0 ? (
-            <p style={{ fontSize: 12, color: "#1E40AF", margin: "8px 18px 0", display: "flex", gap: 6, alignItems: "center" }}>
+            <p style={{ fontSize: 12, color: "var(--tela-info-texto)", margin: "8px 18px 0", display: "flex", gap: 6, alignItems: "center" }}>
               <Banknote size={14} aria-hidden="true" />
               {`${formatBRL(summary.cheques.linkedPendingAmount)} em ${plural(summary.cheques.linkedPendingCount, "cheque vinculado", "cheques vinculados")} a títulos aguardam compensação: esses títulos baixam sozinhos quando o cheque compensar.`}
             </p>
@@ -816,7 +823,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
   }
 
   return (
-    <div data-aparencia="A" style={{ color: "#0F172A" }}>
+    <div data-aparencia="A" style={{ color: "var(--text-strong)" }}>
       {header}
       {model.stale ? <StaleDataBanner lastUpdatedAt={model.lastUpdatedAt} onRetry={model.onRetry} /> : null}
       {access.readAccounts && accountsReady && activeAccounts.length === 0 && state.tab !== "ext" ? (
@@ -832,13 +839,11 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
           )}
         </div>
       ) : null}
-      {kpis}
-      {faixa}
-      {meios}
+      {model.summaryAllowed !== false ? <>{kpis}{faixa}{meios}</> : null}
       <div className="pat-table">
         <div className="pat-table__topbar">
           <div className="pat-os-tabs" role="tablist" aria-label="Seções do Financeiro">
-            {tabs.filter((item) => item.id === "rec" ? (access.readReceivables ?? access.readTitles) : item.id === "pag" ? (access.readPayables ?? access.readTitles) : true).map((item) => (
+            {tabs.filter((item) => item.id === "rec" ? (access.readReceivables ?? access.readTitles) : item.id === "pag" ? (access.readPayables ?? access.readTitles) : item.id === "ext" ? readStatement : readReconciliation).map((item) => (
               <button
                 key={item.id}
                 type="button"
@@ -921,7 +926,7 @@ export function TitlesTable({
       width: "16%",
       render: (t) => {
         const days = daysUntil(t.dueDate);
-        const tag = days < 0 ? { text: `vencido · ${-days} d`, color: "#B91C1C" } : days === 0 ? { text: "hoje", color: "#B45309" } : { text: `em ${days} d`, color: "#64748B" };
+        const tag = days < 0 ? { text: `vencido · ${-days} d`, color: "var(--tela-perigo)" } : days === 0 ? { text: "hoje", color: "var(--tela-aviso)" } : { text: `em ${days} d`, color: "var(--tela-texto-3)" };
         return (
           <>
             {formatDueDate(t.dueDate)} <span style={{ fontSize: 10.5, fontWeight: 800, color: tag.color, marginLeft: 6 }}>{tag.text}</span>
@@ -936,14 +941,14 @@ export function TitlesTable({
       width: "13%",
       align: "right",
       tabular: true,
-      render: (t) => <b style={{ color: (receivable ?? t.direction === "receivable") ? "#059669" : "#B91C1C" }}>{formatBRL(titleOpenBalance(t))}</b>,
+      render: (t) => <b style={{ color: (receivable ?? t.direction === "receivable") ? "var(--tela-ok-marca)" : "var(--tela-perigo)" }}>{formatBRL(titleOpenBalance(t))}</b>,
     },
     {
       key: "status",
       header: "SITUAÇÃO",
       width: "13%",
       render: (t) => {
-        const tone = t.overdue ? { bg: "#FEF2F2", color: "#DC2626" } : getTitleStatusTone(t.status);
+        const tone = t.overdue ? { bg: "var(--tela-perigo-fundo)", color: "var(--tela-perigo-marca)" } : getTitleStatusTone(t.status);
         return <StatusPill sm label={t.overdue ? "Vencido" : getTitleStatusLabel(t.status)} bg={tone.bg} fg={tone.color} />;
       },
     },
@@ -1005,7 +1010,7 @@ export function EntriesTable({
       width: "13%",
       align: "right",
       tabular: true,
-      render: (e) => <b style={{ color: e.direction === "in" ? "#059669" : "#B91C1C" }}>{`${e.direction === "in" ? "+" : "−"}${formatBRL(e.amount)}`}</b>,
+      render: (e) => <b style={{ color: e.direction === "in" ? "var(--tela-ok-marca)" : "var(--tela-perigo)" }}>{`${e.direction === "in" ? "+" : "−"}${formatBRL(e.amount)}`}</b>,
     },
     { key: "conc", header: "CONCILIAÇÃO", width: "17%", render: (e) => reconciliationPill(e) },
   ];

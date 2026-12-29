@@ -1,13 +1,15 @@
+import { applyTitlePaymentInUnit, assertTitlePaymentPeriodInUnit, createAbatementInUnit, titleHasPendingChequeError } from "./title-settlement-in-unit.js";
+export { applyTitlePaymentInUnit, assertTitlePaymentPeriodInUnit, type TitlePaymentInUnitInput } from "./title-settlement-in-unit.js";
 import { env } from "../../config/env.js";
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { assertMoneyYardAfterLock, canReachAccount, canSeeFinancialRow, financialYardSlice, resolveMoneyYard } from "./financial-yard-scope.js";
 import { createLogger } from "../../infra/logging/logger.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../financial-accounts/financial-account.service.js";
+import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
 import {
   createMemoryFinancialTitleService,
   deriveCompetencia,
   getMemoryFinancialPeriodCloseRepositoryForTests,
-  overpaymentError,
   titleAlreadyPaidError,
   titleCancelledError,
   titleNotFoundError,
@@ -81,7 +83,6 @@ import {
   type FinancialAbatementReplayReader,
   type FinancialAbatementRepository,
 } from "./financial-abatement.repository.js";
-import type { CreateFinancialAbatementInput } from "./financial-abatement.types.js";
 import { toFinancialEntryDto } from "./financial-entry.dto.js";
 import type {
   AggregateFinancialEntryInput,
@@ -94,7 +95,6 @@ import type {
   FinancialEntryReplayDetails,
   FinancialStatementInput,
   FinancialStatementResult,
-  LedgerReservation,
   ListFinancialEntryInput,
   ListFinancialEntryResult,
   ReconciliationPolicy,
@@ -129,6 +129,8 @@ import {
   resolveCurrency,
   roundMoney,
 } from "./financial-entry.validators.js";
+
+const STATEMENT_PRINT_MAX_ROWS = 2_000;
 
 function chequeRequiredError(): FinancialEntryError {
   return new FinancialEntryError(
@@ -217,20 +219,7 @@ function titleHasActiveAbatementError(): FinancialEntryError {
   return new FinancialEntryError(422, "FINANCIAL_ENTRY_UNPROCESSABLE", "title_has_active_abatement", "Reverse the settlement that owns the active abatement first.");
 }
 
-function titleHasPendingChequeError(cheques: readonly { readonly id: string; readonly amount: number }[]): FinancialEntryError {
-  return new FinancialEntryError(
-    422,
-    "FINANCIAL_ENTRY_UNPROCESSABLE",
-    "title_has_pending_cheque",
-    "The financial title has a linked cheque awaiting clearance; unlink the cheque to settle it by another payment method.",
-    {
-      chequeIds: cheques.map((cheque) => cheque.id),
-      pendingAmount: roundMoney(cheques.reduce((total, cheque) => total + cheque.amount, 0)),
-      nextStep: "unlink_cheque",
-      requiredPermission: "cheques:unlink_title",
-    },
-  );
-}
+
 
 function expectedStateRequiredError(): FinancialEntryError {
   return new FinancialEntryError(
@@ -1072,13 +1061,15 @@ export class FinancialEntryService {
   // linha EXIBIDA (asc ou desc) e cai no saldo de fronteira quando a página vem vazia (E-3). `accountBalance`
   // é o saldo COMPLETO da conta (campo separado, E-4).
   async statement(actor: FinancialEntryActorContext, financialAccountId: string, query: RawRecord): Promise<FinancialStatementResult> {
-    const account = await this.accountReader.findAccount(actor.tenantId, parseRequiredUuid(financialAccountId, "financialAccountId"));
+    let account = await this.accountReader.findAccount(actor.tenantId, parseRequiredUuid(financialAccountId, "financialAccountId"));
     if (!account) {
       throw accountNotFoundError();
     }
     const view = await this.accountView(actor, account.id);
+    const print = query.print === "true";
 
     const input: FinancialStatementInput = {
+      print,
       tenantId: actor.tenantId,
       ...(view.consolidated ? {} : { yardIds: view.visibleYardIds }),
       accountId: account.id,
@@ -1091,14 +1082,22 @@ export class FinancialEntryService {
       divergenceType: parseFilterToken(query.divergence_type ?? query.divergenceType),
       paymentMethod: parseFilterToken(query.payment_method ?? query.paymentMethod),
       category: parseFilterToken(query.category),
-      limit: parseStatementLimit(query.limit),
-      offset: parseOffset(query.offset),
+      limit: print ? STATEMENT_PRINT_MAX_ROWS : parseStatementLimit(query.limit),
+      offset: print ? 0 : parseOffset(query.offset),
       ordering: parseStatementOrdering(query.ordering),
     };
 
     const reader = this.extras.statementReader ?? (this.repository as unknown as FinancialStatementReader);
+    const page = await reader.listStatement(input, Math.round(roundMoney(account.openingBalance) * 100));
+    if (print && page.total > STATEMENT_PRINT_MAX_ROWS) {
+      throw new FinancialEntryError(
+        422, "FINANCIAL_ENTRY_UNPROCESSABLE", "statement_print_limit",
+        "Mais de 2.000 lançamentos: refine os filtros para imprimir o extrato.",
+      );
+    }
+    account = page.snapshotAccount ?? account;
     const openingBalanceCents = Math.round(roundMoney(account.openingBalance) * 100);
-    const page = await reader.listStatement(input, openingBalanceCents);
+    const limit = print ? page.total : input.limit;
 
     if (!view.consolidated) {
       return {
@@ -1109,7 +1108,7 @@ export class FinancialEntryService {
         totals: null,
         closingBalanceCents: null,
         accountBalanceCents: null,
-        limit: input.limit,
+        limit,
         offset: input.offset,
         total: page.total,
       };
@@ -1132,7 +1131,7 @@ export class FinancialEntryService {
       totals: page.totals,
       closingBalanceCents,
       accountBalanceCents: page.accountBalanceCents,
-      limit: input.limit,
+      limit,
       offset: input.offset,
       total: page.total,
     };
@@ -1198,7 +1197,7 @@ export class FinancialEntryService {
     titleId: string,
     requestedYardId: string | undefined,
   ): Promise<string | undefined> {
-    if (this.extras.yardAccess === undefined) return undefined;
+    if (this.extras.yardAccess === undefined && actor.screenedDirections === undefined) return undefined;
     // B-SEG-FINANCEIRO-PATIO (F2) — o alcance é do próprio título: `get` responde 404 fora dele, e título sem pátio só é de
     // quem vê a organização inteira. Aqui sobra comparar com o pátio pedido.
     const title = await (await this.resolveTitleService()).get(this.toTitleActor(actor), titleId);
@@ -1330,6 +1329,7 @@ export class FinancialEntryService {
       roles: actor.roles,
       permissions: actor.permissions,
       deniedPermissions: actor.deniedPermissions,
+      screenedDirections: actor.screenedDirections,
     };
   }
 }
@@ -1346,11 +1346,6 @@ export class FinancialEntryService {
  * O advisory SHARED é reentrante na mesma transação; fora dela, cada ato chama UMA vez, ANTES de
  * qualquer row lock (ordem global de locks — "regra do lar único", DIN-008).
  */
-export async function assertTitlePaymentPeriodInUnit(ctx: FinancialUowContext, competencia: string): Promise<void> {
-  // Ordem global de locks: advisory de período ANTES de qualquer row lock (regra do lar único).
-  await ctx.assertPeriodOpenShared(competencia, periodClosedError);
-}
-
 /** B-J4 (EC-2) — a regra única da categoria do histórico, para a baixa, o avulso e o lote. Sem resolvedor, recusa. */
 export async function assertActiveHistoryCategory(
   resolver: FinancialEntryClassificationResolver | undefined,
@@ -1369,131 +1364,6 @@ export async function assertTitleSettleableInUnit(ctx: FinancialUowContext, tena
   if (title.status === "paid") throw titleAlreadyPaidError();
   const pendingCheques = await ctx.cheques.findPendingByTitle(tenantId, title.id);
   if (pendingCheques.length > 0) throw titleHasPendingChequeError(pendingCheques);
-}
-
-export type TitlePaymentInUnitInput = {
-  readonly tenantId: string;
-  readonly userId: string;
-  readonly title: FinancialTitle;
-  readonly account: Pick<FinancialAccountRef, "id" | "currency">;
-  readonly yardId?: string;
-  readonly settlementBatchId?: string;
-  // B-J4 — presente só no lote, que já travou o título, conferiu a situação dele e reservou caixa e conta.
-  readonly reserved?: LedgerReservation;
-  readonly amount: number;
-  readonly abatementAmount?: number;
-  readonly abatementReason?: string;
-  readonly direction: string; // in|out (derivado da direção do título pelo chamador)
-  readonly paymentMethod: string;
-  readonly occurredAt: Date;
-  readonly competencia: string;
-  readonly description?: string;
-  readonly clientActionId?: string;
-  readonly financialCategoryId?: string;
-};
-
-/**
- * Sequência in-tx da liquidação (exatamente a do payTitle antes da extração): trava a linha do título,
- * re-checa cheque pendente SOB o lock, lança PRIMEIRO (replay do client_action_id estoura P2002 → 409
- * com o título intocado) e decide no CAS do título; 0 linhas → classificação estável (FOR UPDATE) +
-// retry determinístico, fail-closed em overpayment. O chamador garante que
- * assertTitlePaymentPeriodInUnit já rodou na mesma transação.
- */
-export async function applyTitlePaymentInUnit(ctx: FinancialUowContext, input: TitlePaymentInUnitInput): Promise<FinancialEntry> {
-  // B-SAN3-12a (§4.2, R2-02) — trava a linha do TÍTULO antes de reler o conjunto pendente: o vínculo de cheque
-  // (create/update com title_id) trava a MESMA linha. Vínculo que commitou depois do fast-fail e antes deste lock
-  // é visto aqui → 422; vínculo que chega depois espera este lock e relê o título pago → title_already_paid.
-  if (input.reserved === undefined) {
-    await ctx.titles.findByIdForUpdate(input.tenantId, input.title.id);
-    const pendingCheques = await ctx.cheques.findPendingByTitle(input.tenantId, input.title.id);
-    if (pendingCheques.length > 0) {
-      throw titleHasPendingChequeError(pendingCheques);
-    }
-  }
-
-  // Lançamento PRIMEIRO: o replay do client_action_id estoura P2002 → 409 AQUI, com o título
-  // ainda intocado (e a transação inteira desfeita).
-  const entry = await ctx.entries.create({
-    tenantId: input.tenantId,
-    accountId: input.account.id,
-    titleId: input.title.id,
-    yardId: input.yardId,
-    settlementBatchId: input.settlementBatchId,
-    reserved: input.reserved,
-    direction: input.direction,
-    amount: input.amount,
-    currency: input.account.currency,
-    paymentMethod: input.paymentMethod,
-    occurredAt: input.occurredAt,
-    competencia: input.competencia,
-    description: input.description,
-    clientActionId: input.clientActionId,
-    financialCategoryId: input.financialCategoryId,
-    createdBy: input.userId,
-    updatedBy: input.userId,
-    reserveAccount: input.reserved === undefined, // o lote já reservou todas as contas dele
-  });
-
-  // O CAS que decide a corrida. 0 linhas → classifica com leitura ESTÁVEL (FOR UPDATE) e aborta —
-  // o lançamento acima morre no rollback (zero órfão, saldo da conta íntegro).
-  const paid = await ctx.titles.applyPaymentGuarded({
-    tenantId: input.tenantId,
-    financialTitleId: input.title.id,
-    amount: input.amount,
-    abatementAmount: input.abatementAmount,
-    updatedBy: input.userId,
-  });
-  if (paid) {
-    if ((input.abatementAmount ?? 0) > 0) {
-      await createAbatementInUnit(ctx, {
-        tenantId: input.tenantId,
-        titleId: input.title.id,
-        settlementEntryId: entry.id,
-        amount: input.abatementAmount ?? 0,
-        reason: input.abatementReason ?? "",
-        createdBy: input.userId,
-      });
-    }
-    return entry;
-  }
-
-  const locked = await ctx.titles.findByIdForUpdate(input.tenantId, input.title.id);
-  if (!locked || locked.deletedAt != null) {
-    throw titleNotFoundError();
-  }
-  if (locked.status === "cancelled") {
-    throw titleCancelledError();
-  }
-  if (locked.status === "paid") {
-    throw titleAlreadyPaidError();
-  }
-  if (roundMoney(locked.paidAmount + locked.abatementAmount + input.amount + (input.abatementAmount ?? 0)) > locked.amount) {
-    throw overpaymentError();
-  }
-  // Janela raríssima: entre o CAS 0-linhas e o FOR UPDATE alguém abriu espaço (ex.: estorno
-  // reabriu o título). Com o row lock seguro, o retry é determinístico — e se ainda assim falhar,
-  // fail-closed em overpayment (nunca commita lançamento sem o título mutado junto).
-  const retried = await ctx.titles.applyPaymentGuarded({
-    tenantId: input.tenantId,
-    financialTitleId: input.title.id,
-    amount: input.amount,
-    abatementAmount: input.abatementAmount,
-    updatedBy: input.userId,
-  });
-  if (!retried) {
-    throw overpaymentError();
-  }
-  if ((input.abatementAmount ?? 0) > 0) {
-    await createAbatementInUnit(ctx, {
-      tenantId: input.tenantId,
-      titleId: input.title.id,
-      settlementEntryId: entry.id,
-      amount: input.abatementAmount ?? 0,
-      reason: input.abatementReason ?? "",
-      createdBy: input.userId,
-    });
-  }
-  return entry;
 }
 
 export type ReverseEntryInUnitInput = {
@@ -1598,11 +1468,10 @@ function assertEntryMutable(entry: FinancialEntry): void {
   }
 }
 
-async function createAbatementInUnit(ctx: FinancialUowContext, input: CreateFinancialAbatementInput): Promise<void> {
-  await ctx.abatements.create(input);
-}
-
-const memoryEntryRepository = new InMemoryFinancialEntryRepository();
+const memoryEntryRepository = new InMemoryFinancialEntryRepository((tenantId, accountId, yardId) =>
+  getMemoryFinancialAccountRepositoryForTests().hasLinkedYard(tenantId, accountId, yardId) ||
+  getMemoryYardRepositoryForTests().findYard(tenantId, yardId)?.financialAccountId === accountId,
+);
 registerMemoryFinancialAccountEntryReader((tenantId, accountId) => memoryEntryRepository.hasAnyEntries(tenantId, accountId));
 const memoryAbatementRepository = new InMemoryFinancialAbatementRepository();
 let defaultServicePromise: Promise<FinancialEntryService> | undefined;

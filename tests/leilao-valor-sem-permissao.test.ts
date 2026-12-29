@@ -176,7 +176,12 @@ test("quem só vê débito não recebe valor do leilão em rota nenhuma do rotea
 test("o roteador do leilão tem uma saída só: rota nova não escapa do corte", () => {
   const source = readFileSync(new URL("../src/modules/auction/auction.routes.ts", import.meta.url), "utf8");
   const answers = [...source.matchAll(/\bresponse(?:\s*\.\s*\w+\([^()]*\))*?\s*\.\s*(json|jsonp|send|end|write|sendFile|download)\s*\(/g)].map((match) => match[1]);
-  assert.deepEqual(answers, ["json"], "toda rota responde por sendResult");
+  assert.deepEqual(answers.sort(), ["json", "send"], "só sendResult e o download binário");
+  const download = source.match(/router\.get\("\/auction-pickups\/exports\/:exportJobId",[\s\S]*?\n  \}\)\);/)?.[0];
+  assert.ok(download, "a rota de download está declarada");
+  assert.match(download, /legacyEventScreen, eventRead, pickupExport,/);
+  assert.match(download, /const result = await pickupReportController\.getExport\(request\)/);
+  assert.match(download, /const \{ file \} = result;[\s\S]*response\.send\(file\.body\)/);
   assert.match(source, /json\(readsMoney \? body : withoutAuctionMoney\(body\)\)/);
   // Os controladores não recebem o response: nenhuma assinatura deles o conhece.
   for (const file of ["auction.controller.ts", "auction.settlement.controller.ts", "auction-lot-dispatch.controller.ts"]) {

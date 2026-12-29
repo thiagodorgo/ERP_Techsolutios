@@ -1,15 +1,19 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import test from "node:test";
+import ts from "typescript";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
 
+import { runImpoundPaymentExpiry } from "../src/modules/impound-payments/impound-payment.expiry.js";
 import { InMemoryImpoundPaymentRepository } from "../src/modules/impound-payments/impound-payment.repository.js";
 import {
   ImpoundPaymentService,
   ORGANIZATION_SCOPE_READER,
   type ImpoundProcessScopePort,
+  type ImpoundPaymentPorts,
   resetImpoundPaymentRuntimeForTests,
 } from "../src/modules/impound-payments/impound-payment.service.js";
 import {
@@ -21,6 +25,244 @@ import {
 // B-LEG-M03-05a — fatia 05a (domínio + banco da cobrança on-line da taxa de pátio). Ambiente [SB]: tudo em memória.
 // Alvos do plano §Tabela de entrega: T-01 (M-01), T-02 (M-06), T-05 (M-03), T-08 parcial (sem leitor → 503),
 // T-16 (devido zero) e T-17 (M-04). Idempotência: (tenant, ator, client_action_id) espelha o fluxo 017.
+
+test("G-01 · a composição de produção recusa reemissão sem cancelar a cobrança anterior", async () => {
+  const repository = fakeRepository(IN_RELEASE);
+  const user = actor(randomUUID());
+  const processId = randomUUID();
+  const connectionId = randomUUID();
+  const connection: PaymentConnectionPort = {
+    resolve: async tenantId => ({
+      ok: true, provider: "stripe", methods: PAYMENT_METHODS,
+      account: { scope: "organization", connectionId, ownerTenantId: tenantId },
+    }),
+  };
+  const makeService = (ports: ImpoundPaymentPorts = {}) => new ImpoundPaymentService(
+    repository, connection, OPEN, undefined, ORGANIZATION_SCOPE_READER, ORG_PROCESS,
+    undefined, undefined, undefined, ports.resolveCancellation,
+  );
+  const original = await makeService().create(user, processId, { ...BODY, methods: ["pix"] });
+  const previous = { ...original, externalChargeId: "cs_test" };
+  repository.seedIntentForTests(previous);
+
+  // Executa a função de composição de produção com as fronteiras de banco e provedor substituídas em memória.
+  const servicePath = new URL("../src/modules/impound-payments/impound-payment.service.ts", import.meta.url);
+  const source = ts.createSourceFile(servicePath.pathname, readFileSync(servicePath, "utf8"), ts.ScriptTarget.Latest, true);
+  const factory = source.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "createPrismaImpoundPaymentService");
+  assert.ok(factory, "a composição Prisma precisa existir");
+  const compiled = ts.transpileModule(factory.getText(source), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const build = new Function("require", "buildPrismaImpoundPaymentService", compiled + String.fromCharCode(10) + "return createPrismaImpoundPaymentService();");
+  let providerCalls = 0;
+  let cancelled = false;
+  const service: ImpoundPaymentService = await build((specifier: string) => {
+    if (specifier === "../../database/prisma.js") return { prisma: {} };
+    assert.equal(specifier, "../subscription-billing/outbox/channel.runtime.js");
+    return {
+      resolvePatioReissueCancellation: async () => ({
+        getCharge: async () => {
+          providerCalls++;
+          return { status: cancelled ? "cancelled" : "pending", paidCents: 0, raw: {} };
+        },
+        cancelCharge: async (chargeId: string) => {
+          providerCalls++;
+          cancelled = true;
+          return { chargeId, status: "cancelled" };
+        },
+      }),
+    };
+  }, (_client: unknown, ports: ImpoundPaymentPorts) => makeService(ports));
+
+  const reissue = (body: typeof BODY & { intentId: string; clientActionId: string }) =>
+    service.create(user, processId, { ...body, methods: ["pix"] }, true);
+  await assert.rejects(reissue({ ...BODY, intentId: previous.id, clientActionId: "reemitir" }), {
+    statusCode: 409, reason: "cancellation_unconfirmed",
+  });
+  assert.deepEqual(repository.allIntentsForTests(), [previous]);
+  assert.equal(repository.outboxForTests().length, 1);
+  assert.equal(providerCalls, 0);
+});
+
+
+test("T-04 · Stripe confirma antes da troca, serializa pedidos e preserva histórico", async () => {
+  const repository = fakeRepository(IN_RELEASE);
+  const user = actor(randomUUID());
+  const processId = randomUUID();
+  const connectionId = randomUUID();
+  let mode = "timeout";
+  let calls = 0;
+  const service = new ImpoundPaymentService(repository, {
+    resolve: async tenantId => ({ ok: true, provider: "stripe", methods: PAYMENT_METHODS,
+      account: { scope: "organization", connectionId, ownerTenantId: tenantId } }),
+  }, OPEN, undefined, ORGANIZATION_SCOPE_READER, ORG_PROCESS, undefined, undefined, undefined, async () => ({
+    async getCharge() {
+      calls++;
+      return { status: mode === "confirmed" ? "cancelled" : "pending", paidCents: 0, raw: {} };
+    },
+    async cancelCharge(chargeId) {
+      if (mode === "timeout") throw new Error("timeout");
+      if (mode === "success") mode = "confirmed";
+      return { chargeId, status: "cancelled" };
+    },
+  }));
+  const first = await service.create(user, processId, BODY);
+  const prior = { ...first, externalChargeId: "cs_test" };
+  repository.seedIntentForTests(prior);
+  const issue = (clientActionId: string) => service.create(user, processId, { ...BODY, methods: ["pix"], intentId: first.id, clientActionId }, true);
+  for (mode of ["timeout", "ambiguous"]) {
+    assert.equal(await reasonOf(issue("retry")), "cancellation_unconfirmed");
+    const [current] = repository.allIntentsForTests();
+    assert.deepEqual(repository.allIntentsForTests(), [{
+      ...prior, status: "cancel_requested", cancelReason: "cancel", updatedAt: current!.updatedAt,
+    }]);
+    assert.equal(repository.outboxForTests().length, 1);
+  }
+  repository.seedIntentForTests({ ...prior, status: "funds_held", heldCents: 100 });
+  const before = calls;
+  assert.equal(await reasonOf(service.create(user, processId, {
+    ...BODY, intentId: first.id, clientActionId: "boleto", methods: ["boleto"],
+  }, true)), "payment_methods_insufficient");
+  assert.equal(await reasonOf(issue("retry")), "held_funds_pending");
+  assert.equal(calls, before);
+  repository.seedIntentForTests(prior);
+  mode = "success";
+  const keys = ["retry", "other"];
+  const results = await Promise.allSettled(keys.map(issue));
+  const won = results.findIndex(result => result.status === "fulfilled");
+  const winner = results[won];
+  const loser = results[1 - won];
+  assert.equal(winner?.status, "fulfilled");
+  assert.equal(loser?.status, "rejected");
+  assert.equal(loser.reason.reason, "cancellation_unconfirmed");
+  assert.notEqual(winner.value.id, prior.id);
+  assert.deepEqual(await issue(keys[won]!), winner.value);
+  assert.deepEqual(repository.allIntentsForTests().map(row => row.status), ["cancelled", "pending"]);
+  assert.equal(repository.outboxForTests().length, 2);
+  assert.deepEqual(repository.allRefsForTests().map(ref => ref.watch), ["none", "open"]);
+});
+
+test("T-04 · livro recusado preserva a cobrança no provedor e no ERP", async () => {
+  const repository = fakeRepository(IN_RELEASE);
+  const user = actor(randomUUID());
+  const processId = randomUUID();
+  const connectionId = randomUUID();
+  const connection: PaymentConnectionPort = {
+    resolve: async tenantId => ({ ok: true, provider: "stripe", methods: PAYMENT_METHODS,
+      account: { scope: "organization", connectionId, ownerTenantId: tenantId } }),
+  };
+  const issuer = new ImpoundPaymentService(repository, connection, OPEN, undefined, ORGANIZATION_SCOPE_READER, ORG_PROCESS);
+  const original = await issuer.create(user, processId, { ...BODY, methods: ["pix"] });
+  const prior = { ...original, externalChargeId: "cs_test" };
+  repository.seedIntentForTests(prior);
+  let cancellations = 0;
+  const reissuer = new ImpoundPaymentService(
+    repository, connection, OPEN, undefined, ORGANIZATION_SCOPE_READER, ORG_PROCESS,
+    { resolve: async () => ({ ok: false, reason: "provider_tariff_not_configured" }) },
+    undefined, undefined, async () => ({
+      getCharge: async () => ({ status: cancellations === 0 ? "pending" : "cancelled", paidCents: 0, raw: {} }),
+      cancelCharge: async chargeId => {
+        cancellations++;
+        return { chargeId, status: "cancelled" };
+      },
+    }),
+  );
+  const priorRefs = repository.allRefsForTests();
+  assert.equal(await reasonOf(reissuer.create(user, processId, {
+    ...BODY, methods: ["pix"], intentId: prior.id, clientActionId: "rejected-ledger",
+  }, true)), "provider_tariff_not_configured");
+  assert.equal(cancellations, 0, "a cobrança anterior deve continuar pagável no Stripe");
+  assert.deepEqual(repository.allIntentsForTests(), [prior]);
+  assert.deepEqual(repository.allRefsForTests(), priorRefs);
+  assert.equal(repository.outboxForTests().length, 1);
+});
+
+for (const failure of ["after_expire", "confirmation", "queue", "paid_in_race"] as const) {
+  const expected = failure === "paid_in_race" ? "pagamento concorrente impede a troca" : "retomada conserva uma única reemissão";
+  test(`T-04 · ${failure}: ${expected}`, async () => {
+    const repository = fakeRepository(IN_RELEASE);
+    const user = actor(randomUUID());
+    const processId = randomUUID();
+    const connectionId = randomUUID();
+    const now = new Date("2026-12-29T12:00:00Z");
+    let remote: "pending" | "cancelled" | "paid" = "pending";
+    let cancellations = 0;
+    let inject = false;
+    const port = {
+      async getCharge() {
+        if (remote === "cancelled" && inject && failure === "confirmation") {
+          inject = false;
+          throw new Error("confirmation unavailable");
+        }
+        return { status: remote, paidCents: remote === "paid" ? 35_000 : 0, raw: {} };
+      },
+      async cancelCharge(chargeId: string) {
+        if (failure === "paid_in_race") {
+          remote = "paid";
+          throw new Error("Checkout completed before expiration");
+        }
+        remote = "cancelled";
+        cancellations++;
+        if (inject && failure === "after_expire") {
+          inject = false;
+          throw new Error("response lost after expiration");
+        }
+        return { chargeId, status: "cancelled" as const };
+      },
+    };
+    const lock = repository.withProcessLock.bind(repository);
+    repository.withProcessLock = (tenant, process, work) => lock(tenant, process, scope => work({
+      ...scope,
+      async enqueue(line) {
+        if (inject && failure === "queue") {
+          inject = false;
+          throw new Error("queue unavailable");
+        }
+        await scope.enqueue(line);
+      },
+    }));
+    const service = new ImpoundPaymentService(repository, {
+      resolve: async tenantId => ({ ok: true, provider: "stripe", methods: PAYMENT_METHODS,
+        account: { scope: "organization", connectionId, ownerTenantId: tenantId } }),
+    }, OPEN, () => now, ORGANIZATION_SCOPE_READER, ORG_PROCESS, undefined, undefined, undefined, async () => port);
+    const original = await service.create(user, processId, { ...BODY, methods: ["pix"] });
+    repository.seedIntentForTests({ ...original, externalChargeId: "cs_test" });
+    const issue = () => service.create(user, processId, {
+      ...BODY, methods: ["pix"], intentId: original.id, clientActionId: "recovery",
+    }, true);
+
+    inject = true;
+    await assert.rejects(issue(), failure === "queue" ? /queue unavailable/ : /Cancellation was not confirmed/);
+    assert.equal(repository.allIntentsForTests()[0]?.status, "cancel_requested");
+    assert.equal(repository.allIntentsForTests().length, 1);
+    assert.equal(repository.outboxForTests().length, 1);
+
+    const recover = () => runImpoundPaymentExpiry({ repo: repository, resolvePort: async () => port },
+      user.tenantId, new Date(+now + 5 * 60_000));
+    if (failure === "paid_in_race") {
+      await recover();
+      await assert.rejects(issue(), /Cancellation was not confirmed/);
+      assert.equal(remote, "paid");
+      assert.equal(cancellations, 0);
+      assert.deepEqual(repository.allIntentsForTests().map(row => row.status), ["cancel_requested"]);
+      assert.deepEqual(repository.allRefsForTests().map(ref => ref.watch), ["open"]);
+      assert.equal(repository.outboxForTests().length, 1);
+      return;
+    }
+    assert.equal(remote, "cancelled");
+    if (failure !== "queue") {
+      await recover();
+      await recover();
+      assert.equal(repository.allIntentsForTests()[0]?.status, "cancelled");
+    }
+    const replacement = await issue();
+    assert.equal((await issue()).id, replacement.id);
+    assert.deepEqual(repository.allIntentsForTests().map(row => row.status), ["cancelled", "pending"]);
+    assert.deepEqual(repository.allRefsForTests().map(ref => ref.watch), ["none", "open"]);
+    assert.equal(repository.outboxForTests().length, 2);
+    assert.equal(cancellations, 1);
+  });
+}
 
 const CPF = "529.982.247-25";
 const BODY = { payerName: "Maria da Silva", payerDocument: CPF };
@@ -92,14 +334,14 @@ test("T-01 · total BRL ignora body: campos forjados (valor, moeda, organizaçã
 test("T-02 · replay idempotente: mesma chave no mesmo processo devolve a intenção original com 1 linha de fila; outro ator gera nova; outra chave em outro processo → 409", async () => {
   resetAll();
   const tenantId = randomUUID();
-  const processId = randomUUID();
+  const processId = "f1221608-abcd-4ab2-87ef-5b7134027cad";
   const repository = fakeRepository(IN_RELEASE);
   const service = ownedService(repository);
   const theActor = actor(tenantId);
 
   const first = await service.create(theActor, processId, { ...BODY, clientActionId: "op-0001" });
   assert.equal(first.status, "pending");
-  const replay = await service.create(theActor, processId, { ...BODY, clientActionId: "op-0001" });
+  const replay = await service.create(theActor, processId.toUpperCase(), { ...BODY, clientActionId: "op-0001" });
   assert.equal(replay.id, first.id, "replay não devolveu a intenção original");
   assert.equal(repository.outboxForTests().length, 1, "replay não pode enfileirar de novo");
   assert.equal(repository.allRefsForTests().length, 1);

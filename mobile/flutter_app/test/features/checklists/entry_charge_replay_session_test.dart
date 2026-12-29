@@ -3,8 +3,10 @@ import 'dart:async';
 import 'package:erp_techsolutions_mobile/core/auth/auth_notifier.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_action_factory.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_interrupted_reclaim.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_queue_reclaim_service.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
 import 'package:erp_techsolutions_mobile/features/auth/auth_models.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/data/entry_charge_remote_api.dart';
@@ -82,6 +84,7 @@ class _Queue extends InMemorySyncQueueRepository {
 class _Api extends PendingEntryChargeRemoteApi {
   void Function()? onReceipt;
   final calls = <String>[];
+  final registered = <String, EntryChargeReceipt>{};
   final started = Completer<void>();
   final release = Completer<void>();
   bool conflict = false;
@@ -117,7 +120,9 @@ class _Api extends PendingEntryChargeRemoteApi {
         );
       }
     }
-    return EntryChargeSubmitResult(receipt: receipt);
+    return EntryChargeSubmitResult(
+      receipt: registered.putIfAbsent(clientActionId, () => receipt),
+    );
   }
 }
 
@@ -201,6 +206,40 @@ void main() {
     );
   }
 
+  test('R-AE reinício recupera o recibo sem duplicar o encargo', () async {
+    final original = actions.first;
+    final serverReceipt = EntryChargeReceipt(
+      registered: true,
+      itemCount: 1,
+      createdAt: DateTime.utc(2025),
+    );
+    await queue.update(original.copyWith(status: SyncStatus.syncing));
+    // O POST foi aceito, mas o processo morreu antes de gravar o retorno.
+    api.registered[original.clientActionId] = serverReceipt;
+    await queue.update(
+      actions.last.copyWith(
+        status: SyncStatus.conflict,
+        lastErrorCode: 'entry_composition_already_registered',
+      ),
+    );
+    final conflict = (await queue.actionsForTenant(_tenant)).last;
+    await SyncQueueReclaimService(
+      queue: queue,
+      expenseChannelOff: () => false,
+    ).reclaimTenant(_tenant);
+    api.release.complete();
+    final resumed = await trigger();
+    expect(api.calls, hasLength(1));
+    expect(api.calls, [original.clientActionId]);
+    expect(api.registered, hasLength(1));
+    expect(resumed.single.receipt, same(serverReceipt));
+    expect(resumed.single.action.status, SyncStatus.synced);
+    expect(resumed.single.action.retryCount, original.retryCount);
+    expect((await queue.actionsForTenant(_tenant)).last, conflict);
+    expect(await trigger(), isEmpty);
+    expect(api.calls, hasLength(1));
+  });
+
   test('409 vivo mantém conflito e consulta o recibo', () async {
     api.conflict = true;
     api.release.complete();
@@ -225,12 +264,8 @@ void main() {
     final batch = trigger();
     await api.started.future;
     auth.epoch++;
-    await queue.update(
-      actions.first.copyWith(
-        status: SyncStatus.conflict,
-        lastErrorCode: 'SYNC_INTERRUPTED',
-      ),
-    );
+    final marked = (await queue.actionsForTenant(_tenant)).first;
+    await queue.update(reclaimInterruptedSyncing([marked]).single);
     api.release.complete();
     expect(await batch, isEmpty);
     expect(await queue.actionsForTenant(_tenant), actions);

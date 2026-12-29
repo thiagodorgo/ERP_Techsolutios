@@ -78,7 +78,7 @@ if (!connectionString) {
        WHERE conname = 'process_document_prints_type_chk' AND conrelid = 'process_document_prints'::regclass`,
     );
     assert.equal(rows.length, 1);
-    assert.equal(normalize(rows[0]!.def), normalize("CHECK ((document_type = ANY (ARRAY['TRANSPORT_AUTHORIZATION'::text, 'DRIVER_TERM'::text, 'REPAIR_SHOP_TERM'::text, 'RELEASE_RECEIPT'::text, 'AUCTION_COMMITMENT_TERM'::text, 'REPAIR_PRESENTATION_TERM'::text, 'JUDICIAL_RELEASE_TERM'::text, 'ENTRY_INSPECTION_TERM'::text, 'EXIT_INSPECTION_TERM'::text])))"));
+    assert.equal(normalize(rows[0]!.def), normalize("CHECK ((document_type = ANY (ARRAY['TRANSPORT_AUTHORIZATION'::text, 'DRIVER_TERM'::text, 'REPAIR_SHOP_TERM'::text, 'RELEASE_RECEIPT'::text, 'AUCTION_COMMITMENT_TERM'::text, 'REPAIR_PRESENTATION_TERM'::text, 'JUDICIAL_RELEASE_TERM'::text, 'ENTRY_INSPECTION_TERM'::text, 'EXIT_INSPECTION_TERM'::text, 'AUCTION_RELEASE_TERM'::text])))"));
   });
 
   test("T-12A-12: FK process_document_prints_tenant_id_versioned_document_id_fkey tem a definição inteira", async () => {

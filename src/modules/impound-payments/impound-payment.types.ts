@@ -159,6 +159,7 @@ export type ImpoundPaymentIntent = {
   readonly settledAt?: Date;
   readonly reversedAt?: Date;
   readonly createdBy?: string;
+  readonly publicPrincipalId?: string;
   readonly updatedBy?: string;
   readonly clientActionId?: string;
   readonly createdAt: Date;
@@ -215,7 +216,13 @@ export interface ImpoundLedgerInputsPort {
   resolve(input: ImpoundLedgerInputsRequest): Promise<ImpoundLedgerInputsResolution>;
 }
 
+export type PublicPaymentSession = Readonly<{ tenantId: string; processId: string }>;
+export type PublicPaymentMethod = Extract<PaymentMethod, "pix" | "credit_card">;
+export type PublicPaymentAction = Readonly<{ method: PublicPaymentMethod; clientActionId: string }>;
+export type PublicPaymentPayer = Readonly<{ id: string; name: string; document: string }>;
+
 export type NewIntentInput = {
+  readonly id?: string;
   readonly tenantId: string;
   readonly processId: string;
   readonly amountCents: number;
@@ -226,10 +233,11 @@ export type NewIntentInput = {
   readonly provider: string;
   readonly account: IntentAccount;
   readonly expiresAt: Date;
-  readonly actorId?: string;
-  readonly clientActionId?: string;
   readonly occurredAt: Date;
-};
+} & (
+  | { readonly actorId?: string; readonly publicPrincipalId?: never; readonly clientActionId?: string }
+  | { readonly actorId?: never; readonly publicPrincipalId: string; readonly clientActionId: string }
+);
 
 // §5.1 — o devido CAPADO ao teto (dono = charging). `undefined` = processo inexistente para a organização.
 export type SettleableDue = {

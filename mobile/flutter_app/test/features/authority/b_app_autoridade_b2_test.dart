@@ -148,10 +148,14 @@ class _BlobStore extends InMemoryEvidenceBlobStore {
   int saved = 0;
 
   @override
-  Future<String> save(Uint8List bytes, {required String contentType}) async {
+  Future<String> save(
+    Uint8List bytes, {
+    required String contentType,
+    String? ref,
+  }) async {
     if (failSave) throw const FileSystemException('Blob indisponível');
     saved++;
-    return super.save(bytes, contentType: contentType);
+    return super.save(bytes, contentType: contentType, ref: ref);
   }
 
   @override
@@ -423,6 +427,10 @@ void main() {
         server.uploadError = code;
         final failure = await server.drain(queue);
         if (code == 401) expect(failure, AuthoritySendFailure.sessionEnded);
+        if (code == 403) {
+          expect(failure, AuthoritySendFailure.rejected);
+          expect((await queue.actionsOf('a')).single.status, SyncStatus.synced);
+        }
         expect(await blobs.load(_blob(photo)), [1, 2, 3], reason: 'HTTP $code');
       }
       expect(blobs.deleted, isEmpty);
@@ -517,7 +525,7 @@ void main() {
   );
 
   test(
-    'C-63: submit grava antes da chave, respeita o teto e devolve null se falhar',
+    'C-63: submit grava antes da chave, respeita o teto e distingue falha da fila e da foto',
     () async {
       final server = _Server()..parentOffline = true;
       final store = _FailingQueueStore();
@@ -538,11 +546,6 @@ void main() {
       expect(blobs.saved, 0);
 
       final capture = _capture();
-      blobs.failSave = true;
-      expect(await controller.submit(_draft, photos: [capture]), isNull);
-      expect(await store.loadQueue(), isEmpty);
-
-      blobs.failSave = false;
       store.fail = (actions) => actions.isNotEmpty;
       expect(await controller.submit(_draft, photos: [capture]), isNull);
       expect(await store.loadQueue(), isEmpty);
@@ -565,6 +568,23 @@ void main() {
         expect(await blobs.load(_blob(entry)), [index + 1, 2, 3]);
       }
       expect(container.read(authorityRemovalsProvider).items, hasLength(1));
+
+      blobs.failSave = true;
+      int? photosNotSaved;
+      final withoutPhoto = await controller.submit(
+        _draft,
+        photos: [capture],
+        onPhotosNotSaved: (count) => photosNotSaved = count,
+      );
+      expect(withoutPhoto, isNotNull);
+      expect(photosNotSaved, 1);
+      expect(
+        (await store.loadQueue())
+            .singleWhere((action) => action.clientActionId == withoutPhoto)
+            .type,
+        kAuthorityRemovalActionType,
+      );
+      expect(await _photoEntries(store), hasLength(4));
       await controller.sync();
     },
   );

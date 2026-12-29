@@ -1,9 +1,9 @@
-import { FLEET_SCREEN_PERMISSION_KEYS } from "../core-saas/permissions/legacy-access.catalog.js";
+import { FINANCE_SUBSCREEN_READ, FLEET_SCREEN_PERMISSION_KEYS } from "../core-saas/permissions/legacy-access.catalog.js";
 import { normalizeModuleKeys } from "../platform/platform-modules.service.js";
 import { NAVIGATION_REGISTRY, YARD_CASH_SHARED_OPERATIONS } from "./navigation.registry.js";
 import type { NavigationItem } from "./navigation.types.js";
 
-export const SCREEN_ACCESS_CATALOG_VERSION = "2026-12-18.m01-01";
+export const SCREEN_ACCESS_CATALOG_VERSION = "2026-12-28.m01-01";
 
 export type ScreenAccessEntry = {
   readonly id: string;
@@ -19,7 +19,9 @@ export type ScreenAccessEntry = {
   readonly relatedEndpoints: readonly string[];
 };
 
-const NAVIGATION_SCREENS = flattenNavigation(NAVIGATION_REGISTRY).map((item) => ({
+const navigationItems = flattenNavigation(NAVIGATION_REGISTRY);
+const navigationLabels = new Map(navigationItems.map(({ id, label }) => [id, label]));
+const NAVIGATION_SCREENS = navigationItems.map((item) => ({
   id: item.id,
   path: item.path,
   permission: `screen:${item.id}` as const,
@@ -31,9 +33,85 @@ const NAVIGATION_SCREENS = flattenNavigation(NAVIGATION_REGISTRY).map((item) => 
   relatedEndpoints: [...(item.relatedEndpoints ?? [])],
 }));
 
+export const FINANCIAL_ARCHIVE_SCREEN_PARAM = "finance";
+export const FINANCIAL_ACCOUNT_LIST = "GET /api/v1/financial-accounts";
+const FINANCIAL_ACCOUNT_DETAIL = "GET /api/v1/financial-accounts/:financialAccountId";
+
+// Consumidores do seletor cujas telas abrem por ação. Sem pátio exige
+// também alcance de organização, e liquidações exigem leitura do lado.
+export const FINANCIAL_ACCOUNT_ACTION_CONSUMERS = [
+  {
+    path: "/finance?aba=sem-patio",
+    actions: ["financial_titles:update", "financial_entries:update"],
+    organizationWide: true,
+  },
+  {
+    path: "/finance?aba=recebidos",
+    actions: ["financial_entries:read"],
+    titleDirection: "receivable",
+    organizationWide: false,
+  },
+  {
+    path: "/finance?aba=pagos",
+    actions: ["financial_entries:read"],
+    titleDirection: "payable",
+    organizationWide: false,
+  },
+] as const;
+
 // Rotas reais que não são itens de menu (detalhes, criação e consoles deep-linkáveis).
 // O teste do catálogo compara esta lista com App.tsx e falha quando uma nova tela nasce sem classificação.
+const routeOnlyLabels: Readonly<Record<string, string>> = {
+  "finance.accounts": "Contas",
+  "finance.statement": "Extrato",
+  "finance.reconciliation": "Conciliação",
+  "finance.archive": "Arquivo",
+  "platform.overview": "Visão geral",
+  "platform.dashboard": "Painel",
+  "platform.tenants": "Organizações",
+  "platform.cloudBilling": "Custos de nuvem",
+  "platform.audit": "Auditoria",
+  "platform.plansModules": "Planos e módulos",
+  "platform.health": "Disponibilidade",
+  "platform.apis": "Integrações",
+  "platform.settings": "Configurações",
+  "platform.tenantDetail": "Detalhe da organização",
+  "platform.tenantModules": "Módulos da organização",
+  "platform.billingOperations": "Faturamento da plataforma",
+  "operations.approvalDetail": "Detalhe da aprovação",
+  "patios.yardDetail": "Detalhe do pátio",
+  "patios.processDetail": "Dossiê de custódia",
+  "fleet.statementDetail": "Detalhe do extrato profissional",
+  "inventory.itemDetail": "Detalhe do item de estoque",
+  "tenant.userLogs": "Histórico de usuários",
+  "operations.fieldOperatorsWeb": "Operadores de campo",
+  "operations.dispatchConsole": "Console de despacho",
+  "tenant.checklistEditor": "Edição de checklist",
+  "operations.workOrderCreate": "Nova ordem de serviço",
+  "operations.workOrderDetail": "Detalhe da ordem de serviço",
+  "tenant.legacyArchiveAccessLog": "Histórico de acessos ao acervo",
+  "tenant.legacyArchiveMedia": "Arquivos do acervo",
+};
+
+export function getUserScreenPresentation(id: string) {
+  return { label: navigationLabels.get(id) ?? routeOnlyLabels[id] ?? id, listedInMenu: navigationLabels.has(id) };
+}
+
 const ROUTE_ONLY_SCREENS: readonly ScreenAccessEntry[] = [
+  screen("finance.accounts", "/finance?aba=contas", FINANCE_SUBSCREEN_READ["screen:finance.accounts"], [
+    FINANCIAL_ACCOUNT_LIST, FINANCIAL_ACCOUNT_DETAIL,
+  ], ["finance"]),
+  screen("finance.statement", "/finance?aba=extrato", FINANCE_SUBSCREEN_READ["screen:finance.statement"], [
+    "GET /api/v1/financial-accounts/:financialAccountId/statement",
+  ], ["finance"]),
+  screen("finance.reconciliation", "/finance?aba=conc", FINANCE_SUBSCREEN_READ["screen:finance.reconciliation"], [
+    "GET /api/v1/financial-entries/reconciliation-policy",
+    "PATCH /api/v1/financial-entries/:financialEntryId/reconcile",
+  ], ["finance"]),
+  screen("finance.archive", "/finance?aba=arquivo", FINANCE_SUBSCREEN_READ["screen:finance.archive"], [
+    "GET /api/v1/legacy-archive/records",
+    "GET /api/v1/legacy-archive/summary",
+  ], ["finance"]),
   screen("platform.overview", "/platform/overview", ["platform:health:read"]),
   screen("platform.dashboard", "/platform/dashboard", ["platform:dashboard:read"]),
   screen("platform.tenants", "/platform/tenants", ["platform:tenants:read"], [
@@ -119,7 +197,7 @@ export const TENANT_SCREEN_PERMISSION_KEYS = SCREEN_ACCESS_CATALOG
 // derivada que estiver em deny), então `deny` continua vencendo. `allow` de tela jamais aparece aqui:
 // só o padrão é derivado — ação e módulo não são concedidos por este caminho.
 // EM-FROTAC-R6 (D-DONO-2112-PEDIDOS-COMPRA-ACESSO-NOMINAL; #921): tela de Frota só por concessão nominal auditada.
-const NOMINAL_ONLY_SCREEN_KEYS: ReadonlySet<string> = new Set<string>(FLEET_SCREEN_PERMISSION_KEYS);
+const NOMINAL_ONLY_SCREEN_KEYS: ReadonlySet<string> = new Set<string>([...FLEET_SCREEN_PERMISSION_KEYS, ...Object.keys(FINANCE_SUBSCREEN_READ)]);
 export function deriveScreenPermissions(
   permissions: readonly string[],
   activeModules: readonly string[] | undefined | null,
@@ -173,6 +251,7 @@ export function getAllowedScreenIds(effectivePermissions: readonly string[]): re
 // Detalhe do processo ou do pátio. Assim, desligar um detalhe tira só aquela tela, e sem Liberações ninguém opera.
 export const SCREEN_EMBEDDED_OPERATIONS: Readonly<Record<string, readonly string[]>> = {
   "patios.processes": [
+    "GET /api/v1/fiscal/documents",
     "GET /api/v1/impound-processes/:processId/legacy-inspection-confirmation",
     "GET /api/v1/impound-processes/branch-options",
     "GET /api/v1/impound-processes/entry-charge-preview",
@@ -180,9 +259,16 @@ export const SCREEN_EMBEDDED_OPERATIONS: Readonly<Record<string, readonly string
     "GET /api/v1/impound-processes/entry-charge-suggestion",
     "GET /api/v1/impound-processes/yard-transfers",
   ],
-  "patios.auctions": ["GET /api/v1/impound-processes/auction-funnel", "GET /api/v1/auction-pickups"],
+  "patios.auctions": [
+    "GET /api/v1/impound-processes/auction-funnel",
+    "GET /api/v1/auction-pickups",
+    "GET /api/v1/auction-pickups/export",
+    "GET /api/v1/auction-pickups/exports/:exportJobId",
+  ],
   "patios.tariffs": ["GET /api/v1/price-tables/yard-sheets"],
   "patios.processDetail": [
+    "GET /api/v1/impound-processes/spot-options",
+    "GET /api/v1/fiscal/documents",
     "GET /api/v1/impound-processes/:processId/legacy-inspection-confirmation",
     "GET /api/v1/impound-processes/:processId/yard-transfer-options",
     "GET /api/v1/impound-processes/:processId/inspection",
@@ -190,6 +276,8 @@ export const SCREEN_EMBEDDED_OPERATIONS: Readonly<Record<string, readonly string
     "PATCH /api/v1/provider-vehicles/:vehicleId",
   ],
   "patios.yardDetail": [
+    "GET /api/v1/impound-processes/spot-options",
+    FINANCIAL_ACCOUNT_LIST,
     "GET /api/v1/price-tables/yard-sheets",
     "GET /api/v1/impound-processes/:processId/inspection",
     "GET /api/v1/impound-processes/:processId/inspection/suggestion",
@@ -197,15 +285,25 @@ export const SCREEN_EMBEDDED_OPERATIONS: Readonly<Record<string, readonly string
     "PATCH /api/v1/provider-vehicles/:vehicleId",
   ],
   "registry.priceTables": ["GET /api/v1/price-tables/yard-sheets"],
-  "finance.receivables": ["GET /api/v1/financial-titles/next-document"],
-  "finance.payables": ["GET /api/v1/financial-titles/next-document"],
+  "patios.yards": [FINANCIAL_ACCOUNT_LIST],
+  "finance.dashboard": [FINANCIAL_ACCOUNT_LIST],
+  "finance.statement": [FINANCIAL_ACCOUNT_LIST, FINANCIAL_ACCOUNT_DETAIL],
+  "finance.reconciliation": [FINANCIAL_ACCOUNT_LIST],
+  "finance.cheques": [FINANCIAL_ACCOUNT_LIST],
+  "finance.receivables": ["GET /api/v1/financial-titles/next-document", FINANCIAL_ACCOUNT_LIST],
+  "finance.payables": ["GET /api/v1/financial-titles/next-document", FINANCIAL_ACCOUNT_LIST],
   "inventory.items": ["GET /api/v1/inventory-items/consumption-ranking"],
 };
 
 // Operações que mais de uma tela divide e em que cada tela responde sozinha: desligar uma de alguém não fecha a operação
 // para quem segue com a outra (D-DONO-2612-TELA-DESLIGADA). Lista fechada, pelo molde da rota: operação fora dela segue a
 // regra de sempre, em que uma tela negada pode barrar as que dividem a operação com ela.
-const SCREENS_ANSWER_ALONE: ReadonlySet<string> = new Set(YARD_CASH_SHARED_OPERATIONS.map((operation) => {
+const SCREENS_ANSWER_ALONE: ReadonlySet<string> = new Set([
+  ...YARD_CASH_SHARED_OPERATIONS,
+  "GET /api/v1/impound-processes/spot-options",
+  // B-LEG-M07-07: a tela Documentos fiscais e o painel da nota nas telas do processo leem a mesma lista.
+  "GET /api/v1/fiscal/documents",
+].map((operation) => {
   const [method, path] = operation.split(" ") as [string, string];
   return `${method} ${normalizePath(path)}`;
 }));
@@ -246,6 +344,11 @@ const screensByRouteTemplate = new Map<string, readonly ScreenAccessEntry[]>();
 export function screenMatchesPath(screen: ScreenAccessEntry, path: string): boolean {
   const patternSegments = normalizePath(screen.path).split("/").filter(Boolean);
   const pathSegments = normalizePath(path).split("/").filter(Boolean);
+  if (screen.path.startsWith("/finance?aba=")) {
+    const tabs = new URLSearchParams(path.slice(path.indexOf("?") + 1)).getAll("aba");
+    const expected = screen.path.split("=")[1];
+    if (tabs.length !== 1 || (tabs[0] !== expected && !(expected === "extrato" && tabs[0] === "ext"))) return false;
+  }
   return patternSegments.length === pathSegments.length && patternSegments.every(
     (segment, index) => segment.startsWith(":") || segment === pathSegments[index],
   );

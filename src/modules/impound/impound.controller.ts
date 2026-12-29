@@ -177,6 +177,11 @@ export class ImpoundController {
     return { data: toEntryOptionsDto(await service.listEntryOptions(actor)) };
   }
 
+  async listSpotOptions(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    return { data: await service.listSpotOptions(actor, request.query as Record<string, unknown>) };
+  }
+
   async suggestEntryCharge(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     return { data: toEntryChargeSuggestionDto(await service.suggestEntryCharge(actor, request.query as Record<string, unknown>)) };

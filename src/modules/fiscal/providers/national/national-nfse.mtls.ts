@@ -4,6 +4,7 @@ import { request as requestHttps, type RequestOptions } from "node:https";
 import { Readable } from "node:stream";
 import { checkServerIdentity, createSecureContext, type SecureContext } from "node:tls";
 
+import { NfseDispatchClosedError } from "../../nfse-issuer.port.js";
 import type { NationalNfseTransport, NationalNfseTransportRequest } from "./national-nfse.http-client.js";
 
 const ALLOWED_ORIGIN = "https://sefin.nfse.gov.br";
@@ -126,6 +127,15 @@ export function createNationalNfseMtlsTransport({
       }
       // A API TLS carrega a cadeia e verifica se a chave corresponde ao certificado.
       const secureContext = createSecureContext({ cert: credential.certPem, key: credential.keyPem });
+      // A credencial pode ter sido obtida enquanto o canal fechava.
+      if (request.assertChannelOpen) {
+        try {
+          await request.assertChannelOpen();
+        } catch {
+          throw new NfseDispatchClosedError();
+        }
+      }
+      signal.throwIfAborted();
       return await exchange(connect, {
         protocol: "https:",
         hostname: url.hostname,
@@ -142,7 +152,8 @@ export function createNationalNfseMtlsTransport({
         secureContext,
         signal,
       }, request);
-    } catch {
+    } catch (error) {
+      if (error instanceof NfseDispatchClosedError) throw new NfseDispatchClosedError();
       // Erros do runtime, da porta e do handshake podem conter material sensível.
       throw new NationalNfseMtlsError();
     }

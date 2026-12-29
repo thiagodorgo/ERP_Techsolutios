@@ -58,7 +58,7 @@ export function ChargeDialog({ row, actions, today, channelOff, onClose, onDone,
         <>
           <StatementSummary row={row} />
           <fieldset className="ui-field" style={{ border: 0, padding: 0, margin: 0 }}>
-            <legend style={{ fontSize: 12.5, fontWeight: 700, color: "#334155", marginBottom: 4 }}>Forma de pagamento</legend>
+            <legend style={{ fontSize: 12.5, fontWeight: 700, color: "var(--tela-texto)", marginBottom: 4 }}>Forma de pagamento</legend>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
               {(Object.keys(METHOD_LABEL) as ChargeMethod[]).map((key) => (
                 <label key={key} className="cb-dialog__check" style={{ minWidth: 150 }}>
@@ -71,7 +71,7 @@ export function ChargeDialog({ row, actions, today, channelOff, onClose, onDone,
           {pastDue ? (
             <label className="ui-field">
               <span>
-                Novo vencimento <span aria-hidden="true" style={{ color: "#b91c1c" }}>*</span>
+                Novo vencimento <span aria-hidden="true" style={{ color: "var(--tela-perigo)" }}>*</span>
               </span>
               <input className="ui-input" type="date" min={today} max={maxDay} value={dueDate} onChange={(event) => setDueDate(event.currentTarget.value)} />
               <small>O vencimento de {formatDay(due)} já passou. Escolha entre hoje e 60 dias.</small>
@@ -197,7 +197,7 @@ export function PaymentDialog({ row, actions, onClose, onDone, onCancelCharge }:
           <StatementSummary row={row} />
           <label className="ui-field">
             <span>
-              Valor recebido <span aria-hidden="true" style={{ color: "#b91c1c" }}>*</span>
+              Valor recebido <span aria-hidden="true" style={{ color: "var(--tela-perigo)" }}>*</span>
             </span>
             <input
               className="ui-input pat-mono"

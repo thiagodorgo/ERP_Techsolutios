@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { DenseExpandableRow } from "../../../../components/dense-list";
 import { FilterChip } from "../../../../components/patterns";
 import { Alert, Button, Card, EmptyState } from "../../../../components/ui";
-import { isConsumeEnabled, pendingGateCount } from "../release.adapter";
+import { isConsumeEnabled, isGatePending, pendingGateCount } from "../release.adapter";
 import type { ReleaseGateKey, ReleaseGatePrecondition, ReleaseSection } from "../release.types";
 
 // Em coluna estreita (aparência C da ficha em janela pequena) o motivo sai da linha e fica só no detalhe: sem isso o
@@ -24,6 +24,8 @@ function useCompact() {
 }
 
 const OK_PILL: CSSProperties = { background: "var(--ps-ok-fundo)", color: "var(--ps-ok)" };
+const HIDDEN_PILL: CSSProperties = { background: "var(--surface-panel-muted)", color: "var(--text-strong)" };
+const HIDDEN_AMOUNTS_TEXT = "O seu perfil não vê os valores. Quem tem esse acesso confere os débitos.";
 const PENDING_PILL: CSSProperties = { background: "var(--ps-aviso-fundo)", color: "var(--ps-aviso)" };
 
 // §11 — as pré-condições em linhas de uma altura que abrem o motivo e o caminho até a seção (uma aberta por vez).
@@ -33,6 +35,7 @@ export function GateLiberacaoChecklist({
   preconditions,
   canConsume,
   busy,
+  consuming = false,
   error,
   onConsume,
   onlyPending = false,
@@ -42,6 +45,8 @@ export function GateLiberacaoChecklist({
   readonly preconditions: readonly ReleaseGatePrecondition[];
   readonly canConsume: boolean;
   readonly busy: boolean;
+  /** Só enquanto a própria conclusão está sendo enviada: salvar outro item apenas apaga o botão. */
+  readonly consuming?: boolean;
   readonly error: string | null;
   readonly onConsume: () => void;
   readonly onlyPending?: boolean;
@@ -52,7 +57,7 @@ export function GateLiberacaoChecklist({
   const { ref, compact } = useCompact();
   const enabled = isConsumeEnabled(preconditions);
   const pending = pendingGateCount(preconditions);
-  const visible = onlyPending ? preconditions.filter((item) => !item.satisfied) : preconditions;
+  const visible = onlyPending ? preconditions.filter(isGatePending) : preconditions;
 
   return (
     <Card title="Pré-condições da liberação">
@@ -68,7 +73,7 @@ export function GateLiberacaoChecklist({
       <FilterChip label={onlyPending ? "só pendentes" : null} onClear={() => onClearFilter?.()} />
 
       {visible.length === 0 ? (
-        <EmptyState title="Nenhuma pendência" detail="Todas as pré-condições estão atendidas." />
+        <EmptyState title="Nenhuma pendência" detail={enabled ? "Todas as pré-condições estão atendidas." : HIDDEN_AMOUNTS_TEXT} />
       ) : (
         <table className="pat-ab-table" aria-label="Pré-condições da liberação">
           <colgroup>
@@ -102,16 +107,16 @@ export function GateLiberacaoChecklist({
                     content: (
                       <>
                         {item.satisfied ? (
-                          <CheckCircle2 size={16} aria-hidden color="#16A34A" style={{ verticalAlign: "middle", marginRight: 8 }} />
+                          <CheckCircle2 size={16} aria-hidden color="var(--tela-ok-medio)" style={{ verticalAlign: "middle", marginRight: 8 }} />
                         ) : (
-                          <Clock size={16} aria-hidden color="#B45309" style={{ verticalAlign: "middle", marginRight: 8 }} />
+                          <Clock size={16} aria-hidden color="var(--tela-aviso)" style={{ verticalAlign: "middle", marginRight: 8 }} />
                         )}
                         <strong style={{ color: "var(--text-strong)" }}>{item.label}</strong>
                       </>
                     ),
                   },
                   ...(compact ? [] : [{ key: "detail", content: item.detail, title: item.detail }]),
-                  { key: "status", content: <span className="pat-pill" style={item.satisfied ? OK_PILL : PENDING_PILL}>{item.satisfied ? "OK" : "Pendente"}</span> },
+                  { key: "status", content: <span className="pat-pill" style={item.satisfied ? OK_PILL : item.hidden ? HIDDEN_PILL : PENDING_PILL}>{item.satisfied ? "OK" : item.hidden ? "Sem acesso" : "Pendente"}</span> },
                 ]}
                 detail={
                   <div className="pat-ab-detail-content">
@@ -138,11 +143,13 @@ export function GateLiberacaoChecklist({
             ? "O servidor recusou a conclusão. Veja o motivo no alto deste cartão."
             : enabled
               ? "Todas as pré-condições estão satisfeitas. A liberação pode ser consumada."
-              : `${pending} ${pending === 1 ? "pré-condição pendente" : "pré-condições pendentes"} — resolva os itens acima para habilitar a consumação.`}
+              : pending === 0
+                ? HIDDEN_AMOUNTS_TEXT
+                : `${pending} ${pending === 1 ? "pré-condição pendente" : "pré-condições pendentes"} — resolva os itens acima para habilitar a consumação.`}
         </p>
         {canConsume ? (
           <Button type="button" onClick={onConsume} disabled={!enabled || busy} aria-label="Consumar liberação">
-            <ShieldCheck size={15} aria-hidden /> {busy ? "Consumando…" : "Consumar liberação"}
+            <ShieldCheck size={15} aria-hidden /> {consuming ? "Consumando…" : "Consumar liberação"}
           </Button>
         ) : null}
       </div>

@@ -6,6 +6,7 @@ import type { Server } from "node:http";
 import test, { after, before } from "node:test";
 import { createEphemeralRole, getBaseUrl, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { assertApplicationNamePropagated, buildApplicationName, waitForOwnBlockedOrSettled, withApplicationName } from "./helpers/pg-barrier.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 const connectionString = process.env.DATABASE_URL?.trim();
 if (!connectionString) throw new Error("release-content-version-db exige DATABASE_URL de banco descartável");
@@ -61,7 +62,7 @@ before(async () => {
   ({ tenantId, profileId } = primary);
   otherTenantId = secondary.tenantId;
   otherProfileId = secondary.profileId;
-  const yard = async (orgId: string) => (await admin.yard.create({ data: { tenant_id: orgId, name: "Pátio de teste", address: "Rua de teste", timezone: "America/Sao_Paulo" } })).id as string;
+  const yard = async (orgId: string) => (await admin.yard.create({ data: { tenant_id: orgId, branch_id: await insertFilialSql(admin, orgId), name: "Pátio de teste", address: "Rua de teste", timezone: "America/Sao_Paulo" } })).id as string;
   yardA = await yard(tenantId);
   yardB = await yard(tenantId);
   foreignYard = await yard(otherTenantId);

@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -88,6 +89,7 @@ if (!databaseUrl) {
   let deliverer: { id: string; headers: Record<string, string> };
   let receiver: typeof deliverer;
   let readOnly: typeof deliverer;
+  let authorityReader: typeof deliverer;
 
   before(async () => {
     process.env.NODE_ENV = "test";
@@ -112,7 +114,7 @@ if (!databaseUrl) {
       },
     });
     tenantId = tenant.id;
-    const yard = await admin.yard.create({ data: { tenant_id: tenantId, name: "Pátio de teste", address: "Endereço de teste" } });
+    const yard = await admin.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(admin, tenantId), name: "Pátio de teste", address: "Endereço de teste" } });
     yardId = yard.id;
     const profile = await admin.jurisdictionProfile.create({
       data: { tenant_id: tenantId, name: "Perfil FP-7", scope: "PUBLIC_AGREEMENT", required_photo_sets: ["FRONT"] },
@@ -125,12 +127,13 @@ if (!databaseUrl) {
       await admin.rolePermission.create({ data: { role_id: operator.id, permission_id: permission.id } });
     }
 
-    async function createOperator(name: string) {
+    async function createOperator(name: string, scopeType: "YARD" | "AUTHORITY" = "YARD") {
       const email = `${randomUUID()}@reception.example.test`;
       const user = await admin.user.create({ data: { tenant_id: tenantId, name, email, status: "active" } });
       await admin.userRoleAssignment.create({ data: { tenant_id: tenantId, user_id: user.id, role_id: operator.id } });
       await admin.userAccessScope.create({ data: {
-        tenant_id: tenantId, user_id: user.id, scope_type: "YARD", yard_id: yardId, created_by: user.id, updated_by: user.id,
+        tenant_id: tenantId, user_id: user.id, scope_type: scopeType, created_by: user.id, updated_by: user.id,
+        ...(scopeType === "YARD" ? { yard_id: yardId } : { jurisdiction_profile_id: profileId }),
       } });
       const token = await signAccessToken({ user_id: user.id, tenant_id: tenantId, email, roles: [key] });
       return { id: user.id, headers: { authorization: `Bearer ${token}` } };
@@ -139,6 +142,7 @@ if (!databaseUrl) {
     deliverer = await createOperator("Operador da entrega");
     receiver = await createOperator("Operador do recebimento");
     readOnly = await createOperator("Operador de consulta");
+    authorityReader = await createOperator("Operador com alcance de órgão", "AUTHORITY");
     const transitionPermission = await ensurePermission(admin, "impound:transition");
     await admin.userPermissionGrant.create({ data: {
       tenant_id: tenantId, user_id: readOnly.id, permission_id: transitionPermission.id,
@@ -375,6 +379,24 @@ if (!databaseUrl) {
     assert.equal(await countEvents(), eventsBefore);
   });
 
+  test("T-7-2-db ficha e registro aplicam o mesmo alcance de pátio", async () => {
+    const id = await seedReception({ complete: false });
+    const body = { reason: "Lacre divergente" };
+    const detail = await requestJson(url, path(id), { headers: authorityReader.headers });
+    assert.equal(detail.status, 200);
+    assert.equal((detail.body as { data: { canRegisterReceptionPending: boolean } }).data.canRegisterReceptionPending, false);
+    const refused = await recordPending(id, body, authorityReader);
+    assert.equal(refused.status, 404);
+    assert.equal((await refused.json()).error.reason, "not_found");
+    assert.deepEqual(await pendingAudit(id), []);
+
+    const allowed = await requestJson(url, path(id), { headers: receiver.headers });
+    assert.equal(allowed.status, 200);
+    assert.equal((allowed.body as { data: { canRegisterReceptionPending: boolean } }).data.canRegisterReceptionPending, true);
+    assert.equal((await recordPending(id, body)).status, 204);
+    assert.equal((await pendingAudit(id)).length, 1);
+  });
+
   test("T-7-2-db respeita a permissão de transição e o pátio do ator", async () => {
     const id = await seedReception({ complete: false });
     const before = await state(id);
@@ -384,7 +406,7 @@ if (!databaseUrl) {
     assert.deepEqual(await pendingAudit(id), []);
 
     const otherYard = await admin.yard.create({
-      data: { tenant_id: tenantId, name: "Outro pátio FP-7", address: "Endereço de teste" },
+      data: { tenant_id: tenantId, branch_id: await insertFilialSql(admin, tenantId), name: "Outro pátio FP-7", address: "Endereço de teste" },
     });
     const other = await seedReception({ receptionYardId: otherYard.id, complete: false, deliveredBy: null });
     const otherBefore = await state(other);

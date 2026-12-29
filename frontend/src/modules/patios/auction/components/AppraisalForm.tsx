@@ -65,8 +65,8 @@ export function AppraisalForm({
 
   const content = (
     <>
-      <p style={{ fontSize: 13, color: "#475569", margin: "0 0 10px", display: "flex", alignItems: "center", gap: 6 }}>
-        <Lock size={14} aria-hidden color="#B45309" /> A avaliação e o lance mínimo são sigilosos e visíveis apenas a
+      <p style={{ fontSize: 13, color: "var(--tela-texto-2)", margin: "0 0 10px", display: "flex", alignItems: "center", gap: 6 }}>
+        <Lock size={14} aria-hidden color="var(--tela-aviso)" /> A avaliação e o lance mínimo são sigilosos e visíveis apenas a
         perfis habilitados. Registrar libera a preparação e o loteamento.
       </p>
 
@@ -77,7 +77,7 @@ export function AppraisalForm({
       ) : null}
 
       {appraisalAmount || minBidAmount ? (
-        <p style={{ fontSize: 12, color: "#166534", margin: "0 0 10px" }}>Avaliação registrada para esta rodada. Envie novos valores para atualizá-los.</p>
+        <p style={{ fontSize: 12, color: "var(--tela-ok-forte)", margin: "0 0 10px" }}>Avaliação registrada para esta rodada. Envie novos valores para atualizá-los.</p>
       ) : null}
 
       <form onSubmit={handleSubmit} noValidate>

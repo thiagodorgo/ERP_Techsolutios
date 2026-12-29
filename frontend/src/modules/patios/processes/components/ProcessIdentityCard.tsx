@@ -10,8 +10,8 @@ import type { ProcessDetail, ProcessOwnerAddress } from "../processes.types";
 // Geral" do VehicleDossieModal (mesmo conteúdo, sem duplicar). §allowlist: currentProcessId/tenant_id NUNCA
 // renderizados; só placa/marca/modelo/cor/ano/chassi/RENAVAM, órgão/agente, nº do procedimento e datas.
 const infoGrid: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12 };
-const labelStyle: CSSProperties = { fontSize: 11, color: "#64748B", fontWeight: 700, textTransform: "uppercase", letterSpacing: ".03em" };
-const valueStyle: CSSProperties = { fontSize: 14, color: "#0F172A" };
+const labelStyle: CSSProperties = { fontSize: 11, color: "var(--tela-texto-3)", fontWeight: 700, textTransform: "uppercase", letterSpacing: ".03em" };
+const valueStyle: CSSProperties = { fontSize: 14, color: "var(--text-strong)" };
 const spotRow: CSSProperties = { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" };
 
 export function ProcessIdentityCard({
@@ -77,7 +77,7 @@ export function ProcessIdentityCard({
 
       <Card title="Local de guarda">
         <div style={spotRow}>
-          <MapPin size={16} aria-hidden color="#2563EB" />
+          <MapPin size={16} aria-hidden color="var(--tela-info)" />
           <span style={valueStyle}>
             {yardName ? yardName : process.yardId ? "Pátio" : "Ainda sem pátio definido"}
             {currentSpot ? ` · Vaga ${currentSpot.code}${spotUnread ? " na última leitura; não foi possível conferir agora" : ""}` : !process.yardId ? "" : spotUnread ? " · Não foi possível ler a vaga" : " · Sem vaga alocada"}

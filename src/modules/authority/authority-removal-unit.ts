@@ -249,7 +249,7 @@ export interface RemovalUnit {
   findByClientAction(credentialId: string, clientActionId: string): Promise<readonly KnownRemovalSubmission[]>;
   findOwnMergedId(credentialId: string, principalId: string): Promise<string | undefined>;
   closeFinished(plate: string): Promise<void>;
-  resolveEntryYard(yardId: string | null, authorityUnitId: string | null): Promise<string | null>;
+  resolveEntryYard(yardId: string | null, authorityUnitId: string | null, requestedLinkedYardId?: string): Promise<string | null>;
   lockCallYards(row: Pick<LockedRemoval, "yardId" | "workOrderId" | "status">, extraYardIds?: readonly string[]): Promise<{ readonly reachYardIds: readonly string[]; readonly activeYardIds: ReadonlySet<string> }>;
   lockUserReach(userId: string): Promise<EffectiveUserAccessScope | undefined>;
   isRemovalService(serviceCatalogId: string): Promise<boolean>;
@@ -352,7 +352,19 @@ export async function runRemovalUnit<T>(
         await tx.$executeRaw`UPDATE authority_removal_requests r SET status = CASE WHEN o.status = 'completed' THEN 'DISPATCHED' ELSE 'CANCELLED' END, updated_at = clock_timestamp() FROM work_orders o WHERE r.tenant_id = ${tenantId}::uuid AND r.plate = ${plate} AND r.status = 'OPEN' AND o.tenant_id = r.tenant_id AND o.id = r.work_order_id AND o.status IN ('completed', 'cancelled', 'rejected')`; // TRI:m-05a CHAMADO-PATIO:encerra
       },
       // Pátio do pedido se vale; senão o padrão ativo da unidade; senão nenhum. Quem desativa o pátio espera, e vice-versa.
-      async resolveEntryYard(yardId, authorityUnitId) {
+      async resolveEntryYard(yardId, authorityUnitId, requestedLinkedYardId) {
+        if (requestedLinkedYardId && authorityUnitId) {
+          const [chosen] = await tx.$queryRaw<{ id: string }[]>`
+            SELECT y.id FROM authority_unit_yards link
+            JOIN authority_units u ON u.tenant_id = link.tenant_id AND u.id = link.unit_id
+            JOIN yards y ON y.tenant_id = link.tenant_id AND y.id = link.yard_id
+            WHERE link.tenant_id = ${tenantId}::uuid AND link.unit_id = ${authorityUnitId}::uuid
+              AND link.yard_id = ${requestedLinkedYardId}::uuid AND link.is_active
+              AND u.is_active AND y.active
+            FOR SHARE OF link, y
+          `;
+          return chosen?.id ?? null;
+        }
         const rows = await tx.$queryRaw<Array<{ id: string; preferred: boolean }>>`
           SELECT y.id, y.id = ${yardId}::uuid AS preferred FROM yards y
           WHERE y.tenant_id = ${tenantId}::uuid AND y.active = true

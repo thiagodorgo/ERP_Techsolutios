@@ -100,32 +100,32 @@ export function ChequesKpis({ model, columns = 4 }: { readonly model: ChequesVie
     <div className={`pat-kpi-row pat-kpi-row--${columns}`}>
       <KpiStatCard
         icon={ArrowUpRight}
-        iconColor="#15803D"
-        iconBg="#DCFCE7"
+        iconColor="var(--tela-ok)"
+        iconBg="var(--tela-ok-fundo-2)"
         value={summary ? formatMoney(summary.pendingReceivedAmount) : "Indisponível"}
         label="A receber pendentes"
         hint={summary ? plural(summary.pendingReceivedCount, "cheque", "cheques") : "o servidor não respondeu"}
-        tag={{ label: "entra ao compensar", bg: "#DCFCE7", fg: "#15803D" }}
+        tag={{ label: "entra ao compensar", bg: "var(--tela-ok-fundo-2)", fg: "var(--tela-ok)" }}
         pressed={pressed({ status: "pending", direction: "received" })}
         onClick={() => go({ status: "pending", direction: "received" })}
         ariaLabel={`A receber pendentes: ${summary ? formatMoney(summary.pendingReceivedAmount) : "indisponível"} — filtrar a lista`}
       />
       <KpiStatCard
         icon={ArrowDownRight}
-        iconColor="#B91C1C"
-        iconBg="#FEF2F2"
+        iconColor="var(--tela-perigo)"
+        iconBg="var(--tela-perigo-fundo)"
         value={summary ? formatMoney(summary.pendingIssuedAmount) : "Indisponível"}
         label="A pagar pendentes"
         hint={summary ? plural(summary.pendingIssuedCount, "cheque emitido", "cheques emitidos") : "o servidor não respondeu"}
-        tag={{ label: "sai ao compensar", bg: "#FEF2F2", fg: "#B91C1C" }}
+        tag={{ label: "sai ao compensar", bg: "var(--tela-perigo-fundo)", fg: "var(--tela-perigo)" }}
         pressed={pressed({ status: "pending", direction: "issued" })}
         onClick={() => go({ status: "pending", direction: "issued" })}
         ariaLabel={`A pagar pendentes: ${summary ? formatMoney(summary.pendingIssuedAmount) : "indisponível"} — filtrar a lista`}
       />
       <KpiStatCard
         icon={Link2}
-        iconColor="#1D4ED8"
-        iconBg="#EFF6FF"
+        iconColor="var(--tela-info-forte)"
+        iconBg="var(--tela-info-fundo)"
         value={summary ? formatMoney(summary.linkedPendingAmount) : "Indisponível"}
         label="Vinculados a título"
         hint={summary ? `${plural(summary.linkedPendingCount, "cheque baixa", "cheques baixam")} título ao compensar` : "o servidor não respondeu"}
@@ -138,8 +138,8 @@ export function ChequesKpis({ model, columns = 4 }: { readonly model: ChequesVie
       ) : (
         <KpiStatCard
           icon={RotateCcw}
-          iconColor="#DC2626"
-          iconBg="#FEF2F2"
+          iconColor="var(--tela-perigo-marca)"
+          iconBg="var(--tela-perigo-fundo)"
           value={bounced ?? "Indisponível"}
           label="Devolvidos"
           hint={bounced === null ? "o servidor não respondeu" : "todos os devolvidos"}
@@ -273,7 +273,7 @@ export function ChequeListPanel({ model, title, withDirection }: { readonly mode
 export function ChequesViewA(model: ChequesViewModel) {
   const blocking = model.list.forbidden || (model.list.failed && !model.list.stale);
   return (
-    <div data-aparencia="A" style={{ color: "#0F172A" }}>
+    <div data-aparencia="A" style={{ color: "var(--text-strong)" }}>
       <ChequesHeader model={model} />
       <ChequesStates model={model} />
       {blocking ? (

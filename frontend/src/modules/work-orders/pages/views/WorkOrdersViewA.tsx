@@ -45,7 +45,7 @@ export function WorkOrdersViewA(model: WorkOrdersViewModel) {
   ];
 
   return (
-    <div data-aparencia="A" className="aparos aparos--a" style={{ color: "#0F172A" }}>
+    <div data-aparencia="A" className="aparos aparos--a" style={{ color: "var(--text-strong)" }}>
       <PageHeader kicker="OPERAÇÃO" title="Ordens de Serviço" subtitle="Atribuição, execução, SLA e rastreabilidade de cada atendimento em campo." actions={model.headerActions} />
       {model.filterCard}
       <WorkOrdersStatusStrip model={model} />

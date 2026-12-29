@@ -66,9 +66,10 @@ if (!connectionString) {
   }
 
   async function assignYard(ctx: Ctx): Promise<void> {
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(client, ctx.tenantId);
     await withTenantRls(client, ctx.tenantId, async (tx) => {
       const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
-        INSERT INTO yards (tenant_id, name, address, timezone) VALUES (${ctx.tenantId}::uuid, 'Pátio Central', 'Rua X, 1', 'America/Sao_Paulo') RETURNING id`;
+        INSERT INTO yards (tenant_id, branch_id, name, address, timezone) VALUES (${ctx.tenantId}::uuid, ${branchId}::uuid, 'Pátio Central', 'Rua X, 1', 'America/Sao_Paulo') RETURNING id`;
       await tx.$executeRaw`UPDATE impound_processes SET yard_id = ${yard.id}::uuid WHERE tenant_id = ${ctx.tenantId}::uuid AND id = ${ctx.processId}::uuid`;
       ctx.yardId = yard.id;
     });
@@ -157,6 +158,7 @@ if (!connectionString) {
         await tx.$executeRawUnsafe(`DELETE FROM "${table}" WHERE tenant_id = $1::uuid`, tenantId);
       }
     });
+    await client.branch.deleteMany({ where: { tenant_id: tenantId } });
     await client.tenant.deleteMany({ where: { id: tenantId } });
   }
 
@@ -246,10 +248,16 @@ if (!connectionString) {
     // A — recordSale direto (origin implícito MANUAL).
     const ctxA = await seed("T-11-A", "AUCTION_ELIGIBLE");
     await toLotted(ctxA, 1);
-    await auction.recordSale(actor(ctxA), ctxA.processId, {
+    const saleInput = {
       round_number: 1, auction_on: localDateStr(new Date(), "America/Sao_Paulo"), winner_ref: "Arrematante A", sold_amount: "8000.00", sale_note_reference: "NF-A",
       lot_number: "L-A-1", external_ref: "EXT-A",
-    });
+    };
+    const created = await auction.recordSale(actor(ctxA), ctxA.processId, saleInput);
+    const frozenAt = (await row(ctxA)).frozen_at;
+    assert.ok(frozenAt);
+    assert.deepEqual(created.frozenAt, frozenAt);
+    const replayed = await auction.recordSale(actor(ctxA), ctxA.processId, saleInput);
+    assert.deepEqual(replayed, { ...created, created: false });
     const listA = await attempts(ctxA);
     assertSingleSold(ctxA, listA, { origin: "MANUAL", lotNumber: "L-A-1", externalRef: "EXT-A" });
 

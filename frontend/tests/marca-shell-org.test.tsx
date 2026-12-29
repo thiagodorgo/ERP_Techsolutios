@@ -42,6 +42,8 @@ const { AppShell } = await import("../src/layouts/AppShell");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+const { EventProvider, useEvents } = await import("../src/providers/EventProvider");
+const { eventBus } = await import("../src/services/realtime/eventBus");
 const { setStoredAuthSession, authSessionStorageKey } = await import("../src/modules/auth/auth.storage");
 const { mockSession } = await import("../src/mocks/auth/context");
 const nav = await import("../src/layouts/appSidebarNav");
@@ -67,7 +69,7 @@ function seed({ roles, permissions = BASE_PERMISSIONS, name = "Usuário Exemplo"
     const user = { ...mockSession.user, roles, permissions: [...permissions] } as Record<string, unknown>;
     if (name === null) delete user.name;
     else user.name = name;
-    setStoredAuthSession({ ...mockSession, user: user as typeof mockSession.user });
+    setStoredAuthSession({ ...mockSession, tenant: { id: "org-exemplo", name: "Organização Exemplo" }, user: user as typeof mockSession.user });
   }
   if (withContext) {
     dom.storage.set(
@@ -150,14 +152,17 @@ const MENU_PROFILES: ReadonlyArray<readonly [string, string[]]> = [
   ["support", ["Supervisor"]],
 ];
 
-test("T-S2 para cada um dos 6 perfis, o nav desenha os grupos e as rotas de buildSidebarNav, na mesma ordem", async () => {
-  const hidden = nav.computeHiddenNavPaths(adaptBackendNavigationMenu(getMockNavigationMenu(undefined)), [], BASE_PERMISSIONS);
+test("T-S2 para cada um dos 6 perfis, o nav desenha os grupos e as rotas de buildSidebarNav, na mesma ordem", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => Response.json({ data: [] }));
+  const menu = { items: adaptBackendNavigationMenu(getMockNavigationMenu(undefined)), governedPaths: [], enabledModules: [] };
+  const backendRoles = mockSession.user.backendRoles;
+  const hidden = nav.computeHiddenNavPaths(menu.items, menu.governedPaths, BASE_PERMISSIONS, backendRoles);
   for (const [kind, roles] of MENU_PROFILES) {
     assert.equal(nav.roleKindFor(roles), kind);
     seed({ roles });
     const view = await mount("/dashboard");
     try {
-      const expected = nav.buildSidebarNav(roles, hidden, null).map((group) => ({ label: group.label, paths: group.items.map((item) => item.path) }));
+      const expected = nav.buildSidebarNav(roles, hidden, null, [], { permissions: BASE_PERMISSIONS, backendRoles, menu }).map((group) => ({ label: group.label, paths: group.items.map((item) => item.path) }));
       assert.ok(expected.length > 0, `${kind}: o menu tem grupos`);
       assert.deepEqual(groupsOf(navOf(view.container)), expected, `${kind}: o nav é o buildSidebarNav`);
     } finally {
@@ -166,7 +171,8 @@ test("T-S2 para cada um dos 6 perfis, o nav desenha os grupos e as rotas de buil
   }
 });
 
-test("T-S3 um e só um item com aria-current='page', também no mapa (sem título visível) e em Aprovações", async () => {
+test("T-S3 um e só um item com aria-current='page', também no mapa (sem título visível) e em Aprovações", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => Response.json({ data: [] }));
   const cases: ReadonlyArray<readonly [string, string]> = [
     ["/dashboard", "Dashboard"],
     ["/operations/map", "Mapa Operacional"],
@@ -176,7 +182,7 @@ test("T-S3 um e só um item com aria-current='page', também no mapa (sem títul
     ["/work-orders/123", "Ordens de Serviço"],
   ];
   for (const [path, label] of cases) {
-    seed({ roles: ["Administrador"], permissions: ["dashboard:view"] });
+    seed({ roles: ["Administrador"], permissions: ["dashboard:view", "cheques:read", "financial_receivables:read", "screen:finance.receivables"] });
     const view = await mount(path);
     try {
       const current = elements(navOf(view.container), (el) => el.getAttribute("aria-current") === "page");
@@ -332,5 +338,156 @@ test("T-S12 o sino só aparece com notifications:read e leva a /notifications", 
     assert.equal(bells(view.container).length, 0, "sem notifications:read, sem sino");
   } finally {
     await view.unmount();
+  }
+});
+
+
+async function checkCountersAfterContextChange(change: () => void) {
+  seed({ roles: ["Administrador"], permissions: [...BASE_PERMISSIONS, "notifications:read"] });
+  const originalFetch = globalThis.fetch;
+  const pending: Array<{ endpoint: string; resolve: (response: Response) => void }> = [];
+  globalThis.fetch = (input) => {
+    const endpoint = new URL(String(input), "http://example.test").pathname;
+    if (!endpoint.endsWith("/notifications/unread-count") && !endpoint.endsWith("/approvals/pending")) {
+      return Promise.resolve(Response.json({ data: [] }));
+    }
+    return new Promise<Response>((resolve) => pending.push({ endpoint, resolve }));
+  };
+  const answer = async (count: number) => {
+    const requests = pending.splice(0);
+    assert.equal(requests.length, 2);
+    await act(async () => {
+      for (const { endpoint, resolve } of requests) {
+        const data = endpoint.endsWith("/unread-count") ? { count } : Array.from({ length: count }, (_, index) => ({
+          id: String(index), entity_type: "work_order", entity_id: "os-1", status: "pending_approval",
+          requested_by: "pessoa", requested_at: "2026-12-29T00:00:00Z", pending_reason: "Conferir",
+          safe_message: "Aprovação pendente",
+        }));
+        resolve(Response.json({ data }));
+      }
+    });
+  };
+  const view = await mount("/dashboard");
+  const labels = () => elements(view.container, (el) => el.localName === "a").map(named).join("|");
+  try {
+    await answer(4);
+    assert.match(labels(), /Abrir notificações, 4 não lidas/);
+    assert.match(labels(), /Aprovações, 4 pendentes/);
+    await act(async () => {
+      dom.win.dispatchEvent(new Event("notifications:changed"));
+      dom.win.dispatchEvent(new Event("approvals:changed"));
+    });
+    const stale = pending.splice(0);
+    assert.equal(stale.length, 2);
+    await act(async () => change());
+    assert.doesNotMatch(labels(), /4 (não lidas|pendentes)/);
+    await answer(1);
+    await act(async () => {
+      for (const { endpoint, resolve } of stale) {
+        resolve(Response.json({ data: endpoint.endsWith("/unread-count") ? { count: 9 } : [] }));
+      }
+    });
+    assert.match(labels(), /Abrir notificações, 1 não lida/);
+    assert.match(labels(), /Aprovações, 1 pendente/);
+  } finally {
+    await view.unmount();
+    globalThis.fetch = originalFetch;
+  }
+}
+
+test("M10-05 troca de pessoa limpa os contadores do shell e descarta respostas anteriores", () =>
+  checkCountersAfterContextChange(() => {
+    const previousSession = JSON.parse(dom.storage.get(authSessionStorageKey)! as string) as typeof mockSession;
+    setStoredAuthSession({ ...previousSession, accessToken: "sessao-de-teste-b", user: { ...previousSession.user, id: "pessoa-b" } });
+  }));
+
+test("T-11 troca de organização limpa os contadores do shell e descarta respostas anteriores", () =>
+  checkCountersAfterContextChange(() => {
+    const session = JSON.parse(dom.storage.get(authSessionStorageKey)! as string) as typeof mockSession;
+    setStoredAuthSession({ ...session, tenant: { id: "org-destino", name: "B" }, accessToken: "sessao-de-teste-b" });
+    const previous = JSON.parse(dom.storage.get(CONTEXT_KEY)!);
+    const next = JSON.stringify({ ...previous, tenantId: "org-destino" });
+    dom.storage.set(CONTEXT_KEY, next);
+    dom.win.dispatchEvent(Object.assign(new Event("storage"), { key: CONTEXT_KEY, newValue: next }));
+  }));
+
+test("T-11 troca de organização: Cheques some no carregamento e permanece oculto no menu novo", async (t) => {
+  const path = "/finance/cheques";
+  const menuItem = { id: "finance.cheques", label: "Cheques", path, group: "finance", icon: "Wallet", order: 1, status: "implemented" };
+  const dashboard = { ...menuItem, id: "dashboard", label: "Dashboard", path: "/dashboard", group: "main" };
+  const menuResponse = (hasCheques: boolean) => Response.json({
+    data: hasCheques ? [dashboard, menuItem] : [dashboard],
+    metadata: { governedPaths: [path] },
+  });
+  seed({ roles: ["Financeiro"], permissions: ["dashboard:view", "cheques:read", "financial_receivables:read", "screen:finance.receivables"] });
+  const session = JSON.parse(dom.storage.get(authSessionStorageKey)! as string) as typeof mockSession;
+
+  const requests: string[] = [];
+  let completeMenu!: (response: Response) => void;
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit = {}) => {
+    if (!url.endsWith("/navigation/menu")) return Response.json({ data: [] });
+    const organization = new Headers(init.headers).get("X-Screen-Organization") ?? "";
+    requests.push(organization);
+    if (organization === "org-exemplo") return menuResponse(true);
+    return new Promise<Response>((resolve) => { completeMenu = resolve; });
+  });
+
+  const view = await mount("/dashboard");
+  t.after(view.unmount);
+  const links = () => byTag(navOf(view.container), "a").map((link) => link.getAttribute("href"));
+  assert.ok(links().includes(path), "A: Cheques visível");
+
+  await act(async () => {
+    const permissions = ["dashboard:view"];
+    setStoredAuthSession({
+      ...session, tenant: { id: "org-destino", name: "B" }, accessToken: "sessao-de-teste-b",
+      user: { ...session.user, permissions },
+    });
+    const previous = JSON.parse(dom.storage.get(CONTEXT_KEY)!);
+    const next = JSON.stringify({ ...previous, tenantId: "org-destino", permissions });
+    dom.storage.set(CONTEXT_KEY, next);
+    dom.win.dispatchEvent(Object.assign(new Event("storage"), { key: CONTEXT_KEY, newValue: next }));
+  });
+  assert.deepEqual(requests, ["org-exemplo", "org-destino"]);
+  assert.ok(!links().includes(path), "B carregando: Cheques oculto");
+
+  await act(async () => completeMenu(menuResponse(false)));
+  assert.ok(links().includes("/dashboard"), "B pronta: menu carregado");
+  assert.ok(!links().includes(path), "B pronta: Cheques oculto");
+});
+
+test("M10-05 troca de pessoa limpa o histórico do provedor sem remontar os filhos", async () => {
+  seed({ roles: ["Administrador"] });
+  const previousSession = JSON.parse(dom.storage.get(authSessionStorageKey)! as string) as typeof mockSession;
+  let mounts = 0;
+  function EventsProbe() {
+    const { events } = useEvents();
+    React.useEffect(() => { mounts += 1; }, []);
+    return h("p", null, events.map(({ id }) => id).join(","));
+  }
+  const container = dom.doc.createElement("div");
+  dom.doc.body.appendChild(container);
+  const root = createRoot(container as unknown as Element);
+  const publish = (id: string) => eventBus.publish({
+    id, name: "WorkOrderUpdated", aggregateId: "os", aggregateType: "work-order",
+    tenantId: "org-exemplo", branchId: "fil-1", occurredAt: "2026-12-29T00:00:00Z",
+    state: "reconciled", payload: {},
+  });
+  try {
+    await act(async () => {
+      root.render(h(AuthProvider, null, h(TenantProvider, null, h(EventProvider, null, h(EventsProbe)))));
+    });
+    await act(async () => { publish("evento-a"); });
+    assert.match(text(container), /evento-a/);
+    await act(async () => {
+      setStoredAuthSession({ ...previousSession, accessToken: "sessao-de-teste-b", user: { ...previousSession.user, id: "pessoa-b" } });
+    });
+    assert.equal(text(container), "");
+    await act(async () => { publish("evento-b"); });
+    assert.equal(text(container), "evento-b");
+    assert.equal(mounts, 1);
+  } finally {
+    await act(async () => root.unmount());
+    container.parentNode?.removeChild(container);
   }
 });

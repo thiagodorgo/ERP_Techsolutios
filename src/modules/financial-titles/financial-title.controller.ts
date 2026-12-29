@@ -1,3 +1,4 @@
+import { maskName } from "../parties/party.dto.js";
 import type { Request } from "express";
 
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
@@ -11,6 +12,7 @@ import {
   toFinancialTitleListDto,
   toPartyBridgeDto,
 } from "./financial-title.dto.js";
+import { titleScreenDirections } from "./financial-title.access.js";
 import type { FinancialTitle } from "./financial-title.types.js";
 import type { FinancialTitleService } from "./financial-title.service.js";
 import { parseOptionalClientActionId } from "./financial-title.validators.js";
@@ -23,7 +25,9 @@ export class FinancialTitleController {
   async list(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const result = await service.list(actor, request.query as Record<string, unknown>);
-    return { body: toFinancialTitleListDto(result) };
+    const body = toFinancialTitleListDto(result);
+    if (actor.permissions.includes("parties:read_personal")) return { body };
+    return { body: { ...body, items: body.items.map((item) => ({ ...item, partyName: maskName(item.partyName) })) } };
   }
 
   async create(request: Request) {
@@ -116,7 +120,9 @@ export class FinancialTitleController {
   async get(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const item = await service.get(actor, readRouteParam(request.params.financialTitleId));
-    return { data: toFinancialTitleDto(item) };
+    const data = toFinancialTitleDto(item);
+    if (actor.permissions.includes("parties:read_personal")) return { data };
+    return { data: { ...data, partyName: maskName(data.partyName), description: "Título" } };
   }
 
   /** B-LEG-M04-02c (§3.8) — histórico do título (leitura; vale também para o título excluído). */
@@ -199,6 +205,8 @@ export class FinancialTitleController {
     const context = requireTenantContext(request);
     // B-LEG-M04-02a (§3.1) — o ator leva as negações vigentes para a regra por lado do serviço.
     const actor = { ...context, deniedPermissions: readDeniedPermissions(context) };
-    return [await this.resolveService(), actor] as const;
+    const screenedDirections = titleScreenDirections(actor, request.get("X-Screen-Path"),
+      request.method === "GET" || (request.method === "POST" && request.route?.path !== "/financial-titles/:financialTitleId/classification"));
+    return [await this.resolveService(), { ...actor, screenedDirections }] as const;
   }
 }

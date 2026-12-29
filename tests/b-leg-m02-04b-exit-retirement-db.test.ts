@@ -141,6 +141,54 @@ if (!connectionString) {
     assert.deepEqual(await state(admin, repair), repairBefore, "dossiê de reparo não abre a ciência da saída");
   });
 
+  test("T-18 segunda liberação não reaproveita a vistoria da primeira para o mesmo retirante", async () => {
+    const first = await seedScenario(admin, {
+      exitStatus: "completed",
+      ack: { party: "A", version: 0 },
+    });
+    assert.ok(first.runId);
+    const { createDefaultReleaseService } = await import("../src/modules/release/release.service.js");
+    const firstView = await (await createDefaultReleaseService()).get(ackActor(first), first.processId);
+    assert.equal(firstView.checks.find((check) => check.code === "YARD_EXIT_INSPECTION")?.satisfied, true);
+
+    await admin.$executeRaw`
+      UPDATE impound_releases SET status = 'REVOKED'
+      WHERE tenant_id = ${first.tenantId}::uuid AND id = ${first.releaseId}::uuid
+    `;
+    const [release] = await admin.$queryRaw`
+      INSERT INTO impound_releases (
+        tenant_id, process_id, kind, status, recipient_name, recipient_phone, recipient_street, recipient_party_id,
+        authority_approved_by, authority_approved_at, created_at
+      )
+      SELECT old.tenant_id, old.process_id, 'STANDARD', 'AUTHORIZED', old.recipient_name,
+        old.recipient_phone, old.recipient_street, old.recipient_party_id,
+        old.authority_approved_by, old.authority_approved_at, run.started_at + interval '1 second'
+      FROM impound_releases old
+      JOIN checklist_runs run ON run.tenant_id = old.tenant_id AND run.id = ${first.runId}::uuid
+      WHERE old.tenant_id = ${first.tenantId}::uuid AND old.id = ${first.releaseId}::uuid
+      RETURNING id
+    `;
+    const second = { ...first, releaseId: release.id as string };
+    await admin.releaseRequirementCheck.create({
+      data: {
+        tenant_id: second.tenantId,
+        release_id: second.releaseId,
+        code: "YARD_EXIT_INSPECTION",
+        label: "Vistoria de saída",
+        required: true,
+      },
+    });
+
+    const before = await state(admin, second);
+    assert.equal(before.releaseStatus, "AUTHORIZED");
+    assert.equal(before.runStatus, "completed");
+    assert.equal(before.acks, 1);
+    await assert.rejects(() => repo.consumeReleaseAtomic(consumeInput(second)), (error: any) =>
+      error?.statusCode === 409 && error?.reason === "yard_exit_not_bound_to_release");
+    assert.deepEqual(await state(admin, second), before);
+  });
+
+
   test("T-19 retirante e ciência isolam três organizações e pátio sob RLS FORCE sem bypass", async () => {
     const [posture] = await runtime.$queryRaw`SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`;
     assert.deepEqual(posture, { rolsuper: false, rolbypassrls: false });

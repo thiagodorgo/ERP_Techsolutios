@@ -4,11 +4,11 @@
 // pede cor semântica (ex.: Status de campo colore o avatar pelo estado do operador).
 
 const PALETTE: readonly (readonly [string, string])[] = [
-  ["#EFF6FF", "#2563EB"],
-  ["#F0FDF4", "#15803D"],
-  ["#FAF5FF", "#7E22CE"],
-  ["#FFFBEB", "#B45309"],
-  ["#F0F9FF", "#0369A1"],
+  ["var(--tela-info-fundo)", "var(--tela-info)"],
+  ["var(--tela-ok-fundo)", "var(--tela-ok)"],
+  ["var(--tela-roxo-fundo)", "var(--tela-roxo)"],
+  ["var(--tela-aviso-fundo)", "var(--tela-aviso)"],
+  ["var(--tela-ceu-fundo)", "var(--tela-ceu)"],
 ];
 
 /** Iniciais (até 2) de um nome — "Diego Ferreira" → "DF". */

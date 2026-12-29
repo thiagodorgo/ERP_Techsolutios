@@ -28,14 +28,17 @@ async function findOwnedRemoval(
   tx: Prisma.TransactionClient, session: AuthorityMobileSessionClaims, targetRef: string, lockAccess = false,
 ): Promise<string | undefined> {
   const { tenantId, credentialId, jti } = session;
-  const [row] = await tx.$queryRaw<Array<{ id: string }>>`
-    SELECT r.id
+  const [row] = await tx.$queryRaw<Array<{ id: string; can_upload_photos: boolean }>>`
+    SELECT r.id, c.can_upload_photos
     FROM authority_removal_requests r
     JOIN authority_credentials c ON c.tenant_id = r.tenant_id AND c.id = r.credential_id
     JOIN authority_mobile_sessions s ON s.tenant_id = r.tenant_id AND s.jti = ${jti}::uuid
     WHERE r.tenant_id = ${tenantId}::uuid AND r.credential_id = ${credentialId}::uuid
       AND r.photo_target_ref = ${targetRef}::uuid AND c.status = 'ACTIVE' AND s.revoked_at IS NULL
     ${lockAccess ? Prisma.sql`FOR SHARE OF c, s` : Prisma.empty}`;
+  if (row && !row.can_upload_photos) {
+    throw new AttachmentError(403, "ATTACHMENT_FORBIDDEN", "FORBIDDEN", "A credencial não permite enviar fotos.");
+  }
   return row?.id;
 }
 

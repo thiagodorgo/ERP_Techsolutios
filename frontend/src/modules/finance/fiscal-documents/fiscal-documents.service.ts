@@ -1,8 +1,8 @@
 import { isMockMode } from "../../../config/env";
 import { ApiError, apiBlobRequest, apiRequest } from "../../../services/api/client";
-import { FiscalContractError, adaptFiscalActionResult, adaptFiscalDocumentDetail, adaptFiscalDocumentsPage, adaptFiscalProcessSummaries, adaptIssuedDocument, adaptNfseEligibility, type FiscalProcessSummary } from "./fiscal-documents.adapter";
+import { FiscalContractError, adaptFiscalActionResult, adaptFiscalDaily, adaptFiscalDocumentDetail, adaptFiscalDocumentsPage, adaptFiscalProcessSummaries, adaptFiscalReport, adaptIssuedDocument, adaptNfseEligibility, type FiscalProcessSummary } from "./fiscal-documents.adapter";
 import { isFiscalServicePending } from "./fiscal-documents.labels";
-import type { FiscalActionResult, FiscalApiContext, FiscalDocumentDetail, FiscalDocumentsPage, FiscalDocumentsQuery, FiscalDocumentStatus, FiscalRecipientRole, NfseAttempt, NfseEligibility } from "./fiscal-documents.types";
+import type { FiscalActionResult, FiscalApiContext, FiscalDaily, FiscalDocumentDetail, FiscalDocumentsPage, FiscalDocumentsQuery, FiscalDocumentStatus, FiscalRecipientRole, FiscalReport, NfseAttempt, NfseEligibility } from "./fiscal-documents.types";
 
 // B-NFSE-TELA (F2) — cada função é a rota REAL de `src/modules/fiscal/fiscal.routes.ts`. Todo filtro vai ao servidor; o
 // front não filtra nem soma dinheiro. Erros propagam o `ApiError` (a tela precisa do `status`/`reason` para falar).
@@ -12,20 +12,49 @@ import type { FiscalActionResult, FiscalApiContext, FiscalDocumentDetail, Fiscal
 export const FISCAL_PAGE_MAX = 100;
 
 export function fiscalDocumentsPath(query: FiscalDocumentsQuery): string {
+  const params = filterParams(query);
+  const paged = new URLSearchParams({ page: String(Math.max(1, query.page)), pageSize: String(Math.min(Math.max(1, query.pageSize), FISCAL_PAGE_MAX)) });
+  return `/fiscal/documents?${[paged, params].filter((part) => part.size > 0).join("&")}`;
+}
+
+/** Os filtros da lista, iguais na página, no relatório e nas emissões por dia. */
+function filterParams(query: FiscalDocumentsFilterQuery): URLSearchParams {
   const params = new URLSearchParams();
-  params.set("page", String(Math.max(1, query.page)));
-  params.set("pageSize", String(Math.min(Math.max(1, query.pageSize), FISCAL_PAGE_MAX)));
   if (query.status) params.set("status", query.status);
   if (query.yardId) params.set("yardId", query.yardId);
   if (query.processId) params.set("processId", query.processId);
   if (query.archived === true) params.set("archived", "true");
-  return `/fiscal/documents?${params}`;
+  if (query.q) params.set("q", query.q);
+  if (query.issuedFrom && query.issuedTo) {
+    params.set("issued_from", query.issuedFrom);
+    params.set("issued_to", query.issuedTo);
+  }
+  if (query.sort) params.set("sort", query.sort);
+  return params;
+}
+
+export type FiscalDocumentsFilterQuery = Omit<FiscalDocumentsQuery, "page" | "pageSize">;
+
+const EMPTY_REPORT_TOTAL = { totalItems: 0, totalAmountCents: 0 };
+
+/** O conjunto filtrado inteiro (o servidor recusa acima de 100 notas; nunca corta calado). */
+export async function getFiscalReport(context: FiscalApiContext, query: FiscalDocumentsFilterQuery): Promise<FiscalReport> {
+  if (isMockMode()) return { generatedAt: new Date().toISOString(), items: [], ...EMPTY_REPORT_TOTAL };
+  return adaptFiscalReport(await apiRequest<unknown>(`/fiscal/documents/report?${filterParams(query)}`, context));
+}
+
+/** As notas do filtro por dia de emissão; sem período, os últimos 30 dias. */
+export async function getFiscalDaily(context: FiscalApiContext, query: FiscalDocumentsFilterQuery): Promise<FiscalDaily> {
+  if (isMockMode()) return { from: "", to: "", days: [], ...EMPTY_REPORT_TOTAL, previous: { from: "", to: "", ...EMPTY_REPORT_TOTAL } };
+  return adaptFiscalDaily(await apiRequest<unknown>(`/fiscal/documents/daily-summary?${filterParams(query)}`, context));
 }
 
 const EMPTY_PAGE: FiscalDocumentsPage = {
   items: [],
   summary: { total: 0, byStatus: { DRAFT: 0, PROCESSING: 0, UNKNOWN: 0, CONFIRMED: 0, REJECTED: 0, CANCELLING: 0, CANCELLED: 0 }, stuck: 0, totalAmount: "0.00" },
+  filteredSummary: null,
   pagination: { page: 1, pageSize: 0, totalItems: 0, totalPages: 1 },
+  totalAmountCents: 0,
 };
 
 const documentPath = (documentId: string) => `/fiscal/documents/${encodeURIComponent(documentId)}`;
@@ -103,7 +132,15 @@ export async function issueNfse(
  * arquivo vazio nunca vira "nota". O tipo é fixado aqui, para a aba nunca interpretar os bytes como outra coisa.
  */
 export async function fetchNfsePdf(context: FiscalApiContext, target: { readonly processId: string; readonly chargeId: string }): Promise<Blob> {
-  const file = await apiBlobRequest(`/impound-processes/${encodeURIComponent(target.processId)}/charges/${encodeURIComponent(target.chargeId)}/nfse/pdf`, context);
+  return checkedPdf(await apiBlobRequest(`/impound-processes/${encodeURIComponent(target.processId)}/charges/${encodeURIComponent(target.chargeId)}/nfse/pdf`, context));
+}
+
+/** O arquivo oficial DESTA nota (`GET /fiscal/documents/:id/print`): só emitida ou cancelada tem um. */
+export async function fetchFiscalDocumentPdf(context: FiscalApiContext, documentId: string): Promise<Blob> {
+  return checkedPdf(await apiBlobRequest(`/fiscal/documents/${encodeURIComponent(documentId)}/print`, context));
+}
+
+function checkedPdf(file: Awaited<ReturnType<typeof apiBlobRequest>>): Blob {
   if (file.contentType?.split(";")[0]!.trim().toLowerCase() !== "application/pdf" || file.blob.size === 0) throw new FiscalContractError("arquivo da nota inválido");
   return new Blob([file.blob], { type: "application/pdf" });
 }

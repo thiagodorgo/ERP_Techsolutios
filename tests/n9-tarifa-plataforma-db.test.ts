@@ -16,6 +16,11 @@ import type { TrustedImpoundPayment } from "../src/modules/impound-payments/impo
 import type { OnlinePaymentInput } from "../src/modules/impound-payments/impound-payment.online-apply.js";
 import { withRoleCatalogLock } from "./helpers/auth-identity-fixture.js";
 import { composePatioSettlement } from "../src/modules/subscription-billing/outbox/channel.runtime.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
+import { PrismaPayoutObligationRepository } from "../src/modules/payouts/payout-obligation-prisma.repository.js";
+import { persistPayoutObligationReceipt } from "../src/modules/payouts/payout-settlement.service.js";
+import type { LegacyObligationConfirmationPort } from "../src/modules/payouts/payout-legacy-confirmation.port.js";
+import type { PayoutObligationPaymentConfirmation } from "../src/modules/payouts/payout-obligation.types.js";
 const paidAt = new Date("2027-02-13T15:00:00Z");
 const receivedAt = new Date("2027-03-14T15:00:00Z");
 const registeredAt = new Date("2027-04-15T15:00:00Z");
@@ -35,9 +40,10 @@ async function fixture(captureAt = paidAt) {
     const [branch] = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO branches (tenant_id, name, code) VALUES (${tenantId}::uuid, 'Filial', 'F1') RETURNING id
     `;
+    const fixtureBranchId = await insertFilialSql(tx, tenantId);
     const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO yards (tenant_id, name, address, financial_account_id)
-      VALUES (${tenantId}::uuid, 'Pátio', 'Rua', ${account.id}::uuid) RETURNING id
+      INSERT INTO yards (tenant_id, name, address, financial_account_id, branch_id)
+      VALUES (${tenantId}::uuid, 'Pátio', 'Rua', ${account.id}::uuid, ${fixtureBranchId}::uuid) RETURNING id
     `;
     const [profile] = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO jurisdiction_profiles (tenant_id, name, scope, daily_model, daily_cap)
@@ -163,6 +169,73 @@ for (const fee of [undefined, 130, 70, 100, 0]) {
     await w.port.reprojectTrustedImpoundPayment!(notice);
     assert.deepEqual(await w.report(), [line]);
     assert.deepEqual(await w.offer(act.id), offer);
+  });
+}
+
+for (const legacyFirst of [false, true]) {
+  const firstChannel = legacyFirst ? "LEGACY" : "NEW";
+  test(`A-10-db · baixa Stripe real e recibo M05, primeiro no M05: ${firstChannel}`, async () => {
+    const w = await scenario();
+    const notice = w.notice(10_350, 100);
+    assert.equal(await w.port.reconcileTrustedImpoundPayment(notice), "applied");
+    const [act] = (await w.rows()).acts;
+    assert.ok(act);
+    const offer = await w.offer(act.id, [w.yard.id]);
+    assert.ok(offer);
+
+    // O mapa do título e o extrato chegam pela fronteira do M03-11. A chave do ato Stripe
+    // deve ser recusada pelo M05 mesmo quando a baixa que a originou é válida.
+    const obligationKey = `${w.tenantId}:acervo-fixture:titulo-1`;
+    const scope = { tenantId: offer.tenantId, yardId: offer.yardId, obligationKey };
+    const expectedCents = offer.parts.filter(part => part.kind !== "PLATFORM_MARGIN")
+      .reduce((sum, part) => sum + part.amountCents, 0);
+    assert.equal(expectedCents, 10_000);
+    const legacy = { ...scope, channel: "LEGACY", paymentRef: "old-fixture", expectedCents } as const;
+    const modern = {
+      ...scope, channel: "NEW", paymentRef: offer.providerChargeId, expectedCents,
+      state: "PAID", currency: offer.currency, accumulatedCents: notice.paidCents!,
+      confirmedAt: notice.providerPaidAt!.toISOString(), evidenceRef: offer.settlementId, recipientCredits: [],
+    } as const;
+    const legacyConfirmation: LegacyObligationConfirmationPort = {
+      async findBySource(source) {
+        assert.deepEqual(source, { ...scope, paymentRef: legacy.paymentRef });
+        return { ...source, state: "PAID", currency: "BRL", accumulatedCents: expectedCents,
+          confirmedAt: receivedAt.toISOString(), evidenceRef: "extrato-fixture", recipientCredits: [] };
+      },
+    };
+    const confirm = (payment: PayoutObligationPaymentConfirmation) =>
+      withTenantRls(db, w.tenantId, tx => persistPayoutObligationReceipt({ payment }, {
+        receipts: new PrismaPayoutObligationRepository(tx, act.process_id), legacyConfirmation,
+      }));
+    const receipts = () => withTenantRls(db, w.tenantId, tx => tx.payoutObligationReceipt.findMany({
+      where: { tenant_id: w.tenantId, process_id: act.process_id }, include: { refund_case: true }, orderBy: { kind: "asc" },
+    }));
+
+    assert.deepEqual(await confirm({ ...modern, obligationKey: offer.obligationKey }), {
+      status: "REVIEW", reason: "INVALID_OBLIGATION_KEY",
+    });
+    assert.deepEqual(await receipts(), []);
+
+    const [first, second] = legacyFirst ? [legacy, modern] : [modern, legacy];
+    const primary = await confirm(first);
+    const duplicate = await confirm(second);
+    assert.equal(primary.status, "NEW_RECEIPT");
+    assert.equal(duplicate.status, "NEW_RECEIPT");
+    assert.equal(primary.receipt.kind, "PRIMARY");
+    assert.equal(primary.payout, legacyFirst ? "LEGACY_RECONCILIATION" : "HELD");
+    assert.equal(duplicate.receipt.kind, "DUPLICATE_HELD");
+    assert.equal(duplicate.payout, "NO_NEW_PAYOUT");
+
+    const rows = await receipts();
+    assert.deepEqual(rows.map(row => [row.channel, row.payment_ref, row.kind, row.payout, row.obligation_key, row.refund_case?.status]), [
+      [second.channel, second.paymentRef, "DUPLICATE_HELD", "NO_NEW_PAYOUT", obligationKey, "OPEN"],
+      [first.channel, first.paymentRef, "PRIMARY", primary.payout, obligationKey, undefined],
+    ]);
+    assert.equal(await w.port.reconcileTrustedImpoundPayment(notice), "applied");
+    assert.deepEqual((await w.rows()).acts.map(row => row.id), [act.id]);
+    assert.deepEqual(await confirm(first), { status: "REPLAY", receipt: primary.receipt });
+    assert.deepEqual(await confirm(second), { status: "REPLAY", receipt: duplicate.receipt });
+    assert.deepEqual(await receipts(), rows);
   });
 }
 

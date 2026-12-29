@@ -22,6 +22,7 @@ import { useEntryComposition } from "../../charges/useEntryComposition";
 import { LiberacaoPanel } from "../../release/components/LiberacaoPanel";
 import { ExitDocumentsPanel } from "../components/ExitDocumentsPanel";
 import { ManualNotesPanel } from "../../../finance/fiscal-documents/components/ManualNotesPanel";
+import { canListFiscalDocuments } from "../../../finance/fiscal-documents/fiscal-documents.labels";
 import { NfseProcessPanel, NfseReleaseTrigger } from "../../../finance/fiscal-documents/components/NfseProcessPanel";
 import { LiquidacaoPanel } from "../../settlement/components/LiquidacaoPanel";
 import { NotificationsDossierSection } from "../../notifications/components/NotificationDispatchPanel";
@@ -69,7 +70,7 @@ import { useYardTransferReach } from "../useYardTransfers";
 // o CONTÊINER: as leituras, os painéis com ação própria (vistoria, ofícios, notificações, débitos, liberação, leilão) e
 // os modais ficam aqui; as vistas A/B/C só arrumam as seções. Os estados §7 (carregando, acesso não permitido, erro com
 // "tentar de novo", não encontrado e desatualizado) são do contêiner, iguais nas três.
-const backLinkStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 6, color: "#2563EB", fontSize: 13, fontWeight: 700, marginBottom: 14, textDecoration: "none" };
+const backLinkStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 6, color: "var(--tela-info)", fontSize: 13, fontWeight: 700, marginBottom: 14, textDecoration: "none" };
 
 const RECEIPT_ANCHOR = "receber-veiculo";
 
@@ -331,7 +332,7 @@ function ProcessoDossiePageContent() {
           ) : null}
           <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} spotUnread={spotUnread} vehicleTypeName={vehicleType?.name ?? null} canOpenServiceOrder={canOpenServiceOrder} />
           <ProcessFinancialInstitutionCard process={process} context={context} onChanged={() => void reload()} />
-          <ProcessPeopleCard processId={process.id} context={context} canUpdate={canUpdate} onChanged={() => void reload()} appearance={appearance} financialInstitutionName={process.financialInstitutionName} enteredAt={process.enteredAt} />
+          <ProcessPeopleCard processId={process.id} context={context} canUpdate={canUpdate} onChanged={() => void reload()} appearance={appearance} financialInstitutionName={process.financialInstitutionName} enteredAt={process.enteredAt} vehiclePlate={process.vehiclePlate} />
         </>
       ),
       integrity: (
@@ -355,6 +356,7 @@ function ProcessoDossiePageContent() {
             reading={inspectionReading}
             canInspect={canInspect}
             canTransition={canTransition}
+            canRegisterPending={process.canRegisterReceptionPending === true}
             onOpen={(target) => setReception({ target, processId: process.id, status: process.status, label: getVehicleLabel(process), detail: [process.vehicleBrand, process.vehicleModel, process.vehicleColor, yardName].filter(Boolean).join(" · ") })}
           />
           {/* Leitura recusada ou sem rede não é "não há vistoria": o motivo aparece no lugar das duas seções de leitura. */}
@@ -433,7 +435,7 @@ function ProcessoDossiePageContent() {
           <GuiaDebitos
             conferenceVehicle={{ label: process.vehiclePlate ?? "Veículo sem placa", enteredAt: process.enteredAt ?? null }}
             fiscalAction={
-              can("fiscal_documents:read") && !notFound && process.id === processId ? (
+              canListFiscalDocuments({ has: can }) && !notFound && process.id === processId ? (
                 <Link
                   to={`/finance/documentos-fiscais?processId=${encodeURIComponent(process.id)}`}
                   className="ui-button ui-button--secondary ui-button--sm"
@@ -491,7 +493,7 @@ function ProcessoDossiePageContent() {
               `nfse-3opcoes.reference.html`); o painel segue a aparência da ficha. */}
           <NfseProcessPanel processId={process.id} yardId={process.yardId} released={process.status === "RELEASED"} lines={statement?.lines ?? null} appearance={appearance} />
           <ManualNotesPanel key={process.id} processId={process.id} />
-          <ExitDocumentsPanel processId={process.id} context={context} />
+          <ExitDocumentsPanel processId={process.id} processStatus={process.status} context={context} />
         </>
       ),
       // Ω5P PR-15a/15b — Leilão administrativo (FSM de leilão, gate I8, sigilo art. 28) e a liquidação em cascata §6º

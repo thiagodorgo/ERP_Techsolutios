@@ -1,7 +1,9 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 
+import { env } from "../../config/env.js";
 import { purchaseQuoteShareIpHash } from "../auth/services/anonymous-login.service.js";
 import { InMemoryTokenBucketStore, TokenBucket } from "../portal-shared/token-bucket.js";
+import { webhookClientIp } from "../subscription-billing/webhooks/subscription-billing.webhook.routes.js";
 
 import {
   createPersistentRbacContextMiddleware,
@@ -105,12 +107,15 @@ const SHARE_NOT_FOUND = { error: { code: "PURCHASE_QUOTE_SHARE_NOT_FOUND", reaso
 
 // Montado ANTES do logger, autenticadores e gate de módulos: o token no path nunca chega a eles.
 // Também captura erros locais (inclusive URI malformada), sem repassar o path ou erro ao logger global.
-export function createPublicPurchaseQuoteShareRouter(resolveService: PurchaseQuoteServiceResolver = createDefaultPurchaseQuoteService): Router {
+export function createPublicPurchaseQuoteShareRouter(
+  resolveService: PurchaseQuoteServiceResolver = createDefaultPurchaseQuoteService,
+  trustedProxyHops = env.BILLING_WEBHOOK_TRUSTED_PROXY_HOPS,
+): Router {
   const router = Router();
   const bucket = new TokenBucket(new InMemoryTokenBucketStore(), { capacity: 30, refillTokens: 30, refillIntervalMs: 5 * 60 * 1000 });
   router.use((request, response, next) => {
     response.set({ "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
-    const ip = request.socket.remoteAddress ?? "unknown";
+    const ip = webhookClientIp(request, trustedProxyHops);
     const remoteHash = purchaseQuoteShareIpHash(ip);
     response.locals.shareRemoteHash = remoteHash;
     const now = Date.now();
@@ -128,7 +133,8 @@ export function createPublicPurchaseQuoteShareRouter(resolveService: PurchaseQuo
       const token = readRouteParam(request.params.token);
       const snapshot = await (await resolveService()).consumeShare(token, response.locals.shareRemoteHash as string);
       if (!snapshot) { response.status(404).json(SHARE_NOT_FOUND); return; }
-      response.status(200).json({ data: snapshot });
+      // A abertura já foi consumida. Express send/json pode trocar o 200 por 304 e suprimir o corpo.
+      response.status(200).type("json").end(JSON.stringify({ data: snapshot }));
     } catch {
       response.status(500).json({ error: { code: "INTERNAL_SERVER_ERROR", reason: "unknown_error", message: "Unexpected error." } });
     }

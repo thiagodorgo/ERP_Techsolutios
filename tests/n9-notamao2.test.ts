@@ -101,9 +101,35 @@ async function withApi(run: (call: Call, data: ReturnType<typeof fixture>) => Pr
   }
 }
 
-async function assertList(call: Call, expected: unknown[], target = path) {
-  assert.deepEqual(await call("GET", target), { status: 200, body: { data: expected } });
+async function assertList(call: Call, expected: Record<string, unknown>[], target = path) {
+  const documents = expected.map((document) => ({ ...document, justification: payload.justification }));
+  assert.deepEqual(await call("GET", target), { status: 200, body: { data: documents } });
 }
+
+test("P-NOTA-A-MAO-DETALHE · leitura autorizada recebe a justificativa persistida inclusive após anular", async () => {
+  await withApi(async (call) => {
+    const justification = "Conferida com o documento recebido";
+    const created = await call("POST", path, {
+      ...payload, justification: "  " + justification + "  ", notes: "Observação privada",
+    }, [issue, screen]);
+    assert.equal(created.status, 201);
+    assert.equal(created.body.data.justification, undefined);
+    const denied = await call("GET", path, undefined, [issue, screen]);
+    assert.equal(denied.status, 403);
+    const initial = await call("GET", path, undefined, [read]);
+    assert.equal(initial.status, 200);
+
+    const target = path + "/" + created.body.data.id + "/void";
+    assert.equal((await call("POST", target, voidBody, [issue, screen])).status, 200);
+    const final = await call("GET", path, undefined, [read]);
+    assert.equal(final.status, 200);
+    const { replayed, ...document } = created.body.data;
+    assert.equal(replayed, false);
+    assert.deepEqual(initial.body.data, [{ ...document, justification }]);
+    assert.deepEqual(final.body.data, [{ ...initial.body.data[0], status: "VOIDED", voidedAt: final.body.data[0].voidedAt }]);
+    assert.ok(final.body.data[0].voidedAt);
+  });
+});
 
 test("A1 NM1: justificativa vazia recebe 422 e a lista permanece vazia", async () => {
   await withApi(async (call, { trail }) => {

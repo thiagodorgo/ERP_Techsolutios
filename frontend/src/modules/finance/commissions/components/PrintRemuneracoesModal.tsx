@@ -28,7 +28,7 @@ const PRINT_CSS = `
 }
 `;
 
-const introStyle: CSSProperties = { fontSize: 13, color: "#475569", marginBottom: 14 };
+const introStyle: CSSProperties = { fontSize: 13, color: "var(--tela-texto-2)", marginBottom: 14 };
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 18 };
 const cellStyle: CSSProperties = { fontSize: 11, padding: "2px 8px 2px 0", textAlign: "left", verticalAlign: "top" };
 const rightCellStyle: CSSProperties = { ...cellStyle, textAlign: "right", fontVariantNumeric: "tabular-nums" };

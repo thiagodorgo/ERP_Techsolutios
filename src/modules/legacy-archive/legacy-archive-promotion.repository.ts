@@ -161,7 +161,7 @@ export class PrismaLegacyArchivePromotionRepository implements LegacyArchiveProm
   findTargetYardTimezone(tenantId: string, yardId: string, profileId: string): Promise<string | null> {
     return withTenantRls(this.client, tenantId, async (tx) => {
       const yard = await tx.yard.findFirst({
-        where: { tenant_id: tenantId, id: yardId, branch_id: { not: null } },
+        where: { tenant_id: tenantId, id: yardId },
         select: { timezone: true },
       });
       if (!yard) return null;

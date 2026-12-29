@@ -13,6 +13,9 @@ final kIsRemoteAuth = isRemoteAuthMode(kEnvMode, kAuthMode);
 const kEnvMode = String.fromEnvironment('ERP_ENV', defaultValue: 'production');
 const kIsDevMode = kEnvMode == 'dev';
 
+// Origem do console que imprime as etiquetas de veículo.
+const kErpWebOrigin = String.fromEnvironment('ERP_WEB_ORIGIN');
+
 // Versão do app usada no `appVersion` da telemetria (Ω4C PR-13,
 // D-Ω4C-TELE-FLUTTER-NODEPS). Zero-dep: NÃO usa `package_info_plus`; precisa ser
 // mantida em sincronia MANUAL com o `version:` do pubspec (hoje 1.0.0+1).

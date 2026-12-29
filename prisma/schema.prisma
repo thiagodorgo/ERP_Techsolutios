@@ -7,12 +7,14 @@ datasource db {
 }
 
 model Tenant {
+  fiscal_cte_sequences FiscalSequence[]
   payout_obligation_receipts PayoutObligationReceipt[]
   reception_document_confirmations ReceptionDocumentConfirmation[]
   financial_title_classification_actions FinancialTitleClassificationAction[]
   legacy_inspection_confirmations LegacyInspectionConfirmation[]
   provider_connections ProviderConnection[]
   yard_provider_assignments YardProviderAssignment[]
+  provider_change_requests ProviderChangeRequest[]
   auction_same_person_exceptions AuctionSamePersonException[]
   id                                        String                                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   legal_party_id                            String?                               @db.Uuid
@@ -503,6 +505,10 @@ model GeographicCode {
 }
 
 model User {
+  fiscal_cte_sequences FiscalSequence[]
+  fiscal_cte_documents FiscalCteDocument[]
+  fiscal_cte_cancel_actions FiscalCteCancelAction[]
+  additional_service_requests AdditionalServiceRequest[]
   reception_document_confirmations ReceptionDocumentConfirmation[]
   legacy_inspection_confirmations LegacyInspectionConfirmation[]
   auction_same_person_exceptions AuctionSamePersonException[]
@@ -583,6 +589,8 @@ model User {
   late_entry_grants_approved       ImpoundLateEntryGrant[] @relation("ImpoundLateEntryApprover")
   impound_process_documents_issued ImpoundProcessDocument[] @relation("ImpoundProcessDocumentIssuer")
   role_assignments                 UserRoleAssignment[]
+  provider_changes_proposed        ProviderChangeRequest[]    @relation("ProviderChangeProposer")
+  provider_changes_decided         ProviderChangeRequest[]    @relation("ProviderChangeDecider")
   permission_grants                UserPermissionGrant[]      @relation("UserPermissionGrantSubject")
   permission_grants_created        UserPermissionGrant[]      @relation("UserPermissionGrantCreatedBy")
   permission_grants_updated        UserPermissionGrant[]      @relation("UserPermissionGrantUpdatedBy")
@@ -3744,6 +3752,7 @@ model TenantSetting {
 // B-LEG-M07-01 — classificação fiscal versionada de serviço. Linhas importadas nascem DRAFT;
 // nenhuma classificação antiga fica operacional sem aprovação fiscal explícita.
 model FiscalServiceClassification {
+  fiscal_cte_items FiscalCteItem[]
   fiscal_charge_service_links FiscalChargeServiceLink[]
   id                     String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id              String    @db.Uuid
@@ -3879,6 +3888,7 @@ model TenantFiscalSetting {
 
 // B-LEG-M07-03 Y3 — cadastro estadual versionado; nesta fase toda versão é DRAFT.
 model FiscalCteProfile {
+  fiscal_cte_documents FiscalCteDocument[]
   id                String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id         String              @db.Uuid
   issuer_setting_id String              @db.Uuid
@@ -3897,6 +3907,128 @@ model FiscalCteProfile {
 
   @@unique([tenant_id, version], map: "fiscal_cte_profiles_tenant_version_key")
   @@map("fiscal_cte_profiles")
+}
+
+
+model FiscalSequence {
+  tenant_id             String   @db.Uuid
+  issuer_document       String
+  document_type         String   @default("CTE")
+  model                 Int      @default(57)
+  series                String
+  environment           String
+  next_number           Int
+  confirmed_last_number Int
+  confirmed_by          String   @db.Uuid
+  initialized_at        DateTime @default(now()) @db.Timestamptz(6)
+  tenant                Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  confirmer             User     @relation(fields: [tenant_id, confirmed_by], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "fiscal_sequences_actor_fkey")
+  documents             FiscalCteDocument[]
+
+  @@id([tenant_id, issuer_document, document_type, model, series, environment])
+  @@map("fiscal_sequences")
+}
+
+model FiscalCteDocument {
+  id                   String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id            String   @db.Uuid
+  process_id           String   @db.Uuid
+  yard_id              String   @db.Uuid
+  profile_version      Int
+  confirmation_version Int
+  issuer_document      String
+  document_type        String   @default("CTE")
+  model                Int      @default(57)
+  series               String
+  environment          String
+  number               Int
+  status               String   @default("DRAFT")
+  total_amount         Decimal  @db.Decimal(12, 2)
+  currency             String   @default("BRL")
+  recipient_role       String
+  recipient_snapshot   Json
+  service_snapshot     Json
+  actor_id             String   @db.Uuid
+  client_action_id     String
+  payload_digest       String
+  dispatch_state       String   @default("PENDING")
+  dispatch_generation  Int      @default(0)
+  dispatch_lease_until DateTime? @db.Timestamptz(6)
+  external_id          String?
+  access_key           String?
+  failure_code         String?
+  confirmed_at         DateTime? @db.Timestamptz(6)
+  cancelled_at         DateTime? @db.Timestamptz(6)
+  cancel_reason        String?
+  cancel_action_id     String?  @db.Uuid
+  created_at           DateTime @default(now()) @db.Timestamptz(6)
+  updated_at           DateTime @default(now()) @db.Timestamptz(6)
+  process              ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "fiscal_cte_documents_process_fkey")
+  yard                 Yard @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "fiscal_cte_documents_yard_fkey")
+  actor                User @relation(fields: [tenant_id, actor_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "fiscal_cte_documents_actor_fkey")
+  profile              FiscalCteProfile @relation(fields: [tenant_id, profile_version], references: [tenant_id, version], onDelete: Restrict, onUpdate: NoAction, map: "fiscal_cte_documents_profile_fkey")
+  confirmation         FiscalCteTransportConfirmation @relation(fields: [tenant_id, process_id, confirmation_version], references: [tenant_id, process_id, version], onDelete: Restrict, onUpdate: NoAction, map: "fiscal_cte_documents_confirmation_fkey")
+  sequence             FiscalSequence @relation(fields: [tenant_id, issuer_document, document_type, model, series, environment], references: [tenant_id, issuer_document, document_type, model, series, environment], onDelete: Restrict, onUpdate: NoAction, map: "fiscal_cte_documents_sequence_fkey")
+  cancel_action        FiscalCteCancelAction? @relation("CteCompletedCancel", fields: [tenant_id, id, cancel_action_id], references: [tenant_id, document_id, id], onDelete: Restrict, onUpdate: NoAction, map: "fiscal_cte_documents_cancel_action_fkey")
+  cancel_actions       FiscalCteCancelAction[] @relation("CteCancelDocument")
+  items                FiscalCteItem[]
+
+  @@unique([tenant_id, id], map: "fiscal_cte_documents_tenant_id_key")
+  @@unique([tenant_id, actor_id, client_action_id], map: "fiscal_cte_documents_actor_action_key")
+  @@index([tenant_id, dispatch_state, dispatch_lease_until], map: "fiscal_cte_documents_dispatch_idx")
+  @@map("fiscal_cte_documents")
+}
+
+model FiscalCteItem {
+  id                String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id         String  @db.Uuid
+  document_id       String  @db.Uuid
+  charge_id         String  @db.Uuid
+  classification_id String  @db.Uuid
+  amount_snapshot   Decimal @db.Decimal(12, 2)
+  document          FiscalCteDocument @relation(fields: [tenant_id, document_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "fiscal_cte_items_document_fkey")
+  charge            ProcessCharge @relation(fields: [tenant_id, charge_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "fiscal_cte_items_charge_fkey")
+  classification    FiscalServiceClassification @relation(fields: [tenant_id, classification_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "fiscal_cte_items_classification_fkey")
+
+  @@unique([tenant_id, document_id, charge_id], map: "fiscal_cte_items_document_charge_key")
+  @@map("fiscal_cte_items")
+}
+
+model FiscalChargeUse {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id     String    @db.Uuid
+  charge_id     String    @db.Uuid
+  document_type String
+  document_id   String    @db.Uuid
+  created_at    DateTime  @default(now()) @db.Timestamptz(6)
+  released_at   DateTime? @db.Timestamptz(6)
+  charge        ProcessCharge @relation(fields: [tenant_id, charge_id], references: [tenant_id, id], onDelete: Cascade, onUpdate: NoAction, map: "fiscal_charge_uses_charge_fkey")
+
+  @@map("fiscal_charge_uses")
+}
+
+model FiscalCteCancelAction {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id        String   @db.Uuid
+  document_id      String   @db.Uuid
+  actor_id         String   @db.Uuid
+  client_action_id String
+  payload_digest   String
+  reason           String
+  stable_key       String
+  state            String   @default("PENDING")
+  failure_code     String?
+  generation       Int      @default(1)
+  lease_until      DateTime? @db.Timestamptz(6)
+  created_at       DateTime @default(now()) @db.Timestamptz(6)
+  updated_at       DateTime @default(now()) @db.Timestamptz(6)
+  document         FiscalCteDocument @relation("CteCancelDocument", fields: [tenant_id, document_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "fiscal_cte_cancel_actions_document_fkey")
+  actor            User @relation(fields: [tenant_id, actor_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "fiscal_cte_cancel_actions_actor_fkey")
+  selected_by      FiscalCteDocument[] @relation("CteCompletedCancel")
+
+  @@unique([tenant_id, actor_id, client_action_id], map: "fiscal_cte_cancel_actions_actor_action_key")
+  @@unique([tenant_id, document_id, id], map: "fiscal_cte_cancel_actions_document_id_key")
+  @@map("fiscal_cte_cancel_actions")
 }
 
 model FiscalDpsSequence {
@@ -4957,13 +5089,14 @@ model MobileEvidence {
 // `capacity_hint` é advisory — a capacidade REAL é COUNT(spots). Enums validados na APP (sem CHECK de enum
 // no banco). tenant_id 1º em todo índice; RLS ENABLE+FORCE+policy na migração.
 model Yard {
+  fiscal_cte_documents FiscalCteDocument[]
   payout_obligation_receipts PayoutObligationReceipt[]
   provider_assignments YardProviderAssignment[]
   legacy_inspection_confirmations LegacyInspectionConfirmation[]
   fiscal_charge_service_links FiscalChargeServiceLink[]
   id                   String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id            String            @db.Uuid
-  branch_id            String?           @db.Uuid
+  branch_id            String            @db.Uuid
   party_id             String?           @db.Uuid
   yard_group_id        String?           @db.Uuid
   name                 String
@@ -5006,7 +5139,7 @@ model Yard {
   created_at           DateTime          @default(now()) @db.Timestamptz(6)
   updated_at           DateTime          @default(now()) @updatedAt @db.Timestamptz(6)
   tenant               Tenant            @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
-  branch               Branch?           @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict)
+  branch               Branch            @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict)
   party                Party?            @relation("YardLegalParty", fields: [tenant_id, party_id], references: [tenant_id, id], onDelete: Restrict)
   yard_group           YardGroup?        @relation(fields: [tenant_id, yard_group_id], references: [tenant_id, id], onDelete: Restrict)
   uop_branches         Branch[]          @relation("BranchUopYard")
@@ -5197,10 +5330,28 @@ model PayoutAllocation {
   recipient           PayoutRecipient        @relation(fields: [tenant_id, recipient_id, recipient_kind], references: [tenant_id, id, kind], onDelete: Restrict, onUpdate: Restrict, map: "payout_allocations_tenant_recipient_fkey")
   rule                PayoutRule?            @relation(fields: [tenant_id, rule_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "payout_allocations_tenant_rule_fkey")
   profile             YardPayoutProfile?     @relation(fields: [tenant_id, profile_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "payout_allocations_tenant_profile_fkey")
+  settlement          PayoutSettlement?
 
   @@unique([tenant_id, id], map: "payout_allocations_tenant_id_id_key")
   @@index([tenant_id, charge_id], map: "payout_allocations_tenant_charge_idx")
   @@map("payout_allocations")
+}
+
+model PayoutSettlement {
+  id              String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id       String                  @db.Uuid
+  allocation_id   String                  @db.Uuid
+  receipt_id      String                  @db.Uuid
+  credit_ref      String
+  credited_amount Decimal                 @db.Decimal(12, 2)
+  credited_at     DateTime                @db.Timestamptz(6)
+  created_at      DateTime                @default(now()) @db.Timestamptz(6)
+  allocation      PayoutAllocation        @relation(fields: [tenant_id, allocation_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "payout_settlement_allocation_fk")
+  receipt         PayoutObligationReceipt @relation(fields: [tenant_id, receipt_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "payout_settlement_receipt_fk")
+
+  @@unique([tenant_id, allocation_id], map: "payout_settlement_part_unique")
+  @@unique([tenant_id, credit_ref], map: "payout_settlement_credit_unique")
+  @@map("payout_settlements")
 }
 
 model PayoutHold {
@@ -5381,6 +5532,7 @@ model PlatformPayoutShareRate {
 }
 
 model PayoutObligationReceipt {
+  settlements PayoutSettlement[]
   id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id         String   @db.Uuid
   yard_id           String   @db.Uuid
@@ -5886,7 +6038,9 @@ model ProcessPartyRole {
   document_prints ProcessDocumentPrint[]
   auction_pickup_winner_authorizations    AuctionPickupAuthorization[] @relation("AuctionPickupWinnerRole")
   auction_pickup_collector_authorizations AuctionPickupAuthorization[] @relation("AuctionPickupCollectorRole")
+  public_payment_intents ImpoundPaymentIntent[]
 
+  @@unique([tenant_id, process_id, id], map: "process_party_roles_tenant_process_id_key")
   @@unique([tenant_id, id])
   @@index([tenant_id, process_id, role])
   @@index([tenant_id, party_id])
@@ -6051,6 +6205,7 @@ model ExternalLookupCall {
 }
 
 model FiscalCteTransportConfirmation {
+  fiscal_cte_documents FiscalCteDocument[]
   id                   String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id            String   @db.Uuid
   process_id           String   @db.Uuid
@@ -6070,6 +6225,7 @@ model FiscalCteTransportConfirmation {
 }
 
 model ImpoundProcess {
+  fiscal_cte_documents FiscalCteDocument[]
   payout_obligation_receipts PayoutObligationReceipt[]
   fiscal_cte_transport_confirmations FiscalCteTransportConfirmation[]
   reception_document_confirmation ReceptionDocumentConfirmation?
@@ -6813,7 +6969,8 @@ model AuthorityCredential {
   tenant             Tenant                     @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   authority_unit     AuthorityUnit?             @relation(fields: [tenant_id, authority_unit_id], references: [tenant_id, id], onDelete: Restrict)
   access_links       AuthorityCredentialAccessLink[]
-  removal_requests   AuthorityRemovalRequest[]
+  removal_requests   AuthorityRemovalRequest[]  @relation("AuthorityRemovalRequester")
+  arrival_confirmations AuthorityRemovalRequest[] @relation("AuthorityRemovalArrivalConfirmer")
   release_approvals  ImpoundRelease[]           @relation("ReleaseAuthorityApprover") // Ω5P PR-19 — proveniência do ATO (authority_credential_id)
   release_decisions  ReleaseAuthorityDecision[] // Ω5P PR-19 — decisões APPROVED|REJECTED registradas por esta credencial
   release_reversals  ReleaseAuthorityReversal[]
@@ -6927,11 +7084,14 @@ model AuthorityRemovalRequest {
   received_by   String?             @db.Uuid // B-LEG-M09-04b — ator que recebeu (FK composta users(tenant_id,id))
   yard_id       String?             @db.Uuid // B-LEG-M09-04b — pátio escolhido na abertura (E4-1); NULL = sem pátio
   session_ref   String? // ref OPACA da sessão (HMAC truncado; NUNCA a JWE crua)
+  authority_arrival_confirmed_at DateTime? @db.Timestamptz(6) // B-LEG-M10-02a — chegada confirmada pela autoridade; separada da do motorista
+  authority_arrival_confirmed_by String?   @db.Uuid // credencial que confirmou; par com o instante (CHECK), hora do servidor
   requested_at  DateTime            @default(now()) @db.Timestamptz(6)
   created_at    DateTime            @default(now()) @db.Timestamptz(6)
   updated_at    DateTime            @default(now()) @updatedAt @db.Timestamptz(6)
   tenant        Tenant              @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
-  credential    AuthorityCredential @relation(fields: [tenant_id, credential_id], references: [tenant_id, id], onDelete: Restrict)
+  credential    AuthorityCredential @relation("AuthorityRemovalRequester", fields: [tenant_id, credential_id], references: [tenant_id, id], onDelete: Restrict)
+  arrival_confirmer AuthorityCredential? @relation("AuthorityRemovalArrivalConfirmer", fields: [tenant_id, authority_arrival_confirmed_by], references: [tenant_id, id], onDelete: Restrict, map: "authority_removal_requests_arrival_confirmer_fk")
   work_order    WorkOrder?          @relation(fields: [tenant_id, work_order_id], references: [tenant_id, id], onDelete: Restrict)
   authority_unit AuthorityUnit?     @relation(fields: [tenant_id, authority_unit_id], references: [tenant_id, id], onDelete: Restrict)
   received_by_user User?            @relation("AuthorityRemovalReceivedBy", fields: [tenant_id, received_by], references: [tenant_id, id], onDelete: Restrict)
@@ -7074,6 +7234,8 @@ model IntakeInspectionVersion {
 // Idempotência da diária = índice PARCIAL único (tenant,process,period_seq) WHERE kind='DAILY' (raw-only na
 // migração — D-Ω5P-CHG-02); a REMOVAL tem partial-unique próprio (no máx. 1 encargo-base por processo).
 model ProcessCharge {
+  fiscal_cte_items FiscalCteItem[]
+  fiscal_charge_uses FiscalChargeUse[]
   id                      String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id               String         @db.Uuid
   process_id              String         @db.Uuid
@@ -7169,7 +7331,7 @@ model ImpoundManualSettlement {
   id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id           String   @db.Uuid
   process_id          String   @db.Uuid
-  actor_user_id       String   @db.Uuid // quem recebeu (sem FK nativa, como financial_titles.created_by)
+  actor_user_id       String?  @db.Uuid // quem recebeu (sem FK nativa, como financial_titles.created_by)
   client_action_id    String // 1..120 (CHECK no SQL) — chave do cliente contra duplo clique
   request_fingerprint String // sha-256 (hex) do pedido canônico (CHECK no SQL)
   title_id            String   @db.Uuid // FinancialTitle (FK composta tenant-first RESTRICT)
@@ -7179,7 +7341,8 @@ model ImpoundManualSettlement {
   amount              Decimal  @db.Decimal(12, 2) // > 0 (CHECK no SQL) — valor REALMENTE recebido (BRL)
   paid_at             DateTime @db.Timestamptz(6)
   receipt_snapshot    Json     @db.JsonB // recibo estruturado e versionado (A-07)
-  created_by          String   @db.Uuid
+  created_by          String?  @db.Uuid
+  public_principal_id String?  @db.Uuid
   created_at          DateTime @default(now()) @db.Timestamptz(6)
   updated_at          DateTime @default(now()) @db.Timestamptz(6) // append-only: nunca muda (trigger no SQL)
   origin              String    @default("counter")
@@ -7196,6 +7359,7 @@ model ImpoundManualSettlement {
   reversal            ImpoundSettlementReversal? // B-LEG-M03-08a — estorno da quitação (no máximo um)
 
   payment_intent      ImpoundPaymentIntent? @relation(fields: [tenant_id, payment_intent_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "impound_manual_settlements_payment_intent_fkey")
+  public_author_intent ImpoundPaymentIntent? @relation("PublicSettlementAuthor", fields: [tenant_id, payment_intent_id, process_id, public_principal_id], references: [tenant_id, id, process_id, public_principal_id], onDelete: Restrict, onUpdate: Restrict, map: "impound_manual_settlements_public_author_fkey")
   online_receipt      ImpoundPaymentReceipt? @relation(fields: [tenant_id, receipt_id, payment_intent_id, account_id], references: [tenant_id, id, intent_id, origin_account_id], onDelete: Restrict, onUpdate: Restrict, map: "impound_manual_settlements_online_receipt_fkey")
   online_allocations  ImpoundOnlineSettlementAllocation[]
   online_unlinks      ImpoundOnlineSettlementUnlink[]
@@ -7305,17 +7469,21 @@ model ImpoundPaymentIntent {
   reversed_at                 DateTime?      @db.Timestamptz(6)
   created_by                  String?        @db.Uuid
   updated_by                  String?        @db.Uuid
+  public_principal_id         String?        @db.Uuid
   client_action_id            String? // B-LEG-M03-05a — idempotência (tenant, ator, chave do cliente); UNIQUE parcial raw-only em SQL
   created_at                  DateTime       @default(now()) @db.Timestamptz(6)
   updated_at                  DateTime       @default(now()) @updatedAt @db.Timestamptz(6)
   tenant                      Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   process                     ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+  public_principal            ProcessPartyRole? @relation(fields: [tenant_id, process_id, public_principal_id], references: [tenant_id, process_id, id], onDelete: Restrict, onUpdate: Restrict, map: "impound_payment_intents_public_principal_fkey")
   payment_ledgers             ImpoundPaymentLedger[]
 
   online_payment_receipts ImpoundPaymentReceipt[]
   online_settlement_acts ImpoundManualSettlement[]
+  public_settlement_acts ImpoundManualSettlement[] @relation("PublicSettlementAuthor")
   payout_charges PayoutCharge[]
 
+  @@unique([tenant_id, id, process_id, public_principal_id], map: "impound_payment_intents_public_author_key")
   @@unique([tenant_id, id, process_id], map: "impound_payment_intents_tenant_id_process_key")
   @@unique([tenant_id, id])
   @@index([tenant_id, process_id])
@@ -8529,6 +8697,21 @@ model AdditionalServiceCatalogItem {
   unit_price  Decimal @db.Decimal(12, 2)
 
   @@map("additional_service_catalog_items")
+}
+
+model AdditionalServiceRequest {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id        String   @db.Uuid
+  requested_by     String   @db.Uuid
+  client_action_id String   @db.VarChar(128)
+  code             String
+  label            String
+  unit_price       Decimal  @db.Decimal(12, 2)
+  created_at       DateTime @default(now()) @db.Timestamptz(6)
+  requester        User     @relation(fields: [tenant_id, requested_by], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "additional_service_requests_requester_fkey")
+
+  @@unique([tenant_id, requested_by, client_action_id], name: "additional_service_request_action_key", map: "additional_service_request_action_key")
+  @@map("additional_service_requests")
 }
 
 model SubscriptionPlanVersion {
@@ -9943,6 +10126,7 @@ model ProviderConnection {
   updated_at DateTime @default(now()) @db.Timestamptz(6)
   credentials ProviderConnectionCredential[]
   yard_assignments YardProviderAssignment[]
+  change_requests ProviderChangeRequest[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, id, kind])
@@ -9970,6 +10154,46 @@ model YardProviderAssignment {
   @@map("yard_provider_assignments")
 }
 
+model ProviderChangeRequest {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id String @db.Uuid
+  tenant Tenant @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  operation String
+  kind String
+  environment String
+  connection_id String? @db.Uuid
+  connection ProviderConnection? @relation(fields: [tenant_id, connection_id, kind, environment], references: [tenant_id, id, kind, environment], onDelete: Restrict, onUpdate: NoAction, map: "provider_change_requests_connection_fkey")
+  yard_ids String[] @default([]) @db.Uuid
+  credential_kind String?
+  pending_ciphertext Bytes?
+  pending_iv Bytes?
+  pending_auth_tag Bytes?
+  pending_key_version Int?
+  value_mac Bytes?
+  value_mac_key_version Int?
+  expected_state Json
+  state_hash String
+  request_digest String
+  client_action_id String @db.Uuid
+  reason String
+  proposed_by String @db.Uuid
+  proposer User @relation("ProviderChangeProposer", fields: [tenant_id, proposed_by], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "provider_change_requests_proposer_fkey")
+  proposed_at DateTime @default(now()) @db.Timestamptz(6)
+  expires_at DateTime @db.Timestamptz(6)
+  status String @default("pending")
+  approval_basis String?
+  decided_by String? @db.Uuid
+  decider User? @relation("ProviderChangeDecider", fields: [tenant_id, decided_by], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "provider_change_requests_decider_fkey")
+  decided_at DateTime? @db.Timestamptz(6)
+  decision_reason String?
+  updated_at DateTime @default(now()) @db.Timestamptz(6)
+
+  // Um pendente por alvo: a unicidade parcial é mantida pela migração SQL.
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, proposed_by, client_action_id], map: "provider_change_requests_action_key")
+  @@index([tenant_id, status, expires_at], map: "provider_change_requests_tenant_status_expiry_idx")
+  @@map("provider_change_requests")
+}
 model ProviderConnectionCredential {
   id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id String @db.Uuid

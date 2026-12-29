@@ -1,7 +1,7 @@
-import { formatCompactKm, formatCompactMinutes, type AllocationCandidate } from "../allocation";
+import { formatAllocationRoute, formatCompactKm, formatCompactMinutes, type AllocationCandidate } from "../allocation";
 import { getFieldLocationGroupColor, TECH_STALE_HEX } from "../map/mapMarkers";
 import { getWorkOrderPriorityLabel } from "../../../work-orders/work-orders.adapter";
-import type { OperationsMapWorkOrderPin } from "../operations-map.types";
+import type { OperationsMapWorkOrderPin, OperationsRouteResult } from "../operations-map.types";
 
 /**
  * J-MAPAS-10 (PLANO-MAPA-PIXEL, D5.2) — conteúdo React do POPUP do marker de OS (verbatim do
@@ -20,6 +20,7 @@ export function OperationsOsMarkerPopup({
   phase,
   technicianName,
   candidates,
+  routesByUser,
   canAllocate,
   pendingOperatorUserId,
   onAllocate,
@@ -29,6 +30,7 @@ export function OperationsOsMarkerPopup({
   readonly phase: "rec" | "atd";
   readonly technicianName?: string;
   readonly candidates: readonly AllocationCandidate[];
+  readonly routesByUser?: ReadonlyMap<string, OperationsRouteResult>;
   readonly canAllocate: boolean;
   readonly pendingOperatorUserId?: string | null;
   readonly onAllocate: (candidate: AllocationCandidate) => void;
@@ -49,6 +51,7 @@ export function OperationsOsMarkerPopup({
         </div>
       ) : (
         candidates.map((candidate) => {
+          const route = candidate.location.userId ? routesByUser?.get(candidate.location.userId) : undefined;
           const dotColor = candidate.location.isStale
             ? TECH_STALE_HEX
             : getFieldLocationGroupColor(candidate.location.status);
@@ -57,7 +60,7 @@ export function OperationsOsMarkerPopup({
               <span className="opmap-pp__dot" style={{ background: dotColor }} aria-hidden="true" />
               <span className="opmap-pp__name">{candidate.location.displayName}</span>
               <span className="opmap-pp__eta">
-                {formatCompactKm(candidate.distanceKm)} · {formatCompactMinutes(candidate.distanceKm)}
+                {route ? formatAllocationRoute(candidate.distanceKm, route) : <>{formatCompactKm(candidate.distanceKm)} · {formatCompactMinutes(candidate.distanceKm)}</>}
               </span>
               {canAllocate ? (
                 <button

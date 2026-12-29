@@ -17,7 +17,7 @@ import {
   RECIPIENT_LABEL,
   aboutList,
   canIssueNfse,
-  canReadFiscalDocuments,
+  canListFiscalDocuments,
   formatBrl,
   formatDateTime,
   isFiscalServicePending,
@@ -95,7 +95,7 @@ export function NfseProcessPanel({
 }) {
   const { can } = usePermissions();
   const perms = useMemo(() => ({ has: can }), [can]);
-  const canRead = canReadFiscalDocuments(perms);
+  const canRead = canListFiscalDocuments(perms);
   const canIssue = canIssueNfse(perms);
   const query = useMemo(() => ({ page: 1, pageSize: 100, processId }), [processId]);
   const list = useFiscalDocuments(query, { enabled: canRead });
@@ -130,9 +130,9 @@ export function NfseProcessPanel({
   const scopeNow = useRef(scopeKey);
   scopeNow.current = scopeKey;
   // F19 — o aviso antes de emitir. O gesto "Emitir de novo" tem prévia própria: o servidor o avalia como reemissão.
-  const previews = useNfsePreviews({ context, processId, yardId, chargeIds: issuable.map((row) => row.chargeId), lines, enabled: canIssue && list.data !== null });
+  const previews = useNfsePreviews({ context, processId, yardId, chargeIds: issuable.map((row) => row.chargeId), lines, enabled: canRead && canIssue && list.data !== null });
   const reissueId = dialog?.reissue ? dialog.chargeIds[0]! : (rows.find((row) => row.chargeId === openKey && row.reissuable)?.chargeId ?? null);
-  const reissuePreview = useNfsePreviews({ context, processId, yardId, chargeIds: reissueId ? [reissueId] : [], lines, reissue: true, enabled: canIssue && list.data !== null });
+  const reissuePreview = useNfsePreviews({ context, processId, yardId, chargeIds: reissueId ? [reissueId] : [], lines, reissue: true, enabled: canRead && canIssue && list.data !== null });
   const previewOf = (row: NfseRow) => (row.reissuable ? reissuePreview : previews);
   const pendingOf = (row: NfseRow) => (row.issuable || row.reissuable ? previewOf(row).pendingOf(row.chargeId) : null);
   const refresh = list.refresh;
@@ -529,7 +529,7 @@ export function NfseProcessPanel({
 export function NfseReleaseTrigger({ processId, yardId = null, lines }: { readonly processId: string; readonly yardId?: string | null; readonly lines: readonly NfseChargeLine[] | null }) {
   const { can } = usePermissions();
   const perms = useMemo(() => ({ has: can }), [can]);
-  const canRead = canReadFiscalDocuments(perms);
+  const canRead = canListFiscalDocuments(perms);
   const canIssue = canIssueNfse(perms);
   const query = useMemo(() => ({ page: 1, pageSize: 100, processId }), [processId]);
   const list = useFiscalDocuments(query, { enabled: canRead });

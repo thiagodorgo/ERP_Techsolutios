@@ -105,4 +105,4 @@ test("B-LEG-M01-10 · isolamento: planilha de outro tenant → 404", async () =>
     (error: unknown) => error instanceof YardPriceSheetError && error.statusCode === 404,
   );
 });
-import { criarPatioComFilial } from "./helpers/yard-branch-seed.js";
+import { criarPatioComFilial } from "./helpers/yard-branch-memory-seed.js";

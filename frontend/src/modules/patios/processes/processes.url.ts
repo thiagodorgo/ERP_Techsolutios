@@ -1,6 +1,7 @@
 // Estado da lista de Processos no endereço (mesmo jeito de `NotificacoesPage`: `URLSearchParams` gravado com `replace`),
 // para abrir a ficha e voltar sem perder o que estava filtrado. Valor desconhecido é ignorado. Só entram filtros da
 // lista: a busca é a do servidor (placa, chassi, RENAVAM, documento de remoção, veículo, autoridade), sem dado de pessoa.
+import { NFSE_FILTER_LABELS, NFSE_LIST_FILTERS } from "./nfse-list";
 import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS } from "../../../components/dense-list";
 import type { DenseListSort } from "../../../components/dense-list";
 import { STATUS_OPTIONS } from "./processes.adapter";
@@ -129,6 +130,10 @@ export function focusFromCardKey(key: string | null, today: Date, appearance: st
     return { key, label: renamed ?? PROCESS_INDICATOR_LABELS[indicator], filters: indicatorFilters(indicator, today) };
   }
   const [kind, value = ""] = key.split(":");
+  if (kind === "nfse") {
+    const filter = NFSE_LIST_FILTERS.find((item) => item === value);
+    return filter ? { key, label: NFSE_FILTER_LABELS[filter], filters: { nfseSituation: filter } } : null;
+  }
   if (kind === "band") {
     const band = YARD_AGE_BANDS.find((item) => item.key === value);
     return band ? { key, label: `${band.label} dias no pátio`, filters: ageBandFilters(band, today) } : null;

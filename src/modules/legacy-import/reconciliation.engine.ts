@@ -61,7 +61,11 @@ export function reconcileLegacySnapshot(snapshot: LegacyReconciliationSnapshot):
     parity,
     blockers,
   };
-  return { ...unsigned, integritySha256: sha256(stableStringify(unsigned)) };
+  return { ...unsigned, integritySha256: legacyReconciliationIntegrity(unsigned) };
+}
+
+export function legacyReconciliationIntegrity(unsigned: unknown): string {
+  return sha256(stableStringify(unsigned));
 }
 
 function reconcileCounts(

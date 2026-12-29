@@ -83,9 +83,10 @@ if (!connectionString) {
         return { tenantId, operator, vehicle, device };
       };
       const unit = async (tenantId: string, tag: string, latitude: number) => {
+        const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantId);
         const yard = await one(
-          "INSERT INTO yards (tenant_id, name, address, latitude, longitude) VALUES ($1::uuid, $2, 'Rua', $3, -46.6) RETURNING id::text",
-          tenantId, `Pátio ${tag}`, latitude,
+          "INSERT INTO yards (tenant_id, branch_id, name, address, latitude, longitude) VALUES ($1::uuid, $4::uuid, $2, 'Rua', $3, -46.6) RETURNING id::text",
+          tenantId, `Pátio ${tag}`, latitude, branchId,
         );
         return one(
           "INSERT INTO authority_units (tenant_id, kind, name, default_yard_id) VALUES ($1::uuid, 'ORGAO', $2, $3::uuid) RETURNING id::text",
@@ -104,7 +105,7 @@ if (!connectionString) {
         );
         const request = await one(
           `INSERT INTO authority_removal_requests (tenant_id, credential_id, work_order_id, plate, authority_unit_id, status)
-           VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5::uuid, 'DISPATCHED') RETURNING id::text`,
+           VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5::uuid, 'DISPATCHED') RETURNING photo_target_ref::text AS id`,
           tenantId, credentialId, workOrder, `P${tag}${suffix}`.slice(0, 8), unitId,
         );
         return { workOrder, request };
@@ -140,10 +141,12 @@ if (!connectionString) {
         );
       };
       const serve = async (deploymentTenantId: string) => {
+        const repository = new trackingRepo.PrismaAuthorityRemovalTrackingRepository(role);
         const service = new trackingSvc.AuthorityRemovalTrackingService({
           tenantId: deploymentTenantId,
           sessionSecret: secret,
-          repository: new trackingRepo.PrismaAuthorityRemovalTrackingRepository(role),
+          repository,
+          canShowTracking: (tenantId, at) => repository.canShowTracking(tenantId, at),
         });
         const app = express.default();
         app.use(
@@ -186,7 +189,7 @@ if (!connectionString) {
       await repo(a.tenantId, (r) => r.changeStatus({ tenantId: a.tenantId, dispatchId: dA, status: "completed" }));
       await pause(60);
       // 2. o MESMO guincho e motorista atendem rA2 (credencial cA2, Pátio A2); fix durante esse serviço.
-      await dispatch(a.tenantId, rA2.workOrder, a.operator, a.vehicle, true);
+      const dA2 = await dispatch(a.tenantId, rA2.workOrder, a.operator, a.vehicle, true);
       assert.deepEqual(await fix(a.device, await fixNow(), -23.79, -46.79), { kind: "stored" });
       // 3. rA3 (credencial cA3) tem despacho do mesmo guincho ainda só "assigned".
       await dispatch(a.tenantId, rA3.workOrder, a.operator, a.vehicle, false);
@@ -195,12 +198,66 @@ if (!connectionString) {
       const serverB = await serve(b.tenantId);
       const repository = new trackingRepo.PrismaAuthorityRemovalTrackingRepository(role);
 
+      await t.test("T-J5-06 · só contrato vigente libera o mapa no portal", async () => {
+        const statusOnly = { status: "accepted", terminal: false };
+        assert.deepEqual((await get(serverA, rA2.request, cA2)).data, statusOnly);
+        await admin.tenant.update({
+          where: { id: a.tenantId },
+          data: { modules: ["vehicles", "telemetry"] },
+        });
+        assert.deepEqual((await get(serverA, rA2.request, cA2)).data, statusOnly);
+
+        const basePlan = await admin.subscriptionPlan.findUniqueOrThrow({ where: { code: "starter" } });
+        const trackingPlan = await admin.subscriptionPlan.findUniqueOrThrow({ where: { code: "tracking_basic" } });
+        const validFrom = new Date("2026-01-01T00:00:00Z");
+        const subscription = await admin.tenantSubscription.create({
+          data: { tenant_id: a.tenantId, plan_id: basePlan.id, valid_from: validFrom },
+        });
+        assert.deepEqual((await get(serverA, rA2.request, cA2)).data, statusOnly);
+        await admin.tenantSubscriptionAddon.create({
+          data: {
+            tenant_id: a.tenantId,
+            subscription_id: subscription.id,
+            plan_id: trackingPlan.id,
+            valid_from: validFrom,
+            valid_to: new Date("2026-02-01T00:00:00Z"),
+          },
+        });
+        assert.deepEqual((await get(serverA, rA2.request, cA2)).data, statusOnly);
+        await admin.tenantSubscriptionAddon.create({
+          data: {
+            tenant_id: a.tenantId,
+            subscription_id: subscription.id,
+            plan_id: trackingPlan.id,
+            valid_from: new Date("2026-02-01T00:00:00Z"),
+          },
+        });
+        const accepted = await get(serverA, rA2.request, cA2);
+        assert.equal(accepted.status, 200);
+        assert.equal(accepted.data.status, "accepted");
+        assert.equal(accepted.data.position, null);
+        assert.equal(accepted.data.travel, null);
+        assert.equal(accepted.data.capturedAt, null);
+
+        await repo(a.tenantId, (r) => r.changeStatus({ tenantId: a.tenantId, dispatchId: dA2, status: "on_route" }));
+      });
+
       await t.test("positivo · cA2 acompanha rA2 em andamento com a posição do próprio serviço", async () => {
         const own = await get(serverA, rA2.request, cA2);
         assert.equal(own.status, 200);
+        assert.equal(own.data.status, "on_route");
         assert.equal(own.data.terminal, false);
         assert.deepEqual(own.data.position, { latitude: -23.79, longitude: -46.79 });
         assert.ok(own.data.travel, "distância/tempo seguem para o serviço em andamento");
+      });
+
+      await t.test("T-J5-08 · projeção do técnico usa o último fix do serviço próprio", async () => {
+        const dispatches = new fd.RlsPrismaFieldDispatchRepository(role);
+        const active = await dispatches.readOwnTowTracking(a.tenantId, dA2, a.operator);
+        assert.equal(active?.terminal, false);
+        assert.ok(active?.capturedAt instanceof Date);
+        const complete = await dispatches.readOwnTowTracking(a.tenantId, dA, a.operator);
+        assert.equal(complete?.terminal, true);
       });
 
       await t.test("janela · o registro de rA só enxerga fix até o fim do próprio despacho", async () => {
@@ -244,10 +301,32 @@ if (!connectionString) {
           assert.doesNotMatch(denied.text, /latitude|longitude|-23\.|-46\./);
         }
       });
+
+      await t.test("T-J5-06 · J1-01B após cancelamento o despacho em rota retorna só a situação", async () => {
+        const subscription = await admin.tenantSubscription.findFirstOrThrow({
+          where: { tenant_id: a.tenantId, valid_to: null },
+        });
+        const endedAt = new Date();
+        await admin.$transaction([
+          admin.tenantSubscription.update({
+            where: { id: subscription.id },
+            data: { status: "ended", valid_to: endedAt },
+          }),
+          admin.tenantSubscriptionAddon.updateMany({
+            where: { tenant_id: a.tenantId, subscription_id: subscription.id, valid_to: null },
+            data: { valid_to: endedAt },
+          }),
+        ]);
+        const cancelled = await get(serverA, rA2.request, cA2);
+        assert.equal(cancelled.status, 200);
+        assert.deepEqual(cancelled.data, { status: "on_route", terminal: false });
+      });
     } finally {
       for (const server of servers) server.close();
       if (tenants.length > 0) {
         for (const table of [
+          "tenant_subscription_addons",
+          "tenant_subscriptions",
           "vehicle_telemetry_events",
           "traccar_ingress_receipts",
           "field_operator_locations",
@@ -259,12 +338,14 @@ if (!connectionString) {
           "authority_credentials",
           "authority_units",
           "yards",
+          "branches",
           "vehicles",
           "users",
         ]) {
           await admin.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = ANY($1::uuid[])`, tenants);
         }
         await admin.$executeRawUnsafe("DELETE FROM traccar_quarantine_items WHERE instance_key = $1", instance);
+        await admin.$executeRawUnsafe("DELETE FROM branches WHERE tenant_id = ANY($1::uuid[])", tenants);
         await admin.$executeRawUnsafe("DELETE FROM tenants WHERE id = ANY($1::uuid[])", tenants);
       }
       if (dropRole) await dropRole();

@@ -173,8 +173,9 @@ if (!connectionString) {
         data: { modules: ["patios"] },
       });
       // Pátio sem conta financeira: quem quita chega na regra (422); os demais nem chegam (403).
+      const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(h.admin, org.tenantId);
       const yard = await h.admin.yard.create({
-        data: { tenant_id: org.tenantId, name: "Pátio Balcão", address: "Endereço 1" },
+        data: { tenant_id: org.tenantId, branch_id: branchId, name: "Pátio Balcão", address: "Endereço 1" },
       });
       // Todos com o pátio gravado, menos o administrador: sem alcance gravado ele vale como a empresa inteira.
       if (roleKey !== "tenant_admin") await h.admin.userAccessScope.create({

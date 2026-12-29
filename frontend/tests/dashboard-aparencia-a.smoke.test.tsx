@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { withTokenColors } from "./helpers/cores-dos-tokens";
 import test from "node:test";
 
 import React from "react";
@@ -31,9 +32,9 @@ test("[DA1] estrutura: raiz A, cabeçalho VISÃO GERAL com as ações à direita
     ["OS abertas: 18 — ver detalhes", "Em andamento: 17 — ver detalhes", "Atrasadas: 4 — ver detalhes", "OS hoje: 14 — ver detalhes", "Concluídas: 412 — ver detalhes"],
   );
   assert.ok(cards(html).every((card) => card.pressed === false), "nada pressionado sem escolha");
-  assert.match(html, /style="border-color:#FCA5A5" aria-label="Atrasadas: 4/, "Atrasadas com a borda de risco");
-  assert.match(html, /pat-kpi__tag" style="background:#FEE2E2;color:#B91C1C">agir agora</);
-  assert.match(html, /pat-kpi__tag" style="background:#F1F5F9;color:#475569">em fila</, "OS abertas fica com o selo neutro (o agregado não conta 'sem técnico')");
+  assert.match(withTokenColors(html), /style="border-color:#fca5a5" aria-label="Atrasadas: 4/, "Atrasadas com a borda de risco");
+  assert.match(withTokenColors(html), /pat-kpi__tag" style="background:#fee2e2;color:#b91c1c">agir agora</);
+  assert.match(withTokenColors(html), /pat-kpi__tag" style="background:#f1f5f9;color:#475569">em fila</, "OS abertas fica com o selo neutro (o agregado não conta 'sem técnico')");
   assert.match(html, /CADASTROS/);
   for (const label of ["Clientes: 186", "Viaturas: 23", "Equipes: 7", "Serviços: 34"]) assert.match(html, new RegExp(`aria-pressed="false" aria-label="${label} — ver detalhes"`));
   assert.match(html, />Gerenciar cadastros</);

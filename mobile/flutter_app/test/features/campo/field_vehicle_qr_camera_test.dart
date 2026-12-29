@@ -354,6 +354,10 @@ ThemeData _comRotuloLegivel(ThemeData base) {
   );
 }
 
+const _prefixoQr = 'v1.MTIzNDU2NzgtMTIzNC00MTIzLTgxMjMtMTIzNDU2Nzg5MDEy.';
+const _qrA = '${_prefixoQr}AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+const _qrB = '${_prefixoQr}BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+
 void main() {
   // Nasce dentro do teste: as respostas dele andam no relógio do teste.
   _Mundo? mundo;
@@ -373,8 +377,8 @@ void main() {
     expect(find.text(_aponte), findsOneWidget);
     expect(m().leitor.ligada, isTrue);
 
-    await m().ver(t, 'etiqueta-1');
-    expect(m().transporte.codigos, ['etiqueta-1']);
+    await m().ver(t, _qrA);
+    expect(m().transporte.codigos, [_qrA]);
     expect(find.text(_placa), findsOneWidget);
 
     await t.tap(find.byTooltip('Voltar'));
@@ -427,25 +431,25 @@ void main() {
   ) async {
     await m().montar(t);
     for (var i = 0; i < 5; i++) {
-      m().leitor.ver('a');
+      m().leitor.ver(_qrA);
     }
     await m().assentar(t);
-    expect(m().transporte.codigos, ['a']);
+    expect(m().transporte.codigos, [_qrA]);
     expect(find.text(_placa), findsOneWidget);
     expect(m().leitor.ligada, isFalse, reason: 'ficha aberta');
     expect(find.byKey(_imagem), findsNothing);
 
     // Um código atrasado não troca a ficha aberta.
-    await m().ver(t, 'b');
-    expect(m().transporte.codigos, ['a']);
+    await m().ver(t, _qrB);
+    expect(m().transporte.codigos, [_qrA]);
 
     await t.tap(find.text('Ler outro veículo'));
     await m().assentar(t);
     expect(find.text(_aponte), findsOneWidget);
     expect(m().leitor.ligada, isTrue);
     expect(m().leitor.aberturas, 2);
-    await m().ver(t, 'a');
-    expect(m().transporte.codigos, ['a', 'a']);
+    await m().ver(t, _qrA);
+    expect(m().transporte.codigos, [_qrA, _qrA]);
   });
 
   testWidgets('a câmera sozinha entrega cada código uma vez', (t) async {
@@ -478,9 +482,6 @@ void main() {
 
   testWidgets('código que não é da etiqueta: a mesma recusa', (t) async {
     await m().montar(t);
-    m().transporte.responder = () => _json(404, {
-      'error': {'message': 'motivo interno'},
-    });
     for (final codigo in ['https://exemplo.com', '']) {
       await m().ver(t, codigo);
       expect(find.text(_recusa), findsOneWidget);
@@ -489,7 +490,7 @@ void main() {
       await t.tap(find.text('Ler outro veículo'));
       await m().assentar(t);
     }
-    expect(m().transporte.codigos, ['https://exemplo.com', '']);
+    expect(m().transporte.codigos, isEmpty);
   });
 
   testWidgets('permissão negada: não insiste e leva às configurações', (
@@ -532,7 +533,7 @@ void main() {
     await m().montar(t);
     await m().ciclo(t, _sair);
     expect(m().leitor.ligada, isFalse);
-    await m().ver(t, 'a');
+    await m().ver(t, _qrA);
     expect(m().transporte.codigos, isEmpty);
     await m().ciclo(t, _voltar);
     expect(m().leitor.ligada, isTrue);
@@ -555,7 +556,7 @@ void main() {
     t,
   ) async {
     await m().montar(t);
-    await m().ver(t, 'a');
+    await m().ver(t, _qrA);
     await m().ciclo(t, [..._sair, ..._voltar]);
     expect(m().leitor.ligada, isFalse);
     expect(m().leitor.aberturas, 1);

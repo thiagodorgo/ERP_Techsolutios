@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import "dotenv/config";
 import assert from "node:assert/strict";
 import test, { after, before } from "node:test";
@@ -32,6 +33,7 @@ if (!url) {
     await admin.yard.deleteMany({ where: { tenant_id: { in: [...IDS] } } });
     await admin.jurisdictionProfile.deleteMany({ where: { tenant_id: { in: [...IDS] } } });
     await admin.user.deleteMany({ where: { tenant_id: { in: [...IDS] } } });
+    await admin.branch.deleteMany({ where: { tenant_id: { in: [...IDS] } } });
     await admin.tenant.deleteMany({ where: { id: { in: [...IDS] } } });
   }
 
@@ -47,7 +49,7 @@ if (!url) {
         daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS", release_requirements: [],
       } });
       for (const suffix of index === 0 ? ["P1", "P2"] : ["P1"]) {
-        const yard = await admin.yard.create({ data: { tenant_id: tenantId, name: `Pátio GRV ${letter}-${suffix}`, address: `Rua GRV ${letter}-${suffix}`, address_city: "Cidade", address_state: "SP" } });
+        const yard = await admin.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(admin, tenantId), name: `Pátio GRV ${letter}-${suffix}`, address: `Rua GRV ${letter}-${suffix}`, address_city: "Cidade", address_state: "SP" } });
         const process = await admin.impoundProcess.create({ data: {
           tenant_id: tenantId, profile_id: profile.id, yard_id: yard.id,
           origin_authority: `Autoridade ${letter}`, vehicle_plate: `${letter.toUpperCase()}-${suffix}`,
@@ -156,7 +158,7 @@ if (!url) {
     assert.equal(check.satisfied, true);
     const term = await service.getTerm(actorA(), rows[0]!.processId);
     assert.equal(term.vehicle.plate, "A-P1");
-    assert.equal(term.letterhead.source, "YARD");
+    assert.equal(term.letterhead.source, "BRANCH");
     assert.equal(term.recipient.name, "RECIPIENT_GRV_a_P1");
 
     // Ator B (ORGANIZATION) — mesma intenção, outra organização, sem mudança de contrato.
@@ -167,6 +169,6 @@ if (!url) {
     assert.equal(checkB.code, "DEBTS_SETTLED");
     const termB = await service.getTerm(actorB(), rows[2]!.processId);
     assert.equal(termB.vehicle.plate, "B-P1");
-    assert.equal(termB.letterhead.source, "YARD");
+    assert.equal(termB.letterhead.source, "BRANCH");
   });
 }

@@ -202,7 +202,8 @@ if (!connectionString) {
     }
     filial = (await admin.branch.create({ data: { tenant_id: org, name: `Filial ${tag}`, code: `F${tag}`, kind: "FILIAL" } })).id;
     patioA = (await admin.yard.create({ data: { tenant_id: org, branch_id: filial, name: `Pátio A ${tag}`, address: "Rua Um" } })).id;
-    patioB = (await admin.yard.create({ data: { tenant_id: org, name: `Pátio B ${tag}`, address: "Rua Dois" } })).id;
+    const filialB = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, org);
+    patioB = (await admin.yard.create({ data: { tenant_id: org, branch_id: filialB, name: `Pátio B ${tag}`, address: "Rua Dois" } })).id;
     equipe = (await admin.team.create({ data: { tenant_id: org, name: `Equipe ${tag}` } })).id;
     outraEquipe = (await admin.team.create({ data: { tenant_id: org, name: `Outra equipe ${tag}` } })).id;
 
@@ -437,6 +438,24 @@ if (!connectionString) {
       assert.equal((await chamar(adminA, "DELETE", `/users/${deA}/permission-grants/${liberacaoDeA}`, { reason: "motivo" })).status, 204);
       assert.equal((await chamar(adminA, "POST", `/users/${deA}/permission-grants`, nova)).status, 200);
     });
+  });
+
+  test("M06-02 P8: concessão sem prazo é gravada e revogada pela rota", async () => {
+    const permission = "auction:pickup_authorization_revoke";
+    const person = contas.get("operadorA")!;
+    const path = `/users/${person.userId}/permission-grants`;
+    const created = await chamar(autores.adminA, "POST", path, {
+      permission, effect: "allow", reason: "Correção de retirada", expiresAt: null,
+    });
+    assert.equal(created.status, 200, created.texto);
+    assert.equal(created.corpo.data.permission, permission);
+    assert.equal(created.corpo.data.expiresAt, null);
+    const id = created.corpo.data.id;
+    const persisted = await admin.userPermissionGrant.findUniqueOrThrow({ where: { id } });
+    assert.equal(persisted.expires_at, null);
+    const revoked = await chamar(autores.adminA, "DELETE", `${path}/${id}`, { reason: "Fim da delegação" });
+    assert.equal(revoked.status, 204, revoked.texto);
+    assert.ok((await admin.userPermissionGrant.findUniqueOrThrow({ where: { id } })).revoked_at);
   });
 
   test("T-03 o Joao demitido no sabado", async () => {
@@ -916,7 +935,7 @@ if (!connectionString) {
 
   test("T-15 a organizacao nunca fica sem administrador ativo com a empresa inteira", async (t) => {
     const novoPatio = async (tenantId: string): Promise<string> =>
-      (await admin.yard.create({ data: { tenant_id: tenantId, name: `Pátio ${tag}`, address: "Rua Um" } })).id;
+      (await admin.yard.create({ data: { tenant_id: tenantId, branch_id: await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantId), name: `Pátio ${tag}`, address: "Rua Um" } })).id;
     const preparar = async (rotulo: string): Promise<{ tenantId: string; patio: string }> => {
       const orgNova = await novaOrganizacao(h!, rotulo, { roleKey: "viewer" });
       await admin.$executeRawUnsafe(`UPDATE tenants SET modules = $1::text[] WHERE id = $2::uuid`, [...TODOS_OS_MODULOS], orgNova.tenantId);

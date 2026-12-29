@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 process.env.CORE_SAAS_PERSISTENCE = "prisma";
 
 test("T-64: falha ao vincular pátio desfaz o perfil inteiro", async () => {
@@ -19,7 +20,8 @@ test("T-64: falha ao vincular pátio desfaz o perfil inteiro", async () => {
     const tenantId = rows[0]!.id;
     await seedDbDailyPricing(db, tenantId);
     const users = await db.$queryRaw<Array<{ id: string }>>`INSERT INTO users (tenant_id, name, email, status) VALUES (${tenantId}::uuid, ${tag}, ${`${tag}@example.com`}, 'active') RETURNING id::text`;
-    const yards = await db.$queryRaw<Array<{ id: string }>>`INSERT INTO yards (tenant_id, name, address) VALUES (${tenantId}::uuid, ${tag}, 'Rua de teste') RETURNING id::text`;
+    const fixtureBranchId = await insertFilialSql(db, tenantId);
+    const yards = await db.$queryRaw<Array<{ id: string }>>`INSERT INTO yards (tenant_id, name, address, branch_id) VALUES (${tenantId}::uuid, ${tag}, 'Rua de teste', ${fixtureBranchId}::uuid) RETURNING id::text`;
     const userId = users[0]!.id;
     await db.$executeRaw`INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, created_by, updated_by) VALUES (${tenantId}::uuid, ${userId}::uuid, 'ORGANIZATION', ${userId}::uuid, ${userId}::uuid)`;
     const roles = await db.$queryRaw<Array<{ id: string }>>`INSERT INTO roles (tenant_id, key, name, scope) VALUES (${tenantId}::uuid, 'tenant_admin', ${tag}, 'TENANT') RETURNING id::text`;
@@ -75,7 +77,7 @@ test("T-64: falha ao vincular pátio desfaz o perfil inteiro", async () => {
     assert.deepEqual(saved.yardIds, [yards[0]!.id]);
     const persisted = await db.$queryRaw<Array<{ yard_id: string }>>`SELECT yard_id::text FROM jurisdiction_profile_yards WHERE tenant_id = ${tenantId}::uuid AND profile_id = ${saved.id}::uuid`;
     assert.deepEqual(persisted.map((row) => row.yard_id), [yards[0]!.id]);
-    const otherYard = await db.$queryRaw<Array<{ id: string }>>`INSERT INTO yards (tenant_id, name, address) VALUES (${tenantId}::uuid, ${`${tag}-outro`}, 'Rua de teste') RETURNING id::text`;
+    const otherYard = await db.$queryRaw<Array<{ id: string }>>`INSERT INTO yards (tenant_id, name, address, branch_id) VALUES (${tenantId}::uuid, ${`${tag}-outro`}, 'Rua de teste', ${fixtureBranchId}::uuid) RETURNING id::text`;
     const hidden = await service.create(actor, { name: `${tag}-fora`, scope: "PUBLIC_AGREEMENT", yardIds: [otherYard[0]!.id] });
     const limited = new JurisdictionService(createPrismaJurisdictionRepository(db), { listByUserForTenant: async () => [{ scope_type: "YARD", yard_id: yards[0]!.id }] });
     const visible = await limited.list(actor, {});

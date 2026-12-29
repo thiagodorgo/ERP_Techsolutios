@@ -9,17 +9,17 @@ import { CloseButton, DialogFrame, type DialogProps } from "./dialog.shared";
 // tela). O arquivo que vale é o que o servidor usou (`cost.importId`); os outros aparecem como substituídos, e nada é somado.
 
 const IMPORT_STATUS: Readonly<Record<CloudCostImportStatus, readonly [string, string, string]>> = {
-  completed: ["Concluída", "#ECFDF5", "#047857"],
-  processing: ["Em processamento", "#FFFBEB", "#B45309"],
-  pending: ["Na fila", "#FFFBEB", "#B45309"],
-  failed: ["Falhou", "#FEF2F2", "#B91C1C"],
+  completed: ["Concluída", "var(--tela-sucesso-fundo)", "var(--tela-sucesso)"],
+  processing: ["Em processamento", "var(--tela-aviso-fundo)", "var(--tela-aviso)"],
+  pending: ["Na fila", "var(--tela-aviso-fundo)", "var(--tela-aviso)"],
+  failed: ["Falhou", "var(--tela-perigo-fundo)", "var(--tela-perigo)"],
 };
 const RUN_STATUS: Readonly<Record<CloudAllocationRunStatus, readonly [string, string, string]>> = {
-  completed: ["Concluído", "#ECFDF5", "#047857"],
-  processing: ["Em processamento", "#FFFBEB", "#B45309"],
-  pending: ["Na fila", "#FFFBEB", "#B45309"],
-  failed: ["Falhou", "#FEF2F2", "#B91C1C"],
-  unknown: ["Situação não reconhecida", "#F1F5F9", "#64748B"],
+  completed: ["Concluído", "var(--tela-sucesso-fundo)", "var(--tela-sucesso)"],
+  processing: ["Em processamento", "var(--tela-aviso-fundo)", "var(--tela-aviso)"],
+  pending: ["Na fila", "var(--tela-aviso-fundo)", "var(--tela-aviso)"],
+  failed: ["Falhou", "var(--tela-perigo-fundo)", "var(--tela-perigo)"],
+  unknown: ["Situação não reconhecida", "var(--tela-neutro-fundo)", "var(--tela-texto-3)"],
 };
 
 export function ImportsDialog({ model, onClose }: DialogProps) {
@@ -41,7 +41,7 @@ export function ImportsDialog({ model, onClose }: DialogProps) {
           </thead>
           <tbody>
             {model.imports.map((item) => {
-              const [label, bg, fg] = item.id === used?.id ? (["Vale no mês", "#ECFDF5", "#047857"] as const) : item.status === "completed" ? (["Substituído", "#F1F5F9", "#64748B"] as const) : IMPORT_STATUS[item.status];
+              const [label, bg, fg] = item.id === used?.id ? (["Vale no mês", "var(--tela-sucesso-fundo)", "var(--tela-sucesso)"] as const) : item.status === "completed" ? (["Substituído", "var(--tela-neutro-fundo)", "var(--tela-texto-3)"] as const) : IMPORT_STATUS[item.status];
               return (
                 <tr key={item.id}>
                   <td>{formatDateTime(item.importedAt ?? item.createdAt)}</td>

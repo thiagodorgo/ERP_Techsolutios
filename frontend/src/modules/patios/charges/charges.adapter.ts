@@ -105,19 +105,7 @@ export function getDailyCapLabel(cap: DailyCap | string | null | undefined): str
   return DAILY_CAP_LABELS[(cap ?? "UNLIMITED") as DailyCap] ?? "—";
 }
 
-// §2.8 — dinheiro sempre Decimal→BRL PT-BR (nunca float cru). value é a string canônica "0.00" do ledger; um
-// ADJUSTMENT de redução vem negativo ("-50.00") e é formatado como -R$ 50,00.
-export function formatMoney(value: string | null | undefined, currency = "BRL"): string {
-  if (value == null || value.trim() === "") return "—";
-  const amount = Number(value);
-  if (!Number.isFinite(amount)) return "—";
-  try {
-    return new Intl.NumberFormat("pt-BR", { style: "currency", currency }).format(amount);
-  } catch {
-    // Moeda não-ISO improvável (ledger é BRL); cai num formato numérico seguro sem quebrar a tela.
-    return new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount);
-  }
-}
+export { formatMoney } from "../../../lib/format-money";
 
 // refDate ("YYYY-MM-DD") → DD/MM/AAAA (legenda secundária local). NUNCA é o identificador primário de uma DAILY (F4).
 export function formatRefDate(value: string | null | undefined): string {

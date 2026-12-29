@@ -315,7 +315,10 @@ if (!connectionString) {
   const insertOne = async (query: string, ...values: string[]): Promise<string> =>
     (await db.$queryRawUnsafe<Array<{ id: string }>>(`${query} RETURNING id::text`, ...values))[0]!.id;
   const tenantNamed = (slug: string) => insertOne("INSERT INTO tenants (name, slug) VALUES ($1, $1)", slug);
-  const yardOf = (tenantId: string) => insertOne("INSERT INTO yards (tenant_id, name, address) VALUES ($1::uuid, 'Pátio', 'Endereço')", tenantId);
+  const yardOf = async (tenantId: string) => {
+    const branchId = await insertOne("INSERT INTO branches (tenant_id, name, code, kind) VALUES ($1::uuid, 'Filial do convênio', 'CONVENIO', 'FILIAL')", tenantId);
+    return insertOne("INSERT INTO yards (tenant_id, name, address, branch_id) VALUES ($1::uuid, 'Pátio', 'Endereço', $2::uuid)", tenantId, branchId);
+  };
 
   test(`${MIGRATION}: desce, falha em cada prefixo sem deixar nada, sobe igual e mantém o convênio antigo`, async () => {
     const complete = await objects();

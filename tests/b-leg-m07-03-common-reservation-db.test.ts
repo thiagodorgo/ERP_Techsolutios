@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -27,7 +28,7 @@ test("T-X7-RES-db: a prévia e a emissão leem o último trajeto sem criar docum
       });
       const origin = { city: "Origem", uf: "SP", ibge: "3550308" };
       const yard = await tx.yard.create({
-        data: { tenant_id: tenantId, name: "Pátio fiscal", address: "Rua 1", city_ibge_code: origin.ibge },
+        data: { tenant_id: tenantId, branch_id: await insertFilialSql(tx, tenantId), name: "Pátio fiscal", address: "Rua 1", city_ibge_code: origin.ibge },
       });
       const [{ id: processId }] = await tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified, unidentified_reason,

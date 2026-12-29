@@ -44,6 +44,8 @@ class WorkOrderApiEndpoints {
   static String workOrderTimeline(String id) =>
       '/api/v1/work-orders/$id/timeline';
   static String workOrderAssign(String id) => '/api/v1/work-orders/$id/assign';
+  static String authorityRemovalPhotos(String id) =>
+      '/api/v1/work-orders/$id/authority-removal-photos';
   static String workOrderEvidence(String id) =>
       '/api/v1/work-orders/$id/evidence';
   static String workOrderApprovalRequests(String id) =>
@@ -112,6 +114,22 @@ class ExpenseSyncActionTypes {
     reportSubmit,
     receiptAttach,
   };
+}
+
+/// B-FECHA-VISTORIA-FOTOS — a vistoria de recepção e as fotos por posição.
+class YardEntryPhotoApiEndpoints {
+  const YardEntryPhotoApiEndpoints._();
+
+  static String inspection(String processId) =>
+      '/api/v1/impound-processes/${Uri.encodeComponent(processId)}/inspection';
+  static String photos(String processId) => '${inspection(processId)}/photos';
+}
+
+class YardQrLabelApiEndpoints {
+  const YardQrLabelApiEndpoints._();
+
+  static String issue(String processId) =>
+      '/api/v1/impound-processes/${Uri.encodeComponent(processId)}/qr-label';
 }
 
 class ChecklistApiEndpoints {

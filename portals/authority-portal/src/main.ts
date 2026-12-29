@@ -2,26 +2,46 @@ import "./styles.css";
 import {
   lookupCep,
   acceptLocationNotice,
+  confirmRemovalArrival,
   decideApproval,
+  downloadMonthly,
   getDashboard,
+  getMonthly,
   getLocationNotice,
+  getRemovalTracking,
   listApprovals,
   listPresentations,
   listQueue,
+  listRemovalYards,
+  listRepairPhotos,
+  downloadRepairPhoto,
+  uploadRepairPhoto,
   listQueues,
+  listRemovalCalls,
   login,
   redeemAccessLink,
   requestRemoval,
   type DecideInput,
   type LoginOutcome,
+  type MonthlyMode,
+  type MonthlyPage,
+  type MonthlyQuery,
+  type MonthlyRow,
   type PendingApprovalItem,
+  type PortalCall,
+  type PortalCallsPage,
+  type PortalCallSituation,
   type PortalDashboardEntry,
   type PortalPage,
   type PortalPresentationItem,
   type PortalQueueItem,
   type PortalQueueMeta,
   type ReadOutcome,
+  type TrackingView,
   type RemovalInput,
+  type PortalYards,
+  type RepairPhoto,
+  type RepairTarget,
 } from "./api.js";
 
 // Ω5P PR-18a/b — shell do authority-portal (PWA mobile-first, white-label, PT-BR). LOGIN (18a) + SOLICITAR REMOÇÃO
@@ -38,6 +58,21 @@ let authorityName: string | null = null;
 // B-LEG-M09-02 (fatia 3) — filas do órgão DESCOBERTAS em GET /queues (nunca lista fixa). null = ainda não lidas
 // (ou a leitura não concluiu); [] = credencial sem unidade vinculada (falha fechada no servidor).
 let portalQueues: readonly PortalQueueMeta[] | null = null;
+
+type YardsState = { readonly kind: "loading" } | { readonly kind: "failed" } | { readonly kind: "ok"; readonly value: PortalYards };
+let removalYards: YardsState = { kind: "loading" };
+// Endereços temporários das fotos abertas: liberados ao sair da tela ou da sessão.
+let photoUrls: string[] = [];
+
+function releasePhotoUrls(): void {
+  for (const url of photoUrls) URL.revokeObjectURL(url);
+  photoUrls = [];
+}
+
+function forgetSessionData(): void {
+  removalYards = { kind: "loading" };
+  releasePhotoUrls();
+}
 
 // Guarda contra resposta atrasada: cada tela pedida incrementa o contador; a resposta de uma tela que o usuário já
 // deixou é descartada (troca rápida de aba não mostra a fila errada).
@@ -68,7 +103,7 @@ function header(): HTMLElement {
 // Ω5P PR-19 — navegação entre "Solicitar remoção" (18b) e "Aprovações pendentes" (19), só quando autenticado.
 // B-LEG-M09-02 (fatia 3) — mais uma aba por fila DESCOBERTA em GET /queues, na ordem e com o rótulo do servidor.
 // Sem filas lidas (ou credencial sem unidade) fica uma aba "Filas do órgão", que lê de novo e explica o vazio.
-type NavKey = "removal" | "approvals" | "queues" | `queue:${string}`;
+type NavKey = "removal" | "calls" | "monthly" | "approvals" | "queues" | `queue:${string}`;
 
 function navTab(label: string, key: NavKey, active: NavKey, onclick: () => void): HTMLButtonElement {
   const button = el("button", { class: key === active ? "nav-tab nav-tab-active" : "nav-tab", type: "button", onclick }, [label]);
@@ -77,9 +112,12 @@ function navTab(label: string, key: NavKey, active: NavKey, onclick: () => void)
 }
 
 function nav(active: NavKey): HTMLElement {
+  if (active !== "calls") stopTracking(); // saiu dos chamados: a consulta do guincho para
   const tabs = [
     navTab("Solicitar remoção", "removal", active, () => renderRemovalForm()),
+    navTab("Meus chamados", "calls", active, () => renderRemovalCalls()),
     navTab("Aprovações pendentes", "approvals", active, () => renderApprovals()),
+    navTab("Prestação mensal", "monthly", active, () => renderMonthly()),
   ];
   if (portalQueues && portalQueues.length > 0) {
     for (const meta of portalQueues) tabs.push(navTab(meta.label, `queue:${meta.id}`, active, () => openQueueEntry(meta)));
@@ -94,6 +132,7 @@ function renderLogin(prefillUsername = "", success = ""): void {
   if (!root) return;
   viewSeq += 1;
   portalQueues = null; // fora da sessão nenhuma fila do órgão fica em memória
+  forgetSessionData();
   root.replaceChildren();
 
   const usernameInput = el("input", {
@@ -245,6 +284,7 @@ function onLogin(outcome: LoginOutcome, username: string): void {
     authoritySession = outcome.session;
     authorityName = outcome.authorityName;
     portalQueues = null;
+    forgetSessionData();
     noticeRequired = outcome.locationNoticeRequired;
     evaluateLocationGate();
     return;
@@ -664,6 +704,8 @@ function renderRemovalForm(error = "", typed?: RemovalInput, refusal = ""): void
   });
   basisInput.setAttribute("aria-label", "Fundamento legal");
 
+  const yardField = yardChoice(typed);
+
   if (typed) {
     plateInput.value = typed.plate;
     locationInput.value = typed.location ?? "";
@@ -671,7 +713,7 @@ function renderRemovalForm(error = "", typed?: RemovalInput, refusal = ""): void
   }
 
   const errorNode = el("p", { class: "form-error", role: "alert" }, [error]);
-  const submit = el("button", { class: "btn-primary", type: "submit" }, ["Solicitar remoção"]);
+  const submit = el("button", { class: "btn-primary form-primary", type: "submit" }, ["Solicitar remoção"]);
   const refusalNode = refusal ? notRegisteredNotice(refusal) : null;
 
   const form = el("form", { class: "card form", noValidate: true }, [
@@ -682,6 +724,7 @@ function renderRemovalForm(error = "", typed?: RemovalInput, refusal = ""): void
     cepStatus,
     el("label", { class: "field-label", htmlFor: "location" }, ["Local do veículo"]),
     locationInput,
+    yardField.node,
     el("label", { class: "field-label", htmlFor: "legalBasis" }, ["Fundamento legal"]),
     basisInput,
     el("p", { class: "field-hint" }, ["A solicitação origina o atendimento e é registrada de forma auditada. O órgão é identificado pela sua credencial."]),
@@ -705,6 +748,7 @@ function renderRemovalForm(error = "", typed?: RemovalInput, refusal = ""): void
       plate,
       location: locationInput.value.trim() || undefined,
       legalBasis: (basisInput as HTMLTextAreaElement).value.trim() || undefined,
+      yardId: yardField.chosen(),
     });
   });
 
@@ -724,6 +768,80 @@ function renderRemovalForm(error = "", typed?: RemovalInput, refusal = ""): void
   // Em tela baixa a mensagem ficaria abaixo da dobra, e a recusa passaria despercebida.
   if (error) errorNode.scrollIntoView({ block: "center" });
   refusalNode?.focus();
+}
+
+// ── PÁTIO DE DESTINO (B-LEG-M09-04b, 3B) ──────────────────────────────────────────────────────────────────────────
+// Só aparecem os pátios que o servidor devolve para a unidade da credencial. Um só já vai escolhido, sem pergunta; com
+// vários, o padrão da unidade vem marcado. Sem a lista, o pedido segue sem pátio e o servidor aplica o padrão.
+function yardChoice(typed?: RemovalInput): { readonly node: HTMLElement; readonly chosen: () => string | undefined } {
+  const node = el("div", { class: "yard-field" });
+  let chosen: string | undefined = typed?.yardId;
+  const paint = (): void => {
+    const title = el("span", { class: "field-label" }, ["Pátio de destino"]);
+    if (removalYards.kind === "loading") {
+      node.replaceChildren(title, el("p", { class: "field-hint", role: "status" }, ["Carregando os pátios…"]));
+      return;
+    }
+    if (removalYards.kind === "failed") {
+      chosen = undefined;
+      const retry = el("button", { class: "btn-secondary yard-retry", type: "button", onclick: () => load() }, ["Carregar os pátios"]);
+      node.replaceChildren(
+        title,
+        el("p", { class: "field-static" }, ["Sem pátio definido"]),
+        el("p", { class: "field-hint", role: "status" }, [
+          isOffline()
+            ? "Você está sem internet. Conecte-se para carregar os pátios."
+            : "Não foi possível carregar os pátios. Se enviar assim, vale o pátio padrão da sua unidade.",
+        ]),
+        retry,
+      );
+      return;
+    }
+    const { items, defaultYardId } = removalYards.value;
+    if (items.length === 0) {
+      chosen = undefined;
+      node.replaceChildren(title, el("p", { class: "field-static" }, ["Sem pátio definido"]), el("p", { class: "field-hint" }, ["Sua unidade não tem pátio liberado para escolha."]));
+      return;
+    }
+    if (items.length === 1) {
+      chosen = items[0]!.id;
+      node.replaceChildren(title, el("p", { class: "field-static" }, [items[0]!.name]));
+      return;
+    }
+    if (chosen === undefined || !items.some((yard) => yard.id === chosen)) chosen = defaultYardId ?? undefined;
+    const select = el("select", { class: "field-input", id: "yard", name: "yard" }, [
+      ...(defaultYardId ? [] : [el("option", { value: "" }, ["Sem pátio definido"])]),
+      ...items.map((yard) => el("option", { value: yard.id }, [yard.id === defaultYardId ? `${yard.name} (padrão)` : yard.name])),
+    ]);
+    select.value = chosen ?? "";
+    select.setAttribute("aria-label", "Pátio de destino");
+    select.addEventListener("change", () => {
+      chosen = select.value || undefined;
+    });
+    node.replaceChildren(el("label", { class: "field-label", htmlFor: "yard" }, ["Pátio de destino"]), select);
+  };
+  const load = (): void => {
+    const session = authoritySession;
+    if (!session) return;
+    const seq = viewSeq;
+    removalYards = { kind: "loading" };
+    paint();
+    const request = isOffline() ? Promise.resolve({ kind: "error" } as const) : listRemovalYards(session);
+    void request.then((outcome) => {
+      if (seq !== viewSeq || session !== authoritySession) return;
+      if (outcome.kind === "notice_required") {
+        evaluateLocationGate();
+        return;
+      }
+      // 401 aqui não derruba a sessão: o servidor usa o mesmo código para unidade sem pátio liberado.
+      removalYards = outcome.kind === "ok" ? { kind: "ok", value: outcome.value } : { kind: "failed" };
+      paint();
+    });
+  };
+  // Formulário devolvido por recusa reaproveita a lista já lida; formulário novo lê de novo.
+  if (typed && removalYards.kind === "ok") paint();
+  else load();
+  return { node, chosen: () => chosen };
 }
 
 // O pedido recusado é o mais importante da tela: quadro próprio, acima do formulário, com foco para o leitor de tela.
@@ -781,10 +899,11 @@ function renderRemovalConfirmed(): void {
         el("span", { class: "confirm-icon", ariaHidden: "true" }, ["✓"]),
         el("h2", { class: "message-title" }, ["Solicitação registrada"]),
         el("p", { class: "message-body" }, [
-          "A solicitação de remoção foi registrada e encaminhada para atendimento. O acompanhamento fica disponível no console do órgão.",
+          "A solicitação de remoção foi registrada e encaminhada para atendimento. Acompanhe o guincho em Meus chamados.",
         ]),
       ]),
-      el("button", { class: "btn-primary", type: "button", onclick: () => renderRemovalForm() }, ["Nova solicitação"]),
+      el("button", { class: "btn-primary", type: "button", onclick: () => renderRemovalCalls() }, ["Acompanhar em Meus chamados"]),
+      el("button", { class: "btn-secondary", type: "button", onclick: () => renderRemovalForm() }, ["Nova solicitação"]),
       el("button", { class: "btn-secondary", type: "button", onclick: () => signOut() }, ["Sair"]),
     ]),
   );
@@ -1069,6 +1188,7 @@ function isOffline(): boolean {
 // 401 em qualquer leitura: a JWE em memória não vale mais → limpa a sessão e as filas e volta ao login (nenhum dado
 // antigo fica na tela).
 function expireSession(): void {
+  forgetTracking();
   authoritySession = null;
   authorityName = null;
   portalQueues = null;
@@ -1252,21 +1372,25 @@ type RowSpec = {
   readonly badge: { readonly text: string; readonly tone: RowTone };
   readonly summary: string;
   readonly details: readonly (readonly [string, string])[];
+  readonly extra?: readonly Node[] | (() => Node[]); // o que vem depois das propriedades, no detalhe (linha do tempo, ação)
+  readonly startOpen?: boolean;
+  readonly onToggle?: (open: boolean) => void;
 };
 
 let rowDetailSeq = 0;
 
-function rowList(gridClass: string, columns: readonly string[], rows: readonly RowSpec[]): HTMLElement {
+function rowList(gridClass: string, columns: readonly string[], rows: readonly RowSpec[], openAt = -1): HTMLElement {
   const head = el("div", { class: `row-head ${gridClass}`, ariaHidden: "true" }, columns.map((column) => el("span", { class: "row-cell" }, [column])));
-  let open: { readonly row: HTMLButtonElement; readonly detail: HTMLElement } | null = null;
+  let open: { readonly row: HTMLButtonElement; readonly detail: HTMLElement; readonly spec: RowSpec } | null = null;
   const close = (): void => {
     if (!open) return;
     open.row.setAttribute("aria-expanded", "false");
     open.row.classList.remove("row-open");
     open.detail.hidden = true;
+    open.spec.onToggle?.(false);
     open = null;
   };
-  const items = rows.map((spec) => {
+  const items = rows.map((spec, index) => {
     rowDetailSeq += 1;
     const detailId = `detalhe-${rowDetailSeq}`;
     const row = el("button", { class: `row ${gridClass}`, type: "button" }, [
@@ -1278,16 +1402,27 @@ function rowList(gridClass: string, columns: readonly string[], rows: readonly R
     row.setAttribute("aria-label", spec.summary);
     const detail = el("div", { class: "row-detail", id: detailId, hidden: true }, [
       el("dl", { class: "detail-list" }, spec.details.flatMap(([term, value]) => [el("dt", {}, [term]), el("dd", {}, [value])])),
+      ...(typeof spec.extra === "function" ? [] : spec.extra ?? []),
     ]);
+    let extraShown = false;
+    const show = (): void => {
+      if (typeof spec.extra === "function" && !extraShown) {
+        extraShown = true;
+        detail.append(el("div", { class: "row-extra" }, spec.extra()));
+      }
+      row.setAttribute("aria-expanded", "true");
+      row.classList.add("row-open");
+      detail.hidden = false;
+      open = { row, detail, spec };
+    };
     row.addEventListener("click", () => {
       const wasOpen = open !== null && open.row === row;
       close();
       if (wasOpen) return;
-      row.setAttribute("aria-expanded", "true");
-      row.classList.add("row-open");
-      detail.hidden = false;
-      open = { row, detail };
+      show();
+      spec.onToggle?.(true);
     });
+    if (spec.startOpen || index === openAt) show();
     return el("li", { class: "row-item" }, [row, detail]);
   });
   const list = el("ul", { class: "row-list" }, items);
@@ -1313,10 +1448,14 @@ function pager(page: PortalPage<unknown>, go: (offset: number) => void): HTMLEle
   ]);
 }
 
+function filterChip(text: string, removeLabel: string, onRemove: () => void): HTMLElement {
+  const remove = el("button", { class: "chip-remove", type: "button", onclick: onRemove }, ["✕"]);
+  remove.setAttribute("aria-label", removeLabel);
+  return el("div", { class: "chip" }, [el("span", { class: "chip-text" }, [text]), remove]);
+}
+
 function originChip(label: string): HTMLElement {
-  const remove = el("button", { class: "chip-remove", type: "button", onclick: () => backToDashboard() }, ["✕"]);
-  remove.setAttribute("aria-label", "Tirar o filtro e voltar ao painel");
-  return el("div", { class: "chip" }, [el("span", { class: "chip-text" }, [`Aberto pelo painel: ${label}`]), remove]);
+  return filterChip(`Aberto pelo painel: ${label}`, "Tirar o filtro e voltar ao painel", () => backToDashboard());
 }
 
 type RowsPage = {
@@ -1408,7 +1547,7 @@ function renderPresentations(meta: PortalQueueMeta, offset: number, fromDashboar
       emptyText: "Nenhum veículo a apresentar no momento.",
       gridClass: "grid-presentation",
       columns: ["Placa", "Prazo", "Situação"],
-      rows: page.items.map(presentationRow),
+      rows: page.items.map((item) => presentationRow(item, page.canUploadPhotos ? () => renderRepairPhotos(meta, item, () => go(offset)) : null)),
       page,
       fromDashboard,
       go,
@@ -1416,7 +1555,7 @@ function renderPresentations(meta: PortalQueueMeta, offset: number, fromDashboar
   );
 }
 
-function presentationRow(item: PortalPresentationItem): RowSpec {
+function presentationRow(item: PortalPresentationItem, openPhotos: (() => void) | null): RowSpec {
   const plate = plateLabel(item.vehiclePlate);
   const overdue = item.state === "OVERDUE";
   const situation = overdue ? "Vencida" : "No prazo";
@@ -1429,10 +1568,788 @@ function presentationRow(item: PortalPresentationItem): RowSpec {
       ["Prazo para apresentar", formatDate(item.dueAt, true)],
       ["Situação", overdue ? "Vencida: o prazo de apresentação já passou." : "No prazo: apresentação pendente dentro do prazo."],
     ],
+    ...(item.processId && openPhotos ? { extra: () => [el("button", { class: "btn-primary", type: "button", onclick: openPhotos }, ["Fotos do reparo"])] } : {}),
   };
 }
 
+// ── FOTOS DO REPARO (B-RAP-REPARO-REAPRESENTACAO) ─────────────────────────────────────────────────────────────────
+// As posições são as da etapa Reparos da vistoria (as mesmas do console do pátio). A autoridade vê cada posição, envia
+// foto e vê a situação; o envio recusado mostra o motivo. Foto enviada não se apaga.
+const REPAIR_POSITIONS = Array.from({ length: 18 }, (_, index) => ({
+  code: `PHOTO_${String(index + 1).padStart(2, "0")}`,
+  label: `Reparo ${index + 1}`,
+}));
+
+type RepairFilter = "all" | "sent" | "missing";
+
+type RepairView = {
+  readonly target: RepairTarget;
+  readonly plate: string;
+  readonly dueAt: string;
+  readonly nav: NavKey;
+  readonly back: () => void;
+  photos: readonly RepairPhoto[];
+  /** Motivo da última recusa de cada posição, só enquanto a tela está aberta. */
+  readonly refused: Map<string, string>;
+  /** Número do envio de cada arquivo escolhido: a tela se redesenha, o número não muda. */
+  readonly attempts: WeakMap<File, string>;
+  /** Por que não se envia mais nada nesta tela (credencial sem permissão ou reapresentação encerrada). */
+  blocked: string;
+  filter: RepairFilter;
+  notice: string;
+};
+
+function renderRepairPhotos(meta: PortalQueueMeta, item: PortalPresentationItem, back: () => void): void {
+  const view: RepairView = {
+    target: { processId: item.processId!, presentationId: item.presentationId },
+    plate: plateLabel(item.vehiclePlate),
+    dueAt: item.dueAt,
+    nav: `queue:${meta.id}`,
+    back,
+    photos: [],
+    refused: new Map(),
+    attempts: new WeakMap(),
+    blocked: "",
+    filter: "all",
+    notice: "",
+  };
+  loadRepairPhotos(view);
+}
+
+function repairHeader(view: RepairView): Node[] {
+  return [
+    el("button", { class: "btn-secondary back-button", type: "button", onclick: () => { releasePhotoUrls(); view.back(); } }, ["Voltar aos veículos a apresentar"]),
+    screenTitle("Fotos do reparo"),
+    el("p", { class: "screen-lead" }, [`${view.plate} · apresentar até ${formatDate(view.dueAt, false)}`]),
+  ];
+}
+
+function repairMessage(view: RepairView, title: string, body: string, retry: (() => void) | null): void {
+  renderQueueScreen(view.nav, [
+    ...repairHeader(view),
+    el("div", { class: "card message", role: "alert" }, [el("h2", { class: "message-title" }, [title]), el("p", { class: "message-body" }, [body])]),
+    ...(retry ? [el("button", { class: "btn-primary", type: "button", onclick: retry }, ["Tentar novamente"])] : []),
+  ]);
+}
+
+function loadRepairPhotos(view: RepairView, openPosition = ""): void {
+  const session = authoritySession;
+  if (!session) {
+    renderLogin();
+    return;
+  }
+  const seq = ++viewSeq;
+  releasePhotoUrls();
+  const retry = (): void => loadRepairPhotos(view, openPosition);
+  if (isOffline()) {
+    repairMessage(view, "Você está offline", "Conecte-se à internet para ver e enviar as fotos do reparo.", retry);
+    return;
+  }
+  renderQueueScreen(view.nav, [
+    ...repairHeader(view),
+    el("div", { class: "card loading", role: "status", ariaLive: "polite" }, [
+      el("div", { class: "spinner", ariaHidden: "true" }),
+      el("p", { class: "loading-text" }, ["Carregando as fotos do reparo…"]),
+    ]),
+  ]);
+  void listRepairPhotos(session, view.target).then((outcome) => {
+    if (seq !== viewSeq) return;
+    if (outcome.kind === "ok") {
+      view.photos = outcome.value;
+      drawRepairPhotos(view, openPosition);
+      return;
+    }
+    if (outcome.kind === "session_expired") expireSession();
+    else if (outcome.kind === "notice_required") evaluateLocationGate();
+    else if (outcome.kind === "not_found") repairMessage(view, "Acesso não permitido", "Só quem pediu a remoção deste veículo vê e envia as fotos do reparo.", null);
+    else if (outcome.kind === "rate_limited") repairMessage(view, "Muitas consultas", "Muitas consultas em pouco tempo. Aguarde alguns minutos e tente novamente.", retry);
+    else repairMessage(view, "Não foi possível carregar", "Não foi possível carregar as fotos do reparo. Confira a conexão e tente de novo.", retry);
+  });
+}
+
+function drawRepairPhotos(view: RepairView, openPosition = ""): void {
+  const byPosition = (code: string): readonly RepairPhoto[] => view.photos.filter((photo) => photo.position === code);
+  const sent = REPAIR_POSITIONS.filter((position) => byPosition(position.code).length > 0);
+  const missing = REPAIR_POSITIONS.filter((position) => byPosition(position.code).length === 0);
+  const block = (filter: RepairFilter, label: string, count: number, unit: string): HTMLButtonElement => {
+    const card = el("button", {
+      class: view.filter === filter ? "dash-card dash-card-active" : "dash-card",
+      type: "button",
+      onclick: () => {
+        view.filter = view.filter === filter ? "all" : filter;
+        drawRepairPhotos(view);
+      },
+    }, [el("span", { class: "dash-card-label" }, [label]), el("span", { class: "dash-card-count" }, [String(count)]), el("span", { class: "dash-card-unit" }, [unit])]);
+    card.setAttribute("aria-pressed", view.filter === filter ? "true" : "false");
+    card.setAttribute("aria-label", `${label}: ${count} ${unit}`);
+    return card;
+  };
+  const shown = view.filter === "sent" ? sent : view.filter === "missing" ? missing : REPAIR_POSITIONS;
+  const rows = shown.map((position) => repairRow(view, position, byPosition(position.code)));
+  const content: Node[] = [...repairHeader(view)];
+  if (view.notice) content.push(el("p", { class: "form-success", role: "status" }, [view.notice]));
+  if (view.blocked) content.push(el("div", { class: "gate-notice", role: "alert" }, [el("p", { class: "gate-notice-body" }, [view.blocked])]));
+  content.push(
+    el("div", { class: "dash-grid" }, [
+      block("sent", "Com foto", sent.length, sent.length === 1 ? "posição" : "posições"),
+      block("missing", "Sem foto", missing.length, missing.length === 1 ? "posição" : "posições"),
+    ]),
+  );
+  if (view.filter !== "all") {
+    const remove = el("button", { class: "chip-remove", type: "button", onclick: () => { view.filter = "all"; drawRepairPhotos(view); } }, ["✕"]);
+    remove.setAttribute("aria-label", "Tirar o filtro");
+    content.push(el("div", { class: "chip" }, [el("span", { class: "chip-text" }, [view.filter === "sent" ? "Só com foto" : "Só sem foto"]), remove]));
+  }
+  if (view.photos.length === 0) {
+    content.push(el("p", { class: "screen-lead" }, [view.blocked ? "Nenhuma foto enviada." : "Nenhuma foto enviada ainda. Toque numa posição para enviar a primeira."]));
+  }
+  content.push(
+    rows.length === 0
+      ? el("div", { class: "card message" }, [el("p", { class: "message-body" }, ["Nenhuma posição neste filtro."])])
+      : rowList("grid-presentation", ["Posição", "Enviada em", "Situação"], rows, shown.findIndex((position) => position.code === openPosition)),
+  );
+  renderQueueScreen(view.nav, content);
+}
+
+function repairRow(view: RepairView, position: { readonly code: string; readonly label: string }, photos: readonly RepairPhoto[]): RowSpec {
+  const last = photos[photos.length - 1];
+  const reason = view.refused.get(position.code);
+  const situation = reason ? "Recusada" : photos.length > 0 ? "Enviada" : "Sem foto";
+  const sentAt = last ? formatDate(last.capturedAt, false) : "—";
+  return {
+    cells: [position.label, sentAt],
+    badge: { text: situation, tone: reason ? "danger" : photos.length > 0 ? "ok" : "neutral" },
+    summary: `${position.label}, ${situation}`,
+    details: [
+      ["Posição", position.label],
+      ["Situação", reason ? "O último envio foi recusado." : photos.length > 0 ? `${photos.length} ${photos.length === 1 ? "foto enviada" : "fotos enviadas"}.` : "Nenhuma foto enviada."],
+      ...(last ? [["Última foto", formatDate(last.capturedAt, true)] as const] : []),
+      ...(reason ? [["Motivo", reason] as const] : []),
+    ],
+    extra: () => [...photos.map((photo, index) => repairThumb(view, photo, `${position.label}, foto ${index + 1}`)), ...(view.blocked ? [] : repairUpload(view, position))],
+  };
+}
+
+// ── MEUS CHAMADOS (B-LEG-M10-02b) ────────────────────────────────────────────────────────────────────────────────
+// As remoções pedidas pelo órgão e pelas unidades vinculadas. Mesmas peças das filas: blocos que filtram, linha de uma linha
+// e um detalhe por vez. No detalhe, a linha do tempo do guincho e a confirmação de que ele chegou. A situação, a previsão
+// e quem pode confirmar vêm do servidor; a tela não calcula nada disso.
+const CALLS_REFRESH_MS = 60_000;
+let callsTimer: ReturnType<typeof setTimeout> | undefined; // uma atualização sozinha por vez
+
+const CALL_BLOCKS: readonly { readonly situation: PortalCallSituation; readonly label: string; readonly empty: string }[] = [
+  { situation: "waiting", label: "Aguardando guincho", empty: "Nenhum chamado aguardando guincho." },
+  { situation: "on_the_way", label: "A caminho", empty: "Nenhum guincho a caminho." },
+  { situation: "arrived", label: "No local", empty: "Nenhum guincho no local." },
+  { situation: "closed", label: "Encerrados", empty: "Nenhum chamado encerrado." },
+];
+
+const CALL_EVENTS: Readonly<Record<string, string>> = {
+  assigned: "Guincho designado",
+  reassigned: "Guincho trocado",
+  accepted: "Motorista aceitou",
+  on_route: "Guincho a caminho",
+  arrived: "Motorista informou a chegada",
+  in_service: "Remoção em andamento",
+  completed: "Remoção concluída",
+  cancelled: "Designação cancelada",
+  failed: "Atendimento interrompido",
+};
+
+type CallsView = {
+  readonly situation: PortalCallSituation | null;
+  readonly offset: number;
+  readonly openCall?: string | null;
+  readonly notice?: string;
+  readonly quiet?: boolean; // atualização sozinha: não tira o foco de onde a pessoa está
+};
+
+function renderRemovalCalls(view: CallsView = { situation: null, offset: 0 }): void {
+  loadRead(
+    "calls",
+    "Carregando os chamados…",
+    "os chamados do órgão",
+    () => renderRemovalCalls(view),
+    (session) => listRemovalCalls(session, { limit: PAGE_SIZE, offset: view.offset }, view.situation),
+    (page) => renderCallsPage(view, page),
+  );
+}
+
+function callSituation(call: PortalCall): { readonly short: string; readonly text: string; readonly tone: RowTone } {
+  if (call.cancelled) return { short: "Encerrado", text: "Encerrado pelo pátio", tone: "danger" };
+  if (call.situation === "closed") return { short: "Concluído", text: "Remoção concluída", tone: "ok" };
+  if (call.situation === "arrived") return { short: "No local", text: "Guincho no local", tone: "ok" };
+  if (call.situation === "on_the_way") return { short: "A caminho", text: "Guincho a caminho", tone: "neutral" };
+  return { short: "Aguardando", text: "Aguardando guincho", tone: "neutral" };
+}
+
+function etaText(call: PortalCall): string {
+  if (call.situation !== "on_the_way" || call.etaMinutes === null) return "—";
+  return call.etaMinutes === 0 ? "Agora" : `${call.etaMinutes} min`;
+}
+
+function renderCallsPage(view: CallsView, page: PortalCallsPage): void {
+  const seq = ++viewSeq; // o que a tela anterior ainda tinha em voo é descartado
+  stopTracking();
+  const loadedAt = nowLabel();
+  let openCall = view.openCall ?? null;
+  const go = (next: Partial<CallsView>): void => renderRemovalCalls({ situation: view.situation, offset: view.offset, openCall, ...next });
+  const block = CALL_BLOCKS.find((item) => item.situation === view.situation);
+
+  const status = el("p", { class: "calls-status", role: "status" }, view.notice ? [view.notice] : []);
+  const refresh = (quiet: boolean): void => {
+    if (!authoritySession || seq !== viewSeq) return;
+    const staleNotice = (): void => {
+      status.className = "calls-status calls-status-stale";
+      status.textContent = `Não foi possível atualizar. Estes dados são das ${loadedAt}.`;
+      schedule();
+    };
+    if (isOffline()) {
+      staleNotice();
+      return;
+    }
+    void listRemovalCalls(authoritySession, { limit: PAGE_SIZE, offset: view.offset }, view.situation).then((outcome) => {
+      if (seq !== viewSeq) return;
+      if (root?.querySelector(".authority-arrival-modal")) schedule(); // com o quadro aberto a lista espera
+      else if (outcome.kind === "ok") renderCallsPage({ situation: view.situation, offset: view.offset, openCall, quiet }, outcome.value);
+      else if (outcome.kind === "session_expired") expireSession();
+      else if (outcome.kind === "notice_required") evaluateLocationGate();
+      else staleNotice();
+    });
+  };
+  const schedule = (): void => {
+    clearTimeout(callsTimer);
+    callsTimer = setTimeout(() => refresh(true), CALLS_REFRESH_MS);
+  };
+
+  const blocks = CALL_BLOCKS.map((item) => {
+    const active = item.situation === view.situation;
+    const total = page.summary[item.situation].toLocaleString("pt-BR");
+    const button = el("button", {
+      class: active ? "dash-card call-block call-block-active" : "dash-card call-block",
+      type: "button",
+      onclick: () => go({ situation: active ? null : item.situation, offset: 0, openCall: null }),
+    }, [el("span", { class: "dash-card-label" }, [item.label]), el("span", { class: "dash-card-count" }, [total])]);
+    button.setAttribute("aria-pressed", String(active));
+    button.setAttribute("aria-label", `${item.label}: ${total}. ${active ? "Tirar o filtro." : "Filtrar a lista."}`);
+    return button;
+  });
+
+  const content: Node[] = [
+    screenTitle("Meus chamados"),
+    el("p", { class: "screen-lead" }, ["Remoções pedidas pelo órgão e pelas unidades vinculadas. Toque na linha para acompanhar o guincho."]),
+    el("div", { class: "dash-grid" }, blocks),
+    status,
+  ];
+  if (block) content.push(filterChip(`Filtro: ${block.label}`, "Tirar o filtro", () => go({ situation: null, offset: 0, openCall: null })));
+  if (page.items.length === 0) {
+    const beyond = page.total > 0;
+    content.push(
+      el("div", { class: "card message" }, [
+        el("p", { class: "message-body" }, [beyond ? "Esta página não tem mais itens." : block?.empty ?? "Nenhuma remoção pedida até agora."]),
+      ]),
+      beyond
+        ? el("button", { class: "btn-secondary", type: "button", onclick: () => go({ offset: 0 }) }, ["Voltar à primeira página"])
+        : el("button", { class: "btn-secondary", type: "button", onclick: () => refresh(false) }, ["Atualizar"]),
+    );
+  } else {
+    const rows = page.items.map((call) => {
+      const tracking = trackingBlock(call, seq);
+      const row = callRow(call, call.callId === openCall, (open) => {
+        openCall = open ? call.callId : openCall === call.callId ? null : openCall;
+        if (open) tracking?.start();
+        else stopTracking();
+      }, (notice) => go({ openCall: call.callId, notice }), tracking?.node);
+      if (call.callId === openCall) tracking?.start();
+      return row;
+    });
+    content.push(
+      rowList("grid-calls", ["Placa", "Pedido", "Previsão", "Situação"], rows),
+      pager(page, (offset) => (offset === page.offset ? refresh(false) : go({ offset, openCall: null }))),
+    );
+  }
+  const focused = view.quiet ? document.activeElement?.getAttribute("aria-label") : null;
+  const scroll = view.quiet ? window.scrollY : 0;
+  renderQueueScreen("calls", content, !view.quiet);
+  if (view.quiet) {
+    if (focused) [...(root?.querySelectorAll<HTMLElement>("button") ?? [])].find((button) => button.getAttribute("aria-label") === focused)?.focus();
+    window.scrollTo(0, scroll);
+  }
+  schedule();
+}
+
+// ── ACOMPANHAR O GUINCHO (B-J5 F3) ──────────────────────────────────────────────────────────────────────────────
+// Só o chamado aberto na lista consulta, a cada 30 s. Posição só enquanto o guincho está a caminho (regra do servidor); quando
+// o servidor diz que acabou, a consulta para. Fechar a linha, trocar de tela ou sair também param. Sem mapa: a tela mostra
+// situação, motorista, guincho, pátio, distância em linha reta, minutos estimados e o horário da posição.
+const TRACKING_REFRESH_MS = 30_000;
+const TRACKING_STATUS: Readonly<Record<string, string>> = {
+  under_review: "Pedido recebido, em análise",
+  assigned: "Guincho designado",
+  accepted: "Guincho confirmado",
+  on_route: "Guincho a caminho",
+  arrived: "Guincho no local",
+  in_service: "Guincho em atendimento",
+  completed: "Atendimento concluído",
+  cancelled: "Atendimento cancelado",
+  failed: "Atendimento não concluído",
+  reassigned: "Guincho trocado",
+};
+let trackingTimer: ReturnType<typeof setTimeout> | undefined;
+let trackingRun = 0;
+// A última leitura de cada chamado desta sessão: a lista se redesenha sozinha e o detalhe não pisca nem perde o que já tinha.
+const trackingSeen = new Map<string, { readonly view: TrackingView; readonly at: string }>();
+
+function stopTracking(): void {
+  trackingRun += 1;
+  if (trackingTimer !== undefined) clearTimeout(trackingTimer);
+  trackingTimer = undefined;
+}
+
+function forgetTracking(): void {
+  stopTracking();
+  trackingSeen.clear();
+}
+
+function trackingFacts(view: TrackingView): (readonly [string, string])[] {
+  const facts: (readonly [string, string])[] = [["Acompanhamento", TRACKING_STATUS[view.status] ?? "Situação atualizada"]];
+  if (view.kind === "status_only" || view.status === "under_review") return facts;
+  if (view.driverLabel) facts.push(["Motorista", view.driverLabel]);
+  if (view.towVehicleLabel) facts.push(["Guincho", view.towVehicleLabel]);
+  if (view.yardLabel) facts.push(["Pátio de destino", view.yardLabel]);
+  if (view.status !== "on_route" || view.terminal) return facts;
+  if (!view.hasPosition) {
+    facts.push(["Posição", "Posição indisponível"]);
+    return facts;
+  }
+  facts.push(["Distância até o pátio", view.distanceLabel ?? "Indisponível"]);
+  facts.push(["Tempo até o pátio", view.durationLabel ?? "Indisponível"]);
+  facts.push(["Posição enviada em", formatDate(view.capturedAt, true)]);
+  return facts;
+}
+
+/** Só o chamado em aberto e com guincho a caminho tem o bloco; o resto já diz tudo na linha. */
+function trackingBlock(call: PortalCall, seq: number): { readonly node: HTMLElement; readonly start: () => void } | null {
+  if (call.cancelled || (call.situation !== "waiting" && call.situation !== "on_the_way")) return null;
+  const facts = el("dl", { class: "detail-list" });
+  const note = el("p", { class: "calls-status", role: "status" });
+  const node = el("section", { class: "call-tracking", ariaLabel: "Acompanhar o guincho" }, [
+    el("h2", { class: "call-steps-title" }, ["Acompanhar o guincho"]),
+    facts,
+    note,
+  ]);
+  const show = (view: TrackingView): void => {
+    facts.replaceChildren(...trackingFacts(view).flatMap(([term, value]) => [el("dt", {}, [term]), el("dd", {}, [value])]));
+    if (view.kind === "full" && view.status === "on_route" && !view.terminal && view.isStale) {
+      note.className = "calls-status calls-status-stale";
+      note.textContent = "Posição sem atualização há mais de 15 minutos.";
+    } else {
+      note.className = "calls-status";
+      note.textContent = view.terminal ? "O acompanhamento terminou." : "";
+    }
+  };
+  const warn = (text: string): void => {
+    note.className = "calls-status calls-status-stale";
+    note.textContent = text;
+  };
+  const load = (run: number): void => {
+    if (!authoritySession || seq !== viewSeq || run !== trackingRun) return;
+    clearTimeout(trackingTimer);
+    const next = (): void => {
+      trackingTimer = setTimeout(() => load(run), TRACKING_REFRESH_MS);
+    };
+    const seen = trackingSeen.get(call.callId);
+    const since = seen ? ` Estes dados são das ${seen.at}.` : "";
+    if (isOffline()) {
+      warn(`Você está offline.${since}`);
+      next();
+      return;
+    }
+    if (!seen) note.textContent = "Consultando o guincho…";
+    void getRemovalTracking(authoritySession, call.callId).then((outcome) => {
+      if (seq !== viewSeq || run !== trackingRun) return; // resposta de outra tela, outra linha ou outra pessoa
+      if (outcome.kind === "session_expired") return expireSession();
+      if (outcome.kind === "notice_required") return evaluateLocationGate();
+      if (outcome.kind === "unavailable") {
+        trackingSeen.delete(call.callId);
+        facts.replaceChildren();
+        note.className = "calls-status";
+        note.textContent = "Acompanhamento não disponível para a sua credencial.";
+        return;
+      }
+      if (outcome.kind !== "ok") {
+        warn(outcome.kind === "rate_limited" ? `Muitas consultas em pouco tempo.${since}` : `Não foi possível consultar o guincho.${since}`);
+        next();
+        return;
+      }
+      trackingSeen.set(call.callId, { view: outcome.value, at: nowLabel() });
+      show(outcome.value);
+      if (!outcome.value.terminal) next();
+    });
+  };
+  return {
+    node,
+    start: () => {
+      stopTracking();
+      const seen = trackingSeen.get(call.callId);
+      if (seen) show(seen.view);
+      if (seen?.view.terminal) return;
+      load(trackingRun);
+    },
+  };
+}
+
+function callRow(call: PortalCall, startOpen: boolean, onToggle: (open: boolean) => void, onConfirmed: (notice?: string) => void, tracking?: HTMLElement): RowSpec {
+  const plate = plateLabel(call.plate);
+  const situation = callSituation(call);
+  const eta = etaText(call);
+  const extra: Node[] = tracking ? [tracking] : [];
+  if (call.timeline.length > 0) {
+    extra.push(
+      el("h2", { class: "call-steps-title" }, ["Andamento"]),
+      el("ol", { class: "call-steps" }, call.timeline.map((event) => el("li", { class: "call-step" }, [
+        el("span", {}, [CALL_EVENTS[event.status] ?? "Situação atualizada"]),
+        el("time", { dateTime: event.occurredAt }, [formatDate(event.occurredAt, true)]),
+      ]))),
+    );
+  }
+  if (call.canConfirm) {
+    const confirm = el("button", { class: "btn-primary", type: "button" }, ["Confirmar chegada do guincho"]);
+    confirm.addEventListener("click", () => openArrivalModal(call, confirm, onConfirmed));
+    extra.push(confirm);
+  }
+  return {
+    cells: [plate, shortMoment(call.requestedAt), eta],
+    badge: { text: situation.short, tone: situation.tone },
+    summary: `${plate}, pedido em ${formatDate(call.requestedAt, true)}, ${situation.text}${eta === "—" ? "" : `, previsão ${eta}`}`,
+    details: [
+      ["Situação", situation.text],
+      ["Pedido em", formatDate(call.requestedAt, true)],
+      ["Previsão de chegada", etaDetail(call)],
+      ["Chegada informada", formatDate(call.driverArrivedAt, true)],
+      ["Confirmada pelo órgão", call.confirmedAt ? formatDate(call.confirmedAt, true) : "Ainda não"],
+    ],
+    extra,
+    startOpen,
+    onToggle,
+  };
+}
+
+function shortMoment(iso: string): string {
+  return formatDate(iso, true).replace(/\/\d{4},?/, "");
+}
+
+function etaDetail(call: PortalCall): string {
+  const eta = etaText(call);
+  return eta === "—" || !call.estimatedArrivalAt ? "Não informada" : `${eta} · ${formatDate(call.estimatedArrivalAt, true)}`;
+}
+
+const ARRIVAL_REFUSALS = {
+  closed: "Este chamado foi encerrado pelo pátio. Não há chegada a confirmar.",
+  no_truck: "Este chamado ainda não tem guincho designado.",
+  unavailable: "Este chamado não está mais disponível para a sua credencial.",
+} as const;
+
+// Quadro em paisagem: os dados em colunas e os botões sempre à vista. Só a resposta do servidor vira sucesso; o erro mantém
+// o quadro aberto. Enquanto envia, nada fecha nem reenvia.
+function openArrivalModal(call: PortalCall, opener: HTMLElement, onDone: (notice?: string) => void): void {
+  if (!root || !authoritySession) return;
+  const session = authoritySession;
+  const seq = viewSeq;
+  let sending = false;
+  let refused = false;
+  const error = el("p", { class: "form-error", role: "alert" });
+  const back = el("button", { class: "btn-secondary", type: "button" }, ["Voltar"]);
+  const confirm = el("button", { class: "btn-primary", type: "button" }, ["Confirmar chegada"]);
+  const facts: readonly (readonly [string, string])[] = [
+    ["Placa", plateLabel(call.plate)],
+    ["Pedido em", formatDate(call.requestedAt, true)],
+    ["Situação", callSituation(call).text],
+    ["Previsão de chegada", etaDetail(call)],
+  ];
+  const dialog = el("div", { class: "modal modal--landscape authority-arrival-modal", role: "dialog" }, [
+    el("h2", { class: "modal-title", id: "chegada-titulo" }, ["O guincho chegou?"]),
+    el("div", { class: "modal-body" }, [
+      el("dl", { class: "modal-facts" }, facts.map(([term, value]) => el("div", {}, [el("dt", {}, [term]), el("dd", {}, [value])]))),
+      el("p", { class: "modal-text" }, ["Confirme depois de ver o guincho no local. A confirmação grava a sua credencial e a hora, e não pode ser desfeita."]),
+      error,
+    ]),
+    el("div", { class: "modal-footer" }, [back, confirm]),
+  ]);
+  dialog.setAttribute("aria-modal", "true");
+  dialog.setAttribute("aria-labelledby", "chegada-titulo");
+  const overlay = el("div", { class: "modal-overlay" }, [dialog]);
+  const close = (): void => {
+    if (sending) return;
+    overlay.remove();
+    if (refused) onDone(); // o chamado mudou no servidor: a lista é lida de novo
+    else opener.focus();
+  };
+  const setSending = (value: boolean): void => {
+    sending = value;
+    back.disabled = value;
+    confirm.disabled = value;
+    confirm.textContent = value ? "Confirmando…" : "Confirmar chegada";
+  };
+  back.addEventListener("click", close);
+  overlay.addEventListener("click", (event) => {
+    if (event.target === overlay) close();
+  });
+  dialog.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") close();
+    if (event.key !== "Tab") return;
+    event.preventDefault(); // o foco não sai do quadro
+    (document.activeElement === back && !confirm.hidden ? confirm : back).focus();
+  });
+  confirm.addEventListener("click", () => {
+    if (sending) return;
+    if (isOffline()) {
+      error.textContent = "Você está offline. Conecte-se para confirmar a chegada.";
+      return;
+    }
+    error.textContent = "";
+    setSending(true);
+    void confirmRemovalArrival(session, call.callId).then((outcome) => {
+      if (seq !== viewSeq) return;
+      setSending(false);
+      if (outcome.kind === "confirmed") {
+        overlay.remove();
+        const when = formatDate(outcome.confirmedAt, true);
+        onDone(outcome.alreadyConfirmed ? `A chegada já estava confirmada desde ${when}.` : `Chegada confirmada em ${when}.`);
+        return;
+      }
+      if (outcome.kind === "session_expired") {
+        expireSession();
+        return;
+      }
+      if (outcome.kind === "notice_required") {
+        evaluateLocationGate();
+        return;
+      }
+      if (outcome.kind === "refused") {
+        refused = true;
+        confirm.hidden = true;
+        error.textContent = ARRIVAL_REFUSALS[outcome.reason];
+        back.focus();
+        return;
+      }
+      error.textContent = outcome.kind === "rate_limited"
+        ? "Muitas tentativas em pouco tempo. Aguarde alguns minutos e tente novamente."
+        : "Não foi possível confirmar agora. Tente de novo: a chegada só é gravada uma vez.";
+      confirm.focus();
+    });
+  });
+  root.append(overlay);
+  confirm.focus();
+}
+
+// ── PRESTAÇÃO MENSAL (B-LEG-M13-05) ───────────────────────────────────────────────────────────────────────────
+// Mesmo recorte na grade, nos quatro totais e na planilha. O servidor aplica as unidades da credencial; dados pessoais
+// não saem para o portal e os grupos ainda sem classificação vêm vazios, os dois sinalizados na tela.
+const MONTHLY_PAGE_SIZE = 20;
+const MONTHLY_PERSONAL = "Não exibido no portal";
+
+function currentMonth(): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit" }).format(new Date()).slice(0, 7);
+}
+
+function renderMonthly(query: MonthlyQuery = { month: currentMonth(), dateMode: "both" }, offset = 0): void {
+  const go = (next: MonthlyQuery, nextOffset = 0): void => renderMonthly(next, nextOffset);
+  loadRead(
+    "monthly",
+    "Carregando a prestação mensal…",
+    "a prestação mensal",
+    () => go(query, offset),
+    (session) => getMonthly(session, query, { limit: MONTHLY_PAGE_SIZE, offset }),
+    (page) => renderMonthlyPage(query, page, go),
+  );
+}
+
+function monthlyControls(query: MonthlyQuery, go: (next: MonthlyQuery) => void): HTMLElement {
+  const month = el("input", { class: "field-input", id: "monthly-month", type: "month", value: query.month, max: currentMonth() });
+  month.addEventListener("change", () => { if (month.value) go({ ...query, month: month.value }); });
+  const pick = (id: string, options: readonly (readonly [string, string])[], value: string, onPick: (value: string) => void): HTMLSelectElement => {
+    const select = el("select", { class: "field-input", id }, options.map(([key, label]) => el("option", { value: key }, [label])));
+    select.value = value;
+    select.addEventListener("change", () => onPick(select.value));
+    return select;
+  };
+  const agreement = query.previousAgreement === undefined ? "" : query.previousAgreement ? "sim" : "nao";
+  return el("div", { class: "card form" }, [
+    el("label", { class: "field-label", htmlFor: "monthly-month" }, ["Competência"]),
+    month,
+    el("label", { class: "field-label", htmlFor: "monthly-mode" }, ["Data considerada"]),
+    pick("monthly-mode", [["both", "Entrada ou saída"], ["entry", "Pela entrada"], ["exit", "Pela saída"]], query.dateMode, (value) => go({ ...query, dateMode: value as MonthlyMode })),
+    el("label", { class: "field-label", htmlFor: "monthly-agreement" }, ["Convênio anterior"]),
+    pick("monthly-agreement", [["", "Todos os veículos"], ["sim", "Só do convênio anterior"], ["nao", "Sem o convênio anterior"]], agreement, (value) => go({ ...query, previousAgreement: value === "" ? undefined : value === "sim" })),
+  ]);
+}
+
+function monthlyExportButton(query: MonthlyQuery): HTMLElement {
+  const note = el("p", { class: "form-error", role: "alert" });
+  const button = el("button", { class: "btn-primary", type: "button" }, ["Baixar planilha"]);
+  button.addEventListener("click", () => {
+    const session = authoritySession;
+    if (!session || button.disabled) return;
+    if (isOffline()) { note.textContent = "Você está sem internet. Conecte-se para baixar."; return; }
+    const seq = viewSeq;
+    button.disabled = true;
+    button.textContent = "Preparando a planilha…";
+    note.textContent = "";
+    void downloadMonthly(session, query).then((outcome) => {
+      // Saiu da tela (ou da sessão) durante o preparo: o arquivo não é entregue.
+      if (seq !== viewSeq || session !== authoritySession) return;
+      if (outcome.kind === "session_expired") return expireSession();
+      button.disabled = false;
+      button.textContent = "Baixar planilha";
+      if (outcome.kind !== "ok") {
+        note.textContent = outcome.kind === "rate_limited" ? "Muitas consultas em pouco tempo. Aguarde alguns minutos." : "Não foi possível gerar a planilha. Tente de novo.";
+        return;
+      }
+      const url = URL.createObjectURL(outcome.value);
+      const link = el("a", { href: url, download: `prestacao-${query.month}.xlsx` });
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+    });
+  });
+  return el("div", { class: "form" }, [button, note]);
+}
+
+function monthlyRow(row: MonthlyRow): RowSpec {
+  const text = (key: string) => row[key] ?? "—";
+  const plate = plateLabel(row.plate ?? null);
+  const vehicle = [row.make, row.model].filter(Boolean).join(" ") || "Não informado";
+  const raw = row.vehicleStatus ?? "";
+  // O acervo manda a situação escrita; só o código do ERP passa pela tabela.
+  const status = raw && !/^[A-Z_]+$/.test(raw) ? raw : statusLabel(raw);
+  return {
+    // Ano com dois dígitos: a data inteira cabe na linha do celular; o detalhe traz por extenso.
+    cells: [plate, vehicle, text("entryDate").replace(/\/20(\d\d)$/, "/$1"), text("receivedAmount")],
+    badge: { text: status, tone: "neutral" },
+    summary: `${plate}, ${vehicle}, ${status}`,
+    details: [
+      ["Placa", plate], ["Marca e modelo", vehicle], ["Chassi", text("chassis")], ["DRV", text("drv")],
+      ["Entrada", text("entryDate")], ["Saída", text("exitDate")], ["Unidade", text("authorityUnit")], ["Pátio", text("yard")],
+      ["Proprietário", MONTHLY_PERSONAL], ["Documento do proprietário", MONTHLY_PERSONAL], ["Condutor", MONTHLY_PERSONAL], ["Documento do condutor", MONTHLY_PERSONAL],
+      ["Acionamento de guincho", text("l1Amount")], ["Diárias", text("l2Amount")],
+      ["Deslocamento, transbordo, içamento, alto valor e condução", "Ainda sem classificação"],
+      ["Valor recebido", text("receivedAmount")], ["Observação", text("notes")],
+      ["Número da nota", text("fiscalNumber")], ["Emissão da nota", text("fiscalIssueDate")], ["Hora do chamado", text("callTime")], ["Hora da chegada", text("arrivalTime")], ["KM percorrido", text("distanceKm")],
+    ],
+  };
+}
+
+function renderMonthlyPage(query: MonthlyQuery, page: MonthlyPage, go: (next: MonthlyQuery, offset?: number) => void): void {
+  const block = (label: string, value: string, unit: string, mode: MonthlyMode | null): HTMLElement => {
+    const content = [el("span", { class: "dash-card-label" }, [label]), el("span", { class: "dash-card-count" }, [value]), el("span", { class: "dash-card-unit" }, [unit])];
+    if (mode === null) return el("div", { class: "dash-card dash-card-static" }, content);
+    const on = query.dateMode === mode;
+    const card = el("button", { class: on ? "dash-card dash-card-on" : "dash-card", type: "button", onclick: () => go({ ...query, dateMode: on ? "both" : mode }) }, content);
+    card.setAttribute("aria-pressed", on ? "true" : "false");
+    return card;
+  };
+  const content: Node[] = [
+    screenTitle("Prestação mensal"),
+    el("p", { class: "screen-lead" }, ["Veículos do órgão e das unidades vinculadas no mês."]),
+    monthlyControls(query, (next) => go(next)),
+    el("div", { class: "dash-grid" }, [
+      block("Recolhidos", page.totals.collected.toLocaleString("pt-BR"), "entradas no mês", "entry"),
+      block("Liberados", page.totals.released.toLocaleString("pt-BR"), "saídas no mês", "exit"),
+      block("No pátio", page.totals.inYard.toLocaleString("pt-BR"), "no fim do período", "both"),
+      block("Valor recebido", page.totals.receivedAmount, "pago no período", null),
+    ]),
+    el("div", { class: "gate-notice", role: "note" }, [el("p", { class: "gate-notice-body" }, [
+      `Dados do proprietário e do condutor não são exibidos no portal. Deslocamento, transbordo, içamento, carga de alto valor e condução seguem vazios até a classificação.${page.partial ? " Há informações incompletas neste período." : ""}`,
+    ])]),
+  ];
+  if (page.items.length === 0) {
+    content.push(el("div", { class: "card message" }, [el("p", { class: "message-body" }, ["Nenhum veículo neste recorte."])]));
+  } else {
+    content.push(monthlyExportButton(query), rowList("grid-monthly", ["Placa", "Veículo", "Entrada", "Recebido", "Situação"], page.items.map(monthlyRow)), pager(page, (next) => go(query, next)));
+  }
+  renderQueueScreen("monthly", content, true);
+}
+
+function repairThumb(view: RepairView, photo: RepairPhoto, label: string): Node {
+  const box = el("figure", { class: "photo-thumb" }, [el("p", { class: "field-hint", role: "status" }, ["Carregando a foto…"])]);
+  const load = (): void => {
+    const session = authoritySession;
+    if (!session) return;
+    const seq = viewSeq;
+    void downloadRepairPhoto(session, view.target, photo.opaqueRef).then((blob) => {
+      if (seq !== viewSeq) return;
+      if (!blob) {
+        box.replaceChildren(
+          el("p", { class: "field-hint", role: "alert" }, ["Não foi possível abrir esta foto."]),
+          el("button", { class: "btn-secondary", type: "button", onclick: load }, ["Abrir de novo"]),
+        );
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      photoUrls.push(url);
+      box.replaceChildren(el("img", { src: url, alt: label }), el("figcaption", { class: "field-hint" }, [`Enviada em ${formatDate(photo.capturedAt, true)}`]));
+    });
+  };
+  load();
+  return box;
+}
+
+function repairUpload(view: RepairView, position: { readonly code: string; readonly label: string }): Node[] {
+  const inputId = `foto-${position.code}`;
+  const input = el("input", { class: "field-input", id: inputId, type: "file", accept: "image/jpeg,image/png,image/webp" });
+  input.setAttribute("aria-label", `Foto de ${position.label}`);
+  const error = el("p", { class: "form-error", role: "alert" });
+  const send = el("button", { class: "btn-primary", type: "button" }, ["Enviar foto"]);
+  send.addEventListener("click", () => {
+    const session = authoritySession;
+    if (!session) {
+      renderLogin();
+      return;
+    }
+    if (send.disabled) return;
+    const file = input.files?.[0];
+    if (!file) {
+      error.textContent = "Escolha a foto antes de enviar.";
+      return;
+    }
+    if (isOffline()) {
+      error.textContent = "Você está sem internet. Conecte-se e toque em Enviar foto de novo.";
+      return;
+    }
+    // Reenviar o mesmo arquivo usa o mesmo número: não cria foto em dobro.
+    const clientActionId = view.attempts.get(file) ?? crypto.randomUUID();
+    view.attempts.set(file, clientActionId);
+    error.textContent = "";
+    send.disabled = true;
+    send.textContent = "Enviando…";
+    const seq = viewSeq;
+    void uploadRepairPhoto(session, view.target, { position: position.code, clientActionId, file }).then((outcome) => {
+      if (seq !== viewSeq) return;
+      view.notice = "";
+      if (outcome.kind === "created") {
+        view.refused.delete(position.code);
+        view.notice = `Foto de ${position.label} enviada.`;
+        loadRepairPhotos(view, position.code);
+        return;
+      }
+      if (outcome.kind === "session_expired") return expireSession();
+      if (outcome.kind === "notice_required") return evaluateLocationGate();
+      if (outcome.kind === "not_found") return repairMessage(view, "Acesso não permitido", "Só quem pediu a remoção deste veículo vê e envia as fotos do reparo.", null);
+      if (outcome.kind === "forbidden") {
+        view.blocked = "Sua credencial não permite enviar fotos. Fale com a empresa do pátio.";
+      } else if (outcome.kind === "closed") {
+        view.blocked = "Esta reapresentação já foi encerrada. Não é possível enviar mais fotos.";
+      } else if (outcome.kind === "refused") {
+        view.refused.set(position.code, outcome.message);
+      }
+      drawRepairPhotos(view, position.code);
+    });
+  });
+  return [el("label", { class: "field-label", htmlFor: inputId }, ["Nova foto"]), input, error, send];
+}
+
 function signOut(): void {
+  forgetTracking();
   authoritySession = null;
   authorityName = null;
   portalQueues = null;

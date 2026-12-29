@@ -24,7 +24,7 @@ const fiscalPath = "/finance/documentos-fiscais";
 const destination = `${fiscalPath}?processId=${processId}`;
 const dossier = `/patios/processos/${processId}?conta=externa`;
 const guidePermissions = ["impound:read", "charging:read", "screen:impound_charges"];
-const permissions = [...guidePermissions, "fiscal_documents:read"];
+const permissions = [...guidePermissions, "fiscal_documents:read", "screen:finance.fiscalDocuments"];
 const act = (React as unknown as { act: (fn: () => void) => Promise<void> }).act;
 
 function respond(data: unknown, status = 200) {
@@ -89,7 +89,9 @@ async function mount(t: TestContext, entry: string, appearance = "A", grants = p
         <Routes>
           <Route path="/patios/processos/:processId" element={<ProcessoDossiePage />} />
           <Route path={fiscalPath} element={
-            <PermissionGuard permissions={["fiscal_documents:read"]}><FiscalDocumentsPage /></PermissionGuard>
+            <PermissionGuard permissions={["fiscal_documents:read"]}>
+              <PermissionGuard permissions={["screen:finance.fiscalDocuments"]}><FiscalDocumentsPage /></PermissionGuard>
+            </PermissionGuard>
           } />
         </Routes>
       </PermissionProvider></TenantProvider></AuthProvider>
@@ -184,4 +186,11 @@ test("T-F3-06 · recarregar o endereço do link mantém a primeira página filtr
     assert.deepEqual(url.searchParams.getAll("processId"), [processId]);
     assert.equal(url.searchParams.get("page"), "1");
   }
+});
+
+test("com a leitura fiscal e sem a tela, a guia oculta o destino fiscal", async t => {
+  const { guide, links } = await openGuide(t, "A", [...guidePermissions, "charging:create", "fiscal_documents:read"]);
+  assert.match(text(guide), /Lançar encargo/);
+  assert.equal(links.length, 0);
+  assert.doesNotMatch(text(guide), /Documentos fiscais do processo/);
 });

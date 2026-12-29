@@ -1,5 +1,7 @@
 import { env } from "../../config/env.js";
-import { canAccessScopedResource, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { canAccessRequiredYard, canAccessScopedResource, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import type { YardRepository } from "../yard/yard.repository.js";
+import { ImpoundError } from "./impound.types.js";
 
 // B-FECHA-RECEPCAO-TELA F0 — o que a tela "Novo processo" precisa LER para abrir a entrada, sob `impound:create`: os cinco
 // perfis de pátio abrem o processo, mas não têm (nem devem ter) `yard:read`, `jurisdiction:read` e `vehicle_types:read`,
@@ -60,6 +62,31 @@ export async function loadEntryOptions(tenantId: string, scope: EffectiveUserAcc
   ]);
   const yards = allYards.filter((yard) => canAccessScopedResource(scope, { yardId: yard.id }));
   return { yards, profiles: yards.length > 0 ? profiles : [], vehicleTypes };
+}
+
+export async function loadSpotOptions(tenantId: string, scope: EffectiveUserAccessScope, yardId?: string) {
+  const repository = await createSpotOptionRepository();
+  const yards = (await readAll(
+    (id, page) => repository.listYards({ tenantId: id, active: true, ...page }),
+    tenantId,
+  )).filter((yard) => canAccessRequiredYard(scope, yard.id));
+  if (!yardId) return { yards, spots: [] };
+  if (!yards.some((yard) => yard.id === yardId)) {
+    throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Pátio não encontrado.");
+  }
+  const spots = (await repository.listSpotsByYard({ tenantId, yardId }))
+    .filter((spot) => spot.status === "FREE" && !spot.currentProcessId)
+    .map(({ id, code, vehicleClass, covered }) => ({ id, code, vehicleClass, covered }));
+  return { yards, spots };
+}
+
+async function createSpotOptionRepository(): Promise<Pick<YardRepository, "listYards" | "listSpotsByYard">> {
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
+    const { getMemoryYardRepositoryForTests } = await import("../yard/yard.service.js");
+    return getMemoryYardRepositoryForTests();
+  }
+  const { createPrismaYardRepository } = await import("../yard/yard-prisma.repository.js");
+  return createPrismaYardRepository();
 }
 
 export async function createDefaultEntryOptionReaders(): Promise<EntryOptionReaders> {

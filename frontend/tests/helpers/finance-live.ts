@@ -48,6 +48,9 @@ export const FINANCE = [
   "financial_entries:update",
   "financial_entries:reverse",
   "financial_accounts:read",
+  "screen:finance.accounts",
+  "screen:finance.statement",
+  "screen:finance.reconciliation",
   "financial_accounts:create",
   "financial_accounts:update",
   "financial_categories:read",
@@ -55,7 +58,7 @@ export const FINANCE = [
   "reports:money:read",
 ];
 
-export type Call = { readonly method: string; readonly path: string; readonly query: URLSearchParams; readonly body: any };
+export type Call = { readonly method: string; readonly path: string; readonly query: URLSearchParams; readonly screenPath: string | null; readonly body: any };
 export type Respond = (call: Call) => Response | Promise<Response> | null | undefined;
 export const calls: Call[] = [];
 export const json = (status: number, body: unknown) => new Response(JSON.stringify(withOpenBalance(body)), { status, headers: { "content-type": "application/json" } });
@@ -132,12 +135,12 @@ export function financeServer(call: Call): Response {
 
 export async function mount(
   component: Parameters<typeof React.createElement>[0],
-  options: { readonly url: string; readonly permissions?: readonly string[]; readonly respond?: Respond; readonly appearance?: "A" | "B" | "C"; readonly screen?: string; readonly tenantId?: string; readonly modules?: readonly string[]; readonly keep?: boolean },
+  options: { readonly url: string; readonly permissions?: readonly string[]; readonly backendRoles?: string[]; readonly respond?: Respond; readonly appearance?: "A" | "B" | "C"; readonly screen?: string; readonly tenantId?: string; readonly modules?: readonly string[]; readonly keep?: boolean },
 ) {
   const permissions = [...(options.permissions ?? FINANCE)];
   const tenantId = options.tenantId ?? TENANT_ID;
   if (!options.keep) dom.storage.clear();
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["Financeiro" as never], permissions } });
+  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["Financeiro" as never], backendRoles: options.backendRoles, permissions } });
   dom.storage.set(
     "erp-techsolutions.active-context",
     JSON.stringify({ tenantId, tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Financeiro", permissions, enabledModules: options.modules ?? ["dashboard", "finance"], scope: "tenant" }),
@@ -146,7 +149,7 @@ export async function mount(
   calls.length = 0;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(`http://x${String(input).replace(/^.*\/api\/v1/, "")}`);
-    const call: Call = { method: init?.method ?? "GET", path: url.pathname, query: url.searchParams, body: init?.body ? JSON.parse(String(init.body)) : null };
+    const call: Call = { method: init?.method ?? "GET", path: url.pathname, query: url.searchParams, screenPath: new Headers(init?.headers).get("X-Screen-Path"), body: init?.body ? JSON.parse(String(init.body)) : null };
     calls.push(call);
     return (await options.respond?.(call)) ?? financeServer(call);
   }) as typeof fetch;

@@ -28,7 +28,7 @@ export function FechamentoViewC(model: FechamentoViewModel) {
   }, [focus]);
   if (isBlocking(model)) {
     return (
-      <div data-aparencia="C" style={{ color: "#0F172A" }}>
+      <div data-aparencia="C" style={{ color: "var(--text-strong)" }}>
         <FechamentoHeader />
         <FechamentoBlocking model={model} />
       </div>
@@ -48,15 +48,15 @@ export function FechamentoViewC(model: FechamentoViewModel) {
     setOpenKey((current) => (current === row.period ? null : row.period));
     if (openKey !== row.period) model.onOpen(row.period);
   };
-  const card = { background: "#fff", border: "1px solid #E2E8F0", borderRadius: 14, padding: 16 } as const;
+  const card = { background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 14, padding: 16 } as const;
   return (
-    <div data-aparencia="C" style={{ color: "#0F172A" }}>
+    <div data-aparencia="C" style={{ color: "var(--text-strong)" }}>
       <FechamentoHeader />
       <FechamentoStates model={model} />
       <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.15fr) minmax(0, 1fr)", gap: 16, marginBottom: 16 }}>
         <article style={card}>
           <b style={{ fontSize: 14 }}>{`${year} mês a mês`}</b>
-          <small style={{ color: "#94A3B8", marginLeft: 8 }}>clique no mês para abrir</small>
+          <small style={{ color: "var(--tela-texto-4)", marginLeft: 8 }}>clique no mês para abrir</small>
           <div style={{ margin: "12px 0" }}>
             <FilterBlocks model={model} />
           </div>
@@ -85,19 +85,19 @@ export function FechamentoViewC(model: FechamentoViewModel) {
                     minHeight: 56,
                     padding: "8px 10px",
                     borderRadius: 10,
-                    borderTop: `1px solid ${target === period ? "#2563EB" : "#E2E8F0"}`,
-                    borderRight: `1px solid ${target === period ? "#2563EB" : "#E2E8F0"}`,
-                    borderBottom: `1px solid ${target === period ? "#2563EB" : "#E2E8F0"}`,
-                    borderLeft: `3px solid ${neutral ? "#E2E8F0" : tone.fg}`,
-                    background: neutral ? "#F8FAFC" : "#fff",
-                    color: neutral ? "#64748B" : "#0F172A",
+                    borderTop: `1px solid ${target === period ? "var(--tela-info)" : "var(--tela-fio)"}`,
+                    borderRight: `1px solid ${target === period ? "var(--tela-info)" : "var(--tela-fio)"}`,
+                    borderBottom: `1px solid ${target === period ? "var(--tela-info)" : "var(--tela-fio)"}`,
+                    borderLeft: `3px solid ${neutral ? "var(--tela-fio)" : tone.fg}`,
+                    background: neutral ? "var(--surface-panel-muted)" : "var(--surface-panel)",
+                    color: neutral ? "var(--tela-texto-3)" : "var(--text-strong)",
                     cursor: future ? "default" : "pointer",
                   }}
                 >
                   <b style={{ fontSize: 12.5, display: "block" }}>{periodMonthName(period)}</b>
-                  <small style={{ fontSize: 11, color: neutral ? "#64748B" : tone.fg, display: "block" }}>{label}</small>
+                  <small style={{ fontSize: 11, color: neutral ? "var(--tela-texto-3)" : tone.fg, display: "block" }}>{label}</small>
                   {time && time.text !== "em andamento" && time.text !== "—" ? (
-                    <small style={{ fontSize: 10.5, color: time.tone === "late" ? "#B91C1C" : time.tone === "slow" ? "#B45309" : "#64748B", display: "block" }}>
+                    <small style={{ fontSize: 10.5, color: time.tone === "late" ? "var(--tela-perigo)" : time.tone === "slow" ? "var(--tela-aviso)" : "var(--tela-texto-3)", display: "block" }}>
                       {time.tone === "done" || time.tone === "slow" ? `em ${time.text}` : time.text}
                     </small>
                   ) : null}
@@ -111,7 +111,7 @@ export function FechamentoViewC(model: FechamentoViewModel) {
           <MonthToCloseCard model={model} period={target} />
         </article>
       </div>
-      <section aria-label="Competências por trimestre" style={{ background: "#fff", border: "1px solid #E2E8F0", borderRadius: 14, overflow: "hidden" }}>
+      <section aria-label="Competências por trimestre" style={{ background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 14, overflow: "hidden" }}>
         <div style={{ display: "flex", alignItems: "center", padding: "14px 18px" }}>
           <b style={{ fontSize: 14 }}>Competências por trimestre</b>
           <span className="pat-os-count" style={{ marginLeft: "auto" }}>
@@ -121,14 +121,14 @@ export function FechamentoViewC(model: FechamentoViewModel) {
         <FilterChip model={model} />
         <PeriodsListState model={model}>
           {rows.length === 0 ? (
-            <p data-state="empty" style={{ padding: "24px 18px", textAlign: "center", color: "#64748B", fontSize: 13, margin: 0 }}>
+            <p data-state="empty" style={{ padding: "24px 18px", textAlign: "center", color: "var(--tela-texto-3)", fontSize: 13, margin: 0 }}>
               Nenhuma competência com este filtro.
             </p>
           ) : (
             [...groups.entries()].map(([label, groupRows]) => (
               <div key={label}>
-                <div style={{ padding: "10px 18px", fontSize: 11.5, fontWeight: 800, letterSpacing: ".04em", textTransform: "uppercase", color: "#334155", borderTop: "1px solid #F1F5F9", background: "#F8FAFC" }}>
-                  {label} <span style={{ fontWeight: 600, color: "#94A3B8", textTransform: "none", marginLeft: 6 }}>{`${groupRows.length} ${groupRows.length === 1 ? "mês" : "meses"}`}</span>
+                <div style={{ padding: "10px 18px", fontSize: 11.5, fontWeight: 800, letterSpacing: ".04em", textTransform: "uppercase", color: "var(--tela-texto)", borderTop: "1px solid var(--tela-neutro-fundo)", background: "var(--surface-panel-muted)" }}>
+                  {label} <span style={{ fontWeight: 600, color: "var(--tela-texto-4)", textTransform: "none", marginLeft: 6 }}>{`${groupRows.length} ${groupRows.length === 1 ? "mês" : "meses"}`}</span>
                 </div>
                 <PeriodsTable model={model} rows={groupRows} openKey={openKey} onToggle={toggle} />
               </div>

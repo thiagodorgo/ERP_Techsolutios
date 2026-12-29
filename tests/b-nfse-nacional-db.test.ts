@@ -17,6 +17,7 @@ import { PrismaFiscalDocumentActionRepository } from "../src/modules/fiscal/fisc
 import { NationalNfseIssuer } from "../src/modules/fiscal/providers/national/national-nfse.issuer.js";
 import { createMemoryFiscalService, type FiscalService } from "../src/modules/fiscal/fiscal.service.js";
 import type { NfsePdfRequest } from "../src/modules/fiscal/nfse-issuer.port.js";
+import { RlsPrismaProcessPartyRoleRepository } from "../src/modules/parties/process-party-prisma.repository.js";
 import { getMemoryProcessPartyRoleRepositoryForTests } from "../src/modules/parties/process-party.service.js";
 import { fiscalAccessKey, fiscalXml } from "./fixtures/national-danfse-xml.js";
 import { NationalNfseHttpClient } from "../src/modules/fiscal/providers/national/national-nfse.http-client.js";
@@ -28,13 +29,14 @@ import {
 } from "../src/modules/fiscal/nfse-dispatch.jobs.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { sweepTenant } from "./helpers/sweep-tenant.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 const connectionString = process.env.DATABASE_URL;
 
 const now = new Date("2026-12-27T12:00:00Z");
 
 
-async function seed(db: ReturnType<typeof createPrismaClient>, tenants: string[], count: number): Promise<ReserveFiscalDocumentInput[]> {
+async function seed(db: ReturnType<typeof createPrismaClient>, tenants: string[], count: number, kind: "REMOVAL" | "ADDITIONAL" = "REMOVAL"): Promise<ReserveFiscalDocumentInput[]> {
   const tenant = await db.tenant.create({ data: { name: "Emissor sintético", slug: "dps-" + randomUUID() } });
   const tenantId = tenant.id;
   tenants.push(tenantId);
@@ -43,7 +45,7 @@ async function seed(db: ReturnType<typeof createPrismaClient>, tenants: string[]
       data: { tenant_id: tenantId, name: "Operador sintético", email: randomUUID() + "@example.invalid", status: "active" },
     });
     const { id: yardId } = await tx.yard.create({
-      data: { tenant_id: tenantId, name: "Pátio sintético", address: "Rua Teste 1", city_ibge_code: "3550308" },
+      data: { tenant_id: tenantId, branch_id: await insertFilialSql(tx, tenantId), name: "Pátio sintético", address: "Rua Teste 1", city_ibge_code: "3550308" },
     });
     const profile = await tx.jurisdictionProfile.create({
       data: { tenant_id: tenantId, name: "Perfil DPS", scope: "PUBLIC_AGREEMENT" },
@@ -81,7 +83,7 @@ async function seed(db: ReturnType<typeof createPrismaClient>, tenants: string[]
       const processId = process.id;
       const { id: chargeId } = await tx.processCharge.create({
         data: {
-          tenant_id: tenantId, process_id: processId, kind: "REMOVAL", description: "Remoção",
+          tenant_id: tenantId, process_id: processId, kind, description: "Remoção",
           quantity: 1, unit_amount: "10.01", total_amount: "10.01", currency: "BRL", settled_at: now,
         },
       });
@@ -109,6 +111,60 @@ async function seed(db: ReturnType<typeof createPrismaClient>, tenants: string[]
     return inputs;
   });
 }
+
+test("T-NAC-05 PostgreSQL | seleção nacional não adquire o lease de documentos preexistentes", {
+  skip: !connectionString && "Roda no job backend-postgres.",
+}, async () => {
+  assert.ok(connectionString);
+  const db = createPrismaClient(connectionString);
+  const tenants: string[] = [];
+  try {
+    const inputs = await seed(db, tenants, 6);
+    const repository = new PrismaFiscalDocumentRepository(db);
+    const rows = [];
+    for (const input of inputs) {
+      const { document } = await repository.reserve({
+        ...input, classification: { ...input.classification, municipalServiceCode: "0604" },
+      });
+      rows.push(document);
+    }
+    const tenantId = rows[0]!.tenantId;
+    const cases = [
+      { legacy: rows[0]!, national: rows[1]!, status: "DRAFT", dispatch: "PENDING", claim: repository.leaseNextPending.bind(repository) },
+      { legacy: rows[2]!, national: rows[3]!, status: "DRAFT", dispatch: "UNKNOWN", claim: repository.leaseForResolution.bind(repository) },
+      { legacy: rows[4]!, national: rows[5]!, status: "PROCESSING", dispatch: "DONE", claim: repository.claimNextDueRefresh.bind(repository) },
+    ] as const;
+    await withTenantRls(db, tenantId, async (tx) => {
+      for (const { legacy, national, status, dispatch } of cases) {
+        await tx.fiscalDocument.update({
+          where: { tenant_id_id: { tenant_id: tenantId, id: legacy.id } },
+          data: {
+            provider_code: null, provider_contract_version: null, dps_id: null, dps_series: null, dps_number: null,
+            status, dispatch_state: dispatch, updated_at: new Date(now.getTime() - 1_000),
+            created_at: new Date(now.getTime() - 1_000),
+          },
+        });
+        await tx.fiscalDocument.update({
+          where: { tenant_id_id: { tenant_id: tenantId, id: national.id } },
+          data: { status, dispatch_state: dispatch, created_at: now, updated_at: now },
+        });
+      }
+    });
+    for (const { legacy, national, claim } of cases) {
+      const before = await repository.findById(tenantId, legacy.id);
+      assert.ok(before);
+      assert.equal((await claim(tenantId, now, 30_000, "NATIONAL"))?.id, national.id);
+      assert.deepEqual(await repository.findById(tenantId, legacy.id), before);
+      assert.equal((await claim(tenantId, now, 30_000))?.id, legacy.id);
+    }
+  } finally {
+    try {
+      for (const tenant of tenants) await sweepTenant(db, tenant, []);
+    } finally {
+      await db.$disconnect();
+    }
+  }
+});
 
 test("T-NAC-02/07 PostgreSQL | vinte reservas simultâneas, replay, rollback e contadores por organização", {
   skip: !connectionString && "Roda no job backend-postgres.",
@@ -220,6 +276,55 @@ test("T-NAC-02 PostgreSQL | versão nova do emissor conserva a sequência fiscal
       const stored = await repository.findById(tenantId, document.id);
       assert.equal(stored?.dpsNumber, document.dpsNumber);
       assert.equal(stored?.dpsId, document.dpsId);
+    }
+  } finally {
+    try {
+      for (const tenant of tenants) await sweepTenant(db, tenant, []);
+    } finally {
+      await db.$disconnect();
+    }
+  }
+});
+
+test("T-NAC-05 PostgreSQL | seleção NATIONAL precede a aquisição do lease", {
+  skip: !connectionString && "Roda no job backend-postgres.",
+}, async () => {
+  assert.ok(connectionString);
+  const db = createPrismaClient(connectionString);
+  const tenants: string[] = [];
+  try {
+    const [older, newer] = await seed(db, tenants, 2);
+    assert.ok(older && newer);
+    const { tenantId } = older;
+    const repository = new PrismaFiscalDocumentRepository(db);
+    const reserve = (input: ReserveFiscalDocumentInput) => repository.reserve({
+      ...input, classification: { ...input.classification, municipalServiceCode: "0604" },
+    });
+    const { document: municipal } = await reserve(older);
+    const { document: national } = await reserve(newer);
+    await withTenantRls(db, tenantId, (tx) => tx.fiscalDocument.update({
+      where: { id: municipal.id }, data: {
+        provider_code: null, provider_contract_version: null, dps_id: null, dps_series: null, dps_number: null,
+        created_at: new Date(now.getTime() - 1_000),
+      },
+    }));
+    for (const mode of ["pendente", "recuperação", "consulta"] as const) {
+      await withTenantRls(db, tenantId, (tx) => tx.fiscalDocument.updateMany({
+        where: { tenant_id: tenantId, id: { in: [municipal.id, national.id] } },
+        data: {
+          status: mode === "consulta" ? "PROCESSING" : "DRAFT",
+          dispatch_state: mode === "pendente" ? "PENDING" : mode === "recuperação" ? "UNKNOWN" : "DONE",
+          dispatch_lease_until: null, refresh_lease_until: null,
+        },
+      }));
+      const select = mode === "pendente" ? repository.leaseNextPending
+        : mode === "recuperação" ? repository.leaseForResolution : repository.claimNextDueRefresh;
+      const selected = await select.call(repository, tenantId, now, 30_000, "NATIONAL");
+      assert.equal(selected?.id, national.id, mode);
+      const untouched = await repository.findById(tenantId, municipal.id);
+      assert.ok(untouched);
+      assert.equal(untouched.dispatchLeaseUntil, null, mode);
+      assert.equal(untouched.refreshLeaseUntil, null, mode);
     }
   } finally {
     try {
@@ -672,28 +777,53 @@ test("[CA-02] DPS atômica emite uma vez e recupera ambiguidade sem duplicar", {
   }
 });
 
-test("[CA-02/CA-03] PostgreSQL recupera DPS e cancelamento pelo adaptador e grava o evento correlacionado", {
+test("T-NAC-08 servidor [CA-02/CA-03/CA-08] recupera DPS, consulta, imprime, cancela e lê o estado final", {
   skip: !connectionString && "Roda no job backend-postgres.",
-}, async () => {
+}, async (t) => {
   assert.ok(connectionString);
   const db = createPrismaClient(connectionString);
+  const tenants: string[] = [];
   try {
-    const [input] = await seed(db, [], 1);
+    const [input] = await seed(db, tenants, 1, "ADDITIONAL");
     assert.ok(input);
     const { tenantId, actorId, issuerSetting } = input;
     const repository = new PrismaFiscalDocumentRepository(db);
     const actions = new PrismaFiscalDocumentActionRepository(db);
-    const { document } = await repository.reserve({
-      ...input,
-      classification: { ...input.classification, municipalServiceCode: "0604" },
+    const yardId = input.taxRule.yardId;
+    assert.ok(yardId);
+    const { displayName, documentType, documentKey, street, number, neighborhood, city, state, postalCode, ibgeCode } = input.recipient;
+    await withTenantRls(db, tenantId, async (tx) => {
+      await tx.fiscalServiceClassification.update({
+        where: { tenant_id_id: { tenant_id: tenantId, id: input.classification.id } },
+        data: {
+          all_branches: true, service_municipality_code: "3550308", municipal_service_code: "06.04",
+          effective_from: new Date("2026-01-01T00:00:00Z"),
+          municipal_source_ref: "https://municipio.example/diario/2026-01/lei-1#06.04",
+        },
+      });
+      await tx.fiscalChargeServiceLink.create({
+        data: { tenant_id: tenantId, yard_id: yardId, kind: "ADDITIONAL", classification_id: input.classification.id },
+      });
+      const party = await tx.party.create({
+        data: { tenant_id: tenantId, kind: "PERSON", display_name: displayName,
+          document_type: documentType, document_key: documentKey, created_by: actorId },
+      });
+      await tx.processPartyRole.create({
+        data: { tenant_id: tenantId, process_id: input.processId, party_id: party.id, role: "OWNER",
+          source: "test", created_by: actorId, snapshot: { displayName, documentType, documentKey,
+            contacts: [{ kind: "ADDRESS", source: "test", street, number, neighborhood, city, state, postalCode, ibgeCode }],
+          },
+        },
+      });
     });
-    assert.ok(document.dpsId);
+    let reservedDpsId: string | undefined;
     const issuerDocument = issuerSetting.issuerDocument;
-    const processedAt = "2026-12-27T12:01:00+00:00";
+    const processedAt = new Date(Date.now() + 900_000).toISOString();
     const metadata = { tipoAmbiente: 2, versaoAplicativo: "fiscal-fixture", dataHoraProcessamento: processedAt };
     const namespace = "http://www.sped.fazenda.gov.br/nfse";
     const signature = '<Signature xmlns="http://www.w3.org/2000/09/xmldsig#"><SignedInfo><Reference><DigestValue>AA==</DigestValue></Reference></SignedInfo><SignatureValue>AA==</SignatureValue></Signature>';
-    const unsignedKey = "355030822" + issuerDocument + "0000000000042" + "2612000230000";
+    const issuedMonth = processedAt.slice(2, 7).replace("-", "");
+    const unsignedKey = "355030822" + issuerDocument + "0000000000042" + issuedMonth + "000230000";
     const weightedSum = Array.from(unsignedKey).reverse()
       .reduce((sum, digit, index) => sum + Number(digit) * (2 + index % 8), 0);
     const remainder = weightedSum % 11;
@@ -712,9 +842,9 @@ test("[CA-02/CA-03] PostgreSQL recupera DPS e cancelamento pelo adaptador e grav
         const { dpsXmlGZipB64 } = JSON.parse(body ?? "{}");
         const sent = gunzipSync(Buffer.from(dpsXmlGZipB64, "base64")).toString("utf8");
         assert.ok(sent.includes(signature));
-        assert.ok(sent.includes('<infDPS Id="' + document.dpsId + '">'));
+        assert.ok(sent.includes('<infDPS Id="' + reservedDpsId + '">'));
         assert.match(sent, /<vServ>10.01<\/vServ>/);
-        assert.match(sent, /<CPF>39053344705<\/CPF>/);
+        assert.ok(sent.includes(`<CPF>${input.recipient.documentKey}</CPF>`));
         noteXml = '<NFSe xmlns="' + namespace + '" versao="1.02"><infNFSe Id="NFS' + accessKey + '">' +
           '<xLocEmi>São Paulo</xLocEmi><xLocPrestacao>São Paulo</xLocPrestacao><nNFSe>42</nNFSe>' +
           '<xTribNac>Serviço fiscal</xTribNac><verAplic>fiscal-fixture</verAplic><ambGer>2</ambGer>' +
@@ -723,10 +853,10 @@ test("[CA-02/CA-03] PostgreSQL recupera DPS e cancelamento pelo adaptador e grav
           '<xLgr>Rua Teste</xLgr><nro>1</nro><xBairro>Centro</xBairro><cMun>3550308</cMun>' +
           '<UF>SP</UF><CEP>01001000</CEP></enderNac></emit>' +
           '<valores><vBC>10.01</vBC><pAliqAplic>5.00</pAliqAplic><vISSQN>0.50</vISSQN>' +
-          '<vLiq>10.01</vLiq></valores>' + sent.replace(/^<?xml[^?]*?>s*/, "") + '</infNFSe>' + signature + '</NFSe>';
+          '<vLiq>10.01</vLiq></valores>' + sent.replace(/^<\?xml[^?]*\?>\s*/, "") + '</infNFSe>' + signature + '</NFSe>';
         return new Response(null, { status: 503 });
       }
-      if (method === "GET" && path === "/v2/dps/" + document.dpsId) {
+      if (method === "GET" && path === "/v2/dps/" + reservedDpsId) {
         return Response.json({ ...metadata, idDps: document.dpsId, chaveAcesso: accessKey });
       }
       if (method === "GET" && path === notePath) {
@@ -742,6 +872,7 @@ test("[CA-02/CA-03] PostgreSQL recupera DPS e cancelamento pelo adaptador e grav
         return new Response(null, { status: 503 });
       }
       assert.equal(method + " " + path, "GET " + eventsPath + "/101101/1");
+      if (!eventXml) return Response.json({ ...metadata, erro: { codigo: "E1831" } }, { status: 404 });
       return Response.json({ ...metadata, eventoXmlGZipB64: gzipSync(eventXml).toString("base64") });
     });
     const originalIssuer = {
@@ -766,41 +897,6 @@ test("[CA-02/CA-03] PostgreSQL recupera DPS e cancelamento pelo adaptador e grav
         };
       },
     }, () => now);
-    const dependencies: NfseDispatchDependencies = {
-      repository, issuer,
-      async buildRequest(leased) {
-        return {
-          stableKey: leased.id, issuer: originalIssuer, recipient: leased.recipientSnapshot,
-          service: { ...leased.serviceSnapshot, municipalServiceCode: "0604" },
-        };
-      },
-    };
-    const lookupAt = new Date(now.getTime() + 120_000);
-    assert.deepEqual(await dispatchNextPendingNfse(tenantId, dependencies, { now }),
-      { documentId: document.id, outcome: "unknown" });
-    assert.deepEqual(await resolveStalledNfseDispatch(tenantId, dependencies, { now: lookupAt }),
-      { documentId: document.id, outcome: "confirmed" });
-    assert.equal((await repository.findById(tenantId, document.id))?.accessKey, accessKey);
-
-    const reason = "Justificativa sintética de cancelamento";
-    for (const refusal of [true, false]) {
-      refuseCancel = refusal;
-      const intent = await actions.reserveAction({
-        tenantId, actorId, documentId: document.id, clientActionId: randomUUID(),
-        action: "cancel", reason, now: lookupAt, leaseMs: 30_000,
-      });
-      const outcome = await issuer.cancel({
-        issuer: originalIssuer, target: { externalId: accessKey }, stableKey: intent.action.stableKey!, reason,
-      });
-      const changed = await actions.completeAction({
-        tenantId, actionId: intent.action.id, generation: intent.action.generation, outcome: outcome.kind,
-        code: outcome.kind === "rejected" ? outcome.code : undefined, now: lookupAt,
-      });
-      assert.equal(changed?.status, refusal ? "CONFIRMED" : "CANCELLING");
-      assert.equal(changed?.cancelFailureCode, refusal ? "E0844" : null);
-    }
-
-    const afterLease = new Date(lookupAt.getTime() + 61_000);
     const fiscal = {
       async resolveDocumentIssuer(resolvedTenant: string, issuerId: string) {
         assert.equal(resolvedTenant, tenantId);
@@ -808,6 +904,97 @@ test("[CA-02/CA-03] PostgreSQL recupera DPS e cancelamento pelo adaptador e grav
         return originalIssuer;
       },
     } as FiscalService;
+    const service = new FiscalDocumentService(
+      repository, fiscal, new RlsPrismaProcessPartyRoleRepository(db),
+      {
+        async assertAccess(actor, requestedYardId) {
+          assert.equal(actor.tenantId, tenantId);
+          assert.equal(requestedYardId, yardId);
+        },
+        async resolveAccessScope() {
+          return { organizationWide: false, yardIds: new Set([yardId]), branchIds: new Set<string>(),
+            teamIds: new Set<string>(), authorityIds: new Set<string>() };
+        },
+      }, issuer, actions,
+    );
+    const app = express();
+    const permissions = ["fiscal_documents:read", "fiscal_documents:issue", "screen:patios:processo:nfse",
+      "fiscal_documents:refresh", "fiscal_documents:cancel", "screen:finance.fiscalDocuments"];
+    app.use(express.json());
+    app.use((request, _response, next) => {
+      request.actor = { tenantId, userId: actorId, email: "fiscal@example.invalid", authType: "jwt", roles: ["finance"], permissions };
+      next();
+    });
+    app.use("/api/v1", createFiscalRouter(undefined, async () => service, async () => ({
+      roles: ["finance"], permissions, source: "persistent_rbac",
+    })));
+    const server = app.listen(0, "127.0.0.1");
+    t.after(() => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())));
+    await once(server, "listening");
+    const { port } = server.address() as AddressInfo;
+    const apiUrl = "http://127.0.0.1:" + port + "/api/v1";
+    async function readData(url: string, status = 200, init?: RequestInit) {
+      const response = await fetch(url, init);
+      const body = await response.json();
+      assert.equal(response.status, status, JSON.stringify(body));
+      return body.data;
+    }
+    const issueUrl = apiUrl + "/impound-processes/" + input.processId + "/charges/" + input.chargeId + "/nfse";
+    const issueBody = { recipientRole: "OWNER", client_action_id: input.clientActionId };
+    const issue = () => readData(issueUrl, 202, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(issueBody),
+    });
+    const issued = await issue();
+    assert.equal(issued.status, "DRAFT");
+    assert.equal(issued.totalAmount, "10.01");
+    const document = await repository.findById(tenantId, issued.id);
+    assert.ok(document?.dpsId);
+    reservedDpsId = document.dpsId;
+    assert.equal((await issue()).id, document.id);
+    assert.deepEqual(events, []);
+
+    const lookupAt = new Date(document.createdAt.getTime() + 120_000);
+    assert.deepEqual(await service.dispatchNextPending(tenantId, { now: document.createdAt, providerCode: "NATIONAL" }),
+      { documentId: document.id, outcome: "unknown" });
+    assert.deepEqual(await service.resolveStalledDispatch(tenantId, { now: lookupAt, providerCode: "NATIONAL" }),
+      { documentId: document.id, outcome: "confirmed" });
+    assert.equal((await repository.findById(tenantId, document.id))?.accessKey, accessKey);
+
+    const documentsUrl = apiUrl + "/fiscal/documents";
+    const documentUrl = documentsUrl + "/" + document.id;
+    async function assertDanfse(text: string) {
+      const response = await fetch(documentUrl + "/print");
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("content-type"), "application/pdf");
+      const pdf = Buffer.from(await response.arrayBuffer()).toString("latin1");
+      assert.match(pdf, /^%PDF-/);
+      for (const line of ["Número da NFS-e: 42", "Valor do serviço (R$): 10.01", text]) {
+        assert.ok(pdf.includes("<" + Buffer.from(line, "latin1").toString("hex") + "> Tj"), line);
+      }
+    }
+
+    const page = await readData(documentsUrl + "?processId=" + document.processId);
+    assert.deepEqual(page.items.map(({ id, status, number, totalAmount }: { id: string; status: string; number: string; totalAmount: string }) => [id, status, number, totalAmount]),
+      [[document.id, "CONFIRMED", "42", "10.01"]]);
+    const refreshed = await readData(documentUrl + "/refresh", 200, { method: "POST" });
+    assert.equal(refreshed.status, "CONFIRMED");
+    await assertDanfse("Situação: Confirmada");
+
+    const reason = "Justificativa sintética de cancelamento";
+    for (const refusal of [true, false]) {
+      refuseCancel = refusal;
+      const changed = await readData(documentUrl + "/cancel", 202, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ client_action_id: randomUUID(), reason }),
+      });
+      assert.equal(changed.status, refusal ? "CONFIRMED" : "CANCELLING");
+      assert.equal((await repository.findById(tenantId, document.id))?.cancelFailureCode, refusal ? "E0844" : null);
+    }
+
+    const afterLease = new Date(Date.now() + 61_000);
     assert.deepEqual(await resolveStalledNfseCancel(tenantId, { actions, fiscal, issuer }, { now: afterLease, providerCode: "NATIONAL" }),
       { documentId: document.id, outcome: "resolved" });
     const record = await withTenantRls(db, tenantId, (tx) => tx.fiscalDocument.findFirstOrThrow({
@@ -815,14 +1002,39 @@ test("[CA-02/CA-03] PostgreSQL recupera DPS e cancelamento pelo adaptador e grav
       include: { events: { where: { action: "cancel" } } },
     }));
     assert.equal(record.status, "CANCELLED");
+    assert.equal((await readData(documentUrl)).status, "CANCELLED");
+    await assertDanfse("CANCELADA");
     assert.equal(record.cancelled_at?.getTime(), afterLease.getTime());
     assert.equal(record.provider_xml_sha256, createHash("sha256").update(noteXml).digest("hex"));
     assert.deepEqual(record.events.map((event) => [event.to_status, event.provider_reference]), [["CANCELLED", eventId]]);
     assert.deepEqual(events, [
       "POST /v2/nfse", "GET /v2/dps/" + document.dpsId, "GET " + notePath,
+      "GET " + notePath, "GET " + eventsPath + "/101101/1",
       "POST " + eventsPath, "POST " + eventsPath, "GET " + eventsPath + "/101101/1",
     ]);
   } finally {
-    await db.$disconnect();
+    try {
+      for (const tenant of tenants) {
+        // As duas FKs RESTRICT exigem soltar a referência da nota antes da varredura da semente.
+        await withTenantRls(db, tenant, (tx) => tx.fiscalDocument.updateMany({
+          where: { tenant_id: tenant, cancel_action_id: { not: null } },
+          data: { cancel_action_id: null },
+        }));
+        // A imutabilidade das evidências fiscais vale durante a prova. Só a limpeza da semente usa o administrador.
+        await db.$transaction(async (tx) => {
+          await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
+          await tx.$executeRaw`DELETE FROM fiscal_document_events WHERE tenant_id = ${tenant}::uuid`;
+          await tx.$executeRaw`DELETE FROM fiscal_charge_uses WHERE tenant_id = ${tenant}::uuid`;
+          await tx.$executeRaw`DELETE FROM fiscal_open_occupancy WHERE tenant_id = ${tenant}::uuid`;
+          await tx.$executeRaw`DELETE FROM fiscal_documents WHERE tenant_id = ${tenant}::uuid`;
+          await tx.$executeRaw`DELETE FROM fiscal_tax_rules WHERE tenant_id = ${tenant}::uuid`;
+          // A ocupação já saiu acima: a classificação sai aqui também, senão o gatilho dela procura uma linha que não existe.
+          await tx.$executeRaw`DELETE FROM fiscal_service_classifications WHERE tenant_id = ${tenant}::uuid`;
+        });
+        await sweepTenant(db, tenant, []);
+      }
+    } finally {
+      await db.$disconnect();
+    }
   }
 });

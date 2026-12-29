@@ -5,6 +5,7 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 import { PrismaReportRepository } from "../src/modules/reports/report.repository.js";
 import { ReportService } from "../src/modules/reports/report.service.js";
 import { ReportError, type ReportActor } from "../src/modules/reports/report.types.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 const now = new Date("2026-12-26T15:00:00Z");
 const day = "2026-12-26";
@@ -41,6 +42,7 @@ test("T-17-db recusa mistura de moeda sem gravar nem somar", async (t) => {
         await client.financialEntry.deleteMany({ where: tenantFilter });
         await client.financialTitle.deleteMany({ where: tenantFilter });
         await client.yard.deleteMany({ where: tenantFilter });
+        await client.branch.deleteMany({ where: tenantFilter });
         await client.financialAccount.deleteMany({ where: tenantFilter });
         await client.tenant.deleteMany({ where: { id: tenantId } });
       });
@@ -50,7 +52,7 @@ test("T-17-db recusa mistura de moeda sem gravar nem somar", async (t) => {
         ...tenantFilter, id: accountId, name: "Conta ativa BRL", currency: "BRL", opening_balance: "100.00", is_active: true,
       } });
       await client.yard.create({ data: {
-        ...tenantFilter, id: yardId, name: "Pátio do recorte", address: "Pátio de teste", financial_account_id: accountId,
+        ...tenantFilter, branch_id: await insertFilialSql(client, tenantId), id: yardId, name: "Pátio do recorte", address: "Pátio de teste", financial_account_id: accountId,
       } });
 
       const title = {

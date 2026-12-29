@@ -71,6 +71,7 @@ class AuthorityRequestItem {
     required this.situation,
     required this.requestedAt,
     this.clientActionId,
+    this.photoTargetRef,
     this.plate,
     this.location,
     this.reason,
@@ -78,6 +79,9 @@ class AuthorityRequestItem {
   });
 
   final String? clientActionId;
+
+  /// A referência das fotos deste pedido (só o que o servidor já recebeu).
+  final String? photoTargetRef;
   final String? plate;
   final String? location;
   final String? reason;
@@ -95,6 +99,7 @@ class AuthorityRequestItem {
     final missing = json['missing_fields'];
     return AuthorityRequestItem(
       clientActionId: text(json['client_action_id']),
+      photoTargetRef: text(json['photo_target_ref']),
       plate: text(json['plate']),
       location: text(json['location_note']),
       reason: text(json['legal_basis']),
@@ -111,6 +116,7 @@ class AuthorityRequestItem {
   /// A forma do contrato, para guardar o último retrato no aparelho.
   Map<String, Object?> toJson() => {
     'client_action_id': clientActionId,
+    'photo_target_ref': photoTargetRef,
     'plate': plate,
     'location_note': location,
     'legal_basis': reason,

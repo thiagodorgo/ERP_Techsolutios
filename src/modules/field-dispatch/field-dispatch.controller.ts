@@ -63,9 +63,13 @@ export class FieldDispatchController {
     // ainda é dele; o resto é o 404 do inexistente.
     const dispatch = await service.getForRead(actor, readRouteParam(request.params.dispatchId));
     const timeline = await service.timeline(actor, dispatch.id);
+    const trackingStatus = await service.getOwnTrackingStatus(actor, dispatch);
 
     return {
-      data: toFieldDispatchDetailDto(dispatch, timeline),
+      data: {
+        ...toFieldDispatchDetailDto(dispatch, timeline),
+        ...(trackingStatus === undefined ? {} : { trackingStatus }),
+      },
     };
   }
 

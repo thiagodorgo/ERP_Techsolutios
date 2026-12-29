@@ -1,19 +1,29 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
+import { canAccessExitQueue } from "../../../layouts/appSidebarNav";
+import { saoPauloDay } from "../../../lib/sao-paulo-day";
+import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
+import { useTenantContext } from "../../../providers/TenantProvider";
 import { useScreenAppearance } from "../../appearance";
 import { listYardsFromApi } from "../../patios/yards/yards.service";
 import { FiscalActionDialog, type FiscalActionDialogState, type FiscalNotice, type FiscalReread } from "../fiscal-documents/components/FiscalDocumentActions";
-import { EMPTY_FISCAL_FILTER, type FiscalDetailState, type FiscalDocumentsViewModel, type FiscalFilter } from "../fiscal-documents/components/fiscal-documents.shared";
+import type { FiscalDetailState, FiscalDocumentsViewModel } from "../fiscal-documents/components/fiscal-documents.shared";
 import { FiscalDocumentsViewA } from "../fiscal-documents/components/FiscalDocumentsViewA";
 import { FiscalDocumentsViewB } from "../fiscal-documents/components/FiscalDocumentsViewB";
 import { FiscalDocumentsViewC } from "../fiscal-documents/components/FiscalDocumentsViewC";
-import { canReadFiscalDocuments } from "../fiscal-documents/fiscal-documents.labels";
-import { getFiscalDocument } from "../fiscal-documents/fiscal-documents.service";
+import { FiscalReportPrintPortal } from "../fiscal-documents/components/FiscalReportPrint";
+import { canExportFiscalReport, canReadFiscalDocuments } from "../fiscal-documents/fiscal-documents.labels";
+import { fetchFiscalDocumentPdf, getFiscalDocument } from "../fiscal-documents/fiscal-documents.service";
 import type { FiscalDocument, FiscalDocumentDetail } from "../fiscal-documents/fiscal-documents.types";
+import { chartPeriod, fiscalFilterQuery, readFiscalFilter, UUID, writeFiscalFilter, type FiscalFilter } from "../fiscal-documents/fiscal-filter";
+import { buildFiscalReportSheet } from "../fiscal-documents/fiscal-report";
+import { useFiscalDaily } from "../fiscal-documents/useFiscalDaily";
 import { useFiscalDocuments } from "../fiscal-documents/useFiscalDocuments";
+import { useFiscalReport } from "../fiscal-documents/useFiscalReport";
+import { useNfsePrint, type NfsePrintSource } from "../fiscal-documents/useNfsePrint";
 
 // B-NFSE-TELA (F2) — a tela canônica "Documentos fiscais" em `/finance/documentos-fiscais` (a rota antiga
 // `/finance/invoices` redireciona para cá). Substitui a parada fiscal de antes: a NFS-e já existe no servidor (F1, PR 917).
@@ -26,26 +36,62 @@ import { useFiscalDocuments } from "../fiscal-documents/useFiscalDocuments";
 // nota vale (a resposta atrasada de um pedido antigo nunca apaga o dado de agora).
 
 export const FISCAL_DOCUMENTS_APPEARANCE_KEY = "documentos-fiscais";
-const PAGE_SIZE = 25;
+const PAGE_SIZE = 12;
 
 export function FiscalDocumentsPage() {
-  const { search } = useLocation();
+  const { search } = useOwnSearch();
   const values = new URLSearchParams(search).getAll("processId");
-  const invalid = values.length > 1 || (values.length === 1 && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(values[0]!));
+  const invalid = values.length > 1 || (values.length === 1 && !UUID.test(values[0]!));
   const processId = invalid ? undefined : values[0];
-  const [filter, setFilter] = useState<FiscalFilter>(EMPTY_FISCAL_FILTER);
-  return <FiscalDocumentsContext key={invalid ? `invalid:${search}` : processId ?? "all"} processId={processId} invalid={invalid} filter={filter} setFilter={setFilter} />;
+  const { activeContext } = useTenantContext();
+  const { session } = useAuth();
+  // Trocar de organização, de pessoa ou de processo recomeça a tela: linha aberta, janela e retrato não passam adiante.
+  return <FiscalDocumentsContext key={[activeContext?.tenantId, session?.user.id, invalid ? `invalid:${search}` : processId ?? "all"].join("|")} processId={processId} invalid={invalid} search={search} />;
 }
 
-function FiscalDocumentsContext({ processId, invalid, filter, setFilter }: { readonly processId: string | undefined; readonly invalid: boolean; readonly filter: FiscalFilter; readonly setFilter: (filter: FiscalFilter) => void }) {
-  const { can } = usePermissions();
+/**
+ * O endereço, só enquanto for de quem está na tela. O filtro que a pessoa ou a organização anterior deixou nele (pátio,
+ * busca, processo) nunca chega a ser consultado: vale vazio já na primeira leitura e sai do endereço em seguida.
+ */
+function useOwnSearch(): { readonly search: string } {
+  const { search } = useLocation();
+  const navigate = useNavigate();
+  const { activeContext } = useTenantContext();
+  const { session } = useAuth();
+  const identity = activeContext?.tenantId && session?.user.id ? `${activeContext.tenantId}|${session.user.id}` : null;
+  const [owner, setOwner] = useState<{ readonly identity: string | null; readonly foreign: string | null }>({ identity, foreign: null });
+  const changed = identity !== null && owner.identity !== identity;
+  const foreign = changed ? (owner.identity === null ? null : search) : owner.foreign;
+  if (changed) setOwner({ identity, foreign: foreign || null });
+  useEffect(() => {
+    if (!foreign) return;
+    if (foreign === search) navigate({ search: "" }, { replace: true });
+    else setOwner((current) => ({ ...current, foreign: null }));
+  }, [foreign, search, navigate]);
+  return { search: foreign && foreign === search ? "" : search };
+}
+
+function FiscalDocumentsContext({ processId, invalid, search }: { readonly processId: string | undefined; readonly invalid: boolean; readonly search: string }) {
+  const { can, permissions } = usePermissions();
+  const { session } = useAuth();
+  const canOpenProcess = canAccessExitQueue(permissions, session?.user.backendRoles, ["impound:read"], [
+    "screen:patios.processes",
+    "screen:patios.processDetail",
+  ]);
   const { appearance } = useScreenAppearance(FISCAL_DOCUMENTS_APPEARANCE_KEY);
   const canRead = canReadFiscalDocuments({ has: can });
 
-  const [page, setPage] = useState(1);
-  const query = useMemo(() => ({ page, pageSize: PAGE_SIZE, status: filter.status, yardId: filter.yardId, archived: filter.archived, processId }), [page, filter, processId]);
+  const navigate = useNavigate();
+  const { activeContext } = useTenantContext();
+  const { filter, page } = useMemo(() => readFiscalFilter(search), [search]);
+  const go = useCallback((next: FiscalFilter, nextPage: number) => navigate({ search: writeFiscalFilter(search, next, nextPage) }, { replace: true }), [navigate, search]);
+  const filterQuery = useMemo(() => fiscalFilterQuery(filter, processId), [filter, processId]);
+  const query = useMemo(() => ({ ...filterQuery, page, pageSize: PAGE_SIZE }), [filterQuery, page]);
   const result = useFiscalDocuments(query, { enabled: canRead && !invalid });
-  const list = invalid && canRead ? { ...result, data: null, loading: false, failed: true, forbidden: false, stale: false } : result;
+  const list = invalid || !canRead
+    ? { ...result, data: null, loading: false, failed: canRead, forbidden: !canRead, stale: false }
+    : result;
+  const canExport = !list.forbidden && canExportFiscalReport({ has: can });
   const context = list.context;
 
   const [yards, setYards] = useState<readonly { readonly id: string; readonly name: string }[]>([]);
@@ -99,16 +145,53 @@ function FiscalDocumentsContext({ processId, invalid, filter, setFilter }: { rea
     [refresh, loadDetail],
   );
 
+  // A última página pode sumir (nota arquivada, filtro de outra pessoa): a tela volta para a última que existe.
+  const pagination = list.loading ? undefined : list.data?.pagination;
+  const lastPage = pagination && pagination.totalItems > 0 && page > pagination.totalPages ? pagination.totalPages : null;
+  useEffect(() => {
+    if (lastPage !== null) go(filter, lastPage);
+  }, [lastPage, go, filter]);
+
+  const chart = list.forbidden || invalid ? null : chartPeriod(filter, saoPauloDay(new Date().toISOString())!);
+  const daily = useFiscalDaily(context, chart && { ...fiscalFilterQuery({ ...filter, ...chart }, processId), sort: undefined }, list.lastUpdatedAt);
+
+  const report = useFiscalReport({
+    enabled: canExport,
+    context,
+    query: filterQuery,
+    list,
+    refresh,
+    toSheet: (data) =>
+      buildFiscalReportSheet(data, {
+        organizationName: activeContext?.tenantName ?? "",
+        filter,
+        yardName: yards.find((yard) => yard.id === filter.yardId)?.name ?? null,
+        singleProcess: processId !== undefined,
+      }),
+  });
+
+  // "Imprimir" de UMA nota: os bytes são desta nota, e ela é relida depois deles.
+  const printSource = useMemo<NfsePrintSource>(
+    () => ({
+      fetch: (printContext, document) => fetchFiscalDocumentPdf(printContext, document.id),
+      confirm: async (document) => {
+        const { detail } = await onChanged(document.id);
+        if (detail === null) return "unknown";
+        return detail.id === document.id && detail.status === document.status ? "same" : "changed";
+      },
+    }),
+    [onChanged],
+  );
+  const reread = useCallback(() => refresh(true), [refresh]);
+  const print = useNfsePrint(context, reread, printSource);
+
   const model: FiscalDocumentsViewModel = {
     list,
     filter,
-    onFilter: (next) => {
-      setPage(1);
-      setFilter(next);
-    },
+    onFilter: (next) => go(next, 1),
     page,
     pageSize: PAGE_SIZE,
-    onPage: setPage,
+    onPage: (next) => go(filter, next),
     yards,
     details,
     onOpen: (document) => void onOpen(document),
@@ -118,11 +201,17 @@ function FiscalDocumentsContext({ processId, invalid, filter, setFilter }: { rea
     notice,
     onNotice: setNotice,
     onDialog: setDialog,
+    report: canExport ? report : null,
+    daily,
+    print,
+    searchesNames: can("parties:read_personal"),
+    canOpenProcess,
   };
 
   return (
     <>
       {appearance === "B" ? <FiscalDocumentsViewB {...model} /> : appearance === "C" ? <FiscalDocumentsViewC {...model} /> : <FiscalDocumentsViewA {...model} />}
+      {canExport && report.printing ? <FiscalReportPrintPortal key={report.printing.id} {...report.printing.print} onDone={report.printed} /> : null}
       {dialog ? <FiscalActionDialog key={`${dialog.kind}:${dialog.document.id}`} host={model} dialog={dialog} /> : null}
     </>
   );

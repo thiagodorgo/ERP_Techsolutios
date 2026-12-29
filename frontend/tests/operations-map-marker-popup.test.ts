@@ -7,7 +7,7 @@ import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 
 import { OperationsOsMarkerPopup } from "../src/modules/operations/map/components/OperationsOsMarkerPopup";
-import { buildAllocationCandidates } from "../src/modules/operations/map/allocation";
+import { buildAllocationCandidates, MAX_ALLOCATION_ROUTE_CANDIDATES } from "../src/modules/operations/map/allocation";
 import { getFieldLocationGroup, TECH_GROUP_HEX } from "../src/modules/operations/map/map/mapMarkers";
 import type { FieldLocationItem, OperationsMapWorkOrderPin } from "../src/modules/operations/map/operations-map.types";
 
@@ -69,7 +69,7 @@ function nearestCandidates(pin: OperationsMapWorkOrderPin, locations: readonly F
   )
     .filter((candidate) => candidate.distanceKm !== null)
     .sort((a, b) => a.distanceKm! - b.distanceKm!)
-    .slice(0, 3);
+    .slice(0, MAX_ALLOCATION_ROUTE_CANDIDATES);
 }
 
 function renderPopup(props: Partial<Parameters<typeof OperationsOsMarkerPopup>[0]> = {}): string {
@@ -202,5 +202,6 @@ test("página: renderWorkOrderPopup ligado ao canvas + closePopupSignal na aloca
   assert.match(PAGE_SRC, /setClosePopupSignal\(\(value\) => value \+ 1\)/);
   // Candidatos do popup = buildAllocationCandidates REAL (exclui off, km asc, slice 3).
   assert.match(PAGE_SRC, /buildAllocationCandidates\(/);
-  assert.match(PAGE_SRC, /\.slice\(0, 3\)/);
+  assert.match(PAGE_SRC, /\.slice\(0, MAX_ALLOCATION_ROUTE_CANDIDATES\)/);
+  assert.equal(MAX_ALLOCATION_ROUTE_CANDIDATES, 3);
 });

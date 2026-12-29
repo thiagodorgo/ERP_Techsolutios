@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-cad-pessoal-gestor-auditoria-db.test.ts",
+  "destination": "postgres",
+  "reason": "T-26-Y5: grava o cadastro e confere a trilha no PostgreSQL."
+}

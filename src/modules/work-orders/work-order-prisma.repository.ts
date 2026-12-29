@@ -2,6 +2,8 @@ import { Prisma } from "@prisma/client";
 import type { PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+// B-LEG-M04-07 07e — o arredondamento monetário da casa (meio-para-cima, 2 casas) para o billingTotals.
+import { roundMoney } from "../tariffs/financial-item.shape.js";
 import { buildRemovalYardChangeNoticesInTx } from "../authority/authority-removal-triage.notice.js";
 import { PrismaNotificationRepository } from "../notifications/notification-prisma.repository.js";
 import { recordNotificationUsage } from "../notifications/notification.service.js";
@@ -28,6 +30,7 @@ import type {
   WorkOrderAssignment,
   WorkOrderAssignmentEventInput,
   WorkOrderAssignmentWriteResult,
+  WorkOrderBillingTotals,
   WorkOrderEvent,
   WorkOrderEventType,
   WorkOrderFinancialCancellationDecision,
@@ -116,6 +119,10 @@ export async function deriveTowKmOnCompletion(tx: PrismaExecutor, tenantId: stri
 // O pátio da OS com o nome: o gravado nela e, nas de antes, o padrão da unidade do órgão.
 const yardRef = { select: { id: true, name: true } } as const;
 const withYard = { yard: yardRef, authority_unit: { select: { default_yard: yardRef } } } as const;
+
+// B-LEG-M04-07 07e — fatia do `IN` de ids na soma do billingTotals (folga larga sob o teto de parâmetros
+// do driver; o agregado é por moeda, então as fatias se somam sem distorcer).
+const BILLING_TOTALS_ID_CHUNK = 5000;
 
 export class PrismaWorkOrderRepository implements WorkOrderRepository {
   constructor(
@@ -514,6 +521,9 @@ export class PrismaWorkOrderRepository implements WorkOrderRepository {
       return { items: [], total: 0, limit: input.limit, offset: input.offset, nextCursor: null };
     }
     const where = buildWhere(input);
+    // B-LEG-M04-07 07e — soma e contagem do MESMO filtro da lista INTEIRA (não só da página), no servidor.
+    // O where é o SEM cursor — o do conjunto, a mesma razão do `total` logo abaixo.
+    const billingTotals = input.billingNotInvoicedOnly ? await this.billingTotals(input.tenantId, where) : undefined;
     // B-SAN3-13 (R2-1 + E2) — modo cursor (`paginate: "cursor"`, inclusive na 1ª página): ordem `id desc` —
     // comparação EXATA sobre a PK, sem o `created_at` (µs no banco × ms no JS) — e, havendo cursor, `id < cursor` como
     // chave simples (não colide com nada do `where`). O `count` usa o `where` SEM o cursor: `total` é o do conjunto,
@@ -547,6 +557,39 @@ export class PrismaWorkOrderRepository implements WorkOrderRepository {
       limit: input.limit,
       offset: cursorMode ? 0 : input.offset,
       nextCursor: cursorMode ? nextWorkOrderCursor(items, input.limit) : null,
+      ...(billingTotals ? { billingTotals } : {}),
+    };
+  }
+
+  // B-LEG-M04-07 07e — `billingTotals` do recorte: contagem das OS do where + Σ dos itens FATURÁVEIS
+  // (deleted_at NULL E invoiced_at NULL — a regra do faturamento, work-order-financial.repository.ts:14),
+  // AGRUPADA POR MOEDA: dinheiro de moedas diferentes nunca se soma (cada OS é single-currency, 422
+  // currency_mismatch em work-order-financial.service.ts). Os ids vêm do MESMO where da lista (recorte de
+  // organização, pátios e filtros), e o IN é fatiado para caber nos parâmetros do driver.
+  private async billingTotals(tenantId: string, where: Prisma.WorkOrderWhereInput): Promise<WorkOrderBillingTotals> {
+    const rows = await this.client.workOrder.findMany({ where, select: { id: true } });
+    const ids = rows.map((row) => row.id);
+    const byCurrency = new Map<string, number>();
+    for (let start = 0; start < ids.length; start += BILLING_TOTALS_ID_CHUNK) {
+      const groups = await this.client.workOrderFinancialItem.groupBy({
+        by: ["currency"],
+        where: {
+          tenant_id: tenantId,
+          deleted_at: null,
+          invoiced_at: null,
+          work_order_id: { in: ids.slice(start, start + BILLING_TOTALS_ID_CHUNK) },
+        },
+        _sum: { total_amount: true },
+      });
+      for (const group of groups) {
+        byCurrency.set(group.currency, (byCurrency.get(group.currency) ?? 0) + Number(group._sum.total_amount ?? 0));
+      }
+    }
+    return {
+      count: ids.length,
+      byCurrency: [...byCurrency.entries()]
+        .map(([currency, amount]) => ({ currency, amount: roundMoney(amount) }))
+        .sort((left, right) => left.currency.localeCompare(right.currency)),
     };
   }
 
@@ -1476,6 +1519,18 @@ function buildWhere(input: ListWorkOrdersInput): Prisma.WorkOrderWhereInput {
   if (input.openOnly) {
     and.push({ status: { notIn: [...WORK_ORDER_TERMINAL_STATUSES] } });
   }
+  // B-LEG-M04-07 07e — "concluída e sem faturar": concluída E sem Título a receber VÁLIDO sobre a OS.
+  // Válido = vivo (deleted_at NULL) com status ≠ 'cancelled' — cancelado não conta como faturado (mandato);
+  // complementar e parcialmente pago CONTAM (existe título a receber vivo). `none` sobre a relação
+  // financial_titles (schema.prisma, WorkOrder.financial_titles): o predicado roda no banco, ANTES da
+  // paginação, dentro do MESMO where dos recortes de organização/pátio/atribuição. Espelho exato do
+  // predicado de work-order-billing.ts (a fonte da regra), que serve o campo e o modo memória.
+  if (input.billingNotInvoicedOnly) {
+    and.push({ status: "completed" });
+    and.push({
+      financial_titles: { none: { direction: "receivable", deleted_at: null, status: { not: "cancelled" } } },
+    });
+  }
   if (input.yardRead) and.push(workOrderYardReadWhere(input.yardRead)); // OS-PATIO:lista
   if (input.yardPendingOnly) and.push({ yard_id: null }); // OS-PATIO-F3:sem-patio
   // Dentro do `and` porque o cursor usa a chave `id` no topo.
@@ -1487,6 +1542,7 @@ function buildWhere(input: ListWorkOrdersInput): Prisma.WorkOrderWhereInput {
     ...(input.priority ? { priority: input.priority } : {}),
     ...(input.assignedOperatorId ? { assigned_operator_id: input.assignedOperatorId } : {}),
     ...(input.assignedUserId ? { assigned_user_id: input.assignedUserId } : {}),
+    ...(input.customerId ? { customer_id: input.customerId } : {}),
     ...(input.from || input.to
       ? {
           created_at: {

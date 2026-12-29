@@ -23,6 +23,7 @@ const { getMemoryImpoundRepositoryForTests } = await import("../src/modules/impo
 const { createMemoryImpoundDocumentService, getMemoryImpoundDocumentRepositoryForTests } =
   await import("../src/modules/impound/impound.document.service.js");
 const { getMemoryPartyRepositoryForTests } = await import("../src/modules/parties/party.service.js");
+const { getMemoryProcessPartyRoleRepositoryForTests } = await import("../src/modules/parties/process-party.service.js");
 
 const { getMemoryProviderVehicleRepositoryForTests } = await import("../src/modules/provider-vehicles/provider-vehicle.service.js");
 const { getMemorySupplierRepositoryForTests } = await import("../src/modules/suppliers/supplier.service.js");
@@ -66,6 +67,10 @@ async function fixture() {
     tenantId, kind: "PERSON", displayName: "Transportador sintético", documentType: "CPF", documentKey: cpf,
     identityConfidence: "CONFIRMED", isActive: true, documents: [], kinds: ["AUTHORIZED_TRANSPORTER"],
     contacts: [{ kind: "EMAIL", email, source: "MANUAL" }],
+  });
+  await getMemoryProcessPartyRoleRepositoryForTests().create({
+    tenantId, processId, partyId: party.id, role: "TRANSPORTER", source: "MANUAL",
+    snapshot: { displayName: party.displayName, documentType: "CPF", documents: [], contacts: [], recordedAt: now.toISOString() },
   });
   getMemorySupplierRepositoryForTests().accessDirectory.grant(tenantId, userId, { type: "ORGANIZATION", resourceId: null });
   getMemoryProviderVehicleRepositoryForTests().seedLegacyForTests({

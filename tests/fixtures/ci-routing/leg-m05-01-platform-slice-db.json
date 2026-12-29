@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leg-m05-01-platform-slice-db.test.ts",
+  "destination": "postgres",
+  "reason": "Prova recibos, vigência, auditoria e a porta HTTP da configuração comercial com PostgreSQL."
+}

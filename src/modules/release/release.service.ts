@@ -38,7 +38,8 @@ import { createSamePersonNotice, createUndoNotice, readSamePersonAudience, type 
 import { renajudActiveError } from "./release-renajud-guard.js";
 import { InMemoryReleaseRepository, type ReleaseRepository } from "./release.repository.js";
 import { RELEASE_PERMISSIONS } from "./release.routes.js";
-import { isAutomaticallyManagedReleaseRequirement } from "./release-document-requirements.js";
+import { isAutomaticallyManagedReleaseRequirement, YARD_EXIT_INSPECTION_REQUIREMENT } from "./release-document-requirements.js";
+import { yardExitReleaseError } from "./yard-exit-release-error.js";
 import {
   createPrismaLegacyBilledPeriodReader,
   type LegacyBilledPeriodResult,
@@ -455,22 +456,22 @@ export class ReleaseService {
     return this.withDerivedYardExit(view);
   }
 
+  private async readYardExitProof(release: ImpoundRelease) {
+    return this.yardExitProof?.(release.tenantId, release.processId, {
+      id: release.id,
+      createdAt: release.createdAt,
+      recipientPartyId: release.recipientPartyId ?? null,
+      recipientVersion: release.recipientVersion ?? 0,
+    }) ?? "missing_exit";
+  }
+
   private async withDerivedYardExit(view: ReleaseView): Promise<ReleaseView> {
-    if (!view.checks.some((check) => check.code === "YARD_EXIT_INSPECTION")) return view;
-    // B-LEG-M02-04b-serv (E2.7): o porto recebe A LIBERAÇÃO (id, abertura, retirante e versão) — a mesma
-    // entrada da prova pura usada pelo portão do consume e pelo GET de comparação (A5: mesmo veredito).
-    const satisfied = this.yardExitProof
-      ? await this.yardExitProof(view.release.tenantId, view.release.processId, {
-          id: view.release.id,
-          createdAt: view.release.createdAt,
-          recipientPartyId: view.release.recipientPartyId ?? null,
-          recipientVersion: view.release.recipientVersion ?? 0,
-        })
-      : false;
+    if (!view.checks.some((check) => check.code === YARD_EXIT_INSPECTION_REQUIREMENT)) return view;
+    const satisfied = (await this.readYardExitProof(view.release)) === "satisfied";
     return {
       ...view,
       checks: view.checks.map((check) =>
-        check.code === "YARD_EXIT_INSPECTION" ? { ...check, satisfied } : check,
+        check.code === YARD_EXIT_INSPECTION_REQUIREMENT ? { ...check, satisfied } : check,
       ),
     };
   }
@@ -850,8 +851,7 @@ export class ReleaseService {
       throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
     this.assertScopedToProcess(scope, { yardId: process.yardId, authorityId: process.profileId });
-    const rawView = await this.repository.getActiveReleaseView(actor.tenantId, normalizedId);
-    const view = rawView ? await this.withDerivedYardExit(rawView) : undefined;
+    const view = await this.repository.getActiveReleaseView(actor.tenantId, normalizedId);
     if (!view) {
       throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "No release in progress for this process.");
     }
@@ -873,7 +873,9 @@ export class ReleaseService {
     const noChargesPosted = false;
     const debtsUnsettled = false;
     const reconciliationPending = false;
-    const requirementUnmet = view.checks.some((check) => check.required && !check.satisfied);
+    const requirementUnmet = view.checks.some((check) =>
+      check.required && !check.satisfied && check.code !== YARD_EXIT_INSPECTION_REQUIREMENT,
+    );
     const authorityMissing = view.release.authorityApprovedAt === undefined;
     const recipientMissing = !view.release.recipientName;
 
@@ -885,6 +887,12 @@ export class ReleaseService {
     const carrierFlags = await this.resolveCarrierFlags(view.release, process.yardId, occurredAt);
     // A6 (EM-M01-06a OPÇÃO A): telefone e rua do recebedor são exigidos em TODO consume — não só em third-party.
     const recipientContactMissing = !view.release.recipientPhone || !view.release.recipientStreet;
+
+    // O Prisma torna a conferir a prova sob trava antes de consumar.
+    if (!requirementUnmet && view.checks.some((check) => check.required && check.code === YARD_EXIT_INSPECTION_REQUIREMENT)) {
+      const status = await this.readYardExitProof(view.release);
+      if (status !== "satisfied") throw yardExitReleaseError(status);
+    }
 
     // resolveTransition = portão 1 (RELEASE_IN_PROGRESS→RELEASED) + guardReleaseGate (PURA; reasons distintos).
     const decision = resolveTransition(process, "RELEASED", {
@@ -1109,9 +1117,8 @@ export function createMemoryReleaseService(): ReleaseService {
     // B-LEG-M02-04b-serv (E2.7/A5): espelho memória do lambda prisma — a MESMA função pura decide.
     async (tenantId, processId, release) => {
       const exit = await getMemoryChecklistRepositoryForTests().getCurrentYardExitRun({ tenantId, processId });
-      if (!exit) return false;
-      const proof = evaluateYardExitProof(proofInputFromRunDetails(exit, release));
-      return proof.satisfied;
+      if (!exit) return "missing_exit";
+      return evaluateYardExitProof(proofInputFromRunDetails(exit, release)).status;
     },
     async (tenantId, processId) => memoryReleaseRepository.readLegacyBilledPeriodForTests(tenantId, processId),
   );
@@ -1158,12 +1165,12 @@ async function createPrismaReleaseService(): Promise<ReleaseService> {
     buildPrismaReleaseTermReaders(prisma),
     async (tenantId, processId, releaseRef) => {
       const exit = await checklists.getCurrentYardExitRun({ tenantId, processId });
-      if (!exit) return false;
+      if (!exit) return "missing_exit";
       // E2.10: a versão do retirante mora na cadeia de eventos (sem coluna nova); o portão do consume lê a
       // MESMA fonte na sua transação — as duas portas não podem divergir (A5).
       const recipientVersion = await repository.readRecipientVersion(tenantId, processId, releaseRef.id);
       const release = { ...releaseRef, recipientVersion };
-      return evaluateYardExitProof(proofInputFromRunDetails(exit, release)).satisfied;
+      return evaluateYardExitProof(proofInputFromRunDetails(exit, release)).status;
     },
     createPrismaLegacyBilledPeriodReader(prisma),
     createSamePersonNotice({

@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -76,6 +77,7 @@ if (!connectionString) {
         ]) {
           await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);
         }
+        await tx.$executeRawUnsafe("DELETE FROM branches WHERE tenant_id = $1::uuid", tenantId);
         await tx.$executeRawUnsafe("DELETE FROM tenants WHERE id = $1::uuid", tenantId);
       });
     }
@@ -94,7 +96,7 @@ if (!connectionString) {
     const table = await admin.priceTable.create({ data: { tenant_id: tenantId, name: "Tabela", currency: "BRL", status: "published", is_active: true } });
     const tariff = await admin.tariff.create({ data: { tenant_id: tenantId, price_table_id: table.id, service_catalog_id: service.id, name: "Diária", billing_mode: "DAILY", unit_price: "50.00", currency: "BRL", origin: "test", status: "active", is_active: true } });
     const profile = await admin.jurisdictionProfile.create({ data: { tenant_id: tenantId, name: "Perfil", scope: "PUBLIC_AGREEMENT", daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS", daily_service_catalog_id: service.id } });
-    const yard = await admin.yard.create({ data: { tenant_id: tenantId, name: "Pátio", address: "Rua Sintética, 1" } });
+    const yard = await admin.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(admin, tenantId), name: "Pátio", address: "Rua Sintética, 1" } });
     store.saveTenant({ id: tenantId, name: slug, status: "active", modules: [], createdAt: new Date() });
     store.saveUser({ id: user.id, tenantId, name: "Operação do pátio", email: `${tenantId}@example.invalid`, roles: ["legacy_unit_manager"], branchIds: [], teams: [], status: "active", createdAt: new Date() });
     return { tenantId, userId: user.id, profileId: profile.id, yardId: yard.id, tariffId: tariff.id, serviceId: service.id };

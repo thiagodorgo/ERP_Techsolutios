@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test, { after, afterEach } from "node:test";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 // B-LEI-INCLUSAO-MASSA (L1) — suíte PostgreSQL real:
 //   T-01 · pela ROTA de produção (createAuctionRouter() SEM serviço injetado → createDefaultAuctionEventService),
@@ -97,8 +98,9 @@ if (!connectionString) {
         INSERT INTO audit_logs (tenant_id, action, entity, entity_id, metadata)
         VALUES (${t.tenantId}::uuid, 'impound.custody_event.appended', 'custody_event', ${event.id}, ${JSON.stringify({ processId: process.id, seq: 1, hash })}::jsonb)`;
       // Pátio + inspeção + remoção + trilha, tudo sob o contexto da organização.
+      const fixtureBranchId = await insertFilialSql(tx, t.tenantId);
       const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
-        INSERT INTO yards (tenant_id, name, address, timezone) VALUES (${t.tenantId}::uuid, 'Pátio Central', 'Rua X, 1', 'America/Sao_Paulo') RETURNING id`;
+        INSERT INTO yards (tenant_id, name, address, timezone, branch_id) VALUES (${t.tenantId}::uuid, 'Pátio Central', 'Rua X, 1', 'America/Sao_Paulo', ${fixtureBranchId}::uuid) RETURNING id`;
       await tx.$executeRaw`UPDATE impound_processes SET yard_id = ${yard.id}::uuid WHERE tenant_id = ${t.tenantId}::uuid AND id = ${process.id}::uuid`;
       const [inspection] = await tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO impound_intake_inspections (tenant_id, process_id, inspected_at, bodywork_state, paint_state, tires_state, internal_objects, missing_equipment, signature_status, completed_at, completed_by)
@@ -181,6 +183,7 @@ if (!connectionString) {
         await tx.$executeRawUnsafe(`DELETE FROM "${table}" WHERE tenant_id = $1::uuid`, tenantId);
       }
     }, { timeout: 60000 });
+    await admin.branch.deleteMany({ where: { tenant_id: tenantId } });
     await admin.tenant.deleteMany({ where: { id: tenantId } });
   }
 

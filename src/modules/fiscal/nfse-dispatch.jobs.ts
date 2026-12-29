@@ -6,6 +6,7 @@ import type { FiscalDocumentRepository } from "./fiscal-document.repository.js";
 import {
   ClosedNfseIssuer,
   NfseDispatchClosedError,
+  type AssertNfseChannelOpen,
   type NfseIssueRequest,
   type NfseIssuerPort,
   type NfseNationalConfirmation,
@@ -25,6 +26,8 @@ export type NfseDispatchDependencies = {
 export type NfseDispatchOptions = {
   readonly now?: Date;
   readonly leaseMs?: number;
+  readonly providerCode?: "NATIONAL";
+  readonly assertChannelOpen?: AssertNfseChannelOpen;
 };
 
 export type NfseDispatchOutcome =
@@ -50,9 +53,9 @@ export async function dispatchNextPendingNfse(
 ): Promise<NfseDispatchRunResult> {
   const now = options.now ?? new Date();
   const leaseMs = options.leaseMs ?? NFSE_DISPATCH_LEASE_MS;
-  const leased = await dependencies.repository.leaseNextPending(tenantId, now, leaseMs);
+  const leased = await dependencies.repository.leaseNextPending(tenantId, now, leaseMs, options.providerCode);
   if (!leased) return { outcome: "idle" };
-  const outcome = await runDispatch(leased, tenantId, dependencies, now, leaseMs);
+  const outcome = await runDispatch(leased, tenantId, dependencies, now, leaseMs, options.assertChannelOpen);
   return { documentId: leased.id, outcome };
 }
 
@@ -65,7 +68,7 @@ export async function resolveStalledNfseDispatch(
 ): Promise<NfseDispatchRunResult> {
   const now = options.now ?? new Date();
   const leaseMs = options.leaseMs ?? NFSE_DISPATCH_LEASE_MS;
-  const leased = await dependencies.repository.leaseForResolution(tenantId, now, leaseMs);
+  const leased = await dependencies.repository.leaseForResolution(tenantId, now, leaseMs, options.providerCode);
   if (!leased) return { outcome: "idle" };
   const generation = leased.dispatchGeneration!;
   const { issuer } = dependencies;
@@ -74,7 +77,10 @@ export async function resolveStalledNfseDispatch(
   try {
     if (national) {
       if (typeof issuer.lookupNationalDps !== "function") throw new NfseDispatchClosedError();
-      if (leased.dpsId?.trim()) lookup = await issuer.lookupNationalDps(leased.dpsId, leased);
+      if (leased.dpsId?.trim()) {
+        if (options.assertChannelOpen) await options.assertChannelOpen();
+        lookup = await issuer.lookupNationalDps(leased.dpsId, leased, options.assertChannelOpen);
+      }
     } else {
       lookup = await issuer.lookup(stableNfseDispatchKey(leased.id));
     }
@@ -101,7 +107,7 @@ export async function resolveStalledNfseDispatch(
     ? "kind" in lookup && lookup.kind === "not_found" && lookup.dpsId === leased.dpsId
     : "found" in lookup && !lookup.found;
   if (confirmedAbsent && readMunicipalServiceCode(leased.serviceSnapshot)) {
-    const outcome = await runDispatch(leased, tenantId, dependencies, now, leaseMs);
+    const outcome = await runDispatch(leased, tenantId, dependencies, now, leaseMs, options.assertChannelOpen);
     return { documentId: leased.id, outcome };
   }
   const changed = await dependencies.repository.markUnknown(tenantId, leased.id, new Date(), generation);
@@ -134,6 +140,7 @@ async function runDispatch(
   dependencies: NfseDispatchDependencies,
   now: Date,
   leaseMs: number,
+  assertChannelOpen?: AssertNfseChannelOpen,
 ): Promise<NfseDispatchOutcome> {
   const generation = document.dispatchGeneration!;
   const national = document.providerCode === "NATIONAL";
@@ -149,16 +156,19 @@ async function runDispatch(
   let request: NfseIssueRequest;
   try {
     request = await dependencies.buildRequest(document);
+    if (assertChannelOpen) await assertChannelOpen();
   } catch (error) {
     await dependencies.repository.releaseLease(tenantId, document.id, generation, true);
+    if (error instanceof NfseDispatchClosedError) return "closed";
     throw error;
   }
   // Intento durável ANTES da chamada: crash aqui deixa SENT, resolvido por lookup — nunca reenvio cego.
   const sent = await dependencies.repository.markSent(tenantId, document.id, now, leaseMs, generation);
   if (!sent) return "already_resolved";
   try {
+    if (assertChannelOpen) await assertChannelOpen();
     const result = national
-      ? await dependencies.issuer.issue(request, document)
+      ? await dependencies.issuer.issue(request, document, assertChannelOpen)
       : await dependencies.issuer.issue(request);
     if (result.kind === "confirmed") {
       const outcome = await confirmNational(dependencies.repository, tenantId, document, generation, result);

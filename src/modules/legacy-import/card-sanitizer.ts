@@ -55,6 +55,8 @@ const LEGACY_INPUT_ROW_CARRIERS = {
   m03ConferenceProjection: "rows",
   m01Projection: "metadata",
   m08People: "rows",
+  m02SnapshotDate: "metadata",
+  m02Media: "metadata",
   m02Projection: "rows",
   m10Projection: "rows",
 } satisfies Record<keyof RunLegacyImportInput, Carrier>;

@@ -7,7 +7,7 @@ import type { SessionView } from "../sessions.types";
 const bodyStyle: CSSProperties = { display: "flex", flexDirection: "column", gap: "var(--space-12)" };
 const dlStyle: CSSProperties = { display: "grid", gridTemplateColumns: "auto 1fr", gap: "var(--space-4) var(--space-12)", margin: 0, fontSize: "var(--text-sm)" };
 const dtStyle: CSSProperties = { color: "var(--text-secondary)", fontWeight: 700 };
-const ddStyle: CSSProperties = { margin: 0, color: "var(--text-primary, #0F172A)" };
+const ddStyle: CSSProperties = { margin: 0, color: "var(--text-primary)" };
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-8)" };
 
 // Confirmação antes de revogar (nunca revoga direto). Mostra o usuário/dispositivo da sessão (§2.8: só o

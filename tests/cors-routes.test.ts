@@ -86,3 +86,15 @@ async function closeServer(server: Server): Promise<void> {
     server.close((error) => (error ? reject(error) : resolve()));
   });
 }
+test("T-C08 G1: CORS expõe apenas os metadados de resposta lidos pelo cliente", async () => {
+  await withApi(async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/v1/health`, {
+      headers: { origin: ALLOWED_ORIGIN },
+    });
+    assert.equal(response.headers.get("access-control-allow-origin"), ALLOWED_ORIGIN);
+    assert.deepEqual(
+      response.headers.get("access-control-expose-headers")?.toLowerCase().split(/\s*,\s*/).sort(),
+      ["content-disposition", "date"],
+    );
+  });
+});

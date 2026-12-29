@@ -66,8 +66,8 @@ if (!connectionString) {
         const profile = await admin.jurisdictionProfile.create({
           data: { tenant_id: tenant.id, name: `Perfil ${label} ${marca}`, scope: "PUBLIC_AGREEMENT", daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS" },
         });
-        const yard = await admin.yard.create({ data: { tenant_id: tenant.id, name: `Pátio ${label} ${marca}`, address: "Rua Sintética, 1" } });
-        const otherYard = await admin.yard.create({ data: { tenant_id: tenant.id, name: `Pátio alheio ${label} ${marca}`, address: "Rua Sintética, 2" } });
+        const yard = await admin.yard.create({ data: { tenant_id: tenant.id, branch_id: await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenant.id), name: `Pátio ${label} ${marca}`, address: "Rua Sintética, 1" } });
+        const otherYard = await admin.yard.create({ data: { tenant_id: tenant.id, branch_id: await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenant.id), name: `Pátio alheio ${label} ${marca}`, address: "Rua Sintética, 2" } });
         const actor = { tenantId: tenant.id, userId: owner.id, roles: ["tenant_admin"], permissions: ["impound:read", "impound:create"] };
         const impound = new ImpoundService(new impoundRepoModule.RlsPrismaImpoundRepository(admin));
         const processo = await impound.create(actor as never, withSeededVehicleType(actor, {
@@ -164,6 +164,16 @@ if (!connectionString) {
       await t.test("B-J5-PERM CA-5: outro pátio da mesma organização = 404 e zero escrita", async () => {
         await assertInaccessible(outsideYard.token, a.processId, a.itemId);
       });
+      const compositionCounts = async (fixture: { id: string; processId: string }) => {
+        const counts = await admin.$queryRaw<Array<{ charges: bigint; receipts: bigint; events: bigint }>>`
+          SELECT
+            (SELECT count(*) FROM process_charges WHERE tenant_id = ${fixture.id}::uuid AND process_id = ${fixture.processId}::uuid) AS charges,
+            (SELECT count(*) FROM charge_entry_receipts WHERE tenant_id = ${fixture.id}::uuid AND process_id = ${fixture.processId}::uuid) AS receipts,
+            (SELECT count(*) FROM custody_events WHERE tenant_id = ${fixture.id}::uuid AND process_id = ${fixture.processId}::uuid) AS events
+        `;
+        assert.equal(counts.length, 1);
+        return counts[0]!;
+      };
       // Papéis que já lançavam mantêm o POST; papéis sem a chave continuam negados.
       for (const key of ["tenant_admin", "super_admin", "manager", "legacy_yard_supervisor", "legacy_unit_manager", "legacy_unit_authority_manager", "operator", "auditor", "finance", "field_technician"]) {
         const roleRow = systemRoles.find((r) => r.key === key);
@@ -172,9 +182,11 @@ if (!connectionString) {
         owners.set(fixture.id, fixture.owner.id);
         const { token } = await userWith(fixture.id, roleRow);
         if (key === "manager") {
+          const before = await compositionCounts(fixture);
           const empty = await invoke(token, fixture.processId, "POST", { clientActionId: randomUUID(), items: [] });
           assert.equal(empty.status, 422, JSON.stringify(empty.body));
           assert.equal(empty.body.error.reason, "no_charge_items");
+          assert.deepEqual(await compositionCounts(fixture), before);
         }
         const result = await invoke(token, fixture.processId, "POST", { clientActionId: randomUUID(), items: [{ serviceCatalogId: fixture.itemId }] });
         const expected = ["operator", "auditor", "finance", "field_technician"].includes(key) ? 403 : 201;
@@ -223,9 +235,8 @@ if (!connectionString) {
         const { token } = await userWith(fixture.id, roleRow);
         const available = await options(token, fixture.processId);
         assert.equal(available.status, 200, JSON.stringify(available.body));
-        const snapshot = () => Promise.all(["process_charges", "charge_entry_receipts", "custody_events"].map(table =>
-          admin.$queryRawUnsafe<Array<{ count: bigint }>>(`SELECT count(*)::bigint AS count FROM ${table} WHERE tenant_id=$1::uuid AND process_id=$2::uuid`, fixture.id, fixture.processId),
-        ));
+        assert.ok(available.body.data?.items.some(item => item.serviceCatalogId === fixture.itemId));
+        const beforeComposition = await compositionCounts(fixture);
         const created = await invoke(token, fixture.processId, "POST", { clientActionId: randomUUID(), items: [{ serviceCatalogId: fixture.itemId }] });
         assert.equal(created.status, 201, JSON.stringify(created.body));
         assert.equal(created.body.data.charges.length, 1);
@@ -233,16 +244,34 @@ if (!connectionString) {
         const receipt = await invoke(token, fixture.processId, "GET");
         assert.equal(receipt.status, 200, JSON.stringify(receipt.body));
         assert.equal(receipt.body.data.registered, true);
-        const before = await snapshot();
+        const beforeRefusals = await compositionCounts(fixture);
+        assert.equal(beforeRefusals.charges, beforeComposition.charges + 1n);
+        assert.equal(beforeRefusals.receipts, beforeComposition.receipts + 1n);
         if (key === "legacy_yard_operator") {
-          for (const endpoint of ["charges", "charges/removal", "charge-comments", "charges/settle"]) {
-            const response = await fetch(`${base}/api/v1/impound-processes/${fixture.processId}/${endpoint}`, {
-              method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({}),
+          const route = `${base}/api/v1/impound-processes/${fixture.processId}`;
+          const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+          const comments = await fetch(`${route}/charge-comments`, { headers });
+          assert.equal(comments.status, 200);
+          const beforeComments = await comments.json();
+          const writes = [
+            ["charges", { kind: "ADDITIONAL", serviceCatalogId: fixture.itemId, informedQuantity: "1.00" }],
+            ["charges/removal", { client_action_id: randomUUID() }],
+            ["charge-comments", { body: "Observação de teste" }],
+            ["charges/settle", {}],
+          ] as const;
+          for (const [endpoint, body] of writes) {
+            const response = await fetch(`${route}/${endpoint}`, {
+              method: "POST", headers, body: JSON.stringify(body),
             });
             assert.equal(response.status, 403, `${endpoint}: ${await response.text()}`);
           }
-          const statement = await fetch(`${base}/api/v1/impound-processes/${fixture.processId}/charges/statement`, { headers: { authorization: `Bearer ${token}` } });
-          assert.equal(statement.status, 200, await statement.text());
+          for (const endpoint of ["charges", "charges/statement"]) {
+            const response = await fetch(`${route}/${endpoint}`, { headers });
+            assert.equal(response.status, 200, `${endpoint}: ${await response.text()}`);
+          }
+          const afterComments = await fetch(`${route}/charge-comments`, { headers });
+          assert.equal(afterComments.status, 200);
+          assert.deepEqual(await afterComments.json(), beforeComments);
         }
         const exempt = await invoke(token, fixture.processId, "POST", { clientActionId: randomUUID(), exemptionReason: "Motivo administrativo válido" });
         assert.equal(exempt.status, 403, JSON.stringify(exempt.body));
@@ -250,8 +279,7 @@ if (!connectionString) {
         const empty = await invoke(token, fixture.processId, "POST", { clientActionId: randomUUID(), items: [] });
         assert.equal(empty.status, 422, JSON.stringify(empty.body));
         assert.equal(empty.body.error.reason, "no_charge_items");
-        const after = await snapshot();
-        assert.deepEqual(after, before);
+        assert.deepEqual(await compositionCounts(fixture), beforeRefusals);
       }
     } finally {
       if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
@@ -269,6 +297,7 @@ if (!connectionString) {
           }
           await tx.$executeRawUnsafe("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = $1::uuid)", tenantId);
           await tx.$executeRawUnsafe("DELETE FROM roles WHERE tenant_id = $1::uuid", tenantId);
+          await tx.$executeRawUnsafe("DELETE FROM branches WHERE tenant_id = $1::uuid", tenantId);
           await tx.$executeRawUnsafe("DELETE FROM tenants WHERE id = $1::uuid", tenantId);
         });
       }

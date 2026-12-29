@@ -8,6 +8,7 @@
 
 import type { LegacyColumnInventoryRow, LegacyColumnPlan } from "../legacy-column-plan.js";
 import type { WorkOrderStatus } from "../../work-orders/work-order.types.js";
+import { isLegacyRowDeleted } from "../contracts/legacy-deletion-marks.js";
 import { resolveLegacyWallClock } from "../legacy-wall-clock.js";
 
 // ── Plano de colunas do M09 (92 colunas, 6 tabelas inteiras) ─────────────────────────────────────
@@ -635,6 +636,7 @@ export function planLegacyVeiculoCallFields(rows: readonly LegacyM09Row[]): Lega
   const fields: PlannedVeiculoCallFields[] = [];
   const held: HeldM09Row[] = [];
   for (const row of rows) {
+    if (isLegacyRowDeleted("veiculos", row)) continue;
     const sourceKey = requiredKey(row.ve_id, "legacy_veiculo_source_key_missing");
     fields.push({
       sourceKey,

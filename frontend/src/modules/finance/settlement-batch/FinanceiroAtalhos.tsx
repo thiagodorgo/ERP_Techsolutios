@@ -1,4 +1,4 @@
-import { Layers, Wallet } from "lucide-react";
+import { FilePlus2, Layers, Wallet } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -43,8 +43,8 @@ function cashText(line: YardCashLine): string {
 export type FinanceShortcutLink = { readonly to: string; readonly label: string };
 
 /** Faixa abaixo do cabeçalho do Financeiro: as subtelas próprias, a baixa agrupada e a situação do caixa de cada pátio. */
-export function FinanceiroAtalhos({ board, onBatch, onCash, links = [] }: { readonly board: FinanceCashBoard; readonly onBatch?: () => void; readonly onCash: (yardId?: string) => void; readonly links?: readonly FinanceShortcutLink[] }) {
-  if (!onBatch && !board.enabled && links.length === 0) return null;
+export function FinanceiroAtalhos({ board, onBatch, onNewPayable, onCash, links = [] }: { readonly board: FinanceCashBoard; readonly onBatch?: () => void; readonly onNewPayable?: () => void; readonly onCash: (yardId?: string) => void; readonly links?: readonly FinanceShortcutLink[] }) {
+  if (!onBatch && !onNewPayable && !board.enabled && links.length === 0) return null;
   const lines = [...board.lines].sort((a, b) => Number(b.current !== null) - Number(a.current !== null));
   return (
     <div className="baixa-agrupada-atalhos" role="group" aria-label="Atalhos do Financeiro">
@@ -53,6 +53,12 @@ export function FinanceiroAtalhos({ board, onBatch, onCash, links = [] }: { read
           {link.label}
         </Link>
       ))}
+      {onNewPayable ? (
+        <button type="button" className="financeiro-bc__block" onClick={onNewPayable}>
+          <FilePlus2 size={15} aria-hidden="true" />
+          Nova conta a pagar
+        </button>
+      ) : null}
       {onBatch ? (
         <button type="button" className="financeiro-bc__block" onClick={onBatch}>
           <Layers size={15} aria-hidden="true" />

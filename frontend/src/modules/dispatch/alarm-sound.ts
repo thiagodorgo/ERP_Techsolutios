@@ -1,6 +1,8 @@
 // Som de chamado novo, sintetizado no navegador (sem arquivo externo). O navegador só libera áudio depois de um gesto
 // da pessoa: `unlock` é chamado no clique e nada toca antes dele.
 
+const MAX_BEEPS_PER_CYCLE = 3;
+
 export function createAlarmSound() {
   let context: AudioContext | null = null;
   return {
@@ -15,10 +17,10 @@ export function createAlarmSound() {
         return false;
       }
     },
-    /** Um bipe por chamado novo, em sequência. */
+    /** Um bipe por chamado novo, até o teto por ciclo. */
     play(times: number): void {
       if (!context) return;
-      for (let index = 0; index < times; index += 1) {
+      for (let index = 0; index < Math.min(times, MAX_BEEPS_PER_CYCLE); index += 1) {
         const oscillator = context.createOscillator();
         const gain = context.createGain();
         oscillator.frequency.value = 880;

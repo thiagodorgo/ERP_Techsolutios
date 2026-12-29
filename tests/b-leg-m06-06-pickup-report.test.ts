@@ -9,6 +9,7 @@ import { createAuctionRouter } from "../src/modules/auction/auction.routes.js";
 import { createMemoryAuctionService, getMemoryAuctionRepositoryForTests } from "../src/modules/auction/auction.service.js";
 import type { AuctionActorContext } from "../src/modules/auction/auction.types.js";
 import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
+import { getMemoryImpoundDocumentRepositoryForTests } from "../src/modules/impound/impound.document.service.js";
 import { getMemoryImpoundRepositoryForTests } from "../src/modules/impound/impound.service.js";
 import { getMemoryPartyRepositoryForTests } from "../src/modules/parties/party.service.js";
 import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.service.js";
@@ -198,6 +199,50 @@ test("T-A10 — as duas permissões são exigidas e filtros inválidos retornam 
   });
 });
 
+test("T-06C-RETIRANTE — usa o retrato do ato e mascara o nome sem a alçada pessoal", async () => {
+  const ctx = await fixture();
+  await withRoute(async (get) => {
+    const restricted = await get(ctx);
+    assert.equal(restricted.status, 200);
+    assert.equal(restricted.body.data.items[0].collector_name, "P. S.");
+    assert.doesNotMatch(JSON.stringify(restricted.body), /Pessoa Sintética|collectorPartyId|collector_party_id/);
+
+    const visible = await get({ ...ctx, permissions: `${read},parties:read_personal` });
+    assert.equal(visible.status, 200);
+    assert.equal(visible.body.data.items[0].collector_name, "Pessoa Sintética");
+    assert.doesNotMatch(JSON.stringify(visible.body), /collectorPartyId|collector_party_id|00000000191/);
+  });
+});
+
+
+test("T-06C-LIBERACAO — entrega a versão do ato mesmo após reemissão", async () => {
+  const ctx = await fixture();
+  const pickup = ctx.a1!;
+  const repository = getMemoryImpoundDocumentRepositoryForTests();
+  const [original] = await repository.listDocumentsForProcess(ctx.tenant, pickup.processId);
+  assert.ok(original);
+  await repository.createDocumentVersion({ ...original, reason: "Correção posterior" }, 2);
+
+  await withRoute(async (get) => {
+    const query = "&plate=ABC1D23";
+    const permissions = `${read},parties:read_personal,reports:money:read`;
+    const roles = "legacy_yard_supervisor,finance";
+    const result = await get({ ...ctx, user: ctx.yardUser, query, permissions, roles });
+    assert.equal(result.status, 200);
+    assert.deepEqual(result.body.data.items[0].release_term, {
+      document_id: original.documentId, version: 1, issued_at: pickedAt.toISOString(), available: true,
+    });
+    for (const [user, access] of [
+      [ctx.yardUser, `${read},parties:read_personal`],
+      [ctx.yardUser, `${read},reports:money:read`],
+      [ctx.authorityUser, permissions],
+    ]) {
+      const restricted = await get({ ...ctx, user, query, permissions: access, roles });
+      assert.equal(restricted.status, 200);
+      assert.equal(restricted.body.data.items[0].release_term, null);
+    }
+  });
+});
 
 test("retiradas seguem o dia de São Paulo na virada do ano e recusam datas inválidas", async () => {
   const ctx = await fixture(true);

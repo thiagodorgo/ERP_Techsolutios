@@ -10,6 +10,7 @@
 //
 // Vermelho-controle: na main as rotas não existem (404) e a gravação do filtro e a do cadastro regravam o objeto
 // inteiro e apagam a chave `account` (T-02 deterministico, com a linha segura por uma transação privilegiada).
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import http, { type Server } from "node:http";
@@ -92,6 +93,7 @@ if (!url) {
     await admin.auditLog.deleteMany({ where });
     await admin.user.deleteMany({ where });
     await admin.yard.deleteMany({ where });
+    await admin.branch.deleteMany({ where: { tenant_id: { in: [...tenantIds] } } });
     await admin.tenant.deleteMany({ where: { id: { in: [...tenantIds] } } });
   }
 
@@ -107,7 +109,7 @@ if (!url) {
     const X = await tenantOf("X");
     const Y = await tenantOf("Y");
     yardName = `Pátio Conta ${suffix}`;
-    const yard = await admin.yard.create({ data: { tenant_id: X, name: yardName, address: "Rua A", address_city: "Cidade", address_state: "SP" } });
+    const yard = await admin.yard.create({ data: { tenant_id: X, branch_id: await insertFilialSql(admin, X), name: yardName, address: "Rua A", address_city: "Cidade", address_state: "SP" } });
 
     yardId = yard.id;
 
@@ -135,7 +137,7 @@ if (!url) {
     await admin.userRoleAssignment.createMany({
       data: [legacyAdmin, scopedAdmin].map(({ id }) => ({ tenant_id: X, user_id: id, role_id: adminRole.id })),
     });
-    await admin.yard.create({ data: { tenant_id: X, name: `Outro Pátio ${suffix}`, address: "Rua B", address_city: "Cidade", address_state: "SP" } });
+    await admin.yard.create({ data: { tenant_id: X, branch_id: await insertFilialSql(admin, X), name: `Outro Pátio ${suffix}`, address: "Rua B", address_city: "Cidade", address_state: "SP" } });
     await admin.userAccessScope.create({
       data: { tenant_id: X, user_id: scopedAdmin.id, scope_type: "YARD", yard_id: yard.id, created_by: scopedAdmin.id, updated_by: scopedAdmin.id },
     });

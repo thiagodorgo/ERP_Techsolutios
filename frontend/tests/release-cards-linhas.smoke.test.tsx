@@ -222,12 +222,14 @@ test("T-31 cards da liberação mostram o estado do checklist e levam à seção
   await view.unmount();
 
   // Guia de débitos indisponível nunca aparece como quitada.
+  // D-DONO-2212-RODADA-1: operador de pátio com acesso de leitura vê os débitos na liberação.
   serve();
-  const noStatement = await mount(OPERATOR, { statement: null });
+  const noStatement = await mount([...OPERATOR, "charging:read", "screen:impound_charges"], { statement: null });
   assert.match(text(card(noStatement.container, "Débitos")), /Pendentes/);
   await noStatement.unmount();
 
-  serve({ kind: "FOR_REPAIR", recipientPhone: null });
+  // D-DONO-0712-LOTE-18H mantém a escolha de transporte na saída para reparo.
+  serve({ kind: "FOR_REPAIR", transportMode: "CONVENIADO", recipientPhone: null, recipientStreet: null });
   const repair = await mount(OPERATOR, { process: { status: "ACTIVE_CUSTODY" } });
   assert.equal(card(repair.container, "Pendências"), undefined);
   assert.equal(card(repair.container, "Débitos"), undefined);

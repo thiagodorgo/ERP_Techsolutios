@@ -135,6 +135,11 @@ test("T4: 400 de parâmetro inválido nas duas rotas; sem view a rota de título
     const semView = await requestJson(baseUrl, "/api/v1/financial-titles?from=2027-13-45", { headers });
     assert.equal(semView.status, 200, "sem view o filtro de data segue leniente");
     assert.equal(semView.body.aggregate, undefined, "sem view o envelope NÃO ganha aggregate");
+    // B-LEG-M04-07 — sem view, `party_id` filtra em qualquer situação; malformado é 400, nunca a lista inteira.
+    const deNinguem = await requestJson(baseUrl, `/api/v1/financial-titles?party_id=${randomUUID()}`, { headers });
+    assert.deepEqual([deNinguem.status, deNinguem.body.items, deNinguem.body.pagination.total], [200, [], 0]);
+    assert.ok(semView.body.pagination.total > 0, "a mesma lista sem a pessoa tem títulos");
+    assert.equal((await requestJson(baseUrl, "/api/v1/financial-titles?party_id=x", { headers })).status, 400);
 
     const viewAusente = await requestJson(baseUrl, "/api/v1/financial-settlements", { headers });
     assert.equal(viewAusente.status, 400, "view é obrigatória em settlements");

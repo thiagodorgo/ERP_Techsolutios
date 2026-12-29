@@ -7,6 +7,7 @@ import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after, afterEach } from "node:test";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -76,12 +77,13 @@ if (!connectionString) {
       const [user] = await tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO users (tenant_id, name, email, status)
         VALUES (${tenant.id}::uuid, 'Emissor Lista', ${`nfse-lista-${suffix}@example.invalid`}, 'active') RETURNING id`;
+      const fixtureBranchId = await insertFilialSql(tx, tenant.id);
       const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
-        INSERT INTO yards (tenant_id, name, address, city_ibge_code)
-        VALUES (${tenant.id}::uuid, 'Patio Um', 'Rua X, 1', '3550308') RETURNING id`;
+        INSERT INTO yards (tenant_id, name, address, city_ibge_code, branch_id)
+        VALUES (${tenant.id}::uuid, 'Patio Um', 'Rua X, 1', '3550308', ${fixtureBranchId}::uuid) RETURNING id`;
       const [secondYard] = await tx.$queryRaw<Array<{ id: string }>>`
-        INSERT INTO yards (tenant_id, name, address, city_ibge_code)
-        VALUES (${tenant.id}::uuid, 'Patio Dois', 'Rua Y, 2', '3304557') RETURNING id`;
+        INSERT INTO yards (tenant_id, name, address, city_ibge_code, branch_id)
+        VALUES (${tenant.id}::uuid, 'Patio Dois', 'Rua Y, 2', '3304557', ${fixtureBranchId}::uuid) RETURNING id`;
       const makeProcess = async (yardId: string) => {
         const [row] = await tx.$queryRaw<Array<{ id: string }>>`
           INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified, unidentified_reason,
@@ -165,6 +167,7 @@ if (!connectionString) {
         await tx.$executeRawUnsafe(`DELETE FROM "${table}" WHERE tenant_id = $1::uuid`, tenantId);
       }
     });
+    await client.branch.deleteMany({ where: { tenant_id: tenantId } });
     await client.tenant.deleteMany({ where: { id: tenantId } });
   }
 

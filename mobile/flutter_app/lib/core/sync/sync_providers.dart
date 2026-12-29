@@ -137,7 +137,10 @@ final replaySyncQueueRepositoryProvider = Provider<SyncQueueRepository>(
 final entryChargeRemoteApiProvider = Provider<EntryChargeRemoteApi>((ref) {
   final config = ref.watch(authenticatedApiConfigProvider);
   if (config.accessToken == null) return const PendingEntryChargeRemoteApi();
-  return DioEntryChargeRemoteApi(sessionHttpClient(ref, config));
+  return DioEntryChargeRemoteApi(
+    sessionHttpClient(ref, config),
+    beginSession: () => _beginQueueSession(ref),
+  );
 });
 
 final entryChargeRepositoryProvider = Provider<EntryChargeRepository>(
@@ -152,23 +155,32 @@ final entryChargeSyncReplayServiceProvider =
     Provider<EntryChargeSyncReplayService>((ref) {
       final queue = ref.watch(syncQueueRepositoryProvider);
       return EntryChargeSyncReplayService(
-        beginSession: () {
-          if (!ref.mounted) return () => false;
-          final epoch = ref.read(authStateProvider.notifier).epoch;
-          if (!ref.mounted) return () => false;
-          final owner = ref.read(syncQueueOwnerIdProvider);
-          return () =>
-              owner != null &&
-              ref.mounted &&
-              ref.read(authStateProvider.notifier).epoch == epoch &&
-              ref.mounted &&
-              ref.read(syncQueueOwnerIdProvider) == owner;
-        },
+        beginSession: () => _beginQueueSession(ref),
         recoveryQueue: queue,
         queue: ref.watch(replaySyncQueueRepositoryProvider),
         api: ref.watch(entryChargeRemoteApiProvider),
       );
     });
+
+bool Function() _beginQueueSession(Ref ref) {
+  if (!ref.mounted) return () => false;
+  final epoch = ref.read(authStateProvider.notifier).epoch;
+  if (!ref.mounted) return () => false;
+  final auth = ref.read(authStateProvider).asData?.value;
+  final user = auth?.session?.user;
+  if (auth?.isAuthenticated != true || user == null) return () => false;
+  return () {
+    if (!ref.mounted || ref.read(authStateProvider.notifier).epoch != epoch) {
+      return false;
+    }
+    if (!ref.mounted) return false;
+    final current = ref.read(authStateProvider).asData?.value;
+    final currentUser = current?.session?.user;
+    return current?.isAuthenticated == true &&
+        currentUser?.sub == user.sub &&
+        currentUser?.tenantId == user.tenantId;
+  };
+}
 
 final expenseSyncApiProvider = Provider<ExpenseSyncApi>(
   (ref) => MockExpenseSyncApi(SyncApiResult.success),
@@ -426,6 +438,8 @@ final checklistSyncReplayServiceProvider = Provider<ChecklistSyncReplayService>(
     return ChecklistSyncReplayService(
       queue: ref.watch(replaySyncQueueRepositoryProvider),
       api: ref.watch(checklistSyncBatchApiProvider),
+      beginSession: () => _beginQueueSession(ref),
+      recoveryQueue: ref.watch(syncQueueRepositoryProvider),
       supportedActionTypes: backendChecklistActionTypes,
       extraEligibility: checklistActionReadyForBackend,
     );
@@ -445,17 +459,35 @@ final evidenceSyncReplayServiceProvider = Provider<EvidenceSyncReplayService>((
   ref,
 ) {
   final store = DriftWorkOrderLocalStore(ref.watch(appDatabaseProvider));
+  final recoveryQueue = ref.watch(syncQueueRepositoryProvider);
   return EvidenceSyncReplayService(
     queue: ref.watch(replaySyncQueueRepositoryProvider),
-    api: ref.watch(evidenceSyncBatchApiProvider),
+    // Mantém uma única passada por organização mesmo se o cliente mudar.
+    api: _EvidenceBatchSender(
+      (actions) => ref.read(evidenceSyncBatchApiProvider).sendBatch(actions),
+    ),
     entityUpdater: buildEvidenceSyncEntityUpdater(store),
+    pendingReceiptIds: store.pendingEvidenceReceiptIds,
+    beginSession: () => _beginQueueSession(ref),
+    restorePending: (marked, pending) =>
+        restoreInterruptedReplay(recoveryQueue, marked, pending),
   );
 });
+
+class _EvidenceBatchSender implements EvidenceSyncBatchApi {
+  const _EvidenceBatchSender(this._send);
+
+  final Future<EvidenceSyncBatchResponse> Function(List<SyncAction>) _send;
+
+  @override
+  Future<EvidenceSyncBatchResponse> sendBatch(List<SyncAction> actions) =>
+      _send(actions);
+}
 
 EvidenceSyncEntityUpdater buildEvidenceSyncEntityUpdater(
   WorkOrderLocalStore store,
 ) {
-  return (action, result, status) async {
+  return (action, result, status, {alive}) async {
     final rawLocalEvidenceId =
         action.payload['local_evidence_id'] ?? action.clientActionId;
     if (rawLocalEvidenceId is! String || rawLocalEvidenceId.trim().isEmpty) {
@@ -463,7 +495,17 @@ EvidenceSyncEntityUpdater buildEvidenceSyncEntityUpdater(
     }
 
     final current = await store.findEvidence(rawLocalEvidenceId.trim());
-    if (current == null) return;
+    if (alive?.call() == false ||
+        current == null ||
+        current.tenantId != action.tenantId) {
+      return;
+    }
+    if (action.status == SyncStatus.synced &&
+        (current.serverId != null ||
+            current.syncStatus != SyncStatus.pending ||
+            current.uploadStatus != SyncStatus.pending)) {
+      return;
+    }
 
     final next = switch (status) {
       SyncStatus.synced => current.copyWith(

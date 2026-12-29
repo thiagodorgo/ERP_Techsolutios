@@ -42,7 +42,7 @@ export function ProviderSettingsDialog({ provider, actions, onClose, onDone }: P
             {providerKindLabel(provider.kind)} · {provider.label}
           </p>
           <fieldset className="ui-field" style={{ border: 0, padding: 0, margin: 0 }}>
-            <legend style={{ fontSize: 12.5, fontWeight: 700, color: "#334155", marginBottom: 4 }}>Ambiente</legend>
+            <legend style={{ fontSize: 12.5, fontWeight: 700, color: "var(--tela-texto)", marginBottom: 4 }}>Ambiente</legend>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               {(["sandbox", "production"] as const).map((item) => (
                 <label key={item} className="cb-dialog__check" style={{ minWidth: 160 }}>
@@ -57,7 +57,7 @@ export function ProviderSettingsDialog({ provider, actions, onClose, onDone }: P
               <label key={key} className="ui-field">
                 <span>
                   {fiscalFieldLabel(key)}
-                  {provider.missing.includes(key) ? <span style={{ color: "#b45309" }}> · falta</span> : null}
+                  {provider.missing.includes(key) ? <span style={{ color: "var(--tela-aviso)" }}> · falta</span> : null}
                 </span>
                 <input className="ui-input" value={values[key] ?? ""} onChange={(event) => setValues((current) => ({ ...current, [key]: event.currentTarget.value }))} autoComplete="off" />
               </label>

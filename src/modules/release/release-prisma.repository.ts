@@ -5,7 +5,8 @@ import { withTenantRls } from "../../database/rls.js";
 import { moneyToCents } from "../charging/charge.validators.js";
 import { closeDailiesInReleaseTransaction, reconcileRemovalToExitInReleaseTransaction } from "../charging/charge.accrual.service.js";
 import { createLockedChargeReader } from "../charging/charge-locked-reader.js";
-import { evaluateYardExitProof, proofInputFromRunDetails, type YardExitProofStatus } from "../checklists/yard-exit-proof.js";
+import { evaluateYardExitProof, proofInputFromRunDetails } from "../checklists/yard-exit-proof.js";
+import { yardExitReleaseError } from "./yard-exit-release-error.js";
 import { assertPhysicalExitAllowedTx, hasActiveRenajudTx } from "../impound/impound-renajud.js";
 import { PrismaImpoundRepository } from "../impound/impound-prisma.repository.js";
 import { YardTransferReader } from "../impound/impound-yard-transfer.js";
@@ -83,22 +84,6 @@ const ACTIVE_STATUSES = ["IN_PROGRESS", "AUTHORIZED"];
 // F1 (G-02) — marcador que consumeReleaseAtomic devolve quando o reajuste do reboque é gravado mas há dívida.
 // O wrapper RLS espera a transação confirmar o reajuste e SÓ ENTÃO lança release_debts_unsettled.
 const REMOVAL_ADJUSTED = Symbol.for("release.removal_adjusted") as unknown as ReleaseView;
-
-// B-LEG-M02-04b-serv (E2.6/E2.7): o portão do consume NÃO interpreta mais a saída por conta própria — monta a
-// MESMA entrada que o GET de comparação e o GET derivado da liberação dão a `evaluateYardExitProof` (função
-// pura única, A5) e só traduz o veredito em 409. Reasons estáveis por estado da prova.
-const YARD_EXIT_GATE_REASONS: Partial<Record<YardExitProofStatus, { readonly reason: string; readonly message: string }>> = {
-  missing_exit: { reason: "yard_exit_inspection_pending", message: "The current yard exit inspection must be completed before release." },
-  not_final: { reason: "yard_exit_inspection_pending", message: "The current yard exit inspection must be completed before release." },
-  not_bound_to_release: { reason: "yard_exit_not_bound_to_release", message: "The yard exit inspection must be performed inside this release." },
-  recipient_signature_pending: { reason: "yard_exit_recipient_signature_pending", message: "The release recipient must sign (or refuse with reason and two witnesses) the yard exit inspection." },
-  signature_recipient_changed: { reason: "yard_exit_signature_recipient_changed", message: "The release recipient changed after the signature; collect the signature again." },
-  acknowledgement_pending: { reason: "yard_exit_acknowledgement_pending", message: "The release recipient must acknowledge the yard exit inspection." },
-  recipient_mismatch: { reason: "yard_exit_acknowledgement_pending", message: "Yard exit differences require the current recipient acknowledgement and observation." },
-  observation_missing: { reason: "yard_exit_acknowledgement_pending", message: "Yard exit differences require the current recipient acknowledgement and observation." },
-  acknowledgement_recipient_changed: { reason: "yard_exit_acknowledgement_recipient_changed", message: "The release recipient changed after the acknowledgement; acknowledge again." },
-  refusal_incomplete: { reason: "yard_exit_refusal_incomplete", message: "Yard exit refusal requires a reason and two distinct witnesses." },
-};
 
 // Repositório de baixo nível sobre um executor de tx. startReleaseAtomic/consumeReleaseAtomic rodam FOR UPDATE do
 // processo + INSERT/UPDATE da liberação + append do CustodyEvent (RÉPLICA FIEL de charge-prisma:appendChargeEventTx
@@ -1143,7 +1128,7 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     `;
     const exitRun = rows[0];
     if (!exitRun) {
-      throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "yard_exit_inspection_pending", "The current yard exit inspection must be completed before release.");
+      throw yardExitReleaseError("missing_exit");
     }
     // Respostas, anexos e ciências saem do MESMO leitor que a comparação e a liberação usam (A5): a assinatura
     // gravada como texto JSON (formato do app) vale como a gravada como objeto; texto inválido é assinatura ausente.
@@ -1152,7 +1137,7 @@ export class PrismaReleaseRepository implements ReleaseRepository {
       this.client as unknown as ConstructorParameters<typeof PrismaChecklistRepository>[0],
     ).getRun(input.tenantId, exitRun.id);
     if (!details) {
-      throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "yard_exit_inspection_pending", "The current yard exit inspection must be completed before release.");
+      throw yardExitReleaseError("missing_exit");
     }
     const proof = evaluateYardExitProof(proofInputFromRunDetails(details, {
       id: input.releaseId,
@@ -1160,12 +1145,7 @@ export class PrismaReleaseRepository implements ReleaseRepository {
       recipientPartyId: exitRun.release_recipient_party_id,
       recipientVersion: exitRun.recipient_version,
     }));
-    if (proof.satisfied) return;
-    const gate = YARD_EXIT_GATE_REASONS[proof.status] ?? {
-      reason: "yard_exit_inspection_pending",
-      message: "The current yard exit inspection must be completed before release.",
-    };
-    throw new ReleaseError(409, "RELEASE_GUARD_FAILED", gate.reason, gate.message);
+    if (proof.status !== "satisfied") throw yardExitReleaseError(proof.status);
   }
 
   // Ω5P PR-10b — MONTAR o dossiê FOR_REPAIR (IN_PROGRESS) sob lock do processo (defensivo: só a partir de

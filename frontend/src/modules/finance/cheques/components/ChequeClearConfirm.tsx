@@ -20,9 +20,9 @@ const CONFIRM_LABELS: Readonly<Record<StateAction, string>> = {
 };
 
 const TONES = {
-  in: { bg: "#ECFDF5", border: "#A7F3D0", fg: "#047857", Icon: ArrowUpRight },
-  out: { bg: "#FEF2F2", border: "#FECACA", fg: "#B91C1C", Icon: ArrowDownRight },
-  none: { bg: "#F8FAFC", border: "#E2E8F0", fg: "#475569", Icon: Minus },
+  in: { bg: "var(--tela-sucesso-fundo)", border: "var(--tela-sucesso-borda)", fg: "var(--tela-sucesso)", Icon: ArrowUpRight },
+  out: { bg: "var(--tela-perigo-fundo)", border: "var(--tela-perigo-borda)", fg: "var(--tela-perigo)", Icon: ArrowDownRight },
+  none: { bg: "var(--surface-panel-muted)", border: "var(--tela-fio)", fg: "var(--tela-texto-2)", Icon: Minus },
 } as const;
 
 export function ChequeClearConfirm({
@@ -50,8 +50,8 @@ export function ChequeClearConfirm({
   const tone = TONES[impact.movement];
   const Icon = tone.Icon;
   return (
-    <div style={{ display: "grid", gap: 14, padding: "4px 2px 2px", color: "#0F172A" }}>
-      <p style={{ margin: 0, fontSize: 13, color: "#334155" }}>
+    <div style={{ display: "grid", gap: 14, padding: "4px 2px 2px", color: "var(--text-strong)" }}>
+      <p style={{ margin: 0, fontSize: 13, color: "var(--tela-texto)" }}>
         <b>{`Cheque ${cheque.chequeNumber}`}</b>
         {` · ${cheque.bank} · ${formatMoney(cheque.amount)} · ${directionLabel(cheque.direction)}`}
       </p>
@@ -64,20 +64,20 @@ export function ChequeClearConfirm({
         <span style={{ fontSize: 13.5, fontWeight: 700, color: tone.fg, lineHeight: 1.45 }}>{cashImpactText(impact)}</span>
       </div>
       {accountLoading && impact.movement !== "none" ? (
-        <p role="status" aria-busy="true" data-state="loading" style={{ display: "flex", alignItems: "center", gap: 8, margin: "-6px 0 0", fontSize: 12, color: "#64748B" }}>
+        <p role="status" aria-busy="true" data-state="loading" style={{ display: "flex", alignItems: "center", gap: 8, margin: "-6px 0 0", fontSize: 12, color: "var(--tela-texto-3)" }}>
           <span className="pat-skel" aria-hidden="true" style={{ display: "inline-block", width: 96, height: 10 }} />
           Carregando o nome da conta…
         </p>
       ) : null}
       {action === "bounce" ? (
-        <label style={{ display: "grid", gap: 6, fontSize: 12.5, fontWeight: 700, color: "#334155" }}>
+        <label style={{ display: "grid", gap: 6, fontSize: 12.5, fontWeight: 700, color: "var(--tela-texto)" }}>
           {reasonRequired ? "Motivo da devolução (obrigatório)" : "Motivo da devolução (opcional)"}
           <textarea
             value={reason}
             maxLength={500}
             rows={3}
             onChange={(event) => setReason(event.currentTarget.value)}
-            style={{ font: "inherit", fontWeight: 400, border: "1px solid #CBD5E1", borderRadius: 8, padding: "8px 10px", resize: "vertical" }}
+            style={{ font: "inherit", fontWeight: 400, border: "1px solid var(--tela-fio-forte)", borderRadius: 8, padding: "8px 10px", resize: "vertical" }}
           />
         </label>
       ) : null}

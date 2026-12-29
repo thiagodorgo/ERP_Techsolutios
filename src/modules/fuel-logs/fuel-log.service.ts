@@ -1,9 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { deriveBusinessDate } from "../../config/business-time.js";
+import { deriveBusinessDate, deriveCompetencia } from "../../config/business-time.js";
 import { canSeeFinancialRow } from "../financial-entries/financial-yard-scope.js";
-import { titleNotFoundError } from "../financial-titles/financial-title.repository.js";
-import type { FinancialTitle } from "../financial-titles/financial-title.types.js";
+import { periodClosedError, titleNotFoundError } from "../financial-titles/financial-title.repository.js";
+import { FinancialTitleError, type FinancialTitle } from "../financial-titles/financial-title.types.js";
 import { reconcileFleetCostInUnit } from "../fleet-finance/fleet-cost-link.js";
+import {
+  confirmReviewedPayable, fleetPayableSnapshot, isFleetPayableReviewPending, parseFleetPayableSelection, requireFleetPayableReview,
+} from "../fleet-finance/fleet-payable-review.js";
 import type { FleetCost } from "../fleet-finance/fleet-cost.types.js";
 import { parseBusinessDate } from "../../config/business-time.js";
 import { registerMemoryFuelOwnerReader } from "../fleet-finance/fleet-cost-owner.js";
@@ -31,12 +34,13 @@ import type {
   FuelLogFilters,
   FuelLogSummary,
   FuelLogWithEfficiency,
+  FuelPaymentMode,
   ListFuelLogsInput,
   ListFuelLogsWithEfficiencyResult,
   StationType,
   UpdateFuelLogInput,
 } from "./fuel-log.types.js";
-import { DEFAULT_FUEL_TYPE, DEFAULT_STATION_TYPE, FuelLogActionTakenError, FuelLogError } from "./fuel-log.types.js";
+import { DEFAULT_FUEL_TYPE, DEFAULT_STATION_TYPE, FUEL_PAYMENT_MODES, FuelLogActionTakenError, FuelLogError } from "./fuel-log.types.js";
 import {
   buildFuelLogFingerprint,
   parseFuelType,
@@ -68,9 +72,15 @@ type ResolvedSupplier = { readonly id: string; readonly name: string };
 type RawRecord = Record<string, unknown>;
 
 function readFuelLogFilters(actor: FuelLogActorContext, query: RawRecord): FuelLogFilters {
+  const paymentMode = query.payment_mode ?? query.paymentMode;
+  if (paymentMode !== undefined && !FUEL_PAYMENT_MODES.includes(paymentMode as FuelPaymentMode)) {
+    throw new FuelLogError(400, "FUEL_LOG_INVALID", "invalid_payment_mode", "Forma de pagamento inválida.");
+  }
   return {
     tenantId: actor.tenantId,
     vehicleId: parseOptionalUuid(query.vehicle_id ?? query.vehicleId, "vehicleId"),
+    station: parseOptionalStation(query.station),
+    paymentMode: paymentMode as FuelPaymentMode | undefined,
     from: parseOptionalDate(query.from, "from"),
     to: parseOptionalDate(query.to, "to"),
     isActive: readOptionalBoolean(query.is_active ?? query.isActive),
@@ -100,6 +110,7 @@ export type FuelLogStockExitInput = {
 export type FuelLogUnit = {
   readonly fuelLogs: FuelLogRepository;
   readonly finance?: FinancialUowContext;
+  readonly readVehicleBaseYard?: (vehicleId: string) => Promise<string | undefined>;
   /** Apenas no dublê em memória: verifica chave antes de baixar. Prisma trava estoque primeiro. */
   readonly createBeforeStock?: boolean;
   readonly postExit: (input: FuelLogStockExitInput) => Promise<void>;
@@ -118,6 +129,7 @@ export type FuelLogReferenceResolvers = {
   readonly unit?: FuelLogUnitOfWork;
   readonly isActiveOperator?: (actor: FuelLogActorContext, id: string) => Promise<boolean>;
   readonly resolveVehicle?: (actor: FuelLogActorContext, id: string) => Promise<boolean>;
+  readonly readVehicleBaseYard?: (actor: FuelLogActorContext, id: string) => Promise<string | undefined>;
   /**
    * Ω4C PR-05 — resolve o fornecedor no tenant do ator (espelha resolveVehicle). Devolve o registro
    * (id+nome) quando existe no tenant, ou `null` (cross-tenant / inexistente) → 400 na fronteira.
@@ -145,6 +157,31 @@ function toFuelCost(log: FuelLog, supplierName?: string, options?: { readonly la
     partyId: log.supplierId, partyName: supplierName ?? "Posto não informado",
     incurredAt: log.fueledAt, dueDate: parseBusinessDate(log.paymentDueDate ?? log.fueledAt),
     description: "Abastecimento da frota", launchLegacy: options?.launchLegacy, yardId: options?.yardId,
+  };
+}
+
+function isFuelPayableReviewCandidate(log: FuelLog): boolean {
+  return log.isActive && log.stationType === "external" && log.totalValue > 0 &&
+    (log.paymentMode === undefined || log.paymentMode === "not_informed" || log.paymentMode === "on_account");
+}
+
+function isFuelSettlementReviewCandidate(log: FuelLog): boolean {
+  return log.isActive && log.stationType === "external" && log.totalValue > 0 && log.paymentMode === "paid_now";
+}
+
+async function readFuelReviewCost(
+  finance: FinancialUowContext,
+  log: FuelLog,
+): Promise<FleetCost | undefined> {
+  if (!isFuelPayableReviewCandidate(log) || !log.paymentDueDate) return undefined;
+  const supplier = log.supplierId ? await finance.suppliers.findById(log.tenantId, log.supplierId) : undefined;
+  return toFuelCost(log, supplier?.name);
+}
+
+function fuelReviewSummary(log: FuelLog) {
+  return {
+    id: log.id, sourceType: "fuel_log", incurredAt: log.fueledAt.toISOString(),
+    amountCents: Math.round(log.totalValue * 100),
   };
 }
 
@@ -378,8 +415,17 @@ export class FuelLogService {
         ? { sourceId: fuelLogId, stockItemId, quantity: liters, vehicleId }
         : undefined;
 
+    const businessDay = deriveBusinessDate(new Date());
     const fuelLog = await (this.references.unit
       ? this.references.unit.run(actor, async (unit) => {
+          // A base corrente comprova o pátio do dia. Uma data retroativa precisa do histórico de base.
+          const isCurrentDayPayable = unit.finance && input.isActive && input.stationType === "external" &&
+            input.paymentMode !== "expense_report" && input.totalValue > 0 &&
+            deriveBusinessDate(input.fueledAt) === businessDay;
+          const yardId = isCurrentDayPayable ? await unit.readVehicleBaseYard?.(vehicleId) : undefined;
+          if (yardId && unit.finance && !canSeeFinancialRow(await unit.finance.lockActorYardScope(actor.userId), yardId)) {
+            throw new FuelLogError(404, "FUEL_LOG_NOT_FOUND", "not_found", "Abastecimento não encontrado.");
+          }
           // A baixa PRIMEIRO: ela trava o item do estoque. Gravar o abastecimento antes deixaria dois lançamentos do mesmo
           // tanque, cada um com a trava leve da referência ao item, esperando um pelo outro (impasse).
           const precreated = unit.createBeforeStock ? await unit.fuelLogs.create(input) : undefined;
@@ -387,7 +433,7 @@ export class FuelLogService {
 
           const created = precreated ?? await unit.fuelLogs.create(input);
           const supplier = created.supplierId ? await unit.finance?.suppliers.findById(actor.tenantId, created.supplierId) : undefined;
-          if (unit.finance) await reconcileFleetCostInUnit(unit.finance, actor, toFuelCost(created, supplier?.name));
+          if (unit.finance) await reconcileFleetCostInUnit(unit.finance, actor, toFuelCost(created, supplier?.name, { yardId }));
           return created;
         })
       : this.createWithCompensation(actor, input, exit));
@@ -422,6 +468,79 @@ export class FuelLogService {
    * by the maintenance module (F2 R1.2) so the odometer stays monotonic across
    * BOTH fuel_logs and maintenance_orders.
    */
+  async listPayableReview(actor: FuelLogActorContext, query: RawRecord) {
+    return this.runPayableReview(actor, async (unit, finance) => {
+      const page = await unit.fuelLogs.list({
+        ...readFuelLogFilters(actor, query), limit: parseLimit(query.limit), offset: parseOffset(query.offset),
+      });
+      const items = [];
+      const needsDueDate = [];
+      const needsSettlementReview = [];
+      const inactiveWithPayable = [];
+      for (const log of page.items) {
+        if (!log.isActive) {
+          if (await finance.titles.findActiveBySource(actor.tenantId, "fuel_log", log.id, "payable")) {
+            inactiveWithPayable.push(fuelReviewSummary(log));
+          }
+          continue;
+        }
+        const paidNow = isFuelSettlementReviewCandidate(log);
+        if (!paidNow && !isFuelPayableReviewCandidate(log)) continue;
+        if (!(await isFleetPayableReviewPending(finance, actor.tenantId, "fuel_log", log.id))) continue;
+        if (paidNow) {
+          needsSettlementReview.push(fuelReviewSummary(log));
+          continue;
+        }
+        const cost = await readFuelReviewCost(finance, log);
+        if (cost) items.push(fleetPayableSnapshot(cost));
+        else needsDueDate.push(fuelReviewSummary(log));
+      }
+      const nextOffset = page.offset + page.items.length;
+      return { items, needsDueDate, needsSettlementReview, inactiveWithPayable, nextOffset: nextOffset < page.total ? nextOffset : null };
+    });
+  }
+
+  async confirmPayableReview(actor: FuelLogActorContext, body: RawRecord) {
+    const items = parseFleetPayableSelection(body.items, "fuel_log");
+    return this.runPayableReview(actor, async (unit, finance) => {
+      const periods = new Set<string>();
+      for (const { id } of items) {
+        const log = await this.getEntity(actor, id, unit.fuelLogs);
+        if (isFuelPayableReviewCandidate(log) && log.paymentDueDate &&
+            !(await finance.titles.findActiveBySource(actor.tenantId, "fuel_log", id, "payable"))) {
+          periods.add(deriveCompetencia(log.fueledAt));
+        }
+      }
+      // A competência precede a linha do abastecimento, como na edição e no lançamento unitário.
+      for (const period of [...periods].sort()) await finance.assertPeriodOpenShared(period, periodClosedError);
+      const locked = new Map<string, FuelLog>();
+      for (const id of items.map((item) => item.id).sort()) {
+        const log = await unit.fuelLogs.findByIdForUpdate(actor.tenantId, id);
+        if (!log) throw new FuelLogError(404, "FUEL_LOG_NOT_FOUND", "not_found", "Fuel log was not found.");
+        locked.set(id, log);
+      }
+      const results = [];
+      for (const reviewed of items) {
+        const log = locked.get(reviewed.id);
+        const cost = log && await readFuelReviewCost(finance, log);
+        results.push(await confirmReviewedPayable(finance, actor, cost, reviewed));
+      }
+      return results;
+    });
+  }
+
+  private runPayableReview<T>(
+    actor: FuelLogActorContext,
+    work: (unit: FuelLogUnit, finance: FinancialUowContext) => Promise<T>,
+  ): Promise<T> {
+    const unit = this.references.unit;
+    if (!unit) throw new FinancialTitleError(403, "FINANCIAL_TITLE_FORBIDDEN", "module_not_enabled", "Financeiro não habilitado.");
+    return unit.run(actor, async (ctx) => {
+      const scope = await ctx.finance?.lockActorYardScope(actor.userId);
+      return work(ctx, requireFleetPayableReview(ctx.finance, scope));
+    });
+  }
+
   /** Lançamento da rota antiga: origem e conta sob as mesmas travas e com dados da origem. */
   async launchPayable(actor: FuelLogActorContext, fuelLogId: string, amount: number, dueDate: string, yardId?: string) {
     const observed = await this.getEntity(actor, fuelLogId);
@@ -437,6 +556,11 @@ export class FuelLogService {
       if (!locked) throw new FuelLogError(404, "FUEL_LOG_NOT_FOUND", "fuel_log_not_found", "Abastecimento não encontrado.");
       if (deriveCompetencia(locked.fueledAt) !== period) throw new FuelLogError(409, "FUEL_LOG_CONFLICT", "fuel_log_changed", "O abastecimento mudou; tente novamente.");
       if (await unit.finance.titles.findActiveBySource(actor.tenantId, "fuel_log", fuelLogId, "payable")) throw sourceAlreadyLaunchedError();
+      if (isFuelSettlementReviewCandidate(locked) &&
+          await isFleetPayableReviewPending(unit.finance, actor.tenantId, "fuel_log", locked.id)) {
+        throw new FinancialTitleError(409, "FINANCIAL_TITLE_CONFLICT", "fuel_log_settlement_review_required",
+          "Confira a baixa do abastecimento pago na hora antes de lançar uma conta.");
+      }
       if (roundMoney(locked.totalValue) !== roundMoney(amount)) throw new FinancialTitleError(422, "FINANCIAL_TITLE_INVALID", "payable_amount_mismatch", "O valor deve ser o do abastecimento.");
       if (!locked.isActive || locked.stationType === "internal" || locked.paymentMode === "internal" || locked.paymentMode === "expense_report" || locked.totalValue <= 0) {
         throw new FinancialTitleError(422, "FINANCIAL_TITLE_INVALID", "fuel_log_not_payable", "Este abastecimento não gera conta.");
@@ -465,7 +589,8 @@ export class FuelLogService {
     // Ω4C PR-08b (RN-BAIXA-07) — com uma baixa ATIVA, os campos que a determinam (liters/stock_item_id/station_type)
     // ficam TRAVADOS (409 stock_baixa_locked). Desativar o abastecimento (is_active=false) DESTRAVA revertendo a
     // baixa (estorno compensatório). Editar só notes/odometer/etc. permanece livre.
-    const deactivating = existing.isActive && (body.is_active === false || body.isActive === false);
+    const isActive = readOptionalBoolean(body.is_active ?? body.isActive);
+    const deactivating = existing.isActive && isActive === false;
     const editsStockField = bodyHasField(body, "liters", "stock_item_id", "stockItemId", "station_type", "stationType");
     const activeExit = await this.hasActiveStockExit(actor, existing.id);
     if (activeExit && editsStockField && !deactivating) {
@@ -521,7 +646,7 @@ export class FuelLogService {
       paymentDueDate: effectiveMode === "paid_now" && (due !== undefined || paymentMode !== undefined || changedFueledAt !== undefined)
         ? deriveBusinessDate(changedFueledAt ?? existing.fueledAt) : due as string | undefined,
       notes: parseOptionalNotes(body.notes),
-      isActive: readOptionalBoolean(body.is_active ?? body.isActive),
+      isActive,
       updatedBy: actor.userId,
     };
     const unitOfWork = this.references.unit ?? this.unitWithoutTransaction;
@@ -555,6 +680,9 @@ export class FuelLogService {
       // Trava a linha antes de decidir, sem gravar antes da conferência financeira.
       const locked = await unit.fuelLogs.findByIdForUpdate(actor.tenantId, existing.id);
       if (!locked) return undefined;
+      if (locked.paymentMode === "expense_report" && input.totalValue !== undefined && input.totalValue !== locked.totalValue) {
+        throw new FuelLogError(409, "FUEL_LOG_CONFLICT", "fuel_payment_mode_reserved", "Corrija o valor no relatório de despesas.");
+      }
       if (unit.finance && financialChange) {
         const activeTitle = await unit.finance.titles.findActiveBySource(actor.tenantId, "fuel_log", existing.id, "payable");
         if (activeTitle) assertTitleAccess(activeTitle, locked);
@@ -574,7 +702,19 @@ export class FuelLogService {
       if (saved && locked.isActive && !saved.isActive) await unit.reverseExit(existing.id);
       if (saved && unit.finance && financialChange) {
         const supplier = saved.supplierId ? await unit.finance.suppliers.findById(actor.tenantId, saved.supplierId) : undefined;
-        await reconcileFleetCostInUnit(unit.finance, actor, toFuelCost(saved, supplier?.name), (title) => assertTitleAccess(title, locked));
+        const cost = toFuelCost(saved, supplier?.name);
+        // Uma conta antiga pode ter condições financeiras definidas antes da integração.
+        // Campos reapresentados com o mesmo valor no abastecimento não mudam essas condições.
+        const preserveExisting = (cost.legacy || locked.paymentMode === undefined || locked.paymentMode === "not_informed") ? {
+          amount: saved.totalValue === locked.totalValue,
+          dueDate: saved.paymentDueDate === locked.paymentDueDate,
+          issueDate: saved.fueledAt.getTime() === locked.fueledAt.getTime(),
+          party: saved.supplierId === locked.supplierId,
+        } : undefined;
+        await reconcileFleetCostInUnit(unit.finance, actor, {
+          ...cost, legacy: true, preserveExisting,
+          recreateAfterReactivation: !locked.isActive && saved.isActive && !cost.legacy,
+        }, (title) => assertTitleAccess(title, locked));
       }
       return saved;
     });
@@ -591,6 +731,7 @@ export class FuelLogService {
     run: (actor, work) =>
       work({
         fuelLogs: this.repository,
+        readVehicleBaseYard: (id) => this.references.readVehicleBaseYard?.(actor, id) ?? Promise.resolve(undefined),
         postExit: (input) => this.postStockExit(actor, input),
         reverseExit: (fuelLogId) => this.reverseStockExit(actor, fuelLogId),
         // Abastecimento com item de estoque sempre nasceu com baixa: sem baixa ATIVA, ela já foi devolvida.
@@ -623,8 +764,8 @@ export class FuelLogService {
     return resolver ? resolver(actor, fuelLogId) : false;
   }
 
-  private async getEntity(actor: FuelLogActorContext, fuelLogId: string): Promise<FuelLog> {
-    const fuelLog = await this.repository.findById(actor.tenantId, parseRequiredUuid(fuelLogId, "fuelLogId"));
+  private async getEntity(actor: FuelLogActorContext, fuelLogId: string, repo = this.repository): Promise<FuelLog> {
+    const fuelLog = await repo.findById(actor.tenantId, parseRequiredUuid(fuelLogId, "fuelLogId"));
 
     if (!fuelLog) {
       throw new FuelLogError(404, "FUEL_LOG_NOT_FOUND", "not_found", "Fuel log was not found.");
@@ -980,6 +1121,7 @@ function createDefaultReferenceResolvers(core?: ICoreSaasService): FuelLogRefere
         return false;
       }
     },
+    readVehicleBaseYard: async (actor, id) => (await (await createDefaultVehicleService()).get(actor, id)).baseYardId,
     // Ω4C PR-05 — resolve o fornecedor via SupplierService.get (tenant-scoped, sem gate próprio, igual
     // ao resolver de veículo). Em memória compartilha o singleton do módulo suppliers.
     resolveSupplier: async (actor, id) => {

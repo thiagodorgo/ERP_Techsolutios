@@ -102,8 +102,9 @@ if (!databaseUrl) {
     const slug = `reenvio-${tag}-${randomUUID().slice(0, 8)}`;
     const tenantId = await one(`INSERT INTO tenants (name, slug) VALUES ($1, $1) RETURNING id`, slug);
     tenants.push(tenantId);
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantId);
     const yard = (name: string) =>
-      one(`INSERT INTO yards (tenant_id, name, address, city_ibge_code) VALUES ($1::uuid, $2, 'Rua 1', '3550308') RETURNING id`, tenantId, name);
+      one(`INSERT INTO yards (tenant_id, branch_id, name, address, city_ibge_code) VALUES ($1::uuid, $3::uuid, $2, 'Rua 1', '3550308') RETURNING id`, tenantId, name, branchId);
     const yardX = await yard("Pátio X");
     const yardY = await yard("Pátio Y");
     const user = (name: string) =>
@@ -727,6 +728,7 @@ async function purgeTenants(admin: any, tenantIds: readonly string[]): Promise<v
   await admin.$transaction(async (tx: any) => {
     await tx.$executeRawUnsafe(`SET LOCAL session_replication_role = 'replica'`);
     for (const { table_name } of tables) await tx.$executeRawUnsafe(`DELETE FROM "${table_name}" WHERE tenant_id = ANY($1::uuid[])`, tenantIds);
+    await tx.$executeRawUnsafe(`DELETE FROM branches WHERE tenant_id = ANY($1::uuid[])`, tenantIds);
     await tx.$executeRawUnsafe(`DELETE FROM tenants WHERE id = ANY($1::uuid[])`, tenantIds);
   }, { timeout: 60_000 });
 }

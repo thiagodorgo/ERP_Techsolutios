@@ -808,7 +808,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     await new PrismaAuctionWinnerRepository().save(this.client, {
       ...input.winner, tenantId: input.tenantId, saleId: sale.id, recordedBy: input.actorId,
     });
-    return { attempt: sale, created: false, status: locked.status as ImpoundStatus };
+    return { attempt: sale, created: false, status: locked.status as ImpoundStatus, frozenAt: locked.frozen_at };
   }
 
   async getSaleCalendar(tenantId: string, processId: string, eventId?: string, lockEvent = false): Promise<AuctionSaleCalendar> {
@@ -877,7 +877,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
             ...input.winner, tenantId: input.tenantId, saleId: existing.id, recordedBy: input.actorId,
           });
         }
-        return { attempt: existing, created: false, status: locked.status as ImpoundStatus };
+        return { attempt: existing, created: false, status: locked.status as ImpoundStatus, frozenAt: locked.frozen_at };
       }
       throw new AuctionError(409, "AUCTION_CONFLICT", "auction_round_conflict", "This round already has a recorded outcome; the sale cannot overwrite it.");
     }
@@ -957,7 +957,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
       payload: buildOutboxPayloadFromCustodyEvent(appended),
       occurredAt: input.occurredAt,
     });
-    return { attempt, created: true, status: "AUCTIONED" };
+    return { attempt, created: true, status: "AUCTIONED", frozenAt: saleStopAt };
   }
 
   // CONSUMAÇÃO (AUCTIONED→AUCTION_CLOSED): a confirmação de pagamento/nota é validada no serviço (sem fonte persistida
@@ -1657,6 +1657,17 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
       actorId: input.actorId,
     });
     await vacateAuctionPickupSpots(this.client, input);
+    // O lock do processo cobre a consulta idempotente e a criação do documento, inclusive em retirada simultânea.
+    const { PrismaImpoundDocumentRepository } = await import("../impound/impound.document-prisma.repository.js");
+    await new PrismaImpoundDocumentRepository(this.client).createAuctionReleaseTermAtPickup(
+      input.tenantId, input.processId, input.actorId, {
+        pickupId: pickupRow.id,
+        authorizationId: authorization.id,
+        collectorPartyId: pickupRow.picked_up_by_party_id,
+        roundNumber: authorization.sold_round,
+        pickedUpAt: pickupRow.picked_up_at,
+      },
+    );
     if (exceptionReason !== null) await this.recordSamePersonExceptionTx({ id: randomUUID(), tenantId: input.tenantId, processId: input.processId, soldRound, act: "PICKUP", reason: exceptionReason, actorId: input.actorId, occurredAt: input.occurredAt });
     return { pickup: mapPickup(pickupRow), created: true };
   }
@@ -1832,6 +1843,7 @@ export class RlsPrismaAuctionRepository implements AuctionRepository {
   }
   async recordAuctionPickupAtomic(input: RecordAuctionPickupInput): Promise<RecordAuctionPickupResult> {
     await preloadPickupModules();
+    await import("../impound/impound.document-prisma.repository.js");
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaAuctionRepository(tx).recordAuctionPickupAtomic(input));
   }
   async replacePickupAuthorizationAtomic(input: ReplacePickupAuthorizationInput): Promise<PickupReplacementResult> {

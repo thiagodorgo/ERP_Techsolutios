@@ -276,6 +276,13 @@ export function createImpoundRouter(
     }),
   );
   router.get(
+    "/impound-processes/spot-options",
+    requirePermission(IMPOUND_PERMISSIONS.allocate),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.listSpotOptions(request));
+    }),
+  );
+  router.get(
     "/impound-processes/entry-charge-suggestion",
     requirePermission(IMPOUND_PERMISSIONS.create),
     handleAsyncRoute(async (request, response) => {

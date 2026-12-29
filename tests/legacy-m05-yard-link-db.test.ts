@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -42,6 +43,7 @@ after(async () => {
   await admin.legacyImportBatch.deleteMany({ where });
   await admin.yard.deleteMany({ where });
   await admin.user.deleteMany({ where });
+  await admin.branch.deleteMany({ where: { tenant_id: { in: tenants } } });
   await admin.tenant.deleteMany({ where: { id: { in: tenants } } });
   await role?.drop();
   await admin.$disconnect();
@@ -90,7 +92,7 @@ async function fixture() {
   } });
   async function addYard() {
     return (await admin.yard.create({ data: {
-      tenant_id: tenantId, name: "Pátio sintético", address: "Endereço sintético",
+      tenant_id: tenantId, branch_id: await insertFilialSql(admin, tenantId), name: "Pátio sintético", address: "Endereço sintético",
     } })).id;
   }
   async function addMap(sourceKey: string, yardId: string, system = sourceSystem) {

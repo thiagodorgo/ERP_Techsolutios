@@ -1,8 +1,11 @@
+import 'dart:typed_data';
+
 import 'package:dio/dio.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/network/api_error.dart';
 import '../../../core/network/http_client.dart';
+import '../../../shared/ui/ps_fotos.dart';
 import '../domain/authority_removal.dart';
 import '../domain/authority_session.dart';
 import 'authority_codec.dart';
@@ -187,9 +190,80 @@ class AuthorityRepository {
       }
       return status;
     } on DioException catch (error) {
+      if (error.response?.statusCode == 403) {
+        throw const AuthoritySendError(AuthoritySendFailure.rejected);
+      }
       final apiError = mapDioError(error);
       if (apiError is ApiReplayDeferredError) throw apiError;
       throw mapAuthorityRemovalError(error);
+    }
+  }
+
+  /// O endereço de onde o celular está. Sem resposta, sem endereço: nada aqui
+  /// impede o pedido.
+  Future<String?> addressFor(
+    String token,
+    double latitude,
+    double longitude,
+  ) async {
+    try {
+      final response = await _portalDio.post(
+        '/portal/v1/authority-mobile/location/address',
+        data: {'latitude': latitude, 'longitude': longitude},
+        options: Options(headers: authoritySessionHeaders(token)),
+      );
+      final envelope = response.data;
+      final data = envelope is Map ? envelope['data'] : null;
+      final address = data is Map ? data['address'] : null;
+      return address is String && address.trim().isNotEmpty
+          ? address.trim()
+          : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// As fotos de um pedido desta credencial (só a referência de cada uma).
+  Future<List<String>> photoRefs(String token, String photoTargetRef) async {
+    try {
+      final response = await _portalDio.get(
+        '$kAuthorityRemovalsPath/$photoTargetRef/photos',
+        options: Options(headers: authoritySessionHeaders(token)),
+      );
+      final envelope = response.data;
+      final list = envelope is Map ? envelope['data'] : null;
+      if (list is! List) {
+        throw const PsPhotoError(PsPhotoFailure.failed);
+      }
+      return [
+        for (final item in list.whereType<Map>())
+          if (item['photo_ref'] case final String ref) ref,
+      ];
+    } on DioException catch (error) {
+      throw psPhotoErrorFrom(error);
+    }
+  }
+
+  Future<Uint8List> photoBytes(
+    String token,
+    String photoTargetRef,
+    String photoRef,
+  ) async {
+    try {
+      final response = await _portalDio.get<List<int>>(
+        '$kAuthorityRemovalsPath/$photoTargetRef/photos/$photoRef',
+        options: Options(
+          headers: {kAuthoritySessionHeader: token},
+          responseType: ResponseType.bytes,
+        ),
+      );
+      final bytes = response.data;
+      if (bytes == null || bytes.isEmpty) {
+        throw const PsPhotoError(PsPhotoFailure.failed);
+      }
+      return Uint8List.fromList(bytes);
+    } on DioException catch (error) {
+      throw psPhotoErrorFrom(error);
     }
   }
 

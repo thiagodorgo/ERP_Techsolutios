@@ -2,8 +2,12 @@ import type { Request } from "express";
 
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
-import { toFiscalDocumentDto, toIssuedNfseDto, toFiscalDocumentReadDto, toFiscalDocumentListDto, toFiscalDocumentPageItemDto } from "./fiscal.dto.js";
+import { toFiscalDocumentDto, toIssuedNfseDto, toFiscalDocumentReadDto, toFiscalDocumentOriginDto, toFiscalDocumentListDto, toFiscalDocumentPageItemDto } from "./fiscal.dto.js";
+import { safeAmountCents } from "./fiscal-document.repository.js";
+import { CteCancelRefusedError } from "./cte-cancel.service.js";
 import type { FiscalDocumentService } from "./fiscal-document.service.js";
+
+const readsPersonalData = (actor: { readonly permissions: readonly string[] }): boolean => actor.permissions.includes("parties:read_personal");
 
 export type FiscalDocumentServiceResolver = () => Promise<FiscalDocumentService>;
 
@@ -43,11 +47,17 @@ export class FiscalDocumentController {
     return { status: 200, data: toFiscalDocumentDto(document) };
   }
 
-  async read(request: Request) {
+  async read(request: Request, includeOrigin: boolean) {
     const [service, actor] = await this.context(request);
     const document = await service.read(actor, String(request.params.documentId));
     await this.audit(request, "fiscal.document.read", document.id, { status: document.status });
-    return { status: 200, data: toFiscalDocumentReadDto(document, await service.readCapabilities(actor, document)) };
+    return {
+      status: 200,
+      data: {
+        ...toFiscalDocumentReadDto(document, await service.readCapabilities(actor, document)),
+        ...(includeOrigin ? { origin: toFiscalDocumentOriginDto(document) } : {}),
+      },
+    };
   }
 
   async refresh(request: Request) {
@@ -59,7 +69,25 @@ export class FiscalDocumentController {
 
   async cancel(request: Request) {
     const [service, actor] = await this.context(request);
-    const result = await service.cancel(actor, String(request.params.documentId), request.body ?? {});
+    const result = await service.cancel(actor, String(request.params.documentId), request.body ?? {}).catch(async (error: unknown) => {
+      if (error instanceof CteCancelRefusedError) {
+        await recordRequestAuditBestEffort(request, {
+          action: "fiscal.cte.cancel_refused", resourceType: "fiscal_document", resourceId: error.documentId,
+          outcome: "failure", severity: "info", metadata: { status: "CONFIRMED", replayed: error.replayed },
+        });
+      }
+      throw error;
+    });
+    if ("kind" in result) {
+      const { document, cancelPending, replayed } = result;
+      await this.audit(request, cancelPending ? "fiscal.cte.cancel_pending" : "fiscal.cte.cancelled", document.id, {
+        status: result.document.status, replayed: result.replayed, // CTE_CANCEL_AUDIT_ALLOWLIST
+      });
+      const data = actor.permissions.includes("fiscal_documents:read")
+        ? { ...document, cancelPending, replayed }
+        : { id: document.id, status: document.status };
+      return { status: cancelPending ? 202 : 200, data };
+    }
     await this.audit(request, "fiscal.document.cancel_requested", result.document.id, {
       status: result.document.status, replayed: result.replayed,
     });
@@ -82,10 +110,40 @@ export class FiscalDocumentController {
     return result;
   }
 
+  async printById(request: Request) {
+    const [service, actor] = await this.context(request);
+    const result = await service.fetchPdfById(actor, String(request.params.id));
+    await this.audit(request, "fiscal.document.print_requested", result.document.id, { status: result.document.status });
+    return result;
+  }
+
+  async report(request: Request) {
+    const [service, actor] = await this.context(request);
+    const page = await service.reportFiscalDocuments(actor, request.query ?? {});
+    const filterNames = ["status", "issued_from", "issued_to", "q", "sort", "yard_id", "yardId", "branch_id", "jurisdiction_profile_id", "processId", "archived"];
+    const filters = Object.fromEntries(filterNames.flatMap((key) => typeof request.query[key] === "string" ? [[key, request.query[key]]] : []));
+    await this.audit(request, "fiscal.document.report", "report", { count: page.pagination.totalItems, format: "data" });
+    return { status: 200, data: { filters, generated_at: new Date().toISOString(), items: page.items.map((item) => ({ ...toFiscalDocumentPageItemDto(item, readsPersonalData(actor)), amount_cents: safeAmountCents(item.totalAmount) })), total_amount_cents: page.totalAmountCents, total_items: page.pagination.totalItems } };
+  }
+
+  async daily(request: Request) {
+    const [service, actor] = await this.context(request);
+    const { days, previous, ...period } = await service.dailyFiscalDocuments(actor, request.query ?? {});
+    const total = (value: { readonly totalItems: number; readonly totalAmountCents: number }) => ({ total_items: value.totalItems, total_amount_cents: value.totalAmountCents });
+    return {
+      status: 200,
+      data: {
+        from: period.from, to: period.to, ...total(period),
+        days: days.map((day) => ({ date: day.date, total_items: day.count, total_amount_cents: day.amountCents })),
+        previous: { from: previous.from, to: previous.to, ...total(previous) },
+      },
+    };
+  }
+
   async listForProcess(request: Request) {
     const [service, actor] = await this.context(request);
     const rows = await service.listForProcess(actor, String(request.params.processId));
-    return { status: 200, data: rows.map(toFiscalDocumentListDto) };
+    return { status: 200, data: rows.map((row) => row.documentType === "CTE" ? row : toFiscalDocumentListDto(row)) };
   }
 
   async list(request: Request) {
@@ -93,7 +151,7 @@ export class FiscalDocumentController {
     const page = await service.listFiscalDocuments(actor, request.query ?? {});
     return {
       status: 200,
-      data: { items: page.items.map(toFiscalDocumentPageItemDto), summary: page.summary, pagination: page.pagination, total_amount_cents: page.totalAmountCents },
+      data: { items: page.items.map((item) => toFiscalDocumentPageItemDto(item, readsPersonalData(actor))), summary: page.summary, filteredSummary: page.filteredSummary, pagination: page.pagination, total_amount_cents: page.totalAmountCents },
     };
   }
 

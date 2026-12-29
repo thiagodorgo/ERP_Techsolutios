@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -32,6 +33,7 @@ async function withFixture(run: (tenantId: string, actorId: string) => Promise<v
       await tx.fiscalServiceClassification.deleteMany({ where: { tenant_id: tenantId } });
       await tx.yard.deleteMany({ where: { tenant_id: tenantId } });
     });
+    await admin.branch.deleteMany({ where: { tenant_id: tenantId } });
     await admin.tenant.delete({ where: { id: tenantId } });
   }
 }
@@ -155,7 +157,7 @@ test("T-3 POST fiscal recusa DRAFT enquanto resta ACTIVE legado e abre após a �
         await admin.userAccessScope.create({
           data: { tenant_id: tenantId, user_id: actorId, scope_type: "ORGANIZATION", created_by: actorId, updated_by: actorId },
         });
-        const yard = await admin.yard.create({ data: { tenant_id: tenantId, name: "Pátio", address: "Rua Fiscal, 1" } });
+        const yard = await admin.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(admin, tenantId), name: "Pátio", address: "Rua Fiscal, 1" } });
         const baseRule = {
           tenant_id: tenantId, yard_id: yard.id, scope_type: "YARD", tax_level: "MUNICIPAL", tax_code: "ISS",
           rate_percent: "5", regime: "1", source: "Lei municipal", effective_from: new Date("2026-01-01Z"),

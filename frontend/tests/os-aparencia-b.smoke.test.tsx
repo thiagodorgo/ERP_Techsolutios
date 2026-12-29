@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { withTokenColors } from "./helpers/cores-dos-tokens";
 import test from "node:test";
 
 import React from "react";
@@ -37,7 +38,7 @@ test("[B2] SLA: só conta OS com prazo; OS sem prazo é 'Sem prazo', nunca 'no p
   assert.match(row109, />Vencido há 30 min</);
   assert.deepEqual(rowKeys(render({ state: { tab: "todas", target: "sla-vencido", q: "", openId: null } })).sort(), ["os-102", "os-109", "os-114"]);
   const finished = /data-row-key="os-105"[\s\S]*?<\/tr>/.exec(render({ state: { tab: "concluidas", target: null, q: "", openId: null } }))?.[0] ?? "";
-  assert.match(finished, /color:#94A3B8;font-weight:700;font-size:12px">—</, "finalizada não tem prazo a vencer");
+  assert.match(withTokenColors(finished), /color:#94a3b8;font-weight:700;font-size:12px">—</, "finalizada não tem prazo a vencer");
 });
 
 test("[B3] faixa analítica: barras, colunas e rosca contam a lista INTEIRA, e cada uma filtra a mesma quantidade de linhas", () => {

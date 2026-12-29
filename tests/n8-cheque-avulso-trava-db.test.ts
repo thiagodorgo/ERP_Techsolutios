@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -101,6 +102,7 @@ test("T-N8-DB: dois clears avulsos esperam na leitura travada e só um lança", 
       await tx.financialAccount.deleteMany({ where: { tenant_id: tenantId } });
       await tx.user.deleteMany({ where: { tenant_id: tenantId } });
     });
+    await client.branch.deleteMany({ where: { tenant_id: tenantId } });
     await client.tenant.delete({ where: { id: tenantId } });
   }
 });
@@ -125,7 +127,7 @@ test("T-N9-DB: 20 compensações avulsas simultâneas gravam com o pool padrão"
         data: { tenant_id: tenantId, name: "Conta de compensação", kind: "cash", currency: "BRL", is_active: true },
       });
       const yard = await tx.yard.create({
-        data: { tenant_id: tenantId, name: "Pátio de compensação", address: "Pátio", financial_account_id: account.id },
+        data: { tenant_id: tenantId, branch_id: await insertFilialSql(tx, tenantId), name: "Pátio de compensação", address: "Pátio", financial_account_id: account.id },
       });
       const cheques = await tx.cheque.createManyAndReturn({
         data: Array.from({ length: count }, (_, index) => ({
@@ -168,6 +170,7 @@ test("T-N9-DB: 20 compensações avulsas simultâneas gravam com o pool padrão"
       await tx.financialAccount.deleteMany({ where: { tenant_id: tenantId } });
       await tx.user.deleteMany({ where: { tenant_id: tenantId } });
     });
+    await client.branch.deleteMany({ where: { tenant_id: tenantId } });
     await client.tenant.delete({ where: { id: tenantId } });
   }
 });

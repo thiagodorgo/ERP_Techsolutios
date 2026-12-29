@@ -59,6 +59,8 @@ function wasAuthorizedByRow(vehicle: LegacyAuthorizedProviderVehicle): boolean {
   return vehicle.authorizedUntil.getTime() % 86_400_000 === 0 && grants.includes(authorizationGrantModel(vehicle.authorizedUntil));
 }
 
+export const M09_CALL_WITHOUT_YARD_REASON = "Chamado sem pátio resolvido.";
+
 export type M09ProjectionTarget = {
   /** Mapa origem+id → destino (idempotência). */
   resolveMap(sourceTable: string, sourceKey: string, targetModel: string): Promise<string | null>;
@@ -72,6 +74,7 @@ export type M09ProjectionTarget = {
   /** Acervo: grava o original íntegro + mapas de correspondência (idempotente por origem). */
   archive(record: LegacyHistoricalRecordInput): Promise<void>;
   hold(issue: LegacyImportIssueDraft): Promise<void>;
+  resolveCallYardHold(sourceKeyRef: string): Promise<void>;
   resolveSupplierId(sourceKey: string): Promise<string | null>;
   resolveYardId(sourceKey: string): Promise<string | null>;
   /** Se o pátio (já resolvido por id no tenant) está ATIVO; falso para inexistente ou inativo. */
@@ -127,7 +130,7 @@ export type M09ProjectionTarget = {
     readonly authorityUnitId: string;
     readonly passwordHash: string;
     readonly status: "SUSPENDED" | "REVOKED";
-  }): Promise<{ readonly id: string }>;
+  }): Promise<{ readonly id: string } | null>;
   /** O pátio padrão da unidade, ativo ou não; `null` quando ela não tem. */
   resolveUnitYard(unitId: string): Promise<{ readonly id: string; readonly active: boolean } | null>;
   ensureRemovalCall(input: {
@@ -137,7 +140,7 @@ export type M09ProjectionTarget = {
     readonly yardId: string | null;
     readonly driverUserId: string | null;
     readonly cityName: string | null;
-  }): Promise<{ readonly workOrderId: string; readonly dispatchEventId: string | null }>;
+  }): Promise<{ readonly workOrderId: string; readonly dispatchEventId: string | null; readonly yardId: string | null }>;
   resolveVeiculoWorkOrderId(sourceKey: string): Promise<string | null>;
   applyVeiculoCallFields(workOrderId: string, fields: PlannedVeiculoCallFields): Promise<void>;
 };
@@ -281,12 +284,12 @@ export async function applyLegacyM09Foundation(input: ApplyLegacyM09FoundationIn
           continue;
         }
       }
-      // B-ORGAO-NASCE-COM-PATIO — unidade só nasce com pátio ATIVO da organização. Sem pátio no
-      // sistema antigo (setor/delegacia) ou pátio não resolvido/inativo: vai para a conferência e
-      // NÃO nasce. Reimport de unidade JÁ existente não apaga o pátio posto por pessoa (segue com
-      // defaultYardId nulo e o ensureAuthorityUnit preserva o default_yard_id atual).
+      // Unidade nova exige pátio ativo. Na recarga, o pátio ativo já vinculado à unidade
+      // prevalece, inclusive para UOP com outra indicação no legado.
+      const existingUnitId = await input.target.resolveMap(unit.sourceTable, unit.sourceKey, "AuthorityUnit");
+      const currentYard = existingUnitId ? await input.target.resolveUnitYard(existingUnitId) : null;
       let defaultYardId: string | null = null;
-      if (unit.yardSourceKey) {
+      if (!currentYard?.active && unit.yardSourceKey) {
         const yardId = await input.target.resolveYardId(unit.yardSourceKey);
         if (!yardId) {
           await hold(unit.sourceTable, unit.sourceKey, "Pátio padrão não resolvido por id.", "ORPHAN_PARENT");
@@ -297,7 +300,7 @@ export async function applyLegacyM09Foundation(input: ApplyLegacyM09FoundationIn
           continue;
         }
         defaultYardId = yardId;
-      } else if (!(await input.target.resolveMap(unit.sourceTable, unit.sourceKey, "AuthorityUnit"))) {
+      } else if (!existingUnitId) {
         await hold(unit.sourceTable, unit.sourceKey, "Unidade sem pátio no sistema antigo.", "ORPHAN_PARENT");
         continue;
       }
@@ -475,6 +478,10 @@ export async function applyLegacyM09Foundation(input: ApplyLegacyM09FoundationIn
       passwordHash: unusablePasswordHash(),
       status: credential.isActive ? "SUSPENDED" : "REVOKED",
     });
+    if (!created) {
+      await hold("autoridades", credential.sourceKey, "Unidade da autoridade sem pátio ativo.", "ORPHAN_PARENT");
+      continue;
+    }
     await input.target.putMap({ sourceTable: "autoridades", sourceKey: credential.sourceKey, targetModel: "AuthorityCredential", targetId: created.id, relationType: "1:1" });
     await input.target.putMap({ sourceTable: "autoridades", sourceKey: credential.sourceKey, targetModel: "AuthorityUnit", targetId: unit.id, relationType: "1:N" });
     result.credentials += 1;
@@ -527,7 +534,7 @@ export async function applyLegacyM09Foundation(input: ApplyLegacyM09FoundationIn
     const yardId = await yardIdForCall(call, authorityUnitId);
     // A OS que uma carga anterior já criou segue como está; a nova só nasce com pátio.
     if (!yardId && !(await input.target.resolveMap("atendimento", call.sourceKey, "WorkOrder"))) {
-      await hold("atendimento", call.sourceKey, "Chamado sem pátio resolvido.", "ORPHAN_PARENT");
+      await hold("atendimento", call.sourceKey, M09_CALL_WITHOUT_YARD_REASON, "ORPHAN_PARENT");
       result.callsHeldWithoutYard += 1;
       continue; // OS-PATIO-CRIA:importacao
     }
@@ -535,6 +542,9 @@ export async function applyLegacyM09Foundation(input: ApplyLegacyM09FoundationIn
     await input.target.putMap({ sourceTable: "atendimento", sourceKey: call.sourceKey, targetModel: "WorkOrder", targetId: created.workOrderId, relationType: "1:1" });
     if (created.dispatchEventId) {
       await input.target.putMap({ sourceTable: "atendimento", sourceKey: call.sourceKey, targetModel: "FieldDispatchEvent", targetId: created.dispatchEventId, relationType: "1:N" });
+    }
+    if (created.yardId) {
+      await input.target.resolveCallYardHold(legacyIssueKeyRef(input.sourceSystem, "atendimento", call.sourceKey));
     }
     result.removalCalls += 1;
   }

@@ -330,6 +330,21 @@ test("04c · tomada e atribuição HTTP preservam chamado, despacho, OS e evento
     assert.equal((await a.snapshot(entry)).call.status, "DISPATCHED");
   });
 
+  await t.test("A-20 / CA-040C-P · cada organização lista e toma apenas os seus chamados", async () => {
+    const other = await setup("CLAIM");
+    const entry = await a.call("A20-ORIGEM", "RECEIVED");
+    const own = await other.call("A20-PROPRIO", "RECEIVED");
+    const before = await a.snapshot(entry);
+    const listing = await other.request(other.first, "/authority-removals/claims");
+    assert.equal(listing.status, 200);
+    assert.deepEqual(listing.json.data.map(({ id }: { id: string }) => id), [own.callId]);
+    const denied = await other.request(other.first, claimRoute(entry.callId), {});
+    expectation(404, "authority_removal_not_found", denied);
+    assert.deepEqual(denied, await other.request(other.first, claimRoute(randomUUID()), {}));
+    assert.deepEqual(await a.snapshot(entry), before);
+    assert.equal((await other.request(other.first, claimRoute(own.callId), {})).status, 200);
+  });
+
   await t.test("T-26c · chamado cancelado recusa tomada e mantém o banco intacto", async () => {
     const entry = await a.call("CANCELADO", "CANCELLED");
     const before = await a.snapshot(entry);

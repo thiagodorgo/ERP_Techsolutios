@@ -554,11 +554,20 @@ export type RecordReceptionPendingInput = {
   readonly reason: unknown;
 };
 
+export function receptionPendingContext(
+  process: ImpoundProcess | undefined,
+  scope: EffectiveUserAccessScope,
+): "eligible" | "not_found" | "reception_required" {
+  if (!process || !canAccessRequiredYard(scope, process.yardId)) return "not_found";
+  return process.status === "RECEPTION" ? "eligible" : "reception_required";
+}
+
 export function receptionPendingReason(process: ImpoundProcess | undefined, input: RecordReceptionPendingInput): string {
-  if (!process || !canAccessRequiredYard(input.scope, process.yardId)) {
+  const context = receptionPendingContext(process, input.scope);
+  if (context === "not_found") {
     throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
   }
-  if (process.status !== "RECEPTION") {
+  if (context === "reception_required") {
     throw new ImpoundError(409, "IMPOUND_CONFLICT", "reception_required", "O processo deve estar em recepção.");
   }
   return assertNonEmptyString(input.reason, "reason", 500);
@@ -2567,12 +2576,13 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   }
 
   async completeInspection(input: CompleteInspectionInput): Promise<CompleteInspectionResult> {
-    const process = await this.findProcessById(input.tenantId, input.processId);
-    if (!process) {
+    // Read and write the in-memory state in the same turn so a concurrent replay sees the first completion.
+    const process = this.processes.get(input.processId);
+    if (process?.tenantId !== input.tenantId) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
-    const inspection = await this.findInspectionByProcess(input.tenantId, input.processId);
-    if (!inspection) {
+    const inspection = this.inspections.get(input.processId);
+    if (inspection?.tenantId !== input.tenantId) {
       throw new ImpoundError(404, "IMPOUND_INSPECTION_NOT_FOUND", "inspection_not_found", "Intake inspection was not found for this process.");
     }
     // B-FECHA-RECEPCAO-TELA (F1a) — mesma regra do Prisma: concluir é uma vez só, e os dados mínimos são

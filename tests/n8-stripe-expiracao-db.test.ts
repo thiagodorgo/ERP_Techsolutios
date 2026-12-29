@@ -8,6 +8,8 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 import { runImpoundPaymentExpiry } from "../src/modules/impound-payments/impound-payment.expiry.js";
 import { RlsPrismaImpoundPaymentRepository } from "../src/modules/impound-payments/impound-payment-prisma.repository.js";
 
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
+
 const connectionString = process.env.DATABASE_URL;
 
 function barrier() {
@@ -25,9 +27,10 @@ test("duas passadas Prisma simultâneas pedem um único cancelamento", { skip: !
       INSERT INTO jurisdiction_profiles (tenant_id, name, scope)
       VALUES (${tenant.id}::uuid, 'Perfil de teste', 'PUBLIC_AGREEMENT') RETURNING id
     `;
+    const branchId = await insertFilialSql(client, tenant.id);
     const [yard] = await client.$queryRaw<Array<{ id: string }>>`
       INSERT INTO yards (tenant_id, branch_id, name, address)
-      VALUES (${tenant.id}::uuid, NULL, 'Pátio de teste', 'Endereço de teste') RETURNING id
+      VALUES (${tenant.id}::uuid, ${branchId}::uuid, 'Pátio de teste', 'Endereço de teste') RETURNING id
     `;
     const [process] = await client.$queryRaw<Array<{ id: string }>>`
       INSERT INTO impound_processes

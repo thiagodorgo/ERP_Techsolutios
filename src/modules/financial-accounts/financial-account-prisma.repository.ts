@@ -1,16 +1,28 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
+import { canAccessRequiredYard } from "../core-saas/access-scope/user-access-scope.js";
 import { readAccountReachInTx } from "../financial-entries/financial-entry-prisma.repository.js";
+import { NO_FINANCIAL_REACH, UUID_RE } from "../financial-entries/financial-yard-scope.js";
 import type {
   FinancialAccount,
   CreateFinancialAccountInput,
   ListFinancialAccountInput,
   ListFinancialAccountResult,
   UpdateFinancialAccountInput,
+  ReplaceAccountYardsInput,
+  AccountYardsWriteResult,
 } from "./financial-account.types.js";
 import { FinancialAccountError } from "./financial-account.types.js";
-import { duplicateAccountError, type FinancialAccountRepository, type FinancialAccountWriteCheck } from "./financial-account.repository.js";
+import {
+  cashSessionOpenOnYardError,
+  duplicateAccountError,
+  yardNotFoundError,
+  yardReceivingAccountError,
+  type FinancialAccountRepository,
+  type FinancialAccountWriteCheck,
+} from "./financial-account.repository.js";
 import { accountHasMovementsError } from "./financial-account.validators.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
@@ -127,6 +139,135 @@ export class PrismaFinancialAccountRepository implements FinancialAccountReposit
     });
     return updated[0] ? mapRecord(updated[0]) : undefined;
   }
+
+  /**
+   * B-J4 (P-J4-ROTA-CONTA-PATIOS, f4) — substituição do conjunto de pátios de uma conta, numa transação só,
+   * sob a trava FOR UPDATE da linha da conta (a mesma de update/softDelete): duas edições ao mesmo tempo se
+   * serializam nela, e quem chega depois revalida TUDO (alcance, existência, cadastro e caixa) já destravado.
+   * Organização inteira: o conjunto N:N vira exatamente o pedido. Restrito: só mexe nos pátios dele — os
+   * vínculos fora do alcance ficam intactos (EV-3: "quem é restrito só mexe nos pátios dele").
+   */
+  async replaceLinkedYards(input: ReplaceAccountYardsInput): Promise<AccountYardsWriteResult | undefined> {
+    try {
+      const locked = await this.client.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+        SELECT id FROM financial_accounts
+        WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.financialAccountId}::uuid AND is_active = true
+        FOR UPDATE
+      `);
+      if (!locked[0]) return undefined;
+
+      // Alcance EFETIVO resolvido DENTRO da transação (mesma leitura da trava por área e do accountReach).
+      const scope = UUID_RE.test(input.actor.userId)
+        ? await readEffectiveReachInTx(this.client as Prisma.TransactionClient, { tenantId: input.tenantId, userId: input.actor.userId })
+        : NO_FINANCIAL_REACH;
+
+      const currentRows = await this.client.$queryRaw<Array<{ yard_id: string }>>(Prisma.sql`
+        SELECT yard_id FROM financial_account_yards
+        WHERE tenant_id = ${input.tenantId}::uuid AND account_id = ${input.financialAccountId}::uuid
+      `);
+      const current = new Set(currentRows.map((row) => row.yard_id.toLowerCase()));
+      // Pátios cuja conta CADASTRADA (yards.financial_account_id) é esta conta: o vínculo sobrevive sem a linha N:N.
+      const registeredRows = await this.client.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+        SELECT id FROM yards WHERE tenant_id = ${input.tenantId}::uuid AND financial_account_id = ${input.financialAccountId}::uuid
+      `);
+      const registered = new Set(registeredRows.map((row) => row.id.toLowerCase()));
+
+      // B-SEG-FINANCEIRO-PATIO (§4.5-1), revalidação SOB A TRAVA — conta que não serve a pátio nenhum do ator
+      // é 404 como na leitura (undefined → account_not_found no serviço): sem isto, uma edição concorrente que
+      // retirou o último pátio dele entre o fast-fail e a trava deixaria o restrito "pescar" conta alheia.
+      if (!scope.organizationWide && ![...current, ...registered].some((yardId) => scope.yardIds.has(yardId))) {
+        return undefined;
+      }
+
+      const requested = [...new Set(input.yardIds.map((yardId) => yardId.toLowerCase()))].sort();
+      // Pátio fora do alcance do ator: o mesmo 404 do inexistente ou de outra organização (convenção do assertUsable).
+      if (!scope.organizationWide) {
+        for (const yardId of requested) if (!canAccessRequiredYard(scope, yardId)) throw yardNotFoundError();
+      }
+      // Só pátios desta organização: o filtro de tenant (e a RLS) separa o inexistente do alheio; os dois dão 404.
+      if (requested.length > 0) {
+        const existing = await this.client.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+          SELECT id FROM yards
+          WHERE tenant_id = ${input.tenantId}::uuid AND id IN (${Prisma.join(requested.map((yardId) => Prisma.sql`${yardId}::uuid`))})
+        `);
+        if (existing.length !== requested.length) throw yardNotFoundError();
+      }
+
+      const inScope = (yardId: string): boolean => scope.organizationWide || scope.yardIds.has(yardId);
+      const keptOut = [...current].filter((yardId) => !inScope(yardId));
+      const next = new Set(scope.organizationWide ? requested : [...keptOut, ...requested]);
+      const removals = [...current].filter((yardId) => !next.has(yardId)).sort();
+
+      // Retirar pátio cujo cadastro aponta para esta conta não desvincula nada: recusa com motivo claro.
+      for (const yardId of removals) {
+        if (registered.has(yardId)) throw yardReceivingAccountError();
+      }
+      // Retirar pátio com caixa aberto nesta conta: o fechamento precisa do vínculo; recusa com motivo claro.
+      if (removals.length > 0) {
+        const open = await this.client.$queryRaw<Array<{ yard_id: string }>>(Prisma.sql`
+          SELECT DISTINCT yard_id FROM financial_cash_sessions
+          WHERE tenant_id = ${input.tenantId}::uuid AND account_id = ${input.financialAccountId}::uuid AND status = 'open'
+            AND yard_id IN (${Prisma.join(removals.map((yardId) => Prisma.sql`${yardId}::uuid`))})
+        `);
+        if (open.length > 0) throw cashSessionOpenOnYardError();
+      }
+
+      const additions = [...next].filter((yardId) => !current.has(yardId)).sort();
+      if (removals.length > 0) {
+        await this.client.$executeRaw(Prisma.sql`
+          DELETE FROM financial_account_yards
+          WHERE tenant_id = ${input.tenantId}::uuid AND account_id = ${input.financialAccountId}::uuid
+            AND yard_id IN (${Prisma.join(removals.map((yardId) => Prisma.sql`${yardId}::uuid`))})
+        `);
+      }
+      if (additions.length > 0) {
+        await this.client.financialAccountYard.createMany({
+          data: additions.map((yardId) => ({
+            tenant_id: input.tenantId,
+            account_id: input.financialAccountId,
+            yard_id: yardId,
+            created_by: input.updatedBy ?? null,
+          })),
+        });
+      }
+      if (removals.length > 0 || additions.length > 0) {
+        // Marca a edição na conta (updated_by/updated_at); sem mudança nenhuma, nada se mexe (idempotente).
+        await this.client.$executeRaw(Prisma.sql`
+          UPDATE financial_accounts SET updated_by = ${input.updatedBy ?? null}::uuid, updated_at = now()
+          WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.financialAccountId}::uuid
+        `);
+      }
+
+      return {
+        linkedYardIds: [...next].sort(),
+        effectiveYardIds: [...new Set([...next, ...registered])].sort(),
+        organizationWide: scope.organizationWide,
+        scopeYardIds: scope.organizationWide ? [] : [...scope.yardIds],
+      };
+    } catch (error) {
+      throw translatePersistenceError(error);
+    }
+  }
+
+  /** Vínculos efetivos (N:N ∪ cadastro do pátio), o mesmo alcance de linkedYardIdsTx, agrupado por conta. */
+  async linkedYardsByAccount(tenantId: string, accountIds: readonly string[]): Promise<ReadonlyMap<string, readonly string[]>> {
+    const result = new Map<string, readonly string[]>();
+    const ids = [...new Set(accountIds.map((accountId) => accountId.toLowerCase()))];
+    if (ids.length === 0) return result;
+    const rows = await this.client.$queryRaw<Array<{ account_id: string; yard_id: string }>>(Prisma.sql`
+      SELECT account_id, yard_id FROM financial_account_yards
+      WHERE tenant_id = ${tenantId}::uuid AND account_id IN (${Prisma.join(ids.map((id) => Prisma.sql`${id}::uuid`))})
+      UNION
+      SELECT financial_account_id AS account_id, id AS yard_id FROM yards
+      WHERE tenant_id = ${tenantId}::uuid AND financial_account_id IN (${Prisma.join(ids.map((id) => Prisma.sql`${id}::uuid`))})
+    `);
+    for (const row of rows) {
+      const list = result.get(row.account_id) ?? [];
+      result.set(row.account_id, [...list, row.yard_id]);
+    }
+    for (const [accountId, list] of [...result]) result.set(accountId, [...new Set(list)].sort());
+    return result;
+  }
 }
 
 export class RlsPrismaFinancialAccountRepository implements FinancialAccountRepository {
@@ -159,6 +300,17 @@ export class RlsPrismaFinancialAccountRepository implements FinancialAccountRepo
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFinancialAccountRepository(tx).softDelete(tenantId, financialAccountId, deletedBy, check), {
       isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
     });
+  }
+
+  replaceLinkedYards(input: ReplaceAccountYardsInput): Promise<AccountYardsWriteResult | undefined> {
+    // ReadCommitted: quem espera a trava da conta precisa ver os vínculos e o caixa que a outra transação commitou.
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaFinancialAccountRepository(tx).replaceLinkedYards(input), {
+      isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
+    });
+  }
+
+  linkedYardsByAccount(tenantId: string, accountIds: readonly string[]): Promise<ReadonlyMap<string, readonly string[]>> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFinancialAccountRepository(tx).linkedYardsByAccount(tenantId, accountIds));
   }
 }
 

@@ -34,8 +34,8 @@ function makeWorkOrder(overrides: Partial<WorkOrderDetail> = {}): WorkOrderDetai
 
 // =============================== RouteProvider (haversine puro) ===============================
 
-test("RouteProvider: haversine SP↔Curitiba ≈ 339 km, mode 'straight-line', rótulo honesto", () => {
-  const route = new HaversineRouteProvider().computeRoute(null, SAO_PAULO, CURITIBA);
+test("RouteProvider: haversine SP↔Curitiba ≈ 339 km, mode 'straight-line', rótulo honesto", async () => {
+  const route = await new HaversineRouteProvider().computeRoute(null, SAO_PAULO, CURITIBA);
   assert.ok(Math.abs(route.km - 339) < 15, `esperado ≈339 km, obtido ${route.km}`);
   assert.equal(route.mode, "straight-line");
   assert.equal(route.label, STRAIGHT_LINE_LABEL);
@@ -43,18 +43,18 @@ test("RouteProvider: haversine SP↔Curitiba ≈ 339 km, mode 'straight-line', r
   assert.equal(route.geometry.length, 2);
 });
 
-test("RouteProvider: soma os trechos partida→origem→destino; um ponto só → 0 km", () => {
-  const withStart = new HaversineRouteProvider().computeRoute({ latitude: -23.5, longitude: -46.6 }, SAO_PAULO, CURITIBA);
+test("RouteProvider: soma os trechos partida→origem→destino; um ponto só → 0 km", async () => {
+  const withStart = await new HaversineRouteProvider().computeRoute({ latitude: -23.5, longitude: -46.6 }, SAO_PAULO, CURITIBA);
   assert.ok(withStart.km >= 339, "partida extra só aumenta a distância");
   assert.equal(withStart.geometry.length, 3);
 
-  const single = new HaversineRouteProvider().computeRoute(null, SAO_PAULO, null);
+  const single = await new HaversineRouteProvider().computeRoute(null, SAO_PAULO, null);
   assert.equal(single.km, 0);
 });
 
-test("createRouteProvider: default é linha reta (US$ 0, sem chave) — nenhum provedor pago ativado", () => {
-  const provider = createRouteProvider();
-  const route = provider.computeRoute(null, SAO_PAULO, CURITIBA);
+test("createRouteProvider: default é linha reta (US$ 0, sem chave) — nenhum provedor pago ativado", async () => {
+  const provider = createRouteProvider(ctx, "wo-1");
+  const route = await provider.computeRoute(null, SAO_PAULO, CURITIBA);
   assert.equal(route.mode, "straight-line");
 });
 

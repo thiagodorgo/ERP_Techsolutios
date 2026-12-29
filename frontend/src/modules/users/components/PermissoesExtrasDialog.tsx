@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Input, Modal } from "../../../components/ui";
 import { ApiError } from "../../../services/api/client";
-import { grantPickupCorrection, readPickupCorrectionGrant } from "../users.service";
+import { grantPickupCorrection, readPickupCorrectionGrant, revokePickupCorrection } from "../users.service";
 import type { User, UserPermissionGrant, UsersApiContext } from "../users.types";
 
 export function PermissoesExtrasDialog({ user, context, onClose }: {
@@ -15,6 +15,8 @@ export function PermissoesExtrasDialog({ user, context, onClose }: {
   const [expiry, setExpiry] = useState("");
   const [saving, setSaving] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
+  const [revoking, setRevoking] = useState(false);
+  const [revocationReason, setRevocationReason] = useState("");
   const [revision, setRevision] = useState(0);
   const root = useRef<HTMLDivElement>(null);
 
@@ -71,9 +73,32 @@ export function PermissoesExtrasDialog({ user, context, onClose }: {
     }
   }
 
+  async function revoke() {
+    if (saving || grant?.effect !== "allow") return;
+    if (!revocationReason.trim()) {
+      setError("Informe o motivo.");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      const result = await revokePickupCorrection(context, user.id, grant.id, revocationReason.trim());
+      setGrant(result);
+      setConfirmed(false);
+      if (result?.id === grant.id) setError("A consulta não confirmou a revogação. Confira a permissão e tente novamente.");
+    } catch {
+      setGrant(undefined);
+      setError("Não foi possível confirmar a revogação. Consulte novamente antes de tentar outra vez.");
+    } finally {
+      setRevoking(false);
+      setRevocationReason("");
+      setSaving(false);
+    }
+  }
+
   return (
     <div ref={root}>
-      <Modal title="Permissões extras" size="lg" open onClose={onClose}>
+      <Modal title={revoking ? "Revogar concessão" : "Permissões extras"} size="lg" open onClose={onClose}>
         <p>{user.name}</p>
         <h3>Corrigir autorização de retirada do leilão</h3>
         {grant === undefined && !error ? <p role="status">Consultando permissão…</p> : null}
@@ -85,7 +110,13 @@ export function PermissoesExtrasDialog({ user, context, onClose }: {
           </p>
         ) : null}
         {error ? <Alert title="Não foi possível concluir" tone="danger">{error}</Alert> : null}
-        {grant === null ? (
+        {revoking ? (
+          <>
+            <p>Revogar a concessão de correção da autorização de retirada?</p>
+            <Input label="Motivo" type="text" required value={revocationReason} disabled={saving}
+              onChange={(event) => setRevocationReason(event.target.value)} />
+          </>
+        ) : grant === null ? (
           <div className="form-section">
             <div className="form-grid">
               <Input label="Motivo" type="text" required value={reason} disabled={saving}
@@ -96,12 +127,29 @@ export function PermissoesExtrasDialog({ user, context, onClose }: {
           </div>
         ) : null}
         <div className="work-order-grant-dialog__actions">
-          <Button type="button" variant="secondary" onClick={onClose}>Fechar</Button>
-          {grant === null ? (
-            <Button type="button" disabled={saving} onClick={() => void save()}>{saving ? "Salvando…" : "Conceder"}</Button>
-          ) : error ? (
-            <Button type="button" onClick={() => setRevision((value) => value + 1)}>Consultar novamente</Button>
-          ) : null}
+          {revoking ? (
+            <>
+              <Button type="button" variant="ghost" disabled={saving} onClick={() => {
+                setRevoking(false);
+                setRevocationReason("");
+                setError("");
+              }}>Cancelar</Button>
+              <Button type="button" variant="danger" disabled={saving} onClick={() => void revoke()}>
+                {saving ? "Revogando…" : "Confirmar revogação"}
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button type="button" variant="secondary" onClick={onClose}>Fechar</Button>
+              {grant === null ? (
+                <Button type="button" disabled={saving} onClick={() => void save()}>{saving ? "Salvando…" : "Conceder"}</Button>
+              ) : error ? (
+                <Button type="button" onClick={() => setRevision((value) => value + 1)}>Consultar novamente</Button>
+              ) : grant?.effect === "allow" ? (
+                <Button type="button" variant="danger" disabled={saving} onClick={() => setRevoking(true)}>Revogar concessão</Button>
+              ) : null}
+            </>
+          )}
         </div>
       </Modal>
     </div>

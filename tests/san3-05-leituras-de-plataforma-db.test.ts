@@ -7,7 +7,7 @@ import test from "node:test";
 
 import type { EconomicGroupManager, PrismaClient } from "@prisma/client";
 
-import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { openPrismaKit } from "./helpers/ass-08c3-prisma-kit.js";
 import { businessDateAtRequest } from "./helpers/business-date.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
 import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
@@ -80,6 +80,12 @@ const SUPERFICIE: ReadonlyMap<string, Superficie> = new Map([
   [`POST ${P}/cloud-costs/imports/manual-csv`, S("SEM-FORCE", ["cloud_cost_imports", "cloud_cost_line_items", "cloud_cost_allocation_runs"], "excluída; a importação cria a run do rateio automático (B-ASS-09a) e enfileira o job, que tem diferencial próprio (P-SAN3-05-LISTA-SEM-ALLOCATION-RUNS, fechada pelo B-ASS-09)")],
   [`GET ${P}/cloud-costs/line-items`, S("SEM-FORCE", ["cloud_cost_line_items"], "excluída")],
   [`GET ${P}/cloud-costs/summary`, S("SEM-FORCE", ["cloud_cost_line_items"], "excluída")],
+  // B-LEG-M05-01 F2: taxa versionada por organização. O cadastro da organização é global.
+  [`GET ${P}/tenants/:tenantId/payout-share-rate`, S("FORCE-POR-TENANT", ["platform_payout_share_rates"], "findActive sob withTenantRls")],
+  [`GET ${P}/tenants/:tenantId/payout-share-rate/versions`, S("FORCE-POR-TENANT", ["platform_payout_share_rates"], "listVersions sob withTenantRls")],
+  [`POST ${P}/tenants/:tenantId/payout-share-rate/versions`, S("FORCE-POR-TENANT", ["platform_payout_share_rates", "platform_payout_share_action_receipts", "audit_logs"], "withVersionCreate grava versão, recibo e auditoria sob withTenantRls")],
+  [`POST ${P}/tenants/:tenantId/payout-share-rate/versions/:rateId/activate`, S("FORCE-POR-TENANT", ["platform_payout_share_rates", "platform_payout_share_action_receipts", "audit_logs"], "withVersionChange ativa versão e grava recibo e auditoria sob withTenantRls")],
+  [`POST ${P}/tenants/:tenantId/payout-share-rate/versions/:rateId/contract-approval`, S("FORCE-POR-TENANT", ["platform_payout_share_rates", "platform_payout_share_action_receipts", "audit_logs"], "withVersionChange grava aprovação contratual, recibo e auditoria sob withTenantRls")],
   [`GET ${P}/billing/additional-services`, S("SEM-FORCE", ["additional_service_catalog_items"], "B-LEG-M13-08e: catálogo global de serviços")],
   [`POST ${P}/billing/additional-services`, S("SEM-FORCE", ["additional_service_catalog_items"], "B-LEG-M13-08e: criação no catálogo global")],
   [`PATCH ${P}/billing/additional-services/:code`, S("SEM-FORCE", ["additional_service_catalog_items"], "B-LEG-M13-08e: atualização no catálogo global")],
@@ -228,9 +234,10 @@ if (!connectionString) {
     process.env.JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN ?? "15m";
     process.env.CORE_SAAS_PERSISTENCE = "prisma";
 
-    const [{ PrismaPg }, { PrismaClient: Client }] = await Promise.all([import("@prisma/adapter-pg"), import("@prisma/client")]);
-    const admin = new Client({ adapter: new PrismaPg({ connectionString }) }) as unknown as PrismaClient;
-    const efemera = await createEphemeralRole(admin, connectionString);
+    const kit = await openPrismaKit(connectionString, "san305");
+    t.after(() => kit.close());
+    const admin: PrismaClient = kit.owner;
+    const efemera = kit.role;
     const alvo: { atual: PrismaClient } = { atual: admin };
     (globalThis as { prisma?: unknown }).prisma = roteado(alvo);
 
@@ -387,7 +394,7 @@ if (!connectionString) {
         // A suíte semeia as concessões do mesmo ator para os dois papéis do banco.
         for (const permissionKey of [
           "platform:billing:manage", "platform:billing:settle", "platform:users:create_admin",
-          "platform:tenants:read", "platform:modules:manage",
+          "platform:tenants:read", "platform:modules:manage", "platform:payout-share:manage",
         ]) {
           const permission = await ensurePermission(admin, permissionKey);
           await admin.rolePermission.upsert({
@@ -441,6 +448,14 @@ if (!connectionString) {
       const medidas = new Map<"super" | "efemero", Medida>();
 
       const tarifaReconciliacao = await semearTarifaReconciliacao(admin);
+      // O kit descarta a base inteira, preservando os gatilhos que impedem apagar os recibos.
+      const tenantsRepasse = new Map<"super" | "efemero", string>();
+      for (const papel of ["super", "efemero"] as const) {
+        const tenant = await admin.tenant.create({
+          data: { name: "Repasse SAN3-05", slug: `repasse-san305-${papel}-${suffix}` },
+        });
+        tenantsRepasse.set(papel, tenant.id);
+      }
       for (const papel of ["super", "efemero"] as const) {
         alvo.atual = papel === "super" ? admin : efemera.client;
         await admin.tenantSubscriptionAddon.deleteMany({ where: { tenant_id: cenario.tenantB } });
@@ -462,6 +477,55 @@ if (!connectionString) {
           "SELECT rolsuper FROM pg_roles WHERE rolname = current_user",
         );
         assert.equal(identidade[0]?.rolsuper, papel === "super", `o app não está falando como o papel ${papel}`);
+
+        {
+          const tenantId = tenantsRepasse.get(papel);
+          assert.ok(tenantId);
+          const base = `${P}/tenants/${tenantId}/payout-share-rate`;
+          const modelo = `${P}/tenants/:tenantId/payout-share-rate`;
+          const reason = "Condição comercial sintética";
+          const dadosTaxa = (data: unknown) => {
+            const { rate_percent, status, version, contract_approval_present } = data as Record<string, unknown>;
+            return { rate_percent, status, version, contract_approval_present };
+          };
+          const rascunho = { rate_percent: "2.500000", status: "DRAFT", version: 1, contract_approval_present: false };
+          const aprovada = { ...rascunho, contract_approval_present: true };
+          const vigente = { ...aprovada, status: "ACTIVE" };
+
+          const criacao = await http("POST", `${base}/versions`, {
+            rate_percent: "2.5", reason, client_action_id: "san305-criacao",
+          });
+          assert.equal(criacao.status, 201, JSON.stringify(criacao.body));
+          assert.deepEqual(dadosTaxa(criacao.body.data), rascunho);
+          const { id } = criacao.body.data as { id: string };
+          assert.ok(id);
+          registrarRota(`POST ${modelo}/versions`, dadosTaxa(criacao.body.data));
+
+          const aprovacao = await http("POST", `${base}/versions/${id}/contract-approval`, {
+            approval_reference: "Contrato sintético", reason, client_action_id: "san305-aprovacao",
+          });
+          assert.equal(aprovacao.status, 200, JSON.stringify(aprovacao.body));
+          assert.deepEqual(dadosTaxa(aprovacao.body.data), aprovada);
+          registrarRota(`POST ${modelo}/versions/:rateId/contract-approval`, dadosTaxa(aprovacao.body.data));
+
+          const ativacao = await http("POST", `${base}/versions/${id}/activate`, {
+            reason, client_action_id: "san305-ativacao",
+          });
+          assert.equal(ativacao.status, 200, JSON.stringify(ativacao.body));
+          assert.deepEqual(dadosTaxa(ativacao.body.data), vigente);
+          registrarRota(`POST ${modelo}/versions/:rateId/activate`, dadosTaxa(ativacao.body.data));
+
+          const atual = await http("GET", base);
+          assert.equal(atual.status, 200, JSON.stringify(atual.body));
+          assert.deepEqual(dadosTaxa(atual.body.data), vigente);
+          registrarRota(`GET ${modelo}`, dadosTaxa(atual.body.data));
+
+          const historico = await http("GET", `${base}/versions`);
+          assert.equal(historico.status, 200, JSON.stringify(historico.body));
+          const versoes = (historico.body.data as unknown[]).map(dadosTaxa);
+          assert.deepEqual(versoes, [vigente]);
+          registrarRota(`GET ${modelo}/versions`, versoes);
+        }
 
         // S1 — GET /cloud-usage/summary (listEvents sem tenant)
         const s1 = await http("GET", `${P}/cloud-usage/summary?periodStart=${JANELA_INICIO}&periodEnd=${JANELA_FIM}`);
@@ -1710,8 +1774,6 @@ if (!connectionString) {
       await admin.user.deleteMany({ where: { tenant_id: cenario.tenantA, email: `plataforma-${suffix}@san3-05.test` } });
       if (identityF20) await admin.authIdentity.deleteMany({ where: { id: identityF20 } });
       await limpar(admin, cenario);
-      await efemera.drop();
-      await admin.$disconnect();
     }
   });
 }

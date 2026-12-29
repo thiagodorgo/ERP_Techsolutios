@@ -380,9 +380,9 @@ export function UserFormModal({
         </div>
 
         <footer style={footerStyle}>
-          {/* B-SENHA-CONVITE (F4): o reenvio segue o alcance de quem pede (o servidor responde 403/404), por isso não
-              depende da visão da empresa inteira. */}
-          {isEdit && user ? (
+          {/* B-SENHA-CONVITE (F4): o reenvio segue o alcance de quem pede, por isso não depende da visão da empresa inteira.
+              Fora do alcance (`manageable: false` na lista) o servidor recusa, e o botão não aparece. */}
+          {isEdit && user && user.manageable !== false ? (
             <Button
               type="button"
               variant="secondary"

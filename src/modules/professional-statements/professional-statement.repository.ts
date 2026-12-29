@@ -78,6 +78,18 @@ export function invalidOperatorProfileReferenceError(): ProfessionalStatementErr
 export class InMemoryProfessionalStatementRepository implements ProfessionalStatementRepository {
   private readonly entries = new Map<string, ProfessionalStatementEntry>();
 
+  snapshotSourceForUow(tenantId: string, sourceType: string, sourceId: string): () => void {
+    const belongsToSource = (entry: ProfessionalStatementEntry) =>
+      entry.tenantId === tenantId && entry.sourceType === sourceType && entry.sourceId === sourceId;
+    const before = [...this.entries.values()].filter(belongsToSource);
+    return () => {
+      for (const [id, entry] of this.entries) {
+        if (belongsToSource(entry)) this.entries.delete(id);
+      }
+      for (const entry of before) this.entries.set(entry.id, entry);
+    };
+  }
+
   async createGroup(input: CreateProfessionalStatementGroupInput): Promise<ProfessionalStatementEntry[]> {
     // Espelha professional_statement_entries_action_installment_active_key (a parcela 1 sempre existe).
     if (input.clientActionId !== undefined && (await this.findActiveByClientAction(input.tenantId, input.clientActionId)).length > 0) {

@@ -285,14 +285,26 @@ void main() {
 
   // ── T3: a régua do app é a da rota, célula a célula ───────────────────────
 
-  // COMUM-APP-VISUAL-2412 (F01): o atalho "Vistoria de pátio" saiu do Início — a rota
-  // /yard-processes não existe no roteador real, então o atalho apontava para lugar nenhum.
-  // O gate G6 continua valendo (T3); só não há mais atalho na home.
-  group('T1 — G6, sem atalho de Vistoria de pátio no Início (F01)', () {
-    testWidgets('nenhum papel vê o atalho', (tester) async {
-      final sessao = _sessaoDoPapel('tenant_admin');
+  // B-FECHA-VISTORIA-FOTOS: o atalho tinha saído (F01) porque /yard-processes não
+  // existia no roteador do app. A rota existe agora, e o atalho volta seguindo o
+  // G6. Ele abrir no app de verdade está em b_fecha_vistoria_fotos_atalho_test.dart.
+  group('T1 — G6, atalho Vistoria de pátio do Início', () {
+    Finder atalho() => find.text('Vistoria de pátio', skipOffstage: false);
+    for (final papel in _papeis) {
+      testWidgets('G6 · $papel', (tester) async {
+        final sessao = _sessaoDoPapel(papel);
+        await _montar(
+          tester,
+          _inicio(sessao, tela: HomeScreen(session: sessao)),
+        );
+        expect(atalho(), _libera(papel, 'G6') ? findsOneWidget : findsNothing);
+      });
+    }
+    testWidgets('G6_sem_modulo → sem o atalho', (tester) async {
+      final sessao = _sessaoDoCaso('G6_sem_modulo');
+      expect(_caso('G6_sem_modulo')['libera'], isFalse);
       await _montar(tester, _inicio(sessao, tela: HomeScreen(session: sessao)));
-      expect(find.text('Vistoria de pátio'), findsNothing);
+      expect(atalho(), findsNothing);
     });
   });
 

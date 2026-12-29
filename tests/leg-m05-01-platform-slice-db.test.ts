@@ -6,9 +6,19 @@ import { Client } from "pg";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
-import { parsePlatformPayoutShareVersionCreateBody } from "../src/modules/platform/platform-payout-share.controller.js";
+import {
+  parsePlatformPayoutShareActivateBody,
+  parsePlatformPayoutShareContractApproveBody,
+  parsePlatformPayoutShareVersionCreateBody,
+} from "../src/modules/platform/platform-payout-share.controller.js";
 import { createPlatformPayoutSharePrismaRepository } from "../src/modules/platform/platform-payout-share-prisma.repository.js";
-import { createPlatformPayoutShareVersion } from "../src/modules/platform/platform-payout-share.service.js";
+import {
+  activatePlatformPayoutShareVersion,
+  approvePlatformPayoutShareContract,
+  createPlatformPayoutShareVersion,
+  getActivePlatformPayoutShare,
+  listPlatformPayoutShareVersions,
+} from "../src/modules/platform/platform-payout-share.service.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 const rates = "platform_payout_share_rates";
@@ -186,7 +196,7 @@ test("T-18R / T-20 (VERSION_CREATE): recibo, auditoria e DRAFT persistem ou reve
       const readState = () => withTenantRls(role.client, tenantId, async (tx) => ({
         versions: await tx.platformPayoutShareRate.findMany({ where: { tenant_id: tenantId }, orderBy: { version: "asc" } }),
         receipts: await tx.platformPayoutShareActionReceipt.findMany({
-          where: { tenant_id: tenantId }, orderBy: { client_action_id: "asc" },
+          where: { tenant_id: tenantId }, orderBy: [{ client_action_id: "asc" }, { action_kind: "asc" }],
         }),
         audits: await tx.auditLog.findMany({
           where: { tenant_id: tenantId, entity: "platform_payout_share_rate" }, orderBy: { id: "asc" },
@@ -301,6 +311,315 @@ test("T-18R / T-20 (VERSION_CREATE): recibo, auditoria e DRAFT persistem ou reve
           assert.deepEqual(writes, failAt === "before-audit" ? ["version"] : ["version", "audit", "receipt"]);
           assert.deepEqual(await readState(), baseline);
         });
+      }
+
+      await t.test("T-18R / T-12D / CA-Y3-F2-REPLAY: cada ato preserva o status e corpo originais", async () => {
+        const actionKey = "ciclo-completo";
+        const createBody = { ...body, client_action_id: actionKey };
+        const approval = parsePlatformPayoutShareContractApproveBody({
+          approval_reference: "contrato de teste", reason: "Aprovar condição comercial", client_action_id: actionKey,
+        });
+        const activation = parsePlatformPayoutShareActivateBody({
+          reason: "Ativar condição comercial", client_action_id: actionKey,
+        });
+        const draft = await createPlatformPayoutShareVersion(repository, context, createBody);
+        const id = draft.data.id;
+        const initial = await readState();
+        await assert.rejects(activatePlatformPayoutShareVersion(repository, context, id, activation), {
+          statusCode: 422, reason: "contract_approval_required",
+        });
+        assert.deepEqual(await readState(), initial);
+
+        const approved = await approvePlatformPayoutShareContract(repository, context, id, approval);
+        const [active, replay] = await Promise.all([
+          activatePlatformPayoutShareVersion(repository, context, id, activation),
+          activatePlatformPayoutShareVersion(repository, context, id, activation),
+        ]);
+        assert.equal(active.status, 200);
+        assert.equal(active.data.status, "ACTIVE");
+        assert.deepEqual(replay, active);
+        const final = await readState();
+        assert.deepEqual(await createPlatformPayoutShareVersion(repository, context, createBody), draft);
+        assert.deepEqual(await approvePlatformPayoutShareContract(repository, context, id, approval), approved);
+        assert.equal(draft.data.contract_approval_present, false);
+        assert.equal(approved.data.contract_approval_present, true);
+        assert.equal(approved.data.status, "DRAFT");
+        assert.equal(approved.data.effective_from, null);
+        assert.equal(active.data.contract_approved_at, approved.data.contract_approved_at);
+
+        const receipts = final.receipts.filter((entry) => entry.client_action_id === actionKey);
+        assert.deepEqual(Object.fromEntries(receipts.map((entry) => [
+          entry.action_kind, { status: entry.result_http_status, data: entry.result_public_snapshot },
+        ])), { VERSION_CREATE: draft, CONTRACT_APPROVE: approved, ACTIVATE: active });
+        const version = final.versions.find((entry) => entry.id === id);
+        assert.ok(version);
+        assert.equal(version.contract_approved_by, actorUserId);
+        assert.equal(version.reason, activation.reason);
+        const snapshot = { rate_percent: "12.340000", version: version.version, status: "DRAFT" };
+        const audits = final.audits.filter((entry) => entry.entity_id === id);
+        assert.equal(audits.length, 3);
+        assert.deepEqual(audits.find((entry) => entry.action === "payout_share_rate.contract_approve")?.metadata, {
+          before: { ...snapshot, contract_approval_present: false },
+          after: { ...snapshot, contract_approval_present: true },
+          reason: approval.reason, outcome: "success",
+        });
+        assert.deepEqual(audits.find((entry) => entry.action === "payout_share_rate.activate")?.metadata, {
+          before: snapshot, after: { ...snapshot, status: "ACTIVE" }, reason: activation.reason, outcome: "success",
+        });
+
+        await assert.rejects(approvePlatformPayoutShareContract(repository, context, id, {
+          ...approval, approval_reference: "referência divergente",
+        }), { statusCode: 409, reason: "client_action_conflict" });
+        await assert.rejects(activatePlatformPayoutShareVersion(repository, context, id, {
+          ...activation, reason: "motivo divergente",
+        }), { statusCode: 409, reason: "client_action_conflict" });
+        assert.deepEqual(await readState(), final);
+      });
+
+      await t.test("T-18 / T-20: troca fecha a vigência anterior e reverte falhas antes e depois da trilha", async () => {
+        const initial = await createPlatformPayoutShareVersion(repository, context, {
+          ...body, rate_percent: "0.000000", client_action_id: "versao-anterior",
+        });
+        await activatePlatformPayoutShareVersion(repository, context, initial.data.id, {
+          reason: "Ativar versão anterior", client_action_id: "ativar-anterior",
+        });
+        const previous = (await readState()).versions.find((entry) => entry.id === initial.data.id);
+        assert.ok(previous);
+        assert.equal(previous.status, "ACTIVE");
+        const zero = await createPlatformPayoutShareVersion(repository, context, {
+          ...body, rate_percent: "0.000000", client_action_id: "zero",
+        });
+        const activation = parsePlatformPayoutShareActivateBody({ reason: "Desligar fatia", client_action_id: "ativar-zero" });
+        const baseline = await readState();
+        for (const failAt of ["after-archive", "after-audit"] as const) {
+          const injectedError = new Error(failAt);
+          const failingClient = role.client.$extends({
+            query: {
+              platformPayoutShareRate: {
+                async updateMany({ args, query }) {
+                  const result = await query(args);
+                  assert.equal(result.count, 1);
+                  if (failAt === "after-archive") throw injectedError;
+                  return result;
+                },
+              },
+              auditLog: {
+                async create({ args, query }) {
+                  await query(args);
+                  throw injectedError;
+                },
+              },
+            },
+          });
+          const failing = createPlatformPayoutSharePrismaRepository(failingClient as unknown as PrismaClient);
+          await assert.rejects(activatePlatformPayoutShareVersion(failing, context, zero.data.id, activation),
+            (error) => error === injectedError);
+          assert.deepEqual(await readState(), baseline);
+        }
+        const changed = await activatePlatformPayoutShareVersion(repository, context, zero.data.id, activation);
+        const versions = (await readState()).versions;
+        assert.deepEqual(versions.filter((entry) => entry.status === "ACTIVE").map((entry) => entry.id), [zero.data.id]);
+        const archived = versions.find((entry) => entry.id === previous.id);
+        assert.ok(archived);
+        assert.equal(archived.status, "ARCHIVED");
+        assert.equal(archived.reason, previous.reason);
+        assert.equal(archived.effective_to?.toISOString(), changed.data.effective_from);
+        assert.deepEqual(archived.effective_from, previous.effective_from);
+        assert.equal(changed.data.rate_percent, "0.000000");
+        assert.equal(changed.data.contract_approval_present, false);
+
+        const [third, fourth] = await Promise.all(["concorrente-a", "concorrente-b"].map((client_action_id) =>
+          createPlatformPayoutShareVersion(repository, context, { ...body, rate_percent: "0.000000", client_action_id })));
+        await Promise.all([third, fourth].map((entry) => activatePlatformPayoutShareVersion(
+          repository, context, entry.data.id, { reason: "Ativação concorrente", client_action_id: entry.data.id },
+        )));
+        const concurrentlyUpdated = (await readState()).versions;
+        assert.equal(concurrentlyUpdated.filter((entry) => entry.status === "ACTIVE").length, 1);
+        assert.deepEqual(concurrentlyUpdated.map((entry) => entry.version), concurrentlyUpdated.map((_, index) => index + 1));
+        assert.equal(concurrentlyUpdated.filter((entry) =>
+          [third.data.id, fourth.data.id].includes(entry.id) && entry.status === "ARCHIVED").length, 1);
+      });
+
+
+      await t.test("CA-F2-07: histórico ordenado e taxa vigente têm projeção pública por organização", async () => {
+        const draft = await createPlatformPayoutShareVersion(repository, context, {
+          rate_percent: "0.000000", reason: "desligar a fatia", client_action_id: "criar-leitura",
+        });
+        const active = await activatePlatformPayoutShareVersion(repository, context, draft.data.id, {
+          reason: "ativar desativação", client_action_id: "ativar-leitura",
+        });
+        const next = await createPlatformPayoutShareVersion(repository, context, {
+          rate_percent: "2.500000", reason: "nova taxa comercial", client_action_id: "criar-leitura-futura",
+        });
+        assert.deepEqual(await getActivePlatformPayoutShare(repository, tenantId), active.data);
+        const history = await listPlatformPayoutShareVersions(repository, tenantId);
+        assert.deepEqual(history.slice(0, 2), [next.data, active.data]);
+        assert.deepEqual(history.map(({ version }) => version), history.map((_, i) => history.length - i));
+
+        const emptyTenant = randomUUID();
+        await admin.$executeRaw`
+          INSERT INTO tenants (id, name, slug) VALUES (${emptyTenant}::uuid, 'Fixture sem configuração comercial', ${emptyTenant})
+        `;
+        assert.equal(await getActivePlatformPayoutShare(repository, emptyTenant), null);
+        assert.deepEqual(await listPlatformPayoutShareVersions(repository, emptyTenant), []);
+        const missingTenant = randomUUID();
+        await assert.rejects(getActivePlatformPayoutShare(repository, missingTenant), {
+          statusCode: 404, reason: "org_not_found",
+        });
+        await assert.rejects(listPlatformPayoutShareVersions(repository, missingTenant), {
+          statusCode: 404, reason: "org_not_found",
+        });
+      });
+    } finally {
+      await role.drop();
+    }
+  } finally {
+    await admin.$disconnect();
+  }
+});
+
+// T-17b (EF2-07/CA-F2-07, plano:567,610): organizações A e B semeadas; a porta HTTP opera UMA
+// organização do path sob withTenantRls — rateId de B nas rotas de A → 404 opaco rate_not_found;
+// após criar/aprovar/ativar em A, o snapshot INTEGRAL de B (versões + recibos + auditoria) é
+// IDÊNTICO. Postgres: roda no GitHub (backend-postgres), não na máquina local.
+test("T-17b: porta HTTP da fatia comercial isola as organizações A e B", async () => {
+  const connectionString = process.env.DATABASE_URL;
+  assert.ok(connectionString, "DATABASE_URL obrigatória no backend-postgres");
+
+  const admin = createPrismaClient(connectionString);
+  try {
+    const role = await createEphemeralRole(admin, connectionString);
+    const tenantA = randomUUID();
+    const tenantB = randomUUID();
+    const actorUserId = randomUUID();
+    try {
+      await admin.$executeRaw`
+        INSERT INTO tenants (id, name, slug) VALUES
+          (${tenantA}::uuid, 'Fixture A da porta comercial', ${tenantA}),
+          (${tenantB}::uuid, 'Fixture B da porta comercial', ${tenantB})
+      `;
+      await admin.$executeRaw`
+        INSERT INTO users (id, tenant_id, name, email)
+        VALUES (${actorUserId}::uuid, ${tenantA}::uuid, 'Operador da plataforma', ${`${actorUserId}@example.test`})
+      `;
+
+      const [{ default: express }, { createPlatformRouter }] = await Promise.all([
+        import("express"),
+        import("../src/modules/platform/platform.routes.js"),
+      ]);
+      const repository = createPlatformPayoutSharePrismaRepository(role.client);
+      let currentRepository = repository;
+      const app = express();
+      app.use(express.json());
+      app.use("/api/v1/platform", createPlatformRouter(
+        undefined, undefined, undefined, undefined, undefined, undefined, async () => currentRepository));
+      const server = app.listen(0, "127.0.0.1");
+      await new Promise<void>((resolve) => server.once("listening", resolve));
+      const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api/v1/platform`;
+      const request = async (path: string, method = "GET", body?: unknown) => {
+        const response = await fetch(`${base}${path}`, {
+          method,
+          headers: {
+            "content-type": "application/json",
+            "x-tenant-id": "platform",
+            "x-user-id": actorUserId,
+            "x-role": "platform_admin",
+          },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        });
+        return { status: response.status, body: await response.json() as { data?: any; error?: { reason?: string } } };
+      };
+      // Snapshot INTEGRAL de B lido pelo admin (fora da RLS): nada em B pode mudar.
+      const snapshotOf = async (tenantId: string) => ({
+        versions: await admin.$queryRaw`
+          SELECT id, rate_percent, status, version, reason, effective_from, effective_to,
+                 contract_approved_at, contract_approved_by, created_by, updated_by, updated_at
+          FROM platform_payout_share_rates WHERE tenant_id = ${tenantId}::uuid ORDER BY version`,
+        receipts: await admin.$queryRaw`
+          SELECT actor_user_id, action_kind, client_action_id, request_fingerprint,
+                 result_rate_id, result_version, result_http_status, result_public_snapshot
+          FROM platform_payout_share_action_receipts WHERE tenant_id = ${tenantId}::uuid
+          ORDER BY action_kind COLLATE "C", client_action_id COLLATE "C"`,
+        audits: await admin.$queryRaw`
+          SELECT actor_user_id, action, entity, entity_id, metadata
+          FROM audit_logs WHERE tenant_id = ${tenantId}::uuid ORDER BY id`,
+      });
+
+      try {
+        // G1: fail after the receipt is written, inside the same transaction as the version and audit.
+        const beforeFailure = await snapshotOf(tenantA);
+        const writes: string[] = [];
+        const failingClient = role.client.$extends({
+          query: {
+            platformPayoutShareRate: { async create({ args, query }) {
+              const result = await query(args); writes.push("version"); return result;
+            } },
+            auditLog: { async create({ args, query }) {
+              const result = await query(args); writes.push("audit"); return result;
+            } },
+            platformPayoutShareActionReceipt: { async create({ args, query }) {
+              await query(args);
+              writes.push("receipt");
+              throw Object.assign(new Error("Database connection closed during the transaction"), { code: "P1017" });
+            } },
+          },
+        });
+        currentRepository = createPlatformPayoutSharePrismaRepository(failingClient as unknown as PrismaClient);
+        const failedResponse = await fetch(`${base}/tenants/${tenantA}/payout-share-rate/versions`, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-tenant-id": "platform", "x-user-id": actorUserId, "x-role": "platform_admin" },
+          body: JSON.stringify({ rate_percent: "3", reason: "Teste de rollback HTTP", client_action_id: "g1-http-rollback" }),
+        });
+        assert.equal(failedResponse.status, 500);
+        assert.deepEqual(writes, ["version", "audit", "receipt"]);
+        assert.deepEqual(await snapshotOf(tenantA), beforeFailure);
+        currentRepository = repository;
+        const draftB = await request(`/tenants/${tenantB}/payout-share-rate/versions`, "POST",
+          { rate_percent: "5", reason: "Condição comercial de B", client_action_id: "t17b-b-criar" });
+        assert.equal(draftB.status, 201);
+        assert.equal(draftB.body.data?.status, "DRAFT");
+        const beforeB = await snapshotOf(tenantB);
+
+        const created = await request(`/tenants/${tenantA}/payout-share-rate/versions`, "POST",
+          { rate_percent: "2.5", reason: "Condição comercial de A", client_action_id: "t17b-a-criar" });
+        assert.equal(created.status, 201);
+        const approved = await request(
+          `/tenants/${tenantA}/payout-share-rate/versions/${created.body.data?.id}/contract-approval`, "POST",
+          { approval_reference: "Contrato de A", reason: "Aprovar condição de A", client_action_id: "t17b-a-aprovar" });
+        assert.equal(approved.status, 200);
+        assert.equal(approved.body.data?.contract_approval_present, true);
+
+        const crossApprove = await request(
+          `/tenants/${tenantA}/payout-share-rate/versions/${draftB.body.data?.id}/contract-approval`, "POST",
+          { approval_reference: "Contrato de B", reason: "Aprovar B pela porta de A", client_action_id: "t17b-cruzado-1" });
+        assert.equal(crossApprove.status, 404, "rateId de B na rota de A é opaco");
+        assert.equal(crossApprove.body.error?.reason, "rate_not_found");
+        const crossActivate = await request(
+          `/tenants/${tenantA}/payout-share-rate/versions/${draftB.body.data?.id}/activate`, "POST",
+          { reason: "Ativar B pela porta de A", client_action_id: "t17b-cruzado-2" });
+        assert.equal(crossActivate.status, 404);
+        assert.equal(crossActivate.body.error?.reason, "rate_not_found");
+
+        const activated = await request(
+          `/tenants/${tenantA}/payout-share-rate/versions/${created.body.data?.id}/activate`, "POST",
+          { reason: "Ativar condição de A", client_action_id: "t17b-a-ativar" });
+        assert.equal(activated.status, 200);
+        assert.equal(activated.body.data?.status, "ACTIVE");
+
+        assert.deepEqual(await snapshotOf(tenantB), beforeB, "editar A não muda o snapshot integral de B");
+
+        const currentA = await request(`/tenants/${tenantA}/payout-share-rate`);
+        assert.equal(currentA.status, 200);
+        assert.equal(currentA.body.data?.rate_percent, "2.500000");
+        assert.equal(currentA.body.data?.status, "ACTIVE");
+        const currentB = await request(`/tenants/${tenantB}/payout-share-rate`);
+        assert.equal(currentB.status, 200);
+        assert.equal(currentB.body.data, null, "DRAFT de B não é vigente");
+        const historyB = await request(`/tenants/${tenantB}/payout-share-rate/versions`);
+        assert.equal(historyB.status, 200);
+        assert.deepEqual((historyB.body.data ?? []).map((row: { id: string }) => row.id), [draftB.body.data?.id]);
+      } finally {
+        await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
       }
     } finally {
       await role.drop();

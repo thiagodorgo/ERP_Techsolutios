@@ -8,7 +8,7 @@ import { MemoryRouter } from "react-router-dom";
 
 import { ProcessReportPrint, MOVEMENT_PRINT_HEADERS, REMOVAL_PRINT_HEADERS } from "../src/modules/process-reports/components/ProcessReportPrint";
 import { adaptProcessMovements } from "../src/modules/process-reports/process-reports.adapter";
-import { ProcessMovementsContent } from "../src/modules/process-reports/pages/ProcessMovementsPage";
+import { FiltersButton, ProcessMovementsContent } from "../src/modules/process-reports/pages/ProcessMovementsPage";
 import { RemovalsContent } from "../src/modules/process-reports/pages/RemovalsPage";
 import { buildProcessMovementsPath, canExportProcessReport } from "../src/modules/process-reports/process-reports.service";
 import type { ProcessMovementsReport, RemovalsReport } from "../src/modules/process-reports/process-reports.types";
@@ -27,6 +27,11 @@ const removals: RemovalsReport = {
   totalVehicles: 1,
 };
 
+test("Filtrar usa a mesma dimensão de letra dos botões pequenos", () => {
+  const html = renderToString(<FiltersButton open={false} />);
+  assert.match(html, /font-size:var\(--text-sm\)/);
+});
+
 test("T-02b-P1 menu, rota e esconde-fino pelo mesmo predicado", async () => {
   assert.equal(canAccessProcessReport(["reports:read", "screen:reports.processMovements"], "movements"), true);
   assert.equal(canAccessProcessReport(["reports:yard_in_out", "screen:reports.processMovements"], "movements"), true);
@@ -44,7 +49,14 @@ test("T-02b-P1 menu, rota e esconde-fino pelo mesmo predicado", async () => {
   }
   const app = await readFile(new URL("../src/App.tsx", import.meta.url), "utf8");
   assert.match(app, /path="\/relatorios\/entradas-saidas"[\s\S]*?PermissionGuard permissions=\{\["reports:read", "reports:yard_in_out"\]\}>[\s\S]*?<PermissionGuard permissions=\{\["screen:reports\.processMovements"\]\}>/);
-  assert.match(app, /path="\/relatorios\/remocoes"[\s\S]*?PermissionGuard permissions=\{\["reports:read", "reports:yard_removals"\]\}>[\s\S]*?<PermissionGuard permissions=\{\["screen:reports\.removals"\]\}>/);
+  assert.match(app, /path="\/relatorios\/remocoes"\s+element=\{<FinancialSharedReadRoute screen="removals"><RemovalsPage \/><\/FinancialSharedReadRoute>\}/);
+  assert.match(app, /screen === "removals" && canAccessProcessReport\(permissions, "removals"\)\) return children/);
+  const removalsScreen = "screen:reports.removals";
+  for (const permission of ["reports:read", "reports:yard_removals"]) {
+    assert.equal(canAccessProcessReport([permission, removalsScreen], "removals"), true);
+    assert.equal(canAccessProcessReport([permission], "removals"), false);
+  }
+  assert.equal(canAccessProcessReport([removalsScreen], "removals"), false);
 });
 
 test("T-02b-P2 filtros e números só do servidor", () => {
@@ -88,7 +100,9 @@ test("T-02b-P4 estados obrigatórios e exportação só com permissão", () => {
   assert.equal(canExportProcessReport([]), false);
   assert.doesNotMatch(renderMovements("ready", []), /Exportar/);
   assert.equal(canExportProcessReport(["reports:export"]), true);
-  assert.match(renderMovements("ready", ["reports:export"]), /Exportar/);
+  // A rota de exportação cobra as duas chaves; o papel leva o mesmo conjunto que o arquivo (G-02).
+  assert.match(renderMovements("ready", ["reports:read", "reports:export"]), /Exportar[\s\S]*Imprimir no molde/);
+  for (const only of [["reports:read"], ["reports:export"], ["reports:yard_in_out"], ["reports:yard_in_out", "reports:export"]]) assert.doesNotMatch(renderMovements("ready", only), /Exportar|Imprimir no molde/, only.join("+"));
 });
 
 function renderMovements(status: "loading" | "ready" | "empty" | "error" | "forbidden", permissions: string[], activeGroup: string | null = null, vehicleTypeId: string | null = null, expandedId: string | null = null, stale = false): string {
@@ -116,7 +130,7 @@ test("T-FIX-M1 Exportar ligado ao servidor: 202 da fila lido do envelope, erro v
     assert.doesNotMatch(source, /onExport=\{\(\) => undefined\}/, `${page}: Exportar não faz nada`);
     assert.match(source, /downloadProcessReport|runExport/, `${page}: Exportar não chama o servidor`);
   }
-  const html = renderToString(<MemoryRouter><ProcessMovementsContent {...movementProps("ready", ["reports:export"])} exportState={{ busy: false, error: "Não foi possível gerar o arquivo." }} /></MemoryRouter>);
+  const html = renderToString(<MemoryRouter><ProcessMovementsContent {...movementProps("ready", ["reports:read", "reports:export"])} exportState={{ busy: false, error: "Não foi possível gerar o arquivo." }} /></MemoryRouter>);
   assert.match(html, /role="alert"[^>]*>[\s\S]*?Não foi possível gerar o arquivo\./);
 });
 
@@ -179,3 +193,13 @@ function movementProps(status: "loading" | "ready" | "empty" | "error" | "forbid
 function removalProps(status: "loading" | "ready" | "empty" | "error" | "forbidden", permissions: string[]) {
   return { status, data: removals, stale: false, permissions, expandedId: null, onExpand: () => undefined, onRetry: () => undefined, onPage: () => undefined, onExport: () => undefined, onPrint: () => undefined, period: { ...PERIOD, dateType: "entry" } } as React.ComponentProps<typeof RemovalsContent>;
 }
+
+test("P-BOTOES-ENTRADAS-SAIDAS: ações usam o mesmo tamanho pequeno", () => {
+  const html = renderMovements("ready", ["reports:read", "reports:export"], null, null, null);
+  const buttons = [...html.matchAll(/<button\b[^>]*>[\s\S]*?<\/button>/g)].map((match) => match[0]);
+  for (const label of ["Exportar", "Imprimir"]) {
+    const button = buttons.find((item) => item.includes(label));
+    assert.ok(button, label);
+    assert.match(button, /ui-button--sm/, label);
+  }
+});

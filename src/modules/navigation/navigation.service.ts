@@ -91,21 +91,14 @@ function filterNavigationByActorBoundary(
   context: NavigationMenuContext,
 ): NavigationItem[] {
   const platformActor = isPlatformActor(context);
+  const visible = (item: NavigationItem) =>
+    (!item.platformOnly || platformActor) && (!item.tenantOnly || Boolean(context.tenantId)) &&
+    (item.requiredAccessScope !== "ORGANIZATION" || context.organizationWide === true);
 
   return sortItems(items)
-    .map((item) =>
-      filterItemChildren(item, (child) => {
-        if (child.platformOnly && !platformActor) return false;
-        if (child.tenantOnly && !context.tenantId) return false;
-        return true;
-      }),
-    )
-    .filter((item): item is NavigationItem => item !== null)
-    .filter((item) => {
-      if (item.platformOnly && !platformActor) return false;
-      if (item.tenantOnly && !context.tenantId) return false;
-      return true;
-    });
+    .filter(visible)
+    .map((item) => filterItemChildren(item, visible))
+    .filter((item): item is NavigationItem => item !== null);
 }
 
 function isPlatformActor(context: NavigationMenuContext): boolean {
@@ -127,6 +120,9 @@ function hasPermission(
       && permissions.has("users.read")
     );
   }
+  if ((item.id === "finance.receivables" || item.id === "finance.payables" || item.id === "finance.period_closes")
+      && actorRoles.some((role) => role.startsWith("legacy_"))
+      && !permissions.has(`screen:${item.id}`)) return false;
   const hasPower = item.requiredPermissions.length === 0 || item.requiredPermissions.some((permission) => permissions.has(permission));
   const hasScreen = !item.requiredScreenPermissions?.length
     || item.requiredScreenPermissions.some((permission) => permissions.has(permission));

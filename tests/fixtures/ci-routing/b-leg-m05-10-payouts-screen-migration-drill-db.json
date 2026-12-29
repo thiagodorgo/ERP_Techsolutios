@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m05-10-payouts-screen-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Ensaio da migração da chave da tela Repasse em base descartável: precisa de CREATE DATABASE, migrate deploy e provisionamento dos papéis."
+}

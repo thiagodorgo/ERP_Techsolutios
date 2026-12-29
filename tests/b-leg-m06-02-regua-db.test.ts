@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -35,8 +36,8 @@ test("T-P04/pending: sessão do pátio só conta pendências do seu alcance e ex
   const permission = await ensurePermission(h.admin, "impound:read");
   const { eventId, visible, hidden } = await withTenantRls(h.admin, tenantId, async (tx) => {
     await tx.rolePermission.create({ data: { role_id: roleId, permission_id: permission.id } });
-    const yard = await tx.yard.create({ data: { tenant_id: tenantId, name: "Pátio A", address: "Rua A" } });
-    const other = await tx.yard.create({ data: { tenant_id: tenantId, name: "Pátio B", address: "Rua B" } });
+    const yard = await tx.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(tx, tenantId), name: "Pátio A", address: "Rua A" } });
+    const other = await tx.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(tx, tenantId), name: "Pátio B", address: "Rua B" } });
     await tx.userAccessScope.create({ data: {
       tenant_id: tenantId, user_id: userId, scope_type: "YARD", yard_id: yard.id,
       created_by: userId, updated_by: userId,
@@ -124,7 +125,7 @@ test("T-P15: regua: furto bloqueio e processo judicial param em todo ato", async
       tenant_id: tenantId, user_id: userId, scope_type: "ORGANIZATION",
       created_by: userId, updated_by: userId,
     } });
-    const yard = await tx.yard.create({ data: { tenant_id: tenantId, name: "Pátio da régua", address: "Rua A", timezone } });
+    const yard = await tx.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(tx, tenantId), name: "Pátio da régua", address: "Rua A", timezone } });
     const daily = await tx.serviceCatalog.create({ data: { tenant_id: tenantId, name: "Diária de custódia" } });
     const prices = await tx.priceTable.create({ data: {
       tenant_id: tenantId, name: "Tabela da régua", currency: "BRL", status: "published", is_active: true,

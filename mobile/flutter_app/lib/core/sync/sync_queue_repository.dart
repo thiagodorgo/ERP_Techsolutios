@@ -2,6 +2,7 @@ import 'dart:async';
 
 import '../network/api_contracts.dart';
 import 'sync_models.dart';
+import 'sync_interrupted_reclaim.dart';
 import 'sync_action_store.dart';
 
 abstract class SyncQueueRepository {
@@ -9,6 +10,23 @@ abstract class SyncQueueRepository {
   Future<List<SyncAction>> pendingForTenant(String tenantId);
   Future<List<SyncAction>> actionsForTenant(String tenantId);
   Future<void> update(SyncAction action);
+}
+
+// O replay só devolve a pendente a versão que marcou como syncing.
+Future<void> restoreInterruptedReplay(
+  SyncQueueRepository queue,
+  SyncAction marked,
+  SyncAction pending,
+) async {
+  final reclaimed = reclaimInterruptedSyncing([marked]).single;
+  if (queue is PersistentSyncQueueRepository) {
+    await queue.restoreInterrupted(marked, reclaimed, pending);
+    return;
+  }
+  final actions = await queue.actionsForTenant(marked.tenantId);
+  if (actions.contains(marked) || actions.contains(reclaimed)) {
+    await queue.update(pending);
+  }
 }
 
 const expenseConflictRefActionKey = '_expense_conflict_ref_action';
@@ -160,6 +178,21 @@ class PersistentSyncQueueRepository
         else
           existing,
     ]);
+  });
+
+  Future<void> restoreInterrupted(
+    SyncAction marked,
+    SyncAction reclaimed,
+    SyncAction pending,
+  ) => _serialized(() async {
+    final actions = await _store.load();
+    final index = actions.indexWhere(
+      (action) => action == marked || action == reclaimed,
+    );
+    if (index < 0) return;
+    final next = List<SyncAction>.of(actions);
+    next[index] = pending;
+    await _store.save(next);
   });
 
   @override

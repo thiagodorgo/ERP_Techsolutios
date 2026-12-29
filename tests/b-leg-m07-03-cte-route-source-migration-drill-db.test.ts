@@ -126,9 +126,13 @@ test("T-CV-drill atualiza o prefixo com processo legado e confere constraints e 
       "INSERT INTO jurisdiction_profiles (tenant_id, name, scope) VALUES ($1, 'Perfil fiscal', 'PUBLIC_AGREEMENT') RETURNING id",
       [tenant],
     )).rows[0].id;
-    const yard = (await db.query<{ id: string }>(
-      "INSERT INTO yards (tenant_id, name, address) VALUES ($1, 'Pátio fiscal', 'Endereço de teste') RETURNING id",
+    const branch = (await db.query<{ id: string }>(
+      "INSERT INTO branches (tenant_id, name, code) VALUES ($1, 'Filial fiscal', 'FISCAL') RETURNING id",
       [tenant],
+    )).rows[0].id;
+    const yard = (await db.query<{ id: string }>(
+      "INSERT INTO yards (tenant_id, name, address, branch_id) VALUES ($1, 'Pátio fiscal', 'Endereço de teste', $2) RETURNING id",
+      [tenant, branch],
     )).rows[0].id;
     const process = (await db.query<{ id: string }>(`
       INSERT INTO impound_processes (tenant_id, profile_id, yard_id, vehicle_plate, status, entered_at, origin_authority)

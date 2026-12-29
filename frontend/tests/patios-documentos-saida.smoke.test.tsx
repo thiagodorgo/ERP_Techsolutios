@@ -271,6 +271,17 @@ test("T-F10-IMP três impressos reproduzem o legado campo a campo", async () => 
   assert.equal(text(svg).includes("—"), false, "nenhum travessão de valor ausente");
   await vazio.unmount();
 
+  // O número do procedimento da ficha sai em N.Inquérito; pátio sem UF não deixa o traço solto.
+  const procedimento = await renderSheet("autorizacao-transporte", (data) => {
+    data.process.authorityCaseNumber = "EXM-PROC-001";
+    data.print.yard.state = "";
+  });
+  const comNumero = folha(procedimento.container, "autorizacao-transporte");
+  assert.equal(text(campo(comNumero, "valor_inquerito", "procedimento")), "EXM-PROC-001");
+  assert.equal(text(campo(comNumero, "valor_processo", "procedimento")), "");
+  assert.equal(text(campo(comNumero, "valor_entrega_cidade", "procedimento")), "Cidade Exemplo");
+  await procedimento.unmount();
+
   // Sem logo, a caixa fica vazia e o resto do molde não se move.
   const semLogo = await renderSheet("termo-oficina", undefined, null);
   const oficina = folha(semLogo.container, "termo-oficina");

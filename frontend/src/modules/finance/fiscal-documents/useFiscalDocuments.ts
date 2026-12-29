@@ -21,13 +21,14 @@ export type FiscalDocumentsState = {
 
 export function useFiscalDocuments(query: FiscalDocumentsQuery, options: { readonly enabled: boolean }) {
   const { context, ready } = useFinanceApiContext();
-  const [data, setData] = useState<FiscalDocumentsPage | null>(null);
+  // A página lida anda com a consulta que a trouxe: linha de um filtro nunca passa por resposta de outro.
+  const [read, setRead] = useState<{ readonly key: string; readonly page: FiscalDocumentsPage } | null>(null);
   const [loading, setLoading] = useState(true);
   const [failure, setFailure] = useState<{ readonly status: number | null } | null>(null);
   const [stale, setStale] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
   const gate = useRef(createLatestRequestGate()).current;
-  const hasGood = useRef(false);
+  const goodKey = useRef<string | null>(null);
   const key = JSON.stringify(query);
 
   const refresh = useCallback(
@@ -44,16 +45,25 @@ export function useFiscalDocuments(query: FiscalDocumentsQuery, options: { reado
       try {
         page = await listFiscalDocuments(context, JSON.parse(key) as FiscalDocumentsQuery);
         if (!gate.isLatest(ticket)) return page;
-        setData(page);
+        setRead({ key, page });
         setFailure(null);
         setStale(false);
-        hasGood.current = true;
+        goodKey.current = key;
         setLastUpdatedAt(new Date().toISOString());
       } catch (error) {
         if (!gate.isLatest(ticket)) return null;
         const status = (error as { status?: unknown } | null)?.status;
-        if (hasGood.current && background) setStale(true);
-        else setFailure({ status: typeof status === "number" ? status : null });
+        const refused = status === 401 || status === 403;
+        if (goodKey.current === key && !refused) setStale(true);
+        else {
+          // Quem perdeu o acesso não continua vendo o que leu antes.
+          if (refused) {
+            goodKey.current = null;
+            setRead(null);
+          }
+          setStale(false);
+          setFailure({ status: typeof status === "number" ? status : null });
+        }
       }
       if (gate.isLatest(ticket)) setLoading(false);
       return page;
@@ -66,8 +76,8 @@ export function useFiscalDocuments(query: FiscalDocumentsQuery, options: { reado
   }, [refresh]);
 
   const state: FiscalDocumentsState = {
-    data,
-    loading,
+    data: read?.page ?? null,
+    loading: loading || (read !== null && read.key !== key && failure === null),
     failed: failure !== null && failure.status !== 403,
     forbidden: failure?.status === 403,
     stale,

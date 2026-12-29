@@ -66,6 +66,8 @@ export type VehicleLookupOutput = {
   readonly vehicle: VehicleRegistryVehicle | null;
   readonly restrictions: readonly VehicleRegistryRestriction[] | null;
   readonly observedAt: Date | null;
+  readonly unitCost: string;
+  readonly currency: string;
   readonly remainingToday: number;
 };
 
@@ -102,6 +104,8 @@ export type AccountedVehicleCall = {
   readonly vehicle: VehicleRegistryVehicle | null;
   readonly restrictions: readonly VehicleRegistryRestriction[] | null;
   readonly observedAt: Date | null;
+  readonly unitCost: string;
+  readonly currency: string;
   readonly performedBy: { readonly userId: string; readonly name: string };
 };
 

@@ -4,6 +4,7 @@ import '../../../core/network/api_contracts.dart';
 import '../../../core/network/api_error.dart';
 import '../../../core/network/http_client.dart';
 import '../domain/checklist_models.dart';
+import '../domain/yard_entry_photo.dart';
 import '../domain/yard_process_models.dart';
 
 class YardChecklistAvailability {
@@ -13,7 +14,12 @@ class YardChecklistAvailability {
     required this.schema,
     this.stateRunId,
     this.stateStatus,
+    this.photoRequirements,
   });
+
+  /// B-FECHA-VISTORIA-FOTOS — as posições de foto da entrada, na ordem do
+  /// servidor. Nulo: a resposta não trouxe a lista (o que está guardado fica).
+  final List<YardPhotoRequirement>? photoRequirements;
 
   final String processId;
   final MobileChecklistTemplate template;
@@ -315,6 +321,9 @@ class DioChecklistRemoteApi
             ? null
             : stateRunId,
         stateStatus: state['status'] as String?,
+        photoRequirements: data['photo_requirements'] is List
+            ? YardPhotoRequirement.parseList(data['photo_requirements'])
+            : null,
       );
     } on DioException catch (e) {
       throw mapDioError(e);

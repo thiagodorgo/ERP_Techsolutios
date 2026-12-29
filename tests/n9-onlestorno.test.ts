@@ -39,6 +39,7 @@ async function world(tenantId: string = randomUUID(), dueCents = 1000) {
     tenantId, name: "Pátio " + process.id, address: "Rua", branchId: randomUUID(), timezone: "America/Sao_Paulo",
   });
   await yards.updateYard({ tenantId, yardId: yard.id, financialAccountId: account.id });
+  await accounts.replaceLinkedYards({ tenantId, actor, financialAccountId: account.id, yardIds: [yard.id] });
   const area = await yards.createArea({ tenantId, yardId: yard.id, kind: "BLOCK", name: "Quadra" });
   const spot = await yards.createSpot({ tenantId, areaId: area.id, code: "V1" });
   await impound.assignSpotAtomic({ tenantId, processId: process.id, spotId: spot.id, occurredAt: paidAt });

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-patio-filial-f3-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exercita o deploy da migração em bases descartáveis, a preservação dos pátios em caso de falha e a rejeição de uma gravação sem filial pelo PostgreSQL."
+}

@@ -98,8 +98,11 @@ test("[CA-04] T-NAC-04 extrai o golden fiscal do PDF v1.02 e a marca CANCELADA",
   const pages = readDanfsePdf(cancelled);
   const [firstPage] = pages;
   assert.ok(firstPage.includes("CANCELADA"), "a primeira página deve exibir a marca CANCELADA");
-  for (const line of [
+  assert.deepEqual(firstPage, [
+    "DANFSe - Documento Auxiliar da NFS-e",
     "DANFSE-NATIONAL-1.02",
+    "CANCELADA",
+    "IDENTIFICAÇÃO DA NOTA",
     "Situação: Cancelada",
     "Chave de acesso: 355030812000000000000010000000000042261200001ABCD0",
     "Número da NFS-e: 42",
@@ -111,10 +114,15 @@ test("[CA-04] T-NAC-04 extrai o golden fiscal do PDF v1.02 e a marca CANCELADA",
     "CNPJ: 00000000000001",
     "Inscrição municipal: 12345",
     "Logradouro: Rua Alfa, 10",
+    "Bairro: Centro",
+    "Município (IBGE): 3550308",
+    "UF: SP",
+    "CEP: 01001000",
     "TOMADOR",
     "Nome: Tomador Sintético",
     "CPF: 00000000002",
     "Logradouro: Rua Beta, 20, Sala 1",
+    "Bairro: Centro",
     "Município (IBGE): 3550308",
     "CEP: 01002000",
     "SERVIÇO",
@@ -122,6 +130,7 @@ test("[CA-04] T-NAC-04 extrai o golden fiscal do PDF v1.02 e a marca CANCELADA",
     "Tributação nacional: 110101 - Serviço sintético",
     "Código municipal: 101",
     "Local da prestação: São Paulo",
+    "Município da prestação (IBGE): 3550308",
     "VALORES E ISS",
     "Valor do serviço (R$): 499.10",
     "Valor líquido (R$): 467.00",
@@ -129,7 +138,7 @@ test("[CA-04] T-NAC-04 extrai o golden fiscal do PDF v1.02 e a marca CANCELADA",
     "Base do ISS (R$): 499.10",
     "Alíquota do ISS (%): 5.00",
     "Valor do ISS (R$): 24.96",
-  ]) assert.ok(firstPage.includes(line), `campo ausente: ${line}`);
+  ], "T-IMP1: campos e valores do DANFSe v1.02 completos e na ordem do PDF");
   const confirmed = readDanfsePdf(renderNationalDanfsePdf(fiscalInput(source))).flat();
   assert.ok(confirmed.includes("Situação: Confirmada"));
   assert.ok(!confirmed.includes("CANCELADA"));
@@ -231,6 +240,7 @@ for (const [name, input, message] of [
   ["namespace incorreto", fiscalInput(fiscalXml.replace("http://www.sped.fazenda.gov.br/nfse", "urn:outro")), "DANFSE_XML_INVALID"],
   ["XML truncado", fiscalInput(fiscalXml.replace("</NFSe>", "")), "DANFSE_XML_INVALID"],
   ["ISS duplicado", fiscalInput(fiscalXml.replace("</vISSQN>", "</vISSQN><vISSQN>12.34</vISSQN>")), "DANFSE_XML_INVALID"],
+  ["UF incompatível com o município", fiscalInput(fiscalXml.replace("<UF>SP</UF>", "<UF>RJ</UF>")), "DANFSE_XML_INVALID"],
   ["digest incorreto precede versão incorreta", {
     ...fiscalInput(fiscalXml.replace('versao="1.02"', 'versao="1.01"')),
     persistedSha256: fiscalInput().persistedSha256,

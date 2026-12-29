@@ -38,12 +38,12 @@ import type { WorkOrdersViewModel } from "./work-orders.view-model";
 const pad = (n: number) => n.toString().padStart(2, "0");
 
 const GROUPS: readonly { readonly band: AgendaBand; readonly label: string; readonly color: string; readonly bg: string }[] = [
-  { band: "atrasadas", label: "Atrasadas", color: "#B91C1C", bg: "#FEE2E2" },
-  { band: "prox2h", label: "Próximas 2 horas", color: "#B45309", bg: "#FEF3C7" },
-  { band: "hoje", label: "Ainda hoje", color: "#1D4ED8", bg: "#DBEAFE" },
-  { band: "depois", label: "Amanhã em diante", color: "#0369A1", bg: "#E0F2FE" },
-  { band: "semagenda", label: "Sem agenda", color: "#475569", bg: "#F1F5F9" },
-  { band: "finalizadas", label: "Finalizadas", color: "#475569", bg: "#F1F5F9" },
+  { band: "atrasadas", label: "Atrasadas", color: "var(--tela-perigo)", bg: "var(--tela-perigo-fundo-2)" },
+  { band: "prox2h", label: "Próximas 2 horas", color: "var(--tela-aviso)", bg: "var(--tela-aviso-fundo-2)" },
+  { band: "hoje", label: "Ainda hoje", color: "var(--tela-info-forte)", bg: "var(--tela-info-fundo-2)" },
+  { band: "depois", label: "Amanhã em diante", color: "var(--tela-ceu)", bg: "var(--tela-ceu-fundo-2)" },
+  { band: "semagenda", label: "Sem agenda", color: "var(--tela-texto-2)", bg: "var(--tela-neutro-fundo)" },
+  { band: "finalizadas", label: "Finalizadas", color: "var(--tela-texto-2)", bg: "var(--tela-neutro-fundo)" },
 ];
 
 const scheduledTime = (iso: string | null | undefined) => {
@@ -54,13 +54,13 @@ const scheduledTime = (iso: string | null | undefined) => {
 function Blocks({ model, counts }: { readonly model: WorkOrdersViewModel; readonly counts: WorkOrdersCounts }) {
   const soon = new Date(model.now.getTime() + SOON_MINUTES * 60000);
   const blocks: readonly { readonly target: string; readonly label: string; readonly hint: string; readonly color: string; readonly n: number }[] = [
-    { target: "fila", label: "Na fila", hint: "não finalizadas", color: "#2563EB", n: counts.abertas },
-    { target: "ag-atrasadas", label: "Atrasadas", hint: "agenda vencida", color: "#B91C1C", n: counts.bands.atrasadas },
-    { target: "ag-prox2h", label: "Próximas 2 h", hint: `até ${pad(soon.getHours())}:${pad(soon.getMinutes())}`, color: "#B45309", n: counts.bands.prox2h },
-    { target: "ag-hoje", label: "Ainda hoje", hint: "depois de 2 h", color: "#1D4ED8", n: counts.bands.hoje },
-    { target: "ag-depois", label: "Amanhã em diante", hint: "próximos dias", color: "#0369A1", n: counts.bands.depois },
-    { target: "ag-sem-agenda", label: "Sem agenda", hint: "sem horário marcado", color: "#475569", n: counts.bands.semagenda },
-    { target: "ag-finalizadas", label: "Finalizadas", hint: "concluídas, canceladas, recusadas", color: "#475569", n: counts.bands.finalizadas },
+    { target: "fila", label: "Na fila", hint: "não finalizadas", color: "var(--tela-info)", n: counts.abertas },
+    { target: "ag-atrasadas", label: "Atrasadas", hint: "agenda vencida", color: "var(--tela-perigo)", n: counts.bands.atrasadas },
+    { target: "ag-prox2h", label: "Próximas 2 h", hint: `até ${pad(soon.getHours())}:${pad(soon.getMinutes())}`, color: "var(--tela-aviso)", n: counts.bands.prox2h },
+    { target: "ag-hoje", label: "Ainda hoje", hint: "depois de 2 h", color: "var(--tela-info-forte)", n: counts.bands.hoje },
+    { target: "ag-depois", label: "Amanhã em diante", hint: "próximos dias", color: "var(--tela-ceu)", n: counts.bands.depois },
+    { target: "ag-sem-agenda", label: "Sem agenda", hint: "sem horário marcado", color: "var(--tela-texto-2)", n: counts.bands.semagenda },
+    { target: "ag-finalizadas", label: "Finalizadas", hint: "concluídas, canceladas, recusadas", color: "var(--tela-texto-2)", n: counts.bands.finalizadas },
   ];
   const failure = isListFailure(model.status);
   const universe = universeLabel(model);
@@ -82,7 +82,7 @@ function Blocks({ model, counts }: { readonly model: WorkOrdersViewModel; readon
       {blocks.map((block) =>
         failure ? (
           <div key={block.target} className="aparos-bloco-c" style={{ cursor: "default" }}>
-            <b style={{ color: "#94A3B8" }}>—</b>
+            <b style={{ color: "var(--tela-texto-4)" }}>—</b>
             <span>{block.label}</span>
             <small>dados indisponíveis</small>
           </div>
@@ -158,7 +158,7 @@ export function WorkOrdersViewC(model: WorkOrdersViewModel) {
   ];
 
   return (
-    <div data-aparencia="C" className="aparos aparos--c" style={{ color: "#0F172A" }}>
+    <div data-aparencia="C" className="aparos aparos--c" style={{ color: "var(--text-strong)" }}>
       <PageHeader
         kicker="OPERAÇÃO · FILA DO DIA"
         title="Ordens de Serviço"

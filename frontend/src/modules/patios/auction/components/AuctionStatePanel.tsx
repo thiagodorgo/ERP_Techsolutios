@@ -16,10 +16,10 @@ import type { AuctionView } from "../auction.types";
 // §11 — painel de ESTADO do leilão: chips do estado + contadores de strike + tabela de rodadas (edital × resultado
 // por rodada). Leitura pura; nenhum valor sigiloso é exibido sem canAppraise (SIGILO art. 28). §2.8: winnerRef/
 // auctioneerRef já vêm mascarados do backend (renderiza a máscara); nenhum UUID de ator é exibido.
-const cellStyle: CSSProperties = { padding: "8px 10px", fontSize: 13, color: "#0F172A", borderTop: "1px solid #F1F5F9", verticalAlign: "top" };
-const headCellStyle: CSSProperties = { padding: "8px 10px", fontSize: 11, fontWeight: 700, color: "#64748B", textTransform: "uppercase", letterSpacing: ".03em", textAlign: "left" };
+const cellStyle: CSSProperties = { padding: "8px 10px", fontSize: 13, color: "var(--text-strong)", borderTop: "1px solid var(--tela-neutro-fundo)", verticalAlign: "top" };
+const headCellStyle: CSSProperties = { padding: "8px 10px", fontSize: 11, fontWeight: 700, color: "var(--tela-texto-3)", textTransform: "uppercase", letterSpacing: ".03em", textAlign: "left" };
 const chipRow: CSSProperties = { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 12 };
-const mutedStyle: CSSProperties = { color: "#94A3B8" };
+const mutedStyle: CSSProperties = { color: "var(--tela-texto-4)" };
 
 export type PublicationPendency = {
   readonly key: "edict" | "classification" | "reference" | "published_at" | "business_days" | "appraisal" | "min_bid";
@@ -178,7 +178,7 @@ export function AuctionStatePanel({
                     {row.edict ? (
                       <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
                         <span>{row.edict.edictReference ?? <span style={mutedStyle}>Sem referência</span>}</span>
-                        {row.edict.edictPlatform ? <span style={{ fontSize: 11, color: "#64748B" }}>{row.edict.edictPlatform}</span> : null}
+                        {row.edict.edictPlatform ? <span style={{ fontSize: 11, color: "var(--tela-texto-3)" }}>{row.edict.edictPlatform}</span> : null}
                       </div>
                     ) : (
                       <span style={mutedStyle}>—</span>
@@ -206,7 +206,7 @@ export function AuctionStatePanel({
                       <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                         <Chip tone={getOutcomeTone(row.attempt.outcome)}>{row.attempt.outcomeLabel}</Chip>
                         {row.attempt.outcome === "SOLD" && (row.attempt.soldAmount || row.attempt.winnerRef) ? (
-                          <span style={{ fontSize: 11, color: "#166534" }}>
+                          <span style={{ fontSize: 11, color: "var(--tela-ok-forte)" }}>
                             {/* Sem acesso a dinheiro o servidor não manda o arremate: a linha fica só com o arrematante. */}
                             {[
                               row.attempt.soldAmount ? `Arremate: ${formatMoney(row.attempt.soldAmount)}` : null,

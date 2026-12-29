@@ -123,6 +123,7 @@ export async function readStripe05bBasis(
   if (gross < ledger.amountCents || gross > receipt.grossCents || allocations.size || allocated !== ledger.serviceDueCents) return;
   return {
     tenantId, yardId: ledger.yardId, intentId: intent.id, ledger, settlementId: act.id,
+    ...(intent.publicPrincipalId ? { publicPrincipalId: intent.publicPrincipalId } : {}),
     providerIntentId: receipt.providerIntentId, providerChargeId: receipt.chargeId, facts,
   };
 }

@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after, before } from "node:test";
@@ -17,7 +18,7 @@ async function seedYard(tx: Prisma.TransactionClient, tenantId: string, timezone
     data: { tenant_id: tenantId, name: "Perfil do edital", scope: "PUBLIC_AGREEMENT" },
   });
   const yard = await tx.yard.create({
-    data: { tenant_id: tenantId, name: "Pátio do edital", address: "Endereço de teste", timezone },
+    data: { tenant_id: tenantId, branch_id: await insertFilialSql(tx, tenantId), name: "Pátio do edital", address: "Endereço de teste", timezone },
   });
   return { tenantId, profileId: profile.id, yardId: yard.id };
 }
@@ -111,6 +112,7 @@ after(async () => {
         admin.impoundProcess.deleteMany({ where: { tenant_id: { in: tenants } } }),
         admin.yard.deleteMany({ where: { tenant_id: { in: tenants } } }),
         admin.jurisdictionProfile.deleteMany({ where: { tenant_id: { in: tenants } } }),
+        admin.branch.deleteMany({ where: { tenant_id: { in: tenants } } }),
         admin.tenant.deleteMany({ where: { id: { in: tenants } } }),
       ]);
     }

@@ -2,6 +2,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { withTenantRlsBudget } from "../../database/rls.js";
 import { databaseErrorCodes } from "../../database/transient-db-error.js";
 import { scopeFromPersistedRows } from "../core-saas/access-scope/user-access-scope.js";
+import type { ProviderChangeTrail } from "./provider-connection-writes.js";
 import {
   createProviderAssignmentsRepository,
   providerAssignmentError,
@@ -16,7 +17,8 @@ function liveWhere(tenantId: string, { kind, environment }: ProviderAssignmentCo
   return { tenant_id: tenantId, kind, environment, ended_at: null };
 }
 
-export function assignmentTransaction(tx: Prisma.TransactionClient, actor: ProviderAssignmentActor): ProviderAssignmentsTransaction {
+export function assignmentTransaction(tx: Prisma.TransactionClient, actor: ProviderAssignmentActor,
+  trail?: ProviderChangeTrail): ProviderAssignmentsTransaction {
   const { tenantId, userId } = actor;
   return {
     async readActorYardScope() {
@@ -104,6 +106,7 @@ export function assignmentTransaction(tx: Prisma.TransactionClient, actor: Provi
           metadata: {
             action, kind, environment, yardId, reason, connectionId,
             fromConnectionId, toConnectionId, actorRoles: [...actor.roles],
+            ...(trail ? { ...trail } : {}),
           },
         },
       });

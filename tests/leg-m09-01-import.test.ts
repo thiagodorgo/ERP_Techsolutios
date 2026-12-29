@@ -29,11 +29,12 @@ class MemoryTarget implements M09ProjectionTarget {
   maps = new Map<string, string>();
   archived = new Map<string, LegacyHistoricalRecordInput>();
   issues = new Map<string, LegacyImportIssueDraft>();
+  resolvedCallYardHolds = new Set<string>();
   units = new Map<string, { id: string; name: string }>();
   vehicles = new Map<string, { id: string; plate: string; authorizedUntil: Date | null; branchId: string | null }>();
   drivers = new Map<string, { id: string; userId: string | null; branchId: string | null }>();
   credentials = new Map<string, { id: string; status: string; passwordHash: string }>();
-  workOrders = new Map<string, { id: string; code: string }>();
+  workOrders = new Map<string, { id: string; code: string; yardId: string | null }>();
   dispatchEvents = new Map<string, { id: string; workOrderId: string }>();
   veiculoFieldsApplied: string[] = [];
   cities = new Map<string, string>([["city-1", "Cidade Sintetica"]]);
@@ -55,6 +56,10 @@ class MemoryTarget implements M09ProjectionTarget {
   hold(issue: LegacyImportIssueDraft): Promise<void> {
     this.issues.set(`${issue.sourceTable}|${issue.sourceKeyRef}|${issue.issueCode}`, issue);
     return Promise.resolve();
+  }
+  async resolveCallYardHold(sourceKeyRef: string): Promise<void> {
+    const issue = this.issues.get(`atendimento|${sourceKeyRef}|ORPHAN_PARENT`);
+    if (issue?.reason === "Chamado sem pátio resolvido.") this.resolvedCallYardHolds.add(sourceKeyRef);
   }
   resolveSupplierId(sourceKey: string): Promise<string | null> {
     return this.resolveMap("auto_socorro", sourceKey, "Supplier");
@@ -146,21 +151,21 @@ class MemoryTarget implements M09ProjectionTarget {
   resolveUnitYard(unitId: string): Promise<{ id: string; active: boolean } | null> {
     return Promise.resolve(this.unitYards.get(unitId) ?? null);
   }
-  async ensureRemovalCall(input: { call: { sourceKey: string; code: string; driverPosition: Record<string, string | null> }; driverUserId: string | null }): Promise<{ workOrderId: string; dispatchEventId: string | null }> {
+  async ensureRemovalCall(input: Parameters<M09ProjectionTarget["ensureRemovalCall"]>[0]) {
     const existing = await this.resolveMap("atendimento", input.call.sourceKey, "WorkOrder");
     if (existing) {
       const eventId = await this.resolveMap("atendimento", input.call.sourceKey, "FieldDispatchEvent");
-      return { workOrderId: existing, dispatchEventId: eventId };
+      return { workOrderId: existing, dispatchEventId: eventId, yardId: this.workOrders.get(existing)?.yardId ?? null };
     }
     const workOrderId = `wo-at-${input.call.sourceKey}`;
-    this.workOrders.set(workOrderId, { id: workOrderId, code: input.call.code });
+    this.workOrders.set(workOrderId, { id: workOrderId, code: input.call.code, yardId: input.yardId });
     let dispatchEventId: string | null = null;
     const hasPosition = Object.values(input.call.driverPosition).some((value) => value !== null);
     if (input.driverUserId && hasPosition) {
       dispatchEventId = `ev-at-${input.call.sourceKey}`;
       this.dispatchEvents.set(dispatchEventId, { id: dispatchEventId, workOrderId });
     }
-    return { workOrderId, dispatchEventId };
+    return { workOrderId, dispatchEventId, yardId: input.yardId };
   }
   resolveVeiculoWorkOrderId(sourceKey: string): Promise<string | null> {
     return this.resolveMap("veiculos", sourceKey, "WorkOrder");
@@ -334,6 +339,29 @@ test("E8 veiculos sem WorkOrder do processo (M01) vai à espera, nunca some", as
   assert.ok([...target.issues.values()].some((issue) => issue.sourceTable === "veiculos" && issue.issueCode === "ORPHAN_PARENT"));
 });
 
+test("M09 não altera OS nem cria pendência para veículo excluído no legado", async () => {
+  const target = new MemoryTarget();
+  const input = baseInput(target);
+  const live = { ...input.veiculoRows[0]!, ve_apagado: "N" };
+  target.seedMap("veiculos", "3", "WorkOrder", "wo-de-carga-anterior");
+
+  const result = await applyLegacyM09Foundation({
+    ...input,
+    veiculoRows: [
+      live,
+      { ...live, ve_id: 2, ve_apagado: " s " },
+      { ...live, ve_id: 3, ve_apagado: "S" },
+      { ...live, ve_id: 4 },
+    ],
+  });
+
+  assert.equal(result.veiculoFields, 1);
+  assert.deepEqual(target.veiculoFieldsApplied, ["wo-veiculo-1"]);
+  assert.deepEqual([...target.issues.values()].map(({ sourceTable, sourceKeyRef, issueCode }) => ({ sourceTable, sourceKeyRef, issueCode })), [
+    { sourceTable: "veiculos", sourceKeyRef: legacyIssueKeyRef(input.sourceSystem, "veiculos", "4"), issueCode: "ORPHAN_PARENT" },
+  ]);
+});
+
 test("E9 reboque sem de-para cria exatamente a espera específica e não projeta", async () => {
   const target = new MemoryTarget();
   const input = baseInput(target);
@@ -477,6 +505,23 @@ test("E13 pátio resolvido mas INATIVO manda a UOP à conferência; pátio ativo
   assert.equal(result2.units, 3);
 });
 
+test("M09 preserva o pátio ativo corrigido em UOP quando o legado ainda indica o anterior", async () => {
+  const target = new MemoryTarget();
+  const input = baseInput(target);
+  target.seedMap("uop", "5", "AuthorityUnit", "uop-existente");
+  target.units.set("uop-existente", { id: "uop-existente", name: "UOP Sintetica" });
+  target.unitYards.set("uop-existente", { id: "yard-atual", active: true });
+  target.yardActives.set("yard-atual", true);
+
+  await applyLegacyM09Foundation(input);
+  assert.deepEqual(target.unitYards.get("uop-existente"), { id: "yard-atual", active: true });
+
+  target.yardActives.set("yard-4", false);
+  const replay = await applyLegacyM09Foundation(input);
+  assert.equal(replay.units, 3);
+  assert.ok(![...target.issues.values()].some((issue) => issue.sourceTable === "uop"));
+});
+
 test("E14 credencial de unidade SEM pátio ativo fica em espera; com pátio ativo nasce (SUSPENDED)", async () => {
   // A autoridade resolve à delegacia pré-existente; só o vínculo de pátio da unidade muda.
   const target = new MemoryTarget();
@@ -533,6 +578,49 @@ test("pátio inativo retém aberta, arquiva encerrada e preserva OS mapeada", as
   assert.equal(await target.resolveMap("atendimento", "203", "WorkOrder"), "existing-203");
 });
 
+test("M09 encerra a pendência de pátio ao criar a OS na recarga", async () => {
+  const target = new MemoryTarget();
+  const input = baseInput(target);
+  input.autoridadeRows = [];
+  target.seedMap("autoridades", "8", "AuthorityCredential", "credential-8");
+  target.seedMap("autoridades", "8", "AuthorityUnit", "unit-delegacias-7");
+  const original = input.atendimentoRows[0]!;
+  const sourceKeyRef = legacyIssueKeyRef(input.sourceSystem, "atendimento", String(original.at_id));
+  const otherKeyRef = legacyIssueKeyRef(input.sourceSystem, "atendimento", "27");
+  target.unitYards.set("unit-delegacias-7", { id: "yard-4", active: false });
+  target.yardActives.set("yard-4", false);
+  await target.hold({ sourceTable: "atendimento", sourceKeyRef: otherKeyRef, issueCode: "ORPHAN_PARENT", severity: "blocking", reason: "Chamado sem pátio resolvido." });
+
+  const first = await applyLegacyM09Foundation(input);
+  assert.equal(first.callsHeldWithoutYard, 1);
+  assert.equal(await target.resolveMap("atendimento", String(original.at_id), "WorkOrder"), null);
+  assert.equal(target.resolvedCallYardHolds.size, 0);
+
+  target.unitYards.set("unit-delegacias-7", { id: "yard-4", active: true });
+  target.yardActives.set("yard-4", true);
+  const second = await applyLegacyM09Foundation(input);
+  assert.equal(second.removalCalls, 1);
+  assert.deepEqual([...target.resolvedCallYardHolds], [sourceKeyRef]);
+  assert.ok(target.archived.has(`atendimento|${original.at_id}`));
+  const workOrderId = await target.resolveMap("atendimento", String(original.at_id), "WorkOrder");
+  assert.ok(workOrderId);
+  await applyLegacyM09Foundation(input);
+  assert.equal(await target.resolveMap("atendimento", String(original.at_id), "WorkOrder"), workOrderId);
+  assert.equal(target.workOrders.size, 1);
+});
+
+test("M09 deixa chamado antigo sem autoridade no acervo e na espera", async () => {
+  const target = new MemoryTarget();
+  const input = baseInput(target);
+  const call = { ...input.atendimentoRows[0]!, at_autoridade: null };
+  const result = await applyLegacyM09Foundation({ ...input, atendimentoRows: [call] });
+
+  assert.equal(result.removalCalls, 0);
+  assert.equal(result.callsHeldWithoutYard, 1);
+  assert.equal(await target.resolveMap("atendimento", String(call.at_id), "WorkOrder"), null);
+  assert.ok(target.archived.has(`atendimento|${call.at_id}`));
+});
+
 test("chamado encerrado em pátio ativo permanece somente no acervo no replay", async () => {
   const target = new MemoryTarget();
   const input = baseInput(target);
@@ -565,3 +653,75 @@ test("esperas por autoridade, motorista, data e filial não contam como falta de
     assert.equal(result.callsHeldWithoutYard, 0, JSON.stringify(fields));
   }
 });
+
+for (const lockedYardActive of [true, false]) {
+  test(`J3-23/CA-27 Prisma · importação com pátio ${lockedYardActive ? "confirmado" : "recusado"} na gravação`, async () => {
+    const { PrismaLegacyImportRepository } = await import("../src/modules/legacy-import/legacy-import-prisma.repository.js");
+    const tenantId = randomUUID();
+    const unitId = randomUUID();
+    const yardId = randomUUID();
+    const credentialId = randomUUID();
+    let activeLink = false;
+    let credentialWrites = 0;
+    let issueWrites = 0;
+    const tx = {
+      $executeRaw: async () => 0,
+      $queryRaw: async (_sql: TemplateStringsArray, ...params: unknown[]) => {
+        assert.deepEqual(params, [tenantId, unitId]);
+        return lockedYardActive ? [{ id: yardId }] : [];
+      },
+      historicalRecord: {
+        findFirst: async () => null,
+        upsert: async () => ({ id: randomUUID() }),
+      },
+      legacyRecordMap: {
+        findFirst: async ({ where }: { where: { target_model: string } }) =>
+          where.target_model === "AuthorityUnit" ? { target_id: unitId } : null,
+        upsert: async () => ({}),
+      },
+      authorityUnit: {
+        findFirst: async ({ select }: { select: { id?: boolean } }) =>
+          select.id ? { id: unitId, name: "Unidade antiga" } : { default_yard: { id: yardId, active: true } },
+      },
+      authorityUnitYard: {
+        upsert: async ({ create }: { create: { tenant_id: string; unit_id: string; yard_id: string } }) => {
+          assert.deepEqual([create.tenant_id, create.unit_id, create.yard_id], [tenantId, unitId, yardId]);
+          activeLink = true;
+        },
+      },
+      authorityCredential: {
+        create: async ({ data }: { data: { authority_unit_id: string } }) => {
+          assert.equal(data.authority_unit_id, unitId);
+          assert.equal(activeLink, true, "o vínculo precisa estar ativo quando a credencial é gravada");
+          credentialWrites += 1;
+          return { id: credentialId };
+        },
+      },
+      legacyImportIssue: {
+        upsert: async ({ create }: { create: { issue_code: string } }) => {
+          assert.equal(create.issue_code, "ORPHAN_PARENT");
+          issueWrites += 1;
+        },
+      },
+    };
+    const client = {
+      $transaction: async (work: (executor: typeof tx) => Promise<unknown>) => work(tx),
+    } as unknown as import("@prisma/client").PrismaClient;
+    const result = await new PrismaLegacyImportRepository(client).projectM09Foundation(tenantId, {
+      sourceSystem: "legado-j3-23",
+      importBatchId: randomUUID(),
+      inventory: readInventory(),
+      autoridadeRows: [{
+        au_id: 8, au_descricao: "Agente sintético", au_uop: 5, au_apagado: "N",
+        au_empresa: null, au_registro: null, au_uf: null, au_delegacia: null, au_setor: null,
+        au_cidade: null, au_orgao: null, au_liberado: "N", au_lanca_foto: "N", au_cart_funcional: null, au_trv: null,
+      }],
+    });
+
+    assert.equal(result.archived, 1);
+    assert.equal(result.credentials, lockedYardActive ? 1 : 0);
+    assert.equal(credentialWrites, result.credentials);
+    assert.equal(issueWrites, lockedYardActive ? 0 : 1);
+    assert.equal(activeLink, lockedYardActive);
+  });
+}

@@ -8,12 +8,12 @@ import type { AuditEventView } from "./audit-events.types";
 // NUNCA a string técnica crua na UI (§3/§11.2); o CSV exportado preserva a action original.
 
 const DOT = {
-  green: "#22C55E",
-  blue: "#2563EB",
-  amber: "#F59E0B",
-  red: "#DC2626",
-  slate: "#64748B",
-  purple: "#7E22CE",
+  green: "var(--tela-ok-vivo)",
+  blue: "var(--tela-info)",
+  amber: "var(--tela-aviso-vivo)",
+  red: "var(--tela-perigo-marca)",
+  slate: "var(--tela-texto-3)",
+  purple: "var(--tela-roxo)",
 } as const;
 
 export type AuditActionMeta = { readonly label: string; readonly dot: string };
@@ -246,11 +246,11 @@ export function groupAuditEventsByDay(events: readonly AuditEventView[], now: Da
 // então o mesmo usuário mantém a mesma cor mesmo sem o nome (degradação declarada:
 // o backend não expõe nome/e-mail do ator no DTO de auditoria — P-AUD-ACTOR-NAME).
 const ACTOR_PALETTE: readonly (readonly [string, string])[] = [
-  ["#EFF6FF", "#2563EB"],
-  ["#F0FDF4", "#15803D"],
-  ["#FAF5FF", "#7E22CE"],
-  ["#FFFBEB", "#B45309"],
-  ["#F0F9FF", "#0369A1"],
+  ["var(--tela-info-fundo)", "var(--tela-info)"],
+  ["var(--tela-ok-fundo)", "var(--tela-ok)"],
+  ["var(--tela-roxo-fundo)", "var(--tela-roxo)"],
+  ["var(--tela-aviso-fundo)", "var(--tela-aviso)"],
+  ["var(--tela-ceu-fundo)", "var(--tela-ceu)"],
 ];
 
 export type AuditActorPresentation = {
@@ -262,7 +262,7 @@ export type AuditActorPresentation = {
 
 export function auditActorPresentation(actor: string): AuditActorPresentation {
   if (actor === "Sistema") {
-    return { name: "Sistema", isSystem: true, bg: "#F1F5F9", fg: "#475569" };
+    return { name: "Sistema", isSystem: true, bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-2)" };
   }
   let sum = 0;
   for (let index = 0; index < actor.length; index += 1) {

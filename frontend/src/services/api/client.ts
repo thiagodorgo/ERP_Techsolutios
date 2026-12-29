@@ -1,5 +1,5 @@
 import { isMockMode, readFrontendEnv } from "../../config/env";
-import { clearStoredAuthSession, getStoredToken, personalDataRestrictedEvent } from "../../modules/auth/auth.storage";
+import { clearStoredAuthSession, getPreviousRefreshOwner, getStoredAuthSession, personalDataRestrictedEvent } from "../../modules/auth/auth.storage";
 import { refreshSession } from "../../modules/auth/auth.service";
 import { screenOrganization } from "./screen-organization";
 import { currentPage, reportScreenRefusal } from "./screen-refusal";
@@ -27,6 +27,8 @@ export type ApiErrorReleaseConflict = { readonly currentVersion: string; readonl
 export type ApiErrorCatalogService = { readonly id: string; readonly name: string };
 export type ApiErrorMixedCharge = { readonly catalogServices: readonly ApiErrorCatalogService[] };
 
+export type ApiErrorAuctionRejection = { readonly processId: string; readonly reasons: readonly string[] };
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -43,6 +45,7 @@ export class ApiError extends Error {
     readonly mixedCharge?: ApiErrorMixedCharge,
     /** F19 — só no 422 "falta o serviço fiscal": se quem pediu pode configurar o pátio da cobrança (resposta do servidor). */
     readonly canManageSelectedYard?: boolean,
+    readonly auctionRejections?: readonly ApiErrorAuctionRejection[],
   ) {
     super(safeMessage);
     this.name = "ApiError";
@@ -82,7 +85,7 @@ function safeMessageFor(status: number, reason?: string, custodyLink?: ApiErrorC
  * code/reason (comportamento idêntico ao anterior). Consome o body só no caminho de erro (já vamos lançar).
  */
 async function buildApiError(response: Response, call: { readonly method: string; readonly path: string; readonly page: string; readonly suppressScreenRefusal?: boolean }, signal?: AbortSignal): Promise<ApiError> {
-  const { code, reason, field, details, sharedAccount, processes, custodyLink, releaseConflict, mixedCharge, canManageSelectedYard, dailyProfiles, otherDailyProfiles } = await readErrorEnvelope(response);
+  const { code, reason, field, details, sharedAccount, processes, custodyLink, releaseConflict, mixedCharge, canManageSelectedYard, dailyProfiles, otherDailyProfiles, auctionRejections } = await readErrorEnvelope(response);
   signal?.throwIfAborted();
   if (response.status === 403 && reason === SCREEN_REFUSED && !call.suppressScreenRefusal) {
     reportScreenRefusal(call);
@@ -90,7 +93,7 @@ async function buildApiError(response: Response, call: { readonly method: string
   if (response.status === 403 && code === "personal_data_restricted") {
     window.dispatchEvent(new Event(personalDataRestrictedEvent));
   }
-  return new ApiError(response.status, safeMessageFor(response.status, reason, custodyLink, dailyProfiles, otherDailyProfiles), code, reason, field, details, sharedAccount, processes, custodyLink, releaseConflict, mixedCharge, canManageSelectedYard);
+  return new ApiError(response.status, safeMessageFor(response.status, reason, custodyLink, dailyProfiles, otherDailyProfiles), code, reason, field, details, sharedAccount, processes, custodyLink, releaseConflict, mixedCharge, canManageSelectedYard, auctionRejections);
 }
 
 const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
@@ -210,6 +213,19 @@ function readCanManageSelectedYard(status: number, reason: unknown, data: unknow
   return (data as { canManageSelectedYard?: unknown } | null | undefined)?.canManageSelectedYard === true;
 }
 
+function readAuctionRejections(status: number, reason: unknown, items: unknown): readonly ApiErrorAuctionRejection[] | undefined {
+  const eligibilityRefusal = status === 422 && reason === "process_not_eligible";
+  const lotConflict = status === 409 && (reason === "process_already_lotted" || reason === "lot_already_closed_in_event");
+  if ((!eligibilityRefusal && !lotConflict) || !Array.isArray(items)) return undefined;
+  return items.flatMap((item: unknown) => {
+    if (!item || typeof item !== "object") return [];
+    const { process_id, reasons } = item as { process_id?: unknown; reasons?: unknown };
+    if (typeof process_id !== "string" || !UUID.test(process_id) || !Array.isArray(reasons)) return [];
+    const codes = reasons.filter((code): code is string => typeof code === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(code));
+    return codes.length === 0 ? [] : [{ processId: process_id, reasons: codes }];
+  });
+}
+
 async function readErrorEnvelope(response: Response): Promise<{
   code?: string;
   reason?: string;
@@ -223,6 +239,7 @@ async function readErrorEnvelope(response: Response): Promise<{
   canManageSelectedYard?: boolean;
   dailyProfiles?: readonly string[];
   otherDailyProfiles?: boolean;
+  auctionRejections?: readonly ApiErrorAuctionRejection[];
 }> {
   try {
     const body: unknown = await response.json();
@@ -247,6 +264,7 @@ async function readErrorEnvelope(response: Response): Promise<{
           otherDailyProfiles: response.status === 409 && reason === USED_AS_DAILY &&
             (details as { otherProfiles?: unknown } | null | undefined)?.otherProfiles === true,
           releaseConflict: readReleaseConflict(response.status, reason, details),
+          auctionRejections: readAuctionRejections(response.status, reason, (error as { items?: unknown }).items),
           mixedCharge: readMixedCharge(response.status, reason, (error as { catalog_services?: unknown }).catalog_services),
           canManageSelectedYard: readCanManageSelectedYard(response.status, reason, (body as { data?: unknown }).data),
         };
@@ -258,6 +276,8 @@ async function readErrorEnvelope(response: Response): Promise<{
   return {};
 }
 
+export type FinanceScreenPath = "/finance?aba=rec" | "/finance?aba=pag";
+
 export type ApiReadOptions = {
   /** Cancela a leitura em voo (atualização periódica que perdeu a vez ou troca de organização). */
   signal?: AbortSignal;
@@ -268,6 +288,7 @@ export type ApiReadOptions = {
 };
 
 type RequestOptions = ApiReadOptions & {
+  readonly screenPath?: FinanceScreenPath;
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
   token?: string;
@@ -281,16 +302,25 @@ type RequestOptions = ApiReadOptions & {
   onForbidden?: () => void;
   /** Hora do servidor na resposta aceita (cabeçalho `Date`); nulo quando ela não chega ao navegador. */
   onServerTime?: (serverNow: string | null) => void;
+  /** Objeto compartilhado pelos pedidos da mesma gravação. */
+  authScope?: object;
 };
+
+const authScopeOwners = new WeakMap<object, {
+  userId: string;
+  tenantId: string | undefined;
+  sessionId: string | undefined;
+  screenOrganization: string | null;
+}>();
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const method = options.method ?? "GET";
   const call = { method, path, page: currentPage(), suppressScreenRefusal: method === "GET" && options.suppressScreenRefusal };
-  const response = await fetchWithAuthRetry(path, options, (forceStoredToken) => ({
+  const response = await fetchWithAuthRetry(path, options, (token) => ({
     method: options.method ?? "GET",
     headers: {
       "Content-Type": "application/json",
-      ...buildAuthHeaders(options, forceStoredToken),
+      ...buildAuthHeaders(options, token),
     },
     body: options.body ? JSON.stringify(options.body) : undefined,
     signal: options.signal,
@@ -317,9 +347,9 @@ export async function apiData<T>(path: string, options: RequestOptions = {}): Pr
 
 export async function apiFormDataRequest<T>(path: string, options: Omit<RequestOptions, "body"> & { body: FormData }): Promise<T> {
   const call = { method: options.method ?? "POST", path, page: currentPage() };
-  const response = await fetchWithAuthRetry(path, options, (forceStoredToken) => ({
+  const response = await fetchWithAuthRetry(path, options, (token) => ({
     method: options.method ?? "POST",
-    headers: buildAuthHeaders(options, forceStoredToken),
+    headers: buildAuthHeaders(options, token),
     body: options.body,
   }));
 
@@ -330,9 +360,9 @@ export async function apiFormDataRequest<T>(path: string, options: Omit<RequestO
 
 export async function apiBlobRequest(path: string, options: RequestOptions & { signal?: AbortSignal } = {}): Promise<{ blob: Blob; fileName?: string; contentType?: string }> {
   const call = { method: options.method ?? "GET", path, page: currentPage() };
-  const response = await fetchWithAuthRetry(path, options, (forceStoredToken) => ({
+  const response = await fetchWithAuthRetry(path, options, (token) => ({
     method: options.method ?? "GET",
-    headers: buildAuthHeaders(options, forceStoredToken),
+    headers: buildAuthHeaders(options, token),
     signal: options.signal,
   }));
 
@@ -348,48 +378,104 @@ export async function apiBlobRequest(path: string, options: RequestOptions & { s
 async function fetchWithAuthRetry(
   path: string,
   options: RequestOptions,
-  buildInit: (forceStoredToken: boolean) => RequestInit,
+  buildInit: (token: string | undefined) => RequestInit,
 ): Promise<Response> {
-  // A organização é a do INÍCIO do pedido. A repetição depois do 401 leva a mesma: se a pessoa trocou nesse meio tempo, a
-  // sessão já é outra e o servidor recusa, em vez de gravar na nova o que foi pedido na tela da anterior.
-  const organization = isMockMode() ? null : (options.tenantId ?? screenOrganization());
-  const send = async (forceStoredToken: boolean) => {
-    const init = buildInit(forceStoredToken);
+  // A repetição só pode usar credenciais da pessoa e da organização que iniciaram o pedido.
+  const initialSession = typeof window === "undefined" ? null : getStoredAuthSession();
+  const initialScreenOrganization = screenOrganization();
+  const organization = isMockMode() ? null : (options.tenantId ?? initialScreenOrganization);
+  const owner = options.token === undefined || options.token === initialSession?.accessToken
+    ? initialSession
+    : getPreviousRefreshOwner(options.token);
+  const scope = options.authScope;
+  let scopedOwner = scope && authScopeOwners.get(scope);
+  const matchesOwner = (session: ReturnType<typeof getStoredAuthSession>) => {
+    if (!session) return false;
+    if (scopedOwner) {
+      return session.user.id === scopedOwner.userId &&
+        session.tenant?.id === scopedOwner.tenantId &&
+        (scopedOwner.sessionId === undefined || session.sessionId === scopedOwner.sessionId) &&
+        screenOrganization() === scopedOwner.screenOrganization;
+    }
+    return Boolean(owner?.user?.id &&
+      session.user?.id === owner.user.id &&
+      session.tenant?.id === owner.tenant?.id &&
+      screenOrganization() === initialScreenOrganization);
+  };
+  const sessionChanged = () => new ApiError(
+    409,
+    "A sessão mudou. Nada foi gravado. Saia do sistema e entre de novo.",
+    "ORGANIZATION_CHANGED",
+    OTHER_ORGANIZATION,
+  );
+  if (scopedOwner && !matchesOwner(initialSession)) throw sessionChanged();
+  if (scope && !scopedOwner && initialSession && matchesOwner(initialSession)) {
+    scopedOwner = {
+      userId: initialSession.user.id,
+      tenantId: initialSession.tenant?.id,
+      sessionId: initialSession.sessionId,
+      screenOrganization: initialScreenOrganization,
+    };
+    authScopeOwners.set(scope, scopedOwner);
+  }
+
+  const send = async (token: string | undefined) => {
+    const init = buildInit(token);
     if (organization) init.headers = { ...(init.headers as Record<string, string>), "X-Screen-Organization": organization };
     const response = await fetch(`${apiBaseUrl()}${path}`, init);
     if (response.status === 403) options.onForbidden?.();
     return response;
   };
-  const response = await send(false);
+  const sentToken = matchesOwner(initialSession)
+    ? initialSession?.accessToken
+    : options.token ?? initialSession?.accessToken;
+  const response = await send(sentToken);
   options.signal?.throwIfAborted();
 
-  if (response.status !== 401 || options.retryOnUnauthorized === false || !shouldAttemptRefresh(path, options)) {
+  if (response.status !== 401 || options.retryOnUnauthorized === false) return response;
+  const { reason } = await readErrorEnvelope(response.clone());
+  options.signal?.throwIfAborted();
+  if (reason === "session_inactive" || reason === "session_expired" || reason === "role_required") return response;
+
+  if (!shouldAttemptRefresh(path, options)) {
     handleUnauthorized(response, path);
     return response;
   }
 
-  try {
-    await refreshSession();
-  } catch {
-    options.signal?.throwIfAborted();
-    // A renovação decide se deve limpar a sessão que iniciou o pedido.
-    return response;
+  if (!scopedOwner && !owner?.user?.id) return response;
+  const currentSession = getStoredAuthSession();
+  if (!currentSession || !matchesOwner(currentSession)) throw sessionChanged();
+
+  // Se outro pedido já renovou a sessão desta pessoa, aproveita a credencial atual.
+  if (currentSession.accessToken === sentToken) {
+    try {
+      await refreshSession();
+    } catch {
+      options.signal?.throwIfAborted();
+      // A renovação pode limpar a sessão original ao falhar ou preservar uma que entrou no meio.
+      const storedSession = getStoredAuthSession();
+      if (storedSession && !matchesOwner(storedSession)) throw sessionChanged();
+      if (!scopedOwner || !storedSession || storedSession.accessToken === sentToken) return response;
+    }
   }
 
   options.signal?.throwIfAborted();
-  const retryResponse = await send(true);
+  const renewedSession = getStoredAuthSession();
+  if (!renewedSession || !matchesOwner(renewedSession)) throw sessionChanged();
+  const retryResponse = await send(renewedSession.accessToken);
   options.signal?.throwIfAborted();
   handleUnauthorized(retryResponse, path);
 
   return retryResponse;
 }
 
-function buildAuthHeaders(options: RequestOptions, forceStoredToken = false): Record<string, string> {
+function buildAuthHeaders(options: RequestOptions, token: string | undefined): Record<string, string> {
   const headers: Record<string, string> = {};
-  const token = forceStoredToken ? getStoredToken() : options.token ?? getStoredToken();
 
   if (token) headers.Authorization = `Bearer ${token}`;
-  if (typeof window !== "undefined" && window.location?.pathname) {
+  if (options.screenPath) {
+    headers["X-Screen-Path"] = options.screenPath;
+  } else if (typeof window !== "undefined" && window.location?.pathname !== "/finance" && window.location?.pathname) {
     headers["X-Screen-Path"] = window.location.pathname;
   }
 

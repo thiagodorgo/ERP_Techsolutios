@@ -65,9 +65,11 @@ function scope(yardIds: readonly string[], organizationWide = false): EffectiveU
   return { organizationWide, branchIds: new Set(), yardIds: new Set(yardIds), teamIds: new Set(), authorityIds: new Set() };
 }
 
-function world() {
+function world(accountYards: Record<string, string[]> = { [ACCOUNT]: [YARD_1], [INACTIVE]: [YARD_1] }) {
   const titles = new InMemoryFinancialTitleRepository();
-  const entries = new InMemoryFinancialEntryRepository();
+  const entries = new InMemoryFinancialEntryRepository((tenantId, accountId, yardId) =>
+    tenantId === TENANT && (accountYards[accountId] ?? []).includes(yardId),
+  );
   const cheques = new InMemoryChequeRepository();
   const periods = new InMemoryFinancialPeriodCloseRepository();
   const uow = createMemoryFinancialUnitOfWork({
@@ -534,7 +536,7 @@ describe("B-J4 baixa agrupada", () => {
 
 describe("B-J4 pátio na baixa, no avulso, no extrato e no cheque", () => {
   function entryWorld(who: EffectiveUserAccessScope, accountYards: Record<string, string[]> = { [ACCOUNT]: [YARD_1, YARD_2] }, uow?: FinancialUnitOfWork) {
-    const w = world();
+    const w = world(accountYards);
     const access: FinancialYardAccess = {
       resolveScope: async () => who,
       assertUsable: async (_actor, yardId) => {

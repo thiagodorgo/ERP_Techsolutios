@@ -308,7 +308,7 @@ void main() {
         try {
           final app = open(reopened);
           final store = app.read(authorityRemovalStoreProvider);
-          expect(await _userVersion(reopened), 24);
+          expect(await _userVersion(reopened), 25);
           expect(await store.loadQueue(), actions);
           final queue = app.read(authorityRemovalQueueProvider);
           expect(await queue.actionsOf('a'), [actions[0]]);
@@ -418,7 +418,7 @@ void main() {
       // checklist_runs.kind (ALTER do schema 8) presente.
       expect(await _columns(db, 'checklist_runs'), contains('kind'));
 
-      expect(await _userVersion(db), 24);
+      expect(await _userVersion(db), 25);
     },
   );
 
@@ -466,7 +466,7 @@ void main() {
         ]),
       );
       expect(await _columns(db, 'checklist_runs'), contains('kind'));
-      expect(await _userVersion(db), 24);
+      expect(await _userVersion(db), 25);
     },
   );
 
@@ -503,7 +503,7 @@ void main() {
         final orders = await DriftWorkOrderLocalStore(db).loadWorkOrders();
         expect(orders.single.checkinMode, CheckinMode.unknown);
         expect(orders.single.checkinPlateTail, isNull);
-        expect(await _userVersion(db), 24);
+        expect(await _userVersion(db), 25);
       },
     );
 
@@ -532,7 +532,7 @@ void main() {
           await _columns(db, 'work_orders'),
           containsAll(<String>['checkin_mode', 'checkin_plate_tail']),
         );
-        expect(await _userVersion(db), 24);
+        expect(await _userVersion(db), 25);
       },
     );
 

@@ -26,6 +26,7 @@ const connectionString = process.env.DATABASE_URL?.trim();
 const APP = buildApplicationName("b-j4-lote");
 const FULL = [
   "financial_entries:read",
+  "screen:finance.statement",
   "financial_entries:create",
   "financial_entries:update",
   "financial_entries:reverse",
@@ -92,6 +93,7 @@ if (!connectionString) {
         await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
         await tx.$executeRawUnsafe("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = ANY($1::uuid[]))", tenants);
         for (const { name } of tables) await tx.$executeRawUnsafe(`DELETE FROM "${name}" WHERE tenant_id = ANY($1::uuid[])`, tenants);
+        await tx.$executeRawUnsafe("DELETE FROM branches WHERE tenant_id = ANY($1::uuid[])", tenants);
         await tx.$executeRawUnsafe("DELETE FROM tenants WHERE id = ANY($1::uuid[])", tenants);
       },
       { timeout: 60_000 },
@@ -140,7 +142,8 @@ if (!connectionString) {
       }
       return { tenantId, userId };
     };
-    const yard = async () => (await admin.yard.create({ data: { tenant_id: tenantId, name: `P ${randomUUID().slice(0, 6)}`, address: "x" } })).id;
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantId);
+    const yard = async () => (await admin.yard.create({ data: { tenant_id: tenantId, branch_id: branchId, name: `P ${randomUUID().slice(0, 6)}`, address: "x" } })).id;
     const account = async (yards: string[], extra: Record<string, unknown> = {}) => {
       const { id } = await admin.financialAccount.create({
         data: { tenant_id: tenantId, name: `C ${randomUUID()}`, kind: "cash", currency: "BRL", opening_balance: 0, is_active: true, ...extra },

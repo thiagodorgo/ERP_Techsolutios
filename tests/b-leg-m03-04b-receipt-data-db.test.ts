@@ -22,6 +22,7 @@ import express from "express";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { JPEG_BYTES, PNG_BYTES, uploadFile } from "./helpers/upload-fixtures.js";
 import { abrirCaixa } from "./helpers/financeiro-montagem.js";
+import { assertYardFixturePhase, historicalYardFixture, runHistoricalYardFixture } from "./helpers/yard-branch-f10-drill.js";
 
 const connectionString = process.env.DATABASE_URL;
 const PERMISSIONS = [
@@ -132,7 +133,9 @@ if (!connectionString) {
       tenantId,
       branch,
     );
-    const yardNoBranch = await one(`INSERT INTO yards (tenant_id, name, address) VALUES ($1::uuid, 'Pátio Avulso', 'Rua 3') RETURNING id`, tenantId);
+    const yardNoBranch = tag === "semfilial" && historicalYardFixture
+      ? await one(`INSERT INTO yards (tenant_id, name, address) VALUES ($1::uuid, 'Pátio Avulso', 'Rua 3') RETURNING id`, tenantId)
+      : null;
     const user = (name: string) =>
       one(`INSERT INTO users (tenant_id, name, email, status) VALUES ($1::uuid, $2, $3, 'active') RETURNING id`, tenantId, name, `${slug}-${name}@example.invalid`);
     const ao = await user("ao");
@@ -514,8 +517,14 @@ if (!connectionString) {
 
   // "Processo sem pátio" saiu deste caso ao integrar a main: com B-GRV-PATIO-INTEGRACOES (#948) a baixa manual sem pátio
   // responde 400 invalid_account_reference (não há conta cadastrada). Pergunta ao dono registrada (P-M0304-SEM-PATIO).
-  test("EM-F2B-SEM-FILIAL pátio sem filial quita; o recibo sai sem timbre", async () => {
+  test("EM-F2B-SEM-FILIAL pátio sem filial quita; o recibo sai sem timbre", async (t) => {
+    if (!historicalYardFixture) {
+      t.diagnostic(await runHistoricalYardFixture(connectionString, import.meta.url));
+      return;
+    }
+    await assertYardFixturePhase(admin);
     const w = await seedWorld("semfilial");
+    assert.ok(w.yardNoBranch, "a fixture histórica cria pátio sem filial");
     for (const [label, yardId] of [["pátio sem filial", w.yardNoBranch]] as const) {
       const processId = await w.process(yardId);
       const settlementId = await settleOnce(w, processId);

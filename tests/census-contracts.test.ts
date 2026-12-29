@@ -197,6 +197,31 @@ test("T13: add e remove em eventos distintos formam transição cronológica fec
     /alterações incompatíveis/,
   );
 });
+test("T13: chave baixada só volta com reabre apontando o evento da última baixa", () => {
+  const key = "L1\tsrc/modules/example.ts\t-.example\ttx.example\texample.findFirst\texamples\tPARAMETRO(tx)\t×1";
+  const add = { kind: "add", key, reason: "a chave entrou no inventário" };
+  const remove = { kind: "remove", key, reason: "a chave saiu do inventário" };
+  const entrada = t13Event("evento-add", [add]);
+  const baixa = t13Event("evento-remove", [remove]);
+  const montar = (...events: unknown[]) => {
+    const fixture = createT13LifecycleFixture(events);
+    return buildT13Contract(fixture.baseFile, fixture.historyFile, fixture.changesDirectory);
+  };
+  const volta = (reabre: string) => t13Event("evento-volta", [{ ...add, reabre }]);
+
+  assert.deepEqual(montar(entrada, baixa, volta("evento-remove")), [key]);
+
+  assert.throws(() => montar(entrada, baixa, t13Event("evento-volta", [add])), /alterações incompatíveis/, "sem o campo");
+  assert.throws(() => montar(entrada, baixa, volta("evento-add")), /alterações incompatíveis/, "id de outro evento");
+  assert.throws(() => montar(entrada, volta("evento-add")), /alterações incompatíveis/, "chave ainda presente");
+  assert.throws(() => montar(volta("evento-remove")), /reabre sem baixa anterior/, "nada a reabrir");
+
+  // Duas baixas: vale a última, não a primeira.
+  const segundaBaixa = t13Event("evento-remove-2", [remove]);
+  const terceira = (reabre: string) => t13Event("evento-volta-2", [{ ...add, reabre }]);
+  assert.deepEqual(montar(entrada, baixa, volta("evento-remove"), segundaBaixa, terceira("evento-remove-2")), [key]);
+  assert.throws(() => montar(entrada, baixa, volta("evento-remove"), segundaBaixa, terceira("evento-remove")), /alterações incompatíveis/);
+});
 
 test("censo RLS: tabela protegida sem FORCE é nominalmente identificada", () => {
   const models: TenantModel[] = [{ model: "Protected", table: "protected", tenantRequired: true }];

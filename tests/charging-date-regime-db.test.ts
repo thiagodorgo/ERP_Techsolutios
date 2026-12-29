@@ -107,8 +107,9 @@ if (!connectionString) {
 
   // Abre o processo pelo caminho de produção e o põe em custódia com entrada em t0 (molde do B-O6R-12).
   async function abrir(c: Cenario, t0?: Date): Promise<string> {
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, c.tenantId);
     const yard = await admin.yard.create({
-      data: { tenant_id: c.tenantId, name: `Pátio ${randomUUID().slice(0, 8)}`, address: "Rua Sintética, 1" },
+      data: { tenant_id: c.tenantId, branch_id: branchId, name: `Pátio ${randomUUID().slice(0, 8)}`, address: "Rua Sintética, 1" },
     });
     const processo = await impound.create(c.actor as never, withSeededVehicleType(c.actor, {
       profile_id: c.profileId,
@@ -227,6 +228,7 @@ if (!connectionString) {
         await tx.$executeRawUnsafe(`DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = $1::uuid)`, tenantId);
         await tx.$executeRawUnsafe(`DELETE FROM roles WHERE tenant_id = $1::uuid`, tenantId);
         await tx.$executeRawUnsafe(`DELETE FROM users WHERE tenant_id = $1::uuid`, tenantId);
+        await tx.$executeRawUnsafe(`DELETE FROM branches WHERE tenant_id = $1::uuid`, tenantId);
         await tx.$executeRawUnsafe(`DELETE FROM tenants WHERE id = $1::uuid`, tenantId);
       });
     }

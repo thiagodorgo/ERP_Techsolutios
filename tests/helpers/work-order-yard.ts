@@ -48,7 +48,7 @@ export async function gravarAlcance(client: PrismaClient, tenantId: string, user
 }
 
 /** Pessoa com sessão real, o papel da organização com as permissões do catálogo e o alcance gravado. */
-export async function novaPessoa(h: SessaoRealHarness, tenantId: string, papel: string, alcance: Alcance): Promise<Pessoa> {
+export async function novaPessoa(h: SessaoRealHarness, tenantId: string, papel: string, alcance: Alcance): Promise<Pessoa & { entrarNovamente: () => Promise<Pessoa> }> {
   const { ensurePermission } = await import("./db-permissions.js");
   const { entrar, novoUsuario, portador } = await import("./users-seg-desativado-sessao.js");
   if (!(await h.admin.role.findFirst({ where: { tenant_id: tenantId, key: papel } }))) {
@@ -61,6 +61,9 @@ export async function novaPessoa(h: SessaoRealHarness, tenantId: string, papel: 
   }
   const novo = await novoUsuario(h, tenantId, `os-patio-${randomUUID().slice(0, 8)}`, papel);
   await gravarAlcance(h.admin, tenantId, novo.userId, alcance);
-  const sessao = await entrar(h, { tenantId, email: novo.email, password: novo.password });
-  return { userId: novo.userId, headers: portador(sessao.accessToken) };
+  const entrarNovamente = async (): Promise<Pessoa> => {
+    const sessao = await entrar(h, { tenantId, email: novo.email, password: novo.password });
+    return { userId: novo.userId, headers: portador(sessao.accessToken) };
+  };
+  return { ...await entrarNovamente(), entrarNovamente };
 }

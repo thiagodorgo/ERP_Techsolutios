@@ -4,6 +4,7 @@ import test from "node:test";
 
 import type { Prisma } from "@prisma/client";
 import type { AuthenticatedActor } from "../src/modules/core-saas/types/core-saas.types.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 
@@ -108,7 +109,7 @@ test("T-ADB05 (PostgreSQL) — venda efetiva e soma Decimal no recorte completo"
       data: { ...tenant, name: "Consulta", email: `${randomUUID()}@example.invalid`, status: "active" },
     });
     const yard = await tx.yard.create({
-      data: { ...tenant, name: "Pátio A", address: "Rua A", timezone: "America/Sao_Paulo" },
+      data: { ...tenant, branch_id: await insertFilialSql(tx, tenantId), name: "Pátio A", address: "Rua A", timezone: "America/Sao_Paulo" },
     });
     const [{ id: profileId }] = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO jurisdiction_profiles (tenant_id, name, scope, daily_model, daily_cap, required_photo_sets)

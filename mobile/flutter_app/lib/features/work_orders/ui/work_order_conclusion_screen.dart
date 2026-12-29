@@ -56,6 +56,15 @@ class _TowSendReading {
   const _TowSendReading(this.status, this.action);
   final TowSend? status;
   final SyncAction? action;
+
+  bool hasRevision(TowIntakeDraft? draft) {
+    final payload = action?.payload;
+    if (status != TowSend.enviada || draft == null || payload == null) {
+      return false;
+    }
+    final sent = TowIntakeDraft.fromPayload(payload);
+    return sent != null && !draft.hasSameFieldsAs(sent);
+  }
 }
 
 /// A fila ainda vai mandar este conteúdo sozinha: esperando, enviando, ou uma
@@ -125,6 +134,18 @@ Future<TowSend?> readTowSend(
   String? userId,
 ) async => (await _readTowSend(queue, wo, userId)).status;
 
+Future<bool> hasRetainedTowIntakeRevision(
+  WorkOrderRepository repository,
+  SyncQueueRepository queue,
+  WorkOrder wo,
+  String? userId,
+) async {
+  final reading = await _readTowSend(queue, wo, userId);
+  if (reading.status != TowSend.enviada) return false;
+  final draft = await repository.loadTowIntakeDraft(wo.localId);
+  return reading.hasRevision(draft);
+}
+
 String? _towSendMessage(TowSend? status) => switch (status) {
   TowSend.descartada =>
     'A pré-entrada não foi enviada porque foi descartada. Confira os dados e envie novamente.',
@@ -183,21 +204,43 @@ class _WorkOrderConclusionScreenState
   StreamSubscription<void>? _towQueueSubscription;
   int _towReadGeneration = 0;
   String? _towError;
-  TowSend? _towSend;
+  _TowSendReading _towReading = const _TowSendReading(null, null);
+  TowSend? get _towSend => _towReading.status;
 
   String? get _towUserId =>
       ref.read(bootstrapSessionProvider).asData?.value.user.userId;
 
-  Future<void> _refreshTowSend(WorkOrder wo) async {
+  Future<TowSend?> _refreshTowSend(WorkOrder wo) async {
     final generation = ++_towReadGeneration;
-    final send = await readTowSend(
+    final repo = _repo;
+    final reading = await _readTowSend(
       ref.read(syncQueueRepositoryProvider),
       wo,
       _towUserId,
     );
-    if (mounted && generation == _towReadGeneration && send != _towSend) {
-      setState(() => _towSend = send);
+    if (!mounted || generation != _towReadGeneration) {
+      return TowSend.indisponivel;
     }
+    if (reading.status != _towSend) {
+      var draft = _towDraft;
+      String? readError;
+      if (reading.status == TowSend.enviada && repo != null) {
+        try {
+          draft = await repo.loadTowIntakeDraft(wo.localId) ?? draft;
+        } catch (_) {
+          readError = _kTowFalhaLer;
+        }
+      }
+      if (!mounted || generation != _towReadGeneration) {
+        return TowSend.indisponivel;
+      }
+      setState(() {
+        _towReading = reading;
+        _towDraft = draft;
+        if (readError != null) _towError = readError;
+      });
+    }
+    return reading.status;
   }
 
   @override
@@ -216,7 +259,7 @@ class _WorkOrderConclusionScreenState
       _loadedWorkOrderId = widget.workOrderId;
       _towDraft = null;
       _towCompleting = false;
-      _towSend = null;
+      _towReading = const _TowSendReading(null, null);
       _towError = null;
       _towReadGeneration++;
       unawaited(_towQueueSubscription?.cancel());
@@ -260,7 +303,7 @@ class _WorkOrderConclusionScreenState
       }
       final reading = await _readTowSend(queue, wo, userId);
       if (_isCurrentOrder(woRepo, workOrderId)) {
-        _towSend = reading.status;
+        _towReading = reading;
         if (_towError == null) {
           final payload = reading.action?.payload;
           _towDraft =
@@ -386,16 +429,11 @@ class _WorkOrderConclusionScreenState
       _towError = null;
     });
     try {
-      final current = await readTowSend(
-        ref.read(syncQueueRepositoryProvider),
-        data.wo,
-        _towUserId,
-      );
+      final current = await _refreshTowSend(data.wo);
       if (!_isCurrentOrder(repo, workOrderId)) return;
       if (current == TowSend.naFila ||
           current == TowSend.enviada ||
           current == TowSend.indisponivel) {
-        setState(() => _towSend = current);
         return;
       }
       await repo.completeTowWorkOrderWithIntake(workOrderId, draft);
@@ -486,7 +524,8 @@ class _WorkOrderConclusionScreenState
         ),
       );
     }
-    if (_towSend == TowSend.enviada) {
+    final retainedRevision = _towReading.hasRevision(draft);
+    if (_towSend == TowSend.enviada && !retainedRevision) {
       return ErpScaffold(
         title: 'Pré-entrada',
         body: ListView(
@@ -497,9 +536,12 @@ class _WorkOrderConclusionScreenState
               child: ListTile(
                 leading: const Icon(Icons.cloud_done_outlined),
                 title: const Text('Pré-entrada enviada'),
-                subtitle: Text('${data.wo.code} já chegou à organização.'),
+                subtitle: Text(
+                  '${data.wo.code} foi concluída após o aceite da organização.',
+                ),
               ),
             ),
+            if (_towError != null) Text(_towError!),
             const SizedBox(height: 16),
             FilledButton(
               style: FilledButton.styleFrom(
@@ -515,6 +557,7 @@ class _WorkOrderConclusionScreenState
     return ErpScaffold(
       title: 'Pré-entrada',
       body: TowIntakeForm(
+        key: retainedRevision ? const ValueKey('tow-intake-accepted') : null,
         workOrderCode: data.wo.code,
         draft: draft,
         onChanged: _saveTowDraft,
@@ -523,6 +566,9 @@ class _WorkOrderConclusionScreenState
         pendingSync: _towSend == TowSend.naFila,
         busy: _towCompleting || _towSend == TowSend.indisponivel,
         safeError: _towError ?? _towSendMessage(_towSend),
+        onReturnAfterAcceptance: retainedRevision
+            ? () => context.go('/work-orders/${widget.workOrderId}')
+            : null,
       ),
     );
   }

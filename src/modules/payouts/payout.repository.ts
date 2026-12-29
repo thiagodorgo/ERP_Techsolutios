@@ -1,13 +1,14 @@
 import { randomUUID } from "node:crypto";
 
 import { activatedRuleId, assertExpectedActiveRule } from "./payout-activation.js";
-import { carryProfileEntries } from "./payout-shares.js";
+import { carryProfileEntries, payoutRuleShares } from "./payout-shares.js";
 import { PayoutError } from "./payout.types.js";
 import type {
   PayoutRecipient,
   PayoutRule,
   PayoutRuleScope,
   PayoutScope,
+  PayoutRuleView,
   YardPayoutProfile,
   YardPayoutReceiptMode,
 } from "./payout.types.js";
@@ -91,6 +92,10 @@ export interface PayoutRepository {
   findRule(tenantId: string, ruleId: string): Promise<PayoutRule | undefined>;
   listDraftRulesMissingVigency(tenantId: string, yardId: string): Promise<PayoutRule[]>;
   getActiveRule(scope: PayoutScope): Promise<PayoutRule | undefined>;
+  /** Versões que valeram ou valem no pátio, da mais nova para a mais antiga. Rascunho arquivado nunca valeu e não entra. */
+  listRuleHistory(tenantId: string, yardId: string): Promise<PayoutRule[]>;
+  /** Completa regras já recortadas pelo serviço com as partes, o item e quem confirmou, na ordem recebida. */
+  describeRules(tenantId: string, rules: readonly PayoutRule[]): Promise<PayoutRuleView[]>;
   activateDraftRule(input: ActivatePayoutDraftRecord): Promise<PayoutRule | undefined>;
   // B-LEG-M05-05 F2 — perfil de repasse do pátio e regra pendurada nele.
   findActiveYardPayoutProfile(tenantId: string, yardId: string): Promise<YardPayoutProfile | null>;
@@ -219,6 +224,23 @@ export class InMemoryPayoutRepository implements PayoutRepository {
 
   async getActiveRule(scope: PayoutScope): Promise<PayoutRule | undefined> {
     return this.activeRuleOf(scope);
+  }
+
+  async listRuleHistory(tenantId: string, yardId: string): Promise<PayoutRule[]> {
+    return this.listRules(tenantId)
+      .filter((rule) => rule.yardId === yardId && rule.status !== "DRAFT" && rule.version > 0)
+      .sort((a, b) => (b.effectiveFrom?.getTime() ?? 0) - (a.effectiveFrom?.getTime() ?? 0) || b.version - a.version || a.id.localeCompare(b.id));
+  }
+
+  async describeRules(tenantId: string, rules: readonly PayoutRule[]): Promise<PayoutRuleView[]> {
+    const nameOf = (recipientId: string) => {
+      const recipient = this.recipients.get(recipientId);
+      return recipient?.tenantId === tenantId ? recipient.displayName : undefined;
+    };
+    return rules.map((rule) => {
+      const profile = rule.profileId ? this.profiles.get(rule.profileId) : undefined;
+      return { ...rule, shares: payoutRuleShares(rule, profile?.tenantId === tenantId ? profile.shares : [], nameOf) };
+    });
   }
 
   private activeRuleOf(scope: PayoutScope): PayoutRule | undefined {

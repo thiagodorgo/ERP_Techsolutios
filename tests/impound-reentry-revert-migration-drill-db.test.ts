@@ -111,7 +111,8 @@ test("T-N3A linha de reversão anterior à 05b sobrevive à migração com clien
     password_hash: "scrypt$1024$8$1$c2FsdA$aGFzaA",
   } });
   const profile = await db.jurisdictionProfile.create({ data: { tenant_id: tenant.id, name: "Perfil", scope: "PUBLIC_AGREEMENT" } });
-  const yard = await db.yard.create({ data: { tenant_id: tenant.id, name: "Pátio", address: "Endereço" } });
+  const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(db, tenant.id);
+  const yard = await db.yard.create({ data: { tenant_id: tenant.id, branch_id: branchId, name: "Pátio", address: "Endereço" } });
   const process = await db.impoundProcess.create({ data: {
     tenant_id: tenant.id, profile_id: profile.id, yard_id: yard.id, status: "RELEASE_IN_PROGRESS",
     origin_authority: "Autoridade", vehicle_plate: "OLD1234", vehicle_unidentified: false,

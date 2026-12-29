@@ -12,7 +12,7 @@ import {
   geocodeWorkOrderOrigin,
   type WorkOrderMapStartPoints,
 } from "../../map/mapStartPoints.service";
-import { createRouteProvider, type RoutePoint } from "../../map/routeProvider";
+import { BackendRouteProvider, computeStraightLineRoute, createRouteProvider, type RouteResult, type RoutePoint } from "../../map/routeProvider";
 import type { WorkOrderDetail, WorkOrdersApiContext } from "../../work-orders.types";
 
 // Ω3F-8b (J-MAPAS-5) — aba "Mapa" do Hub da OS. Marcadores + polyline RETA + distância HAVERSINE sobre a
@@ -23,9 +23,9 @@ import type { WorkOrderDetail, WorkOrdersApiContext } from "../../work-orders.ty
 // fallback) · dados desatualizados (carimbo de idade da posição do técnico). LGPD: nenhuma coordenada crua
 // exposta como texto feio, nenhuma chave.
 
-const card: CSSProperties = { background: "#fff", border: "1px solid #E2E8F0", borderRadius: 14 };
-const sectionTitle: CSSProperties = { fontSize: 15, fontWeight: 800, color: "#0F172A" };
-const sectionSub: CSSProperties = { fontSize: 12.5, color: "#64748B", marginTop: 3 };
+const card: CSSProperties = { background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 14 };
+const sectionTitle: CSSProperties = { fontSize: 15, fontWeight: 800, color: "var(--text-strong)" };
+const sectionSub: CSSProperties = { fontSize: 12.5, color: "var(--tela-texto-3)", marginTop: 3 };
 
 type LoadState =
   | { readonly status: "loading" }
@@ -42,7 +42,22 @@ type StartOption = {
   readonly point: RoutePoint | null;
 };
 
-export function MapTab({
+type MapTabProps = {
+  workOrder: WorkOrderDetail;
+  context: WorkOrdersApiContext;
+  permissions: readonly string[];
+  initialData?: WorkOrderMapStartPoints;
+};
+
+export function MapTab(props: MapTabProps) {
+  const { context, workOrder, permissions } = props;
+  if (!permissions.includes("work_orders:read")) {
+    return <div role="status">Você não tem permissão para consultar o mapa desta OS.</div>;
+  }
+  return <WorkOrderMap key={JSON.stringify([context.tenantId, context.branchId, workOrder.id])} {...props} />;
+}
+
+function WorkOrderMap({
   workOrder,
   context,
   permissions,
@@ -132,8 +147,29 @@ export function MapTab({
   const selected = startOptions.find((option) => option.key === selectedKey) ?? startOptions[0];
   const startPoint = selected && selected.kind !== "origin" ? selected.point : null;
 
-  const provider = useMemo(() => createRouteProvider(), []);
-  const route = provider.computeRoute(startPoint, originPoint, destinationPoint);
+  const provider = useMemo(() => createRouteProvider(context, workOrder.id), [context, workOrder.id]);
+  const straightLine = useMemo(
+    () => computeStraightLineRoute(startPoint, originPoint, destinationPoint),
+    [startPoint, originPoint, destinationPoint],
+  );
+  const routeRequest = useMemo(() => {
+    // The server resolves the assigned technician from the OS. A manually selected
+    // departure uses the existing local calculation for that selection.
+    if (!(provider instanceof BackendRouteProvider) || selected?.kind !== "real" || !originPoint) return null;
+    return { provider, startPoint, originPoint, destinationPoint };
+  }, [provider, selected?.kind, startPoint, originPoint, destinationPoint]);
+  const [resolved, setResolved] = useState<{ request: NonNullable<typeof routeRequest>; route: RouteResult }>();
+  useEffect(() => {
+    if (!routeRequest) return;
+    const controller = new AbortController();
+    const { provider, startPoint, originPoint, destinationPoint } = routeRequest;
+    void provider.computeRoute(startPoint, originPoint, destinationPoint, controller.signal).then((route) => {
+      if (!controller.signal.aborted) setResolved({ request: routeRequest, route });
+    });
+    return () => controller.abort();
+  }, [routeRequest]);
+  const route = resolved && resolved.request === routeRequest ? resolved.route : straightLine;
+  const routeLoading = routeRequest !== null && resolved?.request !== routeRequest;
 
   const markers = useMemo<MapRouteMarker[]>(() => {
     const list: MapRouteMarker[] = [];
@@ -171,15 +207,15 @@ export function MapTab({
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       <div style={{ ...card, padding: 20 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
-          <Route size={18} aria-hidden style={{ color: "#2563EB" }} />
+          <Route size={18} aria-hidden style={{ color: "var(--tela-info)" }} />
           <div style={sectionTitle}>Mapa da ordem de serviço</div>
         </div>
         <div style={sectionSub}>Partida, origem e destino com a distância estimada do trajeto.</div>
 
         {state.status === "loading" ? (
-          <div style={{ marginTop: 16, fontSize: 13, color: "#94A3B8" }}>Carregando mapa da OS…</div>
+          <div style={{ marginTop: 16, fontSize: 13, color: "var(--tela-texto-4)" }}>Carregando mapa da OS…</div>
         ) : state.status === "error" ? (
-          <div style={{ marginTop: 16, padding: "10px 13px", background: "#FEF2F2", border: "1px solid #FECACA", borderRadius: 9, fontSize: 12.5, color: "#B91C1C" }}>
+          <div style={{ marginTop: 16, padding: "10px 13px", background: "var(--tela-perigo-fundo)", border: "1px solid var(--tela-perigo-borda)", borderRadius: 9, fontSize: 12.5, color: "var(--tela-perigo)" }}>
             Não foi possível carregar os pontos do mapa desta OS.
           </div>
         ) : !originPoint && !destinationPoint ? (
@@ -189,11 +225,11 @@ export function MapTab({
             {/* Seletor de partida (real / base / POI) */}
             {startOptions.length > 1 ? (
               <label style={{ display: "flex", flexDirection: "column", gap: 6, maxWidth: 360 }}>
-                <span style={{ fontSize: 12, fontWeight: 700, color: "#334155" }}>Partida</span>
+                <span style={{ fontSize: 12, fontWeight: 700, color: "var(--tela-texto)" }}>Partida</span>
                 <select
                   value={selected?.key ?? "origin"}
                   onChange={(event) => setSelectedKey(event.target.value)}
-                  style={{ padding: "8px 10px", borderRadius: 9, border: "1px solid #CBD5E1", fontSize: 13, fontFamily: "inherit", color: "#0F172A", background: "#fff" }}
+                  style={{ padding: "8px 10px", borderRadius: 9, border: "1px solid var(--tela-fio-forte)", fontSize: 13, fontFamily: "inherit", color: "var(--text-strong)", background: "var(--surface-panel)" }}
                 >
                   {startOptions.map((option) => (
                     <option key={option.key} value={option.key}>
@@ -209,7 +245,7 @@ export function MapTab({
 
             {/* Canvas MapLibre — com fallback estático quando a inicialização falha (tela não quebra) */}
             {canvasFailed ? (
-              <div style={{ padding: "14px 16px", background: "#F8FAFC", border: "1px dashed #CBD5E1", borderRadius: 12, fontSize: 12.5, color: "#64748B" }}>
+              <div style={{ padding: "14px 16px", background: "var(--surface-panel-muted)", border: "1px dashed var(--tela-fio-forte)", borderRadius: 12, fontSize: 12.5, color: "var(--tela-texto-3)" }}>
                 O mapa interativo não pôde ser carregado agora. Os pontos e a distância seguem abaixo.
               </div>
             ) : (
@@ -217,7 +253,14 @@ export function MapTab({
             )}
 
             {/* Distância estimada — rótulo HONESTO obrigatório */}
-            <DistanceCard km={route.km} legs={route.geometry.length} label={route.label} mode={route.mode} />
+            {routeLoading ? <div role="status">Calculando rota pela rua…</div> : null}
+            {route.status === "unavailable" ? <div role="status">Linha reta (rota indisponível).</div> : null}
+            {route.status === "disabled" ? <div role="status">Serviço de rotas desligado.</div> : null}
+            {route.status === "forbidden" ? <div role="status">Você não tem permissão para consultar a rota desta OS.</div> : null}
+            <DistanceCard route={route} />
+            {route.mode === "road" && route.toll ? (
+              <div>Pedágio estimado · {route.toll.amount.toLocaleString("pt-BR")} {route.toll.currency}</div>
+            ) : null}
 
             {/* Lista legível dos pontos (sem coordenada crua) */}
             <PointsList
@@ -238,10 +281,11 @@ export function MapTab({
 }
 
 // --- distância estimada (rótulo honesto + modo reta) ---
-function DistanceCard({ km, legs, label, mode }: { km: number; legs: number; label: string; mode: string }) {
-  if (legs < 2) {
+function DistanceCard({ route }: { route: RouteResult }) {
+  const { km, geometry, label, mode, durationSeconds } = route;
+  if (geometry.length < 2) {
     return (
-      <div style={{ padding: "12px 16px", background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: 12, fontSize: 12.5, color: "#64748B" }}>
+      <div style={{ padding: "12px 16px", background: "var(--surface-panel-muted)", border: "1px solid var(--tela-fio)", borderRadius: 12, fontSize: 12.5, color: "var(--tela-texto-3)" }}>
         Informe origem e destino para estimar a distância do trajeto.
       </div>
     );
@@ -249,15 +293,17 @@ function DistanceCard({ km, legs, label, mode }: { km: number; legs: number; lab
   return (
     <div
       data-route-mode={mode}
-      style={{ padding: "14px 16px", background: "#EFF6FF", border: "1px solid #BFDBFE", borderRadius: 12, display: "flex", alignItems: "center", gap: 12 }}
+      style={{ padding: "14px 16px", background: "var(--tela-info-fundo)", border: "1px solid var(--tela-info-borda)", borderRadius: 12, display: "flex", alignItems: "center", gap: 12 }}
     >
-      <Navigation size={20} aria-hidden style={{ color: "#2563EB" }} />
+      <Navigation size={20} aria-hidden style={{ color: "var(--tela-info)" }} />
       <div>
-        <div style={{ fontSize: 18, fontWeight: 800, color: "#1D4ED8" }}>≈ {formatKm(km)}</div>
-        <div style={{ fontSize: 12, color: "#3B82F6", fontWeight: 600 }}>{label}</div>
-        <div style={{ fontSize: 11.5, color: "#64748B", marginTop: 2 }}>
-          A rota por vias reais costuma ser maior que a linha reta.
-        </div>
+        <div style={{ fontSize: 18, fontWeight: 800, color: "var(--tela-info-forte)" }}>≈ {formatKm(km)}</div>
+        <div style={{ fontSize: 12, color: "var(--tela-info-medio)", fontWeight: 600 }}>{durationSeconds !== undefined ? `${Math.max(1, Math.round(durationSeconds / 60))} min — ` : ""}{label}</div>
+        {mode === "straight-line" ? (
+          <div style={{ fontSize: 11.5, color: "var(--tela-texto-3)", marginTop: 2 }}>
+            A rota por vias reais costuma ser maior que a linha reta.
+          </div>
+        ) : null}
       </div>
     </div>
   );
@@ -278,9 +324,9 @@ function TechnicianFreshness({ capturedAt }: { capturedAt: string }) {
 }
 
 function freshnessTone(level: StaleLevel): { bg: string; border: string; text: string; label: string } {
-  if (level === "live") return { bg: "#F0FDF4", border: "#BBF7D0", text: "#15803D", label: "ao vivo" };
-  if (level === "amber") return { bg: "#FFFBEB", border: "#FDE68A", text: "#B45309", label: "de alguns minutos atrás" };
-  return { bg: "#F1F5F9", border: "#CBD5E1", text: "#475569", label: "desatualizada" };
+  if (level === "live") return { bg: "var(--tela-ok-fundo)", border: "var(--tela-ok-borda)", text: "var(--tela-ok)", label: "ao vivo" };
+  if (level === "amber") return { bg: "var(--tela-aviso-fundo)", border: "var(--tela-aviso-borda)", text: "var(--tela-aviso)", label: "de alguns minutos atrás" };
+  return { bg: "var(--tela-neutro-fundo)", border: "var(--tela-fio-forte)", text: "var(--tela-texto-2)", label: "desatualizada" };
 }
 
 // --- lista dos pontos ---
@@ -305,18 +351,18 @@ function PointsList({
 }) {
   const woHasDestinationAddress = Boolean(destinationAddress) || Boolean(workOrder.destinationAddress);
   return (
-    <div style={{ border: "1px solid #F1F5F9", borderRadius: 12, overflow: "hidden" }}>
-      {startLabel ? <PointRow color="#2563EB" title="Partida" value={startLabel} /> : null}
-      <PointRow color="#16A34A" title="Origem" value={originAddress ?? workOrder.serviceAddress ?? "Local da OS"} />
+    <div style={{ border: "1px solid var(--tela-neutro-fundo)", borderRadius: 12, overflow: "hidden" }}>
+      {startLabel ? <PointRow color="var(--tela-info)" title="Partida" value={startLabel} /> : null}
+      <PointRow color="var(--tela-ok-medio)" title="Origem" value={originAddress ?? workOrder.serviceAddress ?? "Local da OS"} />
       {hasDestination ? (
-        <PointRow color="#DC2626" title="Destino" value={destinationAddress ?? "Destino da OS"} />
+        <PointRow color="var(--tela-perigo-marca)" title="Destino" value={destinationAddress ?? "Destino da OS"} />
       ) : woHasDestinationAddress ? (
-        <div style={{ padding: "12px 14px", borderTop: "1px solid #F1F5F9", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-          <span style={{ fontSize: 12.5, color: "#64748B" }}>Destino ainda sem coordenada no mapa.</span>
+        <div style={{ padding: "12px 14px", borderTop: "1px solid var(--tela-neutro-fundo)", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+          <span style={{ fontSize: 12.5, color: "var(--tela-texto-3)" }}>Destino ainda sem coordenada no mapa.</span>
           {canGeocode ? (
             <button
               onClick={() => onGeocode("destination")}
-              style={{ padding: "7px 12px", background: "#2563EB", border: "none", borderRadius: 8, fontSize: 12.5, fontWeight: 700, color: "#fff", cursor: "pointer", fontFamily: "inherit" }}
+              style={{ padding: "7px 12px", background: "var(--tela-acao)", border: "none", borderRadius: 8, fontSize: 12.5, fontWeight: 700, color: "var(--tela-sobre-cor)", cursor: "pointer", fontFamily: "inherit" }}
             >
               Geocodificar destino
             </button>
@@ -324,7 +370,7 @@ function PointsList({
         </div>
       ) : null}
       {geocodeNote ? (
-        <div style={{ padding: "10px 14px", borderTop: "1px solid #F1F5F9", fontSize: 12, color: "#B45309", background: "#FFFBEB", display: "flex", alignItems: "center", gap: 7 }}>
+        <div style={{ padding: "10px 14px", borderTop: "1px solid var(--tela-neutro-fundo)", fontSize: 12, color: "var(--tela-aviso)", background: "var(--tela-aviso-fundo)", display: "flex", alignItems: "center", gap: 7 }}>
           <TriangleAlert size={14} aria-hidden /> {geocodeNote}
         </div>
       ) : null}
@@ -334,11 +380,11 @@ function PointsList({
 
 function PointRow({ color, title, value }: { color: string; title: string; value: string }) {
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 14px", borderTop: title === "Partida" ? "none" : "1px solid #F1F5F9" }}>
+    <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 14px", borderTop: title === "Partida" ? "none" : "1px solid var(--tela-neutro-fundo)" }}>
       <span aria-hidden style={{ width: 10, height: 10, borderRadius: "50%", background: color, flexShrink: 0 }} />
       <div style={{ display: "flex", flexDirection: "column" }}>
-        <span style={{ fontSize: 11.5, fontWeight: 700, color: "#94A3B8", textTransform: "uppercase", letterSpacing: ".3px" }}>{title}</span>
-        <span style={{ fontSize: 13, color: "#0F172A", fontWeight: 600 }}>{value}</span>
+        <span style={{ fontSize: 11.5, fontWeight: 700, color: "var(--tela-texto-4)", textTransform: "uppercase", letterSpacing: ".3px" }}>{title}</span>
+        <span style={{ fontSize: 13, color: "var(--text-strong)", fontWeight: 600 }}>{value}</span>
       </div>
     </div>
   );
@@ -358,10 +404,10 @@ function EmptyState({
 }) {
   const hasOriginAddress = Boolean(workOrder.serviceAddress);
   return (
-    <div style={{ marginTop: 16, padding: "24px 20px", textAlign: "center", border: "1px dashed #E2E8F0", borderRadius: 12 }}>
-      <MapPin size={26} aria-hidden style={{ color: "#CBD5E1" }} />
-      <div style={{ fontSize: 13.5, fontWeight: 700, color: "#334155", marginTop: 8 }}>Esta OS ainda não tem coordenadas no mapa</div>
-      <div style={{ fontSize: 12.5, color: "#94A3B8", marginTop: 4 }}>
+    <div style={{ marginTop: 16, padding: "24px 20px", textAlign: "center", border: "1px dashed var(--tela-fio)", borderRadius: 12 }}>
+      <MapPin size={26} aria-hidden style={{ color: "var(--tela-fio-forte)" }} />
+      <div style={{ fontSize: 13.5, fontWeight: 700, color: "var(--tela-texto)", marginTop: 8 }}>Esta OS ainda não tem coordenadas no mapa</div>
+      <div style={{ fontSize: 12.5, color: "var(--tela-texto-4)", marginTop: 4 }}>
         {hasOriginAddress
           ? "Há endereço cadastrado — localize-o no mapa para ver a rota."
           : "Cadastre um endereço de origem para posicionar a OS no mapa."}
@@ -369,12 +415,12 @@ function EmptyState({
       {canGeocode && hasOriginAddress ? (
         <button
           onClick={() => onGeocode("origin")}
-          style={{ marginTop: 14, padding: "9px 16px", background: "#2563EB", border: "none", borderRadius: 10, fontSize: 13, fontWeight: 700, color: "#fff", cursor: "pointer", fontFamily: "inherit" }}
+          style={{ marginTop: 14, padding: "9px 16px", background: "var(--tela-acao)", border: "none", borderRadius: 10, fontSize: 13, fontWeight: 700, color: "var(--tela-sobre-cor)", cursor: "pointer", fontFamily: "inherit" }}
         >
           Geocodificar origem
         </button>
       ) : null}
-      {geocodeNote ? <div style={{ fontSize: 12, color: "#B45309", marginTop: 10 }}>{geocodeNote}</div> : null}
+      {geocodeNote ? <div style={{ fontSize: 12, color: "var(--tela-aviso)", marginTop: 10 }}>{geocodeNote}</div> : null}
     </div>
   );
 }

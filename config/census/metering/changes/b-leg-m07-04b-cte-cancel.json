@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m07-04b-cte-cancel",
+  "reason": "Registra as intenções de cancelamento de CT-e com isolamento por organização",
+  "decisionRef": "B-LEG-M07-04 04b",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "fiscal_cte_cancel_actions"
+    }
+  ]
+}

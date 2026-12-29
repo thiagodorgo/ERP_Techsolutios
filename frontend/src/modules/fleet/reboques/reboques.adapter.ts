@@ -5,6 +5,7 @@ import type {
   ReboqueItem,
   ReboquesData,
   ReboquesPagination,
+  TransportadorOption,
 } from "./reboques.types";
 
 // Adaptador REST → modelo. Mesmo padrão defensivo de suppliers.adapter: aceita a lista crua em
@@ -84,6 +85,7 @@ function adaptReboque(input: unknown): ReboqueItem | null {
     isActive: readBoolean(item, ["isActive", "is_active"]) ?? true,
     authorizedUntil: readOptionalNullableString(item, ["authorizedUntil", "authorized_until"]),
     authorizationStatus: readAuthorizationStatus(item),
+    transporterPartyId: readOptionalNullableString(item, ["transporterPartyId", "transporter_party_id"]),
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
   };
 }
@@ -154,6 +156,7 @@ const ERROR_TEXT_BY_REASON: Record<string, string> = {
   renewal_vehicle_inactive: "Reboque inativo não pode ser renovado. Reative o reboque antes.",
   renewal_stale: "A validade deste reboque mudou enquanto você renovava. Conferimos a data atual; tente de novo se ainda for preciso.",
   renewal_conflicting_fields: "Não é possível renovar e informar a data ao mesmo tempo.",
+  transporter_not_found: "Este transportador não está mais autorizado. Escolha outro.",
   invalid_date: "Data inválida. Informe um dia válido em Autorizado até.",
   duplicate_plate: "Já existe um reboque ativo com esta placa para este fornecedor.",
   inactive_plate_duplicate: "Já existe um reboque inativo com esta placa. Reative o reboque existente em vez de cadastrar outro.",
@@ -232,4 +235,14 @@ function readBoolean(input: Record<string, unknown>, keys: readonly string[]): b
     if (value === "false") return false;
   }
   return undefined;
+}
+
+export function adaptTransportadores(response: unknown): TransportadorOption[] {
+  const list = readArray(readRecord(response)?.data) ?? [];
+  return list.flatMap((input): TransportadorOption[] => {
+    const record = readRecord(input);
+    const id = readString(record, ["id"]);
+    if (!record || !id) return [];
+    return [{ id, name: readString(record, ["displayName", "display_name"]) ?? "Nome protegido", document: readString(record, ["document"]) ?? null }];
+  });
 }

@@ -24,6 +24,8 @@ export type ExitDocumentProcess = {
   readonly vehicleColor: string;
   /** Ano do veículo como texto ("" quando não há). */
   readonly vehicleYear: string;
+  /** Número do procedimento da ficha ("" quando não há). */
+  readonly authorityCaseNumber: string;
   readonly yardId: string | null;
 };
 

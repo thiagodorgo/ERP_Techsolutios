@@ -190,6 +190,32 @@ if (!connectionString) {
         assert.equal(otherTenantTracking, undefined, "pedido de outra organização é invisível");
       });
 
+      await t.test("T-J5-08 · a chegada ao pátio é lida da linha do tempo da OS", async () => {
+        const target = {
+          tenantId: seeded.tenantA,
+          credentialId: seeded.credentialA,
+          requestId: seeded.requestA,
+        };
+        assert.ok(ownTracking && typeof ownTracking === "object");
+        assert.equal(ownTracking.yardArrived, false);
+
+        await admin.workOrderEvent.create({
+          data: {
+            tenant_id: seeded.tenantA,
+            work_order_id: seeded.workOrderA,
+            event_type: "work_order_yard_arrival",
+            actor_user_id: seeded.operatorA,
+            message: "Chegada ao pátio registrada pelo técnico.",
+            metadata: { source: "mobile_sync" },
+          },
+        });
+
+        const afterArrival = await tracking.findOwnTracking(target);
+        assert.ok(afterArrival && typeof afterArrival === "object");
+        assert.equal(afterArrival.status, ownTracking.status);
+        assert.equal(afterArrival.yardArrived, true);
+      });
+
       const legacy = await withTenantRls(app, seeded.tenantA, (tx) =>
         new PrismaFieldDispatchRepository(tx).findById(seeded.tenantA, seeded.legacyDispatchA),
       );
@@ -236,9 +262,10 @@ async function seed(admin: Db, suffix: string) {
      VALUES ($1::uuid, $2::uuid, $3, $4, '2026-12-19T20:00:00Z') RETURNING id::text`,
     tenantB, towVehicleB, `instance-b-${suffix}`, `device-b-${suffix}`,
   );
+  const branchA = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantA);
   const yardA = await one(
-    "INSERT INTO yards (tenant_id, name, address, latitude, longitude) VALUES ($1::uuid, 'Pátio A', 'Rua A', -23.5, -46.6) RETURNING id::text",
-    tenantA,
+    "INSERT INTO yards (tenant_id, branch_id, name, address, latitude, longitude) VALUES ($1::uuid, $2::uuid, 'Pátio A', 'Rua A', -23.5, -46.6) RETURNING id::text",
+    tenantA, branchA,
   );
   const unitA = await one(
     "INSERT INTO authority_units (tenant_id, kind, name, default_yard_id) VALUES ($1::uuid, 'ORGAO', 'Unidade A', $2::uuid) RETURNING id::text",
@@ -278,7 +305,7 @@ async function seed(admin: Db, suffix: string) {
   );
   const request = (tenantId: string, credentialId: string, workOrderId: string, plate: string) => one(
     `INSERT INTO authority_removal_requests (tenant_id, credential_id, work_order_id, plate, authority_unit_id, status)
-     VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5::uuid, 'DISPATCHED') RETURNING id::text`,
+     VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5::uuid, 'DISPATCHED') RETURNING photo_target_ref::text AS id`,
     tenantId, credentialId, workOrderId, plate, tenantId === tenantA ? unitA : unitB,
   );
   const requestA = await request(tenantA, credentialA, workOrderA, `P${suffix.slice(0, 6)}`);

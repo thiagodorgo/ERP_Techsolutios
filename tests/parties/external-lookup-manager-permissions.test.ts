@@ -7,6 +7,7 @@ import test from "node:test";
 import express from "express";
 
 import { deriveBusinessDate } from "../../src/config/business-time.js";
+import { effectiveReachFromRows } from "../../src/modules/core-saas/access-scope/effective-reach.js";
 import { InMemoryExternalLookupRepository } from "../../src/modules/parties/external-lookup/external-lookup.repository.js";
 import { ExternalLookupService } from "../../src/modules/parties/external-lookup/external-lookup.service.js";
 import type { VehicleRegistryProvider } from "../../src/modules/parties/external-lookup/external-lookup.types.js";
@@ -22,9 +23,14 @@ async function harness() {
   const repository = new InMemoryExternalLookupRepository();
   const calls = { owner: 0, vehicle: 0 };
   const scopesByUser = new Map<string, Scope[]>();
+  const administrators = new Set<string>();
   const scopes = {
     listByUserForTenant: async (userId: string, _tenantId: string) =>
       scopesByUser.get(userId) ?? [{ scope_type: "ORGANIZATION" as const }],
+    readEffectiveReachForTenant: async (userId: string, tenantId: string) => {
+      const rows = await scopes.listByUserForTenant(userId, tenantId);
+      return effectiveReachFromRows(rows.map((row) => ({ ...row, id: randomUUID() })), administrators.has(userId));
+    },
   };
   const provider: VehicleRegistryProvider = {
     ready: true,
@@ -78,6 +84,7 @@ async function harness() {
     repository,
     calls,
     scopesByUser,
+    administrators,
     request,
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
@@ -102,6 +109,88 @@ test("T-13G-01 manager com teto e escopo consulta proprietário e veículo e lê
   }
 });
 
+test("T-06B-01 GET herda o alcance efetivo do dossiê e POST mantém o recorte da porta de consulta", async () => {
+  const http = await harness();
+  const tenantId = randomUUID();
+  const processId = randomUUID();
+  const managerId = randomUUID();
+  const adminId = randomUUID();
+  const processPath = `/impound-processes/${processId}`;
+
+  try {
+    http.repository.seedProcess({ tenantId, processId, yardId: randomUUID(), plate: "ABC1D23" });
+    http.administrators.add(adminId);
+    http.scopesByUser.set(adminId, []);
+    await http.repository.setDailyLimit(tenantId, managerId, 1, managerId);
+
+    const created = await http.request(`${processPath}/external-vehicle-lookup`, "manager", tenantId, managerId, "POST");
+    assert.equal(created.status, 201);
+    const { data: { id } } = await created.json() as { data: { id: string } };
+
+    const history = await http.request(`${processPath}/external-vehicle-lookups`, "tenant_admin", tenantId, adminId);
+    assert.equal(history.status, 200);
+    const { data: { items } } = await history.json() as { data: { items: { id: string; unitCost: string }[] } };
+    assert.deepEqual(items.map(({ id, unitCost }) => ({ id, unitCost })), [{ id, unitCost: "2.000000" }]);
+
+    const lookup = await http.request(`${processPath}/external-vehicle-lookup`, "tenant_admin", tenantId, adminId, "POST");
+    assert.equal(lookup.status, 403);
+    assert.equal((await lookup.json() as { error: { reason: string } }).error.reason, "scope_forbidden");
+    assert.deepEqual(http.calls, { owner: 0, vehicle: 1 });
+  } finally {
+    await http.close();
+  }
+});
+
+test("T-06B-01 histórico HTTP projeta custo por permissão e respeita organização e pátio", async () => {
+  const http = await harness();
+  const tenantId = randomUUID();
+  const yardId = randomUUID();
+  const processId = randomUUID();
+  const managerId = randomUUID();
+  const readerId = randomUUID();
+  const otherYardReaderId = randomUUID();
+  const otherTenantId = randomUUID();
+  const otherTenantReaderId = randomUUID();
+  const historyPath = `/impound-processes/${processId}/external-vehicle-lookups`;
+
+  try {
+    http.repository.seedProcess({ tenantId, processId, yardId, plate: "ABC1D23" });
+    http.scopesByUser.set(readerId, [{ scope_type: "YARD", yard_id: yardId }]);
+    http.scopesByUser.set(otherYardReaderId, [{ scope_type: "YARD", yard_id: randomUUID() }]);
+    await http.repository.setDailyLimit(tenantId, managerId, 1, managerId);
+
+    const post = await http.request(`/impound-processes/${processId}/external-vehicle-lookup`, "manager", tenantId, managerId, "POST");
+    assert.equal(post.status, 201);
+    const { data: { id, occurredAt } } = await post.json() as { data: { id: string; occurredAt: string } };
+
+    const manager = await http.request(historyPath, "manager", tenantId, managerId);
+    assert.equal(manager.status, 200);
+    const { data: managerHistory } = await manager.json() as { data: { items: Record<string, unknown>[] } };
+    assert.equal(managerHistory.items.length, 1);
+    assert.equal(managerHistory.items[0]!.id, id);
+    assert.equal(managerHistory.items[0]!.unitCost, "2.000000");
+    assert.equal(managerHistory.items[0]!.currency, "BRL");
+
+    const reader = await http.request(historyPath, "auditor", tenantId, readerId);
+    assert.equal(reader.status, 200);
+    assert.equal(reader.headers.get("cache-control"), "private, no-store");
+    assert.deepEqual(await reader.json(), {
+      data: { items: [{ id, occurredAt, observedAt: null, source: "synthetic" }], nextCursor: null },
+    });
+
+    const otherYard = await http.request(historyPath, "auditor", tenantId, otherYardReaderId);
+    assert.equal(otherYard.status, 403);
+    assert.equal((await otherYard.json() as { error: { reason: string } }).error.reason, "scope_forbidden");
+
+    const otherTenant = await http.request(historyPath, "auditor", otherTenantId, otherTenantReaderId);
+    assert.equal(otherTenant.status, 404);
+    assert.equal((await otherTenant.json() as { error: { reason: string } }).error.reason, "not_found");
+    assert.deepEqual(http.calls, { owner: 0, vehicle: 1 });
+  } finally {
+    await http.close();
+  }
+});
+
 test("T-13G-02 cada papel que já tinha a chave segue autorizado nas duas consultas", async () => {
   const http = await harness();
   try {
@@ -119,7 +208,7 @@ test("T-13G-02 cada papel que já tinha a chave segue autorizado nas duas consul
   }
 });
 
-test("T-13G-03 papéis sem a chave recebem 403 nas cinco rotas e o provedor fica em zero", async () => {
+test("T-13G-03 papéis sem a chave recebem 403 nas quatro rotas de consulta e o provedor fica em zero", async () => {
   const http = await harness();
   try {
     for (const role of ["finance", "inventory", "field_technician", "auditor", "support"]) {
@@ -132,7 +221,6 @@ test("T-13G-03 papéis sem a chave recebem 403 nas cinco rotas e o provedor fica
         [`/impound-processes/${processId}/external-owner-lookup`, "POST"],
         [`/impound-processes/${processId}/external-owner-lookups`, "GET"],
         [`/impound-processes/${processId}/external-vehicle-lookup`, "POST"],
-        [`/impound-processes/${processId}/external-vehicle-lookups`, "GET"],
       ] as const;
       for (const [path, method] of routes) {
         assert.equal((await http.request(path, role, tenantId, userId, method)).status, 403, `${role} ${method} ${path}`);

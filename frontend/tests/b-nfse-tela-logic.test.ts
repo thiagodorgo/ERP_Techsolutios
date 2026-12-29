@@ -38,9 +38,9 @@ test("[CA-03] ler exige fiscal_documents:read; emitir exige a ação E a tela", 
   assert.equal(canIssueNfse(set()), false);
 });
 
-test("[CA-03] a rota canônica é guardada por fiscal_documents:read e a antiga só redireciona", () => {
+test("[CA-03] a rota canônica exige a leitura e a chave da tela, e a antiga só redireciona", () => {
   const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
-  assert.match(app, /path="\/finance\/documentos-fiscais"[\s\S]{0,300}permissions=\{\["fiscal_documents:read"\]\}/);
+  assert.match(app, /path="\/finance\/documentos-fiscais"[\s\S]{0,300}<PermissionGuard permissions=\{\["fiscal_documents:read"\]\}>\s*<PermissionGuard permissions=\{\["screen:finance\.fiscalDocuments"\]\}>/);
   assert.match(app, /path="\/finance\/invoices"[\s\S]{0,120}<Navigate to="\/finance\/documentos-fiscais" replace \/>/);
 });
 
@@ -57,7 +57,7 @@ test("[CA-02] dinheiro só como string decimal canônica: número cru é contrat
 
 test("[CA-04] campo fora da allowlist não entra na tela", () => {
   const adapted = adaptFiscalDocument({ ...SERVER_DOC, tenantId: "org-x", providerPayload: "<xml/>", storageKey: "s3://x", token: "t" }) as Record<string, unknown>;
-  assert.deepEqual(Object.keys(adapted).sort(), ["chargeId", "currency", "documentType", "id", "isStuck", "issuedAt", "number", "processId", "recipientRole", "status", "totalAmount", "yardId"]);
+  assert.deepEqual(Object.keys(adapted).sort(), ["chargeId", "currency", "documentType", "id", "isStuck", "issuedAt", "number", "partyName", "plate", "processId", "recipientRole", "status", "totalAmount", "yardId"]);
   for (const forbidden of ["tenantId", "providerPayload", "storageKey", "token"]) assert.equal(forbidden in adapted, false, forbidden);
 });
 

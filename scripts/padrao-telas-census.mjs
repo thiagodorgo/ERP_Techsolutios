@@ -1,9 +1,16 @@
 // B-PADRAO-00 — censo do padrão de telas (gerador da lista congelada + funções da catraca).
-// Zero dependência (node:fs, node:path). Fonte canônica: Apêndice A (versão 2) do plano-B-PADRAO-00.
-import { readdirSync, readFileSync, statSync, writeFileSync, mkdirSync } from "node:fs";
+// B-PADRAO-TRAVA-b — as checagens estruturais usam a árvore do TypeScript do repositório.
+import { readdirSync, readFileSync, statSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
 
 const SRC = "frontend/src";
+const BIBLIOTECA = `${SRC}/components/`;
+export const EXTENSOES_CODIGO = [".tsx", ".ts", ".jsx", ".js"];
+const EXTENSOES_IGNORADAS = [".css", ".svg", ".png", ".json"];
+const eCodigo = (arquivo) => EXTENSOES_CODIGO.includes(path.posix.extname(arquivo));
+const COR_FUNCIONAL = /\b(?:rgba?|hsla?)\([^()]*\)/gi;
 const ARQUIVOS_TOKEN = new Set(["frontend/src/styles/tokens/tokens.css", "frontend/src/styles/marca.css"]);
 export const HEX_RE = /#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b/g;
 
@@ -16,13 +23,21 @@ export function normalizarHex(valor) {
   return minusculo;
 }
 
+function contarValores(valores) {
+  const contagem = {};
+  for (const valor of valores) contagem[valor] = (contagem[valor] ?? 0) + 1;
+  return contagem;
+}
+
 export function valoresHex(texto) {
-  const valores = {};
-  for (const bruto of texto.match(HEX_RE) ?? []) {
-    const valor = normalizarHex(bruto);
-    valores[valor] = (valores[valor] ?? 0) + 1;
-  }
-  return valores;
+  return contarValores((texto.match(HEX_RE) ?? []).map(normalizarHex));
+}
+
+export function valoresCor(texto) {
+  return contarValores([
+    ...(texto.match(HEX_RE) ?? []).map(normalizarHex),
+    ...(texto.match(COR_FUNCIONAL) ?? []).map((valor) => valor.toLowerCase().replace(/\s/g, "")),
+  ]);
 }
 
 export function listarFontes(raiz, relativo = SRC) {
@@ -30,15 +45,19 @@ export function listarFontes(raiz, relativo = SRC) {
   for (const nome of readdirSync(path.join(raiz, relativo))) {
     const rel = `${relativo}/${nome}`;
     if (statSync(path.join(raiz, rel)).isDirectory()) saida.push(...listarFontes(raiz, rel));
-    else if (/\.(tsx?|css)$/.test(nome)) saida.push(rel);
+    else if (eCodigo(nome) || nome.endsWith(".css")) saida.push(rel);
   }
   return saida.sort();
 }
 
 export function resolverImportacao(de, especificador, existentes) {
   const base = path.posix.normalize(`${path.posix.dirname(de)}/${especificador}`);
-  for (const cand of [base, `${base}.tsx`, `${base}.ts`, `${base}/index.tsx`, `${base}/index.ts`]) {
-    if (existentes.has(cand)) return cand;
+  const candidatos = eCodigo(base) ? [base] : [
+    ...EXTENSOES_CODIGO.map((ext) => base + ext),
+    ...EXTENSOES_CODIGO.map((ext) => `${base}/index${ext}`),
+  ];
+  for (const candidato of candidatos) {
+    if (existentes.has(candidato)) return candidato;
   }
   return null;
 }
@@ -52,18 +71,75 @@ export const DIRS_COMPARTILHADOS = [
   "frontend/src/types/", "frontend/src/modules/appearance/",
 ];
 
-export function fechoDaTela(pagina, existentes, ler) {
+function percorrer(no, visitar) {
+  visitar(no);
+  ts.forEachChild(no, (filho) => percorrer(filho, visitar));
+}
+
+function fonte(arquivo, texto) {
+  // JS com JSX também precisa ser aceito pelo censo, independentemente da configuração do app.
+  return ts.createSourceFile(arquivo, texto, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+}
+
+// O frontend usa estes contratos de domínio diretamente. O censo visita os
+// destinos e continua reprovando qualquer ligação externa que não esteja declarada.
+const CONTRATOS_COMPARTILHADOS = new Map([
+  ["frontend/src/modules/navigation/report-navigation.access.ts", new Map([
+    ["../../../../src/modules/reports/billing/billing.access", "src/modules/reports/billing/billing.access.ts"],
+  ])],
+  ["frontend/src/modules/patios/release/release.adapter.ts", new Map([
+    ["../../../../../src/modules/release/release-document-requirements", "src/modules/release/release-document-requirements.ts"],
+  ])],
+  ["src/modules/release/release-document-requirements.ts", new Map([
+    ["../jurisdiction/jurisdiction.defaults.js", "src/modules/jurisdiction/jurisdiction.defaults.ts"],
+  ])],
+]);
+
+function extrairImports(arvore) {
+  const imports = new Set();
+  const contrato = arvore.fileName.startsWith("src/");
+  percorrer(arvore, (no) => {
+    let especificador;
+    if (ts.isImportDeclaration(no)) {
+      if (contrato && no.importClause?.isTypeOnly) return;
+      especificador = no.moduleSpecifier;
+    }
+    if (ts.isExportDeclaration(no)) {
+      if (contrato && no.isTypeOnly) return;
+      especificador = no.moduleSpecifier;
+    }
+    if (ts.isCallExpression(no) && (no.expression.kind === ts.SyntaxKind.ImportKeyword ||
+        (contrato && ts.isIdentifier(no.expression) && no.expression.text === "require"))) {
+      especificador = no.arguments[0];
+      if (contrato && (!especificador || !ts.isStringLiteralLike(especificador))) {
+        imports.add(no.getText());
+      }
+    }
+    if (especificador && ts.isStringLiteralLike(especificador) && (contrato || especificador.text.startsWith("."))) {
+      imports.add(especificador.text);
+    }
+  });
+  return imports;
+}
+
+function fecho(pagina, existentes, lerImports, parar, problemas) {
   const vistos = new Set([pagina]);
   const fila = [pagina];
-  while (fila.length) {
-    const atual = fila.shift();
-    const texto = ler(atual);
-    const especificadores = new Set();
-    for (const m of texto.matchAll(/(?:import|export)\s+(?:[^'"]*?\sfrom\s+)?["'](\.[^"']+)["']/g)) especificadores.add(m[1]);
-    for (const m of texto.matchAll(/import\(["'](\.[^"']+)["']\)/g)) especificadores.add(m[1]);
-    for (const esp of especificadores) {
-      const alvo = resolverImportacao(atual, esp, existentes);
-      if (alvo && alvo.startsWith("frontend/src/") && !DIRS_COMPARTILHADOS.some((d) => alvo.startsWith(d)) && !vistos.has(alvo)) {
+  for (const atual of fila) {
+    for (const esp of lerImports(atual)) {
+      const ext = path.posix.extname(esp);
+      const contrato = atual.startsWith("src/");
+      if (!contrato && EXTENSOES_IGNORADAS.includes(ext)) continue;
+      const destinoDeclarado = problemas && CONTRATOS_COMPARTILHADOS.get(atual)?.get(esp);
+      const alvo = destinoDeclarado
+        ? (existentes.has(destinoDeclarado) ? destinoDeclarado : null)
+        : resolverImportacao(atual, esp, existentes);
+      if (!alvo || (!alvo.startsWith(`${SRC}/`) && alvo !== destinoDeclarado)) {
+        const motivo = ext && !eCodigo(esp) ? "extensão de import sem regra no fecho" : "import sem destino no fecho";
+        problemas?.add(`${motivo}: ${atual} -> ${esp}`);
+        continue;
+      }
+      if (!parar(alvo) && !vistos.has(alvo)) {
         vistos.add(alvo);
         fila.push(alvo);
       }
@@ -72,11 +148,130 @@ export function fechoDaTela(pagina, existentes, ler) {
   return [...vistos].sort();
 }
 
+export function fechoDaTela(pagina, existentes, ler) {
+  return fecho(pagina, existentes, (arquivo) => extrairImports(fonte(arquivo, ler(arquivo))),
+    (arquivo) => DIRS_COMPARTILHADOS.some((dir) => arquivo.startsWith(dir)));
+}
+
+export function fechoDeAcoes(pagina, existentes, ler, problemas = new Set()) {
+  return fecho(pagina, existentes, (arquivo) => extrairImports(fonte(arquivo, ler(arquivo))),
+    (arquivo) => arquivo.startsWith(BIBLIOTECA), problemas);
+}
+
+// Títulos de estado do §7 usados pela aplicação. StatePanel exige título explícito.
+const TITULOS_DE_ESTADO = new Set(["acesso não permitido", "dados desatualizados", "sem conexão"]);
+const NOMES_DE_PECA = new Set(["Card", "Prop", "Chip", "KpiCard", "StatCard", "FilterChip", "StatusChip", "AnalyticCard"]);
+const PECAS_DE_ESTADO = new Set(["StatePanel", "StaleDataBanner"]);
+const ESTADOS_ANTIGOS = new Set(["EmptyState", "ErrorState"]);
+const ETIQUETAS_DE_ACAO = new Set(["button", "Button", "IconButton", "a", "Link"]);
+
+function desempacotar(no) {
+  while (no && (ts.isParenthesizedExpression(no) || ts.isAsExpression(no) ||
+      ts.isSatisfiesExpression(no) || ts.isTypeAssertionExpression(no))) no = no.expression;
+  return no;
+}
+
+function temAcao(raiz) {
+  let acao = false;
+  percorrer(raiz, (no) => {
+    if (!ts.isJsxOpeningElement(no) && !ts.isJsxSelfClosingElement(no)) return;
+    acao ||= ETIQUETAS_DE_ACAO.has(no.tagName.getText()) ||
+      no.attributes.properties.some((attr) => ts.isJsxAttribute(attr) && attr.name.getText() === "onClick");
+  });
+  return acao;
+}
+
+function tituloDeAcoes(no) {
+  return no && ts.isStringLiteralLike(no) &&
+    no.text.trim().normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase() === "acoes";
+}
+
+function colunaComAcao(no) {
+  return no.properties.some((prop) => {
+    if (ts.isMethodDeclaration(prop)) return ["render", "cell"].includes(prop.name.getText().replace(/^['"]|['"]$/g, "")) && !!prop.body && temAcao(prop.body);
+    if (!ts.isPropertyAssignment(prop)) return false;
+    const nome = prop.name.getText().replace(/^['"]|['"]$/g, "");
+    const valor = desempacotar(prop.initializer);
+    if (["header", "title"].includes(nome)) return tituloDeAcoes(valor);
+    return ["render", "cell"].includes(nome) && (ts.isArrowFunction(valor) || ts.isFunctionExpression(valor)) && temAcao(valor.body);
+  });
+}
+
+function textoDeEstado(no) {
+  return ts.isStringLiteralLike(no) || ts.isJsxText(no) ||
+    [ts.SyntaxKind.TemplateHead, ts.SyntaxKind.TemplateMiddle, ts.SyntaxKind.TemplateTail].includes(no.kind);
+}
+
+function atributoDeEstado(no, nomes) {
+  for (let pai = no.parent; pai; pai = pai.parent) {
+    if (ts.isJsxAttribute(pai)) return PECAS_DE_ESTADO.has(nomes.get(pai.parent.parent.tagName.getText()) ?? pai.parent.parent.tagName.getText());
+  }
+  return false;
+}
+
+function analisarArquivo(arquivo, arvore, existentes = new Set()) {
+  const nomes = new Map();
+  const objetosDeEstilo = new Set();
+  const estilosUsados = new Set();
+  let estadoAntigo = false;
+  let componenteLocal = false;
+  let acoes = false;
+
+  for (const no of arvore.statements) {
+    if (ts.isImportDeclaration(no) && ts.isStringLiteralLike(no.moduleSpecifier)) {
+      const caminho = no.moduleSpecifier.text;
+      const destino = resolverImportacao(arquivo, caminho, existentes);
+      const importacaoBiblioteca = caminho.startsWith(".") &&
+        (destino ?? path.posix.normalize(`${path.posix.dirname(arquivo)}/${caminho}`)).startsWith(BIBLIOTECA);
+      const clausula = no.importClause;
+      const bindings = clausula?.namedBindings;
+      if (bindings && ts.isNamedImports(bindings)) {
+        for (const entrada of bindings.elements) {
+          const local = entrada.name.text;
+          nomes.set(local, entrada.propertyName?.text ?? local);
+          componenteLocal ||= !importacaoBiblioteca && NOMES_DE_PECA.has(local);
+        }
+      }
+      if (clausula?.name) componenteLocal ||= !importacaoBiblioteca && NOMES_DE_PECA.has(clausula.name.text);
+      if (bindings && ts.isNamespaceImport(bindings)) componenteLocal ||= !importacaoBiblioteca && NOMES_DE_PECA.has(bindings.name.text);
+    }
+    if (ts.isVariableStatement(no) && (no.declarationList.flags & ts.NodeFlags.Const)) {
+      for (const decl of no.declarationList.declarations) {
+        const valor = desempacotar(decl.initializer);
+        if (ts.isIdentifier(decl.name) && valor && ts.isObjectLiteralExpression(valor)) objetosDeEstilo.add(decl.name.text);
+      }
+    }
+  }
+
+  percorrer(arvore, (no) => {
+    if ((ts.isVariableDeclaration(no) || ts.isFunctionDeclaration(no) || ts.isClassDeclaration(no)) &&
+        no.name && ts.isIdentifier(no.name)) componenteLocal ||= NOMES_DE_PECA.has(no.name.text);
+    if (ts.isJsxOpeningElement(no) || ts.isJsxSelfClosingElement(no)) {
+      const etiqueta = no.tagName.getText();
+      estadoAntigo ||= ESTADOS_ANTIGOS.has(nomes.get(etiqueta) ?? etiqueta);
+    }
+    if (textoDeEstado(no) && TITULOS_DE_ESTADO.has(no.text.trim().toLowerCase())) {
+      estadoAntigo ||= !atributoDeEstado(no, nomes);
+    }
+    if (ts.isObjectLiteralExpression(no)) acoes ||= colunaComAcao(no);
+    if (ts.isJsxAttribute(no) && no.name.getText() === "style" && no.initializer && ts.isJsxExpression(no.initializer)) {
+      const valor = desempacotar(no.initializer.expression);
+      if (!valor) return;
+      const referencias = ts.isObjectLiteralExpression(valor)
+        ? valor.properties.filter(ts.isSpreadAssignment).map((prop) => desempacotar(prop.expression))
+        : [valor];
+      for (const referencia of referencias) {
+        if (ts.isIdentifier(referencia) && objetosDeEstilo.has(referencia.text)) estilosUsados.add(referencia.text);
+      }
+    }
+  });
+  return { estadoAntigo, componenteLocal, acoes, estiloLocal: estilosUsados.size };
+}
+
 export const CHECAGENS = [
   ["header-ausente", (t) => !/<PageHeader\b/.test(t)],
   ["header-proprio", (t) => /className="page-heading/.test(t)],
   ["header-copiado", (t) => /pat-page-header__/.test(t)],
-  ["acoes-na-linha", (t) => /key:\s*"actions"|header:\s*"(Ações|AÇÕES)"/.test(t)],
   ["kpi-popup", (t) => /ClickableKpiCard|KpiDetailModal/.test(t)],
   ["sem-acesso", (t) => !/tone="forbidden"/.test(t)],
   ["desatualizado", (t) => !/StaleDataBanner/.test(t)],
@@ -88,15 +283,41 @@ export const CHECAGENS = [
 
 // D-DONO-2012-BESPOKE-REFERENCIA ("Vale a referência", 20/12): nestas rotas o layout é o da referência renderizada,
 // então os códigos de LAYOUT não são dívida. Estados, cor e peça continuam cobrados. Isenção por rota nomeada.
-export const BESPOKE_COM_REFERENCIA = ["/platform/overview", "/platform/tenants/:tenantId"];
+export const BESPOKE_COM_REFERENCIA = [
+  "/dispatch/console", "/operations/dispatches", "/platform/overview", "/platform/tenants/:tenantId",
+];
 // D-DONO-2811-MAPA-SEM-TITULO ("Sem título, como o seu desenho", 28/11): o mapa não tem cabeçalho visível (o h1 para
 // leitor de tela continua). Só este código, só esta rota.
 export const SEM_TITULO_VISIVEL = ["/operations/map"];
 export const CODIGOS_DE_LAYOUT = ["header-ausente", "header-proprio", "header-copiado", "acoes-na-linha", "kpi-popup", "lista-sem-detalhe"];
 
-export function avaliarTela(textos) {
+const ISENTAS_FORA_DO_SHELL = {
+  "/login": "entrada antes da sessão",
+  "/change-password": "troca de senha antes de entrar na organização",
+  "/select-context": "seleção da organização antes do shell",
+};
+
+function codigosDaTela(textos, analises, acoes) {
   const junto = textos.join("\n");
-  return CHECAGENS.filter(([, falha]) => falha(junto)).map(([codigo]) => codigo);
+  const codigos = CHECAGENS.filter(([, falha]) => falha(junto)).map(([codigo]) => codigo);
+  if (analises.some((item) => item.estadoAntigo)) codigos.push("estado-antigo");
+  if (analises.some((item) => item.componenteLocal)) codigos.push("componente-local");
+  if (acoes) codigos.push("acoes-na-linha");
+  if (analises.some((item) => item.estiloLocal)) codigos.push("estilo-local");
+  return codigos;
+}
+
+export function aplicarIsencoes(rota, codigos) {
+  return codigos.filter((codigo) => {
+    if (Object.hasOwn(ISENTAS_FORA_DO_SHELL, rota)) return codigo === "componente-local";
+    if (BESPOKE_COM_REFERENCIA.includes(rota) && CODIGOS_DE_LAYOUT.includes(codigo)) return false;
+    return codigo !== "header-ausente" || !SEM_TITULO_VISIVEL.includes(rota);
+  });
+}
+
+export function avaliarTela(textos, arquivo = `${SRC}/modules/exemplo/Tela.tsx`) {
+  const analises = textos.map((texto) => analisarArquivo(arquivo, fonte(arquivo, texto)));
+  return codigosDaTela(textos, analises, analises.some((item) => item.acoes));
 }
 
 export function mapearRotas(fonteApp, existentes) {
@@ -125,22 +346,71 @@ export function mapearRotas(fonteApp, existentes) {
   return rotas;
 }
 
+// Dependências medidas em frontend/package.json. Nenhuma fabrica colunas do produto.
+const PACOTES_CONHECIDOS = new Set([
+  "@vitejs/plugin-react", "lucide-react", "maplibre-gl", "qrcode.react", "react", "react-dom", "react-router-dom", "vite",
+]);
+
+export function validarBordas(tsconfig, vite, pacote) {
+  const problemas = [];
+  const config = ts.parseConfigFileTextToJson("tsconfig.json", tsconfig);
+  if (config.error) problemas.push("tsconfig inválido no fecho de ações");
+  const opcoes = config.config?.compilerOptions ?? {};
+  let temAlias = Object.hasOwn(opcoes, "paths") || Object.hasOwn(opcoes, "baseUrl");
+  percorrer(fonte("vite.config.ts", vite), (no) => {
+    if (ts.isPropertyAssignment(no) && no.name.getText().replace(/^['"]|['"]$/g, "") === "alias") temAlias = true;
+  });
+  if (temAlias) problemas.push("apelido de caminho novo: ensine o fecho antes");
+  for (const dependencia of Object.keys(pacote.dependencies ?? {})) {
+    if (!PACOTES_CONHECIDOS.has(dependencia)) problemas.push(`pacote novo no fecho de ações: ${dependencia}`);
+  }
+  return problemas;
+}
+
+export function varrerAcoesBiblioteca(raiz, arquivos = listarFontes(raiz), ler = (arquivo) => readFileSync(path.join(raiz, arquivo), "utf8")) {
+  return arquivos.filter((arquivo) => arquivo.startsWith(BIBLIOTECA) && eCodigo(arquivo) &&
+    analisarArquivo(arquivo, fonte(arquivo, ler(arquivo))).acoes);
+}
+
 export function varrerTelas(raiz) {
-  const arquivos = listarFontes(raiz).filter((a) => /\.tsx?$/.test(a));
+  const arquivos = listarFontes(raiz).filter(eCodigo);
   const existentes = new Set(arquivos);
+  for (const destinos of CONTRATOS_COMPARTILHADOS.values()) {
+    for (const destino of destinos.values()) {
+      if (existsSync(path.join(raiz, destino))) existentes.add(destino);
+    }
+  }
+  const cache = new Map();
   const ler = (a) => readFileSync(path.join(raiz, a), "utf8");
-  const rotas = mapearRotas(ler("frontend/src/App.tsx"), existentes);
+  const analisar = (arquivo) => {
+    if (!cache.has(arquivo)) {
+      const texto = ler(arquivo);
+      const arvore = fonte(arquivo, texto);
+      cache.set(arquivo, { texto, imports: extrairImports(arvore), ...analisarArquivo(arquivo, arvore, existentes) });
+    }
+    return cache.get(arquivo);
+  };
+  const rotas = mapearRotas(ler(`${SRC}/App.tsx`), existentes);
   const semPagina = rotas.filter((r) => !r.pagina).map((r) => r.rota);
   if (semPagina.length) throw new Error(`rotas sem página mapeada: ${semPagina.join(", ")}`);
+  const bordas = validarBordas(ler("frontend/tsconfig.json"), ler("frontend/vite.config.ts"), JSON.parse(ler("frontend/package.json")));
+  if (bordas.length) throw new Error(bordas.join("\n"));
+  const problemas = new Set();
+  const lerImports = (arquivo) => analisar(arquivo).imports;
   const telas = {};
+  const estiloLocal = {};
   for (const { rota, pagina } of rotas) {
-    const fecho = fechoDaTela(pagina, existentes, ler);
-    const codigos = avaliarTela(fecho.map(ler)).filter(
-      (c) => !(BESPOKE_COM_REFERENCIA.includes(rota) && CODIGOS_DE_LAYOUT.includes(c)) && !(c === "header-ausente" && SEM_TITULO_VISIVEL.includes(rota)),
-    );
+    const arquivosDaTela = fecho(pagina, existentes, lerImports, (arquivo) => DIRS_COMPARTILHADOS.some((dir) => arquivo.startsWith(dir)));
+    const arquivosDeAcoes = fecho(pagina, existentes, lerImports, (arquivo) => arquivo.startsWith(BIBLIOTECA), problemas);
+    const analises = arquivosDaTela.map(analisar);
+    const acoes = arquivosDeAcoes.some((arquivo) => analisar(arquivo).acoes);
+    const codigos = aplicarIsencoes(rota, codigosDaTela(analises.map(({ texto }) => texto), analises, acoes));
     if (codigos.length) telas[rota] = codigos;
+    const totalEstilos = analises.reduce((total, analise) => total + analise.estiloLocal, 0);
+    if (codigos.includes("estilo-local")) estiloLocal[rota] = totalEstilos;
   }
-  return { rotasTotal: rotas.length, telas };
+  if (problemas.size) throw new Error([...problemas].sort().join("\n"));
+  return { rotasTotal: rotas.length, telas, estiloLocal, biblioteca: varrerAcoesBiblioteca(raiz, arquivos, ler) };
 }
 
 export function contarHex(texto) {
@@ -152,10 +422,41 @@ export function varrerCores(raiz) {
   const cores = {};
   for (const arquivo of arquivos) {
     if (ARQUIVOS_TOKEN.has(arquivo)) continue;
-    const valores = valoresHex(readFileSync(path.join(raiz, arquivo), "utf8"));
+    const valores = valoresCor(readFileSync(path.join(raiz, arquivo), "utf8"));
     if (Object.keys(valores).length) cores[arquivo] = valores;
   }
   return { arquivosTotal: arquivos.length, cores };
+}
+
+export function varrerTokens(raiz) {
+  const definidos = new Set();
+  const usos = new Map();
+  for (const arquivo of listarFontes(raiz)) {
+    const texto = readFileSync(path.join(raiz, arquivo), "utf8");
+    if (arquivo.endsWith(".css")) {
+      const css = texto.replace(/\/\*[\s\S]*?\*\//g, "");
+      for (const [, nome] of css.matchAll(/(?:^|[;{])\s*(--[\w-]+)\s*:/gm)) definidos.add(nome);
+    } else {
+      percorrer(fonte(arquivo, texto), (no) => {
+        if (ts.isPropertyAssignment(no) && ts.isStringLiteral(no.name) && /^--[\w-]+$/.test(no.name.text)) definidos.add(no.name.text);
+      });
+    }
+    for (const [, nome] of texto.matchAll(/\bvar\(\s*(--[\w-]+)\s*[,)]/g)) {
+      const arquivos = usos.get(nome) ?? new Set();
+      arquivos.add(arquivo);
+      usos.set(nome, arquivos);
+    }
+  }
+  return { tokens: Object.fromEntries(
+    [...usos].sort(([a], [b]) => a.localeCompare(b)).filter(([nome]) => !definidos.has(nome))
+      .map(([nome, arquivos]) => [nome, [...arquivos].sort()]),
+  ) };
+}
+
+export function compararTokens(congelado, atual) {
+  return Object.entries(atual.tokens).flatMap(([nome, arquivos]) => arquivos
+    .filter((arquivo) => !(congelado.tokens[nome] ?? []).includes(arquivo))
+    .map((arquivo) => `token sem definição: ${nome} em ${arquivo}`));
 }
 
 export function compararTelas(congelado, atual) {
@@ -168,6 +469,26 @@ export function compararTelas(congelado, atual) {
     }
     const novos = codigos.filter((c) => !congelado.telas[rota].includes(c));
     if (novos.length) problemas.push(`regressão em ${rota}: ${novos.join(", ")}`);
+  }
+  for (const [rota, codigos] of Object.entries(congelado.telas)) {
+    const resolvidos = codigos.filter((codigo) => !(atual.telas[rota] ?? []).includes(codigo));
+    if (resolvidos.length) problemas.push(`ganho solto em ${rota}: ${resolvidos.join(", ")} — regenere a lista`);
+  }
+  const estilosAnteriores = congelado.estiloLocal ?? {};
+  const estilosAtuais = atual.estiloLocal ?? {};
+  for (const rota of new Set([...Object.keys(estilosAnteriores), ...Object.keys(estilosAtuais)])) {
+    const antes = estilosAnteriores[rota] ?? 0;
+    const depois = estilosAtuais[rota] ?? 0;
+    if (depois > antes) problemas.push(`regressão em ${rota}: estilo-local ${antes} -> ${depois}`);
+    if (depois < antes) problemas.push(`ganho solto em ${rota}: estilo-local ${antes} -> ${depois} — regenere a lista`);
+  }
+  const bibliotecaAnterior = new Set(congelado.biblioteca ?? []);
+  const bibliotecaAtual = new Set(atual.biblioteca ?? []);
+  for (const arquivo of bibliotecaAtual) {
+    if (!bibliotecaAnterior.has(arquivo)) problemas.push(`acoes-na-linha-biblioteca: ${arquivo}`);
+  }
+  for (const arquivo of bibliotecaAnterior) {
+    if (!bibliotecaAtual.has(arquivo)) problemas.push(`ganho solto em ${arquivo}: acoes-na-linha-biblioteca — regenere a lista`);
   }
   return problemas;
 }
@@ -182,7 +503,7 @@ export function compararCores(congelado, atual) {
   for (const [arquivo, valores] of Object.entries(atual.cores)) {
     const n = Object.values(valores).reduce((a, b) => a + b, 0);
     if (!Object.hasOwn(congelado.cores, arquivo)) {
-      problemas.push(`arquivo novo com hex fora de token: ${arquivo} (${n})`);
+      problemas.push(`arquivo novo com cor fora de token: ${arquivo} (${n})`);
       continue;
     }
     for (const [valor, qtd] of Object.entries(valores)) {
@@ -202,14 +523,16 @@ export function entradasMortasCores(congelado, atuais) {
 
 function main() {
   const argv = process.argv.slice(2);
-  const raiz = argv.includes("--root") ? argv[argv.indexOf("--root") + 1] : path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "..");
+  const raiz = argv.includes("--root") ? argv[argv.indexOf("--root") + 1] : path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const saida = argv.includes("--out") ? argv[argv.indexOf("--out") + 1] : path.join(raiz, "tests/fixtures");
   const telas = varrerTelas(raiz);
   const cores = varrerCores(raiz);
+  const tokens = varrerTokens(raiz);
   mkdirSync(saida, { recursive: true });
   writeFileSync(path.join(saida, "padrao-telas-telas-fora.json"), `${JSON.stringify({ geradoPor: "scripts/padrao-telas-census.mjs", ...telas }, null, 2)}\n`);
-  writeFileSync(path.join(saida, "padrao-telas-cores.json"), `${JSON.stringify({ geradoPor: "scripts/padrao-telas-census.mjs", versao: 2, ...cores }, null, 2)}\n`);
-  console.log(`[padrao-telas-census] rotas=${telas.rotasTotal} telasFora=${Object.keys(telas.telas).length} arquivos=${cores.arquivosTotal} arquivosComHex=${Object.keys(cores.cores).length} hexTotal=${Object.values(cores.cores).reduce((a, valores) => a + Object.values(valores).reduce((x, y) => x + y, 0), 0)}`);
+  writeFileSync(path.join(saida, "padrao-telas-cores.json"), `${JSON.stringify({ geradoPor: "scripts/padrao-telas-census.mjs", versao: 3, ...cores }, null, 2)}\n`);
+  writeFileSync(path.join(saida, "padrao-telas-tokens.json"), `${JSON.stringify({ geradoPor: "scripts/padrao-telas-census.mjs", ...tokens }, null, 2)}\n`);
+  console.log(`[padrao-telas-census] rotas=${telas.rotasTotal} telasFora=${Object.keys(telas.telas).length} arquivos=${cores.arquivosTotal} arquivosComCor=${Object.keys(cores.cores).length} coresTotal=${Object.values(cores.cores).reduce((a, valores) => a + Object.values(valores).reduce((x, y) => x + y, 0), 0)}`);
 }
 
 if (process.argv[1] && path.basename(process.argv[1]) === "padrao-telas-census.mjs") main();

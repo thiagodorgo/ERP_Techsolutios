@@ -20,8 +20,10 @@ export function isExpiryDue(intent: ImpoundPaymentIntent, now: Date, retryBefore
   return intent.status === "cancel_requested" && intent.updatedAt <= retryBefore;
 }
 
-function isUnpaid(charge: ChargeLookup): boolean {
-  return !charge.paidAt && (charge.paidCents === undefined || charge.paidCents === 0);
+export function hasChargePaymentActivity(charge: ChargeLookup): boolean {
+  return Boolean(charge.paidAt || (charge.paidCents !== undefined && charge.paidCents !== 0) ||
+    charge.refundedCents || charge.refunds?.length || charge.disputed || charge.disputeWonPending ||
+    charge.disputeId || charge.disputedCents || charge.disputeMovements?.length);
 }
 
 /** E2/M12/M13. Uma rodada lê só a organização recebida e libera a transação antes de chamar o provedor. */
@@ -86,10 +88,10 @@ async function inspectProvider(
 
 async function confirmWithProvider(port: ImpoundExpiryPort, chargeId: string): Promise<boolean> {
   let charge = await port.getCharge(chargeId);
-  if (!isUnpaid(charge)) return false;
+  if (hasChargePaymentActivity(charge)) return false;
   if (charge.status === "pending" || charge.status === "overdue") {
     await port.cancelCharge(chargeId);
     charge = await port.getCharge(chargeId);
   }
-  return charge.status === "cancelled" && isUnpaid(charge);
+  return charge.status === "cancelled" && !hasChargePaymentActivity(charge);
 }

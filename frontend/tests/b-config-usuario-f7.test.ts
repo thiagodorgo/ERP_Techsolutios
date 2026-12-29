@@ -1,0 +1,32 @@
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { APPEARANCE_SCREENS } from "../src/modules/appearance/appearance.registry";
+import { resolveAppearance, SCREEN_DEFAULT_APPEARANCE } from "../src/modules/appearance/appearance.storage";
+
+// B-CONFIGURACOES-USUARIO (F7) — CA-13: Credenciais da autoridade fica com um desenho só (os três eram a mesma tela) e nada
+// muda nas outras telas, que continuam com a escolha de cada pessoa até as funções delas serem levadas.
+
+const SRC = resolve(dirname(fileURLToPath(import.meta.url)), "../src");
+const GONE = "credenciais-autoridade";
+
+test("F7: Credenciais da autoridade não é oferecida no menu, não tem padrão próprio e nenhum código lê a escolha", () => {
+  assert.equal(APPEARANCE_SCREENS.some((screen) => screen.key === GONE), false, "fora do menu de aparência");
+  assert.equal(Object.hasOwn(SCREEN_DEFAULT_APPEARANCE, GONE), false, "sem padrão próprio");
+  const readers = (readdirSync(SRC, { recursive: true }) as string[])
+    .filter((file) => /\.tsx?$/.test(file))
+    .filter((file) => new RegExp(`useScreenAppearance\\(\\s*["'\`]${GONE}`).test(readFileSync(join(SRC, file), "utf8")));
+  assert.deepEqual(readers, []);
+});
+
+test("F7: as outras telas seguem com as três opções e com a escolha que a pessoa já tinha", () => {
+  assert.equal(APPEARANCE_SCREENS.length, 23);
+  for (const screen of APPEARANCE_SCREENS) {
+    assert.deepEqual(screen.options.map((option) => option.value), ["A", "B", "C"], screen.key);
+    assert.equal(resolveAppearance({ [screen.key]: "C", [GONE]: "A" }, screen.key), "C", `${screen.key}: escolha antiga mantida`);
+  }
+  assert.equal(resolveAppearance({}, "patios"), "B");
+});

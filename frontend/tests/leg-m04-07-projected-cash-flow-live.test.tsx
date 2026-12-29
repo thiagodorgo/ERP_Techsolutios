@@ -217,3 +217,33 @@ test("07f trocar pátio, período ou dias descarta a folha pedida e trava Imprim
   assert.equal(printed, 1, "sem troca, a folha imprime");
   await unmount();
 });
+
+test("T-07F-01: os quatro períodos e filtros de dias preservam os saldos do servidor", async () => {
+  const { container, unmount } = await mount(FinanceiroPage, { url: URL_TAB, respond: server() });
+  try {
+    for (const days of [7, 30, 60, 90]) {
+      await press(button(container, `Próximos ${days} dias`));
+      assert.deepEqual(
+        [series().at(-1)?.query.get("from"), series().at(-1)?.query.get("to")],
+        [TODAY, plus(TODAY, days - 1)],
+        `período inclusivo de ${days} dias`,
+      );
+      assert.match(plain(container), new RegExp(`de ${days} dias`));
+      assert.ok(kpi(container, /^Saldo projetado no fim do período: -R\$\s*321,09/));
+    }
+
+    const before = series().length;
+    const visibleDays = () => rows(container).map((element) => element.getAttribute("data-row-key"));
+    await press(kpi(container, /^A receber no período:/));
+    assert.deepEqual(visibleDays(), [plus(TODAY, 2)]);
+    await press(kpi(container, /^A pagar no período:/));
+    assert.deepEqual(visibleDays(), [plus(TODAY, 4)]);
+    await press(button(container, "Só dias com movimento"));
+    assert.deepEqual(visibleDays(), [TODAY, plus(TODAY, 2), plus(TODAY, 4)]);
+    assert.equal(series().length, before, "os filtros da lista usam a série carregada");
+    await press(kpi(container, /^Saldo projetado no fim do período:/));
+    assert.ok(row(container, plus(TODAY, 89)), "o saldo final abre o último dia mesmo fora da primeira página");
+  } finally {
+    await unmount();
+  }
+});

@@ -94,6 +94,8 @@ export type ProcessListItem = {
   readonly delivery?: ProcessDelivery | null;
   // FP-7 — a última pendência registrada no recebimento. Só a fila "Chegou, aguardando recebimento" traz.
   readonly receptionPending?: ProcessReceptionPending | null;
+  // B-LEG-M07-02 (02c) — resumo da nota de serviço que a lista do servidor traz para liberados.
+  readonly nfse?: import("./nfse-list").ProcessNfse | null;
 };
 
 /** Informativo: não bloqueia o recebimento, não é situação nova e não substitui documento. */
@@ -300,6 +302,8 @@ export type ProcessDetail = ProcessListItem & {
   readonly legalRestrictions?: readonly LegalRestriction[];
   readonly operationalProfile?: OperationalProfile | null;
   readonly regimeEntryCompositionRequired: boolean;
+  /** FP-7: o servidor diz se quem está lendo pode registrar a pendência do recebimento. */
+  readonly canRegisterReceptionPending?: boolean;
 };
 
 export type ProcessAuctionLink = { readonly id: string | null; readonly name: string | null; readonly lotId: string | null };
@@ -525,6 +529,8 @@ export type ProcessesFilters = {
   // B-LEG-M01-04 (04b) — filtro de restrição ativa (restriction_type) e o campo de data do período (period_field).
   readonly restrictionType?: ProcessRestrictionFilter;
   readonly periodField?: "entry" | "exit";
+  // B-LEG-M07-05 (05c) — situação da nota (nfse_situation); o servidor restringe aos liberados.
+  readonly nfseSituation?: import("./nfse-list").NfseListFilter;
   // B-LEG-M01-01 (fatia 01c) — filtros das filas de saída (só valem com queue other_destinations/judicial).
   readonly exitKind?: ProcessExitKind;
   readonly destinationType?: ProcessExitDestinationType;
@@ -922,3 +928,31 @@ export type ReleaseProcessHoldInput = { readonly reason: string; readonly docume
 // `duplicateOfProcessId` só vai quando a pessoa marca "É repetido de outro processo" e escolhe o que fica.
 export type VoidProcessInput = { readonly reason: string; readonly clientActionId: string; readonly duplicateOfProcessId?: string };
 export type ReenterProcessInput = { readonly reason: ReentryReason; readonly clientActionId: string };
+
+// B-LEG-M08-10b (fatia 10b2) — consulta externa PAGA do proprietário pelo processo. Allowlist do contrato: nada de
+// custo, moeda, documento completo ou resultado bruto.
+export type OwnerLookupStatus = "FOUND" | "NOT_FOUND" | "FAILED";
+export type OwnerLookupApplication = "OWNER_CREATED" | "OWNER_LINKED" | "CONTACTS_MERGED" | "SUGGESTION_MISMATCH" | "SUGGESTION_UNCONFIRMED" | "NOT_APPLIED";
+
+export type OwnerSuggestion = {
+  readonly reason: "IDENTITY_MISMATCH" | "IDENTITY_UNCONFIRMED";
+  readonly documentMasked: string | null;
+  readonly nameMasked: string | null;
+};
+
+export type OwnerLookupResult = {
+  readonly status: OwnerLookupStatus;
+  readonly application: OwnerLookupApplication | null;
+  readonly contactsAdded: number;
+  readonly suggestion: OwnerSuggestion | null;
+  readonly remainingToday: number | null;
+};
+
+export type OwnerLookupCall = {
+  readonly id: string;
+  readonly occurredAt: string;
+  readonly status: OwnerLookupStatus;
+  readonly application: OwnerLookupApplication | null;
+  readonly contactsAdded: number;
+  readonly performedByName: string | null;
+};

@@ -3,11 +3,13 @@ import type { ReportExportFile } from "../reports/report.types.js";
 import { buildPickupPdf, type PickupPrintOptions } from "./auction-pickup-report.pdf.js";
 import type { AuctionPickupReportService } from "./auction-pickup-report.service.js";
 
-export type PickupProjection = Pick<
-  Awaited<ReturnType<AuctionPickupReportService["list"]>>,
-  "items" | "money_restricted"
-> & { readonly print?: PickupPrintOptions };
-type PickupRow = PickupProjection["items"][number];
+type ExportProjection = Awaited<ReturnType<AuctionPickupReportService["readExportProjection"]>>;
+type PickupRow = Omit<ExportProjection["items"][number], "owner_party_id">;
+
+export type PickupProjection = Pick<ExportProjection, "money_restricted"> & {
+  readonly items: readonly PickupRow[];
+  readonly print?: PickupPrintOptions;
+};
 
 const columns = [
   { label: "Lote", value: (row: PickupRow) => row.lot_number },

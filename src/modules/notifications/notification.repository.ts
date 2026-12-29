@@ -15,6 +15,10 @@ export type NotificationInboxScope = {
   readonly recipientUserId: string;
   readonly hiddenSourceTypes: readonly string[];
   readonly hiddenNotificationIds?: readonly string[];
+  /** F6 — assuntos (tipos) silenciados pela própria pessoa: saem da lista/contagem; severity=critical nunca sai. */
+  readonly hiddenMutedTypes?: readonly string[];
+  /** F6 — filtro "Silenciadas" da central: SÓ o que o sino esconde (assunto silenciado e não crítico). */
+  readonly onlyMutedTypes?: readonly string[];
 };
 
 export type NotificationInboxList = NotificationInboxScope & {
@@ -173,7 +177,18 @@ export class InMemoryNotificationRepository implements NotificationRepository {
 function isVisibleInInbox(notification: Notification, scope: InMemoryInboxScope): boolean {
   if (notification.tenantId !== scope.tenantId || notification.recipientUserId !== scope.recipientUserId) return false;
   if (scope.hiddenNotificationIds?.includes(notification.id)) return false;
+  if (isMutedFromInbox(notification, scope.hiddenMutedTypes)) return false;
+  if (scope.onlyMutedTypes !== undefined && !isMutedFromInbox(notification, scope.onlyMutedTypes)) return false;
   return notification.sourceType === undefined || !(scope.hiddenSourceTypes ?? []).includes(notification.sourceType);
+}
+
+/**
+ * F6 — a regra do silêncio, a MESMA da lista e da contagem: assunto silenciado pela própria pessoa some do sino,
+ * mas aviso crítico nunca se desliga (plano B-CONFIGURACOES-USUARIO :74). Lista vazia/ausente não silencia nada.
+ */
+function isMutedFromInbox(notification: Notification, mutedTypes: readonly string[] | undefined): boolean {
+  if (!mutedTypes || mutedTypes.length === 0) return false;
+  return notification.severity !== "critical" && mutedTypes.includes(notification.type);
 }
 
 function matchesFilters(notification: Notification, filters: ListNotificationFilters | undefined): boolean {

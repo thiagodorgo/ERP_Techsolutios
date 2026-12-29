@@ -210,7 +210,7 @@ test("T-05 requisito YARD_EXIT_INSPECTION é derivado e não aceita satisfação
     async () => ({ examined: false, accrued: 0, errors: 0 }),
     undefined,
     { accessScopes: { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] } } as never,
-    async () => proof,
+    async () => proof ? "satisfied" : "missing_exit",
   );
 
   const requested = await service.get(actor, process.id);

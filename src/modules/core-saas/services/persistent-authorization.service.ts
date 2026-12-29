@@ -89,6 +89,7 @@ export type PersistentAuthorizationResult = {
   // OPCIONAL: ausente = nenhuma negação (o fail-closed do usuário inativo mantém a forma de sempre).
   readonly deniedPermissions?: readonly Permission[];
   readonly source: "persistent_rbac";
+  readonly targetState?: "active" | "inactive" | "pending_password";
 };
 
 // B-SEG-PERM-NOVA-BLOQUEADA (E6) — portão de fonte admin:
@@ -131,6 +132,7 @@ export class PersistentAuthorizationService {
 
   async resolveForActor(
     input: ResolvePersistentAuthorizationInput,
+    { includeTargetState = false }: { readonly includeTargetState?: boolean } = {},
   ): Promise<PersistentAuthorizationResult> {
     // B-USERS-ACESSO-SEG (S4) — usuário desativado, ou fora da organização, não tem papel nem
     // permissão. Este caminho já consulta o banco em toda requisição (o middleware persistente),
@@ -146,6 +148,7 @@ export class PersistentAuthorizationService {
         roles: [],
         permissions: [],
         source: "persistent_rbac",
+        ...(includeTargetState ? { targetState: user?.status === "active" ? "pending_password" : "inactive" } as const : {}),
       };
     }
 
@@ -264,6 +267,7 @@ export class PersistentAuthorizationService {
       permissions: [...effective].sort(),
       deniedPermissions: [...vigenteDenials].sort(),
       source: "persistent_rbac",
+      ...(includeTargetState ? { targetState: "active" } as const : {}),
     };
   }
 }

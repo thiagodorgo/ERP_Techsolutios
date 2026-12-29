@@ -3,9 +3,10 @@ import { createHash } from "node:crypto";
 
 import { canAccessScopedResource, resolveActorAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
-import { reconcileLegacySnapshot } from "./reconciliation.engine.js";
-import { getLegacyReconciliationDimensions, type LegacyReconciliationRepository } from "./reconciliation.repository.js";
-import { provesM10Comparison, M10_PARITY_REPORT_VERSION, type LegacyReconciliationSnapshot, type LegacyReconciliationVersion } from "./reconciliation.types.js";
+import type { CutoverIdentity, CutoverOrigins, CutoverReconciliationCounts } from "./cutover-origins.js";
+import { legacyReconciliationIntegrity, reconcileLegacySnapshot } from "./reconciliation.engine.js";
+import { getLegacyReconciliationDimensions, type LegacyBatchReconciliationRows, type LegacyReconciliationRepository } from "./reconciliation.repository.js";
+import { LEGACY_COMBINED_RECONCILIATION_VERSIONS, provesM10Comparison, M10_PARITY_REPORT_VERSION, type LegacyReconciliationSnapshot, type LegacyReconciliationVersion } from "./reconciliation.types.js";
 
 const LEGACY_BATCH_ISSUE_REPORT_VERSION = "legacy_import_issues@1";
 
@@ -52,8 +53,11 @@ export class LegacyReconciliationService {
       throw new LegacyReconciliationHttpError(400, "invalid_report_version");
     }
 
+    const batchReports = requestedVersion === undefined
+      ? await this.repository.readBatchReports?.(actor.tenantId, batchId) : undefined;
+    const rows = batchReports?.rows ?? await this.repository.list(actor.tenantId, batchId);
     const groups = new Map<string, LegacyReconciliationResult[]>();
-    for (const row of await this.repository.list(actor.tenantId, batchId)) {
+    for (const row of rows) {
       if (requestedVersion !== undefined && row.report_version !== requestedVersion) continue;
       const group = groups.get(row.report_version);
       if (group) group.push(row);
@@ -61,6 +65,9 @@ export class LegacyReconciliationService {
     }
 
     const reports = [...groups.keys()].sort().map((version) => readReport(groups.get(version)!));
+    const expected = batchReports?.expectedVersions;
+    const incomplete = expected !== undefined && (!Array.isArray(expected) || expected.length === 0 ||
+      new Set(expected).size !== expected.length || !expected.every(version => groups.has(version)));
     const primary = reports[0];
     if (!primary && requestedVersion !== undefined && !issueReportOnly) {
       throw new LegacyReconciliationHttpError(404, "reconciliation_not_found");
@@ -72,7 +79,7 @@ export class LegacyReconciliationService {
     if (!primary) {
       if (!issueReport) throw new LegacyReconciliationHttpError(404, "reconciliation_not_found");
       const { complete, updatedAt, summary } = issueReport;
-      const status = complete && !m05Blocked && !summary.openBlocking ? "ready" : "blocked";
+      const status = complete && !incomplete && !m05Blocked && !summary.openBlocking ? "ready" : "blocked";
       return {
         batchId,
         version: LEGACY_BATCH_ISSUE_REPORT_VERSION,
@@ -89,7 +96,7 @@ export class LegacyReconciliationService {
     return {
       batchId,
       ...primary,
-      status: m05Blocked || issueReport?.summary.openBlocking ? "blocked" : status,
+      status: incomplete || m05Blocked || issueReport?.summary.openBlocking ? "blocked" : status,
       ...(issueReport ? { issueSummary: issueReport.summary } : {}),
       ...(reports.length > 1 ? { reports } : {}),
       ...(m05PayoutSummary ? { m05PayoutSummary } : {}),
@@ -144,6 +151,38 @@ function readReport(group: readonly LegacyReconciliationResult[]) {
     generatedAt: group.reduce((latest, row) => row.updated_at > latest ? row.updated_at : latest, first.updated_at).toISOString(),
     dimensions: Object.fromEntries(group.map((row) => [row.dimension, row.result])),
   };
+}
+
+export function readCombinedCutoverReconciliation(
+  batch: LegacyBatchReconciliationRows | undefined, identity: CutoverIdentity, batchId: string,
+): CutoverOrigins["combinedReconciliation"] {
+  if (batch?.expectedVersions === undefined) return;
+  const expected = batch.expectedVersions;
+  const versions = LEGACY_COMBINED_RECONCILIATION_VERSIONS;
+  if (!batch.complete || !Array.isArray(expected) || expected.length !== versions.length ||
+      !versions.every(version => expected.includes(version))) return { identity, content: null };
+  const [primaryVersion, m06Version] = versions;
+  const primary = readCutoverCounts(batch.rows, batchId, primaryVersion);
+  const m06 = readCutoverCounts(batch.rows, batchId, m06Version);
+  return { identity, content: primary && m06 ? { primary, m06 } : null };
+}
+
+function readCutoverCounts(
+  rows: readonly LegacyReconciliationResult[], batchId: string, version: LegacyReconciliationVersion,
+): CutoverReconciliationCounts | undefined {
+  const group = rows.filter(row => row.report_version === version);
+  if (!group.length) return;
+  const { status, integritySha256, dimensions } = readReport(group);
+  if (status !== "ready") return;
+  const payloads: Record<string, unknown> = Object.fromEntries(Object.entries(dimensions).map(([dimension, payload]) => {
+    const data = payload && typeof payload === "object" && !Array.isArray(payload) && payload.data;
+    return [dimension, data];
+  }));
+  const unsigned = { version, batchId, status, ...payloads, blockers: [] };
+  if (legacyReconciliationIntegrity(unsigned) !== integritySha256) return;
+  const counts = payloads.counts as CutoverReconciliationCounts["counts"];
+  if (!counts?.tables?.length) return;
+  return { integritySha256, counts };
 }
 
 export class LegacyReconciliationHttpError extends Error {

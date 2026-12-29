@@ -203,3 +203,21 @@ test("T-F2-P6 impressão do conjunto inteiro com o total do servidor, e nada de 
   await assert.rejects(collectStockForPrint(FILTERS, async (filters) => page(filters.offset, Math.min(filters.limit, 250 - filters.offset), filters.offset ? { totalIntegral: "1.00" } : {})), /mudou durante a impressão/);
   await assert.rejects(collectStockForPrint(FILTERS, async () => page(0, 10)), /mudou durante a impressão/);
 });
+
+test("Fora do estoque imprime 2.000 linhas completas e recusa uma seleção maior", async () => {
+  const filters: StockFilters = { ...FILTERS, recorte: "fora_do_estoque" };
+  const loadSelection = (size: number) => async ({ offset, limit }: StockFilters): Promise<StockReport> => ({
+    ...OUTSIDE,
+    items: Array.from({ length: Math.min(limit, Math.max(0, size - offset)) }, (_, index) => ({
+      ...OUTSIDE.items[0]!,
+      processId: `p-${offset + index}`,
+    })),
+    offset,
+    limit,
+  });
+
+  const complete = await collectStockForPrint(filters, loadSelection(2_000));
+  assert.equal(complete.rows.length, 2_000);
+  assert.equal(complete.rows.at(-1)?.processId, "p-1999");
+  await assert.rejects(collectStockForPrint(filters, loadSelection(2_350)), /limite de linhas para impressão/);
+});

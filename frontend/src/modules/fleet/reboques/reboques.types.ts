@@ -55,6 +55,8 @@ export type ReboqueItem = {
   readonly authorizedUntil?: string | null;
   /** Situação calculada pelo servidor; ausente só em resposta antiga. */
   readonly authorizationStatus?: ReboqueAuthorizationStatus;
+  /** Pessoa dona do equipamento (transportador autorizado). */
+  readonly transporterPartyId?: string | null;
   readonly createdAt: string;
 };
 
@@ -99,6 +101,8 @@ export type ReboqueCreatePayload = {
   readonly authorizedUntil: string;
   readonly supplierId: string;
   readonly yardId: string;
+  /** Só vai quando a pessoa escolheu um transportador (e tem a chave para escolher). */
+  readonly transporterPartyId?: string;
 };
 
 // Edição: só vão os campos que a pessoa mudou (um campo ausente nunca mexe no que outra pessoa gravou).
@@ -110,9 +114,22 @@ export type ReboqueUpdatePayload = {
   readonly authorizedUntil?: string | null;
   readonly supplierId?: string | null;
   readonly yardId?: string;
+  /** `null` retira o vínculo; ausente preserva. */
+  readonly transporterPartyId?: string | null;
   readonly renewAuthorization?: true;
   /** A validade que a pessoa viu (`null` = sem data). O servidor recusa se ela já for outra. */
   readonly expectedAuthorizedUntil?: string | null;
 };
 
 export type ReboqueAuthorizationTotals = Readonly<Record<ReboqueAuthorizationFilter, number | null>>;
+
+/** Transportador autorizado, como o servidor o lista (documento mascarado para quem não lê dado pessoal). */
+export type TransportadorOption = { readonly id: string; readonly name: string; readonly document: string | null };
+
+export type TransportadorCreatePayload = {
+  readonly name: string;
+  readonly documentType: "CPF" | "CNPJ" | "FOREIGN";
+  readonly document: string;
+  readonly phone: string;
+  readonly email: string;
+};

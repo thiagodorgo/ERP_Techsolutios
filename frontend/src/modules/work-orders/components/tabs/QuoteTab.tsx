@@ -31,17 +31,17 @@ import { ApiError } from "../../../../services/api/client";
 // B-ORCAMENTO-COMPLETO — a decisão (aprovar ou recusar) mora na janela única `ServiceQuoteApproveDialog`; completar os dados,
 // na `ServiceQuoteFormModal`. A aba só abre as janelas.
 
-const card: CSSProperties = { background: "#fff", border: "1px solid #E2E8F0", borderRadius: 14 };
-const th: CSSProperties = { fontSize: 11.5, color: "#94A3B8", fontWeight: 700, textAlign: "left", padding: "8px 12px", textTransform: "uppercase", letterSpacing: ".3px" };
-const td: CSSProperties = { fontSize: 12.5, color: "#0F172A", padding: "9px 12px", borderTop: "1px solid #F1F5F9", verticalAlign: "middle" };
-const primaryBtn: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 7, padding: "8px 14px", background: "#2563EB", border: "none", borderRadius: 10, fontSize: 12.5, fontWeight: 700, color: "#fff", cursor: "pointer", fontFamily: "inherit" };
-const ghostBtn: CSSProperties = { ...primaryBtn, background: "#fff", color: "#2563EB", border: "1px solid #BFDBFE" };
+const card: CSSProperties = { background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 14 };
+const th: CSSProperties = { fontSize: 11.5, color: "var(--tela-texto-4)", fontWeight: 700, textAlign: "left", padding: "8px 12px", textTransform: "uppercase", letterSpacing: ".3px" };
+const td: CSSProperties = { fontSize: 12.5, color: "var(--text-strong)", padding: "9px 12px", borderTop: "1px solid var(--tela-neutro-fundo)", verticalAlign: "middle" };
+const primaryBtn: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 7, padding: "8px 14px", background: "var(--tela-acao)", border: "none", borderRadius: 10, fontSize: 12.5, fontWeight: 700, color: "var(--tela-sobre-cor)", cursor: "pointer", fontFamily: "inherit" };
+const ghostBtn: CSSProperties = { ...primaryBtn, background: "var(--surface-panel)", color: "var(--tela-info)", border: "1px solid var(--tela-info-borda)" };
 
 const TONE_STYLE: Record<string, { color: string; background: string }> = {
-  info: { color: "#2563EB", background: "#EFF6FF" },
-  success: { color: "#16A34A", background: "#F0FDF4" },
-  danger: { color: "#DC2626", background: "#FEF2F2" },
-  default: { color: "#475569", background: "#F1F5F9" },
+  info: { color: "var(--tela-info)", background: "var(--tela-info-fundo)" },
+  success: { color: "var(--tela-ok-medio)", background: "var(--tela-ok-fundo)" },
+  danger: { color: "var(--tela-perigo-marca)", background: "var(--tela-perigo-fundo)" },
+  default: { color: "var(--tela-texto-2)", background: "var(--tela-neutro-fundo)" },
 };
 
 function messageForError(err: unknown, fallback: string): string {
@@ -139,27 +139,27 @@ export function QuoteTab({
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       <div style={{ ...card, padding: 20 }}>
         <div style={{ fontSize: 15, fontWeight: 800 }}>Orçamentos da OS</div>
-        <div style={{ fontSize: 12.5, color: "#64748B", marginTop: 3 }}>Documentos de preço congelado vinculados a esta ordem de serviço.</div>
+        <div style={{ fontSize: 12.5, color: "var(--tela-texto-3)", marginTop: 3 }}>Documentos de preço congelado vinculados a esta ordem de serviço.</div>
       </div>
 
       {error ? (
-        <div style={{ ...card, padding: "12px 16px", background: "#FEF2F2", borderColor: "#FECACA", fontSize: 12.5, color: "#B91C1C" }}>{error}</div>
+        <div style={{ ...card, padding: "12px 16px", background: "var(--tela-perigo-fundo)", borderColor: "var(--tela-perigo-borda)", fontSize: 12.5, color: "var(--tela-perigo)" }}>{error}</div>
       ) : null}
 
       {actionError ? (
-        <div style={{ ...card, padding: "12px 16px", background: "#FEF2F2", borderColor: "#FECACA", fontSize: 12.5, color: "#B91C1C" }}>{actionError}</div>
+        <div style={{ ...card, padding: "12px 16px", background: "var(--tela-perigo-fundo)", borderColor: "var(--tela-perigo-borda)", fontSize: 12.5, color: "var(--tela-perigo)" }}>{actionError}</div>
       ) : null}
 
       {actionNotice ? (
-        <div role="status" style={{ ...card, padding: "12px 16px", background: "#EFF6FF", borderColor: "#BFDBFE", fontSize: 12.5, color: "#1D4ED8" }}>{actionNotice}</div>
+        <div role="status" style={{ ...card, padding: "12px 16px", background: "var(--tela-info-fundo)", borderColor: "var(--tela-info-borda)", fontSize: 12.5, color: "var(--tela-info-forte)" }}>{actionNotice}</div>
       ) : null}
 
       {loading ? (
-        <div style={{ ...card, padding: 20, fontSize: 13, color: "#94A3B8" }}>Carregando orçamentos…</div>
+        <div style={{ ...card, padding: 20, fontSize: 13, color: "var(--tela-texto-4)" }}>Carregando orçamentos…</div>
       ) : !quotes || quotes.length === 0 ? (
         <div style={{ ...card, padding: "28px 20px", textAlign: "center", borderStyle: "dashed" }}>
-          <div style={{ fontSize: 13.5, fontWeight: 700, color: "#334155" }}>Nenhum orçamento para esta OS</div>
-          <div style={{ fontSize: 12.5, color: "#94A3B8", marginTop: 4 }}>Crie um orçamento e vincule-o a esta ordem de serviço para vê-lo aqui.</div>
+          <div style={{ fontSize: 13.5, fontWeight: 700, color: "var(--tela-texto)" }}>Nenhum orçamento para esta OS</div>
+          <div style={{ fontSize: 12.5, color: "var(--tela-texto-4)", marginTop: 4 }}>Crie um orçamento e vincule-o a esta ordem de serviço para vê-lo aqui.</div>
         </div>
       ) : (
         quotes.map((quote) => (
@@ -256,12 +256,12 @@ export function QuoteCard({
             </span>
             {incomplete ? <Chip tone="warning">Faltam dados</Chip> : null}
           </div>
-          <div style={{ fontSize: 12, color: "#64748B", marginTop: 4 }}>
+          <div style={{ fontSize: 12, color: "var(--tela-texto-3)", marginTop: 4 }}>
             Validade: {formatServiceQuoteDate(quote.validUntil)}
           </div>
         </div>
         <div style={{ textAlign: "right" }}>
-          <div style={{ fontSize: 11, color: "#94A3B8", fontWeight: 700, textTransform: "uppercase", letterSpacing: ".3px" }}>Total</div>
+          <div style={{ fontSize: 11, color: "var(--tela-texto-4)", fontWeight: 700, textTransform: "uppercase", letterSpacing: ".3px" }}>Total</div>
           <div style={{ fontSize: 17, fontWeight: 800, fontVariantNumeric: "tabular-nums" }}>{formatMoney(quote.frozenTotal, quote.frozenCurrency)}</div>
         </div>
       </div>
@@ -282,7 +282,7 @@ export function QuoteCard({
                 <tr key={item.id}>
                   <td style={td}>
                     <div style={{ fontWeight: 600 }}>{item.description}</div>
-                    {item.notes ? <div style={{ fontSize: 11, color: "#94A3B8", marginTop: 2 }}>{item.notes}</div> : null}
+                    {item.notes ? <div style={{ fontSize: 11, color: "var(--tela-texto-4)", marginTop: 2 }}>{item.notes}</div> : null}
                   </td>
                   <td style={{ ...td, textAlign: "right" }}>{item.quantity}</td>
                   <td style={{ ...td, textAlign: "right" }}>{formatMoney(item.unitAmount, item.currency)}</td>
@@ -299,20 +299,20 @@ export function QuoteCard({
           </table>
         </div>
       ) : (
-        <div style={{ marginTop: 12, fontSize: 12, color: "#94A3B8" }}>Este orçamento não tem linhas de item.</div>
+        <div style={{ marginTop: 12, fontSize: 12, color: "var(--tela-texto-4)" }}>Este orçamento não tem linhas de item.</div>
       )}
 
       {approvedWorkOrderId ? (
-        <div style={{ marginTop: 14, padding: "10px 13px", background: "#F0FDF4", border: "1px solid #BBF7D0", borderRadius: 9, fontSize: 12.5, color: "#166534" }}>
-          OS gerada a partir deste orçamento: <a href={`/work-orders/${approvedWorkOrderId}`} style={{ color: "#15803D", fontWeight: 700 }}>abrir OS</a>
+        <div style={{ marginTop: 14, padding: "10px 13px", background: "var(--tela-ok-fundo)", border: "1px solid var(--tela-ok-borda)", borderRadius: 9, fontSize: 12.5, color: "var(--tela-ok-forte)" }}>
+          OS gerada a partir deste orçamento: <a href={`/work-orders/${approvedWorkOrderId}`} style={{ color: "var(--tela-ok)", fontWeight: 700 }}>abrir OS</a>
         </div>
       ) : null}
 
       {sharePath ? (
         <div style={{ marginTop: 12 }}>
-          <div style={{ fontSize: 11.5, color: "#64748B", fontWeight: 600, marginBottom: 4 }}>Link de compartilhamento</div>
+          <div style={{ fontSize: 11.5, color: "var(--tela-texto-3)", fontWeight: 600, marginBottom: 4 }}>Link de compartilhamento</div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <input readOnly value={sharePath} style={{ flex: 1, minWidth: 220, padding: "8px 10px", border: "1px solid #CBD5E1", borderRadius: 8, fontSize: 12.5, fontFamily: "inherit" }} />
+            <input readOnly value={sharePath} style={{ flex: 1, minWidth: 220, padding: "8px 10px", border: "1px solid var(--tela-fio-forte)", borderRadius: 8, fontSize: 12.5, fontFamily: "inherit" }} />
             <button
               type="button"
               style={ghostBtn}

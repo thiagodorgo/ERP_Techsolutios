@@ -4,6 +4,7 @@ import { assertRowsBelongToTenant, withTenantRls } from "../../database/rls.js";
 import { PrismaChargeRepository } from "../charging/charge-prisma.repository.js";
 import { ChargeService } from "../charging/charge.service.js";
 import { centsToMoney, moneyToCents } from "../charging/charge.validators.js";
+import type { PartyRoleSnapshot } from "../parties/process-party.types.js";
 import { PrismaReleaseRepository } from "../release/release-prisma.repository.js";
 import type { TariffResolver } from "../tariffs/tariff-resolution.js";
 import type { HeldPaymentQuery, ImpoundExpiryRepository, ImpoundExpiryWriteScope, ImpoundPaymentRepository, IntentWriteScope, YardPaymentAccount } from "./impound-payment.repository.js";
@@ -94,6 +95,7 @@ export class PrismaImpoundPaymentRepository {
     try {
       const row = await this.client.impoundPaymentIntent.create({
         data: {
+          id: input.id,
           tenant_id: input.tenantId,
           process_id: input.processId,
           status: "pending",
@@ -107,6 +109,7 @@ export class PrismaImpoundPaymentRepository {
           expires_at: input.expiresAt,
           settled_charge_ids: [],
           created_by: input.actorId ?? null,
+          public_principal_id: input.publicPrincipalId ?? null,
           updated_by: input.actorId ?? null,
           client_action_id: input.clientActionId ?? null,
           created_at: input.occurredAt,
@@ -238,9 +241,45 @@ export class RlsPrismaImpoundPaymentRepository implements ImpoundPaymentReposito
       const releases = new PrismaReleaseRepository(tx);
       return work({
         findYardAccount: () => findYardAccount(tx, tenantId, locked.yardId),
+        findPublicPayer: async () => {
+          // O encerramento de um papel existente pode atualizar só o vínculo, sem a trava do processo.
+          const [role, ...others] = await tx.$queryRaw<Array<{ id: string; snapshot: PartyRoleSnapshot }>>`
+            SELECT id, snapshot FROM process_party_roles
+            WHERE tenant_id = ${tenantId}::uuid AND process_id = ${processId}::uuid
+              AND role = 'PAYER' AND ended_at IS NULL
+            FOR SHARE
+          `;
+          return role?.snapshot.documentKey && !others.length
+            ? { id: role.id, name: role.snapshot.displayName, document: role.snapshot.documentKey } : undefined;
+        },
         loadReleaseState: async () => {
           const view = await releases.getActiveReleaseView(tenantId, processId);
           return { processStatus: locked.status, activeReleaseKind: view?.release.kind, yardId: locked.yardId };
+        },
+        findPublicByAction: async (principalId, clientActionId) => {
+          const row = await tx.impoundPaymentIntent.findFirst({ where: {
+            tenant_id: tenantId, process_id: processId, public_principal_id: principalId, client_action_id: clientActionId,
+          } });
+          return row ? mapIntent(row) : undefined;
+        },
+        readPublicAmounts: async (intentId, method) => {
+          if (!locked.yardId) return undefined;
+          const ledger = await tx.impoundPaymentLedger.findUnique({
+            where: { tenant_id_yard_id_intent_id_operation: {
+              tenant_id: tenantId, yard_id: locked.yardId, intent_id: intentId, operation: "charge:" + method,
+            } },
+            select: {
+              service_due_cents: true, platform_margin_cents: true, provider_fee_cents: true,
+              amount_cents: true, currency: true,
+            },
+          });
+          return ledger ? {
+            yardAmountCents: ledger.service_due_cents,
+            platformFeeCents: ledger.platform_margin_cents,
+            providerFeeCents: ledger.provider_fee_cents,
+            totalPayableCents: ledger.amount_cents,
+            currency: ledger.currency,
+          } : undefined;
         },
         settleableDue: () => charges.getSettleableDueCents(tenantId, processId),
         listByProcess: () => repository.listByProcess(tenantId, processId),
@@ -406,6 +445,7 @@ type IntentRecord = {
   readonly settled_at: Date | null;
   readonly reversed_at: Date | null;
   readonly created_by: string | null;
+  readonly public_principal_id: string | null;
   readonly updated_by: string | null;
   readonly client_action_id: string | null;
   readonly created_at: Date;
@@ -441,6 +481,7 @@ export function mapIntent(row: IntentRecord): ImpoundPaymentIntent {
     settledAt: row.settled_at ?? undefined,
     reversedAt: row.reversed_at ?? undefined,
     createdBy: row.created_by ?? undefined,
+    ...(row.public_principal_id ? { publicPrincipalId: row.public_principal_id } : {}),
     updatedBy: row.updated_by ?? undefined,
     clientActionId: row.client_action_id ?? undefined,
     createdAt: row.created_at,

@@ -25,6 +25,7 @@ const VEHICLE_NOTE_MAX = 500;
 const CLIENT_ACTION_ID_MAX = 100;
 const RAW_FIELD_MAX = 4000;
 
+const YARD_UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const STATE_RE = /^[A-Z]{2}$/;
 // O banco não guarda o caractere nulo nem metade de um par UTF-16: os dois saem antes de qualquer gravação.
 // eslint-disable-next-line no-control-regex
@@ -62,6 +63,7 @@ export type RemovalRequestBody = {
   readonly vehicleModel?: string;
   readonly vehicleColor?: string;
   readonly clientActionId?: string;
+  readonly requestedLinkedYardId?: string;
   readonly rawInput?: RemovalRawInput;
 };
 
@@ -149,6 +151,7 @@ function readRawInput(body: Record<string, unknown>): RemovalRawInput {
     city: body.city,
     state: body.state,
     quantity: body.quantity,
+    yardId: body.yardId,
     ...(vehicle
       ? { vehicleKind: vehicle.kind, vehicleMake: vehicle.make, vehicleModel: vehicle.model, vehicleColor: vehicle.color, vehicleNote: vehicle.note }
       : { vehicle: body.vehicle }),
@@ -185,6 +188,7 @@ export function parseRemovalRequest(input: unknown): RemovalRequestBody {
     vehicleModel: readText(vehicle?.model, VEHICLE_MODEL_MAX),
     vehicleColor: readText(vehicle?.color, VEHICLE_COLOR_MAX),
     clientActionId: readText(body.clientActionId, CLIENT_ACTION_ID_MAX),
+    ...(typeof body.yardId === "string" && YARD_UUID.test(body.yardId) ? { requestedLinkedYardId: body.yardId.toLowerCase() } : {}),
     rawInput: readRawInput(body),
   };
 }

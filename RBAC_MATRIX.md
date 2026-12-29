@@ -60,7 +60,7 @@ Baseline authorization matrix for the ERP Techsolutions multi-tenant SaaS ERP. T
 | Payout rules (yard) | none | full | read | none | full | none | none | read | none |
 | Payout issue decision (M05_E07) | none | with M14 authorization | none | none | with M14 authorization | none | none | none | none |
 
-Para regras de repasse, `super_admin` e `platform_admin` não recebem `payouts:read` nem `payouts:manage_rules`. A seção "Repasse do pátio" da ficha do pátio usa a chave própria `screen:patios.yardPayoutRules`, só de `tenant_admin` e `finance`: `manager` e `auditor` consultam o repasse sem ver a seção.
+Para regras de repasse, `super_admin` e `platform_admin` não recebem `payouts:read` nem `payouts:manage_rules`. A seção "Repasse do pátio" da ficha do pátio usa a chave própria `screen:patios.yardPayoutRules`, só de `tenant_admin` e `finance`: `manager` e `auditor` consultam o repasse sem ver a seção. A tela Repasse (Financeiro, B-LEG-M05-10) usa `screen:finance.payouts`, que nasce para os quatro perfis que já têm `payouts:read` (`tenant_admin`, `finance`, `manager` e `auditor`) e fica bloqueada para `super_admin` e `platform_admin`. Sozinha não abre dado: a leitura exige `payouts:read`, só lê, e o servidor recorta os pátios da pessoa.
 
 Apenas `tenant_admin` e `finance` recebem `payouts:reconcile`, conforme `PP-R3-M0510-RECONCILE-ADMIN`. `super_admin` e `platform_admin` ficam sem a chave. Decidir M05_E01, M05_E02, M05_E03, M05_E05, M05_E06 ou M05_E07 exige também `legacy_import:read`, `legacy_import:read_holds` e `legacy_import:hold_resolve`. A decisão de M05_E02 continua suspensa até D10. M05_E07 exige ainda um perfil de repasse válido no pátio. M05_E04 segue o fluxo geral do M14.
 
@@ -314,6 +314,15 @@ sem criar permissão nova. Dentro do alcance, o servidor volta a autorizar o usu
 `users.read` E `work_orders:read`, também sem recorte de papel de campo, para funcionários. Falta de permissão em um
 bloco não é suprida pela marca e não altera nenhuma célula dos 9 papéis canônicos.
 
+Mudança da conta de pagamento de produção (`/api/v1/provider-change-requests`, B-PROVEDORES-POR-PATIO) — **sem permissão
+nova**. Ler exige `provider_connections:read`; pedir, confirmar e cancelar exigem `provider_connections:manage` ou a marca
+vigente de gestor do grupo da organização. Quem pediu nunca confirma o próprio pedido (`same_actor`), e outro usuário da
+organização, mesmo administrador, ainda não vale como segunda pessoa (`confirmer_not_independent`), porque um
+administrador pode criar contas na própria organização. A marca só a plataforma concede: o gestor confirma o pedido de
+outra pessoa ou aplica o próprio na criação, sempre com trilha e aviso. Permissão, marca e recorte de pátios são relidos
+no banco com o pedido travado. O auditor só lê. Quem tem recorte de pátios pede e cancela apenas pedidos de pátios dentro
+dele. Contrato em `API_CONTRACTS.md`, "Conexões de provedores".
+
 ## Notes
 - "limited-support" means support actions must be constrained, logged, and never silently exceed tenant-scoped support permissions.
 - Approval-related permissions should be refined together with APPROVAL_LIMITS.md.
@@ -351,6 +360,8 @@ A autorização efetiva é a união das categorias, complementos e concessões i
 
 - **B-LEG-M09-04a — contrato completo do chamado de remoção (E-204):** o `POST /portal/v1/authority/removals` amplia o corpo (tudo opcional exceto `plate`) e persiste/gera a OS sem conceder permissão, papel, rota ou tela nova — reusa a autorização por sessão JWE da credencial (authority-portal) e as permissões existentes (linha "reusa as existentes"). Nenhuma célula da tabela muda.
 
+- **B-LEG-M10-02a — chamados do órgão no portal:** listar os chamados e confirmar a chegada do guincho exigem a sessão da credencial ativa e valem só para a unidade dela e as subordinadas; sem unidade, nada. Não há permissão, papel ou célula nova: nenhum perfil do ERP confirma no lugar do órgão.
+
 - **B-DEPLOY-ACESSOS-INICIAIS (Fatia F2a) — só o Admin da Plataforma libera a Frota e a localização:** as 11 telas abaixo não se abrem por concessão da organização. Em `POST /api/v1/users/:userId/permission-grants`, `allow` para qualquer uma delas recebe `403 fleet_grant_platform_only` e nada é gravado, inclusive para reabrir uma liberação revogada. O administrador da organização continua podendo FECHAR: `deny` e revogação seguem como antes, e as demais telas continuam liberáveis por ele. Telas: `screen:registry.vehicles`, `screen:fleet.fuel`, `screen:fleet.maintenance`, `screen:fleet.purchase-orders`, `screen:fleet.fines`, `screen:fleet.insurance`, `screen:fleet.damages`, `screen:fleet.statement`, `screen:fleet.statementDetail`, `screen:telemetry.rastreamento` e `screen:telemetry.quilometragem`. Lista única no código: `PLATFORM_ONLY_SCREEN_KEYS` (`fleet-grant-authority.ts`). Nenhuma permissão, papel ou concessão muda: liberação que a organização já tinha dado continua valendo até ser revogada, e as duas telas de localização seguem vindo dos papéis até a Fatia F8. A rota do Admin da Plataforma que libera é a Fatia F2b.
 
 ## Estorno de lançamento financeiro (B-LEG-M04-03b)
@@ -370,3 +381,16 @@ A política de despesa é lida com `expense_policy:read`. Criar e editar uma ver
 ## Edital mensal de notificações (B-LEG-M05-07)
 
 A prévia mensal exige `impound:notice_edict`, concedida a `tenant_admin` e `manager`. A lista e a impressão anteriores do edital (`/reports/notification-edicts` e `/print`) exigem a mesma permissão, além de `reports:read` (e `reports:export` na impressão): o Financeiro não as abre. A tela usa também `screen:reports.noticeEdict`, concedida aos mesmos dois perfis e bloqueada para super_admin e platform_admin; sozinha não abre dado. O portal de autoridade usa sessão ativa e escopo de unidade próprio.
+
+### B-LEG-M04-07a — Telas financeiras
+
+Cada tela exige sua chave de tela e a leitura existente. A concessão inicial aos perfis de sistema segue esta tabela.
+
+| Tela | Chave de tela | Leitura | Perfis |
+|---|---|---|---|
+| Contas | `screen:finance.accounts` | `financial_accounts:read` | super_admin, tenant_admin, manager, viewer, finance, auditor, legacy_unit_manager, legacy_unit_authority_manager, legacy_finance |
+| Extrato | `screen:finance.statement` | `financial_entries:read` | super_admin, tenant_admin, manager, viewer, finance, auditor, legacy_finance |
+| Conciliação | `screen:finance.reconciliation` | `financial_entries:read` | super_admin, tenant_admin, manager, viewer, finance, auditor, legacy_finance |
+| Arquivo financeiro | `screen:finance.archive` | `legacy_archive:read` + `legacy_archive:read_yard` + `legacy_archive:read_financial` | super_admin, tenant_admin, manager, finance, auditor |
+
+O pseudo-papel `platform_admin` segue as leituras no catálogo e continua sem linha provisionada no banco. A alteração de conciliação continua exigindo `financial_entries:update`. Classificações e Remoções exigem também suas chaves de tela no menu e na rota web e preservam as APIs de leitura compartilhadas.

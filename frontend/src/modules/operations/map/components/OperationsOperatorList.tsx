@@ -4,6 +4,7 @@ import {
   computeDistanceKm,
   estimateTravelMinutes,
   etaToneForMinutes,
+  formatAllocationRoute,
   formatCompactKm,
   formatCompactMinutes,
   formatCompletionRate,
@@ -18,7 +19,7 @@ import {
   isAllocatableFieldLocationStatus,
   TECH_STALE_HEX,
 } from "../map/mapMarkers";
-import type { FieldLocationItem } from "../operations-map.types";
+import type { FieldLocationItem, OperationsRouteResult } from "../operations-map.types";
 
 /**
  * J-MAPAS-10 (PLANO-MAPA-PIXEL, D5) — painel "Técnicos de campo" no formato trow VERBATIM do
@@ -45,6 +46,7 @@ export function OperationsOperatorList({
   locations,
   selectedCallId,
   selectedCallCoordinate,
+  routesByUser,
   canAllocate = false,
   completionByOperator,
   onAllocate,
@@ -56,6 +58,7 @@ export function OperationsOperatorList({
   readonly locations: readonly FieldLocationItem[];
   readonly selectedCallId?: string;
   readonly selectedCallCoordinate?: Coordinate | null;
+  readonly routesByUser?: ReadonlyMap<string, OperationsRouteResult>;
   readonly canAllocate?: boolean;
   readonly completionByOperator?: ReadonlyMap<string, number | null>;
   readonly onAllocate?: (location: FieldLocationItem) => void;
@@ -80,8 +83,9 @@ export function OperationsOperatorList({
   const rows = useMemo(() => {
     const withMetrics = locations.map((location) => {
       const km = selectedCallCoordinate ? computeDistanceKm(location, selectedCallCoordinate) : null;
+      const route = location.userId ? routesByUser?.get(location.userId) : undefined;
       const metrics: RowMetrics = km === null ? null : { km, min: Math.max(1, Math.round(estimateTravelMinutes(km))) };
-      return { location, metrics, group: getFieldLocationGroup(location.status) };
+      return { location, metrics, route, group: getFieldLocationGroup(location.status) };
     });
 
     const filtered =
@@ -106,7 +110,7 @@ export function OperationsOperatorList({
       if (!a.metrics || !b.metrics) return 0;
       return ordem === "tempo" ? a.metrics.min - b.metrics.min : a.metrics.km - b.metrics.km;
     });
-  }, [locations, filtro, ordem, selectedCallCoordinate, completionByOperator]);
+  }, [locations, filtro, ordem, selectedCallCoordinate, completionByOperator, routesByUser]);
 
   const dropEnabled = canAllocate && Boolean(onDropAllocate);
 
@@ -162,7 +166,7 @@ export function OperationsOperatorList({
         <div className="opmap-empty">Nenhum técnico neste filtro</div>
       ) : (
         <ul className="opmap-trows" aria-label="Técnicos de campo">
-          {rows.map(({ location, metrics }) => {
+          {rows.map(({ location, metrics, route }) => {
             // Só o indisponível EXPLÍCITO (pausado/offline/bloqueado) apaga a linha e trava "Alocar";
             // sem status (`unknown`) aloca e o backend decide (recusa com 422 quem não é Técnico de Campo).
             const isOff = !isAllocatableFieldLocationStatus(location.status);
@@ -197,7 +201,7 @@ export function OperationsOperatorList({
                       </span>
                     ) : metrics ? (
                       <span className={`opmap-trow__eta ${etaTone === "far" ? "" : etaTone}`.trim()}>
-                        <b>{formatCompactKm(metrics.km)}</b> · <b>{formatCompactMinutes(metrics.km)}</b>
+                        {route ? formatAllocationRoute(metrics.km, route) : <><b>{formatCompactKm(metrics.km)}</b> · <b>{formatCompactMinutes(metrics.km)}</b></>}
                       </span>
                     ) : (
                       <span className="opmap-trow__eta">{formatLastSeen(location.capturedAt, reference)}</span>

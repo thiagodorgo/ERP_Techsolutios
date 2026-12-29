@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
@@ -39,7 +40,7 @@ async function fixture() {
   const account = await h.admin.financialAccount.create({ data: { tenant_id: tenant, name: "Caixa" } });
   async function yard(name: string) {
     return h.admin.yard.create({
-      data: { tenant_id: tenant, name, address: name, financial_account_id: account.id },
+      data: { tenant_id: tenant, branch_id: await insertFilialSql(h.admin, tenant), name, address: name, financial_account_id: account.id },
     });
   }
   const a = await yard("A");

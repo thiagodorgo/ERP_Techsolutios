@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
+import { StatePanel } from "../../../components/patterns";
 import { Alert, Modal } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { YARD_CASH_PATH, canAccessYardCash } from "../../../layouts/appSidebarNav";
@@ -15,6 +16,7 @@ import { getFinancialAccountBalance } from "../accounts/financial-accounts.servi
 import type { FinancialAccountBalance } from "../accounts/financial-accounts.types";
 import { useFinancialAccounts } from "../accounts/useFinancialAccounts";
 import { useFinancialSummary } from "../dashboard/useFinancialSummary";
+import { canOpenFinanceSubscreen, FINANCE_SUBSCREENS, FINANCE_TITLE_SCREENS, hasFinanceTitleScreen } from "../screen-access";
 import { useFinancialCategories } from "../classifications/useFinancialCategories";
 import { BaixaForm } from "../entries/components/BaixaForm";
 import { ConciliarForm } from "../entries/components/ConciliarForm";
@@ -24,7 +26,6 @@ import { financeErrorMessage, financeErrorReason } from "../entries/finance-erro
 import type { EntriesAggregateQuery, FinancialEntry } from "../entries/financial-entries.types";
 import { useEntriesAggregate } from "../entries/useEntriesAggregate";
 import { FinancialArchivePage } from "../financial-archive/FinancialArchivePage";
-import { FINANCIAL_ARCHIVE_PERMISSIONS } from "../financial-archive/financial-archive.service";
 import { ProjectedCashFlowPage } from "../projected-cash-flow/ProjectedCashFlowPage";
 import { PROJECTED_CASH_FLOW_PERMISSIONS } from "../projected-cash-flow/projected-cash-flow.service";
 import { formatMoneyInput, parseMoneyInput, reconcilePayloadFor, useFinanceActions } from "../entries/useFinanceActions";
@@ -36,6 +37,7 @@ import { SettlementsPage, settlementViewOf } from "../settlements/SettlementsPag
 import { TitleHistory } from "../titles/TitleHistory";
 import { BATCH_SIDES, canOpenBatch } from "../settlement-batch/settlement-batch.logic";
 import type { FinancialTitle } from "../titles/financial-titles.types";
+import { NovoTituloModal } from "../titles/components/NovoTituloModal";
 import { useFinancialTitles, useTitleClassificationOptions } from "../titles/useFinancialTitles";
 import { canOpenFinanceStatement, financeReadAccess } from "./financeiro.access";
 import { classificationKind, entriesFiltersFor, financeStateSearch, focusedStatementEntryId, focusedTitleId, fourteenDayRange, pendingAgeRange, readFinanceState, sixMonthRange, useLastGood, type FinanceState, type PendingAgeKey } from "./financeiro.state";
@@ -72,10 +74,19 @@ function undoFailure(entryId: string, action: "reverse" | "delete", error: unkno
 /** `?aba=sem-patio` é uma tela própria (B-SEG-FINANCEIRO-CARIMBO F2): não carrega o resumo, as contas nem as listas daqui. */
 export function FinanceiroPage() {
   const { search } = useLocation();
+  const { permissions } = usePermissions();
   if (isYardStampsSearch(search)) return <YardStampsPage />;
   const settlements = settlementViewOf(search);
   if (settlements) return <SettlementsPage view={settlements} />;
   const tab = new URLSearchParams(search).get("aba");
+  const screen = Object.entries(FINANCE_SUBSCREENS).find(([, entry]) => entry.tab === tab || (entry.tab === "extrato" && tab === "ext"));
+  if (screen && !canOpenFinanceSubscreen(permissions, screen[0] as keyof typeof FINANCE_SUBSCREENS)) {
+    const requiresEntries = screen[0] === "statement" || screen[0] === "reconciliation";
+    const detail = requiresEntries && !permissions.includes("financial_entries:read")
+      ? "Seu perfil não inclui os lançamentos desta organização. Para mais acesso, fale com o administrador da organização."
+      : "Seu perfil não inclui esta tela do Financeiro.";
+    return <StatePanel tone="forbidden" title="Acesso não permitido" detail={detail} />;
+  }
   if (tab === "contas") return <AccountsPage />;
   if (tab === "extrato") return <AccountStatementPage />;
   if (tab === "arquivo") return <FinancialArchivePage />;
@@ -92,15 +103,18 @@ function FinanceiroTabs() {
   const navigate = useNavigate();
   const { session } = useAuth();
   const { can, permissions } = usePermissions();
-  const { appearance } = useScreenAppearance("financeiro");
+  const { appearance: preferredAppearance } = useScreenAppearance("financeiro");
   const [expensesOpen, setExpensesOpen] = useState(false);
   const canOpenExpenses = can("expense_policy:read") || can("expense_report:read") || can("expense_report:read_own") || can("expense_report:create");
   const state = readFinanceState(location.search);
 
   const canReadTitle = (direction: FinancialTitle["direction"]) =>
     can("financial_titles:read") || can(direction === "receivable" ? "financial_receivables:read" : "financial_payables:read");
-  let readReceivables = canReadTitle("receivable");
-  let readPayables = canReadTitle("payable");
+  const legacy = session?.user.backendRoles?.some((role) => role.startsWith("legacy_")) ?? false;
+  const canAccessReceivables = hasFinanceTitleScreen(permissions, session?.user.backendRoles, "receivable");
+  const canAccessPayables = hasFinanceTitleScreen(permissions, session?.user.backendRoles, "payable");
+  let readReceivables = canAccessReceivables && canReadTitle("receivable");
+  let readPayables = canAccessPayables && canReadTitle("payable");
   const access = {
     ...financeReadAccess(can),
     readTitles: readReceivables || readPayables,
@@ -108,7 +122,7 @@ function FinanceiroTabs() {
     readPayables,
     pay: can("financial_entries:create"),
     createEntry: can("financial_entries:create"),
-    reconcile: can("financial_entries:update"),
+    reconcile: canOpenFinanceSubscreen(permissions, "reconciliation") && can("financial_entries:update"),
     createAccount: can("financial_accounts:create"),
     unlinkCheque: can("cheques:unlink_title"),
     // E2/R5: cancelar o cheque já desvinculado — o gate exato da rota POST /cheques/:id/cancel.
@@ -121,8 +135,12 @@ function FinanceiroTabs() {
     deleteTitle: can("financial_titles:delete"),
   };
 
-  const summary = useFinancialSummary();
-  const canOpenStatement = canOpenFinanceStatement(appearance, access);
+  const readStatement = canOpenFinanceSubscreen(permissions, "statement");
+  const readReconciliation = canOpenFinanceSubscreen(permissions, "reconciliation");
+  const appearance = readStatement && readReconciliation ? preferredAppearance : "A";
+  const summaryAllowed = access.readEntries && (!legacy || can("screen:finance.dashboard"));
+  const summary = useFinancialSummary(summaryAllowed);
+  const canOpenStatement = readStatement && canOpenFinanceStatement(appearance, access);
   const accounts = useFinancialAccounts({
     enabled: access.readAccounts,
     focusAccountId: appearance === "B" && canOpenStatement ? state.accountId : null,
@@ -138,8 +156,14 @@ function FinanceiroTabs() {
     withoutCostCenter: state.withoutCostCenter,
   };
   const titleFilterActive = Boolean(titleFilters.costCenterId || titleFilters.originCategoryId || titleFilters.withoutCostCenter);
-  const receivables = useFinancialTitles("receivable", { focusTitleId: state.tab === "rec" ? focusTitleId : null, filters: titleFilters });
-  const payables = useFinancialTitles("payable", { focusTitleId: state.tab === "pag" ? focusTitleId : null, filters: titleFilters });
+  const receivables = useFinancialTitles("receivable", {
+    enabled: readReceivables, screenPath: FINANCE_TITLE_SCREENS.receivable.path,
+    focusTitleId: state.tab === "rec" ? focusTitleId : null, filters: titleFilters,
+  });
+  const payables = useFinancialTitles("payable", {
+    enabled: readPayables, screenPath: FINANCE_TITLE_SCREENS.payable.path,
+    focusTitleId: state.tab === "pag" ? focusTitleId : null, filters: titleFilters,
+  });
   // Lista carregando não é recusa: a tela mostra a carga. Quem espera a resposta para liberar a baixa é o `batchAccess`.
   readReceivables = readReceivables && !receivables.directionForbidden;
   readPayables = readPayables && !payables.directionForbidden;
@@ -154,12 +178,13 @@ function FinanceiroTabs() {
     },
   };
   const canOpenSettlementBatch = BATCH_SIDES.some((side) => canOpenBatch(batchAccess, side));
+  const canCreatePayable = canAccessPayables && (can("financial_titles:create") || can("financial_payables:create"));
   // A escrita segue a chave geral ou a do lado do título (a mesma regra da rota); quem decide é o servidor.
   const canClassify = (direction: FinancialTitle["direction"]) =>
     can("financial_titles:update") || can(direction === "receivable" ? "financial_receivables:update" : "financial_payables:update");
   const classificationOptions = useTitleClassificationOptions(
     receivables.context,
-    canClassify("receivable") || canClassify("payable") || filterKind === "costCenter" || filterKind === "origin",
+    canClassify("receivable") || canClassify("payable") || canCreatePayable || filterKind === "costCenter" || filterKind === "origin",
   );
   const historyCategories = useFinancialCategories({ enabled: can("financial_entries:create") && can("financial_categories:read") });
   const effectiveAccountId = useMemo(() => {
@@ -183,7 +208,7 @@ function FinanceiroTabs() {
     focusId: focusEntryId,
   });
   const entryFocus = !entries.loading && focusEntryId && entries.focus?.id === focusEntryId ? entries.focus : null;
-  const { policy, refresh: refreshPolicy } = useReconciliationPolicy({ enabled: access.readEntries });
+  const { policy, refresh: refreshPolicy } = useReconciliationPolicy({ enabled: readReconciliation });
 
   useEffect(() => {
     if (appearance !== "B" || accounts.loading || !effectiveAccountId || state.accountId) return;
@@ -197,8 +222,8 @@ function FinanceiroTabs() {
     for (const id of accountKey ? accountKey.split(",") : []) queries[AGGREGATE_KEYS.account(id)] = { groupBy: "none", reconciled: false, accountId: id };
     return queries;
   }, [accountKey]);
-  const situationAggregates = useEntriesAggregate(SITUATION_QUERIES, { enabled: access.readEntries });
-  const accountAggregates = useEntriesAggregate(accountQueries, { enabled: access.readEntries });
+  const situationAggregates = useEntriesAggregate(SITUATION_QUERIES, { enabled: readReconciliation });
+  const accountAggregates = useEntriesAggregate(accountQueries, { enabled: readReconciliation });
   const focusedQueries = useMemo(() => {
     if (!viewState.accountId) return {};
     const accountId = viewState.accountId;
@@ -210,7 +235,7 @@ function FinanceiroTabs() {
       [AGGREGATE_KEYS.accountMonths(accountId)]: { groupBy: "month", accountId, from: range.from, to: range.to },
     } satisfies Readonly<Record<string, EntriesAggregateQuery>>;
   }, [viewState.accountId]);
-  const focusedAggregates = useEntriesAggregate(focusedQueries, { enabled: access.readEntries && accountScopedReady });
+  const focusedAggregates = useEntriesAggregate(focusedQueries, { enabled: readReconciliation && accountScopedReady });
   const routineQueries = useMemo(() => {
     const accountId = viewState.accountId;
     const account = accountId ? { accountId } : {};
@@ -225,7 +250,7 @@ function FinanceiroTabs() {
     }
     return queries;
   }, [viewState.accountId]);
-  const routineAggregates = useEntriesAggregate(routineQueries, { enabled: access.readEntries && accountScopedReady });
+  const routineAggregates = useEntriesAggregate(routineQueries, { enabled: readReconciliation && accountScopedReady });
 
   // O hook de contas só busca o saldo das ativas; o trilho da B consulta também o das desativadas, nunca um valor inventado.
   const inactiveKey = appearance === "B" ? accounts.items.filter((account) => !account.active).map((account) => account.id).join(",") : "";
@@ -248,9 +273,11 @@ function FinanceiroTabs() {
 
   const actions = useFinanceActions(accounts.context);
   const [payTitle, setPayTitle] = useState<FinancialTitle | null>(null);
+  const paymentActions = useFinanceActions(payTitle?.direction === "payable" ? payables.context : receivables.context);
   const [payInitialAccountId, setPayInitialAccountId] = useState<string | null>(null);
   const [reconcileOp, setReconcileOp] = useState<{ readonly entry: FinancialEntry; readonly done: (() => void) | null; readonly inline: boolean } | null>(null);
   const [newAccountOpen, setNewAccountOpen] = useState(false);
+  const [newPayableOpen, setNewPayableOpen] = useState(false);
   const [newEntryOpen, setNewEntryOpen] = useState(false);
   const [entryBusyId, setEntryBusyId] = useState<string | null>(null);
   const [entryMessage, setEntryMessage] = useState<FinanceiroEntryMessage | null>(null);
@@ -401,7 +428,7 @@ function FinanceiroTabs() {
       initialAccountId={payInitialAccountId}
       canUnlinkCheque={access.unlinkCheque}
       canCancelCheque={access.cancelCheque}
-      actions={actions}
+      actions={paymentActions}
       history={historyCategories}
       onDone={() => void refreshAll(true)}
       onClose={closePay}
@@ -449,12 +476,12 @@ function FinanceiroTabs() {
   }
   const classificationPanel = (title: FinancialTitle) => (
     <>
-      <TitleHistory key={`historico:${title.id}`} title={title} context={receivables.context} message={entryMessage?.entryId === `title:${title.id}` ? entryMessage.text : null} />
+      <TitleHistory key={`historico:${title.id}`} title={title} context={title.direction === "payable" ? payables.context : receivables.context} message={entryMessage?.entryId === `title:${title.id}` ? entryMessage.text : null} />
       {canClassify(title.direction) ? (
         <TitleClassification
           key={title.id}
           title={title}
-          context={receivables.context}
+          context={title.direction === "payable" ? payables.context : receivables.context}
           options={classificationOptions}
           onSaved={() => void Promise.all([refreshReceivables(true), refreshPayables(true)])}
         />
@@ -466,12 +493,12 @@ function FinanceiroTabs() {
   const shortcutLinks: FinanceShortcutLink[] = [
     ...(access.readEntries && canReadTitle("receivable") ? [{ to: "/finance?aba=recebidos", label: "Recebidos" }] : []),
     ...(access.readEntries && canReadTitle("payable") ? [{ to: "/finance?aba=pagos", label: "Pagos" }] : []),
-    ...(access.readAccounts ? [{ to: "/finance?aba=contas", label: "Contas" }] : []),
+    ...(canOpenFinanceSubscreen(permissions, "accounts") ? [{ to: "/finance?aba=contas", label: "Contas" }] : []),
     ...(PROJECTED_CASH_FLOW_PERMISSIONS.every((permission) => can(permission)) ? [{ to: "/finance?aba=projecao", label: "Fluxo projetado" }] : []),
-    ...(FINANCIAL_ARCHIVE_PERMISSIONS.every((permission) => can(permission)) ? [{ to: "/finance?aba=arquivo", label: "Financeiro antigo" }] : []),
+    ...(canOpenFinanceSubscreen(permissions, "archive") ? [{ to: "/finance?aba=arquivo", label: "Financeiro antigo" }] : []),
   ];
   const model: FinanceiroViewModel = {
-    shortcuts: <FinanceiroAtalhos board={cashBoard} onCash={openCash} links={shortcutLinks} onBatch={canOpenSettlementBatch ? () => setBatchOpen(true) : undefined} />,
+    shortcuts: <FinanceiroAtalhos board={cashBoard} onCash={openCash} links={shortcutLinks} onNewPayable={canCreatePayable && access.readAccounts ? () => setNewPayableOpen(true) : undefined} onBatch={canOpenSettlementBatch ? () => setBatchOpen(true) : undefined} />,
     classificationChips,
     classificationNotice,
     titleFilterActive,
@@ -479,6 +506,7 @@ function FinanceiroTabs() {
     state: viewState,
     onState,
     summary: summaryView.value,
+    summaryAllowed,
     summaryLoading: summary.loading && !summaryView.stale,
     accounts: { items: accounts.items, loading: accounts.loading, failed: accountsFailed, total: accounts.pagination.total },
     balances: { ...inactiveBalances, ...accounts.balances },
@@ -547,7 +575,9 @@ function FinanceiroTabs() {
           </Alert>
         </div>
       ) : null}
-      {appearance === "B" ? <FinanceiroViewB {...model} /> : appearance === "C" ? <FinanceiroViewC {...model} /> : <FinanceiroViewA {...model} />}
+      {appearance === "B" ? <FinanceiroViewB {...model} />
+        : appearance === "C" ? <FinanceiroViewC {...model} />
+        : <FinanceiroViewA {...model} readStatement={readStatement} readReconciliation={readReconciliation} />}
 
       {batchOpen ? (
         <BaixaAgrupadaModal
@@ -579,6 +609,21 @@ function FinanceiroTabs() {
         <Modal title="Conciliar com o extrato do banco" open onClose={() => setReconcileOp(null)}>
           {reconcileForm}
         </Modal>
+      ) : null}
+
+      {newPayableOpen ? (
+        <NovoTituloModal
+          key={JSON.stringify([accounts.context.tenantId, session?.user.id])}
+          context={payables.context}
+          personId={session?.user.id}
+          accounts={accounts.items}
+          options={classificationOptions}
+          history={historyCategories.items}
+          access={{ readSuppliers: can("suppliers:read"), createSuppliers: can("suppliers:read") && can("suppliers:create"), manageWorkshop: can("suppliers:workshop"), readYards: can("yard:read") }}
+          onCreated={() => void Promise.all([refreshPayables(true), refreshSummary(true)])}
+          onUncertain={() => void Promise.all([refreshPayables(true), refreshSummary(true)])}
+          onClose={() => setNewPayableOpen(false)}
+        />
       ) : null}
 
       {newEntryOpen ? (

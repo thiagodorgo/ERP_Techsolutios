@@ -49,7 +49,7 @@ export function BalanceBridge({ openingBalance, inflow, outflow, balance, presse
     { label: "Abertura", value: opening, start: 0, end: opening, color: "var(--color-chart-neutral)", direction: null },
     { label: "Entradas", value: incoming, start: opening, end: afterIncoming, color: "var(--color-chart-inflow)", direction: "in" as const },
     { label: "Saídas", value: outgoing, start: afterIncoming, end: afterOutgoing, color: "var(--color-chart-outflow)", direction: "out" as const },
-    { label: "Saldo atual", value: current, start: 0, end: current, color: "#2563EB", direction: null },
+    { label: "Saldo atual", value: current, start: 0, end: current, color: "var(--tela-info)", direction: null },
   ];
   const band = WIDTH / columns.length;
 
@@ -73,13 +73,13 @@ export function BalanceBridge({ openingBalance, inflow, outflow, balance, presse
               <title>{`${column.label}: ${valueFormat(column.value)}`}</title>
               {column.direction ? <rect className="ui-balance-bridge__hit" x={index * band + 6} y={2} width={band - 12} height={HEIGHT - 2} rx={8} fill="transparent" /> : null}
               <rect x={center - 26} y={top} width={52} height={height} rx={4} fill={column.color} />
-              <text x={center} y={Math.max(14, top - 6)} textAnchor="middle" fontSize={11} fontWeight={800} fill="#0F172A" fontFamily="var(--font-mono)" className="dense-col-tabular">
+              <text x={center} y={Math.max(14, top - 6)} textAnchor="middle" fontSize={11} fontWeight={800} fill="var(--text-strong)" fontFamily="var(--font-mono)" className="dense-col-tabular">
                 {`${column.direction === "in" ? "+" : column.direction === "out" ? "−" : ""}${labelFormat(column.value)}`}
               </text>
-              <text x={center} y={HEIGHT - 8} textAnchor="middle" fontSize={11} fontWeight={700} fill="#64748B">
+              <text x={center} y={HEIGHT - 8} textAnchor="middle" fontSize={11} fontWeight={700} fill="var(--tela-texto-3)">
                 {column.label}
               </text>
-              {index < columns.length - 1 ? <line x1={center + 26} x2={(index + 1) * band + band / 2 - 26} y1={y(column.end)} y2={y(column.end)} stroke="#CBD5E1" strokeDasharray="3 3" /> : null}
+              {index < columns.length - 1 ? <line x1={center + 26} x2={(index + 1) * band + band / 2 - 26} y1={y(column.end)} y2={y(column.end)} stroke="var(--tela-fio-forte)" strokeDasharray="3 3" /> : null}
             </>
           );
           return column.direction ? (

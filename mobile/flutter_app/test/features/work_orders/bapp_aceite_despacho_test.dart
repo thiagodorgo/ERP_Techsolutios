@@ -97,6 +97,7 @@ class _Remote implements FieldDispatchRemoteApi {
   FieldDispatchSummary? one;
   List<FieldDispatchSummary> mine;
   bool fail;
+  int detailReads = 0;
 
   @override
   Future<({List<FieldDispatchSummary> items, bool complete})>
@@ -107,6 +108,7 @@ class _Remote implements FieldDispatchRemoteApi {
 
   @override
   Future<FieldDispatchSummary?> fetchOne(String dispatchId) async {
+    detailReads++;
     if (fail) throw const ApiNetworkError();
     return one;
   }
@@ -207,6 +209,35 @@ Future<void> _markQueued(_Arnes a, SyncStatus status, {String? code}) async {
 }
 
 void main() {
+  testWidgets('T-J5-08 · a chegada encerra a atualização do rastreamento', (
+    tester,
+  ) async {
+    FieldDispatchSummary tracking(String state) =>
+        FieldDispatchSummary.fromJson({
+          'id': _despacho,
+          'workOrderId': _os,
+          'operatorUserId': _eu,
+          'status': 'in_service',
+          'createdAt': '2026-12-28T12:00:00Z',
+          'trackingStatus': state,
+        })!;
+
+    final remote = _Remote(one: tracking('active'));
+    final harness = _Arnes(remote: remote);
+    await harness.open(tester);
+    expect(find.text('Rastreamento ativo'), findsOneWidget);
+
+    remote.one = tracking('finished');
+    await tester.pump(fieldDispatchAutoRefresh);
+    await tester.pumpAndSettle();
+    expect(find.text('Rastreamento encerrado'), findsOneWidget);
+
+    final reads = remote.detailReads;
+    await tester.pump(fieldDispatchAutoRefresh);
+    await tester.pumpAndSettle();
+    expect(remote.detailReads, reads);
+  });
+
   setUp(FieldDispatchRepository.clearCacheForTest);
 
   group('T-08 matriz de estados', () {

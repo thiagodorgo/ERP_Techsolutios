@@ -162,9 +162,11 @@ async function runIsolatedDatabaseSuite(): Promise<void> {
 
     const profileA = await admin.jurisdictionProfile.create({ data: { tenant_id: tenantA.id, name: "Perfil M0105 A", scope: "PUBLIC_AGREEMENT" } });
     const profileB = await admin.jurisdictionProfile.create({ data: { tenant_id: tenantB.id, name: "Perfil M0105 B", scope: "PUBLIC_AGREEMENT" } });
-    const yardA = await admin.yard.create({ data: { tenant_id: tenantA.id, name: "Pátio A", address: "Endereço A" } });
-    const yardB = await admin.yard.create({ data: { tenant_id: tenantA.id, name: "Pátio B", address: "Endereço B" } });
-    const yardC = await admin.yard.create({ data: { tenant_id: tenantB.id, name: "Pátio C", address: "Endereço C" } });
+    const branchA = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantA.id);
+    const branchB = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantB.id);
+    const yardA = await admin.yard.create({ data: { tenant_id: tenantA.id, branch_id: branchA, name: "Pátio A", address: "Endereço A" } });
+    const yardB = await admin.yard.create({ data: { tenant_id: tenantA.id, branch_id: branchA, name: "Pátio B", address: "Endereço B" } });
+    const yardC = await admin.yard.create({ data: { tenant_id: tenantB.id, branch_id: branchB, name: "Pátio C", address: "Endereço C" } });
 
     for (const actor of [manager, unitManager, otherActor]) {
       await admin.userAccessScope.create({ data: { tenant_id: tenantA.id, user_id: actor.id, scope_type: "YARD", yard_id: yardA.id, created_by: actor.id, updated_by: actor.id } });

@@ -4,6 +4,7 @@ import { PrismaFinancialPeriodCloseRepository } from "../financial-titles/financ
 import { centsToMoney } from "../charging/charge.validators.js";
 import { mapAccount, mapIntent } from "./impound-payment-prisma.repository.js";
 import { mapMoneyEvent } from "./impound-payment.online-money.prisma.js";
+import { recordConfirmedImpoundPayoutCredits, type RecordImpoundPayoutCredits } from "./impound-payment.provider-event.js";
 import {
   OnlineChargeBindingConflict, type StripeActLookup, type OnlinePaymentIdentity, type OnlinePaymentReading, type OnlinePaymentReceipt, type OnlinePaymentTrail, type OnlinePaymentUnitStore,
 } from "./impound-payment.online-apply.js";
@@ -11,6 +12,13 @@ import { ledgerMethod, type HeldReason, type ImpoundPaymentIntent } from "./impo
 
 export class PrismaOnlinePaymentStore implements OnlinePaymentUnitStore {
   constructor(private readonly tx: Prisma.TransactionClient, private readonly tenantId: string) {}
+
+  recordPayoutCredits: RecordImpoundPayoutCredits = (notice, binding, facts, mode) => {
+    if (binding.tenantId !== this.tenantId) throw new Error("Payout confirmation outside settlement unit.");
+    return recordConfirmedImpoundPayoutCredits(
+      this.tx, notice, binding, facts.payment, facts.legacyChargePosition, facts.legacyConfirmation, mode,
+    );
+  };
 
   async projectStripeFee(input: import("../subscription-billing/providers/provider-reconciliation.repository.js").FeeProjection, now: Date) {
     if (input.tenantId !== this.tenantId) throw new Error("Fee projection outside settlement unit.");
@@ -164,7 +172,7 @@ export class PrismaOnlinePaymentStore implements OnlinePaymentUnitStore {
     await this.tx.auditLog.create({ data: {
       tenant_id: this.tenantId, actor_user_id: trail.actorUserId ?? null,
       action: trail.action, entity: "impound_payment_intent", entity_id: trail.intentId,
-      metadata: { appliedCents: trail.appliedCents, heldCents: trail.heldCents, reason: trail.reason ?? null, origin: "online", ...trail.confirmation },
+      metadata: { appliedCents: trail.appliedCents, heldCents: trail.heldCents, reason: trail.reason ?? null, origin: trail.portalConfirmation ? "owner_portal" : "online", ...trail.confirmation, ...trail.portalConfirmation },
     } });
   }
 }

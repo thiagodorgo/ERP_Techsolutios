@@ -34,8 +34,8 @@ if (!connectionString) {
     }
     const tenant = await organization("own");
     const otherTenant = await organization("other");
-    const branch = (code: string) => one("INSERT INTO branches (tenant_id,name,code) VALUES ($1::uuid,$2,$2) RETURNING id::text", tenant, `${code}${tag}`);
-    const yard = (tenantId: string, branchId: string | null, name: string) =>
+    const branch = (tenantId: string, code: string) => one("INSERT INTO branches (tenant_id,name,code) VALUES ($1::uuid,$2,$2) RETURNING id::text", tenantId, `${code}${tag}`);
+    const yard = (tenantId: string, branchId: string, name: string) =>
       one("INSERT INTO yards (tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,$3,'Rua de Teste, 100') RETURNING id::text", tenantId, branchId, name);
     const profile = (tenantId: string, name: string) =>
       one("INSERT INTO jurisdiction_profiles (tenant_id,name,scope) VALUES ($1::uuid,$2,'PUBLIC_AGREEMENT') RETURNING id::text", tenantId, name);
@@ -46,8 +46,9 @@ if (!connectionString) {
         "INSERT INTO impound_processes (tenant_id,profile_id,yard_id,identity_id,vehicle_plate,origin_authority,vehicle_unidentified,status,entered_at) VALUES ($1::uuid,$2::uuid,$3::uuid,$4::uuid,'ABC1D23','Autoridade F07c',false,'ACTIVE_CUSTODY',$5::timestamptz) RETURNING id::text",
         tenantId, profileId, yardId, identityId, new Date(enteredAt),
       );
-    const branchOne = await branch("U");
-    const branchTwo = await branch("D");
+    const branchOne = await branch(tenant, "U");
+    const branchTwo = await branch(tenant, "D");
+    const otherBranch = await branch(otherTenant, "X");
     const yardA = await yard(tenant, branchOne, "Pátio A");
     const yardB = await yard(tenant, branchOne, "Pátio B");
     const yardC = await yard(tenant, branchTwo, "Pátio C");
@@ -60,7 +61,7 @@ if (!connectionString) {
     // Sem identidade resolvida: a lista só tem o próprio processo.
     const alone = await process(tenant, profileOne, yardA, null, "2026-04-01T10:00:00Z");
     const aloneB = await process(tenant, profileOne, yardB, null, "2026-04-01T10:00:00Z");
-    const other = await process(otherTenant, await profile(otherTenant, "Autoridade Um"), await yard(otherTenant, null, "Pátio X"), await identity(otherTenant), "2026-05-01T10:00:00Z");
+    const other = await process(otherTenant, await profile(otherTenant, "Autoridade Um"), await yard(otherTenant, otherBranch, "Pátio X"), await identity(otherTenant), "2026-05-01T10:00:00Z");
 
     const user = (name: string, branchId: string | null = null) =>
       one("INSERT INTO users (tenant_id,branch_id,name,email,status) VALUES ($1::uuid,$2::uuid,$3,$4,'ACTIVE') RETURNING id::text", tenant, branchId, name, `f07c-${name}-${tag}`);

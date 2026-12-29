@@ -43,15 +43,16 @@ void main() {
     expect(find.text('Despesas'), findsNothing);
   });
 
-  // F01 — o atalho "Vistoria de pátio" apontava para uma rota que só existe no
-  // roteador de teste. O atalho saiu do Início e nenhuma rota nova nasceu.
-  testWidgets('home não mostra o atalho Vistoria de pátio', (tester) async {
-    await tester.pumpWidget(_homeWithPermissions({'expense_report:create'}));
-    await tester.pumpAndSettle();
+  testWidgets(
+    'home sem leitura do pátio não mostra o atalho Vistoria de pátio',
+    (tester) async {
+      await tester.pumpWidget(_homeWithPermissions({'expense_report:create'}));
+      await tester.pumpAndSettle();
 
-    await _scrollDown(tester);
-    expect(find.text('Vistoria de pátio'), findsNothing);
-  });
+      await _scrollDown(tester);
+      expect(find.text('Vistoria de pátio'), findsNothing);
+    },
+  );
 }
 
 Future<void> _scrollDown(WidgetTester tester) async {

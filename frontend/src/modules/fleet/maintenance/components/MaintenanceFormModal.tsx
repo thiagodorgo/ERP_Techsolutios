@@ -107,6 +107,7 @@ export function MaintenanceFormModal({
   vehicles,
   context,
   canUploadAttachments = false,
+  canEditItems = false,
   canDeleteAttachments = false,
   canLaunchPayable = false,
   canRemovePayable = false,
@@ -118,6 +119,7 @@ export function MaintenanceFormModal({
   readonly vehicles: readonly Vehicle[];
   readonly context: MaintenanceOrdersApiContext;
   readonly canUploadAttachments?: boolean;
+  readonly canEditItems?: boolean;
   readonly canDeleteAttachments?: boolean;
   readonly canLaunchPayable?: boolean;
   readonly canRemovePayable?: boolean;
@@ -168,7 +170,6 @@ export function MaintenanceFormModal({
   const [busyItemId, setBusyItemId] = useState<string | null>(null);
   const [printOpen, setPrintOpen] = useState(false);
 
-  const canEditItems = canUploadAttachments; // reusa a permissão de criar/editar manutenção (RBAC do agregado)
 
   const reloadDetail = useCallback(async () => {
     if (!order) return;

@@ -1,6 +1,6 @@
 import { Check, TriangleAlert } from "lucide-react";
 import type { CSSProperties } from "react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { Button, Input, Select } from "../../../components/ui";
 import { ApiError } from "../../../services/api/client";
@@ -32,13 +32,19 @@ export function TenantSettingRow({
   canUpdate,
   context,
   onSaved,
+  onDirtyChange,
+  forbidden = false,
 }: {
   readonly item: TenantSettingItem;
   readonly canUpdate: boolean;
   readonly context: TenantSettingsApiContext;
   readonly onSaved?: (saved?: TenantSettingItem) => void;
+  readonly onDirtyChange?: (key: string, dirty: boolean) => void;
+  readonly forbidden?: boolean;
 }) {
-  const [draft, setDraft] = useState(item.value);
+  const [localDraft, setLocalDraft] = useState<string | null>(null);
+  const latestDraft = useRef<string | null>(null);
+  const draft = localDraft ?? item.value;
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState<SaveStatus>("idle");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -46,10 +52,13 @@ export function TenantSettingRow({
   const label = deriveSettingLabel(item);
   const editor = resolveTenantSettingEditor(item.key);
   const fieldId = `tenant-setting-${item.key.replace(/[^a-z0-9]+/gi, "-")}`;
-  const dirty = draft !== item.value;
+  const dirty = localDraft !== null && draft !== item.value;
 
   function changeDraft(value: string) {
-    setDraft(value);
+    const nextDraft = value === item.value ? null : value;
+    latestDraft.current = nextDraft;
+    setLocalDraft(nextDraft);
+    onDirtyChange?.(item.key, nextDraft !== null);
     setStatus("idle");
     setErrorMessage(null);
   }
@@ -61,6 +70,11 @@ export function TenantSettingRow({
     try {
       const saved = await upsertTenantSetting(context, item.key, { value: draft });
       setStatus("saved");
+      if (latestDraft.current === localDraft) {
+        latestDraft.current = null;
+        setLocalDraft(null);
+        onDirtyChange?.(item.key, false);
+      }
       onSaved?.(saved ?? undefined);
     } catch (error) {
       setStatus("error");
@@ -75,6 +89,8 @@ export function TenantSettingRow({
   }
 
   const knownOption = editor.kind === "select" && editor.options.some((option) => option.value === draft);
+
+  if (forbidden) return localDraft === null ? null : <Input id={fieldId} label="Texto digitado" value={localDraft} readOnly />;
 
   return (
     <div className="tenant-setting-row" style={rowStyle}>

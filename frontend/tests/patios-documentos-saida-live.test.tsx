@@ -96,6 +96,10 @@ async function mount(node: React.ReactElement) {
   });
   return {
     container,
+    rerender: async (node: React.ReactElement) => {
+      await act(async () => root.render(node));
+      await settle();
+    },
     unmount: async () => {
       await act(async () => root.unmount());
       dom.doc.body.removeChild(container);
@@ -217,6 +221,14 @@ function installFetch(server: Server) {
       return apiError(403, "permission_required");
     }
     if (method === "GET" && path === DOCUMENTS) return json(200, toImpoundDocumentListDto(server.issued ?? []));
+    if (method === "GET" && path.startsWith(DOCUMENTS + "/")) {
+      const documentId = decodeURIComponent(path.slice(DOCUMENTS.length + 1));
+      const document = (server.issued ?? [])
+        .filter((item) => item.documentId === documentId)
+        .sort((a, b) => b.version - a.version)[0];
+      if (!document) return apiError(404, "document_not_found");
+      return json(200, { data: toImpoundDocumentDto(document) });
+    }
     const issueMatch = /\/documents\/([A-Z_]+)\/issue-and-print$/.exec(path);
     if (method === "POST" && issueMatch) {
       const body = JSON.parse(String(init?.body ?? "{}")) as { documentId?: string };
@@ -276,8 +288,8 @@ function seed(permissions: readonly string[]) {
   );
 }
 
-const panelView = () =>
-  h(MemoryRouter, null, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(ExitDocumentsPanel, { processId: PID, context: {} })))));
+const panelView = (processStatus = "ACTIVE_CUSTODY", processId = PID) =>
+  h(MemoryRouter, null, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(ExitDocumentsPanel, { processId, processStatus, context: {} })))));
 
 async function openPanel(view: { container: MiniDomNode }) {
   await press(buttonByText(view.container, "Abrir documentos"), "Abrir documentos");
@@ -548,7 +560,7 @@ test("T-F8 painel no dossiê respeita permissão", async () => {
   assert.ok(release >= 0 && auction > release, "a seção de liberação existe");
   const section = page.slice(release, auction);
   const liberacao = section.indexOf("<LiberacaoPanel");
-  const saida = section.indexOf("<ExitDocumentsPanel processId={process.id} context={context} />");
+  const saida = section.indexOf("<ExitDocumentsPanel processId={process.id} processStatus={process.status} context={context} />");
   assert.ok(liberacao >= 0 && saida > liberacao, "Documentos de saída vem depois da Liberação, na mesma seção");
 
   const emitir = ["Emitir autorização de transporte", "Emitir termo do condutor", "Emitir termo da oficina"];
@@ -585,6 +597,34 @@ test("T-F8 painel no dossiê respeita permissão", async () => {
   await press(driverRow, "linha do termo do condutor");
   assert.ok(buttonByText(withIt.container, "Imprimir de novo"), "release:process habilita a reimpressão do termo");
   await withIt.unmount();
+
+  // Veículo liberado: o servidor recusa emitir os dois termos (409), mas repete o que já foi emitido.
+  const guardado = issuedDocument("DRIVER_TERM", "doc-antes-da-saida", "SAI1A00", "2026-12-11T15:00:00.000Z");
+  installFetch({ document: [409], print: [201], list: [200], listItems: ITEMS, issued: [guardado] });
+  const released = await mount(panelView("RELEASED"));
+  await settle();
+  await openPanel(released);
+  assert.deepEqual(emitir.map((label) => Boolean(byAria(released.container, label))), [true, false, false]);
+  await press(all(released.container, (el) => el.localName === "tr" && el.getAttribute("class") === "pat-ab-row")[1], "linha do termo do condutor");
+  await press(buttonByText(released.container, "Imprimir de novo"), "Imprimir de novo, depois da saída");
+  assert.match(text(sheets(released.container)[0]), /SAI1A00/, "a folha é a guardada");
+  assert.equal(byAria(released.container, "Emitir de novo termo do condutor"), undefined, "emissão nova não");
+  assert.doesNotMatch(text(released.container), /emita de novo/);
+  await press(byAria(released.container, "Imprimir termo do condutor"), "Imprimir termo do condutor");
+  assert.deepEqual(issueBodies, [{ documentId: "doc-antes-da-saida" }], "repete a emissão que existe");
+  assert.equal(printedSheets.length, 1, "o papel saiu");
+  await released.unmount();
+
+  // Nada emitido antes da saída: nem com a prévia na tela dá para emitir.
+  installFetch({ document: [200], print: [201], list: [200], listItems: ITEMS });
+  const semEmissao = await mount(panelView("RELEASED"));
+  await settle();
+  await openPanel(semEmissao);
+  await press(all(semEmissao.container, (el) => el.localName === "tr" && el.getAttribute("class") === "pat-ab-row")[1], "linha do termo do condutor");
+  await press(buttonByText(semEmissao.container, "Imprimir de novo"), "Imprimir de novo, sem emissão guardada");
+  assert.ok(isDisabled(byAria(semEmissao.container, "Preparando… termo do condutor") ?? byAria(semEmissao.container, "Emitir e imprimir termo do condutor")), "sem emissão guardada, não emite");
+  assert.deepEqual(issueBodies, []);
+  await semEmissao.unmount();
 });
 
 // ================================================ B-LEG-M02-12 ================================================
@@ -632,6 +672,7 @@ test("T-12T-02 termo já emitido abre e reimprime o retrato, mesmo com o cadastr
       }
       assert.equal(folhaTexto(view.container).includes(VIVA), false, `${type}: nada do cadastro de hoje`);
       assert.equal(timeline.includes(`GET ${BASE}/${slug}`), false, `${type}: nem pede os dados de hoje`);
+      assert.equal(timeline.includes(`GET ${DOCUMENTS}/doc-1`), type !== "TRANSPORT_AUTHORIZATION", `${type}: só os termos buscam o retrato individual`);
       await press(byAria(view.container, `Imprimir ${label}`), "Imprimir");
       assert.deepEqual(issueBodies, [{ documentId: "doc-1" }], `${type}: reimprime a emissão existente`);
       assert.ok(printedSheets.length === 1 && printedSheets[0].includes("ANT1G00"), `${type}: o papel repete o retrato`);
@@ -654,6 +695,7 @@ test("T-12T-03 emitir de novo guarda outro retrato e o anterior continua dispon�
   await act(async () => (propsOf(select).onChange as (event: unknown) => void)({ target: { value: "doc-1" } }));
   await settle();
   assert.ok(folhaTexto(view.container).includes("ANT1G00"), "a anterior volta à folha");
+  assert.equal(timeline.filter((entry) => entry === `GET ${DOCUMENTS}/doc-1`).length, 2, "o retrato anterior é lido ao voltar à emissão");
   await press(byAria(view.container, "Imprimir termo do condutor"), "Imprimir a anterior");
   assert.deepEqual(issueBodies[1], { documentId: "doc-1" });
   assert.ok(printedSheets[1].includes("ANT1G00"));
@@ -901,7 +943,7 @@ test("CA-2812-M02-12D/b · T-12D-01 e T-12D-03 emite com a sessão mínima e rei
     assert.ok(saved);
     assert.deepEqual(toImpoundDocumentListDto([saved]).items, [{
       documentId: saved.documentId, processId: PID, documentType: "TRANSPORT_AUTHORIZATION",
-      documentTypeLabel: "Autorização de Transporte", title: saved.title, version: 1,
+      documentTypeLabel: "Autorização de Transporte", title: "Autorização de Transporte", version: 1,
       issuedAt: saved.issuedAt.toISOString(), payload: null,
     }]);
 
@@ -1002,6 +1044,53 @@ test("CA-2812-M02-12D chave de tela sem release não mostra ação de transporte
     assert.equal(buttonByText(view.container, "Imprimir de novo"), undefined);
     assert.equal(printedSheets.length, 0);
     assert.equal(timeline.some((entry) => entry.includes("/transport-authorization") || entry.includes(DOCUMENTS)), false);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("histórico: termos emitidos só são lidos a pedido e a reimpressão manda o documento escolhido", async () => {
+  seed(["impound:read", "release:process"]);
+  decodeGate = null;
+  const older = issuedDocument("DRIVER_TERM", "doc-antigo", "ANT1G00", "2026-12-10T15:00:00.000Z");
+  const newer = issuedDocument("DRIVER_TERM", "doc-novo", "NOV2A00", "2026-12-20T15:00:00.000Z");
+  installFetch({ document: [200], print: [201], list: [200], issued: [newer, older], reprint: older });
+  const view = await mount(panelView());
+  try {
+    await openPanel(view);
+    assert.equal(timeline.includes(`GET /impound-processes/${PID}/documents`), false, "abrir o painel não lê o histórico");
+    const button = (label: RegExp) => all(view.container, (el) => el.localName === "button" && label.test(text(el)))[0];
+    await press(button(/Termos emitidos/), "Termos emitidos");
+    assert.equal(timeline.filter((entry) => entry === `GET ${DOCUMENTS}`).length, 1);
+    assert.equal(timeline.some((entry) => entry.startsWith(`GET ${DOCUMENTS}/`)), false, "abrir histórico só lê metadados");
+    const rows = all(view.container, (el) => el.localName === "tr" && /Termo do condutor/.test(text(el)) && /10\/12\/2026/.test(text(el)));
+    assert.equal(rows.length, 1);
+    await press(rows[0], "abrir a emissão antiga");
+    await press(button(/Reimprimir/), "Reimprimir");
+    await press(byAria(view.container, "Imprimir termo do condutor"), "Imprimir");
+    assert.deepEqual(issueBodies, [{ documentId: "doc-antigo" }]);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("D-HISTORICO-POR-PROCESSO só abre o histórico do novo processo após nova ação", async () => {
+  seed(["impound:read", "release:process"]);
+  installFetch({ document: [200], print: [201], list: [200] });
+  const nextId = "550e8400-e29b-41d4-a716-446655440001";
+  const nextDocuments = "GET /impound-processes/" + nextId + "/documents";
+  const view = await mount(panelView());
+  try {
+    await openPanel(view);
+    await press(buttonByText(view.container, "Termos emitidos"), "Termos emitidos");
+    assert.equal(timeline.filter((entry) => entry === "GET " + DOCUMENTS).length, 1);
+
+    await view.rerender(panelView("ACTIVE_CUSTODY", nextId));
+    assert.equal(timeline.includes(nextDocuments), false, "o histórico do novo processo ainda não foi solicitado");
+    await openPanel(view);
+    assert.equal(timeline.includes(nextDocuments), false, "abrir o painel não consulta os termos");
+    await press(buttonByText(view.container, "Termos emitidos"), "Termos emitidos do novo processo");
+    assert.equal(timeline.filter((entry) => entry === nextDocuments).length, 1);
   } finally {
     await view.unmount();
   }

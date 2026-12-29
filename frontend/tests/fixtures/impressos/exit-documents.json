@@ -7,7 +7,7 @@
     "heightPt": 841.89
   },
   "textFillGray": 40,
-  "decisao": "sem pessoa (decisões do dono de 12/12): as linhas de pessoa e da oficina ficam em branco, como no velho; a Ouvidoria sai vazia até o B-EMPRESA-OUVIDORIA; português corrigido e texto corrido justificado nos dois termos (decisão do dono de 16/12): em `elementos` e `paragrafos`, `text`/`esperado` é o corrigido e `legadoTexto` é a transcrição do velho",
+  "decisao": "sem pessoa (decisões do dono de 12/12): as linhas de pessoa e da oficina ficam em branco, como no velho; a Ouvidoria sai vazia até o B-EMPRESA-OUVIDORIA; português corrigido e texto corrido justificado nos dois termos, e o acento de N.Inquérito na autorização de transporte (decisão do dono de 16/12): em `elementos` e `paragrafos`, `text`/`esperado` é o corrigido e `legadoTexto` é a transcrição do velho",
   "documentos": {
     "autorizacao-transporte": {
       "linhas": "12508-12597",
@@ -180,7 +180,8 @@
           "y": 235,
           "size": 8,
           "bold": false,
-          "text": "N.Inquerito:"
+          "text": "N.Inquérito:",
+          "legadoTexto": "N.Inquerito:"
         },
         {
           "campo": "rotulo_processo",

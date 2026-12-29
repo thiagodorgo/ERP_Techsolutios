@@ -51,18 +51,18 @@ type IndicatorSpec = {
 };
 
 const INDICATOR_STYLE: readonly IndicatorSpec[] = [
-  { key: "receber", icon: HandCoins, iconColor: "#2563EB", iconBg: "#EFF6FF" },
-  { key: "recebido", icon: ArrowUpRight, iconColor: "#15803D", iconBg: "#DCFCE7" },
-  { key: "pagar", icon: Wallet, iconColor: "#B45309", iconBg: "#FFFBEB" },
-  { key: "pago", icon: ArrowDownRight, iconColor: "#B91C1C", iconBg: "#FEF2F2" },
-  { key: "caixa", icon: Wallet, iconColor: "#7C3AED", iconBg: "#F5F3FF" },
-  { key: "chamados", icon: ClipboardList, iconColor: "#2563EB", iconBg: "#EFF6FF" },
-  { key: "chegada", icon: Clock, iconColor: "#0E7490", iconBg: "#ECFEFF" },
-  { key: "funcionarios", icon: Users, iconColor: "#475569", iconBg: "#F1F5F9" },
+  { key: "receber", icon: HandCoins, iconColor: "var(--tela-info)", iconBg: "var(--tela-info-fundo)" },
+  { key: "recebido", icon: ArrowUpRight, iconColor: "var(--tela-ok)", iconBg: "var(--tela-ok-fundo-2)" },
+  { key: "pagar", icon: Wallet, iconColor: "var(--tela-aviso)", iconBg: "var(--tela-aviso-fundo)" },
+  { key: "pago", icon: ArrowDownRight, iconColor: "var(--tela-perigo)", iconBg: "var(--tela-perigo-fundo)" },
+  { key: "caixa", icon: Wallet, iconColor: "var(--tela-violeta)", iconBg: "var(--tela-violeta-fundo)" },
+  { key: "chamados", icon: ClipboardList, iconColor: "var(--tela-info)", iconBg: "var(--tela-info-fundo)" },
+  { key: "chegada", icon: Clock, iconColor: "var(--tela-ciano)", iconBg: "var(--tela-ciano-fundo)" },
+  { key: "funcionarios", icon: Users, iconColor: "var(--tela-texto-2)", iconBg: "var(--tela-neutro-fundo)" },
 ];
 
 const NOTICE_STYLE: Readonly<Record<CoverageNotice["tone"], { readonly className: string; readonly style?: CSSProperties }>> = {
-  info: { className: "pat-banner", style: { background: "#EFF6FF", border: "1px solid #BFDBFE", color: "#1E40AF" } },
+  info: { className: "pat-banner", style: { background: "var(--tela-info-fundo)", border: "1px solid var(--tela-info-borda)", color: "var(--tela-info-texto)" } },
   warning: { className: "pat-banner pat-banner--warning" },
   error: { className: "pat-banner pat-banner--error" },
 };
@@ -80,7 +80,7 @@ export function GroupPanelPage() {
   if (state.status === "loading") return <LoadingView />;
   if (state.status === "forbidden") {
     return (
-      <div style={{ color: "#0F172A" }}>
+      <div style={{ color: "var(--text-strong)" }}>
         <PageHeader kicker={HEADER.kicker} title={HEADER.title} />
         <StatePanel
           tone="forbidden"
@@ -96,7 +96,7 @@ export function GroupPanelPage() {
   }
   if (state.status === "error") {
     return (
-      <div style={{ color: "#0F172A" }}>
+      <div style={{ color: "var(--text-strong)" }}>
         <PageHeader kicker={HEADER.kicker} title={HEADER.title} />
         <StatePanel tone="error" title="Não foi possível carregar o Painel do grupo" detail={state.message} actions={<StatePanelAction label="Tentar novamente" onClick={refresh} />} />
       </div>
@@ -105,7 +105,7 @@ export function GroupPanelPage() {
   if (state.status === "empty") {
     const count = state.summary?.organizations.length ?? 0;
     return (
-      <div style={{ color: "#0F172A" }}>
+      <div style={{ color: "var(--text-strong)" }}>
         <PageHeader kicker={HEADER.kicker} title={HEADER.title} />
         <StatePanel
           tone="empty"
@@ -132,7 +132,7 @@ export function GroupPanelPage() {
 
 function LoadingView() {
   return (
-    <div style={{ color: "#0F172A" }} aria-busy="true" aria-label="Carregando o Painel do grupo">
+    <div style={{ color: "var(--text-strong)" }} aria-busy="true" aria-label="Carregando o Painel do grupo">
       <PageHeader kicker={HEADER.kicker} title={HEADER.title} subtitle="Lendo os pátios do grupo…" />
       <div className="pat-kpi-row pat-kpi-row--4">
         {Array.from({ length: 8 }).map((_, index) => (
@@ -201,7 +201,7 @@ function ReadyView({
       subtitle={`Você vê ${total} ${total === 1 ? "pátio" : "pátios"}${summary.coverage.withoutAccess.length > 0 ? ` · ${summary.coverage.withoutAccess.length} sem acesso ao Financeiro` : ""}${at ? ` · leitura às ${at}` : ""}`}
       actions={
         <>
-          <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 12.5, fontWeight: 600, color: "#64748B" }}>
+          <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 12.5, fontWeight: 600, color: "var(--tela-texto-3)" }}>
             Ver
             <select className="pat-select" value={effectiveSelection} onChange={(event) => selectOrganization(event.currentTarget.value)} aria-label="Ver todos os pátios ou um pátio só">
               <option value={ALL_ORGANIZATIONS}>Todos os pátios</option>
@@ -227,7 +227,7 @@ function ReadyView({
   const rows = sortOrganizations(summary, sortKey).filter((organization) => !selected || organization.id === selected.id);
 
   return (
-    <div style={{ color: "#0F172A" }}>
+    <div style={{ color: "var(--text-strong)" }}>
       {header}
       {stale ? <StaleDataBanner lastUpdatedAt={lastGoodAt} onRetry={onRefresh} /> : null}
       <div data-state="cobertura" style={{ display: "grid", gap: 0 }}>
@@ -376,7 +376,7 @@ function Indicators({
         const value = indicatorValue(summary, selection, spec.key);
         // Lote item 7: sem total publicado, o grupo diz "incompleto" em vez de mostrar um número errado.
         const shown = value === null ? (selected ? "—" : "Incompleto") : formatIndicator(spec.key, value);
-        const shownNode = value === null ? <span style={{ color: "#94A3B8", fontSize: 20 }}>{shown}</span> : shown;
+        const shownNode = value === null ? <span style={{ color: "var(--tela-texto-4)", fontSize: 20 }}>{shown}</span> : shown;
         const hint = hintFor(spec.key);
         return (
           <KpiStatCard
@@ -387,7 +387,7 @@ function Indicators({
             value={shownNode}
             label={label}
             hint={hint}
-            border={spec.key === "receber" && sortKey !== spec.key && value !== null && (selected ? (finance?.receivable.overdueAmount ?? 0) > 0 : (consolidated?.finance.receivableOverdue ?? 0) > 0) ? "#FCA5A5" : undefined}
+            border={spec.key === "receber" && sortKey !== spec.key && value !== null && (selected ? (finance?.receivable.overdueAmount ?? 0) > 0 : (consolidated?.finance.receivableOverdue ?? 0) > 0) ? "var(--tela-perigo-borda-2)" : undefined}
             pressed={sortKey === spec.key}
             onClick={() => onToggle(spec.key)}
             ariaLabel={`${label}: ${value === null ? "sem número" : shown} — ordenar a lista de pátios por este indicador`}
@@ -427,10 +427,10 @@ function columnsFor(summary: GroupPanelSummary): DenseColumn<GroupPanelOrganizat
       header: "PÁTIO",
       width: "20%",
       render: (organization) => (
-        <span style={{ fontWeight: 700, color: "#0F172A" }}>
+        <span style={{ fontWeight: 700, color: "var(--text-strong)" }}>
           {organization.name}
           {isOrganizationFailed(organization, summary.coverage) ? (
-            <span className="pat-cell-muted" style={{ fontWeight: 600, marginLeft: 8, color: "#B91C1C" }}>
+            <span className="pat-cell-muted" style={{ fontWeight: 600, marginLeft: 8, color: "var(--tela-perigo)" }}>
               erro na leitura
             </span>
           ) : null}

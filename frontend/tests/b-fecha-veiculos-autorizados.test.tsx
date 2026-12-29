@@ -72,6 +72,15 @@ function installServer(initial: Vehicle[], options: { failPatch?: { status: numb
     const method = (init?.method ?? "GET").toUpperCase();
     const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
     calls.push({ method, url, body });
+    if (url.startsWith("/api/v1/parties/authorized-transporters")) {
+      if (method === "POST") {
+        if (body?.document === "000") return json({ error: { code: "PARTY_CONFLICT", reason: "duplicate_document" } }, 409);
+        return json({ data: { id: "party-new", displayName: String(body!.display_name), document: "***" } }, 201);
+      }
+      return json({ data: [{ id: "party-1", displayName: "Transportadora Exemplo", document: "***.***.**1-**" }] });
+    }
+    if (url.startsWith("/api/v1/parties/")) return json({ data: { id: "party-1", displayName: "Transportadora Exemplo" } });
+    if (url.startsWith("/api/v1/yards")) return json({ items: [{ id: "yard-1", name: "Pátio Central" }], pagination: { limit: 100, offset: 0, total: 1 } });
     if (url.startsWith("/api/v1/suppliers")) return json({ items: [], pagination: { limit: 100, offset: 0, total: 0 } });
     const one = /^\/api\/v1\/provider-vehicles\/([^/?]+)$/.exec(url);
     if (one) {
@@ -81,6 +90,7 @@ function installServer(initial: Vehicle[], options: { failPatch?: { status: numb
         if (options.failPatch) return json({ error: { code: "X", reason: options.failPatch.reason, message: "english text" } }, options.failPatch.status);
         if (body && "authorizedUntil" in body) current.authorizedUntil = body.authorizedUntil === null ? null : endOfDay(String(body.authorizedUntil));
         if (body && "supplierId" in body) current.supplierId = body.supplierId as string | null;
+        if (body && "transporterPartyId" in body) Object.assign(current, { transporterPartyId: body.transporterPartyId });
         if (body?.renewAuthorization === true) current.authorizedUntil = endOfDay(addDays(TODAY, 7));
       }
       return json(dto(current));
@@ -355,5 +365,94 @@ test("T-19 · CA-17: gráfico de vencimentos filtra a lista e some quando a list
     assert.equal(elements(cut.container, (el) => hasClass(el, "ui-column-bars")).length, 0, "com mais reboques no servidor do que na tela, o gráfico não aparece");
   } finally {
     await cut.unmount();
+  }
+});
+
+const TRANSPORTER_KEY = "parties:screen_authorized_transporters";
+const transporterCalls = (server: ReturnType<typeof installServer>) => server.calls.filter((c) => c.url.includes("/parties/authorized-transporters"));
+const selectOf = (root: MiniDomElement, id: string) => elements(root, (el) => el.localName === "select" && el.getAttribute("id") === id)[0];
+const inputOf = (root: MiniDomElement, id: string) => elements(root, (el) => el.localName === "input" && el.getAttribute("id") === id)[0];
+async function change(el: MiniDomElement | undefined, value: string) {
+  assert.ok(el, "campo ausente");
+  await act(async () => {
+    (propsOf(el).onChange as (event: unknown) => void)({ target: { value } });
+  });
+  await settle();
+}
+async function submitForm(root: MiniDomElement, label: RegExp) {
+  const form = elements(root, (el) => el.localName === "form" && buttons(el).some((b) => label.test(text(b))))[0];
+  assert.ok(form, "formulário ausente");
+  await act(async () => {
+    (propsOf(form).onSubmit as (event: unknown) => void)({ preventDefault() {} });
+  });
+  await settle();
+}
+
+async function reopen(root: MiniDomElement) {
+  if (!buttonWith(root, /Editar/)) await openRow(root, "TST0001");
+  await click(buttonWith(root, /Editar/));
+}
+
+test("T-12 · CA-11: seletor de transportador só com a chave de tela do transportador", async () => {
+  const without = installServer([vehicle(1, addDays(TODAY, 30), { supplierId: "sup-1" })]);
+  const plain = await mount(ALL_PERMISSIONS);
+  try {
+    await openRow(plain.container, "TST0001");
+    await click(buttonWith(plain.container, /Editar/));
+    assert.ok(!selectOf(plain.container, "reboque-transporter"), "sem a chave o seletor não existe");
+    assert.ok(!buttonWith(plain.container, /Novo transportador/), "sem a chave não há Novo transportador");
+    assert.equal(transporterCalls(without).length, 0, "sem a chave, zero requisição");
+  } finally {
+    await plain.unmount();
+  }
+
+  const server = installServer([vehicle(1, addDays(TODAY, 30), { supplierId: "sup-1" })]);
+  const page = await mount([...ALL_PERMISSIONS, TRANSPORTER_KEY, "parties:read"]);
+  try {
+    await openRow(page.container, "TST0001");
+    assert.match(text(page.container), /Sem proprietário ligado/);
+    await click(buttonWith(page.container, /Editar/));
+    assert.match(text(selectOf(page.container, "reboque-transporter")!), /Transportadora Exemplo/);
+    await change(selectOf(page.container, "reboque-transporter"), "party-1");
+    await submitForm(page.container, /Salvar alterações/);
+    assert.deepEqual(server.patches().at(-1)!.body, { transporterPartyId: "party-1" }, "só o que mudou");
+
+    // Sem mudar nada não vai o campo; "Sem transportador" retira com null.
+    await reopen(page.container);
+    const count = server.patches().length;
+    await submitForm(page.container, /Salvar alterações/);
+    assert.equal(server.patches().length, count, "nada mudou, nenhum PATCH");
+    await reopen(page.container);
+    await change(selectOf(page.container, "reboque-transporter"), "");
+    await submitForm(page.container, /Salvar alterações/);
+    assert.deepEqual(server.patches().at(-1)!.body, { transporterPartyId: null });
+  } finally {
+    await page.unmount();
+  }
+});
+
+test("T-12b · Novo transportador: cria, escolhe o criado e traduz a recusa", async () => {
+  const server = installServer([]);
+  const page = await mount([...ALL_PERMISSIONS, TRANSPORTER_KEY]);
+  try {
+    await click(buttonWith(page.container, /Novo reboque/));
+    await click(buttonWith(page.container, /Novo transportador/));
+    await submitForm(page.container, /Salvar transportador/);
+    assert.match(text(page.container), /Informe nome, documento, telefone e e-mail/);
+    assert.equal(server.calls.filter((c) => c.method === "POST").length, 0);
+    await change(inputOf(page.container, "transporter-name"), "Novo Transportador");
+    await change(inputOf(page.container, "transporter-document"), "000");
+    await change(inputOf(page.container, "transporter-phone"), "0000000000");
+    await change(inputOf(page.container, "transporter-email"), "contato@exemplo.test");
+    await submitForm(page.container, /Salvar transportador/);
+    assert.match(text(page.container), /Já existe uma pessoa com este documento/);
+    await change(inputOf(page.container, "transporter-document"), "111");
+    await submitForm(page.container, /Salvar transportador/);
+    assert.ok(!buttonWith(page.container, /Salvar transportador/), "o pop-up fecha");
+    assert.equal(propsOf(selectOf(page.container, "reboque-transporter")!).value, "party-new");
+    const post = server.calls.filter((c) => c.method === "POST").at(-1)!;
+    assert.deepEqual(post.body!.contacts, [{ kind: "PHONE", source: "OPERATOR", phone: "0000000000" }, { kind: "EMAIL", source: "OPERATOR", email: "contato@exemplo.test" }]);
+  } finally {
+    await page.unmount();
   }
 });

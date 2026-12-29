@@ -1,6 +1,6 @@
 import { isMockMode } from "../../../config/env";
 import { apiRequest, type ApiReadOptions } from "../../../services/api/client";
-import { adaptReboqueResponse, adaptReboquesResponse } from "./reboques.adapter";
+import { adaptReboqueResponse, adaptReboquesResponse, adaptTransportadores } from "./reboques.adapter";
 import type {
   ReboqueAuthorizationFilter,
   ReboqueAuthorizationTotals,
@@ -10,6 +10,8 @@ import type {
   ReboquesApiContext,
   ReboquesData,
   ReboquesFilters,
+  TransportadorCreatePayload,
+  TransportadorOption,
 } from "./reboques.types";
 
 // Colunas da LISTA (contrato publicado no smoke): o DTO de lista do backend expõe {id, plate, kind,
@@ -51,8 +53,8 @@ export async function getReboque(context: ReboquesApiContext, id: string): Promi
 }
 
 export async function createReboque(context: ReboquesApiContext, payload: ReboqueCreatePayload): Promise<ReboqueItem | null> {
-  const { plate, kind, isActive, authorizedUntil, supplierId, yardId } = payload;
-  const body = { plate, kind, isActive, authorizedUntil, supplierId, yardId };
+  const { plate, kind, isActive, authorizedUntil, supplierId, yardId, transporterPartyId } = payload;
+  const body = { plate, kind, isActive, authorizedUntil, supplierId, yardId, ...(transporterPartyId ? { transporterPartyId } : {}) };
   const response = await apiRequest<unknown>("/provider-vehicles", {
     ...context,
     method: "POST",
@@ -69,6 +71,32 @@ export async function updateReboque(context: ReboquesApiContext, id: string, pay
     body: expectedAuthorizedUntil === undefined ? patch : { ...patch, expected_authorized_until: expectedAuthorizedUntil },
   });
   return adaptReboqueResponse(response);
+}
+
+// Transportadores autorizados: as duas rotas exigem `parties:screen_authorized_transporters`; a tela só as chama com a chave.
+export async function listTransportadores(context: ReboquesApiContext, options?: ApiReadOptions): Promise<TransportadorOption[]> {
+  if (isMockMode()) return [];
+  return adaptTransportadores(await apiRequest<unknown>("/parties/authorized-transporters", { ...context, ...options }));
+}
+
+export async function createTransportador(context: ReboquesApiContext, payload: TransportadorCreatePayload): Promise<TransportadorOption | null> {
+  const body = {
+    display_name: payload.name,
+    document_type: payload.documentType,
+    document: payload.document,
+    contacts: [
+      { kind: "PHONE", source: "OPERATOR", phone: payload.phone },
+      { kind: "EMAIL", source: "OPERATOR", email: payload.email },
+    ],
+  };
+  const response = await apiRequest<{ data?: unknown }>("/parties/authorized-transporters", { ...context, method: "POST", body });
+  return adaptTransportadores({ data: [response.data] })[0] ?? null;
+}
+
+/** Nome do proprietário como o servidor o entrega: mascarado, salvo para quem lê dado pessoal. */
+export async function getReboqueOwnerName(context: ReboquesApiContext, partyId: string, options?: ApiReadOptions): Promise<string | null> {
+  const response = await apiRequest<{ data?: { displayName?: string | null } }>(`/parties/${encodeURIComponent(partyId)}`, { ...context, ...options });
+  return response.data?.displayName ?? null;
 }
 
 /** Renovar por 7 dias: o corpo leva só `renewAuthorization` (nada de reenviar situação ou outros campos). */

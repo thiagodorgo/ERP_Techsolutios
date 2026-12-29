@@ -26,6 +26,8 @@ import { reconcileWebhookEvent } from "../src/modules/subscription-billing/webho
 import { InMemoryStatementRefRepository } from "../src/modules/subscription-billing/webhooks/statement-refs.repository.js";
 import { PrismaWebhookEventRepository } from "../src/modules/subscription-billing/webhooks/webhook-events.prisma.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { withSignedF1Webhook } from "./helpers/m05-03-signed-webhook.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 let db = admin;
 let runtime: Awaited<ReturnType<typeof createEphemeralRole>> | undefined;
@@ -48,9 +50,11 @@ test.after(async () => {
 });
 
 const paidAt = new Date("2027-02-13T15:00:00Z");
+// Bruto congelado do repasse, sem a tarifa Stripe de 100 centavos.
+const payoutGrossCents = 1000;
 const registeredAt = new Date("2027-02-14T15:00:00Z");
 
-async function fixture() {
+async function fixture(chargeAmount = 10, seedPayoutCharge = false) {
   const mark = randomUUID();
   const resourceId = "pi_" + mark;
   const [tenant] = await db.$queryRaw<Array<{ id: string }>>`INSERT INTO tenants (name, slug) VALUES (${mark}, ${mark}) RETURNING id`;
@@ -65,9 +69,10 @@ async function fixture() {
     const [branch] = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO branches (tenant_id, name, code) VALUES (${tenantId}::uuid, 'Filial', 'F1') RETURNING id
     `;
+    const fixtureBranchId = await insertFilialSql(tx, tenantId);
     const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO yards (tenant_id, name, address, financial_account_id)
-      VALUES (${tenantId}::uuid, 'Pátio', 'Rua', ${account.id}::uuid) RETURNING id
+      INSERT INTO yards (tenant_id, name, address, financial_account_id, branch_id)
+      VALUES (${tenantId}::uuid, 'Pátio', 'Rua', ${account.id}::uuid, ${fixtureBranchId}::uuid) RETURNING id
     `;
     const [profile] = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO jurisdiction_profiles (tenant_id, name, scope, daily_model, daily_cap)
@@ -84,7 +89,7 @@ async function fixture() {
     const [intent] = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO impound_payment_intents (tenant_id, process_id, amount, methods, payer_name, payer_document,
         provider, payment_connection_id, expires_at, settled_charge_ids, created_by, created_at)
-      VALUES (${tenantId}::uuid, ${process.id}::uuid, 11, ARRAY['pix'], 'Pagador', '00000000000',
+      VALUES (${tenantId}::uuid, ${process.id}::uuid, 10, ARRAY['pix'], 'Pagador', '00000000000',
         'stripe', ${connection.id}::uuid, ${registeredAt}, ARRAY[]::uuid[], ${actor.id}::uuid, ${paidAt}) RETURNING id
     `;
     await tx.$executeRaw`
@@ -93,7 +98,7 @@ async function fixture() {
     `;
     await tx.$executeRaw`
       INSERT INTO process_charges (tenant_id, process_id, kind, quantity, unit_amount, total_amount, currency)
-      VALUES (${tenantId}::uuid, ${process.id}::uuid, 'ADDITIONAL', 1, 10, 10, 'BRL')
+      VALUES (${tenantId}::uuid, ${process.id}::uuid, 'ADDITIONAL', 1, ${chargeAmount}, ${chargeAmount}, 'BRL')
     `;
     await tx.$executeRaw`
       INSERT INTO billing_provider_configs (provider, kind) VALUES ('stripe', 'payment')
@@ -115,6 +120,30 @@ async function fixture() {
         1000, 0, 0, 100, 1100, ${tariff.id}::uuid, ${paidAt}, 'pix', 'not_applicable', 0, 100, 0,
         'gross_up_minimum_net_v1', ${paidAt}, repeat('a', 64), ${actor.id}::uuid)
     `;
+    if (seedPayoutCharge) {
+      const recipient = await tx.payoutRecipient.create({ data: {
+        tenant_id: tenantId, kind: "ORGANIZATION", display_name: "Gestora G2", effective_from: paidAt,
+        created_by: actor.id, updated_by: actor.id,
+      } });
+      const charge = await tx.payoutCharge.create({ data: {
+        tenant_id: tenantId,
+        yard_id: yard.id,
+        process_id: process.id,
+        intent_id: intent.id,
+        rule_business_at: paidAt,
+        service_due_amount: "10.00",
+        platform_margin_amount: "0.00",
+        gross_amount: "10.00",
+        gateway_fee_amount: "0.00",
+        tax_invoice_amount: "0.00",
+        tax_municipal_amount: "0.00",
+        distributable_base_amount: "10.00",
+        yard_active: true,
+      } });
+      const part = { tenant_id: tenantId, charge_id: charge.id, process_id: process.id, intent_id: intent.id };
+      await tx.payoutAllocation.create({ data: { ...part, kind: "RESIDUAL", recipient_id: recipient.id, amount: "0.00" } });
+      await tx.payoutHold.create({ data: { ...part, reason: "NO_RULE", amount: "10.00", remaining_amount: "10.00" } });
+    }
     return { actor, account, branch, yard, process, connection, intent, ledgerReference };
   });
   const { process, connection, intent, ledgerReference } = fixtures;
@@ -136,6 +165,59 @@ async function fixture() {
   }));
   return { tenantId, ...fixtures, runner, input, rows };
 }
+
+test("G2 DB · retorno de moeda divergente preserva recibos e posição financeira da baixa e do retido", async () => {
+  for (const path of ["settled", "held"] as const) {
+    const w = await fixture(path === "held" ? 11 : 10, true);
+    const repo = new RlsPrismaImpoundPaymentRepository(db);
+    const deps = {
+      runner: w.runner,
+      resolveReference: repo.resolveImpoundPaymentReference.bind(repo),
+      findIntent: repo.findById.bind(repo),
+      now: () => registeredAt,
+    };
+    const obligationKey = w.tenantId + ":origem:fixture";
+    const notice = {
+      tenantId: w.tenantId, intentId: w.intent.id, provider: "stripe", externalEventId: "evt_moeda",
+      externalResourceId: w.input.providerIntentId, receivedAt: registeredAt, providerPaidAt: paidAt,
+      paidCents: w.input.grossCents, chargeStatus: "paid",
+      stripeCharge: {
+        intentId: w.input.providerIntentId, chargeId: w.input.chargeId, method: "pix",
+        ledgerReference: w.ledgerReference, adjustmentPending: false,
+      },
+    } as const;
+    const snapshot = async () => ({
+      ...await w.rows(),
+      money: await withTenantRls(db, w.tenantId, tx => tx.impoundPaymentMoneyEvent.findMany({
+        where: { tenant_id: w.tenantId },
+      })),
+    });
+    const before = await snapshot();
+    const settlement = (currency: "BRL" | "USD") => composePatioSettlement({
+      ...deps,
+      async readPayoutConfirmation() {
+        return {
+          payment: {
+            tenantId: w.tenantId, yardId: w.yard.id, obligationKey, channel: "NEW",
+            paymentRef: w.input.chargeId, expectedCents: payoutGrossCents, accumulatedCents: w.input.grossCents,
+            state: "PAID", confirmedAt: paidAt.toISOString(), evidenceRef: "fixture", currency,
+            recipientCredits: [],
+          },
+          legacyChargePosition: undefined,
+          legacyConfirmation: { async findBySource() { return undefined; } },
+        };
+      },
+    });
+    assert.equal(await settlement("USD").reconcileTrustedImpoundPayment(notice), "pending_reconciliation", path);
+    assert.deepEqual(await snapshot(), before, path);
+
+    assert.equal(await settlement("BRL").reconcileTrustedImpoundPayment(notice), "applied", path);
+    const after = await snapshot();
+    assert.equal(after.receipts.length, 1, path);
+    assert.equal(after.money.length, 1, path);
+    assert.equal(after.intent?.status, path === "held" ? "funds_held" : "settled", path);
+  }
+});
 
 test("T-2 DB · recorte, rollback antes do commit e recuperação da projeção depois da confirmação", async () => {
   const w = await fixture();
@@ -309,4 +391,57 @@ test("T-2 DB · recorte, rollback antes do commit e recuperação da projeção 
     server.close();
     await once(server, "close");
   }
+});
+
+test("T-06 F1 DB · webhook assinado confirma uma baixa e um recibo PRIMARY retido, com replay inerte", async () => {
+  const w = await fixture(10, true);
+  const repo = new RlsPrismaImpoundPaymentRepository(db);
+  const resolveReference = repo.resolveImpoundPaymentReference.bind(repo);
+  const events = new PrismaWebhookEventRepository(db);
+  const obligationKey = w.tenantId + ":origem:fixture";
+  const impoundPayments = composePatioSettlement({
+    runner: w.runner, resolveReference, findIntent: repo.findById.bind(repo), now: () => registeredAt,
+    async readPayoutConfirmation(notice) {
+      return {
+        payment: {
+          tenantId: w.tenantId, yardId: w.yard.id, obligationKey, channel: "NEW", paymentRef: w.input.chargeId,
+          expectedCents: payoutGrossCents, accumulatedCents: w.input.grossCents, state: "PAID", confirmedAt: paidAt.toISOString(),
+          evidenceRef: notice.externalEventId, currency: "BRL", recipientCredits: [],
+        },
+        legacyChargePosition: undefined,
+        legacyConfirmation: { async findBySource() { return undefined; } },
+      };
+    },
+  });
+  const receipts = () => withTenantRls(db, w.tenantId, tx => tx.payoutObligationReceipt.findMany({
+    where: { tenant_id: w.tenantId, process_id: w.process.id },
+  }));
+  const before = await w.rows();
+  await withSignedF1Webhook({ events, resolveImpoundPaymentReference: resolveReference, impoundPayments }, {
+    reference: w.input.reference, resourceId: w.input.providerIntentId, chargeId: w.input.chargeId,
+    ledgerReference: w.ledgerReference, paidAt, receivedAt: registeredAt,
+  }, async ({ eventId, post, drain }) => {
+    assert.equal(await post(false), 401);
+    assert.equal(await events.find("stripe", eventId), undefined);
+    assert.deepEqual(await w.rows(), before);
+    assert.deepEqual(await receipts(), []);
+
+    assert.equal(await post(true), 200);
+    assert.equal((await events.find("stripe", eventId))?.signatureOk, true);
+    assert.equal(await drain(), "settled");
+    const applied = await w.rows();
+    assert.equal(applied.acts.length, 1);
+    assert.equal(applied.receipts.length, 1);
+    assert.equal(applied.intent?.status, "settled");
+    const paid = await receipts();
+    assert.equal(paid.length, 1);
+    assert.equal(paid[0]?.kind, "PRIMARY");
+    assert.equal(paid[0]?.payout, "HELD");
+    assert.equal(paid[0]?.expected_cents, 1000n);
+    assert.equal(paid[0]?.accumulated_cents, 1100n);
+
+    assert.equal(await post(true), 200);
+    assert.deepEqual(await w.rows(), applied);
+    assert.deepEqual(await receipts(), paid);
+  });
 });

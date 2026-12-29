@@ -458,3 +458,10 @@ test("T-RET-12: lote maior que uma página: Carregar mais alcança todos, sem re
     lotsReply = null;
   }
 });
+
+test("RET-total-exato preserva um centavo acima de noventa trilhoes", () => {
+  const report = adaptAuctionPickupPage({
+    items: [], total: 0, money_restricted: false, total_sold_amount: "90000000000000.01",
+  });
+  assert.match(report.totalSold ?? "", /90\.000\.000\.000\.000,01$/);
+});

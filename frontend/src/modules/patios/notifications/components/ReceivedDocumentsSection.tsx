@@ -31,11 +31,11 @@ function failure(error: unknown, fallback: string): string {
 }
 
 function ResponsePill({ document }: { readonly document: ReceivedDocument }) {
-  if (document.voided) return <StatusPill sm label="Anulado" bg="#F1F5F9" fg="#475569" />;
+  if (document.voided) return <StatusPill sm label="Anulado" bg="var(--tela-neutro-fundo)" fg="var(--tela-texto-2)" />;
   if (document.responseState === "OVERDUE" || document.responseState === "DUE_TODAY") {
-    return <StatusPill sm label={document.responseState === "OVERDUE" ? "Vencido" : "Vence hoje"} bg="#FEF3C7" fg="#B45309" />;
+    return <StatusPill sm label={document.responseState === "OVERDUE" ? "Vencido" : "Vence hoje"} bg="var(--tela-aviso-fundo-2)" fg="var(--tela-aviso)" />;
   }
-  if (document.responseState === "OPEN") return <StatusPill sm label={formatBusinessDay(document.responseDueOn)} bg="#EFF6FF" fg="#1D4ED8" />;
+  if (document.responseState === "OPEN") return <StatusPill sm label={formatBusinessDay(document.responseDueOn)} bg="var(--tela-info-fundo)" fg="var(--tela-info-forte)" />;
   return <span className="pat-cell-muted">sem prazo</span>;
 }
 

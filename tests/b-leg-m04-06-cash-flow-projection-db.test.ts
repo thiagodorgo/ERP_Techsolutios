@@ -1,8 +1,11 @@
 // Banco próprio do CI: não executado na máquina do dev. A consulta usa o repositório Prisma real sob RLS.
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import { withTenantRls } from "../src/database/rls.js";
+import { queryCashFlowProjection, queryCashFlowProjectionItems } from "../src/modules/reports/report.cash-flow.repository.js";
 import { PrismaReportRepository } from "../src/modules/reports/report.repository.js";
 import { ReportService } from "../src/modules/reports/report.service.js";
 import { ReportError, type ReportActor } from "../src/modules/reports/report.types.js";
@@ -24,7 +27,7 @@ if (!url) {
     const posture = await admin.$queryRaw<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>`SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = ${role.roleName}`;
     assert.deepEqual(posture, [{ rolsuper: false, rolbypassrls: false }]);
     await admin.tenant.create({ data: { id: tenant, name: "Projeção", slug: `projection-${tenant}` } });
-    await admin.yard.createMany({ data: [{ id: yardA, tenant_id: tenant, name: "A", address: "A" }, { id: yardB, tenant_id: tenant, name: "B", address: "B" }] });
+    await admin.yard.createMany({ data: [{ id: yardA, tenant_id: tenant, branch_id: await insertFilialSql(admin, tenant), name: "A", address: "A" }, { id: yardB, tenant_id: tenant, branch_id: await insertFilialSql(admin, tenant), name: "B", address: "B" }] });
     await admin.financialAccount.create({ data: { id: account, tenant_id: tenant, name: "Conta", currency: "BRL", opening_balance: "100.00" } });
     await admin.financialAccountYard.createMany({ data: [{ tenant_id: tenant, account_id: account, yard_id: yardA }, { tenant_id: tenant, account_id: account, yard_id: yardB }] });
     await admin.financialEntry.create({ data: { id: entryId, description: "Recebimento", tenant_id: tenant, account_id: account, yard_id: yardA, direction: "in", amount: "5.00", currency: "BRL", payment_method: "pix", occurred_at: new Date("2026-12-26T15:00:00Z"), competencia: "2026-12" } });
@@ -48,6 +51,7 @@ if (!url) {
     await admin.financialAccountYard.deleteMany({ where: { tenant_id: tenant } });
     await admin.financialAccount.deleteMany({ where: { tenant_id: tenant } });
     await admin.yard.deleteMany({ where: { tenant_id: tenant } });
+    await admin.branch.deleteMany({ where: { tenant_id: tenant } });
     await admin.tenant.deleteMany({ where: { id: tenant } });
     await admin.$disconnect();
   });
@@ -66,6 +70,19 @@ if (!url) {
     const whole = await org.listCashFlowProjection(actor, day, now);
     assert.equal(whole.totals.confirmedIn, "5.00"); assert.equal(whole.openingConfirmedBalance, "105.00");
   });
+  test("T-07F-01-db os quatro períodos conservam o acumulado após o último movimento", async () => {
+    const from = "2026-12-26";
+    const ends = [[7, "2027-01-01"], [30, "2027-01-24"], [60, "2027-02-23"], [90, "2027-03-25"]] as const;
+    for (const [days, to] of ends) {
+      const result = await org.listCashFlowProjection(actor, { from, to, currency: "BRL" }, now);
+      assert.equal(result.days.length, days);
+      assert.equal(result.days[0]?.date, from);
+      assert.equal(result.days.at(-1)?.date, to);
+      assert.deepEqual(result.totals, { confirmedIn: "5.00", confirmedOut: "0.00", forecastIn: "1006.30", forecastOut: "0.00" });
+      assert.equal(result.days.at(-1)?.projectedBalance, "1111.30");
+    }
+  });
+
   test("-db from passado recusa 422", async () => {
     await assert.rejects(org.listCashFlowProjection(actor, { from: "2026-12-25", to: "2026-12-26", currency: "BRL" }, now), (error: unknown) => error instanceof ReportError && error.statusCode === 422 && error.reason === "projection_from_in_past");
   });
@@ -99,5 +116,102 @@ if (!url) {
     const future = await restricted.listCashFlowProjectionItems(actor, { ...day, from: "2026-12-28", to: "2026-12-28" }, { limit: 50, offset: 0 }, now);
     assert.deepEqual(future.items.map((item) => item.amount), ["0.20"]);
     assert.equal(future.totalAmount, "0.20");
+  });
+
+  test("T-17-db recusa moeda incompatível no saldo anterior em série e detalhe", async (t) => {
+    const filters = { from: "2026-12-27", to: "2026-12-27", currency: "BRL" };
+    const page = { limit: 50, offset: 0 };
+    const series = () => org.listCashFlowProjection(actor, filters, now);
+    const items = () => org.listCashFlowProjectionItems(actor, filters, page, now);
+    const expected = { statusCode: 409, code: "REPORT_CURRENCY_MISMATCH", reason: "currency_mismatch" };
+    const cleanSeries = await series();
+    const cleanItems = await items();
+    assert.equal(cleanSeries.openingConfirmedBalance, "105.00");
+    assert.equal(cleanItems.totalAmount, "0.10");
+
+    const id = randomUUID();
+    const where = { id, tenant_id: tenant };
+    t.after(async () => { await admin.financialEntry.deleteMany({ where }); });
+    await admin.financialEntry.create({ data: {
+      ...where, account_id: account, yard_id: yardA, direction: "in", amount: "4.00", currency: "USD",
+      payment_method: "pix", occurred_at: new Date("2026-12-25T12:00:00Z"), competencia: "2026-12",
+    } });
+    await assert.rejects(series(), expected);
+    await assert.rejects(items(), expected);
+
+    await admin.financialEntry.updateMany({ where, data: { deleted_at: now } });
+    assert.deepEqual(await series(), cleanSeries);
+    assert.deepEqual(await items(), cleanItems);
+  });
+
+  // B-LEG-M04-06 06a (d1nm0406provas-2712, T-12 · CA A-02/A-11) — DUAS organizações no mesmo
+  // PostgreSQL, ator da organização A sob o papel efêmero SEM bypass (rolsuper=false e
+  // rolbypassrls=false, medidos no before): série, detalhe e totais de A nunca cruzam para B,
+  // organização forjada no filtro é ignorada (a autoridade mora no ator) e, sob o GUC de A,
+  // consulta direta nas tabelas com política RLS não enxerga nenhuma linha de B.
+  test("T-12-db isola organizações na série no detalhe e nos totais", async (t) => {
+    const tenantB = randomUUID(); const yardBorg = randomUUID(); const accountBorg = randomUUID();
+    const entryBorg = randomUUID(); const titleBorg = randomUUID();
+    await admin.tenant.create({ data: { id: tenantB, name: "Org B", slug: `projection-b-${tenantB}` } });
+    await admin.yard.create({ data: { id: yardBorg, tenant_id: tenantB, branch_id: await insertFilialSql(admin, tenantB), name: "Pátio B", address: "B" } });
+    await admin.financialAccount.create({ data: { id: accountBorg, tenant_id: tenantB, name: "Conta B", currency: "BRL", opening_balance: "777.00" } });
+    await admin.financialAccountYard.create({ data: { tenant_id: tenantB, account_id: accountBorg, yard_id: yardBorg } });
+    await admin.financialEntry.create({ data: { id: entryBorg, description: "Movimento B", tenant_id: tenantB, account_id: accountBorg, yard_id: yardBorg, direction: "in", amount: "123.00", currency: "BRL", payment_method: "pix", occurred_at: new Date("2026-12-26T15:00:00Z"), competencia: "2026-12" } });
+    await admin.financialTitle.create({ data: { id: titleBorg, description: "Título B", tenant_id: tenantB, yard_id: yardBorg, party_type: "other", party_name: "Parte B", currency: "BRL", competencia: "2026-12", issue_date: new Date("2026-12-01T12:00:00Z"), direction: "receivable", amount: "456.00", paid_amount: "0.00", status: "open", due_date: new Date("2026-12-26T12:00:00Z") } });
+    t.after(async () => {
+      await admin.financialTitle.deleteMany({ where: { tenant_id: tenantB } });
+      await admin.financialEntry.deleteMany({ where: { tenant_id: tenantB } });
+      await admin.financialAccountYard.deleteMany({ where: { tenant_id: tenantB } });
+      await admin.financialAccount.deleteMany({ where: { tenant_id: tenantB } });
+      await admin.yard.deleteMany({ where: { tenant_id: tenantB } });
+      await admin.branch.deleteMany({ where: { tenant_id: tenantB } });
+      await admin.tenant.deleteMany({ where: { id: tenantB } });
+    });
+    const day = { from: "2026-12-26", to: "2026-12-26", currency: "BRL" };
+    const pagination = { limit: 50, offset: 0 };
+    const series = await org.listCashFlowProjection(actor, day, now);
+    const items = await org.listCashFlowProjectionItems(actor, day, pagination, now);
+    assert.equal(series.openingConfirmedBalance, "105.00");
+    assert.equal(series.totals.confirmedIn, "5.00");
+    assert.deepEqual(series.overdueOpen, { receivable: "0.00", payable: "5.00", count: 1 });
+    const restrictedSeries = await restricted.listCashFlowProjection(actor, day, now);
+    assert.deepEqual(restrictedSeries.totals, { confirmedIn: "5.00", confirmedOut: "0.00", forecastIn: "7.00", forecastOut: "0.00" });
+    const restrictedItems = await restricted.listCashFlowProjectionItems(actor, day, pagination, now);
+    assert.equal(restrictedItems.total, 2);
+    assert.deepEqual(restrictedItems.items.map((item) => item.sourceId).sort(), [entryId, partialId].sort());
+    // A organização B (uuids e valores distintos: 777/123/456/"Parte B") NUNCA aparece na série,
+    // no detalhe nem nos totais de A — em nenhum dos dois recortes (inteira e pátio único).
+    const serialized = JSON.stringify({ series, items, restrictedSeries, restrictedItems });
+    for (const forbidden of [tenantB, yardBorg, accountBorg, entryBorg, titleBorg, "777.00", "123.00", "456.00", "Parte B", "Movimento B", "Título B"]) {
+      assert.equal(serialized.includes(forbidden), false, `vazou: ${forbidden}`);
+    }
+    // Organização forjada na consulta é ignorada: resultado IDÊNTICO ao da consulta sem o forge.
+    const forgedSeries = await org.listCashFlowProjection(actor, { ...day, tenant_id: tenantB } as never, now);
+    assert.deepEqual(forgedSeries, series);
+    const forgedItems = await org.listCashFlowProjectionItems(actor, { ...day, tenant_id: tenantB } as never, pagination, now);
+    assert.deepEqual(forgedItems, items);
+    // Papel sem bypass + GUC do tenant A: consulta DIRETA nas tabelas de política RLS
+    // (financial_titles_tenant_isolation / financial_entries_tenant_isolation) não vê linha de B.
+    const leaked = await withTenantRls(role.client, tenant, (tx) => tx.$queryRaw<Array<{ tenant_id: string }>>`
+      SELECT tenant_id::text FROM financial_titles WHERE tenant_id = ${tenantB}::uuid
+      UNION ALL
+      SELECT tenant_id::text FROM financial_entries WHERE tenant_id = ${tenantB}::uuid
+    `);
+    assert.deepEqual(leaked, []);
+    // Camada do PREDICADO provada sem a proteção da RLS (o admin ignora as políticas): aqui só o
+    // `tenant_id = input.tenantId` das consultas separa as organizações. É a sonda que derruba a
+    // mutação M-02 do plano (ausência do predicado tenant no helper projectionScope) mesmo quando
+    // a RLS mascararia o vazamento no fluxo do serviço.
+    const input = { tenantId: tenant, today: "2026-12-26", from: "2026-12-26", to: "2026-12-26", currency: "BRL", organizationWide: true, allowedBranchIds: [], allowedYardIds: [] };
+    const rawSeries = await queryCashFlowProjection(admin, input);
+    const rawItems = await queryCashFlowProjectionItems(admin, { ...input, limit: 50, offset: 0 });
+    assert.equal(rawSeries.consolidated, true);
+    assert.equal(rawSeries.openingConfirmedBalance, "105.00");
+    assert.equal(rawItems.total, 3);
+    assert.equal(rawItems.totalAmount, "1011.00");
+    const rawSerialized = JSON.stringify({ rawSeries, rawItems });
+    for (const forbidden of [tenantB, yardBorg, accountBorg, entryBorg, titleBorg, "777.00", "123.00", "456.00", "Parte B", "Movimento B", "Título B"]) {
+      assert.equal(rawSerialized.includes(forbidden), false, `predicado vazou: ${forbidden}`);
+    }
   });
 }

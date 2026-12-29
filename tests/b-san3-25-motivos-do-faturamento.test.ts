@@ -68,6 +68,7 @@ const INVOICE_PILHA: Record<string, { sem_resposta?: string; fonte?: string; def
 
 // (a3) Os middlewares de roteador que alcançam o faturamento — verbatim da sonda (Emenda 1 §E1.3 (a3)).
 const INVOICE_MW_DE_ROTEADOR: Record<string, string> = {
+  createLegacyUserReactivationRouter: "src/modules/legacy-import/legacy-user-reactivation.routes.ts",
   tenantContextMiddleware: "src/modules/core-saas/middleware/tenant-context.middleware.ts",
   createPersistentRbacContextMiddleware: "src/modules/core-saas/middleware/persistent-rbac-context.middleware.ts",
 };
@@ -75,6 +76,8 @@ const INVOICE_MW_DE_ROTEADOR: Record<string, string> = {
 // (b) Os destinos de importe dos 3 diretórios que saem deles e NÃO estão na varredura, cada um com o porquê (plano v2
 // §2.1(b)). Destino novo sem classificação reprova. Retrato no head da A0 da raiz: 24 destinos, 5 deles avulsos da (a1).
 const INVOICE_IMPORTS_SEM_MOTIVO: Record<string, string> = {
+  "src/modules/navigation/screen-access.registry.ts": "Catálogo de telas consultado por financial-title.access; identifica os portões, sem construir erro nem resposta do faturamento.",
+  "src/modules/parties/party.dto.ts": "Aplica a máscara de nome na resposta do título; só formata dados, sem criar motivo de faturamento.",
   "src/modules/creation-requirements/creation-requirements.ts": "Monta a recusa por falta de conta prevista do título avulso. O faturamento da OS grava por createForWorkOrderInUnit, que não chama esse helper.",
   "src/modules/fleet-finance/fleet-cost-owner.ts": "Leitor em memória que responde se o abastecimento é da Frota; devolve booleano, não monta resposta nem cria motivo.",
   "src/config/business-time.ts": "Data e fuso de negócio (deriveCompetencia e afins); não monta resposta nem cria motivo.",
@@ -201,7 +204,7 @@ const INVOICE_SITIOS_NAO_LITERAIS: ReadonlyArray<{ readonly sitio: string; reado
     produz: "fábrica 422 de parcelas: amount_overflow, installment_amount_too_small, installment_sum_mismatch; nasce nas rotas de parcelas e na prévia.",
   },
   {
-    sitio: "P1 src/modules/financial-titles/financial-title.service.ts | throw new FinancialTitleError(409, \"FINANCIAL_TITLE_CONFLICT\", sourceRemoval ? \"fleet_cost_linked\" : \"title_owned_by_fleet\", \"Desative ou corrija o abastecimento na Frota.\");",
+    sitio: "P1 src/modules/financial-titles/title-edit-in-unit.ts | throw new FinancialTitleError(409, \"FINANCIAL_TITLE_CONFLICT\", sourceRemoval ? \"fleet_cost_linked\" : \"title_owned_by_fleet\", \"Desative ou corrija o abastecimento na Frota.\");",
     produz: "título de abastecimento da Frota: fleet_cost_linked na retirada pela origem, title_owned_by_fleet ao alterar, cancelar ou excluir o título; nasce nas rotas do título, nunca no faturamento da OS, que só cria título de OS.",
   }
 ];
@@ -595,7 +598,9 @@ test("[E1] (iv) pisos do extrator (só pegam extrator quebrado)", () => {
   assert.ok(r.sitios >= 80, `sitios=${r.sitios} (piso 80)`);
   assert.ok(r.pilhaAlcanca >= 40, `pilha_alcanca=${r.pilhaAlcanca} (piso 40)`);
   assert.ok(r.roteadores >= 30, `roteadores=${r.roteadores} (piso 30)`);
-  for (const [k, n] of Object.entries(r.mwDeRoteador)) {
+  const { createLegacyUserReactivationRouter: montagensReativacao, ...middlewaresComuns } = r.mwDeRoteador;
+  assert.equal(montagensReativacao, 1, "a pilha contém uma única montagem do roteador de reativação");
+  for (const [k, n] of Object.entries(middlewaresComuns)) {
     assert.ok(n >= 25, `mw_de_roteador ${k}=${n} (piso 25)`);
   }
 });

@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -45,7 +46,7 @@ test("B-LEG-M06-09 F7: o ZIP baixado pertence ao despacho e à tentativa confirm
   const profile = await db.jurisdictionProfile.create({
     data: { tenant_id: tenantId, name: "Perfil do pacote", scope: "PUBLIC_AGREEMENT" },
   });
-  const yard = await db.yard.create({ data: { tenant_id: tenantId, name: "Pátio fictício", address: "Rua de teste" } });
+  const yard = await db.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(db, tenantId), name: "Pátio fictício", address: "Rua de teste" } });
   const auctioneer = await db.officialAuctioneer.create({
     data: { ...ownership, name: "Leiloeiro fictício", email: "leiloeiro@test.invalid" },
   });
@@ -210,6 +211,7 @@ async function cleanupFixture(db: PrismaClient, tenantId: string): Promise<void>
     await tx.officialAuctioneer.deleteMany({ where });
     await tx.impoundProcess.deleteMany({ where });
     await tx.yard.deleteMany({ where });
+    await tx.branch.deleteMany({ where });
     await tx.jurisdictionProfile.deleteMany({ where });
   });
   await cleanupIdentityFixture(db, [tenantId]);

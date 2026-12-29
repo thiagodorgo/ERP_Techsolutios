@@ -14,6 +14,7 @@ import '../../../core/sync/sync_user_scope.dart';
 import '../../../core/sync/unsent_provider.dart';
 import '../../../shared/theme/ps_cores.dart';
 import '../../checklists/data/checklist_repository.dart';
+import '../../checklists/data/yard_entry_photo_upload.dart';
 import '../../work_orders/data/work_order_repository.dart';
 
 /// O que esta pessoa ainda tem no aparelho para enviar, na organização atual:
@@ -71,6 +72,13 @@ final webOnlyPendingProvider =
         final run = await checklists.loadRun(att.runId);
         if (run?.tenantId == tenantId) photos++;
       }
+      // As fotos da entrada do pátio têm fila própria.
+      final entryPhotos = ref.watch(yardEntryPhotoServiceProvider);
+      final photoChanges = entryPhotos.changes.listen(
+        (_) => ref.invalidateSelf(),
+      );
+      ref.onDispose(photoChanges.cancel);
+      photos += await entryPhotos.pendingCount(tenantId);
       return (actions: actions, photos: photos);
     }, retry: (_, _) => null);
 

@@ -1,3 +1,4 @@
+import { M03_SCREEN_PERMISSIONS } from "../charging/m03-access.contract.js";
 import type { NavigationItem } from "./navigation.types.js";
 
 // B-SAN3-18 (item 16 do portão) — REGRA DO REGISTRO, conferida por tests/san3-18-menu-modules.test.ts:
@@ -412,8 +413,15 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     order: 425,
     status: "implemented",
     requiredPermissions: ["fiscal_documents:read"],
+    requiredScreenPermissions: ["screen:finance.fiscalDocuments"],
     requiredModules: ["finance"],
     tenantOnly: true,
+    relatedEndpoints: [
+      "GET /api/v1/fiscal/documents",
+      "GET /api/v1/fiscal/documents/:id/print",
+      "GET /api/v1/fiscal/documents/daily-summary",
+      "GET /api/v1/fiscal/documents/report",
+    ],
   },
   // F19 — Configurações → Financeiro: só a chave fiscal, sem a de parâmetros gerais.
   // A leitura GET /fiscal/configuration aceita também fiscal_documents:read: ligada a esta tela, ela recusaria quem lê as notas
@@ -473,6 +481,31 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     requiredPermissions: ["financial_period:read"],
     requiredModules: ["finance"],
     tenantOnly: true,
+    actionPermissions: ["financial_period:read", "financial_period:close", "financial_period:reopen"],
+    relatedEndpoints: [
+      "GET /api/v1/financial-periods",
+      "GET /api/v1/financial-periods/:period",
+      "POST /api/v1/financial-periods/:period/close",
+      "POST /api/v1/financial-periods/:period/reopen",
+    ],
+  },
+  // B-LEG-M05-10 (F1) — Repasse: a leitura dos repasses da organização. A chave da tela só nasce por concessão: derivada de
+  // `payouts:read`, tirar a tela de alguém não a tiraria.
+  {
+    id: "finance.payouts",
+    label: "Repasse",
+    description: "Repasses dos pátios: a repassar, repassado, retido, tarifas e impostos.",
+    path: "/finance/repasses",
+    icon: "Split",
+    group: "finance",
+    order: 455,
+    status: "implemented",
+    requiredPermissions: ["payouts:read"],
+    actionPermissions: ["screen:finance.payouts"],
+    requiredScreenPermissions: ["screen:finance.payouts"],
+    requiredModules: ["finance"],
+    tenantOnly: true,
+    relatedEndpoints: ["GET /api/v1/payouts", "GET /api/v1/payouts/summary", "GET /api/v1/payouts/:payoutId"],
   },
   // B-GRUPO-GESTOR-1b — Painel do grupo (`/group`), só de leitura. A porta REAL é a marca de gestor do grupo, conferida
   // no servidor pelo `/group-panel/*` (403 `not_group_manager` sem ela); aqui o item usa o mesmo gate do `PermissionGuard`
@@ -836,6 +869,34 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     tenantOnly: true,
     relatedEndpoints: ["GET /api/v1/reports/billing", "GET /api/v1/reports/billing/export", "GET /api/v1/reports/billing/exports/:exportJobId"],
   },
+  {
+    id: "reports.financialTitles",
+    label: "Contas a receber e a pagar",
+    path: "/relatorios/financeiro",
+    icon: "Wallet",
+    group: "tenant",
+    order: 278,
+    status: "implemented",
+    requiredPermissions: ["reports:money:read"],
+    actionPermissions: ["screen:reports.financialTitles"],
+    requiredAllPermissions: ["reports:read"],
+    requiredModules: ["finance"],
+    tenantOnly: true,
+  },
+  {
+    id: "reports.monthlyAuthority",
+    label: "Prestação mensal",
+    path: "/relatorios/autoridade-mensal",
+    icon: "ScrollText",
+    group: "tenant",
+    order: 279,
+    status: "implemented",
+    requiredPermissions: ["reports:money:read"],
+    actionPermissions: ["screen:reports.monthlyAuthority"],
+    requiredAllPermissions: ["reports:read"],
+    requiredModules: ["finance"],
+    tenantOnly: true,
+  },
   // B-LEG-M05-07 (07b) — Edital mensal de notificação: a permissão da rota mais a chave da tela, no módulo Pátios.
   {
     id: "reports.noticeEdict",
@@ -1149,6 +1210,19 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     tenantOnly: true,
   },
   {
+    id: "patios.authorityUnitYards",
+    label: "Unidades da autoridade",
+    path: "/patios/unidades-autoridade",
+    icon: "Landmark",
+    group: "tenant",
+    order: 512,
+    status: "backend-ready",
+    requiredPermissions: ["authority_units:read"],
+    requiredAccessScope: "ORGANIZATION",
+    requiredModules: ["patios"],
+    tenantOnly: true,
+  },
+  {
     id: "registry.vehicles",
     label: "Viaturas",
     description: "Cadastro das viaturas da frota.",
@@ -1308,6 +1382,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     order: 540,
     status: "implemented",
     requiredPermissions: ["tariffs:read"],
+    requiredAllPermissions: [M03_SCREEN_PERMISSIONS.billingCatalog],
     requiredScreenPermissions: ["screen:registry.tariffs"],
     requiredModules: ["master_data"],
     tenantOnly: true,
@@ -1682,7 +1757,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "finance",
     order: 450,
     status: "implemented",
-    requiredPermissions: [],
+    requiredPermissions: ["financial_titles:read", "financial_receivables:read"],
     requiredModules: ["finance"],
     tenantOnly: true,
     relatedEndpoints: [
@@ -1701,12 +1776,14 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "finance",
     order: 455,
     status: "implemented",
-    requiredPermissions: [],
+    requiredPermissions: ["financial_titles:read", "financial_payables:read"],
     requiredModules: ["finance"],
     tenantOnly: true,
     relatedEndpoints: [
       "GET /api/v1/financial-titles",
       "POST /api/v1/financial-titles",
+      "POST /api/v1/financial-titles/installments",
+      "POST /api/v1/financial-titles/installments/preview",
       "GET /api/v1/financial-titles/:financialTitleId",
       "POST /api/v1/financial-titles/:financialTitleId/pay",
     ],

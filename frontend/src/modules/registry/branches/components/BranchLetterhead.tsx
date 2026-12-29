@@ -11,9 +11,9 @@ import type { IssuingBranchState, IssuingLogoState } from "../useIssuingBranch";
 // Componente PURO (SSR-testável): quem chama resolve a filial com `useIssuingBranch`.
 // Filial indisponível (403, sem pátio, falha) → o nome da organização, quando houver; nunca a marca de outra filial.
 
-const wrap: CSSProperties = { display: "flex", alignItems: "center", gap: 12, paddingBottom: 10, marginBottom: 12, borderBottom: "1px solid #E2E8F0" };
-const nameStyle: CSSProperties = { fontSize: 15, fontWeight: 800, color: "#0F172A", margin: 0 };
-const metaStyle: CSSProperties = { fontSize: 11, color: "#475569", margin: "1px 0 0" };
+const wrap: CSSProperties = { display: "flex", alignItems: "center", gap: 12, paddingBottom: 10, marginBottom: 12, borderBottom: "1px solid var(--impresso-timbre-fio)" };
+const nameStyle: CSSProperties = { fontSize: 15, fontWeight: 800, color: "var(--impresso-timbre)", margin: 0 };
+const metaStyle: CSSProperties = { fontSize: 11, color: "var(--impresso-timbre-2)", margin: "1px 0 0" };
 
 export function branchDisplayName(branch: BranchItem): string {
   return branch.tradeName?.trim() || branch.name;

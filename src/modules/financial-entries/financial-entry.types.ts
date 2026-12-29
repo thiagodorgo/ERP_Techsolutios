@@ -1,4 +1,5 @@
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
+import type { FinancialTitleDirection } from "../financial-titles/financial-title.types.js";
 
 // Ω4-4 — Lançamento de caixa (Caixa/Extrato) e LIQUIDAÇÃO de título. direction ∈ {in,out},
 // payment_method ∈ {cash,pix,boleto,card,transfer,check}, currency = moeda da conta (BRL no v1) — todos
@@ -27,6 +28,7 @@ export type FinancialEntryActorContext = {
   readonly roles: readonly Role[];
   readonly permissions: readonly Permission[];
   readonly deniedPermissions?: readonly Permission[];
+  readonly screenedDirections?: readonly FinancialTitleDirection[];
 };
 
 export type FinancialEntry = {
@@ -218,6 +220,7 @@ export const FINANCIAL_STATEMENT_ORDERINGS = ["asc", "desc"] as const;
 export type FinancialStatementOrdering = (typeof FINANCIAL_STATEMENT_ORDERINGS)[number];
 
 export type FinancialStatementInput = {
+  readonly print?: boolean;
   readonly tenantId: string;
   readonly accountId: string;
   // Datas CIVIS do negócio (YYYY-MM-DD, BUSINESS_TIMEZONE), inclusivas.
@@ -259,6 +262,7 @@ export type FinancialStatementTotals = {
 // SEPARADO); `boundaryBalanceCents` é o saldo imediatamente antes do limite inferior da janela (o `opening`
 // inteiro no opening, sem `from`), usado pelo `closing` quando a página vem vazia.
 export type FinancialStatementPage = {
+  readonly snapshotAccount?: import("./financial-entry.repository.js").FinancialAccountRef;
   readonly items: readonly FinancialStatementItem[];
   readonly totals: FinancialStatementTotals;
   readonly total: number;

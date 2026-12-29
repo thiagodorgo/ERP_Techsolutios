@@ -55,7 +55,6 @@ type SettlementMoneyInput = {
   readonly stoppedAt: Date | undefined;
   readonly registeredAt: Date;
   readonly competencia: string;
-  readonly actorUserId: string;
   readonly occurredAt: Date;
   readonly paymentMethod: SettlementPaymentMethod;
   readonly clientActionId: string;
@@ -65,8 +64,14 @@ type SettlementMoneyInput = {
   readonly note?: string;
   readonly titleDescription: string;
 } & (
-  | { readonly origin: "counter"; readonly account: FinancialAccountRef; readonly entryDescription: string }
-  | (OnlineSettlementOrigin & { readonly account: Pick<FinancialAccountRef, "id" | "currency">; readonly allocations: readonly Pick<SettlementOnlineAllocation, "moneyEventId" | "serviceCents">[] })
+  | { readonly origin: "counter"; readonly account: FinancialAccountRef; readonly entryDescription: string; readonly actorUserId: string }
+  | (OnlineSettlementOrigin & {
+      readonly account: Pick<FinancialAccountRef, "id" | "currency">;
+      readonly allocations: readonly Pick<SettlementOnlineAllocation, "moneyEventId" | "serviceCents">[];
+    } & (
+      | { readonly actorUserId: string; readonly publicPrincipalId?: never }
+      | { readonly actorUserId?: never; readonly publicPrincipalId: string }
+    ))
 );
 
 // Cada porta resolve as travas, o replay, o autor e o valor antes de chamar o miolo.
@@ -122,7 +127,7 @@ export async function postSettlementMoneyInUnit(
     ? await applyOnlineTitlePayment(unit, input, title.id, online!.firstEntryId)
     : (await applyTitlePaymentInUnit(unit.fin, {
       tenantId,
-      userId: actorUserId,
+      userId: input.actorUserId,
       title,
       account: input.account,
       yardId: process.yardId ?? undefined,
@@ -227,11 +232,13 @@ export async function postSettlementMoneyInUnit(
     },
     billingPeriod: buildReceiptBillingPeriod(receiptLines),
   };
-  await unit.settlements.insert({
+  const attribution = input.origin === "online" && input.publicPrincipalId
+    ? { publicPrincipalId: input.publicPrincipalId }
+    : { actorUserId: actorUserId!, createdBy: actorUserId! };
+  const record = {
     id: receipt.settlementId,
     tenantId,
     processId,
-    actorUserId,
     clientActionId: input.clientActionId,
     requestFingerprint: input.requestFingerprint,
     titleId: title.id,
@@ -242,24 +249,24 @@ export async function postSettlementMoneyInUnit(
     paidAt: input.occurredAt,
     receipt,
     lines: settlementLines,
-    createdBy: actorUserId,
     createdAt: issuedAt,
-    ...(input.origin === "online" ? {
-      origin: input.origin,
-      paymentIntentId: input.paymentIntentId,
-      receiptId: input.receiptId,
-      actNumber: input.actNumber,
-      postingDate: input.postingDate,
+  };
+  if (input.origin === "online") {
+    await unit.settlements.insert({
+      ...record, ...attribution, origin: "online", paymentIntentId: input.paymentIntentId,
+      receiptId: input.receiptId, actNumber: input.actNumber, postingDate: input.postingDate,
       ...(online ? { allocations: online.allocations } : {}),
-    } : { origin: input.origin }),
-  });
+    });
+  } else {
+    await unit.settlements.insert({ ...record, origin: "counter", actorUserId: input.actorUserId, createdBy: input.actorUserId });
+  }
   if (stoppedAt) await stopDailiesIfPostable(unit, { tenantId, processId, stoppedAt, recordedAt: issuedAt, actorId: actorUserId });
   return { result: { kind: "settlement", replayed: false, receipt }, lotIds };
 }
 
 export async function stopDailiesIfPostable(
   unit: SettlementUnitContext,
-  { tenantId, processId, stoppedAt, recordedAt, actorId }: StopDailiesPaidInFullInput & { readonly actorId: string },
+  { tenantId, processId, stoppedAt, recordedAt, actorId }: StopDailiesPaidInFullInput & { readonly actorId?: string },
 ): Promise<void> {
   const posted = await unit.postDueDailies(tenantId, processId, stoppedAt, actorId); // POST_UNTIL_STOP
   if (posted.errors > 0) return; // STOP_NEEDS_PRICED_DAYS
@@ -499,7 +506,7 @@ export function computeReleaseChargeState(ctx: AccrualContext, lines: readonly P
 // A retirada vale no registro, não na data informada do pagamento, e nunca antes do início do período que ela encerra.
 export async function withdrawFromAuctionIfNothingDue(
   unit: SettlementUnitContext,
-  input: { readonly tenantId: string; readonly processId: string; readonly actorId: string },
+  input: { readonly tenantId: string; readonly processId: string; readonly actorId?: string },
   accrual: AccrualContext,
   suspendedFrom: Date | undefined,
   stoppedAt: Date | undefined,

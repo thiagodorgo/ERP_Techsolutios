@@ -6,6 +6,7 @@ import { useSearchParams } from "react-router-dom";
 import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
 import { Card } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
+import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { DispatchCard } from "../components/DispatchCard";
@@ -13,11 +14,14 @@ import { DispatchCreateForm } from "../components/DispatchCreateForm";
 import { DispatchDetailPanel, type DispatchPanel } from "../components/DispatchDetailPanel";
 import { DispatchReassignForm } from "../components/DispatchReassignForm";
 import { DispatchStatusActions } from "../components/DispatchStatusActions";
+import { DispatchTrackingPanel, isTrackableDispatch } from "../components/DispatchTrackingPanel";
 import { DispatchesFilters } from "../components/DispatchesFilters";
+import { RemovalCallsPanel } from "../components/RemovalCallsPanel";
 import { buildInitialDispatchesFilters, calculateDispatchesSummary } from "../dispatches.adapter";
 import { createDispatch, getDispatchFromApi, reassignDispatch, updateDispatchStatus } from "../dispatches.service";
 import type { DispatchDetail, DispatchesFilters as DispatchesFilterState } from "../dispatches.types";
 import { describeDispatchWriteError, groupLabel, inDispatchGroup, type DispatchGroup } from "../dispatches-view.logic";
+import { useAcceptedRemovals } from "../useAcceptedRemovals";
 import { useDispatchIntentKey } from "../useDispatchIntentKey";
 import { useOperationsDispatches } from "../useOperationsDispatches";
 
@@ -38,10 +42,11 @@ const NO_FILTERS: DispatchesFilterState = { search: "", status: "all", priority:
 
 type LoadedDetail = { readonly id: string; readonly value: DispatchDetail | null; readonly problem: "refused" | "failed" | null };
 
-/** A tela pertence a UMA organização e filial: trocar recomeça tudo e descarta a resposta atrasada. */
+/** A tela pertence a UMA pessoa numa organização e filial: trocar recomeça tudo e descarta a resposta atrasada. */
 export function OperationsDispatchesPage() {
+  const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  return <DispatchesScreen key={`${activeContext?.tenantId ?? ""}/${activeContext?.branchId ?? ""}`} />;
+  return <DispatchesScreen key={`${activeContext?.tenantId ?? ""}/${activeContext?.branchId ?? ""}/${session?.user.id ?? ""}`} />;
 }
 
 function DispatchesScreen() {
@@ -61,9 +66,14 @@ function DispatchesScreen() {
   const [writeError, setWriteError] = useState<{ readonly target: string; readonly text: string } | null>(null);
   // B-O6R-09 — a chave de repetição por intenção da criação: a nova tentativa depois de um erro reusa a mesma.
   const dispatchIntent = useDispatchIntentKey();
+  const callIntent = useDispatchIntentKey();
   const { items, allItems, total, context, loading, denied, failed, stale, lastUpdatedAt, refresh } = useOperationsDispatches(filters);
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
+
+  const canSeeCalls = can("authority_removals:read");
+  const showCalls = canSeeCalls && group === "all";
+  const calls = useAcceptedRemovals(canSeeCalls && !denied);
 
   const known = lastUpdatedAt !== null && !denied;
   const counts = useMemo(() => {
@@ -78,6 +88,8 @@ function DispatchesScreen() {
   const canCancel = can("field_dispatch:cancel");
   const canStatus = can("field_dispatch:update") || canCancel;
   const canReassign = can("field_dispatch:reassign");
+  // Acompanhar pede as DUAS leituras: despacho e posição de campo. Sem elas o gesto nem aparece.
+  const canTrack = can("field_dispatch:read") && can("field_location:read");
 
   // O detalhe é relido ao abrir e sempre que o despacho aberto muda no servidor (`updatedAt` da lista).
   const openItem = denied ? undefined : allItems.find((item) => item.id === openId);
@@ -132,6 +144,19 @@ function DispatchesScreen() {
   }
   const errorFor = (target: string) =>
     writeError?.target === target ? <div role="alert" className="pat-banner pat-banner--error" style={{ marginBottom: 0 }}>{writeError.text}</div> : null;
+
+  // O chamado aceito vira despacho pela mesma rota do "Novo despacho"; a nova tentativa depois de um erro reusa a chave.
+  const assignCall = (workOrderId: string, operatorUserId: string) => {
+    const payload = { workOrderId, operatorUserId, status: "assigned" as const };
+    return send(
+      `chamado:${workOrderId}`,
+      () => createDispatch(context, { ...payload, idempotencyKey: callIntent.keyFor(payload) }),
+      () => {
+        callIntent.succeeded();
+        void calls.refresh();
+      },
+    );
+  };
 
   function clearFilters() {
     setGroup("all");
@@ -237,6 +262,17 @@ function DispatchesScreen() {
             </div>
           ) : null}
 
+          {showCalls ? (
+            <RemovalCallsPanel
+              {...calls}
+              canAssign={canCreate}
+              canSeeTechnicians={can("field_location:read")}
+              canOpenWorkOrder={can("work_orders:read")}
+              onRetry={() => void calls.refresh()}
+              onAssign={assignCall}
+            />
+          ) : null}
+
           <FilterChip label={group === "all" ? null : groupLabel(group)} onClear={() => setGroup("all")} />
           <FilterChip label={filters.workOrderId ? "ordem de serviço escolhida" : null} onClear={() => setFilters({ ...filters, workOrderId: undefined })} />
 
@@ -275,6 +311,7 @@ function DispatchesScreen() {
                       problem={detail?.id === item.id ? detail.problem : null}
                       canStatus={canStatus}
                       canReassign={canReassign}
+                      canTrack={canTrack && isTrackableDispatch(item.status)}
                       panel={panel}
                       onPanel={(next) => {
                         setWriteError(null);
@@ -283,6 +320,16 @@ function DispatchesScreen() {
                       onRetry={() => setDetailAttempt((value) => value + 1)}
                     >
                       {errorFor(`${item.id}:${panel}`)}
+                      {panel === "tracking" && canTrack && isTrackableDispatch(item.status) ? (
+                        <DispatchTrackingPanel
+                          key={`${item.id}|${item.operatorUserId}`}
+                          context={context}
+                          workOrderId={item.workOrderId}
+                          operatorUserId={item.operatorUserId}
+                          status={item.status}
+                          canSeeWorkOrder={can("work_orders:read")}
+                        />
+                      ) : null}
                       {panel === "status" && canStatus ? (
                         <section className="work-order-inline-panel" aria-label="Alterar situação">
                           <DispatchStatusActions

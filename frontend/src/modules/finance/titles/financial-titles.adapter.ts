@@ -7,6 +7,7 @@ import type {
   FinancialTitlesData,
   FinancialTitlesPagination,
   FinancialTitleStatus,
+  InstallmentPreview,
 } from "./financial-titles.types";
 
 // Reexport do formatador de moeda do repo (fonte única — Catálogo de Serviço). "R$ 1.234,56".
@@ -27,12 +28,12 @@ export type StatusTone = { readonly bg: string; readonly color: string };
 // Cor por status COM semântica (azul=aberto · roxo=agendado · ciano=parcial · verde=pago ·
 // âmbar=contestação · slate=cancelado). Sem colisão de cor entre estados distintos.
 const STATUS_TONE: Record<FinancialTitleStatus, StatusTone> = {
-  open: { bg: "#EFF6FF", color: "#2563EB" },
-  scheduled: { bg: "#F5F3FF", color: "#7C3AED" },
-  partially_paid: { bg: "#ECFEFF", color: "#0891B2" },
-  paid: { bg: "#ECFDF5", color: "#059669" },
-  in_dispute: { bg: "#FFFBEB", color: "#D97706" },
-  cancelled: { bg: "#F1F5F9", color: "#64748B" },
+  open: { bg: "var(--tela-info-fundo)", color: "var(--tela-info)" },
+  scheduled: { bg: "var(--tela-violeta-fundo)", color: "var(--tela-violeta)" },
+  partially_paid: { bg: "var(--tela-ciano-fundo)", color: "var(--tela-ciano-vivo)" },
+  paid: { bg: "var(--tela-sucesso-fundo)", color: "var(--tela-ok-marca)" },
+  in_dispute: { bg: "var(--tela-aviso-fundo)", color: "var(--tela-aviso-marca)" },
+  cancelled: { bg: "var(--tela-neutro-fundo)", color: "var(--tela-texto-3)" },
 };
 
 // B-LEG-M04-10 — a ORIGEM do título em linguagem de negócio (§3: nunca o valor cru). Origem que a tela não conhece vira
@@ -156,6 +157,26 @@ function adaptFinancialTitle(input: unknown): FinancialTitle | null {
     overdue: readBoolean(item, ["overdue"]) ?? false,
     active: readBoolean(item, ["active"]) ?? true,
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
+  };
+}
+
+/** Prévia das parcelas: linha sem número, vencimento ou valor é erro, nunca uma parcela completada pela tela. */
+export function adaptInstallmentPreview(response: unknown): InstallmentPreview {
+  const data = readRecord(readRecord(response)?.data);
+  const items = readArray(data?.installments);
+  const totalAmount = readNumber(data ?? {}, ["totalAmount"]);
+  if (!items || items.length === 0 || totalAmount === undefined) throw new Error("invalid_installment_preview_response");
+  return {
+    totalAmount,
+    installments: items.map((value) => {
+      const item = readRecord(value) ?? {};
+      const number = readNumber(item, ["number"]);
+      const label = readString(item, ["label"]);
+      const dueDate = readString(item, ["dueDate"]);
+      const amount = readNumber(item, ["amount"]);
+      if (number === undefined || !label || !dueDate || amount === undefined) throw new Error("invalid_installment_preview_response");
+      return { number, label, dueDate, amount };
+    }),
   };
 }
 

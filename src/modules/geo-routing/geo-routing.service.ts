@@ -53,11 +53,11 @@ export class GeoRoutingService {
     this.now = options.now ?? (() => new Date());
   }
 
-  async batch(actor: GeoRoutingActor, items: readonly RouteRequestItem[]): Promise<RouteBatchResponse> {
+  async batch(actor: GeoRoutingActor, items: readonly RouteRequestItem[], allowTolls = true): Promise<RouteBatchResponse> {
     const results = [];
     for (const item of items) {
       try {
-        results.push(await this.calculate(actor, item, false));
+        results.push(await this.calculate(actor, item, false, allowTolls));
       } catch (error) {
         results.push(routeItemError(item.workOrderId, error));
       }
@@ -75,25 +75,28 @@ export class GeoRoutingService {
     actor: GeoRoutingActor,
     item: RouteRequestItem,
     chosenSurface: boolean,
+    allowTolls = true,
   ): Promise<RouteResult | RouteItemError> {
     const endpoints = await this.options.loadEndpoints(actor, item.workOrderId, item.fieldLocationUserId);
     if (!endpoints) return { workOrderId: item.workOrderId, error: "not_found" };
     if (!endpoints.start) return { workOrderId: item.workOrderId, error: "start_point_unavailable" };
     if (!endpoints.destination) return { workOrderId: item.workOrderId, error: "destination_unavailable" };
 
+    const via = chosenSurface && endpoints.finalDestination ? endpoints.destination : undefined;
+    const destination = via ? endpoints.finalDestination! : endpoints.destination;
     const isAssignedPair = Boolean(
       item.fieldLocationUserId &&
         endpoints.assignedFieldLocationUserId &&
         item.fieldLocationUserId === endpoints.assignedFieldLocationUserId,
     );
-    const includeTolls = TOLL_ONLY_ON_CHOSEN_ROUTE && (chosenSurface || isAssignedPair);
+    const includeTolls = allowTolls && TOLL_ONLY_ON_CHOSEN_ROUTE && (chosenSurface || isAssignedPair);
     const kind: RouteKind = includeTolls ? "toll" : "route";
     if (!this.options.enabled) {
-      return straightLineFallback(item.workOrderId, endpoints.start, endpoints.destination, "disabled", this.now());
+      return straightLineFallback(item.workOrderId, endpoints.start, destination, "disabled", this.now(), via);
     }
 
     const now = this.now();
-    const key = routeCacheKey(actor.tenantId, kind, endpoints.start, endpoints.destination, now);
+    const key = routeCacheKey(actor.tenantId, kind, endpoints.start, destination, now, via);
     try {
       const cached = await readCachedRoute(this.options.redis, key);
       if (cached) return { ...cached, workOrderId: item.workOrderId };
@@ -102,19 +105,20 @@ export class GeoRoutingService {
       const tenantCap = await capForActiveYards(this.options.yards, actor.tenantId, perYardCap);
       const globalCap = kind === "toll" ? this.options.tollGlobalCap : this.options.routeGlobalCap;
       if (!(await consumeDailyCap(this.options.redis, actor.tenantId, kind, tenantCap, now))) {
-        return straightLineFallback(item.workOrderId, endpoints.start, endpoints.destination, "daily_cap", now);
+        return straightLineFallback(item.workOrderId, endpoints.start, destination, "daily_cap", now, via);
       }
       if (!(await consumeDailyCap(this.options.redis, "global", kind, globalCap, now))) {
-        return straightLineFallback(item.workOrderId, endpoints.start, endpoints.destination, "daily_cap", now);
+        return straightLineFallback(item.workOrderId, endpoints.start, destination, "daily_cap", now, via);
       }
     } catch {
-      return straightLineFallback(item.workOrderId, endpoints.start, endpoints.destination, "daily_cap", now);
+      return straightLineFallback(item.workOrderId, endpoints.start, destination, "daily_cap", now, via);
     }
 
     try {
       const calculated = await this.options.client.calculateRoute({
         origin: endpoints.start,
-        destination: endpoints.destination,
+        destination,
+        ...(via ? { waypoints: [via] } : {}),
         includeTolls,
       });
       const result = roadResult(item.workOrderId, calculated, now, includeTolls);
@@ -126,7 +130,7 @@ export class GeoRoutingService {
       return result;
     } catch (error) {
       const reason = error instanceof AmazonLocationError ? error.reason : "upstream_error";
-      return straightLineFallback(item.workOrderId, endpoints.start, endpoints.destination, reason, now);
+      return straightLineFallback(item.workOrderId, endpoints.start, destination, reason, now, via);
     }
   }
 }
@@ -150,10 +154,11 @@ export function routeCacheKey(
   start: RoutePoint,
   destination: RoutePoint,
   now: Date,
+  via?: RoutePoint,
 ): string {
   const cell = (point: RoutePoint) => `${Math.round(point[0] * 1_000)}:${Math.round(point[1] * 1_000)}`;
   const windowStart = Math.floor(now.getTime() / 300_000);
-  return `geo-route:${tenantId}:${kind}:${cell(start)}:${cell(destination)}:${windowStart}`;
+  return `geo-route:${tenantId}:${kind}:${cell(start)}:${cell(destination)}:${via ? cell(via) + ":" : ""}${windowStart}`;
 }
 
 export async function readCachedRoute(redis: RedisCommands, key: string): Promise<RouteResult | null> {
@@ -170,7 +175,7 @@ export async function readCachedRoute(redis: RedisCommands, key: string): Promis
 export async function consumeDailyCap(
   redis: RedisCommands,
   scopeKey: string,
-  kind: RouteKind | "geocode" | "autocomplete",
+  kind: RouteKind | "geocode" | "autocomplete" | "reverse_geocode",
   cap: number,
   now: Date,
 ): Promise<boolean> {
@@ -195,15 +200,16 @@ export function straightLineFallback(
   destination: RoutePoint,
   reason: RouteReason,
   now: Date,
+  via?: RoutePoint,
 ): RouteResult {
+  const distance = (from: RoutePoint, to: RoutePoint) =>
+    haversineMeters({ lat: from[1], lng: from[0] }, { lat: to[1], lng: to[0] });
   return {
     workOrderId,
     mode: "straight-line",
     reason,
-    distanceMeters: Math.round(
-      haversineMeters({ lat: start[1], lng: start[0] }, { lat: destination[1], lng: destination[0] }),
-    ),
-    geometry: [start, destination],
+    distanceMeters: Math.round(via ? distance(start, via) + distance(via, destination) : distance(start, destination)),
+    geometry: via ? [start, via, destination] : [start, destination],
     computedAt: now.toISOString(),
   };
 }
@@ -245,6 +251,7 @@ export const loadRouteEndpointsForTenant: RouteEndpointLoader = async (
   const position = await fieldLocations.latestLiveForOperator(actor, operatorUserId);
   return {
     start: validPoint(position?.longitude, position?.latitude),
+    finalDestination: validPoint(workOrder.destinationLongitude, workOrder.destinationLatitude),
     destination,
     assignedFieldLocationUserId: workOrder.assignedUserId,
   };

@@ -35,7 +35,7 @@ function MesaItem({ target, pressed, icon: Icon, tone, title, text, onTarget }: 
 function MesaSection({ label, count, target, pressed, onTarget, children }: { readonly label: string; readonly count: number | null; readonly target: KpiKey; readonly pressed: boolean; readonly onTarget: (key: string) => void; readonly children: ReactNode }) {
   return (
     <div data-mesa={target}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 16px 4px", fontSize: 11, fontWeight: 800, color: "#475569", textTransform: "uppercase", letterSpacing: ".05em" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 16px 4px", fontSize: 11, fontWeight: 800, color: "var(--tela-texto-2)", textTransform: "uppercase", letterSpacing: ".05em" }}>
         <span>
           {label} · {count === null ? "—" : count}
         </span>
@@ -45,7 +45,7 @@ function MesaSection({ label, count, target, pressed, onTarget, children }: { re
           </button>
         ) : null}
       </div>
-      {count ? children : <div style={{ padding: "2px 16px 8px", fontSize: 12, color: "#94a3b8" }}>Nada aqui.</div>}
+      {count ? children : <div style={{ padding: "2px 16px 8px", fontSize: 12, color: "var(--tela-texto-4)" }}>Nada aqui.</div>}
     </div>
   );
 }
@@ -63,7 +63,7 @@ export function BillingOpsViewB(props: BillingOpsViewProps) {
   const rows = model.monthRows;
   const alvo = model.ui.alvo;
   const channel = model.channel;
-  const channelTone = channel.state !== "ok" ? ["#F1F5F9", "#64748B"] : channel.on ? ["#ECFDF5", "#047857"] : ["#FEF2F2", "#B91C1C"];
+  const channelTone = channel.state !== "ok" ? ["var(--tela-neutro-fundo)", "var(--tela-texto-3)"] : channel.on ? ["var(--tela-sucesso-fundo)", "var(--tela-sucesso)"] : ["var(--tela-perigo-fundo)", "var(--tela-perigo)"];
   const overdue = rows.filter(FILTERS.atraso);
   const notes = rows.filter(FILTERS.notas);
   const profile = rows.filter(FILTERS.perfil);
@@ -86,7 +86,7 @@ export function BillingOpsViewB(props: BillingOpsViewProps) {
             aria-pressed={model.ui.canal}
             onClick={() => onTarget("canal")}
             aria-label={`Canal: ${channel.value} · ${channel.hint} — abre o painel do canal`}
-            style={{ borderBottom: "1px solid #f1f5f9" }}
+            style={{ borderBottom: "1px solid var(--tela-neutro-fundo)" }}
           >
             <span className="cb-att__icon" style={{ background: channelTone[0], color: channelTone[1] }} aria-hidden="true">
               <Power size={14} />
@@ -100,14 +100,14 @@ export function BillingOpsViewB(props: BillingOpsViewProps) {
             <ChevronRight size={15} aria-hidden="true" style={{ marginLeft: "auto" }} />
           </button>
           <MesaSection label="Em revisão" count={model.kpis.revisao.count} target="revisao" pressed={alvo === "revisao"} onTarget={onTarget}>
-            {lineItems(rows, (row) => row.review, ["#FFFBEB", "#B45309"], AlertTriangle, alvo, onTarget)}
+            {lineItems(rows, (row) => row.review, ["var(--tela-aviso-fundo)", "var(--tela-aviso)"], AlertTriangle, alvo, onTarget)}
           </MesaSection>
           <MesaSection label="Com falha" count={model.kpis.falha.count} target="falha" pressed={alvo === "falha"} onTarget={onTarget}>
-            {lineItems(rows, (row) => row.failed, ["#FEF2F2", "#B91C1C"], XCircle, alvo, onTarget)}
+            {lineItems(rows, (row) => row.failed, ["var(--tela-perigo-fundo)", "var(--tela-perigo)"], XCircle, alvo, onTarget)}
           </MesaSection>
           <MesaSection label="Em atraso" count={model.kpis.atraso.count} target="atraso" pressed={alvo === "atraso"} onTarget={onTarget}>
             {overdue.map((row) => (
-              <MesaItem key={row.key} target={`s:${row.statement.id}`} pressed={alvo === `s:${row.statement.id}`} icon={Clock} tone={["#FEF2F2", "#B91C1C"]} title={row.org.name} text={`Venceu em ${formatDay(row.statement.dueDate)} · saldo ${plain(formatBRL(row.statement.balance))}`} onTarget={onTarget} />
+              <MesaItem key={row.key} target={`s:${row.statement.id}`} pressed={alvo === `s:${row.statement.id}`} icon={Clock} tone={["var(--tela-perigo-fundo)", "var(--tela-perigo)"]} title={row.org.name} text={`Venceu em ${formatDay(row.statement.dueDate)} · saldo ${plain(formatBRL(row.statement.balance))}`} onTarget={onTarget} />
             ))}
           </MesaSection>
           <MesaSection label="Notas pendentes" count={model.kpis.notas.count} target="notas" pressed={alvo === "notas"} onTarget={onTarget}>
@@ -117,7 +117,7 @@ export function BillingOpsViewB(props: BillingOpsViewProps) {
                 target={`s:${row.statement.id}`}
                 pressed={alvo === `s:${row.statement.id}`}
                 icon={FileText}
-                tone={row.backlog === "live_on_unpaid" ? ["#FEF2F2", "#B91C1C"] : ["#F5F3FF", "#6D28D9"]}
+                tone={row.backlog === "live_on_unpaid" ? ["var(--tela-perigo-fundo)", "var(--tela-perigo)"] : ["var(--tela-violeta-fundo)", "var(--tela-violeta-forte)"]}
                 title={row.org.name}
                 text={row.backlog ? BACKLOG_LABEL[row.backlog] : ""}
                 onTarget={onTarget}
@@ -126,7 +126,7 @@ export function BillingOpsViewB(props: BillingOpsViewProps) {
           </MesaSection>
           <MesaSection label="Perfil incompleto" count={model.kpis.perfil.count} target="perfil" pressed={alvo === "perfil"} onTarget={onTarget}>
             {profile.map((row) => (
-              <MesaItem key={row.key} target={`s:${row.statement.id}`} pressed={alvo === `s:${row.statement.id}`} icon={UserX} tone={["#F1F5F9", "#475569"]} title={row.org.name} text={`Faltam: ${row.profile?.missing.map(profileFieldLabel).join(", ") ?? ""}`} onTarget={onTarget} />
+              <MesaItem key={row.key} target={`s:${row.statement.id}`} pressed={alvo === `s:${row.statement.id}`} icon={UserX} tone={["var(--tela-neutro-fundo)", "var(--tela-texto-2)"]} title={row.org.name} text={`Faltam: ${row.profile?.missing.map(profileFieldLabel).join(", ") ?? ""}`} onTarget={onTarget} />
             ))}
           </MesaSection>
         </aside>

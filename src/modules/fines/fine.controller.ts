@@ -51,6 +51,16 @@ export class FineController {
     };
   }
 
+  async listPayableReview(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    return { body: await service.listPayableReview(actor, request.query as Record<string, unknown>) };
+  }
+
+  async confirmPayableReview(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    return { data: await service.confirmPayableReview(actor, request.body ?? {}) };
+  }
+
   async get(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const fine = await service.get(actor, readRouteParam(request.params.fineId));

@@ -13,6 +13,11 @@ export type AccountData = {
   readonly hasPhoto: boolean;
 };
 
+export type TextSize = "default" | "large";
+
+/** Altura das linhas das listas; `comfortable` é a de fábrica. */
+export type ListDensity = "comfortable" | "compact";
+
 export type SidebarStart = "open" | "collapsed";
 
 export type AccountPreferences = {
@@ -21,6 +26,8 @@ export type AccountPreferences = {
   readonly sidebarStart?: SidebarStart;
   readonly startPage?: string;
   readonly pageSize?: PageSize;
+  readonly textSize?: TextSize;
+  readonly listDensity?: ListDensity;
 };
 
 export type PageSize = 20 | 50 | 100;
@@ -32,7 +39,22 @@ export type AccountPreferencesPatch = {
   /** `null`: volta à tela mais indicada para o perfil. */
   readonly startPage?: string | null;
   readonly pageSize?: PageSize;
+  readonly textSize?: TextSize | null;
+  readonly listDensity?: ListDensity | null;
 };
+
+/** O telefone vem do cadastro de profissional; quem não tem recebe `null`. */
+export async function getAccountPhone(context: AccountContext): Promise<{ readonly phone: string | null }> {
+  return { phone: (await apiData<{ phone?: string }>("/me/phone", context)).phone?.trim() || null };
+}
+
+/** A rota de anexos devolve somente se a assinatura da própria pessoa está cadastrada. */
+export function getOwnSignatureStatus(context: AccountContext, userId: string): Promise<{ readonly registered: boolean }> {
+  return apiRequest(
+    `/attachments?entityType=user_term_identity&entityId=${encodeURIComponent(userId)}&view=signature-status`,
+    context,
+  );
+}
 
 /** A conta mudou nesta aba: a sidebar lê de novo (foto, apelido, menu ao entrar). */
 export const ACCOUNT_CHANGED_EVENT = "account:changed";
@@ -50,7 +72,7 @@ export function getAccountPreferences(context: AccountContext): Promise<AccountP
 }
 
 export function patchAccountPreferences(context: AccountContext, patch: AccountPreferencesPatch): Promise<AccountPreferences> {
-  return apiData<AccountPreferences>("/me/preferences", { ...context, method: "PATCH", body: patch });
+  return apiData<AccountPreferences>("/me/preferences", { ...context, authScope: context, method: "PATCH", body: patch });
 }
 
 /**

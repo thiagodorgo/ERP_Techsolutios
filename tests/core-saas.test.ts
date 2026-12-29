@@ -28,9 +28,15 @@ test("censo RBAC M01-05a registra hold e revoga void revert dos tres admins", ()
       assert.equal(RBAC_APROVADO.ROLE_PERMISSIONS[role].includes(key), false, `censo ${role} conserva ${key}`);
     }
   }
-  for (const role of ["manager", "legacy_yard_supervisor", "legacy_unit_manager", "legacy_unit_authority_manager"]) {
-    assert.equal(ROLE_PERMISSIONS[role].at(-1), "impound:hold", `${role} deve terminar com hold`);
-    assert.equal(RBAC_APROVADO.ROLE_PERMISSIONS[role].at(-1), "impound:hold", `censo ${role} deve terminar com hold`);
+  const suffixes = {
+    manager: ["impound:hold", "screen:finance.accounts", "screen:finance.statement", "screen:finance.reconciliation", "screen:finance.archive"],
+    legacy_yard_supervisor: ["impound:hold"],
+    legacy_unit_manager: ["impound:hold", "screen:finance.accounts"],
+    legacy_unit_authority_manager: ["impound:hold", "screen:finance.accounts"],
+  };
+  for (const [role, suffix] of Object.entries(suffixes)) {
+    assert.deepEqual(ROLE_PERMISSIONS[role].slice(-suffix.length), suffix, `${role} deve preservar hold e a sequência M04-07`);
+    assert.deepEqual(RBAC_APROVADO.ROLE_PERMISSIONS[role].slice(-suffix.length), suffix, `censo ${role} deve preservar hold e a sequência M04-07`);
   }
 });
 
@@ -138,6 +144,7 @@ const CHAVES_ADMIN_BLOQUEADAS = [
   "payouts:manage_rules",
   "payouts:reconcile", // B-LEG-M05-05 (decisoes-dono.md:1217): só administrador da organização e financeiro
   "screen:patios.yardPayoutRules", // B-LEG-M05-10: a seção do repasse segue as duas chaves acima
+  "screen:finance.payouts", // B-LEG-M05-10 (F1): a tela Repasse, idem
   "impound:notice_edict", // B-LEG-M05-07 (decisoes-dono.md:2996): o edital mensal é da organização
   "work_orders:claim", // B-LEG-M09-04c: tomar o chamado é só do motorista (field_technician), nunca de administrador
   // B-SEG-PERM-NOVA-BLOQUEADA (decisoes-dono.md:1206) — reverse sai de super_admin e platform_admin (trem 20/12: a chave
@@ -195,6 +202,7 @@ test("mantem catalogo de permissoes integro", () => {
     "payouts:reconcile", // B-LEG-M05-05
     "screen:registry.authorityUnits", // B-LEG-M09-02 (02b)
     "screen:reports.noticeEdict", // B-LEG-M05-07
+    "screen:finance.payouts",
   ]);
   assert.deepEqual(CATALOGO_SEM_CHAVES_ADMIN_BLOQUEADAS, RBAC_APROVADO.ROLE_PERMISSIONS.super_admin);
   assert.equal(

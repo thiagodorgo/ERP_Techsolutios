@@ -107,7 +107,7 @@ export function ContextSelectionPage() {
           </div>
         </div>
 
-        <div style={{ background: "var(--surface-panel)", border: "1px solid var(--border-subtle)", borderRadius: 16, padding: 32, boxShadow: "0 4px 24px rgba(0,0,0,.06)" }}>
+        <div style={{ background: "var(--surface-panel)", border: "1px solid var(--border-subtle)", borderRadius: 16, padding: 32, boxShadow: "var(--tela-sombra-cartao)" }}>
           <PageHeader kicker="Acesso" title="Selecione a organização" subtitle={`${session?.user.name ?? ""}${session?.user.email ? ` · ${session.user.email}` : ""}`} />
 
           {activateError ? (

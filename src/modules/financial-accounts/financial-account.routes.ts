@@ -30,7 +30,9 @@ export function createFinancialAccountRouter(
 
   router.get(
     "/financial-accounts",
-    requirePermission(FINANCIAL_ACCOUNT_PERMISSIONS.read),
+    requirePermission(FINANCIAL_ACCOUNT_PERMISSIONS.read, {
+      hasOrganizationReach: async (actor) => (await resolveService()).hasOrganizationReach(actor),
+    }),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.list(request));
     }),
@@ -57,6 +59,16 @@ export function createFinancialAccountRouter(
     requirePermission(FINANCIAL_ACCOUNT_PERMISSIONS.update),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.update(request));
+    }),
+  );
+
+  // B-J4 (P-J4-ROTA-CONTA-PATIOS, f4) — vínculo da conta aos pátios: substituição atômica do conjunto.
+  // Usa a chave existente de update (plano EM-J4-TESTES, "Permissão herdada"): quem edita a conta edita os vínculos.
+  router.put(
+    "/financial-accounts/:financialAccountId/yards",
+    requirePermission(FINANCIAL_ACCOUNT_PERMISSIONS.update),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.replaceYards(request));
     }),
   );
 

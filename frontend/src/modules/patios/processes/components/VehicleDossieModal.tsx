@@ -54,6 +54,7 @@ import { InspectionPhotosPanel } from "./InspectionPhotosPanel";
 import { LegacyPhotosSection } from "./LegacyPhotosSection";
 import { IntegritySeal } from "./IntegritySeal";
 import { ProcessIdentityCard } from "./ProcessIdentityCard";
+import { ProcessPeopleCard } from "./ProcessPeopleCard";
 import { ProcessStatusChip } from "./ProcessStatusChip";
 import { ProcessTimeline } from "./ProcessTimeline";
 import { InspectionReadingProvider, InspectionUnreadable, RecepcaoDialog, RecepcaoPanel, useInspectionReading, type InspectionReading, type ReceptionTarget } from "./RecepcaoPanel";
@@ -215,7 +216,7 @@ export function dossieTabsFor(canReadChecklist: boolean, appearance: Appearance 
 // ao rolar. `.ui-modal--lg > .ui-modal__body` é o container de scroll → sticky top:0 pina neste container.
 const stickyHead: CSSProperties = { position: "sticky", top: 0, zIndex: 2, background: "var(--surface-panel)", paddingBottom: 12, marginBottom: 2 };
 const headRow: CSSProperties = { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 12 };
-const titleStyle: CSSProperties = { fontSize: 18, fontWeight: 800, color: "#0F172A", margin: 0 };
+const titleStyle: CSSProperties = { fontSize: 18, fontWeight: 800, color: "var(--text-strong)", margin: 0 };
 const tabsRow: CSSProperties = { marginBottom: 0 };
 const pendingNoticeStyle: CSSProperties = { margin: "0 0 12px", justifyContent: "space-between", background: "color-mix(in srgb, var(--color-status-success) 12%, var(--surface-panel))", color: "var(--text-primary)" };
 const panelStack: CSSProperties = { display: "flex", flexDirection: "column", gap: 14 };
@@ -261,6 +262,7 @@ export type VehicleDossieViewProps = {
   /** O que falta ler (ou falhou) para o dossiê ir para o papel; ausente, vale só `printReady`. */
   readonly printReading?: PrintReading;
   readonly notificationsSection?: ReactNode;
+  readonly peopleSection?: ReactNode;
   /** B-LEG-M07-05 (05c) — as notas lançadas à mão, na aba Liberação (o mesmo lugar delas na página do processo). */
   readonly manualNotesSection?: ReactNode;
   /** B-LEG-M02-10 fatia 10d — sem ele, as abas de vistoria ficam como antes (somente leitura). */
@@ -339,6 +341,7 @@ function DossieContent({
   printReady,
   printReading,
   notificationsSection,
+  peopleSection,
   manualNotesSection,
   correction,
   canInspect = false,
@@ -422,6 +425,7 @@ function DossieContent({
         {effectiveTab === "overview" ? (
           <>
             <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} spotUnread={spotUnread} />
+            {peopleSection}
             {notificationsSection}
             {/* Ω-VID PR-07 (junta, MÉDIA) — como a vaga do mapa deixou de navegar para a página e passou a abrir ESTE
                 modal, a transição da FSM de custódia (impound:transition) precisa viver aqui também, senão o operador
@@ -455,6 +459,7 @@ function DossieContent({
             reading={inspectionReading}
             canInspect={canInspect}
             canTransition={canTransition}
+            canRegisterPending={process.canRegisterReceptionPending === true}
             onOpen={onOpenReception}
           />
         ) : null}
@@ -630,6 +635,7 @@ export function VehicleDossieModal({
   const { can } = usePermissions();
   const { activeContext } = useTenantContext();
   const canRead = can("impound:read");
+  const canUpdate = can("impound:update");
   const canCreateCharge = can("charging:create") && can("screen:impound_charges");
   const canTransition = can("impound:transition");
   const canReadChecklist = can("checklist_runs:read");
@@ -863,6 +869,19 @@ export function VehicleDossieModal({
         printReady={printReady}
         printReading={process ? printReading : undefined}
         notificationsSection={process ? <NotificationsDossierSection processId={process.id} vehiclePlate={process.vehiclePlate} context={context} /> : null}
+        peopleSection={canRead && process ? (
+          <ProcessPeopleCard
+            key={JSON.stringify([context.tenantId, process.id])}
+            processId={process.id}
+            context={context}
+            canUpdate={canUpdate}
+            onChanged={() => void reload()}
+            appearance={appearance}
+            financialInstitutionName={process.financialInstitutionName}
+            enteredAt={process.enteredAt}
+            vehiclePlate={process.vehiclePlate}
+          />
+        ) : null}
         manualNotesSection={process ? <ManualNotesPanel key={process.id} processId={process.id} onWindowChange={setManualNoteWindowOpen} /> : null}
         canInspect={canCorrectInspection}
         inspectionReading={inspectionReading}

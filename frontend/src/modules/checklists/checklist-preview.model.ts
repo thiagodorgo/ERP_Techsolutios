@@ -67,10 +67,10 @@ export function checklistPreviewStats(draft: ChecklistEditorDraft): readonly Che
   const flex = (n: number, singular: string, plural: string) => (n === 1 ? singular : plural);
 
   return [
-    { key: "fields", value: draft.components.length, label: flex(draft.components.length, "campo no formulário", "campos no formulário"), color: "#2563EB" },
-    { key: "required", value: required, label: flex(required, "obrigatório", "obrigatórios"), color: "#DC2626" },
-    { key: "photos", value: minimumPhotos, label: flex(minimumPhotos, "foto mínima", "fotos mínimas"), color: "#15803D" },
-    { key: "sections", value: draft.sections.length, label: flex(draft.sections.length, "seção", "seções"), color: "#7E22CE" },
+    { key: "fields", value: draft.components.length, label: flex(draft.components.length, "campo no formulário", "campos no formulário"), color: "var(--tela-info)" },
+    { key: "required", value: required, label: flex(required, "obrigatório", "obrigatórios"), color: "var(--tela-perigo-marca)" },
+    { key: "photos", value: minimumPhotos, label: flex(minimumPhotos, "foto mínima", "fotos mínimas"), color: "var(--tela-ok)" },
+    { key: "sections", value: draft.sections.length, label: flex(draft.sections.length, "seção", "seções"), color: "var(--tela-roxo)" },
   ];
 }
 

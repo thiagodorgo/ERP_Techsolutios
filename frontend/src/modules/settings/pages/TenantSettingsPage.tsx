@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../components/patterns";
 import { Badge, Skeleton } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
@@ -17,7 +18,9 @@ export function TenantSettingsPage() {
   useAutoRefresh(refresh, { enabled: Boolean(context.tenantId) && !forbidden });
   const { can } = usePermissions();
 
+  const [drafts, setDrafts] = useState<ReadonlySet<string>>(new Set());
   const canUpdate = can("tenant_settings:update");
+  const onDirtyChange = (key: string, dirty: boolean) => setDrafts((current) => { const next = new Set(current); if (dirty) next.add(key); else next.delete(key); return next; });
   const retry = () => void refresh(items.length > 0);
 
   const header = (
@@ -29,7 +32,7 @@ export function TenantSettingsPage() {
     />
   );
 
-  if (forbidden) {
+  if (forbidden && drafts.size === 0) {
     return (
       <section className="page-stack tenant-settings-page">
         {header}
@@ -42,7 +45,8 @@ export function TenantSettingsPage() {
     <section className="page-stack tenant-settings-page">
       {header}
 
-      {error && items.length > 0 ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={retry} /> : null}
+      {forbidden ? <div role="alert">Acesso recusado na atualização. Seu texto foi mantido; confira seu acesso antes de salvar.</div> : null}
+      {error && !forbidden && items.length > 0 ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={retry} /> : null}
 
       {loading && items.length === 0 ? <Skeleton lines={6} /> : null}
 
@@ -64,10 +68,10 @@ export function TenantSettingsPage() {
       ) : null}
 
       {items.length > 0 ? (
-        <TenantSettingsGroups key={`parametros-${context.tenantId}`} items={items} canUpdate={canUpdate} context={context} onSaved={() => void refresh(true)} />
+        <TenantSettingsGroups key={`parametros-${context.tenantId}`} items={items} canUpdate={canUpdate} context={context} forbidden={forbidden} onDirtyChange={onDirtyChange} onSaved={() => void refresh(true)} />
       ) : null}
 
-      {canUpdate ? <ExternalLookupLimitsSection key={`tetos-${context.tenantId}`} context={context} /> : null}
+      {canUpdate && !forbidden ? <ExternalLookupLimitsSection key={`tetos-${context.tenantId}`} context={context} /> : null}
     </section>
   );
 }

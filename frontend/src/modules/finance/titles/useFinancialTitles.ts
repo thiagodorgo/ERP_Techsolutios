@@ -74,7 +74,13 @@ function mergePages(pages: readonly FinancialTitlesData[]) {
 // devolve junto dos itens (sem duplicar). Ele fica FORA da paginação: `loadMore` continua avançando pelo que o servidor
 // paginou, e o total continua o do servidor. Se a leitura pontual falhar (404 de outra organização, rede, 5xx),
 // `focusFailed` liga e a tela mostra o erro — nunca uma lista vazia nem outro título no lugar dele.
-export function useFinancialTitles(direction: FinancialTitleDirection, options: { readonly focusTitleId?: string | null; readonly filters?: TitleClassificationFilters } = {}) {
+export function useFinancialTitles(direction: FinancialTitleDirection, options: {
+  readonly focusTitleId?: string | null;
+  readonly filters?: TitleClassificationFilters;
+  readonly enabled?: boolean;
+  readonly screenPath?: import("../../../services/api/client").FinanceScreenPath;
+} = {}) {
+  const { enabled = true, screenPath } = options;
   const focusTitleId = options.focusTitleId ?? null;
   const costCenterId = options.filters?.costCenterId;
   const originCategoryId = options.filters?.originCategoryId;
@@ -107,18 +113,19 @@ export function useFinancialTitles(direction: FinancialTitleDirection, options: 
   const context = useMemo(
     () => ({
       token: session?.accessToken,
+      screenPath,
       tenantId: activeContext?.tenantId,
       branchId: activeContext?.branchId,
       role: activeContext?.role,
       permissions: activeContext?.permissions,
     }),
-    [activeContext, session?.accessToken],
+    [activeContext, session?.accessToken, screenPath],
   );
 
   // WS-UI-REFRESH — refresh(background): em segundo plano NÃO mostra o skeleton (mantém o dado atual
   // visível, sem flicker no auto-refresh); só a 1ª carga / refresh explícito usa `loading`.
   const refresh = useCallback(async (background = false) => {
-    if (!activeContext) return;
+    if (!activeContext || !enabled) return;
     const scope = `${activeContext.tenantId}:${activeContext.branchId ?? ""}:${direction}:${filterKey}`;
     if (scopeRef.current !== scope) {
       scopeRef.current = scope;
@@ -168,10 +175,10 @@ export function useFinancialTitles(direction: FinancialTitleDirection, options: 
       setLoading(false);
       setIsRefreshing(false);
     }
-  }, [activeContext, commitData, context, direction, focusTitleId, costCenterId, originCategoryId, withoutCostCenter, filterKey]);
+  }, [activeContext, commitData, context, direction, enabled, focusTitleId, costCenterId, originCategoryId, withoutCostCenter, filterKey]);
 
   const loadMore = useCallback(async () => {
-    if (!activeContext || loadingMoreRef.current) return;
+    if (!activeContext || !enabled || loadingMoreRef.current) return;
     const current = dataRef.current;
     if (current.items.length >= current.pagination.total) return;
     const round = ++requestRound.current;
@@ -207,10 +214,11 @@ export function useFinancialTitles(direction: FinancialTitleDirection, options: 
       setLoading(false);
       setIsRefreshing(false);
     }
-  }, [activeContext, commitData, context, direction, costCenterId, originCategoryId, withoutCostCenter]);
+  }, [activeContext, commitData, context, direction, enabled, costCenterId, originCategoryId, withoutCostCenter]);
 
   useEffect(() => {
     void refresh();
+    return () => { requestRound.current += 1; };
   }, [refresh]);
 
   const items = useMemo(
@@ -219,7 +227,7 @@ export function useFinancialTitles(direction: FinancialTitleDirection, options: 
   );
 
   return {
-    items,
+    items: enabled ? items : [],
     pagination: data.pagination,
     total: data.pagination.total,
     hasMore: data.items.length < data.pagination.total,

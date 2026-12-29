@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -33,7 +34,8 @@ test("listagem recorta por pátio ou autoridade antes de contar e paginar", asyn
       "INSERT INTO jurisdiction_profiles (id,tenant_id,name,scope) VALUES ($1::uuid,$3::uuid,'Perfil A','PUBLIC_AGREEMENT'), ($2::uuid,$3::uuid,'Perfil B','PUBLIC_AGREEMENT')",
       profile, otherProfile, tenant,
     );
-    for (const id of [yard, otherYard]) await admin.$executeRawUnsafe("INSERT INTO yards (id,tenant_id,name,address) VALUES ($1::uuid,$2::uuid,'Teste','Teste')", id, tenant);
+    const fixtureBranchId = await insertFilialSql(admin, tenant);
+    for (const id of [yard, otherYard]) await admin.$executeRawUnsafe("INSERT INTO yards (id,tenant_id,name,address, branch_id) VALUES ($1::uuid,$2::uuid,'Teste','Teste', $3::uuid)", id, tenant, fixtureBranchId);
     await admin.$executeRawUnsafe("INSERT INTO user_access_scopes (tenant_id,user_id,scope_type,jurisdiction_profile_id,created_by,updated_by) VALUES ($1::uuid,$2::uuid,'AUTHORITY',$3::uuid,$2::uuid,$2::uuid)", tenant, authorityUser, profile);
     await admin.$executeRawUnsafe("INSERT INTO user_access_scopes (tenant_id,user_id,scope_type,yard_id,created_by,updated_by) VALUES ($1::uuid,$2::uuid,'YARD',$3::uuid,$2::uuid,$2::uuid)", tenant, yardUser, yard);
     for (const { processId, presentationId, profileId, yardId, dueAt } of cases) {
@@ -66,6 +68,7 @@ test("listagem recorta por pátio ou autoridade antes de contar e paginar", asyn
       for (const table of ["user_access_scopes", "impound_presentations", "impound_releases", "impound_processes", "yards", "jurisdiction_profiles", "users"]) {
         await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenant);
       }
+      await tx.$executeRawUnsafe("DELETE FROM branches WHERE tenant_id = $1::uuid", tenant);
       await tx.$executeRawUnsafe("DELETE FROM tenants WHERE id = $1::uuid", tenant);
     });
     await role.drop();

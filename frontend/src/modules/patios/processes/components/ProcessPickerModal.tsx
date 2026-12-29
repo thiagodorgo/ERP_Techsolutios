@@ -87,7 +87,7 @@ export function ProcessPickerModal({
         </Select>
 
         {!loading && processes.length === 0 ? (
-          <p style={{ fontSize: 13, color: "#64748B", marginTop: 8 }}>Nenhum processo disponível para alocação neste momento.</p>
+          <p style={{ fontSize: 13, color: "var(--tela-texto-3)", marginTop: 8 }}>Nenhum processo disponível para alocação neste momento.</p>
         ) : null}
 
         <footer style={footerStyle}>

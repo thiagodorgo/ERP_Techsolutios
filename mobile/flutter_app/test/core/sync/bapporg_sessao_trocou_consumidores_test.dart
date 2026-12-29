@@ -349,7 +349,7 @@ void main() {
       final r = await EvidenceSyncReplayService(
         queue: queue,
         api: DioEvidenceSyncBatchApi(_client(server)),
-        entityUpdater: (action, result, status) async =>
+        entityUpdater: (action, result, status, {alive}) async =>
             atualizacoes.add(action.clientActionId),
       ).replayTenant(_tenant);
 

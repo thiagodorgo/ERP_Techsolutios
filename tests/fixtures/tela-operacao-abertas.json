@@ -1,5 +1,8 @@
 {
   "abremPerfilSozinho": {
+    "GET /api/v1/financial-titles/next-document": [
+      "legacy_finance"
+    ],
     "GET /api/v1/impound-processes/entry-charge-preview": [
       "legacy_release_operator",
       "legacy_unit_authority_manager",
@@ -21,7 +24,23 @@
       "legacy_yard_operator",
       "legacy_yard_supervisor"
     ],
+    "GET /api/v1/impound-processes/spot-options": [
+      "legacy_release_operator",
+      "legacy_unit_authority_manager",
+      "legacy_unit_manager",
+      "legacy_yard_operator",
+      "legacy_yard_supervisor"
+    ],
     "GET /api/v1/legacy-archive/records": [
+      "legacy_consultation",
+      "legacy_management_consultation",
+      "legacy_release_operator",
+      "legacy_unit_authority_manager",
+      "legacy_unit_manager",
+      "legacy_yard_operator",
+      "legacy_yard_supervisor"
+    ],
+    "GET /api/v1/legacy-archive/summary": [
       "legacy_consultation",
       "legacy_management_consultation",
       "legacy_release_operator",
@@ -66,6 +85,9 @@
       "legacy_unit_manager",
       "legacy_yard_supervisor"
     ],
+    "PATCH /api/v1/financial-entries/:financialEntryId/reconcile": [
+      "legacy_finance"
+    ],
     "PATCH /api/v1/tariffs/:tariffId": [
       "legacy_unit_authority_manager",
       "legacy_unit_manager"
@@ -85,6 +107,18 @@
     "PATCH /api/v1/yards/:yardId": [
       "legacy_unit_authority_manager",
       "legacy_unit_manager"
+    ],
+    "POST /api/v1/financial-titles": [
+      "legacy_finance"
+    ],
+    "POST /api/v1/financial-titles/:financialTitleId/pay": [
+      "legacy_finance"
+    ],
+    "POST /api/v1/financial-titles/installments": [
+      "legacy_finance"
+    ],
+    "POST /api/v1/financial-titles/installments/preview": [
+      "legacy_finance"
     ],
     "POST /api/v1/impound-processes/:processId/charges/settle": [
       "legacy_release_operator",
@@ -220,11 +254,18 @@
   },
   "abremPerfisSomados": [
     "GET /api/v1/field-locations/history",
+    "GET /api/v1/financial-titles/next-document",
+    "GET /api/v1/fiscal/documents/report",
     "GET /api/v1/impound-processes/entry-charge-preview",
     "GET /api/v1/impound-processes/entry-charge-suggestion",
     "GET /api/v1/impound-processes/entry-options",
+    "GET /api/v1/impound-processes/spot-options",
     "GET /api/v1/legacy-archive/records",
+    "GET /api/v1/legacy-archive/summary",
     "GET /api/v1/legacy-import/issues",
+    "GET /api/v1/payouts",
+    "GET /api/v1/payouts/:payoutId",
+    "GET /api/v1/payouts/summary",
     "GET /api/v1/reports/billing",
     "GET /api/v1/reports/billing/export",
     "GET /api/v1/reports/billing/exports/:exportJobId",
@@ -242,6 +283,7 @@
     "GET /api/v1/yard-cash-sessions/cash-outs/pending",
     "GET /api/v1/yard-cash-sessions/history",
     "GET /api/v1/yard-cash-sessions/movements",
+    "PATCH /api/v1/financial-entries/:financialEntryId/reconcile",
     "PATCH /api/v1/financial-institutions/:financialInstitutionId",
     "PATCH /api/v1/jurisdiction-profiles/:profileId",
     "PATCH /api/v1/operations/dispatches/:dispatchId/reassign",
@@ -256,6 +298,10 @@
     "PATCH /api/v1/yard-spots/:spotId",
     "PATCH /api/v1/yards/:yardId",
     "POST /api/v1/financial-institutions",
+    "POST /api/v1/financial-titles",
+    "POST /api/v1/financial-titles/:financialTitleId/pay",
+    "POST /api/v1/financial-titles/installments",
+    "POST /api/v1/financial-titles/installments/preview",
     "POST /api/v1/impound-processes/:processId/charges/settle",
     "POST /api/v1/impound-processes/:processId/judicial-exit",
     "POST /api/v1/impound-processes/:processId/notifications/:notificationId/issue",
@@ -314,9 +360,15 @@
     "GET /api/v1/field-locations/latest",
     "GET /api/v1/financial-institutions",
     "GET /api/v1/financial-institutions/:financialInstitutionId",
+    "GET /api/v1/financial-periods",
+    "GET /api/v1/financial-periods/:period",
     "GET /api/v1/financial-titles",
     "GET /api/v1/financial-titles/:financialTitleId",
     "GET /api/v1/financial-titles/next-document",
+    "GET /api/v1/fiscal/documents",
+    "GET /api/v1/fiscal/documents/:id/print",
+    "GET /api/v1/fiscal/documents/daily-summary",
+    "GET /api/v1/fiscal/documents/report",
     "GET /api/v1/geographic-codes",
     "GET /api/v1/geographic-codes/:codeId",
     "GET /api/v1/holidays",
@@ -339,6 +391,7 @@
     "GET /api/v1/impound-processes/entry-charge-suggestion",
     "GET /api/v1/impound-processes/entry-options",
     "GET /api/v1/impound-processes/exit-aggregates",
+    "GET /api/v1/impound-processes/spot-options",
     "GET /api/v1/impound-processes/yard-transfers",
     "GET /api/v1/inventory-items",
     "GET /api/v1/inventory-items/:itemId",
@@ -348,6 +401,7 @@
     "GET /api/v1/jurisdiction-profiles",
     "GET /api/v1/jurisdiction-profiles/:profileId",
     "GET /api/v1/legacy-archive/records",
+    "GET /api/v1/legacy-archive/summary",
     "GET /api/v1/legacy-import/issues",
     "GET /api/v1/mobile/checklists/available",
     "GET /api/v1/notifications",
@@ -358,6 +412,9 @@
     "GET /api/v1/operator-profiles",
     "GET /api/v1/operator-profiles/:profileId",
     "GET /api/v1/patios/dashboard/summary",
+    "GET /api/v1/payouts",
+    "GET /api/v1/payouts/:payoutId",
+    "GET /api/v1/payouts/summary",
     "GET /api/v1/pois",
     "GET /api/v1/pois/:poiId",
     "GET /api/v1/price-tables",
@@ -413,6 +470,7 @@
     "PATCH /api/v1/customers/:customerId",
     "PATCH /api/v1/cycle-counts/:cycleCountId/entries/:entryId",
     "PATCH /api/v1/financial-categories/:financialCategoryId",
+    "PATCH /api/v1/financial-entries/:financialEntryId/reconcile",
     "PATCH /api/v1/financial-institutions/:financialInstitutionId",
     "PATCH /api/v1/holidays/:holidayId",
     "PATCH /api/v1/inventory-items/:itemId",
@@ -445,8 +503,11 @@
     "POST /api/v1/cycle-counts/:cycleCountId/close",
     "POST /api/v1/financial-categories",
     "POST /api/v1/financial-institutions",
+    "POST /api/v1/financial-periods/:period/close",
     "POST /api/v1/financial-titles",
     "POST /api/v1/financial-titles/:financialTitleId/pay",
+    "POST /api/v1/financial-titles/installments",
+    "POST /api/v1/financial-titles/installments/preview",
     "POST /api/v1/holidays",
     "POST /api/v1/impound-processes/:processId/auction/appraisal",
     "POST /api/v1/impound-processes/:processId/auction/attempts",
@@ -510,8 +571,9 @@
     "POST /api/v1/yards/:yardId/areas"
   ],
   "telaDesligadaSegueRecusando": [
-    "screen:finance.receivables :: GET /api/v1/financial-titles",
-    "screen:finance.receivables :: GET /api/v1/financial-titles/:financialTitleId",
+    "screen:finance.payables :: GET /api/v1/financial-titles/next-document",
+    "screen:finance.payables :: POST /api/v1/financial-titles",
+    "screen:finance.payables :: POST /api/v1/financial-titles/:financialTitleId/pay",
     "screen:finance.receivables :: GET /api/v1/financial-titles/next-document",
     "screen:finance.receivables :: POST /api/v1/financial-titles",
     "screen:finance.receivables :: POST /api/v1/financial-titles/:financialTitleId/pay",

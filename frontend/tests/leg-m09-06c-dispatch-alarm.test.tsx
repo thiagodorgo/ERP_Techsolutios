@@ -19,11 +19,12 @@ after(() => {
 
 // Relógio de som: cada oscilador iniciado é um bipe contado.
 let beeps = 0;
+let audioCloses = 0;
 class FakeAudioContext {
   currentTime = 0;
   destination = {};
   async resume() {}
-  async close() {}
+  async close() { audioCloses += 1; }
   createOscillator() {
     return { frequency: { value: 0 }, connect: () => undefined, start: () => { beeps += 1; }, stop: () => undefined };
   }
@@ -233,7 +234,7 @@ test("B-J5 CA-03: erro de receive preserva chamado e sucesso relê", async () =>
 // Uma batida do relógio de 10 s.
 const tick = async () => {
   await act(async () => {
-    for (const interval of [...dom.intervals]) if (interval.ms === 10_000) interval.fn();
+    for (const interval of [...dom.intervals]) if (interval.ms === 10_000) interval.fn?.();
   });
   await settle();
 };
@@ -301,4 +302,35 @@ test("B-J5 CA-05: polling não sobrepõe e aborta no unmount", async () => {
   await unmount();
   assert.equal(pending.signal?.aborted, true, "sair (ou trocar de organização) cancela a leitura");
   holdList = false;
+});
+
+test("T-02C-06 pico: no maximo tres bipes no ciclo, replay silencioso e limpeza ao sair", async () => {
+  queue = [item(CALL)];
+  alarmPreference = false;
+  beeps = 0;
+  const closesBefore = audioCloses;
+  const windowWithMotion = dom.win as typeof dom.win & { matchMedia?: (query: string) => { matches: boolean } };
+  windowWithMotion.matchMedia = (query) => ({ matches: query === "(prefers-reduced-motion: reduce)" });
+  const tela = await mount([READ]);
+  try {
+    await fire(button(tela.container, /Ligar o som/), "onClick");
+    queue = [item(id(2)), item(id(3)), item(id(4)), item(id(5)), item(CALL)];
+    await tick();
+    assert.equal(beeps, 3, "quatro chamados no mesmo ciclo");
+    await tick();
+    assert.equal(beeps, 3, "reler a mesma fila nao toca o quarto chamado");
+    queue = [item(id(6)), ...queue];
+    await tick();
+    assert.equal(beeps, 4, "o proximo ciclo pode tocar um chamado novo");
+    assert.equal(elements(tela.container, (el) =>
+      /pulse|animate/.test(el.getAttribute("class") ?? "") || Boolean(el.style.animation),
+    ).length, 0, "o alarme sonoro nao introduz animacao com movimento reduzido");
+  } finally {
+    await tela.unmount();
+    queue = [item(CALL)];
+    alarmPreference = false;
+    delete windowWithMotion.matchMedia;
+  }
+  assert.equal(audioCloses, closesBefore + 1);
+  assert.equal(dom.intervals.filter((interval) => interval.ms === 10_000 && interval.fn).length, 0);
 });

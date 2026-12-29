@@ -129,6 +129,7 @@ async function dropLaterGroupManagerTables(db: any): Promise<void> {
     db.$executeRawUnsafe(`DROP TABLE IF EXISTS economic_group_fiscal_sources`),
     db.$executeRawUnsafe(`DROP TABLE IF EXISTS user_deactivation_requests`),
     // Y3 (B-LEG-M07-03) referencia a configuração fiscal da organização.
+    db.$executeRawUnsafe(`ALTER TABLE fiscal_cte_documents DROP CONSTRAINT fiscal_cte_documents_profile_fkey`),
     db.$executeRawUnsafe(`DROP TABLE IF EXISTS fiscal_cte_profiles`),
     db.$executeRawUnsafe(`DROP TABLE IF EXISTS tenant_fiscal_settings`),
     db.$executeRawUnsafe(`DROP TABLE IF EXISTS fiscal_tax_rules`),

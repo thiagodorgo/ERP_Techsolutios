@@ -1,4 +1,4 @@
-import { provesM10Comparison } from "./reconciliation.types.js";
+import { provesM10Comparison, type LegacyReconciliationReport } from "./reconciliation.types.js";
 import { createHash } from "node:crypto";
 import { LEGACY_IMPORT_ISSUE_CODES, LEGACY_IMPORT_ISSUE_SEVERITIES, LEGACY_IMPORT_ISSUE_STATES } from "./legacy-import-issues.types.js";
 import {
@@ -51,9 +51,11 @@ function evidenceDigest(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
-function isCutoverIdentity(value: CutoverIdentity): boolean {
-  return typeof value.batch_ref === "string" && /^[a-zA-Z0-9_-]+$/.test(value.batch_ref) && /^[a-f0-9]{64}$/.test(value.snapshot_sha256)
-    && /^[a-f0-9]{64}$/.test(value.manifest_sha256) && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value.approved_head)
+export function isCutoverIdentity(value: unknown): value is CutoverIdentity {
+  if (!isRecord(value)) return false;
+  return typeof value.batch_ref === "string" && /^[a-zA-Z0-9_-]+$/.test(value.batch_ref) && typeof value.snapshot_sha256 === "string" && /^[a-f0-9]{64}$/.test(value.snapshot_sha256)
+    && typeof value.manifest_sha256 === "string" && /^[a-f0-9]{64}$/.test(value.manifest_sha256)
+    && typeof value.approved_head === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value.approved_head)
     && [value.contract_version, value.transformer_version].every((version) => typeof version === "string" && /^[a-zA-Z0-9._@-]{1,64}$/.test(version));
 }
 
@@ -67,8 +69,7 @@ function matchesCutoverIdentity(origin: CutoverIdentity, current: CutoverIdentit
 
 function evaluateCutoverOrigins(stage?: CutoverStage, origins?: CutoverOrigins, evidence: Partial<Record<CutoverGateId, GateEvidence>> = {}): CutoverGateReport {
   const identity = origins && isCutoverIdentity(origins.identity) ? origins.identity : undefined;
-  const counts = identity && origins && (origins.reconciliation || origins.expectedReconciliationVersions)
-    ? collectReconciliation(identity, origins, evidence) : undefined;
+  const counts = identity && origins && reconciliationCounts(identity, origins, evidence);
   const gates = {} as Record<CutoverGateId, CutoverGateResult>;
   const blockers: string[] = [];
   for (const id of Object.keys(CUTOVER_GATE_ORIGINS) as CutoverGateId[]) {
@@ -98,6 +99,24 @@ function publicIdentity(identity: CutoverIdentity | undefined): Omit<CutoverIden
   if (!identity) return;
   const { snapshot_sha256, manifest_sha256, approved_head, contract_version, transformer_version } = identity;
   return { snapshot_sha256, manifest_sha256, approved_head, contract_version, transformer_version };
+}
+
+function reconciliationCounts(
+  identity: CutoverIdentity, origins: CutoverOrigins, evidence: Partial<Record<CutoverGateId, GateEvidence>>,
+): PublicCutoverCounts | undefined {
+  const combined = origins.combinedReconciliation;
+  if (!combined) {
+    return origins.reconciliation || origins.expectedReconciliationVersions
+      ? collectReconciliation(identity, origins, evidence) : undefined;
+  }
+  // Os relatórios de apresentações e leilão não fornecem prova monetária ou fiscal.
+  const invalid = { valid: false, material: null };
+  evidence.gate_03 = evidence.gate_04 = evidence.gate_05 = invalid;
+  if (!matchesCutoverIdentity(combined.identity, identity) || !combined.content) return;
+  const { primary, m06 } = combined.content;
+  const counts = publicReconciliationCounts(primary.counts.tables);
+  evidence.gate_05 = { valid: true, material: [primary.integritySha256, m06.integritySha256] };
+  return counts;
 }
 
 function collectReconciliation(
@@ -144,16 +163,19 @@ function collectReconciliation(
     const primary = versions.find(({ report }) => report.version === "legacy_reconciliation@1")
       ?? versions.find(({ report }) => report.version === "legacy_reconciliation@2");
     if (!primary) return;
-    const tables = primary.report.counts.tables;
-    return {
-      source_count: tables.reduce((sum, table) => sum + BigInt(table.sourceCount), 0n).toString(),
-      target_count: tables.reduce((sum, table) => sum + BigInt(table.preservedCount), 0n).toString(),
-      held_count: tables.reduce((sum, table) => sum + BigInt(table.heldCount), 0n).toString(),
-      structure_only_count: tables.reduce((sum, table) => sum + BigInt(table.structureOnlyCount), 0n).toString(),
-    };
+    return publicReconciliationCounts(primary.report.counts.tables);
   } catch {
     // Origem inválida ou inconsistente mantém os portões de conciliação bloqueados.
   }
+}
+
+function publicReconciliationCounts(tables: LegacyReconciliationReport["counts"]["tables"]): PublicCutoverCounts {
+  return {
+    source_count: tables.reduce((sum, table) => sum + BigInt(table.sourceCount), 0n).toString(),
+    target_count: tables.reduce((sum, table) => sum + BigInt(table.preservedCount), 0n).toString(),
+    held_count: tables.reduce((sum, table) => sum + BigInt(table.heldCount), 0n).toString(),
+    structure_only_count: tables.reduce((sum, table) => sum + BigInt(table.structureOnlyCount), 0n).toString(),
+  };
 }
 
 function collectRehearsalEvidence(origins: CutoverOrigins): Partial<Record<CutoverGateId, GateEvidence>> {

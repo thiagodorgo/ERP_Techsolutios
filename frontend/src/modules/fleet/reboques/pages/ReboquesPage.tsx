@@ -30,9 +30,9 @@ import {
   isStaleRenewal,
   reboqueMissingFields,
 } from "../reboques.adapter";
-import { getReboque, renewReboqueAuthorization } from "../reboques.service";
+import { getReboque, getReboqueOwnerName, renewReboqueAuthorization } from "../reboques.service";
 import { getProviderVehicleKindLabel } from "../reboques.types";
-import type { ReboqueAuthorizationFilter, ReboqueItem, ReboquesFilters } from "../reboques.types";
+import type { ReboqueAuthorizationFilter, ReboqueItem, ReboquesApiContext, ReboquesFilters } from "../reboques.types";
 import { ReboqueFormModal } from "../components/ReboqueFormModal";
 import { useReboqueAuthorizationBlocks, useReboques } from "../useReboques";
 
@@ -378,7 +378,7 @@ export function ReboquesPage() {
               onSort={dense.toggleSort}
               onRowClick={(item) => void toggleDetail(item)}
               expandedKey={expandedId}
-              renderDetail={(item) => <ReboqueDetail item={details[item.id] ?? item} supplierName={supplierById.get(item.supplierId ?? "") ?? "—"} yardName={yardById.get(item.yardId ?? "") ?? "—"} canUpdate={canUpdate} renewing={renewState?.id === item.id && renewState.pending} renewError={renewState?.id === item.id ? renewState.error : null} onRenew={() => void renew(details[item.id] ?? item)} onEdit={() => void openEdit(item)} />}
+              renderDetail={(item) => <ReboqueDetail item={details[item.id] ?? item} supplierName={supplierById.get(item.supplierId ?? "") ?? "—"} yardName={yardById.get(item.yardId ?? "") ?? "—"} owner={<ReboqueOwner partyId={(details[item.id] ?? item).transporterPartyId ?? null} canRead={can("parties:read")} context={context} />} canUpdate={canUpdate} renewing={renewState?.id === item.id && renewState.pending} renewError={renewState?.id === item.id ? renewState.error : null} onRenew={() => void renew(details[item.id] ?? item)} onEdit={() => void openEdit(item)} />}
             />
             </div>
             <DenseListPagination page={dense.page} pageSize={dense.pageSize} pageSizeOptions={dense.pageSizeOptions} total={dense.total} totalPages={dense.totalPages} pageStart={dense.pageStart} pageEnd={dense.pageEnd} onPageChange={dense.setPage} onPageSizeChange={dense.setPageSize} />
@@ -404,7 +404,24 @@ export function ReboquesPage() {
   );
 }
 
-function ReboqueDetail({ item, supplierName, yardName, canUpdate, renewing, renewError, onRenew, onEdit }: { readonly item: ReboqueItem; readonly supplierName: string; readonly yardName: string; readonly canUpdate: boolean; readonly renewing: boolean; readonly renewError: string | null; readonly onRenew: () => void; readonly onEdit: () => void }) {
+/** Proprietário (transportador): lido só ao abrir o detalhe, e só por quem consulta pessoas. */
+function ReboqueOwner({ partyId, canRead, context }: { readonly partyId: string | null; readonly canRead: boolean; readonly context: ReboquesApiContext }) {
+  const [text, setText] = useState("Carregando…");
+  useEffect(() => {
+    if (!partyId || !canRead) return undefined;
+    const controller = new AbortController();
+    setText("Carregando…");
+    getReboqueOwnerName(context, partyId, { signal: controller.signal, suppressScreenRefusal: true }).then(
+      (name) => { if (!controller.signal.aborted) setText(name ?? "—"); },
+      () => { if (!controller.signal.aborted) setText("Não foi possível carregar"); },
+    );
+    return () => controller.abort();
+  }, [canRead, context, partyId]);
+  if (!partyId) return <>Sem proprietário ligado</>;
+  return <>{canRead ? text : "Seu perfil não consulta pessoas"}</>;
+}
+
+function ReboqueDetail({ item, supplierName, yardName, owner, canUpdate, renewing, renewError, onRenew, onEdit }: { readonly item: ReboqueItem; readonly supplierName: string; readonly yardName: string; readonly owner: React.ReactNode; readonly canUpdate: boolean; readonly renewing: boolean; readonly renewError: string | null; readonly onRenew: () => void; readonly onEdit: () => void }) {
   // Sem data não há o que renovar: a primeira autorização se dá editando e informando o dia.
   const canRenew = canUpdate && item.isActive && item.authorizationStatus !== "NONE";
   const withoutAuthorization = item.authorizationStatus === "NONE";
@@ -419,6 +436,7 @@ function ReboqueDetail({ item, supplierName, yardName, canUpdate, renewing, rene
         </div>
         <div className="pat-ab-detail-col">
           <DetailField label="Fornecedor">{supplierName}</DetailField>
+          <DetailField label="Proprietário">{owner}</DetailField>
           <DetailField label="Pátio">{yardName}</DetailField>
           <DetailField label="Autorizado até">{item.authorizedUntil === undefined ? "Carregando…" : withoutAuthorization ? "Sem autorização" : formatAuthorizationDay(item.authorizedUntil)}</DetailField>
           <DetailField label="Autorização">{item.isActive ? getAuthorizationLabel(item.authorizationStatus) : "Reboque inativo"}</DetailField>

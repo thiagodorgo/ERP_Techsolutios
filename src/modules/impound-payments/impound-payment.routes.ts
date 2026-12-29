@@ -58,6 +58,14 @@ export function createImpoundPaymentRouter(
     }),
   );
   router.post(
+    "/impound-processes/:processId/online-payment/reissue",
+    requirePermission(IMPOUND_PAYMENT_PERMISSIONS.create),
+    requirePermission(M03_SCREEN_PERMISSIONS.onlinePayment),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.create(request, true));
+    }),
+  );
+  router.post(
     "/impound-processes/:processId/online-payment/requery",
     requirePermission(M03_POWER_PERMISSIONS.requeryPayment),
     requirePermission(M03_SCREEN_PERMISSIONS.onlinePayment),

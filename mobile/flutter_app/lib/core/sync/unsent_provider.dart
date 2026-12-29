@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../features/checklists/data/checklist_repository.dart';
+import '../../features/checklists/data/yard_entry_photo_upload.dart';
 import '../../features/expenses/data/expense_repository.dart';
 import '../../features/work_orders/data/work_order_repository.dart';
 import '../../features/work_orders/domain/work_order_models.dart';
@@ -84,5 +85,12 @@ final unsentProvider =
           photos++;
         }
       }
+      // As fotos da entrada do pátio têm fila própria.
+      final entryPhotos = ref.watch(yardEntryPhotoServiceProvider);
+      final photoChanges = entryPhotos.changes.listen(
+        (_) => ref.invalidateSelf(),
+      );
+      ref.onDispose(photoChanges.cancel);
+      photos += await entryPhotos.pendingCount(tenantId);
       return (count: mine.length + photos, refs: refs);
     }, retry: (_, _) => null);

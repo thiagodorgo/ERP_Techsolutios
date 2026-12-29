@@ -12,7 +12,7 @@ import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { STATUS_OPTIONS } from "../../patios/processes/processes.adapter";
 import { formatDate, formatDay, ProcessReportPrintPortal } from "../components/ProcessReportPrint";
-import { canExportProcessReport, movementFiltersFromSearch, periodRange, PRINT_MAX_ROWS, todayIso } from "../process-reports.service";
+import { canOutputMovements, movementFiltersFromSearch, periodRange, PRINT_MAX_ROWS, todayIso } from "../process-reports.service";
 import type { PeriodPreset, ProcessGroup, ProcessMovementsReport, ProcessReportRow, ProcessReportStatus, ReportActionState, ReportPeriod, ReportPlace, ReportScopeOption, ReportScopes } from "../process-reports.types";
 import { useProcessMovements, useReportFileActions, useReportScopes } from "../useProcessReport";
 
@@ -61,7 +61,7 @@ function ProcessMovements() {
   // Com um bloco escolhido, vale a data do bloco: o serviço não manda `date_type` junto de `group` (o servidor recusa).
   const filters = useMemo(() => ({ ...place, plate: plate || undefined, group: group ?? undefined, vehicleTypeId: vehicleTypeId ?? undefined, from: period.from, to: period.to, dateType: period.dateType, limit: 50, offset }), [group, offset, period, place, plate, vehicleTypeId]);
   const model = useProcessMovements(filters);
-  const actions = useReportFileActions("movements", filters);
+  const actions = useReportFileActions("movements", filters, canOutputMovements(permissions));
   const data = model.data ?? EMPTY;
   const vehicleTypeName = data.byVehicleType.find((item) => item.vehicleTypeId === vehicleTypeId)?.name ?? null;
   const onPrintDone = useCallback(() => actions.clearPrint(), [actions.clearPrint]);
@@ -69,7 +69,7 @@ function ProcessMovements() {
   return (
     <>
       <ProcessMovementsContent
-        status={model.status} data={data} stale={model.stale} permissions={permissions} activeGroup={group} selectedVehicleTypeId={vehicleTypeId} selectedVehicleTypeName={vehicleTypeName} expandedId={expandedId} search={plate}
+        status={model.status} data={data} stale={model.stale} reading={model.reading} permissions={permissions} activeGroup={group} selectedVehicleTypeId={vehicleTypeId} selectedVehicleTypeName={vehicleTypeName} expandedId={expandedId} search={plate}
         period={period} filtersOpen={filtersOpen} onToggleFilters={() => setFiltersOpen((open) => !open)} onPeriod={(next) => reset(() => setPeriod(next))}
         place={place} scopes={scopes} scopesFailed={scopeOptions.failed} onRetryScopes={scopeOptions.retry} onPlace={(next) => reset(() => setPlace(next))}
         onClearAll={() => reset(() => { setPlace(NO_PLACE); setGroup(null); setVehicleTypeId(null); setPlate(""); setPeriod(initialPeriod("auto")); })}
@@ -77,7 +77,7 @@ function ProcessMovements() {
         onExpand={(id) => setExpandedId((current) => current === id ? null : id)} onRetry={() => void model.refresh()} onPage={setOffset}
         exportState={actions.exportState} onExport={(format) => void actions.runExport(format)} printState={actions.printState} onPrint={() => void actions.runPrint()}
       />
-      {actions.printRows ? <ProcessReportPrintPortal kind="movements" title="Entradas e saídas" rows={actions.printRows} byVehicleType={data.byVehicleType} totalVehicles={data.totalVehicles} periodLabel={[periodLabel(period, group), ...placeChips(place, scopes).map((chip) => chip.label)].join(" · ")} onDone={onPrintDone} /> : null}
+      {actions.printReport ? <ProcessReportPrintPortal kind="movements" title="Entradas e saídas" rows={actions.printReport.rows} byVehicleType={actions.printReport.byVehicleType} totalVehicles={actions.printReport.totalVehicles} periodLabel={[periodLabel(period, group), ...placeChips(place, scopes).map((chip) => chip.label)].join(" · ")} onDone={onPrintDone} /> : null}
     </>
   );
 }
@@ -90,10 +90,13 @@ export function ProcessMovementsContent(props: {
   readonly onSearch?: (value: string) => void; readonly onGroup: (group: string | null) => void; readonly onVehicleType: (id: string | null) => void;
   readonly onExpand: (id: string) => void; readonly onRetry: () => void; readonly onPage: (offset: number) => void;
   readonly exportState?: ReportActionState; readonly onExport: (format: "csv" | "xlsx") => void; readonly printState?: ReportActionState; readonly onPrint: () => void;
+  /** A lista na tela ainda é a do recorte anterior: Exportar e Imprimir esperam a leitura nova. */
+  readonly reading?: boolean;
 }) {
   const [visible, setVisible] = useState(["plate", "brand", "model", "drv", "owner", "status", "yard", "entry", "exit"]);
   const columns = movementColumns().filter((column) => visible.includes(column.key));
   const disabled = props.status === "error" || props.status === "forbidden";
+  const actionStatus = props.reading && props.status !== "error" && props.status !== "forbidden" ? (props.stale ? "error" : "loading") : props.status;
   const showList = props.status === "ready" || (props.status !== "error" && props.status !== "forbidden" && props.stale && props.data.items.length > 0);
   const place = props.place ?? NO_PLACE;
   const chips = [
@@ -109,8 +112,10 @@ export function ProcessMovementsContent(props: {
       <SearchBar value={props.search ?? ""} onChange={props.onSearch ?? (() => undefined)} placeholder="Buscar por placa…" />
       <FiltersButton open={Boolean(props.filtersOpen)} onToggle={props.onToggleFilters} />
       <ColumnSelector options={movementColumns().map((column) => ({ key: column.key, label: column.header, locked: column.key === "plate" }))} visible={visible} onToggle={(key) => setVisible((current) => current.includes(key) ? current.filter((item) => item !== key) : [...current, key])} />
-      {canExportProcessReport(props.permissions) ? <ExportButton total={props.data.totalVehicles} status={props.status} state={props.exportState ?? IDLE} onExport={props.onExport} /> : null}
-      <PrintButton total={props.data.totalVehicles} status={props.status} state={props.printState ?? IDLE} onPrint={props.onPrint} />
+      {canOutputMovements(props.permissions) ? <>
+        <ExportButton total={props.data.totalVehicles} status={actionStatus} state={props.exportState ?? IDLE} onExport={props.onExport} />
+        <PrintButton total={props.data.totalVehicles} status={actionStatus} state={props.printState ?? IDLE} onPrint={props.onPrint} />
+      </> : null}
     </div>
   );
   return (
@@ -192,7 +197,7 @@ export function PeriodSelect({ period, onPeriod, onCustom }: { readonly period: 
 }
 
 export function FiltersButton({ open, onToggle }: { readonly open: boolean; readonly onToggle?: () => void }) {
-  return <button type="button" className={`pat-btn${open ? " pat-btn--engaged" : ""}`} aria-expanded={open} aria-controls="rel-filtros" onClick={onToggle}><Filter size={14} aria-hidden="true" />Filtrar</button>;
+  return <button type="button" className={`pat-btn${open ? " pat-btn--engaged" : ""}`} style={{ fontSize: "var(--text-sm)" }} aria-expanded={open} aria-controls="rel-filtros" onClick={onToggle}><Filter size={14} aria-hidden="true" />Filtrar</button>;
 }
 
 /** Card do Filtrar (modelo: card de filtros da Auditoria): data considerada, início e fim do período. `lead` vem numa grade própria, acima; `children` são campos da mesma grade. */
@@ -247,11 +252,11 @@ export function ExportButton({ total, status, state, onExport }: { readonly tota
   const pick = (format: "csv" | "xlsx") => { setOpen(false); onExport(format); };
   return (
     <div style={{ position: "relative" }} onKeyDown={(event) => { if (event.key === "Escape") setOpen(false); }}>
-      <Button type="button" variant="secondary" aria-haspopup="menu" aria-expanded={open} disabled={reason !== null || state.busy} title={reason ?? "Planilha com as linhas e colunas da lista, com os filtros de agora"} onClick={() => setOpen((current) => !current)}>
+      <Button type="button" size="sm" variant="secondary" aria-haspopup="menu" aria-expanded={open} disabled={reason !== null || state.busy} title={reason ?? "Planilha com as linhas e colunas da lista, com os filtros de agora"} onClick={() => setOpen((current) => !current)}>
         <ArrowDownToLine size={15} aria-hidden="true" /> {state.busy ? "Preparando arquivo…" : reason ? "Exportar" : `Exportar · ${lines}`}
       </Button>
       {open && !reason ? (
-        <div role="menu" aria-label="Formato do arquivo" style={{ position: "absolute", right: 0, top: "calc(100% + 6px)", zIndex: 30, minWidth: 260, padding: 6, background: "var(--surface-panel)", border: "1px solid var(--border-subtle)", borderRadius: 10, boxShadow: "0 10px 30px rgba(15, 23, 42, 0.14)", display: "grid", gap: 2 }}>
+        <div role="menu" aria-label="Formato do arquivo" style={{ position: "absolute", right: 0, top: "calc(100% + 6px)", zIndex: 30, minWidth: 260, padding: 6, background: "var(--surface-panel)", border: "1px solid var(--border-subtle)", borderRadius: 10, boxShadow: "var(--tela-sombra-menu)", display: "grid", gap: 2 }}>
           <button type="button" role="menuitem" className="pat-link" style={{ textAlign: "left" }} onClick={() => pick("csv")}>Planilha em CSV · {lines}</button>
           <button type="button" role="menuitem" className="pat-link" style={{ textAlign: "left" }} onClick={() => pick("xlsx")}>Planilha do Excel (XLSX) · {lines}</button>
         </div>
@@ -262,7 +267,7 @@ export function ExportButton({ total, status, state, onExport }: { readonly tota
 
 export function PrintButton({ total, status, state, onPrint }: { readonly total: number; readonly status: ProcessReportStatus; readonly state: ReportActionState; readonly onPrint: () => void }) {
   const reason = unavailableReason(status, total, "imprimir");
-  return <Button type="button" variant="secondary" disabled={reason !== null || state.busy} title={reason ?? "Imprimir no molde do relatório do sistema antigo"} onClick={onPrint}><Printer size={15} aria-hidden="true" /> {state.busy ? "Preparando impressão…" : "Imprimir"}</Button>;
+  return <Button type="button" size="sm" variant="secondary" disabled={reason !== null || state.busy} title={reason ?? "Imprimir no molde do relatório do sistema antigo"} onClick={onPrint}><Printer size={15} aria-hidden="true" /> {state.busy ? "Preparando impressão…" : "Imprimir"}</Button>;
 }
 
 /**

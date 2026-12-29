@@ -14,8 +14,8 @@ import { MudouNoServidor, shownVersion, type ServerChange } from "./TransporteLi
 // Dossiê da liberação (release:process) — QUEM RETIRA (nome + documento + relação) + CHECKLIST de requisitos (I9,
 // snapshot do perfil). §2.8: o documento é digitado no console autenticado e renderiza APENAS no comprovante art.
 // 24 — o resumo aqui mostra só nome + relação. White-label: "proprietário / quem retira", NUNCA "polícia".
-const summaryBox: CSSProperties = { display: "flex", alignItems: "center", gap: 10, padding: 12, borderRadius: 8, background: "#EFF6FF", border: "1px solid #BFDBFE", marginBottom: 12 };
-const checkRow: CSSProperties = { display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, padding: "10px 0", borderTop: "1px solid #F1F5F9" };
+const summaryBox: CSSProperties = { display: "flex", alignItems: "center", gap: 10, padding: 12, borderRadius: 8, background: "var(--tela-info-fundo)", border: "1px solid var(--tela-info-borda)", marginBottom: 12 };
+const checkRow: CSSProperties = { display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, padding: "10px 0", borderTop: "1px solid var(--tela-neutro-fundo)" };
 
 const INVOICE_LABELS: Readonly<Record<string, string>> = { OWNER: "Proprietário", ATTORNEY: "Procurador", DRIVER: "Condutor" };
 
@@ -251,14 +251,14 @@ export function DossieLiberacao({
 
       {release.recipientName ? (
         <div style={summaryBox}>
-          <UserCheck size={18} aria-hidden color="#2563EB" />
+          <UserCheck size={18} aria-hidden color="var(--tela-info)" />
           <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-            <strong style={{ fontSize: 14, color: "#0F172A" }}>{release.recipientName}</strong>
-            <span style={{ fontSize: 12, color: "#475569" }}>{release.recipientRelationshipLabel ?? "Quem retira"}</span>
+            <strong style={{ fontSize: 14, color: "var(--text-strong)" }}>{release.recipientName}</strong>
+            <span style={{ fontSize: 12, color: "var(--tela-texto-2)" }}>{release.recipientRelationshipLabel ?? "Quem retira"}</span>
           </div>
         </div>
       ) : (
-        <p style={{ fontSize: 13, color: "#475569", margin: "0 0 12px" }}>Identifique a pessoa que retira o veículo (art. 24).</p>
+        <p style={{ fontSize: 13, color: "var(--tela-texto-2)", margin: "0 0 12px" }}>Identifique a pessoa que retira o veículo (art. 24).</p>
       )}
 
       {canProcess ? (
@@ -351,10 +351,10 @@ export function DossieLiberacao({
 
       <div style={{ marginTop: 6 }} data-liberacao-secao="requisitos">
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
-          <strong style={{ fontSize: 13, color: "#0F172A" }}>Checklist de requisitos</strong>
+          <strong style={{ fontSize: 13, color: "var(--text-strong)" }}>Checklist de requisitos</strong>
         </div>
         {checks.length === 0 ? (
-          <p style={{ fontSize: 12, color: "#64748B", margin: 0 }}>Nenhum requisito exigido pelo perfil normativo deste processo.</p>
+          <p style={{ fontSize: 12, color: "var(--tela-texto-3)", margin: 0 }}>Nenhum requisito exigido pelo perfil normativo deste processo.</p>
         ) : (
           <div role="list">
             {checks.map((check) => {
@@ -365,22 +365,22 @@ export function DossieLiberacao({
               return (
               <div key={check.id} style={checkRow} role="listitem" aria-busy={saving || undefined}>
                 <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-                  <span style={{ display: "inline-flex", flexWrap: "wrap", alignItems: "center", gap: "var(--space-8)", fontSize: 14, color: "#0F172A" }}>
+                  <span style={{ display: "inline-flex", flexWrap: "wrap", alignItems: "center", gap: "var(--space-8)", fontSize: 14, color: "var(--text-strong)" }}>
                     {check.label}
                     {check.required ? <Badge tone="warning">Obrigatório</Badge> : null}
                     {automatic ? <Badge tone="info">Automático</Badge> : null}
                   </span>
                   {saving ? (
-                    <small style={{ fontSize: 11, color: "#2563EB" }} role="status">
+                    <small style={{ fontSize: 11, color: "var(--tela-info)" }} role="status">
                       Salvando…
                     </small>
                   ) : check.satisfied ? (
-                    <small style={{ fontSize: 11, color: "#16A34A" }}>Atendido</small>
+                    <small style={{ fontSize: 11, color: "var(--tela-ok-medio)" }}>Atendido</small>
                   ) : (
-                    <small style={{ fontSize: 11, color: "#B45309" }}>Pendente</small>
+                    <small style={{ fontSize: 11, color: "var(--tela-aviso)" }}>Pendente</small>
                   )}
                   {automatic ? (
-                    <small style={{ fontSize: 11, color: "#475569" }}>
+                    <small style={{ fontSize: 11, color: "var(--tela-texto-2)" }}>
                       {yardExit
                         ? check.satisfied ? "Atualizado automaticamente pela vistoria de saída." : "Depende da vistoria de saída."
                         : <>Atualizado automaticamente pelos documentos da custódia. {check.note ?? (check.satisfied ? (documentType ? null : "Documento válido anexado.") : "Documento exigido ainda não anexado.")}</>}

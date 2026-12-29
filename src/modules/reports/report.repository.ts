@@ -9,12 +9,14 @@ import { parseStockSuspensions, STOCK_CAP_DAYS_SETTING_KEY, stockTermNumber } fr
 import { ENTRY_YARD_ID_SQL } from "../impound/impound-yard-transfer.js";
 import type { ProcessCharge } from "../charging/charge.types.js";
 import { toMoneyString } from "../charging/charge.validators.js";
+import { readUnconfirmedM04TitleIds } from "./report.history.repository.js";
 import { moneyFromDecimalStrings, registerQueriedFinancialSpec } from "./report.export.js";
 import type { DailyCap, DailyModel } from "../jurisdiction/jurisdiction.types.js";
 import type {
   FinancialReportQuery,
   FinancialReportResult,
   FinancialReportRow,
+  FinancialReportSpec,
   ReportScopeOption,
   ReportScopeOptions,
   StockProcessRow,
@@ -24,10 +26,14 @@ import type {
   StockRepositoryResult,
 } from "./report.types.js";
 
+type FinancialExportRows = Pick<FinancialReportResult, "items" | "pendingReviewCount">;
+const FINANCIAL_EXPORT_READ_TIMEOUT_MS = 60_000;
+
 export interface ReportRepository {
   getCashFlowProjection(input: CashFlowProjectionQuery): Promise<CashFlowProjectionRepositoryResult>;
   listCashFlowProjectionItems(input: CashFlowProjectionItemsQuery): Promise<CashFlowProjectionItemsResult>;
   listFinancialTitles(input: FinancialReportQuery): Promise<FinancialReportResult>;
+  readFinancialExport(spec: FinancialReportSpec, pageSize: number): Promise<FinancialExportRows>;
   listStock(input: StockReportQuery): Promise<StockRepositoryResult>;
   listScopes(tenantId: string, scope: { organizationWide: boolean; branchIds: readonly string[]; yardIds: readonly string[]; authorityIds: readonly string[] }): Promise<ReportScopeOptions>;
   recordExport(tenantId: string, actorUserId: string, metadata: Prisma.InputJsonObject): Promise<void>;
@@ -43,32 +49,42 @@ export class PrismaReportRepository implements ReportRepository {
   listFinancialTitles(input: FinancialReportQuery): Promise<FinancialReportResult> {
     registerQueriedFinancialSpec(input.spec);
     return withTenantRls(this.client, input.tenantId, async (tx) => {
-      const where = financialWhere(input);
-      const [rows, total, sums] = await Promise.all([
+      const { where, pendingWhere } = await financialVisibility(tx, input);
+      const [rows, total, sums, pendingReviewCount] = await Promise.all([
         listFinancialRows(tx, input, where),
         tx.financialTitle.count({ where }),
         tx.financialTitle.aggregate({ where, _sum: { amount: true, paid_amount: true } }),
+        pendingWhere ? tx.financialTitle.count({ where: pendingWhere }) : 0,
       ]);
       return {
-        items: rows.map((row): FinancialReportRow => ({
-          id: row.id, direction: row.direction, status: row.status, partyName: row.party_name,
-          partyId: row.party_id, document: row.document, category: row.category, description: row.description,
-          installment: row.installment_number && row.installment_total ? `${row.installment_number}/${row.installment_total}` : "",
-          documentType: row.document_type?.name ?? null, documentTypeId: row.document_type_id,
-          history: row.financial_category?.name ?? row.category, historyCategoryId: row.financial_category_id,
-          costCenter: row.cost_center?.name ?? null, costCenterId: row.cost_center_id,
-          origin: row.origin_category?.name ?? null, originCategoryId: row.origin_category_id,
-          account: row.account?.name ?? null, accountId: row.account_id,
-          amount: row.amount.toFixed(2), paidAmount: row.paid_amount.toFixed(2), currency: row.currency,
-          issueDate: row.issue_date, dueDate: row.due_date, paymentDate: row.financial_entries[0]?.occurred_at ?? null,
-        })),
+        items: rows.map(financialReportRow),
         total,
+        pendingReviewCount,
         totalAmount: sums._sum.amount?.toFixed(2) ?? "0.00",
         totalPaidAmount: sums._sum.paid_amount?.toFixed(2) ?? "0.00",
         limit: input.limit,
         offset: input.offset,
       };
-    });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  }
+
+  readFinancialExport(spec: FinancialReportSpec, pageSize: number): Promise<FinancialExportRows> {
+    registerQueriedFinancialSpec(spec);
+    return withTenantRls(this.client, spec.tenantId, async (tx) => {
+      const input = { ...spec, spec, limit: pageSize, offset: 0 };
+      // A confirmação e o recorte precisam valer para todas as páginas deste arquivo.
+      const { where, pendingWhere } = await financialVisibility(tx, input);
+      const [total, pendingReviewCount] = await Promise.all([
+        tx.financialTitle.count({ where }),
+        pendingWhere ? tx.financialTitle.count({ where: pendingWhere }) : 0,
+      ]);
+      const items: FinancialReportRow[] = [];
+      for (let offset = 0; offset < total; offset += pageSize) {
+        const rows = await listFinancialRows(tx, { ...input, offset, limit: Math.min(pageSize, total - offset) }, where);
+        for (const row of rows) items.push(financialReportRow(row));
+      }
+      return { items, pendingReviewCount };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: FINANCIAL_EXPORT_READ_TIMEOUT_MS });
   }
 
   // B-LEG-M13-03 F1 — estoque em custódia: o conjunto (Q1, com o contexto do motor de diárias) e as
@@ -248,7 +264,10 @@ export class InMemoryReportRepository implements ReportRepository {
         return rightDate - leftDate || (left.id < right.id ? 1 : left.id > right.id ? -1 : 0);
       });
     const sum = (key: "amount" | "paidAmount") => moneyFromDecimalStrings(filtered.map((row) => row[key]));
-    return { items: filtered.slice(input.offset, input.offset + input.limit), total: filtered.length, totalAmount: sum("amount"), totalPaidAmount: sum("paidAmount"), limit: input.limit, offset: input.offset };
+    return { items: filtered.slice(input.offset, input.offset + input.limit), total: filtered.length, totalAmount: sum("amount"), totalPaidAmount: sum("paidAmount"), pendingReviewCount: 0, limit: input.limit, offset: input.offset };
+  }
+  async readFinancialExport(spec: FinancialReportSpec, _pageSize: number): Promise<FinancialExportRows> {
+    return this.listFinancialTitles({ ...spec, spec, limit: Number.MAX_SAFE_INTEGER, offset: 0 });
   }
   setStockProcesses(tenantId: string, processes: readonly StockProcessSeed[]): void {
     this.stockProcesses = [...this.stockProcesses.filter((stored) => stored.tenantId !== tenantId), ...processes.map((seed) => ({ tenantId, seed }))];
@@ -294,6 +313,19 @@ export class InMemoryReportRepository implements ReportRepository {
   }
   async recordExport(tenantId: string, actorUserId: string, metadata: Prisma.InputJsonObject): Promise<void> { this.audits.push({ tenantId, actorUserId, metadata }); }
   reset(): void { this.projectionData.clear(); this.lastProjectionQuery = undefined; this.lastProjectionItemsQuery = undefined; this.rows = []; this.audits.length = 0; this.lastQuery = undefined; this.financialQueries.length = 0; this.stockProcesses = []; this.stockCharges.clear(); this.stockCapDays.clear(); this.lastStockQuery = undefined; }
+}
+
+async function financialVisibility(tx: Prisma.TransactionClient, input: FinancialReportQuery): Promise<{
+  where: Prisma.FinancialTitleWhereInput;
+  pendingWhere?: Prisma.FinancialTitleWhereInput;
+}> {
+  const filtered = financialWhere(input);
+  const unconfirmedIds = await readUnconfirmedM04TitleIds(tx, input.tenantId);
+  if (unconfirmedIds.length === 0) return { where: filtered };
+  return {
+    where: { AND: [filtered, { id: { notIn: unconfirmedIds } }] },
+    pendingWhere: { AND: [filtered, { id: { in: unconfirmedIds } }] },
+  };
 }
 
 function financialWhere(input: FinancialReportQuery): Prisma.FinancialTitleWhereInput {
@@ -358,6 +390,21 @@ const financialTitleInclude = {
   cost_center: { select: { name: true } }, financial_category: { select: { name: true } },
   origin_category: { select: { name: true } }, document_type: { select: { name: true } }, account: { select: { name: true } },
 } satisfies Prisma.FinancialTitleInclude;
+
+function financialReportRow(row: Prisma.FinancialTitleGetPayload<{ include: typeof financialTitleInclude }>): FinancialReportRow {
+  return {
+    id: row.id, direction: row.direction, status: row.status, partyName: row.party_name,
+    partyId: row.party_id, document: row.document, category: row.category, description: row.description,
+    installment: row.installment_number && row.installment_total ? `${row.installment_number}/${row.installment_total}` : "",
+    documentType: row.document_type?.name ?? null, documentTypeId: row.document_type_id,
+    history: row.financial_category?.name ?? row.category, historyCategoryId: row.financial_category_id,
+    costCenter: row.cost_center?.name ?? null, costCenterId: row.cost_center_id,
+    origin: row.origin_category?.name ?? null, originCategoryId: row.origin_category_id,
+    account: row.account?.name ?? null, accountId: row.account_id,
+    amount: row.amount.toFixed(2), paidAmount: row.paid_amount.toFixed(2), currency: row.currency,
+    issueDate: row.issue_date, dueDate: row.due_date, paymentDate: row.financial_entries[0]?.occurred_at ?? null,
+  };
+}
 
 async function listFinancialRows(tx: Prisma.TransactionClient, input: FinancialReportQuery, where: Prisma.FinancialTitleWhereInput) {
   if (input.dateType !== "payment") return tx.financialTitle.findMany({ where, include: financialTitleInclude, orderBy: dateOrder(input), skip: input.offset, take: input.limit });

@@ -15,6 +15,7 @@ import { AuthorityUnitFormModal } from "./AuthorityUnitFormModal";
 import { ConfirmStatusModal } from "./ConfirmStatusModal";
 import { RegistryListView, type ListCard, type ListFilter } from "./RegistryListView";
 import { RegistryActions, RegistryStatus } from "./RegistryStatus";
+import { UnitYardsSection } from "./UnitYardsSection";
 
 const KIND_COLOR = { ORGAO: "var(--color-status-info)", DELEGACIA: "var(--color-status-success)", UOP: "var(--color-status-warning)", SETOR: "var(--text-muted)" } as const;
 const CARDS: readonly ListCard[] = [
@@ -34,7 +35,7 @@ const muted: CSSProperties = { color: "var(--text-secondary)" };
 
 type Editing = { readonly unit: AuthorityUnitItem | null; readonly parentUnitId?: string };
 
-export function AuthorityUnitsView({ context, yardNames, canReadYards, canCreate, canUpdate }: { readonly context: RegistryApiContext; readonly yardNames: ReadonlyMap<string, string>; readonly canReadYards: boolean; readonly canCreate: boolean; readonly canUpdate: boolean }) {
+export function AuthorityUnitsView({ context, yardNames, canReadYards, canCreate, canUpdate, canSeeUnitYards }: { readonly context: RegistryApiContext; readonly yardNames: ReadonlyMap<string, string>; readonly canReadYards: boolean; readonly canCreate: boolean; readonly canUpdate: boolean; readonly canSeeUnitYards: boolean }) {
   const source = useRegistryList(listAuthorityUnits, context);
   useAutoRefresh(source.refresh);
   const units = useMemo(() => buildUnitTree(source.items ?? []), [source.items]);
@@ -123,6 +124,7 @@ export function AuthorityUnitsView({ context, yardNames, canReadYards, canCreate
                 <DetailProp label="Última mudança">{formatDay(unit.updatedAt)}</DetailProp>
               </div>
             </div>
+            {canSeeUnitYards ? <UnitYardsSection key={unit.id} context={context} unitId={unit.id} unitName={unit.name} version={unit.updatedAt} canUpdate={canUpdate} onSaved={() => void source.refresh()} /> : null}
             {canUpdate ? (
               <RegistryActions name={unit.name} active={unit.isActive} onEdit={() => setEditing({ unit })} onToggle={() => setChanging(unit)}>
                 {canCreate && unit.isActive ? <Button type="button" size="sm" variant="secondary" onClick={() => setEditing({ unit: null, parentUnitId: unit.id })}><Plus size={14} aria-hidden /> Nova unidade abaixo</Button> : null}

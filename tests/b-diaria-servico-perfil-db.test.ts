@@ -1,3 +1,5 @@
+import { historicalYardFixture, runHistoricalYardFixture } from "./helpers/yard-branch-f10-drill.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
@@ -434,7 +436,7 @@ async function dbSettlementFixture(priced: boolean, overdueDays = 3) {
   };
 }
 
-test("CA-1a e CA-1b: quita a remoção sem parar a conta e a liberação lança quatro diárias após cadastro", async (t) => {
+if (!historicalYardFixture) test("CA-1a e CA-1b: quita a remoção sem parar a conta e a liberação lança quatro diárias após cadastro", async (t) => {
   const f = await dbSettlementFixture(false);
   const preview = await f.preview();
   assert.equal(preview.status, 200, JSON.stringify(preview.json));
@@ -461,7 +463,7 @@ test("CA-1a e CA-1b: quita a remoção sem parar a conta e a liberação lança 
   await assert.rejects(release.consume(actor, f.process.id), { statusCode: 409, reason: "release_debts_unsettled" });
 });
 
-test("CA-1c: quitação com tarifa lança o atraso sem alterar recibo e para a conta", async () => {
+if (!historicalYardFixture) test("CA-1c: quitação com tarifa lança o atraso sem alterar recibo e para a conta", async () => {
   const f = await dbSettlementFixture(true);
   const paid = await f.pay();
   assert.equal(paid.status, 200, JSON.stringify(paid.json));
@@ -476,7 +478,7 @@ test("CA-1c: quitação com tarifa lança o atraso sem alterar recibo e para a c
   assert.equal((await charge.accrueProcess(f.tenantId, f.process.id, new Date(f.now.getTime() + DAY))).accrued, 0);
 });
 
-test("N1: prévia e quitação no Prisma conservam o desconto já lançado", async () => {
+if (!historicalYardFixture) test("N1: prévia e quitação no Prisma conservam o desconto já lançado", async () => {
   const { createDefaultChargeService } = await import("../src/modules/charging/charge.service.js");
   const f = await dbSettlementFixture(true);
   const charge = await createDefaultChargeService();
@@ -546,7 +548,7 @@ test("CA-2a a CA-2d: a rota de catálogo nomeia somente os perfis no alcance", a
   const org = await diaryTestOrg(h, "diaria-alcance");
   const { tenantId } = org;
   const yardA = await yardFixture(tenantId);
-  const yardB = await h.admin.yard.create({ data: { tenant_id: tenantId, name: "Pátio B", address: "Rua Dois", timezone: "UTC" } });
+  const yardB = await h.admin.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(h.admin, tenantId), name: "Pátio B", address: "Rua Dois", timezone: "UTC" } });
   const daily = await seedDbDailyPricing(h.admin, tenantId);
   const otherDaily = await seedDbDailyPricing(h.admin, tenantId);
   const profile = async (name: string, serviceId: string, yardId?: string, active = true) => {
@@ -591,12 +593,17 @@ test("CA-2a a CA-2d: a rota de catálogo nomeia somente os perfis no alcance", a
   });
 });
 
-test("CA-3a: Prisma acusa lacuna de cobertura de pátio legado sem filial com UOP", async () => {
+if (!historicalYardFixture) {
+  test("CA-3a: recorte anterior à filial obrigatória", async (t) => {
+    t.diagnostic(await runHistoricalYardFixture(process.env.ADMIN_DATABASE_URL ?? process.env.DATABASE_URL!, import.meta.url));
+  });
+} else test("CA-3a: Prisma acusa lacuna de cobertura de pátio legado sem filial com UOP", async () => {
   const org = await diaryTestOrg(h, "diaria-cobertura-sem-filial");
   const { tenantId, userId } = org;
-  const yard = await h.admin.yard.create({ data: {
-    tenant_id: tenantId, name: "Pátio legado", address: "Rua Um", timezone: "UTC",
-  } });
+  const [yard] = await h.admin.$queryRaw<Array<{ id: string; branch_id: string | null }>>`
+    INSERT INTO yards (tenant_id, name, address, timezone)
+    VALUES (${tenantId}::uuid, 'Pátio legado', 'Rua Um', 'UTC') RETURNING id, branch_id`;
+  assert.ok(yard);
   const uop = await h.admin.branch.create({ data: {
     tenant_id: tenantId, name: "Unidade", code: "UOP", kind: "UOP", yard_id: yard.id,
   } });

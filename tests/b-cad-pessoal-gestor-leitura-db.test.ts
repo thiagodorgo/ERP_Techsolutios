@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -24,8 +25,8 @@ test("T-26-Y5 · lista pendências pelo alcance e pela permissão, sem gravar pr
     const { tenantId } = await novaOrganizacao(h, "gestor-pessoal", { roleKey: "operator" });
     const externa = await novaOrganizacao(h, "gestor-pessoal-externa", { roleKey: "operator" });
     await h.admin.tenant.update({ where: { id: tenantId }, data: { modules: [...TODOS_OS_MODULOS] } });
-    const patioA = await h.admin.yard.create({ data: { tenant_id: tenantId, name: "Pátio A", address: "Rua Um" } });
-    const patioB = await h.admin.yard.create({ data: { tenant_id: tenantId, name: "Pátio B", address: "Rua Dois" } });
+    const patioA = await h.admin.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(h.admin, tenantId), name: "Pátio A", address: "Rua Um" } });
+    const patioB = await h.admin.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(h.admin, tenantId), name: "Pátio B", address: "Rua Dois" } });
     const comAlcance = (userId: string, yardId?: string) => h.admin.userAccessScope.create({
       data: {
         tenant_id: tenantId, user_id: userId, created_by: userId, updated_by: userId,

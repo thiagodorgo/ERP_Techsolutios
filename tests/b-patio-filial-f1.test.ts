@@ -16,7 +16,7 @@ import {
   YardService,
 } from "../src/modules/yard/yard.service.js";
 import { YardError, type YardActorContext } from "../src/modules/yard/yard.types.js";
-import { exigenciasDoPatio, seedMemoryFilial } from "./helpers/yard-branch-seed.js";
+import { exigenciasDoPatio, seedMemoryFilial } from "./helpers/yard-branch-memory-seed.js";
 
 // B-PATIO-FILIAL-OBRIGATORIA · F1 (API) — todo pátio tem filial (D-DONO-1812 PATIO-SEMPRE-COM-FILIAL).
 // T-01, T-02, T-04 e T-05 do plano; o T-03 (organização alheia, sob papel sem bypass) é o -db.

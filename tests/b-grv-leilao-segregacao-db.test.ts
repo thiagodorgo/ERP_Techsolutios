@@ -2,6 +2,7 @@ import { localDateStr } from "../src/modules/charging/charge.accrual.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
+import { seedAuctionReleaseTermData } from "./helpers/auction-release-term-fixture.js";
 import { randomUUID } from "node:crypto";
 import test, { after, afterEach } from "node:test";
 
@@ -65,9 +66,10 @@ if (!connectionString) {
   }
 
   async function assignYard(ctx: Ctx): Promise<void> {
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(client, ctx.tenantId);
     await withTenantRls(client, ctx.tenantId, async (tx) => {
       const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
-        INSERT INTO yards (tenant_id, name, address, timezone) VALUES (${ctx.tenantId}::uuid, 'Pátio Central', 'Rua X, 1', 'America/Sao_Paulo') RETURNING id`;
+        INSERT INTO yards (tenant_id, branch_id, name, address, timezone) VALUES (${ctx.tenantId}::uuid, ${branchId}::uuid, 'Pátio Central', 'Rua X, 1', 'America/Sao_Paulo') RETURNING id`;
       await tx.$executeRaw`UPDATE impound_processes SET yard_id = ${yard.id}::uuid WHERE tenant_id = ${ctx.tenantId}::uuid AND id = ${ctx.processId}::uuid`;
       ctx.yardId = yard.id;
     });
@@ -156,6 +158,7 @@ if (!connectionString) {
         await tx.$executeRawUnsafe(`DELETE FROM "${table}" WHERE tenant_id = $1::uuid`, tenantId);
       }
     });
+    await client.branch.deleteMany({ where: { tenant_id: tenantId } });
     await client.tenant.deleteMany({ where: { id: tenantId } });
   }
 
@@ -618,6 +621,7 @@ if (!connectionString) {
     assert.equal(replacement.created, true);
 
     // 6. A segunda pessoa entrega.
+    await seedAuctionReleaseTermData(client, ctx.tenantId, ctx.processId, second);
     const pickup = await auction.recordPickup(pickupActor(second), ctx.processId);
     assert.equal(pickup.created, true);
     assert.deepEqual(await pickupState(ctx, spotId), { status: "TRANSFERRED_OUT", authorizations: 2, pickups: 1, spot: "FREE" });
@@ -698,6 +702,7 @@ if (!connectionString) {
     const pickupActor = { ...actor(ctx), permissions: ["auction:pickup", "impound:transition"] };
     const body = { winner_party_id: winner, collector_party_id: winner, transport: { modality: "TOWED", plate: "ABC1D23", carrier_name: "Transportadora Teste" }, same_person_reason: why };
     await Reflect.apply(auction.authorizePickup, auction, [pickupActor, ctx.processId, body, true]);
+    await seedAuctionReleaseTermData(client, ctx.tenantId, ctx.processId, ctx.userId);
     await Reflect.apply(auction.recordPickup, auction, [pickupActor, ctx.processId, { same_person_reason: why }, true]);
     assert.deepEqual(await pickupState(ctx, spotId), { status: "TRANSFERRED_OUT", authorizations: 1, pickups: 1, spot: "FREE" });
     const counts = await withTenantRls(client, ctx.tenantId, async (tx) => {
@@ -948,9 +953,10 @@ if (!connectionString) {
     const auction = await createDefaultAuctionService();
     await auction.recordSale(actor(ctx) as never, ctx.processId, sale());
     await Reflect.apply(auction.closeAuction, auction, [actor(ctx), ctx.processId, { ...confirm(), same_person_reason: "Exceção justificada" }, true]);
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(client, ctx.tenantId);
     await withTenantRls(client, ctx.tenantId, async (tx) => {
       const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
-        INSERT INTO yards (tenant_id, name, address, timezone) VALUES (${ctx.tenantId}::uuid, 'Outro pátio', 'Rua Y, 1', 'America/Sao_Paulo') RETURNING id`;
+        INSERT INTO yards (tenant_id, branch_id, name, address, timezone) VALUES (${ctx.tenantId}::uuid, ${branchId}::uuid, 'Outro pátio', 'Rua Y, 1', 'America/Sao_Paulo') RETURNING id`;
       await tx.$executeRaw`DELETE FROM user_access_scopes WHERE tenant_id = ${ctx.tenantId}::uuid AND user_id = ${ctx.userId}::uuid`;
       await tx.$executeRaw`INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, yard_id, created_by, updated_by)
         VALUES (${ctx.tenantId}::uuid, ${ctx.userId}::uuid, 'YARD', ${yard!.id}::uuid, ${ctx.userId}::uuid, ${ctx.userId}::uuid)`;
@@ -1002,6 +1008,7 @@ if (!connectionString) {
         { path: "/pickup", body: { same_person_reason: reason }, status: 201 },
       ];
       for (const step of steps) {
+        if (step.path === "/pickup") await seedAuctionReleaseTermData(client, ctx.tenantId, ctx.processId, ctx.userId);
         const call = async () => {
           const response = await fetch(`${base}${step.path}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify(step.body) });
           return { status: response.status, text: await response.text() };

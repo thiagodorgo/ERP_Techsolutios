@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leg-m05-03-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Aplica cada prefixo do DDL da liquidação em esquema descartável e confere o catálogo."
+}

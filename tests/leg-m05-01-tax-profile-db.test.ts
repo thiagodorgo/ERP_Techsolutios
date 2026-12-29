@@ -17,6 +17,7 @@ test("T-11 — perfil fiscal administrativo do pátio aplica precedência munici
   const tenantId = randomUUID();
   const sourceTenantId = randomUUID();
   const groupId = randomUUID();
+  const branchId = randomUUID();
   const yardId = randomUUID();
   const emptyYardId = randomUUID();
   const authorId = randomUUID();
@@ -33,8 +34,9 @@ test("T-11 — perfil fiscal administrativo do pátio aplica precedência munici
       admin.tenant.createMany({
         data: [tenantId, sourceTenantId].map((id) => ({ id, name: "Organização sintética", slug: `t11-${id}` })),
       }),
+      admin.branch.create({ data: { id: branchId, tenant_id: tenantId, name: "Filial fiscal", code: "FISCAL", kind: "FILIAL" } }),
       admin.yard.createMany({
-        data: [yardId, emptyYardId].map((id) => ({ id, tenant_id: tenantId, name: "Pátio sintético", address: "Endereço sintético" })),
+        data: [yardId, emptyYardId].map((id) => ({ id, tenant_id: tenantId, branch_id: branchId, name: "Pátio sintético", address: "Endereço sintético" })),
       }),
       admin.user.createMany({
         data: users.map((id) => ({ id, tenant_id: tenantId, name: "Autor sintético", email: `${id}@example.test` })),
@@ -167,7 +169,8 @@ test("T-11 — perfil fiscal administrativo do pátio aplica precedência munici
         admin.userAccessScope.deleteMany({ where: { tenant_id: tenantId, user_id: { in: users } } }),
         admin.user.deleteMany({ where: { tenant_id: tenantId, id: { in: users } } }),
         admin.yard.deleteMany({ where: { tenant_id: tenantId, id: { in: [yardId, emptyYardId] } } }),
-        admin.tenant.deleteMany({ where: { id: tenants } }),
+        admin.branch.deleteMany({ where: { id: branchId, tenant_id: tenantId } }),
+      admin.tenant.deleteMany({ where: { id: tenants } }),
       ], fixtureTransaction);
     } finally {
       await admin.$disconnect();

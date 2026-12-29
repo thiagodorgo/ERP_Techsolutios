@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 
 import type { CutoverIdentity } from "../src/modules/legacy-import/cutover-origins.js";
@@ -26,6 +27,56 @@ function observation(execution_ref = "rehearsal-a", phase_durations_ms: readonly
 
 const unitOfWork = { name: "caller-unit" };
 const input = { unitOfWork, tenantId: "org-a", identity, expectedPhase: "AFTER_OPEN", stage: "T0" } as const;
+
+test("T-10B-10: dry-run lê o pacote no executor do corte e rejeita manifesto divergente", async () => {
+  const snapshot = new Uint8Array([1, 2]);
+  const manifest = new Uint8Array([3, 4]);
+  const approved = {
+    ...identity,
+    snapshot_sha256: createHash("sha256").update(snapshot).digest("hex"),
+    manifest_sha256: createHash("sha256").update(manifest).digest("hex"),
+  };
+  const base = observation();
+  const state: CutoverStateObservation = {
+    phase: { ...base.phase, identity: approved },
+    t0: { ...base.t0, identity: approved },
+    writeLock: { ...base.writeLock, identity: approved },
+    rehearsal: { ...base.rehearsal, identity: approved },
+  };
+  const request = { ...input, identity: approved };
+  const source = { readUnderLock: async () => state };
+  const run = (files: Uint8Array, owner = approved) => runCutoverDryRun(source, request, {
+    async readOrigins(unit, tenant, expected, stage) {
+      assert.equal(unit, unitOfWork);
+      assert.equal(tenant, request.tenantId);
+      assert.equal(expected, approved);
+      assert.equal(stage, request.stage);
+      return {
+        identity: owner,
+        snapshotFiles: { identity: owner, content: { ...owner, snapshot, manifest: files } },
+        rehearsalTimings: { identity: owner, content: { ...base.rehearsal.content, agreed_window_ms: 0 } },
+      };
+    },
+  });
+
+  const correct = await run(manifest);
+  assert.equal(correct.report.gates.gate_02.passed, true);
+  assert.equal(correct.report.gates.gate_14.passed, true);
+  assert.equal(correct.report.status, "blocked");
+  const wrong = await run(new Uint8Array([4, 3]));
+  assert.deepEqual(wrong.report.gates.gate_02, { passed: false, reason: "final_snapshot_manifest_and_versions_invalid" });
+
+  const other = await run(manifest, { ...approved, batch_ref: "other-batch" });
+  assert.ok(other.report.blockers.includes("cutover_origins_identity_mismatch"));
+  assert.equal(other.report.gates.gate_02.passed, false);
+
+  let reads = 0;
+  const locked = await runCutoverDryRun({ readUnderLock: async () => ({ ...state, writeLock: undefined }) }, request, {
+    async readOrigins() { reads++; return undefined; },
+  });
+  assert.equal(locked.reason, "write_lock_missing");
+  assert.equal(reads, 0);
+});
 
 test("T-10B-RET: retorno pré-abertura independe de medição, abertura exige medição", async () => {
   const { rehearsal, ...rest } = observation();

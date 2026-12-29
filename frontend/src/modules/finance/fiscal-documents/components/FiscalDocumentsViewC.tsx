@@ -2,19 +2,17 @@ import type { ReactNode } from "react";
 
 import { FISCAL_SITUATION } from "../fiscal-documents.labels";
 import type { FiscalDocumentStatus } from "../fiscal-documents.types";
+import { FiscalDailyChart } from "./FiscalDailyChart";
 import { CountSkeleton, FiscalBlocking, FiscalHeader, FiscalListPanel, FiscalStates, isBlocking, type FiscalDocumentsViewModel } from "./fiscal-documents.shared";
 
 // B-NFSE-TELA (F2) — APARÊNCIA C "Fila fiscal e emissão dentro da ficha" (referência aprovada
 // `screen-refs/nfse-3opcoes.reference.html`, opção C). Mesma camada de dados da A. À esquerda, a FILA FISCAL em ordem de
-// atenção (o que pede ação primeiro: sem confirmação, rejeitadas, em processamento — com as paradas na prefeitura —, na
-// fila de envio), cada linha com a contagem do SERVIDOR e filtrando a lista; à direita, a lista. As finalizadas (emitidas,
+// atenção (o que pede ação primeiro: rejeitadas, depois em processamento, com as paradas na prefeitura), cada linha com a contagem do SERVIDOR e filtrando a lista; à direita, a lista. As finalizadas (emitidas,
 // em cancelamento, canceladas) ficam no fim da fila.
 
 const QUEUE: readonly { readonly status: FiscalDocumentStatus; readonly hint: string }[] = [
-  { status: "UNKNOWN", hint: "o envio saiu e a resposta não veio" },
   { status: "REJECTED", hint: "a prefeitura recusou; refazer na ficha" },
   { status: "PROCESSING", hint: "a prefeitura ainda processa" },
-  { status: "DRAFT", hint: "pedidas, à espera do envio" },
   { status: "CONFIRMED", hint: "emitidas" },
   { status: "CANCELLING", hint: "cancelamento em curso" },
   { status: "CANCELLED", hint: "canceladas" },
@@ -36,10 +34,11 @@ function QueueButton({ pressed, label, onClick, children }: { readonly pressed: 
 }
 
 export function FiscalDocumentsViewC(model: FiscalDocumentsViewModel) {
-  const summary = model.list.data?.summary ?? null;
+  const page = model.list.loading ? null : model.list.data;
+  const summary = page?.filteredSummary;
   return (
     <div data-aparencia="C" style={{ color: "var(--text-strong)" }}>
-      <FiscalHeader />
+      <FiscalHeader model={model} />
       <FiscalStates model={model} />
       {isBlocking(model) ? (
         <FiscalBlocking model={model} />
@@ -47,12 +46,12 @@ export function FiscalDocumentsViewC(model: FiscalDocumentsViewModel) {
         <div style={{ display: "grid", gridTemplateColumns: "minmax(240px, 300px) minmax(0, 1fr)", gap: 16, alignItems: "start" }}>
           <nav aria-label="Fila fiscal" style={{ background: "var(--surface-panel)", border: "1px solid var(--border-subtle)", borderRadius: 14, padding: 12, display: "flex", flexDirection: "column", gap: 6 }}>
             <b style={{ fontSize: 14, padding: "2px 4px 6px" }}>Fila fiscal</b>
-            <QueueButton pressed={model.filter.status === null} label={`Todas as notas: ${summary?.total ?? "carregando"} — mostrar todas`} onClick={() => model.onFilter({ ...model.filter, status: null })}>
+            <QueueButton pressed={model.filter.status === null} label={`Todas as notas: ${page?.pagination.totalItems ?? "carregando"} — mostrar todas`} onClick={() => model.onFilter({ ...model.filter, status: null })}>
               <span style={{ flex: 1, textAlign: "left", fontWeight: 700 }}>Todas as notas</span>
-              {summary ? <b>{summary.total}</b> : <CountSkeleton />}
+              {page ? <b>{page.pagination.totalItems}</b> : <CountSkeleton />}
             </QueueButton>
             {QUEUE.map(({ status, hint }) => {
-              const count = summary?.byStatus[status];
+              const count = summary?.byStatus[status].count;
               const stuck = status === "PROCESSING" && summary && summary.stuck > 0 ? summary.stuck : 0;
               const tone = FISCAL_SITUATION[status];
               return (
@@ -72,7 +71,10 @@ export function FiscalDocumentsViewC(model: FiscalDocumentsViewModel) {
               );
             })}
           </nav>
-          <FiscalListPanel model={model} withBlocks={false} />
+          <div style={{ minWidth: 0 }}>
+            <FiscalDailyChart model={model} />
+            <FiscalListPanel model={model} withBlocks={false} />
+          </div>
         </div>
       )}
     </div>

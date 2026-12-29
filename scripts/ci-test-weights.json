@@ -681,7 +681,7 @@
     "tests/work-order-checklists-sticky-db.test.ts": 54578,
     "tests/work-order-invoicing-atomic-db.test.ts": 23949,
     "tests/traccar-event-migration-drill-db.test.ts": 50198,
-    "tests/patio-leilao-diarias-db.test.ts": 78161,
+    "tests/patio-leilao-diarias-db.test.ts": 330000,
     "tests/work-order-invoicing-migration-drill-db.test.ts": 79752,
     "tests/wo-leitura-scope-db.test.ts": 65258,
     "tests/b-app-autoridade-b-db.test.ts": 12000,

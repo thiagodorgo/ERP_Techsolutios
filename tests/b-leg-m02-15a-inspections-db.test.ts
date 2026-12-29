@@ -25,6 +25,7 @@ import {
 import type { YardVehicleInspectionType } from "../src/modules/checklists/yard-checklist.types.js";
 import { RlsPrismaChecklistRepository } from "../src/modules/checklists/checklist-prisma.repository.js";
 import { ChecklistService } from "../src/modules/checklists/checklist.service.js";
+import { loadLegacyCutover } from "../scripts/legacy-import/load.mjs";
 import { LegacyImportBatchRunner } from "../src/modules/legacy-import/import-batch.runner.js";
 import { LEGACY_M02_SLICE_SIZE } from "../src/modules/legacy-import/importers/m02.import.js";
 import { legacyIssueKeyRef } from "../src/modules/legacy-import/legacy-import-issues.service.js";
@@ -72,6 +73,79 @@ if (!connectionString) {
   });
 
   // ── T-A12 — acervo íntegro + mapa para toda linha; 2026 → undetermined com run ──
+
+  test("M02-M14 DB: vistoria sem patio comprovado fica no acervo e na espera no replay", async () => {
+    const ctx = await prepare("m14-sem-patio");
+    const processId = await seedProcess(ctx);
+    await seedVehicleMap(ctx, "100", processId);
+    const row = fullRow("vistoriacarro", "999");
+    const input = {
+      sourceSystem: SOURCE_SYSTEM, importBatchId: ctx.seedBatchId, snapshotDate: SNAPSHOT_DATE,
+      requireProvenYard: true as const, tables: [{ name: "vistoriacarro", rows: [row] }],
+    };
+    for (const pass of [1, 2]) {
+      const counts = await ctx.repo.projectM02Inspections(ctx.tenantId, input);
+      assert.deepEqual(counts, { total: 1, projected: 0, held: 1, excluded: 0 }, `passada ${pass}`);
+      const where = { tenant_id: ctx.tenantId, source_table: "vistoriacarro", source_key: "999" };
+      assert.equal(await ctx.admin.historicalRecord.count({ where }), 1);
+      assert.equal(await ctx.admin.legacyInspectionMap.count({ where: { ...where, run_id: null } }), 1);
+      assert.equal(await ctx.admin.impoundProcessChecklistLink.count({ where: { tenant_id: ctx.tenantId, process_id: processId } }), 0);
+      assert.equal(await ctx.admin.legacyImportIssue.count({
+        where: { tenant_id: ctx.tenantId, source_table: "vistoriacarro", issue_code: "ORPHAN_PARENT" },
+      }), 1);
+    }
+  });
+
+  test("M02-M14 DB: entrada da virada preserva acervo e espera ao recusar vistorias ou mídia reduzidas", async () => {
+    const ctx = await prepare("m14-integral");
+    const tables = LEGACY_M02_TABLE_SPECS.map(({ name }) => ({
+      name,
+      rows: name === "vistoriacarro" ? [fullRow(name, "999")] : [],
+    }));
+    const { m02Projection, ...input } = m02Input(ctx.tenantId, tables);
+    const manifest = Object.fromEntries(tables.map(({ name, rows }) => [name, rows.length]));
+    const actor = { tenantId: ctx.tenantId, userId: ctx.userId, roles: ["tenant_admin"], permissions: ["legacy_import:run"] };
+    const m02 = {
+      tenantId: ctx.tenantId, sourceSnapshot: input.sourceSnapshot, snapshotDate: m02Projection.snapshotDate, tables, manifest,
+      media: {
+        pieces: [{
+          sourceRef: "piece-1", sourceTable: "veiculos_fotos", sourceKey: "125", sourceColumn: "vef_foto",
+          kind: "photo", stage: "ENTRY", position: "FRONT", custody: { kind: "unresolved" },
+          eventAt: null, episode: { sourceKey: "p1", vehicleSourceKey: "125", enteredAt: null, exitedAt: null },
+        }],
+        copy: { async readPiece() { throw new Error("unresolved_media_must_stay_private"); } },
+        objects: { async storeVerified() { throw new Error("unresolved_media_must_not_be_published"); } },
+      },
+    };
+    const first = await loadLegacyCutover(ctx.role.client, actor, input, undefined, { m02 });
+    assert.equal(first.state, "done");
+    assert.equal(first.rows_read, 1n);
+    assert.equal(first.rows_held, 1n);
+    assert.deepEqual(first.checkpoint.m02Media, { total: 1, held: 1, stored: 0, absent: 0 });
+    const resumed = { ...input, existingBatchId: first.id };
+    await assert.rejects(
+      loadLegacyCutover(ctx.role.client, actor, resumed, undefined, { m02: { ...m02, media: { ...m02.media, pieces: [] } } }),
+      /legacy_import_checkpoint_identity_mismatch:m02_media_manifest/,
+    );
+    const emptyTables = tables.map(({ name }) => ({ name, rows: [] }));
+    await assert.rejects(
+      loadLegacyCutover(ctx.role.client, actor, resumed, undefined, {
+        m02: { ...m02, tables: emptyTables, manifest: Object.fromEntries(emptyTables.map(({ name }) => [name, 0])) },
+      }),
+      { message: "legacy_import_checkpoint_identity_mismatch:m02_inspection_manifest" },
+    );
+    assert.deepEqual(await ctx.repo.findBatch(ctx.tenantId, first.id), first);
+    const again = await loadLegacyCutover(ctx.role.client, actor, resumed, undefined, { m02 });
+    assert.equal(again.id, first.id);
+    assert.equal(again.rows_held, 1n);
+    assert.deepEqual(again.checkpoint.m02Media, first.checkpoint.m02Media);
+    assert.equal(await ctx.admin.historicalRecord.count({
+      where: { tenant_id: ctx.tenantId, source_table: "vistoriacarro", source_key: "999" },
+    }), 1);
+    assert.equal(await ctx.admin.legacyImportIssue.count({
+      where: { tenant_id: ctx.tenantId, import_batch_id: first.id, issue_code: "ORPHAN_PARENT" },
+    }), 2);
+  });
 
   test("B-LEG-M02-15a T-A12: toda linha das 6 tabelas vira 1 acervo com todas as colunas + 1 mapa; linha de 2026 fica undetermined com run", async () => {
     const ctx = await prepare("ta12");

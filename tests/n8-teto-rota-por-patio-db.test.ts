@@ -4,6 +4,7 @@ import test from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { PrismaYardRepository } from "../src/modules/yard/yard-prisma.repository.js";
 import { GeoRoutingService } from "../src/modules/geo-routing/geo-routing.service.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 test("contagem real exclui pátio inativo do teto de rotas", async () => {
   assert.ok(process.env.DATABASE_URL);
@@ -11,7 +12,8 @@ test("contagem real exclui pátio inativo do teto de rotas", async () => {
   const tenantId = randomUUID();
   try {
     await db.tenant.create({ data: { id: tenantId, name: "Routing", slug: `routing-${tenantId}` } });
-    await db.yard.createMany({ data: [true, true, true, false].map(active => ({ tenant_id: tenantId, name: "Yard", address: "Street", active })) });
+    const branchId = await insertFilialSql(db, tenantId);
+    await db.yard.createMany({ data: [true, true, true, false].map(active => ({ tenant_id: tenantId, name: "Yard", address: "Street", branch_id: branchId, active })) });
     const yards = new PrismaYardRepository(db);
     const values = new Map<string, string>(); let calls = 0;
     const service = new GeoRoutingService({
@@ -30,6 +32,7 @@ test("contagem real exclui pátio inativo do teto de rotas", async () => {
     assert.equal(calls, 6);
   } finally {
     await db.yard.deleteMany({ where: { tenant_id: tenantId } });
+    await db.branch.deleteMany({ where: { tenant_id: tenantId } });
     await db.tenant.deleteMany({ where: { id: tenantId } });
     await db.$disconnect();
   }

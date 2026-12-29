@@ -1,6 +1,7 @@
 import "dotenv/config";
 
 import assert from "node:assert/strict";
+import { seedAuctionReleaseTermData } from "./helpers/auction-release-term-fixture.js";
 import { randomUUID } from "node:crypto";
 import test, { after, afterEach } from "node:test";
 
@@ -126,9 +127,10 @@ if (!connectionString) {
   async function seedProcess(tenantId: string, profileId: string, userId: string, options: { status?: string; frozen?: boolean; sold?: boolean } = {}) {
     const enteredAt = new Date(Date.now() - 90 * DAY);
     const frozenAt = new Date(Date.now() - 2 * DAY);
+    const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantId);
     return withTenantRls(admin, tenantId, async (tx) => {
       const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
-        INSERT INTO yards (tenant_id, name, address, timezone) VALUES (${tenantId}::uuid, 'Pátio Leilão', 'Rua Y, 2', 'America/Sao_Paulo') RETURNING id`;
+        INSERT INTO yards (tenant_id, branch_id, name, address, timezone) VALUES (${tenantId}::uuid, ${branchId}::uuid, 'Pátio Leilão', 'Rua Y, 2', 'America/Sao_Paulo') RETURNING id`;
       const [area] = await tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO yard_areas (tenant_id, yard_id, kind, name) VALUES (${tenantId}::uuid, ${yard.id}::uuid, 'BLOCK', 'Q1') RETURNING id`;
       const [process] = await tx.$queryRaw<Array<{ id: string }>>`
@@ -155,6 +157,7 @@ if (!connectionString) {
       await tx.$executeRaw`
         INSERT INTO process_charges (tenant_id, process_id, kind, quantity, unit_amount, total_amount, settled_at)
         VALUES (${tenantId}::uuid, ${process.id}::uuid, 'REMOVAL', 1, 150.00, 150.00, now())`;
+      if (options.sold !== false) await seedAuctionReleaseTermData(tx, tenantId, process.id, userId);
       return { processId: process.id, yardId: yard.id, spotId: spot.id, frozenAt };
     });
   }
@@ -187,6 +190,7 @@ if (!connectionString) {
         await tx.$executeRawUnsafe(`DELETE FROM "${table}" WHERE tenant_id = $1::uuid`, tenantId);
       }
     }, { timeout: 120_000 });
+    await admin.branch.deleteMany({ where: { tenant_id: tenantId } });
     await admin.tenant.deleteMany({ where: { id: tenantId } });
   }
 
@@ -221,7 +225,7 @@ if (!connectionString) {
   }
 
   function thirdBody(ctx: Ctx, overrides: Record<string, unknown> = {}): Record<string, unknown> {
-    return { winner_party_id: ctx.winnerId, collector_party_id: ctx.thirdId, collector_relationship: "Procurador", authorization_document_reference: "PROC-2026/01", ...overrides };
+    return { winner_party_id: ctx.winnerId, collector_party_id: ctx.thirdId, collector_relationship: "Procurador", authorization_document_reference: "PROC-2026/01", transport: { modality: "TOWED", plate: "ABC1D23", carrier_name: "Transportadora Teste" }, ...overrides };
   }
 
   function isAuction(status: number, reason: string) {
@@ -391,6 +395,11 @@ if (!connectionString) {
     });
     assert.deepEqual(result.map((r) => r.created).sort(), [false, true], "201 + 200");
     assert.equal(result[0].pickup.id, result[1].pickup.id, "mesmo ID");
+    const terms = await admin.impoundProcessDocument.findMany({
+      where: { tenant_id: ctx.tenantId, process_id: ctx.processId, document_type: "AUCTION_RELEASE_TERM" },
+      select: { version: true },
+    });
+    assert.deepEqual(terms, [{ version: 1 }], "uma única versão do termo acompanha a retirada");
     assert.equal(await count("auction_pickups", ctx.tenantId), 1, "um registro");
     assert.equal(await count("process_exits", ctx.tenantId), 1, "uma saída");
     assert.equal((await admin.custodyEvent.count({ where: { tenant_id: ctx.tenantId } })), 2, "um evento de transição");

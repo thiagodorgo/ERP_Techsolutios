@@ -22,7 +22,7 @@ const FAST_PARAMS: ScryptParams = { N: 2 ** 10, r: 8, p: 1, keylen: 32 };
 const YARD_ID = randomUUID();
 
 function actor(): AuthorityActorContext {
-  return { tenantId: randomUUID(), userId: randomUUID(), permissions: ["authority_units:create"] };
+  return { tenantId: randomUUID(), userId: randomUUID(), permissions: ["authority_units:create", "authority_units:update"] };
 }
 
 function credentialHarness() {

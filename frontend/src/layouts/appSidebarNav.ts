@@ -1,3 +1,4 @@
+import { FINANCE_TITLE_SCREENS, hasFinanceTitleScreen } from "../modules/finance/screen-access";
 import { BILLING_REPORT_NAVIGATION, NOTICE_EDICT_NAVIGATION, STOCK_CUSTODY_NAVIGATION, isReportNavigationVisible, reportNavigationItem, type ReportNavigationSession } from "../modules/navigation/report-navigation.access";
 import {
   KeyRound,
@@ -48,6 +49,7 @@ import {
   ShieldCheck,
   Siren,
   Smartphone,
+  Split,
   Tablet,
   Tag,
   Tags,
@@ -116,6 +118,9 @@ const REMOCOES_GUARDA: NavItem = { label: "Remoções e guarda", path: "/relator
 const ESTOQUE_CUSTODIA: NavItem = { label: "Estoque em custódia", path: STOCK_CUSTODY_NAVIGATION.path, icon: CarFront };
 const FATURAMENTO: NavItem = { label: "Faturamento", path: BILLING_REPORT_NAVIGATION.path, icon: ReceiptText };
 const EDITAL_NOTIFICACAO: NavItem = { label: "Edital de notificação", path: NOTICE_EDICT_NAVIGATION.path, icon: ScrollText };
+// B-LEG-M13 — contas a receber e a pagar e prestação mensal: as duas leituras (relatórios e dinheiro), como o servidor exige.
+const CONTAS_RELATORIO: NavItem = { label: "Contas a receber e a pagar", path: "/relatorios/financeiro", icon: Wallet };
+const PRESTACAO_MENSAL: NavItem = { label: "Prestação mensal", path: "/relatorios/autoridade-mensal", icon: ScrollText };
 const TIPOS_VEICULO: NavItem = { label: "Tipos de Veículo", path: "/cadastros/tipos-veiculo", icon: Car };
 const PONTOS_INTERESSE: NavItem = { label: "Pontos de Interesse", path: "/cadastros/pontos-interesse", icon: MapPin };
 const CIDADES: NavItem = { label: "Cidades", path: "/cadastros/cidades", icon: MapPin };
@@ -129,6 +134,9 @@ const PAGAMENTOS: NavItem = { label: "Pagamentos", path: "/finance?aba=pag", ico
 const CHEQUES: NavItem = { label: "Cheques", path: "/finance/cheques", icon: Banknote };
 // B-SAN3-24 (24b) — Fechamento do mês (`/finance/fechamento`, gate `financial_period:read`).
 const FECHAMENTO: NavItem = { label: "Fechamento do mês", path: "/finance/fechamento", icon: CalendarCheck };
+// B-LEG-M05-10 (F1) — os repasses da organização; a visibilidade usa `canAccessPayouts`, o mesmo da rota.
+const REPASSE: NavItem = { label: "Repasse", path: "/finance/repasses", icon: Split };
+const DOCUMENTOS_FISCAIS: NavItem = { label: "Documentos fiscais", path: "/finance/documentos-fiscais", icon: ReceiptText };
 
 const USUARIOS: NavItem = { label: "Usuários", path: "/users", icon: Users };
 const PERFIS_ACESSO: NavItem = { label: "Perfis de acesso", path: "/controle/usuarios/perfis", icon: KeyRound };
@@ -215,7 +223,7 @@ const G_FROTA_OPERACIONAL: NavGroup = {
 };
 const G_GESTAO_FULL: NavGroup = {
   label: "GESTÃO",
-  items: [PESSOAS, CLIENTES, FILIAIS, FORNECEDORES, EQUIPES, PROFISSIONAIS, SERVICOS, TABELAS_VALORES, TARIFAS, TAGS, CLASSIFICACOES_FINANCEIRAS, TIPOS_VEICULO, PONTOS_INTERESSE, CIDADES, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, FINANCEIRAS],
+  items: [PESSOAS, CLIENTES, FILIAIS, FORNECEDORES, EQUIPES, PROFISSIONAIS, SERVICOS, TABELAS_VALORES, TARIFAS, TAGS, CLASSIFICACOES_FINANCEIRAS, TIPOS_VEICULO, PONTOS_INTERESSE, CIDADES, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, REPASSE, DOCUMENTOS_FISCAIS, FINANCEIRAS],
 };
 const G_ADMIN_FULL: NavGroup = {
   label: "ADMINISTRAÇÃO",
@@ -231,7 +239,7 @@ const G_TELEMETRIA: NavGroup = {
 // Ω5P PR-04 — grupo PÁTIOS (admin/gestor completo; dispatcher/campo tem os 3 reads → vê a leitura; ações
 // Novo/Editar são gated por :create/:update na tela). finance/support não têm as permissões → o esconde-fino oculta.
 const G_PATIOS: NavGroup = { label: "PÁTIOS", items: [PAINEL_PATIOS, PATIOS, PEDIDOS_AUTORIDADES, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, CAIXA_PATIO, OUTROS_DESTINOS, ORDENS_JUDICIAIS, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, ORGAOS_UNIDADES, TABELA_VALORES_PATIO] };
-const G_RELATORIOS: NavGroup = { label: "RELATÓRIOS", items: [ENTRADAS_SAIDAS, REMOCOES_GUARDA, ESTOQUE_CUSTODIA, FATURAMENTO, EDITAL_NOTIFICACAO] };
+const G_RELATORIOS: NavGroup = { label: "RELATÓRIOS", items: [ENTRADAS_SAIDAS, REMOCOES_GUARDA, ESTOQUE_CUSTODIA, FATURAMENTO, CONTAS_RELATORIO, PRESTACAO_MENSAL, EDITAL_NOTIFICACAO] };
 
 // B-USERS-ACESSO-POR-MODULO (V4) — mapa módulo → itens do menu. Os módulos são os grupos do §2.1 do plano;
 // um módulo concedido a um usuário insere os itens correspondentes na sidebar (via buildSidebarNav).
@@ -245,7 +253,7 @@ export const MODULE_NAV: Readonly<Record<string, readonly NavItem[]>> = {
   frota: [VIATURAS, REBOQUES, GUINCHEIROS, ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS],
   cadastros: [CLIENTES, PESSOAS, FILIAIS, FORNECEDORES, EQUIPES, PROFISSIONAIS, SERVICOS, TABELAS_VALORES, TARIFAS, TAGS, CLASSIFICACOES_FINANCEIRAS, TIPOS_VEICULO, PONTOS_INTERESSE, CIDADES],
   estoque: [ESTOQUE],
-  financeiro: [FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, ESTOQUE_CUSTODIA],
+  financeiro: [FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, REPASSE, ESTOQUE_CUSTODIA],
   remuneracoes: [REMUNERACOES, EXTRATO_PROFISSIONAL],
   patios: [PAINEL_PATIOS, PATIOS, PEDIDOS_AUTORIDADES, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, CAIXA_PATIO, OUTROS_DESTINOS, ORDENS_JUDICIAIS, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, ORGAOS_UNIDADES, TABELA_VALORES_PATIO, ENTRADAS_SAIDAS, REMOCOES_GUARDA, EDITAL_NOTIFICACAO],
   telemetria: [TELE_QUILOMETRAGEM, TELE_ACESSOS, TELE_RECUSAS, TELE_DISPOSITIVOS, TELE_RASTREAMENTO],
@@ -288,7 +296,7 @@ export const NAV_BY_ROLE: Record<RoleKind, readonly NavGroup[]> = {
     // levava ao 403. O backend é a autoridade; esta camada só molda o menu.
     { label: "OPERAÇÃO", items: [OS, ORCAMENTOS, APROVACOES, CHECKLISTS] },
     { label: "FROTA", items: [ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS, EXTRATO_PROFISSIONAL] },
-    { label: "GESTÃO", items: [PESSOAS, CLIENTES, SERVICOS, CLASSIFICACOES_FINANCEIRAS, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, ESTOQUE_CUSTODIA, FATURAMENTO] },
+    { label: "GESTÃO", items: [PESSOAS, CLIENTES, SERVICOS, CLASSIFICACOES_FINANCEIRAS, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, REPASSE, DOCUMENTOS_FISCAIS, ESTOQUE_CUSTODIA, FATURAMENTO, CONTAS_RELATORIO, PRESTACAO_MENSAL] },
     { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES, MODELOS_CHECKLIST, CONFIGURACAO_FISCAL, MINHA_ASSINATURA] },
   ],
   // B-SAN3-04a (item 38, P-026) — Estoque (inventory): menu PRÓPRIO. Antes o papel não tinha rótulo, caía em "gestor"
@@ -379,6 +387,8 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/finance?aba=pag",
   "/finance/cheques",
   "/finance/fechamento",
+  "/finance/repasses",
+  DOCUMENTOS_FISCAIS.path,
   "/users",
   "/audit",
   "/controle/usuarios/acessos",
@@ -396,6 +406,8 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/administrator/settings/finance/fiscal",
   "/administrator/subscription",
   "/legacy-archive",
+  "/relatorios/financeiro",
+  "/relatorios/autoridade-mensal",
 ]);
 
 // Resolve o RoleKind a partir dos rótulos de papel (UserRole) da sessão. Coarse por
@@ -409,6 +421,13 @@ export function roleKindFor(roles: readonly string[]): RoleKind {
   if (roles.includes("Operador Logistico") || roles.includes("Operação de Campo")) return "dispatcher";
   if (roles.includes("Administrador") && !roles.includes("Gestor Operacional")) return "admin";
   return "gestor";
+}
+
+/** O perfil escrito no menu. O auditor usa o menu do gestor, mas não é gestor. */
+export function roleSubtitleFor(roles: readonly string[]): string {
+  const kind = roleKindFor(roles);
+  const onlyAuditor = kind === "gestor" && roles.includes("Auditor") && !roles.includes("Gestor Operacional");
+  return onlyAuditor ? "Auditor" : ROLE_SUBTITLE[kind];
 }
 
 /**
@@ -439,6 +458,22 @@ export function buildSidebarNav(
   const otherReports = [ESTOQUE_CUSTODIA, FATURAMENTO, EDITAL_NOTIFICACAO].filter((item) => !reportPathsInRole.has(item.path));
   const groups = [...roleGroups, { label: G_RELATORIOS.label, items: otherReports }];
   const isVisible = (item: NavItem) => {
+    if (item === DOCUMENTOS_FISCAIS && reportSession) {
+      return !hidden.has(item.path)
+        && reportSession.permissions.includes("fiscal_documents:read")
+        && (reportSession.menu?.items.some((entry) => entry.path === item.path && entry.status === "implemented") ?? false);
+    }
+    const titleSide = item.path === COBRANCAS.path ? "receivable" : item.path === PAGAMENTOS.path ? "payable" : undefined;
+    if (titleSide && reportSession) {
+      const permissions = reportSession.permissions;
+      if (!hasFinanceTitleScreen(permissions, reportSession.backendRoles, titleSide)) return false;
+      if (!permissions.includes("financial_titles:read") && !permissions.includes(FINANCE_TITLE_SCREENS[titleSide].read)) return false;
+    }
+    if (item.path === FECHAMENTO.path && reportSession) {
+      if (!reportSession.permissions.includes("financial_period:read")) return false;
+      if (reportSession.backendRoles?.some((role) => role.startsWith("legacy_"))
+          && !reportSession.permissions.includes("screen:finance.period_closes")) return false;
+    }
     const report = reportNavigationItem(item.path);
     return MVP_NAV_PATHS.has(item.path) && (report
       ? isReportNavigationVisible(reportSession, report)
@@ -504,6 +539,11 @@ export function canAccessGuincheiros(permissions: readonly string[]): boolean {
   return permissions.includes("tow_drivers:read");
 }
 
+/** Contas e prestação mensal: relatórios e dinheiro, as duas. */
+export function canAccessMoneyReports(permissions: readonly string[]): boolean {
+  return ["reports:read", "reports:money:read"].every((permission) => permissions.includes(permission));
+}
+
 /** F19 — predicado único da Configuração fiscal: a mesma chave da rota e do servidor, nunca a dos parâmetros gerais. */
 export function canAccessFiscalConfiguration(permissions: readonly string[]): boolean {
   return permissions.includes("fiscal_config:manage");
@@ -526,6 +566,11 @@ export const YARD_CASH_PATH = "/patios/caixa";
 export const YARD_CASH_PERMISSIONS = ["charging:settle", "screen:impound_settlement", "screen:patios.cash"] as const;
 export function canAccessYardCash(permissions: readonly string[]): boolean {
   return YARD_CASH_PERMISSIONS.every((permission) => permissions.includes(permission));
+}
+
+/** B-LEG-M05-10 (F1) — Repasse: a leitura dos repasses e a chave da tela. */
+export function canAccessPayouts(permissions: readonly string[]): boolean {
+  return ["payouts:read", "screen:finance.payouts"].every((permission) => permissions.includes(permission));
 }
 
 /** Órgãos e unidades: a chave da tela e ao menos uma das duas leituras. Cada visão some sem a leitura dela. */
@@ -579,6 +624,14 @@ export function canAccessExitQueue(
   return temFila && (!perfilLegado || temTela);
 }
 
+export function canAccessTariffs(menu: {
+  readonly items: readonly { readonly path: string; readonly status?: string }[];
+  readonly governedPaths: readonly string[];
+}): boolean {
+  return menu.governedPaths.includes(TARIFAS.path)
+    && menu.items.some((item) => item.path === TARIFAS.path && item.status !== "planned");
+}
+
 export function computeHiddenNavPaths(
   menuItems: readonly { readonly path: string; readonly status?: string }[],
   governedPaths: readonly string[],
@@ -590,6 +643,10 @@ export function computeHiddenNavPaths(
   for (const path of governedPaths) {
     if (!visible.has(path)) hidden.add(path);
   }
+  if (!canAccessTariffs({ items: menuItems, governedPaths })) hidden.add(TARIFAS.path);
+  if (permissions && !permissions.includes("cheques:read")) {
+    hidden.add(CHEQUES.path);
+  }
   if (permissions && !canAccessLeiloes(permissions, backendRoles)) {
     hidden.add(LEILOES.path);
   }
@@ -599,11 +656,21 @@ export function computeHiddenNavPaths(
   if (permissions && !canAccessYardCash(permissions)) {
     hidden.add(YARD_CASH_PATH);
   }
+  if (permissions && !canAccessPayouts(permissions)) {
+    hidden.add(REPASSE.path);
+  }
   if (permissions && !canAccessAuthorityUnits(permissions)) {
     hidden.add(ORGAOS_UNIDADES.path);
   }
   if (permissions && !canAccessGuincheiros(permissions)) {
     hidden.add(GUINCHEIROS.path);
+  }
+  if (permissions && !permissions.includes("fiscal_documents:read")) {
+    hidden.add(DOCUMENTOS_FISCAIS.path);
+  }
+  if (permissions && !canAccessMoneyReports(permissions)) {
+    hidden.add(CONTAS_RELATORIO.path);
+    hidden.add(PRESTACAO_MENSAL.path);
   }
   if (permissions && !canAccessFiscalConfiguration(permissions)) {
     hidden.add(CONFIGURACAO_FISCAL.path);

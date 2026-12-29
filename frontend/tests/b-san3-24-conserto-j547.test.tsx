@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { withTokenColors } from "./helpers/cores-dos-tokens";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -325,7 +326,7 @@ test("C3-10 na B do Fechamento, as colunas dos gráficos e as exceções são bo
 
 // ── C3-11 — medida e token dos blocos e das abas, pela biblioteca ──
 test("C3-11 blocos e abas são os da biblioteca (bloco de 36 px com borda; abas de 30 px; foco de 2 px #2563EB)", () => {
-  const css = readFileSync(path.join(FRONT, "src/styles/app.css"), "utf8");
+  const css = withTokenColors(readFileSync(path.join(FRONT, "src/styles/app.css"), "utf8"));
   assert.match(css, /\.financeiro-bc__block \{[^}]*min-height: 36px;[^}]*border: 1px solid #e2e8f0;/);
   assert.match(css, /\.financeiro-bc__toolbar \.pat-os-tab \{[^}]*min-height: 30px;/);
   assert.match(css, /\.financeiro-b__account:focus-visible \{ outline: 2px solid #2563eb;/);

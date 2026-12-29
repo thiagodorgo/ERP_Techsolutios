@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -76,6 +77,7 @@ test("T-04b-01/02/03/04/05: diárias congeladas e ajuste no mês da referência"
         await tx.priceTable.deleteMany({ where: { tenant_id: tenantId } });
         await tx.serviceCatalog.deleteMany({ where: { tenant_id: tenantId } });
       });
+      await db.branch.deleteMany({ where: { tenant_id: tenantId } });
       await db.tenant.deleteMany({ where: { id: tenantId } });
     } finally {
       await db.$disconnect();
@@ -100,8 +102,8 @@ test("T-04b-07-db: o alcance efetivo do administrador antigo chega à lista e à
       // Restrito: MESMO papel, mas com alcance gravado (pátio B) ⇒ segue restrito.
       await tx.user.create({ data: { id: restritoId, tenant_id: tenantId, name: "Restrito", email: `restrito-${restritoId}@example.invalid` } });
       await tx.userRoleAssignment.create({ data: { tenant_id: tenantId, user_id: restritoId, role_id: role.id } });
-      const yardA = await tx.yard.create({ data: { tenant_id: tenantId, name: "Pátio A", address: "Rua Um" } });
-      const yardB = await tx.yard.create({ data: { tenant_id: tenantId, name: "Pátio B", address: "Rua Dois" } });
+      const yardA = await tx.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(tx, tenantId), name: "Pátio A", address: "Rua Um" } });
+      const yardB = await tx.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(tx, tenantId), name: "Pátio B", address: "Rua Dois" } });
       await tx.userAccessScope.create({ data: { tenant_id: tenantId, user_id: restritoId, scope_type: "YARD", yard_id: yardB.id, created_by: restritoId, updated_by: restritoId } });
       const profile = await tx.jurisdictionProfile.create({ data: {
         tenant_id: tenantId, name: "Perfil", scope: "PUBLIC_AGREEMENT", release_requirements: [],
@@ -161,6 +163,7 @@ test("T-04b-07-db: o alcance efetivo do administrador antigo chega à lista e à
         await tx.yard.deleteMany({ where: { tenant_id: tenantId } });
         await tx.user.deleteMany({ where: { tenant_id: tenantId } });
       });
+      await db.branch.deleteMany({ where: { tenant_id: tenantId } });
       await db.tenant.deleteMany({ where: { id: tenantId } });
     } finally {
       await db.$disconnect();
@@ -178,8 +181,8 @@ test("T-04b-06/07/08-db: serviços por UUID, alcance e CSV preservam as alocaç�
     await db.tenant.create({ data: { id: tenantId, name: "Serviços", slug: `services-${tenantId}` } });
     const ids = await withTenantRls(db, tenantId, async (tx) => {
       await tx.user.create({ data: { id: actorId, tenant_id: tenantId, name: "Operador", email: `operator-${actorId}@example.invalid` } });
-      const yard = await tx.yard.create({ data: { tenant_id: tenantId, name: "Pátio", address: "Rua Um" } });
-      const otherYard = await tx.yard.create({ data: { tenant_id: tenantId, name: "Outro pátio", address: "Rua Dois" } });
+      const yard = await tx.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(tx, tenantId), name: "Pátio", address: "Rua Um" } });
+      const otherYard = await tx.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(tx, tenantId), name: "Outro pátio", address: "Rua Dois" } });
       const profile = await tx.jurisdictionProfile.create({ data: { tenant_id: tenantId, name: "Perfil", scope: "PUBLIC_AGREEMENT", release_requirements: [] } });
       await tx.serviceCatalog.createMany({ data: [
         { id: selectedId, tenant_id: tenantId, name: "Serviço A", description: "Serviço igual" },

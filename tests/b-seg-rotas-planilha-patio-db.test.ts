@@ -132,11 +132,12 @@ if (!connectionString) {
     seed.tenantB = tenantB.id;
     const [{ id: branchF }] = (await admin.$queryRawUnsafe(`INSERT INTO branches (tenant_id, name, code) VALUES ($1::uuid, $2, $3) RETURNING id`, tenantA.id, `Filial F ${tag}`, `F${tag.slice(0, 4)}`)) as Array<{ id: string }>;
     seed.branchF = branchF!;
-    const yard = (tenantId: string, name: string, branchId: string | null) =>
-      admin.yard.create({ data: { tenant_id: tenantId, name, address: "Rua Sintética, 1", timezone: "America/Sao_Paulo", active: true, ...(branchId ? { branch_id: branchId } : {}) } });
+    const otherBranch = await admin.branch.create({ data: { tenant_id: tenantB.id, name: `Filial Z ${tag}`, code: `Z${tag.slice(0, 4)}` } });
+    const yard = (tenantId: string, name: string, branchId: string) =>
+      admin.yard.create({ data: { tenant_id: tenantId, name, address: "Rua Sintética, 1", timezone: "America/Sao_Paulo", active: true, branch_id: branchId } });
     seed.yardA = (await yard(tenantA.id, "Pátio A", branchF!)).id;
     seed.yardB = (await yard(tenantA.id, "Pátio B", branchF!)).id;
-    seed.yardZ = (await yard(tenantB.id, "Pátio Z", null)).id;
+    seed.yardZ = (await yard(tenantB.id, "Pátio Z", otherBranch.id)).id;
 
     const user = (tenantId: string, name: string) =>
       admin.user.create({ data: { tenant_id: tenantId, name, email: `${name.toLowerCase().replace(/\s+/g, "-")}-${tag}@planilha.test`, status: "active" } });

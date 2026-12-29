@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -36,6 +37,7 @@ if (!databaseUrl) {
             await tx.user.deleteMany({ where: { tenant_id: tenantId } });
             await tx.yard.deleteMany({ where: { tenant_id: tenantId } });
             await tx.auditLog.deleteMany({ where: { tenant_id: tenantId } });
+            await tx.branch.deleteMany({ where: { tenant_id: tenantId } });
             await tx.tenant.delete({ where: { id: tenantId } });
           });
         }
@@ -71,9 +73,9 @@ if (!databaseUrl) {
     }
     const tenantId = await organization({ immutableTrail: true });
     const otherTenantId = await organization();
-    const firstYard = await prisma.yard.create({ data: { tenant_id: tenantId, name: "Pátio Um", address: "Rua Um", city_ibge_code: "3550308" } });
-    const secondYard = await prisma.yard.create({ data: { tenant_id: tenantId, name: "Pátio Dois", address: "Rua Dois", city_ibge_code: "3550308" } });
-    const foreignYard = await prisma.yard.create({ data: { tenant_id: otherTenantId, name: "Pátio Três", address: "Rua Três", city_ibge_code: "3550308" } });
+    const firstYard = await prisma.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(prisma, tenantId), name: "Pátio Um", address: "Rua Um", city_ibge_code: "3550308" } });
+    const secondYard = await prisma.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(prisma, tenantId), name: "Pátio Dois", address: "Rua Dois", city_ibge_code: "3550308" } });
+    const foreignYard = await prisma.yard.create({ data: { tenant_id: otherTenantId, branch_id: await insertFilialSql(prisma, otherTenantId), name: "Pátio Três", address: "Rua Três", city_ibge_code: "3550308" } });
     const profile = await prisma.jurisdictionProfile.create({ data: { tenant_id: tenantId, name: "Perfil", scope: "PUBLIC_AGREEMENT" } });
     const at = new Date();
     const [custodyProcess] = await prisma.$queryRaw<Array<{ id: string }>>`
@@ -207,7 +209,7 @@ if (!databaseUrl) {
         seriesTest.mock.timers.enable({ apis: ["Date"], now: asOf });
         const seriesTenant = await organization({ immutableTrail: true });
         const tenant = { tenant_id: seriesTenant };
-        const yard = await prisma.yard.create({ data: { ...tenant, name: "Pátio das séries", address: "Rua Um", city_ibge_code: "3550308" } });
+        const yard = await prisma.yard.create({ data: { ...tenant, branch_id: await insertFilialSql(prisma, seriesTenant), name: "Pátio das séries", address: "Rua Um", city_ibge_code: "3550308" } });
         const seriesAuditor = await role(seriesTenant, "auditor", "fiscal_documents:read", "impound:read");
         const { user, token } = await scopedUser(seriesAuditor, yard);
         const audit = { created_by: user.id, updated_by: user.id };

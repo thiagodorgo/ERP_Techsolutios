@@ -233,7 +233,9 @@ test("D1 — a lista do técnico traz destino, veículo atendido, prazo e coleta
     const { porId } = await ctx.listaDoTecnico();
     const item = porId.get(completa);
     assert.ok(item);
-    assert.deepEqual(Object.keys(item).sort(), [...CHAVES_DE_HOJE, ...CHAVES_NOVAS].sort(), "o item não tem exatamente as chaves de hoje + as 4 novas");
+    assert.deepEqual(Object.keys(item).sort(), [...CHAVES_DE_HOJE, ...CHAVES_NOVAS, "billingStatus"].sort(),
+      "o item tem as chaves da lista do técnico e a situação de faturamento autorizada");
+    assert.equal(item.billingStatus, "not_invoiced");
     assert.equal(item.destinationAddress, OS_COMPLETA.destinationAddress);
     assert.equal(item.destinationLatitude, OS_COMPLETA.destinationLatitude);
     assert.equal(item.destinationLongitude, OS_COMPLETA.destinationLongitude);

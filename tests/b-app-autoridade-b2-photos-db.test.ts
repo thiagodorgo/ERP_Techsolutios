@@ -148,9 +148,41 @@ if (!databaseUrl) {
     return false;
   }
 
+  test("T-B2-02 · flag desligada recusa a foto e o pedido continua disponível", async () => {
+    const m = await getWorld();
+    const credential = await novaCredencial(m, m.unidade);
+    const token = await session(m, credential);
+    await withApp(m, async (app) => {
+      const request = { client_action_id: randomUUID() };
+      const ref = await removal(app, token, request);
+      const id = await rowId(m, ref);
+      const action = randomUUID();
+
+      error(await upload(app, token, ref, action), 403, "FORBIDDEN");
+      assert.deepEqual(await rows(m, id), []);
+      assert.deepEqual(await objects(m, id), []);
+      assert.equal(await removal(app, token, request), ref);
+
+      await m.h.admin.authorityCredential.update({
+        where: { id: credential }, data: { can_upload_photos: true },
+      });
+      const photoRef = stored(await upload(app, token, ref, action));
+      const savedObjects = await objects(m, id);
+      assert.equal(savedObjects.length, 1);
+
+      await m.h.admin.authorityCredential.update({
+        where: { id: credential }, data: { can_upload_photos: false },
+      });
+      error(await upload(app, token, ref, action), 403, "FORBIDDEN");
+      error(await upload(app, token, ref, randomUUID()), 403, "FORBIDDEN");
+      assert.deepEqual((await rows(m, id)).map(({ id }) => id), [photoRef]);
+      assert.deepEqual(await objects(m, id), savedObjects);
+    });
+  });
+
   test("T-B2-02 / T-07: JPEG em A sobrevive à união A→B, com a mesma referência e um único objeto", async () => {
     const m = await getWorld();
-    const token = await session(m, await novaCredencial(m, m.unidade));
+    const token = await session(m, await novaCredencial(m, m.unidade, undefined, true));
     const a = { client_action_id: randomUUID() };
     const b = { client_action_id: randomUUID(), plate: novaPlaca() };
     const action = randomUUID();
@@ -185,7 +217,7 @@ if (!databaseUrl) {
 
   test("T-B2-05 legado: recibo e upload permanecem em A após A→B→C, com B anterior a A", async () => {
     const m = await getWorld();
-    const token = await session(m, await novaCredencial(m, m.unidade));
+    const token = await session(m, await novaCredencial(m, m.unidade, undefined, true));
     const a = { client_action_id: randomUUID(), location: "Rua de A" };
     const h2 = { ...a, location: "Complemento anterior à b2" };
     const action = randomUUID();
@@ -222,9 +254,9 @@ if (!databaseUrl) {
 
   test("T-B2-02: sessão e posse, inclusive outra credencial da unidade, são conferidas antes do multipart", async () => {
     const m = await getWorld();
-    const author = await novaCredencial(m, m.unidade);
+    const author = await novaCredencial(m, m.unidade, undefined, true);
     const token = await session(m, author);
-    const another = await session(m, await novaCredencial(m, m.unidade));
+    const another = await session(m, await novaCredencial(m, m.unidade, undefined, true));
     await withApp(m, async (app) => {
       const ref = await removal(app, token, { client_action_id: randomUUID() });
       const id = await rowId(m, ref);
@@ -249,7 +281,7 @@ if (!databaseUrl) {
 
   test("T-B2-02 / M-B2-02 / M-14: dois envios disputam a última vaga, sob a trava da linha autora", async () => {
     const m = await getWorld();
-    const token = await session(m, await novaCredencial(m, m.unidade));
+    const token = await session(m, await novaCredencial(m, m.unidade, undefined, true));
     await withApp(m, async (app) => {
       const ref = await removal(app, token, { client_action_id: randomUUID() });
       const id = await rowId(m, ref);
@@ -289,7 +321,7 @@ if (!databaseUrl) {
 
   test("T-B2-02: suspensão enquanto o upload aguarda a linha autora recusa a gravação", async () => {
     const m = await getWorld();
-    const author = await novaCredencial(m, m.unidade);
+    const author = await novaCredencial(m, m.unidade, undefined, true);
     const token = await session(m, author);
     await withApp(m, async (app) => {
       const ref = await removal(app, token, { client_action_id: randomUUID() });
@@ -318,7 +350,7 @@ if (!databaseUrl) {
 
   test("T-B2-02: falha no INSERT ou COMMIT compensa o objeto, e o mesmo UUID pode ser retomado", async () => {
     const m = await getWorld();
-    const token = await session(m, await novaCredencial(m, m.unidade));
+    const token = await session(m, await novaCredencial(m, m.unidade, undefined, true));
     await withApp(m, async (app) => {
       const ref = await removal(app, token, { client_action_id: randomUUID() });
       const id = await rowId(m, ref);

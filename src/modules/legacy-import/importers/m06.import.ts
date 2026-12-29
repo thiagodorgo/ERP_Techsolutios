@@ -20,6 +20,7 @@ export type M06ArchiveTarget = {
   archive(record: LegacyHistoricalRecordInput): Promise<boolean>;
   hold(issue: LegacyImportIssueDraft): Promise<void>;
   hasMap(sourceTable: string, sourceKey: string): Promise<boolean>;
+  readonly branchesOutsideTenant?: ReadonlySet<string>;
   hasRecord?(sourceTable: string, sourceKey: string): Promise<boolean>;
   projectEvent?(draft: { sourceKey: string; name: string; auctionOn: Date; branchId: string; status: "DRAFT" }): Promise<void>;
 };
@@ -53,7 +54,25 @@ function reconciliationSlices(
   });
 }
 
+function sourceCompany(table: LegacyM06Table, row: LegacySourceRow): string {
+  const column = table === "leilao_nome" ? "le_empresa" : table === "leilao_classificacao" ? "lc_empresa" : null;
+  return column ? String(row[column] ?? "").trim() : "";
+}
+
 export async function archiveLegacyM06(input: M06ArchiveInput, target: M06ArchiveTarget): Promise<M06ArchiveCounters> {
+  const unmatchedOutsideCompanies = new Set(Object.entries(input.sourceOrganizationMap ?? {})
+    .filter(([, branchId]) => target.branchesOutsideTenant?.has(branchId))
+    .map(([company]) => company));
+  if (unmatchedOutsideCompanies.size) {
+    // Só um código associado a uma linha pode ser tratado na espera dessa linha.
+    for (const table of ["leilao_nome", "leilao_classificacao"] as const) {
+      for (const row of input.rows[table] ?? []) {
+        const company = sourceCompany(table, row);
+        if (company) unmatchedOutsideCompanies.delete(company);
+      }
+    }
+    if (unmatchedOutsideCompanies.size > 0) throw new Error("legacy_import_branch_outside_tenant");
+  }
   const columns = compileLegacyM06ColumnPlan(input.inventory);
   const itemsByVehicle = new Map<string, { vei_id: string; vei_travado: string | number | boolean | null }[]>();
   const itemKeys = new Set<string>();
@@ -91,9 +110,15 @@ export async function archiveLegacyM06(input: M06ArchiveInput, target: M06Archiv
       const issue = (issueCode: LegacyImportIssueCode, reason: string) => issues.push({
         sourceTable: table, sourceKeyRef: legacyIssueKeyRef(input.sourceSystem, table, sourceKey), issueCode, severity: "review", reason,
       });
-      const companyColumn = table === "leilao_nome" ? "le_empresa" : table === "leilao_classificacao" ? "lc_empresa" : null;
-      const company = companyColumn ? String(row[companyColumn] ?? "").trim() : "";
+      const company = sourceCompany(table, row);
       const branchId = company ? input.sourceOrganizationMap?.[company] ?? null : null;
+      if (branchId && target.branchesOutsideTenant?.has(branchId)) {
+        issue("AUC_LEILAO_DE_OUTRA_ORGANIZACAO", "A filial indicada não pertence à organização da carga.");
+        for (const item of issues) await target.hold(item);
+        held += issues.length;
+        counts.espera += 1;
+        continue;
+      }
       if ((table === "leilao_nome" && !branchId) || (table === "leilao_classificacao" && company && !branchId)) {
         issue("AUC_EVENT_SEM_ORGANIZACAO", "Empresa de origem sem correspondência.");
       }

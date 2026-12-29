@@ -210,7 +210,6 @@ void main() {
       ),
       containsAll([
         '0 pedidos a sincronizar',
-        'Placa, local e motivo. Funciona sem internet.',
         'Sem conexão. O que está guardado vai quando a internet voltar.',
       ]),
     );

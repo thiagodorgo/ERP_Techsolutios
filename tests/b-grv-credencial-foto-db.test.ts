@@ -38,8 +38,8 @@ if (!connectionString) {
       (await h.admin.role.create({
         data: { tenant_id: tenantId, key: "tenant_admin", name: "Administrador", scope: "tenant" },
       }));
-    // B-CRED-AUTORIDADE-LINK: o cadastro cria a unidade escrita, e isso pede também authority_units:create.
-    for (const key of ["authority_credentials:manage", "authority_units:create"]) {
+    // A emissão cria a unidade e o seu vínculo de pátio padrão.
+    for (const key of ["authority_credentials:manage", "authority_units:create", "authority_units:update"]) {
       const permission = await h.admin.permission.upsert({ where: { key }, update: {}, create: { key, description: `Permissão ${key}` } });
       await h.admin.rolePermission.upsert({
         where: { role_id_permission_id: { role_id: role.id, permission_id: permission.id } },
@@ -72,7 +72,7 @@ if (!connectionString) {
 
   // A unidade é escrita em texto no cadastro; aqui nasce só o pátio que ela atende.
   async function unidade(h: SessaoRealHarness, tenantId: string, tag: string): Promise<{ readonly name: string; readonly yardId: string }> {
-    const yard = await h.admin.yard.create({ data: { tenant_id: tenantId, name: `Pátio ${tag}`, address: `Endereço ${tag}` } });
+    const yard = await h.admin.yard.create({ data: { tenant_id: tenantId, branch_id: await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(h.admin, tenantId), name: `Pátio ${tag}`, address: `Endereço ${tag}` } });
     return { name: `Unidade ${tag}`, yardId: yard.id };
   }
   type Unidade = Awaited<ReturnType<typeof unidade>>;

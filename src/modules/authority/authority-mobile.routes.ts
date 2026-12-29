@@ -4,6 +4,7 @@ import { env } from "../../config/env.js";
 import { createLogger } from "../../infra/logging/logger.js";
 import { isMultipartAttachmentRequest, parseMultipartAttachmentRequest, type AttachmentUpload } from "../attachments/attachment.storage.js";
 import { AttachmentError } from "../attachments/attachment.types.js";
+import { createDefaultAuthorityAddressService, parsePosition, type AuthorityAddressService } from "./authority-mobile-address.js";
 import type { AuthorityMobileAuthService } from "./authority-mobile-auth.js";
 import { createDefaultAuthorityMyRequestsService, type AuthorityMyRequestsService, type MyRequestDto } from "./authority-mobile-my-requests.js";
 import { AUTHORITY_PHOTO_UUID, findAuthorityRemovalPhotoTarget, storeAuthorityRemovalPhoto } from "./authority-mobile-removal-photo.js";
@@ -77,6 +78,7 @@ export function createAuthorityMobileRouter(
   getService: (() => Promise<AuthorityMobileAuthService>) | undefined,
   resolveRemovalService: () => Promise<AuthorityRemovalService> = createDefaultAuthorityRemovalService,
   resolveMyRequestsService: () => Promise<AuthorityMyRequestsService> = createDefaultAuthorityMyRequestsService,
+  resolveAddressService: () => Promise<AuthorityAddressService> = async () => createDefaultAuthorityAddressService(),
 ): Router {
   const router = Router();
 
@@ -131,6 +133,28 @@ export function createAuthorityMobileRouter(
     if (!service) return;
     const result = await service.logout(readSessionToken(request));
     response.status(200).json({ data: { revoked: result.kind === "revoked" } });
+  });
+
+  // O endereço de onde o celular está. POST para a posição não entrar no endereço da requisição (nem no log).
+  router.post("/location/address", async (request: Request, response: Response) => {
+    const service = await resolveService(response);
+    if (!service) return;
+    const allowed = await service.authorizePosition(readSessionToken(request));
+    if (allowed === "session_invalid") {
+      response.status(401).json(SESSION_INVALID_BODY);
+      return;
+    }
+    if (allowed === "notice_required") {
+      response.status(403).json({ error: { code: "LOCATION_NOTICE_REQUIRED", message: "Aceite o aviso de localização para continuar." } });
+      return;
+    }
+    const position = parsePosition(request.body);
+    if (!position) {
+      response.status(400).json({ error: { code: "BAD_REQUEST", message: "Requisição inválida." } });
+      return;
+    }
+    const result = await (await resolveAddressService()).lookup(allowed.tenantId, position);
+    response.status(200).json({ data: result });
   });
 
   // O app sempre envia a chave da ação; os dados do pedido continuam opcionais para a triagem.

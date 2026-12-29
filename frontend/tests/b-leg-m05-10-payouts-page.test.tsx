@@ -1,0 +1,152 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+import { elements, installMiniDom, propsOf, text, type MiniDomElement } from "./helpers/mini-dom";
+
+// B-LEG-M05-10 (F1) — tela Repasse. As respostas têm a forma de `payout-ledger.types.ts`; as somas NÃO batem com as linhas de
+// propósito: se a tela somasse, apareceria outro número.
+const dom = installMiniDom();
+const React = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { MemoryRouter } = await import("react-router-dom");
+const { PayoutsContent } = await import("../src/modules/finance/payouts/pages/PayoutsPage");
+const { adaptPayoutDetail, adaptPayoutList, adaptPayoutSummary } = await import("../src/modules/finance/payouts/payouts.adapter");
+const { buildPayoutsPath, filtersFromSearch, searchFromFilters } = await import("../src/modules/finance/payouts/payouts.service");
+const { MVP_NAV_PATHS, buildSidebarNav, canAccessPayouts, computeHiddenNavPaths } = await import("../src/layouts/appSidebarNav");
+type Props = import("../src/modules/finance/payouts/pages/PayoutsPage").PayoutsContentProps;
+
+const act = React.act;
+const YARD = "11111111-1111-4111-8111-111111111111";
+const share = {
+  id: "s1", payoutId: "c1", kind: "share", vehiclePlate: "TST1A11", removalDocumentNumber: "2026-104", yardId: YARD, yardName: "Pátio Norte", timezone: "America/Sao_Paulo",
+  recipientName: "Recebedor Um", paymentMethod: "pix", paidAt: "2026-07-01T01:00:00.000Z", paidAmount: "110.00", gatewayFee: "1.99", taxes: "7.00", platformMargin: "10.00",
+  percentage: "12.500000", amount: "46.51", status: "TO_PAY", holdReason: null,
+};
+const hold = { ...share, id: "h1", payoutId: "c2", kind: "hold", vehiclePlate: "TST2B22", recipientName: null, percentage: null, amount: "93.07", status: "RETAINED", holdReason: "NO_RULE" };
+const RAW_LIST = { items: [share, hold], page: 1, pageSize: 25, total: 60 };
+const RAW_SUMMARY = {
+  toPay: { amount: "8765.43", count: 12 }, settled: { amount: "0.00", count: 0 }, retained: { amount: "4321.09", count: 7 }, monthFees: { amount: "55.55", count: 3 }, monthTaxes: { amount: "77.77", count: 4 },
+  retainedByReason: [{ reason: "NO_RULE", amount: "4000.09", count: 5 }, { reason: "PENDING_ACCOUNT", amount: "321.00", count: 2 }],
+  months: [{ month: "2026-06", yards: "10.00", retained: "20.00", organization: "30.00", platformMargin: "0.00", charges: "7.00", gross: "67.00" }],
+  yards: [{ id: YARD, name: "Pátio Norte" }],
+};
+const RAW_DETAIL = {
+  id: "c2", calculation: { gross: "110.00", platformMargin: "10.00", serviceDue: "100.00", gatewayFee: "1.99", invoiceTax: "5.01", municipalTax: "2.02", distributableBase: "90.98", organizationNet: "44.47" },
+  parts: [{ id: "h1", kind: "hold", recipientName: null, percentage: null, ruleVersion: null, amount: "93.07", originalAmount: "95.00", status: "RETAINED", holdReason: "NO_RULE" }],
+};
+const FULL = ["payouts:read", "screen:finance.payouts", "yard:read", "payouts:manage_rules", "screen:patios.yardPayoutRules"];
+
+async function mount(change: Partial<Props> = {}) {
+  const calls: unknown[][] = [];
+  const spy = (name: string) => (...args: unknown[]) => { calls.push([name, ...args]); };
+  const props: Props = {
+    status: "ready", list: adaptPayoutList(RAW_LIST), summary: adaptPayoutSummary(RAW_SUMMARY), stale: false, updatedAt: "2026-07-20T12:00:00.000Z", permissions: FULL, filters: { page: 1 }, filtersOpen: false,
+    expandedId: null, detail: null, onFilters: spy("filters"), onPage: spy("page"), onToggleFilters: spy("toggle"), onExpand: spy("expand"), onRetry: spy("retry"), onRetryDetail: spy("retryDetail"), ...change,
+  };
+  const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+  const root = createRoot(container as unknown as Element);
+  await act(async () => { root.render(React.createElement(MemoryRouter, null, React.createElement(PayoutsContent, props))); });
+  const shown = () => text(container).replace(/\u00a0/g, " ");
+  const buttons = () => elements(container, (el) => el.localName === "button");
+  const button = (label: RegExp) => buttons().find((item) => label.test(`${propsOf(item)["aria-label"] ?? ""} ${text(item)}`)) as MiniDomElement;
+  const click = async (item: MiniDomElement) => { await act(async () => { (propsOf(item).onClick as (event: unknown) => void)({ preventDefault() {}, stopPropagation() {}, target: item, currentTarget: item }); }); };
+  return { container, calls, shown, button, click, close: async () => { await act(async () => root.unmount()); dom.doc.body.removeChild(container); } };
+}
+
+test("T-F1-02: os cinco indicadores mostram a soma do servidor e filtram a lista", async () => {
+  const h = await mount();
+  for (const value of ["R$ 8.765,43", "R$ 0,00", "R$ 4.321,09", "R$ 55,55", "R$ 77,77"]) assert.ok(h.shown().includes(value), value);
+  assert.ok(!h.shown().includes("139,58"), "a tela não soma as linhas");
+  for (const [label, view] of [[/^A repassar:/, "to_pay"], [/^Repassado:/, "settled"], [/^Retido:/, "retained"], [/^Tarifas do mês:/, "month_fees"], [/^Impostos do mês:/, "month_taxes"]] as const) {
+    assert.equal(propsOf(h.button(label))["aria-pressed"], false);
+    await h.click(h.button(label));
+    assert.deepEqual(h.calls.at(-1), ["filters", { view }]);
+  }
+  await h.close();
+  const on = await mount({ filters: { page: 1, view: "retained" } });
+  assert.equal(propsOf(on.button(/^Retido:/))["aria-pressed"], true);
+  assert.match(on.shown(), /Filtro: Retido/);
+  await on.click(on.button(/^Retido:/));
+  assert.deepEqual(on.calls.at(-1), ["filters", { view: undefined }], "o segundo clique tira o filtro");
+  await on.close();
+});
+
+test("T-F1-03: o retido aparece na lista e em destaque, com o motivo e o próximo passo", async () => {
+  const h = await mount();
+  assert.match(h.shown(), /TST2B22/);
+  assert.match(h.shown(), /R\$ 93,07/);
+  assert.match(h.shown(), /R\$ 4\.000,09 retidos · Pátio sem regra de repasse\. Defina o percentual do pátio\./);
+  assert.match(h.shown(), /R\$ 321,00 retidos · Conta do recebedor sem confirmação/);
+  await h.click(h.button(/Ver os retidos/));
+  assert.deepEqual(h.calls.at(-1), ["filters", { view: "retained" }]);
+  await h.close();
+});
+
+test("T-F1-04: a linha traz todos os campos, sem botão, e abre o detalhe com a memória do servidor", async () => {
+  const h = await mount({ expandedId: "h1", detail: { status: "ready", detail: adaptPayoutDetail(RAW_DETAIL) } });
+  for (const value of ["30/06/2026", "TST1A11", "2026-104", "Pátio Norte", "Recebedor Um", "Pix", "R$ 110,00", "R$ 1,99", "R$ 7,00", "12,5%", "R$ 46,51", "A repassar"]) assert.ok(h.shown().includes(value), value);
+  for (const value of ["R$ 100,00", "R$ 5,01", "R$ 2,02", "R$ 90,98", "R$ 44,47", "R$ 95,00"]) assert.ok(h.shown().includes(value), `memória: ${value}`);
+  assert.match(h.shown(), /R\$ 93,07 retidos\./);
+  const links = elements(h.container, (el) => el.localName === "a").map((item) => [text(item), propsOf(item).href]);
+  assert.deepEqual(links, [["Definir percentual do pátio", `/patios/patios/${YARD}`]]);
+  const row = elements(h.container, (el) => el.localName === "tr").find((item) => text(item).includes("TST1A11")) as MiniDomElement;
+  assert.equal(elements(row, (el) => el.localName === "button").length, 0);
+  await h.click(row);
+  assert.deepEqual(h.calls.at(-1), ["expand", "s1"]);
+  await h.close();
+  const reader = await mount({ permissions: ["payouts:read", "screen:finance.payouts"], expandedId: "h1", detail: { status: "error" } });
+  assert.equal(elements(reader.container, (el) => el.localName === "a").length, 0, "quem não abre pátio não recebe o atalho");
+  await reader.click(reader.button(/Tentar novamente/));
+  assert.equal(reader.calls.at(-1)?.[0], "retryDetail");
+  await reader.close();
+});
+
+test("T-F1-05: gráfico por mês filtra, e a página seguinte vem do servidor", async () => {
+  const h = await mount();
+  await h.click(h.button(/junho de 2026: R\$\s67,00 cobrados/));
+  assert.deepEqual(h.calls.at(-1), ["filters", { month: "2026-06" }]);
+  assert.match(h.shown(), /1–2 de 60/);
+  await h.close();
+});
+
+test("T-F1-06: estados — carregando, vazio, erro, sem acesso e desatualizado", async () => {
+  const cases: readonly [Partial<Props>, RegExp][] = [
+    [{ status: "empty", list: { items: [], page: 1, pageSize: 25, total: 0 } }, /Nenhum repasse ainda/],
+    [{ status: "empty", list: { items: [], page: 1, pageSize: 25, total: 0 }, filters: { page: 1, view: "settled" } }, /Nenhum repasse com estes filtros/],
+    [{ status: "error", list: null, summary: null }, /Não foi possível carregar os repasses/],
+    [{ status: "forbidden", list: null, summary: null }, /Acesso não permitido/],
+    [{ stale: true }, /Dados desatualizados/],
+  ];
+  for (const [change, expected] of cases) { const h = await mount(change); assert.match(h.shown(), expected); await h.close(); }
+  const loading = await mount({ status: "loading", list: null, summary: null });
+  assert.ok(!loading.shown().includes("R$"), "sem resposta, traço; nunca zero");
+  await loading.close();
+});
+
+test("T-F1-07: resposta fora do contrato é erro, nunca zero nem linha a menos", () => {
+  assert.throws(() => adaptPayoutList({ ...RAW_LIST, items: [share, { ...hold, amount: null }] }));
+  assert.throws(() => adaptPayoutList({ ...RAW_LIST, items: [share, { ...hold, status: "OUTRA" }] }));
+  assert.throws(() => adaptPayoutSummary({ ...RAW_SUMMARY, retained: { count: 7 } }));
+  assert.throws(() => adaptPayoutSummary({ ...RAW_SUMMARY, toPay: { amount: 8765.43, count: 12 } }));
+  assert.throws(() => adaptPayoutDetail({ ...RAW_DETAIL, calculation: { ...RAW_DETAIL.calculation, organizationNet: undefined } }));
+});
+
+test("T-F1-08: filtros no endereço e no pedido; menu e rota com as duas chaves; sem termo técnico", async () => {
+  const filters = { view: "retained", yardId: YARD, plate: "TST1A11", month: "2026-07", page: 3 } as const;
+  assert.deepEqual(filtersFromSearch(searchFromFilters(filters)), filters);
+  assert.equal(buildPayoutsPath(filters), `/payouts?view=retained&yardId=${YARD}&plate=TST1A11&month=2026-07&page=3&pageSize=25`);
+  assert.deepEqual(filtersFromSearch(new URLSearchParams("ver=x&patio=1&mes=2026-13&pagina=0")), { view: undefined, yardId: undefined, plate: undefined, month: undefined, page: 1 });
+
+  const path = "/finance/repasses";
+  assert.ok(MVP_NAV_PATHS.has(path));
+  const offered = (permissions: string[]) => buildSidebarNav(["Financeiro"], computeHiddenNavPaths([{ path, status: "implemented" }] as never, [path], permissions)).some((group) => group.items.some((item) => item.path === path));
+  assert.deepEqual([offered(["payouts:read", "screen:finance.payouts"]), offered(["payouts:read"]), offered(["screen:finance.payouts"])], [true, false, false]);
+  assert.equal(canAccessPayouts(["payouts:read"]), false);
+  const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+  assert.match(app, /path="\/finance\/repasses"\s+element=\{\s*<PermissionGuard permissions=\{\["payouts:read"\]\}>\s*<PermissionGuard permissions=\{\["screen:finance\.payouts"\]\}>\s*<PayoutsPage \/>/);
+
+  const h = await mount({ filtersOpen: true, expandedId: "h1", detail: { status: "ready", detail: adaptPayoutDetail(RAW_DETAIL) } });
+  assert.doesNotMatch(h.shown(), /tenant|payout|ledger|hold|[A-Z]+_[A-Z]+|undefined|null|NaN/);
+  await h.close();
+});

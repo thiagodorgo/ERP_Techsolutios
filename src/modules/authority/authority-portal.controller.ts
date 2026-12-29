@@ -1,3 +1,5 @@
+import { createDefaultAuthorityUnitService } from "./authority-unit.service.js";
+
 import { buildNoticeEdictPdf, parseNoticeEdictConferenceMark } from "../impound/impound.notification-edict.service.js";
 import { parseNotificationEdictMonth } from "../impound/impound.notification-edict.validators.js";
 import type { Request } from "express";
@@ -84,6 +86,14 @@ export class AuthorityPortalController {
     private readonly resolveTrackingService: AuthorityRemovalTrackingServiceResolver,
     private readonly resolveRedeemService: AuthorityAccessLinkRedeemServiceResolver,
   ) {}
+
+  async removalYards(request: Request): Promise<ControllerResult> {
+    const [service, units] = await Promise.all([this.resolveService(), createDefaultAuthorityUnitService()]);
+    const result = await service.listRemovalYards(authorization(request), units);
+    return result
+      ? { status: 200, body: { data: result } }
+      : { status: 401, body: SESSION_INVALID_BODY };
+  }
 
   async challenge(request: Request): Promise<ControllerResult> {
     const service = await this.resolveService();
@@ -216,6 +226,9 @@ export class AuthorityPortalController {
       requestId: typeof request.params.id === "string" ? request.params.id : "",
     });
     if (result.kind === "ok") return { status: 200, body: { data: toAuthorityRemovalTrackingDto(result.value) } };
+    if (result.kind === "status_only") {
+      return { status: 200, body: { data: { status: result.status, terminal: result.terminal } } };
+    }
     if (result.kind === "under_review") return { status: 200, body: { data: toAuthorityRemovalUnderReviewDto() } };
     if (result.kind === "session_invalid") return { status: 401, body: SESSION_INVALID_BODY };
     return { status: 404, body: { error: { code: "NOT_FOUND", message: "Recurso não encontrado." } } };
@@ -349,16 +362,80 @@ export class AuthorityPortalQueueController {
   }
 }
 
+// ── B-LEG-M10-02a — chamados do órgão e confirmação de chegada ────────────────────────────────────────────────
+import type { AuthorityRemovalCallsService } from "./authority-removal-calls.service.js";
+import { toAuthorityCallsPageDto } from "./authority-portal.dto.js";
+import { parseCallSituation, type QueuePagination } from "./authority-portal.validators.js";
+import type { AuthorityCallSituation } from "./authority-removal-calls.types.js";
+
+export type AuthorityRemovalCallsServiceResolver = () => Promise<AuthorityRemovalCallsService>;
+
+export class AuthorityRemovalCallsController {
+  constructor(private readonly resolveCallsService: AuthorityRemovalCallsServiceResolver) {}
+
+  async list(request: Request): Promise<ControllerResult> {
+    let query: QueuePagination & { readonly situation?: AuthorityCallSituation };
+    try {
+      query = { ...parseQueuePagination(request.query), situation: parseCallSituation(request.query.situation) };
+    } catch (error) {
+      if (error instanceof AuthorityPortalBadRequestError) return { status: 400, body: BAD_REQUEST_BODY };
+      throw error;
+    }
+    const service = await this.resolveCallsService();
+    const result = await service.listRemovalCalls(this.context(request), query);
+    if (result.kind === "session_invalid") return { status: 401, body: SESSION_INVALID_BODY };
+    if (result.kind === "rate_limited") return { status: 429, body: RATE_LIMITED_BODY };
+    return { status: 200, body: { data: toAuthorityCallsPageDto(result.value, query, result.now) } };
+  }
+
+  async confirmArrival(request: Request): Promise<ControllerResult> {
+    const callId = String(request.params.callId ?? "");
+    const service = await this.resolveCallsService();
+    const result = await service.confirmRemovalArrival(this.context(request), callId);
+    switch (result.kind) {
+      case "confirmed":
+      case "already_confirmed":
+        return {
+          status: 200,
+          body: {
+            data: {
+              callId: callId.toLowerCase(),
+              alreadyConfirmed: result.kind === "already_confirmed",
+              authorityArrival: { confirmed: true, confirmedAt: result.confirmedAt.toISOString(), canConfirm: false },
+            },
+          },
+        };
+      case "call_cancelled":
+        return { status: 409, body: { error: { code: "CONFLICT", reason: "call_cancelled", message: "Este chamado foi encerrado pelo pátio." } } };
+      case "call_not_dispatched":
+        return { status: 409, body: { error: { code: "CONFLICT", reason: "call_not_dispatched", message: "Este chamado ainda não tem guincho designado." } } };
+      case "not_found":
+        return { status: 404, body: { error: { code: "NOT_FOUND", message: "Recurso não encontrado." } } };
+      case "session_invalid":
+        return { status: 401, body: SESSION_INVALID_BODY };
+      case "rate_limited":
+        return { status: 429, body: RATE_LIMITED_BODY };
+    }
+  }
+
+  private context(request: Request) {
+    return { authorization: authorization(request), ip: clientIp(request), userAgent: userAgent(request) };
+  }
+}
+
 // ── B-LEG-M13-05a — controller do EDITAL mensal da autoridade (reports:org:read CONTRATUAL) ─────────────────
 import {
   AuthorityReportService,
   type PortalReportRequestContext,
+  type PortalMonthlyInformationOperation,
 } from "./authority-report.service.js";
 import {
   NOTIFICATION_EDICT_STATUSES,
   type NotificationEdictStatus,
 } from "../reports/notification-edict.types.js";
-import type { ReportExportFile } from "../reports/report.types.js";
+import { ReportError, type ReportExportFile } from "../reports/report.types.js";
+import { parseJobId } from "../reports/report.validators.js";
+import { parseMonthlyAuthorityFilters } from "../reports/monthly-authority.validators.js";
 
 export type AuthorityReportServiceResolver = () => Promise<AuthorityReportService>;
 
@@ -395,6 +472,28 @@ export class AuthorityReportController {
     if (result.kind !== "ok") return this.deny(result.kind);
     if (mark) return buildNoticeEdictPdf(result.value, mark);
     return { status: 200, body: { data: result.value } };
+  }
+
+  async monthlyInformation(request: Request, kind: PortalMonthlyInformationOperation["kind"]): Promise<AuthorityEdictPrintResult> {
+    try {
+      const operation = monthlyInformationOperation(request, kind);
+      const service = await this.resolveReportService();
+      const result = await service.monthlyInformation({
+        authorization: authorization(request), ip: clientIp(request), userAgent: userAgent(request),
+      }, operation);
+      if (result.kind !== "ok") return this.deny(result.kind);
+      if (!("status" in result.value)) return { status: 200, body: { data: result.value } };
+      const { status, file, jobId } = result.value;
+      return file ? { status, file } : { status, body: { data: { status: "queued", export_job_id: jobId } } };
+    } catch (error) {
+      if (error instanceof ReportError && error.statusCode === 404) {
+        return { status: 404, body: { error: { code: "NOT_FOUND", message: "A exportação não foi encontrada." } } };
+      }
+      if (error instanceof AuthorityPortalBadRequestError || (error instanceof ReportError && error.statusCode === 400)) {
+        return { status: 400, body: { error: { code: "BAD_REQUEST", message: "Requisição inválida." } } };
+      }
+      throw error;
+    }
   }
 
   async listEdicts(request: Request): Promise<ControllerResult> {
@@ -454,4 +553,15 @@ export class AuthorityReportController {
       ? { status: 429, body: RATE_LIMITED_BODY }
       : { status: 401, body: SESSION_INVALID_BODY };
   }
+}
+
+function monthlyInformationOperation(request: Request, kind: PortalMonthlyInformationOperation["kind"]): PortalMonthlyInformationOperation {
+  const query = request.query;
+  if (kind === "job") {
+    if (Object.keys(query).length > 0) throw new AuthorityPortalBadRequestError();
+    return { kind, jobId: parseJobId(request.params.exportJobId) };
+  }
+  if (query.branchId !== undefined || query.origin !== undefined) throw new AuthorityPortalBadRequestError();
+  const filters = parseMonthlyAuthorityFilters(query);
+  return kind === "list" ? { kind, filters, page: parseQueuePagination(query) } : { kind, filters };
 }

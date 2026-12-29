@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import {
@@ -47,7 +47,37 @@ export type AuthorityUnitListFilter = {
   readonly parentUnitId?: string;
 };
 
+export type AuthorityUnitYards = {
+  unitId: string;
+  defaultYardId: string | null;
+  items: readonly { id: string; name: string; active: boolean; selected: boolean }[];
+};
+
+export type PortalAuthorityYards = {
+  defaultYardId: string | null;
+  items: readonly { id: string; name: string }[];
+};
+
+export type ReplaceAuthorityUnitYards = {
+  yardIds: string[];
+  defaultYardId?: string;
+};
+
+function validDefaultYard(yardIds: readonly string[], defaultYardId: string | null): string {
+  if (!defaultYardId || !yardIds.includes(defaultYardId)) {
+    throw new AuthorityUnitError(422, "AUTHORITY_UNIT_YARD_REQUIRED", "authority_unit_yard_required", "Selecione um pátio padrão entre os pátios vinculados.");
+  }
+  return defaultYardId;
+}
+
+function invalidYards(): AuthorityUnitError {
+  return new AuthorityUnitError(422, "AUTHORITY_UNIT_YARDS_INVALID", "authority_unit_yards_invalid", "Selecione apenas pátios ativos da organização.");
+}
+
 export interface AuthorityUnitRepository {
+  listPortalYards(tenantId: string, id: string): Promise<PortalAuthorityYards | undefined>;
+  listUnitYards(tenantId: string, id: string): Promise<AuthorityUnitYards | undefined>;
+  replaceUnitYards(tenantId: string, id: string, userId: string, input: ReplaceAuthorityUnitYards): Promise<AuthorityUnitYards | undefined>;
   create(input: CreateAuthorityUnitInput): Promise<AuthorityUnit>;
   findById(tenantId: string, id: string): Promise<AuthorityUnit | undefined>;
   list(tenantId: string, filter?: AuthorityUnitListFilter): Promise<readonly AuthorityUnit[]>;
@@ -90,6 +120,54 @@ function matchesFilter(row: Row, filter: AuthorityUnitListFilter | undefined): b
 
 export class InMemoryAuthorityUnitRepository implements AuthorityUnitRepository {
   private readonly rows: Row[] = [];
+  private readonly selectedYards = new WeakMap<Row, Set<string>>();
+
+  hasActiveYardLink(tenantId: string, unitId: string, yardId: string): boolean {
+    const unit = this.rows.find((row) => row.tenantId === tenantId && row.id === unitId);
+    return !!unit && (this.selectedYards.get(unit)?.has(yardId) ?? false);
+  }
+
+  ensureYardLink(tenantId: string, unitId: string, yardId: string): void {
+    const unit = this.rows.find((row) => row.tenantId === tenantId && row.id === unitId);
+    if (unit) this.selectedYards.get(unit)?.add(yardId);
+  }
+
+  async listPortalYards(tenantId: string, id: string): Promise<PortalAuthorityYards | undefined> {
+    const unit = this.rows.find((row) => row.tenantId === tenantId && row.id === id && row.isActive);
+    if (!unit) return undefined;
+    const yards = await this.listUnitYards(tenantId, id);
+    const items = (yards?.items ?? []).filter((yard) => yard.active && yard.selected).slice(0, 500)
+      .map(({ id: yardId, name }) => ({ id: yardId, name }));
+    return formatPortalYards(items, yards?.defaultYardId ?? null);
+  }
+
+  async listUnitYards(tenantId: string, id: string): Promise<AuthorityUnitYards | undefined> {
+    const unit = this.rows.find((row) => row.tenantId === tenantId && row.id === id);
+    if (!unit) return undefined;
+    const { getMemoryYardRepositoryForTests } = await import("../yard/yard.service.js");
+    const { items } = await getMemoryYardRepositoryForTests().listYards({ tenantId, offset: 0, limit: Number.MAX_SAFE_INTEGER });
+    return {
+      unitId: id,
+      defaultYardId: unit.defaultYardId,
+      items: items.map(({ id: yardId, name, active }) => ({
+        id: yardId, name, active, selected: this.selectedYards.get(unit)?.has(yardId) ?? false,
+      })).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
+    };
+  }
+
+  async replaceUnitYards(tenantId: string, id: string, userId: string, input: ReplaceAuthorityUnitYards): Promise<AuthorityUnitYards | undefined> {
+    const unit = this.rows.find((row) => row.tenantId === tenantId && row.id === id);
+    if (!unit) return undefined;
+    const current = (await this.listUnitYards(tenantId, id))!;
+    const defaultYardId = validDefaultYard(input.yardIds, input.defaultYardId ?? unit.defaultYardId);
+    const active = new Set(current.items.filter((yard) => yard.active).map((yard) => yard.id));
+    if (input.yardIds.some((yardId) => !active.has(yardId))) throw invalidYards();
+    this.selectedYards.set(unit, new Set(input.yardIds));
+    unit.defaultYardId = defaultYardId;
+    unit.updatedBy = userId;
+    unit.updatedAt = new Date();
+    return this.listUnitYards(tenantId, id);
+  }
 
   async create(input: CreateAuthorityUnitInput): Promise<AuthorityUnit> {
     // Espelha a FK composta tenant-first: pai de OUTRO tenant é invisível (≡ inexistente) — fail-closed.
@@ -114,6 +192,7 @@ export class InMemoryAuthorityUnitRepository implements AuthorityUnitRepository 
       updatedAt: now,
     };
     this.rows.push(row);
+    this.selectedYards.set(row, new Set(row.defaultYardId ? [row.defaultYardId] : []));
     return toEntity(row);
   }
 
@@ -134,7 +213,10 @@ export class InMemoryAuthorityUnitRepository implements AuthorityUnitRepository 
     if (patch.kind !== undefined) row.kind = patch.kind;
     if (patch.name !== undefined) row.name = patch.name;
     if (patch.parentUnitId !== undefined) row.parentUnitId = patch.parentUnitId;
-    if (patch.defaultYardId !== undefined) row.defaultYardId = patch.defaultYardId;
+    if (patch.defaultYardId !== undefined) {
+      row.defaultYardId = patch.defaultYardId;
+      if (patch.defaultYardId) this.selectedYards.get(row)?.add(patch.defaultYardId);
+    }
     if (patch.isActive !== undefined) row.isActive = patch.isActive;
     if (patch.updatedBy !== undefined) row.updatedBy = patch.updatedBy;
     row.updatedAt = new Date();
@@ -195,6 +277,31 @@ type PrismaRow = {
   updated_at: Date;
 };
 
+function formatPortalYards(items: PortalAuthorityYards["items"], defaultYardId: string | null): PortalAuthorityYards | undefined {
+  if (items.length === 0) return undefined;
+  return { items, defaultYardId: items.some(({ id }) => id === defaultYardId) ? defaultYardId : null };
+}
+
+export async function ensureDefaultYardLink(tx: Prisma.TransactionClient, tenantId: string, unitId: string, yardId: string, userId: string | null): Promise<void> {
+  const keys = { tenant_id: tenantId, unit_id: unitId, yard_id: yardId };
+  await tx.authorityUnitYard.upsert({
+    where: { tenant_id_unit_id_yard_id: keys },
+    create: { ...keys, created_by: userId, updated_by: userId },
+    update: { is_active: true, updated_by: userId },
+  });
+}
+
+async function readUnitYards(tx: Prisma.TransactionClient, tenantId: string, unitId: string, defaultYardId: string | null): Promise<AuthorityUnitYards> {
+  const rows = await tx.$queryRaw<AuthorityUnitYards["items"]>`
+    SELECT y.id, y.name, y.active, COALESCE(link.is_active, false) AS selected
+    FROM yards y LEFT JOIN authority_unit_yards link
+      ON link.tenant_id = y.tenant_id AND link.yard_id = y.id AND link.unit_id = ${unitId}::uuid
+    WHERE y.tenant_id = ${tenantId}::uuid
+    ORDER BY y.name, y.id
+  `;
+  return { unitId, defaultYardId, items: rows };
+}
+
 function fromPrisma(row: PrismaRow): AuthorityUnit {
   return {
     id: row.id,
@@ -214,6 +321,72 @@ function fromPrisma(row: PrismaRow): AuthorityUnit {
 export class PrismaAuthorityUnitRepository implements AuthorityUnitRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
 
+  listPortalYards(tenantId: string, id: string): Promise<PortalAuthorityYards | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      const rows = await tx.$queryRaw<{ id: string; name: string; default_yard_id: string | null }[]>`
+        SELECT y.id, y.name, u.default_yard_id FROM authority_units u
+        JOIN authority_unit_yards link ON link.tenant_id = u.tenant_id AND link.unit_id = u.id
+        JOIN yards y ON y.tenant_id = link.tenant_id AND y.id = link.yard_id
+        WHERE u.tenant_id = ${tenantId}::uuid AND u.id = ${id}::uuid
+          AND u.is_active AND link.is_active AND y.active
+        ORDER BY y.name, y.id LIMIT 500
+      `;
+      return formatPortalYards(rows.map(({ id: yardId, name }) => ({ id: yardId, name })), rows[0]?.default_yard_id ?? null);
+    });
+  }
+
+  listUnitYards(tenantId: string, id: string): Promise<AuthorityUnitYards | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      const unit = await tx.authorityUnit.findFirst({
+        where: { tenant_id: tenantId, id },
+        select: { default_yard_id: true },
+      });
+      if (!unit) return undefined;
+      return readUnitYards(tx, tenantId, id, unit.default_yard_id);
+    });
+  }
+
+  replaceUnitYards(tenantId: string, id: string, userId: string, input: ReplaceAuthorityUnitYards): Promise<AuthorityUnitYards | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      const [unit] = await tx.$queryRaw<{ default_yard_id: string | null }[]>`
+        SELECT default_yard_id FROM authority_units
+        WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid FOR UPDATE
+      `;
+      if (!unit) return undefined;
+      const defaultYardId = validDefaultYard(input.yardIds, input.defaultYardId ?? unit.default_yard_id);
+      const yards = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM yards WHERE tenant_id = ${tenantId}::uuid
+          AND id = ANY(${input.yardIds}::uuid[]) AND active = true
+        ORDER BY id FOR SHARE
+      `;
+      if (yards.length !== input.yardIds.length) throw invalidYards();
+
+      if (defaultYardId !== unit.default_yard_id) {
+        await this.updateInTx(tx, tenantId, id, { defaultYardId, updatedBy: userId });
+      }
+      const scope = { tenant_id: tenantId, unit_id: id };
+      await tx.authorityUnitYard.updateMany({
+        where: { ...scope, is_active: true, yard_id: { notIn: input.yardIds } },
+        data: { is_active: false, updated_by: userId },
+      });
+      await tx.authorityUnitYard.createMany({
+        data: input.yardIds.map((yardId) => ({ ...scope, yard_id: yardId, created_by: userId, updated_by: userId })),
+        skipDuplicates: true,
+      });
+      await tx.authorityUnitYard.updateMany({
+        where: { ...scope, is_active: false, yard_id: { in: input.yardIds } },
+        data: { is_active: true, updated_by: userId },
+      });
+      await tx.auditLog.create({
+        data: {
+          tenant_id: tenantId, actor_user_id: userId, action: "authority_unit.yards_replaced",
+          entity: "authority_unit", entity_id: id, metadata: { unitId: id, yardIds: input.yardIds },
+        },
+      });
+      return readUnitYards(tx, tenantId, id, defaultYardId);
+    });
+  }
+
   async create(input: CreateAuthorityUnitInput): Promise<AuthorityUnit> {
     return withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
       if (input.defaultYardId !== null) {
@@ -229,7 +402,9 @@ export class PrismaAuthorityUnitRepository implements AuthorityUnitRepository {
         )
         RETURNING *
       `;
-      return fromPrisma(rows[0]!);
+      const unit = fromPrisma(rows[0]!);
+      if (unit.defaultYardId) await ensureDefaultYardLink(tx, input.tenantId, unit.id, unit.defaultYardId, input.createdBy);
+      return unit;
     });
   }
 
@@ -260,53 +435,58 @@ export class PrismaAuthorityUnitRepository implements AuthorityUnitRepository {
   }
 
   async update(tenantId: string, id: string, patch: UpdateAuthorityUnitPatch): Promise<AuthorityUnit | undefined> {
-    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
-      // F3 — trocar ou retirar o pátio padrão não arrasta as OS de antes: elas guardam o padrão que já vigorava. A unidade é
-      // travada primeiro, e o padrão antigo é lido sob a trava.
-      if (patch.defaultYardId !== undefined) {
-        const unit = await tx.$queryRaw<Array<{ default_yard_id: string | null }>>`SELECT default_yard_id::text AS default_yard_id FROM authority_units WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid FOR NO KEY UPDATE`; // OS-PATIO-F3:trava-unidade
-        const previous = unit[0]?.default_yard_id ?? null;
-        if (previous !== null && previous !== patch.defaultYardId?.toLowerCase()) {
-          const actorId = patch.updatedBy ?? null;
-          const frozen = await tx.$queryRaw<Array<{ id: string }>>`UPDATE work_orders SET yard_id = ${previous}::uuid, updated_by = COALESCE(${actorId}::uuid, updated_by), updated_at = now() WHERE tenant_id = ${tenantId}::uuid AND authority_unit_id = ${id}::uuid AND yard_id IS NULL RETURNING id::text AS id`; // OS-PATIO-F3:padrao-antigo
-          if (frozen.length > 0) {
-            await tx.workOrderEvent.createMany({
-              data: frozen.map((workOrder) => ({
-                tenant_id: tenantId,
-                work_order_id: workOrder.id,
-                event_type: "work_order_yard_changed",
-                actor_user_id: actorId,
-                message: "Pátio responsável informado pela troca do pátio padrão da unidade.",
-                metadata: { fromYardId: null, toYardId: previous, source: "authority_unit_default_yard" },
-              })),
-            });
-          }
+    return withTenantRls(this.prismaClient, tenantId, (tx) => this.updateInTx(tx, tenantId, id, patch));
+  }
+
+  private async updateInTx(tx: Prisma.TransactionClient, tenantId: string, id: string, patch: UpdateAuthorityUnitPatch): Promise<AuthorityUnit | undefined> {
+    // F3 — trocar ou retirar o pátio padrão não arrasta as OS de antes: elas guardam o padrão que já vigorava. A unidade é
+    // travada primeiro, e o padrão antigo é lido sob a trava.
+    if (patch.defaultYardId !== undefined) {
+      const unit = await tx.$queryRaw<Array<{ default_yard_id: string | null }>>`SELECT default_yard_id::text AS default_yard_id FROM authority_units WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid FOR NO KEY UPDATE`; // OS-PATIO-F3:trava-unidade
+      const previous = unit[0]?.default_yard_id ?? null;
+      if (previous !== null && previous !== patch.defaultYardId?.toLowerCase()) {
+        const actorId = patch.updatedBy ?? null;
+        const frozen = await tx.$queryRaw<Array<{ id: string }>>`UPDATE work_orders SET yard_id = ${previous}::uuid, updated_by = COALESCE(${actorId}::uuid, updated_by), updated_at = now() WHERE tenant_id = ${tenantId}::uuid AND authority_unit_id = ${id}::uuid AND yard_id IS NULL RETURNING id::text AS id`; // OS-PATIO-F3:padrao-antigo
+        if (frozen.length > 0) {
+          await tx.workOrderEvent.createMany({
+            data: frozen.map((workOrder) => ({
+              tenant_id: tenantId,
+              work_order_id: workOrder.id,
+              event_type: "work_order_yard_changed",
+              actor_user_id: actorId,
+              message: "Pátio responsável informado pela troca do pátio padrão da unidade.",
+              metadata: { fromYardId: null, toYardId: previous, source: "authority_unit_default_yard" },
+            })),
+          });
         }
       }
-      // O pátio escolhido tem de estar ativo, e fica preso até o fim: quem o desativa ao mesmo tempo espera e já vê esta unidade.
-      if (patch.defaultYardId) {
-        const yard = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM yards WHERE tenant_id = ${tenantId}::uuid AND id = ${patch.defaultYardId}::uuid AND active = true FOR SHARE`; // CHAMADO-PATIO:ativo
-        if (yard.length === 0) throw yardNotAvailable();
-      }
-      // COALESCE por coluna: campo ausente no patch preserva o valor atual (semântica PATCH).
-      const rows = await tx.$queryRaw<PrismaRow[]>`
-        UPDATE authority_units SET
-          kind = COALESCE(${patch.kind ?? null}::text, kind),
-          name = COALESCE(${patch.name ?? null}::text, name),
-          parent_unit_id = CASE
-            WHEN ${patch.parentUnitId === undefined}::boolean THEN parent_unit_id
-            ELSE ${patch.parentUnitId ?? null}::uuid END,
-          default_yard_id = CASE
-            WHEN ${patch.defaultYardId === undefined}::boolean THEN default_yard_id
-            ELSE ${patch.defaultYardId ?? null}::uuid END,
-          is_active = COALESCE(${patch.isActive ?? null}::boolean, is_active),
-          updated_by = COALESCE(${patch.updatedBy ?? null}::uuid, updated_by),
-          updated_at = now()
-        WHERE id = ${id}::uuid AND tenant_id = ${tenantId}::uuid
-        RETURNING *
-      `;
-      return rows[0] ? fromPrisma(rows[0]) : undefined;
-    });
+    }
+    // O pátio escolhido tem de estar ativo, e fica preso até o fim: quem o desativa ao mesmo tempo espera e já vê esta unidade.
+    if (patch.defaultYardId) {
+      const yard = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM yards WHERE tenant_id = ${tenantId}::uuid AND id = ${patch.defaultYardId}::uuid AND active = true FOR SHARE`; // CHAMADO-PATIO:ativo
+      if (yard.length === 0) throw yardNotAvailable();
+    }
+    // COALESCE por coluna: campo ausente no patch preserva o valor atual (semântica PATCH).
+    const rows = await tx.$queryRaw<PrismaRow[]>`
+      UPDATE authority_units SET
+        kind = COALESCE(${patch.kind ?? null}::text, kind),
+        name = COALESCE(${patch.name ?? null}::text, name),
+        parent_unit_id = CASE
+          WHEN ${patch.parentUnitId === undefined}::boolean THEN parent_unit_id
+          ELSE ${patch.parentUnitId ?? null}::uuid END,
+        default_yard_id = CASE
+          WHEN ${patch.defaultYardId === undefined}::boolean THEN default_yard_id
+          ELSE ${patch.defaultYardId ?? null}::uuid END,
+        is_active = COALESCE(${patch.isActive ?? null}::boolean, is_active),
+        updated_by = COALESCE(${patch.updatedBy ?? null}::uuid, updated_by),
+        updated_at = now()
+      WHERE id = ${id}::uuid AND tenant_id = ${tenantId}::uuid
+      RETURNING *
+    `;
+    if (rows[0] && patch.defaultYardId) {
+      await ensureDefaultYardLink(tx, tenantId, id, patch.defaultYardId, patch.updatedBy ?? null);
+    }
+    return rows[0] ? fromPrisma(rows[0]) : undefined;
   }
 
   async descendantUnitIds(tenantId: string, rootId: string): Promise<readonly string[]> {

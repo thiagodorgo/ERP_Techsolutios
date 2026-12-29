@@ -58,10 +58,10 @@ const PRINT_CSS = `
 }
 `;
 
-const introStyle: CSSProperties = { fontSize: 13, color: "#475569", marginBottom: 14 };
-const legendStyle: CSSProperties = { fontSize: 12.5, fontWeight: 700, color: "#334155", marginBottom: 8 };
+const introStyle: CSSProperties = { fontSize: 13, color: "var(--tela-texto-2)", marginBottom: 14 };
+const legendStyle: CSSProperties = { fontSize: 12.5, fontWeight: 700, color: "var(--tela-texto)", marginBottom: 8 };
 const rowStyle: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 };
-const hintStyle: CSSProperties = { fontSize: 11.5, color: "#94A3B8" };
+const hintStyle: CSSProperties = { fontSize: 11.5, color: "var(--tela-texto-4)" };
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 18 };
 const printTh: CSSProperties = { fontSize: 10, textAlign: "left", padding: "4px 6px", borderBottom: "1px solid #999", textTransform: "uppercase" };
 const printTd: CSSProperties = { fontSize: 11, padding: "4px 6px", borderBottom: "1px solid #DDD" };

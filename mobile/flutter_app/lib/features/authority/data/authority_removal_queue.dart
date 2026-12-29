@@ -39,6 +39,7 @@ class AuthorityRemovalQueue {
     String owner,
     AuthorityRemovalDraft draft, {
     List<AuthorityRemovalPhotoInput> photos = const [],
+    void Function(int count)? onPhotosNotSaved,
   }) {
     if (owner.isEmpty) throw StateError('Pedido sem dono.');
     if (photos.length > 4) throw ArgumentError('O pedido aceita até 4 fotos.');
@@ -65,10 +66,16 @@ class AuthorityRemovalQueue {
       );
       final dependents = <SyncAction>[];
       for (final photo in captured) {
-        final blob = await _blobStore.save(
-          photo.bytes,
-          contentType: photo.contentType,
-        );
+        final String blob;
+        try {
+          blob = await _blobStore.save(
+            photo.bytes,
+            contentType: photo.contentType,
+          );
+        } catch (_) {
+          // Uma foto indisponível não impede o pedido nem as outras fotos.
+          continue;
+        }
         dependents.add(
           SyncAction(
             clientActionId: _uuid.v4(),
@@ -87,12 +94,27 @@ class AuthorityRemovalQueue {
         );
       }
       await store.saveQueue([...all, action, ...dependents]);
+      onPhotosNotSaved?.call(captured.length - dependents.length);
       return action;
     });
   }
 
   Future<List<SyncAction>> actionsOf(String owner) =>
       _actionsOf(owner, kAuthorityRemovalActionType);
+
+  /// Quantas fotos de cada pedido ainda não foram confirmadas pelo servidor.
+  Future<Map<String, int>> pendingPhotosOf(String owner) async {
+    final pending = <String, int>{};
+    for (final action in await _actionsOf(
+      owner,
+      kAuthorityRemovalPhotoActionType,
+    )) {
+      final parent = action.payload['parent_action_id'];
+      if (parent is! String || action.status == SyncStatus.synced) continue;
+      pending[parent] = (pending[parent] ?? 0) + 1;
+    }
+    return pending;
+  }
 
   Future<List<SyncAction>> _actionsOf(
     String owner,

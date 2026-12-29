@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowRight, Ban, Check, CheckCircle2, Clock, MapPinOff, Search, Send, UserRound, Wrench, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, Ban, Check, CheckCircle2, Clock, MapPinOff, ReceiptText, Search, Send, UserRound, Wrench, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { DenseExpandableRow } from "../../../../components/dense-list";
@@ -17,7 +17,7 @@ import {
 } from "../../work-orders-row.logic";
 import { workOrderYardLabel } from "../../work-orders.adapter";
 import { listStatusKind, type WorkOrdersListStatus } from "../../work-orders.state";
-import type { WorkOrderFinancialCancellationDecision, WorkOrderListItem, WorkOrderPriority, WorkOrderStatus } from "../../work-orders.types";
+import type { WorkOrderBillingPending, WorkOrderFinancialCancellationDecision, WorkOrderListItem, WorkOrderPriority, WorkOrderStatus } from "../../work-orders.types";
 import type { WorkOrdersListState, WorkOrdersTabKey, WorkOrdersViewModel } from "./work-orders.view-model";
 
 // B-APAR-OS — o que as três aparências de Ordens de Serviço dividem (referência aprovada
@@ -34,27 +34,27 @@ export const isFieldStatus = (status: WorkOrderStatus) => status === "on_route" 
 
 // Cor por situação (tons de `WorkOrdersPage.tsx:51-62` no head-base); o rótulo vem de WORK_ORDER_STATUS_LABEL.
 export const STATUS_TONE: Record<WorkOrderStatus, { bg: string; fg: string }> = {
-  open: { bg: "#EFF6FF", fg: "#2563EB" },
-  assigned: { bg: "#EFF6FF", fg: "#2563EB" },
-  accepted: { bg: "#EFF6FF", fg: "#2563EB" },
-  on_route: { bg: "#DCFCE7", fg: "#15803D" },
-  on_site: { bg: "#DCFCE7", fg: "#15803D" },
-  in_progress: { bg: "#DCFCE7", fg: "#15803D" },
-  paused: { bg: "#FEF3C7", fg: "#B45309" },
-  completed: { bg: "#F1F5F9", fg: "#475569" },
-  cancelled: { bg: "#FEE2E2", fg: "#B91C1C" },
-  rejected: { bg: "#FEE2E2", fg: "#B91C1C" },
+  open: { bg: "var(--tela-info-fundo)", fg: "var(--tela-info)" },
+  assigned: { bg: "var(--tela-info-fundo)", fg: "var(--tela-info)" },
+  accepted: { bg: "var(--tela-info-fundo)", fg: "var(--tela-info)" },
+  on_route: { bg: "var(--tela-ok-fundo-2)", fg: "var(--tela-ok)" },
+  on_site: { bg: "var(--tela-ok-fundo-2)", fg: "var(--tela-ok)" },
+  in_progress: { bg: "var(--tela-ok-fundo-2)", fg: "var(--tela-ok)" },
+  paused: { bg: "var(--tela-aviso-fundo-2)", fg: "var(--tela-aviso)" },
+  completed: { bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-2)" },
+  cancelled: { bg: "var(--tela-perigo-fundo-2)", fg: "var(--tela-perigo)" },
+  rejected: { bg: "var(--tela-perigo-fundo-2)", fg: "var(--tela-perigo)" },
 };
 
 export const PRIORITY_TONE: Record<WorkOrderPriority, { dot: string; fg: string }> = {
-  low: { dot: "#94A3B8", fg: "#64748B" },
-  medium: { dot: "#F59E0B", fg: "#B45309" },
-  high: { dot: "#DC2626", fg: "#B91C1C" },
-  urgent: { dot: "#DC2626", fg: "#B91C1C" },
+  low: { dot: "var(--tela-texto-4)", fg: "var(--tela-texto-3)" },
+  medium: { dot: "var(--tela-aviso-vivo)", fg: "var(--tela-aviso)" },
+  high: { dot: "var(--tela-perigo-marca)", fg: "var(--tela-perigo)" },
+  urgent: { dot: "var(--tela-perigo-marca)", fg: "var(--tela-perigo)" },
 };
 
 /** Cor da prioridade no resumo (referência `PR_COR`). */
-const PRIORITY_SUMMARY_COLOR: Record<WorkOrderPriority, string> = { low: "#059669", medium: "#2563EB", high: "#D97706", urgent: "#DC2626" };
+const PRIORITY_SUMMARY_COLOR: Record<WorkOrderPriority, string> = { low: "var(--tela-ok-marca)", medium: "var(--tela-info)", high: "var(--tela-aviso-marca)", urgent: "var(--tela-perigo-marca)" };
 
 export const STATUS_ORDER: readonly WorkOrderStatus[] = ["open", "assigned", "accepted", "on_route", "on_site", "in_progress", "paused", "completed", "cancelled", "rejected"];
 export const PRIORITY_ORDER: readonly WorkOrderPriority[] = ["urgent", "high", "medium", "low"];
@@ -94,18 +94,18 @@ export type AgendaInfo = { readonly text: string; readonly color: string; readon
 
 /** Célula AGENDA de hoje: "Hoje/Amanhã/Ontem, HH:MM" (senão dd/mm), cor pela urgência real (vencida, ≤ 2 h, depois). */
 export function agendaInfo(iso: string | null | undefined, status: WorkOrderStatus, now: Date): AgendaInfo {
-  if (!iso) return { text: "Sem agenda", color: "#94A3B8", weight: 600 };
+  if (!iso) return { text: "Sem agenda", color: "var(--tela-texto-4)", weight: 600 };
   const date = parse(iso);
-  if (!date) return { text: "—", color: "#94A3B8", weight: 600 };
+  if (!date) return { text: "—", color: "var(--tela-texto-4)", weight: 600 };
   const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
   const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
   const day = sameDay(date, now) ? "Hoje" : sameDay(date, tomorrow) ? "Amanhã" : sameDay(date, yesterday) ? "Ontem" : `${pad(date.getDate())}/${pad(date.getMonth() + 1)}`;
   const text = `${day}, ${clock(date)}`;
-  if (isFinalStatus(status)) return { text, color: "#94A3B8", weight: 600 };
+  if (isFinalStatus(status)) return { text, color: "var(--tela-texto-4)", weight: 600 };
   const diffMin = (date.getTime() - now.getTime()) / 60000;
-  if (diffMin <= 0) return { text, color: "#DC2626", weight: 700 };
-  if (diffMin <= SOON_MINUTES) return { text, color: "#B45309", weight: 700 };
-  return { text, color: "#334155", weight: 600 };
+  if (diffMin <= 0) return { text, color: "var(--tela-perigo-marca)", weight: 700 };
+  if (diffMin <= SOON_MINUTES) return { text, color: "var(--tela-aviso)", weight: 700 };
+  return { text, color: "var(--tela-texto)", weight: 600 };
 }
 
 /** "Próximas 2 h": a mesma janela da cor âmbar da AGENDA de hoje. */
@@ -133,12 +133,12 @@ const duration = (minutes: number) => (minutes >= 60 ? `${Math.floor(minutes / 6
 /** Prazo de SLA real (`slaDueAt`, só com política aplicável). Sem prazo é "Sem prazo" — nunca "no prazo". */
 export function slaInfo(order: WorkOrderListItem, now: Date): SlaInfo {
   const due = parse(order.slaDueAt);
-  if (isFinalStatus(order.status)) return { text: "—", color: "#94A3B8", risk: null };
-  if (!due) return { text: "Sem prazo", color: "#94A3B8", risk: null };
+  if (isFinalStatus(order.status)) return { text: "—", color: "var(--tela-texto-4)", risk: null };
+  if (!due) return { text: "Sem prazo", color: "var(--tela-texto-4)", risk: null };
   const minutes = Math.round((due.getTime() - now.getTime()) / 60000);
-  if (minutes < 0) return { text: `Vencido há ${duration(-minutes)}`, color: "#B91C1C", risk: "vencido" };
-  if (minutes <= 60) return { text: `Vence em ${duration(minutes)}`, color: "#B45309", risk: "1h" };
-  return { text: `Vence em ${duration(minutes)}`, color: "#15803D", risk: null };
+  if (minutes < 0) return { text: `Vencido há ${duration(-minutes)}`, color: "var(--tela-perigo)", risk: "vencido" };
+  if (minutes <= 60) return { text: `Vence em ${duration(minutes)}`, color: "var(--tela-aviso)", risk: "1h" };
+  return { text: `Vence em ${duration(minutes)}`, color: "var(--tela-ok)", risk: null };
 }
 
 const delayed = (order: WorkOrderListItem, now: Date) => isWorkOrderDelayed(order.scheduledFor, order.status, now.getTime()).delayed;
@@ -152,6 +152,8 @@ const FIXED_TARGETS: Readonly<Record<string, TargetDef>> = {
   concluidas: { label: "Concluídas", match: (o) => o.status === "completed" },
   "sla-vencido": { label: "SLA vencido", match: (o, now) => slaInfo(o, now).risk === "vencido" },
   "sem-patio": { label: "OS antigas sem pátio", match: (o) => Boolean(o.yardPending) },
+  // O recorte é do servidor (a página só o pede para quem lê o financeiro da OS); aqui fica a situação que ele garante.
+  "sem-faturar": { label: "Concluídas sem faturar", match: (o) => o.status === "completed" },
   "sem-tecnico": { label: "Sem técnico", match: (o) => !isFinalStatus(o.status) && !o.assignedOperatorId },
   "sem-cliente": { label: "Sem cliente vinculado", match: (o) => !isFinalStatus(o.status) && !o.customerName },
   fila: { label: "Na fila (não finalizadas)", match: (o) => !isFinalStatus(o.status) },
@@ -317,7 +319,7 @@ export function WorkOrdersStatusStrip({ model }: { readonly model: WorkOrdersVie
   if (model.demo) {
     return (
       <div style={{ display: "flex", gap: 7, marginBottom: 12 }}>
-        <StatusPill label="Dados demonstrativos" bg="#EFF6FF" fg="#2563EB" />
+        <StatusPill label="Dados demonstrativos" bg="var(--tela-info-fundo)" fg="var(--tela-info)" />
       </div>
     );
   }
@@ -348,14 +350,14 @@ export type WorkOrdersKpis = {
   readonly sla1h?: number;
 };
 
-const NEUTRAL_ICON = "#94A3B8";
-const NEUTRAL_BG = "#F1F5F9";
-const TAG_ACT_NOW: KpiStatTag = { label: "agir agora", bg: "#FEE2E2", fg: "#B91C1C" };
-const TAG_UNDER_CONTROL: KpiStatTag = { label: "sob controle", bg: "#DCFCE7", fg: "#15803D" };
-const TAG_ON_TIME: KpiStatTag = { label: "no prazo", bg: "#DCFCE7", fg: "#15803D" };
-const TAG_LATE: KpiStatTag = { label: "há atrasos", bg: "#FEF3C7", fg: "#B45309" };
-const TAG_DONE: KpiStatTag = { label: "finalizadas", bg: "#DCFCE7", fg: "#15803D" };
-const TAG_NO_RISK: KpiStatTag = { label: "sem risco", bg: "#DCFCE7", fg: "#15803D" };
+const NEUTRAL_ICON = "var(--tela-texto-4)";
+const NEUTRAL_BG = "var(--tela-neutro-fundo)";
+const TAG_ACT_NOW: KpiStatTag = { label: "agir agora", bg: "var(--tela-perigo-fundo-2)", fg: "var(--tela-perigo)" };
+const TAG_UNDER_CONTROL: KpiStatTag = { label: "sob controle", bg: "var(--tela-ok-fundo-2)", fg: "var(--tela-ok)" };
+const TAG_ON_TIME: KpiStatTag = { label: "no prazo", bg: "var(--tela-ok-fundo-2)", fg: "var(--tela-ok)" };
+const TAG_LATE: KpiStatTag = { label: "há atrasos", bg: "var(--tela-aviso-fundo-2)", fg: "var(--tela-aviso)" };
+const TAG_DONE: KpiStatTag = { label: "finalizadas", bg: "var(--tela-ok-fundo-2)", fg: "var(--tela-ok)" };
+const TAG_NO_RISK: KpiStatTag = { label: "sem risco", bg: "var(--tela-ok-fundo-2)", fg: "var(--tela-ok)" };
 
 const skeletonCard = (index: number) => (
   <div key={index} className="pat-kpi" aria-hidden="true">
@@ -410,16 +412,16 @@ export function WorkOrdersKpiGrid({
         <>
           <KpiStatCard
             icon={Wrench}
-            {...tone("#2563EB", "#EFF6FF")}
+            {...tone("var(--tela-info)", "var(--tela-info-fundo)")}
             value={value(kpis.abertas)}
             label="OS abertas"
             hint="ainda não concluídas nem canceladas"
-            tag={!degraded && kpis.semTecnico > 0 ? { label: `${kpis.semTecnico} sem técnico`, bg: "#FEF3C7", fg: "#B45309" } : undefined}
+            tag={!degraded && kpis.semTecnico > 0 ? { label: `${kpis.semTecnico} sem técnico`, bg: "var(--tela-aviso-fundo-2)", fg: "var(--tela-aviso)" } : undefined}
             {...action("abertas", "OS abertas", kpis.abertas)}
           />
           <KpiStatCard
             icon={Send}
-            {...tone("#0369A1", "#F0F9FF")}
+            {...tone("var(--tela-ceu)", "var(--tela-ceu-fundo)")}
             value={value(kpis.andamento)}
             label="Em andamento"
             hint="técnico em campo agora"
@@ -428,28 +430,28 @@ export function WorkOrdersKpiGrid({
           />
           <KpiStatCard
             icon={AlertTriangle}
-            {...tone(kpis.atrasadas > 0 ? "#DC2626" : "#15803D", kpis.atrasadas > 0 ? "#FEF2F2" : "#F0FDF4")}
+            {...tone(kpis.atrasadas > 0 ? "var(--tela-perigo-marca)" : "var(--tela-ok)", kpis.atrasadas > 0 ? "var(--tela-perigo-fundo)" : "var(--tela-ok-fundo)")}
             value={value(kpis.atrasadas)}
             label="Atrasadas"
             hint="agenda vencida e sem conclusão"
             tag={degraded ? undefined : kpis.atrasadas > 0 ? TAG_ACT_NOW : TAG_UNDER_CONTROL}
-            border={!degraded && kpis.atrasadas > 0 ? "#FCA5A5" : undefined}
+            border={!degraded && kpis.atrasadas > 0 ? "var(--tela-perigo-borda-2)" : undefined}
             {...action("atrasadas", "Atrasadas", kpis.atrasadas)}
           />
           {extra ? (
             <KpiStatCard
               icon={Clock}
-              {...tone(slaVencido > 0 ? "#B91C1C" : "#15803D", slaVencido > 0 ? "#FEF2F2" : "#F0FDF4")}
+              {...tone(slaVencido > 0 ? "var(--tela-perigo)" : "var(--tela-ok)", slaVencido > 0 ? "var(--tela-perigo-fundo)" : "var(--tela-ok-fundo)")}
               value={value(slaVencido)}
               label="SLA vencido"
               hint="só OS com prazo de SLA definido"
-              tag={degraded ? undefined : sla1h > 0 ? { label: `${sla1h} vencem em 1 h`, bg: "#FEF3C7", fg: "#B45309" } : TAG_NO_RISK}
+              tag={degraded ? undefined : sla1h > 0 ? { label: `${sla1h} vencem em 1 h`, bg: "var(--tela-aviso-fundo-2)", fg: "var(--tela-aviso)" } : TAG_NO_RISK}
               {...action("sla-vencido", "SLA vencido", slaVencido)}
             />
           ) : null}
           <KpiStatCard
             icon={CheckCircle2}
-            {...tone("#15803D", "#F0FDF4")}
+            {...tone("var(--tela-ok)", "var(--tela-ok-fundo)")}
             value={value(kpis.concluidas)}
             label="Concluídas"
             hint="no total da lista"
@@ -751,7 +753,7 @@ export function TechnicianCell({ order }: { readonly order: WorkOrderListItem })
     );
   }
   if (!isFinalStatus(order.status)) return <span className="aparos-semtec">Sem técnico</span>;
-  return <span style={{ color: "#94A3B8" }}>Sem técnico</span>;
+  return <span style={{ color: "var(--tela-texto-4)" }}>Sem técnico</span>;
 }
 
 export function AgendaCell({ order, now }: { readonly order: WorkOrderListItem; readonly now: Date }) {
@@ -825,7 +827,7 @@ export function WorkOrderSummary({ order, model, variant }: { readonly order: Wo
           </Field>
           <Field label="Agenda">
             {agenda.text === "Sem agenda" ? "Sem agenda" : formatDateTime(order.scheduledFor)}
-            {late ? <b style={{ color: "#DC2626" }}> · atrasada</b> : null}
+            {late ? <b style={{ color: "var(--tela-perigo-marca)" }}> · atrasada</b> : null}
           </Field>
           {variant === "b" ? (
             <Field label="Prazo de SLA">
@@ -937,18 +939,35 @@ export function LifecycleSteps({ order }: { readonly order: WorkOrderListItem })
 /** O bloco clicável das OS antigas sem pátio (só quem vê a empresa inteira o recebe; com zero ele não aparece). Falha da contagem mostra "—", nunca zero. */
 export function YardPendingBlock({ total, pressed, onToggle }: { readonly total: number | null; readonly pressed: boolean; readonly onToggle: () => void }) {
   return (
-    <div className="pat-kpi-row pat-kpi-row--4">
-      <KpiStatCard
-        icon={MapPinOff}
-        iconColor="var(--ps-aviso)"
-        iconBg="var(--ps-aviso-fundo)"
-        value={total ?? "—"}
-        label="OS antigas sem pátio"
-        hint={total === null ? "não foi possível contar" : "Anteriores ao pátio obrigatório"}
-        onClick={onToggle}
-        pressed={pressed}
-        ariaLabel={`OS antigas sem pátio: ${total ?? "não foi possível contar"} — filtrar a lista`}
-      />
-    </div>
+    <KpiStatCard
+      icon={MapPinOff}
+      iconColor="var(--ps-aviso)"
+      iconBg="var(--ps-aviso-fundo)"
+      value={total ?? "—"}
+      label="OS antigas sem pátio"
+      hint={total === null ? "não foi possível contar" : "Anteriores ao pátio obrigatório"}
+      onClick={onToggle}
+      pressed={pressed}
+      ariaLabel={`OS antigas sem pátio: ${total ?? "não foi possível contar"} — filtrar a lista`}
+    />
+  );
+}
+
+/** O bloco clicável das OS concluídas sem faturar (só quem lê o financeiro da OS o recebe). O valor é o do servidor, por moeda; falha mostra "—", nunca zero. */
+export function BillingPendingBlock({ pending, pressed, onToggle }: { readonly pending: WorkOrderBillingPending | null; readonly pressed: boolean; readonly onToggle: () => void }) {
+  const amounts = pending?.byCurrency.map((item) => item.amount.toLocaleString("pt-BR", { style: "currency", currency: item.currency })).join(" + ");
+  const hint = !pending ? "não foi possível contar" : amounts ? `${amounts} a faturar` : "Sem valor lançado nelas";
+  return (
+    <KpiStatCard
+      icon={ReceiptText}
+      iconColor="var(--ps-aviso)"
+      iconBg="var(--ps-aviso-fundo)"
+      value={pending?.count ?? "—"}
+      label="Concluídas sem faturar"
+      hint={hint}
+      onClick={onToggle}
+      pressed={pressed}
+      ariaLabel={`Concluídas sem faturar: ${pending ? `${pending.count}, ${hint}` : hint} — filtrar a lista`}
+    />
   );
 }

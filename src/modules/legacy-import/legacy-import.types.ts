@@ -45,6 +45,7 @@ export type LegacyM04ProjectionInput = Omit<
   readonly financialClassifications?: true;
   /** Habilita bancos, pessoas e auto_socorro com prova de origem no executor M04. */
   readonly financialAccountsAndParties?: true;
+  readonly financialMoney?: true;
 };
 
 export type LegacyImportBatchIdentity = {
@@ -80,12 +81,17 @@ export type LegacyImportYardSelectionCheckpoint = {
   readonly userProjectionDigest?: string;
 };
 
+type LegacyM02InspectionManifest = import("./importers/m02.js").LegacyM02InspectionManifest;
+
 export type CreateLegacyImportBatchInput = LegacyImportBatchIdentity & {
   /** `patios.pa_id` do recorte. Ausente ou nulo identifica um lote sem recorte. */
   readonly targetYardLegacyId?: string | null;
   /** Ordem efetiva do recorte, gravada junto com a identidade antes de processar tabelas. */
   readonly yardSelection?: LegacyImportYardSelectionCheckpoint;
   readonly m04Checkpoint?: M04ArchiveCheckpoint;
+  readonly m02SnapshotDate?: string;
+  readonly m02MediaManifestDigest?: string;
+  readonly m02InspectionManifest?: LegacyM02InspectionManifest;
   readonly operatorId?: string | null;
   readonly actorUserId?: string | null;
   /** Versão aprovada do de-para empresa antiga → filial (D-M02-7). */
@@ -282,6 +288,7 @@ export type ProjectLegacyM02InspectionsInput = {
   readonly actorUserId?: string | null;
   /** Data do original da virada (aaaa-mm-dd): teto de plausibilidade da régua do M01, nunca o relógio da máquina. */
   readonly snapshotDate: string;
+  readonly requireProvenYard?: true;
   /** Entrada por tabela (E2.3-D2): só as 6 tabelas reais do catálogo; nenhuma coluna é adivinhada. */
   readonly tables: readonly {
     readonly name: string;
@@ -371,7 +378,9 @@ export interface LegacyImportRepository {
     input: CreateLegacyImportBatchInput,
   ): Promise<{ readonly batch: LegacyImportBatch; readonly lease: LegacyImportLeaseIdentity }>;
   /** D2 — toma a lease de um lote existente: mesmo lote expirado gera geração+1; outro lote/lease viva recusa. */
-  acquireLeaseForBatch?(tenantId: string, batchId: string, tariffIdentity?: string | null): Promise<LegacyImportLeaseIdentity>;
+  acquireLeaseForBatch?(
+    tenantId: string, batchId: string, tariffIdentity?: string | null, m02InspectionManifest?: LegacyM02InspectionManifest,
+  ): Promise<LegacyImportLeaseIdentity>;
   findBatch(tenantId: string, batchId: string): Promise<LegacyImportBatch | null>;
   resumeBatch(tenantId: string, batchId: string, input: ResumeLegacyImportBatchInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyImportBatch>;
   /** D3 — renova o prazo do dono vigente e não expirado; zero linhas = lease perdida. */
@@ -452,6 +461,7 @@ export interface LegacyImportRepository {
   /** B-LEG-M04-08 F1 — acervo financeiro privado `m04fin__*` + espera de linha sem referência mínima. Não grava dinheiro. */
   readonly m04ProveSource?: M04ProveSource;
   projectM04Archive?(tenantId: string, input: M04ArchiveProjectionInput, lease: LegacyImportLeaseIdentity): Promise<LegacyImportBatch>;
+  projectM04Batch?(tenantId: string, input: M04ArchiveProjectionInput, lease: LegacyImportLeaseIdentity): Promise<LegacyImportBatch>;
   /** B-LEG-M05-08b — apresentações antigas: obrigação, mapa 1:1, espera e reconciliação numa transação; replay idêntico grava zero. */
   projectM05Presentations?(tenantId: string, input: ProjectLegacyM05PresentationsInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyM05PresentationCounters>;
   /** Resumo financeiro F6, sempre sob a organização e o lote da execução. */
@@ -468,6 +478,11 @@ export interface LegacyImportRepository {
   /** Lê módulos sem alterá-los; a guarda M01 exige somente patios. */
   readTenantModules?(tenantId: string): Promise<readonly string[]>;
   /** B-LEG-M02-15a — projetor de vistorias históricas: planeja e grava ChecklistRun + LegacyInspectionMap em transação única. */
+  projectM02Media?(
+    tenantId: string,
+    input: import("./importers/m02-media.import.js").ApplyLegacyM02MediaInput,
+    lease?: LegacyImportLeaseIdentity,
+  ): Promise<import("./importers/m02-media.js").LegacyM02MediaCounters>;
   projectM02Inspections?(tenantId: string, input: ProjectLegacyM02InspectionsInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyM02InspectionCounters>;
   /** Devolve, dentre `branchIds`, só as filiais da organização `tenantId` (RLS + filtro explícito), com tipo e situação. */
   listTenantBranches(

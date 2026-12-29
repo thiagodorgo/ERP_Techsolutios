@@ -8,7 +8,7 @@ import { parseDecimalBr, validateSheetItemValue } from "../yards.adapter";
 import { listYardPriceSheetItems, listYardPriceSheets, createYardPriceSheet, createYardPriceSheetItem, updateYardPriceSheetItem } from "../yards.service";
 import type { YardPriceSheet, YardPriceSheetItem, YardsApiContext } from "../yards.types";
 
-const rowStyle = { display: "flex", alignItems: "center", gap: 8, padding: "6px 0", borderBottom: "1px solid #E2E8F0", flexWrap: "wrap" as const };
+const rowStyle = { display: "flex", alignItems: "center", gap: 8, padding: "6px 0", borderBottom: "1px solid var(--tela-fio)", flexWrap: "wrap" as const };
 
 type ItemMode = "VALUE" | "PERCENT";
 
@@ -162,7 +162,7 @@ function PriceSheetContent({
   if (!canRead) {
     return (
       <Card title="Planilha de custos do pátio">
-        <p style={{ color: "#64748B", fontSize: 13, margin: 0 }}>Seu perfil não tem acesso à planilha de custos.</p>
+        <p style={{ color: "var(--tela-texto-3)", fontSize: 13, margin: 0 }}>Seu perfil não tem acesso à planilha de custos.</p>
       </Card>
     );
   }
@@ -180,7 +180,7 @@ function PriceSheetContent({
 
   return (
     <Card title="Planilha de custos do pátio">
-      <p style={{ color: "#64748B", fontSize: 13, marginTop: 0 }}>
+      <p style={{ color: "var(--tela-texto-3)", fontSize: 13, marginTop: 0 }}>
         Precificação por tipo de veículo com itens de Valor ou Percentual. O motor de preços que consome estes itens é o módulo de planilhas/tarifas.
       </p>
 
@@ -283,22 +283,22 @@ function SheetRow({ draftPrefix, sheet, context, canCreate, canUpdate }: { reado
   }
 
   return (
-    <div style={{ marginBottom: 12, border: "1px solid #E2E8F0", borderRadius: 10, padding: 12 }}>
+    <div style={{ marginBottom: 12, border: "1px solid var(--tela-fio)", borderRadius: 10, padding: 12 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <strong style={{ textTransform: "uppercase", letterSpacing: "0.02em" }}>{sheet.vehicleCategory}</strong>
-        <span style={{ color: "#64748B", fontSize: 12 }}>{items.length} item(ns)</span>
+        <span style={{ color: "var(--tela-texto-3)", fontSize: 12 }}>{items.length} item(ns)</span>
       </div>
 
       {loadingItems ? (
         <Skeleton lines={2} />
       ) : items.length === 0 ? (
-        <p style={{ color: "#64748B", fontSize: 13 }}>Nenhum item nesta planilha.</p>
+        <p style={{ color: "var(--tela-texto-3)", fontSize: 13 }}>Nenhum item nesta planilha.</p>
       ) : (
         <div style={{ margin: "8px 0" }}>
           {items.map((item) => (
             <div key={item.id} style={rowStyle}>
               <span style={{ flex: 1 }}>{item.name}</span>
-              <span style={{ color: "#64748B", fontSize: 12 }}>{item.pricingModeLabel}</span>
+              <span style={{ color: "var(--tela-texto-3)", fontSize: 12 }}>{item.pricingModeLabel}</span>
               <strong>{Number(item.value).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}</strong>
               {canUpdate ? (
                 <Button type="button" size="sm" variant="ghost" onClick={() => toggleMode(item)} aria-label={`Alternar modo do item ${item.name}`}>

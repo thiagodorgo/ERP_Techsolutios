@@ -89,7 +89,7 @@ if (!connectionString) {
       };
       const newBranch = async (tenantId: string, code: string) =>
         (await admin.$queryRawUnsafe<Array<{ id: string }>>("INSERT INTO branches (tenant_id, name, code) VALUES ($1::uuid, $2, $3) RETURNING id", tenantId, `Filial ${code}`, `${code}-${marca}`))[0]!.id;
-      const newYard = async (tenantId: string, branchId: string | null, label: string) => {
+      const newYard = async (tenantId: string, branchId: string, label: string) => {
         const account = await admin.financialAccount.create({ data: { tenant_id: tenantId, name: `Conta ${label} ${marca}` } });
         const [yard] = await admin.$queryRaw<Array<{ id: string }>>`
           INSERT INTO yards (tenant_id, branch_id, name, address, financial_account_id)
@@ -138,7 +138,7 @@ if (!connectionString) {
       const pC = await newProcess(t1, yardC);
       const qA = await newProcess(t1, yardA);
       const qB = await newProcess(t1, yardB);
-      const p2 = await newProcess(t2, await newYard(t2.id, null, "T2"));
+      const p2 = await newProcess(t2, await newYard(t2.id, await newBranch(t2.id, "T2"), "T2"));
       const intentA = await newPendingIntent(t1.id, pA);
       const intentB = await newPendingIntent(t1.id, pB);
       const intentC = await newPendingIntent(t1.id, pC);

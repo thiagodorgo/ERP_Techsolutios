@@ -5,6 +5,12 @@ import { DUE_CIVIL_DATE } from "../financial-titles/financial-title-prisma.repos
 import { projectionAccess, projectionCents, projectionItemsFromRows, projectionMoney } from "./report.cash-flow.js";
 import { ReportError, type CashFlowProjectionItemsQuery, type CashFlowProjectionItemsResult, type CashFlowProjectionQuery, type CashFlowProjectionRepositoryResult, type ProjectionAccount } from "./report.types.js";
 
+function assertProjectionCurrency(currency: string, rows: readonly { currency: string }[]): void {
+  if (rows.some((row) => row.currency !== currency)) {
+    throw new ReportError(409, "REPORT_CURRENCY_MISMATCH", "currency_mismatch", "Moedas incompatíveis no relatório.");
+  }
+}
+
 // Série e detalhe partilham EXATAMENTE a mesma redução de acesso e o mesmo predicado de pátio, para que
 // itens e totais nunca diverjam (plano §5.1; DONO 21/12 ~18:45 #17: registro sem pátio só para quem vê
 // a organização inteira — includeUnscoped, fail-closed).
@@ -12,25 +18,30 @@ async function projectionScope(tx: Prisma.TransactionClient, input: CashFlowProj
   const [yards, rawAccounts, stamped] = await Promise.all([
     tx.yard.findMany({ where: { tenant_id: input.tenantId }, select: { id: true, branch_id: true, financial_account_id: true } }),
     tx.financialAccount.findMany({ where: { tenant_id: input.tenantId, is_active: true }, select: { id: true, currency: true, opening_balance: true, yard_links: { select: { yard_id: true } } } }),
-    // COUNT, não soma: basta saber se a conta contém lançamento de pátio fora do alcance.
-    tx.financialEntry.groupBy({ by: ["account_id", "yard_id"], where: { tenant_id: input.tenantId, deleted_at: null }, _count: { _all: true } }),
+    // Os carimbos identificam os pátios das contas e as moedas dos lançamentos que compõem o saldo.
+    tx.financialEntry.groupBy({ by: ["account_id", "yard_id", "currency"], where: { tenant_id: input.tenantId, deleted_at: null }, _count: { _all: true } }),
   ]);
   const accounts: ProjectionAccount[] = rawAccounts.map((account) => ({
     id: account.id, currency: account.currency, openingBalance: account.opening_balance.toFixed(2),
     yardIds: [...new Set([...account.yard_links.map((link) => link.yard_id), ...yards.filter((yard) => yard.financial_account_id === account.id).map((yard) => yard.id), ...stamped.filter((row) => row.account_id === account.id).map((row) => row.yard_id)])],
   }));
   const access = projectionAccess(input, yards.map((yard) => ({ id: yard.id, branchId: yard.branch_id })), accounts);
+  const balanceAccountIds = new Set(access.consolidated ? access.candidates.map((account) => account.id) : []);
+  assertProjectionCurrency(input.currency, [
+    ...access.candidates,
+    ...stamped.filter((row) => balanceAccountIds.has(row.account_id)),
+  ]);
   const selected = [...access.selected];
   const yardCondition = selected.length
     ? Prisma.sql`(yard_id = ANY(${selected}::uuid[]) ${access.includeUnscoped ? Prisma.sql`OR yard_id IS NULL` : Prisma.empty})`
     : access.includeUnscoped ? Prisma.sql`yard_id IS NULL` : Prisma.sql`FALSE`;
-  return { accounts, access, yardCondition };
+  return { accounts, access, balanceAccountIds, yardCondition };
 }
 
 /** A projeção consulta somas decimais no banco, em uma transação tenant/RLS. */
 export function queryCashFlowProjection(client: PrismaClient, input: CashFlowProjectionQuery): Promise<CashFlowProjectionRepositoryResult> {
   return withTenantRls(client, input.tenantId, async (tx) => {
-    const { accounts, access, yardCondition } = await projectionScope(tx, input);
+    const { accounts, access, balanceAccountIds, yardCondition } = await projectionScope(tx, input);
     const [titles, entries, accountFlows] = await Promise.all([
       tx.$queryRaw<Array<{ day: string; direction: string; currency: string; amount: Prisma.Decimal; count: bigint }>>(Prisma.sql`
         SELECT ${DUE_CIVIL_DATE} AS day,
@@ -47,15 +58,13 @@ export function queryCashFlowProjection(client: PrismaClient, input: CashFlowPro
           AND account_id = ANY(${accounts.map((account) => account.id)}::uuid[])
         GROUP BY direction, currency
       `) : Promise.resolve([]),
-      access.consolidated && access.candidates.length ? tx.financialEntry.groupBy({
-        by: ["account_id", "direction", "currency"],
-        where: { tenant_id: input.tenantId, deleted_at: null, account_id: { in: access.candidates.map((account) => account.id) } },
+      balanceAccountIds.size ? tx.financialEntry.groupBy({
+        by: ["account_id", "direction"],
+        where: { tenant_id: input.tenantId, deleted_at: null, account_id: { in: [...balanceAccountIds] } },
         _sum: { amount: true },
       }) : Promise.resolve([]),
     ]);
-    if ([...access.candidates, ...titles, ...entries, ...accountFlows].some((row) => row.currency !== input.currency)) {
-      throw new ReportError(409, "REPORT_CURRENCY_MISMATCH", "currency_mismatch", "Moedas incompatíveis no relatório.");
-    }
+    assertProjectionCurrency(input.currency, [...titles, ...entries]);
     let balance = 0n;
     if (access.consolidated) {
       for (const account of access.candidates) balance += projectionCents(account.openingBalance);
@@ -81,7 +90,7 @@ export function queryCashFlowProjection(client: PrismaClient, input: CashFlowPro
  */
 export function queryCashFlowProjectionItems(client: PrismaClient, input: CashFlowProjectionItemsQuery): Promise<CashFlowProjectionItemsResult> {
   return withTenantRls(client, input.tenantId, async (tx) => {
-    const { accounts, access, yardCondition } = await projectionScope(tx, input);
+    const { accounts, yardCondition } = await projectionScope(tx, input);
     const [titles, entries] = await Promise.all([
       // `amount`/`paid_amount` crus: o saldo restante é subtraído UMA vez, na função pura partilhada com a
       // memória (projectionItemsFromRows) — a mesma âncora vale para os dois caminhos.
@@ -99,9 +108,7 @@ export function queryCashFlowProjectionItems(client: PrismaClient, input: CashFl
           AND account_id = ANY(${accounts.map((account) => account.id)}::uuid[])
       `) : Promise.resolve([]),
     ]);
-    if ([...access.candidates, ...titles, ...entries].some((row) => row.currency !== input.currency)) {
-      throw new ReportError(409, "REPORT_CURRENCY_MISMATCH", "currency_mismatch", "Moedas incompatíveis no relatório.");
-    }
+    assertProjectionCurrency(input.currency, [...titles, ...entries]);
     return projectionItemsFromRows(input, {
       titles: titles.map((row) => ({ id: row.id, yardId: null, dueDate: row.day, direction: row.direction, amount: row.amount.toFixed(2), paidAmount: row.paid_amount.toFixed(2), currency: row.currency, status: "open", description: row.description, partyName: row.party_name })),
       entries: entries.map((row) => ({ id: row.id, accountId: "", yardId: null, occurredAt: new Date(`${input.today}T12:00:00Z`), direction: row.direction, amount: row.amount.toFixed(2), currency: row.currency, description: row.description })),

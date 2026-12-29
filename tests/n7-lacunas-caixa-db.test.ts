@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -21,8 +22,8 @@ test("histórico de pátio fora do alcance responde 404 sem revelar sessão", { 
       await h.admin.rolePermission.upsert({ where: { role_id_permission_id: { role_id: org.roleId, permission_id: permission.id } }, update: {}, create: { role_id: org.roleId, permission_id: permission.id } });
     }
     const account = await h.admin.financialAccount.create({ data: { tenant_id: org.tenantId, name: "Caixa", is_active: true } });
-    const a = await h.admin.yard.create({ data: { tenant_id: org.tenantId, name: "A", address: "A", financial_account_id: account.id } });
-    const b = await h.admin.yard.create({ data: { tenant_id: org.tenantId, name: "B", address: "B", financial_account_id: account.id } });
+    const a = await h.admin.yard.create({ data: { tenant_id: org.tenantId, branch_id: await insertFilialSql(h.admin, org.tenantId), name: "A", address: "A", financial_account_id: account.id } });
+    const b = await h.admin.yard.create({ data: { tenant_id: org.tenantId, branch_id: await insertFilialSql(h.admin, org.tenantId), name: "B", address: "B", financial_account_id: account.id } });
     await h.admin.userAccessScope.create({ data: { tenant_id: org.tenantId, user_id: org.userId, scope_type: "YARD", yard_id: a.id, created_by: org.userId, updated_by: org.userId } });
     const hidden = await h.admin.financialCashSession.create({ data: { tenant_id: org.tenantId, yard_id: b.id, account_id: account.id, status: "closed", opening_amount: 100, expected_amount: 100, counted_amount: 155, difference_amount: 55, difference_justification: "Conferência", opened_by: org.userId, closed_by: org.userId, opened_at: new Date(Date.now() - 3600000), closed_at: new Date() } });
     const visible = await h.admin.financialCashSession.create({ data: { tenant_id: org.tenantId, yard_id: a.id, account_id: account.id, status: "closed", opening_amount: 100, expected_amount: 100, counted_amount: 100, difference_amount: 0, opened_by: org.userId, closed_by: org.userId, opened_at: new Date(Date.now() - 3600000), closed_at: new Date() } });

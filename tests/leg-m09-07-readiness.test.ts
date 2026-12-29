@@ -31,8 +31,8 @@ const cadastroEvidence = [
   { id: "E-049", ref: "tests/leg-m09-03-registry-db.test.ts:183", assertion: 'assert.equal(rawVehicle?.plate, "ABC1D23")' },
   { id: "usuarios-acesso-031", ref: "tests/leg-m09-03-registry-db.test.ts:271", assertion: "assert.equal(d.userId, undefined)" },
   { id: "E-035", ref: "tests/leg-m09-03-registry-db.test.ts:272", assertion: "?.user_id, null)" },
-  { id: "usuarios-acesso-018", ref: "tests/leg-m09-03-registry-db.test.ts:426", assertion: 'assert.equal(r1.status, 201' },
-  { id: "E-068", ref: "tests/leg-m09-03-registry-db.test.ts:430", assertion: "assert.equal(r1b.json.data.id, r1.json.data.id" },
+  { id: "usuarios-acesso-018", ref: "tests/leg-m09-03-registry-db.test.ts:427", assertion: 'assert.equal(r1.status, 201' },
+  { id: "E-068", ref: "tests/leg-m09-03-registry-db.test.ts:431", assertion: "assert.equal(r1b.json.data.id, r1.json.data.id" },
 ] as const;
 
 function checkCadastroEvidence(entry: { id: string; ref: string; assertion: string }) {
@@ -223,9 +223,10 @@ test("G1 · A-10 atendimento fecha a partição conforme o estado", () => {
   const { input, snapshot } = readinessFixture();
   const table = "atendimento";
   const cases = [
-    { label: "histórico ou trabalho preservado", counts: [1, 1, 0, 0, 0], completed: [], open: [] },
+    { label: "preservado sem alvo vivo", counts: [1, 1, 0, 0, 0], completed: [], open: ["partition_invalid"] },
     { label: "espera com aceite", counts: [1, 0, 1, 0, 0], completed: [], open: [] },
-    { label: "preservado mais espera", counts: [2, 1, 1, 0, 0], completed: [], open: [] },
+    { label: "preservado sem alvo vivo mais espera", counts: [2, 1, 1, 0, 0], completed: [], open: ["partition_invalid"] },
+    { label: "alvo vivo mais espera", counts: [2, 1, 1, 0, 1], completed: ["partition_invalid"], open: [] },
     { label: "somente estrutura", counts: [1, 0, 0, 1, 0], completed: ["completed_attendance_without_history"], open: ["partition_invalid"] },
     { label: "preservado mais estrutura", counts: [2, 1, 0, 1, 0], completed: ["completed_attendance_without_history"], open: ["partition_invalid"] },
     { label: "efeito vivo preservado", counts: [1, 1, 0, 0, 1], completed: ["partition_invalid"], open: [] },

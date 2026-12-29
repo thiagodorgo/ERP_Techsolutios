@@ -96,8 +96,10 @@ function historicalPosition(row: HistoricalFields, window: MonthlyCustodyWindow,
   const left = exitBeforeEntry ? null : recordedExit?.at ?? null;
   const entry = entered !== null && entered.at < window.toExclusive ? { at: entered.at, yardId: row.yard_id } : null;
   const exit = left !== null && left < window.toExclusive ? { at: left, yardId: row.yard_id } : null;
+  const exitDate = nonBlank(row.exit_date);
+  const hasNoExitDate = exitDate === null || /^0000-00-00(?:[ T]00:00:00)?$/.test(exitDate);
   const inYard = entry !== null && exit === null
-    && (left !== null || (row.open_custody && nonBlank(row.exit_date) === null));
+    && (left !== null || (row.open_custody && hasNoExitDate));
   return {
     entry, exit, inYardId: inYard ? row.yard_id : null,
     recolhido: entry !== null && entry.at >= window.from,

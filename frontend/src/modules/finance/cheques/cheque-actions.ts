@@ -67,11 +67,11 @@ export const CHEQUE_STATUS_LABELS: Readonly<Record<Cheque["status"], string>> = 
 };
 
 export const CHEQUE_STATUS_TONES: Readonly<Record<Cheque["status"], { readonly bg: string; readonly fg: string }>> = {
-  registered: { bg: "#EFF6FF", fg: "#1D4ED8" },
-  deposited: { bg: "#F5F3FF", fg: "#6D28D9" },
-  cleared: { bg: "#ECFDF5", fg: "#047857" },
-  bounced: { bg: "#FEF2F2", fg: "#B91C1C" },
-  cancelled: { bg: "#F1F5F9", fg: "#475569" },
+  registered: { bg: "var(--tela-info-fundo)", fg: "var(--tela-info-forte)" },
+  deposited: { bg: "var(--tela-violeta-fundo)", fg: "var(--tela-violeta-forte)" },
+  cleared: { bg: "var(--tela-sucesso-fundo)", fg: "var(--tela-sucesso)" },
+  bounced: { bg: "var(--tela-perigo-fundo)", fg: "var(--tela-perigo)" },
+  cancelled: { bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-2)" },
 };
 
 export function directionLabel(direction: Cheque["direction"]): string {

@@ -14,8 +14,8 @@ const menuItem = (active: boolean): CSSProperties => ({
   padding: "10px 14px",
   borderRadius: 10,
   border: "none",
-  background: active ? "#2563EB" : "transparent",
-  color: active ? "#fff" : "#334155",
+  background: active ? "var(--tela-acao)" : "transparent",
+  color: active ? "var(--tela-sobre-cor)" : "var(--tela-texto)",
   fontSize: 13.5,
   fontWeight: active ? 700 : 600,
   cursor: "pointer",
@@ -38,7 +38,7 @@ export function WorkOrderTabsShell({
 }) {
   return (
     <div style={{ display: "grid", gridTemplateColumns: "216px 1fr", gap: 20, alignItems: "start" }}>
-      <nav aria-label="Seções da ordem de serviço" style={{ background: "#fff", border: "1px solid #E2E8F0", borderRadius: 14, padding: 8, position: "sticky", top: 16 }}>
+      <nav aria-label="Seções da ordem de serviço" style={{ background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 14, padding: 8, position: "sticky", top: 16 }}>
         {tabs.map((tab) => (
           <button
             key={tab.slug}
@@ -56,9 +56,9 @@ export function WorkOrderTabsShell({
         {accessAllowed ? (
           children
         ) : (
-          <div style={{ background: "#fff", border: "1px solid #E2E8F0", borderRadius: 14, padding: 40, textAlign: "center" }}>
-            <div style={{ fontSize: 15, fontWeight: 800, color: "#0F172A" }}>Acesso não permitido</div>
-            <div style={{ fontSize: 13, color: "#64748B", marginTop: 6 }}>Você não tem permissão para ver esta seção da ordem de serviço.</div>
+          <div style={{ background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 14, padding: 40, textAlign: "center" }}>
+            <div style={{ fontSize: 15, fontWeight: 800, color: "var(--text-strong)" }}>Acesso não permitido</div>
+            <div style={{ fontSize: 13, color: "var(--tela-texto-3)", marginTop: 6 }}>Você não tem permissão para ver esta seção da ordem de serviço.</div>
           </div>
         )}
       </div>

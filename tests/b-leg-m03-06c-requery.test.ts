@@ -3,24 +3,32 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
+import type { Prisma } from "@prisma/client";
 import express from "express";
+import type { PayoutObligationReceiptDecision } from "../src/modules/payouts/payout-obligation.types.js";
+import { settleConfirmedPayoutCredits } from "../src/modules/payouts/payout-settlement.service.js";
+import { withSignedF1Webhook } from "./helpers/m05-03-signed-webhook.js";
 
 import { attachAuthenticatedActor } from "../src/modules/auth/middleware/authenticated-actor.middleware.js";
 import { signAccessToken } from "../src/modules/auth/services/jwt.service.js";
 import { M03_POWER_PERMISSIONS, M03_SCREEN_PERMISSIONS } from "../src/modules/charging/m03-access.contract.js";
 import { createMemorySettlementUnitRunner } from "../src/modules/charging/charge.repository.js";
 import { getMemoryChargeRepositoryForTests } from "../src/modules/charging/charge.service.js";
+import type { SettlementUnitRunner } from "../src/modules/charging/charge.types.js";
 import type { Permission } from "../src/modules/core-saas/permissions/catalog.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/financial-accounts/financial-account.service.js";
 import { getMemoryFinancialEntryRepositoryForTests } from "../src/modules/financial-entries/financial-entry.service.js";
 import { ImpoundService, getMemoryImpoundRepositoryForTests } from "../src/modules/impound/impound.service.js";
 import type { ImpoundPaymentLedgerSnapshot } from "../src/modules/impound-payments/impound-payment-ledger.service.js";
+import { PrismaOnlinePaymentStore } from "../src/modules/impound-payments/impound-payment.online-store.prisma.js";
 import { InMemoryImpoundPaymentRepository } from "../src/modules/impound-payments/impound-payment.repository.js";
 import { createImpoundPaymentRouter } from "../src/modules/impound-payments/impound-payment.routes.js";
 import { ImpoundPaymentService } from "../src/modules/impound-payments/impound-payment.service.js";
 import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.service.js";
 import { composePatioRequery, composePatioSettlement } from "../src/modules/subscription-billing/outbox/channel.runtime.js";
 import type { PaymentProviderPort, PatioPaymentObservation } from "../src/modules/subscription-billing/providers/payment/payment-provider.port.js";
+import { InMemoryProviderReconciliationRepository } from "../src/modules/subscription-billing/providers/provider-reconciliation.repository.js";
+import { ProviderReconciliationService } from "../src/modules/subscription-billing/providers/provider-reconciliation.service.js";
 import { InMemoryStatementRepository } from "../src/modules/subscription-billing/statements/statement.repository.js";
 import { StatementService } from "../src/modules/subscription-billing/statements/statement.service.js";
 import { StatementSettlementService } from "../src/modules/subscription-billing/statements/statement-settlement.service.js";
@@ -32,7 +40,7 @@ const paidAt = new Date("2027-02-13T15:00:00Z");
 const now = new Date("2027-02-14T15:00:00Z");
 const permissions = [M03_POWER_PERMISSIONS.requeryPayment, M03_SCREEN_PERMISSIONS.onlinePayment];
 
-async function world() {
+async function world(chargeAmount = "10.00", resourceId = "pi_patio", publicPrincipalId?: string) {
   const tenantId = randomUUID();
   const userId = randomUUID();
   const impound = getMemoryImpoundRepositoryForTests();
@@ -54,7 +62,7 @@ async function world() {
   impound.seedProcessForTests({ ...process, status: "ACTIVE_CUSTODY" });
   await charges.createManualCharge({
     tenantId, actorId: userId, processId: process.id, kind: "ADDITIONAL", quantity: "1.00",
-    totalAmount: "10.00", unitAmount: "10.00", currency: "BRL", occurredAt: paidAt,
+    totalAmount: chargeAmount, unitAmount: chargeAmount, currency: "BRL", occurredAt: paidAt,
   });
   const intents = new InMemoryImpoundPaymentRepository({
     async processState(tenant, processId) {
@@ -63,19 +71,23 @@ async function world() {
     },
     async settleableDue() { return { dueCents: 1000, overAccruedUnreconciled: false, currency: "BRL" }; },
     async findYardAccount() { return undefined; },
+    async findPublicPayer() {
+      return publicPrincipalId ? { id: publicPrincipalId, name: "Pagador", document: "11144477735" } : undefined;
+    },
   });
   const connection = { scope: "organization", connectionId: randomUUID() } as const;
-  const resourceId = "pi_patio";
   const intent = await intents.withProcessLock(tenantId, process.id, async scope => {
     const created = await scope.insertIntent({
       tenantId, processId: process.id, amountCents: 1100, currency: "BRL", methods: ["pix"], payerName: "Pagador",
-      payerDocument: "00000000000", provider: "stripe", account: connection, actorId: userId,
+      payerDocument: "00000000000", provider: "stripe", account: connection,
+      ...(publicPrincipalId ? { publicPrincipalId, clientActionId: "pay" } : { actorId: userId }),
       occurredAt: paidAt, expiresAt: now,
     });
     await scope.insertRef({ intentId: created.id, tenantId, provider: "stripe", account: connection, watch: "open", externalChargeId: resourceId });
     const ledger = {
       id: randomUUID(), tenantId, yardId: yard.id, intentId: created.id, operation: "charge:pix", provider: "stripe",
       externalReference: "pcl_" + created.id, currency: "BRL", amountCents: 1100, serviceDueCents: 1000,
+      providerFeeCents: 100, platformMarginCents: 0,
     } as ImpoundPaymentLedgerSnapshot;
     await scope.enqueue({ tenantId, intentId: created.id, kind: "patio_charge_create", reference: "patio:" + created.id, ledgers: [ledger] });
     return created;
@@ -86,17 +98,64 @@ async function world() {
   return { tenantId, userId, impound, process, otherYard, yard, intents, intent, runner, resourceId };
 }
 
-test("T-09 / T-2 · POST usa a baixa real e o worker reaplica o mesmo evt_ sem novo efeito", async () => {
+function paidNotice(w: Awaited<ReturnType<typeof world>>) {
+  return {
+    tenantId: w.tenantId, intentId: w.intent.id, provider: "stripe", externalEventId: "evt_captura",
+    externalResourceId: w.resourceId, receivedAt: now, providerPaidAt: paidAt, paidCents: 1100, chargeStatus: "paid",
+    stripeCharge: {
+      intentId: w.resourceId, chargeId: "ch_" + w.intent.id, method: "pix",
+      ledgerReference: "pcl_" + w.intent.id, adjustmentPending: false,
+    },
+  } as const;
+}
+
+test("G1 · fonte ativa sem evidência deixa pendente e F3 desligada preserva applied", async () => {
   const w = await world();
+  let sourceReads = 0;
+  let unitRuns = 0;
+  let applied = 0;
+  const deps = {
+    runner: {
+      run: (tenantId, work, reopenProcessId) => {
+        unitRuns++;
+        return w.runner.run(tenantId, work, reopenProcessId);
+      },
+    } satisfies Pick<typeof w.runner, "run">,
+    resolveReference: w.intents.resolveImpoundPaymentReference.bind(w.intents),
+    findIntent: w.intents.findById.bind(w.intents),
+    now: () => now,
+    onApplied: () => { applied++; },
+  };
+  const active = composePatioSettlement({
+    ...deps,
+    async readPayoutConfirmation() {
+      sourceReads++;
+      return undefined;
+    },
+  });
+  assert.equal(await active.reconcileTrustedImpoundPayment(paidNotice(w)), "pending_reconciliation");
+  assert.deepEqual({ sourceReads, unitRuns, applied }, { sourceReads: 1, unitRuns: 0, applied: 0 });
+  assert.deepEqual(await w.intents.findById(w.tenantId, w.intent.id), w.intent);
+
+  const disabled = composePatioSettlement(deps);
+  assert.equal(await disabled.reconcileTrustedImpoundPayment(paidNotice(w)), "applied");
+  assert.equal(applied, 1);
+  assert.equal((await w.intents.findById(w.tenantId, w.intent.id))?.appliedCents, 1000);
+});
+
+async function exerciseRequery(withWebhook: boolean, unrelated = false) {
+  const providerIntentId = "pi_patio";
+  const providerSessionId = withWebhook ? "cs_patio" : undefined;
+  const w = await world("10.00", providerSessionId ?? providerIntentId);
   const event = {
     eventId: "evt_captura", kind: "payment_intent.succeeded", occurredAt: paidAt.toISOString(),
     externalReference: "patio:" + w.intent.id, chargeId: w.resourceId,
-    providerIntentId: w.resourceId, providerChargeId: "ch_patio",
+    providerIntentId, providerChargeId: "ch_" + randomUUID().replaceAll("-", ""),
   };
   const charge = {
     status: "paid" as const, paidCents: 1100, paidAt: event.occurredAt, raw: {
       id: event.chargeId, externalReference: event.externalReference, providerIntentId: event.providerIntentId,
-      providerChargeId: event.providerChargeId, method: "pix", ledgerReference: "pcl_" + w.intent.id, adjustmentPending: false,
+      providerChargeId: event.providerChargeId, providerSessionId, method: "pix", ledgerReference: "pcl_" + w.intent.id, adjustmentPending: false,
     },
   };
   let lookups = 0;
@@ -108,15 +167,60 @@ test("T-09 / T-2 · POST usa a baixa real e o worker reaplica o mesmo evt_ sem n
       assert.equal(id, event.eventId);
       return proved ? { status: "confirmed", event, charge } : { status: "pending" };
     },
-    async getCharge() { return charge; },
+    async getCharge(resource) { return { ...charge, raw: { ...charge.raw, id: resource } }; },
   } satisfies Pick<PaymentProviderPort, "listPatioEvents" | "observePatioPayment" | "getCharge">;
   const events = new InMemoryWebhookEventRepository();
   const statements = new InMemoryStatementRepository(() => now);
   const statementService = new StatementService(statements, { resolve: async () => ({ kind: "skip", reason: "no_subscription" }) },
     { record: async () => {} });
   const resolveReference = w.intents.resolveImpoundPaymentReference.bind(w.intents);
+  let confirmation: "off" | "divergent" | "confirmed" = "off";
+  let payoutCalls = 0;
+  const obligationKey = `${w.tenantId}:origem:fixture`;
+  const settlementRunner: Pick<import("../src/modules/charging/charge.types.js").SettlementUnitRunner, "run"> = {
+    run: (tenantId, work, reopenProcessId) => w.runner.run(tenantId, unit => {
+      const onlinePayments: typeof unit.onlinePayments = Object.create(unit.onlinePayments);
+      onlinePayments.recordPayoutCredits = async (notice, binding, facts, mode) => {
+        assert.equal(binding.tenantId, w.tenantId);
+        assert.equal(binding.yardId, w.yard.id);
+        assert.equal(binding.processId, w.process.id);
+        assert.equal(binding.intentId, w.intent.id);
+        assert.deepEqual(binding.account, w.intent.account);
+        assert.equal(binding.paymentRef, event.providerChargeId);
+        assert.equal(notice.externalEventId, event.eventId);
+        const replay = { status: "REPLAY", receipt: { ...facts.payment, obligationKey, kind: "PRIMARY", state: "PAID" } } as const;
+        if (mode === "validate") return replay;
+        payoutCalls++;
+        const saved = await unit.onlinePayments.read({
+          intentId: binding.intentId, provider: "stripe",
+          chargeId: binding.paymentRef, providerIntentId: w.resourceId, reference: event.externalReference,
+          account: binding.account, method: "pix", ledgerReference: "pcl_" + w.intent.id,
+        }, false);
+        assert.equal(saved?.intent.appliedCents, 1000);
+        if (confirmation === "divergent") return { status: "REVIEW", reason: "CONFLICTING_EVIDENCE" };
+        return replay;
+      };
+      return work({ ...unit, onlinePayments });
+    }, reopenProcessId),
+  };
   const settlementDeps = {
-    runner: w.runner, resolveReference, findIntent: w.intents.findById.bind(w.intents), now: () => now,
+    runner: settlementRunner, resolveReference, findIntent: w.intents.findById.bind(w.intents), now: () => now,
+    async readPayoutConfirmation() {
+      if (confirmation === "off") return undefined;
+      return {
+        payment: {
+          tenantId: w.tenantId, yardId: w.yard.id, obligationKey, channel: "NEW" as const,
+          paymentRef: event.providerChargeId, expectedCents: 1100, accumulatedCents: 1100, state: "PAID" as const,
+          confirmedAt: event.occurredAt, evidenceRef: "fixture", currency: "BRL",
+          recipientCredits: [{
+            recipientRef: "recipient", accountRef: "account", creditRef: "individual-credit",
+            creditedCents: 1000, creditedAt: event.occurredAt,
+          }],
+        },
+        legacyChargePosition: { state: "NO_LEGACY_CHARGE" as const, obligationKey, evidenceRef: "fixture" },
+        legacyConfirmation: { async findBySource() { return undefined; } },
+      };
+    },
   };
   const deps = {
     events, refs: new InMemoryStatementRefRepository(), ports: {}, patioPorts: { stripe: port as PaymentProviderPort },
@@ -169,19 +273,259 @@ test("T-09 / T-2 · POST usa a baixa real e o worker reaplica o mesmo evt_ sem n
     assert.equal((await acts()).length, 0);
     assert.equal(await events.find("stripe", event.eventId), undefined);
 
+    if (withWebhook) {
+      await events.insertIfAbsent({
+        provider: "stripe", externalEventId: event.eventId, externalReference: event.externalReference,
+        externalResourceId: unrelated ? "pi_other" : providerIntentId, bodyDigest: "fixture_webhook", signatureOk: true,
+      }, now);
+    }
     proved = true;
+    if (unrelated) {
+      assert.deepEqual(await call(), { status: 200, body: { data: { status: "pending_reconciliation" } } });
+      assert.equal((await acts()).length, 0);
+      assert.equal((await entries()).length, 0);
+      return;
+    }
+    confirmation = "divergent";
+    const before = { acts: await acts(), entries: await entries(), intent: await w.intents.findById(w.tenantId, w.intent.id) };
+    assert.deepEqual(await call(), { status: 200, body: { data: { status: "pending_reconciliation" } } });
+    assert.equal(payoutCalls, 1);
+    assert.deepEqual({ acts: await acts(), entries: await entries(), intent: await w.intents.findById(w.tenantId, w.intent.id) }, before);
+
+    confirmation = "confirmed";
     assert.deepEqual(await call(), { status: 200, body: { data: { status: "confirmed" } } });
+    assert.equal(payoutCalls, 2);
     const after = { acts: await acts(), entries: await entries(), intent: await w.intents.findById(w.tenantId, w.intent.id) };
     assert.equal(after.acts.length, 1);
     assert.equal(after.entries.length, 1);
     assert.equal(after.intent?.appliedCents, 1000);
-    assert.equal((await events.find("stripe", event.eventId))?.provenance, "stripe_api");
+    assert.equal((await events.find("stripe", event.eventId))?.provenance, withWebhook ? "webhook" : "stripe_api");
     assert.equal(await reconcileWebhookEvent({ ...deps, impoundPayments: composePatioSettlement(settlementDeps) },
       { provider: "stripe", externalEventId: event.eventId }), "no_op");
+    assert.equal(await composePatioSettlement(settlementDeps).reconcileTrustedImpoundPayment({
+      tenantId: w.tenantId, intentId: w.intent.id, provider: "stripe", externalEventId: event.eventId,
+      externalResourceId: w.resourceId, receivedAt: now, providerPaidAt: paidAt, paidCents: 1100, chargeStatus: "paid",
+      stripeCharge: {
+        intentId: providerIntentId, sessionId: providerSessionId, chargeId: event.providerChargeId, method: "pix",
+        ledgerReference: "pcl_" + w.intent.id, adjustmentPending: false,
+      },
+    }), "applied");
+    assert.equal(payoutCalls, 3);
     assert.deepEqual({ acts: await acts(), entries: await entries(), intent: await w.intents.findById(w.tenantId, w.intent.id) }, after);
     assert.equal((await events.listByProvider("stripe")).length, 1);
   } finally {
     server.close();
     await once(server, "close");
   }
+}
+
+test("T-09 / T-2 · POST usa a baixa real e o worker reaplica o mesmo evt_ sem novo efeito",
+  () => exerciseRequery(false));
+test("T-09 · POST da sessão reaproveita o recibo do webhook já recebido pela intenção Stripe",
+  () => exerciseRequery(true));
+test("T-09 · outra intenção no recibo do mesmo evento impede a baixa",
+  () => exerciseRequery(true, true));
+
+
+for (const path of ["settled", "held"] as const) {
+  test(`G2 · moeda divergente é recusada antes da primeira escrita (${path})`, async () => {
+    const w = await world(path === "held" ? "11.00" : "10.00");
+    const notice = paidNotice(w);
+    const obligationKey = w.tenantId + ":origem:fixture";
+    const settlement = composePatioSettlement({
+      runner: w.runner,
+      resolveReference: w.intents.resolveImpoundPaymentReference.bind(w.intents),
+      findIntent: w.intents.findById.bind(w.intents),
+      now: () => now,
+    });
+    const receiptWrites: string[] = [];
+    const active = composePatioSettlement({
+      runner: {
+        run: (tenantId, work, reopenProcessId) => w.runner.run(tenantId, unit => {
+          const onlinePayments: typeof unit.onlinePayments = Object.create(unit.onlinePayments);
+          onlinePayments.saveReceipt = async (receipt, create) => {
+            receiptWrites.push(receipt.heldReason ?? "settled");
+            await unit.onlinePayments.saveReceipt(receipt, create);
+          };
+          onlinePayments.recordPayoutCredits = async () => ({ status: "REVIEW", reason: "CONFLICTING_EVIDENCE" });
+          return work({ ...unit, onlinePayments });
+        }, reopenProcessId),
+      },
+      resolveReference: w.intents.resolveImpoundPaymentReference.bind(w.intents),
+      findIntent: w.intents.findById.bind(w.intents),
+      now: () => now,
+      async readPayoutConfirmation() {
+        return {
+          payment: {
+            tenantId: w.tenantId, yardId: w.yard.id, obligationKey, channel: "NEW",
+            paymentRef: notice.stripeCharge.chargeId, expectedCents: 1100, accumulatedCents: notice.paidCents,
+            state: "PAID", confirmedAt: paidAt.toISOString(), evidenceRef: "fixture", currency: "USD",
+            recipientCredits: [],
+          },
+          legacyChargePosition: undefined,
+          legacyConfirmation: { async findBySource() { return undefined; } },
+        };
+      },
+    });
+    const outcome = await active.reconcileTrustedImpoundPayment(notice);
+    assert.deepEqual({ outcome, receiptWrites }, { outcome: "pending_reconciliation", receiptWrites: [] }, path);
+    assert.deepEqual(await w.intents.findById(w.tenantId, w.intent.id), w.intent, path);
+
+    assert.equal(await settlement.reconcileTrustedImpoundPayment(notice), "applied", path);
+    assert.equal((await w.intents.findById(w.tenantId, w.intent.id))?.status, path === "held" ? "funds_held" : "settled");
+  });
+}
+
+test("CA-X1 / CA-4: authenticated public process reuses the provider applicator and authors the settlement", async () => {
+  const publicPrincipalId = randomUUID();
+  const w = await world(undefined, undefined, publicPrincipalId);
+  const ref = "patio:" + w.intent.id;
+  const event = {
+    eventId: "evt_public_capture", kind: "payment_intent.succeeded", occurredAt: paidAt.toISOString(),
+    externalReference: ref, chargeId: w.resourceId, providerIntentId: w.resourceId, providerChargeId: "ch_public",
+  };
+  const charge = {
+    status: "paid" as const, paidCents: 1100, paidAt: event.occurredAt,
+    raw: { id: event.chargeId, externalReference: ref, providerIntentId: w.resourceId,
+      providerChargeId: "ch_public", method: "pix", ledgerReference: "pcl_" + w.intent.id, adjustmentPending: false },
+  };
+  const port = {
+    async listPatioEvents() { return { events: [event] }; },
+    async observePatioPayment(): Promise<PatioPaymentObservation> { return { status: "confirmed", event, charge }; },
+    async getCharge() { return charge; },
+  };
+  const statements = new InMemoryStatementRepository(() => now);
+  const statementService = new StatementService(statements, { resolve: async () => ({ kind: "skip", reason: "no_subscription" }) },
+    { record: async () => {} });
+  const events = new InMemoryWebhookEventRepository();
+  const projectedPrincipals: Array<string | undefined> = [];
+  const auditWrites: Prisma.AuditLogCreateArgs["data"][] = [];
+  const auditStore = new PrismaOnlinePaymentStore({
+    auditLog: { async create({ data }: Prisma.AuditLogCreateArgs) { auditWrites.push(data); } },
+  } as unknown as Prisma.TransactionClient, w.tenantId);
+  const runner: Pick<SettlementUnitRunner, "run"> = {
+    run: (tenantId, work) => w.runner.run(tenantId, unit => work({
+      ...unit,
+      onlinePayments: {
+        ...unit.onlinePayments,
+        async appendTrail(trail) {
+          await unit.onlinePayments.appendTrail(trail);
+          await auditStore.appendTrail(trail);
+        },
+      },
+    })),
+  };
+  const reconciliations = new InMemoryProviderReconciliationRepository();
+  const feeService = new ProviderReconciliationService(reconciliations, () => now);
+  const requery = composePatioRequery({
+    events, refs: new InMemoryStatementRefRepository(),
+    settlement: new StatementSettlementService(statements, statementService),
+    runner, resolveReference: w.intents.resolveImpoundPaymentReference.bind(w.intents),
+    findIntent: w.intents.findById.bind(w.intents), now: () => now,
+    resolvePort: async () => port as unknown as PaymentProviderPort,
+    async projectConfirmedStripe05bFee(confirmed) {
+      projectedPrincipals.push(confirmed.publicPrincipalId);
+      if (projectedPrincipals.length === 1) throw new Error("Reprojection necessary");
+      await feeService.projectFee(confirmed);
+    },
+  });
+  const service = new ImpoundPaymentService(w.intents, undefined, { isEnabled: async () => true },
+    () => now, undefined, undefined, undefined, w.runner, requery);
+  const session = { tenantId: w.tenantId, processId: w.process.id };
+  assert.deepEqual(await service.requeryPublicPayment(session), { status: "confirmed" });
+  assert.deepEqual(await service.requeryPublicPayment(session), { status: "confirmed" });
+  assert.deepEqual(projectedPrincipals, [publicPrincipalId, publicPrincipalId]);
+  const [settlement, ...duplicates] = await w.runner.listSettlementsByProcess(w.tenantId, w.process.id);
+  assert.equal(duplicates.length, 0);
+  assert.ok(settlement);
+  const stored = await w.runner.findSettlementById(w.tenantId, settlement.id);
+  assert.equal(stored?.publicPrincipalId, publicPrincipalId);
+  assert.equal(stored?.actorUserId, undefined);
+  assert.deepEqual(auditWrites, [{
+    tenant_id: w.tenantId, actor_user_id: null, action: "impound_payment.applied",
+    entity: "impound_payment_intent", entity_id: w.intent.id,
+    metadata: {
+      origin: "owner_portal", publicPrincipalId, providerChargeId: event.providerChargeId,
+      providerPaidAt: event.occurredAt, appliedCents: 1000, heldCents: 0, reason: null,
+    },
+  }]);
+  const [fee, ...extraFees] = await reconciliations.list({ tenantId: w.tenantId });
+  assert.equal(extraFees.length, 0);
+  assert.ok(fee?.feeBasis);
+  assert.equal(fee.feeBasis.settlementId, settlement.id);
+  assert.equal(fee.feeBasis.providerChargeId, event.providerChargeId);
+  assert.equal(fee.feeBasis.publicPrincipalId, publicPrincipalId);
+  assert.equal((await w.intents.findById(w.tenantId, w.intent.id))?.appliedCents, 1000);
+  assert.equal((await events.listByProvider("stripe")).length, 1);
+});
+test("T-06 F1 · webhook assinado e reconsultado confirma uma única baixa e conserva o repasse retido", async () => {
+  const w = await world();
+  const notice = paidNotice(w);
+  const events = new InMemoryWebhookEventRepository();
+  const resolveReference = w.intents.resolveImpoundPaymentReference.bind(w.intents);
+  const obligationKey = w.tenantId + ":origem:fixture";
+  const receipts: Array<Extract<PayoutObligationReceiptDecision, { status: "NEW_RECEIPT" }>> = [];
+  const impoundPayments = composePatioSettlement({
+    resolveReference, findIntent: w.intents.findById.bind(w.intents), now: () => now,
+    runner: {
+      run: (tenantId, work, reopenProcessId) => w.runner.run(tenantId, unit => {
+        const onlinePayments: typeof unit.onlinePayments = Object.create(unit.onlinePayments);
+        onlinePayments.recordPayoutCredits = (_notice, binding, facts, mode) =>
+          settleConfirmedPayoutCredits(binding, facts.payment, facts.legacyChargePosition, {
+            legacyConfirmation: facts.legacyConfirmation,
+            receipts: {
+              async lockObligation() { return true; },
+              async findPrimary() { return receipts.find(({ receipt }) => receipt.kind === "PRIMARY")?.receipt; },
+              async findBySource(source) { return receipts.find(({ receipt }) => receipt.paymentRef === source.paymentRef)?.receipt; },
+              async save(decision) { receipts.push(decision); },
+            },
+            credits: {
+              async readCharge() {
+                return { grossCents: 1100, currency: "BRL", provider: "stripe", account: w.intent.account, allocations: [] };
+              },
+              async hasRecordedCredit() { return false; },
+              async insertCredit() { throw new Error("Inesperado: crédito enviado sem comprovante"); },
+            },
+          }, mode);
+        return work({ ...unit, onlinePayments });
+      }, reopenProcessId),
+    },
+    async readPayoutConfirmation(confirmed) {
+      assert.equal(confirmed.paidCents, 1100);
+      return {
+        payment: {
+          tenantId: w.tenantId, yardId: w.yard.id, obligationKey, channel: "NEW", paymentRef: notice.stripeCharge.chargeId,
+          expectedCents: 1100, accumulatedCents: 1100, state: "PAID", confirmedAt: paidAt.toISOString(),
+          evidenceRef: confirmed.externalEventId, currency: "BRL", recipientCredits: [],
+        },
+        legacyChargePosition: undefined,
+        legacyConfirmation: { async findBySource() { return undefined; } },
+      };
+    },
+  });
+  const acts = () => w.runner.listSettlementsByProcess(w.tenantId, w.process.id);
+  await withSignedF1Webhook({ events, resolveImpoundPaymentReference: resolveReference, impoundPayments }, {
+    reference: "patio:" + w.intent.id, resourceId: w.resourceId, chargeId: notice.stripeCharge.chargeId,
+    ledgerReference: notice.stripeCharge.ledgerReference, paidAt, receivedAt: now,
+  }, async ({ eventId, post, drain }) => {
+    assert.equal(await post(false), 401);
+    assert.equal(await events.find("stripe", eventId), undefined);
+    assert.deepEqual(await acts(), []);
+    assert.deepEqual(receipts, []);
+
+    assert.equal(await post(true), 200);
+    assert.equal((await events.find("stripe", eventId))?.signatureOk, true);
+    assert.equal(await drain(), "settled");
+    assert.equal(receipts.length, 1);
+    assert.equal(receipts[0]?.receipt.kind, "PRIMARY");
+    assert.equal(receipts[0]?.payout, "HELD");
+    assert.equal(receipts[0]?.receipt.accumulatedCents, 1100);
+    const settled = await acts();
+    assert.equal(settled.length, 1);
+    assert.equal((await w.intents.findById(w.tenantId, w.intent.id))?.appliedCents, 1000);
+
+    assert.equal(await post(true), 200);
+    assert.deepEqual(await acts(), settled);
+    assert.equal(receipts.length, 1);
+  });
 });

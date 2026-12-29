@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -32,6 +33,7 @@ async function fixture(t: TestContext) {
         await tx.supplier.deleteMany({ where: { tenant_id } });
         await tx.yard.deleteMany({ where: { tenant_id } });
         await tx.user.deleteMany({ where: { tenant_id } });
+        await tx.branch.deleteMany({ where: { tenant_id: tenant_id } });
         await tx.tenant.delete({ where: { id: tenant_id } });
       });
     } finally {
@@ -50,8 +52,8 @@ async function fixture(t: TestContext) {
       data: { tenant_id, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id },
     });
     const supplier = await tx.supplier.create({ data: { tenant_id, name: "Prestador F10" } });
-    const firstYard = await tx.yard.create({ data: { tenant_id, name: "Pátio A", address: "Rua A" } });
-    const secondYard = await tx.yard.create({ data: { tenant_id, name: "Pátio B", address: "Rua B" } });
+    const firstYard = await tx.yard.create({ data: { tenant_id, branch_id: await insertFilialSql(tx, tenant_id), name: "Pátio A", address: "Rua A" } });
+    const secondYard = await tx.yard.create({ data: { tenant_id, branch_id: await insertFilialSql(tx, tenant_id), name: "Pátio B", address: "Rua B" } });
     const actorReach = await readEffectiveReachInTx(tx, { tenantId: tenant_id, userId: user.id });
     assert.equal(actorReach.organizationWide, true);
     return { user, supplier, firstYard, secondYard, actorReach };

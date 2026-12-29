@@ -334,6 +334,21 @@ test("T14 — o instantâneo commitado é o que o gerador produz no objeto (gera
   assert.deepEqual(cl.gerado, INSTANTANEO);
 });
 
+// O censo só exercita GET/HEAD ao procurar "leitura que escreve" (T7). Via de outro verbo marcada como leitura não é
+// exercitada: por isso a lista é fechada, e cada entrada precisa de prova própria de que não grava.
+const LEITURAS_FORA_DE_GET: readonly string[] = [
+  "ROTA POST /api/v1/auction-events/:eventId/lots/preview",
+  "ROTA POST /api/v1/work-orders/field-vehicle/resolve-qr",
+];
+
+test("T15 — só os POST da lista fechada podem ser LEITURA sem ser GET/HEAD", () => {
+  const atuais = Object.entries(INSTANTANEO)
+    .filter(([k, v]) => v.classe.startsWith("LEITURA") && !/^ROTA (GET|HEAD) /.test(k))
+    .map(([k]) => k)
+    .sort();
+  assert.deepEqual(atuais, [...LEITURAS_FORA_DE_GET]);
+});
+
 test("tempo do censo (publicado, R-a1) — os três censos terminaram", async (t) => {
   const [b, a, bb] = await Promise.all([base, grupoA, grupoB]);
   // Não é limite: é o número que o plano manda medir e publicar (o arquivo pesa no `npm test`).

@@ -538,8 +538,11 @@ class _HeldMissingBlob implements EvidenceBlobStore {
   @override
   Future<void> delete(String localBlobRef) async {}
   @override
-  Future<String> save(Uint8List bytes, {required String contentType}) async =>
-      'unused';
+  Future<String> save(
+    Uint8List bytes, {
+    required String contentType,
+    String? ref,
+  }) async => 'unused';
 }
 
 class _FakeEvidenceUploadApi implements EvidenceUploadApi {
@@ -555,7 +558,7 @@ class _FakeEvidenceUploadApi implements EvidenceUploadApi {
     return EvidenceUploadResponse(
       evidenceId: request.evidenceId,
       fileId: 'file-104',
-      status: 'uploaded',
+      status: 'stored',
       sizeBytes: request.sizeBytes,
       contentType: request.contentType,
       sha256: request.sha256,

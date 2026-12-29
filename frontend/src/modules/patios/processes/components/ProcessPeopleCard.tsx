@@ -1,11 +1,12 @@
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Alert, Button, Card, Modal } from "../../../../components/ui";
 import { CepAddressFields, type AddressFormValue } from "../../../../components/patterns";
 import type { PartyRegistrySearchItem, ProcessPartyContact, ProcessPartyDto, ProcessPartyRole, ProcessesApiContext, RegisterProcessPartyBody } from "../processes.types";
 import { useProcessPeople } from "../useProcessPeople";
+import { ExternalOwnerLookup } from "./ExternalOwnerLookup";
 import { correctProcessPartyAddress, searchPartyRegistry } from "../processes.service";
 
-type Props = { readonly processId: string; readonly context: ProcessesApiContext; readonly canUpdate: boolean; readonly onChanged: () => void; readonly appearance?: "A" | "B" | "C"; readonly financialInstitutionName?: string | null; readonly enteredAt?: string | null };
+type Props = { readonly processId: string; readonly context: ProcessesApiContext; readonly canUpdate: boolean; readonly onChanged: () => void; readonly appearance?: "A" | "B" | "C"; readonly financialInstitutionName?: string | null; readonly enteredAt?: string | null; readonly vehiclePlate?: string | null };
 const roles: readonly { value: ProcessPartyRole; label: string }[] = [
   { value: "OWNER", label: "Proprietário" }, { value: "BUYER", label: "Comprador" },
   { value: "DRIVER", label: "Condutor" }, { value: "ATTORNEY", label: "Procurador" },
@@ -25,8 +26,10 @@ function sourceLabel(source: string) {
   return "Origem não informada";
 }
 
-export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, appearance = "A", financialInstitutionName, enteredAt }: Props) {
+export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, appearance = "A", financialInstitutionName, enteredAt, vehiclePlate }: Props) {
   const people = useProcessPeople(context, processId);
+  const onChangedRef = useRef(onChanged);
+  onChangedRef.current = onChanged;
   const [formOpen, setFormOpen] = useState(false);
   const [role, setRole] = useState<ProcessPartyRole>("OWNER");
   const [name, setName] = useState("");
@@ -55,6 +58,8 @@ export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, ap
   const owner = active.find((item) => item.role === "OWNER");
   const ownerHasAddress = Boolean(currentContact(owner?.snapshot.contacts, "ADDRESS")?.street);
   const canSearchRegistry = canUpdate && Boolean(context.permissions?.includes("parties:read"));
+  // B-LEG-M08-10b (10b2): sem a chave, a seção não existe e nada é pedido ao servidor.
+  const canExternalLookup = Boolean(context.permissions?.includes("parties:external_lookup"));
 
 
   function detail(item: ProcessPartyDto) {
@@ -129,6 +134,9 @@ export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, ap
     }
   }
 
+  const reloadPeople = people.reload;
+  const afterLookup = useCallback(() => { void reloadPeople(); onChangedRef.current(); }, [reloadPeople]);
+
   function openRegistration(nextRole: ProcessPartyRole) {
     setRole(nextRole); setSelectedParty(null); setRegistrySearch(""); setRegistryResults([]); setRegistryError(null); setFormOpen(true);
   }
@@ -172,6 +180,7 @@ export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, ap
       {!hasOwner && canUpdate ? <Button type="button" variant="secondary" onClick={() => openRegistration("OWNER")}>Registrar proprietário</Button> : null}
       {people.items.length === 0 ? <p>Nenhuma pessoa registrada neste processo.</p> : appearance === "C" ? <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "var(--space-16)", alignItems: "start" }}><div role="list" style={{ display: "grid", gap: "var(--space-4)", alignContent: "start" }}>{roleRows}{missingRoleRows}</div><Card title="Prontidão"><p>{readiness}</p><p>Para liberar: escolha quem retira.</p></Card></div> : <><div role="list" style={{ display: "grid", gridTemplateColumns: appearance === "A" ? "repeat(auto-fit, minmax(180px, 1fr))" : undefined, gap: "var(--space-8)" }}>{appearance === "B" ? <p>Papel · Pessoa · Documento · Situação</p> : null}{roleRows}{missingRoleRows}</div>{appearance === "A" && expandedActive ? <div style={{ marginTop: "var(--space-12)", padding: "var(--space-16)", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-8)" }}>{detail(expandedActive)}</div> : null}</>}
       {ended.length > 0 ? <details><summary>Histórico de papéis · {ended.length} encerrado(s)</summary>{ended.map((item) => <div key={item.id}>{item.roleLabel} · {item.snapshot.displayName} · até {item.endedAt ? new Date(item.endedAt).toLocaleDateString("pt-BR") : "—"}{expandedId === item.id ? detail(item) : <Button type="button" variant="ghost" onClick={() => setExpandedId(item.id)}>Ver retrato</Button>}</div>)}</details> : null}
+      {canExternalLookup ? <ExternalOwnerLookup key={JSON.stringify([context.tenantId, processId])} context={context} processId={processId} plate={vehiclePlate} hasOwner={hasOwner} peopleStale={people.stale} onApplied={afterLookup} /> : null}
       {financialInstitutionName ? <p>Financiamento: {financialInstitutionName}</p> : null}
       <p>Para trocar uma pessoa, encerre o papel e registre outro. Documento estrangeiro é aceito. Procurador precisa de referência da procuração.</p>
       <small>{context.permissions?.includes("parties:read_personal") ? "Os dados pessoais completos vêm do servidor para este perfil." : "Seu perfil vê nomes e documentos mascarados pelo servidor."}</small>

@@ -15,6 +15,8 @@ import {
 } from "./impound-payment.online-money.js";
 import { decideOnlineReversal, planOnlineReversal, decideOnlineSettlement, toServiceCents, type OnlinePostingResolution } from "./impound-payment.online-settlement.js";
 import { INTENT_TRANSITIONS } from "./impound-payment.state-machine.js";
+import type { ImpoundPayoutConfirmation, RecordImpoundPayoutCredits } from "./impound-payment.provider-event.js";
+import type { TrustedImpoundPayment } from "./impound-payment.types.js";
 import { ImpoundPaymentError } from "./impound-payment.types.js";
 import type {
   ImpoundPaymentActorContext, HeldReason, ImpoundPaymentIntent, IntentAccount, OnlinePaymentMoneyEvent, OnlinePaymentReceiptContribution,
@@ -119,6 +121,7 @@ export type OnlinePaymentTrail = Readonly<{
   action: "impound_payment.applied" | "impound_payment.held";
   intentId: string;
   actorUserId?: string | undefined;
+  portalConfirmation?: { publicPrincipalId: string; providerChargeId: string; providerPaidAt: string };
   appliedCents: number;
   heldCents: number;
   reason?: HeldReason | undefined;
@@ -126,6 +129,7 @@ export type OnlinePaymentTrail = Readonly<{
 }>;
 
 export interface OnlinePaymentUnitStore {
+  recordPayoutCredits?: RecordImpoundPayoutCredits;
   projectStripeFee?(input: import("../subscription-billing/providers/provider-reconciliation.repository.js").FeeProjection, now: Date): Promise<void>;
   isPeriodOpen(month: string): Promise<boolean>;
   read(input: OnlinePaymentIdentity | StripeActLookup, lock: boolean): Promise<OnlinePaymentReading | undefined>;
@@ -143,6 +147,7 @@ type OnlinePaymentResult =
   | { outcome: "applied"; kind: "settled"; receiptId: string; ledgerId: string; receipt: ManualSettlementReceiptV2; actNumber: number; integral: boolean };
 
 class OnlineSourcesChanged extends Error {}
+class OnlinePayoutEvidenceRejected extends Error {}
 class OnlineActRefused extends Error {}
 export class OnlineChargeBindingConflict extends Error {}
 
@@ -328,6 +333,7 @@ export async function recordOnlineSettlementInUnit(
 export async function applyOnlinePayment(
   runner: Pick<SettlementUnitRunner, "run">,
   input: OnlinePaymentInput,
+  payout?: { notice: TrustedImpoundPayment; facts: ImpoundPayoutConfirmation },
 ): Promise<OnlinePaymentResult> {
   if (!Number.isSafeInteger(input.grossCents) || input.grossCents <= 0 || !input.captures.length ||
     input.captures.some(fact => !fact.providerFactKey.trim() || !Number.isSafeInteger(fact.grossCents) ||
@@ -384,14 +390,36 @@ export async function applyOnlinePayment(
             },
           },
         };
-        return applyUnderLocks(validatedUnit, input, fresh, plan, resolved.dates, process, yard.yardFinancialAccountId, registeredAt, forceHold, lockedMonths);
+        let recordPayoutCredits: ((mode: "validate" | "record") => ReturnType<RecordImpoundPayoutCredits>) | undefined;
+        if (payout) {
+          const { obligationKey } = payout.facts.payment;
+          const record = unit.onlinePayments.recordPayoutCredits?.bind(unit.onlinePayments);
+          if (!process.yardId || !obligationKey || !record) throw new OnlinePayoutEvidenceRejected();
+          const binding = {
+            tenantId: input.tenantId, yardId: process.yardId, processId: fresh.intent.processId,
+            intentId: fresh.intent.id, obligationKey, provider: input.provider, paymentRef: input.chargeId,
+            account: fresh.intent.account,
+          };
+          recordPayoutCredits = mode => record(payout.notice, binding, payout.facts, mode);
+          const decision = await recordPayoutCredits("validate");
+          if (decision.status === "REVIEW") throw new OnlinePayoutEvidenceRejected();
+        }
+        const result = await applyUnderLocks(validatedUnit, input, fresh, plan, resolved.dates, process, yard.yardFinancialAccountId, registeredAt, forceHold, lockedMonths);
+        if (recordPayoutCredits && result.outcome === "applied" && result.kind !== "held" &&
+            (result.kind === "settled" || fresh.receipts.some(receipt => receipt.id === result.receiptId && receipt.appliedCents > 0))) {
+          const decision = await recordPayoutCredits("record");
+          if (decision.status === "REVIEW") throw new OnlinePayoutEvidenceRejected();
+        }
+        return result;
       });
     } catch (error) {
       if (error instanceof OnlineSourcesChanged) {
         if (restart >= maxRestarts) throw error;
         continue;
       }
-      if (error instanceof OnlineChargeBindingConflict) return { outcome: "pending_reconciliation" };
+      if (error instanceof OnlineChargeBindingConflict || error instanceof OnlinePayoutEvidenceRejected) {
+        return { outcome: "pending_reconciliation" };
+      }
       if (!(error instanceof OnlineActRefused) || forceHold) throw error;
       forceHold = true;
     }
@@ -456,7 +484,7 @@ async function applyUnderLocks(
     ledger: settlementLedger, grossCents, dueCents, occurredAt: realAt, resolved: resolution,
     status: retryBarrier ? "pending" : intent.status, cancelReason: intent.cancelReason,
     previousFact, otherBalances, hasOtherCharge: read.receipts.some(receipt => receipt.id !== receiptId),
-    yardAccountAvailable: hasAccount, settlementAllowed: !!method && !!intent.createdBy && !!state && !forceHold,
+    yardAccountAvailable: hasAccount, settlementAllowed: !!method && !!(intent.createdBy || intent.publicPrincipalId) && !!state && !forceHold,
     retryPending: true,
   });
   if (!decision.fact || decision.kind === "provider_adjustment" && !plan.reversal) return { outcome: "pending_reconciliation", receiptId };
@@ -515,7 +543,7 @@ async function applyUnderLocks(
   const ingressReceipt = await unit.onlineMoney.lockReceipt(scope);
   const originAccountId = ingressReceipt?.accountId ?? null;
   let act: { receipt: ManualSettlementReceiptV2; actNumber: number } | undefined;
-  if (requestedAct && method && intent.createdBy && account && originAccountId === account.id && ledger) {
+  if (requestedAct && method && account && originAccountId === account.id && ledger) {
     try {
       act = await issueOnlineAct(unit, scope, intent, process, account, method, registeredAt, realAt, dueCents, dates);
     } catch (error) {
@@ -546,7 +574,9 @@ async function applyUnderLocks(
   await unit.onlinePayments.saveIntent(next, fixedProviderId);
   await unit.onlinePayments.appendTrail({
     action: act ? "impound_payment.applied" : "impound_payment.held", intentId: intent.id,
-    actorUserId: intent.createdBy, appliedCents: receipt.appliedCents, heldCents: receipt.heldCents, reason: receipt.heldReason,
+    actorUserId: intent.createdBy,
+    ...portalTrail(intent, receipt),
+    appliedCents: receipt.appliedCents, heldCents: receipt.heldCents, reason: receipt.heldReason,
   });
   if (pendingCode) return { outcome: "pending_reconciliation", receiptId };
   if (!act || !ledger) return { outcome: "applied", kind: "held", receiptId };
@@ -562,7 +592,9 @@ async function issueOnlineAct(
   method: NonNullable<ReturnType<typeof methodForOnline>>, registeredAt: Date, realAt: Date, dueCents: number,
   dates: Map<string, OnlinePostingResolution>,
 ) {
-  if (!intent.createdBy) throw new OnlineActRefused();
+  const author = intent.publicPrincipalId ? { publicPrincipalId: intent.publicPrincipalId }
+    : intent.createdBy ? { actorUserId: intent.createdBy } : undefined;
+  if (!author) throw new OnlineActRefused();
   const { receiptId } = scope;
   const allocations = allocateOnlineIngress(await unit.onlineMoney.listAvailable(scope), dueCents);
   if (!allocations.length || allocations.reduce((sum, row) => sum + row.serviceCents, 0) !== dueCents) throw new OnlineActRefused();
@@ -577,7 +609,7 @@ async function issueOnlineAct(
   const result = await recordOnlineSettlementInUnit(unit, {
     ...scope, ...reservation, ...prepared, selection: prepared.selection, process, registeredAt,
     account, competencia: actDate.competencia, occurredAt: realAt, postingDate: actDate.postingDate,
-    actorUserId: intent.createdBy, paymentMethod: method, allocations, origin: "online",
+    ...author, paymentMethod: method, allocations, origin: "online",
     amount: toMoneyString(dueCents / 100), amountCents: dueCents,
     titleDescription: "Débitos de custódia — quitação on-line",
   });
@@ -717,7 +749,7 @@ async function applyAdjustmentInUnit(
       const ledgerLines = await unit.charges.listCharges({ tenantId, processId: intent.processId });
       const state = accrual && computeReleaseChargeState(accrual, ledgerLines, settlementStateAsOf(accrual, realAt));
       const dueCents = state ? computeSettleable(state, ledgerLines).totalDueCents : 0;
-      if (dueCents > 0 && dueCents <= receipt.heldCents && dueCents <= ledger.serviceDueCents && intent.createdBy) {
+      if (dueCents > 0 && dueCents <= receipt.heldCents && dueCents <= ledger.serviceDueCents && (intent.createdBy || intent.publicPrincipalId)) {
         const account = await unit.onlineMoney.lockAccount(tenantId, originAccountId);
         if (!account) throw new ReversalBlocked("account_unavailable");
         const sources = allocateOnlineIngress(available, dueCents);
@@ -804,6 +836,13 @@ async function postOnlineOutflow(
   await unit.onlineMoney.linkOutflow(posted, links);
 }
 
+function portalTrail(intent: ImpoundPaymentIntent, receipt: OnlinePaymentReceipt) {
+  return intent.publicPrincipalId ? { portalConfirmation: {
+    publicPrincipalId: intent.publicPrincipalId, providerChargeId: receipt.chargeId,
+    providerPaidAt: receipt.providerPaidAt.toISOString(),
+  } } : {};
+}
+
 async function saveAdjustment(
   unit: SettlementUnitContext, read: OnlinePaymentReading, receipt: OnlinePaymentReceipt, registeredAt: Date, unlinked: boolean,
   reapplied?: ManualSettlementReceiptV2, operatorId?: string,
@@ -835,6 +874,7 @@ async function saveAdjustment(
   await unit.onlinePayments.appendTrail({
     action: reapplied ? "impound_payment.applied" : "impound_payment.held", intentId: intent.id,
     actorUserId: authorId,
+    ...portalTrail(intent, receipt),
     appliedCents: receipt.appliedCents, heldCents: receipt.heldCents, reason: receipt.heldReason,
     confirmation: operatorId && reapplied?.postingDate ? {
       occurredAt: reapplied.paidAt, confirmedAt: registeredAt.toISOString(), postingDate: reapplied.postingDate,
@@ -843,13 +883,13 @@ async function saveAdjustment(
   });
 }
 
-async function findOnlineAct(unit: SettlementUnitContext, intent: ImpoundPaymentIntent, receipt: OnlinePaymentReceipt) {
+export async function findOnlineAct(unit: SettlementUnitContext, intent: ImpoundPaymentIntent, receipt: OnlinePaymentReceipt) {
   const number = receipt.nextActNumber - 1;
   const automatic = intent.createdBy && await unit.settlements.findByAction(
     intent.tenantId, intent.createdBy, `online:${receipt.id}:${number}`,
   );
   if (automatic) return automatic;
-  // E8 is authored by the confirming operator. Find the same act by its persisted receipt and number.
+  // Public and E8 acts are also identified by the persisted receipt and act number.
   for (const candidate of await unit.settlements.listByProcess(intent.tenantId, intent.processId)) {
     const act = await unit.settlements.findById(intent.tenantId, candidate.id);
     if (act?.receiptId === receipt.id && act.actNumber === number) return act;

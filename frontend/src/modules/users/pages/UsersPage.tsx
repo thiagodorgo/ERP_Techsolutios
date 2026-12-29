@@ -75,10 +75,10 @@ import { useUsers } from "../useUsers";
 const STABLE_FILTERS: UsersFilters = { search: "", isActive: "all", limit: DENSE_LIST_FETCH_LIMIT };
 
 const STATUS_TONE: Record<UserSituation, { bg: string; fg: string; dot: string }> = {
-  active: { bg: "#DCFCE7", fg: "#15803D", dot: "#22C55E" },
-  invited: { bg: "#FEF3C7", fg: "#B45309", dot: "#F59E0B" },
-  expired: { bg: "#FEF3C7", fg: "#B45309", dot: "#F59E0B" },
-  inactive: { bg: "#F1F5F9", fg: "#64748B", dot: "#94A3B8" },
+  active: { bg: "var(--tela-ok-fundo-2)", fg: "var(--tela-ok)", dot: "var(--tela-ok-vivo)" },
+  invited: { bg: "var(--tela-aviso-fundo-2)", fg: "var(--tela-aviso)", dot: "var(--tela-aviso-vivo)" },
+  expired: { bg: "var(--tela-aviso-fundo-2)", fg: "var(--tela-aviso)", dot: "var(--tela-aviso-vivo)" },
+  inactive: { bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-3)", dot: "var(--tela-texto-4)" },
 };
 
 const HEADER: Record<"A" | "B" | "C", { kicker: string; subtitle: string }> = {
@@ -88,13 +88,13 @@ const HEADER: Record<"A" | "B" | "C", { kicker: string; subtitle: string }> = {
 };
 
 const GROUPS_C: Record<Recency, { label: string; fg: string; bg: string; note: string }> = {
-  hoje: { label: "Entraram hoje", fg: "#15803D", bg: "#DCFCE7", note: "em uso agora" },
-  "7d": { label: "Entraram nos últimos 7 dias", fg: "#1D4ED8", bg: "#DBEAFE", note: "uso regular" },
-  "30d": { label: "Último acesso entre 8 e 30 dias", fg: "#B45309", bg: "#FEF3C7", note: "uso esporádico" },
-  dormente: { label: "Sem acesso há mais de 30 dias", fg: "#B91C1C", bg: "#FEE2E2", note: "revisar: o acesso ainda é necessário?" },
-  nunca: { label: "Nunca acessaram", fg: "#7E22CE", bg: "#F3E8FF", note: "cobrar o primeiro acesso" },
-  inativo: { label: "Inativos", fg: "#475569", bg: "#F1F5F9", note: "sem acesso até serem reativados" },
-  desconhecido: { label: "Último acesso indisponível", fg: "#475569", bg: "#F1F5F9", note: "o seu perfil não consulta os acessos" },
+  hoje: { label: "Entraram hoje", fg: "var(--tela-ok)", bg: "var(--tela-ok-fundo-2)", note: "em uso agora" },
+  "7d": { label: "Entraram nos últimos 7 dias", fg: "var(--tela-info-forte)", bg: "var(--tela-info-fundo-2)", note: "uso regular" },
+  "30d": { label: "Último acesso entre 8 e 30 dias", fg: "var(--tela-aviso)", bg: "var(--tela-aviso-fundo-2)", note: "uso esporádico" },
+  dormente: { label: "Sem acesso há mais de 30 dias", fg: "var(--tela-perigo)", bg: "var(--tela-perigo-fundo-2)", note: "revisar: o acesso ainda é necessário?" },
+  nunca: { label: "Nunca acessaram", fg: "var(--tela-roxo)", bg: "var(--tela-roxo-fundo-2)", note: "cobrar o primeiro acesso" },
+  inativo: { label: "Inativos", fg: "var(--tela-texto-2)", bg: "var(--tela-neutro-fundo)", note: "sem acesso até serem reativados" },
+  desconhecido: { label: "Último acesso indisponível", fg: "var(--tela-texto-2)", bg: "var(--tela-neutro-fundo)", note: "o seu perfil não consulta os acessos" },
 };
 
 function ProfileCell({ row }: { readonly row: UserAccessRow }) {
@@ -135,7 +135,7 @@ function LastAccessCell({ row, now }: { readonly row: UserAccessRow; readonly no
     return (
       <span className="users-last">
         <i style={{ background: RECENCY_META.nunca.color }} aria-hidden="true" />
-        <b style={{ color: "#7E22CE" }}>Nunca acessou</b>
+        <b style={{ color: "var(--tela-roxo)" }}>Nunca acessou</b>
       </span>
     );
   }
@@ -482,7 +482,7 @@ export function UsersPage() {
         situation,
         last,
         <td key="ses">
-          <span className="users-ses-n" style={{ color: count === null ? "#CBD5E1" : count ? (row.user.status === "inactive" ? "#B91C1C" : "#0F172A") : "#94A3B8" }} title={count === null ? sessionsNote : undefined}>
+          <span className="users-ses-n" style={{ color: count === null ? "var(--tela-fio-forte)" : count ? (row.user.status === "inactive" ? "var(--tela-perigo)" : "var(--text-strong)") : "var(--tela-texto-4)" }} title={count === null ? sessionsNote : undefined}>
             {count === null ? "—" : count}
           </span>
         </td>,
@@ -499,7 +499,7 @@ export function UsersPage() {
             {signal.label}
           </span>
         ) : (
-          <span style={{ color: "#94A3B8" }}>—</span>
+          <span style={{ color: "var(--tela-texto-4)" }}>—</span>
         )}
       </td>,
       situation,
@@ -527,7 +527,7 @@ export function UsersPage() {
                     </span>
                   ))
                 ) : (
-                  <span className="users-signal" style={{ background: "#DCFCE7", color: "#15803D" }}>
+                  <span className="users-signal" style={{ background: "var(--tela-ok-fundo-2)", color: "var(--tela-ok)" }}>
                     <CheckCircle2 size={12} aria-hidden="true" />
                     Sem sinal de atenção
                   </span>
@@ -559,7 +559,7 @@ export function UsersPage() {
                 </DetailField>
                 {user.status === "inactive" && row.sessions && row.sessions.length > 0 ? (
                   <DetailField label="Atenção">
-                    <b style={{ color: "#B91C1C" }}>inativo com sessão ainda aberta</b>
+                    <b style={{ color: "var(--tela-perigo)" }}>inativo com sessão ainda aberta</b>
                   </DetailField>
                 ) : null}
               </div>
@@ -733,7 +733,7 @@ export function UsersPage() {
   const countLabel = `${total !== rows.length ? `${total} de ${rows.length}` : rows.length} ${rows.length === 1 ? "usuário" : "usuários"}`;
 
   return (
-    <div className={`users-appearance users-appearance--${appearance.toLowerCase()}`} data-aparencia={appearance} style={{ color: "#0F172A" }}>
+    <div className={`users-appearance users-appearance--${appearance.toLowerCase()}`} data-aparencia={appearance} style={{ color: "var(--text-strong)" }}>
       <PageHeader
         kicker={header.kicker}
         title="Usuários"

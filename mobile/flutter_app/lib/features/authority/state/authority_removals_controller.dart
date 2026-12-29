@@ -23,6 +23,7 @@ class AuthorityRemovalsState {
     this.updatedAt,
     this.failure,
     this.storageFailed = false,
+    this.pendingPhotos = const {},
   });
 
   final bool loading;
@@ -40,6 +41,9 @@ class AuthorityRemovalsState {
 
   /// O aparelho não deixou ler ou gravar a fila.
   final bool storageFailed;
+
+  /// Fotos guardadas no aparelho que ainda vão, por `client_action_id`.
+  final Map<String, int> pendingPhotos;
 
   bool get sessionEnded => failure == AuthoritySendFailure.sessionEnded;
 
@@ -87,6 +91,7 @@ class AuthorityRemovalsState {
     AuthoritySendFailure? failure,
     bool clearFailure = false,
     bool? storageFailed,
+    Map<String, int>? pendingPhotos,
   }) => AuthorityRemovalsState(
     loading: loading ?? this.loading,
     refreshing: refreshing ?? this.refreshing,
@@ -95,6 +100,7 @@ class AuthorityRemovalsState {
     updatedAt: updatedAt ?? this.updatedAt,
     failure: clearFailure ? null : (failure ?? this.failure),
     storageFailed: storageFailed ?? this.storageFailed,
+    pendingPhotos: pendingPhotos ?? this.pendingPhotos,
   );
 }
 
@@ -149,10 +155,13 @@ class AuthorityRemovalsController extends Notifier<AuthorityRemovalsState> {
       final queue = ref.read(authorityRemovalQueueProvider);
       final local = await queue.actionsOf(session.credentialKey);
       if (!_current(generation, session)) return;
+      final pending = await queue.pendingPhotosOf(session.credentialKey);
+      if (!_current(generation, session)) return;
       final snapshot = await queue.store.readSnapshot(session.credentialKey);
       if (!_current(generation, session)) return;
       state = state.copyWith(
         local: local,
+        pendingPhotos: pending,
         server: snapshot?.items,
         updatedAt: snapshot?.updatedAt,
       );
@@ -167,6 +176,7 @@ class AuthorityRemovalsController extends Notifier<AuthorityRemovalsState> {
   Future<String?> submit(
     AuthorityRemovalDraft draft, {
     List<AuthorityRemovalPhotoInput> photos = const [],
+    void Function(int count)? onPhotosNotSaved,
   }) async {
     final session = _session;
     final generation = _generation;
@@ -177,11 +187,13 @@ class AuthorityRemovalsController extends Notifier<AuthorityRemovalsState> {
     }
     final queue = ref.read(authorityRemovalQueueProvider);
     final SyncAction action;
+    var photosNotSaved = 0;
     try {
       action = await queue.enqueue(
         session.credentialKey,
         draft,
         photos: photos,
+        onPhotosNotSaved: (count) => photosNotSaved = count,
       );
     } catch (_) {
       if (_current(generation, session)) {
@@ -191,10 +203,15 @@ class AuthorityRemovalsController extends Notifier<AuthorityRemovalsState> {
     }
     // A gravação já confirmou a chave. A sincronização relê a fila depois.
     if (_current(generation, session)) {
+      final savedPhotos = photos.length - photosNotSaved;
       state = state.copyWith(
         local: [...state.local, action],
+        pendingPhotos: savedPhotos == 0
+            ? null
+            : {...state.pendingPhotos, action.clientActionId: savedPhotos},
         storageFailed: false,
       );
+      onPhotosNotSaved?.call(photosNotSaved);
       unawaited(sync());
     }
     return action.clientActionId;
@@ -288,6 +305,8 @@ class AuthorityRemovalsController extends Notifier<AuthorityRemovalsState> {
       }
       final local = await queue.actionsOf(owner);
       if (!_current(generation, session)) return;
+      final pending = await queue.pendingPhotosOf(owner);
+      if (!_current(generation, session)) return;
       if (identical(_pausedSession, session)) {
         failure = AuthoritySendFailure.sessionEnded;
       }
@@ -295,6 +314,7 @@ class AuthorityRemovalsController extends Notifier<AuthorityRemovalsState> {
         loading: false,
         refreshing: false,
         local: local,
+        pendingPhotos: pending,
         failure: failure,
         clearFailure: failure == null,
         storageFailed: false,

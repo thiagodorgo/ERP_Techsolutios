@@ -78,12 +78,13 @@ export async function novaUnidade(admin: PrismaClient, org: string, patio: strin
   return (await admin.authorityUnit.create({ data: { tenant_id: org, kind: "UOP", name: "Unidade sintética", default_yard_id: patio } })).id;
 }
 
-export async function novaCredencial(m: Pick<MundoTriagem, "h" | "org">, unidade: string | null, orgao = "Órgão sintético"): Promise<string> {
+export async function novaCredencial(m: Pick<MundoTriagem, "h" | "org">, unidade: string | null, orgao = "Órgão sintético", canUploadPhotos = false): Promise<string> {
   const { AUTHORITY_LOCATION_NOTICE_VERSION } = await import("../../src/modules/authority/authority-location-notice.js");
   const criada = await m.h.admin.authorityCredential.create({
     data: {
       tenant_id: m.org, username: `orgao-${randomUUID().slice(0, 8)}`, authority_name: orgao, password_hash: "sintetico", authority_unit_id: unidade,
       location_notice_version: AUTHORITY_LOCATION_NOTICE_VERSION, location_notice_accepted_at: new Date(),
+      can_upload_photos: canUploadPhotos,
     },
   });
   return criada.id;
@@ -120,6 +121,7 @@ export async function noConsole(m: MundoTriagem, quem: Pessoa, method: string, c
 export const pessoa = (m: MundoTriagem, papel: string, alcance: Alcance): Promise<Pessoa> => novaPessoa(m.h, m.org, papel, alcance);
 
 export type LinhaDoPedido = {
+  readonly photo_target_ref: string;
   readonly id: string; readonly credential_id: string; readonly status: string; readonly plate: string | null; readonly owner_name: string | null;
   readonly vehicle_model: string | null; readonly vehicle_color: string | null; readonly yard_id: string | null; readonly service_catalog_id: string | null;
   readonly work_order_id: string | null; readonly merged_into_id: string | null; readonly client_action_id: string | null; readonly address: string | null;

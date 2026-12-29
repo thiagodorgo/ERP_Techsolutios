@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 
 import { PATIOSUL_MARCA_CURTA } from "../brand/patiosul";
 import { CommandPalette, useCommandPalette } from "../components/command-palette";
 import { ScreenRefusalBanner } from "../components/patterns";
 import { RecordBoundary, Sidebar, activeSidebarPath, type SidebarCount } from "../components/shell";
-import { ACCOUNT_PATH, useAccountShell } from "../modules/account";
+import { ACCOUNT_PATH, TextSizeFrame, useAccountShell } from "../modules/account";
 import { AppearanceMenu } from "../modules/appearance";
 import type { ReportNavigationOutletContext } from "../modules/navigation/report-navigation.access";
 import { useGroupPanelMenuScope } from "../modules/group-panel/useGroupPanelMenuScope";
@@ -15,7 +15,7 @@ import { listAllPendingApprovals } from "../modules/work-orders/approval.service
 import { useAuth } from "../providers/AuthProvider";
 import { usePermissions } from "../providers/PermissionProvider";
 import { useTenantContext } from "../providers/TenantProvider";
-import { ROLE_SUBTITLE, buildSidebarNav, computeHiddenNavPaths, roleKindFor } from "./appSidebarNav";
+import { buildSidebarNav, computeHiddenNavPaths, roleSubtitleFor } from "./appSidebarNav";
 
 // B-MARCA-LOGIN-SIDEBAR (fatia S1) — o shell da organização com a sidebar da marca Pátio Sul ERP (components/shell/Sidebar),
 // no modelo aprovado (docs/claude-code-handoff/screen-refs/sidebar-patiosul.reference.html). Sem barra de cima (sb-04): a busca
@@ -29,13 +29,10 @@ export function AppShell() {
   const navigate = useNavigate();
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(false);
-  const { nickname, photoUrl } = useAccountShell(setCollapsed);
-  const [unread, setUnread] = useState(0);
-  const [pendingApprovals, setPendingApprovals] = useState(0);
+  const { nickname, photoUrl, textSize, listDensity } = useAccountShell(setCollapsed);
   // Paleta de comandos (Ctrl+K / ⌘K) — destinos filtrados pela permissão do papel.
   const { open: paletteOpen, openPalette, closePalette } = useCommandPalette();
 
-  const roleKind = useMemo(() => roleKindFor(session?.user?.roles ?? []), [session?.user?.roles]);
   // Navegação vem de GET /api/v1/navigation/menu (mock atrás do flag; fallback local),
   // usada para ocultar itens marcados "planned"; a allowlist MVP garante o escopo (§4.3).
   const menu = useNavigationMenu();
@@ -58,11 +55,13 @@ export function AppShell() {
     menu: { items: menu.items, governedPaths: menu.governedPaths, enabledModules: menu.enabledModules },
   }), [session?.user.backendRoles, permissions, menu.items, menu.governedPaths, menu.enabledModules]);
   const nav = useMemo(() => {
+    // A lista por papel só entra depois de ler o menu da sessão atual.
+    if (menu.loading) return [];
     // Ω-ACESSO — esconde "planned" + gating dinâmico por provisionamento (governedPaths não visíveis).
     // B-LEG-M06-01 01c-R — Leilões usa o predicado único alimentado pelos papéis técnicos da sessão.
     const hidden = computeHiddenNavPaths(menu.items, menu.governedPaths, permissions, session?.user?.backendRoles);
     return buildSidebarNav(session?.user?.roles ?? [], hidden, groupPanelOrganizations, [], reportSession);
-  }, [session?.user?.roles, session?.user?.backendRoles, menu.items, menu.governedPaths, permissions, groupPanelOrganizations, reportSession]);
+  }, [session?.user?.roles, session?.user?.backendRoles, menu.items, menu.governedPaths, menu.loading, permissions, groupPanelOrganizations, reportSession]);
 
   const notificationContext = useMemo(() => {
     if (!activeContext || !permissions.includes("notifications:read")) return null;
@@ -88,43 +87,9 @@ export function AppShell() {
     };
   }, [activeContext, permissions, session?.accessToken]);
 
-  const refreshUnread = useCallback(async () => {
-    if (!notificationContext) {
-      setUnread(0);
-      return;
-    }
-    try {
-      const result = await getUnreadNotificationCount(notificationContext);
-      setUnread(result.count);
-    } catch {
-      setUnread(0);
-    }
-  }, [notificationContext]);
-
-  const refreshPendingApprovals = useCallback(async () => {
-    if (!approvalContext) {
-      setPendingApprovals(0);
-      return;
-    }
-    try {
-      const items = await listAllPendingApprovals(approvalContext);
-      setPendingApprovals(items.length);
-    } catch {
-      setPendingApprovals(0);
-    }
-  }, [approvalContext]);
-
-  useEffect(() => {
-    void refreshUnread();
-    window.addEventListener("notifications:changed", refreshUnread);
-    return () => window.removeEventListener("notifications:changed", refreshUnread);
-  }, [refreshUnread]);
-
-  useEffect(() => {
-    void refreshPendingApprovals();
-    window.addEventListener("approvals:changed", refreshPendingApprovals);
-    return () => window.removeEventListener("approvals:changed", refreshPendingApprovals);
-  }, [refreshPendingApprovals]);
+  const counterOwner = JSON.stringify([session?.user.id, activeContext?.tenantId, activeContext?.branchId]);
+  const unread = useSidebarCount(counterOwner, notificationContext, "notifications:changed", readUnread);
+  const pendingApprovals = useSidebarCount(counterOwner, approvalContext, "approvals:changed", readPendingApprovals);
 
   if (isLoading) return null;
   if (!isAuthenticated) return <Navigate to="/login" replace />;
@@ -137,7 +102,7 @@ export function AppShell() {
   };
 
   return (
-    <div className="ps-palco">
+    <TextSizeFrame textSize={textSize} listDensity={listDensity}>
       <div className="ps-shell">
         <Sidebar
           navLabel="Menu principal"
@@ -148,7 +113,7 @@ export function AppShell() {
           userName={nickname ?? session?.user?.name}
           photoUrl={photoUrl}
           settingsHref={ACCOUNT_PATH}
-          roleLabel={ROLE_SUBTITLE[roleKind]}
+          roleLabel={roleSubtitleFor(session?.user?.roles ?? [])}
           collapsed={collapsed}
           onToggleCollapsed={() => setCollapsed((value) => !value)}
           onSignOut={() => {
@@ -169,6 +134,43 @@ export function AppShell() {
       </div>
 
       <CommandPalette open={paletteOpen} onClose={closePalette} reportSession={reportSession} />
-    </div>
+    </TextSizeFrame>
   );
+}
+
+async function readUnread(context: Parameters<typeof getUnreadNotificationCount>[0]): Promise<number> {
+  return (await getUnreadNotificationCount(context)).count;
+}
+
+async function readPendingApprovals(context: Parameters<typeof listAllPendingApprovals>[0]): Promise<number> {
+  return (await listAllPendingApprovals(context)).length;
+}
+
+function useSidebarCount<Context>(
+  owner: string,
+  context: Context | null,
+  changedEvent: string,
+  read: (context: Context) => Promise<number>,
+): number {
+  const [count, setCount] = useState<{ owner: string; value: number } | null>(null);
+
+  useEffect(() => {
+    setCount((current) => context && current?.owner === owner ? current : null);
+    if (!context) return;
+
+    let latestRequest = 0;
+    const refresh = async () => {
+      const request = ++latestRequest;
+      const value = await read(context).catch(() => 0);
+      if (request === latestRequest) setCount({ owner, value });
+    };
+    void refresh();
+    window.addEventListener(changedEvent, refresh);
+    return () => {
+      latestRequest += 1;
+      window.removeEventListener(changedEvent, refresh);
+    };
+  }, [owner, context, changedEvent, read]);
+
+  return context && count?.owner === owner ? count.value : 0;
 }

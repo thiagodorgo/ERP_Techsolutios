@@ -218,6 +218,10 @@ test("T-18 reenviar convite mostra a mensagem fixa de cada resposta", async () =
   const restricted = await mount(h(UserFormModal, { user: USER, context: CONTEXT, wholeCompany: false, onClose: () => {}, onSaved: () => {} }));
   assert.equal(buttons(restricted.container, "Reenviar o convite de Nova Pessoa").length, 1);
   await restricted.unmount();
+  // Fora do alcance de quem edita (o servidor diz `manageable: false`), o reenvio nem aparece.
+  const out = await mount(h(UserFormModal, { user: { ...USER, manageable: false }, context: CONTEXT, onClose: () => {}, onSaved: () => {} }));
+  assert.equal(buttons(out.container, "Reenviar o convite de Nova Pessoa").length, 0);
+  await out.unmount();
   const creating = await mount(h(UserFormModal, { user: null, context: CONTEXT, onClose: () => {}, onSaved: () => {} }));
   assert.equal(buttons(creating.container, "Reenviar convite").length, 0);
   await creating.unmount();

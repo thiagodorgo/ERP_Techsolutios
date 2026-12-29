@@ -185,6 +185,11 @@ ThemeData _comRotuloLegivel(ThemeData base) {
 Never _semRede(RequestOptions r) =>
     throw DioException.connectionError(requestOptions: r, reason: '');
 
+const _prefixoQr = 'v1.MTIzNDU2NzgtMTIzNC00MTIzLTgxMjMtMTIzNDU2Nzg5MDEy.';
+const _qrA = '${_prefixoQr}AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+const _qrB = '${_prefixoQr}BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+const _qrC = '${_prefixoQr}CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+
 void main() {
   late _Mundo m;
   setUp(() => m = _Mundo());
@@ -198,12 +203,12 @@ void main() {
 
   testWidgets('ficha: placa, modelo e cor da resposta', (t) async {
     await m.montar(t);
-    await m.ler(t, 'etiqueta-1');
-    expect(m.transporte.codigos, ['etiqueta-1']);
+    await m.ler(t, _qrA);
+    expect(m.transporte.codigos, [_qrA]);
     for (final texto in [_placa, 'VW Nivus 2023', 'Prata']) {
       expect(find.text(texto), findsOneWidget);
     }
-    expect(find.textContaining('etiqueta-1'), findsNothing);
+    expect(find.textContaining(_qrA), findsNothing);
     esperarAlvosDe44(t);
   });
 
@@ -211,39 +216,39 @@ void main() {
     final resposta = Completer<ResponseBody>();
     m.transporte.responder = (_) => resposta.future;
     await m.montar(t);
-    for (final codigo in ['a', 'a', 'b']) {
+    for (final codigo in [_qrA, _qrA, _qrB]) {
       m.leituras.add(codigo);
     }
     await t.pumpAndSettle();
     expect(find.bySemanticsLabel('Consultando o veículo'), findsOneWidget);
-    expect(m.transporte.codigos, ['a']);
+    expect(m.transporte.codigos, [_qrA]);
 
     resposta.complete(_json(200, _ok()));
     await t.pumpAndSettle();
     expect(find.text(_placa), findsOneWidget);
 
     // A câmera continua vendo a mesma etiqueta depois da resposta.
-    await m.ler(t, 'a');
-    await m.ler(t, 'a');
-    expect(m.transporte.codigos, ['a']);
+    await m.ler(t, _qrA);
+    await m.ler(t, _qrA);
+    expect(m.transporte.codigos, [_qrA]);
 
     // Outra etiqueta é outra consulta, inclusive a ignorada durante a espera.
     m.transporte.responder = (_) => _json(200, _ok(placa: 'XYZ-9K**'));
-    await m.ler(t, 'b');
-    expect(m.transporte.codigos, ['a', 'b']);
+    await m.ler(t, _qrB);
+    expect(m.transporte.codigos, [_qrA, _qrB]);
     expect(find.text('XYZ-9K**'), findsOneWidget);
     expect(find.text(_placa), findsNothing);
   });
 
   testWidgets('ler outro limpa a ficha e aceita a mesma etiqueta', (t) async {
     await m.montar(t);
-    await m.ler(t, 'a');
+    await m.ler(t, _qrA);
     await t.tap(find.text('Ler outro veículo'));
     await t.pumpAndSettle();
     expect(find.text(_vazio), findsOneWidget);
     expect(find.text(_placa), findsNothing);
-    await m.ler(t, 'a');
-    expect(m.transporte.codigos, ['a', 'a']);
+    await m.ler(t, _qrA);
+    expect(m.transporte.codigos, [_qrA, _qrA]);
     expect(find.text(_placa), findsOneWidget);
   });
 
@@ -252,16 +257,16 @@ void main() {
       'data': {'attendedVehicle': null},
     });
     await m.montar(t);
-    await m.ler(t, 'a');
+    await m.ler(t, _qrA);
     expect(find.text('Dados do veículo indisponíveis'), findsOneWidget);
 
     m.transporte.responder = (_) =>
         _json(200, _ok(placa: null, modelo: ' ', cor: null));
-    await m.ler(t, 'b');
+    await m.ler(t, _qrB);
     expect(find.text('Dados do veículo indisponíveis'), findsOneWidget);
 
     m.transporte.responder = (_) => _json(200, _ok(cor: null));
-    await m.ler(t, 'c');
+    await m.ler(t, _qrC);
     expect(find.text(_placa), findsOneWidget);
     expect(find.text('Não informado'), findsOneWidget);
   });
@@ -271,11 +276,15 @@ void main() {
     List<String?> textos() =>
         t.widgetList<Text>(find.byType(Text)).map((w) => w.data).toList();
     final vistos = <List<String?>>[];
-    for (final motivo in ['assinatura', 'outra organização', '']) {
+    for (final (motivo, etiqueta) in [
+      ('assinatura', _qrA),
+      ('outra organização', _qrB),
+      ('', _qrC),
+    ]) {
       m.transporte.responder = (_) => _json(404, {
         'error': {'code': 'X-$motivo', 'message': 'motivo $motivo'},
       });
-      await m.ler(t, 'etiqueta $motivo');
+      await m.ler(t, etiqueta);
       expect(find.text(_recusa), findsOneWidget);
       expect(find.textContaining('motivo'), findsNothing);
       expect(find.text('Tentar de novo'), findsNothing);
@@ -290,17 +299,17 @@ void main() {
   ) async {
     m.transporte.responder = _semRede;
     await m.montar(t);
-    await m.ler(t, 'a');
+    await m.ler(t, _qrA);
     expect(find.text('Sem conexão'), findsOneWidget);
     expect(find.text('Sem internet para consultar'), findsOneWidget);
     esperarAlvosDe44(t);
-    await m.ler(t, 'a');
-    expect(m.transporte.codigos, ['a'], reason: 'só a pessoa repete');
+    await m.ler(t, _qrA);
+    expect(m.transporte.codigos, [_qrA], reason: 'só a pessoa repete');
 
     m.transporte.responder = (_) => _json(200, _ok());
     await t.tap(find.text('Tentar de novo'));
     await t.pumpAndSettle();
-    expect(m.transporte.codigos, ['a', 'a']);
+    expect(m.transporte.codigos, [_qrA, _qrA]);
     expect(find.text(_placa), findsOneWidget);
     expect(find.text('Sem conexão'), findsNothing);
   });
@@ -308,7 +317,7 @@ void main() {
   testWidgets('erro da central: mensagem simples e tentar de novo', (t) async {
     m.transporte.responder = (_) => _json(503, {'error': 'stack interno'});
     await m.montar(t);
-    await m.ler(t, 'a');
+    await m.ler(t, _qrA);
     expect(find.text('Não foi possível consultar o veículo'), findsOneWidget);
     expect(find.textContaining('stack'), findsNothing);
 
@@ -321,13 +330,13 @@ void main() {
   testWidgets('acesso terminado: pede para entrar de novo', (t) async {
     m.transporte.responder = (_) => _json(401, {});
     await m.montar(t);
-    await m.ler(t, 'a');
+    await m.ler(t, _qrA);
     expect(find.text('Seu acesso terminou'), findsOneWidget);
   });
 
   testWidgets('troca de sessão: some a ficha e a resposta atrasada', (t) async {
     await m.montar(t);
-    await m.ler(t, 'a');
+    await m.ler(t, _qrA);
     expect(find.text(_placa), findsOneWidget);
 
     m.auth.trocar('pessoa-2');
@@ -338,8 +347,8 @@ void main() {
     final atrasada = Completer<ResponseBody>();
     m.transporte.responder = (_) => atrasada.future;
     // A mesma etiqueta, em outra sessão, é uma consulta nova.
-    await m.ler(t, 'a');
-    expect(m.transporte.codigos, ['a', 'a']);
+    await m.ler(t, _qrA);
+    expect(m.transporte.codigos, [_qrA, _qrA]);
 
     m.auth.trocar('pessoa-3');
     await t.pumpAndSettle();
@@ -358,7 +367,7 @@ void main() {
   semAcesso.forEach((caso, sessao) {
     testWidgets('$caso: não vê nada e não consulta', (t) async {
       await m.montar(t, sessao: sessao);
-      await m.ler(t, 'a');
+      await m.ler(t, _qrA);
       expect(canReadFieldVehicleQr(sessao), isFalse);
       expect(find.byType(Text), findsNothing);
       expect(find.byType(Scaffold), findsNothing);
@@ -391,15 +400,15 @@ void main() {
         t,
         tema: capturasDir == null ? criar() : _comRotuloLegivel(criar()),
       );
-      await m.ler(t, 'a');
+      await m.ler(t, _qrA);
       expect(t.takeException(), isNull);
       await capturar(t, 'ficha-$sufixo');
       m.transporte.responder = (_) => _json(404, {});
-      await m.ler(t, 'b');
+      await m.ler(t, _qrB);
       expect(t.takeException(), isNull);
       await capturar(t, 'recusa-$sufixo');
       m.transporte.responder = _semRede;
-      await m.ler(t, 'c');
+      await m.ler(t, _qrC);
       expect(t.takeException(), isNull);
       await capturar(t, 'sem-internet-$sufixo');
     });

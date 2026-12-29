@@ -16,7 +16,7 @@ export type UnitTextPlan = {
 // texto digitado aponta. A busca nunca sai do órgão digitado: a unidade é o que recorta o que a autoridade vê no portal.
 export function planUnitText(
   units: readonly AuthorityUnit[],
-  input: { readonly authorityName: string; readonly unitName: string; readonly yardId: string },
+  input: { readonly authorityName: string; readonly unitName: string },
 ): UnitTextPlan {
   const agencyKey = normalizeUnitText(input.authorityName);
   const unitKey = normalizeUnitText(input.unitName);
@@ -32,7 +32,6 @@ export function planUnitText(
   if (unitMatches.length > 1) throw unitAmbiguous();
   const unit = unitMatches[0];
   if (!unit) return { agency, unit: undefined, mustCreateUnit: true, mustFillYard: false };
-  if (unit.defaultYardId !== null && unit.defaultYardId !== input.yardId) throw unitYardConflict();
   return { agency, unit, mustCreateUnit: false, mustFillYard: unit.defaultYardId === null };
 }
 
@@ -65,7 +64,7 @@ export function unitCreateForbidden(): AuthorityCredentialError {
 }
 
 export function unitUpdateForbidden(): AuthorityCredentialError {
-  return new AuthorityCredentialError(403, "FORBIDDEN", "authority_unit_update_forbidden", "The actor may not update authority units.");
+  return new AuthorityCredentialError(403, "FORBIDDEN", "authority_unit_update_forbidden", "A emissão exige um vínculo ativo com o pátio padrão. Solicite a configuração a um responsável da organização.");
 }
 
 export function yardNotFound(): AuthorityCredentialError {

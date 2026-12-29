@@ -5,6 +5,7 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { PrismaImpoundPaymentRecoveryRepository } from "../src/modules/impound-payments/impound-payment.recovery.prisma.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 const configuredDatabaseUrl = process.env.DATABASE_URL;
 assert.ok(configuredDatabaseUrl, "DATABASE_URL é obrigatória.");
 const databaseUrl = configuredDatabaseUrl;
@@ -26,9 +27,10 @@ async function seed(db: typeof admin, nextCheckAt: Date, tenantId?: string) {
     const [account] = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO financial_accounts (tenant_id, name) VALUES (${tenant}::uuid, ${mark}) RETURNING id
     `;
+    const fixtureBranchId = await insertFilialSql(tx, tenant);
     const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO yards (tenant_id, name, address, financial_account_id)
-      VALUES (${tenant}::uuid, ${mark}, 'Rua', ${account.id}::uuid) RETURNING id
+      INSERT INTO yards (tenant_id, name, address, financial_account_id, branch_id)
+      VALUES (${tenant}::uuid, ${mark}, 'Rua', ${account.id}::uuid, ${fixtureBranchId}::uuid) RETURNING id
     `;
     const [profile] = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO jurisdiction_profiles (tenant_id, name, scope, daily_model, daily_cap)

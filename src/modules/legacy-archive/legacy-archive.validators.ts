@@ -17,6 +17,7 @@ import {
 import { resolveLegacyWallClock } from "../legacy-import/legacy-wall-clock.js";
 
 export { FINANCIAL_LEGACY_SOURCES, LEGACY_ARCHIVE_F08B_LINKED_SOURCES };
+export { FINANCE_ARCHIVE_PROJECTED_SOURCES } from "./legacy-archive.types.js";
 
 export const LEGACY_ARCHIVE_SCREENS = ["yard", "people", "access_log", "media"] as const;
 export type LegacyArchiveScreen = (typeof LEGACY_ARCHIVE_SCREENS)[number];

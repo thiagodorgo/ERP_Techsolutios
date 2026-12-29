@@ -15,14 +15,14 @@ import { PeriodListPanel } from "./FechamentoViewA";
 // "Exceções" (reabertos e fechados mesmo assim) · lista. Toda coluna e toda exceção abre o mês (D-PADRAO-BLOCOS-CLICAVEIS);
 // as colunas são as da biblioteca (`ColumnBars`).
 
-const card = { background: "#fff", border: "1px solid #E2E8F0", borderRadius: 14, padding: 16 } as const;
+const card = { background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 14, padding: 16 } as const;
 
 function Card({ title, hint, children }: { readonly title: string; readonly hint?: string; readonly children: ReactNode }) {
   return (
     <article style={card}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
         <b style={{ fontSize: 14 }}>{title}</b>
-        {hint ? <small style={{ color: "#94A3B8", fontSize: 11.5 }}>{hint}</small> : null}
+        {hint ? <small style={{ color: "var(--tela-texto-4)", fontSize: 11.5 }}>{hint}</small> : null}
       </div>
       {children}
     </article>
@@ -46,22 +46,22 @@ export function MonthToCloseCard({ model, period }: { readonly model: Fechamento
   const status = state?.detail?.status ?? row.status;
   const actions = model.actionsFor({ status });
   const line = (icon: ReactNode, label: string, hint: string, value: number | null, danger: boolean) => (
-    <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 10px", border: `1px solid ${danger ? "#FECACA" : "#E2E8F0"}`, background: danger ? "#FEF2F2" : "#fff", borderRadius: 10 }}>
+    <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 10px", border: `1px solid ${danger ? "var(--tela-perigo-borda)" : "var(--tela-fio)"}`, background: danger ? "var(--tela-perigo-fundo)" : "var(--surface-panel)", borderRadius: 10 }}>
       {icon}
       <span style={{ flex: 1, fontSize: 12.5 }}>
-        <b>{label}</b> <small style={{ color: "#64748B" }}>{hint}</small>
+        <b>{label}</b> <small style={{ color: "var(--tela-texto-3)" }}>{hint}</small>
       </span>
-      <b style={{ color: danger ? "#B91C1C" : "#0F172A" }}>{value ?? "—"}</b>
+      <b style={{ color: danger ? "var(--tela-perigo)" : "var(--text-strong)" }}>{value ?? "—"}</b>
     </div>
   );
   return (
     <div style={{ display: "grid", gap: 8 }}>
       {state?.loading && !checklist ? <p className="pat-cell-muted" style={{ margin: 0, fontSize: 12 }}>Carregando o checklist…</p> : null}
-      {line(<AlertTriangle size={15} color="#DC2626" aria-hidden="true" />, `${periodName(period)} · contestações`, "impede", checklist?.inDisputeTitles ?? null, (checklist?.inDisputeTitles ?? 0) > 0)}
-      {line(<ClipboardList size={15} color="#475569" aria-hidden="true" />, "Títulos não liquidados", "não impede", checklist?.unpaidTitles ?? null, false)}
-      {line(<CheckCircle2 size={15} color="#475569" aria-hidden="true" />, "Lançamentos a conciliar", "não impede", checklist?.unreconciledEntries ?? null, false)}
+      {line(<AlertTriangle size={15} color="var(--tela-perigo-marca)" aria-hidden="true" />, `${periodName(period)} · contestações`, "impede", checklist?.inDisputeTitles ?? null, (checklist?.inDisputeTitles ?? 0) > 0)}
+      {line(<ClipboardList size={15} color="var(--tela-texto-2)" aria-hidden="true" />, "Títulos não liquidados", "não impede", checklist?.unpaidTitles ?? null, false)}
+      {line(<CheckCircle2 size={15} color="var(--tela-texto-2)" aria-hidden="true" />, "Lançamentos a conciliar", "não impede", checklist?.unreconciledEntries ?? null, false)}
       <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 4, flexWrap: "wrap" }}>
-        <small style={{ color: "#64748B", flex: 1 }}>Com contestação, fechar pede um 2º passo com motivo.</small>
+        <small style={{ color: "var(--tela-texto-3)", flex: 1 }}>Com contestação, fechar pede um 2º passo com motivo.</small>
         {actions.includes("close") ? (
           <button type="button" className="pat-btn pat-btn--primary" onClick={() => model.onAction(period, "close")}>
             <Lock size={14} aria-hidden="true" />
@@ -151,7 +151,7 @@ function ResultChart({ items, pressed, onSelect }: { readonly items: readonly Re
     <div className="ui-column-bars" role="group" aria-label="Entradas e saídas por competência — clique no mês para abrir" style={{ height: 150 }}>
       {items.map((item) => (
         <button key={item.period} type="button" className="ui-column-bars__column" aria-pressed={pressed === item.period} aria-label={item.ariaLabel} title={item.title} onClick={() => onSelect(item.period)}>
-          <b className="ui-column-bars__value" style={{ color: item.net === null ? "#64748B" : item.net < 0 ? "#B91C1C" : "#047857" }}>
+          <b className="ui-column-bars__value" style={{ color: item.net === null ? "var(--tela-texto-3)" : item.net < 0 ? "var(--tela-perigo)" : "var(--tela-sucesso)" }}>
             {item.net === null ? "ao vivo" : item.net < 0 ? "−" : "+"}
           </b>
           <span className="ui-column-bars__bars" aria-hidden="true">
@@ -208,7 +208,7 @@ export function closeDaysColumns(model: Pick<FechamentoViewModel, "list">, today
 export function FechamentoViewB(model: FechamentoViewModel) {
   if (isBlocking(model)) {
     return (
-      <div data-aparencia="B" style={{ color: "#0F172A" }}>
+      <div data-aparencia="B" style={{ color: "var(--text-strong)" }}>
         <FechamentoHeader />
         <FechamentoBlocking model={model} />
       </div>
@@ -223,7 +223,7 @@ export function FechamentoViewB(model: FechamentoViewModel) {
     .map((row) => ({ row, detail: model.details[row.period]?.detail ?? null }))
     .filter((item) => item.row.status === "reopened" || item.detail?.snapshot?.forced === true);
   return (
-    <div data-aparencia="B" style={{ color: "#0F172A" }}>
+    <div data-aparencia="B" style={{ color: "var(--text-strong)" }}>
       <FechamentoHeader />
       <FechamentoStates model={model} />
       <div style={{ ...card, padding: "12px 16px", marginBottom: 16 }}>
@@ -234,7 +234,7 @@ export function FechamentoViewB(model: FechamentoViewModel) {
           {loading || (model.liveLoading && results.length === 0) ? (
             <BlockSkeleton height={132} />
           ) : results.length === 0 ? (
-            <p style={{ margin: 0, fontSize: 12.5, color: "#64748B" }}>{model.liveCashFlow === null ? "Nenhum mês fechado ainda, e o movimento ao vivo não veio do servidor." : "Nenhum movimento no período."}</p>
+            <p style={{ margin: 0, fontSize: 12.5, color: "var(--tela-texto-3)" }}>{model.liveCashFlow === null ? "Nenhum mês fechado ainda, e o movimento ao vivo não veio do servidor." : "Nenhum movimento no período."}</p>
           ) : (
             <ResultChart items={results} pressed={focus} onSelect={open} />
           )}
@@ -252,7 +252,7 @@ export function FechamentoViewB(model: FechamentoViewModel) {
           {loading ? (
             <BlockSkeleton height={132} />
           ) : closeDays.length === 0 ? (
-            <p style={{ margin: 0, fontSize: 12.5, color: "#64748B" }}>Nenhum mês fechado ainda.</p>
+            <p style={{ margin: 0, fontSize: 12.5, color: "var(--tela-texto-3)" }}>Nenhum mês fechado ainda.</p>
           ) : (
             <ColumnBars items={closeDays} ariaLabel="Dias para fechar cada competência — clique no mês para abrir" pressedKey={focus} onSelect={open} />
           )}
@@ -269,7 +269,7 @@ export function FechamentoViewB(model: FechamentoViewModel) {
           {loading ? (
             <BlockSkeleton height={38} />
           ) : exceptions.length === 0 ? (
-            <p style={{ margin: 0, fontSize: 12.5, color: "#64748B" }}>Nenhuma exceção.</p>
+            <p style={{ margin: 0, fontSize: 12.5, color: "var(--tela-texto-3)" }}>Nenhuma exceção.</p>
           ) : (
             <div style={{ display: "grid", gap: 6 }}>
               {exceptions.map(({ row, detail }) => {
@@ -282,7 +282,7 @@ export function FechamentoViewB(model: FechamentoViewModel) {
                     aria-pressed={focus === row.period}
                     aria-label={`${periodName(row.period)}: ${text} — abrir o mês`}
                     onClick={() => open(row.period)}
-                    style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 40, fontSize: 12.5, color: "#0F172A", borderLeft: `3px solid ${row.status === "reopened" ? "#7C3AED" : "#F59E0B"}` }}
+                    style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 40, fontSize: 12.5, color: "var(--text-strong)", borderLeft: `3px solid ${row.status === "reopened" ? "var(--tela-violeta)" : "var(--tela-aviso-vivo)"}` }}
                   >
                     <b style={{ whiteSpace: "nowrap" }}>{periodName(row.period)}</b>
                     <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={text}>{` · ${text}`}</span>

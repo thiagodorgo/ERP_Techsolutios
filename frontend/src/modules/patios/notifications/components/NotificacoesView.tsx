@@ -68,11 +68,11 @@ const timeFormatter = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_
 
 // Tons dos blocos (os mesmos da tela de antes; os novos usam token).
 const TONE = {
-  red: { fg: "#DC2626", bg: "#FEF2F2" },
-  amber: { fg: "#B45309", bg: "#FEF3C7" },
-  blue: { fg: "#2563EB", bg: "#EFF6FF" },
-  green: { fg: "#15803D", bg: "#DCFCE7" },
-  navy: { fg: "#1D4ED8", bg: "var(--color-neutral-50)" },
+  red: { fg: "var(--tela-perigo-marca)", bg: "var(--tela-perigo-fundo)" },
+  amber: { fg: "var(--tela-aviso)", bg: "var(--tela-aviso-fundo-2)" },
+  blue: { fg: "var(--tela-info)", bg: "var(--tela-info-fundo)" },
+  green: { fg: "var(--tela-ok)", bg: "var(--tela-ok-fundo-2)" },
+  navy: { fg: "var(--tela-info-forte)", bg: "var(--color-neutral-50)" },
   orange: { fg: "var(--ps-aviso)", bg: "var(--ps-aviso-fundo)" },
 } as const;
 
@@ -186,7 +186,7 @@ function Kpis({ shared }: { readonly shared: Shared }) {
           icon={spec.icon}
           iconColor={spec.tone.fg}
           iconBg={spec.tone.bg}
-          border={spec.target === "vencidas" && spec.value > 0 ? "#FCA5A5" : undefined}
+          border={spec.target === "vencidas" && spec.value > 0 ? "var(--tela-perigo-borda-2)" : undefined}
           value={spec.value}
           label={spec.label}
           hint={spec.hint}

@@ -14,12 +14,14 @@
 import "dotenv/config";
 
 import assert from "node:assert/strict";
+import { seedAuctionReleaseTermData } from "./helpers/auction-release-term-fixture.js";
 import { randomUUID } from "node:crypto";
 import test, { after, afterEach } from "node:test";
 
 import type { AuctionActorContext } from "../src/modules/auction/auction.types.js";
 import type { DistributeSettlementInput, DistributeSettlementResult } from "../src/modules/auction/auction.settlement.types.js";
 import type { EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 const connectionString = process.env.DATABASE_URL;
 const DAY = 86_400_000;
@@ -132,8 +134,9 @@ if (!connectionString) {
     const enteredAt = new Date(Date.now() - 90 * DAY);
     const frozenAt = new Date(Date.now() - 2 * DAY);
     return withTenantRls(admin, tenantId, async (tx) => {
+      const fixtureBranchId = await insertFilialSql(tx, tenantId);
       const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
-        INSERT INTO yards (tenant_id, name, address, timezone) VALUES (${tenantId}::uuid, 'Pátio Liquidação', 'Rua Y, 2', 'America/Sao_Paulo') RETURNING id`;
+        INSERT INTO yards (tenant_id, name, address, timezone, branch_id) VALUES (${tenantId}::uuid, 'Pátio Liquidação', 'Rua Y, 2', 'America/Sao_Paulo', ${fixtureBranchId}::uuid) RETURNING id`;
       const [area] = await tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO yard_areas (tenant_id, yard_id, kind, name) VALUES (${tenantId}::uuid, ${yard.id}::uuid, 'BLOCK', 'Q1') RETURNING id`;
       const [process] = await tx.$queryRaw<Array<{ id: string }>>`
@@ -198,6 +201,7 @@ if (!connectionString) {
       winner_party_id: ctx.winnerId, collector_party_id: ctx.winnerId,
       transport: { modality: "TOWED", plate: "ABC1D23", carrier_name: "Transportadora Teste" },
     });
+    await seedAuctionReleaseTermData(admin, ctx.tenantId, ctx.processId, ctx.userId);
     const result = await auction.recordPickup(actor, ctx.processId);
     assert.equal(result.created, true);
   }
@@ -213,6 +217,7 @@ if (!connectionString) {
         await tx.$executeRawUnsafe(`DELETE FROM "${table}" WHERE tenant_id = $1::uuid`, tenantId);
       }
     }, { timeout: 120_000 });
+    await admin.branch.deleteMany({ where: { tenant_id: tenantId } });
     await admin.tenant.deleteMany({ where: { id: tenantId } });
   }
 

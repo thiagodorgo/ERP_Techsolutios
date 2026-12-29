@@ -1,0 +1,80 @@
+{
+  "batchRef": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+  "sourceSnapshotSha256": "2222222222222222222222222222222222222222222222222222222222222222",
+  "traceability": {
+    "total": 96,
+    "flows": 46,
+    "screens": 48,
+    "io": 2,
+    "covered": 96
+  },
+  "legacyReconciliation": {
+    "version": "legacy_reconciliation@1",
+    "integritySha256": "3333333333333333333333333333333333333333333333333333333333333333",
+    "status": "ready"
+  },
+  "offline": {
+    "pendingActions": 0,
+    "orphanActions": 0,
+    "pendingBlobs": 0,
+    "orphanBlobs": 0,
+    "duplicateServerEffects": 0
+  },
+  "prints": [
+    {
+      "code": "etiqueta-qr",
+      "orderedFieldsSha256": "4444444444444444444444444444444444444444444444444444444444444444",
+      "legacyFixtureSha256": "4444444444444444444444444444444444444444444444444444444444444444",
+      "erpFixtureSha256": "4444444444444444444444444444444444444444444444444444444444444444",
+      "equal": true
+    },
+    {
+      "code": "autorizacao-transporte",
+      "orderedFieldsSha256": "5555555555555555555555555555555555555555555555555555555555555555",
+      "legacyFixtureSha256": "5555555555555555555555555555555555555555555555555555555555555555",
+      "erpFixtureSha256": "5555555555555555555555555555555555555555555555555555555555555555",
+      "equal": true
+    },
+    {
+      "code": "termo-liberacao-reparo",
+      "orderedFieldsSha256": "6666666666666666666666666666666666666666666666666666666666666666",
+      "legacyFixtureSha256": "6666666666666666666666666666666666666666666666666666666666666666",
+      "erpFixtureSha256": "6666666666666666666666666666666666666666666666666666666666666666",
+      "equal": true
+    },
+    {
+      "code": "notificacao-ar",
+      "orderedFieldsSha256": "7777777777777777777777777777777777777777777777777777777777777777",
+      "legacyFixtureSha256": "7777777777777777777777777777777777777777777777777777777777777777",
+      "erpFixtureSha256": "7777777777777777777777777777777777777777777777777777777777777777",
+      "equal": true
+    },
+    {
+      "code": "relatorio-remocao-guarda",
+      "orderedFieldsSha256": "8888888888888888888888888888888888888888888888888888888888888888",
+      "legacyFixtureSha256": "8888888888888888888888888888888888888888888888888888888888888888",
+      "erpFixtureSha256": "8888888888888888888888888888888888888888888888888888888888888888",
+      "equal": true
+    },
+    {
+      "code": "comprovante-pagamento-publico",
+      "orderedFieldsSha256": "9999999999999999999999999999999999999999999999999999999999999999",
+      "legacyFixtureSha256": "9999999999999999999999999999999999999999999999999999999999999999",
+      "erpFixtureSha256": "9999999999999999999999999999999999999999999999999999999999999999",
+      "equal": true
+    }
+  ],
+  "drill": {
+    "runId": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "startedAt": "2026-01-01T00:00:00Z",
+    "finishedAt": "2026-01-01T01:00:00Z",
+    "phases": [
+      "freeze",
+      "load",
+      "reconcile",
+      "rollback-drill"
+    ],
+    "appVersion": "1.2.3+1",
+    "transformerVersion": "transformer-v1"
+  }
+}

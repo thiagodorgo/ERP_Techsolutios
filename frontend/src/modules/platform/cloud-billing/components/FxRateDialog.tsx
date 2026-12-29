@@ -119,7 +119,7 @@ export function FxRateDialog({ model, access, actions, onClose, onDone }: Dialog
             {history.map((version) => (
               <tr key={version.version}>
                 <td>
-                  {version.version} {version.version === model.fx?.version ? <StatusPill sm label="vale" bg="#ECFDF5" fg="#047857" /> : null}
+                  {version.version} {version.version === model.fx?.version ? <StatusPill sm label="vale" bg="var(--tela-sucesso-fundo)" fg="var(--tela-sucesso)" /> : null}
                 </td>
                 <td className="pat-mono">{formatRate(version.rate, 6)}</td>
                 <td>{formatDateTime(version.createdAt)}</td>

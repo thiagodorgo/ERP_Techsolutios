@@ -1,3 +1,5 @@
+import { getMemoryAuthorityUnitRepository } from "./authority-unit.repository.js";
+
 import { randomUUID } from "node:crypto";
 
 import type { PrismaClient } from "@prisma/client";
@@ -119,6 +121,8 @@ type Row = {
   status: AuthorityRemovalStatus;
   readonly sessionRef: string | null;
   readonly requestedAt: Date;
+  authorityArrivalConfirmedAt: Date | null;
+  authorityArrivalConfirmedBy: string | null;
 };
 
 export class InMemoryAuthorityRemovalRepository implements AuthorityRemovalRepository {
@@ -128,7 +132,12 @@ export class InMemoryAuthorityRemovalRepository implements AuthorityRemovalRepos
   constructor(private readonly workOrders: InMemoryWorkOrderRepository) {}
 
   async createRemoval(input: CreateAuthorityRemovalInput): Promise<CreateAuthorityRemovalResult> {
-    const yard = input.yardId ? await getMemoryYardRepositoryForTests().findYardById(input.tenantId, input.yardId) : undefined;
+    const linkedYard = input.requestedLinkedYardId && input.authorityUnitId
+      ? (await getMemoryAuthorityUnitRepository().listPortalYards(input.tenantId, input.authorityUnitId))?.items
+        .find((yard) => yard.id === input.requestedLinkedYardId)
+      : undefined;
+    const selectedYardId = linkedYard?.id ?? input.yardId;
+    const yard = selectedYardId ? await getMemoryYardRepositoryForTests().findYardById(input.tenantId, selectedYardId) : undefined;
     const yardId = yard && yard.active !== false ? yard.id : null;
     const mine = this.rows.filter((row) => row.tenantId === input.tenantId);
     const orderStatus = new Map<string, string | null>();
@@ -210,6 +219,8 @@ export class InMemoryAuthorityRemovalRepository implements AuthorityRemovalRepos
       status: mergedIntoId ? "CANCELLED" : "OPEN",
       sessionRef: input.sessionRef ?? null,
       requestedAt: input.requestedAt,
+      authorityArrivalConfirmedAt: null,
+      authorityArrivalConfirmedBy: null,
     });
     return id;
   }
@@ -257,6 +268,16 @@ export class InMemoryAuthorityRemovalRepository implements AuthorityRemovalRepos
         for (const { index } of updates) this.rows[index] = { ...this.rows[index]!, yardId };
       },
     };
+  }
+
+  /** A chegada confirmada pelo órgão: só a primeira grava; a repetição devolve o instante que já estava lá. */
+  confirmAuthorityArrival(tenantId: string, requestId: string, at: Date, credentialId: string): { readonly changed: boolean; readonly confirmedAt: Date } {
+    const row = this.rows.find((item) => item.tenantId === tenantId && item.id === requestId);
+    if (!row) throw new Error("Authority removal request not found.");
+    if (row.authorityArrivalConfirmedAt) return { changed: false, confirmedAt: row.authorityArrivalConfirmedAt };
+    row.authorityArrivalConfirmedAt = at;
+    row.authorityArrivalConfirmedBy = credentialId;
+    return { changed: true, confirmedAt: at };
   }
 
   readForTests(): readonly Row[] {
@@ -333,7 +354,7 @@ async function writeEntry(unit: RemovalUnit, input: CreateAuthorityRemovalInput)
     return joinEntry(unit, input, active, ownMerged, repeated.reuseAction);
   }
 
-  const yardId = await unit.resolveEntryYard(input.yardId ?? null, input.authorityUnitId ?? null);
+  const yardId = await unit.resolveEntryYard(input.yardId ?? null, input.authorityUnitId ?? null, input.requestedLinkedYardId);
   if (plate) await unit.closeFinished(plate);
   const photoTargetRef = randomUUID();
   const requestId = await unit.insert({ ...input, clientActionId: repeated.reuseAction ? input.clientActionId : undefined, sourceActionId: input.clientActionId, yardId, mergedIntoId: null, photoTargetRef });
@@ -387,7 +408,7 @@ async function joinEntry(
   ownMerged: LockedRemoval | undefined,
   reuseAction: boolean,
 ): Promise<CreateAuthorityRemovalResult> {
-  const yardId = await unit.resolveEntryYard(input.yardId ?? null, input.authorityUnitId ?? null);
+  const yardId = await unit.resolveEntryYard(input.yardId ?? null, input.authorityUnitId ?? null, input.requestedLinkedYardId);
   const samePerson = active.credentialId === input.credentialId;
   const contentYardId = samePerson ? yardId ?? active.yardId : yardId;
   // De outra credencial, o pedido anterior não é revelado: quem pede ganha linha própria e a resposta de pedido novo.

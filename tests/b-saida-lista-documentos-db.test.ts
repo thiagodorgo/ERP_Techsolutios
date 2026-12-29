@@ -57,8 +57,8 @@ test("B-SAIDA-LISTA-DOCUMENTOS · a ficha só oferece o mandado que a gravação
     await admin.userAccessScope.create({ data: { tenant_id: tenant.id, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id } });
 
     const profile = await admin.jurisdictionProfile.create({ data: { tenant_id: tenant.id, name: "Perfil", scope: "PUBLIC_AGREEMENT" } });
-    const yardA = await admin.yard.create({ data: { tenant_id: tenant.id, name: "Patio A", address: "End A" } });
-    const yardB = await admin.yard.create({ data: { tenant_id: tenant.id, name: "Patio B", address: "End B" } });
+    const yardA = await admin.yard.create({ data: { tenant_id: tenant.id, branch_id: await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenant.id), name: "Patio A", address: "End A" } });
+    const yardB = await admin.yard.create({ data: { tenant_id: tenant.id, branch_id: await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenant.id), name: "Patio B", address: "End B" } });
 
     const seed = async (yardId: string, tag: string) => {
       const process = await admin.impoundProcess.create({

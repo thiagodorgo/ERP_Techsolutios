@@ -17,6 +17,7 @@ import type { AuthenticatedActor } from "../src/modules/core-saas/types/core-saa
 import { PrismaLegacyArchiveReadRepository } from "../src/modules/legacy-archive/legacy-archive-prisma.repository.js";
 import { LegacyArchiveService } from "../src/modules/legacy-archive/legacy-archive.service.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 const connectionString = process.env.DATABASE_URL;
 const SOURCE_SYSTEM = "legacy-synthetic";
@@ -144,8 +145,9 @@ if (!connectionString) {
     const yardA1 = await withTenantRls(admin!, tenantA, (tx) =>
       tx.yard.create({ data: { tenant_id: tenantA, name: "Pátio A1 sintético", address: "Rua Sintética, 1", branch_id: branchA1 } }),
     ).then((row) => row.id);
+    const branchA2 = await insertFilialSql(admin!, tenantA);
     const yardA2 = await withTenantRls(admin!, tenantA, (tx) =>
-      tx.yard.create({ data: { tenant_id: tenantA, name: "Pátio A2 sintético", address: "Rua Sintética, 2", branch_id: null } }),
+      tx.yard.create({ data: { tenant_id: tenantA, name: "Pátio A2 sintético", address: "Rua Sintética, 2", branch_id: branchA2 } }),
     ).then((row) => row.id);
 
     const seedProcess = async (yardId: string | null, label: string): Promise<string> =>

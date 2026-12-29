@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -58,6 +59,7 @@ assert.ok(connectionString, "B-LEG-M05-05 -db exige DATABASE_URL em Postgres pr�
     await admin.historicalLink.deleteMany({ where: { tenant_id: { in: [tenantA, tenantB] } } });
     await admin.historicalRecord.deleteMany({ where: { tenant_id: { in: [tenantA, tenantB] } } });
     await admin.legacyImportBatch.deleteMany({ where: { tenant_id: { in: [tenantA, tenantB] } } });
+    await admin.branch.deleteMany({ where: { tenant_id: { in: [tenantA, tenantB] } } });
     await admin.tenant.deleteMany({ where: { id: { in: [tenantA, tenantB] } } });
     await role?.drop();
     await admin.$disconnect();
@@ -109,7 +111,8 @@ async function organization(label: string, options: { readonly profile: "platfor
   await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: tenant, userId: user, actorUserId: user, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
   await admin.$executeRawUnsafe("INSERT INTO economic_group_members (tenant_id,group_id,valid_from) VALUES ($1::uuid,$3::uuid,'2026-01-01'),($2::uuid,$3::uuid,'2026-01-01')", source, tenant, group);
   await admin.$executeRawUnsafe("INSERT INTO economic_group_fiscal_sources (group_id,source_tenant_id) VALUES ($1::uuid,$2::uuid)", group, source);
-  await admin.$executeRawUnsafe("INSERT INTO yards (id,tenant_id,name,address) VALUES ($1::uuid,$2::uuid,$3,'Endereço sintético')", yard, tenant, `Pátio ${label}`);
+  const fixtureBranchId = await insertFilialSql(admin, tenant);
+  await admin.$executeRawUnsafe("INSERT INTO yards (id,tenant_id,name,address, branch_id) VALUES ($1::uuid,$2::uuid,$3,'Endereço sintético', $4::uuid)", yard, tenant, `Pátio ${label}`, fixtureBranchId);
   const approver = randomUUID();
   await admin.$executeRawUnsafe(
     `INSERT INTO fiscal_tax_rules (tenant_id,economic_group_id,yard_id,scope_type,tax_level,tax_code,rate_percent,regime,status,effective_from,approved_by,approved_at,created_by)
@@ -141,25 +144,29 @@ async function organization(label: string, options: { readonly profile: "platfor
     : await payouts().publishYardPayoutProfile(actor, options.profile === "platform"
       ? { yardId: yard, receiptMode: "PLATFORM_ACCOUNT", shares: [{ recipientId: recipient.id, percentage: "100" }] }
       : { yardId: yard, receiptMode: "CARD_MACHINE_MANUAL", shares: [] });
-  return { tenant, user, yard, batch, sourceSystem, actor, recipient, profile };
+  return { tenant, user, yard, batch, sourceSystem, actor, recipient, profile, fixtureBranchId };
 }
 
 function draftInput(org: Awaited<ReturnType<typeof organization>>, rows: Array<Record<string, unknown>>): M05ArchiveInput {
   const schema = LEGACY_ARCHIVE_PAYLOAD_SCHEMAS.patios;
   return {
     sourceSystem: org.sourceSystem, importBatchId: org.batch, actorUserId: org.user,
+    sourceOrganizationMap: { empresa: org.fixtureBranchId },
     inventory: LEGACY_M05_TABLES.flatMap((source) => {
       const s = LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[source];
       return [...s.payloadFields, ...s.redactedFields].map((column) => ({ itemId: `${source}.${column}`, description: "historico → HistoricalRecord", usage: "" }));
     }),
-    rows: { patios: rows.map((row) => ({ ...Object.fromEntries([...schema.payloadFields, ...schema.redactedFields].map((field) => [field, null])), ...row })) },
+    rows: { patios: rows.map((row) => ({ ...Object.fromEntries([...schema.payloadFields, ...schema.redactedFields].map((field) => [field, null])), pa_empresa: "empresa", pa_iss: "5", pa_icms: "12", ...row })) },
   };
 }
 
   test("T-REP-RESUMO: conta DRAFT criada, sem contar decisão repetida", async () => {
     const org = await organization("summary", { profile: "platform", confirmed: false });
     const repository = new PrismaLegacyImportRepository(role.client as PrismaClient, clock, legacyM05TaxReader);
-    const projection = draftInput(org, [{ pa_id: "1", pa_perc: "75,25" }, { pa_id: "3", pa_perc: "75,25" }]);
+    const projection = {
+      ...draftInput(org, [{ pa_id: "1", pa_empresa: "1", pa_perc: "75,25" }, { pa_id: "3", pa_empresa: "1", pa_perc: "75,25" }]),
+      sourceOrganizationMap: { "1": org.fixtureBranchId },
+    };
     await repository.projectM05Archive(org.tenant, projection);
     const checkpoint = (await admin.legacyImportBatch.findUniqueOrThrow({ where: { id: org.batch } })).checkpoint as { m05PayoutSummary: { draftsCreated: number } };
     assert.equal(checkpoint.m05PayoutSummary.draftsCreated, 1);

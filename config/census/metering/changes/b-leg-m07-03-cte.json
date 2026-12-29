@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m07-03-cte",
+  "reason": "Registra as novas tabelas fiscais de CT-e e a ocupação compartilhada dos encargos",
+  "decisionRef": "B-LEG-M07-03 R1",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "fiscal_sequences"
+    },
+    {
+      "kind": "include",
+      "table": "fiscal_cte_documents"
+    },
+    {
+      "kind": "include",
+      "table": "fiscal_cte_items"
+    },
+    {
+      "kind": "include",
+      "table": "fiscal_charge_uses"
+    }
+  ]
+}

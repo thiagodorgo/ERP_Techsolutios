@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "id": "vinculos-unidades-patios-rbac",
+  "reason": "Paridade da tela de vínculos com as telas de pátios.",
+  "decisionRef": "B-LEG-M09-04-CA-31",
+  "operations": [
+    {
+      "kind": "grant",
+      "role": "super_admin",
+      "permission": "screen:patios.authorityUnitYards",
+      "after": "screen:patios.authorityRemovals"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "screen:patios.authorityUnitYards",
+      "after": "screen:patios.authorityRemovals"
+    },
+    {
+      "kind": "grant",
+      "role": "platform_admin",
+      "permission": "screen:patios.authorityUnitYards",
+      "after": "screen:patios.authorityRemovals"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_consultation",
+      "permission": "screen:patios.authorityUnitYards",
+      "after": "screen:patios.authorityRemovals"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_management_consultation",
+      "permission": "screen:patios.authorityUnitYards",
+      "after": "screen:patios.authorityRemovals"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_operator",
+      "permission": "screen:patios.authorityUnitYards",
+      "after": "screen:patios.authorityRemovals"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_release_operator",
+      "permission": "screen:patios.authorityUnitYards",
+      "after": "screen:patios.authorityRemovals"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_supervisor",
+      "permission": "screen:patios.authorityUnitYards",
+      "after": "screen:patios.authorityRemovals"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_manager",
+      "permission": "screen:patios.authorityUnitYards",
+      "after": "screen:patios.authorityRemovals"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_authority_manager",
+      "permission": "screen:patios.authorityUnitYards",
+      "after": "screen:patios.authorityRemovals"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_finance",
+      "permission": "screen:patios.authorityUnitYards",
+      "after": "screen:patios.authorityRemovals"
+    }
+  ]
+}

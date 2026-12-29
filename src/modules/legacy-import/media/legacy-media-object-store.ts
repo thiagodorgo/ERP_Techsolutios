@@ -196,12 +196,37 @@ export class S3LegacyPieceObjectStore implements LegacyPieceObjectStore {
         NextKeyMarker?: string;
         NextVersionIdMarker?: string;
       } | null | undefined;
-      if (result === null || typeof result !== "object") throw new LegacyMediaIngestError("object_listing_inconclusive");
-      total += (result.Versions ?? []).filter((item) => item.Key === physicalKey).length;
-      total += (result.DeleteMarkers ?? []).filter((item) => item.Key === physicalKey).length;
-      if (result.IsTruncated !== true) return total;
-      keyMarker = result.NextKeyMarker;
-      versionIdMarker = result.NextVersionIdMarker;
+      if (!result || typeof result !== "object") throw new LegacyMediaIngestError("object_listing_inconclusive");
+
+      const { Versions: versions, DeleteMarkers: deleteMarkers } = result;
+      // A ausência só pode ser concluída a partir de uma página que informa o estado da listagem.
+      if (
+        typeof result.IsTruncated !== "boolean" ||
+        (versions === undefined && deleteMarkers === undefined) ||
+        (versions !== undefined && !Array.isArray(versions)) ||
+        (deleteMarkers !== undefined && !Array.isArray(deleteMarkers))
+      ) {
+        throw new LegacyMediaIngestError("object_listing_inconclusive");
+      }
+
+      for (const entry of [...(versions ?? []), ...(deleteMarkers ?? [])]) {
+        if (typeof entry?.Key !== "string" || entry.Key.length === 0) {
+          throw new LegacyMediaIngestError("object_listing_inconclusive");
+        }
+        if (entry.Key === physicalKey) total += 1;
+      }
+      if (!result.IsTruncated) return total;
+
+      const { NextKeyMarker: nextKey, NextVersionIdMarker: nextVersionId } = result;
+      if (
+        typeof nextKey !== "string" || nextKey.length === 0 ||
+        typeof nextVersionId !== "string" || nextVersionId.length === 0 ||
+        (nextKey === keyMarker && nextVersionId === versionIdMarker)
+      ) {
+        throw new LegacyMediaIngestError("object_listing_inconclusive");
+      }
+      keyMarker = nextKey;
+      versionIdMarker = nextVersionId;
     }
     throw new LegacyMediaIngestError("object_listing_inconclusive");
   }

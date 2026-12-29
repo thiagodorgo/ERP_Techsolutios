@@ -7,6 +7,8 @@ import { getMemoryReleaseRepositoryForTests } from "../release/release.service.j
 import { canAccessRequiredYard } from "../core-saas/access-scope/user-access-scope.js";
 import { assertNfseSummaryYard, resolveNfseChargeClassifications, resolveNfseReadContext, type NfseReadInput, type NfseReadDocument, type NfseSummaryInput, type NfseSummarySource } from "./nfse-read.repository.js";
 import type { NfseHistoryEvent } from "./nfse-read-history.js";
+import { deriveBusinessDate } from "../../config/business-time.js";
+import type { FiscalDailyTotal } from "./fiscal-document-daily.js";
 
 import type { HistoricalCharge } from "./fiscal-charge-link.js";
 import type { CTeTransportRouteReader } from "./cte-transport-route.js";
@@ -74,17 +76,19 @@ export interface FiscalDocumentRepository {
   /** Uso interno após o serviço resolver e autorizar o documento para impressão. */
   readNationalDanfseSource(document: NationalDanfseDocumentScope): Promise<NationalDanfseSource | undefined>;
   claimRefresh(tenantId: string, documentId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined>;
-  claimNextDueRefresh(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined>;
+  claimNextDueRefresh(tenantId: string, now: Date, leaseMs: number, providerCode?: "NATIONAL"): Promise<FiscalDocument | undefined>;
   finishRefresh(tenantId: string, documentId: string, generation: number, next: FiscalDocument, event: FiscalDocumentTransitionEvent | null): Promise<FiscalDocument | undefined>;
   releaseRefresh(tenantId: string, documentId: string, generation: number): Promise<void>;
   listByProcessIds(tenantId: string, processIds: readonly string[]): Promise<readonly FiscalDocumentProjection[]>;
   listPaginated(tenantId: string, query: FiscalDocumentListQuery): Promise<FiscalDocumentListPage>;
+  /** As notas da lista (mesmo recorte e filtros) contadas e somadas por dia civil de emissão. */
+  listDailyTotals(tenantId: string, query: FiscalDocumentListQuery): Promise<readonly FiscalDailyTotal[]>;
   reserve(input: ReserveFiscalDocumentInput): Promise<ReserveFiscalDocumentResult>;
   executeIssue(input: ScopedNfseIssue, write: boolean): Promise<ReserveFiscalDocumentResult | undefined>;
   findByCharge(tenantId: string, processId: string, chargeId: string): Promise<FiscalDocument | undefined>;
   findLatestTerminalByCharge(tenantId: string, processId: string, chargeId: string): Promise<FiscalDocument | undefined>;
-  leaseNextPending(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined>;
-  leaseForResolution(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined>;
+  leaseNextPending(tenantId: string, now: Date, leaseMs: number, providerCode?: "NATIONAL"): Promise<FiscalDocument | undefined>;
+  leaseForResolution(tenantId: string, now: Date, leaseMs: number, providerCode?: "NATIONAL"): Promise<FiscalDocument | undefined>;
   markSent(tenantId: string, documentId: string, now: Date, leaseMs: number, expectedGeneration: number): Promise<boolean>;
   markProcessing(tenantId: string, documentId: string, externalId: string, at: Date, expectedGeneration: number): Promise<FiscalDocument | undefined>;
   markNationalConfirmed(tenantId: string, documentId: string, confirmation: NationalFiscalDocumentConfirmation): Promise<FiscalDocument | undefined>;
@@ -112,6 +116,7 @@ export type FiscalLedgerProcess = {
   readonly branchId?: string | null;
   readonly profileId?: string | null;
   readonly removalDocumentNumber: string | null;
+  readonly vehiclePlate?: string | null;
 };
 
 export type FiscalLedgerCharge = {
@@ -164,6 +169,7 @@ export class MemoryFiscalDocumentLedger implements FiscalDocumentLedger {
       branchId: process.branchId ?? null,
       profileId: process.profileId ?? null,
       removalDocumentNumber: process.removalDocumentNumber ?? null,
+      vehiclePlate: process.vehiclePlate ?? null,
     };
   }
 
@@ -248,6 +254,9 @@ export type FiscalDocumentListRow = {
   readonly recipientRole: FiscalDocument["recipientRole"];
   readonly number: string | null;
   readonly issuedAt: Date | null;
+  readonly plate: string | null;
+  /** Nome do tomador como foi gravado na nota. Dado pessoal: o DTO o publica abreviado para quem não pode ler o cadastro. */
+  readonly partyName: string | null;
 };
 
 export type FiscalDocumentListSummary = {
@@ -257,9 +266,29 @@ export type FiscalDocumentListSummary = {
   readonly totalAmount: string;
 };
 
+type FiscalStatusTotal = { count: number; totalAmount: string };
+
+export type FiscalFilteredSummary = {
+  readonly byStatus: Readonly<Record<FiscalDocumentStatus, FiscalStatusTotal>>;
+  readonly stuck: number;
+};
+
+export function emptyFiscalStatusTotals(): Record<FiscalDocumentStatus, FiscalStatusTotal> {
+  return {
+    DRAFT: { count: 0, totalAmount: "0.00" },
+    PROCESSING: { count: 0, totalAmount: "0.00" },
+    UNKNOWN: { count: 0, totalAmount: "0.00" },
+    CONFIRMED: { count: 0, totalAmount: "0.00" },
+    REJECTED: { count: 0, totalAmount: "0.00" },
+    CANCELLING: { count: 0, totalAmount: "0.00" },
+    CANCELLED: { count: 0, totalAmount: "0.00" },
+  };
+}
+
 export type FiscalDocumentListPage = {
   readonly items: readonly FiscalDocumentListRow[];
   readonly summary: FiscalDocumentListSummary;
+  readonly filteredSummary: FiscalFilteredSummary;
   readonly totalAmountCents: number;
   readonly pagination: { readonly page: number; readonly pageSize: number; readonly totalItems: number; readonly totalPages: number };
 };
@@ -288,7 +317,7 @@ function sumCanonicalAmounts(amounts: readonly string[]): string {
   return `${sign}${(absolute / 100n).toString()}.${(absolute % 100n).toString().padStart(2, "0")}`;
 }
 
-export function toFiscalDocumentListRow(row: FiscalDocument, now: Date): FiscalDocumentListRow {
+export function toFiscalDocumentListRow(row: FiscalDocument, now: Date, plate: string | null): FiscalDocumentListRow {
   return {
     id: row.id,
     processId: row.processId,
@@ -302,14 +331,24 @@ export function toFiscalDocumentListRow(row: FiscalDocument, now: Date): FiscalD
     recipientRole: row.recipientRole,
     number: row.number ?? null,
     issuedAt: row.issuedAt ?? null,
+    plate,
+    partyName: row.recipientSnapshot?.displayName?.trim() || null,
   };
+}
+
+function matchesFiscalListFilters(row: FiscalDocument, query: FiscalDocumentListQuery): boolean {
+  return (!query.status || row.status === query.status || (query.status === "PROCESSING" && (row.status === "DRAFT" || row.status === "UNKNOWN")))
+    && (!query.yardId || row.yardId === query.yardId)
+    && (!query.q || (row.number ?? "").toLowerCase().includes(query.q.toLowerCase()) || (query.searchPersonalName === true && (row.recipientSnapshot.displayName ?? "").toLowerCase().includes(query.q.toLowerCase())))
+    && (!query.issuedFrom || (row.issuedAt != null && row.issuedAt >= query.issuedFrom))
+    && (!query.issuedTo || (row.issuedAt != null && row.issuedAt <= query.issuedTo));
 }
 
 // `universe` já vem filtrado por tenant + escopo. O resumo conta ESSE UNIVERSO (as "contagens do universo
 // da organização" da referência), enquanto itens e paginação aplicam ainda status/pátio. O ordenador é
 // issued_at DESC, id DESC (nulos por último) — determinismo estável para paginação; o totalAmount do resumo soma o
 // universo inteiro, nunca a página.
-export function buildFiscalDocumentListPage(universe: readonly FiscalDocument[], query: FiscalDocumentListQuery): FiscalDocumentListPage {
+export function buildFiscalDocumentListPage(universe: readonly FiscalDocument[], query: FiscalDocumentListQuery, plateOf: (processId: string) => string | null = () => null): FiscalDocumentListPage {
   const byStatus = { DRAFT: 0, PROCESSING: 0, UNKNOWN: 0, CONFIRMED: 0, REJECTED: 0, CANCELLING: 0, CANCELLED: 0 } as Record<FiscalDocumentStatus, number>;
   let stuck = 0;
   const amounts: string[] = [];
@@ -318,7 +357,20 @@ export function buildFiscalDocumentListPage(universe: readonly FiscalDocument[],
     if (isStuckFiscalDocument(row.status, row.issuedAt, query.now)) stuck += 1;
     amounts.push(row.totalAmount);
   }
-  const filtered = universe.filter((row) => (!query.status || row.status === query.status || (query.status === "PROCESSING" && (row.status === "DRAFT" || row.status === "UNKNOWN"))) && (!query.yardId || row.yardId === query.yardId) && (!query.q || (row.number ?? "").toLowerCase().includes(query.q.toLowerCase()) || (query.searchPersonalName && (row.recipientSnapshot.displayName ?? "").toLowerCase().includes(query.q.toLowerCase()))) && (!query.issuedFrom || (row.issuedAt != null && row.issuedAt >= query.issuedFrom)) && (!query.issuedTo || (row.issuedAt != null && row.issuedAt <= query.issuedTo)));
+  const filtered = universe.filter((row) => matchesFiscalListFilters(row, query));
+  const amountsByStatus = new Map<FiscalDocumentStatus, string[]>();
+  let filteredStuck = 0;
+  for (const row of filtered) {
+    const status = row.status === "DRAFT" || row.status === "UNKNOWN" ? "PROCESSING" : row.status;
+    const group = amountsByStatus.get(status) ?? [];
+    group.push(row.totalAmount);
+    amountsByStatus.set(status, group);
+    if (isStuckFiscalDocument(row.status, row.issuedAt, query.now)) filteredStuck += 1;
+  }
+  const filteredByStatus = emptyFiscalStatusTotals();
+  for (const [status, group] of amountsByStatus) {
+    filteredByStatus[status] = { count: group.length, totalAmount: sumCanonicalAmounts(group) };
+  }
   const ordered = [...filtered].sort((left, right) => {
     const [field, direction] = (query.sort ?? "issued_at:desc").split(":");
     let delta = 0;
@@ -341,10 +393,11 @@ export function buildFiscalDocumentListPage(universe: readonly FiscalDocument[],
   const totalItems = ordered.length;
   const totalPages = Math.max(1, Math.ceil(totalItems / query.pageSize));
   const start = (query.page - 1) * query.pageSize;
-  const items = ordered.slice(start, start + query.pageSize).map((row) => toFiscalDocumentListRow(row, query.now));
+  const items = ordered.slice(start, start + query.pageSize).map((row) => toFiscalDocumentListRow(row, query.now, plateOf(row.processId)));
   return {
     items,
     summary: { total: universe.length, byStatus, stuck, totalAmount: sumCanonicalAmounts(amounts) },
+    filteredSummary: { byStatus: filteredByStatus, stuck: filteredStuck },
     totalAmountCents: safeAmountCents(sumCanonicalAmounts(filtered.map((row) => row.totalAmount))),
     pagination: { page: query.page, pageSize: query.pageSize, totalItems, totalPages },
   };
@@ -608,8 +661,9 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
     return claimed;
   }
 
-  async claimNextDueRefresh(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined> {
+  async claimNextDueRefresh(tenantId: string, now: Date, leaseMs: number, providerCode?: "NATIONAL"): Promise<FiscalDocument | undefined> {
     const candidate = this.rows.find((row) => row.tenantId === tenantId && !row.archivedAt &&
+      (providerCode === undefined || row.providerCode === providerCode) &&
       ["PROCESSING", "UNKNOWN", "CANCELLING"].includes(row.status) &&
       (!row.nextRefreshAt || row.nextRefreshAt <= now) &&
       (!row.refreshLeaseUntil || row.refreshLeaseUntil <= now) &&
@@ -636,6 +690,23 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
   }
 
   async listPaginated(tenantId: string, query: FiscalDocumentListQuery): Promise<FiscalDocumentListPage> {
+    const { rows, processes } = await this.listUniverse(tenantId, query);
+    return buildFiscalDocumentListPage(rows, query, (processId) => processes.get(processId)?.vehiclePlate ?? null);
+  }
+
+  async listDailyTotals(tenantId: string, query: FiscalDocumentListQuery): Promise<readonly FiscalDailyTotal[]> {
+    const { rows } = await this.listUniverse(tenantId, query);
+    const byDate = new Map<string, FiscalDailyTotal>();
+    for (const row of rows) {
+      if (!row.issuedAt || !matchesFiscalListFilters(row, query)) continue;
+      const date = deriveBusinessDate(row.issuedAt);
+      const day = byDate.get(date) ?? { date, count: 0, amountCents: 0 };
+      byDate.set(date, { date, count: day.count + 1, amountCents: day.amountCents + safeAmountCents(row.totalAmount) });
+    }
+    return [...byDate.values()].sort((left, right) => left.date.localeCompare(right.date));
+  }
+
+  private async listUniverse(tenantId: string, query: FiscalDocumentListQuery) {
     const universe = this.rows.filter((row) => {
       if (row.tenantId !== tenantId) return false;
       if (query.scopeYardIds !== null && !query.scopeYardIds.includes(row.yardId)) return false;
@@ -643,15 +714,14 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
       if (query.archived ? !row.archivedAt : row.archivedAt) return false;
       return true;
     });
-    if (!query.branchId && !query.profileId) return buildFiscalDocumentListPage(universe, query);
     const processes = new Map(await Promise.all([...new Set(universe.map((row) => row.processId))].map(async (processId) =>
       [processId, await this.ledger.loadProcess(tenantId, processId)] as const)));
-    const narrowed = universe.filter((row) => {
+    const rows = !query.branchId && !query.profileId ? universe : universe.filter((row) => {
       const process = processes.get(row.processId);
       return process !== undefined && (!query.branchId || process.branchId === query.branchId) &&
         (!query.profileId || process.profileId === query.profileId);
     });
-    return buildFiscalDocumentListPage(narrowed, query);
+    return { rows, processes };
   }
 
   async listByProcessIds(tenantId: string, processIds: readonly string[]): Promise<readonly FiscalDocumentProjection[]> {
@@ -769,10 +839,11 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
       .sort((left, right) => stamp(right) - stamp(left) || right.id.localeCompare(left.id))[0];
   }
 
-  async leaseNextPending(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined> {
+  async leaseNextPending(tenantId: string, now: Date, leaseMs: number, providerCode?: "NATIONAL"): Promise<FiscalDocument | undefined> {
     const candidate = this.rows.find(
       (row) =>
         row.tenantId === tenantId &&
+        (providerCode === undefined || row.providerCode === providerCode) &&
         row.dispatchState === "PENDING" && ["DRAFT", "PROCESSING", "UNKNOWN"].includes(row.status) &&
         typeof row.serviceSnapshot.municipalServiceCode === "string" && !!row.serviceSnapshot.municipalServiceCode.trim() &&
         (!row.refreshLeaseUntil || row.refreshLeaseUntil <= now) &&
@@ -781,10 +852,11 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
     return candidate ? this.lease(candidate, now, leaseMs) : undefined;
   }
 
-  async leaseForResolution(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined> {
+  async leaseForResolution(tenantId: string, now: Date, leaseMs: number, providerCode?: "NATIONAL"): Promise<FiscalDocument | undefined> {
     const candidate = this.rows.filter(
       (row) =>
         row.tenantId === tenantId &&
+        (providerCode === undefined || row.providerCode === providerCode) &&
         (row.dispatchState === "SENT" || row.dispatchState === "UNKNOWN") && ["DRAFT", "PROCESSING", "UNKNOWN"].includes(row.status) &&
         (!row.refreshLeaseUntil || row.refreshLeaseUntil <= now) &&
         (!row.dispatchLeaseUntil || row.dispatchLeaseUntil.getTime() <= now.getTime()),

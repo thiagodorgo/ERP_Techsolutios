@@ -27,6 +27,7 @@ export const PLATFORM_PERMISSIONS = [
   "platform:health:read",
   "platform:billing:read",
   "platform:billing:manage",
+  "platform:payout-share:manage",
   "platform:billing:settle",
   "platform:billing-providers:manage",
 ] as const satisfies readonly Permission[];

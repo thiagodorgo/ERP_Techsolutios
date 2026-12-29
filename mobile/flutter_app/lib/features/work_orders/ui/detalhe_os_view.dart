@@ -83,12 +83,14 @@ class DetalheOsViewProps {
     this.stale = false,
     this.onRefresh,
     this.conflictPanel,
+    this.towIntakeRevision,
     this.onAcao,
     this.onUnableToStart,
     this.onServiceDoor,
     this.onApprovalRequest,
     this.vistoria,
     this.atribuicao,
+    this.fotosAutoridade,
     this.gpsEntrega = false,
   });
 
@@ -110,6 +112,7 @@ class DetalheOsViewProps {
   /// O cartão de conflito de hoje, com as 3 saídas (ou "Chegada não
   /// confirmada"), no alto do corpo.
   final Widget? conflictPanel;
+  final Widget? towIntakeRevision;
 
   final VoidCallback onBack;
   final VoidCallback onMap;
@@ -137,6 +140,9 @@ class DetalheOsViewProps {
   /// viatura e equipe (só para quem atribui).
   final Widget localizacao;
   final Widget? atribuicao;
+
+  /// As fotos do pedido da autoridade (só para quem pode ver).
+  final Widget? fotosAutoridade;
 
   String? get phone {
     final p = wo.customerPhone?.trim();
@@ -674,6 +680,7 @@ class DetalheOsAvisos extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (conflito != null) ...[conflito, const SizedBox(height: 8)],
+        if (p.towIntakeRevision != null) p.towIntakeRevision!,
         if (p.pendingSync) ...[
           const SyncStatusBanner(
             key: ValueKey('detalhe-os-pendente'),
@@ -1216,6 +1223,22 @@ class DetalheOsMais extends StatelessWidget {
         onToggle: () => onToggle('localizacao'),
         detail: Padding(padding: const EdgeInsets.all(8), child: p.localizacao),
       ),
+      if (p.fotosAutoridade != null)
+        MobileExpandableRow(
+          key: const Key('detalhe-os-linha-fotos-autoridade'),
+          leading: Icon(
+            Icons.photo_library_outlined,
+            size: 20,
+            color: context.psCores.textoMudo,
+          ),
+          title: 'Fotos da autoridade',
+          expanded: aberta == 'fotos-autoridade',
+          onToggle: () => onToggle('fotos-autoridade'),
+          detail: Padding(
+            padding: const EdgeInsets.all(12),
+            child: p.fotosAutoridade,
+          ),
+        ),
       if (p.atribuicao != null)
         MobileExpandableRow(
           key: const Key('detalhe-os-linha-atribuicao'),
@@ -1456,11 +1479,13 @@ DetalheOsViewProps detalheOsComAcao(
   stale: p.stale,
   onRefresh: p.onRefresh,
   conflictPanel: p.conflictPanel,
+  towIntakeRevision: p.towIntakeRevision,
   onAcao: onAcao,
   onUnableToStart: p.onUnableToStart,
   onServiceDoor: p.onServiceDoor,
   onApprovalRequest: p.onApprovalRequest,
   vistoria: p.vistoria,
   atribuicao: p.atribuicao,
+  fotosAutoridade: p.fotosAutoridade,
   gpsEntrega: p.gpsEntrega,
 );

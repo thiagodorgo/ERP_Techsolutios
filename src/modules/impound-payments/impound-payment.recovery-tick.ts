@@ -84,11 +84,18 @@ async function recoverClaim(deps: PatioRecoveryTickDeps, claim: RecoveryClaim, d
       ...(events?.length ? { scan: { ...scan!, cursor: RECOVERY_SCAN_START, events }, after: scan!.cursor } : {}),
     });
   };
+  const retryTiming = () => {
+    const overdue = !finalRead && deps.now() >= claim.watchUntil;
+    // Depois do prazo, a espera longa da vigilância poderia deixar o evento sair da retenção.
+    const holder = overdue ? { ...claim, attempts: Math.min(claim.attempts, RECOVERY_FINAL_RETRIES) } : claim;
+    const scanPhase = finalRead || overdue ? "final" as const : "watch" as const;
+    return { overdue, holder, scanPhase };
+  };
   const retry = (reason: RecoveryReviewReason = "event_unproven", retryAfterMs?: number, mayGiveUp = true) => {
     const events = scan?.events;
     const read = scan?.cursor === RECOVERY_SCAN_READ;
     const applicable = !!nextEvent(events ?? []);
-    const overdue = !finalRead && deps.now() >= claim.watchUntil;
+    const { overdue, holder, scanPhase } = retryTiming();
     if (mayGiveUp && !applicable) {
       if (finalRead && exhausted()) return deps.repo.finish(claim, { kind: "review", reason });
       // A leitura antiga tem uma nova chance depois do prazo. Parada de novo, dá lugar à final.
@@ -99,15 +106,14 @@ async function recoverClaim(deps: PatioRecoveryTickDeps, claim: RecoveryClaim, d
     }
     // Todos já tiveram a vez: a próxima tentativa recomeça pelos que faltam, nunca pelos aplicados.
     const resumed = scan && events && read && !applicable ? { ...scan, events: events.map(untried) } : scan;
-    // Depois do prazo, a espera longa da vigilância poderia deixar o evento sair da retenção.
-    const holder = overdue ? { ...claim, attempts: Math.min(claim.attempts, RECOVERY_FINAL_RETRIES) } : claim;
     return deps.repo.finish(holder, {
-      kind: "retry", ...later(retryAfterMs), scanPhase: finalRead || overdue ? "final" : "watch", ...(resumed ? { scan: resumed } : {}),
+      kind: "retry", ...later(retryAfterMs), scanPhase, ...(resumed ? { scan: resumed } : {}),
     });
   };
   // Aplica todos os que têm vez. O recibo da ingestão impede repetir o efeito se a posse cair antes de gravar a posição.
-  const applyListed = async (beforeNextPage = false): Promise<"done" | boolean> => {
+  const applyListed = async (beforeNextPage = false, retryAt?: Date): Promise<"done" | boolean> => {
     const eligible = (event: RecoveryScanEvent) => {
+      if (retryAt) return Date.parse(event.occurredAt) + RECOVERY_WINDOW_MS <= +retryAt;
       if (!beforeNextPage || !event.received) return true;
       const nextCheckAt = recoverySchedule({ kind: "page", scan: scan! }, claim.attempts, deps.now(), claim.watchUntil).nextCheckAt!;
       // A conciliação também reconsulta o evt_ na Stripe. Antecipe-a se a prova expira antes da próxima página.
@@ -115,6 +121,7 @@ async function recoverClaim(deps: PatioRecoveryTickDeps, claim: RecoveryClaim, d
     };
     const nextCandidate = () => nextEvent(scan?.events ?? [], eligible);
     for (let event = nextCandidate(); event; event = nextCandidate()) {
+      // No 429, a prova urgente já listada pode vencer durante a espera. A posse ainda limita o resgate.
       if (+deps.now() >= +claim.leaseUntil) return false;
       working = event;
       let next: RecoveryScan;
@@ -206,6 +213,26 @@ async function recoverClaim(deps: PatioRecoveryTickDeps, claim: RecoveryClaim, d
       kind: "review", reason: outsideRetention ? "event_outside_retention" : "event_unproven",
     });
   } catch (error) {
+    if (error instanceof ProviderRateLimitedError && readingProvider && scan?.events?.length) {
+      const { holder, scanPhase } = retryTiming();
+      const { retryAfterMs } = error;
+      const { nextCheckAt } = recoverySchedule(
+        { kind: "retry", scanPhase, retryAfterMs }, holder.attempts, deps.now(), claim.watchUntil,
+      );
+      // A próxima página respeita Retry-After. Uma prova já listada pode vencer antes dela.
+      try {
+        const applied = await applyListed(true, nextCheckAt!);
+        if (applied !== "done") return applied;
+      } catch (applyError) {
+        if (working && claim.attempts > 0) scan = setAside(working);
+        const retryAfter = applyError instanceof ProviderRateLimitedError
+          ? Math.max(retryAfterMs, applyError.retryAfterMs)
+          : retryAfterMs;
+        await retry("provider_unavailable", retryAfter, false);
+        if (applyError instanceof ProviderRateLimitedError) return false;
+        throw applyError;
+      }
+    }
     // Uma queda isolada mantém a ordem cronológica. Se repetir, o evento cede a vez para não segurar os seguintes.
     if (working && claim.attempts > 0) scan = setAside(working);
     // Falha ao aplicar o que já foi lido não encerra a leitura, que ainda nem foi tentada nesta batida.

@@ -40,6 +40,7 @@ export const PLATAFORMA_API: readonly string[] = ["platform"];
 export const NUCLEO_API: readonly string[] = [
   "provider-connections",
   "provider-assignments",
+  "provider-change-requests",
   "health",
   "auth",
   "me",
@@ -197,6 +198,7 @@ export const ROUTE_MODULE_OVERRIDES: readonly RouteOverride[] = [
   // B-LEG-M13-03 F1 (Emenda C747) — estoque em custódia com dias e saldo devedor é leitura financeira.
   { pattern: "/reports/stock", modules: ["finance"] },
   { pattern: "/reports/billing", modules: ["finance"] },
+  { pattern: "/reports/monthly-authority-information", modules: ["finance"] },
   // B-LEG-M13-05a — edital mensal (leitura pura, sem money): operação de Pátios, como os relatórios de
   // movimentação/remoção acima. O /print é o mesmo conjunto-fonte, então o mesmo padrão cobre as duas rotas.
   { pattern: "/reports/notification-edicts", modules: ["patios"] },
@@ -214,6 +216,10 @@ export const ROUTE_MODULE_OVERRIDES: readonly RouteOverride[] = [
   // contexto Financeiro (perfil canônico `finance`, chave `financial_entries:reverse`), classe {finance},
   // embora more sob /yard-cash-sessions; o estorno do balcão na sessão aberta segue {patios} pelo prefixo.
   { method: "POST", pattern: "/yard-cash-sessions/cash-outs/:cashOutId/finance-reverse", modules: ["finance"] },
+  // B-LEG-M05-10 (F1) — a leitura dos repasses da organização é financeira, como a tela dela; a regra e os recebedores de
+  // cada pátio seguem em Pátios. O padrão casa por prefixo, por isso `yards` é dito de novo (o mais longo vence).
+  { method: "GET", pattern: "/payouts", modules: ["finance"] },
+  { method: "GET", pattern: "/payouts/yards", modules: ["patios"] },
   { pattern: "/tenant/checklists", modules: ["tenant_checklist"] },
   { pattern: "/tenant/checklist-components", modules: ["tenant_checklist"] },
   { pattern: "/mobile/checklists", modules: ["tenant_checklist"] },

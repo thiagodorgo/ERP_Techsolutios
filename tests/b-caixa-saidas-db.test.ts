@@ -16,6 +16,7 @@ import { FinancialEntryService } from "../src/modules/financial-entries/financia
 import { RlsPrismaFinancialPeriodCloseRepository } from "../src/modules/financial-titles/financial-title-prisma.repository.js";
 import { PrismaFinancialUnitOfWork } from "../src/modules/financial-uow/financial-uow-prisma.js";
 import { cleanupIdentityFixture, createEphemeralRole, createOrgWithUser, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 const url = process.env.DATABASE_URL?.trim();
 assert.ok(url, "DATABASE_URL é obrigatória para o teste de banco");
@@ -37,9 +38,11 @@ after(async () => {
       await admin.tenantSetting.deleteMany({ where: { tenant_id: tenant } });
       await admin.attachment.deleteMany({ where: { tenant_id: tenant } });
       await admin.financialCashSession.deleteMany({ where: { tenant_id: tenant } });
+      await admin.financialAccountYard.deleteMany({ where: { tenant_id: tenant } });
       await admin.userAccessScope.deleteMany({ where: { tenant_id: tenant } });
       await admin.yard.updateMany({ where: { tenant_id: tenant }, data: { financial_account_id: null } });
       await admin.yard.deleteMany({ where: { tenant_id: tenant } });
+      await admin.branch.deleteMany({ where: { tenant_id: tenant } });
       await admin.financialAccount.deleteMany({ where: { tenant_id: tenant } });
     }
     await cleanupIdentityFixture(admin, tenants);
@@ -54,8 +57,9 @@ test("T-CAIXA-FILA-SNAPSHOT: página e total preservam o estado da fila durante 
   const slug = `cashout-snapshot-${randomUUID()}`;
   const org = await createOrgWithUser(admin, { name: "Operador", slug, email: `${slug}@example.test`, password: "SenhaForte#123", roleKey: "legacy_release_operator" });
   tenants.push(org.tenantId);
-  const yard = await admin.yard.create({ data: { tenant_id: org.tenantId, name: "Patio", address: "Endereco" } });
+  const yard = await admin.yard.create({ data: { tenant_id: org.tenantId, branch_id: await insertFilialSql(admin, org.tenantId), name: "Patio", address: "Endereco" } });
   const account = await admin.financialAccount.create({ data: { tenant_id: org.tenantId, name: "Caixa" } });
+  await admin.financialAccountYard.create({ data: { tenant_id: org.tenantId, yard_id: yard.id, account_id: account.id } });
   const session = await admin.financialCashSession.create({ data: { tenant_id: org.tenantId, yard_id: yard.id, account_id: account.id, opening_amount: 100, opened_by: org.userId } });
   const manager = await admin.user.create({ data: { tenant_id: org.tenantId, name: "Gestor", email: `manager-${slug}@example.test`, status: "active" } });
   await admin.userAccessScope.createMany({ data: [org.userId, manager.id].map((userId) => ({
@@ -125,10 +129,13 @@ test("pagamento atômico, concorrência por gaveta e destino, reenvio e posse do
   const slug = `cashout-${randomUUID()}`;
   const org = await createOrgWithUser(admin, { name: "Operador", slug, email: `${slug}@example.test`, password: "SenhaForte#123", roleKey: "legacy_release_operator" });
   tenants.push(org.tenantId);
-  const yard = await admin.yard.create({ data: { tenant_id: org.tenantId, name: "Patio", address: "Endereco" } });
+  const yard = await admin.yard.create({ data: { tenant_id: org.tenantId, branch_id: await insertFilialSql(admin, org.tenantId), name: "Patio", address: "Endereco" } });
   await admin.userAccessScope.create({ data: { tenant_id: org.tenantId, user_id: org.userId, scope_type: "YARD", yard_id: yard.id, created_by: org.userId, updated_by: org.userId } });
   const account = await admin.financialAccount.create({ data: { tenant_id: org.tenantId, name: "Caixa" } });
   const otherAccount = await admin.financialAccount.create({ data: { tenant_id: org.tenantId, name: "Caixa 2" } });
+  await admin.financialAccountYard.createMany({
+    data: [account, otherAccount].map(({ id }) => ({ tenant_id: org.tenantId, yard_id: yard.id, account_id: id })),
+  });
   const session = await admin.financialCashSession.create({ data: { tenant_id: org.tenantId, yard_id: yard.id, account_id: account.id, opening_amount: 50, opened_by: org.userId } });
   const session2 = await admin.financialCashSession.create({ data: { tenant_id: org.tenantId, yard_id: yard.id, account_id: otherAccount.id, opening_amount: 100, opened_by: org.userId } });
   const actor = { tenantId: org.tenantId, userId: org.userId, roles: [], permissions: [] } as const;
@@ -149,6 +156,7 @@ test("pagamento atômico, concorrência por gaveta e destino, reenvio e posse do
 
   // Duas contas do mesmo pátio: a soma diária deve serializar além da trava da sessão.
   const session3Account = await admin.financialAccount.create({ data: { tenant_id: org.tenantId, name: "Caixa 3" } });
+  await admin.financialAccountYard.create({ data: { tenant_id: org.tenantId, yard_id: yard.id, account_id: session3Account.id } });
   const session3 = await admin.financialCashSession.create({ data: { tenant_id: org.tenantId, yard_id: yard.id, account_id: session3Account.id, opening_amount: 100, opened_by: org.userId } });
   const destinationPrefix = "A".repeat(198);
   const split = await Promise.all([
@@ -175,7 +183,7 @@ test("pagamento atômico, concorrência por gaveta e destino, reenvio e posse do
   const pendingPage = await review.listPending(actor, {});
   assert.ok(pendingPage.items.some((item) => item.id === waiting.id));
   assert.ok(pendingPage.items.every((item) => item.yardId === yard.id));
-  const hiddenYard = await admin.yard.create({ data: { tenant_id: org.tenantId, name: "Outro patio", address: "Endereco" } });
+  const hiddenYard = await admin.yard.create({ data: { tenant_id: org.tenantId, branch_id: await insertFilialSql(admin, org.tenantId), name: "Outro patio", address: "Endereco" } });
   await assert.rejects(review.listPending(actor, { yard_id: hiddenYard.id }), (error: unknown) => (error as { statusCode?: number }).statusCode === 404);
   await assert.rejects(review.approve(actor, waiting.id), (error: unknown) => (error as { reason?: string }).reason === "cash_out_self_approval_forbidden");
   assert.equal((await review.approve(managerActor, waiting.id)).status, "paid");
@@ -359,9 +367,10 @@ async function fixtureCorrecao(prefix: string) {
   const slug = `${prefix}-${randomUUID()}`;
   const org = await createOrgWithUser(admin, { name: "Operador", slug, email: `${slug}@example.test`, password: "SenhaForte#123", roleKey: "legacy_release_operator" });
   tenants.push(org.tenantId);
-  const yard = await admin.yard.create({ data: { tenant_id: org.tenantId, name: "Patio", address: "Endereco" } });
+  const yard = await admin.yard.create({ data: { tenant_id: org.tenantId, branch_id: await insertFilialSql(admin, org.tenantId), name: "Patio", address: "Endereco" } });
   await admin.userAccessScope.create({ data: { tenant_id: org.tenantId, user_id: org.userId, scope_type: "YARD", yard_id: yard.id, created_by: org.userId, updated_by: org.userId } });
   const account = await admin.financialAccount.create({ data: { tenant_id: org.tenantId, name: "Caixa" } });
+  await admin.financialAccountYard.create({ data: { tenant_id: org.tenantId, yard_id: yard.id, account_id: account.id } });
   const session = await admin.financialCashSession.create({ data: { tenant_id: org.tenantId, yard_id: yard.id, account_id: account.id, opening_amount: 50, opened_by: org.userId } });
   // O Financeiro (perfil canônico `finance`) é PESSOA DISTINTA do autor da saída — M-CAIXA-CORRIGE-CARIMBO.
   // O papel de sistema global `finance` (provisionado no before) traz `financial_entries:reverse` em role_permissions.

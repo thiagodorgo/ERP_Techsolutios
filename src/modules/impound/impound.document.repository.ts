@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { ChecklistRepository, RepositoryRunDetails } from "../checklists/checklist.repository.js";
 import { parseChecklistSignatureAnswer } from "../checklists/checklist.signature.js";
 import { evaluateYardExitProof, latestAcknowledgementOf, proofInputFromRunDetails, type YardExitProofRelease } from "../checklists/yard-exit-proof.js";
-import { ImpoundDocumentError, type ExitInspectionSnapshot } from "./impound.document.types.js";
+import { AUCTION_RELEASE_TERM_TITLE, ImpoundDocumentError, assertSafeDocumentPayload, type ExitInspectionSnapshot } from "./impound.document.types.js";
 
 import {
   ENTRY_INSPECTION_LOGO_RETENTION,
@@ -11,12 +11,18 @@ import {
 } from "../attachments/attachment.repository.js";
 
 import type {
+  AuctionCommitmentDayData,
+  AuctionCommitmentIssuance,
   AuctionDocumentSubject,
+  AuctionReleaseAct,
+  AuctionReleaseDayData,
   CreateDocumentActAuditInput,
   CreateDocumentPrintInput,
   CreateImpoundDocumentInput,
   CreateImpoundDocumentVersionInput,
   CreatePersonalDataAccessLogInput,
+  DocumentPayload,
+  DocumentVersionsPage,
   ImpoundProcessDocument,
   ImpoundDocumentProcessScope,
   ImpoundDocumentTransaction,
@@ -25,6 +31,12 @@ import type {
   ReleaseDocumentSubject,
   RepairPresentationDocumentSubject,
 } from "./impound.document.types.js";
+import {
+  buildAuctionCommitmentSnapshot,
+  buildAuctionReleaseSnapshot,
+  MEMORY_DEFAULT_COMMITMENT_DAY,
+  MEMORY_DEFAULT_RELEASE_DAY,
+} from "./impound.document-auction-term.js";
 
 export interface ImpoundDocumentRepository {
   processExists(tenantId: string, processId: string): Promise<boolean>;
@@ -33,13 +45,21 @@ export interface ImpoundDocumentRepository {
   findLatestByDocumentId(tenantId: string, processId: string, documentId: string): Promise<ImpoundProcessDocument | undefined>;
   // B-LEG-M06-06 (06b) — a versão EXATA presa a um ato; nunca a última.
   findByDocumentIdAndVersion(tenantId: string, processId: string, documentId: string, version: number): Promise<ImpoundProcessDocument | undefined>;
-  listVersionsByDocumentId(tenantId: string, processId: string, documentId: string): Promise<readonly ImpoundProcessDocument[]>;
+  listVersionsByDocumentId(tenantId: string, processId: string, documentId: string, page?: DocumentVersionsPage): Promise<readonly ImpoundProcessDocument[]>;
   createDocument(input: CreateImpoundDocumentInput): Promise<ImpoundProcessDocument>;
   createDocumentVersion(input: CreateImpoundDocumentVersionInput, nextVersion: number): Promise<ImpoundProcessDocument>;
-  findCompletedReleaseSubject(tenantId: string, processId: string): Promise<ReleaseDocumentSubject | undefined>;
+  findCompletedReleaseSubject(tenantId: string, processId: string, releasedAt?: Date): Promise<ReleaseDocumentSubject | undefined>;
   findEffectiveSaleSubject(tenantId: string, processId: string): Promise<AuctionDocumentSubject | undefined>;
   findRepairPresentationSubject(tenantId: string, processId: string, presentationId?: string): Promise<RepairPresentationDocumentSubject | undefined>;
   findJudicialReleaseSubject(tenantId: string, processId: string): Promise<JudicialReleaseDocumentSubject | undefined>;
+  // B-LEG-M06-06 (06b · retrato) — o ato de entrega ao arrematante (retirada física da fatia 05) que ancora o
+  // termo de liberação do leilão; sem o ato, o termo não nasce.
+  findAuctionReleaseAct(tenantId: string, processId: string): Promise<AuctionReleaseAct | undefined>;
+  // B-LEG-M06-06 (06b · retrato) — resolve o retrato do termo do leilão com os dados do dia. O serviço chama
+  // SEMPRE pela transação (tx.resolveAuctionTermSnapshot); o método de repositório existe para simetria e para
+  // a prova de atomicidade: o teste em memória registra o CONTEXTO de cada resolução ("tx" ou "repo") e a
+  // mutação MU1 (gravar o retrato fora da transação) morre nesse registro.
+  resolveAuctionTermSnapshot(tenantId: string, processId: string, issuedAt: Date): Promise<DocumentPayload>;
   // B-LEG-M02-12 (12a) — transação única snapshot + impressão + log de PII. O repositório é quem abre a
   // unidade (em memória: objeto delegando aos mesmos arrays; em Prisma: withTenantRls sobre um único $transaction).
   runInTransaction<T>(tenantId: string, work: (tx: ImpoundDocumentTransaction) => Promise<T>): Promise<T>;
@@ -121,7 +141,7 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
   private readonly processes = new Set<string>(); // `${tenantId}:${processId}`
   private readonly processScopes = new Map<string, ImpoundDocumentProcessScope>();
   private readonly rows: ImpoundProcessDocument[] = [];
-  private readonly releaseSubjects = new Map<string, ReleaseDocumentSubject>();
+  private readonly releaseSubjects = new Map<string, ReleaseDocumentSubject[]>();
   private readonly saleSubjects = new Map<string, AuctionDocumentSubject>();
   private readonly presentationSubjects = new Map<string, RepairPresentationDocumentSubject>();
   private readonly presentationSubjectsById = new Map<string, RepairPresentationDocumentSubject>();
@@ -132,6 +152,11 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
   // sem vínculo a pessoa (fonte (b), audit_logs no Prisma).
   private readonly pickupWinnerAuthorizations: { tenantId: string; processId: string; soldRound: number; winnerPartyId: string; authorizedAt: Date }[] = [];
   private readonly actAuditLogs: CreateDocumentActAuditInput[] = [];
+  // B-LEG-M06-06 (06b · retrato) — dados do dia dos termos do leilão (duplo de teste: o caminho real lê as
+  // tabelas) e os atos de retirada que ancoram o termo de liberação.
+  private readonly auctionTermDayData = new Map<string, { commitment?: AuctionCommitmentDayData; release?: AuctionReleaseDayData }>();
+  private readonly auctionReleaseActs = new Map<string, AuctionReleaseAct>();
+  private readonly auctionTermSnapshotContexts: string[] = [];
 
   async processExists(tenantId: string, processId: string): Promise<boolean> {
     return this.processes.has(`${tenantId}:${processId}`);
@@ -157,10 +182,13 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     return versions.find((row) => row.version === version);
   }
 
-  async listVersionsByDocumentId(tenantId: string, processId: string, documentId: string): Promise<readonly ImpoundProcessDocument[]> {
+  async listVersionsByDocumentId(tenantId: string, processId: string, documentId: string, page?: DocumentVersionsPage): Promise<readonly ImpoundProcessDocument[]> {
+    const beforeVersion = page?.beforeVersion;
     return this.rows
-      .filter((row) => row.tenantId === tenantId && row.processId === processId && row.documentId === documentId)
-      .sort((left, right) => right.version - left.version);
+      .filter((row) => row.tenantId === tenantId && row.processId === processId && row.documentId === documentId &&
+        (beforeVersion === undefined || row.version < beforeVersion))
+      .sort((left, right) => right.version - left.version)
+      .slice(0, page?.limit);
   }
 
   async createDocument(input: CreateImpoundDocumentInput): Promise<ImpoundProcessDocument> {
@@ -169,8 +197,11 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     return row;
   }
 
-  async findCompletedReleaseSubject(tenantId: string, processId: string): Promise<ReleaseDocumentSubject | undefined> {
-    return this.releaseSubjects.get(`${tenantId}:${processId}`);
+  async findCompletedReleaseSubject(tenantId: string, processId: string, releasedAt?: Date): Promise<ReleaseDocumentSubject | undefined> {
+    const releases = this.releaseSubjects.get(`${tenantId}:${processId}`) ?? [];
+    if (releasedAt === undefined) return releases.at(-1);
+    const candidates = releases.filter((release) => release.releasedAt.getTime() === releasedAt.getTime());
+    return candidates.length === 1 ? candidates[0] : undefined;
   }
 
   async findEffectiveSaleSubject(tenantId: string, processId: string): Promise<AuctionDocumentSubject | undefined> {
@@ -229,6 +260,47 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     this.actAuditLogs.push(input);
   }
 
+  // B-LEG-M06-06 (06b · retrato) — o retrato dos termos do leilão. Em memória, os dados do dia vêm da semente do
+  // teste (ausente → sujeito padrão do duplo de teste); no caminho real quem resolve é o Prisma, das tabelas.
+  // A recusa por dado obrigatório ausente vem do builder PURO: mesma regra nos dois caminhos.
+  async resolveAuctionTermSnapshot(tenantId: string, processId: string, issuedAt: Date): Promise<DocumentPayload> {
+    // Chamada FORA da transação (caminho de repositório): registrada como "repo" para a prova de atomicidade.
+    this.auctionTermSnapshotContexts.push("repo");
+    return this.resolveAuctionTermSnapshotCore(tenantId, processId, issuedAt);
+  }
+
+  private async resolveAuctionTermSnapshotCore(tenantId: string, processId: string, issuedAt: Date): Promise<DocumentPayload> {
+    const seeded = this.auctionTermDayData.get(`${tenantId}:${processId}`);
+    return buildAuctionCommitmentSnapshot(seeded?.commitment ?? MEMORY_DEFAULT_COMMITMENT_DAY, issuedAt);
+  }
+
+  // G4 (dinheiro) — leitura ÚNICA do compromisso: venda efetiva (rodada, arrematante, valor) e retrato saem
+  // juntos da mesma resolução; venda ausente recusa como no Prisma. O serviço compara com a prévia e recusa
+  // com conflito (409 sale_changed) se a venda mudou entre as leituras — nunca papel misto.
+  async resolveAuctionCommitmentIssuance(tenantId: string, processId: string, issuedAt: Date): Promise<AuctionCommitmentIssuance> {
+    // Chamada FORA da transação (caminho de repositório): registrada como "repo" para a prova de atomicidade.
+    this.auctionTermSnapshotContexts.push("repo");
+    return this.resolveAuctionCommitmentIssuanceCore(tenantId, processId, issuedAt);
+  }
+
+  private async resolveAuctionCommitmentIssuanceCore(tenantId: string, processId: string, issuedAt: Date): Promise<AuctionCommitmentIssuance> {
+    const sale = await this.findEffectiveSaleSubject(tenantId, processId);
+    if (!sale) {
+      throw new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", "auction_not_sold", "Auction commitment term requires an effective sold round for this custody process.");
+    }
+    return { sale, snapshot: await this.resolveAuctionTermSnapshotCore(tenantId, processId, issuedAt) };
+  }
+
+  // Contexto de cada resolução de retrato ("tx" = dentro da transação; "repo" = fora). Prova do CA1/CA2:
+  // a emissão resolve SEMPRE "tx"; a mutação MU1 (resolver fora) inverte o registro e o teste morre.
+  readAuctionTermSnapshotContextsForTests(): readonly string[] {
+    return [...this.auctionTermSnapshotContexts];
+  }
+
+  async findAuctionReleaseAct(tenantId: string, processId: string): Promise<AuctionReleaseAct | undefined> {
+    return this.auctionReleaseActs.get(`${tenantId}:${processId}`);
+  }
+
   async runInTransaction<T>(_tenantId: string, work: (tx: ImpoundDocumentTransaction) => Promise<T>): Promise<T> {
     // Escritas ficam privadas até o callback completar. Uma falha não deixa documento órfão,
     // e o descarte de uma transação não remove os dados de outra chamada concorrente.
@@ -261,6 +333,7 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     const result = await work({
       assertEntryScope,
       findLatestByDocumentId: (tenantId, processId, documentId) => this.findLatestByDocumentId(tenantId, processId, documentId),
+      findByDocumentIdAndVersion: (tenantId, processId, documentId, version) => this.findByDocumentIdAndVersion(tenantId, processId, documentId, version),
       findRepairPresentationSubject: (tenantId, processId, presentationId) => this.findRepairPresentationSubject(tenantId, processId, presentationId),
       resolveExitInspection: async (actor, processId) => {
         await assertEntryScope(actor, processId);
@@ -343,6 +416,14 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
       createPersonalDataAccessLog: async (input) => { logs.push(input); },
       findCommitmentWinnerParty: (tenantId, processId, soldRound) => this.findCommitmentWinnerParty(tenantId, processId, soldRound),
       createActAuditLog: async (input) => { actLogs.push(input); },
+      resolveAuctionTermSnapshot: (tenantId, processId, issuedAt) => {
+        this.auctionTermSnapshotContexts.push("tx");
+        return this.resolveAuctionTermSnapshotCore(tenantId, processId, issuedAt);
+      },
+      resolveAuctionCommitmentIssuance: (tenantId, processId, issuedAt) => {
+        this.auctionTermSnapshotContexts.push("tx");
+        return this.resolveAuctionCommitmentIssuanceCore(tenantId, processId, issuedAt);
+      },
     });
     if (commitLogo && !commitLogo()) {
       const { ImpoundDocumentError } = await import("./impound.document.types.js");
@@ -385,6 +466,56 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     this.pickupWinnerAuthorizations.push({ tenantId, processId, soldRound, winnerPartyId, authorizedAt });
   }
 
+  // B-LEG-M06-06 (06b · retrato) — semente dos dados do dia dos termos do leilão (parcial à vontade: campo
+  // obrigatório ausente prova a recusa term_snapshot_incomplete).
+  registerAuctionTermDayDataForTests(tenantId: string, processId: string, data: { commitment?: AuctionCommitmentDayData; release?: AuctionReleaseDayData }): void {
+    this.auctionTermDayData.set(`${tenantId}:${processId}`, data);
+  }
+
+  // O ato de retirada gravado (fatia 05): ancora o termo de liberação (releasedAt e sourceAct saem dele).
+  registerAuctionReleaseActForTests(tenantId: string, processId: string, act: AuctionReleaseAct): void {
+    this.auctionReleaseActs.set(`${tenantId}:${processId}`, act);
+  }
+
+  async recordAuctionReleaseTermForTests(tenantId: string, processId: string, act: AuctionReleaseAct): Promise<void> {
+    const day = this.auctionTermDayData.get(`${tenantId}:${processId}`)?.release ?? MEMORY_DEFAULT_RELEASE_DAY;
+    const payload = assertSafeDocumentPayload({
+      roundNumber: act.roundNumber,
+      sourceAct: { kind: "AUCTION_PICKUP", id: act.pickupId },
+      snapshot: buildAuctionReleaseSnapshot(day, act.pickedUpAt),
+    });
+    await this.createDocument({ tenantId, processId, documentType: "AUCTION_RELEASE_TERM", title: AUCTION_RELEASE_TERM_TITLE, payload });
+    this.registerAuctionReleaseActForTests(tenantId, processId, act);
+  }
+
+  // B-LEG-M06-06 (G1) — espelho em memória do createAuctionReleaseTermAtPickup do Prisma: o registro da
+  // retirada cria a V1 do termo de liberação com o retrato do dia (issuedAt = instante do ato), ancora o ato
+  // para a impressão e grava a trilha de ato com ids opacos. O modo memória é o padrão de desenvolvimento:
+  // sem este passo a retirada devolve created=true e a impressão morre em pickup_not_recorded.
+  async createAuctionReleaseTermAtPickup(tenantId: string, processId: string, actorId: string, act: AuctionReleaseAct): Promise<void> {
+    const day = this.auctionTermDayData.get(`${tenantId}:${processId}`)?.release ?? MEMORY_DEFAULT_RELEASE_DAY;
+    const payload = assertSafeDocumentPayload({
+      roundNumber: act.roundNumber,
+      sourceAct: { kind: "AUCTION_PICKUP", id: act.pickupId },
+      snapshot: buildAuctionReleaseSnapshot(day, act.pickedUpAt),
+    });
+    const row: ImpoundProcessDocument = {
+      id: randomUUID(), tenantId, documentId: randomUUID(), processId,
+      documentType: "AUCTION_RELEASE_TERM", title: AUCTION_RELEASE_TERM_TITLE, version: 1, reason: undefined,
+      payload, issuedBy: actorId, issuedAt: act.pickedUpAt,
+    };
+    this.rows.push(row);
+    this.registerAuctionReleaseActForTests(tenantId, processId, act);
+    this.actAuditLogs.push({
+      tenantId,
+      actorUserId: actorId,
+      action: "impound.document.auction_release_term.created",
+      entity: "impound_process_document",
+      entityId: row.documentId,
+      metadata: { processId, pickupId: act.pickupId },
+    });
+  }
+
   registerProcessForTests(
     tenantId: string,
     processId: string,
@@ -400,7 +531,10 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
   }
 
   registerCompletedReleaseForTests(tenantId: string, processId: string, subject: ReleaseDocumentSubject): void {
-    this.releaseSubjects.set(`${tenantId}:${processId}`, subject);
+    const key = `${tenantId}:${processId}`;
+    const releases = this.releaseSubjects.get(key) ?? [];
+    releases.push(subject);
+    this.releaseSubjects.set(key, releases);
   }
 
   registerEffectiveSaleForTests(tenantId: string, processId: string, subject: AuctionDocumentSubject): void {
@@ -432,6 +566,9 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     this.dataAccessLogs.length = 0;
     this.pickupWinnerAuthorizations.length = 0;
     this.actAuditLogs.length = 0;
+    this.auctionTermDayData.clear();
+    this.auctionReleaseActs.clear();
+    this.auctionTermSnapshotContexts.length = 0;
   }
 }
 

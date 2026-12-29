@@ -2,8 +2,9 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import type { BranchRepository } from "../branches/branch.repository.js";
-import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { canAccessRequiredYard, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import type { FiscalDocumentRepository } from "../fiscal/fiscal-document.repository.js";
+import { getMemoryImpoundDocumentRepositoryForTests } from "../impound/impound.document.service.js";
 import type { InMemoryImpoundRepository } from "../impound/impound.repository.js";
 import { getMemoryProcessPartyRoleRepositoryForTests } from "../parties/process-party.service.js";
 import { moneyFromDecimalStrings } from "../reports/report.export.js";
@@ -13,13 +14,14 @@ import { AuctionError } from "./auction.types.js";
 import { listHistoricalPickups } from "./auction-pickup-report-history.repository.js";
 import type { AuctionPickupReportFilters, AuctionPickupReportPage, AuctionPickupReportRow } from "./auction-pickup-report.types.js";
 import { normalizePickupPlate } from "./auction-pickup-report.validators.js";
-import { canReadPickupProcess, pickupScopeSql } from "./auction-pickup-scope.js";
+import { canReadPickupProcess, pickupRequestedReachSql, pickupScopeSql } from "./auction-pickup-scope.js";
 
 type ReadPickupPages<T> = (page: (limit: number, offset: number) => Promise<AuctionPickupReportPage>) => Promise<T>;
 
 export interface AuctionPickupReportRepository {
+  assertFilterReach(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters): Promise<void>;
   withExportPages<T>(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters, read: ReadPickupPages<T>, includeOwnerReference?: boolean): Promise<T>;
-  list(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters): Promise<AuctionPickupReportPage>;
+  list(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters, includeReleaseTerm?: boolean): Promise<AuctionPickupReportPage>;
 }
 
 type SqlRow = Omit<AuctionPickupReportRow, "dfe" | "historical"> & {
@@ -44,12 +46,50 @@ export class PrismaAuctionPickupReportRepository implements AuctionPickupReportR
     private readonly historicalCutoverDate?: string,
   ) {}
 
-  list(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters): Promise<AuctionPickupReportPage> {
+  assertFilterReach(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters): Promise<void> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const [reach] = await tx.$queryRaw<{ allowed: boolean }[]>(pickupRequestedReachSql(tenantId, scope, filters));
+      if (!reach?.allowed) throw pickupFilterNotFound();
+    });
+  }
+
+  list(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters, includeReleaseTerm = false): Promise<AuctionPickupReportPage> {
     return withTenantRls(this.client, tenantId, async (tx) => {
       if (filters.source === "legacy") {
         return slicePickupPage(await this.listLegacySelection(tx, tenantId, scope, filters), filters);
       }
-      return this.listCurrentPage(tx, tenantId, scope, filters);
+      const page = await this.listCurrentPage(tx, tenantId, scope, filters);
+      if (!includeReleaseTerm) return page;
+
+      const eligible = page.items.filter((row): row is AuctionPickupReportRow & { processId: string } =>
+        row.processId !== null && canAccessRequiredYard(scope, row.yardId));
+      // A emissão no ato cria a V1. Reemissões preservam sourceAct, mas não substituem a V1 na relação.
+      if (eligible.length === 0) return page;
+      const terms = await tx.impoundProcessDocument.findMany({
+        where: {
+          tenant_id: tenantId,
+          document_type: "AUCTION_RELEASE_TERM",
+          version: 1,
+          OR: eligible.map((row) => ({
+            process_id: row.processId,
+            AND: [
+              { payload: { path: ["sourceAct", "kind"], equals: "AUCTION_PICKUP" } },
+              { payload: { path: ["sourceAct", "id"], equals: row.id } },
+            ],
+          })),
+        },
+        select: { process_id: true, document_id: true, version: true, issued_at: true },
+      });
+      return {
+        ...page,
+        items: page.items.map((row) => {
+          const [term, duplicate] = terms.filter((item) => item.process_id === row.processId);
+          return term && !duplicate ? {
+            ...row,
+            releaseTerm: { documentId: term.document_id, version: term.version, issuedAt: term.issued_at },
+          } : row;
+        }),
+      };
     });
   }
 
@@ -88,38 +128,9 @@ export class PrismaAuctionPickupReportRepository implements AuctionPickupReportR
     ` : Prisma.empty;
 
     const rows = await tx.$queryRaw<SqlRow[]>`
-        WITH requested_yards AS (
-          SELECT y.id, y.branch_id
-          FROM yards y
-          WHERE y.tenant_id = ${tenantId}::uuid
-            AND (y.id = ${filters.yardId ?? null}::uuid OR y.branch_id = ${filters.branchId ?? null}::uuid)
-            AND (
-              ${scope.organizationWide}
-              OR y.id = ANY(${[...scope.yardIds]}::uuid[])
-              OR y.branch_id = ANY(${[...scope.branchIds]}::uuid[])
-              OR EXISTS (
-                SELECT 1 FROM impound_processes p
-                WHERE p.tenant_id = y.tenant_id AND p.yard_id = y.id
-                  AND p.profile_id = ANY(${[...scope.authorityIds]}::uuid[])
-              )
-            )
-        ),
-        requested_reach AS (
-          SELECT (
-            (${filters.yardId ?? null}::uuid IS NULL OR EXISTS (
-              SELECT 1 FROM requested_yards y WHERE y.id = ${filters.yardId ?? null}::uuid
-            ))
-            AND (${filters.branchId ?? null}::uuid IS NULL OR EXISTS (
-              SELECT 1 FROM branches b
-              WHERE b.tenant_id = ${tenantId}::uuid AND b.id = ${filters.branchId ?? null}::uuid
-                AND (${scope.organizationWide} OR b.id = ANY(${[...scope.branchIds]}::uuid[]) OR EXISTS (
-                  SELECT 1 FROM requested_yards y WHERE y.branch_id = b.id
-                ))
-            ))
-          ) AS allowed
-        ),
+        WITH requested_reach AS (${pickupRequestedReachSql(tenantId, scope, filters)}),
         pickup_rows AS MATERIALIZED (
-          SELECT ap.id, ap.tenant_id, ap.authorization_id, p.id AS "processId",
+          SELECT ap.id, ap.tenant_id, ap.authorization_id, ap.picked_up_by_party_id, p.id AS "processId",
                  p.vehicle_plate AS plate, p.vehicle_brand AS brand, p.vehicle_model AS model,
                  p.vehicle_color AS color, p.seal_number AS seal, p.entered_at AS "enteredAt",
                  ap.picked_up_at AS "releasedAt", y.id AS "yardId", y.name AS "yardName",
@@ -174,6 +185,10 @@ export class PrismaAuctionPickupReportRepository implements AuctionPickupReportR
                page."enteredAt", page."releasedAt", page."yardId", page."yardName", page."branchId", page."branchName",
                page."vehicleType", page."removalDocument", page.chassis, page."processStatus", page."ownerName", page."uopName",
                ${ownerReference}
+               CASE WHEN page.picked_up_by_party_id = a.collector_party_id
+                    THEN a.party_snapshot->'collector'->>'displayName' END AS "collectorName",
+               CASE WHEN page.picked_up_by_party_id = a.collector_party_id
+                    THEN a.collector_party_id END AS "collectorPartyId",
                page."dfeType", page."dfeNumber", page."dfeIssuedAt", page."dfeStatus",
                r.allowed, summary.total, summary.exact_total, edict.event_id AS "eventId", lot.lot_number AS "lotNumber",
                CASE WHEN a.transport_snapshot->>'modality' IN ('DRIVEN', 'TOWED', 'CARRIER')
@@ -216,8 +231,30 @@ export class MemoryAuctionPickupReportRepository implements AuctionPickupReportR
     private readonly fiscal: FiscalDocumentRepository,
   ) {}
 
-  async list(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters): Promise<AuctionPickupReportPage> {
-    return slicePickupPage(await this.listSelection(tenantId, scope, filters), filters);
+  async assertFilterReach(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters): Promise<void> {
+    await this.listSelection(tenantId, scope, filters);
+  }
+
+  async list(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters, includeReleaseTerm = false): Promise<AuctionPickupReportPage> {
+    const page = slicePickupPage(await this.listSelection(tenantId, scope, filters), filters);
+    if (!includeReleaseTerm) return page;
+
+    const documents = getMemoryImpoundDocumentRepositoryForTests();
+    const items = await Promise.all(page.items.map(async (row) => {
+      if (!row.processId || !canAccessRequiredYard(scope, row.yardId)) return row;
+      const versions = await documents.listDocumentsForProcess(tenantId, row.processId);
+      const [term, duplicate] = versions.filter((version) => {
+        const act = version.payload.sourceAct;
+        return version.documentType === "AUCTION_RELEASE_TERM" && version.version === 1 &&
+          act !== null && typeof act === "object" && !Array.isArray(act) &&
+          "kind" in act && act.kind === "AUCTION_PICKUP" && "id" in act && act.id === row.id;
+      });
+      return term && !duplicate ? {
+        ...row,
+        releaseTerm: { documentId: term.documentId, version: term.version, issuedAt: term.issuedAt },
+      } : row;
+    }));
+    return { ...page, items };
   }
 
   async withExportPages<T>(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters, read: ReadPickupPages<T>, includeOwnerReference = false): Promise<T> {
@@ -284,6 +321,8 @@ export class MemoryAuctionPickupReportRepository implements AuctionPickupReportR
       const ownerPartyId = owners.length === 1 && owners[0].snapshot.displayName === process.ownerName
         ? owners[0].partyId
         : null;
+      const { collector } = (authorization.partySnapshot ?? {}) as { collector?: { displayName?: unknown } };
+      const collectorPartyId = pickup.pickedUpByPartyId === authorization.collectorPartyId ? pickup.pickedUpByPartyId : null;
       rows.push({
         id: pickup.id, processId: process.id, eventId: edict?.eventId ?? null, lotNumber: pickupSale?.lotNumber ?? null,
         seal: process.sealNumber ?? null, plate: process.vehiclePlate ?? null, brand: process.vehicleBrand ?? null,
@@ -291,6 +330,8 @@ export class MemoryAuctionPickupReportRepository implements AuctionPickupReportR
         vehicleType: process.vehicleTypeName ?? null, removalDocument: process.removalDocumentNumber ?? null,
         chassis: process.vehicleChassis ?? null, processStatus: process.status, ownerName: process.ownerName ?? null,
         ownerPartyId,
+        collectorPartyId,
+        collectorName: collectorPartyId && typeof collector?.displayName === "string" ? collector.displayName : null,
         uopName: uop?.name ?? null,
         yardId: yard?.id ?? null, yardName: yard?.name ?? null, branchId: branch?.id ?? null, branchName: branch?.name ?? null,
         enteredAt: process.enteredAt ?? null, releasedAt: pickedUpAt, dfe, transportModality: authorization.transport.modality,

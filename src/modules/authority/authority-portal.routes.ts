@@ -4,20 +4,24 @@ import { createDefaultCepService, type CepService } from "../registry/geo/cep.se
 import {
   AuthorityPortalController,
   AuthorityPortalQueueController,
+  AuthorityRemovalCallsController,
   AuthorityReportController,
   type AuthorityAccessLinkRedeemServiceResolver,
   type AuthorityEdictPrintResult,
   type AuthorityPortalQueueServiceResolver,
   type AuthorityPortalServiceResolver,
   type AuthorityReportServiceResolver,
+  type AuthorityRemovalCallsServiceResolver,
   type AuthorityRemovalServiceResolver,
   type AuthorityRemovalTrackingServiceResolver,
 } from "./authority-portal.controller.js";
 import { createDefaultAuthorityAccessLinkRedeemService } from "./authority-access-link-redeem.service.js";
 import { createDefaultAuthorityPortalQueueService } from "./authority-portal-queue.service.js";
 import { createDefaultAuthorityReportService } from "./authority-report.runtime.js";
+import { monthlyResponseHeaders, sendMonthlyExport } from "../reports/monthly-authority.routes.js";
 import { createDefaultAuthorityPortalService } from "./authority-portal.runtime.js";
 import { authorPhotoReadHandler } from "./authority-removal-photo-read.js";
+import { createDefaultAuthorityRemovalCallsService } from "./authority-removal-calls.service.js";
 import { createDefaultAuthorityRemovalService } from "./authority-removal.runtime.js";
 import { createDefaultAuthorityRemovalTrackingService } from "./authority-removal-tracking.service.js";
 import {
@@ -55,6 +59,7 @@ export function createAuthorityPortalRouter(
   resolveTrackingService: AuthorityRemovalTrackingServiceResolver = createDefaultAuthorityRemovalTrackingService,
   resolveRedeemService: AuthorityAccessLinkRedeemServiceResolver = createDefaultAuthorityAccessLinkRedeemService,
   resolveCepService: () => Promise<CepService> = createDefaultCepService,
+  resolveCallsService: AuthorityRemovalCallsServiceResolver = createDefaultAuthorityRemovalCallsService,
 ): Router {
   const router = Router();
   const controller = new AuthorityPortalController(resolveService, resolveRemovalService, resolveTrackingService, resolveRedeemService);
@@ -63,6 +68,7 @@ export function createAuthorityPortalRouter(
   const repairPhotoController = new AuthorityRepairPhotoController(resolveRepairPhotoService);
   const queueController = new AuthorityPortalQueueController(resolveQueueService);
   const reportController = new AuthorityReportController(resolveReportService);
+  const callsController = new AuthorityRemovalCallsController(resolveCallsService);
 
   // B-LEG-M14-03 — recusa uniforme ANTES de qualquer consulta ao arquivo. O portal nunca compartilha
   // o leitor tenant do ERP; este caminho existe apenas para tornar a negativa contratual explícita.
@@ -132,9 +138,22 @@ export function createAuthorityPortalRouter(
     "/cep/:cep",
     handle((request) => queueController.cep(request, async (cep) => (await resolveCepService()).lookupByCep(cep))),
   );
+  router.get(
+    "/yards",
+    handle((request) => controller.removalYards(request)),
+  );
   router.post(
     "/removals",
     handle((request) => controller.requestRemoval(request)),
+  );
+  // B-LEG-M10-02a — os chamados do órgão (unidade da credencial e subordinadas) e a chegada confirmada por ele.
+  router.get(
+    "/removals",
+    handle((request) => callsController.list(request)),
+  );
+  router.post(
+    "/removals/:callId/arrival-confirmation",
+    handle((request) => callsController.confirmArrival(request)),
   );
   const readPhoto = authorPhotoReadHandler(async (request, response) => {
     const service = await resolveService();
@@ -231,6 +250,9 @@ export function createAuthorityPortalRouter(
     "/reports/notification-edicts/print",
     handleEdictPrint((request) => reportController.printEdicts(request)),
   );
+  router.get("/reports/monthly-information", handleMonthlyInformation((request) => reportController.monthlyInformation(request, "list")));
+  router.get("/reports/monthly-information/export", handleMonthlyInformation((request) => reportController.monthlyInformation(request, "export")));
+  router.get("/reports/monthly-information/exports/:exportJobId", handleMonthlyInformation((request) => reportController.monthlyInformation(request, "job")));
 
   return router;
 }
@@ -276,6 +298,19 @@ function handle(
       .catch(() => {
         response.status(500).json({ error: { code: "PORTAL_ERROR", message: "Não foi possível processar a solicitação." } });
       });
+  };
+}
+
+function handleMonthlyInformation(fn: (request: Request) => Promise<AuthorityEdictPrintResult>) {
+  return async (request: Request, response: Response): Promise<void> => {
+    monthlyResponseHeaders(response);
+    try {
+      const result = await fn(request);
+      if (result.file) sendMonthlyExport(response, result);
+      else response.status(result.status).json(result.body);
+    } catch {
+      response.status(500).json({ error: { code: "PORTAL_ERROR", message: "Não foi possível processar a solicitação." } });
+    }
   };
 }
 

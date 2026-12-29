@@ -49,6 +49,7 @@ const _tituloPorArquivo = <String, String>{
   'lib/features/work_orders/ui/work_order_approval_request_screen.dart': _acao,
   'lib/features/expenses/ui/expense_list_screen.dart': _acao,
   'lib/features/checklists/ui/checklist_available_screen.dart': _acesso,
+  'lib/features/checklists/ui/yard_entry_photos_screen.dart': _acesso,
   'lib/features/checklists/ui/yard_processes_screen.dart': _acesso,
   'lib/features/notifications/ui/notifications_screen.dart': _acesso,
   'lib/features/prestador/ui/technician_stock_screen.dart': _acesso,

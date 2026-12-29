@@ -3,18 +3,22 @@ import type { FinancialReportColumnKey, FinancialReportRow, FinancialReportSpec,
 const queriedFinancialSpecs = new WeakSet<object>();
 export function registerQueriedFinancialSpec(spec: FinancialReportSpec): void { queriedFinancialSpecs.add(spec); }
 
-export function buildReportExport(format: ReportExportFormat, spec: FinancialReportSpec, rows: readonly FinancialReportRow[]): ReportExportFile {
+export function buildReportExport(format: ReportExportFormat, spec: FinancialReportSpec, rows: readonly FinancialReportRow[], pendingReviewCount = 0): ReportExportFile {
   if (!queriedFinancialSpecs.has(spec)) throw new Error("financial_report_spec_not_queried");
   const headers = spec.profile.columns.map((column) => column.label);
   const values = rows.map((row) => spec.profile.columns.map((column) => financialCell(row, column.key)));
   const total = moneyTotal(rows, spec.profile.totalField);
   const totals = spec.profile.columns.map((column, index) => index === 0 ? "TOTAL" : column.key === spec.profile.totalField ? total : "");
+  const notice = pendingReviewCount > 0
+    ? [headers.map((_, index) => index === 0 ? `Pendentes de conferência: ${pendingReviewCount}` : "")]
+    : [];
+  const body = [...values, ...notice, totals];
   const suffix = `${spec.view}-${isoDate(spec.generatedAt)}`;
   if (format === "csv") {
-    const csv = [headers, ...values, totals].map((line) => line.map(csvCell).join(";")).join("\r\n");
+    const csv = [headers, ...body].map((line) => line.map(csvCell).join(";")).join("\r\n");
     return { body: Buffer.from(`\ufeff${csv}`, "utf8"), contentType: "text/csv; charset=utf-8", fileName: `${suffix}.csv`, rowCount: rows.length };
   }
-  return { body: buildXlsx(headers, [...values, totals]), contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName: `${suffix}.xlsx`, rowCount: rows.length };
+  return { body: buildXlsx(headers, body), contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName: `${suffix}.xlsx`, rowCount: rows.length };
 }
 
 export function moneyFromDecimalStrings(values: readonly string[]): string {
@@ -49,6 +53,7 @@ export type XlsxCell = string | { readonly decimal: string };
 
 interface XlsxLayout {
   readonly merges: readonly string[];
+  readonly highlightedCells?: ReadonlySet<string>;
 }
 
 export function buildXlsx(headers: readonly string[], rows: readonly (readonly string[])[]): Buffer;
@@ -60,7 +65,9 @@ export function buildXlsx(headers: readonly string[], rows: readonly (readonly X
       const text = xlsxCellText(cell);
       const space = layout && /^\s|\s$/.test(text) ? ' xml:space="preserve"' : "";
       const value = layout ? text.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uD800-\uDFFF\uFFFE\uFFFF]/gu, "") : text;
-      return `<c r="${columnName(column)}${line}" t="inlineStr"><is><t${space}>${escapeReportMarkup(value)}</t></is></c>`;
+      const address = columnName(column) + line;
+      const style = layout?.highlightedCells?.has(address) ? ' s="1"' : "";
+      return `<c r="${address}"${style} t="inlineStr"><is><t${space}>${escapeReportMarkup(value)}</t></is></c>`;
     }).join("");
     return `<row r="${line}">${cells}</row>`;
   }).join("");
@@ -70,15 +77,40 @@ export function buildXlsx(headers: readonly string[], rows: readonly (readonly X
     return `<mergeCell ref="${ref}"/>`;
   }).join("");
   const sheetMerges = mergeCells ? `<mergeCells count="${merges.length}">${mergeCells}</mergeCells>` : "";
+  const hasHighlights = (layout?.highlightedCells?.size ?? 0) > 0;
+  const stylePart = hasHighlights
+    ? '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+    : "";
+  const styleRelationship = hasHighlights
+    ? '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+    : "";
   const files: Record<string, string> = {
-    "[Content_Types].xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>`,
+    "[Content_Types].xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>${stylePart}</Types>`,
     "_rels/.rels": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
     "xl/workbook.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Relatório" sheetId="1" r:id="rId1"/></sheets></workbook>`,
-    "xl/_rels/workbook.xml.rels": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`,
+    "xl/_rels/workbook.xml.rels": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>${styleRelationship}</Relationships>`,
     "xl/worksheets/sheet1.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${sheetRows}</sheetData>${sheetMerges}</worksheet>`,
   };
+  if (hasHighlights) files["xl/styles.xml"] = highlightedCellStyles;
   return zipStored(files);
 }
+
+const highlightedCellStyles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <fills count="3">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="gray125"/></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFFE599"/><bgColor indexed="64"/></patternFill></fill>
+  </fills>
+  <borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
+  <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+    <xf numFmtId="0" fontId="0" fillId="2" borderId="0" xfId="0" applyFill="1"/>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>`;
 
 function xlsxCellText(cell: XlsxCell): string {
   if (typeof cell === "string") return safeTextCell(cell);

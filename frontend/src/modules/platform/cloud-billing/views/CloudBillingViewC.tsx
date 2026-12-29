@@ -46,8 +46,8 @@ function miniKpis(model: CloudBillingView): MiniModel[] {
     {
       alvo: "custo",
       icon: Cloud,
-      iconColor: "#2563eb",
-      iconBg: "#eff6ff",
+      iconColor: "var(--tela-info)",
+      iconBg: "var(--tela-info-fundo)",
       label: "Custo total do mês",
       value: formatBRL(g?.totalCost ?? null),
       hint: model.originalKnown && g ? `${formatOriginal(g.original.totalImportedCost, model.originalCurrency)}${dollar}` : "sem custo importado",
@@ -55,8 +55,8 @@ function miniKpis(model: CloudBillingView): MiniModel[] {
     {
       alvo: "margem",
       icon: TrendingUp,
-      iconColor: "#15803d",
-      iconBg: "#ecfdf5",
+      iconColor: "var(--tela-ok)",
+      iconBg: "var(--tela-sucesso-fundo)",
       label: "Margem global",
       value: formatBRL(g?.margin ?? null),
       hint: g?.marginPct ? `${formatPct(g.marginPct)} das assinaturas` : "sem custo, sem margem",
@@ -65,8 +65,8 @@ function miniKpis(model: CloudBillingView): MiniModel[] {
   const min = model.minMarginLine;
   items.push(
     min
-      ? { alvo: `org:${min.tenantId}`, icon: AlertTriangle, iconColor: "#b91c1c", iconBg: "#fef2f2", label: "Menor margem", value: formatPct(min.marginPct), hint: min.tenantName }
-      : { alvo: "sub", icon: Receipt, iconColor: "#047857", iconBg: "#ecfdf5", label: "Assinaturas do mês", value: formatBRL(g?.subscriptionTotal ?? null), hint: "antes dos créditos" },
+      ? { alvo: `org:${min.tenantId}`, icon: AlertTriangle, iconColor: "var(--tela-perigo)", iconBg: "var(--tela-perigo-fundo)", label: "Menor margem", value: formatPct(min.marginPct), hint: min.tenantName }
+      : { alvo: "sub", icon: Receipt, iconColor: "var(--tela-sucesso)", iconBg: "var(--tela-sucesso-fundo)", label: "Assinaturas do mês", value: formatBRL(g?.subscriptionTotal ?? null), hint: "antes dos créditos" },
   );
   return items;
 }

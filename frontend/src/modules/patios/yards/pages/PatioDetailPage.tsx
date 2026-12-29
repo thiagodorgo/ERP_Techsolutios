@@ -29,11 +29,11 @@ import { formatDocumentBr, formatPhoneBr, formatZipCodeBr, getYardActiveLabel, g
 import { getYard, getYardOccupancy, listYardAreas, listYardSpots } from "../yards.service";
 import type { YardAreaItem, YardItem, YardOccupancy, YardSpotItem } from "../yards.types";
 
-const backLinkStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 6, color: "#2563EB", fontSize: 13, fontWeight: 700, marginBottom: 14, textDecoration: "none" };
+const backLinkStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 6, color: "var(--tela-info)", fontSize: 13, fontWeight: 700, marginBottom: 14, textDecoration: "none" };
 const mutedStyle: CSSProperties = { color: "var(--text-secondary)", fontSize: "var(--text-sm)" };
 const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 const summaryGridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 14 };
-const rowStyle: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "10px 4px", borderBottom: "1px solid var(--border-subtle, #E2E8F0)", flexWrap: "wrap" };
+const rowStyle: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "10px 4px", borderBottom: "1px solid var(--border-subtle)", flexWrap: "wrap" };
 
 type AreaNode = { readonly area: YardAreaItem; readonly depth: number };
 
@@ -409,7 +409,7 @@ export function PatioDetailPage() {
                         cursor: "pointer",
                         textAlign: "left",
                         fontWeight: area.id === selectedAreaId ? 800 : 600,
-                        color: area.id === selectedAreaId ? "#2563EB" : "#0F172A",
+                        color: area.id === selectedAreaId ? "var(--tela-info)" : "var(--text-strong)",
                       }}
                     >
                       <Chip tone="default">{area.kindLabel}</Chip>
@@ -517,6 +517,7 @@ export function PatioDetailPage() {
 
       {spotAction?.kind === "allocate" ? (
         <ProcessPickerModal
+          key={spotAction.spot.id}
           spotId={spotAction.spot.id}
           spotCode={spotAction.spot.code}
           context={context}
@@ -528,6 +529,7 @@ export function PatioDetailPage() {
 
       {spotAction?.kind === "move" ? (
         <SpotPickerModal
+          key={`${spotAction.processId}:${spotAction.spot.id}`}
           processId={spotAction.processId}
           mode="move"
           fromSpotId={spotAction.spot.id}
@@ -540,6 +542,7 @@ export function PatioDetailPage() {
 
       {spotAction?.kind === "vacate" ? (
         <VacateSpotModal
+          key={`${spotAction.processId}:${spotAction.spot.id}`}
           processId={spotAction.processId}
           spotId={spotAction.spot.id}
           spotCode={spotAction.spot.code}
@@ -560,19 +563,19 @@ export function PatioDetailPage() {
 
 function DetailStat({ label, value }: { readonly label: string; readonly value: string }) {
   return (
-    <div style={{ background: "#fff", border: "1px solid #E2E8F0", borderRadius: 12, padding: 12 }}>
-      <div style={{ fontSize: 12, color: "#64748B" }}>{label}</div>
-      <div style={{ fontSize: 14, fontWeight: 700, color: "#0F172A", wordBreak: "break-word" }}>{value}</div>
+    <div style={{ background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 12, padding: 12 }}>
+      <div style={{ fontSize: 12, color: "var(--tela-texto-3)" }}>{label}</div>
+      <div style={{ fontSize: 14, fontWeight: 700, color: "var(--text-strong)", wordBreak: "break-word" }}>{value}</div>
     </div>
   );
 }
 
 function SummaryStat({ label, value, tone }: { readonly label: string; readonly value: number; readonly tone?: "success" | "warning" | "danger" }) {
-  const color = tone === "success" ? "#059669" : tone === "warning" ? "#D97706" : tone === "danger" ? "#DC2626" : "#0F172A";
+  const color = tone === "success" ? "var(--tela-ok-marca)" : tone === "warning" ? "var(--tela-aviso-marca)" : tone === "danger" ? "var(--tela-perigo-marca)" : "var(--text-strong)";
   return (
-    <div style={{ background: "#fff", border: "1px solid #E2E8F0", borderRadius: 12, padding: 16 }}>
+    <div style={{ background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 12, padding: 16 }}>
       <div style={{ fontSize: 24, fontWeight: 800, color, fontVariantNumeric: "tabular-nums" }}>{value.toLocaleString("pt-BR")}</div>
-      <div style={{ fontSize: 12, color: "#64748B", marginTop: 1 }}>{label}</div>
+      <div style={{ fontSize: 12, color: "var(--tela-texto-3)", marginTop: 1 }}>{label}</div>
     </div>
   );
 }

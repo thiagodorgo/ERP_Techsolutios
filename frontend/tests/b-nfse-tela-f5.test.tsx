@@ -56,8 +56,8 @@ after(() => {
 });
 
 const TENANT_ID = "org-fiscal";
-const READ = ["fiscal_documents:read"];
-const ISSUE = ["fiscal_documents:read", "fiscal_documents:issue", "screen:patios:processo:nfse"];
+const READ = ["fiscal_documents:read", "screen:finance.fiscalDocuments"];
+const ISSUE = [...READ, "fiscal_documents:issue", "screen:patios:processo:nfse"];
 
 // ---------------------------------------------------------------------------------------------------------------------
 // O servidor do teste.

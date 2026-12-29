@@ -15,6 +15,7 @@ import type { FinanceiroViewModel } from "../src/modules/finance/pages/views/Fin
 import { AGGREGATE_KEYS, FinanceiroViewA } from "../src/modules/finance/pages/views/FinanceiroViewA";
 import { FinanceiroViewB } from "../src/modules/finance/pages/views/FinanceiroViewB";
 import { FinanceiroViewC } from "../src/modules/finance/pages/views/FinanceiroViewC";
+import { PaymentMethodSettlementBlocks } from "../src/modules/finance/pages/views/financeiro.shared";
 
 // B-LEG-M13-08 fatia 08a (T-08A-03 + errata E4-A) — nas TRÊS aparências, os blocos de MEIO DE PAGAMENTO são clicáveis
 // (D-PADRAO-BLOCOS-CLICAVEIS) e filtram a LISTA do extrato NO SERVIDOR (R-1850.1): o clique seta o alvo `meio:<token>`,
@@ -132,22 +133,36 @@ function pmSliceSafe(html: string): string {
   return start === -1 ? "" : html.slice(start, start + 2000);
 }
 
-test("T-08A-03 (A): o bloco 'Outro' (dado legado) aparece como resumo NÃO clicável (P-R1850-1 parada)", () => {
-  const settled: PaymentMethodSettlement[] = [...SETTLED, { paymentMethod: SETTLED_PAYMENT_METHOD_OTHER, inflow: 12, outflow: 0, net: 12, entryCount: 1 }];
-  const html = renderToStaticMarkup(<FinanceiroViewA {...model({}, settled)} />);
-  const pm = pmSlice(html);
-  assert.match(pm, /Outro/, "o bloco Outro aparece");
-  // o Outro não é um alvo clicável de meio: não existe <button ... meio:other>
-  assert.doesNotMatch(html, /meio:other/, "o Outro não vira alvo de filtro (P-R1850-1 parada)");
+for (const [name, View] of [["A", FinanceiroViewA], ["B", FinanceiroViewB], ["C", FinanceiroViewC]] as const) {
+  test(`T-08A-03 (${name}): Outro usa o mesmo botão e estado ativo dos demais meios (P-R1850-1)`, () => {
+    const settled: PaymentMethodSettlement[] = [...SETTLED, { paymentMethod: SETTLED_PAYMENT_METHOD_OTHER, inflow: 12, outflow: 0, net: 12, entryCount: 1 }];
+    const html = renderToStaticMarkup(<View {...model({}, settled, { tab: "ext", target: "meio:other", accountId: name === "B" ? "acc-1" : null })} />);
+    assert.match(html, /<button[^>]*aria-pressed="true"[^>]*aria-label="Outro:/);
+    assert.match(html, /Filtro:\s*Outro/);
+  });
+}
+
+test("T-08A-03: o clique no botão Outro seleciona o meio legado", () => {
+  const picked: string[] = [];
+  const block = PaymentMethodSettlementBlocks({
+    settled: [{ paymentMethod: SETTLED_PAYMENT_METHOD_OTHER, inflow: 12, outflow: 0, net: 12, entryCount: 1 }],
+    activeMethod: null,
+    onPick: (method) => picked.push(method),
+  });
+  const [button] = React.Children.toArray(block.props.children);
+  assert.ok(React.isValidElement<{ onClick: () => void }>(button));
+  assert.equal(button.type, "button");
+  button.props.onClick();
+  assert.deepEqual(picked, [SETTLED_PAYMENT_METHOD_OTHER]);
 });
 
 // --------------------------------------------------- estado NAVEGÁVEL (a cadeia que o clique dispara)
 
-test("T-08A-03: isFinanceTarget aceita meio:<token> do allowlist e recusa fora dele (inclusive 'other')", () => {
+test("T-08A-03: isFinanceTarget aceita meio:<token> do allowlist e Outro; recusa outros tokens", () => {
   for (const token of ["cash", "pix", "boleto", "card", "transfer", "check"]) {
     assert.equal(isFinanceTarget(`meio:${token}`), true, `meio:${token} é alvo válido`);
   }
-  assert.equal(isFinanceTarget("meio:other"), false, "'Outro' não é alvo (P-R1850-1 parada)");
+  assert.equal(isFinanceTarget("meio:other"), true, "P-R1850-1 aprova o filtro de Outro");
   assert.equal(isFinanceTarget("meio:bitcoin"), false, "token fora do allowlist não é alvo");
   assert.equal(isFinanceTarget("meio:"), false);
 });
@@ -170,6 +185,8 @@ test("T-08A-03: a requisição da LISTA do extrato carrega payment_method do alv
   // a página carregada no cliente — total/paginação desonestos (R-1850.1, critério 2).
   const path = entriesListPath(entriesFiltersFor({ tab: "ext", accountId: null, target: "meio:pix" }));
   assert.match(path, /[?&]payment_method=pix(&|$)/, "a lista pede payment_method=pix ao servidor");
+  const outros = entriesListPath(entriesFiltersFor({ tab: "ext", accountId: null, target: "meio:other" }));
+  assert.match(outros, /[?&]payment_method=other(&|$)/);
   const semMeio = entriesListPath(entriesFiltersFor({ tab: "ext", accountId: null, target: null }));
   assert.doesNotMatch(semMeio, /payment_method/, "sem meio escolhido, a lista não envia payment_method");
 });

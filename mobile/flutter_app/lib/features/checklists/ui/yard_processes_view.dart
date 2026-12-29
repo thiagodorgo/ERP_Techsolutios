@@ -11,9 +11,12 @@ import 'yard_processes_screen.dart';
 /// (que escolhe o formulário), entrada e situação. Cartão inteiro tocável
 /// (44 px ou mais), sem botão dentro. Só desenha; tudo chega em [props].
 class YardProcessesView extends StatelessWidget {
-  const YardProcessesView({required this.props, super.key});
+  const YardProcessesView({required this.props, this.onEntryPhotos, super.key});
 
   final YardProcessesViewProps props;
+
+  /// "Fotos" da entrada do processo. Nulo: a pessoa não envia fotos.
+  final ValueChanged<String>? onEntryPhotos;
 
   @override
   Widget build(BuildContext context) {
@@ -43,7 +46,11 @@ class YardProcessesView extends StatelessWidget {
                 for (final item in p.items)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 10),
-                    child: _YardCard(item: item, props: p),
+                    child: _YardCard(
+                      item: item,
+                      props: p,
+                      onEntryPhotos: onEntryPhotos,
+                    ),
                   ),
               ],
             ),
@@ -55,15 +62,21 @@ class YardProcessesView extends StatelessWidget {
 }
 
 class _YardCard extends StatelessWidget {
-  const _YardCard({required this.item, required this.props});
+  const _YardCard({
+    required this.item,
+    required this.props,
+    required this.onEntryPhotos,
+  });
 
   final YardProcessItem item;
+  final ValueChanged<String>? onEntryPhotos;
   final YardProcessesViewProps props;
 
   @override
   Widget build(BuildContext context) {
     final canCreate = props.canCreate;
     final expanded = props.aberta == item.processId;
+    final openPhotos = onEntryPhotos;
     return Material(
       color: context.psCores.superficie,
       borderRadius: BorderRadius.circular(14),
@@ -182,6 +195,18 @@ class _YardCard extends StatelessWidget {
                         ),
                       ),
                   ],
+                ),
+              ],
+              if (expanded && openPhotos != null) ...[
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  key: Key('entry-photos-${item.processId}'),
+                  onPressed: () => openPhotos(item.processId),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(48),
+                  ),
+                  icon: const Icon(Icons.photo_camera_outlined, size: 18),
+                  label: const Text('Fotos'),
                 ),
               ],
             ],

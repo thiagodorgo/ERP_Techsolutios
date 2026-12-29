@@ -20,13 +20,13 @@ import type { SettlementDto } from "../settlement.types";
 // do saldo" (dentro do prazo) OU "Reverter saldo ao Funset" (após o prazo). O gate client-side é HINT; o backend
 // re-verifica sob lock (409 recarrega). D-Ω5P-07: o pagamento é MANUAL/presencial (SEM PSP) — o sistema REGISTRA a
 // retirada, NÃO movimenta dinheiro. §2.8: claimRecipientRef já vem mascarado; nenhum UUID de ator é exibido.
-const introStyle: CSSProperties = { fontSize: 13, color: "#475569", margin: "0 0 10px" };
+const introStyle: CSSProperties = { fontSize: 13, color: "var(--tela-texto-2)", margin: "0 0 10px" };
 const prazoRow: CSSProperties = { display: "flex", flexWrap: "wrap", gap: 16, margin: "0 0 12px" };
-const prazoLabel: CSSProperties = { fontSize: 11, color: "#64748B", fontWeight: 700, textTransform: "uppercase", letterSpacing: ".03em" };
-const prazoValue: CSSProperties = { fontSize: 14, color: "#0F172A" };
+const prazoLabel: CSSProperties = { fontSize: 11, color: "var(--tela-texto-3)", fontWeight: 700, textTransform: "uppercase", letterSpacing: ".03em" };
+const prazoValue: CSSProperties = { fontSize: 14, color: "var(--text-strong)" };
 const actionRow: CSSProperties = { display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end" };
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
-const hintStyle: CSSProperties = { fontSize: 12, color: "#94A3B8", margin: "6px 0 0" };
+const hintStyle: CSSProperties = { fontSize: 12, color: "var(--tela-texto-4)", margin: "6px 0 0" };
 
 export function SaldoCiclo({
   settlement,
@@ -148,7 +148,7 @@ export function SaldoCiclo({
                 ×
               </button>
             </header>
-            <p style={{ fontSize: 14, color: "#334155" }}>
+            <p style={{ fontSize: 14, color: "var(--tela-texto)" }}>
               Confirma o registro da retirada {showAmounts ? `de ${formatMoney(settlement.ownerBalanceAmount, currency)}` : "do saldo"} pelo
               proprietário? O pagamento é presencial — o sistema REGISTRA o ato, sem movimentar dinheiro.
             </p>
@@ -187,7 +187,7 @@ export function SaldoCiclo({
                 ×
               </button>
             </header>
-            <p style={{ fontSize: 14, color: "#334155" }}>
+            <p style={{ fontSize: 14, color: "var(--tela-texto)" }}>
               Confirma a reversão {showAmounts ? `de ${formatMoney(settlement.ownerBalanceAmount, currency)}` : "do saldo"} ao Funset (§12)? O prazo de
               reclamação pelo proprietário está encerrado. Este ato é definitivo.
             </p>

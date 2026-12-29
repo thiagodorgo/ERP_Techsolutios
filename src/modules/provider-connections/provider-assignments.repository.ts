@@ -84,7 +84,9 @@ export function providerAssignmentError(code: string, status: 404 | 409 | 422): 
 type RunAssignmentTransaction = <T>(actor: ProviderAssignmentActor,
   work: (tx: ProviderAssignmentsTransaction) => Promise<T>) => Promise<T>;
 
-export function createProviderAssignmentsRepository(run: RunAssignmentTransaction): ProviderAssignmentsRepository {
+/** `confirmed` só é usado pelo aplicador do pedido confirmado: a rota direta sempre recusa a mudança protegida. */
+export function createProviderAssignmentsRepository(run: RunAssignmentTransaction,
+  { confirmed = false }: { confirmed?: boolean } = {}): ProviderAssignmentsRepository {
   function change(actor: ProviderAssignmentActor, input: AssignProviderYards | EndProviderAssignments,
     resolveScope: ResolveProviderAssignmentScope) {
     return run(actor, async tx => {
@@ -121,7 +123,7 @@ export function createProviderAssignmentsRepository(run: RunAssignmentTransactio
       const context = { kind, environment };
       const live = new Map((await tx.readLive(context, yardIds)).map(row => [row.yardId, row]));
       const changedYards = yardIds.filter(id => (live.get(id)?.connectionId ?? null) !== connectionId);
-      if (changedYards.length && kind === "payment" && environment === "production") {
+      if (!confirmed && changedYards.length && kind === "payment" && environment === "production") {
         providerAssignmentError("second_confirmation_required", 422);
       }
 

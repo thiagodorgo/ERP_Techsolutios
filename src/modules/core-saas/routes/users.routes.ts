@@ -34,6 +34,7 @@ import {
   readStringArray,
 } from "./http.js";
 import { registerPersonalDataRoutes } from "./personal-data.routes.js";
+import { readUserScreenAccess } from "./users-screen-access.js";
 
 // B-USUARIOS-POR-PATIO F2 — o alcance pedido na criação: só empresa inteira, filial e pátio. Equipe e autoridade ficam
 // para a edição (422 scope_type_not_allowed). Ausente, a exigência de alcance fica com o store (access_scope_required).
@@ -144,11 +145,16 @@ export function createUsersRouter(
 
   // B-USUARIOS-POR-PATIO — quem pede só vê a pessoa que cruza com ele; fora da vista, o mesmo 404 (código e texto, com o id
   // como veio no caminho) de quem não existe. Depois disto vale o id gravado: o do caminho pode vir em maiúsculas.
-  const assertSees = async (actor: AuthenticatedActor & { readonly tenantId: string }, user: User, requestedId: string) => {
+  const assertSees = async (
+    actor: AuthenticatedActor & { readonly tenantId: string },
+    user: User,
+    requestedId: string,
+    notFound = () => new CoreSaasError(404, "NOT_FOUND", "user_not_found", `User not found: ${requestedId}`),
+  ) => {
     const reach = await resolveUsersReach({ tenantId: actor.tenantId, actorUserId: actor.userId, userIds: [user.id] });
     const sameUser = isSamePerson(user.id, actor.userId);
     if (!canReadUserTarget(reach.actorScope, reach.scopeOf(user.id), sameUser)) {
-      throw new CoreSaasError(404, "NOT_FOUND", "user_not_found", `User not found: ${requestedId}`);
+      throw notFound();
     }
     return canManageUserTarget(reach.actorScope, reach.scopeOf(user.id), sameUser);
   };
@@ -358,11 +364,23 @@ export function createUsersRouter(
     handleAsyncRoute(async (request, response) => {
       const actor = requireTenantContext(request);
       const requestedId = readRouteParam(request.params.userId);
-      const target = await service.getUserForTenant(requestedId, actor.tenantId);
-      await assertSees(actor, target, requestedId); // USR-PATIO:liberacoes-le
+      const target = await requireUserInTenant(service, requestedId, actor.tenantId);
+      await assertSees(actor, target, requestedId, userNotFound); // USR-PATIO:liberacoes-le
       response.status(200).json({
         data: await service.listUserPermissionGrants(target.id, actor.tenantId),
       });
+    }),
+  );
+
+  router.get(
+    "/:userId/screen-access",
+    requireRole("tenant_admin"),
+    handleAsyncRoute(async (request, response) => {
+      const actor = requireTenantContext(request);
+      const requestedId = readRouteParam(request.params.userId);
+      const target = await requireUserInTenant(service, requestedId, actor.tenantId);
+      await assertSees(actor, target, requestedId, userNotFound); // USR-PATIO:diagnostico-le
+      response.status(200).json({ data: await readUserScreenAccess(service, target) });
     }),
   );
 

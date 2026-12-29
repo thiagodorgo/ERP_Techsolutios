@@ -1,5 +1,5 @@
 import type { CSSProperties, FormEvent } from "react";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { Alert, Button, Checkbox, Modal } from "../../../components/ui";
@@ -15,11 +15,11 @@ import { WorkOrderYardField } from "./WorkOrderForm";
 // original (invariante do domínio: preço congelado não se herda). Só comentários e checklist são copiáveis,
 // ambos desmarcados por padrão. A nota abaixo diz isso ao gestor em PT-BR de negócio, antes de ele clicar.
 
-const introStyle: CSSProperties = { fontSize: 13, color: "#475569", marginBottom: 14 };
+const introStyle: CSSProperties = { fontSize: 13, color: "var(--tela-texto-2)", marginBottom: 14 };
 // Janela em paisagem: pátio, o que copiar e o aviso lado a lado; a tela estreita quebra as colunas.
 const columnsStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 250px), 1fr))", gap: "var(--space-16)", alignItems: "start" };
-const legendStyle: CSSProperties = { fontSize: 12.5, fontWeight: 700, color: "#334155", marginBottom: 8 };
-const noteStyle: CSSProperties = { margin: 0, padding: "10px 13px", background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: 9, fontSize: 12.5, color: "#475569" };
+const legendStyle: CSSProperties = { fontSize: 12.5, fontWeight: 700, color: "var(--tela-texto)", marginBottom: 8 };
+const noteStyle: CSSProperties = { margin: 0, padding: "10px 13px", background: "var(--surface-panel-muted)", border: "1px solid var(--tela-fio)", borderRadius: 9, fontSize: 12.5, color: "var(--tela-texto-2)" };
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 10, paddingTop: 8, position: "sticky", bottom: 0, background: "var(--surface-panel)" };
 
 // Idempotência do duplo-clique: um id por ABERTURA do modal. O backend devolve 409 no replay, então dois
@@ -44,6 +44,13 @@ export function DuplicateWorkOrderModal({
   readonly onClose: () => void;
 }) {
   const navigate = useNavigate();
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [copyComments, setCopyComments] = useState(false);
   const [copyChecklist, setCopyChecklist] = useState(false);
   const [clientActionId] = useState(newClientActionId);
@@ -64,7 +71,7 @@ export function DuplicateWorkOrderModal({
 
     try {
       const created = await duplicateWorkOrder(context, workOrderId, { copyComments, copyChecklist, clientActionId, yardId: yard.yardId });
-      navigate(`/work-orders/${created.id}`);
+      if (mounted.current) navigate(`/work-orders/${created.id}`);
     } catch (err) {
       const yardRefusal = err instanceof ApiError ? workOrderYardRefusal(err.reason) : undefined;
       if (yardRefusal) {

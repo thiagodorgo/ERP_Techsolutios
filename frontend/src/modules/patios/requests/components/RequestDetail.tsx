@@ -12,6 +12,7 @@ import { actionMessage, contentEntries, formOf, missingIn, PENDING_LABELS, reaso
 import { acceptRemoval, getRemoval, getRemovalOptions, saveTriage } from "../requests.service";
 import type { RemovalDetail, RemovalItem, RemovalOptions, RequestsApiContext, TriageForm } from "../requests.types";
 import { MergeRequestModal } from "./MergeRequestModal";
+import { RemovalPhotos } from "./RemovalPhotos";
 
 export type TriageEdits = Partial<TriageForm>;
 
@@ -203,6 +204,8 @@ export function RequestDetail({
           </Block>
         ) : null}
       </div>
+
+      {canReceive ? <RemovalPhotos key={detail.id} context={context} requestId={detail.id} /> : null}
 
       {message ? (
         <div role={message.tone === "info" ? "status" : "alert"}>

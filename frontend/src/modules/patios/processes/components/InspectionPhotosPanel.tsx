@@ -74,7 +74,7 @@ export function InspectionPhotosPanel({
   const [stage, setStage] = useState<InspectionPhotoStage>(() => readPreference(preferenceKey).stage);
   const [filter, setFilter] = useState<PhotoFilter>(() => readPreference(preferenceKey).filter);
   const [expanded, setExpanded] = useState<string | null>(null);
-  const [galleryIndex, setGalleryIndex] = useState<number | null>(null);
+  const [gallery, setGallery] = useState<{ openedPhotoId: string; index: number } | null>(null);
   const [selectedPhotoId, setSelectedPhotoId] = useState<string | null>(null);
   const [history, setHistory] = useState<InspectionPhotoHistoryItem[]>([]);
   const [historyError, setHistoryError] = useState<string | null>(null);
@@ -397,7 +397,10 @@ export function InspectionPhotosPanel({
                             side={side}
                             context={context}
                             selected={selectedPhotoId === photo.id}
-                            onOpen={() => { setSelectedPhotoId(photo.id); setGalleryIndex(data.gallery.findIndex((item) => item.id === photo.id)); }}
+                            onOpen={() => {
+                              setSelectedPhotoId(photo.id);
+                              setGallery({ openedPhotoId: photo.id, index: data.gallery.findIndex((item) => item.id === photo.id) });
+                            }}
                             onSelect={canInvalidate ? () => setSelectedPhotoId(photo.id) : undefined}
                           />
                         ))}
@@ -488,8 +491,15 @@ export function InspectionPhotosPanel({
         </div>
       </Modal>
 
-      {galleryIndex !== null && data.gallery[galleryIndex] ? (
-        <PhotoGallery key={processId} photos={data.gallery} index={galleryIndex} context={context} onIndex={setGalleryIndex} onClose={() => setGalleryIndex(null)} />
+      {gallery && data.gallery[gallery.index] ? (
+        <PhotoGallery
+          key={`${processId}:${gallery.openedPhotoId}`}
+          photos={data.gallery}
+          index={gallery.index}
+          context={context}
+          onIndex={(index) => setGallery((current) => current && { ...current, index })}
+          onClose={() => setGallery(null)}
+        />
       ) : null}
     </section>
   );

@@ -73,6 +73,7 @@ export function adaptExitDocument(response: unknown): ExitDocumentPayload | null
       vehicleModel: text(process, "vehicleModel"),
       vehicleColor: text(process, "vehicleColor"),
       vehicleYear: text(process, "vehicleYear"),
+      authorityCaseNumber: text(process, "authorityCaseNumber"),
       yardId: typeof process.yardId === "string" && process.yardId ? process.yardId : null,
     },
     party: null,
@@ -162,19 +163,23 @@ export function adaptIssuedDocuments(response: unknown, documentType: VersionedE
   const rows = items.map(readRecord).filter((row) => row?.documentType === documentType);
   const issues = rows.map((row): ExitDocumentIssue | null => {
     if (!row) return null;
-    if (documentType === "TRANSPORT_AUTHORIZATION" && row.payload === null) {
-      // O DTO oculta o retrato no histórico. A rota de impressão recebe documentId.
-      const metadata = readIssueMetadata(row, documentType);
-      return metadata ? { ...metadata, payload: null } : null;
-    }
-    return adaptIssue(row, documentType);
+    const metadata = readIssueMetadata(row, documentType);
+    return metadata ? { ...metadata, payload: null } : null;
   });
   if (issues.some((issue) => issue === null)) return null;
   const sorted = (issues as ExitDocumentIssue[]).sort((a, b) => Date.parse(b.issuedAt) - Date.parse(a.issuedAt));
   return sorted.filter((issue, index) => sorted.findIndex((item) => item.documentId === issue.documentId) === index);
 }
 
-/** Resposta do POST …/issue-and-print (201): o retrato guardado e o registro da impressão. */
+/** Lê o retrato da emissão escolhida. */
+export function adaptIssuedDocumentDetail(
+  response: unknown, documentType: VersionedExitDocumentType, documentId: string,
+): IssuedExitDocument["issue"] | null {
+  const row = readRecord(readRecord(response)?.data);
+  return row?.documentType === documentType && row.documentId === documentId ? adaptIssue(row, documentType) : null;
+}
+
+/** O POST devolve o retrato guardado e o registro da impressão. */
 export function adaptIssuedPrint(response: unknown, documentType: VersionedExitDocumentType): IssuedExitDocument | null {
   const data = readRecord(readRecord(response)?.data);
   const row = readRecord(data?.document);
@@ -186,11 +191,17 @@ export function adaptIssuedPrint(response: unknown, documentType: VersionedExitD
 const SERVER_ERROR_MESSAGES: Record<string, string> = {
   entry_not_confirmed: "A entrada do veículo ainda não foi confirmada; o documento não pode ser emitido.",
   process_not_found: "O processo não foi encontrado.",
+  authorization_context_busy: "O sistema está ocupado. Tente de novo em instantes.",
   transporter_not_authorized:
     "Falta um transportador autorizado neste processo. No cadastro, a pessoa precisa estar no processo como Transportador, ativa, marcada como transportador autorizado e com autorização de transporte dentro da validade.",
   transport_authorization_ambiguous: "Há mais de uma autorização vigente para este transportador. Deixe só uma no cadastro e tente de novo.",
   transporter_choice_required: "Há mais de um transportador autorizado ativo. É preciso selecionar um transportador para emitir.",
 };
+
+/** Emissão NOVA: com o veículo liberado, só a autorização de transporte (os termos são de antes da saída). O já emitido se reimprime sempre. */
+export function exitDocumentOffered(type: ExitDocumentType, processStatus: string): boolean {
+  return processStatus !== "RELEASED" || type === "TRANSPORT_AUTHORIZATION";
+}
 
 /** Mensagem PT-BR para a falha de leitura ou de registro (nunca o corpo cru do servidor). */
 export function exitDocumentErrorMessage(reason: string | null, status: number): string {
@@ -199,4 +210,28 @@ export function exitDocumentErrorMessage(reason: string | null, status: number):
   if (status === 403) return "O seu perfil não pode emitir este documento.";
   if (status === 0) return "Sem conexão com o servidor. Tente de novo.";
   return "Não foi possível registrar a impressão. Tente de novo.";
+}
+
+export type TermHistoryItem = {
+  readonly documentId: string;
+  readonly documentType: VersionedExitDocumentType;
+  readonly version: number | null;
+  readonly issuedAt: string;
+};
+
+/** GET …/documents → os termos de saída já emitidos, um por documento (na última versão), do mais recente ao mais antigo. */
+export function adaptTermHistory(response: unknown): readonly TermHistoryItem[] | null {
+  const items = readRecord(response)?.items;
+  if (!Array.isArray(items)) return null;
+  const byDocument = new Map<string, TermHistoryItem>();
+  for (const row of items.map(readRecord)) {
+    const documentType = EXIT_DOCUMENT_TYPES.find((type) => type === row?.documentType);
+    if (!row || !documentType) continue;
+    const metadata = readIssueMetadata(row, documentType);
+    if (!metadata) return null;
+    const version = typeof row.version === "number" && Number.isInteger(row.version) && row.version > 0 ? row.version : null;
+    const known = byDocument.get(metadata.documentId);
+    if (!known || (version ?? 0) > (known.version ?? 0)) byDocument.set(metadata.documentId, { ...metadata, version });
+  }
+  return [...byDocument.values()].sort((a, b) => Date.parse(b.issuedAt) - Date.parse(a.issuedAt));
 }
