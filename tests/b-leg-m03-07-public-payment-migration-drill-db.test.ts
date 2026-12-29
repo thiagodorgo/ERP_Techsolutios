@@ -139,7 +139,7 @@ test("T-R2-D03 / T-R1-D02: public domain replay and projection on the migrated d
       ledgerInputs: { resolve: async request => ({ ok: true, value: {
         yardId: request.yardId, serviceDueCents: request.serviceDueCents, platformMarginPercentage: "2.5",
         yardAmountCents: 8_000, managerAmountCents: 2_000, yardRecipientRef: "yard:fixture",
-        managerRecipientRef: "manager:fixture", platformRecipientRef: "platform:fixture", chargeBusinessAt: now,
+        managerRecipientRef: "manager:fixture", platformRecipientRef: "PLATFORM_MARGIN", chargeBusinessAt: now,
         tariff: { id: tariffId, provider: "stripe", currency: "BRL", paymentMethod: "pix",
           cardRegion: "not_applicable", installmentCount: 0, fixedFeeCents: 100, percentageRateMicros: 0,
           calculationRule: "gross_up_minimum_net_v1", effectiveFrom, createdAt: now, createdBy: null },

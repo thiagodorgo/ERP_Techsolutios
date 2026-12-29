@@ -27,7 +27,7 @@ function fixture(tariffSource: { paymentMethod: unknown } = { paymentMethod: "pi
       return { ok: true, value: {
         yardId, serviceDueCents: input.serviceDueCents, platformMarginPercentage: "2.5",
         yardAmountCents: input.serviceDueCents, managerAmountCents: 0,
-        yardRecipientRef: "yard:server", managerRecipientRef: "manager:server", platformRecipientRef: "platform:server",
+        yardRecipientRef: "yard:server", managerRecipientRef: "manager:server", platformRecipientRef: "PLATFORM_MARGIN",
         tariff: {
           id: randomUUID(), provider: "stripe", currency: "BRL",
           paymentMethod: tariffSource.paymentMethod as ProviderTariff["paymentMethod"],
