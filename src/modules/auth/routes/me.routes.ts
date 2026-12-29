@@ -130,6 +130,19 @@ export function createMeRouter(
     }),
   );
 
+  router.get(
+    "/me/vehicle-margins",
+    handleAsyncRoute(async (request, response) => {
+      const tenantId = request.tenantContext?.tenantId;
+      if (!tenantId || tenantId === "anonymous") {
+        response.status(401).json({ error: { code: "UNAUTHORIZED", message: "Tenant context required." } });
+        return;
+      }
+      const report = await readVehicleMarginReport(tenantId);
+      response.status(200).json({ data: report });
+    }),
+  );
+
   return router;
 }
 
@@ -183,4 +196,15 @@ async function readPersonalDataStatus(tenantId: string, userId: string) {
     import("../../../database/prisma.js"), import("../../../database/rls.js"), import("../../account/personal-data.store.js"),
   ]);
   return withTenantRls(prisma, tenantId, tx => personalDataStatusInTransaction(tx, { tenantId, userId }, new Date(), false));
+}
+
+async function readVehicleMarginReport(tenantId: string) {
+  const { env } = await import("../../../config/env.js");
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
+    throw new CoreSaasError(503, "persistence_unavailable", "Vehicle margin report requires database persistence.", "Vehicle margin report requires database persistence.");
+  }
+  const [{ prisma }, { createVehicleMarginReportRepository }] = await Promise.all([
+    import("../../../database/prisma.js"), import("../../impound-payments/vehicle-margin-report.prisma.js"),
+  ]);
+  return createVehicleMarginReportRepository(prisma).read(tenantId);
 }
