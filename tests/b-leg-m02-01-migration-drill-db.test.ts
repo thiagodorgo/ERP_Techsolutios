@@ -65,6 +65,8 @@ if (!process.env.DATABASE_URL) {
           count(DISTINCT t.id)::int AS templates,
           count(r.id)::int AS rules
         FROM checklist_templates t
+        -- Só a organização do seed: outras suítes provisionam modelos nas organizações delas.
+        JOIN tenants o ON o.id=t.tenant_id AND o.slug='demo'
         JOIN checklist_applicability_rules r
           ON r.tenant_id=t.tenant_id AND r.template_id=t.id
         WHERE t.status='published'
