@@ -143,8 +143,8 @@ test("[R1.1] computeEfficiency: baseline (primeiro) sem eficiencia, derivada nos
   const second = makeLog({ id: "b", vehicleId: VEHICLE_V, fueledAt: new Date("2026-07-05T00:00:00Z"), odometer: 1400, liters: 40 });
   const history = [first, second];
 
-  assert.deepEqual(computeEfficiency(first, history), { kmPerLiter: null, distanceKm: null });
-  assert.deepEqual(computeEfficiency(second, history), { kmPerLiter: 10, distanceKm: 400 });
+  assert.deepEqual(computeEfficiency(first, history), { kmPerLiter: null, distanceKm: null, elapsedHours: null });
+  assert.deepEqual(computeEfficiency(second, history), { kmPerLiter: 10, distanceKm: 400, elapsedHours: 96 });
 });
 
 test("[R1.1] computeEfficiency: eficiencia isolada por viatura", () => {
@@ -153,8 +153,8 @@ test("[R1.1] computeEfficiency: eficiencia isolada por viatura", () => {
   const w1 = makeLog({ id: "w1", vehicleId: VEHICLE_W, fueledAt: new Date("2026-07-01T00:00:00Z"), odometer: 9000, liters: 20 });
 
   // Only same-vehicle history anchors the distance; w1 must not affect v2.
-  assert.deepEqual(computeEfficiency(v2, [v1, v2]), { kmPerLiter: 15, distanceKm: 150 });
-  assert.deepEqual(computeEfficiency(w1, [w1]), { kmPerLiter: null, distanceKm: null });
+  assert.deepEqual(computeEfficiency(v2, [v1, v2]), { kmPerLiter: 15, distanceKm: 150, elapsedHours: 24 });
+  assert.deepEqual(computeEfficiency(w1, [w1]), { kmPerLiter: null, distanceKm: null, elapsedHours: null });
 });
 
 test("[R1.1] computeEfficiency: predecessor inativo (fora do conjunto filtrado) ainda ancora a distancia", () => {
@@ -162,7 +162,7 @@ test("[R1.1] computeEfficiency: predecessor inativo (fora do conjunto filtrado) 
   const target = makeLog({ id: "t", vehicleId: VEHICLE_V, fueledAt: new Date("2026-07-03T00:00:00Z"), odometer: 800, liters: 10 });
 
   // Full history (active + inactive) yields the true previous odometer.
-  assert.deepEqual(computeEfficiency(target, [previous, target]), { kmPerLiter: 30, distanceKm: 300 });
+  assert.deepEqual(computeEfficiency(target, [previous, target]), { kmPerLiter: 30, distanceKm: 300, elapsedHours: 48 });
 });
 
 test("[RN-ABA-04] computeEfficiency: Delta<=0 devolve '—' (null), nunca KM/L negativo/fabricado", () => {
@@ -172,8 +172,8 @@ test("[RN-ABA-04] computeEfficiency: Delta<=0 devolve '—' (null), nunca KM/L n
   // Odometro IGUAL (Delta = 0): tambem sem consumo derivavel.
   const flat = makeLog({ id: "c", vehicleId: VEHICLE_V, fueledAt: new Date("2026-07-10T00:00:00Z"), odometer: 1400, liters: 40 });
 
-  assert.deepEqual(computeEfficiency(regressed, [first, regressed]), { kmPerLiter: null, distanceKm: null });
-  assert.deepEqual(computeEfficiency(flat, [first, flat]), { kmPerLiter: null, distanceKm: null });
+  assert.deepEqual(computeEfficiency(regressed, [first, regressed]), { kmPerLiter: null, distanceKm: null, elapsedHours: 96 });
+  assert.deepEqual(computeEfficiency(flat, [first, flat]), { kmPerLiter: null, distanceKm: null, elapsedHours: 216 });
 });
 
 test("[validacao] parseStationType normaliza caixa, default external e rejeita invalido", () => {

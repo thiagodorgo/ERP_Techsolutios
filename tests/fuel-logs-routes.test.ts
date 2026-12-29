@@ -165,7 +165,7 @@ test("PATCH /fuel-logs/:id { is_active:false } desativa e o filtro ?is_active=fa
   });
 });
 
-test("[R1.1] km/L e distancia sao derivados entre abastecimentos consecutivos (null no primeiro)", async () => {
+test("[R1.1] km/L, distância e horas entre abastecimentos consecutivos (null no primeiro)", async () => {
   await withFuelLogApi(async ({ baseUrl, seed }) => {
     const vehicleId = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "FFF6F66");
 
@@ -177,15 +177,17 @@ test("[R1.1] km/L e distancia sao derivados entre abastecimentos consecutivos (n
     const second = await requestJson(baseUrl, "/api/v1/fuel-logs", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { vehicle_id: vehicleId, operator_id: seed.managerA.id, fueled_at: "2026-07-05T08:00:00.000Z", liters: 40, total_value: 200, odometer: 1400 },
+      body: { vehicle_id: vehicleId, operator_id: seed.managerA.id, fueled_at: "2026-07-05T08:30:00.000Z", liters: 40, total_value: 200, odometer: 1400 },
     });
 
     // Baseline log carries no efficiency.
     assert.equal(first.body.data.kmPerLiter, null);
     assert.equal(first.body.data.distanceKm, null);
+    assert.equal(first.body.data.elapsedHours, null);
     // distance = 1400 - 1000 = 400; km/L = 400 / 40 = 10.
     assert.equal(second.body.data.distanceKm, 400);
     assert.equal(second.body.data.kmPerLiter, 10);
+    assert.equal(second.body.data.elapsedHours, 96.5);
 
     const firstDetail = await requestJson(baseUrl, `/api/v1/fuel-logs/${first.body.data.id}`, {
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
@@ -195,8 +197,16 @@ test("[R1.1] km/L e distancia sao derivados entre abastecimentos consecutivos (n
     });
 
     assert.equal(firstDetail.body.data.kmPerLiter, null);
+    assert.equal(firstDetail.body.data.elapsedHours, null);
     assert.equal(secondDetail.body.data.kmPerLiter, 10);
     assert.equal(secondDetail.body.data.distanceKm, 400);
+    assert.equal(secondDetail.body.data.elapsedHours, 96.5);
+
+    const list = await requestJson(baseUrl, `/api/v1/fuel-logs?vehicle_id=${vehicleId}&limit=1`, {
+      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+    });
+    assert.equal(list.body.items[0].id, second.body.data.id);
+    assert.equal(list.body.items[0].elapsedHours, 96.5);
   });
 });
 
