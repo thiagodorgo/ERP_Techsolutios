@@ -1,0 +1,13 @@
+{
+  "code": "v1.MTIzNDU2NzgtMTIzNC00MTIzLTgxMjMtMTIzNDU2Nzg5MDEy.CyJrcNCKyUz0qyJfEskwz5c0Bg_Ovx7If5TO4YuGsO8",
+  "label": "https://erp.example/patios/processos/qr/v1.MTIzNDU2NzgtMTIzNC00MTIzLTgxMjMtMTIzNDU2Nzg5MDEy.CyJrcNCKyUz0qyJfEskwz5c0Bg_Ovx7If5TO4YuGsO8",
+  "response": {
+    "data": {
+      "attendedVehicle": {
+        "plateMasked": "ABC1D**",
+        "model": "Sedã",
+        "color": "Azul"
+      }
+    }
+  }
+}

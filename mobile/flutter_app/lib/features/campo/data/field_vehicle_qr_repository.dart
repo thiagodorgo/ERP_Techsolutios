@@ -4,10 +4,27 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_notifier.dart';
 import '../../../core/auth/session_http_client.dart';
+import '../../../core/config/app_config.dart';
 import '../../../core/network/api_contracts.dart';
 import '../../../core/network/api_error.dart';
 import '../../../core/network/http_client.dart';
 import '../domain/field_vehicle_qr.dart';
+
+final _labelCode = RegExp(r'^v1\.[A-Za-z0-9_-]{48}\.[A-Za-z0-9_-]{43}$');
+final _printedLabel = RegExp(
+  r'^(https?://[^/?#@\\]+)/patios/processos/qr/([^/?#]+)$',
+);
+
+String? _httpOrigin(String value) {
+  final uri = Uri.tryParse(value);
+  if (uri == null ||
+      (uri.scheme != 'https' && uri.scheme != 'http') ||
+      uri.host.isEmpty ||
+      uri.userInfo.isNotEmpty) {
+    return null;
+  }
+  return uri.origin;
+}
 
 final fieldVehicleQrControllerProvider =
     Provider.autoDispose<FieldVehicleQrController>((ref) {
@@ -31,18 +48,40 @@ final fieldVehicleQrControllerProvider =
     });
 
 final class FieldVehicleQrRepository {
-  const FieldVehicleQrRepository(this._client);
+  const FieldVehicleQrRepository(
+    this._client, {
+    String webOrigin = kErpWebOrigin,
+  }) : _webOrigin = webOrigin;
 
   final Dio _client;
+  final String _webOrigin;
+
+  String? _codeFromScan(String decodedCode) {
+    if (_labelCode.hasMatch(decodedCode)) return decodedCode;
+
+    final label = _printedLabel.firstMatch(decodedCode);
+    if (label == null) return null;
+    final origin = _httpOrigin(label[1]!);
+    final expected = _httpOrigin(
+      _webOrigin.isEmpty ? _client.options.baseUrl : _webOrigin,
+    );
+    final code = label[2]!;
+    return origin != null && origin == expected && _labelCode.hasMatch(code)
+        ? code
+        : null;
+  }
 
   Future<FieldVehicleQrResult> resolve(
     String decodedCode, {
     CancelToken? cancelToken,
   }) async {
+    final code = _codeFromScan(decodedCode);
+    if (code == null) return const FieldVehicleNotFound();
+
     try {
       final response = await _client.post<Object?>(
         WorkOrderApiEndpoints.fieldVehicleResolveQr,
-        data: {'code': decodedCode},
+        data: {'code': code},
         cancelToken: cancelToken,
         options: Options(
           followRedirects: false,
