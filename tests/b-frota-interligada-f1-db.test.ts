@@ -463,7 +463,9 @@ if (!databaseUrl) {
     ]);
     await concederOrganizacao(admin, tenantId, author.userId);
     await concederOrganizacao(admin, tenantId, driver.userId);
-    const identifiedReader = await seedActor("Leitor com dados pessoais", [...FINANCEIRO, "parties:read_personal"]);
+    const identifiedReader = await seedActor("Leitor com dados pessoais", [
+      ...FINANCEIRO, "parties:read_personal", "reports:read", "reports:money:read", "reports:export",
+    ]);
     await concederOrganizacao(admin, tenantId, identifiedReader.userId);
     await concederOrganizacao(admin, tenantId, reader.userId);
     const notice = await admin.notification.create({
