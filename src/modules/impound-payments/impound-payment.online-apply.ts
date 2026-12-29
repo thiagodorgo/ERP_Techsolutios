@@ -119,6 +119,7 @@ export type OnlinePaymentTrail = Readonly<{
   action: "impound_payment.applied" | "impound_payment.held";
   intentId: string;
   actorUserId?: string | undefined;
+  portalConfirmation?: { publicPrincipalId: string; providerChargeId: string; providerPaidAt: string };
   appliedCents: number;
   heldCents: number;
   reason?: HeldReason | undefined;
@@ -456,7 +457,7 @@ async function applyUnderLocks(
     ledger: settlementLedger, grossCents, dueCents, occurredAt: realAt, resolved: resolution,
     status: retryBarrier ? "pending" : intent.status, cancelReason: intent.cancelReason,
     previousFact, otherBalances, hasOtherCharge: read.receipts.some(receipt => receipt.id !== receiptId),
-    yardAccountAvailable: hasAccount, settlementAllowed: !!method && !!intent.createdBy && !!state && !forceHold,
+    yardAccountAvailable: hasAccount, settlementAllowed: !!method && !!(intent.createdBy || intent.publicPrincipalId) && !!state && !forceHold,
     retryPending: true,
   });
   if (!decision.fact || decision.kind === "provider_adjustment" && !plan.reversal) return { outcome: "pending_reconciliation", receiptId };
@@ -515,7 +516,7 @@ async function applyUnderLocks(
   const ingressReceipt = await unit.onlineMoney.lockReceipt(scope);
   const originAccountId = ingressReceipt?.accountId ?? null;
   let act: { receipt: ManualSettlementReceiptV2; actNumber: number } | undefined;
-  if (requestedAct && method && intent.createdBy && account && originAccountId === account.id && ledger) {
+  if (requestedAct && method && account && originAccountId === account.id && ledger) {
     try {
       act = await issueOnlineAct(unit, scope, intent, process, account, method, registeredAt, realAt, dueCents, dates);
     } catch (error) {
@@ -546,7 +547,9 @@ async function applyUnderLocks(
   await unit.onlinePayments.saveIntent(next, fixedProviderId);
   await unit.onlinePayments.appendTrail({
     action: act ? "impound_payment.applied" : "impound_payment.held", intentId: intent.id,
-    actorUserId: intent.createdBy, appliedCents: receipt.appliedCents, heldCents: receipt.heldCents, reason: receipt.heldReason,
+    actorUserId: intent.createdBy,
+    ...portalTrail(intent, receipt),
+    appliedCents: receipt.appliedCents, heldCents: receipt.heldCents, reason: receipt.heldReason,
   });
   if (pendingCode) return { outcome: "pending_reconciliation", receiptId };
   if (!act || !ledger) return { outcome: "applied", kind: "held", receiptId };
@@ -562,7 +565,9 @@ async function issueOnlineAct(
   method: NonNullable<ReturnType<typeof methodForOnline>>, registeredAt: Date, realAt: Date, dueCents: number,
   dates: Map<string, OnlinePostingResolution>,
 ) {
-  if (!intent.createdBy) throw new OnlineActRefused();
+  const author = intent.publicPrincipalId ? { publicPrincipalId: intent.publicPrincipalId }
+    : intent.createdBy ? { actorUserId: intent.createdBy } : undefined;
+  if (!author) throw new OnlineActRefused();
   const { receiptId } = scope;
   const allocations = allocateOnlineIngress(await unit.onlineMoney.listAvailable(scope), dueCents);
   if (!allocations.length || allocations.reduce((sum, row) => sum + row.serviceCents, 0) !== dueCents) throw new OnlineActRefused();
@@ -577,7 +582,7 @@ async function issueOnlineAct(
   const result = await recordOnlineSettlementInUnit(unit, {
     ...scope, ...reservation, ...prepared, selection: prepared.selection, process, registeredAt,
     account, competencia: actDate.competencia, occurredAt: realAt, postingDate: actDate.postingDate,
-    actorUserId: intent.createdBy, paymentMethod: method, allocations, origin: "online",
+    ...author, paymentMethod: method, allocations, origin: "online",
     amount: toMoneyString(dueCents / 100), amountCents: dueCents,
     titleDescription: "Débitos de custódia — quitação on-line",
   });
@@ -717,7 +722,7 @@ async function applyAdjustmentInUnit(
       const ledgerLines = await unit.charges.listCharges({ tenantId, processId: intent.processId });
       const state = accrual && computeReleaseChargeState(accrual, ledgerLines, settlementStateAsOf(accrual, realAt));
       const dueCents = state ? computeSettleable(state, ledgerLines).totalDueCents : 0;
-      if (dueCents > 0 && dueCents <= receipt.heldCents && dueCents <= ledger.serviceDueCents && intent.createdBy) {
+      if (dueCents > 0 && dueCents <= receipt.heldCents && dueCents <= ledger.serviceDueCents && (intent.createdBy || intent.publicPrincipalId)) {
         const account = await unit.onlineMoney.lockAccount(tenantId, originAccountId);
         if (!account) throw new ReversalBlocked("account_unavailable");
         const sources = allocateOnlineIngress(available, dueCents);
@@ -804,6 +809,13 @@ async function postOnlineOutflow(
   await unit.onlineMoney.linkOutflow(posted, links);
 }
 
+function portalTrail(intent: ImpoundPaymentIntent, receipt: OnlinePaymentReceipt) {
+  return intent.publicPrincipalId ? { portalConfirmation: {
+    publicPrincipalId: intent.publicPrincipalId, providerChargeId: receipt.chargeId,
+    providerPaidAt: receipt.providerPaidAt.toISOString(),
+  } } : {};
+}
+
 async function saveAdjustment(
   unit: SettlementUnitContext, read: OnlinePaymentReading, receipt: OnlinePaymentReceipt, registeredAt: Date, unlinked: boolean,
   reapplied?: ManualSettlementReceiptV2, operatorId?: string,
@@ -835,6 +847,7 @@ async function saveAdjustment(
   await unit.onlinePayments.appendTrail({
     action: reapplied ? "impound_payment.applied" : "impound_payment.held", intentId: intent.id,
     actorUserId: authorId,
+    ...portalTrail(intent, receipt),
     appliedCents: receipt.appliedCents, heldCents: receipt.heldCents, reason: receipt.heldReason,
     confirmation: operatorId && reapplied?.postingDate ? {
       occurredAt: reapplied.paidAt, confirmedAt: registeredAt.toISOString(), postingDate: reapplied.postingDate,

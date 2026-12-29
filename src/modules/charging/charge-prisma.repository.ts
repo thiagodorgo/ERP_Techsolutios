@@ -1596,7 +1596,8 @@ type SettlementRecord = {
   readonly posting_date: Date | null;
   readonly tenant_id: string;
   readonly process_id: string;
-  readonly actor_user_id: string;
+  readonly actor_user_id: string | null;
+  readonly public_principal_id: string | null;
   readonly client_action_id: string;
   readonly request_fingerprint: string;
   readonly title_id: string;
@@ -1624,7 +1625,8 @@ function mapStoredSettlement(record: SettlementRecord, lines: readonly StoredMan
     id: record.id,
     tenantId: record.tenant_id,
     processId: record.process_id,
-    actorUserId: record.actor_user_id,
+    actorUserId: record.actor_user_id ?? undefined,
+    ...(record.public_principal_id ? { publicPrincipalId: record.public_principal_id } : {}),
     clientActionId: record.client_action_id,
     requestFingerprint: record.request_fingerprint,
     titleId: record.title_id,
@@ -1666,7 +1668,8 @@ export class PrismaManualSettlementStore implements ManualSettlementStore {
           id: input.id,
           tenant_id: input.tenantId,
           process_id: input.processId,
-          actor_user_id: input.actorUserId,
+          actor_user_id: input.actorUserId ?? null,
+          public_principal_id: input.publicPrincipalId ?? null,
           client_action_id: input.clientActionId,
           request_fingerprint: input.requestFingerprint,
           title_id: input.titleId,
@@ -1686,7 +1689,7 @@ export class PrismaManualSettlementStore implements ManualSettlementStore {
               create: input.allocations.map((item) => ({ money_event_id: item.moneyEventId, service_cents: item.serviceCents })),
             } } : {}),
           } : {}),
-          created_by: input.createdBy,
+          created_by: input.createdBy ?? null,
           // F2b — o instante do ato é o MESMO copiado para `issuedAt` do recibo v2.
           ...(input.createdAt ? { created_at: input.createdAt } : {}),
           // tenant_id/settlement_id da linha vêm da relação composta (não são setáveis no create aninhado).

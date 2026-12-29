@@ -32,7 +32,7 @@ const paidAt = new Date("2027-02-13T15:00:00Z");
 const now = new Date("2027-02-14T15:00:00Z");
 const permissions = [M03_POWER_PERMISSIONS.requeryPayment, M03_SCREEN_PERMISSIONS.onlinePayment];
 
-async function world() {
+async function world(publicPrincipalId?: string) {
   const tenantId = randomUUID();
   const userId = randomUUID();
   const impound = getMemoryImpoundRepositoryForTests();
@@ -63,13 +63,17 @@ async function world() {
     },
     async settleableDue() { return { dueCents: 1000, overAccruedUnreconciled: false, currency: "BRL" }; },
     async findYardAccount() { return undefined; },
+    async findPublicPayer() {
+      return publicPrincipalId ? { id: publicPrincipalId, name: "Pagador", document: "11144477735" } : undefined;
+    },
   });
   const connection = { scope: "organization", connectionId: randomUUID() } as const;
   const resourceId = "pi_patio";
   const intent = await intents.withProcessLock(tenantId, process.id, async scope => {
     const created = await scope.insertIntent({
       tenantId, processId: process.id, amountCents: 1100, currency: "BRL", methods: ["pix"], payerName: "Pagador",
-      payerDocument: "00000000000", provider: "stripe", account: connection, actorId: userId,
+      payerDocument: "00000000000", provider: "stripe", account: connection,
+      ...(publicPrincipalId ? { publicPrincipalId, clientActionId: "pay" } : { actorId: userId }),
       occurredAt: paidAt, expiresAt: now,
     });
     await scope.insertRef({ intentId: created.id, tenantId, provider: "stripe", account: connection, watch: "open", externalChargeId: resourceId });
@@ -184,4 +188,48 @@ test("T-09 / T-2 · POST usa a baixa real e o worker reaplica o mesmo evt_ sem n
     server.close();
     await once(server, "close");
   }
+});
+
+test("CA-X1 / CA-4: authenticated public process reuses the provider applicator and authors the settlement", async () => {
+  const publicPrincipalId = randomUUID();
+  const w = await world(publicPrincipalId);
+  const ref = "patio:" + w.intent.id;
+  const event = {
+    eventId: "evt_public_capture", kind: "payment_intent.succeeded", occurredAt: paidAt.toISOString(),
+    externalReference: ref, chargeId: w.resourceId, providerIntentId: w.resourceId, providerChargeId: "ch_public",
+  };
+  const charge = {
+    status: "paid" as const, paidCents: 1100, paidAt: event.occurredAt,
+    raw: { id: event.chargeId, externalReference: ref, providerIntentId: w.resourceId,
+      providerChargeId: "ch_public", method: "pix", ledgerReference: "pcl_" + w.intent.id, adjustmentPending: false },
+  };
+  const port = {
+    async listPatioEvents() { return { events: [event] }; },
+    async observePatioPayment(): Promise<PatioPaymentObservation> { return { status: "confirmed", event, charge }; },
+    async getCharge() { return charge; },
+  };
+  const statements = new InMemoryStatementRepository(() => now);
+  const statementService = new StatementService(statements, { resolve: async () => ({ kind: "skip", reason: "no_subscription" }) },
+    { record: async () => {} });
+  const events = new InMemoryWebhookEventRepository();
+  const requery = composePatioRequery({
+    events, refs: new InMemoryStatementRefRepository(),
+    settlement: new StatementSettlementService(statements, statementService),
+    runner: w.runner, resolveReference: w.intents.resolveImpoundPaymentReference.bind(w.intents),
+    findIntent: w.intents.findById.bind(w.intents), now: () => now,
+    resolvePort: async () => port as unknown as PaymentProviderPort,
+  });
+  const service = new ImpoundPaymentService(w.intents, undefined, { isEnabled: async () => true },
+    () => now, undefined, undefined, undefined, w.runner, requery);
+  const session = { tenantId: w.tenantId, processId: w.process.id };
+  assert.deepEqual(await service.requeryPublicPayment(session), { status: "confirmed" });
+  assert.deepEqual(await service.requeryPublicPayment(session), { status: "confirmed" });
+  const [settlement, ...duplicates] = await w.runner.listSettlementsByProcess(w.tenantId, w.process.id);
+  assert.equal(duplicates.length, 0);
+  assert.ok(settlement);
+  const stored = await w.runner.findSettlementById(w.tenantId, settlement.id);
+  assert.equal(stored?.publicPrincipalId, publicPrincipalId);
+  assert.equal(stored?.actorUserId, undefined);
+  assert.equal((await w.intents.findById(w.tenantId, w.intent.id))?.appliedCents, 1000);
+  assert.equal((await events.listByProvider("stripe")).length, 1);
 });

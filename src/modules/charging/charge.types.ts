@@ -711,7 +711,8 @@ export type StoredManualSettlement = {
   readonly allocations?: readonly SettlementOnlineAllocation[];
   readonly tenantId: string;
   readonly processId: string;
-  readonly actorUserId: string;
+  readonly actorUserId?: string;
+  readonly publicPrincipalId?: string;
   readonly clientActionId: string;
   readonly requestFingerprint: string;
   readonly titleId: string;
@@ -739,7 +740,6 @@ export type InsertManualSettlementInput = {
   readonly id: string;
   readonly tenantId: string;
   readonly processId: string;
-  readonly actorUserId: string;
   readonly clientActionId: string;
   readonly requestFingerprint: string;
   readonly titleId: string;
@@ -750,10 +750,18 @@ export type InsertManualSettlementInput = {
   readonly paidAt: Date;
   readonly receipt: ManualSettlementReceipt;
   readonly lines: readonly StoredManualSettlementLine[];
-  readonly createdBy: string;
   /** F2b — instante do ato, o MESMO copiado para `issuedAt` do recibo v2 (default: agora). */
   readonly createdAt?: Date;
-} & ({ readonly origin?: "counter" } | (OnlineSettlementOrigin & { readonly allocations?: readonly SettlementOnlineAllocation[] }));
+} & (
+  | ({ readonly actorUserId: string; readonly createdBy: string; readonly publicPrincipalId?: never }
+    & ({ readonly origin?: "counter" } | (OnlineSettlementOrigin & { readonly allocations?: readonly SettlementOnlineAllocation[] })))
+  | (OnlineSettlementOrigin & {
+      readonly publicPrincipalId: string;
+      readonly actorUserId?: never;
+      readonly createdBy?: never;
+      readonly allocations?: readonly SettlementOnlineAllocation[];
+    })
+);
 
 /**
  * Marcador de violação de unicidade do ato (ação/entrada/linha). Lançado DENTRO da tx — no Prisma o P2002
@@ -868,13 +876,13 @@ export type SettlementUnitContext = {
    * B-LEG-M03-08a — lança, NESTA unidade, os dias devidos sem cobrança, com o motor da varredura (mesma tarifa, mesmo
    * teto, mesma cobertura). Se o ato recusar depois, os dias lançados somem com ele.
    */
-  postDueDailies(tenantId: string, processId: string, now: Date, actorId: string): Promise<AccrueProcessResult>;
+  postDueDailies(tenantId: string, processId: string, now: Date, actorId?: string): Promise<AccrueProcessResult>;
   /** B-FECHA-BALCAO-QUITACAO-TELA (C1c) — há caixa aberto deste pátio nesta conta? `null` = não dá para dizer (memória). */
   hasOpenCashSession(tenantId: string, yardId: string, accountId: string): Promise<boolean | null>;
   /** B-LEG-M03-08a — o requisito de quitação da liberação em andamento volta a pendente; a autorização não muda. */
   resetDebtsSettledRequirement(tenantId: string, processId: string): Promise<void>;
   /** B-LEI-RETIRADA-QUITADO — quem quitou tudo sai do lote de leilão na MESMA transação (desfaz junto se o ato falhar). */
-  withdrawFromAuctionAfterFullSettlement(input: { tenantId: string; processId: string; actorId: string; occurredAt: Date }): Promise<{ withdrawn: boolean; lotIds: readonly string[] }>;
+  withdrawFromAuctionAfterFullSettlement(input: { tenantId: string; processId: string; actorId?: string; occurredAt: Date }): Promise<{ withdrawn: boolean; lotIds: readonly string[] }>;
 };
 
 /** Porta da unidade atômica (Prisma: withTenantRls; memória: dublê honesto com journal/undo). */

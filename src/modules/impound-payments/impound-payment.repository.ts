@@ -13,6 +13,7 @@ import {
   type NewIntentInput,
   type PatioOutboxLine,
   type ProcessReleaseState,
+  type PublicPaymentPayer,
   type ResolvedImpoundPayment,
   type SettleableDue,
 } from "./impound-payment.types.js";
@@ -28,6 +29,8 @@ import type { PatioChargeOutboxStatus } from "./patio-charge.repository.js";
 export type YardPaymentAccount = Pick<FinancialAccount, "currency" | "isActive" | "status">;
 
 export interface IntentWriteScope {
+  findPublicPayer?(): Promise<PublicPaymentPayer | undefined>;
+  findPublicByAction?(principalId: string, clientActionId: string): Promise<ImpoundPaymentIntent | undefined>;
   findYardAccount(): Promise<YardPaymentAccount | undefined>;
   loadReleaseState(): Promise<ProcessReleaseState | undefined>;
   settleableDue(): Promise<SettleableDue | undefined>;
@@ -79,6 +82,7 @@ export interface ImpoundPaymentRepository {
 
 // As leituras de OUTROS donos (processo e liberação: impound/release; devido: charging) que a memória usa.
 export type MemoryImpoundPaymentSources = {
+  readonly findPublicPayer?: (tenantId: string, processId: string) => Promise<PublicPaymentPayer | undefined>;
   readonly findYardAccount: (tenantId: string, yardId: string) => Promise<YardPaymentAccount | undefined>;
   readonly processState: (tenantId: string, processId: string) => Promise<ProcessReleaseState | undefined>;
   readonly settleableDue: (tenantId: string, processId: string) => Promise<SettleableDue | undefined>;
@@ -278,6 +282,10 @@ export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepositor
   private scopeFor(tenantId: string, processId: string, yardId: string | undefined): IntentWriteScope {
     return {
       findYardAccount: async () => yardId ? this.sources.findYardAccount(tenantId, yardId) : undefined,
+      findPublicPayer: async () => this.sources.findPublicPayer?.(tenantId, processId),
+      findPublicByAction: async (principalId, clientActionId) => [...this.intents.values()].find(intent =>
+        intent.tenantId === tenantId && intent.processId === processId &&
+        intent.publicPrincipalId === principalId && intent.clientActionId === clientActionId),
       loadReleaseState: () => this.sources.processState(tenantId, processId),
       settleableDue: () => this.sources.settleableDue(tenantId, processId),
       listByProcess: () => this.listByProcess(tenantId, processId),
@@ -301,7 +309,7 @@ export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepositor
           }
         }
         const intent: ImpoundPaymentIntent = {
-          id: randomUUID(),
+          id: input.id ?? randomUUID(),
           tenantId: input.tenantId,
           processId: input.processId,
           status: "pending",
@@ -319,6 +327,7 @@ export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepositor
           expiresAt: input.expiresAt,
           settledChargeIds: [],
           createdBy: input.actorId,
+          ...(input.publicPrincipalId ? { publicPrincipalId: input.publicPrincipalId } : {}),
           updatedBy: input.actorId,
           clientActionId: input.clientActionId,
           createdAt: input.occurredAt,
