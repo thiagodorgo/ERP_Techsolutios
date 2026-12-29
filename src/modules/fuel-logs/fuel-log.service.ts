@@ -31,12 +31,13 @@ import type {
   FuelLogFilters,
   FuelLogSummary,
   FuelLogWithEfficiency,
+  FuelPaymentMode,
   ListFuelLogsInput,
   ListFuelLogsWithEfficiencyResult,
   StationType,
   UpdateFuelLogInput,
 } from "./fuel-log.types.js";
-import { DEFAULT_FUEL_TYPE, DEFAULT_STATION_TYPE, FuelLogActionTakenError, FuelLogError } from "./fuel-log.types.js";
+import { DEFAULT_FUEL_TYPE, DEFAULT_STATION_TYPE, FUEL_PAYMENT_MODES, FuelLogActionTakenError, FuelLogError } from "./fuel-log.types.js";
 import {
   buildFuelLogFingerprint,
   parseFuelType,
@@ -68,9 +69,15 @@ type ResolvedSupplier = { readonly id: string; readonly name: string };
 type RawRecord = Record<string, unknown>;
 
 function readFuelLogFilters(actor: FuelLogActorContext, query: RawRecord): FuelLogFilters {
+  const paymentMode = query.payment_mode ?? query.paymentMode;
+  if (paymentMode !== undefined && !FUEL_PAYMENT_MODES.includes(paymentMode as FuelPaymentMode)) {
+    throw new FuelLogError(400, "FUEL_LOG_INVALID", "invalid_payment_mode", "Forma de pagamento inválida.");
+  }
   return {
     tenantId: actor.tenantId,
     vehicleId: parseOptionalUuid(query.vehicle_id ?? query.vehicleId, "vehicleId"),
+    station: parseOptionalStation(query.station),
+    paymentMode: paymentMode as FuelPaymentMode | undefined,
     from: parseOptionalDate(query.from, "from"),
     to: parseOptionalDate(query.to, "to"),
     isActive: readOptionalBoolean(query.is_active ?? query.isActive),
@@ -465,7 +472,8 @@ export class FuelLogService {
     // Ω4C PR-08b (RN-BAIXA-07) — com uma baixa ATIVA, os campos que a determinam (liters/stock_item_id/station_type)
     // ficam TRAVADOS (409 stock_baixa_locked). Desativar o abastecimento (is_active=false) DESTRAVA revertendo a
     // baixa (estorno compensatório). Editar só notes/odometer/etc. permanece livre.
-    const deactivating = existing.isActive && (body.is_active === false || body.isActive === false);
+    const isActive = readOptionalBoolean(body.is_active ?? body.isActive);
+    const deactivating = existing.isActive && isActive === false;
     const editsStockField = bodyHasField(body, "liters", "stock_item_id", "stockItemId", "station_type", "stationType");
     const activeExit = await this.hasActiveStockExit(actor, existing.id);
     if (activeExit && editsStockField && !deactivating) {
@@ -521,7 +529,7 @@ export class FuelLogService {
       paymentDueDate: effectiveMode === "paid_now" && (due !== undefined || paymentMode !== undefined || changedFueledAt !== undefined)
         ? deriveBusinessDate(changedFueledAt ?? existing.fueledAt) : due as string | undefined,
       notes: parseOptionalNotes(body.notes),
-      isActive: readOptionalBoolean(body.is_active ?? body.isActive),
+      isActive,
       updatedBy: actor.userId,
     };
     const unitOfWork = this.references.unit ?? this.unitWithoutTransaction;
@@ -555,6 +563,9 @@ export class FuelLogService {
       // Trava a linha antes de decidir, sem gravar antes da conferência financeira.
       const locked = await unit.fuelLogs.findByIdForUpdate(actor.tenantId, existing.id);
       if (!locked) return undefined;
+      if (locked.paymentMode === "expense_report" && input.totalValue !== undefined && input.totalValue !== locked.totalValue) {
+        throw new FuelLogError(409, "FUEL_LOG_CONFLICT", "fuel_payment_mode_reserved", "Corrija o valor no relatório de despesas.");
+      }
       if (unit.finance && financialChange) {
         const activeTitle = await unit.finance.titles.findActiveBySource(actor.tenantId, "fuel_log", existing.id, "payable");
         if (activeTitle) assertTitleAccess(activeTitle, locked);
@@ -574,7 +585,16 @@ export class FuelLogService {
       if (saved && locked.isActive && !saved.isActive) await unit.reverseExit(existing.id);
       if (saved && unit.finance && financialChange) {
         const supplier = saved.supplierId ? await unit.finance.suppliers.findById(actor.tenantId, saved.supplierId) : undefined;
-        await reconcileFleetCostInUnit(unit.finance, actor, toFuelCost(saved, supplier?.name), (title) => assertTitleAccess(title, locked));
+        const cost = toFuelCost(saved, supplier?.name);
+        // Uma conta antiga pode ter condições financeiras definidas antes da integração.
+        // Campos reapresentados com o mesmo valor no abastecimento não mudam essas condições.
+        const preserveExisting = cost.legacy ? {
+          amount: saved.totalValue === locked.totalValue,
+          dueDate: saved.paymentDueDate === locked.paymentDueDate,
+          issueDate: saved.fueledAt.getTime() === locked.fueledAt.getTime(),
+          party: saved.supplierId === locked.supplierId,
+        } : undefined;
+        await reconcileFleetCostInUnit(unit.finance, actor, { ...cost, preserveExisting }, (title) => assertTitleAccess(title, locked));
       }
       return saved;
     });

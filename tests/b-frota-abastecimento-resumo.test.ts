@@ -111,6 +111,13 @@ test("[FI-10] resumo soma os 120 abastecimentos fora da página e das páginas v
     for (const filter of ["from=2026-08-01T03:00:00Z", "is_active=false"]) {
       assert.equal((await readSummary(await get(`/summary?${filter}`))).totalValueCents, legacy.totalValueCents, filter);
     }
+    for (const filter of ["station=Posto%20Rota", "payment_mode=on_account"]) {
+      const filteredResponse = await get(`?${filter}`);
+      assert.equal(filteredResponse.status, 200);
+      assert.equal((await filteredResponse.json()).pagination.total, 40);
+      assert.equal((await readSummary(await get(`/summary?${filter}`))).totalValueCents, onAccount.totalValueCents);
+    }
+    assert.equal((await get("/summary?payment_mode=invalid")).status, 400);
     assert.deepEqual(await readSummary(await get("/summary?search=sem-registros")), {
       totalValueCents: 0, liters: 0, averagePricePerLiter: null,
       byMonth: [], byVehicle: [], byStation: [], byPaymentMode: [],

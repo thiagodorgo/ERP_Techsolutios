@@ -15,6 +15,12 @@ export type FleetCost = {
   readonly description: string;
   readonly launchLegacy?: boolean;
   readonly yardId?: string;
+  readonly preserveExisting?: {
+    readonly amount: boolean;
+    readonly dueDate: boolean;
+    readonly party: boolean;
+    readonly issueDate: boolean;
+  };
 };
 
 export type FleetCostActor = { readonly tenantId: string; readonly userId: string };

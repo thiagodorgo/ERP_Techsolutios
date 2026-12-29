@@ -22,7 +22,8 @@ export const STATION_TYPES = ["internal", "external"] as const;
 
 export type StationType = (typeof STATION_TYPES)[number];
 
-export type FuelPaymentMode = "on_account" | "paid_now" | "fleet_card" | "internal" | "expense_report" | "not_informed";
+export const FUEL_PAYMENT_MODES = ["on_account", "paid_now", "fleet_card", "internal", "expense_report", "not_informed"] as const;
+export type FuelPaymentMode = (typeof FUEL_PAYMENT_MODES)[number];
 
 export const DEFAULT_STATION_TYPE: StationType = "external";
 
@@ -101,6 +102,8 @@ export type FuelLogFilters = {
   /** B-FROTA-INTERLIGADA F0a — uso interno (o abastecimento gravado por um pedido); a rota não aceita este filtro. */
   readonly clientActionId?: string;
   readonly vehicleId?: string;
+  readonly station?: string;
+  readonly paymentMode?: FuelPaymentMode;
   readonly from?: Date;
   readonly to?: Date;
   readonly isActive?: boolean;

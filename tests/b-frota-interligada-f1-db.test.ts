@@ -275,6 +275,7 @@ if (!databaseUrl) {
       id: randomUUID(), tenant_id: tenantId, vehicle_id: vehicle.id, operator_id: reader.userId,
       fueled_at: fueledAt, liters: 1, total_value: index === 0 ? "91.23" : "0.29", odometer: 1000 + index,
       payment_mode: "paid_now", payment_due_date: fueledAt,
+      station: index === 0 ? "Posto da amostra" : "Outro posto",
     }));
     await admin.fuelLog.createMany({ data: logs });
     await admin.financialTitle.createMany({
@@ -295,6 +296,14 @@ if (!databaseUrl) {
     assert.equal(fuelSummary.totalValueCents, Number(storedFuel._sum.total_value!.mul(100).toFixed(0)));
     assert.equal(fuelSummary.totalValueCents, 12_574);
     assert.equal(fuelSummary.liters, Number(storedFuel._sum.liters));
+
+    const stationFilter = "station=Posto%20da%20amostra&payment_mode=paid_now";
+    const stationPage = await json(200, call(reader, `/fuel-logs?${stationFilter}`));
+    assert.deepEqual(stationPage.items.map(({ id }: { id: string }) => id), [logs[0]!.id]);
+    const { data: stationSummary } = await json(200, call(reader, `/fuel-logs/summary?${stationFilter}`));
+    assert.equal(stationSummary.totalValueCents, 9_123);
+    const { data: differentMode } = await json(200, call(reader, "/fuel-logs/summary?payment_mode=on_account"));
+    assert.equal(differentMode.totalValueCents, 0);
 
     const storedTitles = await admin.financialTitle.aggregate({
       where: { ...fuelTitles(tenantId), status: "open" }, _sum: { amount: true }, _count: true,

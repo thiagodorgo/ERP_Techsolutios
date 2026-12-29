@@ -33,11 +33,6 @@ export async function reconcileFleetCostInUnit(
   const amount = roundMoney(cost.amount);
   const wanted = cost.active && cost.eligible && amount > 0 && (!cost.legacy || current !== undefined || !!cost.launchLegacy);
   const competencia = deriveCompetencia(cost.incurredAt);
-  const same = (title: FinancialTitle): boolean => wanted && title.amount === amount &&
-    title.dueDate.getTime() === cost.dueDate.getTime() && title.partyId === cost.partyId &&
-    title.partyType === (cost.partyId ? "supplier" : "other") &&
-    (cost.sourceType === "fuel_log" || title.partyName === cost.partyName) &&
-    title.issueDate.getTime() === cost.incurredAt.getTime() && title.competencia === competencia;
   if (!current && !wanted) return { kind: "not_required" };
 
   for (const period of [...new Set([competencia, ...(current ? [current.competencia] : [])])].sort()) {
@@ -47,7 +42,22 @@ export async function reconcileFleetCostInUnit(
     const locked = await ctx.titles.findByIdForUpdate(actor.tenantId, current.id);
     if (!locked || locked.deletedAt) throw new FinancialTitleError(409, "FINANCIAL_TITLE_CONFLICT", "title_status_conflict", "A conta mudou; tente novamente.");
     assertCurrentTitleAccess?.(locked);
-    if (same(locked)) return { kind: "unchanged" };
+    const preserve = cost.preserveExisting;
+    const next: Pick<FinancialTitle, "amount" | "dueDate" | "issueDate" | "competencia" | "partyId" | "partyType" | "partyName"> = {
+      amount: preserve?.amount ? locked.amount : amount,
+      dueDate: preserve?.dueDate ? locked.dueDate : cost.dueDate,
+      issueDate: preserve?.issueDate ? locked.issueDate : cost.incurredAt,
+      competencia: preserve?.issueDate ? locked.competencia : competencia,
+      partyId: preserve?.party ? locked.partyId : cost.partyId,
+      partyType: preserve?.party ? locked.partyType : cost.partyId ? "supplier" : "other",
+      partyName: preserve?.party ? locked.partyName : cost.partyName,
+    };
+    if (wanted && locked.amount === next.amount && locked.dueDate.getTime() === next.dueDate.getTime() &&
+        locked.partyId === next.partyId && locked.partyType === next.partyType &&
+        (cost.sourceType === "fuel_log" || locked.partyName === next.partyName) &&
+        locked.issueDate.getTime() === next.issueDate.getTime() && locked.competencia === next.competencia) {
+      return { kind: "unchanged" };
+    }
     if (locked.paidAmount > 0 || locked.abatementAmount > 0 ||
         await ctx.abatements.findActiveByTitle(actor.tenantId, locked.id) ||
         (await ctx.cheques.findPendingByTitle(actor.tenantId, locked.id)).length > 0) throw costAlreadyPaid();
@@ -57,8 +67,7 @@ export async function reconcileFleetCostInUnit(
       await ctx.titleChanges.record({ tenantId: actor.tenantId, titleId: locked.id, kind: "deleted", changes: { status: locked.status, amount: locked.amount }, actorUserId: actor.userId });
       return { kind: "removed", title: deleted.title };
     }
-    const result = await ctx.titles.update({ tenantId: actor.tenantId, financialTitleId: locked.id, amount,
-      dueDate: cost.dueDate, issueDate: cost.incurredAt, competencia, partyType: cost.partyId ? "supplier" : "other", partyId: cost.partyId, partyName: cost.partyName, updatedBy: actor.userId });
+    const result = await ctx.titles.update({ tenantId: actor.tenantId, financialTitleId: locked.id, ...next, updatedBy: actor.userId });
     if (result.outcome !== "updated") throw costAlreadyPaid();
     const changes: Record<string, unknown> = {};
     if (locked.issueDate.getTime() !== result.title.issueDate.getTime()) changes.issueDate = { from: locked.issueDate.toISOString(), to: result.title.issueDate.toISOString() };
