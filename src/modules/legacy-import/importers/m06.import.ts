@@ -67,7 +67,8 @@ export async function archiveLegacyM06(input: M06ArchiveInput, target: M06Archiv
     // Só um código associado a uma linha pode ser tratado na espera dessa linha.
     for (const table of ["leilao_nome", "leilao_classificacao"] as const) {
       for (const row of input.rows[table] ?? []) {
-        unmatchedOutsideCompanies.delete(sourceCompany(table, row));
+        const company = sourceCompany(table, row);
+        if (company) unmatchedOutsideCompanies.delete(company);
       }
     }
     if (unmatchedOutsideCompanies.size > 0) throw new Error("legacy_import_branch_outside_tenant");

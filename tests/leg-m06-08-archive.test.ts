@@ -89,6 +89,7 @@ test("T-03 · projetor rejeita filial inválida no mapa sem linha correspondente
     assert.equal(writes, savedWrites);
   };
   await rejectsUnusedCode({ ...input, sourceOrganizationMap: { foreign: "outside" } });
+  await rejectsUnusedCode({ ...input, sourceOrganizationMap: { "": "outside" } });
   await rejectsUnusedCode({
     ...input,
     sourceOrganizationMap: { used: "outside", unused: "outside" },
