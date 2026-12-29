@@ -11,6 +11,7 @@ export type BillingApiContext = NonNullable<Parameters<typeof apiRequest>[1]>;
 /** Um construtor só: a lista e o arquivo mandam os mesmos filtros. */
 function filterQuery(filters: BillingFilters): URLSearchParams {
   if (filters.serviceId) return serviceQuery(filters, filters.serviceId);
+  if (filters.competence) return dailiesQuery(filters, filters.competence);
   const query = new URLSearchParams({ view: "vehicles", from: filters.from, to: filters.to, group_by: filters.groupBy, order_by: filters.orderBy });
   if (filters.situation) query.set("situation", filters.situation);
   if (filters.withAdjustment !== undefined) query.set("with_adjustment", String(filters.withAdjustment));
@@ -24,6 +25,30 @@ function serviceQuery({ from, to, yardId, branchId }: BillingFilters, serviceId:
   if (yardId) query.set("yard_id", yardId);
   if (branchId) query.set("branch_id", branchId);
   return query;
+}
+
+function dailiesQuery({ yardId, branchId }: BillingFilters, competence: string): URLSearchParams {
+  const query = new URLSearchParams({ view: "monthly_dailies", competence });
+  if (yardId) query.set("yard_id", yardId);
+  if (branchId) query.set("branch_id", branchId);
+  return query;
+}
+
+/** "Diárias do mês": competência, pátio, filial e página. O período acompanha o mês, para o gráfico marcar a coluna certa. */
+export function dailiesFiltersFromSearch(params: URLSearchParams, today: string): BillingFilters {
+  const { yardId, branchId, limit, offset } = filtersFromSearch(params, today);
+  const chosen = params.get("mes") ?? "";
+  const competence = /^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(chosen) && chosen <= today.slice(0, 7) ? chosen : today.slice(0, 7);
+  return { ...monthPeriod(competence, today), competence, yardId, branchId, limit, offset, groupBy: "vehicle", orderBy: "payment" };
+}
+
+export function searchForDailies(filters: BillingFilters, today: string): URLSearchParams {
+  const params = new URLSearchParams({ visao: "diarias" });
+  if (filters.competence && filters.competence !== today.slice(0, 7)) params.set("mes", filters.competence);
+  if (filters.yardId) params.set("patio", filters.yardId);
+  if (filters.branchId) params.set("filial", filters.branchId);
+  if (filters.offset > 0) params.set("pagina", String(filters.offset / filters.limit + 1));
+  return params;
 }
 
 /** Os filtros da visão "Serviços por veículo" tirados do endereço: período, pátio, filial, página e o serviço. */

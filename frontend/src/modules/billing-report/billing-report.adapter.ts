@@ -19,6 +19,7 @@ export function adaptBillingReport(input: unknown): BillingReport {
       processCount: count(totals.processCount),
       adjustedProcessCount: count(totals.adjustedProcessCount),
       yardCount: count(totals.yardCount),
+      ...(totals.days === undefined ? {} : { days: count(totals.days) }),
     },
     pendingReviewCount: count(raw.pendingReviewCount),
     notice: text(raw.notice),
@@ -62,6 +63,7 @@ function adaptItem(input: unknown): BillingItem {
     adjusted: raw.adjusted === true,
     fiscalNumbers: Array.isArray(raw.publicDfeReference) ? raw.publicDfeReference.flatMap((value) => text(value) ?? []) : [],
     processCount: count(raw.processCount),
+    ...(raw.days === undefined ? {} : { days: count(raw.days) }),
     amount: money(raw.amount),
     lines: raw.lines.map(adaptLine),
   };
