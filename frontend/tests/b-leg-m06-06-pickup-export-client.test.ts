@@ -99,3 +99,21 @@ test("T-C08 G1: arquivo válido sem Content-Disposition recebe um nome pela míd
     }
   }
 });
+
+test("T-C07 06c: a linha preserva o retirante projetado e só oferece a referência disponível", async (t) => {
+  const term = { document_id: "doc-1", version: 1, issued_at: "2026-12-15T15:00:00Z" };
+  t.mock.method(globalThis, "fetch", async () => json({
+    items: [
+      { id: "pickup-1", process_id: "process-1", collector_name: "P. S.", release_term: { ...term, available: true } },
+      { id: "pickup-2", process_id: "process-2", release_term: { ...term, available: false } },
+    ],
+    total: 2,
+  }));
+  const page = await pickups.listAuctionPickups(context, {
+    filters: NO_PICKUP_FILTERS, page: 1, sort: "released_at", dir: "desc",
+  });
+  assert.deepEqual(page.items.map(({ collectorName, releaseTerm }) => ({ collectorName, releaseTerm })), [
+    { collectorName: "P. S.", releaseTerm: { documentId: "doc-1", version: 1, issuedAt: term.issued_at } },
+    { collectorName: null, releaseTerm: null },
+  ]);
+});

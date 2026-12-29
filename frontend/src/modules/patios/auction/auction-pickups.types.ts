@@ -33,6 +33,12 @@ export type AuctionPickupInvoice = {
   readonly cancelled: boolean;
 };
 
+export type AuctionPickupReleaseTerm = {
+  readonly documentId: string;
+  readonly version: number;
+  readonly issuedAt: string;
+};
+
 export type AuctionPickupRow = {
   readonly id: string;
   readonly processId: string;
@@ -45,6 +51,8 @@ export type AuctionPickupRow = {
   readonly enteredAt: string | null;
   readonly releasedAt: string | null;
   readonly transportLabel: string | null;
+  readonly collectorName: string | null;
+  readonly releaseTerm: AuctionPickupReleaseTerm | null;
   readonly invoice: AuctionPickupInvoice | null;
   readonly amount: AuctionPickupAmount;
 };

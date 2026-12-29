@@ -4,6 +4,7 @@ import type {
   AuctionPickupFilters,
   AuctionPickupPage,
   AuctionPickupQuery,
+  AuctionPickupReleaseTerm,
   AuctionPickupRow,
   AuctionPickupSortKey,
   LegacyAuctionPickupPage,
@@ -34,6 +35,17 @@ function adaptTotalSold(value: unknown, restricted: boolean): string | null {
   return amount.kind === "value" ? amount.text : null;
 }
 
+function adaptReleaseTerm(value: unknown): AuctionPickupReleaseTerm | null {
+  const term = asRecord(value);
+  if (term?.available !== true) return null;
+  const documentId = asText(term.document_id);
+  const issuedAt = asText(term.issued_at);
+  const version = term.version;
+  return documentId && issuedAt && typeof version === "number" && Number.isSafeInteger(version) && version > 0
+    ? { documentId, version, issuedAt }
+    : null;
+}
+
 function adaptRow(item: Json, id: string, restricted: boolean): Omit<AuctionPickupRow, "processId"> {
   const invoice = asRecord(item.dfe);
   const vehicle = [asText(item.vehicle_brand), asText(item.vehicle_model), asText(item.vehicle_color)].filter(Boolean).join(" ");
@@ -48,6 +60,8 @@ function adaptRow(item: Json, id: string, restricted: boolean): Omit<AuctionPick
     enteredAt: asText(item.entered_at),
     releasedAt: asText(item.released_at),
     transportLabel: TRANSPORT_LABELS[asText(asRecord(item.transport)?.modality) ?? ""] ?? null,
+    collectorName: asText(item.collector_name),
+    releaseTerm: adaptReleaseTerm(item.release_term),
     invoice: invoice ? { number: asText(invoice.number), issuedAt: asText(invoice.issued_at), cancelled: invoice.status === "CANCELLED" } : null,
     amount: adaptAmount(item.sold_amount, restricted, asText(item.currency) ?? "BRL"),
   };
