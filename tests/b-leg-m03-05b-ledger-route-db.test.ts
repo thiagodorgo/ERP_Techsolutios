@@ -219,17 +219,32 @@ if (!connectionString) {
           };
         },
       };
+      const checkoutConnectionId = randomUUID();
+      const providerCalls: string[] = [];
+      let providerConfirms = false;
+      let checkoutCancelled = false;
       const scoped = await paymentService.buildPrismaImpoundPaymentService(role.client as never, {
         connections: {
           resolve: async (tenantId: string) => ({
             ok: true as const,
-            account: { scope: "organization" as const, connectionId: randomUUID(), ownerTenantId: tenantId },
+            account: { scope: "organization" as const, connectionId: checkoutConnectionId, ownerTenantId: tenantId },
             provider: "stripe",
             methods: types.PAYMENT_METHODS,
           }),
         } as never,
         gate: { isEnabled: async () => true },
         ledgerInputs: ledgerInputs as never,
+        resolveCancellation: async () => ({
+          getCharge: async id => {
+            providerCalls.push("get:" + id);
+            return { status: checkoutCancelled ? "cancelled" : "pending", paidCents: 0, raw: {} };
+          },
+          cancelCharge: async id => {
+            providerCalls.push("cancel:" + id);
+            checkoutCancelled = providerConfirms;
+            return { chargeId: id, status: checkoutCancelled ? "cancelled" : "pending" };
+          },
+        }),
       });
 
       const coreService = new PrismaCoreSaasService(
@@ -261,8 +276,8 @@ if (!connectionString) {
       server = app.listen(0, "127.0.0.1");
       await new Promise<void>((resolve) => server!.once("listening", resolve));
       const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-      const post = async (token: string, processId: string, body: Record<string, unknown>) => {
-        const response = await fetch(`${base}/api/v1/impound-processes/${processId}/online-payment`, {
+      const post = async (token: string, processId: string, body: Record<string, unknown>, reissue = false) => {
+        const response = await fetch(`${base}/api/v1/impound-processes/${processId}/online-payment${reissue ? "/reissue" : ""}`, {
           method: "POST",
           headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
           body: JSON.stringify(body),
@@ -522,6 +537,108 @@ if (!connectionString) {
           impound_payment_ledgers: 1,
           impound_payment_ledger_parts: 3,
           patio_charge_outbox: 1,
+        });
+
+        await subtest.test("T-REISSUE-DB · saldo antes do provedor, recusa atômica e uma única reserva viva", async () => {
+          const originalPayout = payout!;
+          const checkoutId = "cs_" + randomUUID();
+          await admin.impoundPaymentIntent.update({ where: { id: intentId }, data: { external_charge_id: checkoutId } });
+          await admin.impoundPaymentRef.update({ where: { intent_id: intentId }, data: { external_charge_id: checkoutId } });
+          // Exercita SENT no fluxo feliz. A reserva ainda não tem crédito, recibo ou repasse.
+          await admin.$transaction(async tx => {
+            await tx.payoutCharge.updateMany({ where, data: { status: "SENT" } });
+            await tx.payoutAllocation.updateMany({ where, data: { status: "SENT" } });
+          });
+          const snapshot = async () => {
+            const scope = { tenant_id: tenant.id, process_id: processId };
+            return Promise.all([
+              counts(tenant.id),
+              admin.impoundPaymentIntent.findMany({ where: scope, orderBy: { id: "asc" } }),
+              admin.impoundPaymentRef.findMany({ where: { tenant_id: tenant.id }, orderBy: { intent_id: "asc" } }),
+              admin.payoutCharge.findMany({ where: scope, orderBy: { id: "asc" } }),
+              admin.payoutAllocation.findMany({ where: scope, orderBy: { id: "asc" } }),
+              admin.payoutHold.findMany({ where: scope, orderBy: { id: "asc" } }),
+            ]);
+          };
+          const original = await snapshot();
+          const body = { ...PIX, intentId, clientActionId: "reissue-atomic" };
+          const reissue = () => post(actor.token, processId, body, true);
+
+          // Mesmos valores nos dois livros. Só o predicado DIFERIDO de beneficiário é violado.
+          payout = { ...originalPayout, plan: { ...originalPayout.plan,
+            holds: originalPayout.plan.holds.map(hold => ({ ...hold, dueRecipientId: organization.id })),
+          } };
+          const unbalanced = await reissue();
+          assert.equal(unbalanced.status, 500, unbalanced.text);
+          assert.deepEqual(providerCalls, []);
+          assert.deepEqual(await snapshot(), original);
+
+          payout = originalPayout;
+          const unconfirmed = await reissue();
+          assert.equal(unconfirmed.status, 409, unconfirmed.text);
+          assert.equal(unconfirmed.body.error?.reason, "cancellation_unconfirmed");
+          assert.deepEqual(providerCalls, ["get:" + checkoutId, "cancel:" + checkoutId]);
+          assert.deepEqual(await snapshot(), original);
+
+          providerConfirms = true;
+          const reissued = await reissue();
+          assert.equal(reissued.status, 202, reissued.text);
+          const newId = reissued.body.intent?.id;
+          assert.ok(newId && newId !== intentId);
+          assert.equal((await reissue()).body.intent?.id, newId);
+          assert.deepEqual(providerCalls, [
+            "get:" + checkoutId, "cancel:" + checkoutId,
+            "get:" + checkoutId, "cancel:" + checkoutId, "get:" + checkoutId,
+          ]);
+
+          const oldCharge = await admin.payoutCharge.findFirstOrThrow({ where });
+          assert.equal(oldCharge.status, "CANCELLED");
+          assert.equal(oldCharge.cancelled_by, actor.userId);
+          assert.ok(oldCharge.cancelled_at);
+          assert.equal(oldCharge.cancel_reason, "reissue");
+          assert.equal(oldCharge.gross_amount.toFixed(2), "102.50");
+          assert.deepEqual((await admin.payoutAllocation.findMany({ where })).map(row => row.status), ["CANCELLED", "CANCELLED"]);
+          assert.deepEqual((await admin.payoutHold.findMany({ where })).map(row => [row.status, row.amount.toFixed(2)]), [["CANCELLED", "80.00"]]);
+          const live = { tenant_id: tenant.id, process_id: processId, status: "pending" };
+          assert.deepEqual(await admin.impoundPaymentIntent.findMany({ where: live, select: { id: true } }), [{ id: newId }]);
+          assert.deepEqual(await admin.payoutCharge.findMany({
+            where: { tenant_id: tenant.id, process_id: processId, status: "CALCULATED" },
+            select: { intent_id: true },
+          }), [{ intent_id: newId }]);
+          assert.equal(await admin.patioChargeOutbox.count({
+            where: { tenant_id: tenant.id, ledger: { intent_id: newId }, kind: "patio_charge_create", status: "PENDING" },
+          }), 1);
+        });
+
+        await subtest.test("T-REISSUE-PAID-DB · recibo confirmado impede a baixa de uma reserva", async () => {
+          const paidProcessId = await newProcess(tenant, yardId);
+          const created = await post(actor.token, paidProcessId, PIX);
+          assert.equal(created.status, 202, created.text);
+          const paidId = created.body.intent?.id;
+          assert.ok(paidId);
+          const checkoutId = "cs_" + randomUUID();
+          await admin.impoundPaymentIntent.update({ where: { id: paidId }, data: { external_charge_id: checkoutId } });
+          await admin.impoundPaymentRef.update({ where: { intent_id: paidId }, data: { external_charge_id: checkoutId } });
+          // Um recibo confirmado pode existir antes de sua aplicação à intenção.
+          await admin.$executeRaw`
+            INSERT INTO impound_payment_receipts (
+              tenant_id, intent_id, provider, external_charge_id, provider_payment_intent_id,
+              gross_cents, service_cents, provider_paid_at, held_service_cents, held_reason
+            ) VALUES (
+              ${tenant.id}::uuid, ${paidId}::uuid, 'stripe', ${checkoutId}, ${"pi_" + randomUUID()},
+              10350, 10000, now(), 10000, 'settlement_blocked'
+            )
+          `;
+          const original = await counts(tenant.id);
+          const callsBefore = [...providerCalls];
+          const result = await post(actor.token, paidProcessId, { ...PIX, intentId: paidId, clientActionId: "reissue-paid" }, true);
+          assert.equal(result.status, 500, result.text);
+          assert.deepEqual(providerCalls, callsBefore);
+          assert.deepEqual(await counts(tenant.id), original);
+          assert.equal((await admin.impoundPaymentIntent.findUniqueOrThrow({ where: { id: paidId } })).status, "pending");
+          assert.equal((await admin.payoutCharge.findFirstOrThrow({
+            where: { tenant_id: tenant.id, intent_id: paidId },
+          })).status, "CALCULATED");
         });
       });
 

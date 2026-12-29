@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m03-05b-ledger-route-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exercita a rota de emissão e reemissão com os dois livros, restrições diferidas e rollback no PostgreSQL."
+}
