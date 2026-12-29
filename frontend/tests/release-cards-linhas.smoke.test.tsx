@@ -228,7 +228,8 @@ test("T-31 cards da liberação mostram o estado do checklist e levam à seção
   assert.match(text(card(noStatement.container, "Débitos")), /Pendentes/);
   await noStatement.unmount();
 
-  serve({ kind: "FOR_REPAIR", recipientPhone: null });
+  // D-DONO-0712-LOTE-18H mantém a escolha de transporte na saída para reparo.
+  serve({ kind: "FOR_REPAIR", transportMode: "CONVENIADO", recipientPhone: null, recipientStreet: null });
   const repair = await mount(OPERATOR, { process: { status: "ACTIVE_CUSTODY" } });
   assert.equal(card(repair.container, "Pendências"), undefined);
   assert.equal(card(repair.container, "Débitos"), undefined);
