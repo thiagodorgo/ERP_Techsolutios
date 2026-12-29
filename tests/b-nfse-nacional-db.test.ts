@@ -727,13 +727,14 @@ test("[CA-02] DPS atômica emite uma vez e recupera ambiguidade sem duplicar", {
   }
 });
 
-test("[CA-02/CA-03] PostgreSQL recupera DPS e cancelamento pelo adaptador e grava o evento correlacionado", {
+test("T-NAC-08 servidor [CA-02/CA-03/CA-08] recupera DPS, consulta, imprime, cancela e lê o estado final", {
   skip: !connectionString && "Roda no job backend-postgres.",
-}, async () => {
+}, async (t) => {
   assert.ok(connectionString);
   const db = createPrismaClient(connectionString);
+  const tenants: string[] = [];
   try {
-    const [input] = await seed(db, [], 1);
+    const [input] = await seed(db, tenants, 1);
     assert.ok(input);
     const { tenantId, actorId, issuerSetting } = input;
     const repository = new PrismaFiscalDocumentRepository(db);
@@ -778,7 +779,7 @@ test("[CA-02/CA-03] PostgreSQL recupera DPS e cancelamento pelo adaptador e grav
           '<xLgr>Rua Teste</xLgr><nro>1</nro><xBairro>Centro</xBairro><cMun>3550308</cMun>' +
           '<UF>SP</UF><CEP>01001000</CEP></enderNac></emit>' +
           '<valores><vBC>10.01</vBC><pAliqAplic>5.00</pAliqAplic><vISSQN>0.50</vISSQN>' +
-          '<vLiq>10.01</vLiq></valores>' + sent.replace(/^<?xml[^?]*?>s*/, "") + '</infNFSe>' + signature + '</NFSe>';
+          '<vLiq>10.01</vLiq></valores>' + sent.replace(/^<\?xml[^?]*\?>\s*/, "") + '</infNFSe>' + signature + '</NFSe>';
         return new Response(null, { status: 503 });
       }
       if (method === "GET" && path === "/v2/dps/" + document.dpsId) {
@@ -797,6 +798,7 @@ test("[CA-02/CA-03] PostgreSQL recupera DPS e cancelamento pelo adaptador e grav
         return new Response(null, { status: 503 });
       }
       assert.equal(method + " " + path, "GET " + eventsPath + "/101101/1");
+      if (!eventXml) return Response.json({ ...metadata, erro: { codigo: "E1831" } }, { status: 404 });
       return Response.json({ ...metadata, eventoXmlGZipB64: gzipSync(eventXml).toString("base64") });
     });
     const originalIssuer = {
@@ -837,25 +839,6 @@ test("[CA-02/CA-03] PostgreSQL recupera DPS e cancelamento pelo adaptador e grav
       { documentId: document.id, outcome: "confirmed" });
     assert.equal((await repository.findById(tenantId, document.id))?.accessKey, accessKey);
 
-    const reason = "Justificativa sintética de cancelamento";
-    for (const refusal of [true, false]) {
-      refuseCancel = refusal;
-      const intent = await actions.reserveAction({
-        tenantId, actorId, documentId: document.id, clientActionId: randomUUID(),
-        action: "cancel", reason, now: lookupAt, leaseMs: 30_000,
-      });
-      const outcome = await issuer.cancel({
-        issuer: originalIssuer, target: { externalId: accessKey }, stableKey: intent.action.stableKey!, reason,
-      });
-      const changed = await actions.completeAction({
-        tenantId, actionId: intent.action.id, generation: intent.action.generation, outcome: outcome.kind,
-        code: outcome.kind === "rejected" ? outcome.code : undefined, now: lookupAt,
-      });
-      assert.equal(changed?.status, refusal ? "CONFIRMED" : "CANCELLING");
-      assert.equal(changed?.cancelFailureCode, refusal ? "E0844" : null);
-    }
-
-    const afterLease = new Date(lookupAt.getTime() + 61_000);
     const fiscal = {
       async resolveDocumentIssuer(resolvedTenant: string, issuerId: string) {
         assert.equal(resolvedTenant, tenantId);
@@ -863,6 +846,74 @@ test("[CA-02/CA-03] PostgreSQL recupera DPS e cancelamento pelo adaptador e grav
         return originalIssuer;
       },
     } as FiscalService;
+    const yardId = document.yardId;
+    assert.ok(yardId);
+    const service = new FiscalDocumentService(
+      repository, fiscal, getMemoryProcessPartyRoleRepositoryForTests(),
+      {
+        async assertAccess(actor, requestedYardId) {
+          assert.equal(actor.tenantId, tenantId);
+          assert.equal(requestedYardId, yardId);
+        },
+        async resolveAccessScope() {
+          return { organizationWide: false, yardIds: new Set([yardId]), branchIds: new Set<string>(),
+            teamIds: new Set<string>(), authorityIds: new Set<string>() };
+        },
+      }, issuer, actions,
+    );
+    const app = express();
+    const permissions = ["fiscal_documents:read", "fiscal_documents:refresh", "fiscal_documents:cancel", "screen:finance.fiscalDocuments"];
+    app.use(express.json());
+    app.use((request, _response, next) => {
+      request.actor = { tenantId, userId: actorId, email: "fiscal@example.invalid", authType: "jwt", roles: ["finance"], permissions };
+      next();
+    });
+    app.use("/api/v1", createFiscalRouter(undefined, async () => service, async () => ({
+      roles: ["finance"], permissions, source: "persistent_rbac",
+    })));
+    const server = app.listen(0, "127.0.0.1");
+    t.after(() => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())));
+    await once(server, "listening");
+    const { port } = server.address() as AddressInfo;
+    const documentsUrl = "http://127.0.0.1:" + port + "/api/v1/fiscal/documents";
+    const documentUrl = documentsUrl + "/" + document.id;
+    async function readData(url: string, status = 200, init?: RequestInit) {
+      const response = await fetch(url, init);
+      const body = await response.json();
+      assert.equal(response.status, status, JSON.stringify(body));
+      return body.data;
+    }
+    async function assertDanfse(text: string) {
+      const response = await fetch(documentUrl + "/print");
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("content-type"), "application/pdf");
+      const pdf = Buffer.from(await response.arrayBuffer()).toString("latin1");
+      assert.match(pdf, /^%PDF-/);
+      for (const line of ["Número da NFS-e: 42", "Valor do serviço (R$): 10.01", text]) {
+        assert.ok(pdf.includes("<" + Buffer.from(line, "latin1").toString("hex") + "> Tj"), line);
+      }
+    }
+
+    const page = await readData(documentsUrl + "?processId=" + document.processId);
+    assert.deepEqual(page.items.map(({ id, status, number, totalAmount }: { id: string; status: string; number: string; totalAmount: string }) => [id, status, number, totalAmount]),
+      [[document.id, "CONFIRMED", "42", "10.01"]]);
+    const refreshed = await readData(documentUrl + "/refresh", 200, { method: "POST" });
+    assert.equal(refreshed.status, "CONFIRMED");
+    await assertDanfse("Situação: Confirmada");
+
+    const reason = "Justificativa sintética de cancelamento";
+    for (const refusal of [true, false]) {
+      refuseCancel = refusal;
+      const changed = await readData(documentUrl + "/cancel", 202, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ client_action_id: randomUUID(), reason }),
+      });
+      assert.equal(changed.status, refusal ? "CONFIRMED" : "CANCELLING");
+      assert.equal((await repository.findById(tenantId, document.id))?.cancelFailureCode, refusal ? "E0844" : null);
+    }
+
+    const afterLease = new Date(Date.now() + 61_000);
     assert.deepEqual(await resolveStalledNfseCancel(tenantId, { actions, fiscal, issuer }, { now: afterLease, providerCode: "NATIONAL" }),
       { documentId: document.id, outcome: "resolved" });
     const record = await withTenantRls(db, tenantId, (tx) => tx.fiscalDocument.findFirstOrThrow({
@@ -870,14 +921,21 @@ test("[CA-02/CA-03] PostgreSQL recupera DPS e cancelamento pelo adaptador e grav
       include: { events: { where: { action: "cancel" } } },
     }));
     assert.equal(record.status, "CANCELLED");
+    assert.equal((await readData(documentUrl)).status, "CANCELLED");
+    await assertDanfse("CANCELADA");
     assert.equal(record.cancelled_at?.getTime(), afterLease.getTime());
     assert.equal(record.provider_xml_sha256, createHash("sha256").update(noteXml).digest("hex"));
     assert.deepEqual(record.events.map((event) => [event.to_status, event.provider_reference]), [["CANCELLED", eventId]]);
     assert.deepEqual(events, [
       "POST /v2/nfse", "GET /v2/dps/" + document.dpsId, "GET " + notePath,
+      "GET " + notePath, "GET " + eventsPath + "/101101/1",
       "POST " + eventsPath, "POST " + eventsPath, "GET " + eventsPath + "/101101/1",
     ]);
   } finally {
-    await db.$disconnect();
+    try {
+      for (const tenant of tenants) await sweepTenant(db, tenant, []);
+    } finally {
+      await db.$disconnect();
+    }
   }
 });
