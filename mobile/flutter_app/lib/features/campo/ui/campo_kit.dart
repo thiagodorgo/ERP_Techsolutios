@@ -1003,10 +1003,14 @@ class CampoVeiculo {
     required this.cor,
   });
 
-  final String placa;
-  final String tipo;
-  final String modelo;
-  final String cor;
+  /// Nulo: o aparelho não tem o dado, e o campo some (nada é inventado).
+  final String? placa;
+  final String? tipo;
+  final String? modelo;
+  final String? cor;
+
+  bool get vazio =>
+      placa == null && tipo == null && modelo == null && cor == null;
 }
 
 class CampoGradeVeiculo extends StatelessWidget {
@@ -1039,20 +1043,24 @@ class CampoGradeVeiculo extends StatelessWidget {
         ),
       ),
     );
+    final campos = [
+      if (veiculo.placa != null) campo('Placa', veiculo.placa!, placa: true),
+      if (veiculo.tipo != null) campo('Tipo', veiculo.tipo!),
+      if (veiculo.modelo != null) campo('Modelo', veiculo.modelo!),
+      if (veiculo.cor != null) campo('Cor', veiculo.cor!),
+    ];
     return Column(
       children: [
-        Row(
-          children: [
-            campo('Placa', veiculo.placa, placa: true),
-            campo('Tipo', veiculo.tipo),
-          ],
-        ),
-        Row(
-          children: [
-            campo('Modelo', veiculo.modelo),
-            campo('Cor', veiculo.cor),
-          ],
-        ),
+        for (var i = 0; i < campos.length; i += 2)
+          Row(
+            children: [
+              campos[i],
+              if (i + 1 < campos.length)
+                campos[i + 1]
+              else
+                const Expanded(child: SizedBox.shrink()),
+            ],
+          ),
       ],
     );
   }
