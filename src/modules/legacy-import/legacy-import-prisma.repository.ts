@@ -551,7 +551,12 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           target_yard_legacy_id: input.targetYardLegacyId ?? null,
           ...(input.yardSelection && { checkpoint: { yardSelection: input.yardSelection } }),
           ...(input.m04Checkpoint && { checkpoint: { m04: input.m04Checkpoint } }),
-          ...(input.m02SnapshotDate && { checkpoint: { m02SnapshotDate: input.m02SnapshotDate } }),
+          ...(input.m02SnapshotDate && {
+            checkpoint: {
+              m02SnapshotDate: input.m02SnapshotDate,
+              ...(input.m02MediaManifestDigest && { m02MediaManifestDigest: input.m02MediaManifestDigest }),
+            },
+          }),
           operator_id: input.operatorId ?? null,
           created_by: input.actorUserId ?? null,
           updated_by: input.actorUserId ?? null,
@@ -579,7 +584,12 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           target_yard_legacy_id: input.targetYardLegacyId ?? null,
           ...(input.yardSelection && { checkpoint: { yardSelection: input.yardSelection } }),
           ...(input.m04Checkpoint && { checkpoint: { m04: input.m04Checkpoint } }),
-          ...(input.m02SnapshotDate && { checkpoint: { m02SnapshotDate: input.m02SnapshotDate } }),
+          ...(input.m02SnapshotDate && {
+            checkpoint: {
+              m02SnapshotDate: input.m02SnapshotDate,
+              ...(input.m02MediaManifestDigest && { m02MediaManifestDigest: input.m02MediaManifestDigest }),
+            },
+          }),
           operator_id: input.operatorId ?? null,
           created_by: input.actorUserId ?? null,
           updated_by: input.actorUserId ?? null,

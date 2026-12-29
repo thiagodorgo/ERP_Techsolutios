@@ -8,7 +8,7 @@ import type { LegacyM01LinkPlan } from "../src/modules/legacy-import/legacy-impo
 import type { HistoricalRecord, LegacyImportBatch, LegacyRecordMap } from "@prisma/client";
 
 import { env } from "../src/config/env.js";
-import { loadLegacySnapshot } from "../scripts/legacy-import/load.mjs";
+import { loadLegacyCutover, loadLegacySnapshot } from "../scripts/legacy-import/load.mjs";
 import { LEGACY_M02_TABLE_SPECS } from "../src/modules/legacy-import/importers/m02.js";
 import type { ApplyLegacyM02MediaInput } from "../src/modules/legacy-import/importers/m02-media.import.js";
 import { LegacyImportBatchRunner } from "../src/modules/legacy-import/import-batch.runner.js";
@@ -123,6 +123,9 @@ test("M02-M14: carga autenticada encaminha seis tabelas e a copia privada; repla
   });
   const service = new LegacyImportService(new LegacyImportBatchRunner(repository));
   const m02 = { tenantId, sourceSnapshot: input.sourceSnapshot, snapshotDate: "2026-11-18", tables, manifest, media };
+  await assert.rejects(loadLegacyCutover(undefined, actor, input), /legacy_m02_cutover_source_required/);
+  await assert.rejects(loadLegacyCutover(undefined, { tenantId, roles: [], permissions: [] }, input, undefined, { m02 }),
+    { code: "platform_permission_required" });
   await assert.rejects(
     loadLegacySnapshot(service, actor, input, undefined, { m02: { ...m02, sourceSnapshot: "other-snapshot" } }),
     /legacy_m02_cutover_source_mismatch/,
@@ -161,10 +164,20 @@ test("M02-M14: carga autenticada encaminha seis tabelas e a copia privada; repla
 
   const resumed = { ...input, existingBatchId: first.id };
   await assert.rejects(
+    loadLegacySnapshot(service, actor, resumed, undefined, { m02: { ...m02, media: { ...media, pieces: [] } } }),
+    /legacy_import_checkpoint_identity_mismatch:m02_media_manifest/,
+  );
+  assert.equal(mediaInputs.length, 1);
+  await assert.rejects(
     loadLegacySnapshot(service, actor, resumed, undefined, { m02: { ...m02, snapshotDate: "2026-11-19" } }),
     /legacy_import_checkpoint_identity_mismatch:m02_snapshot_date/,
   );
-  const replay = await loadLegacySnapshot(service, actor, resumed, undefined, { m02 });
+  const classifiedPieces: ApplyLegacyM02MediaInput["pieces"] = [
+    { ...pieces[0]!, custody: { kind: "open", processId: randomUUID() } },
+  ];
+  const replay = await loadLegacySnapshot(service, actor, resumed, undefined, {
+    m02: { ...m02, media: { ...media, pieces: classifiedPieces } },
+  });
   assert.equal(replay.id, first.id);
   assert.equal(replay.rows_read, first.rows_read);
   assert.equal(replay.rows_held, first.rows_held);

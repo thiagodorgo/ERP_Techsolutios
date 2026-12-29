@@ -88,6 +88,7 @@ export type CreateLegacyImportBatchInput = LegacyImportBatchIdentity & {
   readonly yardSelection?: LegacyImportYardSelectionCheckpoint;
   readonly m04Checkpoint?: M04ArchiveCheckpoint;
   readonly m02SnapshotDate?: string;
+  readonly m02MediaManifestDigest?: string;
   readonly operatorId?: string | null;
   readonly actorUserId?: string | null;
   /** Versão aprovada do de-para empresa antiga → filial (D-M02-7). */

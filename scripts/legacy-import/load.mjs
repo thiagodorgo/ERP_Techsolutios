@@ -77,6 +77,18 @@ export async function loadLegacySnapshot(service, actor, input, receiptPath, { r
   } });
 }
 
+/** Entrada da virada com cliente e cópia privada fornecidos pelo operador autorizado. */
+export async function loadLegacyCutover(client, actor, input, receiptPath, { m02, readCutoverDate } = {}) {
+  if (!m02 || input.targetYardLegacyId != null) throw new Error("legacy_m02_cutover_source_required");
+  const { LegacyImportService, assertLegacyImportAuthorized } = await import("../../src/modules/legacy-import/legacy-import.service.js");
+  assertLegacyImportAuthorized(actor, input.tenantId);
+  const { LegacyImportBatchRunner } = await import("../../src/modules/legacy-import/import-batch.runner.js");
+  const { createPrismaLegacyImportRepositoryWithYards } = await import("../../src/modules/legacy-import/importers/yard-persistence.js");
+  const repository = createPrismaLegacyImportRepositoryWithYards(client);
+  return loadLegacySnapshot(new LegacyImportService(new LegacyImportBatchRunner(repository, readCutoverDate)),
+    actor, input, receiptPath, { m02 });
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   throw new Error("legacy_load_direct_execution_forbidden:use_authenticated_service");
 }

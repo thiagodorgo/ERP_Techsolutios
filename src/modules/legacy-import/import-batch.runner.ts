@@ -302,12 +302,16 @@ export class LegacyImportBatchRunner {
       if (!this.repository.projectM02Inspections) throw new Error("legacy_m02_projector_unavailable");
     }
     if (mediaSource) {
-      if (!safeInput.m02Projection || !this.repository.projectM02Media) throw new Error("legacy_m02_media_target_unavailable");
+      if (!safeInput.m02SnapshotDate || !this.repository.projectM02Media) throw new Error("legacy_m02_media_target_unavailable");
       if (!Array.isArray(mediaSource.pieces) || typeof mediaSource.copy?.readPiece !== "function" ||
           typeof mediaSource.objects?.storeVerified !== "function") {
         throw new Error("legacy_m02_private_media_manifest_invalid");
       }
       assertLegacyM02MediaPieces(mediaSource.pieces);
+    }
+    const m02MediaManifestDigest = mediaSource && digestM02MediaManifest(mediaSource);
+    if (existing && checkpointFields(existing.checkpoint).m02MediaManifestDigest !== m02MediaManifestDigest) {
+      throw new Error("legacy_import_checkpoint_identity_mismatch:m02_media_manifest");
     }
     if (safeInput.yardProjection && safeInput.tables.some((table) => table.name === "patios" && table.rows.length)
       && !this.repository.projectYards) {
@@ -346,6 +350,7 @@ export class LegacyImportBatchRunner {
 
     const createInput = {
       ...safeInput,
+      m02MediaManifestDigest,
       ...(safeInput.m08People ? { operatorId: actor?.userId } : {}),
       ...(work ? { yardSelection: {
         ...work.checkpoint,
@@ -693,6 +698,7 @@ export class LegacyImportBatchRunner {
         m03?: M03ArchiveCheckpoint;
         m02?: Record<string, number>;
         m02SnapshotDate?: string;
+        m02MediaManifestDigest?: string;
         m02Media?: LegacyM02MediaCounters;
         m10?: LegacyM10ProjectionCounters;
         geographic?: LegacyGeographyCounters;
@@ -723,6 +729,7 @@ export class LegacyImportBatchRunner {
         };
       }
       if (safeInput.m02SnapshotDate !== undefined) nextCheckpoint.m02SnapshotDate = safeInput.m02SnapshotDate;
+      if (m02MediaManifestDigest !== undefined) nextCheckpoint.m02MediaManifestDigest = m02MediaManifestDigest;
       if (m02Media) {
         const { total, stored, absent, held } = m02Media;
         nextCheckpoint.m02Media = { total, stored, absent, held };
@@ -1293,6 +1300,15 @@ function assertAuthorizedTenant(tenantId: string): void {
 
 function hasTenantSourceColumn(rows: readonly LegacySourceRow[]): boolean {
   return rows.some((row) => Object.keys(row).some((column) => /(?:^|_)empresa$|(?:^|_)matriz$/.test(column)));
+}
+
+/** Vincula a origem declarada. A confirmação posterior da custódia não muda a identidade da peça. */
+function digestM02MediaManifest({ pieces, counters = [] }: NonNullable<RunLegacyImportInput["m02Media"]>): string {
+  const origins = pieces.map(({ sourceRef, sourceTable, sourceKey, sourceColumn, kind, stage, position }) =>
+    JSON.stringify([sourceRef, sourceTable, sourceKey, sourceColumn, kind, stage, position])).sort();
+  const declared = counters.map(({ sourceTable, sourceKey, column, declared }) =>
+    JSON.stringify([sourceTable, sourceKey, column, declared])).sort();
+  return createHash("sha256").update(JSON.stringify([origins, declared])).digest("hex");
 }
 
 function requireOrganizationMap(input: RunLegacyImportInput, table: Pick<LegacyImportTableInput, "rows">): void {
