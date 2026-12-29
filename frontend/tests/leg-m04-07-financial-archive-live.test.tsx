@@ -8,8 +8,7 @@ import { button, calls, details, field, FINANCE, json, key, link, mount, plain, 
 // B-LEG-M04-07 (07g) — Financeiro antigo (`?aba=arquivo`): só leitura, só os campos da lista fechada, valores na unidade certa.
 const { FinanceiroPage } = await import("../src/modules/finance/pages/FinanceiroPage");
 const { archiveValueText, FINANCIAL_ARCHIVE_SOURCES } = await import("../src/modules/finance/financial-archive/financial-archive.fields");
-const { LEGACY_ARCHIVE_PAYLOAD_SCHEMAS } = await import("../../src/modules/legacy-archive/legacy-archive.types");
-const { FINANCIAL_LEGACY_SOURCES } = await import("../../src/modules/legacy-archive/legacy-archive.validators");
+const { FINANCIAL_LEGACY_SOURCES, LEGACY_ARCHIVE_PAYLOAD_SCHEMAS } = await import("../../src/modules/legacy-archive/legacy-archive.types");
 
 const PERMISSIONS = [...FINANCE, "legacy_archive:read", "legacy_archive:read_yard", "legacy_archive:read_financial"];
 const URL_ARQUIVO = "/finance?aba=arquivo";

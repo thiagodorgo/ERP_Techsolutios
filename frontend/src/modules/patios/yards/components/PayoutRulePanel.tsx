@@ -209,7 +209,7 @@ export function PayoutRulePanel({ yardId, timezone, context, canReadRules, canMa
 
       {open?.kind === "recipient" ? <PayoutRecipientModal {...windowProps} /> : null}
       {open?.kind === "account" ? <PayoutAccountModal key={open.recipient.id} {...windowProps} recipient={open.recipient} /> : null}
-      {open?.kind === "rule" ? <PayoutRuleModal {...windowProps} current={open.current} recipients={eligible} everyone={recipients} onStale={() => void reload()} /> : null}
+      {open?.kind === "rule" ? <PayoutRuleModal key={open.current?.id ?? "nova"} {...windowProps} current={open.current} recipients={eligible} everyone={recipients} onStale={() => void reload()} /> : null}
       {open?.kind === "pending" ? <PayoutPendingRuleModal key={open.pendingRule.id} {...windowProps} pendingRule={open.pendingRule} percentage={open.percentage} recipientName={open.recipientName} onStale={() => void reload()} /> : null}
     </Card>
   );

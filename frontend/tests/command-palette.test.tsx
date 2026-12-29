@@ -137,3 +137,24 @@ test("paleta: a11y (dialog, listbox, option ativo) e rótulos PT-BR permitidos",
   assert.doesNotMatch(html, /Financeiro/);
   assert.doesNotMatch(html, />Usuários</);
 });
+
+// ── 8. A regra de módulo do menu lateral vale na paleta, para toda entrada ──
+test("paleta: o que o menu lateral esconde por módulo desligado não é oferecido", () => {
+  const all = buildCommandDestinations(GESTOR_ROLES, canAll).map((d) => d.path);
+  assert.ok(all.includes("/finance") && all.includes("/cadastros/viaturas"));
+  const permissions = ["financial_entries:read", "vehicles:read", "dashboard:read"];
+  const can = (permission: string) => permissions.includes(permission);
+  const session = (items: readonly string[]) => ({
+    permissions,
+    menu: { items: items.map((path) => ({ path })), governedPaths: all, enabledModules: [] },
+  });
+  const offered = (items: readonly string[]) => buildCommandDestinations(GESTOR_ROLES, can, session(items)).map((d) => d.path);
+
+  // Controle: com a entrada no menu do servidor, ela aparece.
+  assert.ok(offered(["/finance", "/cadastros/viaturas"]).includes("/finance"));
+  // Módulo desligado: o servidor governa o caminho e não o devolve no menu.
+  assert.equal(offered(["/cadastros/viaturas"]).includes("/finance"), false, "Financeiro oculto");
+  assert.ok(offered(["/cadastros/viaturas"]).includes("/cadastros/viaturas"));
+  // Vale para todas as entradas: menu vazio com tudo governado não oferece nada.
+  assert.deepEqual(offered([]), []);
+});
