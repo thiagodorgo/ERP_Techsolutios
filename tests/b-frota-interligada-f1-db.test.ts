@@ -463,6 +463,8 @@ if (!databaseUrl) {
     ]);
     await concederOrganizacao(admin, tenantId, author.userId);
     await concederOrganizacao(admin, tenantId, driver.userId);
+    const identifiedReader = await seedActor("Leitor com dados pessoais", [...FINANCEIRO, "parties:read_personal"]);
+    await concederOrganizacao(admin, tenantId, identifiedReader.userId);
     await concederOrganizacao(admin, tenantId, reader.userId);
     const notice = await admin.notification.create({
       data: {
@@ -484,7 +486,9 @@ if (!databaseUrl) {
     assert.equal(title.created_by, author.userId);
 
     const detail = await json(200, call(reader, `/financial-titles/${title.id}`));
-    assert.equal(detail.data.description, "Abastecimento da frota");
+    assert.equal(detail.data.description, "Título");
+    const identified = await json(200, call(identifiedReader, `/financial-titles/${title.id}`));
+    assert.equal(identified.data.description, "Abastecimento da frota");
     assert.equal(detail.data.amount, 312.9);
     assert.equal(detail.data.createdBy, author.userId);
     const list = await json(200, call(reader, "/financial-titles?direction=payable"));
