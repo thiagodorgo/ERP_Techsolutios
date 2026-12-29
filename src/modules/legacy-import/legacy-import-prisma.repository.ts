@@ -78,6 +78,7 @@ import { LEGACY_PRF_TERM_TEMPLATE, planLegacyTermTemplates } from "./importers/t
 import { persistLegacyGeographicProjection } from "./importers/geographic.import.js";
 import type { LegacyGeographyCounters } from "./importers/geographic.js";
 import { AUTHORIZATION_GRANT_MODEL_PREFIX, M09_CALL_WITHOUT_YARD_REASON, applyLegacyM09Foundation, type M09ProjectionTarget } from "./importers/m09.import.js";
+import { ensureDefaultYardLink } from "../authority/authority-unit.repository.js";
 import { applyLegacyM02Inspections } from "./importers/m02.import.js";
 import { applyLegacyM01Projection, type LegacySaleWriter } from "./importers/m01-projection.import.js";
 import { applyLegacySaleTx } from "./importers/m06-legacy-sale.js";
@@ -2947,9 +2948,11 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
               where: { tenant_id_id: { tenant_id: tenantId, id: existingId } },
               data: importedYardId ? data : fields,
             });
+            if (importedYardId) await ensureDefaultYardLink(tx, tenantId, updated.id, importedYardId, actor);
             return { id: updated.id };
           }
           const created = await tx.authorityUnit.create({ data: { tenant_id: tenantId, ...data, created_by: actor } });
+          if (unitInput.defaultYardId) await ensureDefaultYardLink(tx, tenantId, created.id, unitInput.defaultYardId, actor);
           return { id: created.id };
         },
         ensureProviderVehicle: async (vehicleInput) => {
@@ -3065,6 +3068,15 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           return { id: created.id };
         },
         ensureAuthorityCredential: async (credentialInput) => {
+          const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
+            SELECT y.id FROM authority_units u
+            JOIN yards y ON y.tenant_id = u.tenant_id AND y.id = u.default_yard_id
+            WHERE u.tenant_id = ${tenantId}::uuid AND u.id = ${credentialInput.authorityUnitId}::uuid
+              AND u.is_active AND y.active
+            FOR SHARE OF u, y
+          `;
+          if (!yard) return null;
+          await ensureDefaultYardLink(tx, tenantId, credentialInput.authorityUnitId, yard.id, actor);
           const existingId = await resolveMap("autoridades", credentialInput.sourceKey, "AuthorityCredential");
           if (existingId) {
             // Replay: atualiza só o cadastro; NUNCA rotaciona senha nem reabre credencial suspensa.

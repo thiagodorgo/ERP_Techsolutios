@@ -1,3 +1,5 @@
+import { createDefaultAuthorityUnitService } from "./authority-unit.service.js";
+
 import { buildNoticeEdictPdf, parseNoticeEdictConferenceMark } from "../impound/impound.notification-edict.service.js";
 import { parseNotificationEdictMonth } from "../impound/impound.notification-edict.validators.js";
 import type { Request } from "express";
@@ -84,6 +86,14 @@ export class AuthorityPortalController {
     private readonly resolveTrackingService: AuthorityRemovalTrackingServiceResolver,
     private readonly resolveRedeemService: AuthorityAccessLinkRedeemServiceResolver,
   ) {}
+
+  async removalYards(request: Request): Promise<ControllerResult> {
+    const [service, units] = await Promise.all([this.resolveService(), createDefaultAuthorityUnitService()]);
+    const result = await service.listRemovalYards(authorization(request), units);
+    return result
+      ? { status: 200, body: { data: result } }
+      : { status: 401, body: SESSION_INVALID_BODY };
+  }
 
   async challenge(request: Request): Promise<ControllerResult> {
     const service = await this.resolveService();

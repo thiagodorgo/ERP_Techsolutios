@@ -138,6 +138,10 @@ export function createAuthorityPortalRouter(
     "/cep/:cep",
     handle((request) => queueController.cep(request, async (cep) => (await resolveCepService()).lookupByCep(cep))),
   );
+  router.get(
+    "/yards",
+    handle((request) => controller.removalYards(request)),
+  );
   router.post(
     "/removals",
     handle((request) => controller.requestRemoval(request)),

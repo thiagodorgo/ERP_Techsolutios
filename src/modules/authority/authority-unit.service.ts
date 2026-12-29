@@ -20,7 +20,7 @@ import {
   type AuthorityUnit,
   type AuthorityUnitActorContext,
 } from "./authority-unit.types.js";
-import { parseCreateUnitBody, parseUpdateUnitBody } from "./authority-unit.validators.js";
+import { parseCreateUnitBody, parseReplaceUnitYards, parseUnitIdParam, parseUpdateUnitBody } from "./authority-unit.validators.js";
 
 type RawRecord = Record<string, unknown>;
 
@@ -70,6 +70,29 @@ export class AuthorityUnitService {
 
   async list(actor: AuthorityUnitActorContext, filter?: AuthorityUnitListFilter): Promise<readonly AuthorityUnit[]> {
     return await this.repository.list(actor.tenantId, filter); // segrecorte:F10c:read predicate
+  }
+
+  async canConfigureYards(actor: AuthorityUnitActorContext): Promise<boolean> {
+    return (await this.resolveScope(actor)).organizationWide;
+  }
+
+  async listUnitYards(actor: AuthorityUnitActorContext, rawId: string | string[] | undefined) {
+    if (!(await this.canConfigureYards(actor))) throw this.orgScopeForbidden();
+    const result = await this.repository.listUnitYards(actor.tenantId, parseUnitIdParam(rawId));
+    if (!result) throw this.notFound();
+    return result;
+  }
+
+  listPortalYards(tenantId: string, unitId: string) {
+    return this.repository.listPortalYards(tenantId, unitId);
+  }
+
+  async replaceUnitYards(actor: AuthorityUnitActorContext, rawId: string | string[] | undefined, body: unknown) {
+    if (!(await this.canConfigureYards(actor))) throw this.orgScopeForbidden();
+    const id = parseUnitIdParam(rawId);
+    const result = await this.repository.replaceUnitYards(actor.tenantId, id, actor.userId, parseReplaceUnitYards(body));
+    if (!result) throw this.notFound();
+    return result;
   }
 
   async get(actor: AuthorityUnitActorContext, id: string): Promise<AuthorityUnit> {

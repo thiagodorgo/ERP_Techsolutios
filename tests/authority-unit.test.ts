@@ -290,3 +290,72 @@ test("B-FIX-761 (T-032): PATCH e GET de unidade de outra organizacao dao 404 uni
     assert.equal(intacta.isActive, true, "a tentativa alheia não desativou a unidade");
   });
 });
+
+test("T-53/T-58: o menu de vínculos exige a chave de leitura e alcance da organização", async () => {
+  const { getMenuForCurrentUser } = await import("../src/modules/navigation/navigation.service.js");
+  const context = { roles: [], tenantId: randomUUID(), enabledModules: ["patios"] };
+  const path = "/patios/unidades-autoridade";
+  const menu = (permissions: string[], organizationWide?: boolean) =>
+    getMenuForCurrentUser({ ...context, permissions, organizationWide }).find((entry) => entry.path === path);
+  assert.equal(menu(["authority_units:read"]), undefined);
+  assert.equal(menu(["authority_units:read"], false), undefined);
+  assert.equal(menu([], true), undefined);
+  const visible = menu(["authority_units:read"], true);
+  assert.equal(visible?.path, path);
+  assert.equal(Object.hasOwn(visible!, "requiredAccessScope"), false);
+});
+
+test("T-53: configuração de pátios preserva o padrão e recusa lista vazia", async (t) => {
+  resetAuthorityUnitRuntimeForTests();
+  const tenantId = randomUUID();
+  const { getMemoryYardRepositoryForTests } = await import("../src/modules/yard/yard.service.js");
+  const yards = getMemoryYardRepositoryForTests();
+  const seed = { tenantId, branchId: randomUUID(), timezone: "America/Sao_Paulo", address: "Rua de teste" };
+  const { id: yardId } = await yards.createYard({ ...seed, name: "Pátio A" });
+  const second = await yards.createYard({ ...seed, name: "Pátio B" });
+  const allowed = headers("legacy_unit_manager", tenantId, randomUUID());
+  await withServer(async (baseUrl) => {
+    const units = baseUrl + "/api/v1/authority-units";
+    const created = await fetch(units, {
+      method: "POST", headers: allowed,
+      body: JSON.stringify({ kind: "ORGAO", name: "Unidade com pátio", default_yard_id: yardId }),
+    });
+    assert.equal(created.status, 201);
+    const { data: { id } } = await created.json() as { data: { id: string } };
+    const url = units + "/" + id + "/yards";
+    const initial = await fetch(url, { headers: allowed });
+    assert.equal(initial.status, 200);
+    assert.deepEqual(await initial.json(), { data: {
+      unitId: id, defaultYardId: yardId, items: [
+        { id: yardId, name: "Pátio A", active: true, selected: true },
+        { id: second.id, name: "Pátio B", active: true, selected: false },
+      ],
+    } });
+    const scope = t.mock.method(AuthorityUnitService.prototype, "canConfigureYards", async () => false);
+    const denied = await fetch(url, {
+      method: "PUT", headers: allowed,
+      body: JSON.stringify({ yardIds: [second.id], defaultYardId: second.id }),
+    });
+    assert.equal(denied.status, 403, "M-45: PUT exige alcance da organização");
+    assert.equal((await fetch(url, { headers: allowed })).status, 403);
+    scope.mock.restore();
+    const unchanged = await fetch(url, { headers: allowed });
+    assert.equal((await unchanged.json()).data.defaultYardId, yardId);
+    const replacement = await fetch(url, {
+      method: "PUT", headers: allowed,
+      body: JSON.stringify({ yardIds: [second.id], defaultYardId: second.id }),
+    });
+    assert.equal(replacement.status, 200);
+    const current = await replacement.json();
+    assert.deepEqual(current, { data: {
+      unitId: id, defaultYardId: second.id, items: [
+        { id: yardId, name: "Pátio A", active: true, selected: false },
+        { id: second.id, name: "Pátio B", active: true, selected: true },
+      ],
+    } });
+    const empty = await fetch(url, { method: "PUT", headers: allowed, body: JSON.stringify({ yardIds: [] }) });
+    assert.equal(empty.status, 422);
+    const after = await fetch(url, { headers: allowed });
+    assert.deepEqual(await after.json(), current);
+  });
+});

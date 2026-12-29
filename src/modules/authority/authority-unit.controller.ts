@@ -39,6 +39,16 @@ export class AuthorityUnitController {
     return { status: 201, body: { data: toAuthorityUnitDto(unit) } };
   }
 
+  async listUnitYards(request: Request) {
+    const [service, actor] = await this.resolve(request);
+    return { data: await service.listUnitYards(actor, request.params.unitId) };
+  }
+
+  async replaceUnitYards(request: Request) {
+    const [service, actor] = await this.resolve(request);
+    return { data: await service.replaceUnitYards(actor, request.params.unitId, request.body) };
+  }
+
   async get(request: Request) {
     const [service, actor] = await this.resolve(request);
     const unit = await service.get(actor, parseUnitIdParam(request.params.unitId));

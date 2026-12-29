@@ -130,7 +130,7 @@ export type M09ProjectionTarget = {
     readonly authorityUnitId: string;
     readonly passwordHash: string;
     readonly status: "SUSPENDED" | "REVOKED";
-  }): Promise<{ readonly id: string }>;
+  }): Promise<{ readonly id: string } | null>;
   /** O pátio padrão da unidade, ativo ou não; `null` quando ela não tem. */
   resolveUnitYard(unitId: string): Promise<{ readonly id: string; readonly active: boolean } | null>;
   ensureRemovalCall(input: {
@@ -478,6 +478,10 @@ export async function applyLegacyM09Foundation(input: ApplyLegacyM09FoundationIn
       passwordHash: unusablePasswordHash(),
       status: credential.isActive ? "SUSPENDED" : "REVOKED",
     });
+    if (!created) {
+      await hold("autoridades", credential.sourceKey, "Unidade da autoridade sem pátio ativo.", "ORPHAN_PARENT");
+      continue;
+    }
     await input.target.putMap({ sourceTable: "autoridades", sourceKey: credential.sourceKey, targetModel: "AuthorityCredential", targetId: created.id, relationType: "1:1" });
     await input.target.putMap({ sourceTable: "autoridades", sourceKey: credential.sourceKey, targetModel: "AuthorityUnit", targetId: unit.id, relationType: "1:N" });
     result.credentials += 1;
