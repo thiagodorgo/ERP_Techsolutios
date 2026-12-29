@@ -70,8 +70,7 @@ export class LegacyProcessPhotoGateway {
     const listed: Array<{ photo: PlacedPhoto; available: boolean }> = [];
     for (const group of groups) {
       const preferred = group[0]!;
-      // O pacote e a confirmação conferem os bytes ao abrir cada foto.
-      const usable = use === "dossier" ? await this.findReadablePhoto(tenantId, group)
+      const usable = use === "dossier" ? (await this.findReadablePhoto(tenantId, group, use))?.photo
         : group.find(({ row }) => isServablePhoto(row));
       listed.push({ photo: usable ?? preferred, available: usable !== undefined });
     }
@@ -87,27 +86,37 @@ export class LegacyProcessPhotoGateway {
       if (index < 0) continue;
       const { row } = group[index]!;
       if (!isServablePhoto(row)) break;
-      if (index > 0 && (use !== "dossier" || await this.findReadablePhoto(tenantId, group.slice(0, index)))) break;
+      if (index > 0 && (use !== "dossier" || await this.findReadablePhoto(tenantId, group.slice(0, index), use))) break;
       return this.readPhoto(tenantId, row);
     }
     throw legacyArchiveNotFound();
   }
 
-  private async findReadablePhoto(tenantId: string, group: readonly PlacedPhoto[]): Promise<PlacedPhoto | undefined> {
-    for (const photo of group) {
-      if (isServablePhoto(photo.row) && await this.hasReadableFile(tenantId, photo.row)) return photo;
+  async *readAuctionPackagePhotos(tenantId: string, processId: string): AsyncGenerator<LegacyProcessPhotoFile> {
+    const groups = await this.loadPhotoGroups(tenantId, processId, "auction_package");
+    for (const group of [...groups].sort((left, right) => comparePhotos(left[0]!, right[0]!))) {
+      const selected = await this.findReadablePhoto(tenantId, group, "auction_package");
+      if (selected) yield selected.file;
     }
-    return undefined;
   }
 
-  private async hasReadableFile(tenantId: string, row: HistoricalAttachment): Promise<boolean> {
-    try {
-      await this.readPhoto(tenantId, row);
-      return true;
-    } catch (error) {
-      if (error instanceof LegacyArchiveError && (error.reason === "not_found" || error.reason === "storage_unavailable")) return false;
-      throw error;
+  private async findReadablePhoto(
+    tenantId: string,
+    group: readonly PlacedPhoto[],
+    use: LegacyProcessPhotoUse,
+  ): Promise<{ photo: PlacedPhoto; file: LegacyProcessPhotoFile } | undefined> {
+    for (const photo of group) {
+      if (!isServablePhoto(photo.row)) continue;
+      try {
+        return { photo, file: await this.readPhoto(tenantId, photo.row) };
+      } catch (error) {
+        if (!(error instanceof LegacyArchiveError)) throw error;
+        if (error.reason === "not_found") continue;
+        if (use === "dossier" && error.reason === "storage_unavailable") continue;
+        throw error;
+      }
     }
+    return undefined;
   }
 
   private async readPhoto(tenantId: string, row: HistoricalAttachment): Promise<LegacyProcessPhotoFile> {

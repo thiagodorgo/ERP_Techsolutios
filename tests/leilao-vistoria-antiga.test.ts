@@ -4,6 +4,7 @@ import { Readable } from "node:stream";
 import test from "node:test";
 
 import type { HistoricalAttachment } from "@prisma/client";
+import { readLegacyLotPhotos } from "../src/modules/auction/auction-lot-package.js";
 import { createAuctionInspectionComplete } from "../src/modules/auction/auction.repository.js";
 import {
   LegacyInspectionService,
@@ -143,6 +144,15 @@ test("T-J1-01 · CA-E15/CA-E24 · a vistoria aceita a derivada de entrada que o 
   assert.equal(confirmation.availablePhotoCount, 1);
   assert.equal(confirmation.openedPhotoCount, 1);
   assert.deepEqual(await ctx.confirmation.current(ctx.actor, ctx.processId), confirmation);
+});
+
+test("T-L3-DERIVADA · o pacote inclui a derivada íntegra quando o original falha na conferência", async () => {
+  const ctx = await scenario();
+  ctx.addPhoto(ctx.changedId);
+  ctx.addDerivative(ctx.availableId, ctx.changedId);
+  const photos: Buffer[] = [];
+  for await (const photo of readLegacyLotPhotos(ctx.photos, ctx.tenantId, ctx.processId)) photos.push(photo);
+  assert.deepEqual(photos, [JPEG_BYTES]);
 });
 
 test("T-E15 · a porta do leilão aceita a vistoria antiga após confirmação no pátio atual", async () => {
