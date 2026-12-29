@@ -525,7 +525,17 @@ export async function readMonthlyAuthorityMoney(
 
   let ambiguous = 0;
   let counted = 0;
-  let unproven = 0;
+  // A consulta de itens não devolve fichas sem filhos. Mantenha o valor
+  // ausente e sinalize a lacuna quando a ficha participa da competência.
+  const recordsWithItems = new Set(archiveRows.map(({ vehicle_id }) => vehicle_id));
+  let unproven = history.filter((record) => {
+    const { recordId, yardId } = record.identity;
+    const key = record.promotedProcessId ?? recordId;
+    const { recolhido, liberado, inYardId } = record.position;
+    const inReport = recolhido || liberado || inYardId !== null;
+    return inReport && inScopeYard(yardId) && lineAllowed(key)
+      && !provenKeys.has(key) && !recordsWithItems.has(recordId);
+  }).length;
   const archiveContributions: MonthlyMoneyContribution[] = [];
   const standaloneKeys = new Set<string>();
   const candidates = new Map<string, ArchiveVehicleSettlements>();

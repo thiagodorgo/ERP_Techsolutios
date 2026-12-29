@@ -559,6 +559,46 @@ test("G2-mem · T-MO-07: uma decisão de acervo alimenta linha, rodapé e cobert
   }
 });
 
+test("T-MO-07 acervo com movimento sem documento deixa o recebimento em aberto", async () => {
+  const yardId = "patio";
+  const request: MonthlyMoneyReadRequest = {
+    tenantId: "org",
+    window: { from: date("2026-11-01T03:00:00Z"), toExclusive: r8At },
+    timeZone: zone,
+    allowedYardIds: [yardId],
+    unitIds: undefined,
+    filters: {},
+  };
+  const tx = {
+    impoundManualSettlement: { findMany: async () => [] },
+    impoundPaymentReceipt: { findMany: async () => [] },
+    $queryRaw: async () => [],
+  } as unknown as Prisma.TransactionClient;
+  const record: Parameters<typeof readMonthlyAuthorityMoney>[2][number] = {
+    identity: {
+      tenantId: request.tenantId, recordId: "ficha-sem-baixa", sourceSystem: "synthetic",
+      sourceTable: "veiculos", sourceKey: "10", companyKey: "2", yardId,
+    },
+    promotedProcessId: null,
+    authorityUnitId: null, vehicleTypeId: null,
+    yardName: "Pátio", authorityUnitName: null, vehicleTypeName: null,
+    transferredFromPreviousAgreement: null,
+    position: { entry: { at: nov10, yardId }, exit: null, inYardId: yardId, recolhido: true, liberado: false, coverage: [] },
+    vehicle: { plate: null, brand: null, model: null, drv: null, chassis: null, status: null, calledTime: null, arrivalTime: null, traveledKm: null },
+  };
+  const empty = await readMonthlyAuthorityMoney(tx, request, []);
+  assert.equal(empty.coverage.archive.unproven, 0);
+
+  const money = await readMonthlyAuthorityMoney(tx, request, [
+    record,
+    { ...record, identity: { ...record.identity, recordId: "ficha-fora-do-corte" },
+      position: { ...record.position, entry: null, inYardId: null, recolhido: false } },
+  ]);
+  assert.equal(money.totalCents, 0n);
+  assert.deepEqual(money.lines, []);
+  assert.equal(money.coverage.archive.unproven, 1);
+});
+
 test("T-MO-14, T-MO-04/07/09 e M-MO-08: leitura real do dinheiro por competência, pátio e acervo", async (t) => {
   const url = process.env.DATABASE_URL;
   assert.ok(url, "DATABASE_URL do Postgres descartável migrado é obrigatória");
