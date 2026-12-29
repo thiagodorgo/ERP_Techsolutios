@@ -1,6 +1,6 @@
 import { Plus } from "lucide-react";
 import type { FormEvent } from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useMemo } from "react";
 
 import { DenseTable, type DenseColumn } from "../../../../components/dense-list";
 import { DetailProp, StatePanel, StatePanelAction } from "../../../../components/patterns";
@@ -43,6 +43,8 @@ export function YardTaxProfilePanel({ yardId, timezone, context, canReadRules, c
   }, [context, yardId]);
   useEffect(() => { if (canReadRules) void read(); }, [canReadRules, read]);
 
+  const rules = useMemo(() => (load.status === "ready" ? load.items : []), [load]);
+
   if (!canReadRules) return null;
 
   const columns: DenseColumn<YardTaxRule>[] = [
@@ -78,10 +80,10 @@ export function YardTaxProfilePanel({ yardId, timezone, context, canReadRules, c
           </div>
         ) : null}
         {load.status === "ready" && load.items.length === 0 ? <StatePanel tone="empty" embedded title="Nenhuma regra fiscal" detail="O imposto deste pátio ainda não tem rascunho nem regra em vigor." /> : null}
-        {load.status === "ready" && load.items.length > 0 ? (
+        {rules.length > 0 ? (
           <div className="rp-lista">
             <DenseTable
-              rows={load.items}
+              rows={rules}
               keyForRow={(rule) => rule.id}
               columns={columns}
               sort={null}

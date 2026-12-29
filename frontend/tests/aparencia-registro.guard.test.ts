@@ -176,4 +176,3 @@ for (const screen of APPEARANCE_SCREENS) {
     assert.deepEqual(wrong, [], `rótulos divergentes em "${screen.key}"`);
   });
 }
-
