@@ -115,3 +115,62 @@ test("T-31 conferência da ferramenta barra somente a organização com telemetr
   keys = LOCATION_SCREEN_KEYS;
   assert.equal((await confer()).code, 0);
 });
+
+test("T-29-TX conferência e visualização leem permissões no snapshot já aberto", async (t) => {
+  // Os repositórios inicializam um cliente padrão no import, mas o CLI usa apenas o snapshot abaixo.
+  if (!process.env.DATABASE_URL) {
+    process.env.DATABASE_URL = "postgresql://unused@127.0.0.1:1/unused";
+    t.after(() => { delete process.env.DATABASE_URL; });
+  }
+  const { conferInitialAccess, renderInitialAccess } = await import("../scripts/acessos-iniciais.js");
+  const org = { id: "org-a", slug: "org-a", status: "active" };
+  const person = { id: "p1", name: "Pessoa de teste", status: "active", branch_id: null };
+  const target = { banco: "teste", organizacaoEsperada: org.id };
+  const statusReads: Prisma.UserWhereInput[] = [];
+  let snapshots = 0;
+  const tx = {
+    $transaction: async () => {
+      throw new Error("o cliente do snapshot recebeu uma segunda transação");
+    },
+    $queryRaw: async () => [{ banco: "teste" }],
+    $executeRaw: async () => 0,
+    tenant: {
+      findFirst: async () => org,
+      findMany: async () => [org],
+      findUnique: async () => ({ modules: [] }),
+    },
+    user: {
+      findMany: async () => [person],
+      findFirst: async ({ where, select }: { where: Prisma.UserWhereInput; select: Prisma.UserSelect }) => {
+        if (select.status) statusReads.push(where);
+        return { status: person.status, branch_id: person.branch_id, local_auth_credentials: [] };
+      },
+    },
+    userAccessScope: { findMany: async () => [] },
+    userRoleAssignment: { findMany: async () => [], count: async () => 0 },
+    userPermissionGrant: { findMany: async () => [] },
+    yard: { findMany: async () => [] },
+    branch: { findMany: async () => [] },
+    team: { findMany: async () => [] },
+  };
+  const db = {
+    $transaction: async (read: (client: typeof tx) => Promise<unknown>) => {
+      snapshots += 1;
+      return read(tx);
+    },
+  } as unknown as PrismaClient;
+  const bytes = Buffer.from([
+    "organizacao;pessoa;perfis;alcance;recursos;motivo;proposta;avisos",
+    "org-a;p1;;SEM_PATIO;;Decisão aprovada;;",
+  ].join("\n"));
+
+  const conference = await conferInitialAccess(db, target, []);
+  assert.deepEqual(conference.divergentPeople, [person.id]);
+  const preview = await renderInitialAccess(db, target, bytes);
+  assert.equal(preview["Fica sem pátio nenhum"].length, 1);
+  assert.equal(snapshots, 2);
+  assert.deepEqual(statusReads, [
+    { id: person.id, tenant_id: org.id },
+    { id: person.id, tenant_id: org.id },
+  ]);
+});
