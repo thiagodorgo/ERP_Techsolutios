@@ -317,7 +317,18 @@ if (!connectionString) {
       "POST /legacy-import/user-reactivations/:reconciliationId/approve",
       "POST /legacy-import/user-reactivations/:reconciliationId/resend-invitation",
     ]);
-    assert.equal(fechadas.length, 123, "118 rotas anteriores e cinco portas de reativação da M11-09b");
+    const revisaoFrota = fechadas
+      .filter((linha) => linha.area === "valores-da-os-e-da-frota" && linha.pattern.endsWith("/payable-review"))
+      .map((linha) => `${linha.method} ${linha.pattern}`).sort();
+    assert.deepEqual(revisaoFrota, [
+      "GET /fines/payable-review",
+      "GET /fuel-logs/payable-review",
+      "GET /maintenance-orders/payable-review",
+      "POST /fines/payable-review",
+      "POST /fuel-logs/payable-review",
+      "POST /maintenance-orders/payable-review",
+    ]);
+    assert.equal(fechadas.length, 129, "123 rotas anteriores e seis portas de revisão de valores da frota");
 
     await t.test("toda rota trancada dá a mesma recusa a pátio, filial e sem pátio, exista ou não o recurso, e nada é gravado", async () => {
       const antes = await retrato();
