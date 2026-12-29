@@ -1,0 +1,220 @@
+import { Prisma, type PrismaClient } from "@prisma/client";
+
+import { withTenantRls } from "../../database/rls.js";
+import type {
+  PayoutHoldReason,
+  PayoutLedgerDetail,
+  PayoutLedgerFilter,
+  PayoutLedgerPart,
+  PayoutLedgerReach,
+  PayoutLedgerReader,
+  PayoutLedgerRow,
+  PayoutLedgerSummary,
+  PayoutLedgerView,
+  PayoutPartStatus,
+} from "./payout-ledger.types.js";
+
+// B-LEG-M05-10 (F1) — o livro de repasses lido por SQL. O livro nasce junto com a cobrança, antes de alguém pagar: só
+// entra na leitura o que foi pago e quitado, senão "a repassar" somaria dinheiro que não entrou. Cobrança cancelada ou
+// estornada não entra. As contas são do banco; a tela não soma.
+
+const money = (expression: Prisma.Sql) => Prisma.sql`(COALESCE(${expression}, 0)::numeric(16,2))::text`;
+
+function paidCharges(reach: PayoutLedgerReach, now: Date): Prisma.Sql {
+  const yards = reach.yardIds === undefined ? Prisma.empty : Prisma.sql`AND c."yard_id"::text = ANY(${[...reach.yardIds]}::text[])`;
+  return Prisma.sql`
+    SELECT c."id", c."yard_id", y."name" AS "yard_name", y."timezone", p."vehicle_plate", p."removal_document_number",
+           c."service_due_amount", c."platform_margin_amount", c."gross_amount", c."gateway_fee_amount",
+           c."tax_invoice_amount", c."tax_municipal_amount", c."distributable_base_amount",
+           c."tax_invoice_amount" + c."tax_municipal_amount" AS "taxes", c."rule_accounts", c."rule_snapshot",
+           i."paid_amount", i."settled_at",
+           CASE WHEN cardinality(i."methods") = 1 THEN i."methods"[1] END AS "payment_method",
+           date_trunc('month', i."settled_at" AT TIME ZONE y."timezone") AS "month",
+           date_trunc('month', i."settled_at" AT TIME ZONE y."timezone") = date_trunc('month', ${now}::timestamptz AT TIME ZONE y."timezone") AS "this_month"
+    FROM "payout_charges" c
+    JOIN "impound_payment_intents" i ON i."tenant_id" = c."tenant_id" AND i."id" = c."intent_id"
+    JOIN "impound_processes" p ON p."tenant_id" = c."tenant_id" AND p."id" = c."process_id"
+    JOIN "yards" y ON y."tenant_id" = c."tenant_id" AND y."id" = c."yard_id"
+    WHERE c."tenant_id" = ${reach.tenantId}::uuid AND i."status" = 'settled' AND i."settled_at" IS NOT NULL
+      AND c."status" NOT IN ('CANCELLED', 'REVERSED') ${yards}`;
+}
+
+/** As partes dos recebedores e o que está retido. O que fica com a organização e a margem só aparecem na memória. */
+function partsOf(tenantId: string): Prisma.Sql {
+  return Prisma.sql`
+    SELECT a."id", 'share' AS "kind", a."charge_id", a."recipient_id", a."rate", a."rule_version", a."amount", a."amount" AS "original_amount",
+           a."status"::text AS "status", NULL::text AS "reason"
+    FROM "payout_allocations" a
+    WHERE a."tenant_id" = ${tenantId}::uuid AND a."kind" = 'RULE'
+    UNION ALL
+    SELECT h."id", 'hold', h."charge_id", h."due_recipient_id", NULL::numeric, NULL::integer, h."remaining_amount", h."amount", h."status", h."reason"
+    FROM "payout_holds" h
+    WHERE h."tenant_id" = ${tenantId}::uuid`;
+}
+
+const OPEN_PART = Prisma.sql`((part."kind" = 'share' AND part."status" IN ('CALCULATED', 'SENT', 'SETTLED')) OR (part."kind" = 'hold' AND part."status" = 'DUE'))`;
+
+const VIEW_SQL: Readonly<Record<PayoutLedgerView, Prisma.Sql>> = {
+  to_pay: Prisma.sql`AND part."kind" = 'share' AND part."status" IN ('CALCULATED', 'SENT')`,
+  settled: Prisma.sql`AND part."kind" = 'share' AND part."status" = 'SETTLED'`,
+  retained: Prisma.sql`AND part."kind" = 'hold'`,
+  month_fees: Prisma.sql`AND paid."this_month" AND paid."gateway_fee_amount" > 0`,
+  month_taxes: Prisma.sql`AND paid."this_month" AND paid."taxes" > 0`,
+};
+
+type PartRecord = {
+  id: string; kind: "share" | "hold"; recipient_name: string | null; percentage: string | null;
+  amount: string; status: string; reason: PayoutHoldReason | null;
+};
+type RowRecord = PartRecord & {
+  payout_id: string; vehicle_plate: string | null; removal_document_number: string | null; yard_id: string; yard_name: string; timezone: string;
+  payment_method: string | null; settled_at: Date; paid_amount: string; gateway_fee: string; taxes: string; platform_margin: string;
+};
+
+const STATUS: Readonly<Record<string, PayoutPartStatus>> = {
+  CALCULATED: "TO_PAY", SENT: "SENT", SETTLED: "SETTLED", DUE: "RETAINED", RELEASED: "RELEASED", CANCELLED: "CANCELLED", REVERSED: "CANCELLED",
+};
+
+function statusOf(value: string): PayoutPartStatus {
+  const status = STATUS[value];
+  if (!status) throw new Error("Unexpected payout part status");
+  return status;
+}
+
+export class RlsPrismaPayoutLedgerReader implements PayoutLedgerReader {
+  constructor(private readonly client: PrismaClient) {}
+
+  async list(reach: PayoutLedgerReach, filter: PayoutLedgerFilter, now: Date) {
+    const from = Prisma.sql`
+      FROM (${partsOf(reach.tenantId)}) part
+      JOIN (${paidCharges(reach, now)}) paid ON paid."id" = part."charge_id"
+      LEFT JOIN "payout_recipients" r ON r."tenant_id" = ${reach.tenantId}::uuid AND r."id" = part."recipient_id"
+      WHERE ${OPEN_PART}
+        ${filter.view ? VIEW_SQL[filter.view] : Prisma.empty}
+        ${filter.yardId ? Prisma.sql`AND paid."yard_id" = ${filter.yardId}::uuid` : Prisma.empty}
+        ${filter.plate ? Prisma.sql`AND strpos(upper(regexp_replace(COALESCE(paid."vehicle_plate", ''), '[^A-Za-z0-9]', '', 'g')), ${filter.plate}) > 0` : Prisma.empty}
+        ${filter.month ? Prisma.sql`AND to_char(paid."month", 'YYYY-MM') = ${filter.month}` : Prisma.empty}`;
+    return withTenantRls(this.client, reach.tenantId, async (tx) => {
+      const [count] = await tx.$queryRaw<{ total: number }[]>(Prisma.sql`SELECT count(*)::int AS "total" ${from}`);
+      const rows = await tx.$queryRaw<RowRecord[]>(Prisma.sql`
+        SELECT part."id", part."kind", part."status", part."reason", r."display_name" AS "recipient_name",
+               COALESCE(part."rate", (paid."rule_accounts" -> part."recipient_id"::text ->> 'percentage')::numeric)::numeric(9,6)::text AS "percentage",
+               ${money(Prisma.sql`part."amount"`)} AS "amount",
+               paid."id" AS "payout_id", paid."vehicle_plate", paid."removal_document_number", paid."yard_id", paid."yard_name", paid."timezone",
+               paid."payment_method", paid."settled_at",
+               ${money(Prisma.sql`paid."paid_amount"`)} AS "paid_amount", ${money(Prisma.sql`paid."gateway_fee_amount"`)} AS "gateway_fee",
+               ${money(Prisma.sql`paid."taxes"`)} AS "taxes", ${money(Prisma.sql`paid."platform_margin_amount"`)} AS "platform_margin"
+        ${from}
+        ORDER BY paid."settled_at" DESC, paid."id", part."kind" DESC, part."amount" DESC, part."id"
+        LIMIT ${filter.pageSize} OFFSET ${(filter.page - 1) * filter.pageSize}`);
+      return { rows: rows.map(mapRow), total: count?.total ?? 0 };
+    });
+  }
+
+  async summary(reach: PayoutLedgerReach, now: Date): Promise<PayoutLedgerSummary> {
+    return withTenantRls(this.client, reach.tenantId, async (tx) => {
+      const paid = paidCharges(reach, now);
+      const parts = await tx.$queryRaw<{ bucket: "to_pay" | "settled" | "retained"; reason: PayoutHoldReason | null; amount: string; count: number; whole: boolean }[]>(Prisma.sql`
+        SELECT bucket, "reason", ${money(Prisma.sql`SUM("amount")`)} AS "amount", count(*)::int AS "count", GROUPING("reason") = 1 AS "whole"
+        FROM (
+          SELECT CASE WHEN part."kind" = 'hold' THEN 'retained' WHEN part."status" = 'SETTLED' THEN 'settled' ELSE 'to_pay' END AS bucket,
+                 part."reason", part."amount"
+          FROM (${partsOf(reach.tenantId)}) part JOIN (${paid}) paid ON paid."id" = part."charge_id"
+          WHERE ${OPEN_PART}
+        ) classified
+        GROUP BY GROUPING SETS ((bucket), (bucket, "reason"))
+        ORDER BY bucket, "reason"`);
+      // Tarifa e impostos são do pagamento: somados uma vez por cobrança, nunca por parte.
+      const [charges] = await tx.$queryRaw<{ fees: string; fee_count: number; taxes: string; tax_count: number }[]>(Prisma.sql`
+        SELECT ${money(Prisma.sql`SUM(paid."gateway_fee_amount")`)} AS "fees", (count(*) FILTER (WHERE paid."gateway_fee_amount" > 0))::int AS "fee_count",
+               ${money(Prisma.sql`SUM(paid."taxes")`)} AS "taxes", (count(*) FILTER (WHERE paid."taxes" > 0))::int AS "tax_count"
+        FROM (${paid}) paid WHERE paid."this_month"`);
+      const months = await tx.$queryRaw<{ month: string; yards: string; retained: string; organization: string; platform_margin: string; charges: string; gross: string }[]>(Prisma.sql`
+        SELECT to_char(paid."month", 'YYYY-MM') AS "month",
+               ${money(Prisma.sql`SUM(split."yards")`)} AS "yards", ${money(Prisma.sql`SUM(split."retained")`)} AS "retained",
+               ${money(Prisma.sql`SUM(paid."service_due_amount" - split."yards" - split."retained" - paid."gateway_fee_amount" - paid."taxes")`)} AS "organization",
+               ${money(Prisma.sql`SUM(paid."platform_margin_amount")`)} AS "platform_margin",
+               ${money(Prisma.sql`SUM(paid."gateway_fee_amount" + paid."taxes")`)} AS "charges", ${money(Prisma.sql`SUM(paid."gross_amount")`)} AS "gross"
+        FROM (${paid}) paid
+        CROSS JOIN LATERAL (
+          SELECT COALESCE(SUM(part."amount") FILTER (WHERE part."kind" = 'share'), 0) AS "yards",
+                 COALESCE(SUM(part."amount") FILTER (WHERE part."kind" = 'hold'), 0) AS "retained"
+          FROM (${partsOf(reach.tenantId)}) part WHERE part."charge_id" = paid."id" AND ${OPEN_PART}
+        ) split
+        GROUP BY paid."month" ORDER BY paid."month" DESC LIMIT 6`);
+      const yards = await tx.$queryRaw<{ id: string; name: string }[]>(Prisma.sql`
+        SELECT DISTINCT paid."yard_id" AS "id", paid."yard_name" AS "name" FROM (${paid}) paid ORDER BY "name", "id"`);
+      const totalOf = (bucket: string) => {
+        const row = parts.find((part) => part.bucket === bucket && part.whole);
+        return { amount: row?.amount ?? "0.00", count: row?.count ?? 0 };
+      };
+      return {
+        toPay: totalOf("to_pay"),
+        settled: totalOf("settled"),
+        retained: totalOf("retained"),
+        monthFees: { amount: charges?.fees ?? "0.00", count: charges?.fee_count ?? 0 },
+        monthTaxes: { amount: charges?.taxes ?? "0.00", count: charges?.tax_count ?? 0 },
+        retainedByReason: parts.flatMap((part) => (part.bucket === "retained" && !part.whole && part.reason ? [{ reason: part.reason, amount: part.amount, count: part.count }] : [])),
+        months: months.reverse().map(({ platform_margin: platformMargin, ...month }) => ({ ...month, platformMargin })),
+        yards,
+      };
+    });
+  }
+
+  async find(reach: PayoutLedgerReach, payoutId: string): Promise<PayoutLedgerDetail | null> {
+    return withTenantRls(this.client, reach.tenantId, async (tx) => {
+      const [charge] = await tx.$queryRaw<ChargeRecord[]>(Prisma.sql`
+        SELECT paid."id", paid."vehicle_plate", paid."removal_document_number", paid."yard_id", paid."yard_name", paid."timezone",
+               paid."payment_method", paid."settled_at", ${money(Prisma.sql`paid."paid_amount"`)} AS "paid_amount",
+               ${money(Prisma.sql`paid."gross_amount"`)} AS "gross", ${money(Prisma.sql`paid."platform_margin_amount"`)} AS "platform_margin",
+               ${money(Prisma.sql`paid."service_due_amount"`)} AS "service_due", ${money(Prisma.sql`paid."gateway_fee_amount"`)} AS "gateway_fee",
+               ${money(Prisma.sql`paid."tax_invoice_amount"`)} AS "invoice_tax", ${money(Prisma.sql`paid."tax_municipal_amount"`)} AS "municipal_tax",
+               ${money(Prisma.sql`paid."distributable_base_amount"`)} AS "distributable_base",
+               ${money(Prisma.sql`paid."service_due_amount" - paid."gateway_fee_amount" - paid."taxes" - (
+                 SELECT COALESCE(SUM(part."amount"), 0) FROM (${partsOf(reach.tenantId)}) part WHERE part."charge_id" = paid."id" AND ${OPEN_PART})`)} AS "organization_net"
+        FROM (${paidCharges(reach, new Date(0))}) paid WHERE paid."id" = ${payoutId}::uuid`);
+      if (!charge) return null;
+      const parts = await tx.$queryRaw<(PartRecord & { original_amount: string; rule_version: number | null })[]>(Prisma.sql`
+        SELECT part."id", part."kind", part."status", part."reason", r."display_name" AS "recipient_name",
+               COALESCE(part."rate", (c."rule_accounts" -> part."recipient_id"::text ->> 'percentage')::numeric)::numeric(9,6)::text AS "percentage",
+               COALESCE(part."rule_version", (c."rule_snapshot" ->> 'version')::integer) AS "rule_version",
+               ${money(Prisma.sql`part."amount"`)} AS "amount", ${money(Prisma.sql`part."original_amount"`)} AS "original_amount"
+        FROM (${partsOf(reach.tenantId)}) part
+        JOIN "payout_charges" c ON c."tenant_id" = ${reach.tenantId}::uuid AND c."id" = part."charge_id"
+        LEFT JOIN "payout_recipients" r ON r."tenant_id" = ${reach.tenantId}::uuid AND r."id" = part."recipient_id"
+        WHERE part."charge_id" = ${payoutId}::uuid
+        ORDER BY part."kind" DESC, part."amount" DESC, part."id"`);
+      return mapDetail(charge, parts.map((part): PayoutLedgerPart => ({
+        id: part.id, kind: part.kind, recipientName: part.recipient_name, percentage: part.percentage, ruleVersion: part.rule_version,
+        amount: part.amount, originalAmount: part.original_amount, status: statusOf(part.status), holdReason: part.reason,
+      })));
+    });
+  }
+}
+
+type ChargeRecord = {
+  id: string; vehicle_plate: string | null; removal_document_number: string | null; yard_id: string; yard_name: string; timezone: string;
+  payment_method: string | null; settled_at: Date; paid_amount: string; gross: string; platform_margin: string; service_due: string; gateway_fee: string;
+  invoice_tax: string; municipal_tax: string; distributable_base: string; organization_net: string;
+};
+
+function mapDetail(row: ChargeRecord, parts: readonly PayoutLedgerPart[]): PayoutLedgerDetail {
+  return {
+    id: row.id, vehiclePlate: row.vehicle_plate, removalDocumentNumber: row.removal_document_number, yardId: row.yard_id, yardName: row.yard_name,
+    timezone: row.timezone, paymentMethod: row.payment_method, paidAt: row.settled_at, paidAmount: row.paid_amount,
+    calculation: {
+      gross: row.gross, platformMargin: row.platform_margin, serviceDue: row.service_due, gatewayFee: row.gateway_fee, invoiceTax: row.invoice_tax,
+      municipalTax: row.municipal_tax, distributableBase: row.distributable_base, organizationNet: row.organization_net,
+    },
+    parts,
+  };
+}
+
+function mapRow(row: RowRecord): PayoutLedgerRow {
+  return {
+    id: row.id, payoutId: row.payout_id, kind: row.kind, vehiclePlate: row.vehicle_plate, removalDocumentNumber: row.removal_document_number,
+    yardId: row.yard_id, yardName: row.yard_name, timezone: row.timezone, recipientName: row.recipient_name, paymentMethod: row.payment_method,
+    paidAt: row.settled_at, paidAmount: row.paid_amount, gatewayFee: row.gateway_fee, taxes: row.taxes, platformMargin: row.platform_margin,
+    percentage: row.percentage, amount: row.amount, status: statusOf(row.status), holdReason: row.reason,
+  };
+}

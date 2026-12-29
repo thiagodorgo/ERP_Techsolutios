@@ -716,6 +716,54 @@ test("T-F3-01 regra antiga obsoleta, dividida, de um item ou de conta por confer
   }
 });
 
+test("T-F3-02 confirmar a divisão: as partes aparecem com nome, só com todas as contas conferidas, e pede confirmação consciente", async () => {
+  const { recipientId: _recipient, percentage: _percentage, ...withoutShare } = legacyRule;
+  const shares = [{ recipientId: R1, recipientName: "Recebedor Um", percentage: "62.500000" }, { recipientId: R2, recipientName: "Recebedor Dois", percentage: "37.500000" }];
+  legacy = [{ ...withoutShare, profileId: OTHER, shares }];
+  let view = await mount();
+  await openLegacy(view.container);
+  assert.match(text(view.container), /Recebedor Um62,5%.*Recebedor Dois37,5%/);
+  assert.match(text(view.container), /Falta conferir a conta de um dos recebedores/);
+  assert.equal(button(view.container, "Confirmar a regra"), undefined, "uma conta por conferir trava a divisão inteira");
+  await view.close();
+
+  recipients = [confirmed, { ...pending, status: "ACTIVE", accountConfirmed: true }];
+  calls = [];
+  write = () => ({ data: activeRule });
+  view = await mount();
+  try {
+    await openLegacy(view.container);
+    await click(button(view.container, "Confirmar a regra"));
+    const windowText = text(dialog(view.container));
+    assert.match(windowText, /Recebedor Um recebe 62,5%.*Recebedor Dois recebe 37,5%/);
+    assert.doesNotMatch(windowText, TECHNICAL);
+    await type(view.container, "motivo", "Conferido");
+    await type(view.container, "vigencia", "2026-12-01");
+    const send = () => elements(dialog(view.container), (el) => el.localName === "button" && el.getAttribute("type") === "submit")[0];
+    assert.equal(propsOf(send()).disabled, true, "sem a confirmação consciente não envia");
+    await act(async () => (propsOf(field(view.container, "confirmo")).onChange as (event: unknown) => void)({ target: { checked: true } }));
+    assert.equal(propsOf(send()).disabled, false);
+    await submit(view.container);
+    assert.deepEqual(writes(), [["POST", `/rules/${LEGACY}/activate`, { reason: "Conferido", expectedActiveRuleId: null, effectiveFrom: "2026-12-01T03:00:00.000Z" }]]);
+  } finally {
+    await view.close();
+  }
+});
+
+test("T-F3-02 confirmar a regra de um item: a linha, o detalhe e a janela dizem de qual item ela é", async () => {
+  legacy = [{ ...legacyRule, scope: "YARD_ITEM", yardPriceSheetId: SHEET, priceSheetItemId: ITEM, priceSheetItemName: "Diária", vehicleCategory: "Moto" }];
+  read = (call) => (call.path.includes("scope=YARD_ITEM") ? { data: null } : undefined);
+  const view = await mount();
+  try {
+    await openLegacy(view.container);
+    assert.match(text(rows(view.container)[0]), /Diária \(Moto\)/);
+    await click(button(view.container, "Confirmar a regra"));
+    assert.match(text(dialog(view.container)), /Recebedor Um passa a receber 7,25% do repasse do item Diária \(Moto\)/);
+  } finally {
+    await view.close();
+  }
+});
+
 test("T-F3-01 a regra antiga de um item compara com a regra do mesmo item, não com a do pátio", async () => {
   legacy = [{ ...legacyRule, scope: "YARD_ITEM", yardPriceSheetId: SHEET, priceSheetItemId: ITEM }];
   rule = activeRule;
@@ -724,6 +772,40 @@ test("T-F3-01 a regra antiga de um item compara com a regra do mesmo item, não 
     read = (call) => (call.path === item ? { data: active } : undefined);
     const view = await mount();
     assert.match(text(legacyCard(view.container)), count);
+    await view.close();
+  }
+});
+
+test("T-F3-04 versões da regra: o cartão abre a lista do servidor, com quem confirmou, o motivo e a vigência", async () => {
+  rule = activeRule;
+  const part = (recipientName: string, percentage: string) => ({ recipientId: recipientName, recipientName, percentage });
+  let versions: Reply = { data: { items: [
+    { id: "v3", scope: "YARD", version: 3, status: "ACTIVE", shares: [part("Recebedor Um", "12.500000")], effectiveFrom: "2026-12-01T03:00:00.000Z", effectiveTo: null, reason: "Novo acordo", confirmedAt: "2026-12-01T03:00:00.000Z", confirmedByName: "Pessoa Exemplo", confirmedBy: "id-secreto" },
+    { id: "v2", scope: "YARD", version: 2, status: "ARCHIVED", shares: [part("Recebedor Um", "10.000000"), part("Recebedor Dois", "90.000000")], effectiveFrom: "2026-10-05T03:00:00.000Z", effectiveTo: "2026-12-01T03:00:00.000Z", reason: "Primeiro acordo", confirmedAt: null, confirmedByName: null },
+  ] } };
+  read = (call) => (call.path === `${BASE}/rules/history` ? versions : undefined);
+  let view = await mount();
+  try {
+    assert.equal(calls.some((call) => call.path.endsWith("/history")), false, "só lê quando a pessoa pede");
+    await click(card(view.container, "Regra em vigor"));
+    assert.deepEqual(rows(view.container).map((row) => row.getAttribute("data-row-key")), ["v3", "v2"]);
+    assert.match(text(rows(view.container)[0]), /01\/12\/2026.*Hoje.*Recebedor Um 12,5%.*O pátio todo.*Em vigor/);
+    assert.match(text(rows(view.container)[1]), /05\/10\/2026.*01\/12\/2026.*Recebedor Um 10% · Recebedor Dois 90%.*Encerrada/);
+    await click(rows(view.container)[0]);
+    assert.match(text(view.container), /Pessoa Exemplo.*Novo acordo/);
+    await click(rows(view.container)[1]);
+    assert.match(text(view.container), /Confirmada porNão informado.*Primeiro acordo/);
+    assert.doesNotMatch(text(view.container), /Novo acordo|secreto/, "um detalhe por vez, sem identificador");
+    await click(card(view.container, "Regra em vigor"));
+    assert.equal(rows(view.container).length, 2, "o segundo clique devolve os recebedores");
+  } finally {
+    await view.close();
+  }
+  for (const [reply, message] of [[{ data: { items: [] } }, /Nenhuma versão ainda/], [{ status: 500 }, /Não foi possível carregar o histórico/], [{ status: 403 }, /Acesso não permitido/], [{ data: { items: [{ id: "x" }] } }, /Não foi possível carregar o histórico/]] as [Reply, RegExp][]) {
+    versions = reply;
+    view = await mount();
+    await click(card(view.container, "Regra em vigor"));
+    assert.match(text(view.container), message);
     await view.close();
   }
 });

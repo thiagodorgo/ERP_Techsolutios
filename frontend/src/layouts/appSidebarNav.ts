@@ -48,6 +48,7 @@ import {
   ShieldCheck,
   Siren,
   Smartphone,
+  Split,
   Tablet,
   Tag,
   Tags,
@@ -129,6 +130,8 @@ const PAGAMENTOS: NavItem = { label: "Pagamentos", path: "/finance?aba=pag", ico
 const CHEQUES: NavItem = { label: "Cheques", path: "/finance/cheques", icon: Banknote };
 // B-SAN3-24 (24b) — Fechamento do mês (`/finance/fechamento`, gate `financial_period:read`).
 const FECHAMENTO: NavItem = { label: "Fechamento do mês", path: "/finance/fechamento", icon: CalendarCheck };
+// B-LEG-M05-10 (F1) — os repasses da organização; a visibilidade usa `canAccessPayouts`, o mesmo da rota.
+const REPASSE: NavItem = { label: "Repasse", path: "/finance/repasses", icon: Split };
 
 const USUARIOS: NavItem = { label: "Usuários", path: "/users", icon: Users };
 const PERFIS_ACESSO: NavItem = { label: "Perfis de acesso", path: "/controle/usuarios/perfis", icon: KeyRound };
@@ -215,7 +218,7 @@ const G_FROTA_OPERACIONAL: NavGroup = {
 };
 const G_GESTAO_FULL: NavGroup = {
   label: "GESTÃO",
-  items: [PESSOAS, CLIENTES, FILIAIS, FORNECEDORES, EQUIPES, PROFISSIONAIS, SERVICOS, TABELAS_VALORES, TARIFAS, TAGS, CLASSIFICACOES_FINANCEIRAS, TIPOS_VEICULO, PONTOS_INTERESSE, CIDADES, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, FINANCEIRAS],
+  items: [PESSOAS, CLIENTES, FILIAIS, FORNECEDORES, EQUIPES, PROFISSIONAIS, SERVICOS, TABELAS_VALORES, TARIFAS, TAGS, CLASSIFICACOES_FINANCEIRAS, TIPOS_VEICULO, PONTOS_INTERESSE, CIDADES, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, REPASSE, FINANCEIRAS],
 };
 const G_ADMIN_FULL: NavGroup = {
   label: "ADMINISTRAÇÃO",
@@ -245,7 +248,7 @@ export const MODULE_NAV: Readonly<Record<string, readonly NavItem[]>> = {
   frota: [VIATURAS, REBOQUES, GUINCHEIROS, ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS],
   cadastros: [CLIENTES, PESSOAS, FILIAIS, FORNECEDORES, EQUIPES, PROFISSIONAIS, SERVICOS, TABELAS_VALORES, TARIFAS, TAGS, CLASSIFICACOES_FINANCEIRAS, TIPOS_VEICULO, PONTOS_INTERESSE, CIDADES],
   estoque: [ESTOQUE],
-  financeiro: [FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, ESTOQUE_CUSTODIA],
+  financeiro: [FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, REPASSE, ESTOQUE_CUSTODIA],
   remuneracoes: [REMUNERACOES, EXTRATO_PROFISSIONAL],
   patios: [PAINEL_PATIOS, PATIOS, PEDIDOS_AUTORIDADES, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, CAIXA_PATIO, OUTROS_DESTINOS, ORDENS_JUDICIAIS, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, ORGAOS_UNIDADES, TABELA_VALORES_PATIO, ENTRADAS_SAIDAS, REMOCOES_GUARDA, EDITAL_NOTIFICACAO],
   telemetria: [TELE_QUILOMETRAGEM, TELE_ACESSOS, TELE_RECUSAS, TELE_DISPOSITIVOS, TELE_RASTREAMENTO],
@@ -288,7 +291,7 @@ export const NAV_BY_ROLE: Record<RoleKind, readonly NavGroup[]> = {
     // levava ao 403. O backend é a autoridade; esta camada só molda o menu.
     { label: "OPERAÇÃO", items: [OS, ORCAMENTOS, APROVACOES, CHECKLISTS] },
     { label: "FROTA", items: [ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS, EXTRATO_PROFISSIONAL] },
-    { label: "GESTÃO", items: [PESSOAS, CLIENTES, SERVICOS, CLASSIFICACOES_FINANCEIRAS, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, ESTOQUE_CUSTODIA, FATURAMENTO] },
+    { label: "GESTÃO", items: [PESSOAS, CLIENTES, SERVICOS, CLASSIFICACOES_FINANCEIRAS, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, REPASSE, ESTOQUE_CUSTODIA, FATURAMENTO] },
     { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES, MODELOS_CHECKLIST, CONFIGURACAO_FISCAL, MINHA_ASSINATURA] },
   ],
   // B-SAN3-04a (item 38, P-026) — Estoque (inventory): menu PRÓPRIO. Antes o papel não tinha rótulo, caía em "gestor"
@@ -379,6 +382,7 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/finance?aba=pag",
   "/finance/cheques",
   "/finance/fechamento",
+  "/finance/repasses",
   "/users",
   "/audit",
   "/controle/usuarios/acessos",
@@ -535,6 +539,11 @@ export function canAccessYardCash(permissions: readonly string[]): boolean {
   return YARD_CASH_PERMISSIONS.every((permission) => permissions.includes(permission));
 }
 
+/** B-LEG-M05-10 (F1) — Repasse: a leitura dos repasses e a chave da tela. */
+export function canAccessPayouts(permissions: readonly string[]): boolean {
+  return ["payouts:read", "screen:finance.payouts"].every((permission) => permissions.includes(permission));
+}
+
 /** Órgãos e unidades: a chave da tela e ao menos uma das duas leituras. Cada visão some sem a leitura dela. */
 export function canAccessAuthorityUnits(permissions: readonly string[]): boolean {
   return ["authority_units:read", "jurisdiction:read"].some((permission) => permissions.includes(permission)) && permissions.includes("screen:registry.authorityUnits");
@@ -605,6 +614,9 @@ export function computeHiddenNavPaths(
   }
   if (permissions && !canAccessYardCash(permissions)) {
     hidden.add(YARD_CASH_PATH);
+  }
+  if (permissions && !canAccessPayouts(permissions)) {
+    hidden.add(REPASSE.path);
   }
   if (permissions && !canAccessAuthorityUnits(permissions)) {
     hidden.add(ORGAOS_UNIDADES.path);

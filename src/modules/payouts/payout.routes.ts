@@ -1,18 +1,24 @@
 import { Router, type Request, type Response } from "express";
-import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
+import { createPersistentRbacContextMiddleware, type PersistentAuthorizationResolver } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { YardError } from "../yard/yard.types.js";
 import { rejectPlatformIdentities } from "./payout-platform-identity.js";
+import { PayoutLedgerController, type PayoutLedgerResolver } from "./payout-ledger.controller.js";
 import { PayoutController, type PayoutServiceResolver } from "./payout.controller.js";
 import { PayoutError } from "./payout.types.js";
 
 export const PAYOUT_PERMISSIONS = { read: "payouts:read", manageRules: "payouts:manage_rules" } as const;
 
-export function createPayoutRouter(resolvePayout?: PayoutServiceResolver): Router {
+export function createPayoutRouter(
+  resolvePayout?: PayoutServiceResolver,
+  resolveLedger?: PayoutLedgerResolver,
+  resolveAuthorization?: PersistentAuthorizationResolver,
+): Router {
   const router = Router();
   const controller = new PayoutController(resolvePayout);
+  const ledger = new PayoutLedgerController(resolveLedger);
   // A pilha é limitada ao prefixo desta superfície: não intercepta outras rotas da API.
   router.use("/payouts/yards/:yardId", tenantContextMiddleware, createPersistentRbacContextMiddleware(), rejectPlatformIdentities);
   function handler(action: (request: Request) => Promise<unknown>, status = 200) {
@@ -31,7 +37,19 @@ export function createPayoutRouter(resolvePayout?: PayoutServiceResolver): Route
   router.post("/payouts/yards/:yardId/recipients", requirePermission(PAYOUT_PERMISSIONS.manageRules), handler((request) => controller.createRecipient(request), 201));
   router.post("/payouts/yards/:yardId/recipients/:recipientId/confirm-account", requirePermission(PAYOUT_PERMISSIONS.manageRules), handler((request) => controller.confirmRecipient(request)));
   router.get("/payouts/yards/:yardId/rules", requirePermission(PAYOUT_PERMISSIONS.read), handler((request) => controller.getRule(request)));
+  router.get("/payouts/yards/:yardId/rules/history", requirePermission(PAYOUT_PERMISSIONS.read), handler((request) => controller.listRuleHistory(request)));
   router.post("/payouts/yards/:yardId/rules", requirePermission(PAYOUT_PERMISSIONS.manageRules), handler((request) => controller.createRule(request), 201));
   router.post("/payouts/yards/:yardId/rules/:ruleId/activate", requirePermission(PAYOUT_PERMISSIONS.manageRules), handler((request) => controller.activateRule(request)));
+  // Leitura dos repasses da organização; `yards` acima tem um segmento a mais e nunca cai em `:payoutId`.
+  const ledgerAccess = [
+    tenantContextMiddleware,
+    createPersistentRbacContextMiddleware(resolveAuthorization ? { resolveAuthorization } : {}),
+    rejectPlatformIdentities,
+    requirePermission(PAYOUT_PERMISSIONS.read),
+    requirePermission("screen:finance.payouts"),
+  ];
+  router.get("/payouts", ...ledgerAccess, handler((request) => ledger.list(request)));
+  router.get("/payouts/summary", ...ledgerAccess, handler((request) => ledger.summary(request)));
+  router.get("/payouts/:payoutId", ...ledgerAccess, handler((request) => ledger.get(request)));
   return router;
 }

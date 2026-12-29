@@ -1427,11 +1427,27 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/payouts": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/payouts/:payoutId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/payouts/summary": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/payouts/yards/:yardId/recipients": {
   "classe": "LEITURA",
   "n": 1
  },
  "ROTA GET /api/v1/payouts/yards/:yardId/rules": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/payouts/yards/:yardId/rules/history": {
   "classe": "LEITURA",
   "n": 1
  },

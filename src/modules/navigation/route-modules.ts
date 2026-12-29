@@ -214,6 +214,10 @@ export const ROUTE_MODULE_OVERRIDES: readonly RouteOverride[] = [
   // contexto Financeiro (perfil canônico `finance`, chave `financial_entries:reverse`), classe {finance},
   // embora more sob /yard-cash-sessions; o estorno do balcão na sessão aberta segue {patios} pelo prefixo.
   { method: "POST", pattern: "/yard-cash-sessions/cash-outs/:cashOutId/finance-reverse", modules: ["finance"] },
+  // B-LEG-M05-10 (F1) — a leitura dos repasses da organização é financeira, como a tela dela; a regra e os recebedores de
+  // cada pátio seguem em Pátios. O padrão casa por prefixo, por isso `yards` é dito de novo (o mais longo vence).
+  { method: "GET", pattern: "/payouts", modules: ["finance"] },
+  { method: "GET", pattern: "/payouts/yards", modules: ["patios"] },
   { pattern: "/tenant/checklists", modules: ["tenant_checklist"] },
   { pattern: "/tenant/checklist-components", modules: ["tenant_checklist"] },
   { pattern: "/mobile/checklists", modules: ["tenant_checklist"] },

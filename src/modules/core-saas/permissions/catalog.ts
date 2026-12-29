@@ -146,6 +146,7 @@ export const PERMISSION_CATALOG = [
   // B-LEG-M05-10 — SEÇÃO "Repasse do pátio" na ficha do pátio, sem menu nem rota próprios: por isso fica fora do registro
   // de telas e não é derivada. Só tenant_admin (ADMIN_EXPLICIT_GRANTS) e finance (Q14); gestor, auditor e plataforma não.
   "screen:patios.yardPayoutRules",
+  "screen:finance.payouts",
   "payouts:reconcile",
   // Ω5P PR-02 (D-Ω5P-JUR-03) — Perfis normativos (parametrização nacional white-label). Distribuição IDÊNTICA a
   // yard:*/branches:* (read amplo; create/update = gestão+admins). jurisdiction:manage NÃO existe (sem rota/guard).
@@ -1150,6 +1151,8 @@ export const ADMIN_POST_MARK_WITHDRAWN = [
   { permission: "payouts:manage_rules", role: "platform_admin", decisionRef: "decisoes-dono.md:1186" },
   { permission: "screen:patios.yardPayoutRules", role: "super_admin", decisionRef: "decisoes-dono.md:1186" },
   { permission: "screen:patios.yardPayoutRules", role: "platform_admin", decisionRef: "decisoes-dono.md:1186" },
+  { permission: "screen:finance.payouts", role: "super_admin", decisionRef: "decisoes-dono.md:1186" },
+  { permission: "screen:finance.payouts", role: "platform_admin", decisionRef: "decisoes-dono.md:1186" },
   { permission: "payouts:reconcile", role: "super_admin", decisionRef: "decisoes-dono.md:1217" },
   { permission: "payouts:reconcile", role: "platform_admin", decisionRef: "decisoes-dono.md:1217" },
   { permission: "screen:reports.stock", role: "super_admin", decisionRef: "decisoes-dono.md:2631" },
@@ -1221,6 +1224,7 @@ export const ROLE_PERMISSIONS = {
     "screen:ajuda:manuais",
     "geographic:read",
     "payouts:read",
+    "screen:finance.payouts", // B-LEG-M05-10 (F1)
     "legacy_archive:read",
     "legacy_archive:read_financial",
     "legacy_archive:read_yard",
@@ -1761,6 +1765,7 @@ export const ROLE_PERMISSIONS = {
     "payouts:read",
     "payouts:manage_rules",
     "screen:patios.yardPayoutRules", // B-LEG-M05-10 (Q14)
+    "screen:finance.payouts", // B-LEG-M05-10 (F1)
     "payouts:reconcile",
     "legacy_archive:read",
     "legacy_archive:read_financial",
@@ -1988,6 +1993,7 @@ export const ROLE_PERMISSIONS = {
     "screen:ajuda:manuais",
     "geographic:read",
     "payouts:read",
+    "screen:finance.payouts", // B-LEG-M05-10 (F1)
     "legacy_archive:read",
     "legacy_archive:read_financial",
     "legacy_archive:read_yard",

@@ -91,6 +91,14 @@ export const YARD_AREAS: readonly YardArea[] = [
     evidence: "tests/leg-m05-01-routes-db.test.ts" }, [
     "GET /payouts/yards/:yardId/recipients",
     "GET /payouts/yards/:yardId/rules",
+    "GET /payouts/yards/:yardId/rules/history",
+  ]),
+  // B-LEG-M05-10 (F1): lista, somas e detalhe recortam os pátios da pessoa no banco.
+  ...area({ area: "repasses-da-organizacao", class: "SEPARA", owner: null, reach: ["payouts:read"],
+    evidence: "tests/b-leg-m05-10-payout-ledger-db.test.ts" }, [
+    "GET /payouts",
+    "GET /payouts/summary",
+    "GET /payouts/:payoutId",
   ]),
   ...area({ area: "repasses-do-patio", class: "SEPARA", owner: null, reach: ["payouts:manage_rules"],
     evidence: "tests/leg-m05-01-routes-db.test.ts" }, [

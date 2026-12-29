@@ -231,6 +231,27 @@
       "routeTemplate": "/api/v1/notifications/unread-count",
       "sourceFile": "frontend/src/modules/notifications/notification.adapter.ts",
       "reason": "A chamada é da moldura comum das telas, não do Edital de notificação: AppShell.tsx:91-102 lê as não lidas para o sino e, sem permissão, mostra zero. A tela só chama as rotas do edital, já ligadas a ela no registro."
+    },
+    {
+      "screenId": "finance.payouts",
+      "method": "GET",
+      "routeTemplate": "/api/v1/approvals/pending",
+      "sourceFile": "frontend/src/modules/work-orders/approval.service.ts",
+      "reason": "Chamada da moldura, não da tela Repasse: contagem de pendências do selo Aprovações no menu lateral: AppShell.tsx:78-89 e :104-115 (listAllPendingApprovals). Só lê com work_orders:read; recusa vira zero no selo e não muda a tela."
+    },
+    {
+      "screenId": "finance.payouts",
+      "method": "GET",
+      "routeTemplate": "/api/v1/group-panel/scope",
+      "sourceFile": "frontend/src/modules/group-panel/group-panel.service.ts",
+      "reason": "Chamada da moldura, não da tela Repasse: número de pátios que decide se o item Painel do grupo entra no menu lateral: AppShell.tsx:42-54 (useGroupPanelMenuScope, B-GRUPO-GESTOR-1b Emenda 1b §2.3). Só lê com financial_entries:read; recusa deixa o item escondido."
+    },
+    {
+      "screenId": "finance.payouts",
+      "method": "GET",
+      "routeTemplate": "/api/v1/notifications/unread-count",
+      "sourceFile": "frontend/src/modules/notifications/notification.adapter.ts",
+      "reason": "Chamada da moldura, não da tela Repasse: contagem de não lidas do sino: AppShell.tsx:67-76 e :91-102 (getUnreadNotificationCount). Só lê com notifications:read; recusa vira zero no sino e não muda a tela."
     }
   ]
 }

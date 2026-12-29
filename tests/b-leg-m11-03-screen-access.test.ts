@@ -50,6 +50,7 @@ test("A-03: todas as telas atuais têm chave estável no catálogo versionado", 
       (permission) => !(FLEET_SCREEN_PERMISSION_KEYS as readonly string[]).includes(permission) && permission !== "screen:reports.stock"
         && permission !== "screen:reports.billing"
         && permission !== "screen:reports.noticeEdict"
+        && permission !== "screen:finance.payouts"
         && permission !== "screen:patios.cash",
     ).every((permission) => ROLE_PERMISSIONS.legacy_consultation.includes(permission)),
   );
@@ -66,6 +67,13 @@ test("A-03: todas as telas atuais têm chave estável no catálogo versionado", 
   assert.deepEqual([billing?.path, billing?.actionPermissions], ["/relatorios/faturamento", ["screen:reports.billing"]]);
   assert.deepEqual(
     Object.entries(ROLE_PERMISSIONS).filter(([, permissions]) => (permissions as readonly string[]).includes("screen:reports.billing")).map(([role]) => role).sort(),
+    ["auditor", "finance", "manager", "tenant_admin"],
+  );
+  // B-LEG-M05-10 (F1) — Repasse: os quatro perfis que leem o repasse (payouts:read).
+  const payouts = SCREEN_ACCESS_CATALOG.find((screen) => screen.id === "finance.payouts");
+  assert.deepEqual([payouts?.path, payouts?.actionPermissions], ["/finance/repasses", ["screen:finance.payouts"]]);
+  assert.deepEqual(
+    Object.entries(ROLE_PERMISSIONS).filter(([, permissions]) => (permissions as readonly string[]).includes("screen:finance.payouts")).map(([role]) => role).sort(),
     ["auditor", "finance", "manager", "tenant_admin"],
   );
   // B-PAGINA-DO-CAIXA F2 — a tela Caixa vai só a quem já quita: os mesmos cinco perfis de charging:settle, e a Consulta não.

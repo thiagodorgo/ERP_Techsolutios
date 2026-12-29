@@ -138,6 +138,7 @@ const CHAVES_ADMIN_BLOQUEADAS = [
   "payouts:manage_rules",
   "payouts:reconcile", // B-LEG-M05-05 (decisoes-dono.md:1217): só administrador da organização e financeiro
   "screen:patios.yardPayoutRules", // B-LEG-M05-10: a seção do repasse segue as duas chaves acima
+  "screen:finance.payouts", // B-LEG-M05-10 (F1): a tela Repasse, idem
   "impound:notice_edict", // B-LEG-M05-07 (decisoes-dono.md:2996): o edital mensal é da organização
   "work_orders:claim", // B-LEG-M09-04c: tomar o chamado é só do motorista (field_technician), nunca de administrador
   // B-SEG-PERM-NOVA-BLOQUEADA (decisoes-dono.md:1206) — reverse sai de super_admin e platform_admin (trem 20/12: a chave
@@ -195,6 +196,7 @@ test("mantem catalogo de permissoes integro", () => {
     "payouts:reconcile", // B-LEG-M05-05
     "screen:registry.authorityUnits", // B-LEG-M09-02 (02b)
     "screen:reports.noticeEdict", // B-LEG-M05-07
+    "screen:finance.payouts",
   ]);
   assert.deepEqual(CATALOGO_SEM_CHAVES_ADMIN_BLOQUEADAS, RBAC_APROVADO.ROLE_PERMISSIONS.super_admin);
   assert.equal(

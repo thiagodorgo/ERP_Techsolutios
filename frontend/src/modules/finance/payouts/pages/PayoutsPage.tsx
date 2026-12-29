@@ -1,0 +1,247 @@
+import { CheckCircle2, HandCoins, Landmark, Lock, ReceiptText, RefreshCw } from "lucide-react";
+import React, { useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+
+import { ColumnBars } from "../../../../components/charts/DayBars";
+import { DenseTable, type DenseColumn } from "../../../../components/dense-list";
+import { formatClockTime, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, TablePager } from "../../../../components/patterns";
+import { Chip, Skeleton } from "../../../../components/ui";
+import { usePermissions } from "../../../../providers/PermissionProvider";
+import { formatMoney } from "../../../patios/charges/charges.adapter";
+import { formatPayoutPercentage } from "../../../patios/yards/payout-rules.service";
+import { ActiveFilterChips, FiltersButton, ProcessReportStyles } from "../../../process-reports/pages/ProcessMovementsPage";
+import { FilterSelect, shortMoney } from "../../../stock-custody/pages/StockCustodyPage";
+import { PayoutRowDetail } from "../components/PayoutRowDetail";
+import { HOLD_LABEL, methodLabel, MONTH_PARTS, monthLabel, paidDay, recipientLabel, STATUS_LABEL, STATUS_TONE, VIEW_LABEL } from "../payouts.labels";
+import { filtersFromSearch, normalizePlate, searchFromFilters } from "../payouts.service";
+import type { PayoutDetailState, PayoutFilters, PayoutList, PayoutRow, PayoutsStatus, PayoutSummary, PayoutView } from "../payouts.types";
+import { usePayoutDetail, usePayouts } from "../usePayouts";
+
+type FilterPatch = Partial<Omit<PayoutFilters, "page">>;
+
+export function PayoutsPage() {
+  const { permissions } = usePermissions();
+  const [params, setParams] = useSearchParams();
+  const filters = useMemo(() => filtersFromSearch(params), [params]);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const model = usePayouts(filters);
+  const opened = model.list?.items.find((row) => row.id === expandedId)?.payoutId ?? null;
+  const { detail, retry } = usePayoutDetail(opened, model.context);
+  const go = (next: PayoutFilters) => { setExpandedId(null); setParams(searchFromFilters(next), { replace: true }); };
+  return (
+    <PayoutsContent
+      {...model} permissions={permissions} filters={filters} filtersOpen={filtersOpen} expandedId={expandedId} detail={detail}
+      onFilters={(change) => go({ ...filters, ...change, page: 1 })} onPage={(page) => go({ ...filters, page })} onToggleFilters={() => setFiltersOpen((open) => !open)}
+      onExpand={(id) => setExpandedId((current) => (current === id ? null : id))} onRetry={() => void model.refresh()} onRetryDetail={retry}
+    />
+  );
+}
+
+export type PayoutsContentProps = {
+  readonly status: PayoutsStatus;
+  /** Lista dos filtros de agora; `null` enquanto carrega ou quando falhou. */
+  readonly list: PayoutList | null;
+  /** Somas do servidor, sem filtro; `null` = não carregou (a tela mostra "—", nunca zero). */
+  readonly summary: PayoutSummary | null;
+  readonly stale: boolean;
+  readonly updatedAt: string | null;
+  readonly permissions: readonly string[];
+  readonly filters: PayoutFilters;
+  readonly filtersOpen: boolean;
+  readonly expandedId: string | null;
+  readonly detail: PayoutDetailState;
+  readonly onFilters: (change: FilterPatch) => void;
+  readonly onPage: (page: number) => void;
+  readonly onToggleFilters: () => void;
+  readonly onExpand: (id: string) => void;
+  readonly onRetry: () => void;
+  readonly onRetryDetail: () => void;
+};
+
+export function PayoutsContent(props: PayoutsContentProps) {
+  const forbidden = props.status === "forbidden";
+  const actions = <div className="process-report-actions"><FiltersButton open={props.filtersOpen} onToggle={props.onToggleFilters} /></div>;
+  return (
+    <section className="page-stack process-reports-page" data-screen="payouts">
+      <ProcessReportStyles />
+      <PageHeader kicker="FINANCEIRO" title="Repasse" subtitle="Quanto cada pátio tem a receber de cada pagamento, o que já foi repassado e o que está retido." actions={forbidden ? undefined : actions} />
+      {forbidden ? (
+        <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode consultar os repasses." />
+      ) : (
+        <>
+          {props.filtersOpen ? <PayoutFilterCard {...props} /> : null}
+          {props.stale ? <StaleDataBanner lastUpdatedAt={props.updatedAt} onRetry={props.onRetry} /> : <UpdatedLine at={props.list ? props.updatedAt : null} onRefresh={props.onRetry} />}
+          <Indicators {...props} />
+          <RetainedBanner {...props} />
+          {props.summary && props.summary.months.length > 0 ? <Months {...props} summary={props.summary} /> : null}
+          <ActiveFilterChips chips={activeChips(props)} />
+          <PayoutsList {...props} />
+        </>
+      )}
+    </section>
+  );
+}
+
+function UpdatedLine({ at, onRefresh }: { readonly at: string | null; readonly onRefresh: () => void }) {
+  const time = formatClockTime(at);
+  if (!time) return null;
+  return (
+    <p style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, margin: 0, fontSize: 12, color: "var(--text-secondary)" }}>
+      <span>Só pagamentos quitados · Atualizado às {time}</span>
+      <button type="button" className="pat-link" onClick={onRefresh}><RefreshCw size={12} aria-hidden="true" /> Atualizar</button>
+    </p>
+  );
+}
+
+const INDICATORS: readonly { readonly view: PayoutView; readonly total: "toPay" | "settled" | "retained" | "monthFees" | "monthTaxes"; readonly icon: typeof Lock; readonly color: string; readonly unit: readonly [string, string] }[] = [
+  { view: "to_pay", total: "toPay", icon: HandCoins, color: "var(--color-core-primary)", unit: ["parte", "partes"] },
+  { view: "settled", total: "settled", icon: CheckCircle2, color: "var(--color-status-success)", unit: ["parte", "partes"] },
+  { view: "retained", total: "retained", icon: Lock, color: "var(--color-status-danger)", unit: ["valor parado", "valores parados"] },
+  { view: "month_fees", total: "monthFees", icon: ReceiptText, color: "var(--color-status-warning)", unit: ["pagamento", "pagamentos"] },
+  { view: "month_taxes", total: "monthTaxes", icon: Landmark, color: "var(--color-status-warning)", unit: ["pagamento", "pagamentos"] },
+];
+
+function Indicators({ filters, summary, onFilters }: PayoutsContentProps) {
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: "var(--space-12)" }}>
+      {INDICATORS.map(({ view, total, icon, color, unit }) => {
+        const value = summary?.[total];
+        const pressed = filters.view === view;
+        const alert = view === "retained" && value !== undefined && value.count > 0;
+        return (
+          <KpiStatCard
+            key={view} icon={icon} iconColor={color} iconBg="var(--surface-subtle)" value={formatMoney(value?.amount)} label={VIEW_LABEL[view]} hint={value ? plural(value.count, unit) : undefined}
+            ariaLabel={`${VIEW_LABEL[view]}: ${pressed ? "mostrar todos" : "ver só estes"}`} pressed={pressed} border={pressed ? "var(--color-status-info)" : alert ? "var(--color-status-danger)" : undefined}
+            onClick={() => onFilters({ view: pressed ? undefined : view })}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+/** O dinheiro parado aparece sempre, com o motivo e o que resolve, mesmo com outro filtro ligado. */
+function RetainedBanner({ filters, summary, onFilters }: PayoutsContentProps) {
+  if (!summary || summary.retainedByReason.length === 0) return null;
+  return (
+    <div role="status" className="pat-banner pat-banner--warning" data-retidos="">
+      <Lock size={14} aria-hidden="true" />
+      <span>
+        {summary.retainedByReason.map(({ reason, amount }) => <span key={reason} style={{ display: "block" }}><b>{formatMoney(amount)} retidos</b> · {HOLD_LABEL[reason].reason}. {HOLD_LABEL[reason].next}</span>)}
+      </span>
+      {filters.view === "retained" ? null : <button type="button" className="pat-link" onClick={() => onFilters({ view: "retained" })}>Ver os retidos</button>}
+    </div>
+  );
+}
+
+function Months({ filters, summary, onFilters }: PayoutsContentProps & { readonly summary: PayoutSummary }) {
+  return (
+    <article className="pat-an-card" data-grafico-meses="">
+      <div className="pat-an-card__title"><span>Para onde foi o dinheiro, por mês</span><small>clique num mês para filtrar</small></div>
+      <div className="pat-dash-legend">
+        {MONTH_PARTS.map(({ key, tone, label }) => <span key={key} className="pat-dash-legend__item"><i className={`pat-dash-legend__swatch ui-column-bars__bar--${tone}`} style={{ width: 8 }} aria-hidden="true" />{label}</span>)}
+      </div>
+      <ColumnBars
+        ariaLabel="Filtrar por mês" height={150} barHeight={92} pressedKey={filters.month ?? null} onSelect={(month) => onFilters({ month: month === filters.month ? undefined : month })}
+        items={summary.months.map((month) => ({
+          key: month.month,
+          label: `${monthLabel(month.month, "short")} ${shortMoney(month.gross, "BRL")}`,
+          ariaLabel: `${monthLabel(month.month, "long")}: ${formatMoney(month.gross)} cobrados; ${MONTH_PARTS.map(({ key, label }) => `${label} ${formatMoney(month[key])}`).join("; ")}. Filtrar por este mês`,
+          // O número só dá a altura da barra; o valor escrito é o do servidor.
+          bars: MONTH_PARTS.map(({ key, tone }) => ({ tone, value: Number(month[key]) || null })),
+        }))}
+      />
+    </article>
+  );
+}
+
+function PayoutFilterCard({ filters, summary, onFilters }: PayoutsContentProps) {
+  const [plate, setPlate] = useState(filters.plate ?? "");
+  const months = [...(summary?.months ?? [])].reverse().map(({ month }) => ({ id: month, name: monthLabel(month, "long") }));
+  const search = () => { const next = normalizePlate(plate) || undefined; if (next !== filters.plate) onFilters({ plate: next }); };
+  return (
+    <form className="pat-filter-card" id="rel-filtros" aria-label="Filtros dos repasses" onSubmit={(event) => { event.preventDefault(); search(); }}>
+      <div className="pat-filter-grid">
+        <div className="pat-filter-field"><label htmlFor="rep-placa">Placa</label><input id="rep-placa" value={plate} maxLength={10} autoComplete="off" onChange={(event) => setPlate(event.target.value)} onBlur={search} /></div>
+        <FilterSelect id="rep-patio" label="Pátio" all="Todos os seus pátios" value={filters.yardId} options={summary?.yards ?? []} onChange={(yardId) => onFilters({ yardId })} />
+        <FilterSelect id="rep-mes" label="Mês do pagamento" all="Todos os meses" value={filters.month} options={months} onChange={(month) => onFilters({ month })} />
+      </div>
+    </form>
+  );
+}
+
+function activeChips({ filters, summary, onFilters }: PayoutsContentProps) {
+  const chip = (key: string, label: string | undefined, clear: FilterPatch) => (label === undefined ? [] : [{ key, label, clear: () => onFilters(clear) }]);
+  return [
+    ...chip("ver", filters.view && VIEW_LABEL[filters.view], { view: undefined }),
+    ...chip("patio", filters.yardId && `Pátio: ${summary?.yards.find((yard) => yard.id === filters.yardId)?.name ?? "selecionado"}`, { yardId: undefined }),
+    ...chip("mes", filters.month && monthLabel(filters.month, "long"), { month: undefined }),
+    ...chip("placa", filters.plate && `Placa: ${filters.plate}`, { plate: undefined }),
+  ];
+}
+
+function PayoutsList(props: PayoutsContentProps) {
+  const { filters, list, status } = props;
+  const filtered = Boolean(filters.view || filters.yardId || filters.plate || filters.month);
+  const first = list ? (list.page - 1) * list.pageSize : 0;
+  return (
+    <section className="ui-card" aria-label="Repasses">
+      {status === "loading" ? <div className="pat-skel" data-state="loading"><Skeleton lines={8} /></div> : null}
+      {status === "error" ? <StatePanel embedded tone="error" title="Não foi possível carregar os repasses" detail="Tente novamente para consultar os dados do servidor." actions={<StatePanelAction label="Tentar novamente" onClick={props.onRetry} />} /> : null}
+      {status === "empty" ? (
+        <StatePanel embedded tone="empty" title={filtered ? "Nenhum repasse com estes filtros" : "Nenhum repasse ainda"} detail={filtered ? "Mude ou limpe os filtros para ver outros repasses." : "Quando um pagamento com repasse for quitado, as partes de cada pátio aparecem aqui."} />
+      ) : null}
+      {status === "ready" && list ? (
+        <>
+          <div className="process-report-table">
+            <DenseTable
+              rows={list.items} keyForRow={(row) => row.id} columns={COLUMNS} sort={null} onSort={() => undefined} expandedKey={props.expandedId} onRowClick={(row) => props.onExpand(row.id)} cellTitle={cellText}
+              renderDetail={(row) => <PayoutRowDetail row={row} state={props.detail} permissions={props.permissions} onRetry={props.onRetryDetail} />}
+            />
+          </div>
+          <TablePager
+            pageSize={list.pageSize} pageSizeOptions={[list.pageSize]} onPageSize={() => undefined} rangeLabel={`${integer(first + 1)}–${integer(first + list.items.length)} de ${integer(list.total)}`}
+            canPrev={list.page > 1} canNext={first + list.items.length < list.total} onPrev={() => props.onPage(list.page - 1)} onNext={() => props.onPage(list.page + 1)}
+          />
+        </>
+      ) : null}
+    </section>
+  );
+}
+
+const cell = (key: string) => (row: PayoutRow) => cellText(row, key);
+const COLUMNS: readonly DenseColumn<PayoutRow>[] = [
+  { key: "date", header: "Data", width: "88px", tabular: true, render: cell("date") },
+  { key: "plate", header: "Placa", width: "82px", render: (row) => <span className="pat-mono">{cellText(row, "plate")}</span> },
+  { key: "process", header: "Processo", width: "8%", render: cell("process") },
+  { key: "yard", header: "Pátio", render: cell("yard") },
+  { key: "recipient", header: "Recebedor", render: cell("recipient") },
+  { key: "method", header: "Meio", width: "7%", render: cell("method") },
+  { key: "paid", header: "Valor pago", width: "98px", align: "right", tabular: true, render: cell("paid") },
+  { key: "fee", header: "Tarifa", width: "76px", align: "right", tabular: true, render: cell("fee") },
+  { key: "taxes", header: "Impostos", width: "82px", align: "right", tabular: true, render: cell("taxes") },
+  { key: "percentage", header: "%", width: "62px", align: "right", tabular: true, render: cell("percentage") },
+  { key: "amount", header: "Parte", width: "98px", align: "right", tabular: true, render: (row) => <b>{cellText(row, "amount")}</b> },
+  { key: "status", header: "Situação", width: "118px", render: (row) => <Chip tone={STATUS_TONE[row.status]}>{STATUS_LABEL[row.status]}</Chip> },
+];
+
+function cellText(row: PayoutRow, key: string): string {
+  switch (key) {
+    case "date": return paidDay(row.paidAt, row.timezone);
+    case "plate": return row.plate ?? "—";
+    case "process": return row.processNumber ?? "—";
+    case "yard": return row.yardName;
+    case "recipient": return recipientLabel(row);
+    case "method": return methodLabel(row.paymentMethod);
+    case "paid": return formatMoney(row.paidAmount);
+    case "fee": return formatMoney(row.gatewayFee);
+    case "taxes": return formatMoney(row.taxes);
+    case "percentage": return row.percentage === null ? "—" : formatPayoutPercentage(row.percentage);
+    case "amount": return formatMoney(row.amount);
+    default: return row.holdReason ? `${STATUS_LABEL[row.status]}: ${HOLD_LABEL[row.holdReason].reason}` : STATUS_LABEL[row.status];
+  }
+}
+
+function integer(value: number): string { return value.toLocaleString("pt-BR"); }
+function plural(value: number, [one, many]: readonly [string, string]): string { return `${integer(value)} ${value === 1 ? one : many}`; }

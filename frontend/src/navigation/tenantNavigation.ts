@@ -496,6 +496,18 @@ export const tenantNavigation: NavigationItem[] = [
     status: "implemented",
   },
   {
+    // B-LEG-M05-10 (F1) — Repasse: a leitura dos repasses e a chave da tela.
+    id: "tenant-payouts",
+    label: "Repasse",
+    path: "/finance/repasses",
+    scope: "finance",
+    mode: "operation",
+    requiredPermissions: ["payouts:read"],
+    requiredAllPermissions: ["screen:finance.payouts"],
+    icon: "Split",
+    status: "implemented",
+  },
+  {
     id: "tenant-notifications",
     label: "Notificações",
     path: "/notifications",
