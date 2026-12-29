@@ -57,6 +57,7 @@ class MateriaisUsadosTela extends StatelessWidget {
     this.onAdicionar,
     this.onLerCodigo,
     this.onConfirmar,
+    this.maisAcoes,
     this.onVerFila,
     this.onVoltar,
     this.onTentarDeNovo,
@@ -74,6 +75,7 @@ class MateriaisUsadosTela extends StatelessWidget {
   final VoidCallback? onAdicionar;
   final VoidCallback? onLerCodigo;
   final VoidCallback? onConfirmar;
+  final Widget? maisAcoes;
   final VoidCallback? onVerFila;
   final VoidCallback? onVoltar;
   final VoidCallback? onTentarDeNovo;
@@ -169,10 +171,12 @@ class MateriaisUsadosTela extends StatelessWidget {
             ? 'Sem conexão: o consumo fica no aparelho até a central receber.'
             : null,
         extra: _linhaAdicionar(),
-        botao: CampoBotaoPrincipal(
-          rotulo: 'Confirmar consumo',
-          onPressed: onConfirmar ?? () {},
-        ),
+        botao:
+            maisAcoes ??
+            CampoBotaoPrincipal(
+              rotulo: 'Confirmar consumo',
+              onPressed: onConfirmar ?? () {},
+            ),
       );
     }
 
@@ -188,6 +192,7 @@ class MateriaisUsadosTela extends StatelessWidget {
       rotuloCarregando: 'Carregando os materiais',
       onTentarDeNovo: onTentarDeNovo,
       onVerFila: onVerFila,
+      filaNoRodape: maisAcoes == null,
       corpo: [
         CampoTopoSituacao(
           situacao: situacao,
@@ -198,6 +203,12 @@ class MateriaisUsadosTela extends StatelessWidget {
               'O estoque da $viatura pode ter mudado na central.',
         ),
         CampoCartaoEnvio(situacao: situacao, oQue: 'Consumo'),
+        if (maisAcoes != null && situacao.mostraFila && onVerFila != null)
+          CampoBotaoPrincipal(
+            rotulo: 'Ver fila de envio',
+            secundario: true,
+            onPressed: onVerFila,
+          ),
         if (vazio)
           const CampoVazio(
             icone: Icons.inventory_2_outlined,

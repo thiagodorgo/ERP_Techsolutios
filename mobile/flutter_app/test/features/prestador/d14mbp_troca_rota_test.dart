@@ -276,6 +276,32 @@ void main() {
     },
   );
 
+  testWidgets('Mais ações confirma o consumo sem criar outro lançamento', (
+    t,
+  ) async {
+    final actionStore = InMemorySyncActionStore([]);
+    final repo = _repo(actionStore: actionStore);
+    await repo.addSelection(
+      workOrderLocalId: _wo,
+      selection: {'ELE-0031': 2},
+      catalog: _catalog,
+    );
+    final pending = (await actionStore.load()).single;
+    final container = await _montarRoteador(
+      t,
+      repo,
+      '/work-orders/$_wo/materiais',
+      offline: true,
+    );
+    expect(find.text('Confirmar consumo'), findsNothing);
+    await t.tap(find.text('Mais ações'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Confirmar consumo'));
+    await t.pumpAndSettle();
+    expect(gateRoute(container), '/work-orders/$_wo');
+    expect((await actionStore.load()).single, pending);
+  });
+
   group('d14mbp · troca de rota', () {
     testWidgets(
       'as rotas /service, /technician-stock e /materiais abrem as telas novas',

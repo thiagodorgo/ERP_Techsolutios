@@ -93,6 +93,30 @@ class _MateriaisUsadosScreenState extends ConsumerState<MateriaisUsadosScreen> {
     await _reloadMaterials();
   }
 
+  void _voltar() {
+    if (context.canPop()) {
+      context.pop();
+    } else {
+      context.go('/work-orders/${widget.workOrderId}');
+    }
+  }
+
+  Future<void> _maisAcoes() async {
+    final confirmado = await showModalBottomSheet<bool>(
+      context: context,
+      builder: (sheetCtx) => CampoFolha(
+        titulo: 'Mais ações',
+        children: [
+          CampoBotaoPrincipal(
+            rotulo: 'Confirmar consumo',
+            onPressed: () => Navigator.of(sheetCtx).pop(true),
+          ),
+        ],
+      ),
+    );
+    if (confirmado == true && mounted) _voltar();
+  }
+
   void _tentarDeNovo() {
     final repo = _repo;
     final woRepo = _woRepo;
@@ -113,7 +137,7 @@ class _MateriaisUsadosScreenState extends ConsumerState<MateriaisUsadosScreen> {
         cabecalho: const CampoCabecalho(titulo: 'Materiais usados'),
         rotuloCarregando: 'Carregando os materiais',
         onTentarDeNovo: _tentarDeNovo,
-        onVoltarSemAcesso: () => context.pop(),
+        onVoltarSemAcesso: _voltar,
         corpo: const [],
       );
     }
@@ -130,9 +154,13 @@ class _MateriaisUsadosScreenState extends ConsumerState<MateriaisUsadosScreen> {
       // repositório: os botões correspondentes simplesmente não nascem.
       onRemover: (m) => _confirmarRemocao(m, viatura),
       onAdicionar: _openStock,
-      onConfirmar: () => context.pop(),
+      maisAcoes: CampoBotaoPrincipal(
+        rotulo: 'Mais ações',
+        secundario: true,
+        onPressed: _maisAcoes,
+      ),
       onVerFila: () => context.push('/sync'),
-      onVoltar: () => context.pop(),
+      onVoltar: _voltar,
       onTentarDeNovo: _tentarDeNovo,
       onAtualizar: _tentarDeNovo,
     );
