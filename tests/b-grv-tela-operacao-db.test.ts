@@ -26,7 +26,6 @@ if (!connectionString) {
   test("T-TOP-03 exige DATABASE_URL e um PostgreSQL migrado", { skip: "Defina DATABASE_URL e rode as migrações." });
 } else {
   // Antes de carregar qualquer módulo que leia `config/env` (o job `backend` exporta `memory`): por isso o
-  // `yard-branch-seed`, que importa o serviço de pátio, entra por import dinâmico em `novoLocal`.
   process.env.CORE_SAAS_PERSISTENCE = "prisma";
   process.env.LOG_LEVEL = "silent";
   process.env.JWT_SECRET = process.env.JWT_SECRET || "dev-only-change-me";

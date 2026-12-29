@@ -13,7 +13,7 @@ import { PrismaNotificationRepository } from "../src/modules/notifications/notif
 import { InMemoryNotificationRepository } from "../src/modules/notifications/notification.repository.js";
 import { NotificationService } from "../src/modules/notifications/notification.service.js";
 import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.service.js";
-import { seedMemoryFilial } from "./helpers/yard-branch-seed.js";
+import { seedMemoryFilial } from "./helpers/yard-branch-memory-seed.js";
 
 const payAt = new Date("2026-12-22T13:05:00Z");
 
