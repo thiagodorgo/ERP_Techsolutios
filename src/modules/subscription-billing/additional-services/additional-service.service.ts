@@ -1,9 +1,12 @@
 import { z } from "zod";
 
 import { env } from "../../../config/env.js";
+import { createLogger } from "../../../infra/logging/logger.js";
 import { CoreSaasError } from "../../core-saas/types/core-saas.types.js";
 import { InMemoryAdditionalServiceRepository, type AdditionalServiceRepository } from "./additional-service.repository.js";
 import type { AdditionalServiceCatalogItem, AdditionalServiceDto } from "./additional-service.types.js";
+
+const logger = createLogger();
 
 const codeSchema = z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/);
 
@@ -38,7 +41,15 @@ export class AdditionalServiceService {
 
   async createRequest(actor: { readonly tenantId: string; readonly userId: string }, body: unknown) {
     const { code, client_action_id } = parse(requestSchema, body);
-    const result = await this.repository.submit({ tenantId: actor.tenantId, userId: actor.userId, code, clientActionId: client_action_id });
+    const result = await this.repository.submit({
+      tenantId: actor.tenantId,
+      userId: actor.userId,
+      code,
+      clientActionId: client_action_id,
+    }).catch((error: unknown) => {
+      logger.error({ err: error }, "additional service request persistence failed");
+      throw new CoreSaasError(500, "INTERNAL_SERVER_ERROR", "unknown_error", "Unexpected error.");
+    });
     switch (result.kind) {
       case "created":
       case "replayed":
