@@ -63,6 +63,14 @@ const CLOSED_PORTAL_ROTAS = [
   // B-LEG-M10-02a: chamados do órgão (unidade da credencial e subordinadas) e a chegada confirmada por ele; sessão do portal.
   "GET /portal/v1/authority/removals",
   "POST /portal/v1/authority/removals/:callId/arrival-confirmation",
+  // M13-05: prestação mensal e exportação da credencial.
+  "GET /portal/v1/authority/reports/monthly-information",
+  "GET /portal/v1/authority/reports/monthly-information/export",
+  "GET /portal/v1/authority/reports/monthly-information/exports/:exportJobId",
+  // d5cred4: pátios disponíveis no recorte da credencial.
+  "GET /portal/v1/authority/yards",
+  // d5mapa2: consulta de endereço com sessão móvel e aviso aceito.
+  "POST /portal/v1/authority-mobile/location/address",
 ].sort();
 
 const CLOSED_SET = new Set(CLOSED_PORTAL_ROTAS);
@@ -78,8 +86,8 @@ before(async () => {
   rotas = [...new Set(percurso.rotas.map((route) => `${route.method} ${route.path}`))].sort();
 });
 
-test("B-M2: o portal monta exatamente as 52 rotas fechadas", () => {
-  assert.equal(rotas.length, 52, `rotas enumeradas: ${rotas.length}`);
+test("B-M2: o portal monta exatamente as 57 rotas fechadas", () => {
+  assert.equal(rotas.length, 57, `rotas enumeradas: ${rotas.length}`);
   assert.deepEqual(rotas, CLOSED_PORTAL_ROTAS);
 });
 

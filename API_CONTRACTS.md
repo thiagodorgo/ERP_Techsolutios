@@ -2890,6 +2890,24 @@ Resposta `data`: `items[] {source: entry|title, sourceId, date, direction: in|ou
 |---|---|---|---|
 | GET | `/api/v1/reports/stock` | `reports:read` + `reports:money:read` | Veículos em custódia com dias (motor de diárias, `asOf = min(now, frozen_at)`) e saldos lado a lado: `integralDue` (o mesmo `balance` da guia de débitos) e `cappedDue` (diárias até o teto `reports.stock_valuation_daily_cap_days`, padrão 180). Totais do conjunto inteiro, independentes de `limit`/`offset`. |
 
+A resposta de `GET /api/v1/reports/financial-titles` inclui `data.pendingReviewCount`, a quantidade de títulos legados do mesmo recorte que aguardam conferência. Esses títulos ficam fora das linhas e dos totais. A exportação síncrona e a do job incluem uma linha com a quantidade pendente quando ela for maior que zero.
+
+### Prestação mensal da autoridade (M13-05)
+
+| Método | Rota | Acesso | Resposta |
+|---|---|---|---|
+| GET | `/api/v1/reports/monthly-authority-information` | `reports:read` e `reports:money:read` | Lista paginada do alcance do ator. |
+| GET | `/api/v1/reports/monthly-authority-information/export` | Permissões da lista, mais `reports:export` e sessão ativa | XLSX ou 202 com job. |
+| GET | `/api/v1/reports/monthly-authority-information/exports/:exportJobId` | Permissões de exportação | Consulta ou baixa do job do solicitante. |
+| GET | `/portal/v1/authority/reports/monthly-information` | Sessão da autoridade e credencial ativa | Lista paginada do recorte da credencial. |
+| GET | `/portal/v1/authority/reports/monthly-information/export` | Sessão da autoridade e credencial ativa | XLSX ou 202 com job. |
+| GET | `/portal/v1/authority/reports/monthly-information/exports/:exportJobId` | Sessão da autoridade e credencial ativa | Consulta ou baixa do job da credencial. |
+
+Lista e exportação recebem `month=YYYY-MM`, `dateMode=entry|exit|both` (padrão `both`), e filtros opcionais `yardId`, `authorityUnitId`, `vehicleTypeId` e `transferredFromPreviousAgreement=true|false`. O console aceita também `branchId` e `origin`. A sessão define o recorte de organização e unidades. Parâmetros `tenantId`, `tenant_id`, `unitIds` e `unit_ids` retornam 400.
+
+A lista devolve `data` com `period`, `items`, `total`, `limit`, `offset`, `totals` e `coverage`. `items[].receiptsPartial: true` sinaliza comprovantes incompletos na ficha. Os valores confirmados permanecem nos totais e no XLSX. A exportação responde 200 até 10.000 linhas e 202 com `{data:{status:"queued",export_job_id}}` acima desse limite. A consulta retorna 202 enquanto o job estiver em fila e 200 com o XLSX pronto. Se o alcance mudar ou o job estiver fora do escopo do solicitante, retorna 404.
+
+
 Filtros: `recorte=estoque|fora_do_estoque` (padrão `estoque`), `vehicle_type_id` (UUID), `limit` (1–200, padrão 50), `offset` (0–1.000.000). `recorte=fora_do_estoque` lista os excluídos da valorização (restrição THEFT/RENAJUD ativa ou status de leilão) com `hasActiveExclusion=true` e `days`, sem saldos; `total`, `totalIntegral` e `totalCapped` são sempre do conjunto `estoque` (na visão `fora_do_estoque` vêm zerados). A organização vem só do ator autenticado (`tenant_id` na query é ignorado) e o escopo do ator (filiais/pátios concedidos) é aplicado no servidor; a resposta nunca traz `tenant_id`, tarifa, valor unitário, tipo da restrição ou caso judicial.
 
 ### 4.3 Edital mensal (B-LEG-M13-05a)
