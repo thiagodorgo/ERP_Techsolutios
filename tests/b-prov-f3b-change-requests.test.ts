@@ -797,6 +797,19 @@ test("F3b dizer que é gestor do grupo no corpo não aplica: o pedido nasce pend
   assert.equal(f.state.connections.find(row => row.id === draft)!.status, "draft");
 });
 
+test("F3b repetição de proposta respeita o recorte vigente", async t => {
+  const f = await fixture(t);
+  const proposal = { ...changes.assign, yardIds: [yardA], clientActionId: randomUUID() };
+  const created = await f.create(delegate, proposal);
+  assert.equal(created.status, 201);
+  assert.deepEqual(outcome(await f.create(delegate, proposal)), { status: 200, body: created.body });
+
+  f.users[delegate].yards = [yardB];
+  const before = structuredClone(f.state);
+  assert.deepEqual(outcome(await f.create(delegate, proposal)), refused(404, "change_request_not_found"));
+  assert.deepEqual(f.state, before);
+});
+
 test("G-02: confirmação e cancelamento fora do recorte equivalem a pedido inexistente, sem escrita", async t => {
   const f = await fixture(t);
   const create = async () => {

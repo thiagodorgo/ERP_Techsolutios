@@ -87,7 +87,13 @@ test("F1 cadastro, máscara, histórico, trilha e rollback de rotação", async 
       assert.equal(rows[1]?.rotated_from_id, rows[0]?.id);
       assert.equal(rows[1]?.revoked_at, null);
       const list = await store.list();
-      assert.equal(list.find(item => item.id === draft.id)?.apiToken.last4, "8901");
+      const listedDraft = list.find(item => item.id === draft.id);
+      assert.equal(listedDraft?.adapterAvailable, true);
+      assert.equal(listedDraft?.apiToken.last4, "8901");
+      assert.deepEqual(listedDraft?.credentials.api_token, listedDraft?.apiToken);
+      assert.deepEqual(listedDraft?.credentials.webhook_secret, listedDraft?.webhookSecret);
+      assert.ok(listedDraft?.createdAt instanceof Date);
+      assert.ok(listedDraft?.updatedAt instanceof Date);
       const audit = await tx.auditLog.findMany({ where: { tenant_id: tenantId, entity_id: draft.id } });
       assert.equal(audit.length, 3);
       for (const event of audit) {

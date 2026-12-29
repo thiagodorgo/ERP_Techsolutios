@@ -1,4 +1,6 @@
 import type { ProviderChangeRequest } from "./provider-change-requests.repository.js";
+import { isProviderAdapterAvailable } from "./provider-connections.catalog.js";
+import type { ProviderConnection } from "./provider-connections.repository.js";
 
 export interface CredentialViewSource {
   readonly last4: string | null;
@@ -10,6 +12,29 @@ export function credentialView(credential: CredentialViewSource | null) {
     configured: credential !== null,
     last4: credential?.last4 ?? null,
     updatedAt: credential?.createdAt ?? null,
+  };
+}
+
+export type ProviderConnectionListRow = Omit<ProviderConnection, "tenantId"> & {
+  isDefault: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+export function providerConnectionView(
+  row: ProviderConnectionListRow,
+  apiToken: CredentialViewSource | null,
+  webhookSecret: CredentialViewSource | null,
+) {
+  const { id, kind, provider, environment, label, status, isDefault, createdAt, updatedAt } = row;
+  const apiTokenView = credentialView(apiToken);
+  const webhookSecretView = credentialView(webhookSecret);
+  return {
+    id, kind, provider, environment, label, status, isDefault, createdAt, updatedAt,
+    adapterAvailable: isProviderAdapterAvailable(provider),
+    credentials: { api_token: apiTokenView, webhook_secret: webhookSecretView },
+    apiToken: apiTokenView,
+    webhookSecret: webhookSecretView,
   };
 }
 

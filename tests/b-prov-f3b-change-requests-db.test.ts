@@ -266,6 +266,29 @@ test("F3b pedidos de mudança da conta de pagamento em banco migrado sem semente
     assert.deepEqual(await org.target(), before);
   });
 
+  await t.test("F3b a sessão do delegado só repete proposta dentro do recorte vigente", async () => {
+    const org = await organization();
+    const delegate = await org.person("delegado", "operator");
+    const permission = await owner.permission.findUniqueOrThrow({ where: { key: "provider_connections:manage" } });
+    await owner.userPermissionGrant.create({ data: {
+      tenant_id: org.tenant_id, user_id: delegate.id, permission_id: permission.id, effect: "allow", starts_at: new Date(),
+      reason, created_by: org.admin.id, updated_by: org.admin.id,
+    } });
+    const scope = await owner.userAccessScope.create({ data: {
+      tenant_id: org.tenant_id, user_id: delegate.id, scope_type: "YARD", yard_id: org.yardIds[0],
+      created_by: org.admin.id, updated_by: org.admin.id,
+    } });
+    const proposal = { ...org.changes.assign, yardIds: [org.yardIds[0]], clientActionId: randomUUID() };
+    const created = await org.create(delegate, proposal);
+    assert.equal(created.status, 201);
+    assert.deepEqual(await org.create(delegate, proposal), { status: 200, body: created.body });
+
+    await owner.userAccessScope.update({ where: { id: scope.id }, data: { yard_id: org.yardIds[1] } });
+    const before = { request: await org.request(created.body.id), audits: await org.audits(), notices: await org.notices() };
+    assert.deepEqual(await org.create(delegate, proposal), refused(404, "change_request_not_found"));
+    assert.deepEqual({ request: await org.request(created.body.id), audits: await org.audits(), notices: await org.notices() }, before);
+  });
+
   await t.test("G-03: a marca exige papel na organização do pedido, inclusive na confirmação", async () => {
     const org = await organization();
     const withoutRole = await org.person("gestor sem papel", null, { group: org.groupId });
