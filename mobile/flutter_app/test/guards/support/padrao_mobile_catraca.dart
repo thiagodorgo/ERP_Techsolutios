@@ -64,15 +64,20 @@ String gerarJsonCatraca(Map<String, String> fontes) {
   return '${const JsonEncoder.withIndent('  ').convert(ordenado)}\n';
 }
 
-/// Executar na raiz do app; a saída padrão pode ser redirecionada ao fixture.
-void main() {
+/// Lê a árvore lib/ da raiz do app com caminhos relativos e canônicos.
+Map<String, String> lerFontesDaCatraca() {
   final fontes = <String, String>{};
   for (final entidade in Directory(
     'lib',
   ).listSync(recursive: true, followLinks: false)) {
     if (entidade is File && entidade.path.endsWith('.dart')) {
-      fontes[entidade.path] = entidade.readAsStringSync();
+      fontes[_caminhoCanonico(entidade.path)] = entidade.readAsStringSync();
     }
   }
-  stdout.write(gerarJsonCatraca(fontes));
+  return fontes;
+}
+
+/// Executar na raiz do app; a saída padrão pode ser redirecionada ao fixture.
+void main() {
+  stdout.write(gerarJsonCatraca(lerFontesDaCatraca()));
 }
