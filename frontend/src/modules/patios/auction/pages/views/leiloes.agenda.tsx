@@ -1,45 +1,13 @@
 import { CalendarDays, FileText, Gavel } from "lucide-react";
 
-import { PageHeader } from "../../../../../components/patterns";
 import { Chip } from "../../../../../components/ui";
 import { auctionClassificationTone, computeAuctionSituation } from "../../auction.adapter";
-import {
-  AptosBlock,
-  LEILOES_KICKER,
-  LEILOES_SUBTITLE,
-  LEILOES_TITLE,
-  LeiloesListCard,
-  LeiloesStateBanner,
-  SituationChip,
-  formatDateBr,
-} from "./leiloes.shared";
+import { SituationChip, formatDateBr } from "./leiloes.shared";
 import type { LeiloesViewModel } from "./leiloes.view-model";
 
-// B-LEG-M06-01 (01c) — Aparência C: "Agenda do leilão". A mesma lista, num arranjo de agenda: ao lado, o próximo
-// leilão, os veículos aptos sem leilão e um calendário do mês com os dias de leilão e de edital — cada dia clicável
-// filtra a lista (D-PADRAO-BLOCOS-CLICAVEIS). Todo número vem do servidor; "—"/vazio honesto sem dado (D-007). PURA.
-export function LeiloesViewC({ model }: { readonly model: LeiloesViewModel }) {
-  const ready = model.status === "ready";
-  return (
-    <div className="pat-page leiloes-page leiloes-page--agenda" data-aparencia="C">
-      <PageHeader kicker={LEILOES_KICKER} title={LEILOES_TITLE} subtitle={LEILOES_SUBTITLE} actions={model.headerActions} />
-      <LeiloesStateBanner model={model} />
-      {model.filterCard}
-      <div className="leiloes-agenda">
-        <div className="leiloes-agenda__main">
-          <LeiloesListCard model={model} />
-        </div>
-        <aside className="leiloes-agenda__side" aria-label="Agenda e próximos passos">
-          {ready ? <NextEventCard model={model} /> : null}
-          <AptosBlock model={model} />
-          {ready ? <MiniCalendar model={model} /> : null}
-        </aside>
-      </div>
-    </div>
-  );
-}
+// B-LEG-M06-01 (01c) / B-CONFIGURACOES-USUARIO (F7) — o próximo leilão e a agenda do mês (vindos da antiga aparência C).
 
-function NextEventCard({ model }: { readonly model: LeiloesViewModel }) {
+export function NextEventCard({ model }: { readonly model: LeiloesViewModel }) {
   const next = model.summary?.nextEvent ?? null;
   if (!next) {
     return (
@@ -66,7 +34,7 @@ function NextEventCard({ model }: { readonly model: LeiloesViewModel }) {
   );
 }
 
-function MiniCalendar({ model }: { readonly model: LeiloesViewModel }) {
+export function MiniCalendar({ model }: { readonly model: LeiloesViewModel }) {
   const days = (model.summary?.calendar.days ?? []).filter((day) => day.auctions > 0 || day.edicts > 0);
   return (
     <section className="leiloes-cal" aria-label="Calendário do mês">

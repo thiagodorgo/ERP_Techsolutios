@@ -5,7 +5,6 @@ import { useSearchParams } from "react-router-dom";
 import { SearchBar } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { usePermissions } from "../../../../providers/PermissionProvider";
-import { useScreenAppearance } from "../../../appearance";
 import { cancelAuctionEvent, createAuctionEvent, getAuctionEvent, listAuctionLots, updateAuctionEvent } from "../auction.service";
 import type { FunnelQuery } from "../useAuctionEvents";
 import { useAuctionEvents } from "../useAuctionEvents";
@@ -31,19 +30,13 @@ import { EnviarLoteModal, MontarLoteModal } from "./EnvioLeiloeiroModais";
 import { LeilaoCadastroModal, LeilaoCancelarModal, LeilaoCorrigirModal } from "./LeilaoModais";
 import { formatDateBr, todayInSaoPaulo } from "./views/leiloes.shared";
 import type { ActiveFilter, EnvioRequest, LeiloesTab, LeiloesViewModel, OpenEventDetail } from "./views/leiloes.view-model";
-import { LeiloesViewA } from "./views/LeiloesViewA";
 import { LeiloesViewB } from "./views/LeiloesViewB";
-import { LeiloesViewC } from "./views/LeiloesViewC";
 
-// B-LEG-M06-01 (01c) — "Leilões" (/patios/leiloes). Esta página é o CONTÊINER das 3 aparências aprovadas pelo dono
-// (`screen-refs/leiloes-3opcoes.reference.html`: A · Lista padrão com indicadores, B · Lista com painel analítico,
-// C · Agenda do leilão; D-APARENCIA-POR-USUARIO, padrão A). Padrão do `WorkOrdersPage`: lê a aparência PESSOAL
-// (`useScreenAppearance("leiloes")` — trocar de aparência NÃO repete a chamada), busca UMA vez (`useAuctionEvents`),
-// guarda o estado navegável na querystring (`?aba=`, `?etapa=`, `?aptos=`, `?q=`; é o que deixa um atalho abrir a
-// tela já recortada), monta UM modelo e entrega a uma view PURA. As 4 janelas de ação moram aqui; o backend é a
-// autoridade (manda `expectedVersion`, delega 409/403). Nenhum número é fabricado (D-007).
-
-const LEILOES_APPEARANCE_KEY = "leiloes";
+// B-LEG-M06-01 (01c) / B-CONFIGURACOES-USUARIO — "Leilões" (/patios/leiloes), desenho único (lista com painel
+// analítico, referência `screen-refs/leiloes-3opcoes.reference.html`). Busca UMA vez (`useAuctionEvents`), guarda o
+// estado navegável na querystring (`?aba=`, `?etapa=`, `?aptos=`, `?q=`; é o que deixa um atalho abrir a tela já
+// recortada), monta UM modelo e entrega a uma view PURA. As 4 janelas de ação moram aqui; o backend é a autoridade
+// (manda `expectedVersion`, delega 409/403). Nenhum número é fabricado (D-007).
 
 type ModalState =
   | { readonly kind: "novo"; readonly seq: number }
@@ -57,7 +50,6 @@ function readTab(raw: string | null): LeiloesTab {
 }
 
 export function LeiloesPage() {
-  const { appearance } = useScreenAppearance(LEILOES_APPEARANCE_KEY); // M-01c-01
   const [searchParams, setSearchParams] = useSearchParams();
   const { can } = usePermissions();
 
@@ -423,8 +415,7 @@ export function LeiloesPage() {
 
   return (
     <>
-      {/* "Retirados" tem uma aparência só: a lista padrão, com os blocos dela. */}
-      {tab === "retirados" ? <LeiloesViewA model={model} /> : appearance === "B" ? <LeiloesViewB model={model} /> : appearance === "C" ? <LeiloesViewC model={model} /> : <LeiloesViewA model={model} />}
+      <LeiloesViewB model={model} />
 
       {modal?.kind === "novo" ? (
         <LeilaoCadastroModal

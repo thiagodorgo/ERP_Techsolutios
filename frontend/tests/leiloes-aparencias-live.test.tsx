@@ -182,33 +182,32 @@ async function mount(entry = "/patios/leiloes", summaryStatus = 200) {
   };
 }
 
-test("[LL1] sem nada guardado abre na A; o menu oferece Leilões com os nomes da referência; os indicadores e a lista vêm do servidor", async () => {
+test("[LL1] desenho único (B), sem menu de aparência; os indicadores e a lista vêm do servidor e a lista é pedida uma vez", async () => {
   const { container, unmount } = await mount();
   try {
-    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "A", serialize(container).slice(0, 300));
-    assert.equal(menuItem(container, "A · Lista padrão com indicadores")?.getAttribute("aria-checked"), "true");
-    assert.ok(menuItem(container, "B · Lista com painel analítico"), "B no menu");
-    assert.ok(menuItem(container, "C · Agenda do leilão"), "C no menu");
+    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "B", serialize(container).slice(0, 300));
+    assert.equal(menuItem(container, "Lista"), undefined, "sem escolha de aparência");
     assert.match(text(ariaButton(container, "Leilões ativos:")!), /3/, "o indicador de leilões ativos traz o número do servidor");
     assert.equal(rows(container).length, 3, "as 3 linhas de leilão da lista");
+    assert.equal(countCalls(/^GET \/auction-events(\?|$)/), 1, `chamadas: ${JSON.stringify(calls)}`);
     assert.equal(dom.storage.has(appearanceKey()), false, "abrir não grava nada");
   } finally {
     await unmount();
   }
 });
 
-test("[LL2] a escolha no menu troca A → B → C, grava na chave da organização e do usuário, e a lista é pedida UMA vez", async () => {
+test("[LL2] próximo leilão, aptos sem leilão e agenda do mês ficam numa linha abaixo dos gráficos", async () => {
   const { container, unmount } = await mount();
   try {
-    assert.equal(countCalls(/^GET \/auction-events(\?|$)/), 1, `chamadas: ${JSON.stringify(calls)}`);
-    await press(menuItem(container, "B · Lista com painel analítico"));
-    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "B");
-    assert.deepEqual(JSON.parse(dom.storage.get(appearanceKey()) ?? "{}"), { leiloes: "B" });
-    await press(menuItem(container, "C · Agenda do leilão"));
-    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "C");
-    await press(menuItem(container, "A · Lista padrão com indicadores"));
-    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "A");
-    assert.equal(countCalls(/^GET \/auction-events(\?|$)/), 1, "trocar de aparência não refaz a requisição da lista");
+    const linha = elements(container, (el) => el.getAttribute("aria-label") === "Agenda e próximos passos")[0];
+    assert.ok(linha, "a linha dos três cartões");
+    assert.match(text(linha!), /Próximo leilão/);
+    assert.match(text(linha!), /Aptos sem leilão/);
+    assert.match(text(linha!), /Agenda do mês/);
+    const day = elements(linha!, (el) => el.localName === "button" && hasClass(el, "leiloes-cal__day"))[0];
+    assert.ok(day, "um dia da agenda é clicável");
+    await press(day);
+    assert.ok(countCalls(/^GET \/auction-events\?[^ ]*on_date=/) >= 1, `o dia filtra no servidor: ${JSON.stringify(calls)}`);
   } finally {
     await unmount();
   }
@@ -263,11 +262,10 @@ test("[LL5] a aba 'Veículos no funil' mostra as 6 etapas e os processos; clicar
   }
 });
 
-test("[T-01c-L-01] três aparências usam aviso de lote sem ação de envio", async () => {
+test("[T-01c-L-01] aviso de lote sem ação de envio", async () => {
   const { container, unmount } = await mount();
   try {
-    for (const option of ["A · Lista padrão com indicadores", "B · Lista com painel analítico", "C · Agenda do leilão"]) {
-      await press(menuItem(container, option));
+    for (const option of ["Leilões"]) {
       const html = serialize(container);
       assert.match(html, /Lote preparado/, `${option}: estado preparado`);
       assert.match(html, /Lote em preparação/, `${option}: estado em preparação`);
@@ -296,9 +294,8 @@ test("[T-01c-L-02] rascunho e preparado não oferecem envio fingido nem chamam a
 test("[T-01c-L-03] lista usa Data do leilão e auction_on; edital regulatório permanece fora da lista", async () => {
   const { container, unmount } = await mount();
   try {
-    // Antes de abrir o detalhe: as três aparências têm uma única coluna DATA DO LEILÃO ligada a auction_on.
-    for (const option of ["A · Lista padrão com indicadores", "B · Lista com painel analítico", "C · Agenda do leilão"]) {
-      await press(menuItem(container, option));
+    // Antes de abrir o detalhe: uma única coluna DATA DO LEILÃO ligada a auction_on.
+    for (const option of ["Leilões"]) {
       assert.match(serialize(container), /DATA DO LEILÃO/, `${option}: cabeçalho único da data do leilão`);
       assert.doesNotMatch(serialize(container), /DATA DO EDITAL/, `${option}: sem coluna Data do edital na lista`);
       const pubRow = row(container, "evt-pub");
@@ -306,8 +303,6 @@ test("[T-01c-L-03] lista usa Data do leilão e auction_on; edital regulatório p
       assert.match(text(pubRow), /10\/04\/2026/, `${option}: célula ligada a auction_on (10/04/2026)`);
       assert.doesNotMatch(text(pubRow), /25\/03\/2026/, `${option}: célula não mostra edict_on (25/03/2026)`);
     }
-
-    await press(menuItem(container, "A · Lista padrão com indicadores"));
 
     // O CSV do botão Exportar usa uma única coluna Data do leilão, ligada a auction_on.
     const csvs = await captureCsv(() => press(buttonText(container, "Exportar")));
