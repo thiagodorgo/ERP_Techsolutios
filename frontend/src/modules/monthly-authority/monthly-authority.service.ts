@@ -1,6 +1,6 @@
 // B-LEG-M13-05 — prestação mensal para o órgão. O recorte, os quatro totais e a grade vêm do servidor; a tela só mostra.
-import { apiRequest } from "../../services/api/client";
-import { downloadReportFile, type ReportFile } from "../process-reports/process-reports.service";
+import { apiBlobRequest, apiRequest } from "../../services/api/client";
+import { downloadReportResponses, type ReportFile } from "../process-reports/process-reports.service";
 
 export const MONTHLY_PATH = "/reports/monthly-authority-information";
 export const MONTHLY_PAGE_SIZE = 50;
@@ -88,7 +88,12 @@ export async function fetchMonthly(filters: MonthlyFilters, context?: MonthlyApi
 }
 
 export function downloadMonthly(filters: MonthlyFilters, wait?: (ms: number) => Promise<void>): Promise<ReportFile> {
-  return downloadReportFile(buildMonthlyExportPath(filters), (id) => `${MONTHLY_PATH}/exports/${encodeURIComponent(id)}`, `prestacao-${filters.month}.xlsx`, wait);
+  return downloadReportResponses(
+    () => apiBlobRequest(buildMonthlyExportPath(filters)),
+    (id) => apiBlobRequest(`${MONTHLY_PATH}/exports/${encodeURIComponent(id)}`),
+    `prestacao-${filters.month}.xlsx`,
+    wait,
+  );
 }
 
 export function adaptMonthly(input: unknown): MonthlyReport {
