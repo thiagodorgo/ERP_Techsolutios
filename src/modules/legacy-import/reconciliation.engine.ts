@@ -121,10 +121,11 @@ function indexM04Effects(rows: readonly M04ReconciliationMoneyEffect[]) {
   }>();
   const members = new Set<string>();
   for (const row of rows) {
+    const cents = parseCents(row.cents, "unsigned");
     if ((row.effect !== "obligation" && row.effect !== "settlement")
       || !row.account.trim() || !/^\d{4}-(0[1-9]|1[0-2])$/.test(row.month)
       || !/^[A-Z]{3}$/.test(row.currency) || !FINANCIAL_TITLE_STATUSES.includes(row.status)
-      || typeof row.cents !== "string" || !/^[0-9]+$/.test(row.cents)
+      || cents === undefined
       || (row.origin.members.length !== 1 && row.origin.members.length !== 2)) invalid("m04_money_effect");
     const [first, second] = row.origin.members;
     const firstOrigin = legacyM04RowOrigin(...first, row.origin.sourceSystem);
@@ -140,7 +141,7 @@ function indexM04Effects(rows: readonly M04ReconciliationMoneyEffect[]) {
     }
     const group = JSON.stringify([opaqueM04Ref(row.account), row.month, row.status, row.currency, row.effect]);
     effects.set(legacyM04OriginActionId(origin, row.effect), {
-      group, cents: BigInt(row.cents), process: row.process ?? null, yard: row.yard ?? null, branch: row.branch ?? null,
+      group, cents, process: row.process ?? null, yard: row.yard ?? null, branch: row.branch ?? null,
     });
   }
   return effects;
@@ -255,16 +256,14 @@ function indexM03Money(rows: readonly M03ReconciliationMoneyFact[]) {
       incomplete++;
       continue;
     }
-    if (LEGACY_RECONCILIATION_MONEY_FIELDS.some((field) => {
-      const cents = readMoney(row.amounts, field);
-      return typeof cents !== "string" || !/^-?[0-9]+$/.test(cents);
-    })) {
+    const amounts = normalizeMoneyAmounts(row.amounts);
+    if (!amounts) {
       incomplete++;
       continue;
     }
     const key = stableStringify([row.obligationKey, row.settlementKey, row.currency]);
     const group = sha256(stableStringify([row.currency, row.process, row.obligationKey, row.account, row.month, row.beneficiary, row.state]));
-    const fact = { currency: row.currency, group, amounts: row.amounts };
+    const fact = { currency: row.currency, group, amounts };
     const previous = facts.get(key);
     if (previous) {
       if (!isDeepStrictEqual(previous, fact)) {
@@ -313,17 +312,19 @@ function reconcileMoney(
   let duplicateSettlementsIgnored = 0;
   for (const row of rows) {
     if (!row.settlementKey) invalid("settlement_key_required");
-    validateMoneyAmounts(row.source);
-    validateMoneyAmounts(row.target);
+    const source = normalizeMoneyAmounts(row.source);
+    const target = normalizeMoneyAmounts(row.target);
+    if (!source || !target) invalid("money_must_be_integer_cents");
+    const normalized = { ...row, source, target };
     const previous = uniqueRows.get(row.settlementKey);
     if (previous) {
-      if (!isDeepStrictEqual(previous, row)) {
+      if (!isDeepStrictEqual(previous, normalized)) {
         throw new LegacyReconciliationError("conflicting_duplicate_settlement", opaqueRef(row.settlementKey));
       }
       duplicateSettlementsIgnored += 1;
       continue;
     }
-    uniqueRows.set(row.settlementKey, row);
+    uniqueRows.set(row.settlementKey, normalized);
   }
 
   const included = [...uniqueRows.values()].filter((row) => row.recordClass !== "test");
@@ -379,13 +380,13 @@ function reconcileMoneyExplanations(
     if (!LEGACY_RECONCILIATION_MONEY_FIELDS.includes(row.field)) invalid("explanation_field_invalid");
     if (seen.has(row.field)) invalid("duplicate_explanation_field");
     seen.add(row.field);
-    assertCents(row.originalDifferenceCents);
+    const originalDifference = requireCents(row.originalDifferenceCents);
     const justification = typeof row.justification === "string" ? row.justification.trim() : "";
     if (!justification || justification.length > 500) invalid("explanation_justification_required");
     if (typeof row.acceptedBy !== "string" || !row.acceptedBy.trim() || row.acceptedBy.length > 200) invalid("explanation_acceptance_required");
     const difference = totals[row.field].differenceCents;
     if (difference === "0") invalid("explanation_without_difference");
-    if (BigInt(row.originalDifferenceCents) !== BigInt(difference)) invalid("explanation_value_mismatch");
+    if (originalDifference !== BigInt(difference)) invalid("explanation_value_mismatch");
     return {
       field: row.field,
       differenceCents: difference,
@@ -440,11 +441,13 @@ function reconcileParity(
     assertCode(row.reportCode, "report_code");
     if (seen.has(row.reportCode)) invalid("duplicate_report_code");
     seen.add(row.reportCode);
-    assertCents(row.sourceCents);
-    assertCents(row.targetCents);
-    const difference = BigInt(row.sourceCents) - BigInt(row.targetCents);
+    const source = requireCents(row.sourceCents);
+    const target = requireCents(row.targetCents);
+    const difference = source - target;
     if (difference !== 0n) blockers.push({ code: "PARITY_UNEXPLAINED", dimension: `parity.${row.reportCode}`, differenceCents: difference.toString() });
-    return { ...row, differenceCents: difference.toString() };
+    return {
+      ...row, sourceCents: source.toString(), targetCents: target.toString(), differenceCents: difference.toString(),
+    };
   });
 }
 
@@ -452,12 +455,27 @@ function readMoney(amounts: LegacyMoneyAmounts, field: LegacyReconciliationMoney
   return amounts[`${field}Cents` as keyof LegacyMoneyAmounts];
 }
 
-function validateMoneyAmounts(amounts: LegacyMoneyAmounts): void {
-  for (const field of LEGACY_RECONCILIATION_MONEY_FIELDS) assertCents(readMoney(amounts, field));
+function normalizeMoneyAmounts(amounts: LegacyMoneyAmounts): LegacyMoneyAmounts | undefined {
+  const normalized = { ...amounts };
+  for (const field of LEGACY_RECONCILIATION_MONEY_FIELDS) {
+    const key = `${field}Cents` as const;
+    const cents = parseCents(normalized[key]);
+    if (cents === undefined) return undefined;
+    normalized[key] = cents.toString();
+  }
+  return normalized;
 }
 
-function assertCents(value: string): void {
-  if (!/^-?\d+$/.test(value)) invalid("money_must_be_integer_cents");
+function parseCents(value: unknown, sign: "signed" | "unsigned" = "signed"): bigint | undefined {
+  const pattern = sign === "signed" ? /^-?[0-9]+$/ : /^[0-9]+$/;
+  if (typeof value !== "string" || !pattern.test(value)) return undefined;
+  return BigInt(value);
+}
+
+function requireCents(value: unknown): bigint {
+  const cents = parseCents(value);
+  if (cents === undefined) invalid("money_must_be_integer_cents");
+  return cents;
 }
 
 function assertUuid(value: string, field: string): void {

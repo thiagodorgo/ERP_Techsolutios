@@ -90,6 +90,60 @@ test("T-11D-09: explicação de M14 não dispensa a paridade M03", () => {
   });
 });
 
+test("T-11D-09 J2: a mesma liquidação fecha a paridade com centavos canônicos dos dois lados", () => {
+  const canonical = {
+    ...fact,
+    amounts: { ...fact.amounts, refundedCents: "-100", netCents: "0" },
+  };
+  const padded = {
+    ...canonical,
+    amounts: {
+      calculatedCents: "09007199254740993",
+      chargedCents: "0100",
+      paidCents: "00",
+      refundedCents: "-0100",
+      netCents: "-0",
+      balanceCents: "0100",
+    },
+  };
+  const input = snapshot([canonical], [canonical]);
+  const control = reconcileLegacySnapshot(input);
+  assert.equal(control.status, "ready");
+  for (const [source, target] of [[canonical, padded], [padded, canonical]] as const) {
+    const report = reconcileLegacySnapshot({ ...input, m03Money: { source: [source], target: [target] } });
+    assert.equal(report.status, "ready", JSON.stringify(report.blockers));
+    assert.equal(report.money.m03?.mismatchedSettlements, 0);
+    assert.deepEqual(report, control);
+  }
+  const duplicate = reconcileLegacySnapshot({ ...input, m03Money: { source: [canonical, padded], target: [padded] } });
+  assert.equal(duplicate.status, "ready");
+  assert.equal(duplicate.money.m03?.duplicateSettlementsIgnored, 1);
+});
+
+test("J2: centavos inválidos são recusados e os demais campos de dinheiro são canônicos", () => {
+  const input = snapshot([fact], [fact]);
+  const original = input.money[0]!;
+  input.money.push({
+    ...original, source: { ...original.source, paidCents: "0" + original.source.paidCents },
+    target: { ...original.target, paidCents: "0" + original.target.paidCents },
+  });
+  input.parity = [{ reportCode: "money", sourceCents: "-0", targetCents: "00" }];
+  const report = reconcileLegacySnapshot(input);
+  assert.equal(report.status, "ready");
+  assert.equal(report.money.duplicateSettlementsIgnored, 1);
+  assert.deepEqual(report.parity, [{ reportCode: "money", sourceCents: "0", targetCents: "0", differenceCents: "0" }]);
+
+  for (const paidCents of [" 100", "100\n", "1e2", "1.00", "0x64", "", "+100"]) {
+    const malformed = { ...fact, amounts: { ...fact.amounts, paidCents } };
+    const money = { ...original, target: { ...original.target, paidCents } };
+    const blocked = reconcileLegacySnapshot(snapshot([malformed], [fact]));
+    assert.equal(blocked.status, "blocked", JSON.stringify(paidCents));
+    assert.equal(blocked.money.m03?.incompleteFacts, 1);
+    assert.throws(() => reconcileLegacySnapshot({ ...input, money: [money] }),
+      { reason: "invalid_reconciliation_input" }, JSON.stringify(paidCents));
+  }
+});
+
 test("T-11D-10 memória: relê estado e hash M03 com detalhe reservado ao leitor financeiro", async () => {
   const reader = { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" as const }] };
   const service = new LegacyReconciliationService(new InMemoryLegacyReconciliationRepository(), reader);
