@@ -26,7 +26,7 @@ test("T-03 contrato: capabilities = exatamente 3; forbidden = aprovação+libera
 
 test("T-03 bootstrap: principal_kind authority + capabilities exatas do contrato (3, valores íntegros)", async () => {
   const { service, deps, repo, tenantId } = buildMobileHarness();
-  await seedCredential(repo, tenantId, { username: "orgao.sp", password: "correct-horse-battery", authorityName: "Departamento XYZ" });
+  const id = await seedCredential(repo, tenantId, { username: "orgao.sp", password: "correct-horse-battery", authorityName: "Departamento XYZ" });
 
   await withComposedApps(deps, async ({ portal }) => {
     const session = await mintAuthoritySession(service, { username: "orgao.sp", password: "correct-horse-battery", ip: "203.0.113.7" });
@@ -40,8 +40,17 @@ test("T-03 bootstrap: principal_kind authority + capabilities exatas do contrato
     assert.equal(data.authorityName, "Departamento XYZ");
     assert.equal(typeof data.locationNoticeRequired, "boolean");
     assert.ok(data.unit === null || (typeof data.unit === "object" && "id" in data.unit));
+    assert.equal(data.can_upload_photos, false);
     assert.equal(data.capabilities.length, 3, "o servidor habilita exatamente o que o app mostra");
     assert.deepEqual([...data.capabilities].sort(), ["my_requests", "profile", "request_removal"]);
+
+    await repo.updateCanUploadPhotos(tenantId, id, true);
+    const enabled = await request(portal, "/portal/v1/authority-mobile/bootstrap", {
+      method: "POST",
+      headers: { "x-authority-session": session },
+    });
+    assert.equal(enabled.status, 200);
+    assert.deepEqual((enabled.body as any).data, { ...data, can_upload_photos: true });
   });
 });
 

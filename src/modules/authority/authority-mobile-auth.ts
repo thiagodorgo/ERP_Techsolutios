@@ -80,6 +80,7 @@ export type AuthorityMobileBootstrapValue = {
   readonly locationNoticeRequired: boolean;
   readonly unit: { readonly id: string } | null;
   readonly capabilities: readonly string[];
+  readonly can_upload_photos: boolean;
 };
 
 export type AuthorityMobileBootstrapResult =
@@ -289,6 +290,7 @@ export class AuthorityMobileAuthService {
         locationNoticeRequired: this.isLocationNoticeRequired(credential),
         unit: credential.authorityUnitId ? { id: credential.authorityUnitId } : null,
         capabilities: AUTHORITY_MOBILE_CAPABILITIES,
+        can_upload_photos: credential.canUploadPhotos === true,
       },
     };
   }

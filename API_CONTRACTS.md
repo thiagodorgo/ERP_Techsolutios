@@ -179,9 +179,10 @@ A credencial da Autoridade **não vira ator ERP**: sem RBAC de organização, se
   suspensa ≡ bloqueada). Corpo com `email` E `username` falha fechado em 401; corpo só com `email` segue o login ERP
   sem mudança.
 - `POST /portal/v1/authority-mobile/bootstrap` (header `X-Authority-Session`) → 200
-  `{data:{principal_kind:"authority",capabilities:["request_removal","my_requests","profile"],authorityName,unit,locationNoticeRequired}}`
+  `{data:{principal_kind:"authority",capabilities:["request_removal","my_requests","profile"],authorityName,unit,locationNoticeRequired,can_upload_photos}}`
   · 401 `SESSION_INVALID`.
 - `POST /portal/v1/authority-mobile/removals` exige `X-Authority-Session` e `client_action_id` de até 100 caracteres. Aceita os dados opcionais do pedido, como `plate`, `reason`, `location`, `ownerName` e `vehicle`. Responde 200 com `data { received: true, result, joined, request, photo_target_ref }`. O resultado é `applied` ou `already_applied` no reenvio. A referência opaca `photo_target_ref` acompanha o recibo na união e no reenvio, inclusive quando `request` vem nulo por falha na consulta após a gravação.
+- `POST /portal/v1/authority-mobile/removals/:photoTargetRef/photos` exige a mesma sessão e um pedido da própria credencial. Com `can_upload_photos: false`, responde 403 `FORBIDDEN` sem gravar foto. O envio do pedido continua disponível.
 - `GET /portal/v1/authority-mobile/removals` usa a mesma sessão e aceita `limit` e `cursor`. Retorna 200 com `data { items, next_cursor }` da própria credencial. Cada pedido traz `client_action_id`, `photo_target_ref`, `plate`, `location_note`, `legal_basis`, `requested_at`, `situation` (`sent`, `received` ou `closed`) e `missing_fields`. O cursor é nulo no fim da lista. As duas rotas retornam 400 para entrada inválida, 401 para sessão inválida e 429 por limite de uso.
 - `POST /portal/v1/authority-mobile/logout` → 200 `{data:{revoked:true}}` (revoga o `jti` no servidor; idempotente) · 401.
 - `POST /portal/v1/authority-mobile/{approve|reject|release}` → **403 `FORBIDDEN`** com ou sem sessão: o app nunca

@@ -78,12 +78,13 @@ export async function novaUnidade(admin: PrismaClient, org: string, patio: strin
   return (await admin.authorityUnit.create({ data: { tenant_id: org, kind: "UOP", name: "Unidade sintética", default_yard_id: patio } })).id;
 }
 
-export async function novaCredencial(m: Pick<MundoTriagem, "h" | "org">, unidade: string | null, orgao = "Órgão sintético"): Promise<string> {
+export async function novaCredencial(m: Pick<MundoTriagem, "h" | "org">, unidade: string | null, orgao = "Órgão sintético", canUploadPhotos = false): Promise<string> {
   const { AUTHORITY_LOCATION_NOTICE_VERSION } = await import("../../src/modules/authority/authority-location-notice.js");
   const criada = await m.h.admin.authorityCredential.create({
     data: {
       tenant_id: m.org, username: `orgao-${randomUUID().slice(0, 8)}`, authority_name: orgao, password_hash: "sintetico", authority_unit_id: unidade,
       location_notice_version: AUTHORITY_LOCATION_NOTICE_VERSION, location_notice_accepted_at: new Date(),
+      can_upload_photos: canUploadPhotos,
     },
   });
   return criada.id;
