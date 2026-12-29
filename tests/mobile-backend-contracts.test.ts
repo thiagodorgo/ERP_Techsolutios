@@ -568,7 +568,7 @@ test("mobile work order create maps local client id idempotently and keeps tenan
       local_created_at: "2026-06-18T12:00:00.000Z",
       payload: {
         client_id: "wo-local-create-1",
-        title: "OS criada offline",
+        title: "OS criada offline", service_details: { is_vehicle: true, plate: "ABC1D23" },
         customer_name: "Cliente local",
         service_address: "Rua local, 10",
         priority: "high",
@@ -585,6 +585,19 @@ test("mobile work order create maps local client id idempotently and keeps tenan
       },
     };
 
+    const sync = (details?: object) => requestJson(baseUrl, "/api/v1/mobile/sync/work-order-actions", {
+      method: "POST", headers,
+      body: { client_batch_id: "vehicle-batch", actions: [{
+        ...action, client_action_id: "legacy-create", payload: { title: "Offline", service_details: details },
+      }] },
+    });
+    const legacy = await sync();
+    assert.equal(legacy.body.data.conflicts[0]?.conflict.conflict_type, "work_order_vehicle_flag_required");
+    assert.equal(legacy.body.data.rejected.length, 0);
+    const incomplete = await sync({ is_vehicle: true });
+    assert.equal(incomplete.body.data.conflicts[0]?.conflict.conflict_type, "plate_required");
+    const corrected = await sync({ is_vehicle: false });
+    assert.equal(corrected.body.data.summary.accepted, 1);
     const created = await requestJson(baseUrl, "/api/v1/mobile/sync/work-order-actions", {
       method: "POST",
       headers,
