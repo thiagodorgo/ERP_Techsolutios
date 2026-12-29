@@ -86,7 +86,7 @@ if (!databaseUrl) {
     const fora = await patio(outraOrg, await insertFilialSql(h.admin, outraOrg), "Pátio de fora");
     const [unidade1, unidade2] = [await unidade("Unidade 1", p1), await unidade("Unidade 2", p2)];
     const [unidadeSemPatio, unidadeInativa] = [await unidade("Unidade sem pátio", null), await unidade("Unidade de pátio desativado", inativo)];
-    const catalogo = (await h.admin.serviceCatalog.create({ data: { tenant_id: org, name: "Remoção sintética" } })).id;
+    const catalogo = (await h.admin.serviceCatalog.create({ data: { tenant_id: org, name: "Remoção sintética", is_vehicle_service: true } })).id;
     const credencial = (
       await h.admin.authorityCredential.create({
         data: { tenant_id: org, username: `orgao-${randomUUID().slice(0, 8)}`, authority_name: "Órgão sintético", password_hash: "sintetico" },
