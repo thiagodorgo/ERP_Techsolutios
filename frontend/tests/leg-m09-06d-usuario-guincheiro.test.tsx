@@ -193,8 +193,8 @@ for (const legacy of [false, true]) {
       await page.change("tow-user-vehicle", "veh-1");
       await page.submit();
       assert.equal(page.posts.length, 1);
-      // GET /users abastece a tela hospedeira antes da abertura do detalhe.
-      const flowRequests = page.requests.filter((request) => request !== "GET /users");
+      // GET /users e o status de dados pessoais abastecem a tela hospedeira antes da abertura do detalhe.
+      const flowRequests = page.requests.filter((request) => request !== "GET /users" && request !== "GET /users/personal-data-status");
       assert.deepEqual([...new Set(flowRequests)].sort(), Object.keys(USER_AS_TOW_DRIVER_REQUESTS).sort());
     } finally { await page.unmount(); }
   });

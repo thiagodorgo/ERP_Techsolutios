@@ -331,14 +331,14 @@ test("approve de reboque: o PATCH não remove placa, modelo ou cor e a OS nasce 
   const svc = setup();
   const ctx = actor();
   const customerId = await seedCustomer(ctx);
-  const reboque = await createMemoryServiceCatalogService().create(ctx, exigenciasDoServico({ name: `Reboque ${randomUUID()}`, service_type: "reboque" }));
+  const reboque = await createMemoryServiceCatalogService().create(ctx, exigenciasDoServico({ name: `Reboque ${randomUUID()}`, is_vehicle_service: true, service_type: "reboque" }));
   const quote = await svc.create(ctx, { ...completeQuoteFields(), service_catalog_id: reboque.id, customer_id: customerId, price_source: "manual", unit_price: 99, vehicle_model: "Uno", vehicle_color: "Prata" });
   await assert.rejects(() => svc.update(ctx, quote.id, { vehicle_plate: "", vehicle_model: "", vehicle_color: "" }),
     (e: unknown) => (e as { reason?: string }).reason === "quote_incomplete");
   assert.equal((await svc.get(ctx, quote.id)).status, "draft");
   const { workOrderId } = await svc.approve(ctx, quote.id, { expected_version: quote.version });
   const wo = await createMemoryWorkOrderService().get(ctx, workOrderId);
-  assert.deepEqual(wo.serviceDetails, { plate: "ABC1D23", vehicle: "Uno", color: "Prata" });
+  assert.deepEqual(wo.serviceDetails, { is_vehicle: true, plate: "ABC1D23", vehicle: "Uno", color: "Prata" });
 });
 
 test("approve de reboque sem cliente: o proprietário do orçamento completa o chamado", async () => {

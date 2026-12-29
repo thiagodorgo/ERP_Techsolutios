@@ -110,6 +110,7 @@ WorkOrder patioOrder(String localId, {SyncStatus sync = SyncStatus.conflict}) =>
 
 /// O servidor do contrato. [reach] = os pátios da pessoa.
 class PatioServer implements HttpClientAdapter {
+  bool requireVehicle = false;
   PatioServer(this.reach);
 
   Set<String> reach;
@@ -168,7 +169,11 @@ class PatioServer implements HttpClientAdapter {
         }
         continue;
       }
-      final asked = payload['yard_id'] as String?;
+    if (requireVehicle && payload['service_details'] == null) {
+        conflicts.add(_conflict(id, 'work_order_vehicle_flag_required'));
+        continue;
+      }
+        final asked = payload['yard_id'] as String?;
       if (asked != null && !reach.contains(asked)) {
         conflicts.add(_conflict(id, 'yard_not_available'));
         continue;
@@ -522,6 +527,10 @@ Future<void> _preencher(WidgetTester t) async {
     find.widgetWithText(TextFormField, 'Endereço de atendimento *'),
     'Rua Um, 10',
   );
+  final naoVeiculo = find.byKey(const Key('work-order-vehicle-no'));
+  await t.ensureVisible(naoVeiculo);
+  await t.tap(naoVeiculo);
+  await t.pump();
 }
 
 Future<void> _tocarCriar(WidgetTester t) async {
@@ -539,6 +548,113 @@ Future<void> _escolher(WidgetTester t, WorkOrderYardOption yard) async {
 }
 
 void main() {
+  group('F25 a OS de veículo leva a placa', () {
+    test('V1 o envio leva a resposta e a placa em service_details', () async {
+      final server = PatioServer({patioNorte.id});
+      final device = await _device(server);
+      await device.orders.createWorkOrder(
+        title: 'Remoção',
+        customerName: 'Cliente Exemplo',
+        serviceAddress: 'Rua Um, 10',
+        priority: WorkOrderPriority.normal,
+        yard: patioNorte,
+        isVehicle: true,
+        plate: 'ABC1D23',
+      );
+      await device.enviar();
+      final payload = Map<String, Object?>.from(
+        server.sent.single['payload']! as Map,
+      );
+      expect(payload['service_details'], {
+        'is_vehicle': true,
+        'plate': 'ABC1D23',
+      });
+    });
+
+    test('V3 criação antiga sobrevive à atualização e à correção', () async {
+      final server = PatioServer({patioNorte.id})..requireVehicle = true;
+      final device = await _device(server);
+      await device.criar(patioNorte);
+      await device.reopen();
+      await device.enviar();
+      final action = await device.acao();
+      expect(action.status, SyncStatus.conflict);
+      await device.reopen();
+      final corrected = await device.conflicts.answerVehicleAndRetry(
+        tenantId: patioTenant,
+        clientActionId: action.clientActionId,
+        isVehicle: true,
+        plate: 'ABC1D23',
+      );
+      expect(corrected, isTrue);
+      await device.enviar();
+      expect(server.orders, hasLength(1));
+      expect((await device.os()).syncStatus, SyncStatus.synced);
+      expect(server.sent.map((a) => a['client_action_id']).toSet(), {
+        action.clientActionId,
+      });
+    });
+
+    test('V2 recusa por placa: sem placa não responde; com ela a mesma ação '
+        'volta à fila', () async {
+      final world = _World();
+      await world.comConflito(code: 'plate_required');
+      final service = WorkOrderConflictResolutionService(
+        queue: world.queue,
+        store: world.store,
+      );
+      expect(
+        await service.answerVehicleAndRetry(
+          tenantId: patioTenant,
+          clientActionId: 'acao-1',
+          isVehicle: true,
+          plate: '  ',
+        ),
+        isFalse,
+      );
+      expect((await world.actions).single.status, SyncStatus.conflict);
+      expect(
+        await service.answerVehicleAndRetry(
+          tenantId: patioTenant,
+          clientActionId: 'acao-1',
+          isVehicle: true,
+          plate: 'abc1d23',
+        ),
+        isTrue,
+      );
+      final action = (await world.actions).single;
+      expect(action.clientActionId, 'acao-1');
+      expect(action.status, SyncStatus.pending);
+      expect(action.payload['is_vehicle'], isTrue);
+      expect(action.payload['plate'], 'ABC1D23');
+    });
+
+    testWidgets('V3 Nova OS: nada vem marcado e sem resposta não cria', (
+      t,
+    ) async {
+      final world = _World(yards: [patioNorte]);
+      await _abrir(t, world, const NewWorkOrderScreen());
+      await t.enterText(
+        find.widgetWithText(TextFormField, 'Título *'),
+        'Remoção',
+      );
+      await t.enterText(
+        find.widgetWithText(TextFormField, 'Cliente *'),
+        'Cliente Exemplo',
+      );
+      await t.enterText(
+        find.widgetWithText(TextFormField, 'Endereço de atendimento *'),
+        'Rua Um, 10',
+      );
+      for (final key in ['work-order-vehicle-yes', 'work-order-vehicle-no']) {
+        expect(t.widget<ChoiceChip>(find.byKey(Key(key))).selected, isFalse);
+      }
+      await _tocarCriar(t);
+      expect(find.text('Responda se é um serviço de veículo.'), findsOneWidget);
+      expect(await world.actions, isEmpty);
+    });
+  });
+
   group('a OS e a fila, com banco em arquivo e servidor do contrato', () {
     test(
       'A1 criada sem internet, com o aplicativo fechado e reaberto, chega com '

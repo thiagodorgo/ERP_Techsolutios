@@ -58,8 +58,8 @@ test("lista só os logs DESTA OS (filtra por entity + entity_id), mais recentes 
   const { audit, workOrders, repo, reset } = await harness();
   try {
     const ctx = actor();
-    const wo = await workOrders.create(ctx, { title: "OS auditada" });
-    const other = await workOrders.create(ctx, { title: "Outra OS" });
+    const wo = await workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS auditada" });
+    const other = await workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "Outra OS" });
 
     repo.seed({ tenantId: ctx.tenantId, entity: "work_order", entityId: wo.id, action: "work_order.created", actorUserId: ctx.userId, createdAt: new Date("2026-07-01T10:00:00.000Z") });
     repo.seed({ tenantId: ctx.tenantId, entity: "work_order", entityId: wo.id, action: "work_order.cancelled", actorUserId: ctx.userId, createdAt: new Date("2026-07-03T10:00:00.000Z") });
@@ -84,7 +84,7 @@ test("OS sem eventos → lista vazia", async () => {
   const { audit, workOrders, reset } = await harness();
   try {
     const ctx = actor();
-    const wo = await workOrders.create(ctx, { title: "OS sem logs" });
+    const wo = await workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS sem logs" });
     assert.deepEqual(await audit.listWorkOrderAuditLogs(ctx, wo.id), []);
   } finally {
     reset();
@@ -95,7 +95,7 @@ test("isolamento: listar logs de OS de outra organização → 404 (não vaza ex
   const { audit, workOrders, repo, reset } = await harness();
   try {
     const owner = actor();
-    const wo = await workOrders.create(owner, { title: "OS do tenant A" });
+    const wo = await workOrders.create(owner, { service_details: { is_vehicle: false }, title: "OS do tenant A" });
     repo.seed({ tenantId: owner.tenantId, entity: "work_order", entityId: wo.id, action: "work_order.created" });
     const err = await reason(() => audit.listWorkOrderAuditLogs(actor(), wo.id));
     assert.equal(err.statusCode, 404);
@@ -109,7 +109,7 @@ test("logs de OUTRO tenant com o mesmo entity_id nunca vazam (defesa no reposit�
   try {
     const tenantId = randomUUID();
     const owner = actor({ tenantId });
-    const wo = await workOrders.create(owner, { title: "OS" });
+    const wo = await workOrders.create(owner, { service_details: { is_vehicle: false }, title: "OS" });
     // Log legítimo do dono + um log FORJADO de outro tenant com o mesmo entityId.
     repo.seed({ tenantId, entity: "work_order", entityId: wo.id, action: "work_order.created" });
     repo.seed({ tenantId: randomUUID(), entity: "work_order", entityId: wo.id, action: "work_order.hacked" });
@@ -125,7 +125,7 @@ test("limite: respeita o teto de 200 e clampa valores inválidos", async () => {
   const { audit, workOrders, repo, reset } = await harness();
   try {
     const ctx = actor();
-    const wo = await workOrders.create(ctx, { title: "OS" });
+    const wo = await workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS" });
     for (let i = 0; i < 5; i += 1) {
       repo.seed({ tenantId: ctx.tenantId, entity: "work_order", entityId: wo.id, action: `evt.${i}`, createdAt: new Date(2026, 6, i + 1) });
     }
@@ -202,7 +202,7 @@ test("[isolamento] GET audit-logs de OS de outra organização → 404", async (
 // ---------- harness (API) ----------
 
 async function createWo(baseUrl: string, seed: SeedData): Promise<string> {
-  const wo = await req(baseUrl, "/api/v1/work-orders", { method: "POST", headers: h(seed.tenantA, seed.managerA, "manager"), body: { title: "OS auditável" } });
+  const wo = await req(baseUrl, "/api/v1/work-orders", { method: "POST", headers: h(seed.tenantA, seed.managerA, "manager"), body: { service_details: { is_vehicle: false }, title: "OS auditável" } });
   assert.equal(wo.status, 201);
   return wo.body.data.id;
 }

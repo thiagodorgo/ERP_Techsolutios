@@ -154,7 +154,7 @@ async function createWorkOrder(api: Api): Promise<string> {
   const created = await requestJson(api.baseUrl, "/api/v1/work-orders", {
     method: "POST",
     headers: authHeaders(api.seed.tenantA, api.seed.adminA, "tenant_admin"),
-    body: { title: "OS da evidência índice" },
+    body: { service_details: { is_vehicle: false }, title: "OS da evidência índice" },
   });
   assert.equal(created.status, 201, JSON.stringify(created.body));
   return created.body.data.id as string;

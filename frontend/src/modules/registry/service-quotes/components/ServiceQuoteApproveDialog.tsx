@@ -1,15 +1,19 @@
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { ChoiceField } from "../../../../components/patterns/ChoiceField";
 import { DetailProp } from "../../../../components/patterns/DetailProp";
-import { Alert, Button, Modal, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Input, Modal, Skeleton } from "../../../../components/ui";
+import { useServiceVehicleDeclaration } from "../../../work-orders/useServiceVehicleDeclaration";
 import { useWorkOrderYardOptions } from "../../../work-orders/useWorkOrderYardOptions";
+import { resolveIsVehicle, VEHICLE_OPTIONS, VEHICLE_PLATE_INVALID, VEHICLE_QUESTION, vehicleFormError, vehiclePayload, type VehicleAnswer } from "../../../work-orders/work-order-vehicle";
 import { getServiceItem } from "../../service-catalog/service-catalog.service";
 import {
   createRejectSubmitter,
   createSubmitter,
   missingFieldsMessage,
   YARD_UNAVAILABLE,
+  type QuoteApproveVehicle,
   type QuoteErrorOutcome,
 } from "../service-quote-approve.model";
 import { formatMoney, formatQuantity, formatQuotePlace, formatServiceQuoteDate, getServiceQuotePriceSourceLabel, getServiceQuoteStatusLabel } from "../service-quotes.adapter";
@@ -94,6 +98,10 @@ export function ServiceQuoteApproveDialog({
 
   const serviceName = useQuoteServiceName(context, opened.serviceCatalogId, knownServiceName);
   const yard = useWorkOrderYardOptions(context);
+  const catalog = useServiceVehicleDeclaration(context, opened.serviceCatalogId);
+  const [answer, setAnswer] = useState<VehicleAnswer>("");
+  const [plate, setPlate] = useState("");
+  const [vehicleError, setVehicleError] = useState<string | null>(null);
   const contextRef = useRef(context);
   contextRef.current = context;
   const ticket = useRef(0);
@@ -118,7 +126,7 @@ export function ServiceQuoteApproveDialog({
     };
   }, [load]);
 
-  const approve = useMemo(() => createSubmitter((target: ServiceQuoteRow) => approveServiceQuote(contextRef.current, target)), []);
+  const approve = useMemo(() => createSubmitter((target: ServiceQuoteRow, vehicle: QuoteApproveVehicle) => approveServiceQuote(contextRef.current, target, vehicle)), []);
   const reject = useMemo(
     () => createRejectSubmitter((target: ServiceQuoteRow, text: string) => rejectServiceQuote(contextRef.current, target, text)),
     [],
@@ -138,8 +146,12 @@ export function ServiceQuoteApproveDialog({
   }
 
   async function sendApprove(target: ServiceQuoteRow) {
+    // A placa já gravada no orçamento vale; só a digitada na janela vai no pedido.
+    const missingVehicle = vehicleFormError(resolveIsVehicle(catalog.declared, answer), plate || (target.vehiclePlate ?? ""));
+    setVehicleError(missingVehicle);
+    if (missingVehicle) return;
     setSending("approve");
-    const result = await approve(target);
+    const result = await approve(target, vehiclePayload({ declared: catalog.declared, answer, plate }));
     if (result.kind === "ignored") return;
     if (result.kind === "done") {
       onApproved(result.value.workOrderId);
@@ -193,13 +205,18 @@ export function ServiceQuoteApproveDialog({
 
   const quote = loaded;
   const draft = quote.status === "draft";
-  const incomplete = quote.missingFields.length > 0;
+  // A placa que falta se completa aqui mesmo (ou não é pedida, em serviço que não é de veículo).
+  const missingFields = quote.missingFields.filter((field) => field !== "vehicle_plate");
+  const incomplete = missingFields.length > 0;
+  const isVehicle = resolveIsVehicle(catalog.declared, answer);
   const needsData = incomplete || refusal?.action === "complete";
   const yardName = yard.yards.find((option) => option.id === quote.yardId)?.name;
   const yardUnavailable =
     Boolean(quote.yardId) && (yard.status === "forbidden" || (yard.status === "ready" && !yardName) || refusal?.action === "yard_unavailable");
   const blocked = refusal?.action === "blocked";
   const yardText = !quote.yardId ? "Não informado" : (yardName ?? (yard.status === "loading" ? "Carregando…" : "Pátio não disponível para você"));
+  const asksPlate = isVehicle === true && (!quote.vehiclePlate || refusal?.message === VEHICLE_PLATE_INVALID);
+  const showsVehicle = draft && canDecide && !needsData && !catalog.loading && (catalog.declared === null || asksPlate);
   const showsRefusal = refusal && refusal.action !== "yard_unavailable" && !(refusal.action === "reload_here" && incomplete);
 
   return (
@@ -224,7 +241,7 @@ export function ServiceQuoteApproveDialog({
           </div>
         ) : null}
         {draft && incomplete ? (
-          <Alert title={missingFieldsMessage(quote.missingFields)} tone="warning">
+          <Alert title={missingFieldsMessage(missingFields)} tone="warning">
             {canEdit ? "Complete os dados para poder aprovar." : "Peça a quem cria orçamentos para completar os dados."}
           </Alert>
         ) : null}
@@ -266,6 +283,28 @@ export function ServiceQuoteApproveDialog({
             <DetailProp label="Observações">{quote.notes ?? "Sem observações"}</DetailProp>
           </section>
         </div>
+
+        {showsVehicle ? (
+          <div className="pat-ab-detail-grid">
+            {catalog.declared === null ? (
+              <ChoiceField
+                id="quote-approve-is-vehicle"
+                legend={VEHICLE_QUESTION}
+                name="quote-approve-is-vehicle"
+                value={answer}
+                options={VEHICLE_OPTIONS}
+                onChange={(value) => setAnswer(value as VehicleAnswer)}
+                error={answer === "" ? (vehicleError ?? undefined) : undefined}
+              />
+            ) : null}
+            {asksPlate ? (
+              <div className="ui-field">
+                <Input id="quote-approve-plate" label="Placa do veículo *" value={plate} maxLength={10} autoComplete="off" aria-required onChange={(event) => setPlate(event.target.value)} />
+                {vehicleError && !plate.trim() ? <small className="form-error" role="alert">{vehicleError}</small> : null}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
 
         {draft ? (
           <p style={mutedStyle}>Ao aprovar, será criada uma ordem de serviço com estes dados. O valor fica registrado neste orçamento.</p>
@@ -322,7 +361,7 @@ export function ServiceQuoteApproveDialog({
                 </Button>
               ) : null}
               {!needsData ? (
-                <Button type="button" style={touchTarget} disabled={sending !== null || blocked || yardUnavailable || yard.status !== "ready"} onClick={() => void sendApprove(quote)}>
+                <Button type="button" style={touchTarget} disabled={sending !== null || blocked || yardUnavailable || yard.status !== "ready" || catalog.loading} onClick={() => void sendApprove(quote)}>
                   {sending === "approve" ? "Aprovando…" : "Aprovar"}
                 </Button>
               ) : null}

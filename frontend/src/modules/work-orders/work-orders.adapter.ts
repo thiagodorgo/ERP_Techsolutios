@@ -353,6 +353,8 @@ function adaptWorkOrderItem(input: unknown): WorkOrderDetail | null {
     assignedOperatorId: readNullableString(item, ["assignedOperatorId", "assigned_operator_id"]),
     assignedUserId: readNullableString(item, ["assignedUserId", "assigned_user_id"]),
     vehicleId: readNullableString(item, ["vehicleId", "vehicle_id"]),
+    serviceCatalogId: readNullableString(item, ["serviceCatalogId", "service_catalog_id"]),
+    ...adaptStoredVehicle(item.serviceDetails ?? item.service_details),
     yardId: readInformedString(item, ["yardId", "yard_id"]),
     yardName: readInformedString(item, ["yardName", "yard_name"]),
     mayChangeYard: item.mayChangeYard === true,
@@ -387,6 +389,13 @@ function adaptWorkOrderItem(input: unknown): WorkOrderDetail | null {
     // CHECKLIST P1 PR-04c-A — conjunto de vistorias (aditivo; só o detalhe manda a chave).
     checklists: adaptWorkOrderChecklistSet(item.checklists ?? item.work_order_checklists),
   };
+}
+
+function adaptStoredVehicle(input: unknown): { storedIsVehicle?: boolean; storedPlate?: string } {
+  const details = readRecord(input);
+  if (!details) return {};
+  const plate = readString(details, ["plate"]);
+  return { ...(typeof details.is_vehicle === "boolean" ? { storedIsVehicle: details.is_vehicle } : {}), ...(plate ? { storedPlate: plate } : {}) };
 }
 
 /**

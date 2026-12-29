@@ -451,7 +451,7 @@ test("mobile work order action sync accepts, deduplicates, rejects and reports c
       method: "POST",
       headers,
       body: {
-        title: "Mobile roadside assistance",
+        service_details: { is_vehicle: false }, title: "Mobile roadside assistance",
         priority: "high",
       },
     });
@@ -568,7 +568,7 @@ test("mobile work order create maps local client id idempotently and keeps tenan
       local_created_at: "2026-06-18T12:00:00.000Z",
       payload: {
         client_id: "wo-local-create-1",
-        title: "OS criada offline",
+        title: "OS criada offline", service_details: { is_vehicle: true, plate: "ABC1D23" },
         customer_name: "Cliente local",
         service_address: "Rua local, 10",
         priority: "high",
@@ -585,6 +585,19 @@ test("mobile work order create maps local client id idempotently and keeps tenan
       },
     };
 
+    const sync = (details?: object) => requestJson(baseUrl, "/api/v1/mobile/sync/work-order-actions", {
+      method: "POST", headers,
+      body: { client_batch_id: "vehicle-batch", actions: [{
+        ...action, client_action_id: "legacy-create", payload: { title: "Offline", service_details: details },
+      }] },
+    });
+    const legacy = await sync();
+    assert.equal(legacy.body.data.conflicts[0]?.conflict.conflict_type, "work_order_vehicle_flag_required");
+    assert.equal(legacy.body.data.rejected.length, 0);
+    const incomplete = await sync({ is_vehicle: true });
+    assert.equal(incomplete.body.data.conflicts[0]?.conflict.conflict_type, "plate_required");
+    const corrected = await sync({ is_vehicle: false });
+    assert.equal(corrected.body.data.summary.accepted, 1);
     const created = await requestJson(baseUrl, "/api/v1/mobile/sync/work-order-actions", {
       method: "POST",
       headers,
@@ -2139,7 +2152,7 @@ async function createWorkOrderForEvidence(baseUrl: string, headers: Record<strin
   const created = await requestJson(baseUrl, "/api/v1/work-orders", {
     method: "POST",
     headers,
-    body: { title: "OS da evidência mobile" },
+    body: { service_details: { is_vehicle: false }, title: "OS da evidência mobile" },
   });
   assert.equal(created.status, 201, JSON.stringify(created.body));
   return created.body.data.id as string;
@@ -2768,12 +2781,12 @@ async function withMobileTowIntakeApi(
   };
 
   const createOpenWorkOrder = async (): Promise<string> => {
-    const os = await service.create(gestao as never, { title: "Reboque pré-entrada mobile" });
+    const os = await service.create(gestao as never, { service_details: { is_vehicle: false }, title: "Reboque pré-entrada mobile" });
     return os.id;
   };
 
   const createWorkOrderInProgress = async (): Promise<string> => {
-    const os = await service.create(gestao as never, { title: "Reboque pré-entrada mobile" });
+    const os = await service.create(gestao as never, { service_details: { is_vehicle: false }, title: "Reboque pré-entrada mobile" });
     let from = os.status;
     for (const status of ["assigned", "accepted", "on_route", "on_site", "in_progress"] as const) {
       const atual = await repo.findById(seed.tenantA.id, os.id);

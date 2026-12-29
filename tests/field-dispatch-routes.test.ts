@@ -177,7 +177,7 @@ async function withFieldDispatchApi(callback: (context: FieldDispatchApiContext)
       method: "POST",
       headers: authHeaders(seedWithoutWorkOrder.tenantA, seedWithoutWorkOrder.managerA, "manager"),
       body: {
-        title: "OS para despacho",
+        service_details: { is_vehicle: false }, title: "OS para despacho",
       },
     });
     assert.equal(createdWorkOrder.status, 201);

@@ -223,7 +223,7 @@ if (!connectionString) {
       const unidade = await admin.authorityUnit.create({ data: { tenant_id: A, kind: "UOP", name: "Unidade A", default_yard_id: patio.id } });
 
       // A OS-X alheia (de ninguém), criada pelo administrador.
-      const osX = await http("POST", "/api/v1/work-orders", h(u.gestor), { title: "TITCANX", priority: "urgent" });
+      const osX = await http("POST", "/api/v1/work-orders", h(u.gestor), { service_details: { is_vehicle: false }, title: "TITCANX", priority: "urgent" });
       assert.equal(osX.s, 201, `OS-X: ${osX.text}`);
       const osXId = osX.j.data.id as string;
       await admin.workOrder.update({ where: { id: osXId }, data: { authority_unit_id: unidade.id } });

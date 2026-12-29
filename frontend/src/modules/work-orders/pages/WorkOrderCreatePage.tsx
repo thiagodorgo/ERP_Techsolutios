@@ -53,7 +53,7 @@ export function WorkOrderCreatePage() {
       <header className="page-heading">
         <span>Ordens de Serviço</span>
         <h1><ClipboardList size={24} /> Inserir chamado</h1>
-        <p>Crie uma ordem operacional para despacho, checklist futuro e acompanhamento no mapa.</p>
+        <p>Crie a ordem de serviço para despachar e acompanhar no mapa.</p>
       </header>
       {error ? (
         <div role="alert" data-state="error">

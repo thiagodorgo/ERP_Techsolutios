@@ -229,7 +229,7 @@ async function withApi(callback: (ctx: Ctx) => Promise<void>): Promise<void> {
     token,
     req,
     async criarOs() {
-      const criada = await req("/api/v1/work-orders", tokGestor, { method: "POST", body: { title: "OS opaloca" } });
+      const criada = await req("/api/v1/work-orders", tokGestor, { method: "POST", body: { service_details: { is_vehicle: false }, title: "OS opaloca" } });
       assert.equal(criada.status, 201, JSON.stringify(criada.body));
       return criada.body.data.id as string;
     },

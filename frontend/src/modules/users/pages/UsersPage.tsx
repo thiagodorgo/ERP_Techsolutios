@@ -23,6 +23,9 @@ import { LateEntryGrantDialog } from "../components/LateEntryGrantDialog";
 import { InvitationResultDialog } from "../components/InvitationResultDialog";
 import { OrganizationViewBadge, OrganizationViewControl } from "../components/OrganizationViewControl";
 import { ResendInvitationFlow } from "../components/ResendInvitationFlow";
+import { CompletePersonalDataDialog } from "../components/CompletePersonalDataDialog";
+import { deadlineSentence, missingLabel, remainingLabel } from "../personal-data-status";
+import { useUserPersonalData } from "../useUserPersonalData";
 import { TemporaryPasswordDialog } from "../components/TemporaryPasswordDialog";
 import { UserAsTowDriverDialog } from "../components/UserAsTowDriverDialog";
 import { hasTowDriverRequestPermissions, readTowDriverPatiosModule, USER_AS_TOW_DRIVER_REQUESTS, useTowDriverRead } from "../user-as-tow-driver-access";
@@ -147,8 +150,8 @@ function LastAccessCell({ row, now }: { readonly row: UserAccessRow; readonly no
 }
 
 function SessionsList({ row, now }: { readonly row: UserAccessRow; readonly now: Date }) {
-  if (row.sessions === null) return <span className="pat-ab-detail-note">Seu perfil não vê as sessões.</span>;
-  if (row.sessions.length === 0) return <span className="pat-ab-detail-note">Nenhuma sessão aberta.</span>;
+  if (row.sessions === null) return <span className="pat-ab-detail-note users-sessions-note">Seu perfil não vê as sessões.</span>;
+  if (row.sessions.length === 0) return <span className="pat-ab-detail-note users-sessions-note">Nenhuma sessão aberta.</span>;
   return (
     <span className="users-sessions">
       {row.sessions.map((session) => {
@@ -334,6 +337,11 @@ export function UsersPage() {
   );
   const towTarget = towTargetId?.context === context ? items.find((user) => user.id === towTargetId.id) ?? null : null;
 
+  // B-CADASTROS F11 — pendências de dados pessoais: o prazo aparece na linha; completar, só quando o servidor autoriza.
+  const personal = useUserPersonalData(context, `${activeContext?.tenantId ?? ""}|${activeContext?.branchId ?? ""}|${session?.user?.id ?? ""}`);
+  const [completing, setCompleting] = useState<{ readonly tenantId?: string; readonly user: User } | null>(null);
+  const completingPending = completing && completing.tenantId === activeContext?.tenantId ? personal.pending.get(completing.user.id) : undefined;
+
   function openCreate() {
     setNotice(null);
     setEditing(null);
@@ -454,6 +462,15 @@ export function UsersPage() {
         <span className="users-row-name">
           <InitialsAvatar name={row.user.name} size={26} />
           <span className="pat-cell-main">{row.user.name}</span>
+          {(() => {
+            const pending = personal.pending.get(row.user.id);
+            const remaining = pending ? remainingLabel(pending, now) : null;
+            return pending && remaining ? (
+              <span className="users-signal" style={{ background: "var(--ps-aviso-fundo)", color: "var(--ps-aviso)" }} title={`Dados pessoais: faltam ${missingLabel(pending)}`}>
+                {remaining}
+              </span>
+            ) : null;
+          })()}
           {row.user.email ? <span className="pat-cell-sub">{row.user.email}</span> : null}
         </span>
       </td>
@@ -547,6 +564,13 @@ export function UsersPage() {
                 <span className="pat-ab-detail-label">Acesso</span>
                 <DetailField label="Perfis">{profileRoles(user.roles).map(userRoleLabel).join(", ") || "Sem perfil"}</DetailField>
                 {hasOrganizationView(user.roles) ? <DetailField label="Visão da organização">Ligada, só leitura</DetailField> : null}
+                {personal.status === "error" ? (
+                  <DetailField label="Dados pessoais">Não foi possível conferir as pendências.</DetailField>
+                ) : personal.pending.get(user.id) ? (
+                  <DetailField label="Dados pessoais">
+                    Faltam: {missingLabel(personal.pending.get(user.id)!)}. {deadlineSentence(personal.pending.get(user.id)!, now)}
+                  </DetailField>
+                ) : null}
                 <DetailField label="Situação">
                   <StatusPill label={getUserStatusLabel(situation)} bg={tone.bg} fg={tone.fg} dot={tone.dot} sm />
                 </DetailField>
@@ -593,6 +617,11 @@ export function UsersPage() {
               ) : null}
               {isTenantAdmin && activeContext && user.manageable !== false && rolesData.source === "api" ? (
                 <button type="button" className="pat-btn" onClick={() => setWorkOrderTargetId({ id: user.id, tenantId: activeContext.tenantId })}>Inserir chamado</button>
+              ) : null}
+              {canManage && personal.pending.get(user.id)?.editavelSemLogin === true ? (
+                <button type="button" className="pat-btn" onClick={() => setCompleting({ tenantId: activeContext?.tenantId, user })}>
+                  Completar dados
+                </button>
               ) : null}
               {canManage && user.manageable !== false ? (
                 <button type="button" className="pat-btn" onClick={() => openEdit(user)}>
@@ -927,6 +956,20 @@ export function UsersPage() {
       ) : null}
       {invitation?.resending ? <ResendInvitationFlow key={invitation.user.id} user={invitation.user} context={context} onClose={() => setInvited(null)} /> : null}
 
+      {completing && completingPending?.editavelSemLogin ? (
+        <CompletePersonalDataDialog
+          key={`${completing.tenantId}:${completing.user.id}`}
+          user={completing.user}
+          pending={completingPending}
+          context={context}
+          onClose={() => setCompleting(null)}
+          onSaved={() => {
+            setCompleting(null);
+            setNotice("Dados pessoais salvos.");
+            void personal.reload();
+          }}
+        />
+      ) : null}
       {resendTarget && resendTarget.tenantId === activeContext?.tenantId ? (
         <ResendInvitationFlow key={`${resendTarget.tenantId}:${resendTarget.user.id}`} user={resendTarget.user} context={context} onClose={() => setResendTarget(null)} onSent={() => void refresh(true)} />
       ) : null}

@@ -17,6 +17,7 @@ import '../../core/sync/sync_stalled_resolver.dart';
 import '../../core/sync/sync_user_scope.dart';
 import '../../features/work_orders/data/work_order_conflict_resolution_service.dart';
 import '../../features/work_orders/data/work_order_repository.dart';
+import '../../features/work_orders/data/work_order_vehicle.dart';
 import '../../features/work_orders/data/work_order_yard_options.dart';
 import '../../features/work_orders/ui/work_order_detail_screen.dart';
 import '../theme/ps_cores.dart';
@@ -99,6 +100,15 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
     }
 
     await chooseWorkOrderYard(context, ref, action, onSynced: reload);
+    reload();
+  }
+
+  Future<void> _answerVehicle(SyncAction action) async {
+    void reload() {
+      if (mounted) setState(() => _reloadKey++);
+    }
+
+    await answerWorkOrderVehicle(context, ref, action, onSynced: reload);
     reload();
   }
 
@@ -357,6 +367,24 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                               showLeft: false,
                               onLeft: () {},
                               onRight: () => _chooseYard(c),
+                            )
+                          else if (isVehicleChoiceConflict(c))
+                            _ConflictCard(
+                              action: c,
+                              keyPrefix: 'conflict',
+                              leftKeyName: 'none',
+                              rightKeyName: 'answer-vehicle',
+                              title:
+                                  'Falta o veículo · ${_domainLabel(c.type)}',
+                              body: _creationConflictBody(
+                                c,
+                                vehicleConflictText(c),
+                              ),
+                              leftLabel: '',
+                              rightLabel: 'Informar o veículo',
+                              showLeft: false,
+                              onLeft: () {},
+                              onRight: () => _answerVehicle(c),
                             )
                           else if (isCreationWithoutServerVersion(c))
                             _ConflictCard(
@@ -1260,6 +1288,8 @@ class _ActionRow extends StatelessWidget {
                 // O texto guardado pode citar a "Versão do gestor", que esta criação não tem.
                 isYardChoiceConflict(action)
                     ? yardConflictText(action)
+                    : isVehicleChoiceConflict(action)
+                    ? vehicleConflictText(action)
                     : isCreationWithoutServerVersion(action)
                     ? (ExpenseSyncActionTypes.supported.contains(action.type)
                           ? _kExpenseNotConfirmed

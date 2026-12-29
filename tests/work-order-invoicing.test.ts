@@ -100,7 +100,7 @@ async function seedTariff(tenantId: string, opts: { serviceCatalogId: string; un
 test("faturar OS com itens → Título receivable: amount = Σ CONGELADA, currency do agregado, work_order_id, competencia derivada; itens carimbados", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS", customerName: "Cliente Alfa" });
+  const wo = await s.workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS", customerName: "Cliente Alfa" });
   await s.financials.create(ctx, wo.id, { source: "manual", description: "Guincho", unit_amount: 150.5, quantity: 2 });
   await s.financials.create(ctx, wo.id, { source: "manual", description: "Pedágio", unit_amount: 12.25 });
 
@@ -127,7 +127,7 @@ test("faturar OS com itens → Título receivable: amount = Σ CONGELADA, curren
 test("valor NÃO relê tarifa: o Título usa a Σ CONGELADA mesmo que a tarifa mude depois", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS" });
   const serviceCatalogId = randomUUID();
   const { tariffId } = await seedTariff(ctx.tenantId, { serviceCatalogId, unitPrice: 100 });
   await s.financials.create(ctx, wo.id, { service_catalog_id: serviceCatalogId, description: "Item", quantity: 2 });
@@ -142,7 +142,7 @@ test("valor NÃO relê tarifa: o Título usa a Σ CONGELADA mesmo que a tarifa m
 test("party_name usa fallback neutro quando a OS não tem cliente (NÃO 422)", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS sem cliente" });
+  const wo = await s.workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS sem cliente" });
   await s.financials.create(ctx, wo.id, { source: "manual", description: "Pedágio", unit_amount: 40 });
   const result = await s.invoicing.invoice(ctx, wo.id, {});
   assert.equal(result.title.partyName, "Cliente não informado");
@@ -154,7 +154,7 @@ test("party_name usa fallback neutro quando a OS não tem cliente (NÃO 422)", a
 test("anti-refaturamento: faturar 2× a mesma OS → 2º = 409 already_invoiced (só 1 título)", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS" });
   await s.financials.create(ctx, wo.id, { source: "manual", description: "Guincho", unit_amount: 200 });
   const first = await s.invoicing.invoice(ctx, wo.id, {});
   await assert.rejects(
@@ -170,7 +170,7 @@ test("anti-refaturamento: faturar 2× a mesma OS → 2º = 409 already_invoiced 
 test("paridade InMemory: a InMemory de títulos simula o índice PARCIAL (rejeita 2º receivable ativo da OS)", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS" });
   await s.financials.create(ctx, wo.id, { source: "manual", description: "Item", unit_amount: 50 });
   await s.invoicing.invoice(ctx, wo.id, {});
   // Um create direto de título receivable com o mesmo work_order_id (via createForWorkOrder) também bate.
@@ -195,7 +195,7 @@ test("paridade InMemory: a InMemory de títulos simula o índice PARCIAL (rejeit
 test("OS sem itens faturáveis → 422 nothing_to_invoice", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS vazia" });
+  const wo = await s.workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS vazia" });
   await assert.rejects(
     () => s.invoicing.invoice(ctx, wo.id, {}),
     (e: unknown) => e instanceof WorkOrderFinancialError && e.statusCode === 422 && e.reason === "nothing_to_invoice",
@@ -205,7 +205,7 @@ test("OS sem itens faturáveis → 422 nothing_to_invoice", async () => {
 test("OS com itens JÁ faturados mas SEM título ativo (título removido) → 422 nothing_to_invoice", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS" });
   await s.financials.create(ctx, wo.id, { source: "manual", description: "Item", unit_amount: 30 });
   const result = await s.invoicing.invoice(ctx, wo.id, {});
   // Remove o título (delete lógico) — sem título ATIVO, o pre-check de idempotência não dispara; os itens
@@ -222,7 +222,7 @@ test("OS com itens JÁ faturados mas SEM título ativo (título removido) → 42
 test("trava D-Ω4-C1: PATCH/DELETE de item faturado → 422 item_invoiced; item não faturado segue editável", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS" });
   const invoiced = await s.financials.create(ctx, wo.id, { source: "manual", description: "Guincho", unit_amount: 100 });
   await s.invoicing.invoice(ctx, wo.id, {});
   // Item novo, lançado DEPOIS do faturamento — fica "a faturar" e permanece editável.
@@ -246,7 +246,7 @@ test("trava D-Ω4-C1: PATCH/DELETE de item faturado → 422 item_invoiced; item 
 test("chokepoint: faturar em competência fechada → 422 period_closed (propaga do titleService)", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS" });
   await s.financials.create(ctx, wo.id, { source: "manual", description: "Item", unit_amount: 100 });
   // Fecha a competência corrente (issue_date = server now) ANTES de faturar.
   getMemoryFinancialPeriodCloseRepositoryForTests().setPeriodStatus(ctx.tenantId, deriveCompetencia(new Date()), "closed");
@@ -262,7 +262,7 @@ test("cross-tenant: faturar OS de outra organização → 404 work_order_not_fou
   const s = setup();
   const owner = actor();
   const intruder = actor();
-  const wo = await s.workOrders.create(owner, { title: "OS" });
+  const wo = await s.workOrders.create(owner, { service_details: { is_vehicle: false }, title: "OS" });
   await s.financials.create(owner, wo.id, { source: "manual", description: "Item", unit_amount: 100 });
   await assert.rejects(
     () => s.invoicing.invoice(intruder, wo.id, {}),
@@ -275,7 +275,7 @@ test("cross-tenant: faturar OS de outra organização → 404 work_order_not_fou
 test("due_date default = hoje + 30 dias quando ausente no corpo", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS" });
   await s.financials.create(ctx, wo.id, { source: "manual", description: "Item", unit_amount: 100 });
   const before = Date.now();
   const result = await s.invoicing.invoice(ctx, wo.id, {});
@@ -286,7 +286,7 @@ test("due_date default = hoje + 30 dias quando ausente no corpo", async () => {
 test("due_date do corpo é respeitado", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS" });
   await s.financials.create(ctx, wo.id, { source: "manual", description: "Item", unit_amount: 100 });
   const result = await s.invoicing.invoice(ctx, wo.id, { due_date: "2026-12-25" });
   assert.equal(new Date(result.title.dueDate).toISOString().slice(0, 10), "2026-12-25");
@@ -295,7 +295,7 @@ test("due_date do corpo é respeitado", async () => {
 test("due_date inválido no corpo → 400 invalid_due_date", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS" });
   await s.financials.create(ctx, wo.id, { source: "manual", description: "Item", unit_amount: 100 });
   await assert.rejects(
     () => s.invoicing.invoice(ctx, wo.id, { due_date: "não-é-data" }),
@@ -409,7 +409,7 @@ function hasReason(status: number, reason: string) {
 test("[B-SAN3-02][T-A1] falha injetada no carimbo → o faturamento rejeita e NEM título NEM carimbo persistem", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS" });
   await s.financials.create(ctx, wo.id, { source: "manual", description: "Guincho", unit_amount: 100 });
   await s.financials.create(ctx, wo.id, { source: "manual", description: "Pedágio", unit_amount: 20 });
   const injected = new Error("falha injetada no carimbo");
@@ -432,7 +432,7 @@ test("[B-SAN3-02][T-A1] falha injetada no carimbo → o faturamento rejeita e NE
 test("[B-SAN3-02][T-A3] contagem carimbada MENOR que a selecionada → 409 invoice_items_changed e rollback total", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS" });
   await s.financials.create(ctx, wo.id, { source: "manual", description: "A", unit_amount: 100 });
   await s.financials.create(ctx, wo.id, { source: "manual", description: "B", unit_amount: 50 });
   const invoicing = createMemoryWorkOrderInvoicingService(
@@ -454,7 +454,7 @@ test("[B-SAN3-02][T-A6] falha TRANSIENTE por código (P2034; P2010 + meta.code 4
   for (const transient of [{ code: "P2034" }, { code: "P2010", meta: { code: "40P01" } }]) {
     const s = setup();
     const ctx = actor();
-    const wo = await s.workOrders.create(ctx, { title: "OS" });
+    const wo = await s.workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS" });
     await s.financials.create(ctx, wo.id, { source: "manual", description: "A", unit_amount: 100 });
     const invoicing = createMemoryWorkOrderInvoicingService(
       wrappedUow((uowCtx) => ({
@@ -480,7 +480,7 @@ test("[B-SAN3-02][T-A7] um 409 ALHEIO e o 400 de pai inválido nascidos na unida
   for (const injected of cases) {
     const s = setup();
     const ctx = actor();
-    const wo = await s.workOrders.create(ctx, { title: "OS" });
+    const wo = await s.workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS" });
     await s.financials.create(ctx, wo.id, { source: "manual", description: "A", unit_amount: 100 });
     const invoicing = createMemoryWorkOrderInvoicingService(
       wrappedUow((uowCtx) => ({
@@ -503,7 +503,7 @@ test("[B-SAN3-02][T-A7] um 409 ALHEIO e o 400 de pai inválido nascidos na unida
 test("[B-SAN3-02][T-M4b] pré-check passou com o item ainda sem carimbo, o carimbo venceu → PATCH/DELETE = 422 item_invoiced (não 404)", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS" });
   const item = await s.financials.create(ctx, wo.id, { source: "manual", description: "A", unit_amount: 100 });
   await s.invoicing.invoice(ctx, wo.id, {});
   for (const op of ["update", "delete"] as const) {
@@ -533,7 +533,7 @@ test("[B-SAN3-02][T-M4b] pré-check passou com o item ainda sem carimbo, o carim
 test("[B-SAN3-02][T-M4c] CAS do repositório InMemory: update/softDelete diretos num item carimbado devolvem undefined e não mexem", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS" });
   const item = await s.financials.create(ctx, wo.id, { source: "manual", description: "A", unit_amount: 100 });
   await s.invoicing.invoice(ctx, wo.id, {});
   const repo = getMemoryWorkOrderFinancialRepositoryForTests();
@@ -549,7 +549,7 @@ test("[B-SAN3-02][T-M4c] CAS do repositório InMemory: update/softDelete diretos
 test("[B-SAN3-02][T-C1m] o delta: item lançado depois do 1º faturamento → 201 COMPLEMENTAR só com ele; o original não muda", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS", customerName: "Cliente Alfa" });
+  const wo = await s.workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS", customerName: "Cliente Alfa" });
   const old = await s.financials.create(ctx, wo.id, { source: "manual", description: "Guincho", unit_amount: 300 });
   const first = await s.invoicing.invoice(ctx, wo.id, {});
   const before = await s.titles.get(ctx, first.title.id);
@@ -580,7 +580,7 @@ test("[B-SAN3-02][T-C1m] o delta: item lançado depois do 1º faturamento → 20
 test("[B-SAN3-02][T-C2] terceiro delta: o pai é SEMPRE o original, nunca o complementar anterior", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS" });
   await s.financials.create(ctx, wo.id, { source: "manual", description: "A", unit_amount: 10 });
   const t1 = await s.invoicing.invoice(ctx, wo.id, {});
   await s.financials.create(ctx, wo.id, { source: "manual", description: "B", unit_amount: 20 });
@@ -595,7 +595,7 @@ test("[B-SAN3-02][T-C2] terceiro delta: o pai é SEMPRE o original, nunca o comp
 test("[B-SAN3-02][T-C3] original PAGO: o delta nasce complementar e o original continua pago", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS" });
   await s.financials.create(ctx, wo.id, { source: "manual", description: "A", unit_amount: 80 });
   const t1 = await s.invoicing.invoice(ctx, wo.id, {});
   await s.titles.applyPayment(ctx, t1.title.id, 80);
@@ -610,7 +610,7 @@ test("[B-SAN3-02][T-C3] original PAGO: o delta nasce complementar e o original c
 test("[B-SAN3-02][T-C4] original REMOVIDO sem complementar: o próximo faturamento nasce ORIGINAL; os itens antigos seguem no T1", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS" });
   const old = await s.financials.create(ctx, wo.id, { source: "manual", description: "A", unit_amount: 40 });
   const t1 = await s.invoicing.invoice(ctx, wo.id, {});
   await s.titles.delete(ctx, t1.title.id);
@@ -625,7 +625,7 @@ test("[B-SAN3-02][T-C4] original REMOVIDO sem complementar: o próximo faturamen
 test("[B-SAN3-02][T-C9a] original removido COM complementar ativo + item novo → nasce ORIGINAL (o complementar não vira pai)", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS" });
   await s.financials.create(ctx, wo.id, { source: "manual", description: "A", unit_amount: 40 });
   const t1 = await s.invoicing.invoice(ctx, wo.id, {});
   await s.financials.create(ctx, wo.id, { source: "manual", description: "B", unit_amount: 10 });
@@ -642,7 +642,7 @@ test("[B-SAN3-02][T-C9a] original removido COM complementar ativo + item novo �
 test("[B-SAN3-02][T-C9b] original removido com complementar ativo e SEM item novo → 422 nothing_to_invoice (não 409)", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS" });
   await s.financials.create(ctx, wo.id, { source: "manual", description: "A", unit_amount: 40 });
   const t1 = await s.invoicing.invoice(ctx, wo.id, {});
   await s.financials.create(ctx, wo.id, { source: "manual", description: "B", unit_amount: 10 });
@@ -654,7 +654,7 @@ test("[B-SAN3-02][T-C9b] original removido com complementar ativo e SEM item nov
 test("[B-SAN3-02][T-C10] original CANCELADO por status continua sendo o original ativo: o delta nasce complementar dele", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS" });
   await s.financials.create(ctx, wo.id, { source: "manual", description: "A", unit_amount: 40 });
   const t1 = await s.invoicing.invoice(ctx, wo.id, {});
   await s.titles.changeStatus(ctx, t1.title.id, { status: "cancelled" });
@@ -667,8 +667,8 @@ test("[B-SAN3-02][T-C10] original CANCELADO por status continua sendo o original
 test("[B-SAN3-02][T-C11] createForWorkOrderInUnit recusa pai de OUTRA OS, de OUTRA direção, REMOVIDO e COMPLEMENTAR → 400 invalid_parent_title_reference", async () => {
   const s = setup();
   const ctx = actor();
-  const woA = await s.workOrders.create(ctx, { title: "OS A" });
-  const woB = await s.workOrders.create(ctx, { title: "OS B" });
+  const woA = await s.workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS A" });
+  const woB = await s.workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS B" });
   await s.financials.create(ctx, woB.id, { source: "manual", description: "B", unit_amount: 10 });
   const otherWorkOrder = (await s.invoicing.invoice(ctx, woB.id, {})).title;
   const now = new Date();
@@ -689,7 +689,7 @@ test("[B-SAN3-02][T-C11] createForWorkOrderInUnit recusa pai de OUTRA OS, de OUT
   const originalA = (await s.invoicing.invoice(ctx, woA.id, {})).title;
   await s.financials.create(ctx, woA.id, { source: "manual", description: "A2", unit_amount: 10 });
   const complementaryA = (await s.invoicing.invoice(ctx, woA.id, {})).title;
-  const woC = await s.workOrders.create(ctx, { title: "OS C" });
+  const woC = await s.workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS C" });
   await s.financials.create(ctx, woC.id, { source: "manual", description: "C", unit_amount: 10 });
   const removedC = (await s.invoicing.invoice(ctx, woC.id, {})).title;
   await s.titles.delete(ctx, removedC.id);
@@ -731,7 +731,7 @@ test("[B-SAN3-02][T-C11] createForWorkOrderInUnit recusa pai de OUTRA OS, de OUT
 test("[B-SAN3-02][T-C5] paridade InMemory: um 2º ORIGINAL ativo da OS (createForWorkOrder direto) → 409 work_order_already_invoiced", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS" });
   await s.financials.create(ctx, wo.id, { source: "manual", description: "A", unit_amount: 50 });
   await s.invoicing.invoice(ctx, wo.id, {});
   const now = new Date();
@@ -756,7 +756,7 @@ test("[B-SAN3-02][T-C5] paridade InMemory: um 2º ORIGINAL ativo da OS (createFo
 test("[B-SAN3-02][T-PREC] período fechado COM delta → 422 period_closed; nenhum complementar; o item novo segue sem carimbo", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS" });
   await s.financials.create(ctx, wo.id, { source: "manual", description: "A", unit_amount: 50 });
   await s.invoicing.invoice(ctx, wo.id, {});
   const fresh = await s.financials.create(ctx, wo.id, { source: "manual", description: "B", unit_amount: 5 });
@@ -770,7 +770,7 @@ test("[B-SAN3-02][T-PREC] período fechado COM delta → 422 period_closed; nenh
 test("[B-SAN3-02][T-PREC2] replay SEM delta em mês FECHADO → 409 already_invoiced (como hoje, antes do período)", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS" });
   await s.financials.create(ctx, wo.id, { source: "manual", description: "A", unit_amount: 50 });
   await s.invoicing.invoice(ctx, wo.id, {});
   getMemoryFinancialPeriodCloseRepositoryForTests().setPeriodStatus(ctx.tenantId, deriveCompetencia(new Date()), "closed");
@@ -780,7 +780,7 @@ test("[B-SAN3-02][T-PREC2] replay SEM delta em mês FECHADO → 409 already_invo
 test("[B-SAN3-02][T-PREC3] OS vazia em mês FECHADO → 422 nothing_to_invoice (como hoje, antes do período)", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS vazia" });
+  const wo = await s.workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS vazia" });
   getMemoryFinancialPeriodCloseRepositoryForTests().setPeriodStatus(ctx.tenantId, deriveCompetencia(new Date()), "closed");
   await assert.rejects(() => s.invoicing.invoice(ctx, wo.id, {}), hasReason(422, "nothing_to_invoice"));
 });
@@ -875,7 +875,7 @@ async function withInvoicingApi(callback: (context: InvoicingApiContext) => Prom
     const created = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders(tenant, user, "manager"),
-      body: { title: `OS Faturamento ${randomUUID()}`, customerName: "Cliente Alfa" },
+      body: { service_details: { is_vehicle: false }, title: `OS Faturamento ${randomUUID()}`, customerName: "Cliente Alfa" },
     });
     assert.equal(created.status, 201);
     return created.body.data.id as string;

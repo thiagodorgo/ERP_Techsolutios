@@ -110,7 +110,7 @@ function hookedService(ctx: Ctx, options: { before?: Partial<Record<Writer, Reco
 }
 
 async function newWorkOrder(ctx: Ctx, title = "OS B-SAN3-23"): Promise<string> {
-  const workOrder = await ctx.workOrders.create(ctx.boss, { title });
+  const workOrder = await ctx.workOrders.create(ctx.boss, { service_details: { is_vehicle: false }, title });
   return workOrder.id;
 }
 

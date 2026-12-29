@@ -247,12 +247,12 @@ test("[R2.3] criar OS com viatura em manutencao em_execucao retorna 409 vehicle_
     const blocked = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { title: "OS bloqueada", vehicle_id: vehicleBusy },
+      body: { service_details: { is_vehicle: false }, title: "OS bloqueada", vehicle_id: vehicleBusy },
     });
     const allowed = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { title: "OS liberada", vehicle_id: vehicleFree },
+      body: { service_details: { is_vehicle: false }, title: "OS liberada", vehicle_id: vehicleFree },
     });
 
     assert.equal(blocked.status, 409, JSON.stringify(blocked.body));

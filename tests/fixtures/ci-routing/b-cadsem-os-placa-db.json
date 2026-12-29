@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-cadsem-os-placa-db.test.ts",
+  "destination": "postgres",
+  "reason": "T-78 prova a recusa sem escrita e a persistência de placa declarada, preservando a porta da autoridade."
+}

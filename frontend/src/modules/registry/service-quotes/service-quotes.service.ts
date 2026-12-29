@@ -1,7 +1,7 @@
 import { isMockMode } from "../../../config/env";
 import { ApiError, apiRequest } from "../../../services/api/client";
 import { adaptServiceQuoteLineList, adaptServiceQuoteResponse, adaptServiceQuotesResponse, adaptWorkOrderYard } from "./service-quotes.adapter";
-import { buildApproveBody, buildRejectBody } from "./service-quote-approve.model";
+import { buildApproveBody, buildRejectBody, type QuoteApproveVehicle } from "./service-quote-approve.model";
 import type {
   ServiceQuoteApproveResult,
   ServiceQuoteLineList,
@@ -92,12 +92,13 @@ export async function listServiceQuoteItems(
 export async function approveServiceQuote(
   context: ServiceQuotesApiContext,
   quote: Pick<ServiceQuoteRow, "id" | "version">,
+  vehicle?: QuoteApproveVehicle,
 ): Promise<ServiceQuoteApproveResult> {
   if (isMockMode()) return { quote: null, workOrderId: null };
   const response = await apiRequest<unknown>(`/service-quotes/${encodeURIComponent(quote.id)}/approve`, {
     ...context,
     method: "POST",
-    body: buildApproveBody(quote),
+    body: buildApproveBody(quote, vehicle),
   });
   const data = readEnvelope(response);
   const nested = readObject(data.quote);

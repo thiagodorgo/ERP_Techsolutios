@@ -59,7 +59,7 @@ test("T-09 nenhuma porta grava OS sem pátio: sem o leitor de alcance, ou com fa
       const repositorio = new InMemoryWorkOrderRepository();
       const service = new WorkOrderService(repositorio, references as never);
       await assert.rejects(service.creatableYards(ator), recusa(503, reason));
-      for (const yard_id of [undefined, randomUUID()]) await assert.rejects(service.create(ator, { title: "OS", yard_id }), recusa(503, reason));
+      for (const yard_id of [undefined, randomUUID()]) await assert.rejects(service.create(ator, { service_details: { is_vehicle: false }, title: "OS", yard_id }), recusa(503, reason));
       assert.equal((await repositorio.list({ tenantId: ator.tenantId, limit: 10, offset: 0 })).total, 0);
     }
   });
@@ -75,9 +75,9 @@ test("T-02 pátio que a pessoa não alcança é recusado do mesmo jeito, antes d
     resolveCreationReach: async () => alcance([dela]),
     listActiveYards: async () => [{ id: dela, name: "Dela" }],
   });
-  await assert.rejects(service.create(ator, { title: "OS", yard_id: alheio }), recusa(422, "yard_not_available"));
+  await assert.rejects(service.create(ator, { service_details: { is_vehicle: false }, title: "OS", yard_id: alheio }), recusa(422, "yard_not_available"));
   assert.equal(unidades, 0);
-  assert.equal((await service.create(ator, { title: "OS" })).yardId, dela);
+  assert.equal((await service.create(ator, { service_details: { is_vehicle: false }, title: "OS" })).yardId, dela);
 });
 
 // ---- Censo de quem grava OS ----
