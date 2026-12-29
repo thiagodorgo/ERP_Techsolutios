@@ -5,7 +5,7 @@ import { getDefaultJobQueue, type JobQueue } from "../../infra/jobs/job.queue.js
 import type { JobHandler } from "../../infra/jobs/job.registry.js";
 import type { JobEnvelope } from "../../infra/jobs/job.types.js";
 import { createLogger } from "../../infra/logging/logger.js";
-import { buildLotMail, DisabledAuctionLotMailer, type AuctionLotMailer } from "./auction-lot-mailer.js";
+import { buildLotMail, createAuctionLotMailerFromEnv, DisabledAuctionLotMailer, type AuctionLotMailer } from "./auction-lot-mailer.js";
 import { handOverToAuctioneer, type AuctionLotHandOver } from "./auction-lot-handover.js";
 
 export const AUCTION_LOT_OUTBOX_JOB = "auction.lot-dispatch.consume-outbox";
@@ -447,11 +447,15 @@ export function createAuctionLotOutboxScanJobHandler(
   };
 }
 
-export function createAuctionLotOutboxWorkerJobs(queue: Pick<JobQueue, "enqueue">, scan?: () => Promise<void>) {
+export function createAuctionLotOutboxWorkerJobs(
+  queue: Pick<JobQueue, "enqueue">,
+  scan?: () => Promise<void>,
+  mailer: AuctionLotMailer = createAuctionLotMailerFromEnv(),
+) {
   const scheduler = createAuctionLotOutboxScheduler(queue);
   return {
     ...scheduler,
-    handler: createAuctionLotOutboxScanJobHandler(undefined, scheduler.schedule, scan),
+    handler: createAuctionLotOutboxScanJobHandler(mailer, scheduler.schedule, scan),
     name: AUCTION_LOT_OUTBOX_JOB as typeof AUCTION_LOT_OUTBOX_JOB,
   };
 }
