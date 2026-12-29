@@ -163,6 +163,150 @@
   "classe": "MIDDLEWARE",
   "n": 1
  },
+ "PAR /api/v1/mobile/sync/checklist-actions · checklist.acknowledgement_create": {
+  "classe": "VISTORIA·ESCOPO",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/checklist-actions · checklist.attachment_attach": {
+  "classe": "VISTORIA·ESCOPO",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/checklist-actions · checklist.complete": {
+  "classe": "VISTORIA·ESCOPO",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/checklist-actions · checklist.divergence_create": {
+  "classe": "VISTORIA·ESCOPO",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/checklist-actions · checklist.item_answer": {
+  "classe": "VISTORIA·ESCOPO",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/checklist-actions · checklist.item_note": {
+  "classe": "VISTORIA·ESCOPO",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/checklist-actions · checklist.marker_create": {
+  "classe": "VISTORIA·ESCOPO",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/checklist-actions · checklist.run_create": {
+  "classe": "OS·SEM-ALCANCE",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/checklist-actions · checklist.yard_run_create": {
+  "classe": "VISTORIA·ESCOPO",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/checklist-actions · checklist_acknowledgement.create": {
+  "classe": "VISTORIA·ESCOPO",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/checklist-actions · checklist_attachment.attach": {
+  "classe": "VISTORIA·ESCOPO",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/checklist-actions · checklist_divergence.create": {
+  "classe": "VISTORIA·ESCOPO",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/checklist-actions · checklist_marker.create": {
+  "classe": "VISTORIA·ESCOPO",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/checklist-actions · checklist_run.complete": {
+  "classe": "VISTORIA·ESCOPO",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/checklist-actions · checklist_run.create": {
+  "classe": "OS·SEM-ALCANCE",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/dispatch-actions · field_dispatch_decision": {
+  "classe": "DESPACHO·ALVO",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/evidence-actions · evidence.field_observation": {
+  "classe": "N",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/evidence-actions · evidence.field_photo": {
+  "classe": "N",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/evidence-actions · evidence.field_signature": {
+  "classe": "N",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/evidence-actions · evidence.work_order_observation": {
+  "classe": "EVIDENCIA-OS·ESCOPO",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/evidence-actions · evidence.work_order_photo": {
+  "classe": "EVIDENCIA-OS·ESCOPO",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/evidence-actions · evidence.work_order_signature": {
+  "classe": "EVIDENCIA-OS·ESCOPO",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/expense-actions · expense_item.create": {
+  "classe": "R",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/expense-actions · expense_report.create": {
+  "classe": "R",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/expense-actions · expense_report.submit": {
+  "classe": "R",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/inventory-actions · work_order_material.add": {
+  "classe": "OS·07c-a",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/inventory-actions · work_order_material.remove": {
+  "classe": "OS·07c-a",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/work-order-actions · field_dispatch.status_change": {
+  "classe": "DESPACHO·ALVO",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/work-order-actions · work_order.approval_request": {
+  "classe": "OS·07c-a",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/work-order-actions · work_order.assign": {
+  "classe": "OS·SEM-ALCANCE",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/work-order-actions · work_order.create": {
+  "classe": "OS·SEM-ALCANCE",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/work-order-actions · work_order.mileage": {
+  "classe": "OS·07c-a",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/work-order-actions · work_order.status_change": {
+  "classe": "OS·07a",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/work-order-actions · work_order.tow_complete_with_intake": {
+  "classe": "OS·07c-a",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/work-order-actions · work_order.unable_to_start": {
+  "classe": "OS·07c-a",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/work-order-actions · work_order.yard_arrival": {
+  "classe": "OS·07c-a",
+  "n": 1
+ },
  "ROTA DELETE /api/v1/attachments/:attachmentId": {
   "classe": "N",
   "n": 1
@@ -404,6 +548,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/authority-units/:unitId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/authority-units/:unitId/yards": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1776,6 +1924,18 @@
   "n": 1
  },
  "ROTA GET /api/v1/reports/financial-titles/export": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/monthly-authority-information": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/monthly-authority-information/export": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/monthly-authority-information/exports/:exportJobId": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -3983,6 +4143,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA PUT /api/v1/authority-units/:unitId/yards": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA PUT /api/v1/commissions/rates/payees/:userId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -4149,150 +4313,6 @@
  },
  "ROTEADOR /api/v1/webhooks/billing": {
   "classe": "ROTEADOR",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/work-order-actions · field_dispatch.status_change": {
-  "classe": "DESPACHO·ALVO",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/work-order-actions · work_order.approval_request": {
-  "classe": "OS·07c-a",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/work-order-actions · work_order.assign": {
-  "classe": "OS·SEM-ALCANCE",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/work-order-actions · work_order.create": {
-  "classe": "OS·SEM-ALCANCE",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/work-order-actions · work_order.mileage": {
-  "classe": "OS·07c-a",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/work-order-actions · work_order.status_change": {
-  "classe": "OS·07a",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/work-order-actions · work_order.tow_complete_with_intake": {
-  "classe": "OS·07c-a",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/work-order-actions · work_order.unable_to_start": {
-  "classe": "OS·07c-a",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/work-order-actions · work_order.yard_arrival": {
-  "classe": "OS·07c-a",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/checklist-actions · checklist.acknowledgement_create": {
-  "classe": "VISTORIA·ESCOPO",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/checklist-actions · checklist.attachment_attach": {
-  "classe": "VISTORIA·ESCOPO",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/checklist-actions · checklist.complete": {
-  "classe": "VISTORIA·ESCOPO",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/checklist-actions · checklist.divergence_create": {
-  "classe": "VISTORIA·ESCOPO",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/checklist-actions · checklist.item_answer": {
-  "classe": "VISTORIA·ESCOPO",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/checklist-actions · checklist.item_note": {
-  "classe": "VISTORIA·ESCOPO",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/checklist-actions · checklist.marker_create": {
-  "classe": "VISTORIA·ESCOPO",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/checklist-actions · checklist.run_create": {
-  "classe": "OS·SEM-ALCANCE",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/checklist-actions · checklist.yard_run_create": {
-  "classe": "VISTORIA·ESCOPO",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/checklist-actions · checklist_acknowledgement.create": {
-  "classe": "VISTORIA·ESCOPO",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/checklist-actions · checklist_attachment.attach": {
-  "classe": "VISTORIA·ESCOPO",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/checklist-actions · checklist_divergence.create": {
-  "classe": "VISTORIA·ESCOPO",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/checklist-actions · checklist_marker.create": {
-  "classe": "VISTORIA·ESCOPO",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/checklist-actions · checklist_run.complete": {
-  "classe": "VISTORIA·ESCOPO",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/checklist-actions · checklist_run.create": {
-  "classe": "OS·SEM-ALCANCE",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/dispatch-actions · field_dispatch_decision": {
-  "classe": "DESPACHO·ALVO",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/inventory-actions · work_order_material.add": {
-  "classe": "OS·07c-a",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/inventory-actions · work_order_material.remove": {
-  "classe": "OS·07c-a",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/evidence-actions · evidence.field_observation": {
-  "classe": "N",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/evidence-actions · evidence.field_photo": {
-  "classe": "N",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/evidence-actions · evidence.field_signature": {
-  "classe": "N",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/evidence-actions · evidence.work_order_observation": {
-  "classe": "EVIDENCIA-OS·ESCOPO",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/evidence-actions · evidence.work_order_photo": {
-  "classe": "EVIDENCIA-OS·ESCOPO",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/evidence-actions · evidence.work_order_signature": {
-  "classe": "EVIDENCIA-OS·ESCOPO",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/expense-actions · expense_item.create": {
-  "classe": "R",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/expense-actions · expense_report.create": {
-  "classe": "R",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/expense-actions · expense_report.submit": {
-  "classe": "R",
   "n": 1
  }
 }
