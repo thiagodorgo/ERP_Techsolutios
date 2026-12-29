@@ -25,7 +25,7 @@ import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js
 import { buildAccrualParams, computeDuePeriods, effectiveAsOf, summarizeAccrual, type AccrualSuspension, type DuePeriod } from "./charge.accrual.js";
 import { centsToMoney, moneyToCents, toMoneyString } from "./charge.validators.js";
 import { applyItemTerms, capBaseFor } from "./charge.item-terms.js";
-import { assertChargeProcessesInScopeInTx, assertChargeProcessInScopeInTx, chargeProcessNotFoundError } from "./charge.process-access.js";
+import { assertChargeProcessInScopeInTx, chargeProcessNotFoundError } from "./charge.process-access.js";
 import { assertFiscalRitoInTx } from "../fiscal/fiscal-reversal.guard.js";
 import { PrismaAttachmentRepository } from "../attachments/attachment-prisma.repository.js";
 import { PrismaBranchRepository } from "../branches/branch-prisma.repository.js";
@@ -1067,7 +1067,7 @@ export class PrismaChargeRepository implements ChargeRepository {
       ORDER BY id FOR SHARE
     `;
     if (locked.length !== processIds.length) throw chargeProcessNotFoundError();
-    await assertChargeProcessesInScopeInTx(tx, actor, locked, chargeProcessNotFoundError);
+    await assertChargeProcessInScopeInTx(tx, actor, locked, chargeProcessNotFoundError);
     const [bases, suspensions, chargeRows, legacy] = await Promise.all([
       this.listAccrualBases(tenantId, processIds),
       tx.impoundDailySuspension.findMany({

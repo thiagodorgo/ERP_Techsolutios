@@ -42,6 +42,7 @@ test("T-P01: fábrica de produção preserva total e páginas sem uma consulta p
   );
   const timezone = "America/Sao_Paulo";
   const now = new Date();
+  t.mock.timers.enable({ apis: ["Date"], now });
   const auctionOn = localDateStr(new Date(now.getTime() + 2 * 86_400_000), timezone);
   const { yardId, branchId, profileId, eventId } = await withTenantRls(h.admin, tenantId, async (tx) => {
     await tx.rolePermission.createMany({ data: permissions.map(({ id }) => ({ role_id: roleId, permission_id: id })) });
@@ -126,6 +127,15 @@ test("T-P01: fábrica de produção preserva total e páginas sem uma consulta p
   const small = await page(0);
   assert.equal(small.body.total, 4, JSON.stringify(small.body));
   assert.ok(small.queries > 0 && small.queries < 120, `4 candidatos: ${small.queries} consultas`);
+  const { createDefaultChargeService } = await import("../src/modules/charging/charge.service.js");
+  const charge = await createDefaultChargeService();
+  const [first] = small.body.items;
+  const singleProjection = await charge.getStatement({
+    tenantId, userId, roles: ["manager"], permissions: ["charging:project"],
+  }, first.process_id, now, auctionOn);
+  assert.ok(singleProjection.projection);
+  assert.equal(first.balance, singleProjection.projection.balance);
+  assert.equal(first.balance_as_of, singleProjection.asOf);
 
   await seed(4, 120);
   const expected = ids.map((id, index) => ({ id, time: enteredAt(index).getTime() }))
