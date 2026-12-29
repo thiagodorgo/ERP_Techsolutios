@@ -1,11 +1,12 @@
 import type { CSSProperties } from "react";
-import { useCallback, useEffect, useState } from "react";
+import { ApiError } from "../../../../services/api/client";
+import { useCallback, useEffect, useState, useRef } from "react";
 
 import { Alert, Button, Chip, Modal } from "../../../../components/ui";
 import {
   canConfirmWorkshopAppointment,
   canUseWorkshopTransitions,
-  formatMaintenanceDate,
+  formatMaintenanceDateTime,
   getWorkshopStatusLabel,
   getWorkshopStatusTone,
   getWorkshopTransitions,
@@ -33,12 +34,20 @@ import type {
 
 const STEP_ORDER: readonly WorkshopStatus[] = ["scheduled", "confirmed", "in_service", "done"];
 
-const flowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-4)", flexWrap: "wrap", margin: "var(--space-8) 0 var(--space-12)" };
-const factsStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-8)", marginBottom: "var(--space-12)" };
+const flowStyle: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-8)", listStyle: "none", padding: 0, margin: "var(--space-8) 0" };
+const factsStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "var(--space-8)", marginBottom: "var(--space-12)" };
 const factLabelStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 const hintStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)", flexWrap: "wrap" };
 const stepDoneStyle: CSSProperties = { opacity: 0.65 };
+
+const LOAD_FAILED = "Não foi possível carregar o agendamento desta manutenção.";
+
+function loadFailureMessage(error: unknown): string {
+  if (error instanceof ApiError && error.status === 403) return "Acesso não permitido: o seu acesso não inclui este agendamento.";
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return "Sem conexão. Ligue a internet e tente novamente.";
+  return LOAD_FAILED;
+}
 
 export function WorkshopScheduleModal({
   order,
@@ -74,20 +83,27 @@ export function WorkshopScheduleModal({
 
   const access = { canUpdate, canWorkshop, canScreen, currentUserId };
 
+  // Só a leitura mais nova vale; trocar de organização, pessoa ou ordem recomeça a janela.
+  const readSequence = useRef(0);
   const loadDetail = useCallback(async () => {
+    const sequence = ++readSequence.current;
     setLoadError(null);
     try {
       const loaded = await getMaintenanceOrderDetail(context, order.id);
+      if (sequence !== readSequence.current) return;
       if (loaded) setDetail(loaded.order);
-      else setLoadError("Não foi possível carregar o agendamento desta manutenção.");
-    } catch {
-      setLoadError("Não foi possível carregar o agendamento desta manutenção.");
+      else setLoadError(LOAD_FAILED);
+    } catch (error) {
+      if (sequence === readSequence.current) setLoadError(loadFailureMessage(error));
     } finally {
-      setLoading(false);
+      if (sequence === readSequence.current) setLoading(false);
     }
   }, [context, order.id]);
 
   useEffect(() => {
+    setDetail(null);
+    setLoading(true);
+    setFeedback(null);
     void loadDetail();
   }, [loadDetail]);
 
@@ -111,6 +127,8 @@ export function WorkshopScheduleModal({
   }
 
   const shown = detail;
+  // Leitura que falhou = o que está na tela pode estar velho: nenhum gesto até reler.
+  const stale = loadError != null;
   const workshopStatus: WorkshopStatus = shown?.workshopStatus ?? "scheduled";
   const stopped = shown ? isVehicleStoppedByServer(shown) : false;
   const scheduleSaved = shown ? hasSavedWorkshopSchedule(shown) : false;
@@ -119,11 +137,11 @@ export function WorkshopScheduleModal({
   const canceled = workshopStatus === "canceled";
 
   return (
-    <Modal title="Agendamento da oficina" open onClose={onClose}>
+    <Modal title="Agendamento da oficina" size="lg" open onClose={onClose}>
       {loading ? <p style={hintStyle}>Carregando o agendamento…</p> : null}
 
       {!loading && loadError ? (
-        <Alert title="Não foi possível carregar" tone="danger">
+        <Alert title={shown ? "Não foi possível atualizar" : "Não foi possível carregar"} tone="danger">
           {loadError}
           <Button type="button" size="sm" variant="secondary" onClick={() => { setLoading(true); void loadDetail(); }}>
             Tentar novamente
@@ -137,7 +155,7 @@ export function WorkshopScheduleModal({
             <Chip tone={getWorkshopStatusTone(workshopStatus)}>{getWorkshopStatusLabel(workshopStatus)}</Chip>
             {stopped ? <Chip tone="danger">Veículo parado</Chip> : null}
             {shown.vehicleRestoredAt != null && (workshopStatus === "done" || workshopStatus === "canceled") ? (
-              <span style={hintStyle}>Viatura liberada em {formatMaintenanceDate(shown.vehicleRestoredAt)}</span>
+              <span style={hintStyle}>Viatura liberada em {formatMaintenanceDateTime(shown.vehicleRestoredAt)}</span>
             ) : null}
           </div>
 
@@ -169,7 +187,15 @@ export function WorkshopScheduleModal({
             </div>
             <div>
               <div style={factLabelStyle}>Horário</div>
-              <div>{formatMaintenanceDate(shown.scheduledFor)}</div>
+              <div>{formatMaintenanceDateTime(shown.scheduledFor)}</div>
+            </div>
+            <div>
+              <div style={factLabelStyle}>Ida à oficina</div>
+              <div>{formatMaintenanceDateTime(shown.vehicleStoppedAt)}</div>
+            </div>
+            <div>
+              <div style={factLabelStyle}>Volta da oficina</div>
+              <div>{formatMaintenanceDateTime(shown.vehicleRestoredAt)}</div>
             </div>
           </div>
 
@@ -195,7 +221,7 @@ export function WorkshopScheduleModal({
               Fechar
             </Button>
             {canUpdate ? (
-              <Button type="button" variant="secondary" id="maintenance-workshop-save" onClick={onEditSchedule} disabled={busy != null}>
+              <Button type="button" variant="secondary" id="maintenance-workshop-save" onClick={onEditSchedule} disabled={busy != null || stale}>
                 Salvar oficina e data
               </Button>
             ) : null}
@@ -210,8 +236,10 @@ export function WorkshopScheduleModal({
                   key={transition.to}
                   type="button"
                   id={`maintenance-workshop-${transition.to}`}
-                  variant={isConfirm ? "primary" : transition.to === "canceled" ? "ghost" : "secondary"}
-                  disabled={busy != null || missingDetails}
+                  variant={transition.to === "canceled" ? "danger" : "primary"}
+                  // Cancelar é ação de risco: fica à esquerda, longe da ação principal.
+                  style={transition.to === "canceled" ? { marginRight: "auto", order: -1 } : { order: 1 }}
+                  disabled={busy != null || missingDetails || stale}
                   title={missingDetails ? "Salve a oficina e o horário antes de confirmar" : undefined}
                   onClick={() => void applyTransition(transition.to)}
                 >

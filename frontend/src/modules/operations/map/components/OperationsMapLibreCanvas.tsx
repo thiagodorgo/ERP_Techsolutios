@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { Map as MlMap, GeoJSONSource, MapGeoJSONFeature, Popup as MlPopup, PopupOptions } from "maplibre-gl";
 
-import { OPERATIONAL_MAP_STYLE } from "../map/mapStyle";
+import { loadOperationalMapStyle } from "../map/mapStyle";
 import {
   OPERATIONS_MAP_SOURCE_ID,
   OPERATIONS_MAP_ANIMATION_MS,
@@ -154,6 +154,7 @@ export function OperationsMapLibreCanvas({
       try {
         const maplibregl = (await import("maplibre-gl")).default;
         await import("maplibre-gl/dist/maplibre-gl.css");
+        const style = await loadOperationalMapStyle();
         if (cancelled || !containerRef.current) return;
         maplibreglRef.current = maplibregl;
 
@@ -161,7 +162,7 @@ export function OperationsMapLibreCanvas({
         const view = initialViewRef.current;
         map = new maplibregl.Map({
           container: containerRef.current,
-          style: OPERATIONAL_MAP_STYLE,
+          style,
           center: view ? [view.lng, view.lat] : [-52.5, -15.5],
           zoom: view ? view.z : 4,
           attributionControl: { compact: true },

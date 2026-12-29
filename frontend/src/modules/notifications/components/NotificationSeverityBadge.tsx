@@ -1,4 +1,4 @@
-import { Badge } from "../../../components/ui";
+import { StatusPill } from "../../../components/patterns";
 import type { NotificationSeverity } from "../notification.types";
 
 const labels: Record<NotificationSeverity, string> = {
@@ -8,13 +8,14 @@ const labels: Record<NotificationSeverity, string> = {
   critical: "Crítica",
 };
 
-const tones: Record<NotificationSeverity, "info" | "success" | "warning" | "danger"> = {
-  info: "info",
-  success: "success",
-  warning: "warning",
-  critical: "danger",
+const tones: Record<NotificationSeverity, readonly [string, string]> = {
+  info: ["var(--tela-info-fundo)", "var(--tela-info)"],
+  success: ["var(--tela-ok-fundo)", "var(--tela-ok)"],
+  warning: ["var(--tela-aviso-fundo)", "var(--tela-aviso)"],
+  critical: ["var(--tela-perigo-fundo)", "var(--tela-perigo)"],
 };
 
 export function NotificationSeverityBadge({ severity }: { severity: NotificationSeverity }) {
-  return <Badge tone={tones[severity]}>{labels[severity]}</Badge>;
+  const [bg, fg] = tones[severity];
+  return <StatusPill sm label={labels[severity]} bg={bg} fg={fg} />;
 }

@@ -55,6 +55,7 @@ type ServerOrder = {
 
 let server: ServerOrder;
 let conflictNext = false;
+let failReads = false;
 const calls: { method: string; url: string; body?: Record<string, unknown> }[] = [];
 
 function resetServer(partial: Partial<ServerOrder> = {}) {
@@ -71,6 +72,7 @@ function resetServer(partial: Partial<ServerOrder> = {}) {
     ...partial,
   };
   conflictNext = false;
+  failReads = false;
   actingUserId = CURRENT_USER;
   calls.length = 0;
 }
@@ -154,7 +156,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   }
 
   if (/\/maintenance-orders\/mo-1$/.test(url)) {
-    if (method === "GET") return json(detailDto(), 200);
+    if (method === "GET") return failReads ? json({ error: { code: "X", message: "x" } }, 503) : json(detailDto(), 200);
     if (method === "PATCH") {
       // update() do servidor: confirmed|in_service bloqueiam supplier/isActive (409 workshop_active).
       if ((server.workshopStatus === "confirmed" || server.workshopStatus === "in_service") &&
@@ -369,4 +371,29 @@ test("autoria impeditiva: quem criou a ordem não vê a confirmação (createdBy
 
 test("formatMaintenanceDate devolve data legível para o horário salvo", () => {
   assert.match(formatMaintenanceDate("2026-12-30T12:00:00.000Z"), /30\/12\/2026/);
+});
+
+test("conflito 409 com releitura falhando: nenhum gesto repete até reler", async () => {
+  resetServer();
+  const modal = await renderModal();
+  conflictNext = true;
+  failReads = true;
+  await modal.click("Confirmar agendamento");
+
+  assert.match(modal.html(), /Não foi possível atualizar/);
+  assert.equal(modal.button("Confirmar agendamento")!.getAttribute("disabled"), "");
+  assert.equal(modal.button("Salvar oficina e data")!.getAttribute("disabled"), "");
+
+  failReads = false;
+  await modal.click("Tentar novamente");
+  assert.equal(modal.button("Confirmar agendamento")!.getAttribute("disabled"), null);
+  await modal.close();
+});
+
+test("ida e volta da oficina aparecem com data e hora do servidor", async () => {
+  resetServer({ workshopStatus: "done", vehicleStoppedAt: "2026-12-27T11:05:00.000Z", vehicleRestoredAt: "2026-12-28T20:30:00.000Z" });
+  const modal = await renderModal();
+  assert.match(text(modal.container as unknown as MiniDomNode), /Ida à oficina27\/12\/2026, \d{2}:05/);
+  assert.match(text(modal.container as unknown as MiniDomNode), /Volta da oficina28\/12\/2026, \d{2}:30/);
+  await modal.close();
 });

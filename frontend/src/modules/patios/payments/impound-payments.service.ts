@@ -46,3 +46,15 @@ export async function getImpoundPaymentHistory(
   const data = await apiData<readonly unknown[]>(paymentPath(processId, true), context);
   return Array.isArray(data) ? data.map(adaptImpoundPayment) : [];
 }
+
+export type RequeryOutcome = "confirmed" | "pending_reconciliation";
+
+/** Pergunta ao banco se o pagamento entrou. Corpo vazio: o servidor decide por si qual cobrança consultar. */
+export async function requeryImpoundPayment(context: ImpoundPaymentApiContext, processId: string): Promise<RequeryOutcome> {
+  const data = await apiData<{ readonly status?: unknown }>(`${paymentPath(processId)}/requery`, {
+    ...context,
+    method: "POST",
+    retryOnUnauthorized: false,
+  });
+  return data.status === "confirmed" ? "confirmed" : "pending_reconciliation";
+}

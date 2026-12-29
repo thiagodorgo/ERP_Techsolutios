@@ -9,7 +9,7 @@ import type { SaleInput } from "../auction.types";
 // Registro do ARREMATE (LOTTED→AUCTIONED, impound:transition). Gate no backend: winner + sold>=min_bid (sigiloso) +
 // nota (art. 34). §2.8: winner_ref é minimizado (rótulo/máscara, nunca PII completa) — o backend mascara na leitura.
 // O valor arrematado é público (base de I7); dinheiro normalizado à string canônica "0.00".
-const gridStyle = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12 } as const;
+const gridStyle = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12, alignItems: "start" } as const;
 const footerStyle = { display: "flex", justifyContent: "flex-end", marginTop: 12 } as const;
 
 export function SaleForm({
@@ -60,7 +60,7 @@ export function SaleForm({
     <Card title="Registrar arremate">
       <p style={{ fontSize: 13, color: "var(--tela-texto-2)", margin: "0 0 10px", display: "flex", alignItems: "center", gap: 6 }}>
         <Gavel size={14} aria-hidden color="var(--tela-info)" /> O valor arrematado precisa alcançar o lance mínimo da rodada
-        lotada (verificado no servidor).
+        lotada.
       </p>
 
       {error || localError ? (
@@ -77,7 +77,7 @@ export function SaleForm({
             value={winnerRef}
             onChange={(event) => setWinnerRef(event.target.value)}
             maxLength={200}
-            helper="Rótulo/referência, não dados pessoais completos."
+            helper="Como identificar quem arrematou."
             required
           />
           <Input label="Valor arrematado (R$) *" value={soldAmount} onChange={(event) => setSoldAmount(event.target.value)} inputMode="decimal" placeholder="0,00" required />

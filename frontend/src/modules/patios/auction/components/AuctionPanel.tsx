@@ -2,6 +2,7 @@ import { Boxes, PackageCheck, Undo2, XCircle } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useMemo, useState } from "react";
 
+import { AUCTION_RETURN_PAUSED } from "../auction-return-paused";
 import { StaleDataBanner } from "../../../../components/patterns";
 import { Alert, Button, Card, EmptyState, Modal, Select, Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
@@ -223,7 +224,7 @@ export function AuctionPanel({
   // Só avisa: o Renajud não impede o leilão. Fora das etapas do leilão o aviso não se aplica.
   const showRenajudWarning = stage !== "recycling" && stage !== "unavailable"
     && activeRestrictions(process, new Date()).some((restriction) => restriction.type === "RENAJUD");
-  const showDesertedAfterLot = shouldShowDesertedAfterLot(stage, canRecordResult && canReclaim, auction);
+  const showDesertedAfterLot = !AUCTION_RETURN_PAUSED && shouldShowDesertedAfterLot(stage, canRecordResult && canReclaim, auction);
 
   const roundSelector = roundChoices.length > 1 ? (
     <Select label="Rodada" value={String(actionRound)} onChange={(event) => setRoundOverride(Number(event.target.value))}>
@@ -420,7 +421,7 @@ export function AuctionPanel({
               {pageError}
             </Alert>
           ) : null}
-          <p style={introStyle}>Veículo arrematado. Consume a venda quando o pagamento e a nota estiverem confirmados, ou registre a inadimplência do arrematante (art. 42).</p>
+          <p style={introStyle}>Veículo arrematado. Consume a venda quando o pagamento e a nota estiverem confirmados{AUCTION_RETURN_PAUSED ? "." : ", ou registre a inadimplência do arrematante (art. 42)."}</p>
           {canRecordResult && auction.closeBlockedReason ? (
             <Alert title="Outra pessoa precisa confirmar o pagamento" tone="info">
               {auctionActionErrorMessage(auction.closeBlockedReason)}
@@ -431,12 +432,14 @@ export function AuctionPanel({
               <Button type="button" onClick={() => setConfirmClose(true)} disabled={closeDisabled} aria-label="Consumar leilão">
                 <PackageCheck size={15} aria-hidden /> Consumar (pagamento confirmado)
               </Button>
-              <Button type="button" variant="danger" onClick={() => setConfirmDefault(true)} disabled={busy} aria-label="Registrar inadimplência do arrematante">
-                <XCircle size={15} aria-hidden /> Inadimplência do arrematante
-              </Button>
+              {AUCTION_RETURN_PAUSED ? null : (
+                <Button type="button" variant="danger" onClick={() => setConfirmDefault(true)} disabled={busy} aria-label="Registrar inadimplência do arrematante">
+                  <XCircle size={15} aria-hidden /> Inadimplência do arrematante
+                </Button>
+              )}
             </div>
           ) : (
-            <EmptyState title="Somente leitura" detail="Você não tem permissão para consumar ou inadimplir a venda deste processo." />
+            <EmptyState title="Somente leitura" detail="Você não tem permissão para consumar a venda deste processo." />
           )}
         </Card>
       ) : null}

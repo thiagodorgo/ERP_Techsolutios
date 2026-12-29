@@ -69,6 +69,7 @@ const chartRowStyle: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "
 const chartStyle: CSSProperties = { flex: "1 1 300px", minWidth: 0 };
 const tabsRowStyle: CSSProperties = { marginBottom: "var(--space-10)" };
 const wrapTabsStyle: CSSProperties = { flexWrap: "wrap" };
+const filterGroupStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap", marginLeft: "auto" };
 const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap", justifyContent: "space-between", marginBottom: "var(--space-10)" };
 const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 const descriptionStyle: CSSProperties = { whiteSpace: "pre-wrap", overflowWrap: "anywhere" };
@@ -554,32 +555,31 @@ export function MultasPage() {
           </div>
         </div>
         <div style={filterRowStyle}>
-          <div className="pat-os-tabs" role="tablist" aria-label="Filtrar multas por registro ativo ou inativo">
-            {STATUS_TABS.map((tab) => (
-              <button
-                key={tab.value}
-                type="button"
-                role="tab"
-                aria-selected={dense.status === tab.value}
-                className={dense.status === tab.value ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"}
-                onClick={() => {
-                  setExpandedId(null);
-                  dense.setStatus(tab.value);
-                }}
-              >
-                {tab.label}
-              </button>
-            ))}
+          <div style={filterGroupStyle}>
+            <Select
+              label="Registro"
+              value={dense.status}
+              onChange={(event) => {
+                setExpandedId(null);
+                dense.setStatus(event.target.value as FinesStatusFilter);
+              }}
+            >
+              {STATUS_TABS.map((tab) => (
+                <option key={tab.value} value={tab.value}>
+                  {tab.label}
+                </option>
+              ))}
+            </Select>
+            <Select label="Viatura" value={vehicleFilter} onChange={(event) => setParams({ vehicle: event.target.value })}>
+              <option value="">Todas as viaturas</option>
+              {vehicles.map((vehicle) => (
+                <option key={vehicle.id} value={vehicle.id}>
+                  {vehicle.plate}
+                  {vehicle.model ? ` — ${vehicle.model}` : ""}
+                </option>
+              ))}
+            </Select>
           </div>
-          <Select label="Viatura" value={vehicleFilter} onChange={(event) => setParams({ vehicle: event.target.value })}>
-            <option value="">Todas as viaturas</option>
-            {vehicles.map((vehicle) => (
-              <option key={vehicle.id} value={vehicle.id}>
-                {vehicle.plate}
-                {vehicle.model ? ` — ${vehicle.model}` : ""}
-              </option>
-            ))}
-          </Select>
         </div>
 
         {loading && items.length === 0 ? <Skeleton lines={5} /> : null}
