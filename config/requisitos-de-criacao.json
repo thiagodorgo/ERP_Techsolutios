@@ -2344,7 +2344,10 @@
       "conferidoEm": null,
       "tela": null,
       "teste": null,
-      "rotas": [],
+      "rotas": [
+        "POST /api/v1/impound-processes/:processId/legacy-sale-regularization/request",
+        "POST /api/v1/impound-processes/:processId/legacy-sale-regularization/approve"
+      ],
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
@@ -2487,7 +2490,7 @@
       "conferidoEm": null,
       "tela": null,
       "teste": null,
-      "rotas": [],
+      "rotas": ["POST /api/v1/impound-processes/legacy-billed-periods/batch"],
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
@@ -3150,6 +3153,76 @@
       "rotas": ["POST /api/v1/provider-change-requests/:requestId/cancel"],
       "falta": null,
       "motivo": "Cancela um pedido pendente que já existe, com motivo obrigatório; não cria cadastro nenhum."
+    },
+    "legacyCutoverEvent": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "Evento da máquina de estado da virada; gravado pelo servidor a cada pedido, nunca é cadastro de negócio."
+    },
+    "legacyCutoverState": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "Estado da virada por organização; infraestrutura do corte de escrita, gravada pelo servidor sem tela."
+    },
+    "legacy_cutover_admissions": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "Admissão de escrita na virada; tabela técnica autorizada pelo servidor, não é cadastro de negócio."
+    },
+    "branch_receita_lookups": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": ["POST /api/v1/branches/receita-lookup"],
+      "falta": null,
+      "motivo": "Cache da consulta de CNPJ à Receita Federal; registro técnico da consulta, não é cadastro de filial."
+    },
+    "branch_receita_monthly_usage": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "Contador mensal de uso da consulta à Receita; controle de cota da API externa, não é cadastro."
+    },
+    "checklistCollectionJustification": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": ["POST /api/v1/mobile/checklist-runs/:runId/collection-justification"],
+      "falta": null,
+      "motivo": "Grava a justificativa da vistoria de coleta/entrega numa execução já existente; não cria cadastro."
+    },
+    "yardPayoutTaxProfile": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": ["POST /api/v1/payouts/yards/:yardId/tax-profile"],
+      "falta": null,
+      "motivo": "Perfil fiscal de repasse por pátio; rota ainda não ativada no serviço (responde 503), nada é gravado."
     }
   },
   "semCriterio": [
