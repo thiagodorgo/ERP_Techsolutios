@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { NfseDispatchClosedError } from "../src/modules/fiscal/nfse-issuer.port.js";
+
 import {
   startJobWorkerIfEnabled,
   type JobWorkerModules,
@@ -193,6 +195,45 @@ for (const routine of ["despacho", "recuperação", "reconciliação"] as const)
     assert.deepEqual(redis.jobs, initialTicks);
   });
 }
+
+test("T-J1-NAC-5 · falha ao consultar o canal fecha a autorização de envio", async () => {
+  const { options, starts, redis } = setup();
+  const calls: string[] = [];
+  let available = true;
+  let failed = false;
+  await startJobWorkerIfEnabled({
+    ...options,
+    nationalNfseRefresh: undefined,
+    nationalNfseRuntime: {
+      channelEnabled: async () => {
+        if (failed) throw new Error("capacidade indisponível");
+        return available;
+      },
+      listActiveOrganizations: async () => ["org-fake"],
+      fiscalDocuments: {
+        refreshNextDue: async () => ({ outcome: "idle" }),
+        resolveStalledDispatch: async () => ({ outcome: "idle" }),
+        resolveStalledCancel: async () => ({ outcome: "idle" }),
+        dispatchNextPending: async (_tenantId, selection) => {
+          assert.ok(selection?.assertChannelOpen);
+          failed = true;
+          await assert.rejects(selection.assertChannelOpen(), NfseDispatchClosedError);
+          calls.push("sem envio");
+          available = false;
+          return { outcome: "closed" };
+        },
+      },
+    },
+  });
+  const ticks = [...redis.jobs];
+  const tick = ticks.find((job) => job.name === "fiscal.nfse-dispatch");
+  const handler = starts[0]?.registry?.get("fiscal.nfse-dispatch");
+  assert.ok(tick);
+  assert.ok(handler);
+  await assert.doesNotReject(handler(tick.payload, tick));
+  assert.deepEqual(calls, ["sem envio"]);
+  assert.deepEqual(redis.jobs, ticks);
+});
 
 test.afterEach(resetWorkerHealthSourceForTests);
 

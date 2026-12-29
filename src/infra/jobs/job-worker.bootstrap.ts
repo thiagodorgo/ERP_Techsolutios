@@ -130,8 +130,16 @@ async function loadJobWorkerModules(): Promise<JobWorkerModules> {
   };
 }
 
+async function readNationalNfseChannel(channelEnabled: () => boolean | Promise<boolean>): Promise<boolean> {
+  try {
+    return await channelEnabled();
+  } catch {
+    return false;
+  }
+}
+
 async function assertNationalNfseChannelOpen(channelEnabled: () => boolean | Promise<boolean>): Promise<void> {
-  if (!(await channelEnabled())) throw new NfseDispatchClosedError();
+  if (!(await readNationalNfseChannel(channelEnabled))) throw new NfseDispatchClosedError();
 }
 
 function guardNationalNfseOperation<Result>(
@@ -182,20 +190,20 @@ async function prepareNationalNfseJobs(
   };
   const registry = createDefaultJobRegistry(
     refresh && {
-      channelEnabled: () => refresh.channelEnabled(),
+      channelEnabled: () => readNationalNfseChannel(() => refresh.channelEnabled()),
       listActiveOrganizations: () => refresh.listActiveOrganizations(),
       refreshNextDue: guardNationalNfseOperation(() => refresh.channelEnabled(), (tenantId) => refresh.refreshNextDue(tenantId)),
       scheduleNextCycle: enqueueRefreshTick,
     },
     dispatch && {
-      channelEnabled: () => dispatch.channelEnabled(),
+      channelEnabled: () => readNationalNfseChannel(() => dispatch.channelEnabled()),
       listActiveOrganizations: () => dispatch.listActiveOrganizations(),
       dispatchNextPendingNationalNfse: guardNationalNfseOperation(() => dispatch.channelEnabled(), (tenantId) => dispatch.dispatchNextPendingNationalNfse(tenantId)),
       resolveStalledNationalNfseDispatch: guardNationalNfseOperation(() => dispatch.channelEnabled(), (tenantId) => dispatch.resolveStalledNationalNfseDispatch(tenantId)),
       scheduleNextCycle: enqueueDispatchTick,
     },
     cancel && {
-      channelEnabled: () => cancel.channelEnabled(),
+      channelEnabled: () => readNationalNfseChannel(() => cancel.channelEnabled()),
       listActiveOrganizations: () => cancel.listActiveOrganizations(),
       reconcileNextNationalCancel: guardNationalNfseOperation(() => cancel.channelEnabled(), (tenantId) => cancel.reconcileNextNationalCancel(tenantId)),
       scheduleNextCycle: enqueueCancelTick,
@@ -278,9 +286,9 @@ export async function startJobWorkerIfEnabled(
     ...channel,
     reconcileNextNationalCancel: (tenantId: string) => runtime.fiscalDocuments.resolveStalledCancel(tenantId, nationalSelection),
   });
-  const readyRefresh = nationalNfseEnabled && refresh && (await refresh.channelEnabled()) ? refresh : undefined;
-  const readyDispatch = nationalNfseEnabled && dispatch && (await dispatch.channelEnabled()) ? dispatch : undefined;
-  const readyCancel = nationalNfseEnabled && cancel && (await cancel.channelEnabled()) ? cancel : undefined;
+  const readyRefresh = nationalNfseEnabled && refresh && (await readNationalNfseChannel(() => refresh.channelEnabled())) ? refresh : undefined;
+  const readyDispatch = nationalNfseEnabled && dispatch && (await readNationalNfseChannel(() => dispatch.channelEnabled())) ? dispatch : undefined;
+  const readyCancel = nationalNfseEnabled && cancel && (await readNationalNfseChannel(() => cancel.channelEnabled())) ? cancel : undefined;
   const nationalNfse = readyRefresh || readyDispatch || readyCancel
     ? await prepareNationalNfseJobs(readyRefresh, readyDispatch, readyCancel, options.queue)
     : undefined;
