@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../features/checklists/data/checklist_repository.dart';
 import '../../features/checklists/data/yard_entry_photo_upload.dart';
 import '../../features/expenses/data/expense_repository.dart';
+import '../../features/repair_photos/data/repair_photos_repository.dart';
 import '../../features/work_orders/data/work_order_repository.dart';
 import '../../features/work_orders/domain/work_order_models.dart';
 import '../auth/auth_notifier.dart';
@@ -24,6 +25,15 @@ bool countWorkOrderPhotoForUser(
       (receipt.userId?.trim() ?? '').isEmpty ||
       isOwnedBy(receipt, userId);
 }
+
+final unsentRepairPhotosProvider = FutureProvider.autoDispose
+    .family<int, String>((ref, tenantId) {
+      ref.watch(autoSyncCoordinatorProvider);
+      final repository = ref.watch(repairPhotosRepositoryProvider);
+      final changes = repository.changes.listen((_) => ref.invalidateSelf());
+      ref.onDispose(changes.cancel);
+      return repository.pendingCount(tenantId);
+    }, retry: (_, _) => null);
 
 /// Tudo o que a pessoa da sessão ainda tem no aparelho para enviar na
 /// organização [tenantId]: as ações da fila (OS, despesas, vistorias…) e as
@@ -92,5 +102,6 @@ final unsentProvider =
       );
       ref.onDispose(photoChanges.cancel);
       photos += await entryPhotos.pendingCount(tenantId);
+      photos += await ref.watch(unsentRepairPhotosProvider(tenantId).future);
       return (count: mine.length + photos, refs: refs);
     }, retry: (_, _) => null);

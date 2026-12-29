@@ -81,6 +81,7 @@ final webOnlyPendingProvider =
       );
       ref.onDispose(photoChanges.cancel);
       photos += await entryPhotos.pendingCount(tenantId);
+      photos += await ref.watch(unsentRepairPhotosProvider(tenantId).future);
       return (actions: actions, photos: photos);
     }, retry: (_, _) => null);
 

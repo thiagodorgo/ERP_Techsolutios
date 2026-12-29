@@ -34,6 +34,9 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../capturas/captura_helper.dart' show loadRoboto;
+import 'package:erp_techsolutions_mobile/features/repair_photos/data/repair_photos_repository.dart';
+import 'package:erp_techsolutions_mobile/features/repair_photos/domain/repair_photo_models.dart';
+
 import '../support/location_gate_test_support.dart';
 
 // B-APP-SO-CAMPO (F1 + emenda F1-E1) — quem o servidor diz que usa só a web vê
@@ -170,6 +173,7 @@ Future<_Run> _open(
   List<SyncAction> receipts = const [],
   List<MobileChecklistAttachmentMetadata> attachments = const [],
   List<YardEntryPhotoDraft> entryPhotos = const [],
+  List<RepairPhotoDraft> repairPhotos = const [],
 }) async {
   final world = GateWorld(accepted: true);
   world.signIn();
@@ -191,12 +195,17 @@ Future<_Run> _open(
       await checklists.saveAttachment(item);
     }
   }
+  final repairStore = InMemoryRepairPhotoStore();
+  for (final photo in repairPhotos) {
+    await repairStore.add(photo);
+  }
   final photoStore = InMemoryYardEntryPhotoStore();
   for (final photo in entryPhotos) {
     await photoStore.add(photo);
   }
   final overrides = <Override>[
     yardEntryPhotoStoreProvider.overrideWithValue(photoStore),
+    repairPhotoStoreProvider.overrideWithValue(repairStore),
     // A posição 1 do mundo é o bootstrap fixo: aqui ele vem do guardado, como
     // no app, ou do servidor.
     ...(world.overrides..removeAt(_worldWorkOrderStore))
@@ -527,6 +536,41 @@ void main() {
       2,
     );
     expect(find.text('2 itens ainda a enviar'), findsOneWidget);
+  });
+
+  testWidgets('saída conta apenas o reparo pendente da sessão', (tester) async {
+    RepairPhotoDraft photo(String organization, String user) =>
+        RepairPhotoDraft(
+          owner: (tenantId: organization, userId: user),
+          processId: 'process',
+          presentationId: 'presentation',
+          clientActionId: 'same-action',
+          position: 'PHOTO_01',
+          fileName: 'repair.jpg',
+          mimeType: 'image/jpeg',
+          sizeBytes: 2,
+          sha256: '',
+          capturedAt: DateTime.utc(2026, 12, 29),
+          localBlobRef: 'evidence-blob:12345678',
+        );
+
+    final run = await _open(
+      tester,
+      repo: _Repo(cached: _boot(allowed: false).withOwnerKey(_owner())),
+      queued: 0,
+      offline: true,
+      repairPhotos: [
+        photo(gateTenant, gateUser),
+        photo(gateTenant, 'other-user'),
+        photo('other-org', gateUser),
+      ],
+    );
+    expect((await run.container.read(webOnlyPendingProvider.future)).photos, 1);
+    expect(
+      (await run.container.read(unsentProvider(gateTenant).future)).count,
+      1,
+    );
+    expect(find.text('1 item ainda a enviar'), findsOneWidget);
   });
 
   testWidgets('N2 recibo antigo sem dono mantém a foto de OS na contagem', (
