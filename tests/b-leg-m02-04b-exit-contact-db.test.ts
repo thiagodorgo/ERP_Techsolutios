@@ -44,6 +44,12 @@ async function seedCompletedExit(db: PrismaClient) {
       'RELEASE_IN_PROGRESS', ${frozenAt}, ${frozenAt}, 1, ${"a".repeat(64)}
     ) RETURNING id
   `;
+  const area = await db.yardArea.create({
+    data: { tenant_id: tenantId, yard_id: yard.id, kind: "SECTION", name: "Seção de teste" },
+  });
+  const spot = await db.yardSpot.create({
+    data: { tenant_id: tenantId, area_id: area.id, code: "T17", status: "OCCUPIED", current_process_id: process.id },
+  });
   await db.custodyEvent.create({
     data: {
       tenant_id: tenantId, process_id: process.id, seq: 1, type: "STATUS_CHANGE",
@@ -102,11 +108,7 @@ async function seedCompletedExit(db: PrismaClient) {
       value: { status: "signed", role: "responsible", name: RECIPIENT_NAME, attachmentId: attachment.id },
     },
   });
-  await db.checklistAcknowledgement.create({
-    data: { tenant_id: tenantId, run_id: run.id, acknowledged_by: actor.id, message: "Ciente", metadata },
-  });
-
-  return { tenantId, actor, processId: process.id, releaseId: release.id, partyId: party.id, runId: run.id };
+  return { tenantId, actor, processId: process.id, releaseId: release.id, partyId: party.id, runId: run.id, spotId: spot.id };
 }
 
 test("T-22 corrigir só o telefone preserva a assinatura e a ciência no consume", async (t) => {
@@ -207,19 +209,46 @@ test("T-22 corrigir só o telefone preserva a assinatura e a ciência no consume
     const acknowledgement = await admin.checklistAcknowledgement.findMany({ where, orderBy: { id: "asc" } });
     return { signature, acknowledgement };
   };
-  const readReadyReleaseVersion = async () => {
+  const readReleaseVersion = async (expectedSatisfied = true) => {
     const current = await request("");
     assert.equal(current.status, 200, JSON.stringify(current.body));
     const checks = current.body.checks as { code: string; required: boolean; satisfied: boolean }[];
     const exit = checks.find((check) => check.code === "YARD_EXIT_INSPECTION");
     assert.equal(exit?.required, true, "o consume depende da vistoria de saída");
-    assert.equal(exit.satisfied, true, "a assinatura e a ciência existentes satisfazem a vistoria");
+    assert.equal(exit.satisfied, expectedSatisfied, "o requisito é derivado da prova existente");
     const release = current.body.data as { id?: string; version?: string };
     assert.equal(release.id, ctx.releaseId);
     assert.equal(typeof release.version, "string");
     assert.ok(release.version);
     return release.version;
   };
+
+  const snapshot = () => Promise.all([
+    admin.impoundProcess.findUniqueOrThrow({ where: { id: ctx.processId } }),
+    admin.impoundRelease.findUniqueOrThrow({ where: { id: ctx.releaseId } }),
+    admin.custodyEvent.findMany({ where: { tenant_id: ctx.tenantId, process_id: ctx.processId }, orderBy: { seq: "asc" } }),
+    admin.processCharge.findMany({ where: { tenant_id: ctx.tenantId, process_id: ctx.processId }, orderBy: { id: "asc" } }),
+    admin.yardSpot.findUniqueOrThrow({ where: { id: ctx.spotId } }),
+    readProof(),
+  ]);
+
+  await t.test("T-17 consume recusa saída final sem ciência e preserva o estado", async () => {
+    const expectedVersion = await readReleaseVersion(false);
+    const beforeConsume = await snapshot();
+    const rejected = await request("/consume", { expected_version: expectedVersion });
+    assert.equal(rejected.status, 409, JSON.stringify(rejected.body));
+    assert.equal(rejected.body.error?.reason, "yard_exit_acknowledgement_pending");
+    assert.deepEqual(await snapshot(), beforeConsume);
+  });
+  await admin.checklistAcknowledgement.create({
+    data: {
+      tenant_id: ctx.tenantId,
+      run_id: ctx.runId,
+      acknowledged_by: ctx.actor.id,
+      message: "Ciente",
+      metadata: { recipientPartyId: ctx.partyId, recipientVersion: 0 },
+    },
+  });
 
   const before = await readRecipient();
   assert.equal(before.recipient_party_id, ctx.partyId);
@@ -232,8 +261,25 @@ test("T-22 corrigir só o telefone preserva a assinatura e a ciência no consume
   assert.equal(proof.signature.length, 1);
   assert.equal(proof.acknowledgement.length, 1);
 
+
+  await t.test("T-17 consume recusa vistoria anterior à liberação sem deixar efeito", async () => {
+    const where = { tenant_id_id: { tenant_id: ctx.tenantId, id: ctx.runId } };
+    const run = await admin.checklistRun.findUniqueOrThrow({ where, select: { started_at: true } });
+    const expectedVersion = await readReleaseVersion();
+    await admin.checklistRun.update({ where, data: { started_at: new Date(run.started_at.getTime() - 1_000) } });
+    try {
+      const beforeConsume = await snapshot();
+      const rejected = await request("/consume", { expected_version: expectedVersion });
+      assert.equal(rejected.status, 409, JSON.stringify(rejected.body));
+      assert.equal(rejected.body.error?.reason, "yard_exit_not_bound_to_release");
+      assert.deepEqual(await snapshot(), beforeConsume);
+    } finally {
+      await admin.checklistRun.update({ where, data: run });
+    }
+  });
+
   const corrected = await request("/recipient", {
-    expected_version: await readReadyReleaseVersion(),
+    expected_version: await readReleaseVersion(),
     recipient_phone: CORRECTED_PHONE,
   });
   assert.equal(corrected.status, 200, JSON.stringify(corrected.body));
@@ -242,7 +288,7 @@ test("T-22 corrigir só o telefone preserva a assinatura e a ciência no consume
   assert.equal(await countRecipientChanges(), changes, "telefone não registra troca na cadeia de custódia");
   assert.deepEqual(await readProof(), proof);
 
-  const consumed = await request("/consume", { expected_version: await readReadyReleaseVersion() });
+  const consumed = await request("/consume", { expected_version: await readReleaseVersion() });
   assert.equal(consumed.status, 200, JSON.stringify(consumed.body));
   assert.equal((consumed.body.data as { status: string }).status, "COMPLETED");
   const released = await admin.impoundProcess.findUniqueOrThrow({ where: { id: ctx.processId }, select: { status: true } });
