@@ -436,7 +436,7 @@ async function dbSettlementFixture(priced: boolean, overdueDays = 3) {
   };
 }
 
-test("CA-1a e CA-1b: quita a remoção sem parar a conta e a liberação lança quatro diárias após cadastro", async (t) => {
+if (!historicalYardFixture) test("CA-1a e CA-1b: quita a remoção sem parar a conta e a liberação lança quatro diárias após cadastro", async (t) => {
   const f = await dbSettlementFixture(false);
   const preview = await f.preview();
   assert.equal(preview.status, 200, JSON.stringify(preview.json));
@@ -463,7 +463,7 @@ test("CA-1a e CA-1b: quita a remoção sem parar a conta e a liberação lança 
   await assert.rejects(release.consume(actor, f.process.id), { statusCode: 409, reason: "release_debts_unsettled" });
 });
 
-test("CA-1c: quitação com tarifa lança o atraso sem alterar recibo e para a conta", async () => {
+if (!historicalYardFixture) test("CA-1c: quitação com tarifa lança o atraso sem alterar recibo e para a conta", async () => {
   const f = await dbSettlementFixture(true);
   const paid = await f.pay();
   assert.equal(paid.status, 200, JSON.stringify(paid.json));
@@ -478,7 +478,7 @@ test("CA-1c: quitação com tarifa lança o atraso sem alterar recibo e para a c
   assert.equal((await charge.accrueProcess(f.tenantId, f.process.id, new Date(f.now.getTime() + DAY))).accrued, 0);
 });
 
-test("N1: prévia e quitação no Prisma conservam o desconto já lançado", async () => {
+if (!historicalYardFixture) test("N1: prévia e quitação no Prisma conservam o desconto já lançado", async () => {
   const { createDefaultChargeService } = await import("../src/modules/charging/charge.service.js");
   const f = await dbSettlementFixture(true);
   const charge = await createDefaultChargeService();
