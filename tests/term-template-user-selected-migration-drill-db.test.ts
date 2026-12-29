@@ -26,6 +26,8 @@ test("T-F2d-D7-drill: cada prefixo reverte e só linhas novas recebem FALSE por 
       INSERT INTO pg_temp.branches VALUES (1, 'DEFAULT'), (2, 'PRF');
       INSERT INTO pg_temp.yards VALUES (1, 'DEFAULT'), (2, 'PRF');
     `);
+    // O SQL da migração usa nomes sem schema. Resolva-os só na sessão do drill.
+    await client.query("SET search_path TO pg_temp");
     const snapshot = async () => ({
       branches: (await client.query("SELECT * FROM pg_temp.branches ORDER BY id")).rows,
       yards: (await client.query("SELECT * FROM pg_temp.yards ORDER BY id")).rows,
@@ -40,9 +42,8 @@ test("T-F2d-D7-drill: cada prefixo reverte e só linhas novas recebem FALSE por 
       assert.deepEqual(await snapshot(), before, `prefixo ${prefix}: colunas e dados revertidos`);
     }
 
-    await client.query(begin.text);
-    for (const statement of statements) await client.query(statement.text);
-    await client.query(commit.text);
+    // Executa o artefato inteiro, com os mesmos limites de transação do deploy.
+    await client.query(sql);
     await client.query(`
       INSERT INTO pg_temp.branches (id, term_template) VALUES (3, 'DEFAULT');
       INSERT INTO pg_temp.yards (id, term_template) VALUES (3, 'DEFAULT');
