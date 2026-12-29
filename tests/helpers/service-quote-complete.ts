@@ -1,4 +1,13 @@
 import { randomUUID } from "node:crypto";
+import { createMemoryServiceCatalogService } from "../../src/modules/service-catalog/service-catalog.service.js";
+import type { ServiceCatalogActorContext } from "../../src/modules/service-catalog/service-catalog.types.js";
+import { exigenciasDoServico } from "./service-requirements.js";
+
+export async function seedQuoteServiceCatalog(actor: ServiceCatalogActorContext): Promise<string> {
+  const service = await createMemoryServiceCatalogService().create(actor,
+    exigenciasDoServico({ name: `Serviço ${randomUUID()}`, is_vehicle_service: true }));
+  return service.id;
+}
 
 export function completeQuoteFields(yardId: string = randomUUID()) {
   return {

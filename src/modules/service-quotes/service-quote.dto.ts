@@ -89,7 +89,7 @@ function quoteCompletionDto(quote: ServiceQuote) {
     destinationLongitude: quote.destinationLongitude ?? null,
     activationMode: quote.activationMode ?? null,
     version: quote.version,
-    missingFields: missingQuoteFields(quote),
+    missingFields: missingQuoteFields(quote, quote.isVehicle),
     rejectionReason: quote.rejectionReason ?? null,
     rejectedAt: quote.rejectedAt?.toISOString() ?? null,
   };

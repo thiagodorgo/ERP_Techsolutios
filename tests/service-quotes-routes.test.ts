@@ -6,11 +6,12 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import { exigenciasDoServico } from "./helpers/service-requirements.js";
+import { getMemoryServiceCatalogRepositoryForTests } from "../src/modules/service-catalog/service-catalog.service.js";
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
 
 test("POST /service-quotes congela o preço da Tarifa publicada e retorna 201 (DTO completo)", async () => {
-  await withQuoteApi(async ({ baseUrl, seed, seedTariff }) => {
-    const serviceCatalogId = randomUUID();
+  await withQuoteApi(async ({ baseUrl, seed, seedTariff, seedServiceCatalog }) => {
+    const serviceCatalogId = await seedServiceCatalog(seed.tenantA.id, true);
     await seedTariff(seed.tenantA.id, { serviceCatalogId, unitPrice: 175.5 });
     const created = await requestJson(baseUrl, "/api/v1/service-quotes", {
       method: "POST",
@@ -29,8 +30,8 @@ test("POST /service-quotes congela o preço da Tarifa publicada e retorna 201 (D
 });
 
 test("GET /service-quotes lista com DTO completo (moeda + links) e pagina", async () => {
-  await withQuoteApi(async ({ baseUrl, seed, seedTariff }) => {
-    const serviceCatalogId = randomUUID();
+  await withQuoteApi(async ({ baseUrl, seed, seedTariff, seedServiceCatalog }) => {
+    const serviceCatalogId = await seedServiceCatalog(seed.tenantA.id, true);
     await seedTariff(seed.tenantA.id, { serviceCatalogId, unitPrice: 10 });
     await requestJson(baseUrl, "/api/v1/service-quotes", {
       method: "POST",
@@ -49,11 +50,11 @@ test("GET /service-quotes lista com DTO completo (moeda + links) e pagina", asyn
 });
 
 test("POST source=manual congela unit_price informado (201)", async () => {
-  await withQuoteApi(async ({ baseUrl, seed }) => {
+  await withQuoteApi(async ({ baseUrl, seed, seedServiceCatalog }) => {
     const created = await requestJson(baseUrl, "/api/v1/service-quotes", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { ...completeQuoteFields(), service_catalog_id: randomUUID(), price_source: "manual", unit_price: 88, quantity: 3 },
+      body: { ...completeQuoteFields(), service_catalog_id: await seedServiceCatalog(seed.tenantA.id, true), price_source: "manual", unit_price: 88, quantity: 3 },
     });
     assert.equal(created.status, 201);
     assert.equal(created.body.data.frozenUnitPrice, 88);
@@ -63,11 +64,11 @@ test("POST source=manual congela unit_price informado (201)", async () => {
 });
 
 test("POST sem tarifa aplicável (source=tariff) → 422 tariff_not_found_for_service", async () => {
-  await withQuoteApi(async ({ baseUrl, seed }) => {
+  await withQuoteApi(async ({ baseUrl, seed, seedServiceCatalog }) => {
     const res = await requestJson(baseUrl, "/api/v1/service-quotes", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { ...completeQuoteFields(), service_catalog_id: randomUUID() },
+      body: { ...completeQuoteFields(), service_catalog_id: await seedServiceCatalog(seed.tenantA.id, true) },
     });
     assert.equal(res.status, 422);
     assert.equal(res.body.error.reason, "tariff_not_found_for_service");
@@ -75,11 +76,11 @@ test("POST sem tarifa aplicável (source=tariff) → 422 tariff_not_found_for_se
 });
 
 test("POST quantity=0 → 400 invalid_quantity", async () => {
-  await withQuoteApi(async ({ baseUrl, seed }) => {
+  await withQuoteApi(async ({ baseUrl, seed, seedServiceCatalog }) => {
     const res = await requestJson(baseUrl, "/api/v1/service-quotes", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { ...completeQuoteFields(), service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10, quantity: 0 },
+      body: { ...completeQuoteFields(), service_catalog_id: await seedServiceCatalog(seed.tenantA.id, true), price_source: "manual", unit_price: 10, quantity: 0 },
     });
     assert.equal(res.status, 400);
     assert.equal(res.body.error.reason, "invalid_quantity");
@@ -87,8 +88,8 @@ test("POST quantity=0 → 400 invalid_quantity", async () => {
 });
 
 test("POST duplicado (mesma work_order + service ativo) → 409; void libera re-orçar", async () => {
-  await withQuoteApi(async ({ baseUrl, seed, seedTariff }) => {
-    const serviceCatalogId = randomUUID();
+  await withQuoteApi(async ({ baseUrl, seed, seedTariff, seedServiceCatalog }) => {
+    const serviceCatalogId = await seedServiceCatalog(seed.tenantA.id, true);
     const workOrderId = randomUUID();
     await seedTariff(seed.tenantA.id, { serviceCatalogId, unitPrice: 10 });
     const first = await requestJson(baseUrl, "/api/v1/service-quotes", {
@@ -166,11 +167,11 @@ test("PATCH /:id/status transição inválida (approved→draft) → 422 decisio
 });
 
 test("[isolamento] GET /service-quotes/:id de outra organização → 404", async () => {
-  await withQuoteApi(async ({ baseUrl, seed }) => {
+  await withQuoteApi(async ({ baseUrl, seed, seedServiceCatalog }) => {
     const created = await requestJson(baseUrl, "/api/v1/service-quotes", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { ...completeQuoteFields(), service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10 },
+      body: { ...completeQuoteFields(), service_catalog_id: await seedServiceCatalog(seed.tenantA.id, true), price_source: "manual", unit_price: 10 },
     });
     const cross = await requestJson(baseUrl, `/api/v1/service-quotes/${created.body.data.id}`, {
       headers: authHeaders(seed.tenantB, seed.managerB, "manager"),
@@ -181,11 +182,11 @@ test("[isolamento] GET /service-quotes/:id de outra organização → 404", asyn
 });
 
 test("[isolamento] a lista da organização B nunca contém itens da A", async () => {
-  await withQuoteApi(async ({ baseUrl, seed }) => {
+  await withQuoteApi(async ({ baseUrl, seed, seedServiceCatalog }) => {
     await requestJson(baseUrl, "/api/v1/service-quotes", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { ...completeQuoteFields(), service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10 },
+      body: { ...completeQuoteFields(), service_catalog_id: await seedServiceCatalog(seed.tenantA.id, true), price_source: "manual", unit_price: 10 },
     });
     const listB = await requestJson(baseUrl, "/api/v1/service-quotes", {
       headers: authHeaders(seed.tenantB, seed.managerB, "manager"),
@@ -221,11 +222,11 @@ test("[RBAC] viewer LÊ a lista (service_quotes:read) → 200", async () => {
 });
 
 test("[RBAC] operator CRIA orçamento (service_quotes:create) → 201", async () => {
-  await withQuoteApi(async ({ baseUrl, seed }) => {
+  await withQuoteApi(async ({ baseUrl, seed, seedServiceCatalog }) => {
     const created = await requestJson(baseUrl, "/api/v1/service-quotes", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.operatorA, "operator"),
-      body: { ...completeQuoteFields(), service_catalog_id: randomUUID(), price_source: "manual", unit_price: 20 },
+      body: { ...completeQuoteFields(), service_catalog_id: await seedServiceCatalog(seed.tenantA.id, true), price_source: "manual", unit_price: 20 },
     });
     assert.equal(created.status, 201);
     assert.equal(created.body.data.frozenUnitPrice, 20);
@@ -233,11 +234,11 @@ test("[RBAC] operator CRIA orçamento (service_quotes:create) → 201", async ()
 });
 
 test("[isolamento] POST forjando tenant_id no corpo é ignorado; registro pertence ao claim", async () => {
-  await withQuoteApi(async ({ baseUrl, seed }) => {
+  await withQuoteApi(async ({ baseUrl, seed, seedServiceCatalog }) => {
     const created = await requestJson(baseUrl, "/api/v1/service-quotes", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { ...completeQuoteFields(), service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10, tenant_id: seed.tenantB.id, tenantId: seed.tenantB.id },
+      body: { ...completeQuoteFields(), service_catalog_id: await seedServiceCatalog(seed.tenantA.id, true), price_source: "manual", unit_price: 10, tenant_id: seed.tenantB.id, tenantId: seed.tenantB.id },
     });
     const fromForged = await requestJson(baseUrl, `/api/v1/service-quotes/${created.body.data.id}`, {
       headers: authHeaders(seed.tenantB, seed.managerB, "manager"),
@@ -310,11 +311,11 @@ test("POST /:id/approve (manager) cria OS: 200 com workOrderId+createdWorkOrderI
 });
 
 test("[RBAC] POST /:id/approve sem service_quotes:approve (viewer) → 403; sem headers → 403", async () => {
-  await withQuoteApi(async ({ baseUrl, seed }) => {
+  await withQuoteApi(async ({ baseUrl, seed, seedServiceCatalog }) => {
     const created = await requestJson(baseUrl, "/api/v1/service-quotes", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { ...completeQuoteFields(), service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10 },
+      body: { ...completeQuoteFields(), service_catalog_id: await seedServiceCatalog(seed.tenantA.id, true), price_source: "manual", unit_price: 10 },
     });
     const asViewer = await requestJson(baseUrl, `/api/v1/service-quotes/${created.body.data.id}/approve`, {
       method: "POST",
@@ -331,11 +332,11 @@ test("[RBAC] POST /:id/approve sem service_quotes:approve (viewer) → 403; sem 
 });
 
 test("POST /:id/share (manager) devolve shareToken+sharePath; token NÃO aparece no GET /:id", async () => {
-  await withQuoteApi(async ({ baseUrl, seed }) => {
+  await withQuoteApi(async ({ baseUrl, seed, seedServiceCatalog }) => {
     const created = await requestJson(baseUrl, "/api/v1/service-quotes", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { ...completeQuoteFields(), service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10 },
+      body: { ...completeQuoteFields(), service_catalog_id: await seedServiceCatalog(seed.tenantA.id, true), price_source: "manual", unit_price: 10 },
     });
     const shared = await requestJson(baseUrl, `/api/v1/service-quotes/${created.body.data.id}/share`, {
       method: "POST",
@@ -364,11 +365,11 @@ test("POST /:id/share (manager) devolve shareToken+sharePath; token NÃO aparece
 });
 
 test("[RBAC] POST /:id/share sem service_quotes:update (viewer) → 403", async () => {
-  await withQuoteApi(async ({ baseUrl, seed }) => {
+  await withQuoteApi(async ({ baseUrl, seed, seedServiceCatalog }) => {
     const created = await requestJson(baseUrl, "/api/v1/service-quotes", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { ...completeQuoteFields(), service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10 },
+      body: { ...completeQuoteFields(), service_catalog_id: await seedServiceCatalog(seed.tenantA.id, true), price_source: "manual", unit_price: 10 },
     });
     const asViewer = await requestJson(baseUrl, `/api/v1/service-quotes/${created.body.data.id}/share`, {
       method: "POST",
@@ -378,6 +379,106 @@ test("[RBAC] POST /:id/share sem service_quotes:update (viewer) → 403", async 
     assert.equal(asViewer.status, 403);
   });
 });
+
+for (const [label, declared] of [["cadastro", true], ["resposta", false]] as const) {
+  test(`[T-F25-NAO-${label}] POST e PATCH sem dados de veículo gravam e aprovação cria OS com Não`, async () => {
+    await withQuoteApi(async ({ baseUrl, seed, seedServiceCatalog }) => {
+      const serviceCatalogId = declared ? await seedServiceCatalog(seed.tenantA.id, false) : await seedLegacyQuoteService(seed.tenantA.id);
+      const answer = declared ? {} : { is_vehicle: false };
+      const headers = authHeaders(seed.tenantA, seed.managerA, "manager");
+      const created = await requestJson(baseUrl, "/api/v1/service-quotes", { method: "POST", headers, body: {
+        ...completeQuoteFields(), vehicle_plate: "", vehicle_model: "", vehicle_color: "",
+        service_catalog_id: serviceCatalogId, price_source: "manual", unit_price: 15, ...answer,
+      } });
+      assert.equal(created.status, 201, JSON.stringify(created.body));
+      assert.deepEqual(created.body.data.missingFields, []);
+      const path = `/api/v1/service-quotes/${created.body.data.id}`;
+      const updated = await requestJson(baseUrl, path, { method: "PATCH", headers, body: {
+        expected_version: created.body.data.version, notes: "Serviço confirmado", ...answer,
+      } });
+      assert.equal(updated.status, 200, JSON.stringify(updated.body));
+      assert.equal(updated.body.data.notes, "Serviço confirmado");
+      assert.deepEqual(updated.body.data.missingFields, []);
+      if (declared) {
+        const detail = await requestJson(baseUrl, path, { headers });
+        assert.deepEqual(detail.body.data.missingFields, []);
+        const list = await requestJson(baseUrl, "/api/v1/service-quotes", { headers });
+        assert.deepEqual(list.body.items[0].missingFields, []);
+      }
+      const approved = await requestJson(baseUrl, `${path}/approve`, { method: "POST", headers, body: {
+        expected_version: updated.body.data.version, ...answer,
+      } });
+      assert.equal(approved.status, 200, JSON.stringify(approved.body));
+      const { createMemoryWorkOrderService } = await import("../src/modules/work-orders/index.js");
+      const order = await createMemoryWorkOrderService().get({
+        tenantId: seed.tenantA.id, userId: seed.managerA.id, roles: ["manager"], permissions: [],
+      }, approved.body.data.workOrderId);
+      assert.equal(order.serviceDetails?.is_vehicle, false);
+      assert.equal(order.serviceDetails?.plate, undefined);
+    });
+  });
+}
+
+for (const [name, declaration, answer, reason, missing] of [
+  ["T-F25-SIM-CADASTRO", true, {}, "quote_incomplete", ["vehicle_plate"]],
+  ["T-F25-SIM-RESPOSTA", undefined, { is_vehicle: true }, "quote_incomplete", ["vehicle_plate"]],
+  ["T-F25-SEM-RESPOSTA", undefined, {}, "quote_incomplete", ["is_vehicle"]],
+  ["T-F25-CONFLITO-TRUE", true, { is_vehicle: false }, "is_vehicle_conflict", undefined],
+  ["T-F25-CONFLITO-FALSE", false, { is_vehicle: true }, "is_vehicle_conflict", undefined],
+] as const) {
+  test(`[${name}] POST e PATCH recusam com 422 e mantêm o orçamento intacto`, async () => {
+    await withQuoteApi(async ({ baseUrl, seed, seedServiceCatalog }) => {
+      const serviceCatalogId = declaration === undefined
+        ? await seedLegacyQuoteService(seed.tenantA.id)
+        : await seedServiceCatalog(seed.tenantA.id, declaration);
+      const headers = authHeaders(seed.tenantA, seed.managerA, "manager");
+      const collection = "/api/v1/service-quotes";
+      const full = { ...completeQuoteFields(), service_catalog_id: serviceCatalogId, price_source: "manual", unit_price: 15 };
+      const invalid = { ...answer, vehicle_plate: "" };
+      const refused = await requestJson(baseUrl, collection, { method: "POST", headers, body: { ...full, ...invalid } });
+      assert.equal(refused.status, 422, JSON.stringify(refused.body));
+      assert.equal(refused.body.error.reason, reason);
+      assert.deepEqual(refused.body.error.details?.missing, missing);
+      const list = await requestJson(baseUrl, collection, { headers });
+      assert.equal(list.body.pagination.total, 0);
+      const created = await requestJson(baseUrl, collection, { method: "POST", headers, body: {
+        ...full, ...(declaration === undefined ? { is_vehicle: true } : {}),
+      } });
+      assert.equal(created.status, 201, JSON.stringify(created.body));
+      const path = `${collection}/${created.body.data.id}`;
+      const update = await requestJson(baseUrl, path, { method: "PATCH", headers, body: {
+        expected_version: created.body.data.version, ...invalid,
+      } });
+      assert.equal(update.status, 422, JSON.stringify(update.body));
+      assert.equal(update.body.error.reason, reason);
+      assert.deepEqual(update.body.error.details?.missing, missing);
+      assert.deepEqual((await requestJson(baseUrl, path, { headers })).body.data, created.body.data);
+    });
+  });
+}
+
+test("[T-F25-OUTRA-ORG] POST com serviço de outra organização e PATCH de orçamento dela retornam 404", async () => {
+  await withQuoteApi(async ({ baseUrl, seed, seedServiceCatalog }) => {
+    const serviceCatalogId = await seedServiceCatalog(seed.tenantA.id, false);
+    const owner = authHeaders(seed.tenantA, seed.managerA, "manager");
+    const outsider = authHeaders(seed.tenantB, seed.managerB, "manager");
+    const collection = "/api/v1/service-quotes";
+    const body = { ...completeQuoteFields(), service_catalog_id: serviceCatalogId, price_source: "manual", unit_price: 15 };
+    const created = await requestJson(baseUrl, collection, { method: "POST", headers: owner, body });
+    assert.equal(created.status, 201);
+    assert.equal((await requestJson(baseUrl, collection, { method: "POST", headers: outsider, body })).status, 404);
+    const path = `${collection}/${created.body.data.id}`;
+    assert.equal((await requestJson(baseUrl, path, { method: "PATCH", headers: outsider, body: { notes: "Entrada de teste" } })).status, 404);
+    assert.deepEqual((await requestJson(baseUrl, path, { headers: owner })).body.data, created.body.data);
+  });
+});
+
+async function seedLegacyQuoteService(tenantId: string): Promise<string> {
+  const service = await getMemoryServiceCatalogRepositoryForTests().create({
+    tenantId, name: `Serviço legado ${randomUUID()}`, requiresDestination: false, status: "active",
+  });
+  return service.id;
+}
 
 // ---------- harness ----------
 
@@ -527,10 +628,10 @@ async function closeServer(server: Server): Promise<void> {
 }
 
 test("[CA-01 · CA-09] a API devolve os campos faltantes e distingue a repetição válida", async () => {
-  await withQuoteApi(async ({ baseUrl, seed }) => {
+  await withQuoteApi(async ({ baseUrl, seed, seedServiceCatalog }) => {
     const headers = authHeaders(seed.tenantA, seed.managerA, "manager");
     const payload = {
-      ...completeQuoteFields(), service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10,
+      ...completeQuoteFields(), service_catalog_id: await seedServiceCatalog(seed.tenantA.id, true), price_source: "manual", unit_price: 10,
       client_action_id: randomUUID(),
     };
     const send = (body: Record<string, unknown>) => requestJson(baseUrl, "/api/v1/service-quotes", { method: "POST", headers, body });
@@ -549,11 +650,11 @@ test("[CA-01 · CA-09] a API devolve os campos faltantes e distingue a repetiç�
 });
 
 test("[CA-08] a API de recusa exige motivo e conserva a primeira decisão", async () => {
-  await withQuoteApi(async ({ baseUrl, seed }) => {
+  await withQuoteApi(async ({ baseUrl, seed, seedServiceCatalog }) => {
     const headers = authHeaders(seed.tenantA, seed.managerA, "manager");
     const first = await requestJson(baseUrl, "/api/v1/service-quotes", {
       method: "POST", headers,
-      body: { ...completeQuoteFields(), service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10 },
+      body: { ...completeQuoteFields(), service_catalog_id: await seedServiceCatalog(seed.tenantA.id, true), price_source: "manual", unit_price: 10 },
     });
     assert.equal(first.status, 201);
     const path = "/api/v1/service-quotes/" + first.body.data.id + "/reject";

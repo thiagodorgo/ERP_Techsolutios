@@ -1,4 +1,4 @@
-import { completeQuoteFields } from "./helpers/service-quote-complete.js";
+import { completeQuoteFields, seedQuoteServiceCatalog } from "./helpers/service-quote-complete.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -85,7 +85,7 @@ async function createQuote(
 ): Promise<string> {
   const quote = await quotes.create(ctx, {
     ...completeQuoteFields(),
-    service_catalog_id: randomUUID(),
+    service_catalog_id: await seedQuoteServiceCatalog(ctx),
     price_source: "manual",
     unit_price: 1,
     ...overrides,

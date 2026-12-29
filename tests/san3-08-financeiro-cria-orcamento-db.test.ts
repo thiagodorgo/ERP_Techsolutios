@@ -160,10 +160,10 @@ if (!connectionString) {
 
       // ---- cadastro semeado pela conexão administrativa: dois serviços que exigem destino, tarifa publicada para um ----
       const reboqueManual = await client.serviceCatalog.create({
-        data: { tenant_id: tenant.id, name: `SAN3-08 Reboque manual ${suffix}`, requires_destination: true, service_type: "reboque" },
+        data: { tenant_id: tenant.id, name: `SAN3-08 Reboque manual ${suffix}`, requires_destination: true, service_type: "reboque", is_vehicle_service: true },
       });
       const reboqueTarifa = await client.serviceCatalog.create({
-        data: { tenant_id: tenant.id, name: `SAN3-08 Reboque tarifa ${suffix}`, requires_destination: true, service_type: "reboque" },
+        data: { tenant_id: tenant.id, name: `SAN3-08 Reboque tarifa ${suffix}`, requires_destination: true, service_type: "reboque", is_vehicle_service: true },
       });
       const tabela = await client.priceTable.create({
         data: { tenant_id: tenant.id, name: `SAN3-08 Tabela ${suffix}`, currency: "BRL", version: 1, status: "published" },

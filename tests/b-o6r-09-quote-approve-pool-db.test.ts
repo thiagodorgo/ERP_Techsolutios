@@ -85,7 +85,7 @@ if (!connectionString) {
         const user = await admin.user.create({ data: { tenant_id: tenant.id, name: `Gestor ${i}`, email: `b-o6r-09-poolq-${i}-${sufixo}@example.com` } });
         const { yardId } = await garantirPatioDaOs(admin, tenant.id, { userId: user.id });
         const [{ id: catalogId }] = (await admin.$queryRawUnsafe(
-          "INSERT INTO service_catalog (tenant_id, name, requires_destination) VALUES ($1::uuid, $2, false) RETURNING id::text",
+          "INSERT INTO service_catalog (tenant_id, name, requires_destination, is_vehicle_service) VALUES ($1::uuid, $2, false, true) RETURNING id::text",
           tenant.id,
           `Serviço ${i}`,
         )) as Array<{ id: string }>;

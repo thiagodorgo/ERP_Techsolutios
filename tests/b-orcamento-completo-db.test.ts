@@ -68,7 +68,7 @@ if (databaseUrl) {
     await h.admin.yard.update({ where: { id: inactiveYard }, data: { active: false } });
     await h.admin.yard.update({ where: { id: yardA }, data: { name: "Pátio A" } });
     await h.admin.yard.update({ where: { id: yardB }, data: { name: "Pátio B" } });
-    ({ id: serviceId } = await h.admin.serviceCatalog.create({ data: { tenant_id: organization, name: "Serviço de teste" } }));
+    ({ id: serviceId } = await h.admin.serviceCatalog.create({ data: { tenant_id: organization, name: "Serviço de teste", is_vehicle_service: true } }));
     onlyA = await novaPessoa(h, organization, "manager", { patios: [yardA] });
     onlyB = await novaPessoa(h, organization, "manager", { patios: [yardB] });
     both = await novaPessoa(h, organization, "manager", { patios: [yardA, yardB] });
@@ -122,6 +122,29 @@ if (databaseUrl) {
   const approve = (actor: Pessoa, path: string, version = 1) => call(actor, "POST", path + "/approve", { expected_version: version });
   const snapshot = (id: string) => h.admin.serviceQuote.findUniqueOrThrow({ where: { id } });
   const responseReason = (res: { status: number; body: any }) => [res.status, res.body.error?.reason];
+
+  test("[T-F25-DB] orçamento não veicular persiste sem placa, modelo e cor e aprova com a mesma declaração", async () => {
+    const service = await h.admin.serviceCatalog.create({ data: {
+      tenant_id: organization, name: "Serviço não veicular F25", is_vehicle_service: false,
+    } });
+    const body = { ...createBody(), service_catalog_id: service.id, vehicle_plate: "", vehicle_model: "", vehicle_color: "" };
+    const quote = await createQuote(wide, body);
+    const path = `${quotePath}/${quote.id}`;
+    assert.deepEqual(quote.missingFields, []);
+    const initial = await snapshot(quote.id);
+    assert.deepEqual([initial.vehicle_plate, initial.vehicle_model, initial.vehicle_color], [null, null, null]);
+    const conflict = await call(wide, "PATCH", path, { is_vehicle: true, notes: "Não deve gravar" });
+    assert.deepEqual(responseReason(conflict), [422, "is_vehicle_conflict"]);
+    assert.deepEqual(await snapshot(quote.id), initial);
+    const updated = await call(wide, "PATCH", path, { notes: "Serviço confirmado" });
+    assert.equal(updated.status, 200, JSON.stringify(updated.body));
+    assert.equal((await snapshot(quote.id)).notes, "Serviço confirmado");
+    const approved = await approve(wide, path, updated.body.data.version);
+    assert.equal(approved.status, 200, JSON.stringify(approved.body));
+    assert.ok(approved.body.data.workOrderId);
+    const order = await h.admin.workOrder.findUniqueOrThrow({ where: { id: approved.body.data.workOrderId } });
+    assert.equal((order.service_details as { is_vehicle?: boolean } | null)?.is_vehicle, false);
+  });
 
   test("[CA-03] pátio indisponível não permite criar nem completar, inclusive após revogação durante a gravação", async () => {
     const quote = await insertQuote({ yard_id: yardA });
