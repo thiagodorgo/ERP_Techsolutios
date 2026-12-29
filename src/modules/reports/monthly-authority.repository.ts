@@ -165,7 +165,10 @@ export class PrismaMonthlyAuthorityRepository {
     tx: Prisma.TransactionClient,
     request: Awaited<ReturnType<PrismaMonthlyAuthorityRepository["prepareRead"]>>,
     page?: Page,
-  ) {
+  ): Promise<ReturnType<typeof projectMonthlyAuthorityCustody> & {
+    readonly history: MonthlyAuthorityHistoricalRecord[];
+    readonly custodyCoveragePartial?: boolean;
+  }> {
     const { access, tenantId, filters, window, unitIds, timeZone } = request;
     const empty = () => ({ ...projectMonthlyAuthorityCustody([], filters, page), history: [] as MonthlyAuthorityHistoricalRecord[] });
     if (window === null || unitIds?.length === 0) return empty();
@@ -227,6 +230,7 @@ export class PrismaMonthlyAuthorityRepository {
       },
     });
 
+    const coverageOnly = new Set<string>();
     const visible = processes.flatMap((process) => {
       const transfers = process.yard_transfers.flatMap(receivedTransfer);
       const yardId = process.yard_id ?? transfers.at(-1)?.toYardId;
@@ -244,16 +248,26 @@ export class PrismaMonthlyAuthorityRepository {
         ...(voidedAt === null ? {} : { voidedAt }),
         ...(legacyRecyclingAt === undefined ? {} : { legacyRecyclingAt }),
       }, window, { allowedYardIds });
-      if (position.entry === null && position.exit === null && position.inYardId === null) return [];
+      if (position.entry === null && position.exit === null && position.inYardId === null) {
+        if (position.coverage.includes("legacy_recycling_exit_unverified")) coverageOnly.add(process.id);
+        return [];
+      }
       return [{ processId: process.id, position }];
     });
     const history = await readMonthlyAuthorityHistory(
       tx, { tenantId, window, timeZone, allowedYardIds, unitIds, filters }, visible.map(({ processId }) => processId),
     );
     const custody = projectMonthlyAuthorityCustody(composeMonthlyAuthorityCustody(visible, history), filters, page);
+    const filteredHistory = history.filter((row) => matchesPreviousAgreement(row, filters.transferredFromPreviousAgreement));
+    // Um aviso sozinho não autoriza a leitura de uma ficha nem cria um movimento.
+    const custodyCoveragePartial = coverageOnly.size > 0 && (
+      filters.transferredFromPreviousAgreement === undefined
+      || filteredHistory.some(({ promotedProcessId }) => promotedProcessId !== null && coverageOnly.has(promotedProcessId))
+    );
     return {
       ...custody,
-      history: history.filter((row) => matchesPreviousAgreement(row, filters.transferredFromPreviousAgreement)),
+      history: filteredHistory,
+      ...(custodyCoveragePartial ? { custodyCoveragePartial } : {}),
     };
   }
 }
