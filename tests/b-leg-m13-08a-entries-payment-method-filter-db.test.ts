@@ -34,12 +34,18 @@ if (!connectionString) {
       }
       const a = await seed(h, "flt-a");
       const b = await seed(h, "flt-b");
-      // A: 2 pix, 1 cash, 1 boleto. B: 1 pix (não pode vazar para A).
+      // A: 2 pix, 1 cash, 1 boleto e 2 meios legados. B: 1 pix.
       await h.entryService.create(a.actor, { account_id: a.account, direction: "in", amount: 10, payment_method: "pix", occurred_at: OCCURRED });
       await h.entryService.create(a.actor, { account_id: a.account, direction: "in", amount: 20, payment_method: "pix", occurred_at: OCCURRED });
       await h.entryService.create(a.actor, { account_id: a.account, direction: "in", amount: 30, payment_method: "cash", occurred_at: OCCURRED });
       await h.entryService.create(a.actor, { account_id: a.account, direction: "out", amount: 40, payment_method: "boleto", occurred_at: OCCURRED });
       await h.entryService.create(b.actor, { account_id: b.account, direction: "in", amount: 99, payment_method: "pix", occurred_at: OCCURRED });
+      await h.withTenantRls(h.client, a.tenantId, (tx) => tx.financialEntry.createMany({
+        data: ["legacy_voucher", "legacy_deposit"].map((payment_method) => ({
+          tenant_id: a.tenantId, account_id: a.account, direction: "in", amount: 12,
+          payment_method, occurred_at: new Date(OCCURRED), competencia: "2026-10",
+        })),
+      }));
 
       const { RlsPrismaFinancialEntryRepository } = await import("../src/modules/financial-entries/financial-entry-prisma.repository.js");
       const { createEphemeralRole } = await import("./helpers/auth-identity-fixture.js");
@@ -55,7 +61,18 @@ if (!connectionString) {
       assert.ok(pixOnly.items.every((item) => item.paymentMethod === "pix"), "todas as linhas são de pix");
 
       const all = await underRole.list(a.actor, { limit: "100" });
-      assert.equal(all.total, 4, "sem filtro, A vê os seus 4 lançamentos");
+      assert.equal(all.total, 6, "sem filtro, A vê os seus 6 lançamentos");
+
+      const firstOther = await underRole.list(a.actor, { payment_method: "other", limit: "1" });
+      const secondOther = await underRole.list(a.actor, { payment_method: "other", limit: "1", offset: "1" });
+      assert.equal(firstOther.total, 2);
+      assert.equal(secondOther.total, 2);
+      assert.equal(firstOther.items.length, 1);
+      assert.equal(secondOther.items.length, 1);
+      assert.deepEqual(
+        [...firstOther.items, ...secondOther.items].map(({ paymentMethod }) => paymentMethod).sort(),
+        ["legacy_deposit", "legacy_voucher"],
+      );
 
       const cashOnly = await underRole.list(a.actor, { payment_method: "cash", limit: "100" });
       assert.equal(cashOnly.total, 1, "o filtro por cash isola o único lançamento de cash");
