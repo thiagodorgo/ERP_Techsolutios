@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { grantStatements, provisionMigrationGrants } from "./helpers/migration-grant-statements.js";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import type { PrismaClient } from "@prisma/client";
@@ -156,6 +157,9 @@ test("T-0606-EXPORT-ADB · migração concede só aos administradores e a vigên
 }, async () => {
   const client = createPrismaClient(databaseUrl!);
   try {
+    // O banco compartilhado pode receber os papéis depois do deploy, sem as concessões da migração.
+    await provisionMigrationGrants(client, ["super_admin", "tenant_admin"],
+      grantStatements("20270110140100_grant_auction_pickup_report_export"));
     const permission = await client.permission.findUniqueOrThrow({
       where: { key: AUCTION_PICKUP_EXPORT_PERMISSION },
       include: { role_permissions: { include: { role: true } } },
@@ -164,7 +168,6 @@ test("T-0606-EXPORT-ADB · migração concede só aos administradores e a vigên
       where: { tenant_id: null, key: { in: ["platform_admin", "super_admin", "tenant_admin"] } },
       select: { id: true },
     });
-    // O job backend usa banco só migrado. O backend-postgres provisiona também os papéis de sistema.
     assert.deepEqual(permission.role_permissions.map(({ role_id }) => role_id).sort(), administrators.map(({ id }) => id).sort());
     const { actor } = await seedPickups(client);
     const report = new AuctionPickupReportService(new PrismaAuctionPickupReportRepository(client), new RlsUserAccessScopeRepository(client));
@@ -234,8 +237,13 @@ async function seedPickups(client: PrismaClient) {
     const user = await tx.user.create({
       data: { tenant_id: tenantId, name: "Consulta", email: `${randomUUID()}@example.invalid`, status: "active" },
     });
+    // Papel sem concessões próprias: a vigência medida é a da permissão individual.
+    const reader = await tx.role.create({ data: {
+      tenant_id: tenantId, key: "auditor", name: "Consulta", scope: "tenant",
+    } });
+    await tx.userRoleAssignment.create({ data: { tenant_id: tenantId, user_id: user.id, role_id: reader.id } });
     const actor: AuthenticatedActor = {
-      tenantId, userId: user.id, roles: [],
+      tenantId, userId: user.id, roles: ["auditor"],
       permissions: ["impound:read", "screen:patios.auctions", "parties:read_personal", "reports:money:read"],
       explicitPermissions: true,
     };

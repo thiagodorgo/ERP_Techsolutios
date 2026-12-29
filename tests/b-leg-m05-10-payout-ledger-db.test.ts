@@ -1,10 +1,11 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after, before } from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
-import { withTenantRls } from "../src/database/rls.js";
+import { seedLedgerCharge } from "./helpers/payout-ledger-seed.js";
 import { RlsPrismaPayoutLedgerReader } from "../src/modules/payouts/payout-ledger.prisma.js";
 import type { PayoutLedgerFilter } from "../src/modules/payouts/payout-ledger.types.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
@@ -37,7 +38,7 @@ async function seedOrganization() {
   const organization = await admin.payoutRecipient.create({ data: {
     tenant_id: tenantId, yard_id: null, kind: "ORGANIZATION", display_name: "Organização", effective_from: start, created_by: actorId, updated_by: actorId,
   } });
-  const yard = async (name: string) => (await admin.yard.create({ data: { tenant_id: tenantId, name, address: "Rua 1", timezone: "America/Sao_Paulo" } })).id;
+  const yard = async (name: string) => (await admin.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(admin, tenantId), name, address: "Rua 1", timezone: "America/Sao_Paulo" } })).id;
   return { tenantId, actorId, jurisdictionId, organizationId: organization.id, yard };
 }
 type Organization = Awaited<ReturnType<typeof seedOrganization>>;
@@ -69,41 +70,7 @@ async function seedRule(org: Organization, yardId: string) {
 
 /** Cobrança de R$ 100,00 (nota 5%, município 2%) gravada antes do pagamento, como o produto grava. */
 async function seedCharge(org: Organization, yardId: string, plate: string, ruled?: Awaited<ReturnType<typeof seedRule>>) {
-  const process = await admin.impoundProcess.create({ data: {
-    tenant_id: org.tenantId, profile_id: org.jurisdictionId, yard_id: yardId, origin_authority: "Autoridade", vehicle_plate: plate, status: "ACTIVE_CUSTODY",
-    entered_at: start, regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 5, regime_notice_edict_day: 10, regime_auction_eligible_day: 60,
-    regime_auction_edict_business_days: 15, regime_daily_model: "ROLLING_24H", regime_daily_cap: "SIX_MONTHS", regime_release_requirements: [],
-  } });
-  const intent = await admin.impoundPaymentIntent.create({ data: {
-    tenant_id: org.tenantId, process_id: process.id, amount: "100.00", methods: ["pix"], status: "pending", created_at: businessAt, payer_name: "Pagador sintético",
-    payer_document: "00000000000", provider: "asaas", payment_connection_id: randomUUID(), expires_at: new Date("2030-01-01T00:00:00Z"), settled_charge_ids: [],
-  } });
-  const chargeId = randomUUID();
-  const key = { tenant_id: org.tenantId, charge_id: chargeId, intent_id: intent.id, process_id: process.id };
-  await withTenantRls(role.client, org.tenantId, async (tx) => {
-    await tx.payoutCharge.create({ data: {
-      id: chargeId, tenant_id: org.tenantId, intent_id: intent.id, process_id: process.id, yard_id: yardId, service_due_amount: 100, platform_margin_amount: 0,
-      gross_amount: 100, gateway_fee_amount: 0, tax_invoice_amount: 5, tax_municipal_amount: 2, distributable_base_amount: 93, yard_active: true,
-      rule_business_at: businessAt, ...(ruled ? { rule_id: ruled.rule.id, profile_id: ruled.profile.id } : {}),
-    } });
-    const residual = { ...key, kind: "RESIDUAL", recipient_id: org.organizationId, amount: 7 };
-    if (!ruled) {
-      await tx.payoutAllocation.create({ data: residual });
-      await tx.payoutHold.create({ data: { ...key, due_recipient_id: null, reason: "NO_RULE", amount: 93, remaining_amount: 93 } });
-      return;
-    }
-    const { rule, profile, partners } = ruled;
-    await tx.payoutAllocation.createMany({ data: [
-      { ...key, kind: "RULE", recipient_id: partners[0]!, amount: 46.5, rate: 50, rule_id: rule.id, rule_version: 1, profile_id: profile.id, profile_version: 1, payment_account_ref: "fixture-0" },
-      residual,
-    ] });
-    await tx.payoutHold.createMany({ data: [[partners[1]!, 27.9], [partners[2]!, 18.6]].map(([due, amount]) => (
-      { ...key, due_recipient_id: due as string, reason: "PENDING_ACCOUNT", amount: amount as number, remaining_amount: amount as number }
-    )) });
-  });
-  return { chargeId, settle: (at: string) => admin.impoundPaymentIntent.update({
-    where: { id: intent.id }, data: { status: "settled", paid_amount: "100.00", applied_amount: "100.00", settled_at: new Date(at) },
-  }) };
+  return seedLedgerCharge(admin, role.client, org, yardId, plate, start, businessAt, ruled);
 }
 
 test("B-LEG-M05-10 (F1): o livro só conta o que foi pago, com organização e pátio recortados no banco", async () => {

@@ -1,3 +1,4 @@
+import { seedLedgerCharge } from "./helpers/payout-ledger-seed.js";
 // B-SEG-FINANCEIRO-PATIO, parte A — cheque e título só do pátio de quem pede, no PostgreSQL, pela rota HTTP, sob papel
 // NOSUPERUSER NOBYPASSRLS. Pátios 1 e 2 na mesma filial, e uma segunda organização. Toda recusa por pátio tem de ser
 // IGUAL à do id inexistente (código, razão e mensagem) e não pode mudar nada no banco.
@@ -35,7 +36,7 @@ const FULL = [
   "cheques:read", "cheques:create", "cheques:update", "cheques:unlink_title",
   "suppliers:read", "suppliers:create", "customers:read", "customers:create",
   // B-SEG-FINANCEIRO-PATIO (F3/F4) — chaves das rotas novas montadas nesta suíte.
-  "reports:read", "reports:money:read", "reports:export",
+  "reports:read", "reports:money:read", "reports:export", "payouts:read", "screen:finance.payouts",
   "cost_centers:read", "financial_categories:read",
   "financial_accounts:read", "financial_accounts:create", "financial_accounts:update",
   "financial_period:read", "financial_period:close", "financial_period:reopen",
@@ -103,6 +104,7 @@ if (!connectionString) {
     app.use("/api/v1", entries.createFinancialSettlementBatchRouter());
     app.use("/api/v1", summary.createFinancialSummaryRouter());
     app.use("/api/v1", reports.createReportRouter());
+    app.use("/api/v1", (await import("../src/modules/payouts/payout.routes.js")).createPayoutRouter());
     app.use("/api/v1", classifications.createFinancialClassificationRouter());
     app.use("/api/v1", accounts.createFinancialAccountRouter());
     app.use("/api/v1", periods.createFinancialPeriodCloseRouter());
@@ -1064,7 +1066,29 @@ if (!connectionString) {
     const title = await w.title(w.y2);
     return ok(await call(w.org, "POST", batchesRoute, batchInput(w.y2, title, w.a2)), 201).id;
   };
+  let payoutPlate = 1000;
+  async function otherPayout(w: World) {
+    const tenant_id = w.tenantId;
+    const start = new Date("2025-01-01T00:00:00Z");
+    const profile = await admin.jurisdictionProfile.create({ data: { tenant_id, name: randomUUID(), scope: "PUBLIC_AGREEMENT" } });
+    const setting = await admin.tenantPayoutSetting.findFirst({ where: { tenant_id } });
+    if (!setting) await admin.tenantPayoutSetting.create({ data: {
+      tenant_id, invoice_tax_rate: "5", municipal_tax_rate: "2", valid_from: start,
+    } });
+    const actorId = w.org.userId;
+    const organization = await admin.payoutRecipient.findFirst({ where: { tenant_id, kind: "ORGANIZATION" } }) ?? await admin.payoutRecipient.create({ data: {
+      tenant_id, yard_id: null, kind: "ORGANIZATION", display_name: randomUUID(), effective_from: start, created_by: actorId, updated_by: actorId,
+    } });
+    const charge = await seedLedgerCharge(admin, role.client, {
+      tenantId: tenant_id, jurisdictionId: profile.id, organizationId: organization.id,
+    }, w.y2, "REP" + String(++payoutPlate), start, new Date("2026-06-01T00:00:00Z"));
+    await charge.settle("2026-07-10T15:00:00Z");
+    return charge.chargeId;
+  }
   const SONDAS: Record<string, Probe> = {
+    "GET /api/v1/payouts": listProbe("/payouts", otherPayout),
+    "GET /api/v1/payouts/summary": listProbe("/payouts/summary", otherPayout),
+    "GET /api/v1/payouts/:payoutId": byId("GET", (id) => `/payouts/${id}`, otherPayout),
     "GET /api/v1/financial-title-settlement-batches": async (w) => {
       const missing = await call(w.only1, "GET", batchesRoute);
       const batchId = await seedBatch(w);

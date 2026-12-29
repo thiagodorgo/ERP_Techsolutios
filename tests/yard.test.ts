@@ -11,7 +11,7 @@ import {
   resetYardRuntimeForTests,
 } from "../src/modules/yard/yard.service.js";
 import { YardError, type YardActorContext } from "../src/modules/yard/yard.types.js";
-import { exigenciasDoPatio, seedMemoryFilial } from "./helpers/yard-branch-seed.js";
+import { exigenciasDoPatio, seedMemoryFilial } from "./helpers/yard-branch-memory-seed.js";
 
 function actor(tenantId = randomUUID()): YardActorContext {
   return {

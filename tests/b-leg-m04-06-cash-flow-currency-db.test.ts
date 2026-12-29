@@ -42,6 +42,7 @@ test("T-17-db recusa mistura de moeda sem gravar nem somar", async (t) => {
         await client.financialEntry.deleteMany({ where: tenantFilter });
         await client.financialTitle.deleteMany({ where: tenantFilter });
         await client.yard.deleteMany({ where: tenantFilter });
+        await client.branch.deleteMany({ where: tenantFilter });
         await client.financialAccount.deleteMany({ where: tenantFilter });
         await client.tenant.deleteMany({ where: { id: tenantId } });
       });

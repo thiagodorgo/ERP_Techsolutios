@@ -211,6 +211,7 @@ async function cleanupFixture(db: PrismaClient, tenantId: string): Promise<void>
     await tx.officialAuctioneer.deleteMany({ where });
     await tx.impoundProcess.deleteMany({ where });
     await tx.yard.deleteMany({ where });
+    await tx.branch.deleteMany({ where });
     await tx.jurisdictionProfile.deleteMany({ where });
   });
   await cleanupIdentityFixture(db, [tenantId]);

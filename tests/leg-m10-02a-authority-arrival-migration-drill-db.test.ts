@@ -12,7 +12,7 @@ const previousActions = readFileSync(new URL("20270108085700_m03_07_owner_paymen
   .match(/ADD CONSTRAINT "portal_access_logs_action_chk" CHECK [^;]+;/)?.[0];
 const databaseUrl = process.env.DATABASE_URL;
 
-const PAIR = "CHECK ((authority_arrival_confirmed_at IS NULL) = (authority_arrival_confirmed_by IS NULL))";
+const PAIR = "CHECK (((authority_arrival_confirmed_at IS NULL) = (authority_arrival_confirmed_by IS NULL)))";
 const CONFIRMER = "FOREIGN KEY (tenant_id, authority_arrival_confirmed_by) REFERENCES authority_credentials(tenant_id, id) ON UPDATE CASCADE ON DELETE RESTRICT";
 const ACTIONS = `CHECK ((action = ANY (ARRAY[${PORTAL_ACTIONS.map((action) => `'${action}'::text`).join(", ")}])))`;
 const NAMES = ["authority_removal_requests_arrival_confirmation_pair_chk", "authority_removal_requests_arrival_confirmer_fk", "portal_access_logs_action_chk"];
