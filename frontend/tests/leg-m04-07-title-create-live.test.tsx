@@ -73,9 +73,9 @@ test("07c novo título envia grade literal e mostra prévia do servidor", async 
   await unmount();
 });
 
-test("07c conta à vista: sem resposta, o reenvio repete a mesma chave; a recusa do servidor explica o que corrigir", async () => {
+test("07c conta à vista: a conferência preserva o envio e mostra as recusas até a confirmação", async () => {
   const answers = [() => refuse(503, "unavailable"), () => refuse(400, "yard_id_required"), () => refuse(422, "account_not_linked_to_yard"), () => json(201, { data: {} })];
-  const { container, form, unmount } = await open(server((call: Call) => (call.method === "POST" && call.path === "/financial-titles" ? answers.shift()!() : null)));
+  const { form, unmount } = await open(server((call: Call) => (call.method === "POST" && call.path === "/financial-titles" ? answers.shift()!() : null)));
   await submit(elementsForm(form()));
   assert.match(plain(form()), /Escolha o fornecedor ou escreva quem recebe\./);
   assert.equal(writes().length, 0);
@@ -88,7 +88,8 @@ test("07c conta à vista: sem resposta, o reenvio repete a mesma chave; a recusa
   assert.match(plain(form()), /A conta escolhida não atende este pátio/);
   assert.equal(field(form(), "valor"), undefined, "a recusa do vínculo não libera a edição de um envio incerto");
   await submit(elementsForm(form()));
-  assert.equal(dialog(container), undefined);
+  assert.match(plain(form()), /Confirmado: a conta a pagar de Oficina Delta está gravada, uma vez só/);
+  assert.equal(value(form(), "valor"), "", "depois da confirmação a janela libera uma próxima conta sem reaproveitar o valor anterior");
   assert.equal(writes().length, 4);
   assert.equal(new Set(writes().map((call) => call.body.client_action_id)).size, 1);
   assert.deepEqual(writes().slice(1).map((call) => call.body), [writes()[0].body, writes()[0].body, writes()[0].body], "cada conferência preserva o corpo completo que foi digitado");
