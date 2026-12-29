@@ -418,6 +418,8 @@
   "GET /api/v1/reports/process-movements": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/reports/process-movements/export": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/reports/process-movements/exports/:exportJobId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
+  "GET /api/v1/reports/release-queue/export": {"escopo":"PATIO","prova":"src/modules/impound/impound.service.ts#releaseQueueExportView"},
+  "GET /api/v1/reports/release-queue/exports/:exportJobId": {"escopo":"PATIO","prova":"src/modules/impound/impound.service.ts#releaseQueueExportView"},
   "GET /api/v1/reports/removals": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/reports/removals/export": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/reports/removals/exports/:exportJobId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
