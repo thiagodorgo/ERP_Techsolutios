@@ -1,7 +1,6 @@
 {
   "lib/authority_web/authority_web_login_screen.dart": 5,
   "lib/features/auth/change_password_screen.dart": 9,
-  "lib/features/auth/login_screen.dart": 14,
   "lib/features/auth/personal_data_screen.dart": 6,
   "lib/features/auth/splash_screen.dart": 3,
   "lib/features/auth/ui/web_only_screen.dart": 1,
@@ -35,11 +34,8 @@
   "lib/features/work_orders/ui/work_order_operational_map_screen.dart": 1,
   "lib/shared/theme/erp_mobile_theme.dart": 1,
   "lib/shared/ui/erp_components.dart": 2,
-  "lib/shared/ui/home_screen.dart": 12,
   "lib/shared/ui/organization_avatar.dart": 1,
-  "lib/shared/ui/profile_screen.dart": 9,
   "lib/shared/ui/ps_componentes.dart": 7,
   "lib/shared/ui/ps_fotos.dart": 1,
-  "lib/shared/ui/sync_screen.dart": 9,
   "lib/shared/ui/theme_selector.dart": 5
 }
