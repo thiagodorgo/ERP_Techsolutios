@@ -85,7 +85,9 @@ test("T-MO-12-db console mantém snapshot entre páginas síncronas e do job", a
   const initialCount = queryCount;
   assert.ok(initialCount <= 20 + 12 * 2, "consultas no síncrono: " + initialCount);
 
-  const workbook = readXlsx(file.body).rows;
+  // A grade de 42 colunas neste teste excede o limite padrão do leitor do leilão.
+  const readLimits = { maxFileBytes: 8 * 1024 * 1024 };
+  const workbook = readXlsx(file.body, readLimits).rows;
   assert.equal(workbook[4 + 2000]?.cells.find(({ column }) => column === "C")?.text, "MODELO-ATUAL");
   assert.equal(workbook[4 + 2001]?.cells.find(({ column }) => column === "E")?.text, "2001");
   assert.equal(workbook[4 + 2004]?.cells.find(({ column }) => column === "E")?.text, "0,00");
@@ -97,7 +99,7 @@ test("T-MO-12-db console mantém snapshot entre páginas síncronas e do job", a
   assert.ok(grown);
   assert.equal(afterFirstPage, undefined);
   assert.equal(queryCount, initialCount, "mesmos braços e número de páginas mantêm o orçamento");
-  assert.equal(readXlsx(grown.body).rows[4 + 2001]?.cells.find(({ column }) => column === "C")?.text, "MODELO-SEGUNDO");
+  assert.equal(readXlsx(grown.body, readLimits).rows[4 + 2001]?.cells.find(({ column }) => column === "C")?.text, "MODELO-SEGUNDO");
 
   let run: (() => Promise<void>) | undefined;
   const queued = new MonthlyAuthorityService(source, async () => actor, undefined, { schedule(task) { run = task; } }, 2000);
@@ -109,7 +111,7 @@ test("T-MO-12-db console mantém snapshot entre páginas síncronas e do job", a
   assert.equal(afterFirstPage, undefined);
   const ready = (await queued.getExport({ kind: "console", actor }, job.jobId)).file;
   assert.ok(ready);
-  const jobRows = readXlsx(ready.body).rows;
+  const jobRows = readXlsx(ready.body, readLimits).rows;
   assert.equal(jobRows[4 + 2001]?.cells.find(({ column }) => column === "C")?.text, "MODELO-TERCEIRO");
   assert.equal(jobRows[4 + 2002]?.cells.find(({ column }) => column === "E")?.text, "2002");
 });
