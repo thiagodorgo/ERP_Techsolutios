@@ -10398,3 +10398,6 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .contas-antigas__erro { color: var(--tela-perigo); }
 .contas-antigas__vazio { text-align: center; color: var(--text-secondary); }
 @media (max-width: 900px) { .contas-antigas__permissoes { grid-template-columns: 1fr; } }
+
+/* GRV F3 — atalho da conferência de tarifas na tela de cobrança da plataforma. */
+.cobranca-atalhos { display: flex; justify-content: flex-end; }
