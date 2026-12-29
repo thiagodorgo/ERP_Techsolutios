@@ -184,9 +184,6 @@ function ScreenDetail({ row, canAdjust, onSubmit }: {
 
   return (
     <div className="acessos-tela__detalhe">
-      <p className="pat-ab-detail-note">
-        Padrão do perfil: {openClosedLabel(row.default).toLowerCase()} · {adjustmentLabel(row)} · Resultado: {openClosedLabel(row.result).toLowerCase()}
-      </p>
       {note ? <p className="pat-ab-detail-note">{note}</p> : null}
       {canAdjust && action ? (
         confirming ? (

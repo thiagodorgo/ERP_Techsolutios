@@ -7252,35 +7252,30 @@ button.opmap-os--atd {
 
 /* ── Overlay de estado vazio (empties honestos sobre o mapa no default Brasil) ── */
 .opmap-empty-overlay {
+  /* Área livre do mapa: desconta o painel da direita (348 + 2 × 12) e a legenda. Sem moldura: o cartão já é o estado. */
   position: absolute;
-  left: 50%;
-  top: 38%;
-  transform: translate(-50%, -50%);
+  top: 12px;
+  left: 12px;
+  right: 372px;
+  bottom: 38px;
   z-index: 600;
   display: flex;
-  flex-direction: column;
-  gap: 8px;
   align-items: center;
-  max-width: 440px;
-  padding: 16px;
-  border: 1px solid rgb(148 163 184 / 18%);
-  border-radius: 12px;
-  background: rgb(13 21 38 / 82%);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
-  color: #e2e8f0;
-  text-align: center;
+  justify-content: center;
+  pointer-events: none;
 }
 
-.opmap-empty-overlay p {
-  margin: 0;
-  color: #94a3b8;
-  font-size: 12px;
+.opmap-empty-overlay > * {
+  pointer-events: auto;
+  max-width: 440px;
+  max-height: 100%;
+  overflow: auto;
 }
 
 /* ── Responsividade: o stack encolhe; no mobile os painéis empilham abaixo do mapa ── */
 @media (max-width: 1100px) {
   .opmap-stack { width: 300px; }
+  .opmap-empty-overlay { right: 324px; }
   .opmap-chips { right: 330px; }
   .opmap-savenote { right: 328px; }
   .opmap-detail { right: 324px; }
@@ -7309,6 +7304,8 @@ button.opmap-os--atd {
   .opmap-savenote { right: 12px; }
   .opmap-detail { right: 12px; }
   .opmap-legend { position: static; }
+  /* Painéis abaixo do mapa: o estado vazio fica só sobre o mapa (a altura dele é 52vh). */
+  .opmap-empty-overlay { right: 12px; bottom: auto; height: calc(52vh - 24px); }
 }
 
 
@@ -10380,6 +10377,8 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .acessos-tela__detalhe { display: grid; gap: var(--space-8); padding: var(--space-8); }
 .acessos-tela__form, .acessos-tela__confirmar { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-8); }
 .acessos-tela__confirmar > p { flex: 1 1 100%; }
+.acessos-tela__form > :first-child { flex: 1 1 320px; }
+.acessos-tela__form input[type="text"], .acessos-tela__form > :first-child input { width: 100%; }
 .acessos-tela__erro { color: var(--tela-perigo); }
 .acessos-tela__salvo { color: var(--ps-ok); }
 .acessos-tela__vazio { padding: var(--space-12); text-align: center; color: var(--text-secondary); }
