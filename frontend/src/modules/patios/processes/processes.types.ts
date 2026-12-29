@@ -922,3 +922,31 @@ export type ReleaseProcessHoldInput = { readonly reason: string; readonly docume
 // `duplicateOfProcessId` só vai quando a pessoa marca "É repetido de outro processo" e escolhe o que fica.
 export type VoidProcessInput = { readonly reason: string; readonly clientActionId: string; readonly duplicateOfProcessId?: string };
 export type ReenterProcessInput = { readonly reason: ReentryReason; readonly clientActionId: string };
+
+// B-LEG-M08-10b (fatia 10b2) — consulta externa PAGA do proprietário pelo processo. Allowlist do contrato: nada de
+// custo, moeda, documento completo ou resultado bruto.
+export type OwnerLookupStatus = "FOUND" | "NOT_FOUND" | "FAILED";
+export type OwnerLookupApplication = "OWNER_CREATED" | "OWNER_LINKED" | "CONTACTS_MERGED" | "SUGGESTION_MISMATCH" | "SUGGESTION_UNCONFIRMED" | "NOT_APPLIED";
+
+export type OwnerSuggestion = {
+  readonly reason: "IDENTITY_MISMATCH" | "IDENTITY_UNCONFIRMED";
+  readonly documentMasked: string | null;
+  readonly nameMasked: string | null;
+};
+
+export type OwnerLookupResult = {
+  readonly status: OwnerLookupStatus;
+  readonly application: OwnerLookupApplication | null;
+  readonly contactsAdded: number;
+  readonly suggestion: OwnerSuggestion | null;
+  readonly remainingToday: number | null;
+};
+
+export type OwnerLookupCall = {
+  readonly id: string;
+  readonly occurredAt: string;
+  readonly status: OwnerLookupStatus;
+  readonly application: OwnerLookupApplication | null;
+  readonly contactsAdded: number;
+  readonly performedByName: string | null;
+};

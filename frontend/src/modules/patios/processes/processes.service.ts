@@ -21,6 +21,8 @@ import {
   adaptRepairPresentationPage,
   adaptVerifyResponse,
   adaptVehicleLookupPage,
+  adaptOwnerLookupPage,
+  adaptOwnerLookupResult,
   adaptVehicleLookupQuota,
   adaptVehicleLookupResult,
 } from "./processes.adapter";
@@ -67,6 +69,8 @@ import type {
   ProcessesData,
   ProcessesFilters,
   VerifyResult,
+  OwnerLookupCall,
+  OwnerLookupResult,
   VehicleLookupItem,
   VehicleLookupQuota,
 } from "./processes.types";
@@ -668,6 +672,17 @@ export async function runVehicleLookup(context: ProcessesApiContext, processId: 
     body: { client_action_id: clientActionId },
   });
   return adaptVehicleLookupResult(response);
+}
+
+// B-LEG-M08-10b (10b2) — proprietário pela placa do processo. Mock → histórico vazio e nada de POST dublado. A consulta é
+// paga: o POST não tem repetição automática (quem chama pede a confirmação da pessoa).
+export async function listExternalOwnerLookups(context: ProcessesApiContext, processId: string): Promise<{ readonly items: OwnerLookupCall[]; readonly nextCursor: string | null }> {
+  if (isMockMode()) return { items: [], nextCursor: null };
+  return adaptOwnerLookupPage(await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/external-owner-lookups?limit=${VEHICLE_LOOKUP_PAGE_LIMIT}`, context));
+}
+
+export async function lookupExternalOwner(context: ProcessesApiContext, processId: string): Promise<OwnerLookupResult | null> {
+  return adaptOwnerLookupResult(await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/external-owner-lookup`, { ...context, method: "POST" }));
 }
 
 // ─────────────── B-LEG-M01-01 (fatia 01c) — filas de saída e registro do ato de saída ───────────────
