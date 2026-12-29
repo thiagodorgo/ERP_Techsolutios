@@ -24,6 +24,7 @@ export type PayoutPartStatus = "TO_PAY" | "SENT" | "SETTLED" | "RETAINED" | "REL
 export type PayoutLedgerRow = {
   readonly id: string;
   readonly payoutId: string;
+  readonly intentId: string;
   readonly kind: "share" | "hold";
   readonly vehiclePlate: string | null;
   readonly removalDocumentNumber: string | null;
@@ -59,6 +60,7 @@ export type PayoutLedgerPart = {
 /** A memória de cálculo de um pagamento, como foi congelada quando a cobrança nasceu. */
 export type PayoutLedgerDetail = {
   readonly id: string;
+  readonly intentId: string;
   readonly vehiclePlate: string | null;
   readonly removalDocumentNumber: string | null;
   readonly yardId: string;

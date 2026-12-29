@@ -94,6 +94,10 @@ test("B-LEG-M05-10 (F1): o livro só conta o que foi pago, com organização e p
 
   const all = await reader.list(whole, FIRST_PAGE, now);
   assert.equal(all.total, 4);
+  assert.deepEqual(all.rows.map(({ payoutId, intentId }) => [payoutId, intentId]), [
+    [ruled.chargeId, ruled.intentId], [ruled.chargeId, ruled.intentId], [ruled.chargeId, ruled.intentId],
+    [unruled.chargeId, unruled.intentId],
+  ]);
   assert.deepEqual(all.rows.map((row) => [row.vehiclePlate, row.kind, row.recipientName, row.percentage, row.amount, row.status, row.holdReason]), [
     ["ABC1D23", "share", "Sócio 1", "50.000000", "46.50", "TO_PAY", null],
     ["ABC1D23", "hold", "Sócio 2", "30.000000", "27.90", "RETAINED", "PENDING_ACCOUNT"],
@@ -121,6 +125,7 @@ test("B-LEG-M05-10 (F1): o livro só conta o que foi pago, com organização e p
   assert.deepEqual(summary.yards.map((yard) => yard.name), ["Pátio Norte", "Pátio Sul"]);
 
   const detail = await reader.find(whole, ruled.chargeId);
+  assert.equal(detail?.intentId, ruled.intentId);
   assert.deepEqual(detail?.calculation, {
     gross: "100.00", platformMargin: "0.00", serviceDue: "100.00", gatewayFee: "0.00", invoiceTax: "5.00", municipalTax: "2.00", distributableBase: "93.00", organizationNet: "0.00",
   });

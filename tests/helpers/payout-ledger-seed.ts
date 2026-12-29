@@ -50,7 +50,7 @@ export async function seedLedgerCharge(
       { ...key, due_recipient_id: due as string, reason: "PENDING_ACCOUNT", amount: amount as number, remaining_amount: amount as number }
     )) });
   });
-  return { chargeId, settle: (at: string) => admin.impoundPaymentIntent.update({
+  return { chargeId, intentId: intent.id, settle: (at: string) => admin.impoundPaymentIntent.update({
     where: { id: intent.id }, data: { status: "settled", paid_amount: "100.00", applied_amount: "100.00", settled_at: new Date(at) },
   }) };
 }
