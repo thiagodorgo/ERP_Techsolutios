@@ -3,9 +3,10 @@ import { createHash } from "node:crypto";
 
 import { canAccessScopedResource, resolveActorAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
-import { reconcileLegacySnapshot } from "./reconciliation.engine.js";
-import { getLegacyReconciliationDimensions, type LegacyReconciliationRepository } from "./reconciliation.repository.js";
-import { provesM10Comparison, M10_PARITY_REPORT_VERSION, type LegacyReconciliationSnapshot, type LegacyReconciliationVersion } from "./reconciliation.types.js";
+import type { CutoverIdentity, CutoverOrigins, CutoverReconciliationCounts } from "./cutover-origins.js";
+import { legacyReconciliationIntegrity, reconcileLegacySnapshot } from "./reconciliation.engine.js";
+import { getLegacyReconciliationDimensions, type LegacyBatchReconciliationRows, type LegacyReconciliationRepository } from "./reconciliation.repository.js";
+import { LEGACY_COMBINED_RECONCILIATION_VERSIONS, provesM10Comparison, M10_PARITY_REPORT_VERSION, type LegacyReconciliationSnapshot, type LegacyReconciliationVersion } from "./reconciliation.types.js";
 
 const LEGACY_BATCH_ISSUE_REPORT_VERSION = "legacy_import_issues@1";
 
@@ -150,6 +151,38 @@ function readReport(group: readonly LegacyReconciliationResult[]) {
     generatedAt: group.reduce((latest, row) => row.updated_at > latest ? row.updated_at : latest, first.updated_at).toISOString(),
     dimensions: Object.fromEntries(group.map((row) => [row.dimension, row.result])),
   };
+}
+
+export function readCombinedCutoverReconciliation(
+  batch: LegacyBatchReconciliationRows | undefined, identity: CutoverIdentity, batchId: string,
+): CutoverOrigins["combinedReconciliation"] {
+  if (batch?.expectedVersions === undefined) return;
+  const expected = batch.expectedVersions;
+  const versions = LEGACY_COMBINED_RECONCILIATION_VERSIONS;
+  if (!batch.complete || !Array.isArray(expected) || expected.length !== versions.length ||
+      !versions.every(version => expected.includes(version))) return { identity, content: null };
+  const [primaryVersion, m06Version] = versions;
+  const primary = readCutoverCounts(batch.rows, batchId, primaryVersion);
+  const m06 = readCutoverCounts(batch.rows, batchId, m06Version);
+  return { identity, content: primary && m06 ? { primary, m06 } : null };
+}
+
+function readCutoverCounts(
+  rows: readonly LegacyReconciliationResult[], batchId: string, version: LegacyReconciliationVersion,
+): CutoverReconciliationCounts | undefined {
+  const group = rows.filter(row => row.report_version === version);
+  if (!group.length) return;
+  const { status, integritySha256, dimensions } = readReport(group);
+  if (status !== "ready") return;
+  const payloads: Record<string, unknown> = Object.fromEntries(Object.entries(dimensions).map(([dimension, payload]) => {
+    const data = payload && typeof payload === "object" && !Array.isArray(payload) && payload.data;
+    return [dimension, data];
+  }));
+  const unsigned = { version, batchId, status, ...payloads, blockers: [] };
+  if (legacyReconciliationIntegrity(unsigned) !== integritySha256) return;
+  const counts = payloads.counts as CutoverReconciliationCounts["counts"];
+  if (!counts?.tables?.length) return;
+  return { integritySha256, counts };
 }
 
 export class LegacyReconciliationHttpError extends Error {

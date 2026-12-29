@@ -69,7 +69,7 @@ test("T-10B-EST-DB: caller transaction reads its evidence, scopes it to its tena
         WHERE tenant_id = ${tenantId}::uuid AND import_batch_id = ${batchId}::uuid
       `;
       assert.deepEqual(await prismaCutoverStateRepository.readUnderLock(tx, tenantId), {
-        phase: { identity, content: "BEFORE_OPEN" },
+        phase: { identity, content: "BEFORE_OPEN", importBatchId: batchId },
         t0: { identity, content: t0 },
         rehearsal: { identity, content: measurement },
       });

@@ -102,7 +102,11 @@ async function readEvidence<UnitOfWork>(
 
   return {
     status: "ready",
-    state: { phase: phase.origin, t0: t0.origin, writeLock: writeLock.origin },
+    state: {
+      phase: { ...phase.origin, ...(observed?.phase?.importBatchId && { importBatchId: observed.phase.importBatchId }) },
+      t0: t0.origin,
+      writeLock: writeLock.origin,
+    },
     rehearsal: observed?.rehearsal,
   };
 }
@@ -147,9 +151,13 @@ export async function runCutoverDryRun<UnitOfWork>(
     return { ...result, report: { ...report, blockers: [result.reason, ...report.blockers] } };
   }
 
+  const batchId = result.state.phase.importBatchId;
   const readOrigins: ReadCutoverOrigins = async () => ({
     identity: input.identity,
     rehearsalTimings: result.state.rehearsal,
+    combinedReconciliation: batchId && source.readCombinedReconciliation
+      ? await source.readCombinedReconciliation(input.unitOfWork, input.tenantId, input.identity, batchId)
+      : undefined,
   });
   return { ...result, report: await createCutoverReadinessVerifier(readOrigins)(request) };
 }

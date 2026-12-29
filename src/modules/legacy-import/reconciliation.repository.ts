@@ -3,11 +3,14 @@ import type { LegacyReconciliationResult, Prisma } from "@prisma/client";
 
 import { LEGACY_RECONCILIATION_M06_VERSION, type LegacyReconciliationReport } from "./reconciliation.types.js";
 
+export type LegacyBatchReconciliationRows = {
+  readonly rows: readonly LegacyReconciliationResult[];
+  readonly complete?: boolean;
+  readonly expectedVersions?: unknown;
+};
+
 export interface LegacyReconciliationRepository {
-  readBatchReports?(tenantId: string, batchId: string): Promise<{
-    readonly rows: readonly LegacyReconciliationResult[];
-    readonly expectedVersions?: unknown;
-  }>;
+  readBatchReports?(tenantId: string, batchId: string): Promise<LegacyBatchReconciliationRows>;
   payoutSummary?(tenantId: string, batchId: string): Promise<unknown>;
   batchIssueReport?(tenantId: string, batchId: string): Promise<{
     readonly complete: boolean;
