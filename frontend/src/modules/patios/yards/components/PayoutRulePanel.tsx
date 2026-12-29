@@ -17,6 +17,8 @@ import { PayoutAccountModal, PayoutPendingRuleModal, PayoutRecipientModal, Payou
 const STATUS_LABEL = { PENDING_ACCOUNT: "Aguardando a conta", ACTIVE: "Ativo", INACTIVE: "Inativo" } as const;
 const STATUS_TONE = { PENDING_ACCOUNT: "warning", ACTIVE: "success", INACTIVE: "default" } as const;
 
+const PENDING_LABEL = { awaiting_confirmation: "Aguardando confirmação", active_rule_exists: "Já há regra em vigor" } as const;
+
 const needsAccountCheck = (recipient: PayoutRecipient) => !recipient.accountConfirmed && recipient.status !== "INACTIVE";
 const canReceive = (recipient: PayoutRecipient) => recipient.accountConfirmed && recipient.status === "ACTIVE";
 
@@ -235,13 +237,15 @@ function PendingRuleDetail({ pendingRule, recipients, canManageRules, onConfirm 
   readonly canManageRules: boolean;
   readonly onConfirm: (parts: readonly PayoutRulePart[]) => void;
 }) {
-  const { share, forItem, itemName, obsolete } = pendingRule;
+  const { share, forItem, itemName, obsolete, confirmable, pendingReason } = pendingRule;
   const parts = partsOf(pendingRule, recipients);
   const name = recipientOf(pendingRule, recipients);
   const visible = parts.length > 0 && (!forItem || itemName !== null);
   const ready = visible && parts.every((part) => recipients.some((recipient) => recipient.id === part.recipientId && canReceive(recipient)));
+  const offerImportConfirmation = canManageRules && confirmable;
   const next = obsolete
     ? "Já há outra regra em vigor no lugar dela. Esta não pode mais ser confirmada."
+    : !confirmable ? "O servidor não permite confirmar esta regra agora."
     : ready ? (share.kind === "shared" ? "Confira a parte de cada recebedor e confirme a divisão." : "Confira o recebedor e o percentual e confirme a regra.")
       : visible ? (share.kind === "shared" ? "Falta conferir a conta de um dos recebedores." : "Falta conferir a conta do recebedor.")
         : share.kind === "shared" ? "A parte de cada recebedor ainda não aparece aqui, por isso esta divisão não pode ser confirmada por esta tela."
@@ -263,10 +267,11 @@ function PendingRuleDetail({ pendingRule, recipients, canManageRules, onConfirm 
         <div className="pat-ab-detail-col">
           <DetailProp label="Vale para">{forItem ? itemName ?? "Um item da tabela de preço" : "O pátio todo"}</DetailProp>
           <DetailProp label="Origem">Sistema antigo, sem vigência</DetailProp>
+          {pendingReason ? <DetailProp label="Pendência">{PENDING_LABEL[pendingReason]}</DetailProp> : null}
         </div>
       </div>
       <p className="rp-nota">{next}</p>
-      {canManageRules && !obsolete && ready ? (
+      {offerImportConfirmation && !obsolete && ready ? (
         <div className="pat-ab-detail-actions">
           <Button type="button" size="sm" onClick={() => onConfirm(parts)}>
             Confirmar a regra
