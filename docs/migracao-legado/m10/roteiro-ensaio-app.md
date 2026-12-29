@@ -1,0 +1,13 @@
+# Roteiro de ensaio do app
+
+O ensaio técnico e o de aceite usam bancos descartáveis independentes, horários em UTC e a mesma origem congelada. Registre duas referências opacas distintas. Antes da janela de virada, use somente dados sintéticos. Execute o procedimento de migração e restauração do M14 e registre as evidências completas em área privada.
+
+| Ordem | Marco | Ação e evidência |
+|---|---|---|
+| 1 | `freeze` | Congele a fonte segundo o M14-10. Registre snapshot, manifesto, versões e confirmação de congelamento antes de carregar. |
+| 2 | `load` | Carregue com `loadLegacySnapshot` e a instância autenticada de `LegacyImportService`. Em falha, preserve o lote e o checkpoint anterior para retomada. |
+| 3 | `reconcile` | Recalcule o relatório do M14 e o contrato do app em cada banco. Confira contagem, valores em centavos, fiscal, mídia, registro 96/96 e a comparação ordenada dos seis impressos. Reproduza a cadeia até custódia, a perda de recibo, o replay, a retomada dos blobs, a troca de organização e o upgrade da sessão. |
+| 4 | `rollback-drill` | Execute a prova de retorno por organização do M14-11. Verifique preservação do lote falho, dos eventos desde T0 e da organização fora do alvo. Guarde os recibos do exercício. |
+| 5 | `go-no-go` | Compare contagens, totais, rejeições e hash do conteúdo reconciliado dos dois ensaios. Correlacione o conteúdo com os dois artefatos privados, que têm referências e horários próprios. Aplique o [checklist do app](go-no-go-app.md). |
+
+O M14 define a restauração operacional. O ensaio do app registra o resultado e o vínculo com o lote, snapshot e versões aprovados. Consulte também o [roteiro de ensaio do M14](../roteiro-ensaio.md).
