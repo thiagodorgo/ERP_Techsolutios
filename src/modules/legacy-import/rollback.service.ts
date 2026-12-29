@@ -6,7 +6,7 @@ import {
 } from "./cutover-events.js";
 import type { LegacyReconciliationReport } from "./reconciliation.types.js";
 
-type RollbackScope = {
+export type RollbackScope = {
   readonly tenantId: string;
   readonly importBatchId: string;
   readonly rollbackId: string;

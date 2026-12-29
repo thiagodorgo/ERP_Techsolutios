@@ -74,7 +74,7 @@ function prismaRollbackExecutor(tx: Prisma.TransactionClient, scope: Scope, cont
       const events = await readRollbackEvents(tx, scope);
       return events.map((row) => ({ eventType: row.event_type, metadata: row.metadata }));
     },
-    async append(eventType: CutoverEventType, metadata: Record<string, unknown>) {
+    async append(_scope: RollbackScope, eventType: CutoverEventType, metadata: Record<string, unknown>) {
       const events = await readRollbackEvents(tx, scope);
       const previousHash = events.at(-1)?.integrity_sha256 ?? null;
       const client_action_id = `${scope.rollbackId}:execute:${eventType}`;
