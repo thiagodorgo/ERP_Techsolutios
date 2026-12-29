@@ -21,7 +21,10 @@ test("migração da consulta externa é transacional, tenant-first, RLS e append
 
 test("registro privado não é exposto pelo DTO da rota", async () => {
   const source = await readFile(new URL("../../src/modules/parties/external-lookup/external-lookup.controller.ts", import.meta.url), "utf8");
-  assert.doesNotMatch(source, /resultOpaque|result_opaque|opaqueResult|unitCost|currency/);
+  assert.doesNotMatch(source, /resultOpaque|result_opaque|opaqueResult/);
+  const vehicleLookupStart = source.indexOf("  async lookupVehicle(");
+  assert.ok(vehicleLookupStart > 0, "os métodos veiculares têm classificação própria no contrato HTTP");
+  assert.doesNotMatch(source.slice(0, vehicleLookupStart), /unitCost|currency/);
   assert.doesNotMatch(source, /documentKey|document_key/, "a sugestão t1-14 só expõe documento MASCARADO");
   assert.match(source, /remainingToday/);
   assert.match(source, /externalDocumentMasked/);
