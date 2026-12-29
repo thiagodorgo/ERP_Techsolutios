@@ -697,7 +697,7 @@ function renderRemovalForm(error = "", typed?: RemovalInput, refusal = ""): void
   }
 
   const errorNode = el("p", { class: "form-error", role: "alert" }, [error]);
-  const submit = el("button", { class: "btn-primary", type: "submit" }, ["Solicitar remoção"]);
+  const submit = el("button", { class: "btn-primary form-primary", type: "submit" }, ["Solicitar remoção"]);
   const refusalNode = refusal ? notRegisteredNotice(refusal) : null;
 
   const form = el("form", { class: "card form", noValidate: true }, [

@@ -126,6 +126,12 @@ async function abrir(scene: Scene = {}) {
   return { root, calls, button, press, rows, openRow, openDetail, sendRemoval, openPhotos, file, choose, uploads };
 }
 
+test("T-51: no celular a ação principal fica presa ao pé do primeiro quadro", async () => {
+  const tela = await abrir();
+  assert.equal(tela.root.all((el) => el.classes.includes("form-primary"))[0]?.textContent, "Solicitar remoção");
+  assert.match(portal("src/styles.css"), /@media \(max-width: 600px\) \{\s*\.form-primary \{[^}]*position: sticky;[^}]*bottom: /);
+});
+
 test("pátio: um só já vai escolhido, sem pergunta, e segue no pedido", async () => {
   const tela = await abrir();
   assert.match(tela.root.visible, /Pátio de destino\s+Pátio Norte/);
