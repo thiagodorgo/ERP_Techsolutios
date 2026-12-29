@@ -12,7 +12,7 @@ const identidade = { sourceSystem: "s", sourceSnapshot: "a", extractorVersion: "
 const cursor = { identity: "id", nextUnitIndex: 0, applied: 0, replayed: 0, retained: 0, divergent: 0 };
 const lote = (nextUnitIndex: number) => ({
   id: "lote", source_system: "s", source_snapshot: "a", extractor_version: "1", transformer_version: "1", dictionary_version: "1",
-  scope: "finance", checkpoint: { m04: { ...cursor, nextUnitIndex } },
+  scope: "finance", checkpoint: { m04: { ...cursor, nextUnitIndex, applied: nextUnitIndex } },
 });
 
 /** Só a transação da unidade leva orçamento de tempo; a leitura do lote, não. É assim que o dublê as separa. */
