@@ -178,3 +178,21 @@ test("contagem honesta: sem dados → todos os grupos contam 0 (nada fabricado)"
   const built = buildLegendFilterEntries(LEGEND_FILTER_ALL_ON, counts);
   assert.ok(built.every((entry) => entry.tip.startsWith("0 ")));
 });
+
+test("com rotas do servidor o rodapé não promete linha reta sem trânsito", () => {
+  const originais = { rotas: process.env.VITE_AWS_LOCATION_ROUTES_ENABLED, mocks: process.env.VITE_USE_MOCKS };
+  const rodape = () => renderToString(createElement(OperationsMapLegendFooter, { entries: [], onToggle: () => undefined }));
+  try {
+    delete process.env.VITE_AWS_LOCATION_ROUTES_ENABLED;
+    process.env.VITE_USE_MOCKS = "false";
+    assert.match(rodape(), /sem trânsito/);
+    process.env.VITE_AWS_LOCATION_ROUTES_ENABLED = "true";
+    assert.doesNotMatch(rodape(), /sem trânsito/);
+    assert.match(rodape(), /rota pela rua, com trânsito/);
+  } finally {
+    for (const [chave, valor] of [["VITE_AWS_LOCATION_ROUTES_ENABLED", originais.rotas], ["VITE_USE_MOCKS", originais.mocks]] as const) {
+      if (valor === undefined) delete process.env[chave];
+      else process.env[chave] = valor;
+    }
+  }
+});

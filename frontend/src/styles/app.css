@@ -6019,6 +6019,15 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
 }
 
 /* Dentro do stage, qualquer canvas ocupa 100% (o clamp de altura da era J-MAPAS-6 morre aqui). */
+/* Esquema simples no palco: o texto não pode ficar atrás da pilha de painéis da direita. */
+@media (min-width: 900px) {
+  .opmap-stage__map .operations-map-canvas {
+    height: 100%;
+    overflow: auto;
+    padding-right: 372px;
+  }
+}
+
 .opmap-stage__map .operations-map-libre {
   position: absolute;
   inset: 0;
@@ -6623,6 +6632,20 @@ button.opmap-os--atd {
   font-size: 11.5px;
   color: #94a3b8;
   white-space: nowrap;
+}
+
+/* Rota do servidor: o texto é longo e vai para a segunda linha, para o nome do técnico não sumir. */
+.opmap-trow__hit--rota {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+
+.opmap-trow__hit--rota .opmap-trow__eta {
+  flex-basis: 100%;
+  margin-left: 0;
+  padding-left: 16px;
+  text-align: left;
+  white-space: normal;
 }
 
 .opmap-trow__eta b {
