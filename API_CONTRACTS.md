@@ -2251,6 +2251,12 @@ A repetição da PRÓPRIA gravação (resposta perdida reenviada) responde 200 s
 
 F2 — validade do reboque comparada por DIA LIDO: `PATCH /provider-vehicles/:vehicleId` aceita `expected_authorized_until` (`AAAA-MM-DD`, o texto do DTO `AAAA-MM-DDT23:59:59.999-03:00` ou `null` = "sem data"; qualquer outro horário → `400 invalid_date`). A comparação é por DIA no fuso America/Sao_Paulo (o último dia vale inteiro): `dayKey(autorizado_atual) !== dayKey(esperado)` → `409 PROVIDER_VEHICLE_CONFLICT` `authorization_changed` (na conferência e, de novo, quando o UPDATE não casou — corrida entre a leitura e a gravação responde 409, nunca 404). `expected_authorized_until` junto de `renewAuthorization` → `400 PROVIDER_VEHICLE_INVALID` `renewal_conflicting_fields` (a renovação já tem a própria comparação no UPDATE).
 
+#### Modelo do termo de liberação
+
+`POST /branches`, `PATCH /branches/:id`, `POST /yards` e `PATCH /yards/:id` aceitam `termTemplate` ou `term_template`, com os valores `DEFAULT` (termo comum) e `PRF` (termo da Polícia Rodoviária Federal). A criação usa `DEFAULT` se o campo for omitido. Na edição, a omissão conserva o valor atual. Valores fora da lista retornam 422 `invalid_term_template`. A resposta usa `termTemplate` na lista e no detalhe das filiais, no detalhe dos pátios e nas respostas de criação e edição.
+
+`GET /impound-processes/:id/release/term` devolve o modelo em `data.titleVariant`. A filial do pátio determina o título. Em dados históricos de antes da filiação obrigatória, um pátio sem filial usa seu próprio modelo.
+
 ### 3.13 Telemetria
 
 Fonte: `telemetry/telemetry.routes.ts`. Ingestão entra pela rota mobile (§3.15); o console é read-only.
@@ -3417,9 +3423,13 @@ Exige `maintenance_orders:update`, `maintenance_orders:workshop` e `screen:fleet
 
 ### Relatório e impressão de documentos fiscais
 
-A lista e o relatório aceitam `status` (`DRAFT|PROCESSING|UNKNOWN|CONFIRMED|REJECTED|CANCELLING|CANCELLED`), `yardId`/`yard_id`, `processId`, `branch_id`, `jurisdiction_profile_id` (UUIDs), `archived=true`, `q` (até 100 caracteres, busca literal no número e, com `parties:read_personal`, no nome do tomador) e `issued_from` com `issued_to` (instantes UTC ISO, inclusivos). A lista usa `page` (≥ 1), `pageSize`/`page_size` (1 a 100, padrão 12) e `sort` (`issued_at|number|amount_cents|status` com `:asc` ou `:desc`; padrão `issued_at:desc`). Enviar os dois nomes de um alias ou um filtro inválido retorna 422 `list_query_invalid`. Com `archived=true`, só as arquivadas entram. Um processo fora do escopo produz lista e totais vazios.
+A lista, o relatório e o resumo diário aceitam `status` (`DRAFT|PROCESSING|UNKNOWN|CONFIRMED|REJECTED|CANCELLING|CANCELLED`), `yardId`/`yard_id`, `processId`, `branch_id`, `jurisdiction_profile_id` (UUIDs), `archived=true`, `q` (até 100 caracteres, busca literal no número e, com `parties:read_personal`, no nome do tomador) e `issued_from` com `issued_to` (instantes UTC ISO, inclusivos). A lista usa `page` (≥ 1), `pageSize`/`page_size` (1 a 100, padrão 12) e `sort` (`issued_at|number|amount_cents|status` com `:asc` ou `:desc`; padrão `issued_at:desc`). Parâmetros repetidos, os dois nomes de um alias e filtros inválidos retornam 422 `list_query_invalid`. Com `archived=true`, só as arquivadas entram. Um processo fora do escopo produz lista e totais vazios.
 
 `GET /api/v1/fiscal/documents/report` exige `fiscal_documents:read`, `screen:finance.fiscalDocuments`, `reports:read`, `reports:money:read` e `reports:export`. Aceita os filtros da listagem e devolve `data` com `filters`, `generated_at`, `items`, `total_items` e `total_amount_cents`; cada item tem `amount_cents`. O relatório usa os documentos no alcance do usuário, sem paginação, até 100 itens. Acima desse limite responde 422 `report_limit_exceeded`, sem truncamento silencioso.
+
+A auditoria do relatório registra os filtros estruturados, a contagem, o formato e se houve busca por texto. O conteúdo de `q` pode conter dados pessoais e fica fora da auditoria.
+
+Com `Accept: application/pdf`, a mesma operação entrega uma folha A4 com os filtros, o período, a data e a hora, as notas e o total fornecidos pela consulta do relatório. Quando disponível, a marca PNG ou JPEG da filial do primeiro pátio da lista compõe o cabeçalho. O JSON continua como formato padrão. A resposta inclui `Vary: Accept` e o mesmo recorte e permissões se aplicam aos dois formatos.
 
 `GET /api/v1/fiscal/documents/:id/print` exige `fiscal_documents:read` e `screen:finance.fiscalDocuments`; devolve o PDF verificado de documento confirmado ou cancelado. Documento inexistente ou fora da organização ou pátio acessível responde 404; outros estados respondem 409. As respostas de relatório e impressão não são armazenadas em cache.
 

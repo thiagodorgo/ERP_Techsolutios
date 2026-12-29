@@ -90,6 +90,38 @@ test("T-06 relatório preserva filtro e recusa mais de 100 documentos", async ()
   await assert.rejects(() => service.reportFiscalDocuments(actor, {}), (error: any) => error.reason === "report_limit_exceeded");
 });
 
+test("T-02/T-06 lista, resumo e relatório recusam parâmetros escalares repetidos antes da consulta", async () => {
+  let reads = 0;
+  const service = new FiscalDocumentService(
+    { listPaginated: async () => {
+      reads++;
+      return { items: [], pagination: { totalItems: 0 }, totalAmountCents: 0 };
+    }, listDailyTotals: async () => {
+      reads++;
+      return [];
+    } } as never,
+    {} as never, {} as never,
+    { resolveAccessScope: async () => ({ organizationWide: false, yardIds: new Set([yardId]) }) } as never,
+  );
+  const repeatedFilters = [
+    { status: ["CONFIRMED", "REJECTED"] },
+    { yard_id: [yardId, otherYardId] },
+    { archived: ["true", "false"] },
+    { page: ["1", "2"] },
+    { page_size: ["12", "12"] },
+  ];
+  for (const filters of repeatedFilters) {
+    for (const read of [
+      () => service.listFiscalDocuments(actor, filters),
+      () => service.dailyFiscalDocuments(actor, filters),
+      () => service.reportFiscalDocuments(actor, filters),
+    ]) {
+      await assert.rejects(read, { statusCode: 422, reason: "list_query_invalid" }, JSON.stringify(filters));
+    }
+  }
+  assert.equal(reads, 0);
+});
+
 test("T-P2-A as três rotas estão ligadas à tela fiscal", () => {
   for (const path of ["/api/v1/fiscal/documents", "/api/v1/fiscal/documents/report", "/api/v1/fiscal/documents/:id/print"]) {
     assert.ok(screensForOperation("GET", path, { routeTemplate: true }).some((screen) => screen.id === "finance.fiscalDocuments"), path);
@@ -187,6 +219,21 @@ test("T-07 rotas exigem tela e relatório também exige exportação", async () 
     assert.equal(reportCalls, 1);
     assert.equal(body.data.items[0]?.plate, "ABC1D23");
     assert.equal(body.data.items[0]?.partyName, "T. E.", "nome abreviado sem parties:read_personal");
+    const pdf = await fetch(`${base}/report?status=CONFIRMED&issued_from=2026-12-01T00:00:00Z&issued_to=2026-12-02T23:59:59Z`, {
+      headers: { Accept: "application/pdf" },
+    });
+    assert.equal(pdf.status, 200);
+    assert.equal(pdf.headers.get("content-type"), "application/pdf");
+    assert.equal(pdf.headers.get("cache-control"), "private, no-store");
+    assert.match(pdf.headers.get("vary") ?? "", /\bAccept\b/i);
+    const pdfBody = await pdf.text();
+    assert.match(pdfBody, /^%PDF-1\.4/);
+    assert.match(pdfBody, /\/MediaBox \[0 0 595 842\]/);
+    const fiscalColumns = ["Num. Nota", "Emissão", "Placa", "Nome", "Valor", "Status"];
+    const pdfHex = (value: string) => Buffer.from(value, "latin1").toString("hex");
+    const positions = [...fiscalColumns, "ABC1D23", "T. E.", "Valor total"].map((text) => pdfBody.indexOf(`<${pdfHex(text)}>`));
+    assert.ok(positions.every((position, index) => position > (positions[index - 1] ?? -1)), positions.join(","));
+    assert.doesNotMatch(pdfBody, new RegExp(pdfHex("Tomador Exemplo")));
     permissions = [...permissions, "parties:read_personal"];
     const personal = await (await fetch(`${base}/report`)).json() as typeof body;
     assert.equal(personal.data.items[0]?.partyName, "Tomador Exemplo");

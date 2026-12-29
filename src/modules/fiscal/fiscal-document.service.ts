@@ -105,7 +105,8 @@ function invalidListQuery(): FiscalDocumentError {
 
 function parseListIntegerParam(value: unknown, fallback: number, min: number, max: number): number {
   if (value === undefined || value === null || value === "") return fallback;
-  const text = Array.isArray(value) ? String(value[0] ?? "") : String(value);
+  if (Array.isArray(value)) throw invalidListQuery();
+  const text = String(value);
   if (!/^\d+$/.test(text)) throw invalidListQuery();
   const parsed = Number(text);
   if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max) throw invalidListQuery();
@@ -114,23 +115,20 @@ function parseListIntegerParam(value: unknown, fallback: number, min: number, ma
 
 function parseOptionalListStatus(value: unknown): FiscalDocumentStatus | undefined {
   if (value === undefined || value === null || value === "") return undefined;
-  const text = Array.isArray(value) ? String(value[0] ?? "") : String(value);
-  if (!(FISCAL_DOCUMENT_STATUSES as readonly string[]).includes(text)) throw invalidListQuery();
-  return text as FiscalDocumentStatus;
+  if (typeof value !== "string" || !(FISCAL_DOCUMENT_STATUSES as readonly string[]).includes(value)) throw invalidListQuery();
+  return value as FiscalDocumentStatus;
 }
 
 function parseOptionalListUuid(value: unknown): string | undefined {
   if (value === undefined || value === null || value === "") return undefined;
-  const text = Array.isArray(value) ? String(value[0] ?? "") : String(value);
-  if (!UUID.test(text)) throw invalidListQuery();
-  return text;
+  if (typeof value !== "string" || !UUID.test(value)) throw invalidListQuery();
+  return value;
 }
 
 // B-NFSE-TELA F5 — `archived=true` mostra só as arquivadas; ausente, as arquivadas ficam fora. Qualquer outro valor: 422.
 function parseOptionalListArchived(value: unknown): boolean | undefined {
   if (value === undefined || value === null || value === "") return undefined;
-  const text = Array.isArray(value) ? String(value[0] ?? "") : String(value);
-  if (text !== "true") throw invalidListQuery();
+  if (value !== "true") throw invalidListQuery();
   return true;
 }
 
@@ -255,7 +253,9 @@ export class FiscalDocumentService {
     return this.documents.listPaginated(actor.tenantId, { ...query, searchPersonalName: actor.permissions.includes("parties:read_personal"), scopeYardIds, now: new Date() });
   }
 
-  async reportFiscalDocuments(actor: FiscalActor, rawQuery: unknown): Promise<FiscalDocumentListPage> {
+  async reportFiscalDocuments(actor: FiscalActor, rawQuery: unknown): Promise<FiscalDocumentListPage & {
+    readonly selectedYardId?: string;
+  }> {
     const query = parseFiscalDocumentListQuery(rawQuery);
     const scope = await this.yardAuthorizer.resolveAccessScope(actor);
     const result = await this.documents.listPaginated(actor.tenantId, {
@@ -264,7 +264,11 @@ export class FiscalDocumentService {
     if (result.pagination.totalItems > 100) {
       throw new FiscalDocumentError(422, "REPORT_LIMIT_EXCEEDED", "report_limit_exceeded", "Fiscal report exceeds the 100 document limit.");
     }
-    return result;
+    const requestedYardId = query.yardId?.toLowerCase();
+    const selectedYardId = requestedYardId && (scope.organizationWide || scope.yardIds.has(requestedYardId))
+      ? requestedYardId
+      : undefined;
+    return { ...result, selectedYardId };
   }
 
   /** As notas da lista por dia de emissão. Mesmo recorte e filtros; só o período tem padrão e teto próprios. */
