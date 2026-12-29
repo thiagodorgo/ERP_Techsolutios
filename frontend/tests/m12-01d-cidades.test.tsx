@@ -149,3 +149,23 @@ test("editar abre a janela em paisagem e envia só o que mudou", async () => {
     assert.deepEqual(sent, [{ name: "Campinas Nova" }]);
   } finally { await view.unmount(); }
 });
+
+const estados = (root: MiniDomNode) => elements(root, (el) => el.localName === "button" && el.getAttribute("aria-label") === "Estados")[0];
+
+test("o cartão Estados conta as UFs atendidas e leva ao gráfico, sem filtrar a lista", async () => {
+  const view = await mount(() => page([city("c1", "Campinas Teste"), city("c2", "Santos Teste"), city("c3", "Niterói Teste", "RJ")]));
+  try {
+    assert.match(text(estados(view.container)!), /^2Estados/);
+    await press(estados(view.container));
+    assert.equal(rows(view.container).length, 3);
+    assert.equal(dom.doc.activeElement.getAttribute("data-testid"), "cidades-por-uf");
+  } finally { await view.unmount(); }
+});
+
+test("com a lista parcial o cartão Estados não mostra número", async () => {
+  const view = await mount(() => page([city("c1", "Campinas Teste"), city("c2", "Niterói Teste", "RJ")], 500));
+  try {
+    assert.match(text(estados(view.container)!), /^—Estados/);
+    assert.match(text(estados(view.container)!), /lista parcial/);
+  } finally { await view.unmount(); }
+});

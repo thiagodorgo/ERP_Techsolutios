@@ -1,6 +1,6 @@
 import { CheckCircle2, Map as MapIcon, MapPin, Pencil, Plus, WifiOff } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../../components/dense-list";
@@ -22,10 +22,9 @@ import { useCities } from "../useCities";
 // B-PADRAO-ONDAS-WEB 1A — cartões e barras por UF que filtram, lista de uma linha por registro e detalhe logo abaixo.
 const STABLE_FILTERS: CitiesFilters = { search: "", kind: "all", limit: DENSE_LIST_FETCH_LIMIT };
 
-type CardFilter = "cities" | "states" | "attended";
+type CardFilter = "cities" | "attended";
 const CARD_FILTERS: Record<CardFilter, { readonly label: string; readonly test: (city: CityItem) => boolean }> = {
   cities: { label: "Cidades", test: (city) => city.kind === "MUNICIPIO" },
-  states: { label: "Estados", test: (city) => city.kind === "UF" },
   attended: { label: "Atendidas", test: (city) => city.isAttended },
 };
 // Um filtro por vez: o de um cartão ou o de uma barra ("uf:SP").
@@ -112,6 +111,15 @@ function CitiesView() {
   }, [filter, rows]);
   // Sem dado (erro ou primeira carga) o cartão mostra "—", nunca um zero fingido.
   const count = (key: CardFilter) => ((unavailable || loading) && rows.length === 0 ? "—" : rows.filter(CARD_FILTERS[key].test).length);
+
+  // "Estados" conta as UFs atendidas. O servidor não devolve esse total: só há número quando a lista veio inteira.
+  const ufsReady = !((unavailable || loading) && rows.length === 0) && total <= rows.length;
+  const ufCount = ufsReady ? new Set(rows.map((city) => city.uf).filter(Boolean)).size : "—";
+  const chartRef = useRef<HTMLDivElement>(null);
+  function showUfChart() {
+    chartRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    chartRef.current?.focus?.();
+  }
 
   const byUf = useMemo(() => {
     const totals = new Map<string, number>();
@@ -228,11 +236,12 @@ function CitiesView() {
 
       <div className="pat-kpi-row pat-kpi-row--3" aria-busy={loading || undefined}>
         <KpiStatCard icon={MapPin} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={count("cities")} label="Cidades" hint={windowNote} pressed={filter === "cities"} onClick={() => toggleFilter("cities")} />
-        <KpiStatCard icon={MapIcon} iconBg="var(--ps-superficie-2)" iconColor="var(--text-secondary)" value={count("states")} label="Estados" hint={windowNote} pressed={filter === "states"} onClick={() => toggleFilter("states")} />
+        <KpiStatCard icon={MapIcon} iconBg="var(--ps-superficie-2)" iconColor="var(--text-secondary)" value={ufCount} label="Estados" hint={total > rows.length ? "lista parcial" : "atendidos, no gráfico"} onClick={showUfChart} />
         <KpiStatCard icon={CheckCircle2} iconBg="var(--ps-ok-fundo)" iconColor="var(--ps-ok)" value={count("attended") === "—" ? "—" : total} label="Atendidas" pressed={filter === "attended"} onClick={() => toggleFilter("attended")} />
       </div>
 
       {rows.length > 0 ? (
+        <div ref={chartRef} tabIndex={-1} data-testid="cidades-por-uf">
         <Card title="Atendidas por UF" action={windowNote ? <span style={mutedStyle}>{windowNote}</span> : undefined}>
           <ProportionBars
             ariaLabel="Atendidas por UF"
@@ -241,6 +250,7 @@ function CitiesView() {
             items={byUf.map(([uf, value]) => ({ key: uf, label: uf, value, displayValue: String(value), color: "var(--color-status-info)" }))}
           />
         </Card>
+        </div>
       ) : null}
 
       <FilterChip label={filterLabel} onClear={() => setFilter(null)} />
