@@ -305,7 +305,7 @@ test("T-53/T-58: o menu de vínculos exige a chave de leitura e alcance da organ
   assert.equal(Object.hasOwn(visible!, "requiredAccessScope"), false);
 });
 
-test("T-53: configuração de pátios preserva o padrão e recusa lista vazia", async () => {
+test("T-53: configuração de pátios preserva o padrão e recusa lista vazia", async (t) => {
   resetAuthorityUnitRuntimeForTests();
   const tenantId = randomUUID();
   const { getMemoryYardRepositoryForTests } = await import("../src/modules/yard/yard.service.js");
@@ -331,6 +331,16 @@ test("T-53: configuração de pátios preserva o padrão e recusa lista vazia", 
         { id: second.id, name: "Pátio B", active: true, selected: false },
       ],
     } });
+    const scope = t.mock.method(AuthorityUnitService.prototype, "canConfigureYards", async () => false);
+    const denied = await fetch(url, {
+      method: "PUT", headers: allowed,
+      body: JSON.stringify({ yardIds: [second.id], defaultYardId: second.id }),
+    });
+    assert.equal(denied.status, 403, "M-45: PUT exige alcance da organização");
+    assert.equal((await fetch(url, { headers: allowed })).status, 403);
+    scope.mock.restore();
+    const unchanged = await fetch(url, { headers: allowed });
+    assert.equal((await unchanged.json()).data.defaultYardId, yardId);
     const replacement = await fetch(url, {
       method: "PUT", headers: allowed,
       body: JSON.stringify({ yardIds: [second.id], defaultYardId: second.id }),

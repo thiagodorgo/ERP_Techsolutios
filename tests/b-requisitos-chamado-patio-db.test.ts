@@ -250,6 +250,18 @@ if (!databaseUrl) {
     const second = await patio(m, "Pátio auxiliar da unidade");
     const id = await unidade(m, m.p1);
     const url = "/authority-units/" + id + "/yards";
+    const semChave = await novaPessoa(m.h, m.org, "viewer", "empresa");
+    const leitor = await novaPessoa(m.h, m.org, "legacy_yard_operator", "empresa");
+    const restrito = await novaPessoa(m.h, m.org, "tenant_admin", { patios: [m.p1] });
+    const troca = { yardIds: [second], defaultYardId: second };
+    assert.equal((await chamar(m, "GET", url, undefined, semChave)).status, 403);
+    assert.equal((await chamar(m, "GET", url, undefined, leitor)).status, 200);
+    for (const pessoa of [semChave, leitor]) {
+      assert.equal((await chamar(m, "PUT", url, troca, pessoa)).status, 403);
+    }
+    assert.deepEqual(recusa(await chamar(m, "GET", url, undefined, restrito)), [403, "org_scope_forbidden"]);
+    assert.deepEqual(recusa(await chamar(m, "PUT", url, troca, restrito)), [403, "org_scope_forbidden"]);
+    assert.equal((await chamar(m, "GET", url)).body.data.defaultYardId, m.p1);
     const updated = await chamar(m, "PUT", url, { yardIds: [m.p1, second] });
     assert.equal(updated.status, 200);
     assert.deepEqual(updated.body.data.items.filter((yard: { selected: boolean }) => yard.selected)
