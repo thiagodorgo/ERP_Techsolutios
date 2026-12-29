@@ -7,6 +7,7 @@ import {
 } from "./importers/m03.import.js";
 import { applyLegacyM04Finance, M04OriginClaimConflict, m04CheckpointOf, type M04AccountPartyDecision, type M04ArchiveEntry, type M04ArchiveProjectionInput, type M04InstitutionDecision, type M04ClassificationDecision, type M04ProveSource } from "./importers/m04.import.js";
 import { createFinancialUowContextForTx } from "../financial-uow/financial-uow-prisma.js";
+import { runLedgerWrite } from "../financial-entries/ledger-conflict-retry.js";
 import { compareM04Origin, legacyM04PairOrigin, legacyM04RowOrigin, m04HoldDraft } from "./importers/m04.js";
 import { PrismaFinancialInstitutionRepository } from "../financial-institutions/financial-institution-prisma.repository.js";
 import { documentForms } from "../customers/customer.validators.js";
@@ -1337,7 +1338,8 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         });
       });
       try {
-        batch = await persist(false);
+        // Com dinheiro, a unidade segue a rede das demais portas do razão: só repete o que o banco desfez inteiro.
+        batch = await (input.financialMoney ? runLedgerWrite(() => persist(false)) : persist(false));
       } catch (error) {
         if (!(error instanceof M04OriginClaimConflict) || input.retainMoneyConflict !== true) throw error;
         return await persist(true);

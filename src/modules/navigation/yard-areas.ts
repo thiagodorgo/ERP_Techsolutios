@@ -750,7 +750,8 @@ export const YARD_AREAS: readonly YardArea[] = [
     area: "notas-fiscais", class: "SEPARA", owner: null,
     reach: [
       "fiscal_documents:archive_rejected", "fiscal_documents:cancel", "fiscal_documents:issue",
-      "fiscal_documents:read", "fiscal_documents:refresh", "screen:patios:processo:nfse",
+      "fiscal_documents:read", "fiscal_documents:refresh", "screen:finance.fiscalDocuments",
+      "screen:patios:processo:nfse",
     ],
     evidence: "tests/b-nfse-tela-f5-db.test.ts",
   }, [
@@ -768,7 +769,8 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
   ...area({
     area: "notas-fiscais", class: "SEPARA", owner: null,
-    reach: ["fiscal_documents:read"], evidence: "tests/b-leg-m07-07-fiscal-routes-db.test.ts",
+    reach: ["fiscal_documents:read", "reports:export", "reports:money:read", "reports:read", "screen:finance.fiscalDocuments"],
+    evidence: "tests/b-leg-m07-07-fiscal-routes-db.test.ts",
   }, [
     "GET /fiscal/documents/report",
     "GET /fiscal/documents/:id/print",
@@ -1024,6 +1026,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /auction-events/:eventId/lots",
     "GET /auction-events/:eventId/eligible",
     "POST /auction-events/:eventId/lots",
+    "POST /auction-events/:eventId/lots/preview",
   ]),
   ...area({
     area: "retirada-de-lote-por-alcance", class: "SEPARA", owner: null,

@@ -25,8 +25,10 @@ const INVENTARIO: Readonly<Record<string, number>> = {
   "modules/financial-entries/financial-entry-prisma.repository.ts · orm": 1,
   // Avulso: período → conta → INSERT.
   "modules/financial-entries/financial-entry.service.ts · avulso": 1,
-  // Estorno (título → lançamento original → INSERT) e baixa (título → conta → INSERT).
-  "modules/financial-entries/financial-entry.service.ts · unidade": 2,
+  // Estorno (título → lançamento original → INSERT).
+  "modules/financial-entries/financial-entry.service.ts · unidade": 1,
+  // Miolo da baixa (título → conta → INSERT), que saiu do serviço para a carga do legado usar o mesmo caminho.
+  "modules/financial-entries/title-settlement-in-unit.ts · unidade": 1,
   // Baixa pela rota do título.
   "modules/financial-entries/financial-entry.service.ts · baixa": 1,
   // Baixa agrupada (B-J4): período → títulos por id → caixas por id → contas por id → INSERT.
@@ -47,6 +49,9 @@ const INVENTARIO: Readonly<Record<string, number>> = {
   // Saída de caixa (B-CAIXA-SAIDAS): limite → usuário → período → caixa → pátio → pedido → conta → INSERT. O caixa vem antes do
   // pátio (na quitação é o contrário), então o conflito é possível e a unidade inteira passa por `runLedgerWrite`.
   "modules/financial-cash-sessions/financial-cash-session-prisma.repository.ts · unidade": 1,
+  // Carga do legado M04 (duas saídas da mesma função: título que já existia e título novo): lote → origens por ordem →
+  // período → título → conta → INSERT. `projectM04Batch` repete a transação da unidade inteira via runLedgerWrite.
+  "modules/legacy-import/importers/m04.import.ts · baixa": 2,
 };
 
 const FORMAS: ReadonlyArray<readonly [string, RegExp, ((arquivo: string) => boolean)?]> = [

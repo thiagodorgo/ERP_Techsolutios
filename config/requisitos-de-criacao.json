@@ -1407,6 +1407,40 @@
     }
   },
   "internos": {
+    "auctionLotsPreview": {
+      "classe": "INTERNO",
+      "exige": [
+        "process_ids"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/auction/auction.service.ts",
+        "funcao": "previewLots"
+      },
+      "tela": null,
+      "teste": "tests/auction-lots-preview.test.ts",
+      "rotas": [
+        "POST /api/v1/auction-events/:eventId/lots/preview"
+      ],
+      "falta": null,
+      "motivo": "Prévia do saldo dos processos escolhidos: só lê e soma, não cria lote nem outro registro. Usa POST porque a seleção pode ter até 500 processos."
+    },
+    "financialAccountYard": {
+      "classe": "INTERNO",
+      "exige": [
+        "tenant_id",
+        "account_id",
+        "yard_id"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/financial-accounts/financial-account-prisma.repository.ts",
+        "funcao": "replaceLinkedYards"
+      },
+      "tela": null,
+      "teste": "tests/b-j4-conta-patios-rota-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Vínculo entre uma conta e um pátio que já existem, gravado pela troca da lista de pátios da conta. A conta e o pátio é que são os cadastros, com os critérios deles."
+    },
     "platformPayoutShareActionReceipt": {
       "classe": "INTERNO",
       "exige": [

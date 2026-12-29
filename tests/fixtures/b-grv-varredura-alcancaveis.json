@@ -195,6 +195,7 @@
     "POST /api/v1/auction-events/:eventId/cancel",
     "POST /api/v1/auction-events/:eventId/lots",
     "POST /api/v1/auction-events/:eventId/lots/:lotId/withdraw",
+    "POST /api/v1/auction-events/:eventId/lots/preview",
     "POST /api/v1/auction-events/:eventId/publish",
     "POST /api/v1/auction-events/:eventId/result-import",
     "POST /api/v1/auction-events/:eventId/results",
