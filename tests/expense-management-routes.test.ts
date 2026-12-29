@@ -112,6 +112,31 @@ test("T-F5-RDV — gestor aprova uma vez, com o saldo conferido e sem autoaprova
   });
 });
 
+test("T-F5-SALDO — aprovação separa adiantamento a devolver de reembolso a pagar", async () => {
+  await withExpenseApi(async ({ baseUrl, seed }) => {
+    const report = await createReport(baseUrl, seed.tenantA, seed.technicianA, "technician");
+    const path = `${baseUrl}/api/v1/expense-reports/${report.id}`;
+    const actorHeaders = jsonHeaders(seed.tenantA, seed.technicianA, "technician");
+    const item = await fetch(`${path}/items`, {
+      method: "POST", headers: actorHeaders,
+      body: JSON.stringify({ categoryKey: "meal", spentAt: "2026-06-11T10:00:00Z", amount: 30 }),
+    });
+    assert.equal(item.status, 201, await item.clone().text());
+    const submitted = await fetch(`${path}/submit`, { method: "POST", headers: actorHeaders });
+    assert.equal(submitted.status, 200, await submitted.clone().text());
+    const approved = await fetch(`${path}/manager-approval`, {
+      method: "POST", headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+    });
+    assert.equal(approved.status, 200, await approved.clone().text());
+    const { data } = await readJson(approved);
+    assert.equal(data?.status, "approved_manager");
+    assert.equal(data?.totalAmount, 30);
+    assert.equal(data?.advanceAmount, 50);
+    assert.equal(data?.reimbursementAmount, 0);
+    assert.equal(data?.advanceReturnAmount, 20);
+  });
+});
+
 test("expense routes deny missing permission", async () => {
   await withExpenseApi(async ({ baseUrl, seed }) => {
     const response = await fetch(`${baseUrl}/api/v1/expense-policies`, {

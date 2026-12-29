@@ -1,3 +1,4 @@
+import { expenseReportBalance } from "./expense-management.types.js";
 import type {
   ExpenseCategory,
   ExpenseItem,
@@ -48,6 +49,7 @@ export function toExpenseReportDto(report: ExpenseReport) {
     advanceAmount: report.advanceAmount,
     totalAmount: report.totalAmount,
     reimbursementAmount: report.reimbursementAmount,
+    advanceReturnAmount: expenseReportBalance(report.totalAmount, report.advanceAmount).advanceReturnAmount,
     currency: report.currency,
     policyVersion: report.policyVersion ?? null,
     createdBy: report.createdBy,

@@ -345,6 +345,19 @@ if (!databaseUrl) {
       where: { tenant_id: tenantId, aggregate_id: report.id, event_type: "expense_report.approved_manager" },
     });
     assert.deepEqual(events.map(({ actor_user_id }) => actor_user_id), [manager.userId]);
+    const { data: advanceToReturn } = await json(201, call(author, "/expense-reports", "POST", {
+      periodStart: "2026-06-01", periodEnd: "2026-06-30", origin: "field", cost_center: "Operação",
+      advanceAmount: 50,
+    }));
+    const returnPath = `/expense-reports/${advanceToReturn.id}`;
+    await json(201, call(author, `${returnPath}/items`, "POST", { categoryKey: "meal", spentAt: "2026-06-11T10:00:00Z", amount: 30 }));
+    await json(200, call(author, `${returnPath}/submit`, "POST"));
+    // Simula a coluna salva pela versão anterior, que guardava a diferença em módulo.
+    await admin.expenseReport.update({ where: { id: advanceToReturn.id }, data: { reimbursement_amount: 20 } });
+    const { data: returned } = await json(200, call(manager, `${returnPath}/manager-approval`, "POST"));
+    assert.equal(returned.reimbursementAmount, 0);
+    assert.equal(returned.advanceReturnAmount, 20);
+    assert.equal((await admin.expenseReport.findUniqueOrThrow({ where: { id: advanceToReturn.id } })).reimbursement_amount.toFixed(2), "0.00");
     assert.equal(await admin.financialTitle.count({ where: { tenant_id: tenantId } }), 0);
   });
 

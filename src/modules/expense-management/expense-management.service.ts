@@ -413,7 +413,7 @@ export class ExpenseManagementService {
           throw new ExpenseManagementError(409, "EXPENSE_REPORT_LOCKED", "status_not_approvable", "Só relatórios enviados podem ser aprovados.");
         }
 
-        const approved = await repository.approveReportAsManager({ tenantId: actor.tenantId, reportId });
+        const approved = await repository.approveReportAsManager(report);
         await this.recordEvent(repository, actor, approved.id, "expense_report.approved_manager", { status: approved.status });
         return approved;
       });
