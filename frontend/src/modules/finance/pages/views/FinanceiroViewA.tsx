@@ -20,7 +20,7 @@ import { paymentMethodLabel, titleOpenBalance } from "../../entries/useFinanceAc
 import { formatBRL, formatCompactBRL, formatDueDate, getTitleSourceLabel, getTitleStatusLabel, getTitleStatusTone } from "../../titles/financial-titles.adapter";
 import type { FinancialTitle } from "../../titles/financial-titles.types";
 import { daysUntil, isOpenTitle, isTitleFocusTarget, monthName, targetLabel, titleMatchesTarget, type FinanceState, type FinanceTab } from "../financeiro.state";
-import { ClassificationNotice } from "./financeiro.shared";
+import { ClassificationNotice, FleetCard } from "./financeiro.shared";
 import { PaymentMethodSettlementBlocks } from "./financeiro.shared";
 import { YardStampsEntryLink } from "../../yard-stamps/YardStampsAccess";
 
@@ -292,7 +292,7 @@ export function FinanceiroViewA({
   const isPressed = (tab: FinanceTab, target: string | null) => state.tab === tab && state.target === target && state.accountId === null;
 
   const kpis = (
-    <div className="pat-kpi-row pat-kpi-row--6" aria-busy={model.summaryLoading ? true : undefined}>
+    <div className={model.summary.fleet && model.access.readPayables ? "pat-kpi-row pat-kpi-row--7" : "pat-kpi-row pat-kpi-row--6"} aria-busy={model.summaryLoading ? true : undefined}>
       {model.summaryLoading ? (
         Array.from({ length: 6 }).map((_, index) => (
           <div key={index} className="pat-kpi" aria-hidden="true">
@@ -376,6 +376,7 @@ export function FinanceiroViewA({
             onClick={readReconciliation ? () => go({ tab: "conc", target: "conc:pendente", accountId: null }) : undefined}
             ariaLabel={`A conciliar: ${pendingCount === null ? "contagem indisponível" : plural(pendingCount, "lançamento", "lançamentos")} — ver a conciliação`}
           />
+          <FleetCard model={model} />
         </>
       )}
     </div>

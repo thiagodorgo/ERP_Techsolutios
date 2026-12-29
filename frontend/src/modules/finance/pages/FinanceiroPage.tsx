@@ -46,7 +46,7 @@ import { YardStampsPage } from "../yard-stamps/YardStampsPage";
 import { AGGREGATE_KEYS, FinanceiroViewA, type FinanceiroEntryMessage, type FinanceiroViewModel } from "./views/FinanceiroViewA";
 import { FinanceiroViewB } from "./views/FinanceiroViewB";
 import { FinanceiroViewC } from "./views/FinanceiroViewC";
-import { TitleClassification } from "./views/financeiro.shared";
+import { FleetCard, TitleClassification } from "./views/financeiro.shared";
 
 const SITUATION_QUERIES: Readonly<Record<string, EntriesAggregateQuery>> = {
   [AGGREGATE_KEYS.pending]: { groupBy: "none", reconciled: false },
@@ -155,14 +155,14 @@ function FinanceiroTabs() {
     originCategoryId: filterKind === "origin" ? filterId : undefined,
     withoutCostCenter: state.withoutCostCenter,
   };
-  const titleFilterActive = Boolean(titleFilters.costCenterId || titleFilters.originCategoryId || titleFilters.withoutCostCenter);
+  const titleFilterActive = Boolean(titleFilters.costCenterId || titleFilters.originCategoryId || titleFilters.withoutCostCenter || (state.fleet && state.tab === "pag"));
   const receivables = useFinancialTitles("receivable", {
     enabled: readReceivables, screenPath: FINANCE_TITLE_SCREENS.receivable.path,
     focusTitleId: state.tab === "rec" ? focusTitleId : null, filters: titleFilters,
   });
   const payables = useFinancialTitles("payable", {
     enabled: readPayables, screenPath: FINANCE_TITLE_SCREENS.payable.path,
-    focusTitleId: state.tab === "pag" ? focusTitleId : null, filters: titleFilters,
+    focusTitleId: state.tab === "pag" ? focusTitleId : null, filters: state.fleet ? { ...titleFilters, sourceGroup: "fleet" as const } : titleFilters,
   });
   // Lista carregando não é recusa: a tela mostra a carga. Quem espera a resposta para liberar a baixa é o `batchAccess`.
   readReceivables = readReceivables && !receivables.directionForbidden;
@@ -474,6 +474,9 @@ function FinanceiroTabs() {
   if (state.withoutCostCenter) {
     classificationChips.push({ key: "sem-centro", label: "Sem centro de custo", clearLabel: "Remover o filtro Sem centro de custo", onClear: () => onState({ ...viewState, withoutCostCenter: false }) });
   }
+  if (state.fleet && state.tab === "pag") {
+    classificationChips.push({ key: "frota", label: "Contas da Frota", clearLabel: "Remover o filtro Contas da Frota", onClear: () => onState({ ...viewState, fleet: false }) });
+  }
   const classificationPanel = (title: FinancialTitle) => (
     <>
       <TitleHistory key={`historico:${title.id}`} title={title} context={title.direction === "payable" ? payables.context : receivables.context} message={entryMessage?.entryId === `title:${title.id}` ? entryMessage.text : null} />
@@ -497,8 +500,9 @@ function FinanceiroTabs() {
     ...(PROJECTED_CASH_FLOW_PERMISSIONS.every((permission) => can(permission)) ? [{ to: "/finance?aba=projecao", label: "Fluxo projetado" }] : []),
     ...(canOpenFinanceSubscreen(permissions, "archive") ? [{ to: "/finance?aba=arquivo", label: "Financeiro antigo" }] : []),
   ];
+  const atalhos = <FinanceiroAtalhos board={cashBoard} onCash={openCash} links={shortcutLinks} onNewPayable={canCreatePayable && access.readAccounts ? () => setNewPayableOpen(true) : undefined} onBatch={canOpenSettlementBatch ? () => setBatchOpen(true) : undefined} />;
   const model: FinanceiroViewModel = {
-    shortcuts: <FinanceiroAtalhos board={cashBoard} onCash={openCash} links={shortcutLinks} onNewPayable={canCreatePayable && access.readAccounts ? () => setNewPayableOpen(true) : undefined} onBatch={canOpenSettlementBatch ? () => setBatchOpen(true) : undefined} />,
+    shortcuts: atalhos,
     classificationChips,
     classificationNotice,
     titleFilterActive,
@@ -575,8 +579,9 @@ function FinanceiroTabs() {
           </Alert>
         </div>
       ) : null}
-      {appearance === "B" ? <FinanceiroViewB {...model} />
-        : appearance === "C" ? <FinanceiroViewC {...model} />
+      {/* B e C não têm a fileira de indicadores da A: o cartão da Frota entra junto dos atalhos, que as três mostram. */}
+      {appearance === "B" ? <FinanceiroViewB {...model} shortcuts={<>{atalhos}<div className="pat-kpi-row pat-kpi-row--4"><FleetCard model={model} /></div></>} />
+        : appearance === "C" ? <FinanceiroViewC {...model} shortcuts={<>{atalhos}<div className="pat-kpi-row pat-kpi-row--4"><FleetCard model={model} /></div></>} />
         : <FinanceiroViewA {...model} readStatement={readStatement} readReconciliation={readReconciliation} />}
 
       {batchOpen ? (
@@ -587,7 +592,7 @@ function FinanceiroTabs() {
           history={historyCategories}
           access={batchAccess}
           lists={{ receivable: receivables, payable: payables }}
-          listsFiltered={titleFilterActive}
+          listsFiltered={titleFilterActive || Boolean(state.fleet)}
           cashBoard={cashBoard}
           onCash={openCash}
           reverseEntry={actions.reverseEntry}
