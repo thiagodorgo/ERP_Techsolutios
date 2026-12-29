@@ -70,6 +70,11 @@ test.after(restoreGlobals);
 async function renderAppAt(pathname: string, permissions: readonly string[], backendRoles: readonly string[] = ["operator"]): Promise<string> {
   await seedSession(pathname, permissions, backendRoles);
   const { App } = await import("../src/App");
+  // Aguarda os módulos das duas rotas lazy antes de verificar o título.
+  await Promise.all([
+    import("../src/modules/patios/processes/pages/OtherDestinationsPage"),
+    import("../src/modules/patios/processes/pages/JudicialRemovalsPage"),
+  ]);
   // A consulta ao menu depende de um efeito que só roda no cliente.
   const browser = window;
   const { doc, win } = installMiniDom();
