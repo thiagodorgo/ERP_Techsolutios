@@ -94,9 +94,9 @@ function dueTag(cheque: Cheque): { readonly text: string; readonly color: string
   if (cheque.status !== "registered") return null;
   const days = daysUntilDue(cheque.dueDate);
   if (days === null) return null;
-  if (days < 0) return { text: `passou · ${-days} d`, color: "#B91C1C" };
-  if (days === 0) return { text: "hoje", color: "#B45309" };
-  return { text: `em ${days} d`, color: "#334155" };
+  if (days < 0) return { text: `passou · ${-days} d`, color: "var(--tela-perigo)" };
+  if (days === 0) return { text: "hoje", color: "var(--tela-aviso)" };
+  return { text: `em ${days} d`, color: "var(--tela-texto)" };
 }
 
 // Cheque antigo pode não ter "bom para" nem a marca de à vista: a linha leva a marca e a lista pode ser filtrada por eles.
@@ -157,7 +157,7 @@ export function ChequesTable({
       header: "TÍTULO",
       render: (c) =>
         c.titleId ? (
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontWeight: 700, color: "#1D4ED8" }}>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontWeight: 700, color: "var(--tela-info-forte)" }}>
             <Link2 size={13} aria-hidden="true" />
             Vinculado a título
           </span>
@@ -186,7 +186,7 @@ export function ChequesTable({
       width: "13%",
       align: "right",
       tabular: true,
-      render: (c) => <b style={{ color: c.direction === "received" ? "#059669" : "#B91C1C" }}>{formatMoney(c.amount)}</b>,
+      render: (c) => <b style={{ color: c.direction === "received" ? "var(--tela-ok-marca)" : "var(--tela-perigo)" }}>{formatMoney(c.amount)}</b>,
     },
     { key: "status", header: "SITUAÇÃO", width: "13%", render: (c) => <StatusChip status={c.status} /> },
   ];
@@ -247,7 +247,7 @@ export function ChequeDetail({ model, cheque }: { readonly model: ChequesViewMod
         </div>
       </div>
       {fresh.titleId && (fresh.status === "registered" || fresh.status === "deposited") ? (
-        <p className="pat-ab-detail-note" style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12, color: "#1E3A8A", margin: "8px 0 0" }}>
+        <p className="pat-ab-detail-note" style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12, color: "var(--tela-info-profundo)", margin: "8px 0 0" }}>
           <Link2 size={13} aria-hidden="true" />
           <span>
             {`Vinculado ao título ${title?.document ?? ""}`.trim()}. Para cancelar, um administrador desvincula no título, no{" "}
@@ -303,7 +303,7 @@ export function ServerPager({ model, shown }: { readonly model: ChequesViewModel
 export function PendingCaption({ list, filter }: { readonly list: ChequeList; readonly filter: ChequeListFilter }) {
   if (filter.status !== "pending" || !list.pendingTotals) return null;
   return (
-    <p className="financeiro-bc__note" style={{ margin: "8px 18px 0", fontSize: 12, color: "#475569" }}>
+    <p className="financeiro-bc__note" style={{ margin: "8px 18px 0", fontSize: 12, color: "var(--tela-texto-2)" }}>
       {`Pendentes: ${list.pendingTotals.registered} registrados e ${list.pendingTotals.deposited} depositados.`}
       {filter.link === "linked" ? " Mostrando só os vinculados a título entre eles." : filter.link === "unlinked" ? " Mostrando só os sem título entre eles." : ""}
       {list.complete ? "" : " A lista mostra os 100 primeiros de cada situação."}
@@ -360,7 +360,7 @@ export function ListStates({ model, children, emptyText }: { readonly model: Che
     return (
       <div aria-busy="true" aria-label="Carregando">
         {Array.from({ length: 6 }).map((_, row) => (
-          <div key={row} style={{ display: "flex", gap: 14, padding: "12px 18px", borderBottom: "1px solid #F1F5F9" }}>
+          <div key={row} style={{ display: "flex", gap: 14, padding: "12px 18px", borderBottom: "1px solid var(--tela-neutro-fundo)" }}>
             {Array.from({ length: 6 }).map((__, col) => (
               <span key={col} className="pat-skel" style={{ width: col === 1 ? "30%" : "12%", height: 12 }} />
             ))}
@@ -371,7 +371,7 @@ export function ListStates({ model, children, emptyText }: { readonly model: Che
   }
   if (list.items.length === 0) {
     return (
-      <p data-state="empty" style={{ padding: "28px 18px", textAlign: "center", color: "#64748B", fontSize: 13, margin: 0 }}>
+      <p data-state="empty" style={{ padding: "28px 18px", textAlign: "center", color: "var(--tela-texto-3)", fontSize: 13, margin: 0 }}>
         {emptyText}
       </p>
     );

@@ -65,9 +65,9 @@ function available(used: number, included: number): number | null {
 
 /** O selo do cartão: "Passou do limite" acima da franquia, "Em estimativa" sem medição; nada no resto. */
 export function UsageBadge({ overLimit, pending = false }: { readonly overLimit: boolean; readonly pending?: boolean }) {
-  if (pending) return <StatusPill label="Em estimativa" bg="#f1f5f9" fg="#475569" icon={<Clock size={12} />} />;
+  if (pending) return <StatusPill label="Em estimativa" bg="var(--tela-neutro-fundo)" fg="var(--tela-texto-2)" icon={<Clock size={12} />} />;
   if (!overLimit) return null;
-  return <StatusPill label="Passou do limite" bg="#fee2e2" fg="#b91c1c" icon={<AlertTriangle size={12} />} />;
+  return <StatusPill label="Passou do limite" bg="var(--tela-perigo-fundo-2)" fg="var(--tela-perigo)" icon={<AlertTriangle size={12} />} />;
 }
 
 export function UsagePie({

@@ -15,10 +15,10 @@ export const RECONCILED_LOCK_PHRASE =
   "Este lançamento está conciliado. Para estornar ou excluir, um administrador (ou o Financeiro, se a organização permitir) precisa desfazer a conciliação.";
 
 export function reconciliationPill(entry: Pick<FinancialEntry, "reconciled" | "divergenceType">) {
-  if (!entry.reconciled) return <StatusPill label="A conciliar" bg="#EFF6FF" fg="#2563EB" dot="#60A5FA" />;
-  if (entry.divergenceType === "value") return <StatusPill label="Com ressalva · valor" bg="#FFFBEB" fg="#B45309" dot="#F59E0B" />;
-  if (entry.divergenceType === "date") return <StatusPill label="Com ressalva · data" bg="#FFFBEB" fg="#B45309" dot="#F59E0B" />;
-  return <StatusPill label="Conciliado" bg="#ECFDF5" fg="#059669" dot="#22C55E" />;
+  if (!entry.reconciled) return <StatusPill label="A conciliar" bg="var(--tela-info-fundo)" fg="var(--tela-info)" dot="var(--tela-info-vivo)" />;
+  if (entry.divergenceType === "value") return <StatusPill label="Com ressalva · valor" bg="var(--tela-aviso-fundo)" fg="var(--tela-aviso)" dot="var(--tela-aviso-vivo)" />;
+  if (entry.divergenceType === "date") return <StatusPill label="Com ressalva · data" bg="var(--tela-aviso-fundo)" fg="var(--tela-aviso)" dot="var(--tela-aviso-vivo)" />;
+  return <StatusPill label="Conciliado" bg="var(--tela-sucesso-fundo)" fg="var(--tela-ok-marca)" dot="var(--tela-ok-vivo)" />;
 }
 
 function Field({ label, children }: { readonly label: string; readonly children: ReactNode }) {
@@ -30,7 +30,7 @@ function Field({ label, children }: { readonly label: string; readonly children:
   );
 }
 
-const heading = { fontSize: 11, fontWeight: 800, color: "#64748B", letterSpacing: ".06em", textTransform: "uppercase" } as const;
+const heading = { fontSize: 11, fontWeight: 800, color: "var(--tela-texto-3)", letterSpacing: ".06em", textTransform: "uppercase" } as const;
 
 export function EntryDetail({
   entry,
@@ -79,7 +79,7 @@ export function EntryDetail({
           {accountName ? <Field label="Conta">{accountName}</Field> : null}
           <Field label="Meio">{paymentMethodLabel(entry.paymentMethod)}</Field>
           <Field label="Valor">
-            <b style={{ color: incoming ? "#059669" : "#B91C1C" }}>{`${incoming ? "entrada +" : "saída −"}${formatBRL(entry.amount)}`}</b>
+            <b style={{ color: incoming ? "var(--tela-ok-marca)" : "var(--tela-perigo)" }}>{`${incoming ? "entrada +" : "saída −"}${formatBRL(entry.amount)}`}</b>
           </Field>
         </div>
         <div className="pat-ab-detail-col">
@@ -163,7 +163,7 @@ export function EntryDetail({
         ) : null}
       </div>
       {entry.reconciled ? (
-        <p id={`trava-${entry.id}`} style={{ fontSize: 12, color: "#64748B", margin: 0 }}>
+        <p id={`trava-${entry.id}`} style={{ fontSize: 12, color: "var(--tela-texto-3)", margin: 0 }}>
           {RECONCILED_LOCK_PHRASE}
         </p>
       ) : null}

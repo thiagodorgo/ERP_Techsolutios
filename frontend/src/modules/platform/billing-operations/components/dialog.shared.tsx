@@ -233,7 +233,7 @@ export function ReasonField({ label, help, value, onChange, autoFocus = false }:
   return (
     <label className="ui-field">
       <span>
-        {label} <span aria-hidden="true" style={{ color: "#b91c1c" }}>*</span>
+        {label} <span aria-hidden="true" style={{ color: "var(--tela-perigo)" }}>*</span>
       </span>
       <textarea className="ui-input" rows={3} maxLength={500} value={value} onChange={(event) => onChange(event.currentTarget.value)} aria-invalid={short ? "true" : undefined} data-autofoco={autoFocus ? "" : undefined} />
       <small>
@@ -252,7 +252,7 @@ export function ChargeIdField({ value, onChange }: { readonly value: string; rea
   return (
     <label className="ui-field">
       <span>
-        Código da cobrança no painel do provedor <span aria-hidden="true" style={{ color: "#b91c1c" }}>*</span>
+        Código da cobrança no painel do provedor <span aria-hidden="true" style={{ color: "var(--tela-perigo)" }}>*</span>
       </span>
       <input className="ui-input pat-mono" autoComplete="off" spellCheck={false} value={value} onChange={(event) => onChange(event.currentTarget.value)} aria-invalid={invalid ? "true" : undefined} data-autofoco="" />
       {invalid ? (

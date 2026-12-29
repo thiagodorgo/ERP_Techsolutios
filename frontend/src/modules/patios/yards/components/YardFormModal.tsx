@@ -62,7 +62,7 @@ const FIELD_ID: Record<string, string> = {
 
 const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "var(--space-12)" };
 const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-const sectionStyle: CSSProperties = { gridColumn: "1 / -1", marginTop: "var(--space-8)", fontSize: "var(--text-sm)", fontWeight: 700, color: "#334155" };
+const sectionStyle: CSSProperties = { gridColumn: "1 / -1", marginTop: "var(--space-8)", fontSize: "var(--text-sm)", fontWeight: 700, color: "var(--tela-texto)" };
 const helperStyle: CSSProperties = { display: "block", marginTop: 4, color: "var(--text-secondary)", fontSize: "var(--text-xs)" };
 // As ações (e a pergunta da conta dividida) ficam sempre à vista: só os campos rolam.
 const actionsStyle: CSSProperties = { position: "sticky", bottom: 0, zIndex: 1, background: "var(--surface-panel)", paddingTop: "var(--space-8)" };

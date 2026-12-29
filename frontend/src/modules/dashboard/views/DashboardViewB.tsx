@@ -36,22 +36,22 @@ import type { DashboardViewModel } from "./dashboard.view-model";
 
 /** A carteira ATIVA: as 7 situações não finalizadas do agregado, na ordem do ciclo (referência `ETAPAS`). */
 export const ETAPAS: readonly { readonly key: keyof DashboardSummaryByStatus; readonly label: string; readonly color: string }[] = [
-  { key: "open", label: "Aberta", color: "#94A3B8" },
-  { key: "assigned", label: "Atribuída", color: "#60A5FA" },
-  { key: "accepted", label: "Aceita", color: "#2563EB" },
-  { key: "on_route", label: "Em rota", color: "#0EA5E9" },
-  { key: "on_site", label: "No local", color: "#22C55E" },
-  { key: "in_progress", label: "Em atendimento", color: "#F59E0B" },
-  { key: "paused", label: "Pausada", color: "#B45309" },
+  { key: "open", label: "Aberta", color: "var(--tela-texto-4)" },
+  { key: "assigned", label: "Atribuída", color: "var(--tela-info-vivo)" },
+  { key: "accepted", label: "Aceita", color: "var(--tela-info)" },
+  { key: "on_route", label: "Em rota", color: "var(--tela-ceu-vivo)" },
+  { key: "on_site", label: "No local", color: "var(--tela-ok-vivo)" },
+  { key: "in_progress", label: "Em atendimento", color: "var(--tela-aviso-vivo)" },
+  { key: "paused", label: "Pausada", color: "var(--tela-aviso)" },
 ];
 
 /** As 5 situações de campo da referência (`CAMPO_SEG`), pelo rótulo de `fieldStatusMeta`. */
 export const CAMPO_SEGMENTOS: readonly { readonly label: string; readonly color: string }[] = [
-  { label: "Em rota", color: "#2563EB" },
-  { label: "No local", color: "#22C55E" },
-  { label: "Em atendimento", color: "#F59E0B" },
-  { label: "Disponível", color: "#94A3B8" },
-  { label: "Sem sinal recente", color: "#DC2626" },
+  { label: "Em rota", color: "var(--tela-info)" },
+  { label: "No local", color: "var(--tela-ok-vivo)" },
+  { label: "Em atendimento", color: "var(--tela-aviso-vivo)" },
+  { label: "Disponível", color: "var(--tela-texto-4)" },
+  { label: "Sem sinal recente", color: "var(--tela-perigo-marca)" },
 ];
 
 function Carteira({ model }: { readonly model: DashboardViewModel }) {
@@ -207,13 +207,13 @@ export function DashboardViewB(model: DashboardViewModel) {
                   <div className="apardash-dia" aria-live="polite">
                     <b>{dia === days.length - 1 ? "Hoje" : dayMonthOf(point.date)}</b>
                     <span>
-                      <span className="pat-dash-dot" style={{ background: "#2563EB" }} aria-hidden="true" /> {point.created} abertas
+                      <span className="pat-dash-dot" style={{ background: "var(--tela-info)" }} aria-hidden="true" /> {point.created} abertas
                     </span>
                     <span>
-                      <span className="pat-dash-dot" style={{ background: "#22C55E" }} aria-hidden="true" /> {point.completed} concluídas
+                      <span className="pat-dash-dot" style={{ background: "var(--tela-ok-vivo)" }} aria-hidden="true" /> {point.completed} concluídas
                     </span>
                     <span>
-                      <span className="pat-dash-dot" style={{ background: "#CBD5E1" }} aria-hidden="true" /> {point.cancelled} canceladas
+                      <span className="pat-dash-dot" style={{ background: "var(--tela-fio-forte)" }} aria-hidden="true" /> {point.cancelled} canceladas
                     </span>
                     <span className="apardash-dia__dica">· clique num dia</span>
                   </div>

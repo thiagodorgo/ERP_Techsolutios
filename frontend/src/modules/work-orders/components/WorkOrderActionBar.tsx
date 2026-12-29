@@ -22,7 +22,7 @@ import { PrintWorkOrderModal } from "./PrintWorkOrderModal";
 // (a cópia é uma OS nova); Imprimir é de todos (só arruma na tela o que o ator já enxerga).
 
 const btn: CSSProperties = { display: "flex", alignItems: "center", gap: 6, padding: "9px 16px", borderRadius: 10, fontSize: 13, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" };
-const btnGhost: CSSProperties = { ...btn, background: "#fff", border: "1px solid #E2E8F0", color: "#334155" };
+const btnGhost: CSSProperties = { ...btn, background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", color: "var(--tela-texto)" };
 // SEM `background` inline: quem pinta (repouso/hover/foco) é a classe `.ui-menu-item` do DS. Style inline
 // venceria o seletor e mataria o :hover — foi exatamente o que a cognicao mediu morto no ⋮ (J-Ω3F-6B).
 const menuItem: CSSProperties = { display: "flex", alignItems: "center", gap: 8, width: "100%", padding: "9px 12px", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer", fontFamily: "inherit", textAlign: "left" };
@@ -114,11 +114,11 @@ export function WorkOrderActionBar({
     // no @media print, o print-root (absolute) ancora NELA e o papel sai deslocado/cortado (cognicao J-Ω3F-6B).
     <div className="wo-print-anchor" style={{ display: "flex", gap: 8, position: "relative" }}>
       {workOrder.checklistId ? (
-        <button type="button" onClick={() => navigate(`/operations/checklists/${workOrder.checklistId}/run`)} style={{ ...btn, background: "#2563EB", border: "none", color: "#fff" }}><ClipboardList size={15} />Abrir checklist</button>
+        <button type="button" onClick={() => navigate(`/operations/checklists/${workOrder.checklistId}/run`)} style={{ ...btn, background: "var(--tela-acao)", border: "none", color: "var(--tela-sobre-cor)" }}><ClipboardList size={15} />Abrir checklist</button>
       ) : null}
 
       {/* #22 Copiar URL (deep-link) — confirmação inline (sem toast) */}
-      <button type="button" onClick={() => void handleCopyUrl()} aria-label="Copiar link da ordem de serviço" style={{ ...btnGhost, color: copied ? "#059669" : "#334155", borderColor: copied ? "#A7F3D0" : "#E2E8F0" }}>
+      <button type="button" onClick={() => void handleCopyUrl()} aria-label="Copiar link da ordem de serviço" style={{ ...btnGhost, color: copied ? "var(--tela-ok-marca)" : "var(--tela-texto)", borderColor: copied ? "var(--tela-sucesso-borda)" : "var(--tela-fio)" }}>
         <Copy size={14} />{copied ? "Copiado!" : "Copiar"}
       </button>
 
@@ -192,20 +192,20 @@ export function WorkOrderActionsMenu({
   onCancel: () => void;
 }) {
   return (
-    <div role="menu" style={{ position: "absolute", top: "calc(100% + 6px)", right: 0, background: "#fff", border: "1px solid #E2E8F0", borderRadius: 12, boxShadow: "0 8px 24px rgba(15,23,42,.10)", padding: 6, zIndex: 20, minWidth: 220 }}>
-      <button type="button" role="menuitem" onClick={onCopyWhatsApp} className="ui-menu-item" style={{ ...menuItem, color: waCopied ? "#059669" : "#334155" }}>
+    <div role="menu" style={{ position: "absolute", top: "calc(100% + 6px)", right: 0, background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 12, boxShadow: "var(--tela-sombra-lista)", padding: 6, zIndex: 20, minWidth: 220 }}>
+      <button type="button" role="menuitem" onClick={onCopyWhatsApp} className="ui-menu-item" style={{ ...menuItem, color: waCopied ? "var(--tela-ok-marca)" : "var(--tela-texto)" }}>
         <Share2 size={14} />{waCopied ? "Texto copiado!" : "Copiar texto p/ WhatsApp"}
       </button>
 
       {canDuplicate ? (
-        <button type="button" role="menuitem" onClick={onDuplicate} className="ui-menu-item" style={{ ...menuItem, color: "#334155" }}>
+        <button type="button" role="menuitem" onClick={onDuplicate} className="ui-menu-item" style={{ ...menuItem, color: "var(--tela-texto)" }}>
           <CopyPlus size={14} aria-hidden />Duplicar
         </button>
       ) : null}
 
       {canCancel ? (
         <>
-          <div style={{ height: 1, background: "#F1F5F9", margin: "5px 4px" }} />
+          <div style={{ height: 1, background: "var(--tela-neutro-fundo)", margin: "5px 4px" }} />
           <button type="button" role="menuitem" onClick={onCancel} className="ui-menu-item" style={{ ...menuItem, color: "var(--color-status-danger)" }}>
             <Ban size={14} aria-hidden />Cancelar
           </button>

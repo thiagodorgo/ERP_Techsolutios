@@ -473,48 +473,48 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
       <section className="pat-kpi-row pat-kpi-row--4" aria-label="Passos da rotina do dia">
         <KpiStatCard
           icon={Receipt}
-          iconColor="#DC2626"
-          iconBg="#FEF2F2"
+          iconColor="var(--tela-perigo-marca)"
+          iconBg="var(--tela-perigo-fundo)"
           value={toSettle.length}
           label="Baixar o que venceu"
           hint={titlesComplete ? `${formatCompactBRL(model.summary.receivable.overdueAmount)} a receber · ${formatCompactBRL(model.summary.payable.overdueAmount)} a pagar vencidos` : hintLoaded}
-          tag={{ label: "Passo 1", bg: "#EFF6FF", fg: "#1D4ED8" }}
+          tag={{ label: "Passo 1", bg: "var(--tela-info-fundo)", fg: "var(--tela-info-forte)" }}
           pressed={step === "baixar" && !state.target && !chequeInfo}
           onClick={() => go({ tab: "rec", target: null })}
           ariaLabel={`Baixar o que venceu: ${plural(toSettle.length, "título", "títulos")}${titlesComplete ? "" : " carregados"} — abrir o passo 1`}
         />
         <KpiStatCard
           icon={CheckCircle2}
-          iconColor="#2563EB"
-          iconBg="#EFF6FF"
+          iconColor="var(--tela-info)"
+          iconBg="var(--tela-info-fundo)"
           value={pendingCount ?? "Indisponível"}
           label="Conciliar com o banco"
           hint={pendingCount === null ? "o servidor não respondeu a contagem" : "entradas e saídas ainda sem conferência"}
-          tag={{ label: "Passo 2", bg: "#EFF6FF", fg: "#1D4ED8" }}
+          tag={{ label: "Passo 2", bg: "var(--tela-info-fundo)", fg: "var(--tela-info-forte)" }}
           pressed={!scoped && step === "conciliar" && state.target === "conc:pendente"}
           onClick={() => go({ tab: "conc", target: "conc:pendente" })}
           ariaLabel={`Conciliar com o banco: ${pendingCount === null ? "contagem indisponível" : plural(pendingCount, "lançamento", "lançamentos")} — abrir o passo 2`}
         />
         <KpiStatCard
           icon={AlertTriangle}
-          iconColor="#B45309"
-          iconBg="#FFFBEB"
+          iconColor="var(--tela-aviso)"
+          iconBg="var(--tela-aviso-fundo)"
           value={valueCount !== null && dateCount !== null ? valueCount + dateCount : "Indisponível"}
           label="Revisar ressalvas"
           hint={valueCount !== null && dateCount !== null ? `${valueCount} de valor · ${dateCount} de data` : "o servidor não respondeu a contagem"}
-          tag={{ label: "Passo 3", bg: "#EFF6FF", fg: "#1D4ED8" }}
+          tag={{ label: "Passo 3", bg: "var(--tela-info-fundo)", fg: "var(--tela-info-forte)" }}
           pressed={!scoped && step === "ressalvas"}
           onClick={() => go({ tab: "conc", target: "conc:valor" })}
           ariaLabel={`Revisar ressalvas: ${valueCount !== null && dateCount !== null ? plural(valueCount + dateCount, "lançamento", "lançamentos") : "contagem indisponível"} — abrir o passo 3`}
         />
         <KpiStatCard
           icon={Banknote}
-          iconColor="#7C3AED"
-          iconBg="#F5F3FF"
+          iconColor="var(--tela-violeta)"
+          iconBg="var(--tela-violeta-fundo)"
           value={model.summary.cheques.pendingReceivedCount}
           label="Cheques a compensar"
           hint={`${formatBRL(model.summary.cheques.pendingReceivedAmount)} · baixam os títulos sozinhos`}
-          tag={{ label: `${model.summary.cheques.pendingIssuedCount} ${model.summary.cheques.pendingIssuedCount === 1 ? "emitido" : "emitidos"}`, bg: "#F1F5F9", fg: "#475569" }}
+          tag={{ label: `${model.summary.cheques.pendingIssuedCount} ${model.summary.cheques.pendingIssuedCount === 1 ? "emitido" : "emitidos"}`, bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-2)" }}
           pressed={chequeInfo}
           onClick={() => setChequeInfo((current) => !current)}
           ariaLabel={`Cheques a compensar: ${plural(model.summary.cheques.pendingReceivedCount, "cheque", "cheques")} — como conferir`}

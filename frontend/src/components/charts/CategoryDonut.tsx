@@ -61,10 +61,10 @@ export function CategoryDonut({ segments, centerValue, centerLabel, ariaLabel, p
           offset += length;
           return arc;
         })}
-        <text x={50} y={49} textAnchor="middle" fontSize={19} fontWeight={800} fill="#0f172a">
+        <text x={50} y={49} textAnchor="middle" fontSize={19} fontWeight={800} fill="var(--text-strong)">
           {centerValue ?? "—"}
         </text>
-        <text x={50} y={63} textAnchor="middle" fontSize={9.5} fill="#64748b">
+        <text x={50} y={63} textAnchor="middle" fontSize={9.5} fill="var(--tela-texto-3)">
           {centerLabel}
         </text>
       </svg>

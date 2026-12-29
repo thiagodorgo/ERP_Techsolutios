@@ -54,8 +54,8 @@ const GEOMETRY: Readonly<Record<"lines" | "bars", Geometry>> = {
   lines: { w: 560, h: 196, x0: 52, x1: 552, y0: 158, y1: 14 },
   bars: { w: 760, h: 206, x0: 56, x1: 752, y0: 166, y1: 14 },
 };
-const COLOR_A = "#2563eb";
-const COLOR_B = "#ef4444";
+const COLOR_A = "var(--tela-info)";
+const COLOR_B = "var(--tela-perigo-vivo)";
 
 /** Escala curta da referência (`Rk`, a mesma do `ScatterPlot`): abaixo de 10 com centavos; de 1.000 em diante, "mil". */
 function scaleText(value: number, currency: string, scale: "money" | "count"): string {
@@ -128,10 +128,10 @@ export function MonthSeriesChart({ mode, points, pressedKey = null, onSelect, ar
           >
             <rect className="ui-month-series__hit" x={X0 + index * cw + 3} y={Y1 - 6} width={cw - 6} height={Y0 - Y1 + 34} rx={6} />
             {mode === "bars" && point.state === "ok" && point.a !== null ? <rect x={center - 17} y={y(point.a)} width={15} height={Y0 - y(point.a)} rx={3} fill={COLOR_A} pointerEvents="none" /> : null}
-            {mode === "bars" && point.state === "ok" && point.b !== null ? <rect x={center + 2} y={y(point.b)} width={15} height={Y0 - y(point.b)} rx={3} fill="#f87171" pointerEvents="none" /> : null}
+            {mode === "bars" && point.state === "ok" && point.b !== null ? <rect x={center + 2} y={y(point.b)} width={15} height={Y0 - y(point.b)} rx={3} fill="var(--color-chart-outflow)" pointerEvents="none" /> : null}
             {mode === "bars" && missingB ? <rect x={center + 2} y={Y0 - 30} width={15} height={30} rx={3} className="ui-month-series__dashed" pointerEvents="none" /> : null}
             {mode === "lines" && point.state === "ok" && point.a !== null && point.b !== null ? (
-              <rect x={center - 7} y={Math.min(y(point.a), y(point.b))} width={14} height={Math.abs(y(point.a) - y(point.b))} rx={3} fill={point.a >= point.b ? "#bbf7d0" : "#fecaca"} pointerEvents="none" />
+              <rect x={center - 7} y={Math.min(y(point.a), y(point.b))} width={14} height={Math.abs(y(point.a) - y(point.b))} rx={3} fill={point.a >= point.b ? "var(--tela-ok-borda)" : "var(--tela-perigo-borda)"} pointerEvents="none" />
             ) : null}
             {mode === "lines" && missingB ? <line x1={center} x2={center} y1={y(point.a ?? 0)} y2={Y0} className="ui-month-series__dashed-line" pointerEvents="none" /> : null}
             <text x={center} y={Y0 + 16} textAnchor="middle" className={pressed ? "ui-month-series__label ui-month-series__label--pressed" : "ui-month-series__label"} pointerEvents="none">
@@ -150,8 +150,8 @@ export function MonthSeriesChart({ mode, points, pressedKey = null, onSelect, ar
           {points.map((point, index) =>
             point.state === "ok" ? (
               <g key={`p-${point.key}`} pointerEvents="none">
-                {point.a !== null ? <circle cx={cx(index)} cy={y(point.a)} r={3.5} fill="#fff" stroke={COLOR_A} strokeWidth={2} /> : null}
-                {point.b !== null ? <circle cx={cx(index)} cy={y(point.b)} r={3.5} fill="#fff" stroke={COLOR_B} strokeWidth={2} /> : null}
+                {point.a !== null ? <circle cx={cx(index)} cy={y(point.a)} r={3.5} fill="var(--surface-panel)" stroke={COLOR_A} strokeWidth={2} /> : null}
+                {point.b !== null ? <circle cx={cx(index)} cy={y(point.b)} r={3.5} fill="var(--surface-panel)" stroke={COLOR_B} strokeWidth={2} /> : null}
               </g>
             ) : null,
           )}

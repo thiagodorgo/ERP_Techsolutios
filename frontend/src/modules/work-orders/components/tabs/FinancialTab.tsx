@@ -41,17 +41,17 @@ import { InvoiceWorkOrderDialog, type InvoiceShown } from "../InvoiceWorkOrderDi
 // que zero e OS não cancelada), diálogo de confirmação, aviso com o valor que o SERVIDOR faturou (e a divergência, se houver), chip
 // "Faturado" sem editar nem excluir, e o quadro "Títulos desta OS". A recusa vira a frase da lista fechada do modelo.
 
-const card: CSSProperties = { background: "#fff", border: "1px solid #E2E8F0", borderRadius: 14 };
-const th: CSSProperties = { fontSize: 11.5, color: "#94A3B8", fontWeight: 700, textAlign: "left", padding: "10px 14px", textTransform: "uppercase", letterSpacing: ".3px" };
-const td: CSSProperties = { fontSize: 13, color: "#0F172A", padding: "12px 14px", borderTop: "1px solid #F1F5F9", verticalAlign: "middle" };
-const input: CSSProperties = { width: "100%", padding: "8px 10px", border: "1px solid #CBD5E1", borderRadius: 8, fontSize: 13, fontFamily: "inherit", boxSizing: "border-box" };
-const iconBtn: CSSProperties = { display: "inline-flex", alignItems: "center", justifyContent: "center", width: 32, height: 32, borderRadius: 8, border: "1px solid #E2E8F0", background: "#fff", color: "#475569", cursor: "pointer" };
-const primaryBtn: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 7, padding: "9px 15px", background: "#2563EB", border: "none", borderRadius: 10, fontSize: 13, fontWeight: 700, color: "#fff", cursor: "pointer", fontFamily: "inherit" };
+const card: CSSProperties = { background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 14 };
+const th: CSSProperties = { fontSize: 11.5, color: "var(--tela-texto-4)", fontWeight: 700, textAlign: "left", padding: "10px 14px", textTransform: "uppercase", letterSpacing: ".3px" };
+const td: CSSProperties = { fontSize: 13, color: "var(--text-strong)", padding: "12px 14px", borderTop: "1px solid var(--tela-neutro-fundo)", verticalAlign: "middle" };
+const input: CSSProperties = { width: "100%", padding: "8px 10px", border: "1px solid var(--tela-fio-forte)", borderRadius: 8, fontSize: 13, fontFamily: "inherit", boxSizing: "border-box" };
+const iconBtn: CSSProperties = { display: "inline-flex", alignItems: "center", justifyContent: "center", width: 32, height: 32, borderRadius: 8, border: "1px solid var(--tela-fio)", background: "var(--surface-panel)", color: "var(--tela-texto-2)", cursor: "pointer" };
+const primaryBtn: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 7, padding: "9px 15px", background: "var(--tela-acao)", border: "none", borderRadius: 10, fontSize: 13, fontWeight: 700, color: "var(--tela-sobre-cor)", cursor: "pointer", fontFamily: "inherit" };
 const pill: CSSProperties = { fontSize: 11, fontWeight: 700, padding: "3px 9px", borderRadius: 99, whiteSpace: "nowrap" };
 // O tom do "Pago" do Financeiro, pelo adaptador (J-559, C3-A4: sem o par de cores escrito à mão aqui).
 const paidTone = getTitleStatusTone("paid");
 const invoicedPill: CSSProperties = { ...pill, background: paidTone.bg, color: paidTone.color };
-const errorBox: CSSProperties = { marginTop: 14, padding: "10px 13px", background: "#FEF2F2", border: "1px solid #FECACA", borderRadius: 9, fontSize: 12.5, color: "#B91C1C" };
+const errorBox: CSSProperties = { marginTop: 14, padding: "10px 13px", background: "var(--tela-perigo-fundo)", border: "1px solid var(--tela-perigo-borda)", borderRadius: 9, fontSize: 12.5, color: "var(--tela-perigo)" };
 
 type TitleRow =
   | { readonly kind: "loaded"; readonly title: WorkOrderInvoiceTitle }
@@ -304,7 +304,7 @@ export function FinancialTab({
       <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, marginBottom: 4, flexWrap: "wrap" }}>
         <div>
           <div style={{ fontSize: 15, fontWeight: 800 }}>Itens financeiros</div>
-          <div style={{ fontSize: 12.5, color: "#64748B", marginTop: 3 }}>Serviços da tabela de valores do cliente (valor congelado no lançamento) e itens avulsos.</div>
+          <div style={{ fontSize: 12.5, color: "var(--tela-texto-3)", marginTop: 3 }}>Serviços da tabela de valores do cliente (valor congelado no lançamento) e itens avulsos.</div>
         </div>
         {canCreate || invoiceAction?.visible ? (
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -318,7 +318,7 @@ export function FinancialTab({
                 <button type="button" style={primaryBtn} disabled={busy} onClick={() => void openTariffForm()}>
                   <Plus size={16} /> Lançar da tabela
                 </button>
-                <button type="button" style={{ ...primaryBtn, background: "#fff", color: "#2563EB", border: "1px solid #BFDBFE" }} disabled={busy} onClick={() => { setAdding((v) => !v); setAddingTariff(false); }}>
+                <button type="button" style={{ ...primaryBtn, background: "var(--surface-panel)", color: "var(--tela-info)", border: "1px solid var(--tela-info-borda)" }} disabled={busy} onClick={() => { setAdding((v) => !v); setAddingTariff(false); }}>
                   <Plus size={16} /> Item avulso
                 </button>
               </>
@@ -359,14 +359,14 @@ export function FinancialTab({
       ) : null}
 
       {addingTariff && canCreate ? (
-        <div style={{ marginTop: 14, padding: 14, border: "1px solid #BFDBFE", borderRadius: 12, background: "#F8FAFF" }}>
-          <div style={{ fontSize: 12.5, fontWeight: 700, color: "#1E40AF", marginBottom: 10 }}>Lançar serviço da tabela de valores do cliente</div>
+        <div style={{ marginTop: 14, padding: 14, border: "1px solid var(--tela-info-borda)", borderRadius: 12, background: "var(--tela-info-fundo-3)" }}>
+          <div style={{ fontSize: 12.5, fontWeight: 700, color: "var(--tela-info-texto)", marginBottom: 10 }}>Lançar serviço da tabela de valores do cliente</div>
           {servicesLoading ? (
-            <div style={{ fontSize: 12.5, color: "#94A3B8" }}>Carregando serviços…</div>
+            <div style={{ fontSize: 12.5, color: "var(--tela-texto-4)" }}>Carregando serviços…</div>
           ) : (
             <>
               <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 10 }}>
-                <label style={{ fontSize: 12, color: "#475569", fontWeight: 600 }}>Serviço
+                <label style={{ fontSize: 12, color: "var(--tela-texto-2)", fontWeight: 600 }}>Serviço
                   <select style={input} value={tariff.serviceCatalogId} onChange={(e) => setTariff({ ...tariff, serviceCatalogId: e.target.value })}>
                     <option value="">Selecione um serviço…</option>
                     {services.map((s) => (
@@ -374,17 +374,17 @@ export function FinancialTab({
                     ))}
                   </select>
                 </label>
-                <label style={{ fontSize: 12, color: "#475569", fontWeight: 600 }}>Quantidade
+                <label style={{ fontSize: 12, color: "var(--tela-texto-2)", fontWeight: 600 }}>Quantidade
                   <input style={input} value={tariff.quantity} inputMode="decimal" onChange={(e) => setTariff({ ...tariff, quantity: e.target.value })} />
                 </label>
               </div>
-              <label style={{ fontSize: 12, color: "#475569", fontWeight: 600, display: "block", marginTop: 10 }}>Observação (opcional)
+              <label style={{ fontSize: 12, color: "var(--tela-texto-2)", fontWeight: 600, display: "block", marginTop: 10 }}>Observação (opcional)
                 <input style={input} value={tariff.notes} onChange={(e) => setTariff({ ...tariff, notes: e.target.value })} />
               </label>
-              <div style={{ fontSize: 11.5, color: "#94A3B8", marginTop: 8 }}>O valor é congelado a partir da tarifa vigente do cliente no momento do lançamento.</div>
+              <div style={{ fontSize: 11.5, color: "var(--tela-texto-4)", marginTop: 8 }}>O valor é congelado a partir da tarifa vigente do cliente no momento do lançamento.</div>
               <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
                 <button type="button" style={primaryBtn} disabled={busy} onClick={() => void addTariff()}>Lançar</button>
-                <button type="button" style={{ ...primaryBtn, background: "#fff", color: "#475569", border: "1px solid #E2E8F0" }} disabled={busy} onClick={() => { setAddingTariff(false); setTariff(EMPTY_TARIFF); }}>Cancelar</button>
+                <button type="button" style={{ ...primaryBtn, background: "var(--surface-panel)", color: "var(--tela-texto-2)", border: "1px solid var(--tela-fio)" }} disabled={busy} onClick={() => { setAddingTariff(false); setTariff(EMPTY_TARIFF); }}>Cancelar</button>
               </div>
             </>
           )}
@@ -392,34 +392,34 @@ export function FinancialTab({
       ) : null}
 
       {adding && canCreate ? (
-        <div style={{ marginTop: 14, padding: 14, border: "1px solid #E2E8F0", borderRadius: 12, background: "#F8FAFC" }}>
+        <div style={{ marginTop: 14, padding: 14, border: "1px solid var(--tela-fio)", borderRadius: 12, background: "var(--surface-panel-muted)" }}>
           <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr 1fr", gap: 10 }}>
-            <label style={{ fontSize: 12, color: "#475569", fontWeight: 600 }}>Descrição
+            <label style={{ fontSize: 12, color: "var(--tela-texto-2)", fontWeight: 600 }}>Descrição
               <input style={input} value={manual.description} placeholder="Ex.: Pedágio BR-101" onChange={(e) => setManual({ ...manual, description: e.target.value })} />
             </label>
-            <label style={{ fontSize: 12, color: "#475569", fontWeight: 600 }}>Valor unitário
+            <label style={{ fontSize: 12, color: "var(--tela-texto-2)", fontWeight: 600 }}>Valor unitário
               <input style={input} value={manual.unitAmount} inputMode="decimal" placeholder="0,00" onChange={(e) => setManual({ ...manual, unitAmount: e.target.value })} />
             </label>
-            <label style={{ fontSize: 12, color: "#475569", fontWeight: 600 }}>Quantidade
+            <label style={{ fontSize: 12, color: "var(--tela-texto-2)", fontWeight: 600 }}>Quantidade
               <input style={input} value={manual.quantity} inputMode="decimal" onChange={(e) => setManual({ ...manual, quantity: e.target.value })} />
             </label>
           </div>
-          <label style={{ fontSize: 12, color: "#475569", fontWeight: 600, display: "block", marginTop: 10 }}>Observação (opcional)
+          <label style={{ fontSize: 12, color: "var(--tela-texto-2)", fontWeight: 600, display: "block", marginTop: 10 }}>Observação (opcional)
             <input style={input} value={manual.notes} onChange={(e) => setManual({ ...manual, notes: e.target.value })} />
           </label>
           <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
             <button type="button" style={primaryBtn} disabled={busy} onClick={() => void addManual()}>Lançar</button>
-            <button type="button" style={{ ...primaryBtn, background: "#fff", color: "#475569", border: "1px solid #E2E8F0" }} disabled={busy} onClick={() => { setAdding(false); setManual(EMPTY_MANUAL); }}>Cancelar</button>
+            <button type="button" style={{ ...primaryBtn, background: "var(--surface-panel)", color: "var(--tela-texto-2)", border: "1px solid var(--tela-fio)" }} disabled={busy} onClick={() => { setAdding(false); setManual(EMPTY_MANUAL); }}>Cancelar</button>
           </div>
         </div>
       ) : null}
 
       {loading ? (
-        <div style={{ marginTop: 18, fontSize: 13, color: "#94A3B8" }}>Carregando itens financeiros…</div>
+        <div style={{ marginTop: 18, fontSize: 13, color: "var(--tela-texto-4)" }}>Carregando itens financeiros…</div>
       ) : items.length === 0 ? (
-        <div style={{ marginTop: 18, padding: "28px 20px", textAlign: "center", border: "1px dashed #E2E8F0", borderRadius: 12 }}>
-          <div style={{ fontSize: 13.5, fontWeight: 700, color: "#334155" }}>Nenhum item financeiro lançado</div>
-          <div style={{ fontSize: 12.5, color: "#94A3B8", marginTop: 4 }}>Lance serviços da tabela do cliente ou um item avulso para compor o valor da OS.</div>
+        <div style={{ marginTop: 18, padding: "28px 20px", textAlign: "center", border: "1px dashed var(--tela-fio)", borderRadius: 12 }}>
+          <div style={{ fontSize: 13.5, fontWeight: 700, color: "var(--tela-texto)" }}>Nenhum item financeiro lançado</div>
+          <div style={{ fontSize: 12.5, color: "var(--tela-texto-4)", marginTop: 4 }}>Lance serviços da tabela do cliente ou um item avulso para compor o valor da OS.</div>
         </div>
       ) : (
         <div style={{ marginTop: 16, overflowX: "auto" }}>
@@ -447,11 +447,11 @@ export function FinancialTab({
                       {editing ? (
                         <input style={{ ...input, marginTop: 6 }} value={edit.notes} placeholder="Observação" onChange={(e) => setEdit({ ...edit, notes: e.target.value })} />
                       ) : item.notes ? (
-                        <div style={{ fontSize: 11.5, color: "#94A3B8", marginTop: 3 }}>{item.notes}</div>
+                        <div style={{ fontSize: 11.5, color: "var(--tela-texto-4)", marginTop: 3 }}>{item.notes}</div>
                       ) : null}
                     </td>
                     <td style={td}>
-                      <span style={{ fontSize: 11, fontWeight: 700, padding: "3px 9px", borderRadius: 99, background: item.source === "tariff" ? "#EFF6FF" : "#F1F5F9", color: item.source === "tariff" ? "#2563EB" : "#475569" }}>
+                      <span style={{ fontSize: 11, fontWeight: 700, padding: "3px 9px", borderRadius: 99, background: item.source === "tariff" ? "var(--tela-info-fundo)" : "var(--tela-neutro-fundo)", color: item.source === "tariff" ? "var(--tela-info)" : "var(--tela-texto-2)" }}>
                         {item.source === "tariff" ? "Tabela" : "Avulso"}
                       </span>
                     </td>
@@ -475,17 +475,17 @@ export function FinancialTab({
                       {canUpdate && !item.invoiced ? (
                         editing ? (
                           <div style={{ display: "inline-flex", gap: 6 }}>
-                            <button type="button" style={{ ...iconBtn, borderColor: "#2563EB", color: "#2563EB" }} disabled={busy} onClick={() => void saveEdit(item)} aria-label="Salvar item">✓</button>
+                            <button type="button" style={{ ...iconBtn, borderColor: "var(--tela-info)", color: "var(--tela-info)" }} disabled={busy} onClick={() => void saveEdit(item)} aria-label="Salvar item">✓</button>
                             <button type="button" style={iconBtn} disabled={busy} onClick={() => setEditingId(null)} aria-label="Cancelar edição">✕</button>
                           </div>
                         ) : (
                           <div style={{ display: "inline-flex", gap: 6 }}>
                             <button type="button" style={iconBtn} disabled={busy} onClick={() => startEdit(item)} aria-label="Editar item"><Pencil size={15} /></button>
-                            <button type="button" style={{ ...iconBtn, color: "#DC2626" }} disabled={busy} onClick={() => void remove(item)} aria-label="Excluir item"><Trash2 size={15} /></button>
+                            <button type="button" style={{ ...iconBtn, color: "var(--tela-perigo-marca)" }} disabled={busy} onClick={() => void remove(item)} aria-label="Excluir item"><Trash2 size={15} /></button>
                           </div>
                         )
                       ) : (
-                        <span style={{ fontSize: 11.5, color: "#CBD5E1" }}>—</span>
+                        <span style={{ fontSize: 11.5, color: "var(--tela-fio-forte)" }}>—</span>
                       )}
                     </td>
                   </tr>
@@ -509,11 +509,11 @@ export function FinancialTab({
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
             <div style={{ fontSize: 14, fontWeight: 800 }}>Títulos desta OS</div>
             {canOpenFinance ? (
-              <Link to="/finance?aba=rec" style={{ fontSize: 12.5, fontWeight: 700, color: "#2563EB" }}>Ver no Financeiro</Link>
+              <Link to="/finance?aba=rec" style={{ fontSize: 12.5, fontWeight: 700, color: "var(--tela-info)" }}>Ver no Financeiro</Link>
             ) : null}
           </div>
           {titlesLoading && titles.length === 0 ? (
-            <div style={{ marginTop: 10, fontSize: 12.5, color: "#94A3B8" }}>Carregando títulos desta OS…</div>
+            <div style={{ marginTop: 10, fontSize: 12.5, color: "var(--tela-texto-4)" }}>Carregando títulos desta OS…</div>
           ) : (
             <div style={{ marginTop: 10, overflowX: "auto" }}>
               <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 520 }}>
@@ -544,7 +544,7 @@ export function FinancialTab({
                       </tr>
                     ) : (
                       <tr key={row.id}>
-                        <td style={{ ...td, color: "#64748B" }} colSpan={4}>
+                        <td style={{ ...td, color: "var(--tela-texto-3)" }} colSpan={4}>
                           {row.kind === "removed" ? "Título removido" : "Não foi possível carregar este título."}
                         </td>
                       </tr>

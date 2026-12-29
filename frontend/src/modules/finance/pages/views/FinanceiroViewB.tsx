@@ -169,7 +169,7 @@ export function FinanceiroViewB(model: FinanceiroViewModel) {
               <span className="financeiro-b__account-name" title={account.name}>{account.name}</span>
               <span className="financeiro-b__account-line">
                 {accountBalance ? <b>{formatBRL(accountBalance.balance)}</b> : <em>Saldo indisponível</em>}
-                {!account.active ? <StatusPill sm label="Inativa" bg="#F1F5F9" fg="#64748B" dot="#94A3B8" /> : null}
+                {!account.active ? <StatusPill sm label="Inativa" bg="var(--tela-neutro-fundo)" fg="var(--tela-texto-3)" dot="var(--tela-texto-4)" /> : null}
               </span>
               <small>{`${getAccountKindLabel(account.kind)} · ${accountPending === null ? "contagem indisponível" : accountPending > 0 ? `${accountPending} a conciliar` : "tudo conciliado"}`}</small>
             </button>

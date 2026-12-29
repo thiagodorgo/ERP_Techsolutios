@@ -52,7 +52,7 @@ function orgColumns(): DenseColumn<Row>[] {
       render: (row) => (
         <span style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 }}>
           <b style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{row.org.name}</b>
-          {row.review.length + row.failed.length > 0 ? <AlertTriangle size={12} color="#b45309" aria-label="Fila de envio pede ação" /> : null}
+          {row.review.length + row.failed.length > 0 ? <AlertTriangle size={12} color="var(--tela-aviso)" aria-label="Fila de envio pede ação" /> : null}
         </span>
       ),
     },
@@ -62,11 +62,11 @@ function orgColumns(): DenseColumn<Row>[] {
       width: 116,
       render: (row) =>
         row.profile === null ? (
-          <span style={{ color: "#94a3b8" }}>—</span>
+          <span style={{ color: "var(--tela-texto-4)" }}>—</span>
         ) : row.profile.complete ? (
-          <StatusPill sm label="Completo" bg="#ECFDF5" fg="#047857" dot="#047857" />
+          <StatusPill sm label="Completo" bg="var(--tela-sucesso-fundo)" fg="var(--tela-sucesso)" dot="var(--tela-sucesso)" />
         ) : (
-          <StatusPill sm label={`Faltam ${row.profile.missing.length}`} bg="#FFFBEB" fg="#B45309" icon={<UserX size={11} />} />
+          <StatusPill sm label={`Faltam ${row.profile.missing.length}`} bg="var(--tela-aviso-fundo)" fg="var(--tela-aviso)" icon={<UserX size={11} />} />
         ),
     },
     { key: "situacao", header: "Situação", width: 128, render: (row) => <StatementPill row={row} /> },
@@ -79,7 +79,7 @@ function orgColumns(): DenseColumn<Row>[] {
       align: "right",
       tabular: true,
       render: (row) => (
-        <span className="pat-mono" style={{ fontWeight: 700, color: hasValue(row.statement.balance) ? "#0f172a" : "#94a3b8", whiteSpace: "nowrap" }}>
+        <span className="pat-mono" style={{ fontWeight: 700, color: hasValue(row.statement.balance) ? "var(--text-strong)" : "var(--tela-texto-4)", whiteSpace: "nowrap" }}>
           {formatBRL(row.statement.balance)}
         </span>
       ),
@@ -91,7 +91,7 @@ function orgColumns(): DenseColumn<Row>[] {
       align: "right",
       tabular: true,
       render: (row) => (
-        <b className="pat-mono" style={{ color: row.openMonths ? "#b45309" : "#94a3b8" }}>
+        <b className="pat-mono" style={{ color: row.openMonths ? "var(--tela-aviso)" : "var(--tela-texto-4)" }}>
           {row.openMonths}
         </b>
       ),
@@ -119,7 +119,7 @@ function OrgMonths({ row, model }: { readonly row: Row; readonly model: BillingO
         const current = item.statement.period === model.month;
         const Icon = item.statement.status === "paid" ? CheckCircle2 : item.statement.status === "open" || item.statement.status === "reopened" ? Clock : AlertTriangle;
         return (
-          <span key={item.key} style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11.5, fontWeight: current ? 800 : 600, padding: "3px 8px", borderRadius: 99, background: current ? "#eff6ff" : "#f8fafc", color: current ? "#1d4ed8" : "#475569", border: "1px solid #e2e8f0" }}>
+          <span key={item.key} style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11.5, fontWeight: current ? 800 : 600, padding: "3px 8px", borderRadius: 99, background: current ? "var(--tela-info-fundo)" : "var(--surface-panel-muted)", color: current ? "var(--tela-info-forte)" : "var(--tela-texto-2)", border: "1px solid var(--tela-fio)" }}>
             <Icon size={11} aria-hidden="true" />
             {capitalize(monthShort(item.statement.period))} · {MONTH_STATE(item)}
           </span>
@@ -166,7 +166,7 @@ export function BillingOpsViewC(props: BillingOpsViewProps) {
       {model.ui.canal ? channelPanel : null}
       <section className="cb-panel" aria-label={`Organizações · ${monthLabel(model.month)}`} data-lista="">
         <div className="cb-panel__toolbar">
-          <b style={{ fontSize: 14, fontWeight: 800, color: "#0f172a" }}>Organizações · {monthLabel(model.month)}</b>
+          <b style={{ fontSize: 14, fontWeight: 800, color: "var(--text-strong)" }}>Organizações · {monthLabel(model.month)}</b>
           <SearchBox model={model} onSearch={props.onSearch} />
           <span className="pat-os-count">
             {model.rows.length} de {model.monthRows.length}

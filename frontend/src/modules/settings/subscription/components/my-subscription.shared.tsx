@@ -108,10 +108,10 @@ export function BlockMore({ open, closedText = "Ver detalhes", chevronOnly = fal
 
 /** As cores dos selos desta tela (as da referência aprovada), entregues ao `StatusPill` da biblioteca. */
 export const SEAL_TONE = {
-  success: { bg: "#dcfce7", fg: "#15803d" },
-  danger: { bg: "#fee2e2", fg: "#b91c1c" },
-  warning: { bg: "#fef3c7", fg: "#b45309" },
-  info: { bg: "#eff6ff", fg: "#2563eb" },
+  success: { bg: "var(--tela-ok-fundo-2)", fg: "var(--tela-ok)" },
+  danger: { bg: "var(--tela-perigo-fundo-2)", fg: "var(--tela-perigo)" },
+  warning: { bg: "var(--tela-aviso-fundo-2)", fg: "var(--tela-aviso)" },
+  info: { bg: "var(--tela-info-fundo)", fg: "var(--tela-info)" },
 } as const;
 
 /** Os selos do cartão de uso: "Passou do limite" / "Em estimativa" e, no espaço, "Medição antiga · <data>". */

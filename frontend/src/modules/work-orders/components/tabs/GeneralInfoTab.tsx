@@ -17,27 +17,27 @@ import type { WorkOrderDetail, WorkOrderEvent, WorkOrderPriority, WorkOrderStatu
 // (status/cliente-endereço/cadastros vinculados/histórico/aprovação operacional) — não os componentes
 // órfãos que o plano citou (fid-analista D-A). Comportamento 1:1 com o detalhe anterior (anti-regressão).
 
-const card: CSSProperties = { background: "#fff", border: "1px solid #E2E8F0", borderRadius: 14 };
-const cellLabel: CSSProperties = { fontSize: 11.5, color: "#94A3B8", fontWeight: 600, marginBottom: 4 };
+const card: CSSProperties = { background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 14 };
+const cellLabel: CSSProperties = { fontSize: 11.5, color: "var(--tela-texto-4)", fontWeight: 600, marginBottom: 4 };
 // Densidade da célula (§11): mesmo corpo do InfoCell — o conjunto de vistorias não abre um bloco novo,
 // ocupa a célula que já existia com o mesmo peso/tamanho de texto.
-const cellValue: CSSProperties = { fontSize: 14, fontWeight: 700, color: "#0F172A" };
-const cellHint: CSSProperties = { fontSize: 11.5, color: "#94A3B8", marginTop: 3, fontWeight: 600 };
+const cellValue: CSSProperties = { fontSize: 14, fontWeight: 700, color: "var(--text-strong)" };
+const cellHint: CSSProperties = { fontSize: 11.5, color: "var(--tela-texto-4)", marginTop: 3, fontWeight: 600 };
 
 const STATUS_META: Record<WorkOrderStatus, { label: string; bg: string; color: string }> = {
-  open: { label: "Aberta", bg: "#F1F5F9", color: "#475569" },
-  assigned: { label: "Atribuída", bg: "#EFF6FF", color: "#2563EB" },
-  accepted: { label: "Aceita", bg: "#EFF6FF", color: "#2563EB" },
-  on_route: { label: "Em rota", bg: "#EFF6FF", color: "#2563EB" },
-  on_site: { label: "No local", bg: "#ECFDF5", color: "#059669" },
-  in_progress: { label: "Em atendimento", bg: "#FFFBEB", color: "#D97706" },
-  paused: { label: "Pausada", bg: "#FFFBEB", color: "#D97706" },
-  completed: { label: "Concluída", bg: "#ECFDF5", color: "#059669" },
-  cancelled: { label: "Cancelada", bg: "#FEF2F2", color: "#DC2626" },
-  rejected: { label: "Recusada", bg: "#FEF2F2", color: "#DC2626" },
+  open: { label: "Aberta", bg: "var(--tela-neutro-fundo)", color: "var(--tela-texto-2)" },
+  assigned: { label: "Atribuída", bg: "var(--tela-info-fundo)", color: "var(--tela-info)" },
+  accepted: { label: "Aceita", bg: "var(--tela-info-fundo)", color: "var(--tela-info)" },
+  on_route: { label: "Em rota", bg: "var(--tela-info-fundo)", color: "var(--tela-info)" },
+  on_site: { label: "No local", bg: "var(--tela-sucesso-fundo)", color: "var(--tela-ok-marca)" },
+  in_progress: { label: "Em atendimento", bg: "var(--tela-aviso-fundo)", color: "var(--tela-aviso-marca)" },
+  paused: { label: "Pausada", bg: "var(--tela-aviso-fundo)", color: "var(--tela-aviso-marca)" },
+  completed: { label: "Concluída", bg: "var(--tela-sucesso-fundo)", color: "var(--tela-ok-marca)" },
+  cancelled: { label: "Cancelada", bg: "var(--tela-perigo-fundo)", color: "var(--tela-perigo-marca)" },
+  rejected: { label: "Recusada", bg: "var(--tela-perigo-fundo)", color: "var(--tela-perigo-marca)" },
 };
 const PRIORITY_LABEL: Record<WorkOrderPriority, string> = { low: "Baixa", medium: "Média", high: "Alta", urgent: "Urgente" };
-const PRIORITY_COLOR: Record<WorkOrderPriority, string> = { low: "#059669", medium: "#2563EB", high: "#D97706", urgent: "#DC2626" };
+const PRIORITY_COLOR: Record<WorkOrderPriority, string> = { low: "var(--tela-ok-marca)", medium: "var(--tela-info)", high: "var(--tela-aviso-marca)", urgent: "var(--tela-perigo-marca)" };
 
 export function fmtDate(iso?: string | null): string {
   if (!iso) return "—";
@@ -146,16 +146,16 @@ export function GeneralInfoTab({
   const infoCard = (
         <div style={{ ...card, overflow: "hidden" }}>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr" }}>
-            <div style={{ borderRight: "1px solid #F1F5F9", borderBottom: "1px solid #F1F5F9" }}>
+            <div style={{ borderRight: "1px solid var(--tela-neutro-fundo)", borderBottom: "1px solid var(--tela-neutro-fundo)" }}>
               <div style={{ padding: 16 }}>
                 <div style={cellLabel}>Status</div>
                 <span style={{ fontSize: 12, fontWeight: 700, padding: "3px 10px", borderRadius: 99, background: sm.bg, color: sm.color }}>{sm.label}</span>
               </div>
             </div>
-            <div style={{ borderBottom: "1px solid #F1F5F9" }}><InfoCell label="Prioridade" value={PRIORITY_LABEL[workOrder.priority]} valueColor={PRIORITY_COLOR[workOrder.priority]} /></div>
-            <div style={{ borderRight: "1px solid #F1F5F9", borderBottom: "1px solid #F1F5F9" }}><InfoCell label="Técnico" value={workOrder.assignedOperatorId ? "Atribuída" : "A atribuir"} /></div>
-            <div style={{ borderBottom: "1px solid #F1F5F9" }}><InfoCell label="Agenda" value={fmtDate(workOrder.scheduledFor)} /></div>
-            <div style={{ borderRight: "1px solid #F1F5F9" }}><InfoCell label="Criada em" value={fmtDate(workOrder.createdAt)} /></div>
+            <div style={{ borderBottom: "1px solid var(--tela-neutro-fundo)" }}><InfoCell label="Prioridade" value={PRIORITY_LABEL[workOrder.priority]} valueColor={PRIORITY_COLOR[workOrder.priority]} /></div>
+            <div style={{ borderRight: "1px solid var(--tela-neutro-fundo)", borderBottom: "1px solid var(--tela-neutro-fundo)" }}><InfoCell label="Técnico" value={workOrder.assignedOperatorId ? "Atribuída" : "A atribuir"} /></div>
+            <div style={{ borderBottom: "1px solid var(--tela-neutro-fundo)" }}><InfoCell label="Agenda" value={fmtDate(workOrder.scheduledFor)} /></div>
+            <div style={{ borderRight: "1px solid var(--tela-neutro-fundo)" }}><InfoCell label="Criada em" value={fmtDate(workOrder.createdAt)} /></div>
             <div>
               <InfoCell label="Pátio" value={workOrderYardLabel(workOrder) ?? "Não informado"} />
               {context && permissions ? (
@@ -174,17 +174,17 @@ export function GeneralInfoTab({
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
             <div style={{ fontSize: 15, fontWeight: 800 }}>Cliente e endereço</div>
             {workOrder.serviceLatitude != null && workOrder.serviceLongitude != null ? (
-              <span onClick={() => navigate(`/operations/map?workOrderId=${workOrder.id}`)} style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 12.5, fontWeight: 700, color: "#2563EB", cursor: "pointer" }}><MapPin size={14} />Abrir no mapa</span>
+              <span onClick={() => navigate(`/operations/map?workOrderId=${workOrder.id}`)} style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 12.5, fontWeight: 700, color: "var(--tela-info)", cursor: "pointer" }}><MapPin size={14} />Abrir no mapa</span>
             ) : null}
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>
-            <div style={{ width: 40, height: 40, borderRadius: 10, background: "#EFF6FF", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13, fontWeight: 800, color: "#2563EB", flexShrink: 0 }}>{initials}</div>
+            <div style={{ width: 40, height: 40, borderRadius: 10, background: "var(--tela-info-fundo)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13, fontWeight: 800, color: "var(--tela-info)", flexShrink: 0 }}>{initials}</div>
             <div>
               <div style={{ fontSize: 14.5, fontWeight: 700 }}>{workOrder.customerName ?? "Cliente não informado"}</div>
-              {workOrder.customerPhone ? <div style={{ fontSize: 12, color: "#64748B", fontFamily: "'JetBrains Mono', monospace" }}>{workOrder.customerPhone}</div> : null}
+              {workOrder.customerPhone ? <div style={{ fontSize: 12, color: "var(--tela-texto-3)", fontFamily: "'JetBrains Mono', monospace" }}>{workOrder.customerPhone}</div> : null}
             </div>
           </div>
-          <div style={{ fontSize: 13, color: "#475569", lineHeight: 1.6 }}>{[workOrder.serviceAddress, workOrder.serviceCity, workOrder.serviceState, workOrder.serviceZipCode].filter(Boolean).join(" · ") || "Endereço não informado"}</div>
+          <div style={{ fontSize: 13, color: "var(--tela-texto-2)", lineHeight: 1.6 }}>{[workOrder.serviceAddress, workOrder.serviceCity, workOrder.serviceState, workOrder.serviceZipCode].filter(Boolean).join(" · ") || "Endereço não informado"}</div>
         </div>
 
         {/* C2: cadastros vinculados (cliente/viatura/equipe/serviço) */}
@@ -194,19 +194,19 @@ export function GeneralInfoTab({
         <div style={{ ...card, padding: 20 }}>
           <div style={{ fontSize: 15, fontWeight: 800, marginBottom: 14 }}>Histórico</div>
           {timelineUnavailable ? (
-            <div data-state="error" style={{ fontSize: 12.5, color: "#B45309" }}>Histórico indisponível no momento.</div>
+            <div data-state="error" style={{ fontSize: 12.5, color: "var(--tela-aviso)" }}>Histórico indisponível no momento.</div>
           ) : timeline.length === 0 ? (
-            <div style={{ fontSize: 12.5, color: "#94A3B8" }}>Sem eventos registrados.</div>
+            <div style={{ fontSize: 12.5, color: "var(--tela-texto-4)" }}>Sem eventos registrados.</div>
           ) : (
             timeline.map((ev, i) => (
               <div key={ev.id} style={{ display: "flex", gap: 12, paddingBottom: i < timeline.length - 1 ? 14 : 0 }}>
                 <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
-                  <div style={{ width: 9, height: 9, borderRadius: "50%", background: "#2563EB", marginTop: 4 }} />
-                  {i < timeline.length - 1 ? <div style={{ width: 2, flex: 1, background: "#E2E8F0", marginTop: 2 }} /> : null}
+                  <div style={{ width: 9, height: 9, borderRadius: "50%", background: "var(--tela-info)", marginTop: 4 }} />
+                  {i < timeline.length - 1 ? <div style={{ width: 2, flex: 1, background: "var(--tela-fio)", marginTop: 2 }} /> : null}
                 </div>
                 <div style={{ flex: 1 }}>
-                  <div style={{ fontSize: 13, fontWeight: 600, color: "#0F172A" }}>{ev.message}</div>
-                  <div style={{ fontSize: 11.5, color: "#94A3B8", marginTop: 1 }}>{fmtDate(ev.createdAt)}</div>
+                  <div style={{ fontSize: 13, fontWeight: 600, color: "var(--text-strong)" }}>{ev.message}</div>
+                  <div style={{ fontSize: 11.5, color: "var(--tela-texto-4)", marginTop: 1 }}>{fmtDate(ev.createdAt)}</div>
                 </div>
               </div>
             ))
@@ -321,9 +321,9 @@ function ApprovalPanel({
   }
 
   const statusChip = (() => {
-    if (!approval || approval.status === "pending_approval") return { text: "Aguardando decisão", bg: "#FFFBEB", color: "#D97706" };
-    if (approval.status === "approved") return { text: "Aprovada", bg: "#ECFDF5", color: "#059669" };
-    return { text: "Reprovada", bg: "#FEF2F2", color: "#DC2626" };
+    if (!approval || approval.status === "pending_approval") return { text: "Aguardando decisão", bg: "var(--tela-aviso-fundo)", color: "var(--tela-aviso-marca)" };
+    if (approval.status === "approved") return { text: "Aprovada", bg: "var(--tela-sucesso-fundo)", color: "var(--tela-ok-marca)" };
+    return { text: "Reprovada", bg: "var(--tela-perigo-fundo)", color: "var(--tela-perigo-marca)" };
   })();
 
   return (
@@ -332,15 +332,15 @@ function ApprovalPanel({
         <div style={{ fontSize: 15, fontWeight: 800 }}>Aprovação operacional</div>
         <span style={{ fontSize: 11, fontWeight: 700, padding: "3px 10px", borderRadius: 99, background: statusChip.bg, color: statusChip.color }}>{statusChip.text}</span>
       </div>
-      <div style={{ fontSize: 12.5, color: "#64748B", marginBottom: 16, lineHeight: 1.45 }}>Decisão sobre a execução desta OS antes de liberar o faturamento.</div>
+      <div style={{ fontSize: 12.5, color: "var(--tela-texto-3)", marginBottom: 16, lineHeight: 1.45 }}>Decisão sobre a execução desta OS antes de liberar o faturamento.</div>
 
       {loading ? (
-        <div style={{ fontSize: 12.5, color: "#94A3B8" }}>Carregando aprovação…</div>
+        <div style={{ fontSize: 12.5, color: "var(--tela-texto-4)" }}>Carregando aprovação…</div>
       ) : !approval ? (
-        <div style={{ fontSize: 13, color: "#475569" }}>Nenhuma aprovação pendente para esta OS.</div>
+        <div style={{ fontSize: 13, color: "var(--tela-texto-2)" }}>Nenhuma aprovação pendente para esta OS.</div>
       ) : (
         <>
-          <div style={{ border: "1px solid #E2E8F0", borderRadius: 12, overflow: "hidden", marginBottom: 16 }}>
+          <div style={{ border: "1px solid var(--tela-fio)", borderRadius: 12, overflow: "hidden", marginBottom: 16 }}>
             {[
               { k: "Entidade", v: `${entityTypeLabel(approval.entityType)} · ${workOrderCode}` },
               { k: "Pendência", v: approval.pendingReason },
@@ -348,33 +348,33 @@ function ApprovalPanel({
               ...(approval.decidedBy ? [{ k: "Decidido por", v: `${approval.decidedBy} · ${fmtDate(approval.decidedAt)}` }] : []),
               ...(approval.reason ? [{ k: "Motivo", v: approval.reason }] : []),
             ].map((r, i, arr) => (
-              <div key={r.k} style={{ display: "flex", gap: 10, padding: "11px 14px", borderBottom: i < arr.length - 1 ? "1px solid #F1F5F9" : "none" }}>
-                <span style={{ fontSize: 12, color: "#94A3B8", width: 100, flexShrink: 0 }}>{r.k}</span>
-                <span style={{ fontSize: 13, fontWeight: 600, color: "#0F172A" }}>{r.v}</span>
+              <div key={r.k} style={{ display: "flex", gap: 10, padding: "11px 14px", borderBottom: i < arr.length - 1 ? "1px solid var(--tela-neutro-fundo)" : "none" }}>
+                <span style={{ fontSize: 12, color: "var(--tela-texto-4)", width: 100, flexShrink: 0 }}>{r.k}</span>
+                <span style={{ fontSize: 13, fontWeight: 600, color: "var(--text-strong)" }}>{r.v}</span>
               </div>
             ))}
           </div>
 
-          {message ? <div style={{ fontSize: 12.5, color: "#059669", fontWeight: 600, marginBottom: 12 }}>{message}</div> : null}
-          {error ? <div style={{ fontSize: 12.5, color: "#DC2626", fontWeight: 600, marginBottom: 12 }}>{error}</div> : null}
+          {message ? <div style={{ fontSize: 12.5, color: "var(--tela-ok-marca)", fontWeight: 600, marginBottom: 12 }}>{message}</div> : null}
+          {error ? <div style={{ fontSize: 12.5, color: "var(--tela-perigo-marca)", fontWeight: 600, marginBottom: 12 }}>{error}</div> : null}
 
           {approval.status === "pending_approval" && canDecide ? (
             rejecting ? (
               <div>
-                <textarea value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Motivo da reprovação (obrigatório)" rows={3} style={{ width: "100%", boxSizing: "border-box", border: "1px solid #E2E8F0", borderRadius: 10, padding: 10, fontSize: 13, fontFamily: "inherit", resize: "vertical", marginBottom: 10 }} />
+                <textarea value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Motivo da reprovação (obrigatório)" rows={3} style={{ width: "100%", boxSizing: "border-box", border: "1px solid var(--tela-fio)", borderRadius: 10, padding: 10, fontSize: 13, fontFamily: "inherit", resize: "vertical", marginBottom: 10 }} />
                 <div style={{ display: "flex", gap: 10 }}>
-                  <button onClick={() => void reject()} disabled={submitting} style={{ flex: 1, padding: "11px", background: "#DC2626", border: "none", borderRadius: 10, fontSize: 13.5, fontWeight: 700, color: "#fff", cursor: submitting ? "default" : "pointer", fontFamily: "inherit", opacity: submitting ? 0.6 : 1 }}>Confirmar reprovação</button>
-                  <button onClick={() => { setRejecting(false); setError(null); }} disabled={submitting} style={{ padding: "11px 16px", background: "#fff", border: "1px solid #E2E8F0", borderRadius: 10, fontSize: 13.5, fontWeight: 700, color: "#334155", cursor: "pointer", fontFamily: "inherit" }}>Cancelar</button>
+                  <button onClick={() => void reject()} disabled={submitting} style={{ flex: 1, padding: "11px", background: "var(--color-status-danger)", border: "none", borderRadius: 10, fontSize: 13.5, fontWeight: 700, color: "var(--tela-sobre-cor)", cursor: submitting ? "default" : "pointer", fontFamily: "inherit", opacity: submitting ? 0.6 : 1 }}>Confirmar reprovação</button>
+                  <button onClick={() => { setRejecting(false); setError(null); }} disabled={submitting} style={{ padding: "11px 16px", background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 10, fontSize: 13.5, fontWeight: 700, color: "var(--tela-texto)", cursor: "pointer", fontFamily: "inherit" }}>Cancelar</button>
                 </div>
               </div>
             ) : (
               <div style={{ display: "flex", gap: 10 }}>
-                <button onClick={() => void approve()} disabled={submitting} style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 7, padding: "11px", background: "#059669", border: "none", borderRadius: 10, fontSize: 13.5, fontWeight: 700, color: "#fff", cursor: submitting ? "default" : "pointer", fontFamily: "inherit", opacity: submitting ? 0.6 : 1 }}><CheckCircle2 size={16} />Aprovar</button>
-                <button onClick={() => { setRejecting(true); setError(null); }} disabled={submitting} style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 7, padding: "11px", background: "#fff", border: "1px solid #FECACA", borderRadius: 10, fontSize: 13.5, fontWeight: 700, color: "#DC2626", cursor: "pointer", fontFamily: "inherit" }}><XCircle size={16} />Reprovar</button>
+                <button onClick={() => void approve()} disabled={submitting} style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 7, padding: "11px", background: "var(--tela-sucesso-solido)", border: "none", borderRadius: 10, fontSize: 13.5, fontWeight: 700, color: "var(--tela-sobre-cor)", cursor: submitting ? "default" : "pointer", fontFamily: "inherit", opacity: submitting ? 0.6 : 1 }}><CheckCircle2 size={16} />Aprovar</button>
+                <button onClick={() => { setRejecting(true); setError(null); }} disabled={submitting} style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 7, padding: "11px", background: "var(--surface-panel)", border: "1px solid var(--tela-perigo-borda)", borderRadius: 10, fontSize: 13.5, fontWeight: 700, color: "var(--tela-perigo-marca)", cursor: "pointer", fontFamily: "inherit" }}><XCircle size={16} />Reprovar</button>
               </div>
             )
           ) : approval.status === "pending_approval" && !canDecide ? (
-            <div style={{ fontSize: 12, color: "#94A3B8", textAlign: "center" }}>Você não tem permissão para decidir esta aprovação.</div>
+            <div style={{ fontSize: 12, color: "var(--tela-texto-4)", textAlign: "center" }}>Você não tem permissão para decidir esta aprovação.</div>
           ) : null}
         </>
       )}

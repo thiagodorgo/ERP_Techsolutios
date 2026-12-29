@@ -70,7 +70,7 @@ import { useYardTransferReach } from "../useYardTransfers";
 // o CONTÊINER: as leituras, os painéis com ação própria (vistoria, ofícios, notificações, débitos, liberação, leilão) e
 // os modais ficam aqui; as vistas A/B/C só arrumam as seções. Os estados §7 (carregando, acesso não permitido, erro com
 // "tentar de novo", não encontrado e desatualizado) são do contêiner, iguais nas três.
-const backLinkStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 6, color: "#2563EB", fontSize: 13, fontWeight: 700, marginBottom: 14, textDecoration: "none" };
+const backLinkStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 6, color: "var(--tela-info)", fontSize: 13, fontWeight: 700, marginBottom: 14, textDecoration: "none" };
 
 const RECEIPT_ANCHOR = "receber-veiculo";
 

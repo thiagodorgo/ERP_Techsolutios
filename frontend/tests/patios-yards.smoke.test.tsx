@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { withTokenColors } from "./helpers/cores-dos-tokens";
 import test from "node:test";
 
 import React from "react";
@@ -217,9 +218,9 @@ test("PR-D: computeYardKpis deriva só do que existe; shouldShowInvite exige 1 p
   assert.equal(shouldShowInvite({ ...base, error: "falhou" }), false);
 
   // Faixas do protótipo: saudável < 60 ≤ atenção ≤ 85 < crítica.
-  assert.equal(occupancyTone(35).bar, "#22C55E");
-  assert.equal(occupancyTone(70).bar, "#F59E0B");
-  assert.equal(occupancyTone(92).bar, "#DC2626");
+  assert.equal(withTokenColors(occupancyTone(35).bar).toUpperCase(), "#22C55E");
+  assert.equal(withTokenColors(occupancyTone(70).bar).toUpperCase(), "#F59E0B");
+  assert.equal(withTokenColors(occupancyTone(92).bar).toUpperCase(), "#DC2626");
 });
 
 test("demo pátio: vagas distinguem carregamento, erro recuperável e vazio concluído", async () => {

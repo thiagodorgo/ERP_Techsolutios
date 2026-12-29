@@ -27,12 +27,12 @@ export type StatusTone = { readonly bg: string; readonly color: string };
 // Cor por status COM semântica (azul=aberto · roxo=agendado · ciano=parcial · verde=pago ·
 // âmbar=contestação · slate=cancelado). Sem colisão de cor entre estados distintos.
 const STATUS_TONE: Record<FinancialTitleStatus, StatusTone> = {
-  open: { bg: "#EFF6FF", color: "#2563EB" },
-  scheduled: { bg: "#F5F3FF", color: "#7C3AED" },
-  partially_paid: { bg: "#ECFEFF", color: "#0891B2" },
-  paid: { bg: "#ECFDF5", color: "#059669" },
-  in_dispute: { bg: "#FFFBEB", color: "#D97706" },
-  cancelled: { bg: "#F1F5F9", color: "#64748B" },
+  open: { bg: "var(--tela-info-fundo)", color: "var(--tela-info)" },
+  scheduled: { bg: "var(--tela-violeta-fundo)", color: "var(--tela-violeta)" },
+  partially_paid: { bg: "var(--tela-ciano-fundo)", color: "var(--tela-ciano-vivo)" },
+  paid: { bg: "var(--tela-sucesso-fundo)", color: "var(--tela-ok-marca)" },
+  in_dispute: { bg: "var(--tela-aviso-fundo)", color: "var(--tela-aviso-marca)" },
+  cancelled: { bg: "var(--tela-neutro-fundo)", color: "var(--tela-texto-3)" },
 };
 
 // B-LEG-M04-10 — a ORIGEM do título em linguagem de negócio (§3: nunca o valor cru). Origem que a tela não conhece vira

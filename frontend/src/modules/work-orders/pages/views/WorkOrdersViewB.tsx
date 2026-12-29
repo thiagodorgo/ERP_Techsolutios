@@ -47,7 +47,7 @@ const AGENDA_COLUMNS: readonly { readonly target: string; readonly band: AgendaB
   { target: "ag-sem-agenda", band: "semagenda", label: "Sem agenda", tone: "agenda-none" },
 ];
 
-const PRIORITY_COLOR = { urgent: "#B91C1C", high: "#F97316", medium: "#F59E0B", low: "#94A3B8" } as const;
+const PRIORITY_COLOR = { urgent: "var(--tela-perigo)", high: "var(--tela-laranja)", medium: "var(--tela-aviso-vivo)", low: "var(--tela-texto-4)" } as const;
 
 const pad = (n: number) => n.toString().padStart(2, "0");
 
@@ -142,7 +142,7 @@ export function WorkOrdersViewB(model: WorkOrdersViewModel) {
   ];
 
   return (
-    <div data-aparencia="B" className="aparos aparos--b" style={{ color: "#0F172A" }}>
+    <div data-aparencia="B" className="aparos aparos--b" style={{ color: "var(--text-strong)" }}>
       <PageHeader
         kicker="OPERAÇÃO · VISÃO ANALÍTICA"
         title="Ordens de Serviço"

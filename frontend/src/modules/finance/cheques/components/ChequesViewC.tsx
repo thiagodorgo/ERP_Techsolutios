@@ -64,10 +64,10 @@ function Block({ label, count, loading, pressed, onClick }: { readonly label: st
 }
 
 function GroupHead({ label, count, tone }: { readonly label: string; readonly count: number; readonly tone?: "overdue" | "today" }) {
-  const color = tone === "overdue" ? "#B91C1C" : tone === "today" ? "#1D4ED8" : "#334155";
+  const color = tone === "overdue" ? "var(--tela-perigo)" : tone === "today" ? "var(--tela-info-forte)" : "var(--tela-texto)";
   return (
-    <div style={{ padding: "10px 18px", fontSize: 11.5, fontWeight: 800, letterSpacing: ".04em", color, textTransform: "uppercase", borderTop: "1px solid #F1F5F9", background: "#F8FAFC" }}>
-      {label} <span style={{ fontWeight: 600, color: "#94A3B8", textTransform: "none", marginLeft: 6 }}>{`${count} ${count === 1 ? "cheque" : "cheques"}`}</span>
+    <div style={{ padding: "10px 18px", fontSize: 11.5, fontWeight: 800, letterSpacing: ".04em", color, textTransform: "uppercase", borderTop: "1px solid var(--tela-neutro-fundo)", background: "var(--surface-panel-muted)" }}>
+      {label} <span style={{ fontWeight: 600, color: "var(--tela-texto-4)", textTransform: "none", marginLeft: 6 }}>{`${count} ${count === 1 ? "cheque" : "cheques"}`}</span>
     </div>
   );
 }
@@ -79,11 +79,11 @@ function MesaItem({ model, cheque, open, onToggle }: { readonly model: ChequesVi
         type="button"
         aria-expanded={open}
         onClick={onToggle}
-        style={{ display: "flex", gap: 10, alignItems: "center", width: "100%", font: "inherit", fontSize: 12.5, textAlign: "left", background: "#fff", borderTop: "1px solid #E2E8F0", borderRight: "1px solid #E2E8F0", borderBottom: "1px solid #E2E8F0", borderLeft: `3px solid ${cheque.direction === "received" ? "#7C3AED" : "#F59E0B"}`, borderRadius: 8, padding: "8px 12px", minHeight: 40, cursor: "pointer" }}
+        style={{ display: "flex", gap: 10, alignItems: "center", width: "100%", font: "inherit", fontSize: 12.5, textAlign: "left", background: "var(--surface-panel)", borderTop: "1px solid var(--tela-fio)", borderRight: "1px solid var(--tela-fio)", borderBottom: "1px solid var(--tela-fio)", borderLeft: `3px solid ${cheque.direction === "received" ? "var(--tela-violeta)" : "var(--tela-aviso-vivo)"}`, borderRadius: 8, padding: "8px 12px", minHeight: 40, cursor: "pointer" }}
       >
         <b style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 12 }}>{cheque.chequeNumber}</b>
-        <span style={{ flex: 1, color: "#334155" }}>{cheque.titleId ? "Vinculado a título" : "Sem título"}</span>
-        <b style={{ color: cheque.direction === "received" ? "#047857" : "#B91C1C" }}>{formatMoney(cheque.amount)}</b>
+        <span style={{ flex: 1, color: "var(--tela-texto)" }}>{cheque.titleId ? "Vinculado a título" : "Sem título"}</span>
+        <b style={{ color: cheque.direction === "received" ? "var(--tela-sucesso)" : "var(--tela-perigo)" }}>{formatMoney(cheque.amount)}</b>
       </button>
       {open ? <ChequeDetail model={model} cheque={cheque} /> : null}
     </>
@@ -115,7 +115,7 @@ function SummaryBox({
       aria-pressed={pressed}
       aria-label={ariaLabel}
       onClick={onClick}
-      style={{ background: tone.bg, borderColor: pressed ? "#2563EB" : tone.border, borderRadius: 10, padding: 10, fontSize: 11, color: tone.fg, textAlign: "left", minWidth: 0 }}
+      style={{ background: tone.bg, borderColor: pressed ? "var(--tela-info)" : tone.border, borderRadius: 10, padding: 10, fontSize: 11, color: tone.fg, textAlign: "left", minWidth: 0 }}
     >
       <b style={{ display: "block", color: tone.fg }}>{title}</b>
       <span style={{ display: "block", fontSize: 15, fontWeight: 800, color: tone.fg }}>{value}</span>
@@ -178,9 +178,9 @@ export function ChequesViewC(model: ChequesViewModel) {
   const summaryPressed = (next: Partial<ChequeListFilter>) =>
     bucket === null && !model.filter.missingSettlement && model.filter.status === (next.status ?? null) && model.filter.direction === (next.direction ?? null) && model.filter.link === (next.link ?? null);
   const unlinkedPending = summary ? summary.pendingReceivedCount + summary.pendingIssuedCount - summary.linkedPendingCount : null;
-  const card = { background: "#fff", border: "1px solid #E2E8F0", borderRadius: 14, padding: 16 } as const;
+  const card = { background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 14, padding: 16 } as const;
   const panelNode = (children: ReactNode) => (
-    <section aria-label="Cheques por prazo" style={{ background: "#fff", border: "1px solid #E2E8F0", borderRadius: 14, overflow: "hidden" }}>
+    <section aria-label="Cheques por prazo" style={{ background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 14, overflow: "hidden" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "14px 18px 10px", flexWrap: "wrap" }}>
         <b style={{ fontSize: 14 }}>Cheques por prazo</b>
         <AccountSelect model={model} />
@@ -191,14 +191,14 @@ export function ChequesViewC(model: ChequesViewModel) {
       </div>
       <FilterChipBar model={model} />
       {bucket ? (
-        <p style={{ margin: "8px 18px 0", fontSize: 12, color: "#475569" }}>{`Prazo: ${BUCKET_LABELS[bucket].toLocaleLowerCase("pt-BR")}, entre os cheques registrados carregados.`}</p>
+        <p style={{ margin: "8px 18px 0", fontSize: 12, color: "var(--tela-texto-2)" }}>{`Prazo: ${BUCKET_LABELS[bucket].toLocaleLowerCase("pt-BR")}, entre os cheques registrados carregados.`}</p>
       ) : null}
       {children}
     </section>
   );
 
   return (
-    <div data-aparencia="C" style={{ color: "#0F172A" }}>
+    <div data-aparencia="C" style={{ color: "var(--text-strong)" }}>
       <ChequesHeader model={model} />
       <ChequesStates model={model} />
       {blocking ? (
@@ -226,16 +226,16 @@ export function ChequesViewC(model: ChequesViewModel) {
                       role="listitem"
                       key={key}
                       aria-label={`${key.slice(8, 10)}/${key.slice(5, 7)}: ${onDay.length} cheques`}
-                      style={{ textAlign: "center", borderRadius: 8, padding: "6px 2px", border: `1px solid ${isToday ? "#2563EB" : past && onDay.length > 0 ? "#FCA5A5" : "#E2E8F0"}`, background: past && onDay.length > 0 ? "#FEF2F2" : "#fff" }}
+                      style={{ textAlign: "center", borderRadius: 8, padding: "6px 2px", border: `1px solid ${isToday ? "var(--tela-info)" : past && onDay.length > 0 ? "var(--tela-perigo-borda-2)" : "var(--tela-fio)"}`, background: past && onDay.length > 0 ? "var(--tela-perigo-fundo)" : "var(--surface-panel)" }}
                     >
-                      <div style={{ fontSize: 9.5, fontWeight: 800, color: isToday ? "#2563EB" : "#64748B" }}>{isToday ? "HOJE" : WEEKDAYS[new Date(`${key}T12:00:00Z`).getUTCDay()]}</div>
+                      <div style={{ fontSize: 9.5, fontWeight: 800, color: isToday ? "var(--tela-info)" : "var(--tela-texto-3)" }}>{isToday ? "HOJE" : WEEKDAYS[new Date(`${key}T12:00:00Z`).getUTCDay()]}</div>
                       <div style={{ fontSize: 14, fontWeight: 800 }}>{key.slice(8, 10)}</div>
-                      <div style={{ fontSize: 10, color: "#475569" }}>{pendingLoading ? <CountSkeleton width={20} /> : onDay.length > 0 ? `${onDay.length} chq` : "—"}</div>
+                      <div style={{ fontSize: 10, color: "var(--tela-texto-2)" }}>{pendingLoading ? <CountSkeleton width={20} /> : onDay.length > 0 ? `${onDay.length} chq` : "—"}</div>
                     </div>
                   );
                 })}
               </div>
-              <p style={{ margin: "10px 0 0", fontSize: 11.5, color: "#64748B" }}>
+              <p style={{ margin: "10px 0 0", fontSize: 11.5, color: "var(--tela-texto-3)" }}>
                 Cada dia mostra os cheques registrados com bom para naquela data.
                 {loadedAll ? "" : " A agenda conta os 100 primeiros pendentes de cada situação."}
               </p>
@@ -248,7 +248,7 @@ export function ChequesViewC(model: ChequesViewModel) {
               ) : summary && unlinkedPending !== null ? (
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8, marginTop: 12 }}>
                   <SummaryBox
-                    tone={{ bg: "#ECFDF5", border: "#A7F3D0", fg: "#047857" }}
+                    tone={{ bg: "var(--tela-sucesso-fundo)", border: "var(--tela-sucesso-borda)", fg: "var(--tela-sucesso)" }}
                     title="A RECEBER PENDENTES"
                     value={formatMoney(summary.pendingReceivedAmount)}
                     hint={`${summary.pendingReceivedCount} cheques · entram ao compensar`}
@@ -257,7 +257,7 @@ export function ChequesViewC(model: ChequesViewModel) {
                     onClick={() => goSummary({ status: "pending", direction: "received" })}
                   />
                   <SummaryBox
-                    tone={{ bg: "#FFFBEB", border: "#FDE68A", fg: "#B45309" }}
+                    tone={{ bg: "var(--tela-aviso-fundo)", border: "var(--tela-aviso-borda)", fg: "var(--tela-aviso)" }}
                     title="A PAGAR PENDENTES"
                     value={formatMoney(summary.pendingIssuedAmount)}
                     hint={`${summary.pendingIssuedCount} cheques · saem ao compensar`}
@@ -266,7 +266,7 @@ export function ChequesViewC(model: ChequesViewModel) {
                     onClick={() => goSummary({ status: "pending", direction: "issued" })}
                   />
                   <SummaryBox
-                    tone={{ bg: "#EFF6FF", border: "#BFDBFE", fg: "#1D4ED8" }}
+                    tone={{ bg: "var(--tela-info-fundo)", border: "var(--tela-info-borda)", fg: "var(--tela-info-forte)" }}
                     title="PENDENTES SEM TÍTULO"
                     value={`${unlinkedPending} ${unlinkedPending === 1 ? "cheque" : "cheques"}`}
                     hint="compensam sem baixar título"
@@ -279,14 +279,14 @@ export function ChequesViewC(model: ChequesViewModel) {
             </article>
             <article style={card}>
               <b style={{ fontSize: 14 }}>Mesa de hoje</b>
-              <small style={{ color: "#94A3B8", marginLeft: 8 }}>clique para abrir o cheque</small>
+              <small style={{ color: "var(--tela-texto-4)", marginLeft: 8 }}>clique para abrir o cheque</small>
               {mesa.map((section) => (
                 <div key={section.label} style={{ marginTop: 12 }}>
-                  <div style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: ".05em", color: "#64748B", textTransform: "uppercase", marginBottom: 6 }}>{section.label}</div>
+                  <div style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: ".05em", color: "var(--tela-texto-3)", textTransform: "uppercase", marginBottom: 6 }}>{section.label}</div>
                   {pendingLoading ? (
                     <span className="pat-skel" aria-hidden="true" data-state="loading" style={{ display: "block", height: 34, borderRadius: 8 }} />
                   ) : section.rows.length === 0 ? (
-                    <p style={{ margin: 0, fontSize: 12, color: "#94A3B8" }}>Nenhum cheque.</p>
+                    <p style={{ margin: 0, fontSize: 12, color: "var(--tela-texto-4)" }}>Nenhum cheque.</p>
                   ) : (
                     <div style={{ display: "grid", gap: 6 }}>
                       {section.rows.slice(0, 6).map((cheque) => (

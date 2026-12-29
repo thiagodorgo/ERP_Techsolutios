@@ -43,7 +43,7 @@ import { ScrapGateChecklist } from "./ScrapGateChecklist";
 // (consumar + inadimplência) → encerrado/reciclagem (terminais). A UI é HINT — o backend é a AUTORIDADE (FSM de
 // leilão, gate I8, sigilo art. 28, hash-chain). §2.8/white-label: sem tenant_id; refs mascaradas; "leilão/edital/
 // lote/arrematante/reciclagem/sucata/proprietário", NUNCA "polícia".
-const introStyle: CSSProperties = { fontSize: 13, color: "#475569", margin: "0 0 10px" };
+const introStyle: CSSProperties = { fontSize: 13, color: "var(--tela-texto-2)", margin: "0 0 10px" };
 const actionRow: CSSProperties = { display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end" };
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
 
@@ -568,7 +568,7 @@ export function AuctionPanel({
                 ×
               </button>
             </header>
-            <p style={{ fontSize: 14, color: "#334155" }}>
+            <p style={{ fontSize: 14, color: "var(--tela-texto)" }}>
               Confirma que o pagamento e a nota do leilão (art. 34) foram confirmados? A consumação encerra o certame.
             </p>
             <footer style={footerStyle}>
@@ -599,7 +599,7 @@ export function AuctionPanel({
                 ×
               </button>
             </header>
-            <p style={{ fontSize: 14, color: "#334155" }}>
+            <p style={{ fontSize: 14, color: "var(--tela-texto)" }}>
               Confirma a inadimplência do arrematante (art. 42)? O veículo é reintegrado ao lote para nova arrematação.
             </p>
             <footer style={footerStyle}>
@@ -629,7 +629,7 @@ export function AuctionPanel({
               <h2>Leilão sem lance</h2>
               <button type="button" onClick={() => setDesertedAfterLotInput(null)} aria-label="Fechar">×</button>
             </header>
-            <p style={{ fontSize: 14, color: "#334155" }}>Confirma que a rodada em lote terminou sem lance? O veículo volta ao pátio e a diária volta a ser cobrada.</p>
+            <p style={{ fontSize: 14, color: "var(--tela-texto)" }}>Confirma que a rodada em lote terminou sem lance? O veículo volta ao pátio e a diária volta a ser cobrada.</p>
             <footer style={footerStyle}>
               <Button type="button" variant="ghost" onClick={() => setDesertedAfterLotInput(null)} disabled={busy}>Cancelar</Button>
               <Button type="button" variant="danger" onClick={handleDesertedAfterLot} disabled={busy}>{busy ? "Processando…" : "Confirmar leilão sem lance"}</Button>

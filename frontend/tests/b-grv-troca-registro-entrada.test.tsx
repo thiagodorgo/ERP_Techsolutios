@@ -374,7 +374,8 @@ test("T-19 todo pedido leva a organização da tela, também na repetição depo
       assert.deepEqual(sent, [["org-1", "tok-org-1-u-1"]], "nenhuma repetição com a sessão da organização 2");
       assert.deepEqual(saved, [], "o pedido da organização 1 não foi gravado na 2");
       assert.ok(failure instanceof ApiError);
-      assert.equal(failure.status, 401);
+      assert.equal(failure.status, 409);
+      assert.equal(failure.reason, "screen_organization_mismatch");
       const stored = JSON.parse(dom.storage.get(SESSION_KEY)!) as { accessToken: string; refreshToken: string };
       assert.deepEqual([stored.accessToken, stored.refreshToken], ["tok-org-2-u-1", "ref-org-2"], "a sessão da organização 2 fica intacta");
     });
@@ -386,7 +387,7 @@ test("T-19 todo pedido leva a organização da tela, também na repetição depo
       let attempts = 0;
       routes = (call) => {
         if (call.path === "/auth/refresh") {
-          // A renovação já volta com a sessão da 2, e a organização da tela também mudou: o pedido se repete com ela.
+          // A organização da tela muda enquanto a renovação ainda está em voo.
           setScreenOrganization("org-2");
           return json(200, { data: { access_token: "tok-org-2-u-1", token_type: "Bearer", expires_in: 900, refresh_token: "ref-org-2" } });
         }
@@ -396,12 +397,12 @@ test("T-19 todo pedido leva a organização da tela, também na repetição depo
       };
       const failure = await apiRequest("/professional-statements", { method: "POST", body: { description: TYPED }, tenantId }).then(() => null, (error: unknown) => error);
       const sent = calls.filter((call) => call.path === "/professional-statements").map((call) => [call.screen, call.token]);
-      assert.deepEqual(sent, [["org-1", "tok-org-1-u-1"], ["org-1", "tok-org-2-u-1"]], "a repetição leva a organização do INÍCIO do pedido");
+      assert.deepEqual(sent, [["org-1", "tok-org-1-u-1"]], "a troca da organização da tela cancela a repetição");
       assert.deepEqual(saved, [], "o pedido da organização 1 não foi gravado na 2");
       assert.ok(failure instanceof ApiError);
       assert.equal(failure.reason, "screen_organization_mismatch");
       // Recarregar não resolve quando o navegador guardou a organização de uma com a sessão da outra: a saída é entrar de novo.
-      assert.match(failure.safeMessage, /outra organização\. Nada foi gravado\. Saia do sistema e entre de novo\./);
+      assert.match(failure.safeMessage, /A sessão mudou\. Nada foi gravado\. Saia do sistema e entre de novo\./);
       assert.doesNotMatch(failure.safeMessage, /[Rr]ecarregue/);
     });
   }

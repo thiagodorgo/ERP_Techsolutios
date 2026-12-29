@@ -34,14 +34,14 @@ export function AccountCard({
       aria-pressed={selected}
       aria-label={`${account.name}: ${saldo ? `saldo ${saldo}` : "saldo indisponível"} — ver o extrato da conta`}
       onClick={onSelect}
-      style={selected ? { borderColor: "#93C5FD" } : undefined}
+      style={selected ? { borderColor: "var(--tela-info-borda-2)" } : undefined}
     >
       <div className="pat-kpi__head">
-        <span className="pat-kpi__tile" style={{ background: "#EFF6FF", color: "#2563EB" }} aria-hidden="true">
+        <span className="pat-kpi__tile" style={{ background: "var(--tela-info-fundo)", color: "var(--tela-info)" }} aria-hidden="true">
           <Icon size={16} />
         </span>
       </div>
-      <div className="pat-kpi__value" style={saldo ? undefined : { fontSize: 14, color: "#64748B" }}>
+      <div className="pat-kpi__value" style={saldo ? undefined : { fontSize: 14, color: "var(--tela-texto-3)" }}>
         {saldo ?? "Saldo indisponível"}
       </div>
       <div className="pat-kpi__label" title={account.name}>

@@ -18,18 +18,18 @@ import { ApiError } from "../../../../services/api/client";
 // §2.8: a UI só usa downloadPath/fileName/status — NUNCA storageKey/checksum (o DTO nem expõe).
 // Estados §7: loading/erro/vazio. "Acesso não permitido" fica no shell.
 
-const card: CSSProperties = { background: "#fff", border: "1px solid #E2E8F0", borderRadius: 14 };
-const th: CSSProperties = { fontSize: 11.5, color: "#94A3B8", fontWeight: 700, textAlign: "left", padding: "10px 14px", textTransform: "uppercase", letterSpacing: ".3px" };
-const td: CSSProperties = { fontSize: 13, color: "#0F172A", padding: "12px 14px", borderTop: "1px solid #F1F5F9", verticalAlign: "middle" };
-const input: CSSProperties = { width: "100%", padding: "8px 10px", border: "1px solid #CBD5E1", borderRadius: 8, fontSize: 13, fontFamily: "inherit", boxSizing: "border-box" };
-const primaryBtn: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 7, padding: "9px 15px", background: "#2563EB", border: "none", borderRadius: 10, fontSize: 13, fontWeight: 700, color: "#fff", cursor: "pointer", fontFamily: "inherit" };
-const iconBtn: CSSProperties = { display: "inline-flex", alignItems: "center", justifyContent: "center", width: 32, height: 32, borderRadius: 8, border: "1px solid #E2E8F0", background: "#fff", color: "#475569", cursor: "pointer" };
+const card: CSSProperties = { background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 14 };
+const th: CSSProperties = { fontSize: 11.5, color: "var(--tela-texto-4)", fontWeight: 700, textAlign: "left", padding: "10px 14px", textTransform: "uppercase", letterSpacing: ".3px" };
+const td: CSSProperties = { fontSize: 13, color: "var(--text-strong)", padding: "12px 14px", borderTop: "1px solid var(--tela-neutro-fundo)", verticalAlign: "middle" };
+const input: CSSProperties = { width: "100%", padding: "8px 10px", border: "1px solid var(--tela-fio-forte)", borderRadius: 8, fontSize: 13, fontFamily: "inherit", boxSizing: "border-box" };
+const primaryBtn: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 7, padding: "9px 15px", background: "var(--tela-acao)", border: "none", borderRadius: 10, fontSize: 13, fontWeight: 700, color: "var(--tela-sobre-cor)", cursor: "pointer", fontFamily: "inherit" };
+const iconBtn: CSSProperties = { display: "inline-flex", alignItems: "center", justifyContent: "center", width: 32, height: 32, borderRadius: 8, border: "1px solid var(--tela-fio)", background: "var(--surface-panel)", color: "var(--tela-texto-2)", cursor: "pointer" };
 
 const STATUS_BADGE: Record<WorkOrderAttachmentStatus, { label: string; color: string; background: string }> = {
-  stored: { label: "Disponível", color: "#16A34A", background: "#F0FDF4" },
-  pending_review: { label: "Em análise", color: "#B45309", background: "#FFFBEB" },
-  rejected: { label: "Rejeitado", color: "#DC2626", background: "#FEF2F2" },
-  scan_failed: { label: "Falha na verificação", color: "#475569", background: "#F1F5F9" },
+  stored: { label: "Disponível", color: "var(--tela-ok-medio)", background: "var(--tela-ok-fundo)" },
+  pending_review: { label: "Em análise", color: "var(--tela-aviso)", background: "var(--tela-aviso-fundo)" },
+  rejected: { label: "Rejeitado", color: "var(--tela-perigo-marca)", background: "var(--tela-perigo-fundo)" },
+  scan_failed: { label: "Falha na verificação", color: "var(--tela-texto-2)", background: "var(--tela-neutro-fundo)" },
 };
 
 // Rótulo curto de tipo a partir do MIME (a coluna mostra o rótulo; nada de bucket/storage key).
@@ -156,17 +156,17 @@ export function AttachmentsTab({
       <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
         <div>
           <div style={{ fontSize: 15, fontWeight: 800 }}>Arquivos</div>
-          <div style={{ fontSize: 12.5, color: "#64748B", marginTop: 3 }}>Documentos e evidências anexados a esta ordem de serviço. O download é liberado após a verificação.</div>
+          <div style={{ fontSize: 12.5, color: "var(--tela-texto-3)", marginTop: 3 }}>Documentos e evidências anexados a esta ordem de serviço. O download é liberado após a verificação.</div>
         </div>
       </div>
 
       {canUpload ? (
-        <div style={{ marginTop: 16, padding: 14, border: "1px solid #E2E8F0", borderRadius: 12, background: "#F8FAFC" }}>
+        <div style={{ marginTop: 16, padding: 14, border: "1px solid var(--tela-fio)", borderRadius: 12, background: "var(--surface-panel-muted)" }}>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-            <label style={{ fontSize: 12, color: "#475569", fontWeight: 600 }}>Arquivo
+            <label style={{ fontSize: 12, color: "var(--tela-texto-2)", fontWeight: 600 }}>Arquivo
               <input ref={fileInputRef} type="file" style={{ ...input, padding: "7px 8px" }} onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
             </label>
-            <label style={{ fontSize: 12, color: "#475569", fontWeight: 600 }}>Tipo/descrição (opcional)
+            <label style={{ fontSize: 12, color: "var(--tela-texto-2)", fontWeight: 600 }}>Tipo/descrição (opcional)
               <input style={input} value={description} placeholder="Ex.: Foto do veículo" onChange={(e) => setDescription(e.target.value)} />
             </label>
           </div>
@@ -179,19 +179,19 @@ export function AttachmentsTab({
       ) : null}
 
       {actionError ? (
-        <div style={{ marginTop: 14, padding: "10px 13px", background: "#FEF2F2", border: "1px solid #FECACA", borderRadius: 9, fontSize: 12.5, color: "#B91C1C" }}>{actionError}</div>
+        <div style={{ marginTop: 14, padding: "10px 13px", background: "var(--tela-perigo-fundo)", border: "1px solid var(--tela-perigo-borda)", borderRadius: 9, fontSize: 12.5, color: "var(--tela-perigo)" }}>{actionError}</div>
       ) : null}
 
       {error ? (
-        <div style={{ marginTop: 14, padding: "10px 13px", background: "#FEF2F2", border: "1px solid #FECACA", borderRadius: 9, fontSize: 12.5, color: "#B91C1C" }}>{error}</div>
+        <div style={{ marginTop: 14, padding: "10px 13px", background: "var(--tela-perigo-fundo)", border: "1px solid var(--tela-perigo-borda)", borderRadius: 9, fontSize: 12.5, color: "var(--tela-perigo)" }}>{error}</div>
       ) : null}
 
       {loading ? (
-        <div style={{ marginTop: 18, fontSize: 13, color: "#94A3B8" }}>Carregando arquivos…</div>
+        <div style={{ marginTop: 18, fontSize: 13, color: "var(--tela-texto-4)" }}>Carregando arquivos…</div>
       ) : items.length === 0 ? (
-        <div style={{ marginTop: 18, padding: "28px 20px", textAlign: "center", border: "1px dashed #E2E8F0", borderRadius: 12 }}>
-          <div style={{ fontSize: 13.5, fontWeight: 700, color: "#334155" }}>Nenhum arquivo anexado</div>
-          <div style={{ fontSize: 12.5, color: "#94A3B8", marginTop: 4 }}>Envie documentos ou evidências para vê-los aqui.</div>
+        <div style={{ marginTop: 18, padding: "28px 20px", textAlign: "center", border: "1px dashed var(--tela-fio)", borderRadius: 12 }}>
+          <div style={{ fontSize: 13.5, fontWeight: 700, color: "var(--tela-texto)" }}>Nenhum arquivo anexado</div>
+          <div style={{ fontSize: 12.5, color: "var(--tela-texto-4)", marginTop: 4 }}>Envie documentos ou evidências para vê-los aqui.</div>
         </div>
       ) : (
         <div style={{ marginTop: 16, overflowX: "auto" }}>
@@ -224,7 +224,7 @@ export function AttachmentsTab({
       )}
 
       {!canUpload && !loading ? (
-        <div style={{ marginTop: 14, fontSize: 12, color: "#94A3B8" }}>Você pode visualizar e baixar arquivos, mas não tem permissão para enviar novos.</div>
+        <div style={{ marginTop: 14, fontSize: 12, color: "var(--tela-texto-4)" }}>Você pode visualizar e baixar arquivos, mas não tem permissão para enviar novos.</div>
       ) : null}
     </div>
   );
@@ -250,7 +250,7 @@ export function AttachmentRow({
     <tr>
       <td style={td}>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <FileText size={16} aria-hidden style={{ color: "#94A3B8", flexShrink: 0 }} />
+          <FileText size={16} aria-hidden style={{ color: "var(--tela-texto-4)", flexShrink: 0 }} />
           <span style={{ fontWeight: 600, wordBreak: "break-word" }}>{attachment.fileName}</span>
         </div>
       </td>
@@ -266,7 +266,7 @@ export function AttachmentRow({
         <div style={{ display: "inline-flex", gap: 6 }}>
           <button
             type="button"
-            style={{ ...iconBtn, ...(downloadable ? { borderColor: "#2563EB", color: "#2563EB" } : { color: "#CBD5E1", cursor: "not-allowed" }) }}
+            style={{ ...iconBtn, ...(downloadable ? { borderColor: "var(--tela-info)", color: "var(--tela-info)" } : { color: "var(--tela-fio-forte)", cursor: "not-allowed" }) }}
             disabled={busy || !downloadable}
             onClick={onDownload}
             aria-label="Baixar arquivo"
@@ -275,7 +275,7 @@ export function AttachmentRow({
             <Download size={15} />
           </button>
           {canDelete ? (
-            <button type="button" style={{ ...iconBtn, color: "#DC2626" }} disabled={busy} onClick={onDelete} aria-label="Excluir arquivo"><Trash2 size={15} /></button>
+            <button type="button" style={{ ...iconBtn, color: "var(--tela-perigo-marca)" }} disabled={busy} onClick={onDelete} aria-label="Excluir arquivo"><Trash2 size={15} /></button>
           ) : null}
         </div>
       </td>

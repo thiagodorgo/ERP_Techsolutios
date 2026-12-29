@@ -145,7 +145,7 @@ export function FechamentoPage() {
               onCancel={() => setConfirm(null)}
             />
           ) : (
-            <p aria-busy="true" style={{ margin: 0, fontSize: 13, color: "#475569" }}>
+            <p aria-busy="true" style={{ margin: 0, fontSize: 13, color: "var(--tela-texto-2)" }}>
               Lendo as pendências da competência…
             </p>
           )}

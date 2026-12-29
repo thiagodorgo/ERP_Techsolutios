@@ -11,7 +11,7 @@ import { PNG_BYTES, uploadFile } from "./helpers/upload-fixtures.js";
 
 type Ownership = ReadonlyMap<string, ReadonlySet<string>>;
 
-async function setup(ownership: Ownership) {
+async function setup(ownership: Ownership, entityType = "maintenance_order") {
   process.env.CORE_SAAS_PERSISTENCE = "memory";
   const [svc, repoMod, storage, evidence] = await Promise.all([
     import("../src/modules/attachments/attachment.service.js"),
@@ -28,7 +28,7 @@ async function setup(ownership: Ownership) {
     get: async (actor: { tenantId: string }, entityId: string) =>
       ownership.get(actor.tenantId)?.has(entityId) ? { id: entityId } : undefined,
   };
-  const registry = new Map([["maintenance_order", descriptor]]);
+  const registry = new Map([[entityType, descriptor]]);
   const resolver = {
     descriptorFor: (entityType: string) => registry.get(entityType),
     entityTypes: () => [...registry.keys()],
@@ -254,6 +254,46 @@ test("AV-scan: failed → 503 e nada persiste", async () => {
       (e: unknown) => (e as { statusCode?: number; reason?: string }).statusCode === 503 && (e as { reason?: string }).reason === "scan_unavailable",
     );
     assert.equal((await s.service.listAttachments(ctx, "maintenance_order", entity)).length, 0);
+  } finally {
+    s.reset();
+  }
+});
+
+test("CA-F6-PERFIL · estado da assinatura retorna somente registered", async () => {
+  const { AttachmentController } = await import("../src/modules/attachments/attachment.controller.js");
+  const tenantId = randomUUID();
+  const userId = randomUUID();
+  const entityType = "user_term_identity";
+  const s = await setup(ownershipFor(tenantId, [userId]), entityType);
+  let nameLookups = 0;
+  const controller = new AttachmentController(async () => s.service, async () => {
+    nameLookups++;
+    return "Nome do remetente";
+  });
+  const query = { entityType, entityId: userId, view: "signature-status" };
+  const request = { tenantContext: { tenantId, userId, roles: ["manager"], permissions: ["maintenance_orders:read"] }, query } as Parameters<typeof controller.listAttachments>[0];
+
+  const create = (documentType: string) => s.repository.createAttachment({
+    tenantId,
+    entityId: userId,
+    entityType,
+    fileUrl: "internal://fixture",
+    fileName: "privado.png",
+    uploadedBy: userId,
+    metadata: { documentType },
+  });
+  try {
+    await create("functional_card");
+    assert.deepEqual((await controller.listAttachments(request)).body, { registered: false });
+    await create("signature");
+    assert.deepEqual((await controller.listAttachments(request)).body, { registered: true });
+    const padded = { entity_type: " " + entityType + " ", entityId: userId, view: query.view };
+    assert.deepEqual((await controller.listAttachments({ ...request, query: padded })).body, { registered: true });
+    assert.equal(nameLookups, 0);
+
+    const existingList = await controller.listAttachments({ ...request, query: { entityType, entityId: userId } });
+    assert.ok(existingList.body.items);
+    assert.equal(existingList.body.items.length, 2);
   } finally {
     s.reset();
   }

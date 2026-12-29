@@ -1,0 +1,125 @@
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+// B-CONFIGURACOES-USUARIO (F8) — módulo dado como pronto entra em READY_MODULES e nunca mais tem cor escrita à mão: nem
+// hexadecimal, nem `rgb(`, nem `hsl(`. É o que deixa os esquemas escuros (F9) trocarem o conteúdo pelos tokens. O censo da
+// catraca (`tests/padrao-telas-catraca.test.ts`) só vê hexadecimal e só impede de aumentar; aqui o número é zero.
+
+const SRC = resolve(dirname(fileURLToPath(import.meta.url)), "../src");
+const read = (file: string) => readFileSync(join(SRC, file), "utf8");
+const withoutComments = (source: string) => source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+
+export const READY_MODULES = [
+  "components",
+  "layouts",
+  "pages",
+  "modules/account",
+  "modules/approvals",
+  "modules/attachments",
+  "modules/audit",
+  "modules/billing-report",
+  "modules/checklists",
+  "modules/context",
+  "modules/dashboard",
+  "modules/dispatch",
+  "modules/events",
+  "modules/finance",
+  "modules/fleet",
+  "modules/group-panel",
+  "modules/inventory",
+  "modules/legacy-archive",
+  "modules/logistics",
+  "modules/navigation",
+  "modules/notifications",
+  "modules/patios",
+  "modules/personal-data",
+  "modules/platform",
+  "modules/process-reports",
+  "modules/registry",
+  "modules/sessions",
+  "modules/settings",
+  "modules/stock-custody",
+  "modules/users",
+  "modules/work-orders",
+] as const;
+
+/** Cor que é DADO ou PAPEL, não aparência: a cor que a pessoa escolhe para a etiqueta e a tinta da folha impressa, que os testes
+ *  dos impressos conferem letra a letra com o molde. */
+const DATA_COLORS: Readonly<Record<string, readonly string[]>> = {
+  "modules/registry/tags/components/TagFormModal.tsx": ["#3b82f6", "#3b82f6"],
+  "modules/registry/tags/tags.adapter.ts": ["#3b82f6"],
+  "modules/registry/branches/components/BranchLetterhead.tsx": ["#282828"],
+  "modules/fleet/damages/components/PrintDamageModal.tsx": ["#000"],
+  "modules/fleet/fines/components/PrintFineModal.tsx": ["#000"],
+  "modules/fleet/maintenance/components/PrintMaintenanceOrderModal.tsx": ["#000"],
+  "modules/finance/commissions/components/PrintRemuneracoesModal.tsx": ["#000", "#000", "#cbd5e1", "#000"],
+  "modules/work-orders/components/PrintWorkOrderModal.tsx": ["#000", "#999", "#ddd"],
+};
+
+/** Folhas que saem no papel (branco em qualquer esquema) e o desenho do mapa (a biblioteca do mapa não lê token). */
+const NOT_SCREEN = [
+  "modules/patios/notifications/components/NotificacaoProprietarioDocument.tsx",
+  "modules/patios/presentations/components/RepairTermPrint.tsx",
+  "modules/patios/processes/components/DossiePrintDocument.tsx",
+  "modules/patios/processes/components/documents/ExitDocumentPrint.tsx",
+  "modules/patios/release/components/ComprovanteLiberacao.tsx",
+  "modules/patios/release/components/TermoLiberacaoFolha.tsx",
+  "modules/patios/settlement/components/ComprovanteLeilao.tsx",
+  "modules/work-orders/map/MapRouteCanvas.tsx",
+] as const;
+
+const COLOR_LITERAL = /#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})\b|\b(?:rgba?|hsla?)\(/gi;
+
+function filesOf(dir: string): string[] {
+  return readdirSync(join(SRC, dir)).flatMap((name) => {
+    const path = `${dir}/${name}`;
+    if (statSync(join(SRC, path)).isDirectory()) return filesOf(path);
+    return /\.(tsx?|css)$/.test(name) ? [path] : [];
+  });
+}
+
+const FILES = READY_MODULES.flatMap(filesOf).filter((file) => !(NOT_SCREEN as readonly string[]).includes(file));
+
+test("F8: módulo pronto não tem cor escrita à mão", () => {
+  for (const file of NOT_SCREEN) assert.match(read(file), new RegExp(COLOR_LITERAL.source, "i"), `exceção que não é mais necessária: ${file}`);
+  assert.ok(FILES.length > 900, `arquivos medidos: ${FILES.length}`);
+  const loose = FILES.flatMap((file) => {
+    const allowed = [...(DATA_COLORS[file] ?? [])];
+    return (withoutComments(read(file)).match(COLOR_LITERAL) ?? [])
+      .map((color) => color.toLowerCase())
+      .filter((color) => {
+        const index = allowed.indexOf(color);
+        if (index < 0) return true;
+        allowed.splice(index, 1);
+        return false;
+      })
+      .map((color) => `${file}: ${color}`);
+  });
+  assert.deepEqual(loose, []);
+});
+
+test("F8: toda cor de conteúdo e de papel usada nas telas existe no tokens.css", () => {
+  const css = withoutComments(read("styles/tokens/tokens.css"));
+  const known = new Set([...css.matchAll(/(--(?:tela|impresso)-[a-z0-9-]+)\s*:/g)].map((match) => match[1]));
+  assert.ok(known.size >= 40, `tokens conhecidos: ${known.size}`);
+  const unknown = (["modules", "components", "layouts", "pages"] as const)
+    .flatMap(filesOf)
+    .concat("styles/app.css")
+    .flatMap((file) => [...read(file).matchAll(/var\((--(?:tela|impresso)-[a-z0-9-]+)/g)].filter((match) => !known.has(match[1])).map((match) => `${file}: ${match[1]}`));
+  assert.deepEqual(unknown, []);
+});
+
+/** O que na folha geral fica com cor própria: o desenho do mapa e as peças de vidro escuro sobre ele, a prévia do aparelho no
+ *  editor de checklist (sempre escura) e a folha impressa (sempre branca). */
+const FIXED_COLOR_RULE = /opmap|-print|operations-map|erp-map|checklist-runtime-damage|\.ckb-pv-|^\d+%|^\.b-(?:urgente|alta|media|baixa)\b/;
+
+test("F8: a folha geral não tem cor escrita à mão fora do mapa, da prévia do aparelho e do papel", () => {
+  const rules = [...withoutComments(read("styles/app.css")).matchAll(/([^{};]*)\{([^{}]*)\}/g)].map((match) => [match[1].replace(/\s+/g, " ").trim(), match[2]] as const);
+  assert.ok(rules.length > 1500, `regras medidas: ${rules.length}`);
+  assert.ok(rules.some(([selector, body]) => FIXED_COLOR_RULE.test(selector) && new RegExp(COLOR_LITERAL.source, "i").test(body)), "exceção que não é mais necessária");
+  const loose = rules.flatMap(([selector, body]) => (FIXED_COLOR_RULE.test(selector) ? [] : (body.match(COLOR_LITERAL) ?? []).map((color) => `${selector}: ${color}`)));
+  assert.deepEqual(loose, []);
+});

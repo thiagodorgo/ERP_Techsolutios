@@ -28,17 +28,17 @@ export const ADMIN_ROLES: ReadonlySet<string> = new Set(["tenant_admin", "super_
 /** Ordem e tons dos perfis (UsersPage de hoje + referência aprovada). */
 export const PROFILE_ORDER: readonly string[] = USER_ROLE_OPTIONS.map((option) => option.value);
 export const PROFILE_TONE: Readonly<Record<string, { bg: string; fg: string; color: string }>> = {
-  tenant_admin: { bg: "#F3E8FF", fg: "#7E22CE", color: "#7E22CE" },
-  manager: { bg: "#EFF6FF", fg: "#2563EB", color: "#2563EB" },
-  operator: { bg: "#F0F9FF", fg: "#0369A1", color: "#0369A1" },
-  field_dispatcher: { bg: "#F0FDF4", fg: "#15803D", color: "#0EA5E9" },
-  field_technician: { bg: "#F0FDF4", fg: "#15803D", color: "#15803D" },
-  finance: { bg: "#F0FDF4", fg: "#15803D", color: "#22C55E" },
-  inventory: { bg: "#FFFBEB", fg: "#B45309", color: "#B45309" },
-  auditor: { bg: "#F1F5F9", fg: "#475569", color: "#475569" },
-  support: { bg: "#EFF6FF", fg: "#2563EB", color: "#94A3B8" },
+  tenant_admin: { bg: "var(--tela-roxo-fundo-2)", fg: "var(--tela-roxo)", color: "var(--tela-roxo)" },
+  manager: { bg: "var(--tela-info-fundo)", fg: "var(--tela-info)", color: "var(--tela-info)" },
+  operator: { bg: "var(--tela-ceu-fundo)", fg: "var(--tela-ceu)", color: "var(--tela-ceu)" },
+  field_dispatcher: { bg: "var(--tela-ok-fundo)", fg: "var(--tela-ok)", color: "var(--tela-ceu-vivo)" },
+  field_technician: { bg: "var(--tela-ok-fundo)", fg: "var(--tela-ok)", color: "var(--tela-ok)" },
+  finance: { bg: "var(--tela-ok-fundo)", fg: "var(--tela-ok)", color: "var(--tela-ok-vivo)" },
+  inventory: { bg: "var(--tela-aviso-fundo)", fg: "var(--tela-aviso)", color: "var(--tela-aviso)" },
+  auditor: { bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-2)", color: "var(--tela-texto-2)" },
+  support: { bg: "var(--tela-info-fundo)", fg: "var(--tela-info)", color: "var(--tela-texto-4)" },
 };
-const DEFAULT_TONE = { bg: "#F1F5F9", fg: "#475569", color: "#64748B" };
+const DEFAULT_TONE = { bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-2)", color: "var(--tela-texto-3)" };
 export function profileTone(role: string) {
   return PROFILE_TONE[role.trim().toLowerCase()] ?? DEFAULT_TONE;
 }
@@ -47,13 +47,13 @@ export function profileTone(role: string) {
 export type Recency = "hoje" | "7d" | "30d" | "dormente" | "nunca" | "inativo" | "desconhecido";
 export const RECENCY_ORDER: readonly Recency[] = ["hoje", "7d", "30d", "dormente", "nunca", "inativo"];
 export const RECENCY_META: Readonly<Record<Recency, { label: string; color: string }>> = {
-  hoje: { label: "Hoje", color: "#22C55E" },
-  "7d": { label: "1 a 7 dias", color: "#2563EB" },
-  "30d": { label: "8 a 30 dias", color: "#F59E0B" },
-  dormente: { label: "Mais de 30 dias", color: "#DC2626" },
-  nunca: { label: "Nunca acessou", color: "#7E22CE" },
-  inativo: { label: "Inativos", color: "#94A3B8" },
-  desconhecido: { label: "Último acesso indisponível", color: "#CBD5E1" },
+  hoje: { label: "Hoje", color: "var(--tela-ok-vivo)" },
+  "7d": { label: "1 a 7 dias", color: "var(--tela-info)" },
+  "30d": { label: "8 a 30 dias", color: "var(--tela-aviso-vivo)" },
+  dormente: { label: "Mais de 30 dias", color: "var(--tela-perigo-marca)" },
+  nunca: { label: "Nunca acessou", color: "var(--tela-roxo)" },
+  inativo: { label: "Inativos", color: "var(--tela-texto-4)" },
+  desconhecido: { label: "Último acesso indisponível", color: "var(--tela-fio-forte)" },
 };
 
 function spDayIndex(date: Date): number {
@@ -394,22 +394,22 @@ export type AttentionSignal = { readonly label: string; readonly bg: string; rea
 export function attentionSignals(row: UserAccessRow, now: Date): AttentionSignal[] {
   const out: AttentionSignal[] = [];
   const { user } = row;
-  if (user.status === "inactive" && row.sessions && row.sessions.length > 0) out.push({ label: "Inativo com sessão aberta", bg: "#FEE2E2", fg: "#B91C1C" });
+  if (user.status === "inactive" && row.sessions && row.sessions.length > 0) out.push({ label: "Inativo com sessão aberta", bg: "var(--tela-perigo-fundo-2)", fg: "var(--tela-perigo)" });
   if (user.status === "active" && row.recency !== "desconhecido") {
     const days = row.lastAccessAt ? calendarDaysAgo(row.lastAccessAt, now) : null;
-    if (row.isAdmin && days !== null && days > 30) out.push({ label: `Acesso total sem uso há ${days} dias`, bg: "#FEE2E2", fg: "#B91C1C" });
-    else if (row.recency === "dormente" && days !== null) out.push({ label: `Sem acesso há ${days} dias`, bg: "#FEF3C7", fg: "#B45309" });
+    if (row.isAdmin && days !== null && days > 30) out.push({ label: `Acesso total sem uso há ${days} dias`, bg: "var(--tela-perigo-fundo-2)", fg: "var(--tela-perigo)" });
+    else if (row.recency === "dormente" && days !== null) out.push({ label: `Sem acesso há ${days} dias`, bg: "var(--tela-aviso-fundo-2)", fg: "var(--tela-aviso)" });
     if (row.recency === "nunca") {
       const created = daysSinceCreated(row, now);
       out.push(
         created >= 7
-          ? { label: `Sem primeiro acesso há ${created} dias`, bg: "#FEF3C7", fg: "#B45309" }
-          : { label: "Aguardando primeiro acesso", bg: "#EFF6FF", fg: "#1D4ED8" },
+          ? { label: `Sem primeiro acesso há ${created} dias`, bg: "var(--tela-aviso-fundo-2)", fg: "var(--tela-aviso)" }
+          : { label: "Aguardando primeiro acesso", bg: "var(--tela-info-fundo)", fg: "var(--tela-info-forte)" },
       );
     }
   }
   const roles = distinctRoles(user);
-  if (roles.size > 1) out.push({ label: `${roles.size} perfis`, bg: "#EFF6FF", fg: "#1D4ED8" });
+  if (roles.size > 1) out.push({ label: `${roles.size} perfis`, bg: "var(--tela-info-fundo)", fg: "var(--tela-info-forte)" });
   return out;
 }
 

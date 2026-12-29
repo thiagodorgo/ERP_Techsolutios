@@ -340,7 +340,7 @@ function PreviewFieldBody({ item }: { readonly item: ChecklistPreviewItem }) {
       <>
         <div className="ckb-pv-damage">
           {/* Silhueta do protótipo, verbatim (viewBox 132×60), com dois pinos de exemplo. */}
-          <svg width="132" height="60" viewBox="0 0 132 60" fill="none" stroke="#94A3B8" strokeWidth="2" strokeLinejoin="round">
+          <svg width="132" height="60" viewBox="0 0 132 60" fill="none" stroke="var(--tela-texto-4)" strokeWidth="2" strokeLinejoin="round">
             <path d="M10 42h112M16 42V30l14-16h72l14 16v12" />
             <circle cx="34" cy="45" r="7" />
             <circle cx="98" cy="45" r="7" />

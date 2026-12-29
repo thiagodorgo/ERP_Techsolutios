@@ -104,10 +104,10 @@ function ScatterCard({ model, onTarget }: Pick<CloudBillingViewProps, "model" | 
       legend={
         <ChartLegend
           items={[
-            { label: "Crítico", color: "#dc2626" },
-            { label: "Atenção", color: "#f59e0b" },
-            { label: "Normal", color: "#10b981" },
-            { label: "Sem assinatura", color: "#94a3b8" },
+            { label: "Crítico", color: "var(--tela-perigo-marca)" },
+            { label: "Atenção", color: "var(--tela-aviso-vivo)" },
+            { label: "Normal", color: "var(--color-chart-inflow)" },
+            { label: "Sem assinatura", color: "var(--tela-texto-4)" },
           ]}
         />
       }
@@ -136,12 +136,12 @@ function ScatterCard({ model, onTarget }: Pick<CloudBillingViewProps, "model" | 
 // ---- situação (rosca) e margem por faixa ----------------------------------------------------------------------------
 const SITUATION_ORDER: readonly AlertKind[] = ["critical", "warning", "none", "no_subscription", "cost_missing", "unknown"];
 const SITUATION: Readonly<Record<AlertKind, { readonly label: string; readonly color: string }>> = {
-  critical: { label: "Crítico", color: "#dc2626" },
-  warning: { label: "Atenção", color: "#f59e0b" },
-  none: { label: "Normal", color: "#10b981" },
-  no_subscription: { label: "Sem assinatura própria", color: "#94a3b8" },
-  cost_missing: { label: "Sem custo", color: "#cbd5e1" },
-  unknown: { label: ALERT_LABEL.unknown, color: "#cbd5e1" },
+  critical: { label: "Crítico", color: "var(--tela-perigo-marca)" },
+  warning: { label: "Atenção", color: "var(--tela-aviso-vivo)" },
+  none: { label: "Normal", color: "var(--color-chart-inflow)" },
+  no_subscription: { label: "Sem assinatura própria", color: "var(--tela-texto-4)" },
+  cost_missing: { label: "Sem custo", color: "var(--tela-fio-forte)" },
+  unknown: { label: ALERT_LABEL.unknown, color: "var(--tela-fio-forte)" },
 };
 
 function situationSegments(model: CloudBillingView): CategoryDonutSegment[] {
@@ -236,8 +236,8 @@ export function CloudBillingViewB(props: CloudBillingViewProps) {
           legend={
             <ChartLegend
               items={[
-                { label: "Assinaturas", color: "#2563eb" },
-                { label: "Custo total", color: "#f87171" },
+                { label: "Assinaturas", color: "var(--tela-info)" },
+                { label: "Custo total", color: "var(--color-chart-outflow)" },
               ]}
             />
           }

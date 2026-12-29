@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { withTokenColors } from "./helpers/cores-dos-tokens";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
@@ -327,7 +328,7 @@ test("T-UI-3 (J-567, C3-01) a ordem da série de 6 meses: do mais velho ao mais 
 test("T-UI-3 (J-567, C3-02) o mês sem dado nenhum: sem barra nem ponto, '—' e 'sem dados', nunca zero", () => {
   const series = fixtureSeries("ok", [], { empty: ["2026-06"] });
   for (const appearance of LETTERS) {
-    const html = screen(fixtureData(), appearance, { series });
+    const html = withTokenColors(screen(fixtureData(), appearance, { series }));
     const elements = monthElements(html, "2026-06");
     assert.ok(elements.length >= 1, `${appearance}: o mês vazio continua na série`);
     for (const element of elements) {
@@ -343,7 +344,7 @@ test("T-UI-3 (J-567, C3-02) o mês sem dado nenhum: sem barra nem ponto, '—' e
       assert.equal(pathPoints(html, "#ef4444"), 5, "A: a linha do custo pula o mês vazio");
     }
     // o controle: com os 6 meses com valor, a linha tem 6 pontos (o contador não é vácuo)
-    if (appearance === "A") assert.equal(pathPoints(screen(fixtureData(), appearance), "#2563eb"), 6, "A: controle, 6 pontos");
+    if (appearance === "A") assert.equal(pathPoints(withTokenColors(screen(fixtureData(), appearance)), "#2563eb"), 6, "A: controle, 6 pontos");
   }
 });
 

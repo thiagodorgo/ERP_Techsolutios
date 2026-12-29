@@ -528,7 +528,7 @@ export function editorFieldChips(component: {
 
   if (component.type === "photo_upload") {
     const min = typeof config.minPhotos === "number" ? config.minPhotos : 0;
-    chips.push({ text: `mín. ${min} fotos`, bg: "#F0FDF4", fg: "#15803D" });
+    chips.push({ text: `mín. ${min} fotos`, bg: "var(--tela-ok-fundo)", fg: "var(--tela-ok)" });
   }
   if (component.type === "single_choice" || component.type === "multi_choice") {
     // PR-02c: a contagem do chip usa a MESMA leitura dos blockers (só textos não-vazios) — senão o
@@ -536,22 +536,22 @@ export function editorFieldChips(component: {
     const count = componentOptions(component).filter((option) => option.trim().length > 0).length;
     chips.push(
       count > 0
-        ? { text: `${count} opções`, bg: "#F0F9FF", fg: "#0369A1" }
-        : { text: "sem opções", bg: "#FEF3C7", fg: "#B45309" },
+        ? { text: `${count} opções`, bg: "var(--tela-ceu-fundo)", fg: "var(--tela-ceu)" }
+        : { text: "sem opções", bg: "var(--tela-aviso-fundo-2)", fg: "var(--tela-aviso)" },
     );
   }
   if (component.type === "damage_map" && config.requireDescription === true) {
-    chips.push({ text: "descrição obrigatória", bg: "#FEF2F2", fg: "#DC2626" });
+    chips.push({ text: "descrição obrigatória", bg: "var(--tela-perigo-fundo)", fg: "var(--tela-perigo-marca)" });
   }
   if (component.type === "signature" && config.requireName === true) {
-    chips.push({ text: "exige nome", bg: "#FAF5FF", fg: "#7E22CE" });
+    chips.push({ text: "exige nome", bg: "var(--tela-roxo-fundo)", fg: "var(--tela-roxo)" });
   }
   if (component.type === "observation") {
     const max = typeof config.maxLength === "number" ? config.maxLength : 500;
-    chips.push({ text: `até ${max} caracteres`, bg: "#F1F5F9", fg: "#475569" });
+    chips.push({ text: `até ${max} caracteres`, bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-2)" });
   }
   if (component.type === "before_after" && config.requireBothStages !== false) {
-    chips.push({ text: "dois estágios", bg: "#FFFBEB", fg: "#B45309" });
+    chips.push({ text: "dois estágios", bg: "var(--tela-aviso-fundo)", fg: "var(--tela-aviso)" });
   }
   return chips;
 }

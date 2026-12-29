@@ -4,6 +4,8 @@ import test from "node:test";
 import React from "react";
 import { renderToString } from "react-dom/server";
 
+import { withTokenColors } from "./helpers/cores-dos-tokens";
+
 // Shim não-destrutivo (o service importa client.ts → auth.storage → localStorage).
 const g = globalThis as unknown as { window?: { localStorage?: unknown; dispatchEvent?: unknown } };
 g.window ??= {};
@@ -118,13 +120,13 @@ test("[B5] isWorkOrderDelayed: vencida mas finalizada ⇒ NÃO atrasada (badge s
 });
 
 test("[B6] WorkOrderDelayBadge: renderiza 'Atrasada' (âmbar/vermelho); some quando não atrasada", () => {
-  const warn = renderToString(<WorkOrderDelayBadge scheduledFor={PAST} status="assigned" now={NOW} />);
+  const warn = withTokenColors(renderToString(<WorkOrderDelayBadge scheduledFor={PAST} status="assigned" now={NOW} />));
   assert.match(warn, /Atrasada/);
-  assert.match(warn, /#D97706/); // âmbar (warn)
+  assert.match(warn, /#d97706/i); // âmbar (warn)
   assert.doesNotMatch(warn, /restantes/); // nunca "Xh restantes" (sem campo de prazo real)
 
-  const crit = renderToString(<WorkOrderDelayBadge scheduledFor={PAST} status="assigned" now={NOW_2DAYS} />);
-  assert.match(crit, /#DC2626/); // vermelho (critical)
+  const crit = withTokenColors(renderToString(<WorkOrderDelayBadge scheduledFor={PAST} status="assigned" now={NOW_2DAYS} />));
+  assert.match(crit, /#dc2626/i); // vermelho (critical)
   assert.match(crit, /mais de um dia/); // aria distingue crítico (B2 pós-análise — WCAG 1.4.1, cor não basta)
   assert.doesNotMatch(warn, /mais de um dia/); // atraso fresco não usa o aria crítico
 

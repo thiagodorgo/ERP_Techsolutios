@@ -58,7 +58,7 @@ import { TransporteLiberacao, useCarrierCheck } from "./TransporteLiberacao";
 // gate visível → consumar; saída/retorno para reparo; comprovante art. 24. A UI é HINT — o backend é a autoridade
 // (gate I5, freeze, hash-chain, reconciliação).
 const chipRow: CSSProperties = { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 10 };
-const subtitle: CSSProperties = { fontSize: 13, color: "#475569", margin: "0 0 10px" };
+const subtitle: CSSProperties = { fontSize: 13, color: "var(--tela-texto-2)", margin: "0 0 10px" };
 
 // B-LEG-M01-06b — paisagem: os cartões ficam lado a lado e viram uma coluna onde não cabem (aparência C da ficha).
 const twoColumns: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 400px), 1fr))", gap: "var(--space-16)", alignItems: "start" };
@@ -636,7 +636,7 @@ function ProcessReleasePanel({
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
             <p style={subtitle}>Restituição definitiva concluída{release?.releasedAt ? ` em ${formatDateTime(release.releasedAt)}` : ""}.</p>
             {canSeeAmounts && release?.settledTotal != null ? (
-              <p style={{ fontSize: 13, color: "#166534", margin: 0 }}>Total quitado: {formatMoney(release.settledTotal, statement?.currency ?? "BRL")}.</p>
+              <p style={{ fontSize: 13, color: "var(--tela-ok-forte)", margin: 0 }}>Total quitado: {formatMoney(release.settledTotal, statement?.currency ?? "BRL")}.</p>
             ) : null}
             {fiscalTrigger ?? null}
             <RevogarSaida

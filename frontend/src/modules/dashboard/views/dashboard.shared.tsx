@@ -37,12 +37,12 @@ import type { BlockStatus, DashboardState, DashboardViewModel } from "./dashboar
 // =============================== Tons e tempo (os de hoje) ===============================
 
 export const TONE: Record<DashboardTone, { bg: string; fg: string; dot: string }> = {
-  info: { bg: "#EFF6FF", fg: "#2563EB", dot: "#2563EB" },
-  success: { bg: "#DCFCE7", fg: "#15803D", dot: "#22C55E" },
-  warning: { bg: "#FEF3C7", fg: "#B45309", dot: "#F59E0B" },
-  danger: { bg: "#FEE2E2", fg: "#B91C1C", dot: "#DC2626" },
-  accent: { bg: "#F3E8FF", fg: "#7E22CE", dot: "#7E22CE" },
-  neutral: { bg: "#F1F5F9", fg: "#475569", dot: "#94A3B8" },
+  info: { bg: "var(--tela-info-fundo)", fg: "var(--tela-info)", dot: "var(--tela-info)" },
+  success: { bg: "var(--tela-ok-fundo-2)", fg: "var(--tela-ok)", dot: "var(--tela-ok-vivo)" },
+  warning: { bg: "var(--tela-aviso-fundo-2)", fg: "var(--tela-aviso)", dot: "var(--tela-aviso-vivo)" },
+  danger: { bg: "var(--tela-perigo-fundo-2)", fg: "var(--tela-perigo)", dot: "var(--tela-perigo-marca)" },
+  accent: { bg: "var(--tela-roxo-fundo-2)", fg: "var(--tela-roxo)", dot: "var(--tela-roxo)" },
+  neutral: { bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-2)", dot: "var(--tela-texto-4)" },
 };
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -90,10 +90,10 @@ export function dayMonthOf(iso: string): string {
  */
 export function agendaCountdown(scheduledFor: string | null, now: Date): { text: string; color: string; sort: number } {
   const at = parse(scheduledFor);
-  if (!at) return { text: "—", color: "#94A3B8", sort: Number.MAX_SAFE_INTEGER };
+  if (!at) return { text: "—", color: "var(--tela-texto-4)", sort: Number.MAX_SAFE_INTEGER };
   const diffMin = Math.round((at.getTime() - now.getTime()) / 60000);
-  if (diffMin <= 0) return { text: "vencida", color: "#DC2626", sort: diffMin };
-  const color = diffMin <= 120 ? "#DC2626" : diffMin <= 240 ? "#B45309" : "#64748B";
+  if (diffMin <= 0) return { text: "vencida", color: "var(--tela-perigo-marca)", sort: diffMin };
+  const color = diffMin <= 120 ? "var(--tela-perigo-marca)" : diffMin <= 240 ? "var(--tela-aviso)" : "var(--tela-texto-3)";
   return { text: `${pad(Math.floor(diffMin / 60))}:${pad(diffMin % 60)}`, color, sort: diffMin };
 }
 
@@ -151,13 +151,13 @@ export const KPI_LIST_TARGET: Readonly<Record<string, string>> = {
 
 // =============================== Cartões ===============================
 
-const TAG_NEUTRAL: KpiStatTag = { label: "em fila", bg: "#F1F5F9", fg: "#475569" };
-const TAG_OK: KpiStatTag = { label: "no prazo", bg: "#DCFCE7", fg: "#15803D" };
-const TAG_LATE: KpiStatTag = { label: "há atrasos", bg: "#FEF3C7", fg: "#B45309" };
-const TAG_ACT_NOW: KpiStatTag = { label: "agir agora", bg: "#FEE2E2", fg: "#B91C1C" };
-const TAG_UNDER_CONTROL: KpiStatTag = { label: "sob controle", bg: "#DCFCE7", fg: "#15803D" };
-const TAG_TODAY: KpiStatTag = { label: "no dia", bg: "#F1F5F9", fg: "#475569" };
-const TAG_DONE: KpiStatTag = { label: "finalizadas", bg: "#DCFCE7", fg: "#15803D" };
+const TAG_NEUTRAL: KpiStatTag = { label: "em fila", bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-2)" };
+const TAG_OK: KpiStatTag = { label: "no prazo", bg: "var(--tela-ok-fundo-2)", fg: "var(--tela-ok)" };
+const TAG_LATE: KpiStatTag = { label: "há atrasos", bg: "var(--tela-aviso-fundo-2)", fg: "var(--tela-aviso)" };
+const TAG_ACT_NOW: KpiStatTag = { label: "agir agora", bg: "var(--tela-perigo-fundo-2)", fg: "var(--tela-perigo)" };
+const TAG_UNDER_CONTROL: KpiStatTag = { label: "sob controle", bg: "var(--tela-ok-fundo-2)", fg: "var(--tela-ok)" };
+const TAG_TODAY: KpiStatTag = { label: "no dia", bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-2)" };
+const TAG_DONE: KpiStatTag = { label: "finalizadas", bg: "var(--tela-ok-fundo-2)", fg: "var(--tela-ok)" };
 
 export type DashboardKpiCardDef = {
   readonly key: string;
@@ -177,17 +177,17 @@ export function dashboardKpiCards(kpis: readonly OperationalKpi[]): DashboardKpi
   const byId = new Map(kpis.map((kpi) => [kpi.id, kpi]));
   const overdue = toCount(byId.get("overdue")?.value) ?? 0;
   const defs: Record<(typeof KPI_ORDER)[number], Omit<DashboardKpiCardDef, "key" | "kpi">> = {
-    open: { icon: Wrench, iconColor: "#2563EB", iconBg: "#EFF6FF", tag: TAG_NEUTRAL }, // "N sem técnico": o agregado não conta → selo neutro
-    in_progress: { icon: Send, iconColor: "#0369A1", iconBg: "#F0F9FF", tag: overdue === 0 ? TAG_OK : TAG_LATE },
+    open: { icon: Wrench, iconColor: "var(--tela-info)", iconBg: "var(--tela-info-fundo)", tag: TAG_NEUTRAL }, // "N sem técnico": o agregado não conta → selo neutro
+    in_progress: { icon: Send, iconColor: "var(--tela-ceu)", iconBg: "var(--tela-ceu-fundo)", tag: overdue === 0 ? TAG_OK : TAG_LATE },
     overdue: {
       icon: AlertTriangle,
-      iconColor: overdue > 0 ? "#DC2626" : "#15803D",
-      iconBg: overdue > 0 ? "#FEF2F2" : "#F0FDF4",
+      iconColor: overdue > 0 ? "var(--tela-perigo-marca)" : "var(--tela-ok)",
+      iconBg: overdue > 0 ? "var(--tela-perigo-fundo)" : "var(--tela-ok-fundo)",
       tag: overdue > 0 ? TAG_ACT_NOW : TAG_UNDER_CONTROL,
-      border: overdue > 0 ? "#FCA5A5" : undefined,
+      border: overdue > 0 ? "var(--tela-perigo-borda-2)" : undefined,
     },
-    created_today: { icon: Clock, iconColor: "#B45309", iconBg: "#FFFBEB", tag: TAG_TODAY },
-    completed: { icon: CheckCircle2, iconColor: "#15803D", iconBg: "#F0FDF4", tag: TAG_DONE },
+    created_today: { icon: Clock, iconColor: "var(--tela-aviso)", iconBg: "var(--tela-aviso-fundo)", tag: TAG_TODAY },
+    completed: { icon: CheckCircle2, iconColor: "var(--tela-ok)", iconBg: "var(--tela-ok-fundo)", tag: TAG_DONE },
   };
   return KPI_ORDER.flatMap((key) => {
     const kpi = byId.get(key);
@@ -252,7 +252,7 @@ export function DashStatusStrip({ model }: { readonly model: DashboardViewModel 
   if (model.demo) {
     return (
       <div style={{ display: "flex", gap: 7, marginBottom: 12 }}>
-        <StatusPill label="Dados demonstrativos" bg="#EFF6FF" fg="#2563EB" />
+        <StatusPill label="Dados demonstrativos" bg="var(--tela-info-fundo)" fg="var(--tela-info)" />
       </div>
     );
   }
@@ -541,15 +541,15 @@ export function FilterChip({ label, onClear }: { readonly label: string | null; 
 const LEGEND = (
   <div className="pat-dash-legend" aria-hidden="true">
     <span className="pat-dash-legend__item">
-      <span className="pat-dash-legend__swatch" style={{ background: "#2563EB" }} />
+      <span className="pat-dash-legend__swatch" style={{ background: "var(--tela-info)" }} />
       Abertas
     </span>
     <span className="pat-dash-legend__item">
-      <span className="pat-dash-legend__swatch" style={{ background: "#22C55E" }} />
+      <span className="pat-dash-legend__swatch" style={{ background: "var(--tela-ok-vivo)" }} />
       Concluídas
     </span>
     <span className="pat-dash-legend__item">
-      <span className="pat-dash-legend__swatch" style={{ background: "#E2E8F0" }} />
+      <span className="pat-dash-legend__swatch" style={{ background: "var(--tela-fio)" }} />
       Canceladas
     </span>
   </div>
@@ -666,7 +666,7 @@ export function RowField({ label, children }: { readonly label: string; readonly
 }
 
 export function PriorityText({ priority, label }: { readonly priority: string; readonly label: string }) {
-  const tone = priority === "urgent" || priority === "high" ? { dot: "#DC2626", fg: "#B91C1C" } : priority === "medium" ? { dot: "#F59E0B", fg: "#B45309" } : { dot: "#94A3B8", fg: "#64748B" };
+  const tone = priority === "urgent" || priority === "high" ? { dot: "var(--tela-perigo-marca)", fg: "var(--tela-perigo)" } : priority === "medium" ? { dot: "var(--tela-aviso-vivo)", fg: "var(--tela-aviso)" } : { dot: "var(--tela-texto-4)", fg: "var(--tela-texto-3)" };
   return (
     <span className="apardash-prio">
       <i style={{ background: tone.dot }} aria-hidden="true" />
@@ -1237,7 +1237,7 @@ function CriticalDetailWide({ model, order }: { readonly model: DashboardViewMod
   } else if (detail.status === "ready") {
     const wo = detail.workOrder;
     address = [wo.serviceAddress, wo.serviceCity ? `${wo.serviceCity}${wo.serviceState ? `/${wo.serviceState}` : ""}` : null].filter(Boolean).join(" — ") || "—";
-    technician = wo.assignedOperatorId ? "Atribuído" : <b style={{ color: "#B45309" }}>A atribuir</b>;
+    technician = wo.assignedOperatorId ? "Atribuído" : <b style={{ color: "var(--tela-aviso)" }}>A atribuir</b>;
   } else {
     address = <span data-state="error">Não foi possível carregar</span>;
     technician = "—";

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { withTokenColors } from "./helpers/cores-dos-tokens";
 import test from "node:test";
 
 import React from "react";
@@ -96,7 +97,7 @@ test("ColumnBars proporciona as barras pelo maior valor e não recalcula dinheir
 });
 
 test("Gráficos acionáveis têm hover e foco visível na biblioteca", () => {
-  const css = readFileSync(new URL("../src/styles/app.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const css = withTokenColors(readFileSync(new URL("../src/styles/app.css", import.meta.url), "utf8")).replace(/\/\*[\s\S]*?\*\//g, "");
   const has = (selector: string) => css.includes(`${selector} {`) || css.includes(`${selector},`);
   for (const control of [".ui-day-bars__day", ".ui-column-bars__column", ".ui-reconcile-donut__item"]) {
     assert.ok(has(`${control}:hover`), `${control} sem hover`);
@@ -107,6 +108,6 @@ test("Gráficos acionáveis têm hover e foco visível na biblioteca", () => {
 });
 
 test("DayBars em 1280 px: o texto do dia encolhe em vez de cortar, como na referência", () => {
-  const css = readFileSync(new URL("../src/styles/app.css", import.meta.url), "utf8");
+  const css = withTokenColors(readFileSync(new URL("../src/styles/app.css", import.meta.url), "utf8"));
   assert.match(css, /@media \(max-width: 1340px\)[\s\S]*?\.ui-day-bars__count, \.ui-day-bars__pending \{ font-size: 8\.5px; \}/);
 });

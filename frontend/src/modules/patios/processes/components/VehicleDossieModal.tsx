@@ -216,7 +216,7 @@ export function dossieTabsFor(canReadChecklist: boolean, appearance: Appearance 
 // ao rolar. `.ui-modal--lg > .ui-modal__body` é o container de scroll → sticky top:0 pina neste container.
 const stickyHead: CSSProperties = { position: "sticky", top: 0, zIndex: 2, background: "var(--surface-panel)", paddingBottom: 12, marginBottom: 2 };
 const headRow: CSSProperties = { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 12 };
-const titleStyle: CSSProperties = { fontSize: 18, fontWeight: 800, color: "#0F172A", margin: 0 };
+const titleStyle: CSSProperties = { fontSize: 18, fontWeight: 800, color: "var(--text-strong)", margin: 0 };
 const tabsRow: CSSProperties = { marginBottom: 0 };
 const pendingNoticeStyle: CSSProperties = { margin: "0 0 12px", justifyContent: "space-between", background: "color-mix(in srgb, var(--color-status-success) 12%, var(--surface-panel))", color: "var(--text-primary)" };
 const panelStack: CSSProperties = { display: "flex", flexDirection: "column", gap: 14 };

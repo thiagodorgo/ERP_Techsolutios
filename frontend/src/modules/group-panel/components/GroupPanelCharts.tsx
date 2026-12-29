@@ -7,10 +7,10 @@ import { formatIndicator, formatMoney, GROUP_PANEL_INDICATORS, missingReason, mo
 // dos cartões `.pat-an-card` da tela-modelo. Só composição: os pontos são os números do servidor; a escala usa o MAIOR
 // valor para desenhar (comparar não é somar).
 
-const INFLOW = "var(--color-chart-inflow, #16A34A)";
-const OUTFLOW = "var(--color-chart-outflow, #DC2626)";
-const BAR = "#2563EB";
-const BAR_SELECTED = "#1D4ED8";
+const INFLOW = "var(--color-chart-inflow)";
+const OUTFLOW = "var(--color-chart-outflow)";
+const BAR = "var(--tela-info)";
+const BAR_SELECTED = "var(--tela-info-forte)";
 
 export function CashFlowChart({ points, scopeLabel, emptyLabel }: { readonly points: readonly GroupPanelCashFlowPoint[]; readonly scopeLabel: string; readonly emptyLabel: string }) {
   if (points.length === 0) {
@@ -32,7 +32,7 @@ export function CashFlowChart({ points, scopeLabel, emptyLabel }: { readonly poi
   return (
     <>
       <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={label} style={{ display: "block", width: "100%", height: "auto" }}>
-        <g stroke="#E2E8F0">
+        <g stroke="var(--tela-fio)">
           {[top, (top + bottom) / 2, bottom].map((lineY) => (
             <line key={lineY} x1={left} x2={right} y1={lineY} y2={lineY} />
           ))}
@@ -48,7 +48,7 @@ export function CashFlowChart({ points, scopeLabel, emptyLabel }: { readonly poi
             <circle cx={x(index)} cy={y(point.outflow)} r={index === points.length - 1 ? 4 : 2.5} fill={OUTFLOW}>
               <title>{`${monthName(point.competencia)}: pago ${formatMoney(point.outflow)}`}</title>
             </circle>
-            <text x={x(index)} y={height - 8} textAnchor="middle" fontSize={11} fill="#94A3B8">
+            <text x={x(index)} y={height - 8} textAnchor="middle" fontSize={11} fill="var(--tela-texto-4)">
               {monthShort(point.competencia)}
             </text>
           </g>
@@ -114,13 +114,13 @@ export function ComparisonChart({
             onClick={() => onSelect(organization)}
             onKeyDown={(event) => onKey(event, organization)}
           >
-            <rect x={0} y={yTop + 2} width={width} height={rowHeight - 4} rx={6} fill={selected ? "#EFF6FF" : "transparent"} stroke={focusedId === organization.id ? "#2563EB" : "none"} strokeWidth={2} />
-            <text x={6} y={yTop + 21} fontSize={12} fill="#0F172A" fontWeight={selected ? 700 : 500}>
+            <rect x={0} y={yTop + 2} width={width} height={rowHeight - 4} rx={6} fill={selected ? "var(--tela-info-fundo)" : "transparent"} stroke={focusedId === organization.id ? "var(--tela-info)" : "none"} strokeWidth={2} />
+            <text x={6} y={yTop + 21} fontSize={12} fill="var(--text-strong)" fontWeight={selected ? 700 : 500}>
               {organization.name.length > 17 ? `${organization.name.slice(0, 16)}…` : organization.name}
               <title>{organization.name}</title>
             </text>
             {value !== null ? <rect x={labelWidth} y={yTop + 10} width={barWidth} height={14} rx={3} fill={value < 0 ? OUTFLOW : selected ? BAR_SELECTED : BAR} /> : null}
-            <text x={labelWidth + barWidth + 6} y={yTop + 21} fontSize={11.5} fill={value === null ? "#94A3B8" : "#475569"} fontStyle={value === null ? "italic" : undefined}>
+            <text x={labelWidth + barWidth + 6} y={yTop + 21} fontSize={11.5} fill={value === null ? "var(--tela-texto-4)" : "var(--tela-texto-2)"} fontStyle={value === null ? "italic" : undefined}>
               {valueText}
             </text>
           </g>

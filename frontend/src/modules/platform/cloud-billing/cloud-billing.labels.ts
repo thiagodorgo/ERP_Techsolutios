@@ -15,12 +15,12 @@ export const ALERT_LABEL: Readonly<Record<AlertKind, string>> = {
 };
 
 export const ALERT_TONE: Readonly<Record<AlertKind, Tone>> = {
-  critical: { bg: "#FEF2F2", fg: "#B91C1C", dot: "#dc2626" },
-  warning: { bg: "#FFFBEB", fg: "#B45309", dot: "#f59e0b" },
-  none: { bg: "#ECFDF5", fg: "#047857", dot: "#10b981" },
-  no_subscription: { bg: "#F1F5F9", fg: "#475569", dot: "#94a3b8" },
-  cost_missing: { bg: "#F1F5F9", fg: "#64748B", dot: "#cbd5e1" },
-  unknown: { bg: "#F1F5F9", fg: "#64748B", dot: "#cbd5e1" },
+  critical: { bg: "var(--tela-perigo-fundo)", fg: "var(--tela-perigo)", dot: "var(--tela-perigo-marca)" },
+  warning: { bg: "var(--tela-aviso-fundo)", fg: "var(--tela-aviso)", dot: "var(--tela-aviso-vivo)" },
+  none: { bg: "var(--tela-sucesso-fundo)", fg: "var(--tela-sucesso)", dot: "var(--color-chart-inflow)" },
+  no_subscription: { bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-2)", dot: "var(--tela-texto-4)" },
+  cost_missing: { bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-3)", dot: "var(--tela-fio-forte)" },
+  unknown: { bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-3)", dot: "var(--tela-fio-forte)" },
 };
 
 export const ALERT_RULE: Readonly<Record<AlertKind, string>> = {

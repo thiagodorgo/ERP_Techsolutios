@@ -10,7 +10,7 @@ import { DocumentoDaLiberacao } from "./DocumentoDaLiberacao";
 // Ato da autoridade solicitante (release:approve) — idempotente. §2.8: o selo mostra SÓ o instante do ato ("Autorizada
 // em…") — a referência/nota do ato (texto sensível) renderiza APENAS no comprovante art. 24.
 // White-label: "autoridade solicitante", NUNCA "polícia".
-const sealBox: CSSProperties = { display: "flex", alignItems: "center", gap: 10, padding: 12, borderRadius: 8, background: "#F0FDF4", border: "1px solid #BBF7D0", marginBottom: 12, flexWrap: "wrap" };
+const sealBox: CSSProperties = { display: "flex", alignItems: "center", gap: 10, padding: 12, borderRadius: 8, background: "var(--tela-ok-fundo)", border: "1px solid var(--tela-ok-borda)", marginBottom: 12, flexWrap: "wrap" };
 const hint: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", margin: "0 0 12px" };
 
 export function AprovacaoAutoridade({
@@ -80,10 +80,10 @@ export function AprovacaoAutoridade({
       {approved ? (
         <>
           <div style={sealBox}>
-            <ShieldCheck size={18} aria-hidden color="#16A34A" />
+            <ShieldCheck size={18} aria-hidden color="var(--tela-ok-medio)" />
             <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-              <strong style={{ fontSize: 14, color: "#166534" }}>Autorização registrada</strong>
-              <span style={{ fontSize: 12, color: "#475569" }}>{byAuthority ? "Autorizada pela autoridade solicitante em " : "Autorizada em "}{formatDateTime(release.authorityApprovedAt)}.</span>
+              <strong style={{ fontSize: 14, color: "var(--tela-ok-forte)" }}>Autorização registrada</strong>
+              <span style={{ fontSize: 12, color: "var(--tela-texto-2)" }}>{byAuthority ? "Autorizada pela autoridade solicitante em " : "Autorizada em "}{formatDateTime(release.authorityApprovedAt)}.</span>
             </div>
             <Badge tone="success">Autorizada</Badge>
             {release.approvedWithoutDocument ? <Badge tone="warning">Autorizada sem documento, antes da regra</Badge> : null}

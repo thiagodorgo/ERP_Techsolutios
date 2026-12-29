@@ -5,7 +5,7 @@ import { PATIOSUL_MARCA_CURTA } from "../brand/patiosul";
 import { CommandPalette, useCommandPalette } from "../components/command-palette";
 import { ScreenRefusalBanner } from "../components/patterns";
 import { RecordBoundary, Sidebar, activeSidebarPath, type SidebarCount } from "../components/shell";
-import { ACCOUNT_PATH, useAccountShell } from "../modules/account";
+import { ACCOUNT_PATH, TextSizeFrame, useAccountShell } from "../modules/account";
 import { AppearanceMenu } from "../modules/appearance";
 import type { ReportNavigationOutletContext } from "../modules/navigation/report-navigation.access";
 import { useGroupPanelMenuScope } from "../modules/group-panel/useGroupPanelMenuScope";
@@ -29,7 +29,7 @@ export function AppShell() {
   const navigate = useNavigate();
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(false);
-  const { nickname, photoUrl } = useAccountShell(setCollapsed);
+  const { nickname, photoUrl, textSize, listDensity } = useAccountShell(setCollapsed);
   // Paleta de comandos (Ctrl+K / ⌘K) — destinos filtrados pela permissão do papel.
   const { open: paletteOpen, openPalette, closePalette } = useCommandPalette();
 
@@ -100,7 +100,7 @@ export function AppShell() {
   };
 
   return (
-    <div className="ps-palco">
+    <TextSizeFrame textSize={textSize} listDensity={listDensity}>
       <div className="ps-shell">
         <Sidebar
           navLabel="Menu principal"
@@ -132,7 +132,7 @@ export function AppShell() {
       </div>
 
       <CommandPalette open={paletteOpen} onClose={closePalette} reportSession={reportSession} />
-    </div>
+    </TextSizeFrame>
   );
 }
 

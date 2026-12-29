@@ -30,11 +30,11 @@ const PRINT_CSS = `
 }
 `;
 
-const introStyle: CSSProperties = { fontSize: 13, color: "#475569", marginBottom: 14 };
+const introStyle: CSSProperties = { fontSize: 13, color: "var(--tela-texto-2)", marginBottom: 14 };
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 18 };
-const printTh: CSSProperties = { fontSize: 10, textAlign: "left", padding: "4px 6px", borderBottom: "1px solid #999", textTransform: "uppercase" };
+const printTh: CSSProperties = { fontSize: 10, textAlign: "left", padding: "4px 6px", borderBottom: "1px solid var(--impresso-linha)", textTransform: "uppercase" };
 const printThRight: CSSProperties = { ...printTh, textAlign: "right" };
-const printTd: CSSProperties = { fontSize: 11, padding: "4px 6px", borderBottom: "1px solid #DDD" };
+const printTd: CSSProperties = { fontSize: 11, padding: "4px 6px", borderBottom: "1px solid var(--impresso-linha-clara)" };
 const printTdRight: CSSProperties = { ...printTd, textAlign: "right" };
 
 export function PrintMaintenanceOrderModal({

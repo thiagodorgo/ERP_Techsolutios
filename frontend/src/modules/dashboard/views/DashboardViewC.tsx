@@ -44,12 +44,12 @@ import type { DashboardState, DashboardViewModel } from "./dashboard.view-model"
 type BlockKey = "todas" | CriticalQueueKind;
 
 const BLOCKS: readonly { readonly key: BlockKey; readonly label: string; readonly icon: LucideIcon; readonly fg: string; readonly bg: string }[] = [
-  { key: "todas", label: "Todas as prioridades", icon: LayoutGrid, fg: "#2563EB", bg: "#EFF6FF" },
-  { key: "os_atrasada", label: "Atrasadas", icon: AlertTriangle, fg: "#B91C1C", bg: "#FEF2F2" },
-  { key: "os_prioritaria", label: "Prioridade alta/urgente", icon: AlertTriangle, fg: "#B45309", bg: "#FFFBEB" },
-  { key: "campo_sem_sinal", label: "Sem sinal recente", icon: WifiOff, fg: "#B45309", bg: "#FFFBEB" },
-  { key: "aprovacao_pendente", label: "Pendentes de aprovação", icon: FileCheck, fg: "#7E22CE", bg: "#FAF5FF" },
-  { key: "os_sem_operador", label: "Sem técnico", icon: UserX, fg: "#475569", bg: "#F1F5F9" },
+  { key: "todas", label: "Todas as prioridades", icon: LayoutGrid, fg: "var(--tela-info)", bg: "var(--tela-info-fundo)" },
+  { key: "os_atrasada", label: "Atrasadas", icon: AlertTriangle, fg: "var(--tela-perigo)", bg: "var(--tela-perigo-fundo)" },
+  { key: "os_prioritaria", label: "Prioridade alta/urgente", icon: AlertTriangle, fg: "var(--tela-aviso)", bg: "var(--tela-aviso-fundo)" },
+  { key: "campo_sem_sinal", label: "Sem sinal recente", icon: WifiOff, fg: "var(--tela-aviso)", bg: "var(--tela-aviso-fundo)" },
+  { key: "aprovacao_pendente", label: "Pendentes de aprovação", icon: FileCheck, fg: "var(--tela-roxo)", bg: "var(--tela-roxo-fundo)" },
+  { key: "os_sem_operador", label: "Sem técnico", icon: UserX, fg: "var(--tela-texto-2)", bg: "var(--tela-neutro-fundo)" },
 ];
 
 const PRIORITY_LABEL: Readonly<Record<string, string>> = { urgent: "Urgente", high: "Alta", medium: "Média", low: "Baixa" };
@@ -375,7 +375,7 @@ function Rail({ model }: { readonly model: DashboardViewModel }) {
         aria-label={`${kpi.label}: ${kpi.value} — ver detalhes`}
         onClick={() => model.onState(toggleTile(key))}
       >
-        <b style={{ color: key === "overdue" && overdue > 0 ? "#B91C1C" : "#0F172A" }}>{kpi.value}</b>
+        <b style={{ color: key === "overdue" && overdue > 0 ? "var(--tela-perigo)" : "var(--text-strong)" }}>{kpi.value}</b>
         <span>{kpi.label}</span>
       </button>
     );
@@ -559,7 +559,7 @@ export function DashboardViewC(model: DashboardViewModel) {
                 <Icon size={16} />
               </span>
               <span>
-                <b style={{ color: n && block.key !== "todas" ? block.fg : "#0F172A" }}>{n}</b>
+                <b style={{ color: n && block.key !== "todas" ? block.fg : "var(--text-strong)" }}>{n}</b>
                 <span className="apardash-bloco-c__rot">{block.label}</span>
               </span>
             </button>

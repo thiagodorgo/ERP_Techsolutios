@@ -107,9 +107,9 @@ export function GateLiberacaoChecklist({
                     content: (
                       <>
                         {item.satisfied ? (
-                          <CheckCircle2 size={16} aria-hidden color="#16A34A" style={{ verticalAlign: "middle", marginRight: 8 }} />
+                          <CheckCircle2 size={16} aria-hidden color="var(--tela-ok-medio)" style={{ verticalAlign: "middle", marginRight: 8 }} />
                         ) : (
-                          <Clock size={16} aria-hidden color="#B45309" style={{ verticalAlign: "middle", marginRight: 8 }} />
+                          <Clock size={16} aria-hidden color="var(--tela-aviso)" style={{ verticalAlign: "middle", marginRight: 8 }} />
                         )}
                         <strong style={{ color: "var(--text-strong)" }}>{item.label}</strong>
                       </>

@@ -245,7 +245,7 @@ export function SpotPickerModal({
         />
 
         {yardId && !loadingSpots && !spotsError && freeSpots.length === 0 ? (
-          <p style={{ fontSize: 13, color: "#64748B", marginTop: 8 }}>Nenhuma vaga livre neste pátio. Escolha outro pátio ou libere uma vaga.</p>
+          <p style={{ fontSize: 13, color: "var(--tela-texto-3)", marginTop: 8 }}>Nenhuma vaga livre neste pátio. Escolha outro pátio ou libere uma vaga.</p>
         ) : null}
 
         <footer style={footerStyle}>

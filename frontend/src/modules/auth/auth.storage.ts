@@ -8,6 +8,14 @@ export const tenantContextClearedEvent = "erp-techsolutions.tenant-context-clear
 export const personalDataRestrictedEvent = "session:personal-data-restricted";
 const tenantContextStorageKey = "erp-techsolutions.active-context";
 
+type SessionOwner = Pick<AuthSession, "user" | "tenant">;
+let previousRefreshCredential: { token: string; owner: SessionOwner } | undefined;
+
+/** Identifica a pessoa e a organização da credencial substituída na última renovação desta aba. */
+export function getPreviousRefreshOwner(token: string): SessionOwner | undefined {
+  return previousRefreshCredential?.token === token ? previousRefreshCredential.owner : undefined;
+}
+
 export function getStoredAuthSession(): AuthSession | null {
   const stored = window.localStorage.getItem(authSessionStorageKey);
 
@@ -29,6 +37,7 @@ export function setStoredAuthSession(session: AuthSession): void {
 }
 
 export function clearStoredAuthSession(): void {
+  previousRefreshCredential = undefined;
   window.localStorage.removeItem(authSessionStorageKey);
   window.localStorage.removeItem(tenantContextStorageKey);
   notifyAuthSessionChanged();
@@ -47,6 +56,7 @@ export function clearStoredTenantContext(): void {
  * A renovação da sessão continua em `setStoredAuthSession`; a troca de organização também (quem troca grava a nova a seguir).
  */
 export function storeEntrySession(session: AuthSession): void {
+  previousRefreshCredential = undefined;
   clearStoredTenantContext(); // ENTRADA-NOVA
   setStoredAuthSession(session);
 }
@@ -89,6 +99,10 @@ export function updateStoredAuthTokens(tokens: AuthTokenUpdate): AuthSession | n
     sessionId: tokens.sessionId ?? session.sessionId,
   };
 
+  previousRefreshCredential = {
+    token: session.accessToken,
+    owner: { user: session.user, tenant: session.tenant },
+  };
   setStoredAuthSession(nextSession);
 
   return nextSession;

@@ -14,16 +14,16 @@ import type { YardItem, YardsApiContext } from "../../yards.types";
 
 /** Faixas de ocupação do protótipo: <60% saudável, 60–85% atenção, >85% crítico. */
 export function occupancyTone(pct: number): { fg: string; bar: string } {
-  if (pct > 85) return { fg: "#B91C1C", bar: "#DC2626" };
-  if (pct >= 60) return { fg: "#B45309", bar: "#F59E0B" };
-  return { fg: "#15803D", bar: "#22C55E" };
+  if (pct > 85) return { fg: "var(--tela-perigo)", bar: "var(--tela-perigo-marca)" };
+  if (pct >= 60) return { fg: "var(--tela-aviso)", bar: "var(--tela-aviso-vivo)" };
+  return { fg: "var(--tela-ok)", bar: "var(--tela-ok-vivo)" };
 }
 
 /** Rótulo e fundo da faixa (tag dos KPIs da referência). */
 export function occupancyBandTag(pct: number): { label: string; bg: string; fg: string } {
-  if (pct > 85) return { label: "crítica", bg: "#FEE2E2", fg: "#B91C1C" };
-  if (pct >= 60) return { label: "atenção", bg: "#FEF3C7", fg: "#B45309" };
-  return { label: "saudável", bg: "#DCFCE7", fg: "#15803D" };
+  if (pct > 85) return { label: "crítica", bg: "var(--tela-perigo-fundo-2)", fg: "var(--tela-perigo)" };
+  if (pct >= 60) return { label: "atenção", bg: "var(--tela-aviso-fundo-2)", fg: "var(--tela-aviso)" };
+  return { label: "saudável", bg: "var(--tela-ok-fundo-2)", fg: "var(--tela-ok)" };
 }
 
 
@@ -328,5 +328,5 @@ export function ariaSort(sort: YardRowSort, key: YardRowSortKey): "ascending" | 
   return sort.dir === "asc" ? "ascending" : "descending";
 }
 
-export const ACTIVE_TONE ={ bg: "#DCFCE7", fg: "#15803D", dot: "#22C55E" } as const;
-export const INACTIVE_TONE = { bg: "#F1F5F9", fg: "#64748B", dot: "#94A3B8" } as const;
+export const ACTIVE_TONE ={ bg: "var(--tela-ok-fundo-2)", fg: "var(--tela-ok)", dot: "var(--tela-ok-vivo)" } as const;
+export const INACTIVE_TONE = { bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-3)", dot: "var(--tela-texto-4)" } as const;

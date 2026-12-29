@@ -15,9 +15,9 @@ export type ChecklistToastData = {
 export const CHECKLIST_TOAST_DURATION_MS = 3600;
 
 const KIND_STYLE: Record<ChecklistToastKind, { readonly bg: string; readonly Icon: typeof Check }> = {
-  ok: { bg: "#15803D", Icon: Check },
-  warn: { bg: "#B45309", Icon: AlertTriangle },
-  info: { bg: "#334155", Icon: HelpCircle },
+  ok: { bg: "var(--tela-ok-solido)", Icon: Check },
+  warn: { bg: "var(--tela-aviso-solido)", Icon: AlertTriangle },
+  info: { bg: "var(--tela-neutro-solido)", Icon: HelpCircle },
 };
 
 export function useChecklistToast(): {

@@ -119,7 +119,7 @@ export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, mis
   const fiscalOnly = missingOnly && missingFiscalError;
 
   return (
-    <div style={{ color: "#0F172A" }} data-aparencia="B">
+    <div style={{ color: "var(--text-strong)" }} data-aparencia="B">
       <PageHeader
         kicker="PÁTIOS · VISÃO ANALÍTICA"
         title="Pátios"
@@ -149,7 +149,7 @@ export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, mis
           ))
         ) : kpisUnavailable ? (
           ["Pátios ativos", "Vagas ocupadas", "Pátios em nível crítico", "Vagas bloqueadas", "Liberações pendentes"].map((label) => (
-            <KpiStatCard key={label} icon={MapPin} iconColor="#94A3B8" iconBg="#F1F5F9" value="—" label={label} hint="dados indisponíveis" />
+            <KpiStatCard key={label} icon={MapPin} iconColor="var(--tela-texto-4)" iconBg="var(--tela-neutro-fundo)" value="—" label={label} hint="dados indisponíveis" />
           ))
         ) : hasOccupancy && summary ? (
           <AnalyticKpis
@@ -167,41 +167,41 @@ export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, mis
           <>
             <KpiStatCard
               icon={MapPin}
-              iconColor="#2563EB"
-              iconBg="#EFF6FF"
+              iconColor="var(--tela-info)"
+              iconBg="var(--tela-info-fundo)"
               value={kpis.ativos}
               label="Pátios ativos"
               hint={`locais de guarda em operação${windowNote}`}
-              tag={{ label: `${serverTotal} cadastrados`, bg: "#EFF6FF", fg: "#2563EB" }}
+              tag={{ label: `${serverTotal} cadastrados`, bg: "var(--tela-info-fundo)", fg: "var(--tela-info)" }}
               onClick={() => pickTarget("ativos")}
               ariaLabel={`Pátios ativos: ${kpis.ativos} — filtrar a lista`}
             />
             <KpiStatCard
               icon={Truck}
-              iconColor="#0369A1"
-              iconBg="#F0F9FF"
+              iconColor="var(--tela-ceu)"
+              iconBg="var(--tela-ceu-fundo)"
               value={kpis.capacidadePrevista}
               label="Capacidade prevista"
               hint={`referência informada no cadastro${windowNote}`}
-              tag={{ label: summaryDenied ? "sem acesso à custódia" : "cadastro", bg: "#F1F5F9", fg: "#475569" }}
+              tag={{ label: summaryDenied ? "sem acesso à custódia" : "cadastro", bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-2)" }}
             />
             <KpiStatCard
               icon={Gauge}
-              iconColor="#B45309"
-              iconBg="#FFFBEB"
+              iconColor="var(--tela-aviso)"
+              iconBg="var(--tela-aviso-fundo)"
               value={kpis.semCapacidade}
               label="Sem capacidade informada"
               hint={`pátios ativos sem número de vagas${windowNote}`}
-              tag={kpis.semCapacidade > 0 ? { label: "informar", bg: "#FEF3C7", fg: "#B45309" } : { label: "completo", bg: "#DCFCE7", fg: "#15803D" }}
+              tag={kpis.semCapacidade > 0 ? { label: "informar", bg: "var(--tela-aviso-fundo-2)", fg: "var(--tela-aviso)" } : { label: "completo", bg: "var(--tela-ok-fundo-2)", fg: "var(--tela-ok)" }}
             />
             <KpiStatCard
               icon={PowerOff}
-              iconColor="#64748B"
-              iconBg="#F1F5F9"
+              iconColor="var(--tela-texto-3)"
+              iconBg="var(--tela-neutro-fundo)"
               value={kpis.inativos}
               label="Inativos"
               hint={`fora de operação no momento${windowNote}`}
-              tag={{ label: kpis.inativos > 0 ? "revisar" : "nenhum", bg: "#F1F5F9", fg: "#475569" }}
+              tag={{ label: kpis.inativos > 0 ? "revisar" : "nenhum", bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-2)" }}
               onClick={() => {
                 if (missingOnly) onToggleMissingOnly();
                 setTab("inativos");
@@ -211,8 +211,8 @@ export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, mis
             />
             <KpiStatCard
               icon={AlertTriangle}
-              iconColor="#B45309"
-              iconBg="#FFFBEB"
+              iconColor="var(--tela-aviso)"
+              iconBg="var(--tela-aviso-fundo)"
               value={fiscalValue}
               label="Sem dado fiscal"
               hint={missingFiscalError ? "consulta indisponível no momento" : "CNPJ, código IBGE ou dados bancários incompletos"}
@@ -349,7 +349,7 @@ export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, mis
                   const tone = row.yard.active ? ACTIVE_TONE : INACTIVE_TONE;
                   const count = (value: number | undefined, color: string) =>
                     row.occupancy && row.occupancy.totalSpots > 0 ? (
-                      <span className="pat-mono" style={{ fontWeight: 700, color: value ? color : "#94A3B8" }}>
+                      <span className="pat-mono" style={{ fontWeight: 700, color: value ? color : "var(--tela-texto-4)" }}>
                         {value ?? 0}
                       </span>
                     ) : (
@@ -373,8 +373,8 @@ export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, mis
                         <td>
                           <OccupancyInline row={row} />
                         </td>
-                        <td>{count(row.occupancy?.freeSpots, "#059669")}</td>
-                        <td>{count(row.occupancy?.blockedSpots, "#DC2626")}</td>
+                        <td>{count(row.occupancy?.freeSpots, "var(--tela-ok-marca)")}</td>
+                        <td>{count(row.occupancy?.blockedSpots, "var(--tela-perigo-marca)")}</td>
                         <td>
                           <StatusPill label={getYardActiveLabel(row.yard.active)} bg={tone.bg} fg={tone.fg} dot={tone.dot} />
                         </td>
@@ -479,12 +479,12 @@ function AnalyticKpis({
     <>
       <KpiStatCard
         icon={MapPin}
-        iconColor="#2563EB"
-        iconBg="#EFF6FF"
+        iconColor="var(--tela-info)"
+        iconBg="var(--tela-info-fundo)"
         value={ativos}
         label="Pátios ativos"
         hint="locais de guarda em operação"
-        tag={{ label: `${serverTotal} cadastrados`, bg: "#EFF6FF", fg: "#2563EB" }}
+        tag={{ label: `${serverTotal} cadastrados`, bg: "var(--tela-info-fundo)", fg: "var(--tela-info)" }}
         onClick={() => onTarget("ativos")}
         ariaLabel={`Pátios ativos: ${ativos} — filtrar a lista`}
       />
@@ -501,42 +501,42 @@ function AnalyticKpis({
       />
       <KpiStatCard
         icon={AlertTriangle}
-        iconColor="#DC2626"
-        iconBg="#FEF2F2"
+        iconColor="var(--tela-perigo-marca)"
+        iconBg="var(--tela-perigo-fundo)"
         value={critical.length}
         label="Pátios em nível crítico"
         hint={critical.length > 0 ? criticalNames : "nenhum pátio acima de 85%"}
-        tag={critical.length > 0 ? { label: "ação imediata", bg: "#FEE2E2", fg: "#B91C1C" } : { label: "em dia", bg: "#DCFCE7", fg: "#15803D" }}
-        border={critical.length > 0 ? "#FCA5A5" : undefined}
+        tag={critical.length > 0 ? { label: "ação imediata", bg: "var(--tela-perigo-fundo-2)", fg: "var(--tela-perigo)" } : { label: "em dia", bg: "var(--tela-ok-fundo-2)", fg: "var(--tela-ok)" }}
+        border={critical.length > 0 ? "var(--tela-perigo-borda-2)" : undefined}
         onClick={() => onTarget("criticos")}
         ariaLabel={`Pátios em nível crítico: ${critical.length} — filtrar a lista`}
       />
       <KpiStatCard
         icon={Ban}
-        iconColor="#B91C1C"
-        iconBg="#FEF2F2"
+        iconColor="var(--tela-perigo)"
+        iconBg="var(--tela-perigo-fundo)"
         value={totals.blocked}
         label="Vagas bloqueadas"
         hint="fora de uso por bloqueio operacional"
-        tag={{ label: totals.blocked > 0 ? "revisar" : "nenhuma", bg: "#F1F5F9", fg: "#475569" }}
+        tag={{ label: totals.blocked > 0 ? "revisar" : "nenhuma", bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-2)" }}
         onClick={() => onTarget("bloqueadas")}
         ariaLabel={`Vagas bloqueadas: ${totals.blocked} — filtrar a lista`}
       />
       <KpiStatCard
         icon={Unlock}
-        iconColor="#7E22CE"
-        iconBg="#FAF5FF"
+        iconColor="var(--tela-roxo)"
+        iconBg="var(--tela-roxo-fundo)"
         value={summary.releaseQueueDepth}
         label="Liberações pendentes"
         hint="processos aguardando restituição"
-        tag={summary.releaseQueueDepth > 0 ? { label: "revisar", bg: "#F3E8FF", fg: "#7E22CE" } : { label: "em dia", bg: "#DCFCE7", fg: "#15803D" }}
+        tag={summary.releaseQueueDepth > 0 ? { label: "revisar", bg: "var(--tela-roxo-fundo-2)", fg: "var(--tela-roxo)" } : { label: "em dia", bg: "var(--tela-ok-fundo-2)", fg: "var(--tela-ok)" }}
         onClick={onReleases}
         ariaLabel={`Liberações pendentes: ${summary.releaseQueueDepth} — abrir a fila de liberações`}
       />
       <KpiStatCard
         icon={AlertTriangle}
-        iconColor="#B45309"
-        iconBg="#FFFBEB"
+        iconColor="var(--tela-aviso)"
+        iconBg="var(--tela-aviso-fundo)"
         value={semDadoFiscal}
         label="Sem dado fiscal"
         hint={typeof semDadoFiscal === "number" ? "CNPJ, código IBGE ou dados bancários incompletos" : "consulta indisponível no momento"}
@@ -550,9 +550,9 @@ function AnalyticKpis({
 
 function NetworkDonut({ totals, releaseQueueDepth, activeYards }: { readonly totals: NetworkTotals; readonly releaseQueueDepth: number; readonly activeYards: number }) {
   const segments = [
-    { value: totals.occupied, color: "#F59E0B", label: "Ocupadas" },
-    { value: totals.free, color: "#22C55E", label: "Livres" },
-    { value: totals.blocked, color: "#DC2626", label: "Bloqueadas" },
+    { value: totals.occupied, color: "var(--tela-aviso-vivo)", label: "Ocupadas" },
+    { value: totals.free, color: "var(--tela-ok-vivo)", label: "Livres" },
+    { value: totals.blocked, color: "var(--tela-perigo-marca)", label: "Bloqueadas" },
   ];
   const radius = 42;
   const circumference = 2 * Math.PI * radius;
@@ -565,7 +565,7 @@ function NetworkDonut({ totals, releaseQueueDepth, activeYards }: { readonly tot
       </div>
       <div className="pat-donut-wrap">
         <svg width="110" height="110" viewBox="0 0 110 110" role="img" aria-label={`${totals.pct ?? 0}% das vagas ocupadas`}>
-          <circle cx="55" cy="55" r={radius} fill="none" stroke="#F1F5F9" strokeWidth="16" />
+          <circle cx="55" cy="55" r={radius} fill="none" stroke="var(--tela-neutro-fundo)" strokeWidth="16" />
           {segments.map((segment) => {
             const length = totals.total > 0 ? (segment.value / totals.total) * circumference : 0;
             const element = (
@@ -587,8 +587,8 @@ function NetworkDonut({ totals, releaseQueueDepth, activeYards }: { readonly tot
             offset += length;
             return element;
           })}
-          <text x="55" y="53" textAnchor="middle" fontSize="20" fontWeight="800" fill="#0F172A">{`${totals.pct ?? 0}%`}</text>
-          <text x="55" y="69" textAnchor="middle" fontSize="10" fill="#64748B">
+          <text x="55" y="53" textAnchor="middle" fontSize="20" fontWeight="800" fill="var(--text-strong)">{`${totals.pct ?? 0}%`}</text>
+          <text x="55" y="69" textAnchor="middle" fontSize="10" fill="var(--tela-texto-3)">
             ocupadas
           </text>
         </svg>
@@ -600,8 +600,8 @@ function NetworkDonut({ totals, releaseQueueDepth, activeYards }: { readonly tot
               <b>{segment.value}</b>
             </div>
           ))}
-          <div style={{ borderTop: "1px solid #F1F5F9", paddingTop: 6 }}>
-            <span className="pat-lg-sw" style={{ background: "#7E22CE" }} />
+          <div style={{ borderTop: "1px solid var(--tela-neutro-fundo)", paddingTop: 6 }}>
+            <span className="pat-lg-sw" style={{ background: "var(--tela-roxo)" }} />
             Liberações pendentes
             <b>{releaseQueueDepth}</b>
           </div>
@@ -623,8 +623,8 @@ function OccupancyBars({ rows, onOpen }: { readonly rows: readonly YardRow[]; re
     const x = left + (barWidth * pct) / 100;
     return (
       <g key={`guia-${pct}`} aria-hidden="true">
-        <line x1={x} y1={top - 6} x2={x} y2={height - 4} stroke="#CBD5E1" strokeDasharray="3 3" />
-        <text x={x} y={top - 8} textAnchor="middle" fontSize="9" fill="#94A3B8">{`${pct}%`}</text>
+        <line x1={x} y1={top - 6} x2={x} y2={height - 4} stroke="var(--tela-fio-forte)" strokeDasharray="3 3" />
+        <text x={x} y={top - 8} textAnchor="middle" fontSize="9" fill="var(--tela-texto-4)">{`${pct}%`}</text>
       </g>
     );
   };
@@ -657,10 +657,10 @@ function OccupancyBars({ rows, onOpen }: { readonly rows: readonly YardRow[]; re
               >
                 <title>{`${row.yard.name}: ${pct}% ocupado`}</title>
                 <rect className="pat-bar-bg" x="0" y={y} width={width} height={rowHeight - 2} rx="4" fill="transparent" />
-                <text x="6" y={y + 14} fontSize="11" fontWeight="600" fill="#334155">
+                <text x="6" y={y + 14} fontSize="11" fontWeight="600" fill="var(--tela-texto)">
                   {name}
                 </text>
-                <rect x={left} y={y + 5} width={barWidth} height="9" rx="4.5" fill="#F1F5F9" />
+                <rect x={left} y={y + 5} width={barWidth} height="9" rx="4.5" fill="var(--tela-neutro-fundo)" />
                 <rect x={left} y={y + 5} width={((barWidth * Math.min(100, pct)) / 100).toFixed(1)} height="9" rx="4.5" fill={tone.bar} />
                 <text x={width - 4} y={y + 14} textAnchor="end" fontSize="11" fontWeight="800" fill={tone.fg}>{`${pct}%`}</text>
               </g>
@@ -674,17 +674,17 @@ function OccupancyBars({ rows, onOpen }: { readonly rows: readonly YardRow[]; re
 
 function PhasePanel({ summary, rows }: { readonly summary: PatiosDashboardSummary; readonly rows: readonly YardRow[] }) {
   const phases = [
-    { label: "Recepção", value: summary.processesByPhase.RECEPTION, color: "#0EA5E9" },
-    { label: "Custódia", value: summary.processesByPhase.CUSTODY, color: "#22C55E" },
-    { label: "Liberação", value: summary.processesByPhase.RELEASE, color: "#7E22CE" },
-    { label: "Leilão", value: summary.processesByPhase.AUCTION, color: "#F59E0B" },
+    { label: "Recepção", value: summary.processesByPhase.RECEPTION, color: "var(--tela-ceu-vivo)" },
+    { label: "Custódia", value: summary.processesByPhase.CUSTODY, color: "var(--tela-ok-vivo)" },
+    { label: "Liberação", value: summary.processesByPhase.RELEASE, color: "var(--tela-roxo)" },
+    { label: "Leilão", value: summary.processesByPhase.AUCTION, color: "var(--tela-aviso-vivo)" },
   ];
   const total = phases.reduce((sum, phase) => sum + phase.value, 0);
   const bands: readonly { key: OccupancyBand; label: string; color: string }[] = [
-    { key: "critica", label: "Crítica (>85%)", color: "#DC2626" },
-    { key: "atencao", label: "Atenção (60–85%)", color: "#F59E0B" },
-    { key: "saudavel", label: "Saudável (<60%)", color: "#22C55E" },
-    { key: "inativo", label: "Inativos", color: "#94A3B8" },
+    { key: "critica", label: "Crítica (>85%)", color: "var(--tela-perigo-marca)" },
+    { key: "atencao", label: "Atenção (60–85%)", color: "var(--tela-aviso-vivo)" },
+    { key: "saudavel", label: "Saudável (<60%)", color: "var(--tela-ok-vivo)" },
+    { key: "inativo", label: "Inativos", color: "var(--tela-texto-4)" },
   ];
   return (
     <div className="pat-an-card">

@@ -26,8 +26,8 @@ const PRINT_CSS = `
 }
 `;
 
-const introStyle: CSSProperties = { fontSize: 13, color: "#475569", marginBottom: 14 };
-const toggleRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: 8, marginBottom: 14, fontSize: 13, color: "#334155" };
+const introStyle: CSSProperties = { fontSize: 13, color: "var(--tela-texto-2)", marginBottom: 14 };
+const toggleRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: 8, marginBottom: 14, fontSize: 13, color: "var(--tela-texto)" };
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 18 };
 
 // Parágrafo-padrão do termo de ciência (reconhecimento do profissional). Texto honesto: não afirma que houve
@@ -134,8 +134,8 @@ export function PrintDamageModal({
             <h2 style={{ fontSize: 12.5, margin: "0 0 6px" }}>Termo de ciência</h2>
             <p style={{ fontSize: 11, margin: "0 0 28px" }}>{TERMO_CIENCIA}</p>
             <div style={{ fontSize: 11, display: "flex", gap: 40, marginTop: 24 }}>
-              <div style={{ borderTop: "1px solid #000", paddingTop: 4, flex: 1 }}>Assinatura do profissional</div>
-              <div style={{ borderTop: "1px solid #000", paddingTop: 4, width: 160 }}>Data</div>
+              <div style={{ borderTop: "1px solid var(--impresso-tinta)", paddingTop: 4, flex: 1 }}>Assinatura do profissional</div>
+              <div style={{ borderTop: "1px solid var(--impresso-tinta)", paddingTop: 4, width: 160 }}>Data</div>
             </div>
           </section>
         ) : null}

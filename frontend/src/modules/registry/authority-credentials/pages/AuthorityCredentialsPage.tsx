@@ -7,7 +7,6 @@ import { KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction,
 import { Alert, Button, Card, SearchBar, Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
-import { useScreenAppearance } from "../../../appearance/useScreenAppearance";
 import { availableCredentialActions, credentialAccess, type AuthorityCredentialAccess, type AuthorityCredentialAction } from "../authority-credentials.actions";
 import { agentPhoneLabel, nextPhotoState, unitYardLabel } from "../authority-credentials.adapter";
 import { describeAuthorityCredentialError } from "../authority-credentials.errors";
@@ -44,7 +43,6 @@ export function AuthorityCredentialsPage() {
 function AuthorityCredentialsView() {
   const { can } = usePermissions();
   const canManage = can("authority_credentials:manage");
-  const { appearance } = useScreenAppearance("credenciais-autoridade");
   const { items, loading, error, stale, lastUpdatedAt, refresh, context } = useAuthorityCredentials({ enabled: canManage });
   const [filter, setFilter] = useState<Filter | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -98,7 +96,7 @@ function AuthorityCredentialsView() {
 
   if (!canManage) return <section className="page-stack work-orders-page"><PageHeader kicker="Administração" title="Credenciais da autoridade" subtitle="Acesso das autoridades aos serviços do pátio." /><StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode administrar credenciais da autoridade. Peça ao administrador da organização." /></section>;
 
-  return <section className="page-stack work-orders-page" data-aparencia={appearance}>
+  return <section className="page-stack work-orders-page">
     <PageHeader kicker="Administração" title="Credenciais da autoridade" subtitle="Cadastre e administre o acesso de agentes e órgãos." actions={<><SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar agente, órgão ou unidade…" /><button type="button" className="pat-btn pat-btn--primary" onClick={() => { setNotice(null); setModalOpen(true); }}><Plus size={15} aria-hidden /> Nova credencial</button></>} />
     {error && stale ? <div aria-label="Dados desatualizados"><StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} /></div> : null}
     {actionError ? <div role="alert" ref={feedbackRef}><Alert title="Ação não concluída" tone="danger">{actionError}</Alert></div> : null}
