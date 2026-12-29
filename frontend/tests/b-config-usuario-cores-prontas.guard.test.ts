@@ -34,6 +34,7 @@ export const READY_MODULES = [
   "modules/logistics",
   "modules/navigation",
   "modules/notifications",
+  "modules/operations/dispatches",
   "modules/patios",
   "modules/personal-data",
   "modules/platform",
