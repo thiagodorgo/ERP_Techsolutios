@@ -113,6 +113,7 @@ async function readApprovedInput(
     }
     // O recorte do pátio confere o contrato aprovado sem disparar a projeção M01 integral.
     if (approval.m01Projection !== undefined) requireApprovedM01Projection(approval.m01Projection, readCutoverDate?.());
+    const m05Projection = approval.m05Projection;
     const input: RunLegacyImportInput = {
       tenantId,
       sourceSystem: approval.sourceSystem,
@@ -125,6 +126,10 @@ async function readApprovedInput(
       sourceOrganizationMap: approval.sourceOrganizationMap,
       yardProjection: approval.yardProjection,
       userProjection: approval.userProjection,
+      m05Projection: m05Projection && {
+        ...m05Projection,
+        rows: { patios: snapshot.tables.find(({ name }) => name === "patios")?.rows },
+      },
       actorUserId: actor.userId,
       targetYardLegacyId: request.targetYardLegacyId,
       tables: snapshot.tables,

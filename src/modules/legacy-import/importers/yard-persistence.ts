@@ -4,6 +4,7 @@ import { assertCreationRequirements, creationRequirementMissing } from "../../cr
 import { createYardInTransaction } from "../../yard/yard-prisma.repository.js";
 import { YardError } from "../../yard/yard.types.js";
 import { normalizeLegacySourceKey } from "../dictionaries/dictionary.js";
+import { legacyM05TaxReader } from "../legacy-import-m05-tax-reader.js";
 import { PrismaLegacyImportRepository, type GuardLegacyImportBatchCreation } from "../legacy-import-prisma.repository.js";
 import type { ProjectLegacyYardsInput } from "../legacy-import.types.js";
 import { projectYardCreation, type LegacyYardCreationDecision } from "./yard-creation.js";
@@ -122,7 +123,7 @@ export function createPrismaLegacyImportRepositoryWithYards(
   guardBatchCreation?: GuardLegacyImportBatchCreation,
 ): PrismaLegacyImportRepository {
   return new PrismaLegacyImportRepository(
-    client, undefined, undefined, undefined, undefined, persistLegacyYards, undefined, guardBatchCreation,
+    client, undefined, legacyM05TaxReader, undefined, undefined, persistLegacyYards, undefined, guardBatchCreation,
   );
 }
 

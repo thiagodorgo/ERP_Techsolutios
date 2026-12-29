@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
-import type { LegacyImportBatch } from "@prisma/client";
+import type { LegacyImportBatch, Prisma, PrismaClient } from "@prisma/client";
 
 import { signAccessToken } from "../src/modules/auth/services/jwt.service.js";
 import { resolveUserAccessScope, type EffectiveUserAccessScope } from "../src/modules/core-saas/access-scope/user-access-scope.js";
@@ -11,6 +11,9 @@ import type { Permission, Role } from "../src/modules/core-saas/permissions/cata
 import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-core-saas.adapter.js";
 import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.service.js";
 import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
+import { LEGACY_ARCHIVE_PAYLOAD_SCHEMAS } from "../src/modules/legacy-archive/legacy-archive.types.js";
+import { LEGACY_M05_TABLES } from "../src/modules/legacy-import/importers/m05.js";
+import { createPrismaLegacyImportRepositoryWithYards } from "../src/modules/legacy-import/importers/yard-persistence.js";
 import { projectYardCreation } from "../src/modules/legacy-import/importers/yard-creation.js";
 import type { LegacyImportRepository } from "../src/modules/legacy-import/legacy-import.types.js";
 import type { LegacyImportRunDependencies } from "../src/modules/legacy-import/legacy-import-run.runtime.js";
@@ -28,6 +31,7 @@ test("T-15/T-19/T-20 createApp: recorte da fonte aprovada, ensaio sem escrita e 
     ...identity, tenantId, reference: "referencia-aprovada",
     sourceOrganizationMapVersion: "mapa-v1", sourceOrganizationMap: { "10": branchId },
     yardProjection: { criteriaByCompany: new Map() },
+    m05Projection: { inventory: [], paidYardSourceKeys: ["7", "8"] },
   };
   const rows = [
     { pa_id: 7, pa_empresa: "10", pa_descricao: "Pátio 7", pa_endereco: "Rua 7" },
@@ -53,6 +57,7 @@ test("T-15/T-19/T-20 createApp: recorte da fonte aprovada, ensaio sem escrita e 
   const writes = { batches: 0, archive: 0, maps: 0, holds: 0, leases: 0 };
   let batch: LegacyImportBatch | null = null;
   const archived: string[] = [];
+  const fiscalYards: unknown[] = [];
   let allowWrites = false;
   function markWrite(counter: keyof typeof writes) {
     writes[counter]++;
@@ -98,6 +103,14 @@ test("T-15/T-19/T-20 createApp: recorte da fonte aprovada, ensaio sem escrita e 
       const decisions = projectYardCreation(input);
       for (const decision of decisions) markWrite(decision.kind === "create" ? "maps" : "holds");
       return new Map(decisions.map(({ sourceKey }) => [sourceKey, null]));
+    },
+    async projectM05Archive(org, input) {
+      assert.ok(allowWrites, "o ensaio não executa a projeção fiscal");
+      assert.equal(org, tenantId);
+      assert.equal(input.actorUserId, userId);
+      assert.deepEqual(input.sourceOrganizationMap, approval.sourceOrganizationMap);
+      fiscalYards.push({ rows: input.rows, paidYardSourceKeys: input.paidYardSourceKeys });
+      return { archived: 1, held: 0, tables: [], payoutDecisions: [] };
     },
     async resumeBatch(_org, _batchId, input) {
       assert.ok(batch && allowWrites);
@@ -264,5 +277,49 @@ test("T-15/T-19/T-20 createApp: recorte da fonte aprovada, ensaio sem escrita e 
   assert.equal(executed.body.data.state, "done");
   assert.equal(executed.body.data.rowsRead, "1");
   assert.deepEqual(archived, ["7"]);
+  assert.deepEqual(fiscalYards, [{ rows: { patios: [rows[0]] }, paidYardSourceKeys: ["7"] }]);
   assert.deepEqual(writes, { batches: 1, archive: 1, maps: 0, holds: 1, leases: 1 });
+});
+
+test("T-G01-FABRICA: a fábrica chama a leitura fiscal real dentro da transação M05", async () => {
+  const tenantId = randomUUID();
+  const batchId = randomUUID();
+  const yardId = randomUUID();
+  const fiscalReadError = new Error("falha sintética no banco durante a leitura fiscal");
+  const tx = {
+    async $executeRaw() {},
+    legacyImportBatch: { async findFirst() { return { id: batchId, checkpoint: null }; } },
+    legacyRecordMap: { async findFirst() { return { id: randomUUID(), target_id: yardId }; } },
+    yard: { async findFirst() { return { branch_id: null }; } },
+    yardPayoutProfile: { async findFirst() {
+      return {
+        id: randomUUID(), tenant_id: tenantId, yard_id: yardId, version: 1, status: "ACTIVE",
+        receipt_mode: "PLATFORM_ACCOUNT",
+        shares: [{ recipient_id: randomUUID(), percentage: 100, entered_profile_at: new Date(), entry_seq: 1 }],
+      };
+    } },
+    fiscalServiceClassification: { async findMany() { return []; } },
+    tenantFiscalSetting: { async findMany() { return []; } },
+    fiscalTaxRule: { async findMany({ where }: { where: { tenant_id: string } }) {
+      assert.deepEqual(where, { tenant_id: tenantId });
+      throw fiscalReadError;
+    } },
+  };
+  const client = {
+    async $transaction<T>(run: (inner: Prisma.TransactionClient) => Promise<T>, options: { isolationLevel: string }) {
+      assert.equal(options.isolationLevel, "RepeatableRead");
+      return run(tx as unknown as Prisma.TransactionClient);
+    },
+  };
+  const fields = (table: typeof LEGACY_M05_TABLES[number]) => [
+    ...LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[table].payloadFields,
+    ...LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[table].redactedFields,
+  ];
+  const repository = createPrismaLegacyImportRepositoryWithYards(client as unknown as PrismaClient);
+  await assert.rejects(repository.projectM05Archive(tenantId, {
+    importBatchId: batchId, sourceSystem: "legado-sintetico",
+    inventory: LEGACY_M05_TABLES.flatMap((table) =>
+      fields(table).map((column) => ({ itemId: table + "." + column, description: "", usage: "" }))),
+    rows: { patios: [{ ...Object.fromEntries(fields("patios").map((field) => [field, null])), pa_id: "7" }] },
+  }), (error) => error === fiscalReadError);
 });

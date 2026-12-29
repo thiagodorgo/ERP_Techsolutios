@@ -12,6 +12,7 @@ import { withTenantRls } from "../src/database/rls.js";
 import { LEGACY_ARCHIVE_PAYLOAD_SCHEMAS } from "../src/modules/legacy-archive/legacy-archive.types.js";
 import { toLegacyArchiveRecordDto } from "../src/modules/legacy-archive/legacy-archive.dto.js";
 import { LegacyImportBatchRunner } from "../src/modules/legacy-import/import-batch.runner.js";
+import { createPrismaLegacyImportRepositoryWithYards } from "../src/modules/legacy-import/importers/yard-persistence.js";
 import { compileLegacyColumnPlan } from "../src/modules/legacy-import/legacy-column-plan.js";
 import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 import { legacyM05TaxReader } from "../src/modules/legacy-import/legacy-import-m05-tax-reader.js";
@@ -155,6 +156,35 @@ function draftInput(org: Awaited<ReturnType<typeof organization>>, rows: Array<R
     rows: { patios: rows.map((row) => ({ ...Object.fromEntries([...schema.payloadFields, ...schema.redactedFields].map((field) => [field, null])), ...row })) },
   };
 }
+
+  test("T-G01-FABRICA -db: projeção fiscal usa o leitor da fábrica de produção", async () => {
+    const org = await organization("fabricafiscal", { profile: "platform", confirmed: true });
+    const repository = createPrismaLegacyImportRepositoryWithYards(role.client as PrismaClient);
+    const projection = draftInput(org, [
+      { pa_id: "1", pa_perc: "75,25", pa_iss: "5,000000", pa_icms: "12,000000" },
+      { pa_id: "3", pa_perc: "75,25", pa_iss: "5,000001", pa_icms: "12,000000" },
+    ]);
+    const result = await repository.projectM05Archive(org.tenant, projection);
+    assert.deepEqual(result.payoutDecisions, [
+      { kind: "draft", sourceKey: "1", yardId: org.yard, profileId: org.profile!.id },
+    ]);
+    const drafts = await admin.payoutRule.findMany({
+      where: { tenant_id: org.tenant },
+      select: { status: true, profile_id: true },
+    });
+    assert.deepEqual(drafts, [{ status: "DRAFT", profile_id: org.profile!.id }]);
+    const mismatch = await admin.legacyImportIssue.findFirstOrThrow({
+      where: { tenant_id: org.tenant, import_batch_id: org.batch, issue_code: "M05_E06",
+        source_key_ref: legacyIssueKeyRef(org.sourceSystem, "patios", "3") },
+    });
+    assert.equal(mismatch.severity, "blocking");
+    const original = await admin.historicalRecord.findFirstOrThrow({
+      where: { tenant_id: org.tenant, source_system: org.sourceSystem, source_table: "patios", source_key: "3" },
+    });
+    assert.equal((original.payload as Record<string, unknown>).pa_iss, "5,000001");
+    await repository.projectM05Archive(org.tenant, projection);
+    assert.equal(await admin.payoutRule.count({ where: { tenant_id: org.tenant } }), 1);
+  });
 
   test("T-REP-RESUMO: conta DRAFT criada, sem contar decisão repetida", async () => {
     const org = await organization("summary", { profile: "platform", confirmed: false });
