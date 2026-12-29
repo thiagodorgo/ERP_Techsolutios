@@ -298,12 +298,14 @@ export class ImpoundPaymentService {
       const actor = publicAction && payer
         ? { publicPrincipalId: payer.id, clientActionId: publicAction.clientActionId }
         : { actorId: internal!.actorId, clientActionId: internalInput?.clientActionId };
-      const id = publicAction ? randomUUID() : undefined;
-      // A recusa financeira deve anteceder a primeira escrita também na persistência em memória.
-      const publicLedgers = publicAction && id ? await this.buildLedgers([publicAction.method], {
-        tenantId, processId: normalizedId, yardId: state.yardId, serviceDueCents: due.dueCents, intentId: id, at: now,
-      }) : undefined;
-      if (publicLedgers?.length === 0) throw ledgerUnavailable("ledger_inputs_unset");
+      // A recusa financeira antecede a primeira escrita. Pedidos internos com vários meios mantêm a fila sem livro.
+      const id = randomUUID();
+      const ledgerMethods = input.methods.length === 1 ? input.methods : [];
+      const ledgers = await this.buildLedgers(ledgerMethods, {
+        tenantId, processId: normalizedId, yardId: state.yardId, serviceDueCents: due.dueCents,
+        intentId: id, actorId: internal?.actorId, at: now,
+      });
+      if (publicAction && ledgers.length === 0) throw ledgerUnavailable("ledger_inputs_unset");
       const intent = await scope.insertIntent({
         id,
         tenantId,
@@ -326,19 +328,6 @@ export class ImpoundPaymentService {
         account: intentAccount,
         watch: "open",
         nextCheckAt: new Date(now.getTime() + OPEN_WATCH_INTERVAL_MS),
-      });
-      // B-LEG-M03-05 (05b-1-R2, emenda 05b-R2-2112) — o livro só nasce com UM meio: com um meio, as duas respostas da
-      // PERGUNTA-DONO-05b-1 dão a mesma cobrança. Com 2 ou 3 meios, a porta não é chamada, `ledgers: []` vai à fila e a
-      // recusa é a de hoje (PARADO-05b1-A…D até a resposta do dono).
-      const ledgerMethods = input.methods.length === 1 ? input.methods : []; // em2-05b-1 parada
-      const ledgers = publicLedgers ?? await this.buildLedgers(ledgerMethods, {
-        tenantId,
-        processId: normalizedId,
-        yardId: state.yardId,
-        serviceDueCents: due.dueCents,
-        intentId: intent.id,
-        actorId: internal?.actorId,
-        at: now,
       });
       await scope.enqueue({ kind: "patio_charge_create", tenantId, intentId: intent.id, reference: `patio:${intent.id}`, ledgers });
       return intent;

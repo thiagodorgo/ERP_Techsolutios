@@ -6,8 +6,9 @@ import test from "node:test";
 import { InMemoryImpoundPaymentRepository } from "../src/modules/impound-payments/impound-payment.repository.js";
 import { ImpoundPaymentService } from "../src/modules/impound-payments/impound-payment.service.js";
 import type { ImpoundLedgerInputsPort } from "../src/modules/impound-payments/impound-payment.types.js";
+import type { ProviderTariff } from "../src/modules/subscription-billing/providers/provider-tariff.repository.js";
 
-function fixture() {
+function fixture(tariffSource: { paymentMethod: unknown } = { paymentMethod: "pix" }) {
   const tenantId = randomUUID();
   const processId = randomUUID();
   const yardId = randomUUID();
@@ -28,8 +29,11 @@ function fixture() {
         yardAmountCents: input.serviceDueCents, managerAmountCents: 0,
         yardRecipientRef: "yard:server", managerRecipientRef: "manager:server", platformRecipientRef: "platform:server",
         tariff: {
-          id: randomUUID(), provider: "stripe", currency: "BRL", paymentMethod: "pix",
-          cardRegion: "not_applicable", installmentCount: 0, fixedFeeCents: 100, percentageRateMicros: 0,
+          id: randomUUID(), provider: "stripe", currency: "BRL",
+          paymentMethod: tariffSource.paymentMethod as ProviderTariff["paymentMethod"],
+          cardRegion: tariffSource.paymentMethod === "credit_card" ? "domestic" : "not_applicable",
+          installmentCount: tariffSource.paymentMethod === "credit_card" ? 1 : 0,
+          fixedFeeCents: 100, percentageRateMicros: 0,
           calculationRule: "gross_up_minimum_net_v1", effectiveFrom: now, createdBy: null, createdAt: now,
         },
         chargeBusinessAt: input.at,
@@ -39,11 +43,63 @@ function fixture() {
   const service = new ImpoundPaymentService(repository, {
     resolve: async () => ({ ok: true, provider: "stripe", methods: ["pix", "credit_card"],
       account: { scope: "organization", connectionId: randomUUID(), ownerTenantId: tenantId } }),
-  }, { isEnabled: async () => true }, () => now, undefined, undefined, ledgerInputs);
+  }, { isEnabled: async () => true }, () => now,
+  { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] },
+  { get: async () => ({}) }, ledgerInputs);
   return { service, repository, payer, session: { tenantId, processId },
     changePayer: (next: typeof payer | undefined) => { currentPayer = next; },
     changeDue: (next: number) => { dueCents = next; },
   };
+}
+
+test("G1: internal single-method creation also refuses a different tariff without writes", async () => {
+  const { service, repository, payer, session } = fixture();
+  const [result] = await Promise.allSettled([service.create({
+    tenantId: session.tenantId, userId: randomUUID(), roles: ["manager"], permissions: [],
+  }, session.processId, {
+    payerName: payer.name, payerDocument: payer.document, methods: ["credit_card"],
+  })]);
+  assert.deepEqual({
+    outcome: result.status === "rejected"
+      ? { statusCode: result.reason.statusCode, reason: result.reason.reason }
+      : result.value,
+    intents: repository.allIntentsForTests().length,
+    refs: repository.allRefsForTests().length,
+    queue: repository.outboxForTests().length,
+  }, {
+    outcome: { statusCode: 422, reason: "provider_tariff_not_configured" },
+    intents: 0,
+    refs: 0,
+    queue: 0,
+  });
+});
+
+for (const { method, paymentMethod } of [
+  { method: "credit_card", paymentMethod: "pix" },
+  { method: "pix", paymentMethod: "credit_card" },
+  { method: "pix", paymentMethod: undefined },
+  { method: "pix", paymentMethod: "unknown" },
+] as const) {
+  test(`G1: ${method} refuses tariff method ${paymentMethod} in projection and creation without writes`, async () => {
+    const { service, repository, session } = fixture({ paymentMethod });
+    const results = await Promise.allSettled([
+      service.projectPublicPayment(session, method),
+      service.createOrReplayPublic(session, { method, clientActionId: randomUUID() }),
+    ]);
+    assert.deepEqual({
+      outcomes: results.map(result => result.status === "rejected"
+        ? { statusCode: result.reason.statusCode, reason: result.reason.reason }
+        : result.value),
+      intents: repository.allIntentsForTests().length,
+      refs: repository.allRefsForTests().length,
+      queue: repository.outboxForTests().length,
+    }, {
+      outcomes: Array.from({ length: 2 }, () => ({ statusCode: 422, reason: "provider_tariff_not_configured" })),
+      intents: 0,
+      refs: 0,
+      queue: 0,
+    });
+  });
 }
 
 test("T-R2-04: concurrent replay has one intent, reference and outbox; a different method conflicts", async () => {
@@ -68,6 +124,7 @@ test("T-R2-04: concurrent replay has one intent, reference and outbox; a differe
   assert.equal(repository.allRefsForTests().length, 1);
   const [line, ...duplicates] = repository.outboxForTests();
   assert.equal(duplicates.length, 0);
+  assert.equal(line.ledgers[0].tariff.paymentMethod, "pix");
   assert.equal(line.ledgers[0].amountCents, 10_350);
   changeDue(20_000);
   assert.equal((await service.createOrReplayPublic(session, input)).id, first.id);

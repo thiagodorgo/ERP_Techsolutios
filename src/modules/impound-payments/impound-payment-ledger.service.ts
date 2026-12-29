@@ -65,6 +65,14 @@ export class ImpoundPaymentLedgerService {
 }
 
 export function buildLedgerSnapshot(input: CreateLedgerInput): ImpoundPaymentLedgerSnapshot {
+  const tariffMethod = input.tariff?.paymentMethod;
+  if (
+    (tariffMethod !== "pix" && tariffMethod !== "credit_card" && tariffMethod !== "boleto") ||
+    (input.operation.startsWith("charge:") && input.operation !== `charge:${tariffMethod}`)
+  ) {
+    throw new ImpoundPaymentLedgerError(422, "provider_tariff_not_configured", "No provider tariff is effective for this payment method.");
+  }
+
   const effectiveFrom = input.tariff.effectiveFrom?.getTime();
   const chargeBusinessAt = input.chargeBusinessAt?.getTime();
   if (!Number.isFinite(effectiveFrom) || !Number.isFinite(chargeBusinessAt) || effectiveFrom > chargeBusinessAt) {
@@ -100,7 +108,7 @@ export function buildLedgerSnapshot(input: CreateLedgerInput): ImpoundPaymentLed
     amountCents: gross.amountCents,
     dueDate: input.chargeBusinessAt.toISOString().slice(0, 10),
     externalReference: "ledger-validation",
-    method: input.tariff.paymentMethod === "boleto" ? "boleto" : input.tariff.paymentMethod,
+    method: tariffMethod,
     idempotencyKey: "ledger-validation",
     tenantId: input.tenantId,
     intentId: input.intentId,
