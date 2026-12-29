@@ -14,6 +14,7 @@ import {
   type LegacyImportIssuesServiceResolver,
 } from "./legacy-import-issues.controller.js";
 import { requireLegacyImportRun } from "./legacy-import-run.routes.js";
+import { createLegacyUserReactivationRouter } from "./legacy-user-reactivation.routes.js";
 import { isUuid } from "./reconciliation.service.js";
 
 export const LEGACY_IMPORT_ISSUE_PERMISSIONS = {
@@ -28,6 +29,7 @@ export function createLegacyImportIssuesRouter(
 ): Router {
   const router = Router();
   const controller = new LegacyImportIssuesController(resolveService);
+  router.use(createLegacyUserReactivationRouter({ resolveAuthorization }));
   router.post(
     "/legacy-import/holds/:issueId/complete",
     (request, response, next) => {
