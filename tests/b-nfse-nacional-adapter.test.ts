@@ -198,6 +198,27 @@ test("T-NAC-03 | consulta confirma a NFS-e v1.02 e devolve os dados do XML fisca
   });
 });
 
+test("T-NAC-05 · canal fechado impede resolver a credencial de consulta e cancelamento", async () => {
+  let resolutions = 0;
+  const issuer = new NationalNfseIssuer({
+    resolveDps: async () => undefined,
+    resolveAction: async () => {
+      resolutions += 1;
+      return undefined;
+    },
+  });
+  const context = {
+    tenantId: "org-fake", document: originalIssuer.documentKey,
+    municipalityCode: "3550308", credentialSecretRef: "fake-ref",
+  };
+  const target = { externalId: consultaKey };
+  const closed = async () => { throw new NfseDispatchClosedError(); };
+
+  await assert.rejects(issuer.queryStatus(context, target, closed), NfseDispatchClosedError);
+  await assert.rejects(issuer.lookupCancel(context, "stable", target, closed), NfseDispatchClosedError);
+  assert.equal(resolutions, 0);
+});
+
 test("T-J1-NAC-5 · consulta não busca evento se o canal fechar durante o GET da nota", async () => {
   const paths: string[] = [];
   let available = true;

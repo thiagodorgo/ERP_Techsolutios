@@ -291,7 +291,7 @@ test("T-NAC-05 · ON registra no worker, enfileira o primeiro tick e executa o c
   assert.ok(handler, "o registry passado ao worker deve conter o handler de consulta");
   assert.ok(JOB_NAMES.includes(name));
   assert.equal(defaultRegistry.get(name), undefined);
-  assert.deepEqual(calls, ["availability"]);
+  assert.deepEqual(calls, ["availability", "availability"]);
   assert.deepEqual(redis.commands, ["SET", "RPUSH"]);
   const firstTick = redis.jobs[0]!;
   assert.equal(firstTick.name, name);
@@ -300,7 +300,7 @@ test("T-NAC-05 · ON registra no worker, enfileira o primeiro tick e executa o c
 
   await handler(firstTick.payload, firstTick);
 
-  assert.deepEqual(calls, ["availability", "availability", "list", "availability", "availability", "org-fake", "availability"]);
+  assert.deepEqual(calls, ["availability", "availability", "availability", "list", "availability", "availability", "org-fake", "availability"]);
   assert.deepEqual(redis.commands, ["SET", "RPUSH", "SET", "ZADD"]);
   const nextTick = redis.jobs[1]!;
   assert.equal(nextTick.name, name);
@@ -308,7 +308,7 @@ test("T-NAC-05 · ON registra no worker, enfileira o primeiro tick e executa o c
 
   closeChannel();
   await handler(nextTick.payload, nextTick);
-  assert.deepEqual(calls, ["availability", "availability", "list", "availability", "availability", "org-fake", "availability", "availability"]);
+  assert.deepEqual(calls, ["availability", "availability", "availability", "list", "availability", "availability", "org-fake", "availability", "availability"]);
   assert.equal(redis.jobs.length, 2);
 });
 
@@ -396,14 +396,14 @@ for (const scenario of ["sucesso", "falha de enumeração", "controle sem regist
     assert.equal(firstTick.maxAttempts, 1);
     assert.ok(JOB_NAMES.includes(name));
     assert.equal(getDefaultJobRegistry().get(name), undefined);
-    assert.deepEqual(calls, ["availability"]);
+    assert.deepEqual(calls, ["availability", "availability"]);
 
     t.mock.method(options.queue, "dequeue", async () => firstTick);
 
     assert.equal(await worker.processNextJob(), true);
 
     if (scenario === "controle sem registro") {
-      assert.deepEqual(calls, ["availability"]);
+      assert.deepEqual(calls, ["availability", "availability"]);
       assert.equal(redis.jobs.length, 2);
       assert.equal(redis.jobs[1]?.id, firstTick.id);
       assert.equal(redis.jobs[1]?.status, "failed");
@@ -412,7 +412,7 @@ for (const scenario of ["sucesso", "falha de enumeração", "controle sem regist
       return;
     }
 
-    const cycleCalls = ["availability", "availability", "list"];
+    const cycleCalls = ["availability", "availability", "availability", "list"];
     if (scenario === "sucesso") cycleCalls.push("availability", "org-fake");
     assert.deepEqual(calls, [...cycleCalls, "availability"], "o primeiro tick deve chegar ao handler");
     const nextTick = redis.jobs.find((job) => job.id !== firstTick.id);
@@ -492,27 +492,95 @@ test("T04B-05 job de cancelamento resolve CT-e incerto sem replay HTTP", async (
   assert.equal(Date.parse(nextTick.runAfter) - Date.parse(nextTick.createdAt), NATIONAL_NFSE_CANCEL_INTERVAL_MS);
 });
 
-for (const enabled of [true, false]) {
-  test(`CA-04B-08 · boot padrão do cancelamento fiscal com flag ${enabled}`, async () => {
-    const { options, starts, redis } = setup();
-    const previous = {
-      JOBS_WORKER_ENABLED: env.JOBS_WORKER_ENABLED,
-      CORE_SAAS_PERSISTENCE: env.CORE_SAAS_PERSISTENCE,
-      NFSE_NATIONAL_ENABLED: env.NFSE_NATIONAL_ENABLED,
-    };
-    Object.assign(env, { JOBS_WORKER_ENABLED: true, CORE_SAAS_PERSISTENCE: "prisma", NFSE_NATIONAL_ENABLED: enabled });
-    try {
+const bootFiscalJobNames = [
+  NATIONAL_NFSE_CANCEL_JOB_NAME,
+  "fiscal.nfse-dispatch",
+  NATIONAL_NFSE_REFRESH_JOB_NAME,
+] as const;
+
+for (const enabled of [false, true]) {
+  for (const hasRuntime of [false, true]) {
+    test(`G1 · boot fiscal com flag ${enabled} e runtime ${hasRuntime}`, async (t) => {
+      const { options, starts, redis } = setup();
+      const previous = {
+        JOBS_WORKER_ENABLED: env.JOBS_WORKER_ENABLED,
+        CORE_SAAS_PERSISTENCE: env.CORE_SAAS_PERSISTENCE,
+        NFSE_NATIONAL_ENABLED: env.NFSE_NATIONAL_ENABLED,
+      };
+      t.after(() => { Object.assign(env, previous); });
+      Object.assign(env, {
+        JOBS_WORKER_ENABLED: true,
+        CORE_SAAS_PERSISTENCE: "prisma",
+        NFSE_NATIONAL_ENABLED: enabled,
+      });
+      const idle = async () => ({ outcome: "idle" as const });
+
       const result = await startJobWorkerIfEnabled({
         modules: options.modules,
         queue: options.queue,
         startHeartbeat: false,
+        ...(hasRuntime && {
+          nationalNfseRuntime: {
+            channelEnabled: () => true,
+            listActiveOrganizations: async () => [],
+            fiscalDocuments: {
+              refreshNextDue: idle,
+              dispatchNextPending: idle,
+              resolveStalledDispatch: idle,
+              resolveStalledCancel: idle,
+            },
+          },
+        }),
       });
 
       assert.equal(result.started, true);
-      assert.equal(typeof starts[0]?.registry?.get(NATIONAL_NFSE_CANCEL_JOB_NAME), enabled ? "function" : "undefined");
-      assert.equal(redis.jobs.filter(({ name }) => name === NATIONAL_NFSE_CANCEL_JOB_NAME).length, enabled ? 1 : 0);
-    } finally {
-      Object.assign(env, previous);
+      const expected = enabled && hasRuntime ? bootFiscalJobNames : [];
+      assert.deepEqual(redis.jobs.map(({ name }) => name).sort(), expected);
+      const registry = starts[0]?.registry ?? getDefaultJobRegistry();
+      assert.deepEqual(bootFiscalJobNames.filter((name) => registry.get(name)), expected);
+    });
+  }
+}
+
+for (const closeAt of ["outros scans", "primeiro tick"] as const) {
+  test(`G1 · canal fecha durante ${closeAt} e o boot deixa de enfileirar jobs fiscais`, async (t) => {
+    const { options, starts, redis } = setup();
+    const idle = async () => ({ outcome: "idle" as const });
+    let channelOpen = true;
+    if (closeAt === "primeiro tick") {
+      const record = redis.command.bind(redis);
+      t.mock.method(redis, "command", async (command: string, ...args: readonly string[]) => {
+        const result = await record(command, ...args);
+        if (redis.jobs.length > 0) channelOpen = false;
+        return result;
+      });
     }
+
+    const result = await startJobWorkerIfEnabled({
+      ...options,
+      nationalNfseRefresh: undefined,
+      nationalNfseCancel: undefined,
+      nationalNfseRuntime: {
+        channelEnabled: () => channelOpen,
+        listActiveOrganizations: async () => [],
+        fiscalDocuments: {
+          refreshNextDue: idle,
+          dispatchNextPending: idle,
+          resolveStalledDispatch: idle,
+          resolveStalledCancel: idle,
+        },
+      },
+      modules: {
+        ...options.modules,
+        async enqueueInitialScheduledNotificationScan() {
+          if (closeAt === "outros scans") channelOpen = false;
+        },
+      },
+    });
+
+    assert.equal(result.started, true);
+    const registry = starts[0]?.registry;
+    assert.deepEqual(bootFiscalJobNames.filter((name) => registry?.get(name)), bootFiscalJobNames);
+    assert.deepEqual(redis.jobs.map(({ name }) => name), closeAt === "outros scans" ? [] : [NATIONAL_NFSE_REFRESH_JOB_NAME]);
   });
 }

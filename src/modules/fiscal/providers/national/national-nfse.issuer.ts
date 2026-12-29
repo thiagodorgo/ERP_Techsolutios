@@ -101,11 +101,13 @@ export class NationalNfseIssuer implements NfseIssuerPort {
 
   async issue(request: NfseIssueRequest, document?: FiscalDocument, assertChannelOpen?: AssertNfseChannelOpen): Promise<NfseIssueOutcome> {
     if (document?.providerCode !== "NATIONAL") throw new NfseDispatchClosedError();
+    await assertChannelOpen?.();
     const channel = await this.channels.resolveDps(document);
     if (!channel || channel.issuer.documentKey !== request.issuer.document ||
         document.serviceSnapshot.issuerMunicipalityCode !== request.issuer.municipalityCode) {
       throw new NfseDispatchClosedError();
     }
+    await assertChannelOpen?.();
     const declaration = buildDeclaration(document, channel);
     let signed: Awaited<ReturnType<typeof buildSignedDps>>;
     try {
@@ -120,6 +122,7 @@ export class NationalNfseIssuer implements NfseIssuerPort {
 
   async lookupNationalDps(dpsId: string, document?: FiscalDocument, assertChannelOpen?: AssertNfseChannelOpen): Promise<NfseNationalLookupResult> {
     if (document?.providerCode !== "NATIONAL" || document.dpsId !== dpsId) return { found: false };
+    await assertChannelOpen?.();
     const channel = await this.channels.resolveDps(document);
     if (!channel) throw new NfseDispatchClosedError();
     const xml = buildNationalDpsXml(buildDeclaration(document, channel));
@@ -129,6 +132,7 @@ export class NationalNfseIssuer implements NfseIssuerPort {
   async queryStatus(context: NfseIssuerContext, target: NfseStatusTarget, assertChannelOpen?: AssertNfseChannelOpen): Promise<NfseStatusResult> {
     const accessKey = "externalId" in target ? target.externalId : undefined;
     if (!isValidAccessKey(accessKey)) return { kind: "processing" };
+    await assertChannelOpen?.();
     const channel = await this.resolveOriginalIssuer(context);
     const adapter = new NationalNfseAdapter(channel.client, undefined, assertChannelOpen);
     const note = await adapter.query(accessKey, channel);
@@ -159,6 +163,7 @@ export class NationalNfseIssuer implements NfseIssuerPort {
     context: NfseIssuerContext, _stableKey: string, target?: NfseStatusTarget, assertChannelOpen?: AssertNfseChannelOpen,
   ): Promise<NfseCancelLookupResult> {
     if (!target || !("externalId" in target) || !isValidAccessKey(target.externalId)) return { found: false };
+    await assertChannelOpen?.();
     const channel = await this.resolveOriginalIssuer(context);
     const event = await new NationalNfseAdapter(channel.client, undefined, assertChannelOpen).queryCancellation(target.externalId, channel);
     return event.kind === "accepted" ? { found: true, outcome: "accepted", providerEventId: event.providerEventId } : { found: false };
