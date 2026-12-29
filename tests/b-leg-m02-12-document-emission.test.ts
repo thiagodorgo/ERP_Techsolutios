@@ -244,6 +244,45 @@ test("T-012 servidor: reimprime a versão solicitada depois de uma correção", 
   });
 });
 
+test("TV-012: histórico pagina versões sem entregar o conteúdo do termo", async () => {
+  await withEmissionApi(async ({ baseUrl, seed, registerProcess, registerRelease, counts }) => {
+    const processId = randomUUID();
+    const headers = authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["release:process", "impound:read"]);
+    const path = `/api/v1/impound-processes/${processId}/documents`;
+    const post = (url: string, body: Record<string, unknown>) =>
+      requestJson(baseUrl, url, { method: "POST", headers, body });
+    registerProcess(seed.tenantA.id, processId);
+    registerRelease(seed.tenantA.id, processId);
+
+    const issued = await post(`${path}/RELEASE_RECEIPT/issue-and-print`, {});
+    assert.equal(issued.status, 201);
+    const history = `${path}/${issued.body.data.document.documentId}/versions`;
+    const correct = async () => assert.equal((await post(history, { reason: "Correção do termo" })).status, 201);
+    await correct();
+    await correct();
+
+    const readPage = async (query: string, version: number, nextBeforeVersion: number | null) => {
+      const result = await requestJson(baseUrl, `${history}?${query}`, { headers });
+      assert.equal(result.status, 200);
+      assert.deepEqual(result.body.versions.map((item: { version: number }) => item.version), [version]);
+      assert.equal(result.body.nextBeforeVersion, nextBeforeVersion);
+      assert.deepEqual(Object.keys(result.body.versions[0]).sort(), ["documentId", "documentType", "documentTypeLabel", "issuedAt", "title", "version"]);
+    };
+    await readPage("limit=1", 3, 3);
+    await correct();
+    await readPage("limit=1&before_version=3", 2, 2);
+    await readPage("limit=1&before_version=2", 1, null);
+    assert.equal((await requestJson(baseUrl, `${history}?limit=0`, { headers })).status, 400);
+    assert.equal((await requestJson(baseUrl, `${history}?before_version=1.5`, { headers })).status, 400);
+
+    const unpaged = await requestJson(baseUrl, history, { headers });
+    assert.equal(unpaged.status, 200);
+    assert.deepEqual(unpaged.body.versions.map((item: { version: number }) => item.version), [4, 3, 2, 1]);
+    assert.equal(unpaged.body.nextBeforeVersion, undefined);
+    assert.equal(counts.prints(), 1);
+  });
+});
+
 test("B-LEG-M02-11: termo de reapresentação com presentation_id só emite para a reapresentação escolhida pelo servidor", async () => {
   await withEmissionApi(async ({ baseUrl, seed, registerProcess, registerPresentation, counts }) => {
     const processId = randomUUID();

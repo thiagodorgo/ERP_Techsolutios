@@ -22,6 +22,7 @@ import type {
   CreateImpoundDocumentVersionInput,
   CreatePersonalDataAccessLogInput,
   DocumentPayload,
+  DocumentVersionsPage,
   ImpoundProcessDocument,
   ImpoundDocumentProcessScope,
   ImpoundDocumentTransaction,
@@ -44,7 +45,7 @@ export interface ImpoundDocumentRepository {
   findLatestByDocumentId(tenantId: string, processId: string, documentId: string): Promise<ImpoundProcessDocument | undefined>;
   // B-LEG-M06-06 (06b) — a versão EXATA presa a um ato; nunca a última.
   findByDocumentIdAndVersion(tenantId: string, processId: string, documentId: string, version: number): Promise<ImpoundProcessDocument | undefined>;
-  listVersionsByDocumentId(tenantId: string, processId: string, documentId: string): Promise<readonly ImpoundProcessDocument[]>;
+  listVersionsByDocumentId(tenantId: string, processId: string, documentId: string, page?: DocumentVersionsPage): Promise<readonly ImpoundProcessDocument[]>;
   createDocument(input: CreateImpoundDocumentInput): Promise<ImpoundProcessDocument>;
   createDocumentVersion(input: CreateImpoundDocumentVersionInput, nextVersion: number): Promise<ImpoundProcessDocument>;
   findCompletedReleaseSubject(tenantId: string, processId: string): Promise<ReleaseDocumentSubject | undefined>;
@@ -181,10 +182,13 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     return versions.find((row) => row.version === version);
   }
 
-  async listVersionsByDocumentId(tenantId: string, processId: string, documentId: string): Promise<readonly ImpoundProcessDocument[]> {
+  async listVersionsByDocumentId(tenantId: string, processId: string, documentId: string, page?: DocumentVersionsPage): Promise<readonly ImpoundProcessDocument[]> {
+    const beforeVersion = page?.beforeVersion;
     return this.rows
-      .filter((row) => row.tenantId === tenantId && row.processId === processId && row.documentId === documentId)
-      .sort((left, right) => right.version - left.version);
+      .filter((row) => row.tenantId === tenantId && row.processId === processId && row.documentId === documentId &&
+        (beforeVersion === undefined || row.version < beforeVersion))
+      .sort((left, right) => right.version - left.version)
+      .slice(0, page?.limit);
   }
 
   async createDocument(input: CreateImpoundDocumentInput): Promise<ImpoundProcessDocument> {

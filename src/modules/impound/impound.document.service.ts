@@ -167,6 +167,30 @@ export class ImpoundDocumentService {
     return document;
   }
 
+  async listDocumentVersionHistory(actor: ImpoundActorContext, processId: string, documentId: string, query: {
+    readonly limit: unknown;
+    readonly beforeVersion: unknown;
+  }) {
+    const { processId: validProcessId, inYard } = await this.requireScopedProcess(actor, processId, "process");
+    const validDocumentId = parseRequiredUuid(documentId, "documentId");
+    const limit = query.limit === undefined ? 20 : parseDocumentVersion(query.limit);
+    if (limit > 100) {
+      throw new ImpoundDocumentError(400, "IMPOUND_DOCUMENT_INVALID", "invalid_limit", "Informe um limite entre 1 e 100.");
+    }
+    const beforeVersion = query.beforeVersion === undefined ? undefined : parseDocumentVersion(query.beforeVersion);
+
+    const latest = await this.repository.findLatestByDocumentId(actor.tenantId, validProcessId, validDocumentId);
+    if (!latest) return { latest: null, versions: [], nextBeforeVersion: null };
+    if (isAuctionTermType(latest.documentType)) this.assertAuctionTermAccess(actor, inYard);
+    const rows = await this.repository.listVersionsByDocumentId(actor.tenantId, validProcessId, validDocumentId, {
+      limit: limit + 1,
+      beforeVersion,
+    });
+    const versions = rows.slice(0, limit);
+    const nextBeforeVersion = rows.length > limit ? versions[limit - 1]!.version : null;
+    return { latest, versions, nextBeforeVersion };
+  }
+
   async listDocumentVersions(actor: ImpoundActorContext, processId: string, documentId: string): Promise<readonly ImpoundProcessDocument[]> {
     const { processId: validProcessId, inYard } = await this.requireScopedProcess(actor, processId, "process");
     const validDocumentId = parseRequiredUuid(documentId, "documentId");
@@ -749,8 +773,8 @@ async function resolveDefaultResponsibleAgentIdentity(
 }
 
 // Inteiro positivo no limite da coluna (int4): "1", nunca "01", "1.0", "-1" ou "última".
-function parseDocumentVersion(value: string): number {
-  const version = /^[1-9]\d{0,9}$/.test(value) ? Number(value) : 0;
+function parseDocumentVersion(value: unknown): number {
+  const version = typeof value === "string" && /^[1-9]\d{0,9}$/.test(value) ? Number(value) : 0;
   if (version < 1 || version > 2_147_483_647) {
     throw new ImpoundDocumentError(400, "IMPOUND_DOCUMENT_VERSION_INVALID", "invalid_document_version", "Document version must be a positive integer.");
   }

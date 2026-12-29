@@ -57,6 +57,28 @@ export function toImpoundDocumentVersionsDto(latest: ImpoundProcessDocument | nu
   };
 }
 
+export function toImpoundDocumentVersionHistoryDto(
+  latest: ImpoundProcessDocument | null,
+  versions: readonly ImpoundProcessDocument[],
+  nextBeforeVersion: number | null,
+) {
+  return {
+    documentId: latest?.documentId ?? null,
+    documentType: latest?.documentType ?? null,
+    documentTypeLabel: latest ? DOCUMENT_TYPE_LABELS[latest.documentType] : null,
+    title: latest?.title ?? null,
+    versions: versions.map((version) => ({
+      documentId: version.documentId,
+      documentType: version.documentType,
+      documentTypeLabel: DOCUMENT_TYPE_LABELS[version.documentType],
+      title: version.title,
+      version: version.version,
+      issuedAt: version.issuedAt.toISOString(),
+    })),
+    nextBeforeVersion,
+  };
+}
+
 function toListItem(document: ImpoundProcessDocument, money: DocumentMoneyVisibility) {
   const dto = toImpoundDocumentDto(document, money);
   if (document.documentType === "TRANSPORT_AUTHORIZATION") {

@@ -172,6 +172,11 @@ export type CreateImpoundDocumentVersionInput = {
   readonly issuedBy?: string;
 };
 
+export type DocumentVersionsPage = {
+  readonly limit: number;
+  readonly beforeVersion?: number;
+};
+
 // B-LEG-M02-12 (12a) — seleção de fonte da emissão. `documentId` ausente = emissão NOVA (nova versão v1 com
 // payload derivado); presente = reimpressão da versão congelada daquele documento (nenhum recálculo). A allowlist
 // é exata: qualquer outra chave do corpo é ignorada.

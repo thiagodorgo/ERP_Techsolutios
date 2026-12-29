@@ -246,6 +246,19 @@ if (!connectionString) {
     });
     assert.equal(corrected.version, 2);
 
+    const first = await service.listDocumentVersionHistory(actor, fx.processA, original.documentId, {
+      limit: "1",
+      beforeVersion: undefined,
+    });
+    assert.deepEqual(first.versions.map((version) => version.id), [corrected.id]);
+    assert.equal(first.nextBeforeVersion, 2);
+    const older = await service.listDocumentVersionHistory(actor, fx.processA, original.documentId, {
+      limit: "1",
+      beforeVersion: String(first.nextBeforeVersion),
+    });
+    assert.deepEqual(older.versions.map((version) => version.id), [original.id]);
+    assert.equal(older.nextBeforeVersion, null);
+
     const versionsBefore = await countVersions(fx.tenantA, fx.processA);
     const printsBefore = await countPrints(fx.tenantA, fx.processA);
     const reprinted = await service.issueAndRegisterDocumentPrint(actor, fx.processA, "RELEASE_RECEIPT", {

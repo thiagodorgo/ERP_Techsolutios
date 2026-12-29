@@ -24,6 +24,7 @@ import type {
   CreateImpoundDocumentVersionInput,
   CreatePersonalDataAccessLogInput,
   DocumentPayload,
+  DocumentVersionsPage,
   ImpoundDocumentTransaction,
   ImpoundDocumentProcessScope,
   ImpoundDocumentType,
@@ -207,10 +208,16 @@ export class PrismaImpoundDocumentRepository implements ImpoundDocumentRepositor
     return row ? mapDocument(row) : undefined;
   }
 
-  async listVersionsByDocumentId(tenantId: string, processId: string, documentId: string): Promise<readonly ImpoundProcessDocument[]> {
+  async listVersionsByDocumentId(tenantId: string, processId: string, documentId: string, page?: DocumentVersionsPage): Promise<readonly ImpoundProcessDocument[]> {
     const rows = await this.client.impoundProcessDocument.findMany({
-      where: { tenant_id: tenantId, process_id: processId, document_id: documentId },
+      where: {
+        tenant_id: tenantId,
+        process_id: processId,
+        document_id: documentId,
+        ...(page?.beforeVersion !== undefined ? { version: { lt: page.beforeVersion } } : {}),
+      },
       orderBy: { version: "desc" },
+      ...(page ? { take: page.limit } : {}),
     });
     return rows.map(mapDocument);
   }
@@ -593,8 +600,8 @@ export class RlsPrismaImpoundDocumentRepository implements ImpoundDocumentReposi
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundDocumentRepository(tx).findByDocumentIdAndVersion(tenantId, processId, documentId, version));
   }
 
-  listVersionsByDocumentId(tenantId: string, processId: string, documentId: string): Promise<readonly ImpoundProcessDocument[]> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundDocumentRepository(tx).listVersionsByDocumentId(tenantId, processId, documentId));
+  listVersionsByDocumentId(tenantId: string, processId: string, documentId: string, page?: DocumentVersionsPage): Promise<readonly ImpoundProcessDocument[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundDocumentRepository(tx).listVersionsByDocumentId(tenantId, processId, documentId, page));
   }
 
   createDocument(input: CreateImpoundDocumentInput): Promise<ImpoundProcessDocument> {
