@@ -7,8 +7,6 @@ import {
   confirmReviewedPayable, fleetPayableSnapshot, isFleetPayableReviewPending, parseFleetPayableSelection, requireFleetPayableReview,
 } from "../fleet-finance/fleet-payable-review.js";
 import type { FleetCost } from "../fleet-finance/fleet-cost.types.js";
-import { periodClosedError } from "../financial-titles/financial-title.repository.js";
-import { FinancialTitleError } from "../financial-titles/financial-title.types.js";
 import type { FinancialUowContext } from "../financial-uow/financial-uow.js";
 import type { MaintenanceCostUnit } from "./maintenance-cost-unit.js";
 import { env } from "../../config/env.js";
@@ -495,9 +493,7 @@ export class MaintenanceOrderService {
         const closesOrder = locked.status !== "concluida" && saved.status === "concluida";
         const postingCost = existing && locked.completedAt?.getTime() === saved.completedAt?.getTime()
           ? { ...actualCost, incurredAt: existing.issueDate, dueDate: existing.dueDate }
-          : closesOrder && isReviewableMaintenanceCost(actualCost)
-            ? await maintenancePostingCost(finance, actualCost, new Date())
-            : actualCost;
+          : { ...actualCost, postLateAt: closesOrder ? new Date() : undefined };
         const outcome = await reconcileFleetCostInUnit(finance, actor, {
           ...postingCost, recreateAfterReactivation: !locked.isActive && saved.isActive,
         }, (title) => assertFleetSourceTitleAccess(title, scope, actor.userId, locked.createdBy));
@@ -988,18 +984,6 @@ function maintenancePayableCost(order: MaintenanceOrder, lines: readonly Mainten
 
 function isReviewableMaintenanceCost(cost: FleetCost): boolean {
   return cost.active && cost.eligible && cost.amount > 0;
-}
-
-async function maintenancePostingCost(finance: FinancialUowContext, cost: FleetCost, now: Date): Promise<FleetCost> {
-  const originalPeriod = deriveCompetencia(cost.incurredAt);
-  try {
-    await finance.assertPeriodOpenShared(originalPeriod, periodClosedError);
-    return cost;
-  } catch (error) {
-    if (!(error instanceof FinancialTitleError) || error.reason !== "period_closed" || deriveCompetencia(now) <= originalPeriod) throw error;
-    // A data da manutenção permanece na origem. A obrigação entra na competência corrente se estiver aberta.
-    return { ...cost, incurredAt: now };
-  }
 }
 
 const memoryOrderWrites = new Map<string, Promise<void>>();

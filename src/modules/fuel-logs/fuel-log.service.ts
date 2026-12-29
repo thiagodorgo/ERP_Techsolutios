@@ -330,7 +330,13 @@ export class FuelLogService {
     if (!recorded) return undefined;
     if (recorded.clientActionFingerprint !== key.clientActionFingerprint) throw clientActionConflictError();
 
-    return this.withEfficiency(actor, recorded);
+    const entry = await this.withEfficiency(actor, recorded);
+    if (recorded.paymentMode !== "on_account" || !this.references.unit) return entry;
+    const accountingPosting = await this.references.unit.run(actor, async ({ finance }) => {
+      const title = await finance?.titles.findActiveBySource(actor.tenantId, "fuel_log", recorded.id, "payable");
+      return fuelAccountingPosting(recorded, title);
+    });
+    return { ...entry, accountingPosting };
   }
 
   private async createNew(
@@ -436,8 +442,9 @@ export class FuelLogService {
         ? { sourceId: fuelLogId, stockItemId, quantity: liters, vehicleId }
         : undefined;
 
-    const businessDay = deriveBusinessDate(new Date());
-    const fuelLog = await (this.references.unit
+    const now = new Date();
+    const businessDay = deriveBusinessDate(now);
+    const { fuelLog, accountingPosting } = await (this.references.unit
       ? this.references.unit.run(actor, async (unit) => {
           // A base corrente comprova o pátio do dia. Uma data retroativa precisa do histórico de base.
           const isCurrentDayPayable = unit.finance && input.isActive && input.stationType === "external" &&
@@ -458,8 +465,13 @@ export class FuelLogService {
 
           const created = precreated ?? await unit.fuelLogs.create(input);
           const supplier = created.supplierId ? await unit.finance?.suppliers.findById(actor.tenantId, created.supplierId) : undefined;
+          let accountingPosting: FuelLogWithEfficiency["accountingPosting"];
           if (unit.finance) {
-            const outcome = await reconcileFleetCostInUnit(unit.finance, actor, toFuelCost(created, supplier?.name, { yardId }));
+            const outcome = await reconcileFleetCostInUnit(unit.finance, actor, {
+              ...toFuelCost(created, supplier?.name, { yardId }),
+              postLateAt: created.paymentMode === "on_account" ? now : undefined,
+            });
+            if (outcome.kind === "created") accountingPosting = fuelAccountingPosting(created, outcome.title);
             if (payment) {
               if (outcome.kind !== "created") {
                 throw new FuelLogError(422, "FUEL_LOG_INVALID", "fuel_payment_unavailable", "A baixa exige uma conta a pagar nova.");
@@ -468,11 +480,11 @@ export class FuelLogService {
               await settleFuelPayment(unit.finance, actor, outcome.title, payment, created.fueledAt, unit.requireOpenDrawer);
             }
           }
-          return created;
+          return { fuelLog: created, accountingPosting };
         })
-      : this.createWithCompensation(actor, input, exit));
+      : this.createWithCompensation(actor, input, exit).then((fuelLog) => ({ fuelLog, accountingPosting: undefined })));
 
-    return this.withEfficiency(actor, fuelLog);
+    return { ...await this.withEfficiency(actor, fuelLog), accountingPosting };
   }
 
   /** Sem unidade (modo em memória e o RDV, que não baixa estoque): baixa antes de gravar e estorna se a gravação falhar. */
@@ -697,14 +709,20 @@ export class FuelLogService {
         throw titleNotFoundError();
       };
       const lockedPeriods = new Set<string>();
+      let previousPosting: FinancialTitle | undefined;
       if (unit.finance && financialChange) {
         const activeTitle = await unit.finance.titles.findActiveBySource(actor.tenantId, "fuel_log", existing.id, "payable");
         const mode = input.paymentMode ?? existing.paymentMode;
         const couldCreate = (input.isActive ?? existing.isActive) && (input.stationType ?? existing.stationType) === "external" && mode !== "internal" && mode !== "expense_report" && mode !== "not_informed" && (input.totalValue ?? existing.totalValue) > 0;
         if (activeTitle || couldCreate) {
-          const { deriveCompetencia } = await import("../../config/business-time.js");
-          const { periodClosedError } = await import("../financial-titles/financial-title.repository.js");
-          for (const period of [...new Set([deriveCompetencia(existing.fueledAt), deriveCompetencia(input.fueledAt ?? existing.fueledAt), ...(activeTitle ? [activeTitle.competencia] : [])])].sort()) {
+          const originalPeriod = deriveCompetencia(existing.fueledAt);
+          if (activeTitle && activeTitle.competencia !== originalPeriod &&
+              (input.fueledAt === undefined || input.fueledAt.getTime() === existing.fueledAt.getTime())) {
+            previousPosting = activeTitle;
+          }
+          const periods = previousPosting ? [previousPosting.competencia]
+            : [originalPeriod, deriveCompetencia(input.fueledAt ?? existing.fueledAt), ...(activeTitle ? [activeTitle.competencia] : [])];
+          for (const period of [...new Set(periods)].sort()) {
             await unit.finance.assertPeriodOpenShared(period, periodClosedError);
             lockedPeriods.add(period);
           }
@@ -720,10 +738,11 @@ export class FuelLogService {
       if (unit.finance && financialChange) {
         const activeTitle = await unit.finance.titles.findActiveBySource(actor.tenantId, "fuel_log", existing.id, "payable");
         if (activeTitle) assertTitleAccess(activeTitle, locked);
+        if (previousPosting && (activeTitle?.id !== previousPosting.id || activeTitle.competencia !== previousPosting.competencia ||
+            locked.fueledAt.getTime() !== existing.fueledAt.getTime())) throw fuelLogChanged();
       }
-      if (unit.finance && lockedPeriods.size > 0) {
-        const { deriveCompetencia } = await import("../../config/business-time.js");
-        if (!lockedPeriods.has(deriveCompetencia(locked.fueledAt))) throw new FuelLogError(409, "FUEL_LOG_CONFLICT", "fuel_log_changed", "O abastecimento mudou; tente novamente.");
+      if (unit.finance && lockedPeriods.size > 0 && !previousPosting) {
+        if (!lockedPeriods.has(deriveCompetencia(locked.fueledAt))) throw fuelLogChanged();
       }
 
       // O combustível devolvido não volta a sair pelo mesmo abastecimento: reativar deixaria um lançamento ativo com o
@@ -747,6 +766,7 @@ export class FuelLogService {
         } : undefined;
         await reconcileFleetCostInUnit(unit.finance, actor, {
           ...cost, legacy: true, preserveExisting,
+          incurredAt: previousPosting?.issueDate ?? cost.incurredAt,
           recreateAfterReactivation: !locked.isActive && saved.isActive && !cost.legacy,
         }, (title) => assertTitleAccess(title, locked));
       }
@@ -1016,6 +1036,16 @@ export class FuelLogService {
 
     return names;
   }
+}
+
+function fuelLogChanged(): FuelLogError {
+  return new FuelLogError(409, "FUEL_LOG_CONFLICT", "fuel_log_changed", "O abastecimento mudou; tente novamente.");
+}
+
+function fuelAccountingPosting(log: FuelLog, title: FinancialTitle | undefined): FuelLogWithEfficiency["accountingPosting"] {
+  const incurredPeriod = deriveCompetencia(log.fueledAt);
+  if (title && title.competencia !== incurredPeriod) return { incurredPeriod, postedPeriod: title.competencia };
+  return undefined;
 }
 
 type ClientActionKey = { readonly clientActionId: string; readonly clientActionFingerprint: string };

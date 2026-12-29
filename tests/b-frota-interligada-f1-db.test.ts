@@ -136,6 +136,31 @@ if (!databaseUrl) {
     return { tenant_id: tenantId, source_type: "fuel_log" };
   }
 
+  test("T-F5-ABASTECIMENTO-db: gasto tardio a prazo não modifica o fechamento", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-08-13T12:00:00Z") });
+    const { tenantId, vehicle, seedActor } = await seedTenant();
+    const author = await seedActor("Autor da Frota", FROTA);
+    await concederOrganizacao(admin, tenantId, author.userId);
+    const snapshot = { latest: { amount: 100 }, history: [] };
+    const close = await admin.financialPeriodClose.create({
+      data: { tenant_id: tenantId, period: "2026-07", status: "closed", closed_at: new Date(), closed_by: author.userId, snapshot },
+    });
+    const request = {
+      ...fuelInput(vehicle.id, author.userId), fueled_at: "2026-07-10T12:00:00.000Z",
+      client_action_id: randomUUID(), payment_due_date: "2026-07-31",
+    };
+    const first = await json(201, call(author, "/fuel-logs", "POST", request));
+    const retry = await json(200, call(author, "/fuel-logs", "POST", request));
+    assert.equal(first.data.fueledAt, request.fueled_at);
+    assert.deepEqual(first.data.accountingPosting, { incurredPeriod: "2026-07", postedPeriod: "2026-08" });
+    assert.deepEqual(retry.data, first.data);
+    const rows = await admin.financialTitle.findMany({ where: { ...fuelTitles(tenantId), source_id: first.data.id } });
+    assert.deepEqual(rows.map((row) => [row.competencia, row.due_date.toISOString().slice(0, 10), Number(row.amount)]), [
+      ["2026-08", "2026-07-31", 312.9],
+    ]);
+    assert.deepEqual((await admin.financialPeriodClose.findUniqueOrThrow({ where: { id: close.id } })).snapshot, snapshot);
+  });
+
   test("T-F3-BAIXA-db: pátio e conta corretos, reenvio e rollback da baixa", async () => {
     const { tenantId, vehicle, seedActor, branchId } = await seedTenant();
     const author = await seedActor("Financeiro da Frota", [...FROTA, "financial_entries:create"]);

@@ -11,6 +11,8 @@ export type FleetCost = {
   readonly partyId?: string;
   readonly partyName: string;
   readonly incurredAt: Date;
+  /** Usa o mês desta data quando a competência original estiver fechada e a obrigação for nova. */
+  readonly postLateAt?: Date;
   readonly dueDate: Date;
   readonly description: string;
   readonly launchLegacy?: boolean;
