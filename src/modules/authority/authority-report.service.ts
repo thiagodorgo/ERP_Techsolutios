@@ -17,6 +17,11 @@ import {
 } from "../reports/notification-edict.types.js";
 import { civilMonthRangeUtc } from "../reports/report.validators.js";
 import type { ReportExportFile } from "../reports/report.types.js";
+import {
+  createDefaultMonthlyAuthorityService, type MonthlyAuthorityServiceResolver,
+} from "../reports/monthly-authority.service.js";
+import type { MonthlyAuthorityFilters } from "../reports/monthly-authority.validators.js";
+import type { AuthorityPortalReadContextRequest } from "./authority-portal-read-context.js";
 
 // B-LEG-M13-05a — edital mensal e documento, braço PORTAL da autoridade (reports:org:read CONTRATUAL). A
 // fronteira de autorização é a MESMA das filas B-LEG-M09-02 (§5.2), reutilizada via AuthorityPortalReadContextResolver:
@@ -42,6 +47,7 @@ export type AuthorityReportDeps = {
   readonly minLatencyMs: number;
   readonly edicts: NotificationEdictService;
   readonly noticeEdicts?: NoticeEdictRepository;
+  readonly monthlyInformation?: MonthlyAuthorityServiceResolver;
   readonly now?: () => number;
 };
 
@@ -60,6 +66,11 @@ export type PortalReportResult<T> =
   | { readonly kind: "session_invalid" }
   | { readonly kind: "rate_limited" };
 
+export type PortalMonthlyInformationOperation =
+  | { readonly kind: "list"; readonly filters: MonthlyAuthorityFilters; readonly page: { limit: number; offset: number } }
+  | { readonly kind: "export"; readonly filters: MonthlyAuthorityFilters }
+  | { readonly kind: "job"; readonly jobId: string };
+
 export class AuthorityReportService {
   private readonly clock: () => number;
   private readonly readContext: AuthorityPortalReadContextResolver;
@@ -76,6 +87,35 @@ export class AuthorityReportService {
       sessionSecret: deps.sessionSecret,
       now: deps.now,
     });
+  }
+
+  async monthlyInformation(ctx: AuthorityPortalReadContextRequest, operation: PortalMonthlyInformationOperation) {
+    const startMs = this.clock();
+    const authorized = await this.readContext.resolve(ctx, "QUEUE_LISTED");
+    if ("kind" in authorized) return this.settle(startMs, authorized);
+    const service = await (this.deps.monthlyInformation ?? createDefaultMonthlyAuthorityService)();
+    const access = { kind: "portal" as const, tenantId: this.deps.tenantId, context: authorized };
+    const value = await this.performMonthlyOperation(service, access, ctx, operation);
+    await this.readContext.log("QUEUE_LISTED", "AUTHORIZED", authorized);
+    return this.settle(startMs, { kind: "ok" as const, value });
+  }
+
+  private performMonthlyOperation(
+    service: Awaited<ReturnType<MonthlyAuthorityServiceResolver>>,
+    access: { readonly kind: "portal"; readonly tenantId: string; readonly context: AuthorityReadContext },
+    ctx: AuthorityPortalReadContextRequest,
+    operation: PortalMonthlyInformationOperation,
+  ) {
+    switch (operation.kind) {
+      case "list": return service.list(access, operation.filters, operation.page);
+      case "job": return service.getExport(access, operation.jobId);
+      case "export":
+        return service.requestExport(access, operation.filters, async () => {
+          const current = await this.readContext.resolve(ctx, "QUEUE_LISTED");
+          if ("kind" in current || current.credentialId !== access.context.credentialId) return null;
+          return { ...access, context: current };
+        });
+    }
   }
 
   async monthlyEdicts(ctx: PortalReportRequestContext) {
