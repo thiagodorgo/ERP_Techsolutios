@@ -270,6 +270,12 @@ test("G1 · A-10 atendimento fecha a partição conforme o estado", () => {
       assert.equal(result.status, expected.length === 0 ? "ready" : "blocked", label);
       for (const blocker of expected) assert.ok(result.blockerCodes.includes(blocker), label);
 
+      if (state === "open" && held > 0 && expected.length === 0) {
+        const unapprovedWait = evaluateM09CutoverReadiness({ ...input, rehearsals, reconciliation, pending: [] });
+        assert.equal(unapprovedWait.status, "blocked", label);
+        assert.ok(unapprovedWait.blockerCodes.includes("pending_issues_blocking"), label);
+      }
+
       if (expected.some((blocker) => blocker === "completed_attendance_without_history")) {
         const invalidRehearsals = rehearsals.map((receipt) => {
           const attendance = receipt.partitions.find((row) => row.table === table)!;
