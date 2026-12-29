@@ -2,7 +2,7 @@ type EvidenceForSuggestion = {
   readonly signals: readonly string[];
   readonly frozenUnpaid: boolean;
   readonly openCharge: boolean;
-  readonly items: readonly { readonly kind: "REMOVAL" | "ADDITIONAL" | null }[];
+  readonly items: readonly { readonly kind: "REMOVAL" | "ADDITIONAL" | "DAILY" | null }[];
 };
 
 export function suggestConference(evidence: EvidenceForSuggestion | null, hasEntry: boolean): "nothing_received" | "person" {
@@ -13,7 +13,7 @@ export function suggestConference(evidence: EvidenceForSuggestion | null, hasEnt
   return "nothing_received";
 }
 
-export type ReviewEvidence = { hash: string; signals: string[]; frozenUnpaid: boolean; openCharge: boolean; items: { kind: "REMOVAL" | "ADDITIONAL" | null; kindReason: string | null; description: string; quantity: string | null; unitAmount: string | null; amount: string | null }[] };
+export type ReviewEvidence = { hash: string; signals: string[]; frozenUnpaid: boolean; openCharge: boolean; items: { kind: "REMOVAL" | "ADDITIONAL" | "DAILY" | null; kindReason: string | null; description: string; quantity: string | null; unitAmount: string | null; amount: string | null }[] };
 export function projectReviewEvidence(hash: string | null, raw: unknown): ReviewEvidence | null {
   if (!hash || !raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const p = raw as Record<string, unknown>;
@@ -22,7 +22,7 @@ export function projectReviewEvidence(hash: string | null, raw: unknown): Review
   for (const value of p.items) {
     if (!value || typeof value !== "object" || Array.isArray(value)) return null;
     const item = value as Record<string, unknown>;
-    if (item.kind !== null && item.kind !== "REMOVAL" && item.kind !== "ADDITIONAL") return null;
+    if (item.kind !== null && item.kind !== "REMOVAL" && item.kind !== "ADDITIONAL" && item.kind !== "DAILY") return null;
     if (typeof item.description !== "string" || ![item.quantity, item.unitAmount, item.amount].every((v) => v === null || typeof v === "string")) return null;
     items.push({ kind: item.kind, kindReason: item.kind === null ? "source_unspecified" : null, description: item.description, quantity: item.quantity as string | null, unitAmount: item.unitAmount as string | null, amount: item.amount as string | null });
   }
