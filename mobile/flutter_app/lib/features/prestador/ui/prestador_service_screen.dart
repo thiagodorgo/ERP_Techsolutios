@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/sync/sync_models.dart';
 import '../../../shared/ui/erp_scaffold.dart';
+import '../../campo/ui/materiais_usados_tela.dart';
 import '../data/prestador_repository.dart';
 import '../data/service_notes_store.dart';
 import '../domain/prestador_models.dart';
@@ -217,9 +219,11 @@ class _PrestadorServiceFormState extends State<_PrestadorServiceForm> {
               icon: const Icon(Icons.arrow_back),
               onPressed: () => setState(() => _phase = _Phase.diagnosis),
             ),
-            Text(
-              'Execução do serviço',
-              style: Theme.of(context).textTheme.titleMedium,
+            Expanded(
+              child: Text(
+                'Execução do serviço',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
             ),
           ],
         ),
@@ -251,21 +255,26 @@ class _PrestadorServiceFormState extends State<_PrestadorServiceForm> {
           )
         else
           for (final m in _materials)
-            Card(
+            MaterialUsadoCartao(
               key: Key('material-${m.sku}'),
-              child: ListTile(
-                leading: const Icon(Icons.build_circle_outlined),
-                title: Text(m.name),
-                subtitle: Text('${m.sku} · ${m.quantity} ${m.unit}'),
-                trailing: IconButton(
-                  key: Key('material-remove-${m.sku}'),
-                  icon: const Icon(Icons.delete_outline),
-                  onPressed: () async {
-                    await _repo?.removeMaterial(m.localId);
-                    await _reloadMaterials();
-                  },
-                ),
+              material: MaterialUsado(
+                nome: m.name,
+                codigo: m.sku,
+                quantidade: m.quantity,
+                unidade: m.unit,
+                envio: switch (m.syncStatus) {
+                  SyncStatus.synced => MaterialEnvio.sincronizado,
+                  SyncStatus.local => MaterialEnvio.noAparelho,
+                  SyncStatus.pending ||
+                  SyncStatus.syncing => MaterialEnvio.pendente,
+                  SyncStatus.failed => MaterialEnvio.falha,
+                  SyncStatus.conflict => MaterialEnvio.conflito,
+                },
               ),
+              onRemover: (_) async {
+                await _repo?.removeMaterial(m.localId);
+                await _reloadMaterials();
+              },
             ),
         const SizedBox(height: 8),
         OutlinedButton.icon(
