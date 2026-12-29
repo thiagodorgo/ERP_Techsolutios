@@ -54,6 +54,23 @@ class _FakeTransport implements HttpClientAdapter {
   void close({bool force = false}) {}
 }
 
+// A prova entre as três aplicações usa as dependências Node do backend e
+// frontend. Rode com --dart-define=CA_QR_13_INTEGRATION=true.
+Future<Map<String, dynamic>> _qrBridge([String? code]) async {
+  final result = await Process.run(
+    'node',
+    [
+      '--import',
+      'tsx',
+      'test/features/campo/field_vehicle_qr_bridge.mjs',
+      if (code != null) code,
+    ],
+    environment: {'TSX_TSCONFIG_PATH': '../../frontend/tsconfig.json'},
+  );
+  expect(result.exitCode, 0, reason: result.stderr.toString());
+  return jsonDecode(result.stdout as String) as Map<String, dynamic>;
+}
+
 void main() {
   late Dio client;
 
@@ -65,6 +82,32 @@ void main() {
   FieldVehicleQrRepository repository(_FakeTransport transport) {
     client.httpClientAdapter = transport;
     return FieldVehicleQrRepository(client);
+  }
+
+  if (const bool.fromEnvironment('CA_QR_13_INTEGRATION')) {
+    test('CA-QR-13: folha impressa real abre a OS atribuída', () async {
+      final printed = await _qrBridge();
+      final statuses = <int>[];
+      final transport = _FakeTransport((request) async {
+        final outcome = await _qrBridge(
+          (request.data as Map)['code'] as String,
+        );
+        final status = outcome['status'] as int;
+        statuses.add(status);
+        return _json(status, outcome['body'] as Object);
+      });
+
+      final result = await repository(
+        transport,
+      ).resolve(printed['label'] as String);
+
+      expect(statuses, [200]);
+      expect(result, isA<FieldVehicleFound>());
+      final vehicle = (result as FieldVehicleFound).vehicle!;
+      expect(vehicle.plateMasked, 'ABC1D**');
+      expect(vehicle.model, 'Sedã');
+      expect(vehicle.color, 'Azul');
+    });
   }
 
   test('CA-QR-13: etiqueta web resolve o veículo da OS atribuída', () async {
