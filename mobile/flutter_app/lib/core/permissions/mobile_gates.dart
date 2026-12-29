@@ -78,18 +78,6 @@ bool canReadFieldVehicleQr(BootstrapSession? session) {
       session.permissions.contains('mobile:tow:access');
 }
 
-// B-FECHA-VISTORIA-FOTOS — G10: quem envia as fotos da entrada no pátio.
-// Cópia da porta do servidor: a rota aceita a tela de fotos OU o registro da
-// entrada, e a etapa de entrada ainda exige o registro da entrada OU a vistoria.
-// É uma função porque a tabela acima não combina "E" com "OU". O servidor
-// continua sendo a autoridade final.
-bool canOpenYardEntryPhotos(BootstrapSession? session) {
-  if (!MobileGates.vistoriaPatio.permite(session)) return false;
-  final has = session!.permissions.contains;
-  return has('impound:record_entry_inspection') ||
-      (has('screen:patios:processo:fotos') && has('impound:inspect'));
-}
-
 // B-APP-AUTORIDADE-a (CA-02) — a porta de CAPACIDADE do principal autoridade.
 // FONTE: as capacidades do bootstrap móvel (a rota repete a decisão, 403),
 // NUNCA os módulos/chaves do catálogo do funcionário. Por isso NÃO é um

@@ -4,6 +4,17 @@ import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:path_provider/path_provider.dart';
 
+const _kYardReceptionDrafts = '''
+CREATE TABLE IF NOT EXISTS yard_reception_drafts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tenant_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  process_id TEXT NOT NULL,
+  revision TEXT NOT NULL,
+  edits_json TEXT NOT NULL
+)
+''';
+
 class AppDatabase extends GeneratedDatabase {
   AppDatabase(super.e);
 
@@ -41,6 +52,7 @@ class AppDatabase extends GeneratedDatabase {
       await m.database.customStatement(_kAuthorityQueueImport);
       await m.database.customStatement(_kYardEntryPhotoDrafts); // onCreate
       await m.database.customStatement(_kYardEntryPhotoPlans); // onCreate
+      await m.database.customStatement(_kYardReceptionDrafts);
     },
     onUpgrade: (m, from, to) async {
       if (from < 2) {
@@ -354,6 +366,7 @@ class AppDatabase extends GeneratedDatabase {
       }
       if (from < 26) {
         await m.database.customStatement(_kExpenseDamageDraft);
+        await m.database.customStatement(_kYardReceptionDrafts);
       }
     },
   );
