@@ -376,6 +376,35 @@ test("T-ED-06 allowlist omite tenant documento endereço conta storage", async (
   assert.ok(!/[Ss]torage|[Bb]ucket|account_/.test(html));
 });
 
+test("T-ED-02 portal usa o mês do pátio de entrada na lista e no impresso", async (t) => {
+  const ctx = await portalHarness(t);
+  const unitId = await seedUnit(ctx, "ORGAO", "Órgão do edital");
+  const { session } = await seedCredential(ctx, { authorityUnitId: unitId });
+  const repo = getMemoryNotificationEdictRepositoryForTests();
+  repo.setVivo(ctx.tenantId, [
+    vivo({ drv: "DRV-ANTES", unitId, timeZone: "America/Manaus", dueAt: new Date("2026-11-01T03:59:59.999Z") }),
+    vivo({ drv: "DRV-INICIO", unitId, timeZone: "America/Manaus", dueAt: new Date("2026-11-01T04:00:00.000Z") }),
+    vivo({ drv: "DRV-ULTIMO", unitId, timeZone: "America/Manaus", dueAt: new Date("2026-12-01T03:59:59.999Z") }),
+    vivo({ drv: "DRV-DEPOIS", unitId, timeZone: "America/Manaus", dueAt: new Date("2026-12-01T04:00:00.000Z") }),
+    vivo({ drv: "DRV-FALLBACK", unitId, dueAt: new Date("2026-11-01T03:00:00.000Z") }),
+  ]);
+  repo.setHistorico(ctx.tenantId, [
+    historico({ drv: "DRV-HISTORICO", unitId, dueAt: new Date("2026-11-01T03:00:00.000Z") }),
+  ]);
+
+  const expected = ["DRV-ULTIMO", "DRV-INICIO", "DRV-FALLBACK", "DRV-HISTORICO"];
+  const list = await portalGet(ctx, `/reports/notification-edicts?month=${MONTH}&status=DUE`, session);
+  assert.equal(list.status, 200);
+  const { data } = list.json() as EdictListPayload;
+  assert.equal(data.total, expected.length);
+  assert.deepEqual(data.items.map((item) => item.drv), expected);
+
+  const print = await portalGet(ctx, `/reports/notification-edicts/print?month=${MONTH}`, session);
+  assert.equal(print.status, 200);
+  assert.deepEqual(Array.from(print.text.matchAll(/<tr><td>(DRV-[A-Z-]+)<\/td>/g), (row) => row[1]), expected);
+  assert.match(print.text, /\(4 registros\)/);
+});
+
 test("T-ED-07 portal valida JWE ACTIVE e unidade (401 uniforme; sem unidade vazio)", async (t) => {
   const ctx = await portalHarness(t);
   const unitX = await seedUnit(ctx, "ORGAO", "Órgão X");
@@ -642,4 +671,29 @@ test("T-ED-10 gestor de um pátio só recebe, pelas rotas, as linhas do pátio d
     const outside = await fetch(`${base}/api/v1${path}?month=${MONTH}&yard_id=${T914_YARD_2}`, { headers });
     assert.equal(outside.status, 403, `outro pátio em ${path}`);
   }
+});
+
+test("T-ED-G1 ficha promovida não volta no mês seguinte ao edital vivo", async () => {
+  const repo = getMemoryNotificationEdictRepositoryForTests();
+  const yardId = randomUUID();
+  const notice = vivo({ yardId, timeZone: "America/Manaus", dueAt: new Date("2026-11-01T03:30:00Z") });
+  repo.setVivo(ERP_TENANT, [notice]);
+  repo.setHistorico(ERP_TENANT, [historico({
+    dueAt: notice.dueAt,
+    promotedToProcessId: notice.processId,
+    promotedScope: { yardId },
+  })]);
+
+  const readMonth = (month: string) => repo.list({
+    tenantId: ERP_TENANT,
+    kind: "COMPLEMENTARY_EDICT",
+    month,
+    ...civilMonthRangeUtc(month, "America/Sao_Paulo"),
+    useProcessTimezone: true,
+    allowedYardIds: [yardId],
+    limit: 10,
+    offset: 0,
+  });
+  assert.deepEqual((await readMonth("2026-10")).rows.map((row) => row.arm), ["vivo"]);
+  assert.deepEqual((await readMonth("2026-11")).rows.map((row) => row.arm), []);
 });

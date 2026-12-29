@@ -17,6 +17,11 @@ import {
 } from "../reports/notification-edict.types.js";
 import { civilMonthRangeUtc } from "../reports/report.validators.js";
 import type { ReportExportFile } from "../reports/report.types.js";
+import {
+  createDefaultMonthlyAuthorityService, type MonthlyAuthorityServiceResolver,
+} from "../reports/monthly-authority.service.js";
+import type { MonthlyAuthorityFilters } from "../reports/monthly-authority.validators.js";
+import type { AuthorityPortalReadContextRequest } from "./authority-portal-read-context.js";
 
 // B-LEG-M13-05a — edital mensal e documento, braço PORTAL da autoridade (reports:org:read CONTRATUAL). A
 // fronteira de autorização é a MESMA das filas B-LEG-M09-02 (§5.2), reutilizada via AuthorityPortalReadContextResolver:
@@ -42,6 +47,7 @@ export type AuthorityReportDeps = {
   readonly minLatencyMs: number;
   readonly edicts: NotificationEdictService;
   readonly noticeEdicts?: NoticeEdictRepository;
+  readonly monthlyInformation?: MonthlyAuthorityServiceResolver;
   readonly now?: () => number;
 };
 
@@ -59,6 +65,11 @@ export type PortalReportResult<T> =
   | { readonly kind: "ok"; readonly value: T }
   | { readonly kind: "session_invalid" }
   | { readonly kind: "rate_limited" };
+
+export type PortalMonthlyInformationOperation =
+  | { readonly kind: "list"; readonly filters: MonthlyAuthorityFilters; readonly page: { limit: number; offset: number } }
+  | { readonly kind: "export"; readonly filters: MonthlyAuthorityFilters }
+  | { readonly kind: "job"; readonly jobId: string };
 
 export class AuthorityReportService {
   private readonly clock: () => number;
@@ -78,6 +89,35 @@ export class AuthorityReportService {
     });
   }
 
+  async monthlyInformation(ctx: AuthorityPortalReadContextRequest, operation: PortalMonthlyInformationOperation) {
+    const startMs = this.clock();
+    const authorized = await this.readContext.resolve(ctx, "QUEUE_LISTED");
+    if ("kind" in authorized) return this.settle(startMs, authorized);
+    const service = await (this.deps.monthlyInformation ?? createDefaultMonthlyAuthorityService)();
+    const access = { kind: "portal" as const, tenantId: this.deps.tenantId, context: authorized };
+    const value = await this.performMonthlyOperation(service, access, ctx, operation);
+    await this.readContext.log("QUEUE_LISTED", "AUTHORIZED", authorized);
+    return this.settle(startMs, { kind: "ok" as const, value });
+  }
+
+  private performMonthlyOperation(
+    service: Awaited<ReturnType<MonthlyAuthorityServiceResolver>>,
+    access: { readonly kind: "portal"; readonly tenantId: string; readonly context: AuthorityReadContext },
+    ctx: AuthorityPortalReadContextRequest,
+    operation: PortalMonthlyInformationOperation,
+  ) {
+    switch (operation.kind) {
+      case "list": return service.list(access, operation.filters, operation.page);
+      case "job": return service.getExport(access, operation.jobId);
+      case "export":
+        return service.requestExport(access, operation.filters, async () => {
+          const current = await this.readContext.resolve(ctx, "QUEUE_LISTED");
+          if ("kind" in current || current.credentialId !== access.context.credentialId) return null;
+          return { ...access, context: current };
+        });
+    }
+  }
+
   async monthlyEdicts(ctx: PortalReportRequestContext) {
     const startMs = this.clock();
     const authorized = await this.readContext.resolve(ctx, "QUEUE_LISTED");
@@ -88,9 +128,9 @@ export class AuthorityReportService {
     return this.settle(startMs, { kind: "ok" as const, value });
   }
 
-  // GET /reports/notification-edicts — lista JSON. Janela = mês civil no FUSO DA ORGANIZAÇÃO (mesmo intervalo
-  // do braço ERP); sem `status` ⇒ os quatro estados; escopo = unitIds da credencial (fail-closed). Neutraliza o
-  // timing no piso (revogada×válida não é oráculo), como as filas.
+  // A lista usa o mês civil do pátio de entrada para notificações vivas.
+  // Sem `status`, lista os quatro estados para as unidades autorizadas. Preserva o piso de latência
+  // das filas.
   async listEdicts(ctx: PortalReportRequestContext): Promise<PortalReportResult<NotificationEdictResult>> {
     const startMs = this.clock();
     const authorized = await this.readContext.resolve(ctx, "QUEUE_LISTED");
@@ -114,9 +154,8 @@ export class AuthorityReportService {
     return this.settle(startMs, { kind: "ok", value: file });
   }
 
-  // Constrói a query JÁ resolvida para o serviço do relatório: a janela do mês civil vem do FUSO da organização
-  // (sem um AuthenticatedActor completo — resolveOrganizationTimezone recebe só o tenantId). Escopo = unitIds;
-  // NUNCA branch/yard e NUNCA organização inteira (unitIds é um array presente, vazio ⇒ conjunto vazio).
+  // A janela da organização vale para fichas históricas e notificações sem fuso de entrada.
+  // O conjunto de unidades vem da credencial autorizada.
   private async buildQuery(authorized: AuthorityReadContext, ctx: PortalReportRequestContext): Promise<NotificationEdictQuery> {
     const timeZone = await resolveOrganizationTimezone(this.deps.tenantId);
     const { from, toExclusive } = civilMonthRangeUtc(ctx.month, timeZone);
@@ -126,6 +165,7 @@ export class AuthorityReportService {
       kind: NOTIFICATION_EDICT_KIND,
       from,
       toExclusive,
+      useProcessTimezone: true,
       ...(ctx.status !== undefined ? { status: ctx.status } : {}),
       unitIds: authorized.unitIds,
       limit: ctx.limit,

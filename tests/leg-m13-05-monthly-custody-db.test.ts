@@ -4,6 +4,7 @@ import test from "node:test";
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import { PrismaMonthlyAuthoritySource } from "../src/modules/reports/monthly-authority.service.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { insertCustodyEventTx } from "../src/modules/impound/impound.custody-chain-tx.js";
 import type { CustodyEventDraft } from "../src/modules/impound/impound.types.js";
@@ -313,6 +314,24 @@ test("T-MO-16, T-MO-04/05/06/09 e M-MO-06: leitor mensal com fatos persistidos",
       assert.deepEqual(result.rows.map(({ processId, transferredFromPreviousAgreement }) =>
         [processId, transferredFromPreviousAgreement]), [[ids.get(`conv-${marker}`), marker]]);
     }
+  });
+
+  await t.test("T-MO-08/09: a fonte da prestação mantém filtro de pátio e vínculo de unidade na composição", async () => {
+    const source = new PrismaMonthlyAuthoritySource(db);
+    const aContext = { credentialId: "credencial-sintética", ip: "hash", credKey: "hash", unitIds: [a.unit.id] };
+    const access = { kind: "portal", tenantId: a.tenantId, context: aContext } as const;
+    const portal = await source.read(access, { ...nov, authorityUnitId: a.root.id }, { offset: 0, limit: 1 });
+    assert.equal(portal.total, cases.length + 3);
+    assert.equal(portal.rows.length, 1);
+    assert.deepEqual(portal.rows.map((row) => [row.ownerName, row.ownerDocument, row.driverName, row.driverDocument]), [[null, null, null, null]]);
+    const empty = await source.read(access, { ...nov, authorityUnitId: b.unit.id }, undefined);
+    assert.equal(empty.total, 0);
+    const consoleAccess = { kind: "console", actor: { ...a.restricted, permissions: [], explicitPermissions: true } } as const;
+    const byYard = await source.read(consoleAccess, { ...nov, yardId: a.yardA.id, origin: "P6" }, undefined);
+    assert.equal(byYard.totals.collected, 1);
+    assert.equal(byYard.rows[0]?.yard, "A");
+    const otherYard = await source.read(consoleAccess, { ...nov, yardId: a.yardB.id, origin: "P6" }, undefined);
+    assert.equal(otherYard.total, 0);
   });
 
   await t.test("T-MO-09: vínculo de unidade do portal e organizações distintas", async () => {
