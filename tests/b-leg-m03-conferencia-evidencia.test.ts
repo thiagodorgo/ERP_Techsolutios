@@ -130,5 +130,5 @@ test("evidencia: descricao nao identifica tipo de cobranca", () => {
   const base = fixture();
   const entries = [{ vei_id_veic: "1", vei_empresa: "1", vei_apagado: "N", vei_selecionado: "S", vei_tipo_cobranca: "Por Valor", vei_travado: "N", vei_valunit: "164.00", vei_descricao: "Reboque" }];
   const input = { ...base, sources: base.sources.map((s) => s.source === "veiculos_itens" ? { ...s, rows: entries, completeness: { ...s.completeness!, declaredRows: 1 } } : s) };
-  assert.equal(buildConferenceEvidence(input)[0]?.items[0]?.kind, null);
+  assert.equal(buildConferenceEvidence(input)[0]?.items[0]?.kind, "ADDITIONAL");
 });

@@ -85,9 +85,9 @@ test("sugestao: evidencia conserva reboque e quilometros exatos sem inventar tip
   const evidence = projectReviewEvidence(packageSha256, built);
   assert.ok(evidence);
   assert.deepEqual(evidence.items.map(({ kind, kindReason, quantity, unitAmount, amount }) => ({ kind, kindReason, quantity, unitAmount, amount })), [
-    { kind: null, kindReason: "source_unspecified", quantity: "1", unitAmount: "164.00", amount: "164.00" },
-    { kind: null, kindReason: "source_unspecified", quantity: "20", unitAmount: "2.75", amount: "55.00" },
-    { kind: null, kindReason: "source_unspecified", quantity: "1", unitAmount: null, amount: null },
+    { kind: "ADDITIONAL", kindReason: null, quantity: "1", unitAmount: "164.00", amount: "164.00" },
+    { kind: "REMOVAL", kindReason: null, quantity: "20", unitAmount: "2.75", amount: "55.00" },
+    { kind: "ADDITIONAL", kindReason: null, quantity: "1", unitAmount: null, amount: null },
   ]);
-  assert.equal(suggestConference(evidence, true), "person");
+  assert.equal(suggestConference(evidence, true), "nothing_received");
 });

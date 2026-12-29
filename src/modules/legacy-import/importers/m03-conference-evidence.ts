@@ -1,4 +1,10 @@
 /** Resumo de evidências do legado. Ausência de prova de carga nunca significa ausência de recebimento. */
+import {
+  classifyLegacyVehicleItem,
+  type LegacyVehicleItemCatalogEntry,
+  type LegacyVehicleItemHoldReason,
+  type LegacyVehicleItemRow,
+} from "./m04-vehicle-items.js";
 export type ConferenceSourceName = "veiculos_itens" | "contas" | "conta_corrente" | "documentos_fiscais";
 type Row = Readonly<Record<string, unknown>>;
 export type SourceCompleteness = {
@@ -22,12 +28,21 @@ export type ConferenceEvidenceSources = {
   readonly sources: readonly ConferenceSource[];
   readonly priceSources?: readonly ConferencePriceSource[];
 };
+export type ConferenceEvidenceItem = {
+  readonly kind: "REMOVAL" | "ADDITIONAL" | "DAILY" | null;
+  readonly kindReason: LegacyVehicleItemHoldReason | "source_unspecified" | null;
+  readonly description: string;
+  readonly quantity: string | null;
+  readonly unitAmount: string | null;
+  readonly amount: string | null;
+};
+
 export type ConferenceEvidence = {
   readonly sourceKey: string;
   readonly signals: readonly ("paid_date" | "title_settled" | "gateway_paid" | "invoice")[];
   readonly frozenUnpaid: boolean;
   readonly openCharge: boolean;
-  readonly items: readonly { readonly kind: null; readonly kindReason: "source_unspecified"; readonly description: string; readonly quantity: string | null; readonly unitAmount: string | null; readonly amount: string | null }[];
+  readonly items: readonly ConferenceEvidenceItem[];
 };
 const SOURCE_NAMES: readonly ConferenceSourceName[] = ["veiculos_itens", "contas", "conta_corrente", "documentos_fiscais"];
 const sha = /^[a-f0-9]{64}$/i;
@@ -96,33 +111,83 @@ function cents(value: unknown): bigint | null {
   return match ? BigInt(match[1]!) * 100n + BigInt((match[2] ?? "").padEnd(2, "0")) : null;
 }
 function decimal(value: bigint): string { return `${value / 100n}.${(value % 100n).toString().padStart(2, "0")}`; }
-function valueBasedItem(row: Row, index: PriceIndex | null): ConferenceEvidence["items"][number] {
+/** Converte a linha da projeção (fonte `veiculos_itens`) para a forma esperada pelo classificador. */
+function toLegacyVehicleItemRow(row: Row): LegacyVehicleItemRow {
+  return {
+    vei_tipo_cobranca: text(row.vei_tipo_cobranca),
+    vei_descricao: text(row.vei_descricao),
+    vei_item: text(row.vei_item),
+    vei_id_planilha_setor: text(row.vei_id_planilha_setor),
+    vei_id_veic: text(row.vei_id_veic),
+    vei_inicio: text(row.vei_inicio),
+    vei_final: text(row.vei_final),
+    vei_valtotal: text(row.vei_valtotal),
+    vei_quant_cobrada: text(row.vei_quant_cobrada),
+  };
+}
+
+/** Catálogo da organização (`itens_planilha` do índice de preços) para comprovar o item. */
+function orgCatalog(index: PriceIndex | null, company: string): readonly LegacyVehicleItemCatalogEntry[] {
+  if (!index) return [];
+  const seen = new Set<string>();
+  const out: LegacyVehicleItemCatalogEntry[] = [];
+  for (const rows of index.catalog.values()) {
+    for (const row of rows) {
+      if (text(row.it_empresa) !== company) continue;
+      const id = text(row.it_id);
+      if (id === null || seen.has(id)) continue;
+      seen.add(id);
+      out.push({ it_id: id, it_apagado: text(row.it_apagado) });
+    }
+  }
+  return out;
+}
+
+function valueBasedItem(row: Row, index: PriceIndex | null, catalog: readonly LegacyVehicleItemCatalogEntry[]): ConferenceEvidenceItem {
   const description = text(row.vei_descricao) ?? "Item do legado";
   const raw = text(row.vei_valunit);
-  const unknown = { kind: null, kindReason: "source_unspecified" as const, description, quantity: text(row.vei_quant), unitAmount: null, amount: null };
-  if (row.vei_travado !== "N") return unknown;
-  if (row.vei_tipo_cobranca === "Por Valor") {
-    const price = cents(raw);
-    if (price === null) return { ...unknown, quantity: "1" };
-    const amount = decimal(price);
-    return { ...unknown, quantity: "1", unitAmount: amount, amount };
+  const held = (kindReason: ConferenceEvidenceItem["kindReason"]): ConferenceEvidenceItem =>
+    ({ kind: null, kindReason, description, quantity: text(row.vei_quant), unitAmount: null, amount: null });
+
+  // Congelados (vei_travado != "N") são cobrança já emitida: não classificam nem projetam (G3 — desligado).
+  if (row.vei_travado !== "N") return held("source_unspecified");
+
+  const classification = classifyLegacyVehicleItem(toLegacyVehicleItemRow(row), catalog);
+  if (classification.kind === null) return held(classification.kindReason);
+  if (classification.kind === "ADJUSTMENT") {
+    // Ajuste é lançamento somado com sinal; escrever sobre cobrança já emitida fica DESLIGADO (diário §AJUSTE).
+    return held("source_unspecified");
   }
-  if (!index || !["Unitária", "Por KM Rodado", "Por Hora"].includes(String(row.vei_tipo_cobranca))) return unknown;
+
+  const kind = classification.kind; // "DAILY" | "REMOVAL" | "ADDITIONAL"
+  if (kind === "DAILY") {
+    // A diária com período classifica; a conta exata (dias × tarifa) é prova F11a fora desta etapa.
+    return { kind, kindReason: null, description, quantity: text(row.vei_quant), unitAmount: null, amount: null };
+  }
+  if (kind === "ADDITIONAL") {
+    const price = cents(raw);
+    if (price === null) return { kind, kindReason: null, description, quantity: "1", unitAmount: null, amount: null };
+    const amount = decimal(price);
+    return { kind, kindReason: null, description, quantity: "1", unitAmount: amount, amount };
+  }
+  // REMOVAL (Unitária/KM/Hora): a tarifa do setor e a franquia do catálogo comprovam o valor; preço aproximado nunca é aceito.
+  const unpriced = (quantity: string | null): ConferenceEvidenceItem => ({ kind, kindReason: null, description, quantity, unitAmount: null, amount: null });
+  if (!index) return unpriced(text(row.vei_quant));
   const company = text(row.vei_empresa), sectorId = text(row.vei_id_planilha_setor), itemId = text(row.vei_item);
-  if (company === null || sectorId === null || itemId === null) return unknown;
+  if (company === null || sectorId === null || itemId === null) return unpriced(text(row.vei_quant));
   const sectors = index.sector.get(`${company}\0${sectorId}`) ?? [];
   const catalogs = index.catalog.get(`${company}\0${itemId}`) ?? [];
-  if (sectors.length !== 1 || catalogs.length !== 1 || sectors[0]!.its_apagado !== "N" || catalogs[0]!.it_apagado !== "N" || text(sectors[0]!.its_item) !== itemId) return unknown;
-  if (!hasColumns(catalogs[0]!, ["it_franquia", "it_cobranca_max"])) return unknown;
+  if (sectors.length !== 1 || catalogs.length !== 1 || sectors[0]!.its_apagado !== "N" || catalogs[0]!.it_apagado !== "N" || text(sectors[0]!.its_item) !== itemId) return unpriced(text(row.vei_quant));
+  if (!hasColumns(catalogs[0]!, ["it_franquia", "it_cobranca_max"])) return unpriced(text(row.vei_quant));
   const price = cents(sectors[0]!.its_valor);
   const free = text(catalogs[0]!.it_franquia) ?? "0";
   const cap = text(catalogs[0]!.it_cobranca_max) ?? "0";
   const quantity = row.vei_tipo_cobranca === "Unitária" ? "1" : text(row.vei_quant);
-  if (price === null || quantity === null || !/^\d{1,12}$/.test(quantity) || !/^\d{1,12}$/.test(free) || !/^0+$/.test(cap)) return unknown;
+  if (price === null || quantity === null || !/^\d{1,12}$/.test(quantity) || !/^\d{1,12}$/.test(free) || !/^0+$/.test(cap)) return unpriced(quantity);
   const rawQuantity = BigInt(quantity);
   const deductible = row.vei_tipo_cobranca === "Unitária" ? 0n : BigInt(free);
   const charged = rawQuantity > deductible ? rawQuantity - deductible : 0n;
-  return { ...unknown, quantity: String(charged), unitAmount: decimal(price), amount: decimal(price * charged) };
+  return { kind, kindReason: null, description, quantity: String(charged), unitAmount: decimal(price), amount: decimal(price * charged) };
 }
 
 export function buildConferenceEvidence(input: ConferenceEvidenceSources): ConferenceEvidence[] {
@@ -143,11 +208,15 @@ export function buildConferenceEvidence(input: ConferenceEvidenceSources): Confe
   const invoices = byVehicle("documentos_fiscais", "df_id_veic");
   const prices = priceIndex(input);
   const result: ConferenceEvidence[] = [];
+  const seenVehicles = new Set<string>();
   for (const vehicle of input.vehicles) {
     const sourceKey = text(vehicle.ve_id);
     if (!sourceKey || vehicle.ve_apagado !== "N" || datePresent(vehicle.ve_data_saida)) continue;
+    if (seenVehicles.has(sourceKey)) continue; // replay: a mesma origem projeta uma única evidência
+    seenVehicles.add(sourceKey);
     const company = text(vehicle.ve_empresa);
     if (!company) continue;
+    const catalog = orgCatalog(prices, company);
     const candidateItems = (items.get(sourceKey) ?? []).filter((row) => (text(row.vei_empresa) === null || text(row.vei_empresa) === company) && row.vei_apagado !== "S" && row.vei_selecionado !== "N");
     const ambiguousItems = candidateItems.some((row) => text(row.vei_empresa) === null || row.vei_apagado !== "N" || row.vei_selecionado !== "S" || (row.vei_travado !== "N" && row.vei_travado !== "S"));
     const ownItems = candidateItems.filter((row) => text(row.vei_empresa) === company && row.vei_apagado === "N" && row.vei_selecionado === "S");
@@ -165,7 +234,7 @@ export function buildConferenceEvidence(input: ConferenceEvidenceSources): Confe
     const openCharge = ambiguousItems || ambiguousTitles || ownTitles.some((row) => row.ct_quitado !== "S") || ownPayments.some((row) => row.cc_pago !== "S" && (row.cc_status_nome === "Pendente" || row.cc_status_nome === "Pagamento Pendente"));
     result.push({ sourceKey, signals, openCharge, frozenUnpaid: ownItems.some((row) => row.vei_travado === "S") && signals.length === 0,
       // Sem a tabela de preços e a franquia comprovadas, nunca inventar valor nem transformar ausência em zero.
-      items: ownItems.map((row) => valueBasedItem(row, prices)) });
+      items: ownItems.map((row) => valueBasedItem(row, prices, catalog)) });
   }
   return result;
 }
