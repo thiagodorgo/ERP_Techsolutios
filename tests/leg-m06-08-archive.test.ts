@@ -32,6 +32,30 @@ test("M06 preserva linha com data impossível e envia à espera", async () => {
 });
 
 
+test("T-04 · evento com de-para fora da organização fica na espera com o motivo específico", async () => {
+  const records: LegacyHistoricalRecordInput[] = [];
+  const issues: LegacyImportIssueDraft[] = [];
+  const projected: string[] = [];
+  const row = Object.fromEntries(LEGACY_ARCHIVE_PAYLOAD_SCHEMAS.leilao_nome.payloadFields.map(field => [field, null]));
+  const input = {
+    sourceSystem: "synthetic", importBatchId: "batch", inventory,
+    sourceOrganizationMap: { A: "filial-fora" },
+    rows: { leilao_nome: [{ ...row, le_id: "1", le_empresa: "A", le_nome: "Leilão", le_data: "2026-01-02", le_apagado: "N" }] },
+  };
+  const target = {
+    branchesOutsideTenant: new Set(["filial-fora"]),
+    archive: async (record: LegacyHistoricalRecordInput) => { records.push(record); return true; },
+    hold: async (issue: LegacyImportIssueDraft) => { issues.push(issue); },
+    hasMap: async () => false,
+    projectEvent: async ({ sourceKey }: { sourceKey: string }) => { projected.push(sourceKey); },
+  };
+  const result = await archiveLegacyM06(input, target);
+  assert.deepEqual(issues.map(issue => issue.issueCode), ["AUC_LEILAO_DE_OUTRA_ORGANIZACAO"]);
+  assert.deepEqual(records, []);
+  assert.deepEqual(projected, []);
+  assert.equal(result.reconciliation.tables.find(table => table.sourceTable === "m06:leilao_nome:espera")?.heldKeys.length, 1);
+});
+
 test("M06 repete sem criar outro histórico e não descarta lotes sem correspondência", async () => {
   const stored = new Map<string, LegacyHistoricalRecordInput>();
   const pending = new Map<string, LegacyImportIssueDraft>();

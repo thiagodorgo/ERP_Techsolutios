@@ -2218,11 +2218,15 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       await assertLegacyM05LeaseBeforeProjection(tx, tenantId, lease);
       const batch = await tx.legacyImportBatch.findFirst({ where: { tenant_id: tenantId, id: input.importBatchId }, select: { id: true } });
       if (!batch) throw new LegacyImportError("legacy_import_batch_not_found", "batch_not_found");
-      for (const branchId of Object.values(input.sourceOrganizationMap ?? {})) {
-        if (!await tx.branch.findFirst({ where: { tenant_id: tenantId, id: branchId }, select: { id: true } })) throw new Error("legacy_import_branch_outside_tenant");
+      const branchesOutsideTenant = new Set<string>();
+      for (const branchId of new Set(Object.values(input.sourceOrganizationMap ?? {}))) {
+        if (!await tx.branch.findFirst({ where: { tenant_id: tenantId, id: branchId }, select: { id: true } })) {
+          branchesOutsideTenant.add(branchId);
+        }
       }
       const actor = input.actorUserId ?? null;
       const target: M06ArchiveTarget = {
+        branchesOutsideTenant,
         projectEvent: async (draft) => {
           if (!actor) throw new Error("legacy_m06_actor_required");
           const hex = createHash("sha256").update(JSON.stringify([tenantId, input.sourceSystem, "leilao_nome", draft.sourceKey])).digest("hex");

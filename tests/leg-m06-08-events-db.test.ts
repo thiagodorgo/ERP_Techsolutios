@@ -76,6 +76,9 @@ test("T-04 · evento DRAFT importado usa a filial do pátio na rota real", async
     const rejected = await request(account, `/${event.id}`);
     assert.equal(rejected.status, 404, JSON.stringify(rejected.body));
     assert.equal(rejected.body.error.reason, "event_not_found");
+    const excludedCatalog = await request(account);
+    assert.equal(excludedCatalog.status, 200, JSON.stringify(excludedCatalog.body));
+    assert.deepEqual(excludedCatalog.body.items, []);
   }
 });
 
@@ -97,8 +100,17 @@ test("M06 grava evento DRAFT com mapa e replay preserva o id", async () => {
     const flags = await admin.$queryRawUnsafe<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname=$1", role.roleName);
     assert.deepEqual(flags, [{ rolsuper: false, rolbypassrls: false }]);
     const repo = new PrismaLegacyImportRepository(role.client);
-    await assert.rejects(repo.projectM06Archive(tenantId, { ...input, sourceOrganizationMap: { "1": otherBranchId } }), /legacy_import_branch_outside_tenant/);
+    const divergent = await repo.projectM06Archive(tenantId, {
+      ...input, sourceOrganizationMap: { "1": otherBranchId },
+      rows: { leilao_nome: [row("58", "2026-01-02")] },
+    });
+    assert.equal(divergent.held, 1);
+    assert.equal(divergent.archived, 0);
+    assert.equal(await admin.legacyImportIssue.count({
+      where: { tenant_id: tenantId, import_batch_id: batchId, issue_code: "AUC_LEILAO_DE_OUTRA_ORGANIZACAO" },
+    }), 1);
     assert.equal(await admin.auctionEvent.count({ where: { tenant_id: tenantId } }), 0);
+    assert.equal(await admin.legacyRecordMap.count({ where: { tenant_id: tenantId } }), 0);
     await repo.projectM06Archive(tenantId, input);
     const map = await admin.legacyRecordMap.findFirstOrThrow({ where: { tenant_id: tenantId, source_system: sourceSystem, source_table: "leilao_nome", source_key: "1", target_model: "AuctionEvent" } });
     const event = await admin.auctionEvent.findFirstOrThrow({ where: { tenant_id: tenantId, id: map.target_id } });

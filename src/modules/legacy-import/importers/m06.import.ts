@@ -20,6 +20,7 @@ export type M06ArchiveTarget = {
   archive(record: LegacyHistoricalRecordInput): Promise<boolean>;
   hold(issue: LegacyImportIssueDraft): Promise<void>;
   hasMap(sourceTable: string, sourceKey: string): Promise<boolean>;
+  readonly branchesOutsideTenant?: ReadonlySet<string>;
   hasRecord?(sourceTable: string, sourceKey: string): Promise<boolean>;
   projectEvent?(draft: { sourceKey: string; name: string; auctionOn: Date; branchId: string; status: "DRAFT" }): Promise<void>;
 };
@@ -94,6 +95,13 @@ export async function archiveLegacyM06(input: M06ArchiveInput, target: M06Archiv
       const companyColumn = table === "leilao_nome" ? "le_empresa" : table === "leilao_classificacao" ? "lc_empresa" : null;
       const company = companyColumn ? String(row[companyColumn] ?? "").trim() : "";
       const branchId = company ? input.sourceOrganizationMap?.[company] ?? null : null;
+      if (branchId && target.branchesOutsideTenant?.has(branchId)) {
+        issue("AUC_LEILAO_DE_OUTRA_ORGANIZACAO", "A filial indicada não pertence à organização da carga.");
+        for (const item of issues) await target.hold(item);
+        held += issues.length;
+        counts.espera += 1;
+        continue;
+      }
       if ((table === "leilao_nome" && !branchId) || (table === "leilao_classificacao" && company && !branchId)) {
         issue("AUC_EVENT_SEM_ORGANIZACAO", "Empresa de origem sem correspondência.");
       }
