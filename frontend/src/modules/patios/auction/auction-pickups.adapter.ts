@@ -20,10 +20,23 @@ type Json = Readonly<Record<string, unknown>>;
 const asRecord = (value: unknown): Json | null => (value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Json) : null);
 const asText = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value.trim() : null);
 
+
+function formatPickupMoney(value: string | null, currency: string): string {
+  const decimal = value?.match(/^(-?)(\d+)(?:\.(\d{1,2}))?$/);
+  if (currency !== "BRL" || !decimal) return formatMoney(value, currency);
+  const [, sign, whole, fraction = ""] = decimal;
+  const units = BigInt(whole);
+  const signedUnits = sign ? (units === 0n ? -0 : -units) : units;
+  const formatter = new Intl.NumberFormat("pt-BR", { style: "currency", currency });
+  return formatter.formatToParts(signedUnits)
+    .map((part) => part.type === "fraction" ? fraction.padEnd(2, "0") : part.value)
+    .join("");
+}
+
 // O valor só aparece quando o servidor diz, com todas as letras, que não está restrito. Restrito nunca vira zero.
 function adaptAmount(value: unknown, restricted: boolean, currency: string): AuctionPickupAmount {
   if (restricted) return { kind: "restricted" };
-  const text = formatMoney(asText(value), currency);
+  const text = formatPickupMoney(asText(value), currency);
   return text === "—" ? { kind: "missing" } : { kind: "value", text };
 }
 
