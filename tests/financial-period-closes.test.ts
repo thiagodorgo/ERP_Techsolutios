@@ -113,11 +113,11 @@ test("guard M2: período 'closing' bloqueia CREATE de título e lançamento → 
 test("[pós-análise M-1] balance.receivableOpen/payableOpen EXCLUEM títulos cancelados (mas material os mantém p/ o checksum)", () => {
   const ctx = { period: "2026-07", computedAt: "2026-07-31T00:00:00.000Z", closedBy: null, forced: false, forcedReason: null };
   const titles = [
-    { id: "t1", direction: "receivable", amount: 1000, paidAmount: 0, status: "open" },
-    { id: "t2", direction: "receivable", amount: 500, paidAmount: 0, status: "cancelled" }, // NÃO é aberto
-    { id: "t3", direction: "receivable", amount: 300, paidAmount: 100, status: "partially_paid" }, // aberto: 200
-    { id: "t4", direction: "payable", amount: 400, paidAmount: 0, status: "cancelled" }, // NÃO é aberto
-    { id: "t5", direction: "payable", amount: 700, paidAmount: 0, status: "scheduled" },
+    { id: "t1", direction: "receivable", amount: 1000, paidAmount: 0, abatementAmount: 0, status: "open" },
+    { id: "t2", direction: "receivable", amount: 500, paidAmount: 0, abatementAmount: 0, status: "cancelled" }, // NÃO é aberto
+    { id: "t3", direction: "receivable", amount: 300, paidAmount: 100, abatementAmount: 0, status: "partially_paid" }, // aberto: 200
+    { id: "t4", direction: "payable", amount: 400, paidAmount: 0, abatementAmount: 0, status: "cancelled" }, // NÃO é aberto
+    { id: "t5", direction: "payable", amount: 700, paidAmount: 0, abatementAmount: 0, status: "scheduled" },
   ] as never;
   const snap = computeSnapshotBody(titles, [] as never, ctx);
   // aberto = Σ(amount−paid) dos NÃO-cancelados: receivable 1000 + 200 = 1200; payable 700.
@@ -208,7 +208,7 @@ test("D1: pagamento cross-mês NÃO quebra a re-derivação material do período
   // re-derivação MATERIAL das linhas vivas de julho segue idêntica ao snapshot congelado (o pagamento cross-mês
   // não alterou amount/direction/count; o lançamento nasceu em agosto).
   const rederived = computeMaterialSnapshot(
-    liveJuly.map((t) => ({ id: t.id, direction: t.direction, amount: t.amount, paidAmount: t.paidAmount, status: t.status })),
+    liveJuly.map((t) => ({ id: t.id, direction: t.direction, amount: t.amount, paidAmount: t.paidAmount, abatementAmount: t.abatementAmount ?? 0, status: t.status })),
     [],
   );
   assert.deepEqual(rederived, frozenMaterial);
