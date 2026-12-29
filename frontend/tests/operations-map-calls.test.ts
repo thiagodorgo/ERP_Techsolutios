@@ -160,15 +160,16 @@ test("card verbatim: código + badge de prioridade + cliente + relógio ⏱ + en
 });
 
 // 6 — seleção: card selecionado ganha .sel + aria-current; clique alterna via onSelect.
-test("card selecionado marca .sel/aria-current; empty verbatim com 🎉 só com lista vazia", () => {
+test("card selecionado marca .sel/aria-current; empty sem emoji, só com lista vazia", () => {
   const html = renderList([makeCall({ id: "sel-1" })], { selectedId: "sel-1" });
   assert.match(html, /opmap-os p-media sel/);
   assert.match(html, /aria-current="true"/);
   const empty = renderList([]);
-  assert.match(empty, /Nenhum chamado aguardando alocação 🎉/);
+  assert.match(empty, /Nenhum chamado aguardando alocação</);
   assert.doesNotMatch(empty, /OS-\d/);
-  // Com itens na lista, o empty não aparece (🎉 não vaza).
-  assert.doesNotMatch(html, /🎉/);
+  assert.doesNotMatch(empty, /🎉/);
+  // Com itens na lista, o empty não aparece.
+  assert.doesNotMatch(html, /Nenhum chamado aguardando/);
 });
 
 // 7 — GUARD anti-fabricação (M-7 intacto): TODOS slaDueAt null → NUNCA countdown; tom neutro.

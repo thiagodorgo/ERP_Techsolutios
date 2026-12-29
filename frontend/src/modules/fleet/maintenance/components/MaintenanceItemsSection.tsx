@@ -1,7 +1,8 @@
 import { Plus, Printer, Trash2 } from "lucide-react";
-import type { CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
 
-import { PrintHoldBanner, type PrintReading } from "../../../../components/patterns";
+import { DenseTable, type DenseColumn } from "../../../../components/dense-list";
+import { DetailProp, PrintHoldBanner, type PrintReading } from "../../../../components/patterns";
 import { Alert, Button, Chip, Skeleton } from "../../../../components/ui";
 import { formatCost, formatQuantity, getMaintenanceItemTypeLabel, getMaintenanceItemTypeTone } from "../maintenance-orders.adapter";
 import type { MaintenanceOrderItem, MaintenanceOrderTotals } from "../maintenance-orders.types";
@@ -13,17 +14,17 @@ const sectionStyle: CSSProperties = { marginTop: "var(--space-16)" };
 const headRowStyle: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "var(--space-8)", marginBottom: "var(--space-8)" };
 const titleStyle: CSSProperties = { margin: 0, fontSize: "var(--text-sm)", fontWeight: 700, color: "var(--text-secondary)" };
 const toolbarStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-6)" };
-const tableWrapStyle: CSSProperties = { border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-6)", overflow: "hidden" };
-const tableStyle: CSSProperties = { width: "100%", borderCollapse: "collapse", fontSize: "var(--text-sm)" };
-const thStyle: CSSProperties = { textAlign: "left", padding: "var(--space-8) var(--space-10)", fontSize: "var(--text-xs)", textTransform: "uppercase", color: "var(--text-secondary)", borderBottom: "1px solid var(--border-subtle)" };
-const thRight: CSSProperties = { ...thStyle, textAlign: "right" };
-const tdStyle: CSSProperties = { padding: "var(--space-8) var(--space-10)", borderBottom: "1px solid var(--border-subtle)", verticalAlign: "top" };
-const tdRight: CSSProperties = { ...tdStyle, textAlign: "right", fontVariantNumeric: "tabular-nums" };
 const emptyStyle: CSSProperties = { padding: "var(--space-16)", textAlign: "center", color: "var(--text-secondary)", fontSize: "var(--text-sm)" };
-const iconBtnStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: "var(--space-4)" };
 const totalsRowStyle: CSSProperties = { display: "flex", flexWrap: "wrap", justifyContent: "flex-end", gap: "var(--space-16)", marginTop: "var(--space-12)" };
 const totalCellStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
 const totalGrandStyle: CSSProperties = { fontSize: "var(--text-md)", color: "var(--text-primary)", fontWeight: 700 };
+
+// Valor total DERIVADO do backend (unit × qty) — exibido como veio, nunca recalculado aqui.
+const COLUMNS: readonly DenseColumn<MaintenanceOrderItem>[] = [
+  { key: "description", header: "Descrição", render: (item) => item.description || "—" },
+  { key: "type", header: "Tipo", width: 104, render: (item) => <Chip tone={getMaintenanceItemTypeTone(item.itemType)}>{getMaintenanceItemTypeLabel(item.itemType)}</Chip> },
+  { key: "lineTotal", header: "Valor total", width: 112, align: "right", render: (item) => formatCost(item.lineTotal) },
+];
 
 export function MaintenanceItemsSection({
   items,
@@ -50,6 +51,8 @@ export function MaintenanceItemsSection({
   readonly onPrint: () => void;
   readonly printReading?: PrintReading;
 }) {
+  const [openId, setOpenId] = useState<string | null>(null);
+
   return (
     <section style={sectionStyle} aria-label="Itens da manutenção">
       <div style={headRowStyle}>
@@ -77,68 +80,50 @@ export function MaintenanceItemsSection({
       {loading && items.length === 0 ? <Skeleton lines={3} /> : null}
 
       {items.length > 0 || (!loading && !error && printReading.state === "read") ? (
-        <div style={tableWrapStyle}>
-          <table style={tableStyle}>
-            <thead>
-              <tr>
-                <th style={thStyle}>Descrição</th>
-                <th style={thStyle}>Tipo</th>
-                <th style={thRight}>Quantidade</th>
-                <th style={thRight}>Valor unitário</th>
-                <th style={thRight}>Valor total</th>
-                {canEdit ? <th style={thRight}>Ações</th> : null}
-              </tr>
-            </thead>
-            <tbody>
-              {items.length === 0 ? (
-                <tr>
-                  <td style={emptyStyle} colSpan={canEdit ? 6 : 5}>
-                    Nenhum item cadastrado nesta manutenção.
-                  </td>
-                </tr>
-              ) : (
-                items.map((item) => (
-                  <tr key={item.id}>
-                    <td style={tdStyle}>{item.description || "—"}</td>
-                    <td style={tdStyle}>
-                      <Chip tone={getMaintenanceItemTypeTone(item.itemType)}>{getMaintenanceItemTypeLabel(item.itemType)}</Chip>
-                    </td>
-                    <td style={tdRight}>{formatQuantity(item.quantity)}</td>
-                    <td style={tdRight}>{formatCost(item.unitValue)}</td>
-                    {/* Valor total DERIVADO do backend (unit × qty) — exibido como veio, nunca recalculado aqui. */}
-                    <td style={tdRight}>{formatCost(item.lineTotal)}</td>
-                    {canEdit ? (
-                      <td style={tdRight}>
-                        <span style={iconBtnStyle}>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="secondary"
-                            aria-label={`Editar item ${item.description}`}
-                            disabled={busyItemId === item.id}
-                            onClick={() => onEditItem(item)}
-                          >
-                            Editar
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            aria-label={`Excluir item ${item.description}`}
-                            disabled={busyItemId === item.id}
-                            onClick={() => onRemoveItem(item)}
-                          >
-                            <Trash2 size={14} aria-hidden />
-                          </Button>
-                        </span>
-                      </td>
-                    ) : null}
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+        items.length === 0 ? (
+          <p style={emptyStyle}>Nenhum item cadastrado nesta manutenção.</p>
+        ) : (
+          <DenseTable
+            columns={COLUMNS}
+            rows={items}
+            keyForRow={(item) => item.id}
+            sort={null}
+            detailColumnWidth={32}
+            onSort={() => undefined}
+            expandedKey={openId}
+            onRowClick={(item) => setOpenId(openId === item.id ? null : item.id)}
+            isRowExpandable={() => canEdit}
+            cellTitle={(item, column) => (column === "description" ? item.description : undefined)}
+            renderDetail={(item) => (
+              <div className="pat-ab-detail-content">
+                <DetailProp label="Quantidade">{formatQuantity(item.quantity)}</DetailProp>
+                <DetailProp label="Valor unitário">{formatCost(item.unitValue)}</DetailProp>
+                <div className="pat-ab-detail-actions">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    aria-label={`Editar item ${item.description}`}
+                    disabled={busyItemId === item.id}
+                    onClick={() => onEditItem(item)}
+                  >
+                    Editar
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    aria-label={`Excluir item ${item.description}`}
+                    disabled={busyItemId === item.id}
+                    onClick={() => onRemoveItem(item)}
+                  >
+                    <Trash2 size={14} aria-hidden /> Excluir
+                  </Button>
+                </div>
+              </div>
+            )}
+          />
+        )
       ) : null}
 
       {/* Totalizadores DERIVADOS do backend (D-Ω4C-MANUT-TOTALS-DERIVED). ESTOQUE cai no bucket Produtos. */}

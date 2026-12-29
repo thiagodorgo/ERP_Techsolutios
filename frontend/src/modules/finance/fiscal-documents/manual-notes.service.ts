@@ -40,6 +40,7 @@ export function adaptManualNote(raw: unknown): ManualNote {
     status: oneOf(item.status, MANUAL_NOTE_STATUSES),
     voidedAt: optional(item.voidedAt),
     createdAt: text(item.createdAt),
+    justification: optional(item.justification),
   };
 }
 
