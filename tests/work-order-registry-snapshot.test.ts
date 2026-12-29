@@ -52,7 +52,7 @@ test("[snapshot] customer_id congela nome/documento/telefone no momento da criac
     });
 
     // B-LEG-M04-07 (07e) — a lista por cliente vai pelo cadastro: acha a OS mesmo com o nome trocado, e só as dele.
-    const other = await requestJson(baseUrl, "/api/v1/work-orders", { method: "POST", headers: authHeaders(seed.tenantA, seed.managerA), body: { title: "OS sem cliente do cadastro" } });
+    const other = await requestJson(baseUrl, "/api/v1/work-orders", { method: "POST", headers: authHeaders(seed.tenantA, seed.managerA), body: { title: "OS sem cliente do cadastro", service_details: { is_vehicle: false } } });
     assert.equal(other.status, 201);
     const byCustomer = (value: string, tenant = seed.tenantA, user = seed.managerA) => requestJson(baseUrl, `/api/v1/work-orders?customer_id=${value}`, { headers: authHeaders(tenant, user) });
     const mine = await byCustomer(customerId);

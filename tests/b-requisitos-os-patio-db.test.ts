@@ -121,7 +121,7 @@ if (!databaseUrl) {
     (
       await m.h.admin.workOrder.create({
         data: {
-          tenant_id: m.org, code: `ANT-${randomUUID().slice(0, 8)}`, title: dados.titulo ?? "OS de antes",
+          tenant_id: m.org, code: `ANT-${randomUUID().slice(0, 8)}`, title: dados.titulo ?? "OS de antes", service_details: { is_vehicle: false },
           authority_unit_id: dados.unidade ?? null, yard_id: dados.patio ?? null,
         },
       })
@@ -133,7 +133,7 @@ if (!databaseUrl) {
   const RASCUNHO = { status: "draft", created_work_order_id: null };
 
   type Envio = { client_action_id: string; type: string; payload: Record<string, unknown> };
-  const envio = (id: string, payload: Record<string, unknown> = {}): Envio => ({ client_action_id: id, type: "work_order.create", payload: { title: "OS do app", ...payload } });
+  const envio = (id: string, payload: Record<string, unknown> = {}): Envio => ({ client_action_id: id, type: "work_order.create", payload: { title: "OS do app", service_details: { is_vehicle: false }, ...payload } });
   async function enviar(m: Mundo, quem: Pessoa, ...actions: Envio[]): Promise<any> {
     const r = await chamar(m, quem, "POST", "/mobile/sync/work-order-actions", { actions });
     assert.equal(r.status, 200, JSON.stringify(r.body).slice(0, 300));

@@ -282,7 +282,7 @@ test("duplicate: novo código, status open e mesmos vínculos/endereços da font
     destinationAddress: "Av. Central, 900",
     destinationCity: "São José dos Pinhais",
     destinationState: "PR",
-    service_details: { plate: "ABC1D23", color: "prata" },
+    service_details: { is_vehicle: true, plate: "ABC1D23", color: "prata" },
     scheduledFor: new Date("2026-07-20T10:00:00.000Z").toISOString(),
   });
 
@@ -299,7 +299,7 @@ test("duplicate: novo código, status open e mesmos vínculos/endereços da font
   assert.equal(copy.serviceLatitude, -25.43);
   assert.equal(copy.destinationAddress, "Av. Central, 900");
   assert.equal(copy.destinationCity, "São José dos Pinhais");
-  assert.deepEqual(copy.serviceDetails, { plate: "ABC1D23", color: "prata" });
+  assert.deepEqual(copy.serviceDetails, { is_vehicle: true, plate: "ABC1D23", color: "prata" });
   // Novo ciclo: agendamento e autoria são do momento da cópia, não da fonte.
   assert.equal(copy.scheduledFor, undefined);
   assert.equal(copy.createdBy, ctx.userId);
