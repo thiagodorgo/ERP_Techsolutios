@@ -121,6 +121,11 @@ test("T-01/T-02 F1 / T-20 · parcial não distribui, quitação concorrente e re
     ));
     assert.deepEqual(partial, { status: "REVIEW", reason: "UNVERIFIED_PAYMENT" });
     assert.deepEqual(await snapshot(), initial, "parcial não baixa a alocação nem grava recibo ou repasse");
+    const reportedPartial = await withTenantRls(db, tenantId, tx => recordConfirmedImpoundPayoutCredits(
+      tx, { ...notice, chargeStatus: "partially_paid" }, binding, payment, position, noLegacy,
+    ));
+    assert.deepEqual(reportedPartial, { status: "REVIEW", reason: "UNVERIFIED_PAYMENT" });
+    assert.deepEqual(await snapshot(), initial, "saldo acumulado positivo não substitui a confirmação de quitação");
     const insufficient = await withTenantRls(db, tenantId, tx => recordConfirmedImpoundPayoutCredits(
       tx, { ...notice, paidCents: 10_000 }, binding,
       { ...payment, accumulatedCents: 10_000 }, position, noLegacy,
