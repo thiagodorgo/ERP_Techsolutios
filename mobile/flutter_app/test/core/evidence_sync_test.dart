@@ -15,6 +15,7 @@ import 'package:erp_techsolutions_mobile/core/sync/sync_action_store.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_interrupted_reclaim.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_queue_reclaim_service.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_replay_service.dart';
 import 'package:erp_techsolutions_mobile/features/auth/auth_models.dart';
@@ -696,6 +697,47 @@ void _sessionReplayTests() {
         );
       }
     });
+
+    test(
+      'R-AV reinício reaproveita a foto aceita e preserva conflito remoto',
+      () async {
+        final first = actions.first;
+        await queue.update(first.copyWith(status: SyncStatus.syncing));
+        final conflict = actions.last.copyWith(
+          status: SyncStatus.conflict,
+          lastErrorCode: 'EVIDENCE_CONFLICT',
+        );
+        await queue.update(conflict);
+        final receipt = EvidenceSyncItemResult(
+          clientEvidenceId: first.clientActionId,
+          status: EvidenceSyncItemStatus.alreadyApplied,
+          evidenceId: 'server-photo-1',
+        );
+        final remote = _FakeEvidenceApi(_response(alreadyApplied: [receipt]));
+        final service = EvidenceSyncReplayService(
+          queue: queue,
+          api: remote,
+          entityUpdater: buildEvidenceSyncEntityUpdater(store),
+        );
+        await SyncQueueReclaimService(
+          queue: queue,
+          expenseChannelOff: () => false,
+        ).reclaimTenant(_tenant);
+        final result = await service.replayTenant(_tenant);
+        expect(remote.sendCount, 1);
+        expect(remote.captured!.single.clientActionId, first.clientActionId);
+        expect(remote.captured!.single.payload, first.payload);
+        expect(result.synced.single.retryCount, first.retryCount);
+        expect(
+          (await store.findEvidence(ids.first))!.serverId,
+          receipt.evidenceId,
+        );
+        expect(await blobs.load(blobRefs[ids.first]!), bytes);
+        expect((await queue.actionsForTenant(_tenant)).last, conflict);
+        await service.replayTenant(_tenant);
+        expect(remote.sendCount, 1);
+      },
+    );
 
     test('G1 recupera o recibo gravado e envia as duas fotos', () async {
       queue.afterAck = () {

@@ -2502,8 +2502,8 @@ class ChecklistSyncReplayService {
           'processed' => a.copyWith(
             status: SyncStatus.synced,
             processedAt: DateTime.now().toUtc(),
-            lastErrorCode: null,
-            lastSafeError: null,
+            clearLastErrorCode: true,
+            clearLastSafeError: true,
             payload: _stampReceipt(a, result),
           ),
           // NÃO-TERMINAL (junta PR-B): 409 ACKNOWLEDGEMENT_NOT_REQUIRED é uma
@@ -2538,6 +2538,8 @@ class ChecklistSyncReplayService {
           'ignored' => a.copyWith(
             status: SyncStatus.synced,
             processedAt: DateTime.now().toUtc(),
+            clearLastErrorCode: true,
+            clearLastSafeError: true,
             payload: _stampReceipt(a, result),
           ),
           _ => a.copyWith(
