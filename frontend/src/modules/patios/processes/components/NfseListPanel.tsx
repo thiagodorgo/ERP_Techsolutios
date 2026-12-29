@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { KpiStatCard, StaleDataBanner } from "../../../../components/patterns";
 import { Card } from "../../../../components/ui";
 import { isMockMode } from "../../../../config/env";
+import { MANUAL_NOTE_TYPE_LABEL } from "../../../finance/fiscal-documents/manual-notes.labels";
 import { ApiError, apiRequest } from "../../../../services/api/client";
 import { formatCount } from "../processes.adapter";
 import {
@@ -145,7 +146,7 @@ export function ManualNotesDetail({ context, processId }: { readonly context: Pr
           : load.data.length === 0 ? <p className="pat-ab-detail-note">Nenhuma nota lançada à mão.</p>
             : load.data.map((note) => (
               <p key={note.id} className="pat-ab-detail-note">
-                {note.documentType} nº {note.documentNumber} · {day(note.issueDate)} · {note.voided ? "Anulada" : "Ativa"} · lançada à mão
+                {(MANUAL_NOTE_TYPE_LABEL as Readonly<Record<string, string>>)[note.documentType] ?? "Nota"} nº {note.documentNumber} · {day(note.issueDate)} · {note.voided ? "Anulada" : "Ativa"} · lançada à mão
               </p>
             ))}
     </section>

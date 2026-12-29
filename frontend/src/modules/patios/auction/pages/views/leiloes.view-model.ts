@@ -36,15 +36,15 @@ export type ReleasedTabModel = {
   readonly stale: boolean;
   readonly lastUpdatedAt: string | null;
   readonly onPage: (page: number) => void;
-  /** Troca a origem das retiradas (deste sistema ou do antigo). */
-  readonly onSource: (source: AuctionPickupQuery["source"]) => void;
-  /** O perfil tem a chave de exportação; o servidor confere de novo. */
-  readonly canExport: boolean;
   readonly onRetry: () => void;
 };
 
 /** A aba "Retirados" (06c): os veículos que o arrematante já levou, com filtro, ordem e página NO SERVIDOR. */
 export type PickupsTabModel = {
+  /** Troca a origem das retiradas (deste sistema ou do antigo). */
+  readonly onSource: (source: AuctionPickupQuery["source"]) => void;
+  /** O perfil tem a chave de exportação; o servidor confere de novo. */
+  readonly canExport: boolean;
   /** O perfil tem as chaves da rota: sem elas a aba não aparece. */
   readonly canRead: boolean;
   readonly rows: readonly AuctionPickupRow[];
