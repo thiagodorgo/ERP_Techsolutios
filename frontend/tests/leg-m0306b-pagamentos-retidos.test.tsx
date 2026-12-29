@@ -1,3 +1,4 @@
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 // B-LEG-M03-06b (tela) — aba "Pagamentos pela internet" de Liberações e o gesto de aplicar o valor retido. Página REAL com os
 // provedores; só o fetch é dublê, no contrato de impound-payment.controller.ts e de charge.controller.ts. Dados fictícios.
 import assert from "node:assert/strict";
@@ -62,6 +63,8 @@ function serve(options: Partial<Server> = {}): Server {
     ...options,
   };
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const menuResponse = fixtureMenuResponse(input, init?.method);
+    if (menuResponse) return menuResponse;
     const path = String(input).replace(/^.*\/api\/v1/, "");
     server.calls.push(`${init?.method ?? "GET"} ${path}`);
     if (path.startsWith("/impound-payments/held")) return server.list();
@@ -82,7 +85,7 @@ async function open(options: { readonly permissions?: readonly string[]; readonl
   if (!options.keep) tab.clear();
   const permissions = options.permissions ?? ["impound:read", ...READ, ...APPLY];
   const role = options.role ?? "operator";
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, id: "user-1", roles: [role as never], permissions: [...permissions] as never } });
+  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: "org-1" }, user: { ...mockSession.user, id: "user-1", roles: [role as never], permissions: [...permissions] as never } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: "org-1", tenantName: "Org", tenantStatus: "active", role, permissions, enabledModules: [], scope: "tenant" }));
   const host = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(host as never);

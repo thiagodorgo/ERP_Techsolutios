@@ -1,3 +1,4 @@
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test, { after } from "node:test";
@@ -149,6 +150,8 @@ type Server = {
 function installFetch(server: Server = {}) {
   calls = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const menuResponse = fixtureMenuResponse(input, init?.method);
+    if (menuResponse) return menuResponse;
     const method = init?.method ?? "GET";
     const raw = String(input).replace(/^.*\/api\/v1/, "");
     calls.push({ method, url: raw });

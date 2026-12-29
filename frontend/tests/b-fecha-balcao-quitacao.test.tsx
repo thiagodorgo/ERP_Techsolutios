@@ -1,3 +1,4 @@
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
@@ -99,6 +100,8 @@ const sent = () => calls.filter((call) => call.method === "POST" && call.path.en
 const previewReads = () => calls.filter((call) => call.path.endsWith("/settlement-preview")).length;
 
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  const menuResponse = fixtureMenuResponse(input, init?.method);
+  if (menuResponse) return menuResponse;
   const method = init?.method ?? "GET";
   const path = new URL(String(input).replace(/^.*\/api\/v1/, ""), "http://x").pathname;
   calls.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : null });
@@ -128,7 +131,7 @@ async function mountPanel(options: { permissions?: readonly string[]; userId?: s
   if (!options.keepTab) tabStorage.clear();
   calls = [];
   doneCount = 0;
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, id: options.userId ?? "user-1", roles: ["manager" as never], permissions: [...permissions] as never } });
+  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: "org-1" }, user: { ...mockSession.user, id: options.userId ?? "user-1", roles: ["manager" as never], permissions: [...permissions] as never } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({
     tenantId: "org-1", tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "manager", permissions, enabledModules: ["patios"], scope: "tenant",
   }));

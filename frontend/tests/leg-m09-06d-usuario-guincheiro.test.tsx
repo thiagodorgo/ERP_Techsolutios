@@ -1,3 +1,4 @@
+import { fixtureMenuMetadata } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
@@ -60,7 +61,7 @@ async function mount(scenario: Scenario = {}) {
   const requests: string[] = [];
   const vehicleRequests: string[] = [];
   dom.storage.clear();
-  setStoredAuthSession({ ...session, user: { ...session.user, permissions, backendRoles: scenario.legacy ? ["legacy_operador"] : ["operator"] } });
+  setStoredAuthSession({ ...session, tenant: { ...session.tenant, id: ORG }, user: { ...session.user, permissions, backendRoles: scenario.legacy ? ["legacy_operador"] : ["operator"] } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: ORG, tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Gestor Operacional", permissions, enabledModules: ["users"], scope: "tenant" }));
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input).replace(/^.*\/api\/v1/, "");
@@ -86,7 +87,7 @@ async function mount(scenario: Scenario = {}) {
     if (url === "/me") return json(200, { data: { accessScope: { organizationWide: scenario.wholeCompany ?? true } } });
     if (url === "/navigation/menu") {
       const yards = { id: "patios.yards", path: "/patios/patios", label: "Pátios", group: "tenant", status: "implemented", requiredModules: ["patios"], requiredPermissions: ["yard:read"] };
-      return json(200, { data: scenario.patios !== false && permissions.includes("yard:read") ? [yards] : [] });
+      return json(200, { metadata: fixtureMenuMetadata(), data: scenario.patios !== false && permissions.includes("yard:read") ? [yards] : [] });
     }
     if (/^\/users(\?|$)/.test(url)) return list(USERS);
     if (url.startsWith("/suppliers")) return list([{ id: "sup-1", name: "Prestador Um", isActive: true }, { id: "sup-2", name: "Prestador Dois", isActive: true }]);

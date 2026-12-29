@@ -1,3 +1,4 @@
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -49,6 +50,8 @@ type Options = { permissions: readonly string[]; path?: string; detail?: Record<
 async function mount(Page: () => React.ReactElement, { permissions, path = "/", detail = {}, scopesStatus = 200, patch }: Options) {
   const calls: { method: string; url: URL; body?: Record<string, unknown> }[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const menuResponse = fixtureMenuResponse(input, init?.method);
+    if (menuResponse) return menuResponse;
     const url = new URL(`http://x${String(input).replace(/^.*\/api\/v1/, "")}`);
     const method = init?.method ?? "GET";
     calls.push({ method, url, ...(init?.body ? { body: JSON.parse(String(init.body)) as Record<string, unknown> } : {}) });

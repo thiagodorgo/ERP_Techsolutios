@@ -1,3 +1,4 @@
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
@@ -71,7 +72,7 @@ async function mount(node: React.ReactElement) {
 
 function seed(permissions: readonly string[]) {
   dom.storage.clear();
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["operator" as never], permissions: [...permissions] as never } });
+  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: "org-pix" }, user: { ...mockSession.user, roles: ["operator" as never], permissions: [...permissions] as never } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({
     tenantId: "org-pix", tenantName: "Organização de Teste", tenantStatus: "active", branchId: "patio-1",
     branchName: "Pátio de Teste", role: "operator", permissions, enabledModules: ["dashboard", "patios"], scope: "tenant",
@@ -89,6 +90,8 @@ let requeryReply: () => Response = () => json(200, { data: { status: "pending_re
 function server(status: string) {
   requests.length = 0;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const menuResponse = fixtureMenuResponse(input, init?.method);
+    if (menuResponse) return menuResponse;
     const path = new URL(String(input).replace(/^.*\/api\/v1/, ""), "http://x").pathname;
     requests.push({ method: init?.method ?? "GET", path, body: init?.body });
     if (path.endsWith("/online-payment/requery")) return requeryReply();

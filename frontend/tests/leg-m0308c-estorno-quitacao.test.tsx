@@ -1,3 +1,4 @@
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 // B-LEG-M03-08c — T-10: estornar a quitação pela janela do recibo. Painel REAL com os provedores; só o fetch é dublê, no
 // contrato de charge.controller.ts (`POST …/settlement-receipt/:id/reverse`). Dados fictícios.
 import assert from "node:assert/strict";
@@ -63,6 +64,8 @@ function serve(options: Partial<Server> = {}): Server {
     ...options,
   };
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const menuResponse = fixtureMenuResponse(input, init?.method);
+    if (menuResponse) return menuResponse;
     const path = String(input).replace(/^.*\/api\/v1/, "").split("?")[0];
     server.calls.push(`${init?.method ?? "GET"} ${path}`);
     if (path.endsWith("/reverse")) {
@@ -91,7 +94,7 @@ const KEYS = ["impound:read", "screen:financial_receipt_detail", ...REVERSE_KEYS
 async function open(options: { readonly permissions?: readonly string[]; readonly status?: string; readonly role?: string; readonly yardId?: string | null; readonly statusOnReread?: string } = {}) {
   const permissions = options.permissions ?? KEYS;
   const role = options.role ?? "operator";
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, id: "user-1", roles: [role as never], permissions: [...permissions] as never } });
+  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: "org-1" }, user: { ...mockSession.user, id: "user-1", roles: [role as never], permissions: [...permissions] as never } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: "org-1", tenantName: "Org", tenantStatus: "active", role, permissions, enabledModules: [], scope: "tenant" }));
   const host = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(host as never);

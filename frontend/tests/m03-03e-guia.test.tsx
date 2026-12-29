@@ -1,3 +1,4 @@
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
@@ -298,6 +299,8 @@ function installFetch() {
   pending = [];
   calls = [];
   globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const menuResponse = fixtureMenuResponse(input);
+    if (menuResponse) return menuResponse;
     const url = String(input);
     calls.push(url);
     return new Promise<Response>((resolve) => pending.push({ resolve, url }));
@@ -334,7 +337,7 @@ function GuiaHarness() {
 }
 
 async function mountGuia(permissions: readonly string[]) {
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["Administrador"], permissions: [...permissions] } });
+  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: "org-alfa" }, user: { ...mockSession.user, roles: ["Administrador"], permissions: [...permissions] } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ ...TENANT_CONTEXT, permissions: [...permissions] }));
   installFetch();
   dom.intervals.length = 0;

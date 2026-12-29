@@ -18,7 +18,7 @@ const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage"
 const { mockSession } = await import("../src/mocks/auth/context");
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-const perms = ["legacy_import:read", "legacy_import:read_holds", "legacy_import:hold_resolve", "audit.read"];
+const perms = ["legacy_import:read", "legacy_import:read_holds", "legacy_import:hold_resolve", "payouts:reconcile", "audit.read"];
 const ID = "0a000000-0000-4000-8000-000000000001";
 const YARD = "0b000000-0000-4000-8000-000000000001";
 const sheet = {
@@ -30,7 +30,7 @@ const sheet = {
 
 async function mount(options: { role?: string; approveStatus?: number; approveReason?: string } = {}) {
   dom.storage.clear();
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, permissions: perms, backendRoles: [options.role ?? "tenant_admin"] } });
+  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: "org-teste" }, user: { ...mockSession.user, permissions: perms, backendRoles: [options.role ?? "tenant_admin"] } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({
     tenantId: "org-teste", tenantName: "Organização", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz",
     role: "Administrador", permissions: perms, enabledModules: ["patios"], scope: "tenant",
