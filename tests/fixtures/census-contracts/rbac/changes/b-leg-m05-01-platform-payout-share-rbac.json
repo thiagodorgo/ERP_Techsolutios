@@ -4,7 +4,6 @@
   "reason": "Registra a permissão própria de plataforma da porta comercial. A exigência adicional de papel platform_admin é aplicada na rota.",
   "decisionRef": "decisoes-dono.md:491 / B-LEG-M05-01 EF2-06",
   "operations": [
-    { "kind": "catalog-only", "key": "platform:payout-share:manage", "after": "platform:billing:manage" },
     { "kind": "grant", "role": "super_admin", "permission": "platform:payout-share:manage", "after": "platform:billing:manage" },
     { "kind": "grant", "role": "platform_admin", "permission": "platform:payout-share:manage", "after": "platform:billing:manage" }
   ]
