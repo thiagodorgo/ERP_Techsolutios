@@ -9,6 +9,18 @@ const columns = [
 ] as const;
 type StatementRow = Record<(typeof columns)[number], string>;
 const timestamp = z.string().datetime({ offset: true });
+// ISO 4217 Maintenance Agency (SIX), List One, published 2026-09-17.
+// https://www.six-group.com/dam/download/financial-information/data-center/iso-currrency/lists/list-one.xml
+const isoCurrencies = new Set([
+  "AED AFN ALL AMD AOA ARS AUD AWG AZN BAM BBD BDT BHD BIF BMD BND BOB BOV BRL BSD BTN BWP BYN BZD",
+  "CAD CDF CHE CHF CHW CLF CLP CNY COP COU CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR",
+  "FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HTG HUF IDR ILS INR IQD IRR ISK",
+  "JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD",
+  "MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MXV MYR MZN NAD NGN NIO NOK NPR NZD",
+  "OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SOS SRD SSP STN SVC SYP SZL",
+  "THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX USD USN UYI UYU UYW UZS VED VES VND VUV WST",
+  "XAD XAF XAG XAU XBA XBB XBC XBD XCD XCG XDR XOF XPD XPF XPT XSU XTS XUA XXX YER ZAR ZMW ZWG",
+].join(" ").split(" "));
 
 type Credit = { readonly recipientRef: string; readonly creditRef: string; readonly cents: bigint };
 type RecipientTotal = { readonly recipientRef: string; readonly currency: string; readonly cents: bigint };
@@ -67,7 +79,7 @@ function paymentFact(group: readonly StatementRow[]): M03StatementFact {
   const grossCents = positiveInteger(first.gross_cents);
   const oldChargeRef = reference(first.old_charge_ref);
   const { currency, settled_at: settledAt } = first;
-  if (currency.length !== 3 || !/^[A-Z]{3}$/.test(currency) ||
+  if (!isoCurrencies.has(currency) ||
       settledAt !== settledAt.trim() || !timestamp.safeParse(settledAt).success) invalidRow();
 
   const credits = new Map<string, Credit>();

@@ -62,6 +62,15 @@ test("F11c D-2 rejeita grupo incoerente e indica excesso para espera", () => {
   }
 });
 
+test("F11c moeda ISO rejeita ZZQ e aceita o código ISO de fundos CLF", () => {
+  const row = [...payment];
+  row[3] = "ZZQ";
+  assert.throws(() => parse([row]), { reason: "statement_row_invalid", statusCode: 422 });
+  row[3] = "CLF";
+  const [event] = parse([row]);
+  assert.equal(event?.kind === "payment" && event.currency, "CLF");
+});
+
 test("F11c D-4 preserva fatos de correção e posição com centavos e versão exatos", () => {
   const reversal = ["", "", "", "", "", "", "", "-2000", "", "credit_reversal", "fix-1", "credit-1", "", ""];
   const position = ["old-1", "", "", "", "", "", "", "", "", "position", "", "", "reopened", "9007199254740993"];
