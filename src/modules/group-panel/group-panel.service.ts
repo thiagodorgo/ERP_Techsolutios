@@ -14,6 +14,7 @@
 import { TenantRowsLeakError } from "../../database/rls.js";
 import type { FinancialSummary } from "../financial-summary/financial-summary.types.js";
 import { MembershipOverlapError, todayBusinessDate } from "../subscription-billing/economic-groups/membership.rules.js";
+import { maskName } from "../parties/party.dto.js";
 import { canReadOperations, canReadStaff, decideFinanceAccess, GroupPanelAccessError, resolveActiveGroup, resolveGroupScope, type GroupScopeResult } from "./group-scope.js";
 import { deriveCompetencia } from "../../config/business-time.js";
 import { cashFlowVariations, consolidate, currenciesOf } from "./group-panel.money.js";
@@ -140,7 +141,7 @@ export class GroupPanelService {
   private async accessOf(
     actor: GroupPanelActor,
     organization: ScopedOrganization,
-  ): Promise<{ readonly finance: BlockStatus; readonly operations: boolean; readonly staff: boolean }> {
+  ): Promise<{ readonly finance: BlockStatus; readonly operations: boolean; readonly staff: boolean; readonly personal: boolean }> {
     try {
       // âncora (MUT-12)
       const authorization = await this.readers.authorization({ tenantId: organization.tenantId, userId: organization.userId });
@@ -149,12 +150,13 @@ export class GroupPanelService {
       const financeModuleOn = modules.includes(FINANCE_MODULE_KEY);
       return {
         finance: decideFinanceAccess(authorization, financeModuleOn),
+        personal: authorization.permissions.includes("parties:read_personal"),
         operations: canReadOperations(authorization),
         staff: canReadStaff(authorization),
       };
     } catch (error) {
       rethrowIntegrityError(error);
-      return { finance: "erro", operations: false, staff: false };
+      return { finance: "erro", operations: false, staff: false, personal: false };
     }
   }
 
@@ -165,7 +167,11 @@ export class GroupPanelService {
     if (access.finance === "ok") {
       try {
       // âncora (MUT-5)
-        summary = await this.readers.financeSummary({ tenantId: organization.tenantId, now });
+        const result = await this.readers.financeSummary({ tenantId: organization.tenantId, now });
+        summary = access.personal ? result : {
+          ...result,
+          recentTitles: result.recentTitles.map((title) => ({ ...title, partyName: maskName(title.partyName) ?? "" })),
+        };
       } catch (error) {
         rethrowIntegrityError(error);
         status = "erro";
