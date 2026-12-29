@@ -60,6 +60,62 @@ test("T-18/A-17 (R-9): com o portão → 200 com as diárias simuladas da tarifa
   });
 });
 
+test("T-M03-10-04 · guia combina diárias, franquia em km, teto e tarifa histórica", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-29T03:10:00.000Z") });
+  await withChargeApi(async (api) => {
+    const tenant = api.tenantA;
+    const entry = new Date("2026-12-29T02:30:00.000Z"); // 28/12, 23:30 no pátio.
+    const sameDay = new Date("2026-12-29T03:00:00.000Z");
+    const midnight = await api.openProcess(tenant, { t0: entry, dailyTariff: 30, dateRule: "midnight" });
+    const overnight = await api.openProcess(tenant, { t0: entry, dailyTariff: 30, dateRule: "overnight" });
+    const minimum = await api.openProcess(tenant, { t0: sameDay, dailyTariff: 30, dateRule: "standard" });
+    const km = await api.addItem(tenant, { mode: "DISTANCE", unitPrice: 2.5, freeAllowance: 10, quantityCap: 12 });
+
+    const first = await api.post(tenant, midnight, { kind: "ADDITIONAL", serviceCatalogId: km, informedQuantity: "15.00" });
+    assert.equal(first.status, 201, JSON.stringify(first.body));
+    assert.equal(first.body.data.capReached, false);
+    await api.reajust(tenant, km, 5);
+    const second = await api.post(tenant, midnight, { kind: "ADDITIONAL", serviceCatalogId: km, informedQuantity: "25.00" });
+    assert.equal(second.status, 201, JSON.stringify(second.body));
+    assert.equal(second.body.data.capReached, true);
+
+    const query = "?asOf=2026-12-29";
+    const guide = await api.statement(tenant, midnight, query);
+    assert.equal(guide.status, 200, JSON.stringify(guide.body));
+    assert.equal(guide.body.processId, midnight);
+    assert.equal(guide.body.asOfSource, "requested");
+    const lineTerms = ({ serviceCatalogId, billingMode, informedQuantity, franchiseApplied, capApplied, capReached, quantity, unitAmount, totalAmount }: Record<string, unknown>) =>
+      ({ serviceCatalogId, billingMode, informedQuantity, franchiseApplied, capApplied, capReached, quantity, unitAmount, totalAmount });
+    const linesById = new Map(guide.body.lines.map((line: { id: string }) => [line.id, lineTerms(line)]));
+    assert.equal(linesById.size, 2);
+    assert.deepEqual(linesById.get(first.body.data.id), {
+      serviceCatalogId: km, billingMode: "DISTANCE", informedQuantity: "15.00", franchiseApplied: "10.00",
+      capApplied: "0.00", capReached: null, quantity: "5.00", unitAmount: "2.50", totalAmount: "12.50",
+    });
+    assert.deepEqual(linesById.get(second.body.data.id), {
+      serviceCatalogId: km, billingMode: "DISTANCE", informedQuantity: "25.00", franchiseApplied: "10.00",
+      capApplied: "8.00", capReached: null, quantity: "7.00", unitAmount: "5.00", totalAmount: "35.00",
+    });
+    assert.deepEqual(guide.body.projectedLines.map((line: Record<string, unknown>) => [line.kind, line.refDate, line.totalAmount]), [
+      ["DAILY", "2026-12-28", "30.00"],
+      ["DAILY", "2026-12-29", "30.00"],
+    ]);
+    assert.deepEqual(
+      [guide.body.total, guide.body.paidTotal, guide.body.balance, guide.body.projectedTotal, guide.body.projectedBalance],
+      ["47.50", "0.00", "47.50", "60.00", "107.50"],
+    );
+
+    for (const processId of [overnight, minimum]) {
+      const response = await api.statement(tenant, processId, query);
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      assert.equal(response.body.cap.nDue, 1);
+      assert.equal(response.body.projectedLines.length, 1);
+      assert.equal(response.body.projectedBalance, "30.00");
+    }
+    assert.equal((await api.list(tenant, midnight)).length, 2, "simular a guia não lança diárias");
+  });
+});
+
 test("T-18 (R-9): sem asOf, comportamento de hoje — sem charging:project dá 200 e as linhas simuladas vêm nulas", async () => {
   await withChargeApi(async (api) => {
     const processId = await api.openProcess(api.tenantA, { dailyTariff: 30 });
@@ -130,11 +186,17 @@ type ItemSpec = {
   readonly quantityCap?: number;
 };
 
+type OpenProcessOptions = {
+  readonly t0?: Date;
+  readonly dailyTariff?: number;
+  readonly dateRule?: "standard" | "midnight" | "overnight";
+};
+
 type ChargeApi = {
   readonly baseUrl: string;
   readonly tenantA: Tenant;
   readonly tenantB: Tenant;
-  openProcess(tenant: Tenant, options?: { t0?: Date; dailyTariff?: number }): Promise<string>;
+  openProcess(tenant: Tenant, options?: OpenProcessOptions): Promise<string>;
   dailyServiceOf(processId: string): string;
   addItem(tenant: Tenant, spec: ItemSpec): Promise<string>;
   addCatalogOnly(tenant: Tenant, spec: { freeAllowance?: number; quantityCap?: number }): Promise<string>;
@@ -258,7 +320,14 @@ async function withChargeApi(callback: (api: ChargeApi) => Promise<void>): Promi
         options.dailyTariff === undefined ? randomUUID() : await addItem(tenant, { mode: "DAILY", unitPrice: options.dailyTariff });
       dailyServices.set(process.id, dailyServiceCatalogId);
       const charges = chargeModule.getMemoryChargeRepositoryForTests();
-      charges.setProfileForTests(tenant.id, profileId, { scope: "PUBLIC_AGREEMENT", model: "ROLLING_24H", cap: "SIX_MONTHS", dailyServiceCatalogId });
+      charges.setProfileForTests(tenant.id, profileId, {
+        scope: "PUBLIC_AGREEMENT",
+        model: options.dateRule === undefined ? "ROLLING_24H" : "DATE_BASED",
+        cap: "SIX_MONTHS",
+        dailyServiceCatalogId,
+        dailyDateMidnightRule: options.dateRule === "midnight",
+        dailyDateOvernightRule: options.dateRule === "overnight",
+      });
       charges.setTimezoneForTests(tenant.id, process.id, "America/Sao_Paulo");
       return process.id;
     },
