@@ -140,6 +140,8 @@ import { createLegacyMediaUploadRouter } from "./modules/legacy-import/index.js"
 import type { LegacyMediaUploadServiceResolver } from "./modules/legacy-import/legacy-media-upload.controller.js";
 import { createLegacyReconciliationRouter } from "./modules/legacy-import/reconciliation.routes.js";
 import type { LegacyReconciliationServiceResolver } from "./modules/legacy-import/reconciliation.controller.js";
+import { createLegacyRollbackRouter } from "./modules/legacy-import/rollback.routes.js";
+import type { LegacyRollbackServiceResolver } from "./modules/legacy-import/rollback.controller.js";
 import { healthRouter } from "./routes/health.routes.js";
 
 // B-O6R-01 — opções de composição do app. `getIdentityLinkService` existe para a suíte sob ROLE
@@ -159,6 +161,7 @@ export type CreateAppOptions = {
   readonly resolveLegacyImportRunAuthorization?: PersistentAuthorizationResolver;
   readonly resolveLegacyMediaUploadService?: LegacyMediaUploadServiceResolver;
   readonly resolveLegacyReconciliationService?: LegacyReconciliationServiceResolver;
+  readonly resolveLegacyRollbackService?: LegacyRollbackServiceResolver;
   readonly getAuthorityMobileAuthService?: (() => Promise<AuthorityMobileAuthService>) | undefined;
 };
 
@@ -338,6 +341,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // B-GRV-MIGRACAO-MIDIA — envio da virada por link temporário multipart; só tenant_admin (decisoes-dono.md:1742).
   app.use("/api/v1", attachAuthenticatedActor(), createLegacyMediaUploadRouter(options.resolveLegacyMediaUploadService));
   app.use("/api/v1", attachAuthenticatedActor(), createLegacyReconciliationRouter(options.resolveLegacyReconciliationService));
+  app.use("/api/v1", attachAuthenticatedActor(), createLegacyRollbackRouter(options.resolveLegacyRollbackService));
   app.use("/api/v1", attachAuthenticatedActor(), createDashboardRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createCustomerRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createPartyRouter(withPersonalReadLog(createDefaultPartyService)));

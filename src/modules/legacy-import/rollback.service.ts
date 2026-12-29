@@ -137,3 +137,42 @@ export function foldRollbackState(
 
   return { phase, status, captured: capturedFacts.size, confirmed: confirmed.size };
 }
+
+export type RollbackExecuteScope = RollbackScope;
+
+/** Portas de efeito da volta. O chamador mantém uma única unidade transacional,
+ * com a trava exclusiva da virada, para a atomicidade (CA-2812-2). */
+export type RollbackExecutePorts = {
+  readEvents(scope: RollbackExecuteScope): Promise<readonly RollbackLedgerEvent[]>;
+  append(scope: RollbackExecuteScope, eventType: CutoverEventType, metadata: Record<string, unknown>): Promise<void>;
+  readCurrentMode(tenantId: string, lock: "exclusive"): Promise<string | undefined>;
+  markBatchRolledBack(tenantId: string, batchId: string): Promise<void>;
+  deactivateCutover(tenantId: string): Promise<void>;
+};
+
+const BEFORE_OPEN_TERMINAL = [
+  "PREOPEN_EXECUTED", "LEGACY_REOPEN_AUTHORIZED", "LEGACY_REOPEN_CONFIRMED", "FINALIZED",
+] as const;
+
+/**
+ * F1 · volta antes da abertura. Suspende a carga antes de qualquer desfazimento,
+ * exige o ledger aprovado (PREOPEN_READY), finaliza a fase anterior à abertura,
+ * marca o lote `rolled_back` e desativa o corte da organização — tudo na unidade
+ * do chamador. Ação irreversível: quem pode e o motivo vivem no ledger/trail.
+ */
+export async function executeBeforeOpenRollback(
+  ports: RollbackExecutePorts,
+  scope: RollbackExecuteScope,
+): Promise<{ readonly status: "executed"; readonly phase: "BEFORE_OPEN" }> {
+  const mode = await ports.readCurrentMode(scope.tenantId, "exclusive");
+  if (mode !== "FROZEN_FOR_LOAD") throw new Error("cutover_not_frozen");
+  const events = await ports.readEvents(scope);
+  const folded = foldRollbackState("BEFORE_OPEN", events);
+  if (folded.status !== "PREOPEN_READY") throw new Error("legacy_rollback_not_approved");
+  for (const eventType of BEFORE_OPEN_TERMINAL) {
+    await ports.append(scope, eventType, {});
+  }
+  await ports.markBatchRolledBack(scope.tenantId, scope.importBatchId);
+  await ports.deactivateCutover(scope.tenantId);
+  return { status: "executed", phase: "BEFORE_OPEN" };
+}

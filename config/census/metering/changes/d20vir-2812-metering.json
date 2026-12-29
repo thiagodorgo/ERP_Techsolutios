@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "d20vir-2812-metering",
+  "reason": "Caixa durável dos avisos externos da virada é controle técnico temporário, sem cobrança.",
+  "decisionRef": "emenda 29/12 §4 (caixa sem consumo até decisão do dono)",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "legacy_cutover_notices"
+    }
+  ]
+}
