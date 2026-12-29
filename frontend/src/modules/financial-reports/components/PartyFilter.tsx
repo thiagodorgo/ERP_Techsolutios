@@ -68,7 +68,7 @@ function PartyField({ value, valueName, onChange, label, all, text, onText, data
 }) {
   const listed = value && !data.items.some((item) => item.id === value) ? [{ id: value, name: valueName }, ...data.items] : data.items;
   return (
-    <div className="pat-filter-field">
+    <div className="pat-filter-field" style={{ minWidth: 0, maxWidth: 280 }}>
       <label htmlFor="con-pessoa">{label}</label>
       <select id="con-pessoa" value={value ?? ""} onChange={(event) => onChange(event.target.value || undefined, listed.find((item) => item.id === event.target.value)?.name)}>
         <option value="">{all}</option>

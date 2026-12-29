@@ -235,7 +235,7 @@ function FinancialFilterCard({ filters, options = NO_OPTIONS, permissions, party
         }}>Limpar filtros</button>
       </div>
       {documentTypesFailed ? (
-        <div role="alert" className="pat-banner pat-banner--error"><span>Não foi possível carregar os tipos de documento.</span> <button type="button" className="pat-link" onClick={retryDocumentTypes}>Tentar de novo</button></div>
+        <div role="alert" className="pat-banner pat-banner--error" style={{ marginTop: "var(--space-12)" }}><span>Não foi possível carregar os tipos de documento.</span> <button type="button" className="pat-link" onClick={retryDocumentTypes}>Tentar de novo</button></div>
       ) : null}
     </form>
   );
