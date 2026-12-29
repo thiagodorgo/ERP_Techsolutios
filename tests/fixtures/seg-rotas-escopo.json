@@ -67,6 +67,8 @@
   "GET /api/v1/branches/:branchId": {"escopo":"ORGANIZACAO","motivo":"REVISADO: dado institucional da organização (D-DONO-0512-LOGO-TODOS-VEEM, D-DONO-0612-POR-ENQUANTO-UMA-API)"},
   "GET /api/v1/branches/:branchId/logo": {"escopo":"ORGANIZACAO","motivo":"REVISADO: dado institucional da organização (D-DONO-0512-LOGO-TODOS-VEEM, D-DONO-0612-POR-ENQUANTO-UMA-API)"},
   "GET /api/v1/branches/logo-by-yard/:yardId": {"escopo":"ORGANIZACAO","motivo":"REVISADO: dado institucional da organização (D-DONO-0512-LOGO-TODOS-VEEM, D-DONO-0612-POR-ENQUANTO-UMA-API)"},
+  "GET /api/v1/checklist-runs/:runId/overview": {"escopo":"PATIO","prova":"src/modules/checklists/checklist-overview.service.ts#resolveEffectiveActorAccessScope"},
+  "GET /api/v1/checklist-runs/overview": {"escopo":"PATIO","prova":"src/modules/checklists/checklist-overview.service.ts#resolveEffectiveActorAccessScope"},
   "GET /api/v1/cheques": {"escopo":"PATIO","prova":"src/modules/core-saas/access-scope/user-access-scope.ts#resolveActorAccessScope"},
   "GET /api/v1/cheques/:chequeId": {"escopo":"PATIO","prova":"src/modules/core-saas/access-scope/user-access-scope.ts#resolveActorAccessScope"},
   "GET /api/v1/commissions/basis-events": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},

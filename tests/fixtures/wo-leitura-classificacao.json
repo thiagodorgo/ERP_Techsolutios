@@ -102,6 +102,14 @@
   "GET /api/v1/branches/logo-by-yard/:yardId": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/checklist-runs/:runId/overview": {
+    "classe": "OS·LEITURA-ESCOPO",
+    "marcador": "id:run"
+  },
+  "GET /api/v1/checklist-runs/overview": {
+    "classe": "LISTA·FILTRO-SERVIDOR",
+    "marcador": "id:run"
+  },
   "GET /api/v1/cheques": {
     "classe": "NAO-ALCANCADA"
   },

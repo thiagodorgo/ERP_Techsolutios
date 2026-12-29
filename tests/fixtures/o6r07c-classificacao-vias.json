@@ -435,6 +435,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/checklist-runs/:runId/overview": {
+  "classe": "LEITURA-OS",
+  "n": 1
+ },
+ "ROTA GET /api/v1/checklist-runs/overview": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/cheques": {
   "classe": "LEITURA",
   "n": 1
