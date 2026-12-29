@@ -3,7 +3,13 @@ import 'package:flutter/material.dart';
 import 'campo_kit.dart';
 
 /// Conexão do aparelho no diagnóstico.
-enum DiagnosticoConexao { estavel, instavel, semConexao }
+enum DiagnosticoConexao {
+  estavel,
+  instavel,
+  semConexao,
+  verificando,
+  desconhecida,
+}
 
 /// Um erro recente, já protegido (sem senha, caminho nem recibo inteiro).
 class DiagnosticoErro {
@@ -31,6 +37,10 @@ class DiagnosticoAppTela extends StatelessWidget {
     required this.acoesPendentes,
     required this.ultimoEnvio,
     required this.conexao,
+    this.contexto,
+    this.organizacaoId,
+    this.resumoFila,
+    this.porDominio,
     this.acoesComFalha = 0,
     this.erros = const [],
     this.situacao = CampoSituacao.normal,
@@ -42,6 +52,10 @@ class DiagnosticoAppTela extends StatelessWidget {
   });
 
   final String organizacao;
+  final Widget? contexto;
+  final String? organizacaoId;
+  final String? resumoFila;
+  final String? porDominio;
   final String versao;
   final int acoesPendentes;
   final int acoesComFalha;
@@ -65,13 +79,30 @@ class DiagnosticoAppTela extends StatelessWidget {
             CampoTom.erro,
           )
         : CampoSelo('$acoesPendentes ações pendentes', CampoTom.atencao);
-    final con =
-        situacao == CampoSituacao.offline ||
-            conexao == DiagnosticoConexao.semConexao
-        ? const CampoSelo('Sem conexão', CampoTom.erro)
-        : conexao == DiagnosticoConexao.instavel
-        ? const CampoSelo('Online · instável', CampoTom.atencao)
-        : const CampoSelo('Online · estável', CampoTom.sucesso);
+    final con = switch (situacao == CampoSituacao.offline
+        ? DiagnosticoConexao.semConexao
+        : conexao) {
+      DiagnosticoConexao.semConexao => const CampoSelo(
+        'Sem conexão',
+        CampoTom.erro,
+      ),
+      DiagnosticoConexao.instavel => const CampoSelo(
+        'Online · instável',
+        CampoTom.atencao,
+      ),
+      DiagnosticoConexao.estavel => const CampoSelo(
+        'Online · estável',
+        CampoTom.sucesso,
+      ),
+      DiagnosticoConexao.verificando => const CampoSelo(
+        'Verificando conexão',
+        CampoTom.informacao,
+      ),
+      DiagnosticoConexao.desconhecida => const CampoSelo(
+        'Conexão desconhecida',
+        CampoTom.neutro,
+      ),
+    };
 
     Widget kv(String rotulo, Widget valor) => Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
@@ -108,6 +139,7 @@ class DiagnosticoAppTela extends StatelessWidget {
           textoDesatualizado:
               'Não deu para falar com a central na última tentativa.',
         ),
+        if (contexto != null) contexto!,
         const CampoFaixa(
           tom: CampoTom.informacao,
           icone: Icons.shield_outlined,
@@ -122,6 +154,10 @@ class DiagnosticoAppTela extends StatelessWidget {
               kv('Fila de envio', CampoChip(fila.texto, tom: fila.tom)),
               kv('Último envio', negrito(ultimoEnvio)),
               kv('Conexão', CampoChip(con.texto, tom: con.tom)),
+              if (organizacaoId != null)
+                kv('Identificação', negrito(organizacaoId!)),
+              if (resumoFila != null) Text(resumoFila!, style: t.bodySmall),
+              if (porDominio != null) kv('Por domínio', negrito(porDominio!)),
             ],
           ),
         ),
@@ -143,6 +179,8 @@ class DiagnosticoAppTela extends StatelessWidget {
                           children: [
                             Row(
                               children: [
+                                const Icon(Icons.report_problem_outlined),
+                                const SizedBox(width: 8),
                                 CampoChip(e.selo, tom: e.tom),
                                 const SizedBox(width: 8),
                                 Expanded(
