@@ -163,7 +163,7 @@ const knownAdditionalDifferences: typeof knownInlineDifferences = {
   "tenant.notifications": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
   "tenant.notificationsCentral": { "sem:001": "field_dispatcher manager tenant_admin" },
   "operations.checklists": { "sem:001": "field_technician manager technician tenant_admin viewer" },
-  "operations.checklistRun": { "sem:001": "tenant_admin" },
+  "operations.checklistRun": { "sem:001": "manager tenant_admin" },
   "operations.workOrders": { "sem:001": "field_dispatcher field_technician manager technician tenant_admin viewer" },
   "operations.map": { "sem:001": "field_dispatcher manager tenant_admin viewer" },
   "operations.quotes": { "sem:001": "field_dispatcher field_technician manager technician tenant_admin viewer" },
