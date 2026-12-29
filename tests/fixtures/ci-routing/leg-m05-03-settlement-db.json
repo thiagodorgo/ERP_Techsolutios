@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leg-m05-03-settlement-db.test.ts",
+  "destination": "postgres",
+  "reason": "Confirma recebimento individual e replay concorrente no livro de alocações PostgreSQL."
+}

@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m05-03-payout-settlement",
+  "reason": "Registra a liquidação por alocação com RLS forçado por organização.",
+  "decisionRef": "B-LEG-M05-03-F1",
+  "operations": [
+    { "kind": "include", "table": "payout_settlements" }
+  ]
+}

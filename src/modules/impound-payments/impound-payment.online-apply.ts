@@ -15,6 +15,8 @@ import {
 } from "./impound-payment.online-money.js";
 import { decideOnlineReversal, planOnlineReversal, decideOnlineSettlement, toServiceCents, type OnlinePostingResolution } from "./impound-payment.online-settlement.js";
 import { INTENT_TRANSITIONS } from "./impound-payment.state-machine.js";
+import type { ImpoundPayoutConfirmation, RecordImpoundPayoutCredits } from "./impound-payment.provider-event.js";
+import type { TrustedImpoundPayment } from "./impound-payment.types.js";
 import { ImpoundPaymentError } from "./impound-payment.types.js";
 import type {
   ImpoundPaymentActorContext, HeldReason, ImpoundPaymentIntent, IntentAccount, OnlinePaymentMoneyEvent, OnlinePaymentReceiptContribution,
@@ -126,6 +128,7 @@ export type OnlinePaymentTrail = Readonly<{
 }>;
 
 export interface OnlinePaymentUnitStore {
+  recordPayoutCredits?: RecordImpoundPayoutCredits;
   projectStripeFee?(input: import("../subscription-billing/providers/provider-reconciliation.repository.js").FeeProjection, now: Date): Promise<void>;
   isPeriodOpen(month: string): Promise<boolean>;
   read(input: OnlinePaymentIdentity | StripeActLookup, lock: boolean): Promise<OnlinePaymentReading | undefined>;
@@ -143,6 +146,7 @@ type OnlinePaymentResult =
   | { outcome: "applied"; kind: "settled"; receiptId: string; ledgerId: string; receipt: ManualSettlementReceiptV2; actNumber: number; integral: boolean };
 
 class OnlineSourcesChanged extends Error {}
+class OnlinePayoutEvidenceRejected extends Error {}
 class OnlineActRefused extends Error {}
 export class OnlineChargeBindingConflict extends Error {}
 
@@ -328,6 +332,7 @@ export async function recordOnlineSettlementInUnit(
 export async function applyOnlinePayment(
   runner: Pick<SettlementUnitRunner, "run">,
   input: OnlinePaymentInput,
+  payout?: { notice: TrustedImpoundPayment; facts: ImpoundPayoutConfirmation },
 ): Promise<OnlinePaymentResult> {
   if (!Number.isSafeInteger(input.grossCents) || input.grossCents <= 0 || !input.captures.length ||
     input.captures.some(fact => !fact.providerFactKey.trim() || !Number.isSafeInteger(fact.grossCents) ||
@@ -384,14 +389,36 @@ export async function applyOnlinePayment(
             },
           },
         };
-        return applyUnderLocks(validatedUnit, input, fresh, plan, resolved.dates, process, yard.yardFinancialAccountId, registeredAt, forceHold, lockedMonths);
+        let recordPayoutCredits: ((mode: "validate" | "record") => ReturnType<RecordImpoundPayoutCredits>) | undefined;
+        if (payout) {
+          const { obligationKey } = payout.facts.payment;
+          const record = unit.onlinePayments.recordPayoutCredits?.bind(unit.onlinePayments);
+          if (!process.yardId || !obligationKey || !record) throw new OnlinePayoutEvidenceRejected();
+          const binding = {
+            tenantId: input.tenantId, yardId: process.yardId, processId: fresh.intent.processId,
+            intentId: fresh.intent.id, obligationKey, provider: input.provider, paymentRef: input.chargeId,
+            account: fresh.intent.account,
+          };
+          recordPayoutCredits = mode => record(payout.notice, binding, payout.facts, mode);
+          const decision = await recordPayoutCredits("validate");
+          if (decision.status === "REVIEW") throw new OnlinePayoutEvidenceRejected();
+        }
+        const result = await applyUnderLocks(validatedUnit, input, fresh, plan, resolved.dates, process, yard.yardFinancialAccountId, registeredAt, forceHold, lockedMonths);
+        if (recordPayoutCredits && result.outcome === "applied" && result.kind !== "held" &&
+            (result.kind === "settled" || fresh.receipts.some(receipt => receipt.id === result.receiptId && receipt.appliedCents > 0))) {
+          const decision = await recordPayoutCredits("record");
+          if (decision.status === "REVIEW") throw new OnlinePayoutEvidenceRejected();
+        }
+        return result;
       });
     } catch (error) {
       if (error instanceof OnlineSourcesChanged) {
         if (restart >= maxRestarts) throw error;
         continue;
       }
-      if (error instanceof OnlineChargeBindingConflict) return { outcome: "pending_reconciliation" };
+      if (error instanceof OnlineChargeBindingConflict || error instanceof OnlinePayoutEvidenceRejected) {
+        return { outcome: "pending_reconciliation" };
+      }
       if (!(error instanceof OnlineActRefused) || forceHold) throw error;
       forceHold = true;
     }
