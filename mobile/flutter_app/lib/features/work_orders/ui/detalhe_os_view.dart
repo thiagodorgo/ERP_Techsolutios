@@ -6,7 +6,6 @@ import '../../../core/network/connectivity_repository.dart';
 import '../../../core/sync/sync_models.dart';
 import '../../../shared/theme/ps_cores.dart';
 import '../../../shared/theme/ps_letra.dart';
-import '../../../shared/theme/ps_medidas.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
@@ -382,15 +381,21 @@ class DetalheOsHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final wo = props.wo;
-    return MobileScreenHeader(
-      key: const Key('detalhe-os-cabecalho'),
-      title: 'Detalhe da OS',
-      subtitle: 'Somente leitura',
-      onBack: props.onBack,
-      trailing: MobilePill(
-        key: const Key('detalhe-os-situacao'),
-        label: detalheOsSituacao(wo.status).toUpperCase(),
-        tone: detalheOsSituacaoTom(wo.status),
+    return LayoutBuilder(
+      builder: (context, constraints) => MobileScreenHeader(
+        key: const Key('detalhe-os-cabecalho'),
+        title: 'Detalhe da OS',
+        subtitle: 'Somente leitura',
+        onBack: props.onBack,
+        trailing: ConstrainedBox(
+          // O selo pode quebrar linha sem ocupar o espaço inteiro do título.
+          constraints: BoxConstraints(maxWidth: constraints.maxWidth / 3),
+          child: MobilePill(
+            key: const Key('detalhe-os-situacao'),
+            label: detalheOsSituacao(wo.status).toUpperCase(),
+            tone: detalheOsSituacaoTom(wo.status),
+          ),
+        ),
       ),
     );
   }
