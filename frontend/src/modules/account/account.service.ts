@@ -28,6 +28,7 @@ export type AccountPreferences = {
   readonly pageSize?: PageSize;
   readonly textSize?: TextSize;
   readonly listDensity?: ListDensity;
+  readonly mutedNotifications?: readonly string[];
 };
 
 export type PageSize = 20 | 50 | 100;
@@ -41,6 +42,7 @@ export type AccountPreferencesPatch = {
   readonly pageSize?: PageSize;
   readonly textSize?: TextSize | null;
   readonly listDensity?: ListDensity | null;
+  readonly mutedNotifications?: readonly string[] | null;
 };
 
 /** O telefone vem do cadastro de profissional; quem não tem recebe `null`. */

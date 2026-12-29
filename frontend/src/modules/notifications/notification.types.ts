@@ -28,6 +28,7 @@ export type NotificationListFilters = {
   type?: string;
   sourceType?: NotificationSourceType;
   limit?: number;
+  muted?: "exclude" | "include" | "only";
 };
 
 export type NotificationUnreadCount = {

@@ -1,5 +1,5 @@
 import { AlertTriangle, Bell, CheckCheck, Mail, Plus, Siren, Sparkles, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 
 import { ProportionBars } from "../../../components/charts/ProportionBars";
@@ -24,7 +24,7 @@ import {
 } from "../notification.adapter";
 import {
   archiveNotification,
-  listNotifications,
+  listInboxNotifications,
   markAllNotificationsAsRead,
   markNotificationAsRead,
   runFleetAlerts,
@@ -92,6 +92,7 @@ export function NotificationsPage() {
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
   const [searchParams, setSearchParams] = useSearchParams();
+  const listRequest = useRef(0);
   const [loaded, setLoaded] = useState<Loaded<NotificationItem> | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [refused, setRefused] = useState(false);
@@ -121,10 +122,11 @@ export function NotificationsPage() {
   const activeTab: FilterTab = isFilterTab(statusParam) ? statusParam : "all";
   const categoryParam = searchParams.get("categoria");
   const activeCategory: CategoryFilter = isNotificationCategory(categoryParam) ? categoryParam : "all";
+  const mutedOnly = searchParams.get("muted") === "only";
 
   // O dado só vale para a organização (e a aba) em que foi lido.
-  const scope = `${activeContext?.tenantId ?? ""}|${activeContext?.branchId ?? ""}`;
-  const listKey = `${scope}|${activeTab}`;
+  const scope = `${session?.user?.id ?? ""}|${activeContext?.tenantId ?? ""}|${activeContext?.branchId ?? ""}`;
+  const listKey = `${scope}|${activeTab}|${mutedOnly}`;
   const current = loaded?.key === listKey ? loaded : null;
   const notifications = current?.items ?? [];
   const scheduledGood = scheduledData?.key === scope ? scheduledData : null;
@@ -156,27 +158,31 @@ export function NotificationsPage() {
   // lista atual visível, sem flicker no auto-refresh); só a 1ª carga usa `loading`.
   const loadNotifications = useCallback(async (background = false) => {
     if (!context) return;
+    const request = ++listRequest.current;
 
     if (!background) setLoading(true);
     setError(null);
 
     try {
       const status = activeTab === "all" ? undefined : activeTab;
-      const items = await listNotifications(context, { status });
+      const items = await listInboxNotifications(context, { status, muted: mutedOnly ? "only" : undefined });
+      if (request !== listRequest.current) return;
       setLoaded({ key: listKey, items, at: new Date().toISOString() });
       setLoadFailed(false);
       setRefused(false);
     } catch (err) {
+      if (request !== listRequest.current) return;
       // D-007: nunca fabrica notificações. Recusa apaga o que havia; queda mantém o último dado, com aviso.
       if (isRefusal(err)) refuse();
       else setLoadFailed(true);
     } finally {
-      setLoading(false);
+      if (request === listRequest.current) setLoading(false);
     }
-  }, [activeTab, context, listKey, refuse]);
+  }, [activeTab, context, listKey, mutedOnly, refuse]);
 
   useEffect(() => {
     void loadNotifications();
+    return () => { listRequest.current++; };
   }, [loadNotifications]);
 
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").

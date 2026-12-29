@@ -159,6 +159,7 @@ function toQueryString(filters: NotificationListFilters): string {
   if (filters.type) params.set("type", filters.type);
   if (filters.sourceType) params.set("sourceType", filters.sourceType);
   if (typeof filters.limit === "number") params.set("limit", String(filters.limit));
+  if (filters.muted) params.set("muted", filters.muted);
 
   const query = params.toString();
   return query ? `?${query}` : "";
