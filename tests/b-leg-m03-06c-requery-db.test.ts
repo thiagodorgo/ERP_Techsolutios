@@ -50,7 +50,7 @@ test.after(async () => {
 const paidAt = new Date("2027-02-13T15:00:00Z");
 const registeredAt = new Date("2027-02-14T15:00:00Z");
 
-async function fixture() {
+async function fixture(chargeAmount = 10) {
   const mark = randomUUID();
   const resourceId = "pi_" + mark;
   const [tenant] = await db.$queryRaw<Array<{ id: string }>>`INSERT INTO tenants (name, slug) VALUES (${mark}, ${mark}) RETURNING id`;
@@ -93,7 +93,7 @@ async function fixture() {
     `;
     await tx.$executeRaw`
       INSERT INTO process_charges (tenant_id, process_id, kind, quantity, unit_amount, total_amount, currency)
-      VALUES (${tenantId}::uuid, ${process.id}::uuid, 'ADDITIONAL', 1, 10, 10, 'BRL')
+      VALUES (${tenantId}::uuid, ${process.id}::uuid, 'ADDITIONAL', 1, ${chargeAmount}, ${chargeAmount}, 'BRL')
     `;
     await tx.$executeRaw`
       INSERT INTO billing_provider_configs (provider, kind) VALUES ('stripe', 'payment')
@@ -136,6 +136,59 @@ async function fixture() {
   }));
   return { tenantId, ...fixtures, runner, input, rows };
 }
+
+test("G2 DB · retorno de moeda divergente preserva recibos e posição financeira da baixa e do retido", async () => {
+  for (const path of ["settled", "held"] as const) {
+    const w = await fixture(path === "held" ? 11 : 10);
+    const repo = new RlsPrismaImpoundPaymentRepository(db);
+    const deps = {
+      runner: w.runner,
+      resolveReference: repo.resolveImpoundPaymentReference.bind(repo),
+      findIntent: repo.findById.bind(repo),
+      now: () => registeredAt,
+    };
+    const obligationKey = w.tenantId + ":origem:fixture";
+    const notice = {
+      tenantId: w.tenantId, intentId: w.intent.id, provider: "stripe", externalEventId: "evt_moeda",
+      externalResourceId: w.input.providerIntentId, receivedAt: registeredAt, providerPaidAt: paidAt,
+      paidCents: w.input.grossCents, chargeStatus: "paid",
+      stripeCharge: {
+        intentId: w.input.providerIntentId, chargeId: w.input.chargeId, method: "pix",
+        ledgerReference: w.ledgerReference, adjustmentPending: false,
+      },
+    } as const;
+    const snapshot = async () => ({
+      ...await w.rows(),
+      money: await withTenantRls(db, w.tenantId, tx => tx.impoundPaymentMoneyEvent.findMany({
+        where: { tenant_id: w.tenantId },
+      })),
+    });
+    const before = await snapshot();
+    const settlement = composePatioSettlement({
+      ...deps,
+      async readPayoutConfirmation() {
+        return {
+          payment: {
+            tenantId: w.tenantId, yardId: w.yard.id, obligationKey, channel: "NEW",
+            paymentRef: w.input.chargeId, expectedCents: w.input.grossCents, accumulatedCents: w.input.grossCents,
+            state: "PAID", confirmedAt: paidAt.toISOString(), evidenceRef: "fixture", currency: "USD",
+            recipientCredits: [],
+          },
+          legacyChargePosition: undefined,
+          legacyConfirmation: { async findBySource() { return undefined; } },
+        };
+      },
+    });
+    assert.equal(await settlement.reconcileTrustedImpoundPayment(notice), "pending_reconciliation", path);
+    assert.deepEqual(await snapshot(), before, path);
+
+    assert.equal(await composePatioSettlement(deps).reconcileTrustedImpoundPayment(notice), "applied", path);
+    const after = await snapshot();
+    assert.equal(after.receipts.length, 1, path);
+    assert.equal(after.money.length, 1, path);
+    assert.equal(after.intent?.status, path === "held" ? "funds_held" : "settled", path);
+  }
+});
 
 test("T-2 DB · recorte, rollback antes do commit e recuperação da projeção depois da confirmação", async () => {
   const w = await fixture();

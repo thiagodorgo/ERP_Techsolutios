@@ -9,6 +9,98 @@ const migration = new URL("../prisma/migrations/20270110074000_m05_03_receipt/mi
 const tables = ["duplicate_payment_refund_cases", "payout_obligation_receipts"];
 const databaseUrl = process.env.DATABASE_URL;
 
+test("T-23 F1 · 135700 reverte cada prefixo e preserva a definição efetiva da liquidação", {
+  skip: !databaseUrl && "DATABASE_URL ausente",
+}, async () => {
+  const sql = await readFile(new URL(
+    "../prisma/migrations/20270110135700_leg_m05_03_payout_settlement/migration.sql", import.meta.url,
+  ), "utf8");
+  const statements = splitStatements(sql);
+  assert.equal(statements[0]?.text, "BEGIN");
+  assert.equal(statements.at(-1)?.text, "COMMIT");
+  const body = statements.slice(1, -1);
+  const client = new Client({ connectionString: databaseUrl });
+  const schema = `settlement_${randomUUID().replaceAll("-", "")}`;
+  await client.connect();
+  try {
+    await client.query(`CREATE SCHEMA ${schema}`);
+    await client.query(`SET search_path TO ${schema}`);
+    await client.query(`
+      CREATE TABLE payout_allocations (tenant_id uuid, id uuid, PRIMARY KEY (tenant_id, id));
+      CREATE TABLE payout_obligation_receipts (tenant_id uuid, id uuid, PRIMARY KEY (tenant_id, id));
+      CREATE FUNCTION payout_preserve_ledger_history() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RETURN NEW; END; $$;
+    `);
+    const legacy = { tenant_id: randomUUID(), id: randomUUID() };
+    await client.query("INSERT INTO payout_allocations VALUES ($1, $2)", [legacy.tenant_id, legacy.id]);
+    const snapshot = async () => {
+      const { rows } = await client.query(`
+        SELECT to_regclass('payout_settlements')::text AS table_name,
+          pg_get_functiondef('payout_preserve_ledger_history()'::regprocedure) AS function_definition,
+          (SELECT jsonb_agg(to_jsonb(a)) FROM payout_allocations a) AS allocations
+      `);
+      return rows[0];
+    };
+    const before = await snapshot();
+    assert.deepEqual(before.allocations, [legacy]);
+    for (let count = 1; count <= body.length; count++) {
+      await client.query("BEGIN");
+      for (const statement of body.slice(0, count)) await client.query(statement.text);
+      assert.equal((await snapshot()).table_name, "payout_settlements");
+      await assert.rejects(client.query("SELECT 1 / 0"), { code: "22012" });
+      await client.query("ROLLBACK");
+      assert.deepEqual(await snapshot(), before, `prefixo ${count}`);
+    }
+    await client.query(sql);
+    assert.deepEqual((await snapshot()).allocations, [legacy]);
+
+    const indexes = await client.query(`
+      SELECT indexname, indexdef FROM pg_indexes
+      WHERE schemaname = $1 AND tablename = 'payout_settlements' ORDER BY indexname
+    `, [schema]);
+    assert.deepEqual(indexes.rows.map(({ indexname, indexdef }) =>
+      [indexname, indexdef.replaceAll(`${schema}.`, "").replace(/\s+/g, " ").trim()]), [
+      ["payout_settlement_credit_unique", "CREATE UNIQUE INDEX payout_settlement_credit_unique ON payout_settlements USING btree (tenant_id, credit_ref)"],
+      ["payout_settlement_part_unique", "CREATE UNIQUE INDEX payout_settlement_part_unique ON payout_settlements USING btree (tenant_id, allocation_id)"],
+      ["payout_settlements_pkey", "CREATE UNIQUE INDEX payout_settlements_pkey ON payout_settlements USING btree (id)"],
+    ]);
+    const constraints = await client.query(`
+      SELECT conname, pg_get_constraintdef(oid) AS definition FROM pg_constraint
+      WHERE conrelid = 'payout_settlements'::regclass AND contype = 'f' ORDER BY conname
+    `);
+    assert.deepEqual(constraints.rows, [
+      { conname: "payout_settlement_allocation_fk", definition: "FOREIGN KEY (tenant_id, allocation_id) REFERENCES payout_allocations(tenant_id, id) ON DELETE RESTRICT" },
+      { conname: "payout_settlement_receipt_fk", definition: "FOREIGN KEY (tenant_id, receipt_id) REFERENCES payout_obligation_receipts(tenant_id, id) ON DELETE RESTRICT" },
+    ]);
+    const { rows: policies } = await client.query(`
+      SELECT c.relrowsecurity, c.relforcerowsecurity, p.polname,
+        pg_get_expr(p.polqual, p.polrelid) AS using_expr, pg_get_expr(p.polwithcheck, p.polrelid) AS check_expr
+      FROM pg_class c JOIN pg_policy p ON p.polrelid = c.oid
+      WHERE c.oid = 'payout_settlements'::regclass
+    `);
+    const expr = "(tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid)";
+    assert.deepEqual(policies, [{
+      relrowsecurity: true, relforcerowsecurity: true, polname: "payout_settlements_tenant",
+      using_expr: expr, check_expr: expr,
+    }]);
+    const { rows: triggers } = await client.query(`
+      SELECT tgname, pg_get_triggerdef(oid) AS definition FROM pg_trigger
+      WHERE tgrelid = 'payout_settlements'::regclass AND NOT tgisinternal ORDER BY tgname
+    `);
+    assert.deepEqual(triggers.map(({ tgname, definition }) => [tgname, definition.replaceAll(`${schema}.`, "")]), [
+      ["payout_settlement_apply_part", "CREATE TRIGGER payout_settlement_apply_part AFTER INSERT ON payout_settlements FOR EACH ROW EXECUTE FUNCTION payout_settlement_apply_part()"],
+      ["payout_settlement_preserve_history", "CREATE TRIGGER payout_settlement_preserve_history BEFORE DELETE OR UPDATE ON payout_settlements FOR EACH ROW EXECUTE FUNCTION payout_settlement_preserve_history()"],
+    ]);
+  } finally {
+    try {
+      await client.query("ROLLBACK");
+      await client.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+    } finally {
+      await client.end();
+    }
+  }
+});
+
 test("T-23 20270110074000_m05_03_receipt: prefixos, reaplicação, catálogo e predicado PRIMARY", {
   skip: !databaseUrl && "DATABASE_URL ausente",
 }, async () => {
