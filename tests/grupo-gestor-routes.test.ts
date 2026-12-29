@@ -11,6 +11,7 @@ import { after, before, test } from "node:test";
 
 import { abrirArnesDoGate, type ArnesDoGate } from "./helpers/san3-18-gate.js";
 import { resolvePermissionsForRoles, type Role } from "../src/modules/core-saas/permissions/catalog.js";
+import { maskName } from "../src/modules/parties/party.dto.js";
 import type { ICoreSaasService } from "../src/modules/core-saas/services/core-saas-service.interface.js";
 
 type Mod = typeof import("../src/modules/group-panel/index.js");
@@ -420,10 +421,17 @@ test("PAR-1: o resumo de cada pátio é o do Financeiro daquele pátio no MESMO 
   const actor = { userId: p.users.get(a1.id)!, tenantId: a1.id, email: p.email, roles: ["manager"], authType: "jwt" as const };
   const result = await service.getSummary(actor);
   const repository = new financial.summary.InMemoryFinancialSummaryRepository();
-  for (const tenantId of [a1.id, a2.id]) {
+  // O Financeiro reduz o nome da pessoa para quem não tem parties:read_personal naquele pátio; o Painel segue o mesmo corte.
+  for (const [tenantId, papel, integral] of [[a1.id, "manager", true], [a2.id, "finance", false]] as const) {
+    assert.equal(resolvePermissionsForRoles([papel]).includes("parties:read_personal"), integral, papel);
     const own = await repository.getSummary({ tenantId, now });
+    assert.ok(own.recentTitles.length > 0, `pátio ${tenantId} sem título recente`);
+    const esperado = integral ? own : {
+      ...own,
+      recentTitles: own.recentTitles.map((title) => ({ ...title, partyName: maskName(title.partyName) ?? "" })),
+    };
     const panel = result.organizations.find((org) => org.id === tenantId)!;
-    assert.deepEqual(panel.finance.summary, own, `pátio ${tenantId}`);
+    assert.deepEqual(panel.finance.summary, esperado, `pátio ${tenantId}`);
   }
   assert.notDeepEqual(
     result.organizations[0]!.finance.summary,

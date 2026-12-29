@@ -1726,6 +1726,8 @@ o acervo e para portas internas fora das duas telas.
 - Regra do lado (serviço, sempre): permite se o ator tem a chave do LADO, ou tem a GERAL e o lado não está
   negado. A negação individual vigente vence as duas. Recusa → `403` com
   `{ error: { code: "FINANCIAL_TITLE_FORBIDDEN", reason: "direction_forbidden", message } }`.
+- Pesquisa por `party_name` exige `parties:read_personal`. Sem ela, `403 FINANCIAL_TITLE_FORBIDDEN` com
+  `reason: "permission_denied"`; nas liquidações, `403 FINANCIAL_SETTLEMENT_FORBIDDEN` com o mesmo `reason`.
 - Ordem dos desfechos: o `404 title_not_found` de outra organização vem SEMPRE antes do `403` de lado.
 - `GET /financial-titles`: `?direction=` de lado não permitido → `403 direction_forbidden`; sem `direction`,
   quem só tem um lado recebe a lista só daquele lado, nos `items` **e** em `pagination.total`.
