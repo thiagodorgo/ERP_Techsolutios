@@ -110,27 +110,6 @@ test("com rastreamento (controle): a viatura continua isenta de consentimento (l
   assert.deepEqual([dele[0]!.id, dele[0]!.source], [viatura.id, "traccar"]);
 });
 
-test("sem rastreamento: posição ao vivo devolve o app (consentido), não o rastreador mais novo", async () => {
-  const gestor = randomUUID();
-  const opA = randomUUID();
-  const { service, repository } = montar([gestor, opA], () => Promise.resolve(false));
-  const app = await ponto(repository, opA, "2026-12-01T10:00:00Z", "mobile", -23.5);
-  await ponto(repository, opA, "2026-12-01T11:00:00Z", "traccar", -23.9);
-
-  const viva = await service.latestLiveForOperator(ator(gestor), opA);
-  assert.equal(viva?.id, app.id);
-  assert.equal(viva?.source, "mobile");
-});
-
-test("sem rastreamento: posição ao vivo de quem só tem viatura é ausente", async () => {
-  const gestor = randomUUID();
-  const opB = randomUUID(); // NÃO consente; só viatura
-  const { service, repository } = montar([gestor], () => Promise.resolve(false));
-  await ponto(repository, opB, "2026-12-01T12:00:00Z", "traccar");
-
-  assert.equal(await service.latestLiveForOperator(ator(gestor), opB), undefined);
-});
-
 test("falha na leitura do gate fecha (falha fechada): a viatura some, sem estourar", async () => {
   const gestor = randomUUID();
   const opB = randomUUID();

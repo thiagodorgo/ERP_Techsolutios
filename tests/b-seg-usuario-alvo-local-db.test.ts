@@ -178,6 +178,32 @@ if (!connectionString) {
     );
   }
 
+  // B-J5 (D-DONO-2212-CARRO-NO-MAPA-SO-COM-RASTREAMENTO): o T-USR-42 (e) prova a viatura (traccar) do operador B no
+  // `/field-locations/latest` para a ORGANIZATION; a D-DONO-2212 exige Frota + rastreamento contratado. A organização já
+  // nasce com os módulos todos (TODOS_OS_MODULOS); falta só o contrato: assinatura + addon `addon_tracking`.
+  async function seedTrackingContract(h: Harness, tenantId: string): Promise<void> {
+    const suffix = randomUUID().slice(0, 8);
+    const [base, addon] = await h.admin.$queryRawUnsafe<Array<{ id: string }>>(
+      `INSERT INTO subscription_plans (code, kind, name) VALUES
+         ($1, 'base', $1), ($2, 'addon_tracking', $2) RETURNING id`,
+      `alvo-base-${suffix}`,
+      `alvo-track-${suffix}`,
+    );
+    const [subscription] = await h.admin.$queryRawUnsafe<Array<{ id: string }>>(
+      `INSERT INTO tenant_subscriptions (tenant_id, plan_id, valid_from)
+       VALUES ($1::uuid, $2::uuid, now() - interval '1 day') RETURNING id`,
+      tenantId,
+      base!.id,
+    );
+    await h.admin.$executeRawUnsafe(
+      `INSERT INTO tenant_subscription_addons (tenant_id, subscription_id, plan_id, valid_from)
+       VALUES ($1::uuid, $2::uuid, $3::uuid, now() - interval '1 day')`,
+      tenantId,
+      subscription!.id,
+      addon!.id,
+    );
+  }
+
   async function novoPonto(
     h: Harness,
     tenantId: string,
@@ -257,6 +283,7 @@ if (!connectionString) {
   test("T-USR-42: últimas sem B; histórico de B = UUID aleatório; A visível; própria pessoa; ORGANIZATION vê todos", async () => {
     const h = await harness();
     const m = await mundo(h, "t42");
+    await seedTrackingContract(h, m.tenantId);
 
     // (a) últimas do gestor Y1: só A. O ponto traccar de B (mais recente) não aparece, e o corpo não
     // traz nem o id nem a coordenada de B.
@@ -403,6 +430,8 @@ if (!connectionString) {
         "DELETE FROM user_role_assignments WHERE tenant_id = $1::uuid",
         "DELETE FROM roles WHERE tenant_id = $1::uuid",
         "DELETE FROM users WHERE tenant_id = $1::uuid",
+        "DELETE FROM tenant_subscription_addons WHERE tenant_id = $1::uuid",
+        "DELETE FROM tenant_subscriptions WHERE tenant_id = $1::uuid",
         "DELETE FROM tenants WHERE id = $1::uuid",
       ]) {
         await admin.$executeRawUnsafe(sql, tenantId);

@@ -158,6 +158,32 @@ if (!connectionString) {
     return rows[0]!.id;
   }
 
+  // B-J5 (D-DONO-2212-CARRO-NO-MAPA-SO-COM-RASTREAMENTO): o D7 prova a viatura (traccar) no `/field-locations/latest`
+  // sem consentimento; a D-DONO-2212 exige Frota + rastreamento contratado para a viatura contar. Como a organização
+  // do D7 já nasce com os módulos todos (TODOS_OS_MODULOS), falta só o contrato: assinatura + addon `addon_tracking`.
+  async function seedTrackingContract(h: Harness, tenantId: string): Promise<void> {
+    const suffix = randomUUID().slice(0, 8);
+    const [base, addon] = await h.admin.$queryRawUnsafe<Array<{ id: string }>>(
+      `INSERT INTO subscription_plans (code, kind, name) VALUES
+         ($1, 'base', $1), ($2, 'addon_tracking', $2) RETURNING id`,
+      `bsan317-base-${suffix}`,
+      `bsan317-track-${suffix}`,
+    );
+    const [subscription] = await h.admin.$queryRawUnsafe<Array<{ id: string }>>(
+      `INSERT INTO tenant_subscriptions (tenant_id, plan_id, valid_from)
+       VALUES ($1::uuid, $2::uuid, now() - interval '1 day') RETURNING id`,
+      tenantId,
+      base!.id,
+    );
+    await h.admin.$executeRawUnsafe(
+      `INSERT INTO tenant_subscription_addons (tenant_id, subscription_id, plan_id, valid_from)
+       VALUES ($1::uuid, $2::uuid, $3::uuid, now() - interval '1 day')`,
+      tenantId,
+      subscription!.id,
+      addon!.id,
+    );
+  }
+
   async function newUser(h: Harness, tenantId: string, tag: string): Promise<string> {
     const rows = await h.admin.$queryRawUnsafe<Array<{ id: string }>>(
       `INSERT INTO users (tenant_id, name, email) VALUES ($1::uuid, $2, $3) RETURNING id`,
@@ -391,6 +417,7 @@ if (!connectionString) {
   test("[D7] 2.2 no Postgres: traccar 03:00 e app 03:05; desligado o consentimento, latest e detalhe da OS trazem o traccar; since 03:01 → nada", async () => {
     const h = await harness();
     const s = await scenario(h, "d7", "consented");
+    await seedTrackingContract(h, s.tenantId);
     await h.admin.$executeRawUnsafe(
       `INSERT INTO field_operator_locations (tenant_id, operator_user_id, source, latitude, longitude, recorded_at, metadata)
        VALUES ($1::uuid, $2::uuid, 'traccar', -22.9, -43.2, '2026-11-14T03:00:00Z', '{}'::jsonb)`,
@@ -1194,6 +1221,8 @@ if (!connectionString) {
         "DELETE FROM roles WHERE tenant_id = $1::uuid",
         "DELETE FROM user_access_scopes WHERE tenant_id = $1::uuid",
         "DELETE FROM users WHERE tenant_id = $1::uuid",
+        "DELETE FROM tenant_subscription_addons WHERE tenant_id = $1::uuid",
+        "DELETE FROM tenant_subscriptions WHERE tenant_id = $1::uuid",
         "DELETE FROM tenants WHERE id = $1::uuid",
       ]) {
         await admin.$executeRawUnsafe(sql, tenantId);

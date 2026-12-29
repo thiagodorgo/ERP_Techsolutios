@@ -213,24 +213,21 @@ export class FieldLocationService {
   // B-SEG-USUARIO-ALVO B1b: operador fora do alcance do ator = `undefined`, igual a quem nunca enviou — a mesma porta
   // fecha o mapa da OS (resolveAssignedOperatorLocation) e as rotas de geo (loadRouteEndpointsForTenant), que chamam
   // este método; a isenção de consentimento da viatura (traccar) NÃO isenta o alcance.
-  // B-J5 (D-DONO-2212-CARRO-NO-MAPA-SO-COM-RASTREAMENTO): sem Frota + rastreamento contratado a viatura não conta,
-  // então a fonte isenta fica vazia e só o ponto do app (com consentimento) sobrevive no `keepLive`.
+  // (O gate B-J5 de Frota+rastreamento fica só no Mapa Operacional `/field-locations/latest`; o detalhe da OS e a rota
+  // de geo seguem com a viatura isenta de consentimento, como antes.)
   async latestLiveForOperator(
     actor: FieldLocationActorContext,
     operatorUserId: string,
   ): Promise<FieldOperatorLocation | undefined> {
     if (!(await this.canReadOperator(actor, operatorUserId))) return undefined; // usuario-alvo=local-ao-vivo
-    const trackingVisible = await this.canShowTracking(actor.tenantId, new Date()).catch(() => false);
     const consented = await this.consentedOperators(actor, [operatorUserId]);
     const points = await this.repository.listHistory({
       tenantId: actor.tenantId,
       operatorUserId,
-      sources: consented.has(operatorUserId)
-        ? (trackingVisible ? undefined : FIELD_LOCATION_SOURCES) // consentido: tudo, mas sem a viatura quando sem rastreamento
-        : (trackingVisible ? CONSENT_EXEMPT_SOURCES : []),
+      sources: consented.has(operatorUserId) ? undefined : CONSENT_EXEMPT_SOURCES,
       limit: 1,
     });
-    return this.keepLive(points, consented, trackingVisible)[0];
+    return this.keepLive(points, consented)[0];
   }
 
   // B-SAN3-17 (P7 (a) do dono; CR17R2-02; Emenda 1 da abertura 2.1 e 2.2): o mapa ao vivo do despacho para na hora de
@@ -306,7 +303,7 @@ export class FieldLocationService {
   private keepLive(
     points: readonly FieldOperatorLocation[],
     consented: ReadonlySet<string>,
-    trackingVisible: boolean,
+    trackingVisible: boolean = true,
   ): FieldOperatorLocation[] {
     return points
       // B-J5: a viatura (`traccar`) depende do rastreamento contratado; o ponto do app depende do
