@@ -313,7 +313,8 @@ if (!url) {
     };
 
     const roleKeys = await withPlatformAdminFixtureLock(admin, () =>
-      admin.$queryRaw<Array<{ key: string }>>`SELECT key FROM roles WHERE tenant_id IS NULL ORDER BY key`,
+      // platform_admin é pseudo-papel: outra suíte pode mantê-lo como fixture nesta base compartilhada.
+      admin.$queryRaw<Array<{ key: string }>>`SELECT key FROM roles WHERE tenant_id IS NULL AND key <> 'platform_admin' ORDER BY key`,
     );
     const byRole: Record<string, Actor> = {};
     for (const row of roleKeys) byRole[row.key] = await actorFor(row.key, tenantId);

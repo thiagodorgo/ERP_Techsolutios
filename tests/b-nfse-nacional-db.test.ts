@@ -1028,6 +1028,8 @@ test("T-NAC-08 servidor [CA-02/CA-03/CA-08] recupera DPS, consulta, imprime, can
           await tx.$executeRaw`DELETE FROM fiscal_open_occupancy WHERE tenant_id = ${tenant}::uuid`;
           await tx.$executeRaw`DELETE FROM fiscal_documents WHERE tenant_id = ${tenant}::uuid`;
           await tx.$executeRaw`DELETE FROM fiscal_tax_rules WHERE tenant_id = ${tenant}::uuid`;
+          // A ocupação já saiu acima: a classificação sai aqui também, senão o gatilho dela procura uma linha que não existe.
+          await tx.$executeRaw`DELETE FROM fiscal_service_classifications WHERE tenant_id = ${tenant}::uuid`;
         });
         await sweepTenant(db, tenant, []);
       }
