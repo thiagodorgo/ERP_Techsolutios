@@ -1,6 +1,6 @@
 import { PayoutError, type PayoutRule } from "./payout.types.js";
 
-export type PayoutRuleSnapshot = Pick<PayoutRule, "id" | "version" | "recipientId" | "percentage" | "profileId">;
+export type PayoutRuleSnapshot = Pick<PayoutRule, "id" | "version" | "recipientId" | "percentage" | "profileId" | "yardPercentage">;
 
 /** Selects from server-loaded candidates using a server-verified price sheet item ID. */
 export function resolveEffectivePayoutRule(
@@ -35,6 +35,6 @@ export function resolveEffectivePayoutRule(
     throw new PayoutError(409, "payout_rule_ambiguous", "Multiple effective payout rules in the winning scope.");
   }
 
-  const { id, version, recipientId, percentage, profileId } = rule;
-  return { id, version, recipientId, percentage, profileId };
+  const { id, version, recipientId, percentage, profileId, yardPercentage } = rule;
+  return { id, version, recipientId, percentage, profileId, yardPercentage };
 }

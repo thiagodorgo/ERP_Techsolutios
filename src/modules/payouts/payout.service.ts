@@ -71,6 +71,7 @@ type DraftRuleFromProfileInput = {
 };
 
 type ActivateRuleInput = {
+  readonly yardPercentage?: string;
   readonly reason: string;
   readonly effectiveFrom?: string | Date;
   /** Regra vigente que a pessoa viu; `null` = nenhuma; ausente = não declarada. */
@@ -340,12 +341,20 @@ export class PayoutService {
     } else {
       await this.assertRecipientEligible(actor.tenantId, draft.yardId, draft.recipientId);
     }
+    if (draft.profileId && input.yardPercentage === undefined) {
+      throw new PayoutError(422, "payout_yard_percentage_required", "Informe o percentual do pátio.", ["yardPercentage"]);
+    }
+    if (!draft.profileId && input.yardPercentage !== undefined) {
+      throw new PayoutError(422, "payout_yard_percentage_profile_only", "O percentual do pátio se aplica somente à regra por perfil.");
+    }
+    const yardPercentage = input.yardPercentage === undefined ? undefined : normalizePercentage(input.yardPercentage);
     const active = await this.repository.activateDraftRule({
       tenantId: actor.tenantId,
       draftRuleId: id,
       reason: requiredText(input.reason, "reason", 500),
       actorId: actor.userId,
       expectedActiveRuleId,
+      yardPercentage,
       now: () => {
         // A troca é contemporânea à confirmação e continua serializada pela trava existente.
         const now = this.clock();
@@ -364,6 +373,9 @@ export class PayoutService {
     const reason = requiredText(input.reason, "reason", 500);
     const activated = await this.repository.findRule(actor.tenantId, activatedRuleId(draftRuleId));
     if (!activated || activated.confirmedBy !== actor.userId || activated.reason !== reason) throw notFound("draft_rule_not_found");
+    if (input.yardPercentage !== undefined && normalizePercentage(input.yardPercentage) !== activated.yardPercentage) {
+      throw new PayoutError(409, "payout_yard_percentage_changed", "A regra já foi publicada com outro percentual.");
+    }
     if (activated.status === "ACTIVE") return activated;
     if (input.expectedActiveRuleId === undefined) throw notFound("draft_rule_not_found");
     throw new PayoutError(409, "payout_rule_superseded", "A regra entrou em vigor e depois foi trocada por outra.");

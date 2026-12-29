@@ -64,6 +64,7 @@ async function compose(input: {
   taxRate?: number;
   margins?: { id: string; percentage: number; effective_from: Date; effective_to: Date | null; contract_approved_at: Date | null }[];
   direct?: { percentage: string; recipient?: Account | null };
+  yardPercentage?: string;
   shares?: { id: string; percentage: string; account?: Account }[];
   destinations?: ReturnType<typeof accountRow>[];
 }) {
@@ -71,7 +72,8 @@ async function compose(input: {
   const rule = input.direct || input.shares ? [{
     id: "rule", tenant_id: "org", yard_id: "yard", scope: "YARD", status: "ACTIVE", version: 3, reason: "r",
     profile_id: input.shares ? "profile" : null, recipient_id: input.direct ? "direct" : null,
-    percentage: input.direct ? decimal(input.direct.percentage) : null, effective_from: AT, effective_to: null,
+    percentage: input.direct ? decimal(input.direct.percentage) : null,
+    yard_percentage: input.yardPercentage === undefined ? null : decimal(input.yardPercentage), effective_from: AT, effective_to: null,
     created_by: "u", updated_by: "u", created_at: AT, updated_at: AT,
   }] : [];
   const client = {
@@ -189,4 +191,21 @@ test("T-02B-DESTINO · recebedor de outra organização, de outro pátio ou que 
   assert.deepEqual(await compose({ destinations: [platform] }), { reason: "recipient_resolution_failed" }, "sem conta da gestora");
   assert.deepEqual(await compose({ destinations: [{ ...manager, account_confirmed_at: null }, platform] }), { reason: "recipient_resolution_failed" });
   assert.deepEqual(await compose({ destinations: [manager] }), { reason: "recipient_resolution_failed" }, "margem sem destino da plataforma");
+});
+
+test("T-D15SOC-SPLIT: 80% do patio, socios 60/40, residual e margem separada", async () => {
+  const shares = [{ id: "owner-as-partner", percentage: "60" }, { id: "partner", percentage: "40" }];
+  const current = await compose({ taxRate: 5, yardPercentage: "80", shares });
+  assert.deepEqual(current, {
+    rule: { id: "rule", profileId: "profile" },
+    allocations: [["RULE", "owner-as-partner", 4_560n], ["RULE", "partner", 3_040n], ["RESIDUAL", null, 2_400n], ["PLATFORM_MARGIN", null, 100n]],
+    holds: [],
+    ledger: [["YARD", 7_600], ["MANAGER", 2_400], ["PLATFORM_MARGIN", 100]],
+    charged: 10_350,
+  });
+  const legacy = await compose({ taxRate: 5, shares });
+  assert.deepEqual(legacy.allocations, [["RULE", "owner-as-partner", 5_700n], ["RULE", "partner", 3_800n], ["RESIDUAL", null, 500n], ["PLATFORM_MARGIN", null, 100n]]);
+  const zero = await compose({ taxRate: 5, yardPercentage: "0", shares });
+  assert.deepEqual(zero.allocations, [["RESIDUAL", null, 10_000n], ["PLATFORM_MARGIN", null, 100n]]);
+  assert.deepEqual(zero.ledger, [["MANAGER", 10_000], ["PLATFORM_MARGIN", 100]]);
 });

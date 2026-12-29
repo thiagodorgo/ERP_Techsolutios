@@ -249,6 +249,8 @@ test("T-26c-db GRAVE-2 · regra direta a 0% grava parte zerada que a conferênci
   // A linha de R$ 0,00 existe no plano, mas não vira parte a creditar nem retido que impeça fechar.
   assert.deepEqual(view.credits, { parts: 1, settledParts: 0, amount: "100.00", creditedAmount: "0.00", retainedAmount: "0.00" });
 });
+
+test("T-D15SOC-SALDO-db: percentual congelado valida repasse, residual e retencoes no commit", async () => {
   const base = await seed();
   await createRecipient(base, "ORGANIZATION");
   const partners: Array<{ recipient: Awaited<ReturnType<typeof createRecipient>>; percentage: string }> = [];
@@ -273,7 +275,7 @@ test("T-26c-db GRAVE-2 · regra direta a 0% grava parte zerada que a conferênci
   });
   const rule = await admin.payoutRule.create({
     data: {
-      tenant_id: base.tenantId, yard_id: base.yardId, scope: "YARD", profile_id: profile.id,
+      tenant_id: base.tenantId, yard_id: base.yardId, scope: "YARD", profile_id: profile.id, yard_percentage: "80",
       status: "ACTIVE", version: 1, effective_from: effectiveFrom, reason: "Perfil de teste",
       confirmed_by: base.actorId, confirmed_at: effectiveFrom, created_by: base.actorId, updated_by: base.actorId,
     },
@@ -283,23 +285,29 @@ test("T-26c-db GRAVE-2 · regra direta a 0% grava parte zerada que a conferênci
     data: { status: "PENDING_ACCOUNT", payment_account_ref: null, account_confirmed_at: null },
   });
 
-  const chargeId = await inTenant(base.tenantId, reserve(base, {
-    rule: { kind: "PROFILE", id: rule.id, version: rule.version, profileId: profile.id, profileVersion: profile.version },
+  const snapshot = {
+    rule: { kind: "PROFILE" as const, id: rule.id, version: rule.version, profileId: profile.id, profileVersion: profile.version, yardPercentage: "80" },
     profileShares: partners.map(({ recipient, percentage }, index) => ({
       recipientId: recipient.id, percentage, entrySeq: BigInt(index + 1), enteredProfileAt: effectiveFrom,
       recipient: index === 0
         ? { status: "ACTIVE", accountConfirmed: true, paymentAccountRef: "acct-YARD" }
         : { status: "PENDING_ACCOUNT", accountConfirmed: false },
     })),
-  }));
+  } satisfies Partial<PayoutCalculationInput>;
+  await assert.rejects(inTenant(base.tenantId, reserve(base, { ...snapshot, rule: { ...snapshot.rule, yardPercentage: "100" } })),
+    /payout_charge_base_unbalanced/);
+  assert.deepEqual(await readBook(base), { charges: [], allocations: [], holds: [], outbox: 0 });
+  const chargeId = await inTenant(base.tenantId, reserve(base, snapshot));
   const book = await readBook(base);
-  assert.deepEqual(book.charges.map(({ id, profile_id }) => [id, profile_id]), [[chargeId, profile.id]]);
+  assert.deepEqual(book.charges.map(({ id, profile_id, rule_snapshot }) => [id, profile_id, (rule_snapshot as Prisma.JsonObject).yardPercentage]),
+    [[chargeId, profile.id, 80]]);
+  assert.equal(book.allocations.find(({ kind }) => kind === "RESIDUAL")?.amount.toFixed(2), "25.60");
   assert.deepEqual(book.allocations.filter(({ kind }) => kind === "RULE").map((part) => [
     part.recipient_id, part.profile_id, part.profile_version, part.amount.toFixed(2),
-  ]), [[partners[0]?.recipient.id, profile.id, 3, "46.50"]]);
+  ]), [[partners[0]?.recipient.id, profile.id, 3, "37.20"]]);
   assert.deepEqual(book.holds.map((hold) => [hold.due_recipient_id, hold.amount.toFixed(2), hold.reason]), [
-    [partners[1]?.recipient.id, "27.90", "PENDING_ACCOUNT"],
-    [partners[2]?.recipient.id, "18.60", "PENDING_ACCOUNT"],
+    [partners[1]?.recipient.id, "22.32", "PENDING_ACCOUNT"],
+    [partners[2]?.recipient.id, "14.88", "PENDING_ACCOUNT"],
   ]);
 });
 

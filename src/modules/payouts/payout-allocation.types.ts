@@ -37,7 +37,7 @@ export type PayoutProfileShare = YardPayoutProfileShare & {
 };
 export type PayoutCalculationRule =
   | { readonly kind: "DIRECT"; readonly id: string; readonly version: number; readonly recipientId: string; readonly percentage: string; readonly recipient: PayoutAccountSnapshot }
-  | { readonly kind: "PROFILE"; readonly id: string; readonly version: number; readonly profileId: string; readonly profileVersion: number };
+  | { readonly kind: "PROFILE"; readonly id: string; readonly version: number; readonly profileId: string; readonly profileVersion: number; readonly yardPercentage?: string };
 export type PayoutCalculationInput = {
   readonly serviceDueCents: bigint;
   readonly gatewayFeeCents: bigint;

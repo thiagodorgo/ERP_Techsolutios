@@ -38,6 +38,7 @@ export type PayoutRule = {
   readonly profileId?: string;
   readonly recipientId?: string;
   readonly percentage?: string;
+  readonly yardPercentage?: string;
   readonly status: PayoutRuleStatus;
   readonly version: number;
   readonly supersedesRuleId?: string;

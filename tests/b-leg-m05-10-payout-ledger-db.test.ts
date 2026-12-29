@@ -61,7 +61,7 @@ async function seedRule(org: Organization, yardId: string) {
       tenant_id: org.tenantId, profile_id: profile.id, recipient_id, percentage: [50, 30, 20][index]!, entry_seq: BigInt(index + 1), entered_profile_at: start,
     })) });
     const rule = await tx.payoutRule.create({ data: {
-      tenant_id: org.tenantId, yard_id: yardId, scope: "YARD", profile_id: profile.id, status: "ACTIVE", version: 1, reason: "Fixture da leitura",
+      tenant_id: org.tenantId, yard_id: yardId, scope: "YARD", profile_id: profile.id, yard_percentage: "100", status: "ACTIVE", version: 1, reason: "Fixture da leitura",
       confirmed_at: start, confirmed_by: org.actorId, effective_from: start, created_by: org.actorId, updated_by: org.actorId,
     } });
     await tx.payoutRecipient.updateMany({ where: { id: { in: partners.slice(1) } }, data: { status: "PENDING_ACCOUNT", payment_account_ref: null, account_confirmed_at: null } });

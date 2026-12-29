@@ -66,10 +66,16 @@ export function parseYardTaxProfileBody(body: unknown) {
 }
 
 export function parseRuleBody(body: unknown) {
-  const value = validatedObject(body, ["scope", "yardPriceSheetId", "priceSheetItemId", "recipientId", "percentage", "reason", "effectiveFrom"]);
-  return { scope: ruleScope(value.scope), yardPriceSheetId: optionalText(value.yardPriceSheetId),
+  const value = validatedObject(body, ["scope", "yardPriceSheetId", "priceSheetItemId", "recipientId", "percentage", "profileId", "reason", "effectiveFrom"]);
+  const common = { reason: text(value.reason), effectiveFrom: optionalText(value.effectiveFrom) };
+  const scope = ruleScope(value.scope);
+  if (value.profileId !== undefined) {
+    if (scope !== "YARD" || ["recipientId", "percentage", "yardPriceSheetId", "priceSheetItemId"].some((key) => key in value)) return invalid();
+    return { ...common, scope, profileId: text(value.profileId) };
+  }
+  return { ...common, scope, yardPriceSheetId: optionalText(value.yardPriceSheetId),
     priceSheetItemId: optionalText(value.priceSheetItemId), recipientId: text(value.recipientId),
-    percentage: text(value.percentage), reason: text(value.reason), effectiveFrom: optionalText(value.effectiveFrom) };
+    percentage: text(value.percentage) };
 }
 
 export function parseRuleQuery(query: unknown) {
@@ -83,8 +89,9 @@ export function parseRuleQuery(query: unknown) {
 }
 
 export function parseActivationBody(body: unknown) {
-  const value = validatedObject(body, ["reason", "effectiveFrom", "expectedActiveRuleId"]);
+  const value = validatedObject(body, ["reason", "effectiveFrom", "expectedActiveRuleId", "yardPercentage"]);
   return { reason: text(value.reason), effectiveFrom: optionalText(value.effectiveFrom),
+    yardPercentage: optionalText(value.yardPercentage),
     expectedActiveRuleId: value.expectedActiveRuleId === null ? null : optionalText(value.expectedActiveRuleId) };
 }
 

@@ -57,6 +57,7 @@ export type PayoutRecipientWriteOptions = {
 };
 
 export type ActivatePayoutDraftRecord = {
+  readonly yardPercentage?: string;
   readonly tenantId: string;
   readonly draftRuleId: string;
   readonly reason: string;
@@ -275,6 +276,7 @@ export class InMemoryPayoutRepository implements PayoutRepository {
     const activated: PayoutRule = {
       ...draft,
       id: activatedRuleId(draft.id),
+      yardPercentage: input.yardPercentage,
       status: "ACTIVE",
       version: (active?.version ?? 0) + 1,
       supersedesRuleId: active?.id,

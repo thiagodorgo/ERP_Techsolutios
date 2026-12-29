@@ -280,6 +280,7 @@ export class PrismaPayoutRepository {
     const created = await this.client.payoutRule.create({
       data: {
         id: activatedRuleId(draft.id),
+        yard_percentage: input.yardPercentage,
         tenant_id: draft.tenant_id,
         yard_id: draft.yard_id,
         scope: draft.scope,
@@ -624,6 +625,7 @@ type PayoutRuleRecord = {
   readonly profile_id: string | null;
   readonly recipient_id: string | null;
   readonly percentage: Prisma.Decimal | null;
+  readonly yard_percentage: Prisma.Decimal | null;
   readonly status: string;
   readonly version: number;
   readonly supersedes_rule_id: string | null;
@@ -686,6 +688,7 @@ function mapRule(row: PayoutRuleRecord): PayoutRule {
     profileId: row.profile_id ?? undefined,
     recipientId: row.recipient_id ?? undefined,
     percentage: row.percentage ? row.percentage.toFixed(6) : undefined,
+    yardPercentage: row.yard_percentage?.toFixed(6),
     status: row.status as PayoutRule["status"],
     version: row.version,
     supersedesRuleId: row.supersedes_rule_id ?? undefined,

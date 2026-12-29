@@ -73,7 +73,11 @@ export class PayoutController {
 
   async createRule(request: Request) {
     const { actor, yardId, service } = await this.scope(request);
-    return toPayoutRuleDto(await service.createDraftRule(actor, { yardId, ...parseRuleBody(request.body) }));
+    const body = parseRuleBody(request.body);
+    const draft = body.profileId !== undefined
+      ? await service.createDraftRuleFromProfile(actor, { yardId, ...body, profileId: body.profileId })
+      : await service.createDraftRule(actor, { yardId, ...body });
+    return toPayoutRuleDto(draft);
   }
 
   async activateRule(request: Request) {

@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { InMemoryPayoutRepository } from "../src/modules/payouts/payout.repository.js";
 import { PayoutService } from "../src/modules/payouts/payout.service.js";
 import { PayoutError } from "../src/modules/payouts/payout.types.js";
+import { parseActivationBody, parseRuleBody } from "../src/modules/payouts/payout.validators.js";
 import { toPayoutRuleViewDto } from "../src/modules/payouts/payout.dto.js";
 import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 
@@ -68,7 +69,7 @@ test("T-20 perfil de um recebedor gera DRAFT por profileId e ativa sem escalares
     ["DRAFT"],
   );
   await service.confirmRecipientAccount(actorA, recipient.id, "conta-opaca-a");
-  const active = await service.activateDraftRule(actorA, draft.id, { reason: "confirmação" });
+  const active = await service.activateDraftRule(actorA, draft.id, { yardPercentage: "100", reason: "confirmação" });
   assert.equal(active.status, "ACTIVE");
   assert.equal(active.profileId, profile.id);
   assert.equal(active.recipientId, undefined);
@@ -95,9 +96,24 @@ test("B-LEG-M05-10: a regra por perfil sai com as partes e o nome de cada recebe
   const [draft] = (await service.listDraftRulesMissingVigency(actorA, yardA)).map(toPayoutRuleViewDto);
   assert.deepEqual(draft.shares, expected);
   assert.doesNotMatch(JSON.stringify(draft), /conta-|tenant/i);
-  await service.activateDraftRule(actorA, draft.id, { reason: "confirmação", effectiveFrom: "2026-01-01" });
+  const activation = { reason: "confirmação", effectiveFrom: "2026-01-01" };
+  for (const [yardPercentage, errorReason] of [[undefined, "payout_yard_percentage_required"], ["100.000001", "invalid_percentage"]]) {
+    const body = yardPercentage === undefined ? activation : { ...activation, yardPercentage };
+    await assert.rejects(service.activateDraftRule(actorA, draft.id, parseActivationBody(body)), { statusCode: 422, reason: errorReason });
+    assert.deepEqual(repository.listRules(tenantA).map((rule) => rule.status), ["DRAFT"]);
+  }
+  const published = await service.activateDraftRule(actorA, draft.id, parseActivationBody({ ...activation, yardPercentage: "80" }));
+  assert.equal(published.yardPercentage, "80.000000");
+  const replay = await service.activateDraftRule(actorA, draft.id, parseActivationBody({ ...activation, yardPercentage: "80.0" }));
+  assert.equal(replay.id, published.id);
+  await assert.rejects(service.activateDraftRule(actorA, draft.id, parseActivationBody({ ...activation, yardPercentage: "81" })),
+    { statusCode: 409, reason: "payout_yard_percentage_changed" });
   const active = await service.getActiveRule(actorA, { yardId: yardA, scope: "YARD" });
   assert.deepEqual(active && toPayoutRuleViewDto(active).shares, expected);
+  assert.equal(active && toPayoutRuleViewDto(active).yardPercentage, "80.000000");
+  const profileDraft = { scope: "YARD", profileId: profile.id, ...activation };
+  assert.equal(parseRuleBody(profileDraft).profileId, profile.id);
+  assert.throws(() => parseRuleBody({ ...profileDraft, percentage: "80" }), { statusCode: 422 });
 });
 
 test("T-20 profileId inexistente falha sem DRAFT inventada", async () => {

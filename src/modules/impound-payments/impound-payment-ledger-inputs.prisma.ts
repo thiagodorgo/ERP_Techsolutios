@@ -56,7 +56,7 @@ export function createPrismaImpoundLedgerInputs(tx: Prisma.TransactionClient): I
               share.recipient.yard_id !== yardId || share.recipient.kind !== "YARD")) {
             return { ok: false, reason: "recipient_resolution_failed" };
           }
-          rule = { kind: "PROFILE", id: selected.id, version: selected.version, profileId: profile.id, profileVersion: profile.version };
+          rule = { kind: "PROFILE", id: selected.id, version: selected.version, profileId: profile.id, profileVersion: profile.version, yardPercentage: selected.yardPercentage };
           profileShares = profile.shares.map(share => ({
             recipientId: share.recipient_id, percentage: share.percentage.toString(),
             enteredProfileAt: share.entered_profile_at, entrySeq: share.entry_seq, recipient: account(share.recipient),

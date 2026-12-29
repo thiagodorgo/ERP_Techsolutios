@@ -198,7 +198,7 @@ async function seedProfile(base: Base, eligiblePartners = 1) {
     });
     const rule = await tx.payoutRule.create({
       data: {
-        tenant_id: base.tenantId, yard_id: base.yardId, scope: "YARD", profile_id: profile.id,
+        tenant_id: base.tenantId, yard_id: base.yardId, scope: "YARD", profile_id: profile.id, yard_percentage: "100",
         status: "ACTIVE", version: 1, reason: "Fixture do livro", confirmed_at: effectiveFrom,
         confirmed_by: base.actorId, effective_from: effectiveFrom, created_by: base.actorId, updated_by: base.actorId,
       },
