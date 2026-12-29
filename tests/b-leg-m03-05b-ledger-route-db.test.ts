@@ -449,6 +449,95 @@ if (!connectionString) {
         });
       });
 
+      await t.test("T-26-db · POST em pátio inativo reverte os dois livros quando a fila falha", async () => {
+        const tenant = await newTenant("inactive-yard");
+        const yardId = await newYard(tenant.id, await newBranch(tenant.id, "Inactive"), "Inactive");
+        await admin.yard.update({ where: { id: yardId }, data: { active: false } });
+        const processId = await newProcess(tenant, yardId);
+        const actor = await newActor(tenant, "gestor-inativo", "manager", { scope: "ORGANIZATION" });
+        const confirmation = {
+          tenant_id: tenant.id, status: "ACTIVE", account_confirmed_at: effectiveFrom,
+          created_by: tenant.ownerId, updated_by: tenant.ownerId, effective_from: effectiveFrom,
+        };
+        await admin.payoutRecipient.create({ data: {
+          ...confirmation, kind: "ORGANIZATION", display_name: "Gestora", payment_account_ref: "manager:inactive",
+        } });
+        const partner = await admin.payoutRecipient.create({ data: {
+          ...confirmation, kind: "YARD", yard_id: yardId, display_name: "Pátio", payment_account_ref: "yard:inactive",
+        } });
+        const rule = await admin.payoutRule.create({ data: {
+          tenant_id: tenant.id, yard_id: yardId, scope: "YARD", recipient_id: partner.id,
+          percentage: 80, status: "ACTIVE", version: 1, effective_from: effectiveFrom,
+          reason: "Regra de teste", confirmed_by: tenant.ownerId, confirmed_at: effectiveFrom,
+          created_by: tenant.ownerId, updated_by: tenant.ownerId,
+        } });
+        await admin.tenantPayoutSetting.create({ data: {
+          tenant_id: tenant.id, invoice_tax_rate: 5, municipal_tax_rate: 2, valid_from: effectiveFrom,
+        } });
+        const where = { tenant_id: tenant.id, process_id: processId };
+        const payoutCounts = () => Promise.all([
+          admin.payoutCharge.count({ where }), admin.payoutAllocation.count({ where }), admin.payoutHold.count({ where }),
+        ]);
+        const issue = async () => {
+          useRuntimeInputs = true;
+          try {
+            return await post(actor.token, processId, PIX);
+          } finally {
+            useRuntimeInputs = false;
+          }
+        };
+        const trigger = `t26_inactive_outbox_${marca}`;
+        await admin.$executeRawUnsafe(
+          `CREATE FUNCTION ${trigger}() RETURNS trigger LANGUAGE plpgsql AS $fn$
+           BEGIN
+             IF EXISTS (
+               SELECT 1 FROM impound_payment_ledgers l
+               JOIN payout_charges p ON p.tenant_id = l.tenant_id AND p.intent_id = l.intent_id
+               JOIN payout_holds h ON h.tenant_id = p.tenant_id AND h.charge_id = p.id
+               WHERE l.tenant_id = NEW.tenant_id AND l.id = NEW.ledger_id
+                 AND NOT p.yard_active AND h.reason = 'YARD_INACTIVE'
+             ) THEN
+               RAISE EXCEPTION 'T-26-INACTIVE-OUTBOX-FALHA-INJETADA';
+             END IF;
+             RETURN NEW;
+           END $fn$`,
+        );
+        try {
+          await admin.$executeRawUnsafe(
+            `CREATE TRIGGER ${trigger} BEFORE INSERT ON patio_charge_outbox FOR EACH ROW
+               WHEN (NEW.tenant_id = '${tenant.id}'::uuid) EXECUTE FUNCTION ${trigger}()`,
+          );
+          const failed = await issue();
+          assert.equal(failed.status, 500, failed.text);
+          assert.deepEqual(failed.body, {
+            error: { code: "INTERNAL_SERVER_ERROR", reason: "unknown_error", message: "Unexpected error." },
+          });
+          assert.deepEqual(await counts(tenant.id), Object.fromEntries(LEDGER_TABLES.map(table => [table, 0])));
+          assert.deepEqual(await payoutCounts(), [0, 0, 0]);
+        } finally {
+          await admin.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${trigger} ON patio_charge_outbox`);
+          await admin.$executeRawUnsafe(`DROP FUNCTION IF EXISTS ${trigger}()`);
+        }
+        const success = await issue();
+        assert.equal(success.status, 202, success.text);
+        assert.ok(success.body.intent?.id);
+        const [charge, allocations, holds] = await Promise.all([
+          admin.payoutCharge.findFirstOrThrow({ where }),
+          admin.payoutAllocation.findMany({ where }),
+          admin.payoutHold.findMany({ where }),
+        ]);
+        assert.deepEqual([charge.intent_id, charge.yard_active, charge.rule_id], [success.body.intent.id, false, rule.id]);
+        assert.deepEqual(allocations.map(part => [part.kind, part.amount.toFixed(2)]), [["RESIDUAL", "7.00"]]);
+        assert.deepEqual(holds.map(hold => [hold.due_recipient_id, hold.reason, hold.amount.toFixed(2)]), [
+          [partner.id, "YARD_INACTIVE", "93.00"],
+        ]);
+        assert.deepEqual(await payoutCounts(), [1, 1, 1]);
+        assert.deepEqual(await counts(tenant.id), {
+          impound_payment_intents: 1, impound_payment_refs: 1, impound_payment_ledgers: 1,
+          impound_payment_ledger_parts: 2, patio_charge_outbox: 1,
+        });
+      });
+
       // ------------------------------------------------------------------ B-LEG-M05-11 F3
       await t.test("T-F3-OUTBOX-LAST / T-02B-ROLL falha na fila desfaz ambos os livros com 500 sanitizado", async (subtest) => {
         subtest.after(() => { payout = undefined; });
@@ -582,13 +671,18 @@ if (!connectionString) {
           assert.equal(unconfirmed.status, 409, unconfirmed.text);
           assert.equal(unconfirmed.body.error?.reason, "cancellation_unconfirmed");
           assert.deepEqual(providerCalls, ["get:" + checkoutId, "cancel:" + checkoutId]);
-          const waiting = await snapshot();
-          assert.deepEqual(waiting.slice(2), original.slice(2));
-          assert.deepEqual(waiting[0], original[0]);
-          assert.deepEqual(await admin.impoundPaymentIntent.findMany({
-            where: { tenant_id: tenant.id, process_id: processId },
-            select: { id: true, status: true, cancel_reason: true, updated_by: true },
-          }), [{ id: intentId, status: "cancel_requested", cancel_reason: "cancel", updated_by: actor.userId }]);
+          const [waitingCounts, waitingIntents, ...waitingBooks] = await snapshot();
+          const [originalCounts, originalIntents, ...originalBooks] = original;
+          assert.deepEqual(waitingBooks, originalBooks);
+          assert.deepEqual(waitingCounts, originalCounts);
+          const [originalIntent] = originalIntents;
+          const [waitingIntent] = waitingIntents;
+          assert.ok(originalIntent && waitingIntent);
+          assert.ok(waitingIntent.updated_at >= originalIntent.updated_at);
+          assert.deepEqual(waitingIntents, [{
+            ...originalIntent, status: "cancel_requested", cancel_reason: "cancel",
+            updated_by: actor.userId, updated_at: waitingIntent.updated_at,
+          }]);
 
           providerConfirms = true;
           useRuntimeInputs = true;

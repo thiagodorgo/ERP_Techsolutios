@@ -277,7 +277,7 @@ test("T-04 · G-01 · POST reissue retoma a confirmação tardia e devolve a nov
     };
     repo.seedIntentForTests(checkout);
     const before = () => ({
-      intents: repo.allIntentsForTests(), refs: repo.allRefsForTests(),
+      intents: structuredClone(repo.allIntentsForTests()), refs: repo.allRefsForTests(),
       outbox: [...repo.outboxForTests()], reservations: repo.payoutReservationsForTests(),
     });
     const readInstructions = async () => {
@@ -304,12 +304,22 @@ test("T-04 · G-01 · POST reissue retoma a confirmação tardia e devolve a nov
     failAfterClaim = false;
     assert.equal(cancelCalls, 0);
     const waiting = before();
-    assert.deepEqual(waiting.intents.map(intent => intent.status), ["cancel_requested"]);
+    const [originalIntent] = original.intents;
+    const [waitingIntent] = waiting.intents;
+    assert.ok(originalIntent && waitingIntent);
+    assert.ok(waitingIntent.updatedAt >= originalIntent.updatedAt);
+    assert.deepEqual(waiting, {
+      ...original,
+      intents: [{
+        ...originalIntent, status: "cancel_requested", cancelReason: "cancel",
+        updatedBy: auth["x-user-id"], updatedAt: waitingIntent.updatedAt,
+      }],
+    });
     assert.deepEqual(await readInstructions(), ["cancel_requested", null, null]);
     const competingCharge = await call(baseUrl, path, { method: "POST", headers: auth, body });
     assert.equal(competingCharge.status, 409);
     assert.equal((competingCharge.body.error as { reason?: string }).reason, "payment_already_pending");
-    assert.deepEqual({ ...waiting, intents: original.intents }, original);
+    assert.deepEqual(before(), waiting);
 
     try {
       assert.equal((await send()).status, 409);
