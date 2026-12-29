@@ -342,6 +342,7 @@ test("T-TOP-02 cabeçalho não decide; sem nenhuma tela ligada é 403; perfil so
     ["GET /api/v1/financial-titles", 0],
     ["GET /api/v1/financial-titles/:financialTitleId", 0],
   ]);
+  const decidiuNoServicoDeTitulos = new Set<string>();
   const fechou: string[] = [];
   let combinacoes = 0;
   const seguemRecusadas = new Set<string>();
@@ -392,6 +393,9 @@ test("T-TOP-02 cabeçalho não decide; sem nenhuma tela ligada é 403; perfil so
             if (aberturas !== undefined && negadas.length === 1 && negadas[0] === "screen:finance.receivables"
               && quem.permissoes.has("screen:finance.payables")) {
               abriuNoPortaoDeTitulos.set(rota.operacao, aberturas + 1);
+            } else if (aberturas === undefined && TITULOS_POR_LADO.includes(rota.operacao)) {
+              assert.ok(negadas.length < chaves.length, rotulo);
+              decidiuNoServicoDeTitulos.add(rota.operacao);
             } else {
               abriu.push(rotulo);
             }
@@ -406,7 +410,7 @@ test("T-TOP-02 cabeçalho não decide; sem nenhuma tela ligada é 403; perfil so
   }
   assert.deepEqual(abriu, []);
   assert.deepEqual([...abriuNoCaixa].sort(), [...CAIXA_DO_BALCAO].sort());
-
+  assert.deepEqual([...decidiuNoServicoDeTitulos].sort(), TITULOS_POR_LADO.filter((operacao) => !abriuNoPortaoDeTitulos.has(operacao)).sort());
   assert.deepEqual(fechou, []);
   assert.equal(abriuNoPortaoDeTitulos.get("GET /api/v1/financial-titles"), 94);
   assert.equal(abriuNoPortaoDeTitulos.get("GET /api/v1/financial-titles/:financialTitleId"), 94);
@@ -436,7 +440,7 @@ test("T-TOP-02 cabeçalho não decide; sem nenhuma tela ligada é 403; perfil so
   assert.deepEqual(consultas.mock.calls[0]?.arguments[0].directions, ["payable"]);
 
   const ambasNegadas = ator(["legacy_finance"], ["screen:finance.receivables", "screen:finance.payables"]);
-  await assert.rejects(() => listarSemView(ambasNegadas), { statusCode: 403, reason: "direction_forbidden" });
+  await assert.rejects(() => listarSemView(ambasNegadas), { statusCode: 403, reason: "screen_permission_required" });
   assert.equal(consultas.mock.callCount(), 1, "nenhuma consulta com as duas telas negadas");
   // Os casos em que outra tela ligada existe e, mesmo assim, desligar UMA continua recusando (o alcance é pergunta do dono).
   assert.deepEqual([...seguemRecusadas].sort(), congelado.telaDesligadaSegueRecusando);

@@ -265,7 +265,7 @@ function analisarArquivo(arquivo, arvore, existentes = new Set()) {
       if (bindings && ts.isNamedImports(bindings)) {
         for (const entrada of bindings.elements) {
           const local = entrada.name.text;
-          if (!importacaoBiblioteca) objetosDeEstilo.add(local);
+          if (!destino && !importacaoBiblioteca && !clausula.isTypeOnly && !entrada.isTypeOnly) objetosDeEstilo.add(local);
           nomes.set(local, entrada.propertyName?.text ?? local);
           componenteLocal ||= !importacaoBiblioteca && NOMES_DE_PECA.has(local);
           if (destino && !clausula.isTypeOnly && !entrada.isTypeOnly) {
