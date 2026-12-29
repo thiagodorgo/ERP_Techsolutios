@@ -381,6 +381,14 @@ e escrita para o vencedor no PR 5.
   de build (`APP_VERSION`/`GIT_COMMIT`) injetados por `--build-arg` e expostos no `/health` (sem segredo).
 - **Frontend** — `frontend/Dockerfile` (Vite build -> **nginx** servindo o estatico, com gzip, cache de assets
   e proxy same-origin de `/api/` para o backend). Justificativa: nginx da cache/gzip nativos e desacopla do backend.
+
+#### CSP do mapa na Console (B-MAPA-AWS F4, 29/12/2026)
+O Mapa Operacional / aba Mapa da OS / Rastreamento passam a renderizar o mapa base pela Amazon Location
+(`VITE_AWS_LOCATION_MAP_KEY`, chave SO de mapa restrita ao dominio). Se a Console publicar uma CSP, ela precisa
+liberar — alem das origens atuais — `connect-src` e `img-src` para `https://maps.geo.sa-east-1.amazonaws.com`
+e `worker-src blob:` (o MapLibre usa worker em blob). Sem a chave configurada no build os mapas caem no
+esquematico (nao ha falha de CSP). Nenhum segredo de servidor vive no navegador (a chave que GASTA fica so no
+servidor; esta do navegador so desenha o mapa, com validade e alarme na AWS).
 - **CI publica no GHCR** — o job `docker` do `ci.yml` builda a imagem do backend em TODO PR (valida o Dockerfile)
   e **publica no GHCR** (`ghcr.io/<owner>/erp-backend:<sha>` + `:latest`) **apenas em push na `main`**, via
   `GITHUB_TOKEN` (sem conta/segredo externo).

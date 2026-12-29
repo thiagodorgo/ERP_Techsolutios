@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import React from "react";
@@ -8,7 +9,6 @@ import { MemoryRouter } from "react-router-dom";
 
 import { buildCommandDestinations } from "../src/components/command-palette/logic";
 import { buildSidebarNav } from "../src/layouts/appSidebarNav";
-import { OPERATIONAL_MAP_STYLE } from "../src/modules/operations/map/map/mapStyle";
 import { adaptTrack } from "../src/modules/telemetry/telemetry.adapter";
 import { buildTelemetryQuery, getTelemetryTrack } from "../src/modules/telemetry/telemetry.service";
 import { classifyTrackDisplay, TRACK_EMPTY_MESSAGE } from "../src/modules/telemetry/pages/RastreamentoPage";
@@ -20,8 +20,8 @@ import { classifyTrackDisplay, TRACK_EMPTY_MESSAGE } from "../src/modules/teleme
 //     forbidden; 422 window_too_large→invalid_window honesto; mock→vazio (D-007);
 // (c) empty HONESTO — count 0 → "empty" ("Sem pontos no período"), nunca trajeto fabricado; needs_professional
 //     não chama o endpoint;
-// (d) gating telemetry:read (sidebar + paleta); (e) reuso de MapLibre US$ 0 (OPERATIONAL_MAP_STYLE OpenFreeMap
-//     keyless) + canvas SSR-safe (sem WebGL); (f) render PT-BR sem coordenada no DOM.
+// (d) gating telemetry:read (sidebar + paleta); (e) reuso do estilo AWS do Mapa Operacional + canvas SSR-safe
+//     (sem WebGL); (f) render PT-BR sem coordenada no DOM.
 
 // ── (a) §2.8 — o adapter descarta coordenada-extra/IP/tenant_id/sdk_int/speed mesmo se o backend vazar ──────
 test("adaptTrack: §2.8 — projeta SÓ {capturedAt,lat,lng,accuracyM}; descarta ip/tenant_id/sdk_int/speed/device", () => {
@@ -173,11 +173,13 @@ test("gating: a paleta só oferece Rastreamento a quem tem telemetry:read", () =
 });
 
 // ── (e) reuso de MapLibre US$ 0 — style OpenFreeMap keyless + canvas SSR-safe (sem WebGL) ───────────────────
-test("provedor: o Rastreamento reusa OPERATIONAL_MAP_STYLE (OpenFreeMap keyless, sem Google/Mapbox/chave)", () => {
-  const source = OPERATIONAL_MAP_STYLE.sources.openmaptiles as { type: string; url?: string };
-  assert.equal(source.url, "https://tiles.openfreemap.org/planet");
-  const serialized = JSON.stringify(OPERATIONAL_MAP_STYLE);
-  assert.doesNotMatch(serialized, /googleapis|mapbox|api_key|access_token/i);
+test("provedor: o Rastreamento reusa o estilo AWS do Mapa Operacional (sem Google/Mapbox/chave/terceiro)", () => {
+  const TRACK_SRC = readFileSync(
+    new URL("../src/modules/telemetry/components/TrackMapCanvas.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(TRACK_SRC, /loadOperationalMapStyle/);
+  assert.doesNotMatch(TRACK_SRC, /openfreemap|maps\.googleapis|nominatim\.openstreetmap/i);
 });
 
 test("TrackMapCanvas: SSR renderiza container + loading SEM instanciar WebGL (fallback honesto)", async () => {

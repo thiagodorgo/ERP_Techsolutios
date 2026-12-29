@@ -7,8 +7,6 @@ import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 
 import {
-  buildOperationalMapStyle,
-  OPERATIONAL_MAP_STYLE,
   OPERATIONAL_MAP_TOKENS,
   OPERATIONAL_MAP_DEFAULT_CENTER,
   OPERATIONAL_MAP_DEFAULT_ZOOM,
@@ -22,9 +20,9 @@ import {
 } from "../src/modules/operations/map/map/mapMarkers";
 import type { FieldLocationItem } from "../src/modules/operations/map/operations-map.types";
 
-// J-MAPAS-10 (D1/D2/D4) — canvas MapLibre pixel do protótipo: estilo CLARO "voyager-like" próprio
-// (CARTO rejeitado por ToS; OpenFreeMap keyless mantido), losangos/rotas/popup, memória da visão
-// (Brasil z4 default) e REMOÇÃO do auto-fit/focus-city do caminho de câmera. SSR-safe preservado.
+// J-MAPAS-10 (D1/D2/D4) → B-MAPA-AWS F4 — canvas MapLibre pixel do protótipo: tokens claros
+// "voyager-like" (CARTO rejeitado por ToS) recolorindo o mapa base da Amazon Location, losangos/rotas/
+// popup, memória da visão (Brasil z4 default) e REMOÇÃO do auto-fit/focus-city. SSR-safe preservado.
 
 const SRC = new URL("../src/modules/operations/map/components/", import.meta.url);
 const LIBRE_SRC = readFileSync(fileURLToPath(new URL("OperationsMapLibreCanvas.tsx", SRC)), "utf8");
@@ -45,16 +43,14 @@ function makeLocation(overrides: Partial<FieldLocationItem> = {}): FieldLocation
   };
 }
 
-// 1 — OpenFreeMap keyless MANTIDO (regra de ouro Ω1): mesma fonte de tiles, sem chave, sem Google/Mapbox.
-test("estilo continua OpenFreeMap keyless (sem googleapis/mapbox/api_key no JSON)", () => {
-  const style = buildOperationalMapStyle();
-  assert.equal(style.version, 8);
-  const source = style.sources.openmaptiles as { type: string; url?: string };
-  assert.equal(source.type, "vector");
-  assert.equal(source.url, "https://tiles.openfreemap.org/planet");
-  assert.match(String(style.glyphs), /tiles\.openfreemap\.org\/fonts/);
-  const serialized = JSON.stringify(style);
-  assert.doesNotMatch(serialized, /googleapis|mapbox|api_key|access_token/i);
+// 1 — B-MAPA-AWS F4: o módulo de estilo virou Amazon Location; nenhum terceiro no fonte.
+test("módulo de estilo é Amazon Location (sem openfreemap/googleapis/nominatim no fonte)", () => {
+  const MAPSTYLE_SRC = readFileSync(
+    fileURLToPath(new URL("../src/modules/operations/map/map/mapStyle.ts", import.meta.url)),
+    "utf8",
+  );
+  assert.doesNotMatch(MAPSTYLE_SRC, /openfreemap|maps\.googleapis|nominatim\.openstreetmap/i);
+  assert.match(MAPSTYLE_SRC, /amazonaws\.com\/v2\/styles\/Standard\/descriptor/);
 });
 
 // 2 — D1: token-set CLARO "voyager-like" — fundo creme, água azul-clara, vias brancas/amarelas,
@@ -67,20 +63,8 @@ test("tokens CLAROS: fundo creme, água azul-clara, vias claras, rótulos cinza-
   assert.equal(t.roadMajor, "#fbe7a3");
   assert.equal(t.label, "#3f4a5c");
   assert.equal(t.labelHalo, "#ffffff");
-  // Nenhum token do basemap navy antigo sobrou no estilo.
-  const serialized = JSON.stringify(buildOperationalMapStyle());
-  assert.doesNotMatch(serialized, /#0f1722|#13233a|#101d28/);
-  assert.match(String(buildOperationalMapStyle().name), /claro/i);
-});
-
-// 3 — o estilo pinta as camadas com os tokens claros (background/água/rótulo).
-test("OPERATIONAL_MAP_STYLE aplica os tokens claros em background, água e place-label", () => {
-  const background = OPERATIONAL_MAP_STYLE.layers.find((layer) => layer.id === "background");
-  const water = OPERATIONAL_MAP_STYLE.layers.find((layer) => layer.id === "water");
-  const placeLabel = OPERATIONAL_MAP_STYLE.layers.find((layer) => layer.id === "place-label");
-  assert.equal((background as { paint: Record<string, unknown> }).paint["background-color"], OPERATIONAL_MAP_TOKENS.background);
-  assert.equal((water as { paint: Record<string, unknown> }).paint["fill-color"], OPERATIONAL_MAP_TOKENS.water);
-  assert.equal((placeLabel as { paint: Record<string, unknown> }).paint["text-color"], OPERATIONAL_MAP_TOKENS.label);
+  // Nenhum token do basemap navy antigo sobrou nos tokens.
+  assert.doesNotMatch(JSON.stringify(t), /#0f1722|#13233a|#101d28/);
 });
 
 // 4 — D4: default de câmera = BRASIL z4 (verbatim do protótipo), ordem [lng, lat] do MapLibre.
