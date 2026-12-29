@@ -340,6 +340,7 @@ export function ExitQueueScreen({ queue }: { readonly queue: ExitQueue }) {
       <Input type="date" label="Saída (até)" value={periodEnd} onChange={(event) => setPeriodEnd(event.target.value)} />
       <Button
         type="button"
+        size="sm"
         variant="secondary"
         aria-pressed={shortcutOn}
         onClick={() => {
