@@ -651,6 +651,25 @@ async function backgroundRefresh() {
   await settle();
 }
 
+test("A15: modal e página do dossiê montam Pessoas do processo para o mesmo processo", async () => {
+  const path = `/patios/processos/${ID}`;
+  const entries = [
+    [h(Routes, null, h(Route, { path: "/patios/processos/:processId", element: h(ProcessoDossiePage) })), path],
+    [h(VehicleDossieModal, { processId: ID, onClose: () => undefined }), "/"],
+  ] as const;
+  for (const [entry, url] of entries) {
+    const server = createServer();
+    const page = await mountInApp(entry, url, "B");
+    try {
+      if (url === path) await press(page.container, "Identificação");
+      assert.match(visible(page.container), /Pessoas do processo/, url === path ? "página" : "modal");
+      assert.ok(server.log.some(({ method, path }) => method === "GET" && path.endsWith(`/${ID}/parties`)));
+    } finally {
+      await page.unmount();
+    }
+  }
+});
+
 test("T-REC-04b a releitura de fundo que falha (rede ou 403) não fecha a janela nem apaga o que foi digitado (E-2)", async (t) => {
   for (const [name, node, path] of [
     ["página do dossiê", h(Routes, null, h(Route, { path: "/patios/processos/:processId", element: h(ProcessoDossiePage) })), `/patios/processos/${ID}`],
