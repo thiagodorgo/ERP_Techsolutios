@@ -67,6 +67,7 @@ export function ChecklistRunsPanel({
   denied,
   onRetry,
   idPrefix = "vistoria",
+  showStage = false,
 }: {
   readonly runs: readonly ChecklistRunSummaryItem[];
   readonly loading: boolean;
@@ -75,6 +76,8 @@ export function ChecklistRunsPanel({
   readonly onRetry: () => void;
   /** Prefixo dos ids das linhas (`<prefixo>-<id>`): ids únicos no DOM quando o painel aparece duas vezes (impressão). */
   readonly idPrefix?: string;
+  /** Mostra a etapa (entrada, saída…) sob o nome, sem coluna nova: em janela estreita a tabela não cortava. Só na tela: o impresso segue como está até haver decisão. */
+  readonly showStage?: boolean;
 }) {
   const hasRuns = runs.length > 0;
   const tableRef = useRef<HTMLTableElement>(null);
@@ -152,7 +155,7 @@ export function ChecklistRunsPanel({
                           {/* Ω-VID PR-08 (junta, MÉDIA) — identidade real da linha pelo NOME do formulário; fallback ao
                               rótulo genérico só quando o backend não resolve o nome. */}
                           <span style={primaryStyle}>{run.templateName ?? "Checklist do guincho"}</span>
-                          <small style={legendStyle}>{`Formulário v${run.templateVersion}`}</small>
+                          <small style={legendStyle}>{`${showStage ? `${runStageLabel(run.role)} · ` : ""}Formulário v${run.templateVersion}`}</small>
                           {run.collectionJustification ? <WebCollectionSeal justification={run.collectionJustification} /> : null}
                           {isSuperseded && currentInList && (
                             <small style={legendStyle}>
@@ -211,6 +214,16 @@ export function ChecklistRunsPanel({
 }
 
 export default ChecklistRunsPanel;
+
+/** B-LEG-M02-04 04c — a etapa de cada vistoria, para entrada e saída do pátio não se confundirem. */
+const STAGE_LABELS: Readonly<Record<string, string>> = {
+  collection: "Coleta do guincho",
+  delivery: "Entrega do guincho",
+  generic: "Guincho",
+  custody_yard: "Entrada no pátio",
+  custody_exit: "Saída do pátio",
+};
+export const runStageLabel = (role: string | null | undefined): string => (role && STAGE_LABELS[role]) || "Não informada";
 
 // ─────────────── B-LEG-M02-10 fatia 10d — correção de vistoria no dossiê (desenho único) ───────────────
 // Referência aprovada: `screen-refs/vistoria-correcao-3opcoes.reference.html` (B · indicadores, linha das versões e

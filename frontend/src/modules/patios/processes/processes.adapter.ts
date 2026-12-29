@@ -1142,6 +1142,13 @@ function adaptInspection(item: Record<string, unknown>): InspectionData | null {
     internalObjects: readString(item, ["internalObjects", "internal_objects"]) ?? null,
     missingEquipment: readString(item, ["missingEquipment", "missing_equipment"]) ?? null,
     odometerKm: readString(item, ["odometerKm", "odometer_km"]) ?? null,
+    // B-LEG-M02-13b — Ficha de Avaliação: o texto fica byte a byte como o servidor devolveu (valor antigo fora da lista).
+    doorCount: readNumber(item, ["doorCount", "door_count"]) ?? null,
+    manufactureYear: readNumber(item, ["manufactureYear", "manufacture_year"]) ?? null,
+    plateCondition: typeof item.plateCondition === "string" && item.plateCondition !== "" ? item.plateCondition : null,
+    fuelType: typeof item.fuelType === "string" && item.fuelType !== "" ? item.fuelType : null,
+    fuelQuantity: readString(item, ["fuelQuantity", "fuel_quantity"]) ?? null,
+    hasKey: readBoolean(item, ["hasKey", "has_key"]) ?? null,
     observations: readString(item, ["observations"]) ?? null,
     signerName: readString(item, ["signerName", "signer_name"]) ?? null,
     signatureStatus,

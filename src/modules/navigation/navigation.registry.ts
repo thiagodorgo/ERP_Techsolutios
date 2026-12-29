@@ -445,6 +445,20 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     requiredModules: ["finance"],
     tenantOnly: true,
   },
+  // B-PROVEDORES-POR-PATIO F5 — Configurações: integrações de pagamento e de nota. Cada rota confere a própria permissão.
+  {
+    id: "tenant.integrations",
+    label: "Integrações",
+    description: "Provedores de pagamento e de nota, por pátio.",
+    path: "/administrator/settings/integrations",
+    icon: "PlugZap",
+    group: "finance",
+    order: 427,
+    status: "implemented",
+    requiredPermissions: ["provider_connections:read"],
+    requiredModules: ["finance"],
+    tenantOnly: true,
+  },
   {
     id: "finance.payments",
     label: "Pagamentos",

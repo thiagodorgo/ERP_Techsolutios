@@ -51,6 +51,7 @@ import { ChecklistReopenDialog, isAwaitingCorrection, VistoriasCorrecoesPanel } 
 import { ChecklistRunsPanel } from "./ChecklistRunsPanel";
 import { CustodyHistoryPanel } from "./CustodyHistoryPanel";
 import { DossiePrintDocument } from "./DossiePrintDocument";
+import { EvaluationSheet } from "./EvaluationSheet";
 import { buildInspectionVersionChain, InspectionCorrectionDialog, InspectionSection, type CorrectionSubmitResult } from "./InspectionSection";
 import { InspectionPhotosPanel } from "./InspectionPhotosPanel";
 import { YardExitComparisonPanel } from "./YardExitComparisonPanel";
@@ -495,6 +496,10 @@ function DossieContent({
           </div>
         ) : null}
 
+        {(effectiveTab === "inspection" || effectiveTab === "vistorias") && !unreadable ? (
+          <EvaluationSheet key={`ficha-${process.id}`} processId={process.id} view={inspection} context={context} onChanged={onReload} />
+        ) : null}
+
         {effectiveTab === "inspection" || effectiveTab === "vistorias" ? <LinkedYardExitComparison key={process.id} processId={process.id} context={context} runs={checklistRuns} /> : null}
 
         {effectiveTab === "photos" && !unreadable ? (
@@ -509,7 +514,7 @@ function DossieContent({
             aparece sem a permissão — dossieTabsFor); o painel ainda defende com o estado "denied" (backend é a
             autoridade do gate duplo). Somente leitura: o guincheiro preenche no mobile. */}
         {effectiveTab === "checklist" && canReadChecklist && !correction ? (
-          <ChecklistRunsPanel runs={checklistRuns} loading={checklistLoading} error={checklistError} denied={checklistDenied} onRetry={onReloadChecklist} />
+          <ChecklistRunsPanel runs={checklistRuns} loading={checklistLoading} error={checklistError} denied={checklistDenied} onRetry={onReloadChecklist} showStage />
         ) : null}
 
 

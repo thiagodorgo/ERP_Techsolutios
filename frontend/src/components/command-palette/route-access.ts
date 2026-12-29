@@ -115,6 +115,7 @@ const ERP_RULES: Readonly<Record<string, Rule>> = {
   "/controle/notificacoes": one("notifications:create"),
   "/administrator/settings": guard(["tenant_settings:read", "tenant.manage", "tenant:manage"]),
   "/administrator/settings/finance/fiscal": one("fiscal_config:manage"),
+  "/administrator/settings/integrations": guard(["provider_connections:read", "provider_connections:manage"]),
   "/administrator/subscription": one("billing:read"),
   "/legacy-archive": ({ can }) =>
     can(can("legacy_archive:read") && can("legacy_archive:read_people") && can("users.read") ? "legacy_archive:read" : "legacy_archive:read_yard"),
