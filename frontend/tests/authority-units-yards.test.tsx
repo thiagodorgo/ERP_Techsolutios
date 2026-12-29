@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test, { after } from "node:test";
 
 import { elements, installMiniDom, propsOf, text, type MiniDomElement } from "./helpers/mini-dom";
@@ -28,7 +29,7 @@ const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
 const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
 const { mockSession } = await import("../src/mocks/auth/context");
-const { AuthorityUnitsPage } = await import("../src/modules/registry/authority-units/pages/AuthorityUnitsPage");
+const { AuthorityUnitsPage, AuthorityUnitYardsRoute } = await import("../src/modules/registry/authority-units/pages/AuthorityUnitsPage");
 
 type Json = Record<string, unknown>;
 const act = (React as unknown as { act: (callback: () => Promise<void> | void) => Promise<void> }).act;
@@ -106,7 +107,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 }) as typeof fetch;
 
 const ALL = ["authority_units:read", "authority_units:create", "authority_units:update", "jurisdiction:read", "jurisdiction:create", "jurisdiction:update", "yard:read", "screen:registry.authorityUnits"];
-type Scene = { readonly permissions?: string[]; readonly url?: string; readonly whole?: boolean; readonly units?: Json[]; readonly profiles?: Json[]; readonly reading?: typeof reading };
+type Scene = { readonly permissions?: string[]; readonly url?: string; readonly whole?: boolean; readonly units?: Json[]; readonly profiles?: Json[]; readonly reading?: typeof reading; readonly page?: typeof AuthorityUnitsPage };
 async function mount(scene: Scene = {}) {
   const permissions = scene.permissions ?? ALL;
   writes = []; ticks = []; yardReads = [];
@@ -121,8 +122,9 @@ async function mount(scene: Scene = {}) {
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: "org-a", tenantName: "Organização Sintética", tenantStatus: "active", branchId: "", branchName: "", role: "Administração", permissions, enabledModules: [], scope: "tenant" }));
   const container = dom.doc.body.appendChild(dom.doc.createElement("div")) as MiniDomElement;
   const root = createRoot(container as unknown as Element);
+  const Page = scene.page ?? AuthorityUnitsPage;
   await act(async () => {
-    root.render(<MemoryRouter initialEntries={[scene.url ?? "/cadastros/orgaos-unidades"]}><AuthProvider><TenantProvider><PermissionProvider><AuthorityUnitsPage /></PermissionProvider></TenantProvider></AuthProvider></MemoryRouter>);
+    root.render(<MemoryRouter initialEntries={[scene.url ?? "/cadastros/orgaos-unidades"]}><AuthProvider><TenantProvider><PermissionProvider><Page /></PermissionProvider></TenantProvider></AuthProvider></MemoryRouter>);
   });
   await settle();
   return async () => { await act(async () => root.unmount()); dom.doc.body.removeChild(container); };
@@ -299,5 +301,25 @@ test("trocar de unidade descarta a resposta atrasada da anterior", async () => {
   await settle();
   silent("Pátio Atrasado");
   says("Pátio Sul");
+  await unmount();
+});
+
+test("T-56: o caminho que o menu do servidor publica tem rota na tela, guardada pela leitura e pela organização inteira", async () => {
+  const registry = readFileSync(new URL("../../src/modules/navigation/navigation.registry.ts", import.meta.url), "utf8");
+  const entry = /id: "patios\.authorityUnitYards",[\s\S]*?path: "([^"]+)"[\s\S]*?requiredPermissions: \[([^\]]*)\]/.exec(registry)!;
+  const [, menuPath, menuPermissions] = entry;
+  const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+  const declared = app.split("<Route").filter((block) => block.includes(`path="${menuPath}"`));
+  assert.equal(declared.length, 1, `rotas ${menuPath} no App.tsx`);
+  assert.ok(declared[0]!.includes(`<PermissionGuard permissions={[${menuPermissions}]}>`), "o guard da rota é a permissão do menu");
+  assert.match(declared[0]!, /<AuthorityUnitYardsRoute \/>/);
+
+  let unmount = await mount({ page: AuthorityUnitYardsRoute, url: menuPath });
+  says("Órgãos e unidades");
+  assert.ok(rows().length > 0);
+  await unmount();
+  unmount = await mount({ page: AuthorityUnitYardsRoute, url: menuPath, whole: false });
+  says("Acesso não permitido");
+  assert.equal(rows().length, 0);
   await unmount();
 });
