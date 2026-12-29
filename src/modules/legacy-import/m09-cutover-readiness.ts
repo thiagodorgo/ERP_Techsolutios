@@ -192,6 +192,7 @@ function checkPartitions(rows: readonly Partition[], organizationRef: string): s
         !REHEARSAL_TABLES.has(table) || !isCode(state) || ref !== organizationRef ||
         ![read, preserved, held, structureOnly, live].every(isCount) || unexpected !== 0 ||
         read !== preserved + held + structureOnly || live > preserved ||
+        (table === "atendimento" && state === "open" && live !== preserved) ||
         ((completedAttendance || table === "atendimento_seguradora") && live !== 0)) {
       failure ??= "partition_invalid";
     } else if (read !== preserved + held) {
