@@ -763,7 +763,7 @@ if (!connectionString) {
           assert.ok(createdId);
           const online = await admin.impoundPaymentIntent.findUniqueOrThrow({ where: { id: createdId } });
           assert.equal(online.provider, "stripe");
-          assert.equal(online.payment_connection_id, connections.get(online.tenant_id));
+          assert.equal(online.payment_connection_id, connections.get(tenant.id));
           assert.equal(online.payment_group_connection_id, null);
           const book = await admin.payoutCharge.findFirstOrThrow({
             where: { tenant_id: tenant.id, process_id: manualYardProcess, intent_id: createdId },

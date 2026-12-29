@@ -827,16 +827,13 @@ async function createPrismaImpoundPaymentService(): Promise<ImpoundPaymentServic
     ledgerInputsInTransaction: createPrismaImpoundLedgerInputs,
     async resolveCancellation(intent) {
       if (!env.BILLING_PROVIDERS_ENABLED) return undefined;
-      const { resolvePatioReissueCancellation } = await import("../subscription-billing/outbox/channel.runtime.js");
-      return resolvePatioReissueCancellation(intent);
+      const { createRecordedPatioPaymentPortResolver, resolvePatioReissueCancellation } =
+        await import("../subscription-billing/outbox/channel.runtime.js");
+      return resolvePatioReissueCancellation(intent, () => createRecordedPatioPaymentPortResolver(prisma)(intent));
     },
     async requery(intent, revalidateScope) {
       const { createRuntimePatioRequery } = await import("../subscription-billing/outbox/channel.runtime.js");
       return createRuntimePatioRequery(prisma, intent, revalidateScope);
-    },
-    async resolveCancellation(intent) {
-      const { createRecordedPatioPaymentPortResolver } = await import("../subscription-billing/outbox/channel.runtime.js");
-      return createRecordedPatioPaymentPortResolver(prisma)(intent);
     },
   });
 }
