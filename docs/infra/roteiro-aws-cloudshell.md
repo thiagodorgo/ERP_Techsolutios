@@ -1545,7 +1545,10 @@ psql -Atc "GRANT EXECUTE ON FUNCTION public.auth_login_candidates(text) TO erp_r
 Registre a execução e a conferência na ata de go-live.
 
 ### 6.9 Aplicativo de campo de produção apontando para `https://api.<DOMINIO>` e ensaio num celular de verdade — D-AWS-14
-**Objetivo:** gerar o app de campo de produção apontando para a API da AWS e provar o caminho de ponta a ponta num **celular real**, contra a AWS, antes da ata de go-live. Os detalhes do build são os do repositório (`mobile/flutter_app/README.md`): `ERP_AUTH_MODE=remote`, `API_BASE_URL` e `PORTAL_BASE_URL` (os dois endereços só valem em `https`; sem o do portal, o técnico entra normalmente e a autoridade vê um aviso) — não invente flags, meça no repo. **Terminal:** uma máquina com o Flutter do repositório, na versão fixada em `.github/workflows/ci.yml` (o CloudShell não tem Flutter).
+**Objetivo:** gerar o app de campo de produção apontando para a API da AWS e provar o caminho de ponta a ponta num **celular real**, contra a AWS, antes da ata de go-live. Os detalhes do build são os do repositório (`mobile/flutter_app/README.md`): `ERP_AUTH_MODE=remote`, `API_BASE_URL`, `ERP_WEB_ORIGIN` e `PORTAL_BASE_URL`. Use endereços `https`. Sem `PORTAL_BASE_URL`, o técnico entra normalmente e a autoridade vê um aviso. **Terminal:** uma máquina com o Flutter do repositório, na versão fixada em `.github/workflows/ci.yml` (o CloudShell não tem Flutter).
+
+Use `https://app.${DOMINIO}` em `ERP_WEB_ORIGIN`, pois essa é a origem que o console imprime na etiqueta. A API continua em `https://api.${DOMINIO}`. O compilador rejeita o release de produção se faltar a origem do console.
+
 ```bash
 cd mobile/flutter_app
 DOMINIO="<seu-dominio>"   # troque pelo mesmo domínio do roteiro, sem www (ex.: suaempresa.com.br)
@@ -1554,10 +1557,11 @@ if [ -z "$DOMINIO" ] || [ "$DOMINIO" = "<seu-dominio>" ]; then
   printf 'ERRO: defina DOMINIO no passo 6.9 (ex.: suaempresa.com.br) antes do build.\n' >&2
 else
   flutter pub get
-  flutter build apk \
+  flutter build apk --release \
     --dart-define=ERP_AUTH_MODE=remote \
     --dart-define=ERP_ENV=production \
     --dart-define=API_BASE_URL=https://api.${DOMINIO} \
+    --dart-define=ERP_WEB_ORIGIN=https://app.${DOMINIO} \
     --dart-define=PORTAL_BASE_URL="${PORTAL_AUTORIDADE}"
 fi
 ```

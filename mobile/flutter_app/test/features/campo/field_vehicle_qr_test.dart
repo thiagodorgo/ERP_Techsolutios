@@ -55,7 +55,8 @@ class _FakeTransport implements HttpClientAdapter {
 }
 
 // A prova entre as três aplicações usa as dependências Node do backend e
-// frontend. Rode com --dart-define=CA_QR_13_INTEGRATION=true.
+// frontend. Use --dart-define=CA_QR_13_INTEGRATION=true e
+// --dart-define=ERP_WEB_ORIGIN=https://app.example.
 Future<Map<String, dynamic>> _qrBridge([String? code]) async {
   final result = await Process.run(
     'node',
@@ -88,7 +89,10 @@ void main() {
 
   if (const bool.fromEnvironment('CA_QR_13_INTEGRATION')) {
     test('CA-QR-13: folha impressa real abre a OS atribuída', () async {
+      client.options.baseUrl = 'https://api.example';
       final printed = await _qrBridge();
+      final label = Uri.parse(printed['label'] as String);
+      expect(label.origin, 'https://app.example');
       final statuses = <int>[];
       final transport = _FakeTransport((request) async {
         final outcome = await _qrBridge(
@@ -99,9 +103,8 @@ void main() {
         return _json(status, outcome['body'] as Object);
       });
 
-      final result = await repository(
-        transport,
-      ).resolve(printed['label'] as String);
+      final reader = repository(transport);
+      final result = await reader.resolve(label.toString());
 
       expect(statuses, [200]);
       expect(result, isA<FieldVehicleFound>());
@@ -109,6 +112,12 @@ void main() {
       expect(vehicle.plateMasked, 'ABC1D**');
       expect(vehicle.model, 'Sedã');
       expect(vehicle.color, 'Azul');
+
+      for (final host in ['api.example', 'fora.example']) {
+        final otherLabel = label.replace(host: host).toString();
+        expect(await reader.resolve(otherLabel), isA<FieldVehicleNotFound>());
+      }
+      expect(transport.requests.single.uri.origin, 'https://api.example');
     });
   }
 

@@ -39,7 +39,7 @@ await getMemoryImpoundRepositoryForTests().createProcess({
 });
 
 const code = signImpoundQrCode(deriveImpoundQrKey(env.PORTAL_LOG_SECRET), processId);
-globalThis.window = { location: { origin: "https://erp.example" } };
+globalThis.window = { location: { origin: "https://app.example" } };
 const sheet = QrVehicleLabelSheet({ code, plate: "ABC1D23" });
 const qr = sheet.props.children.find(({ type }) => type === QrCode);
 assert.ok(qr, "a folha de impressão contém um QR");

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,6 +9,7 @@ import 'router.dart';
 import '../core/auth/auth_notifier.dart';
 import '../core/bootstrap/app_entry_provider.dart';
 import '../core/bootstrap/bootstrap_repository.dart';
+import '../core/config/app_config.dart';
 import '../core/network/connectivity_bridge.dart';
 import '../core/location/location_consent_providers.dart';
 import '../core/location/location_gate.dart';
@@ -19,7 +21,13 @@ import '../shared/brand/patiosul_brand.dart';
 import '../shared/theme/erp_mobile_theme.dart';
 
 class ErpMobileApp extends ConsumerStatefulWidget {
-  const ErpMobileApp({super.key});
+  // O ponto de entrada usa const, então a falta do define falha na compilação.
+  const ErpMobileApp({super.key})
+    : assert(
+        !kReleaseMode || kIsDevMode || kErpWebOrigin != '',
+        'Defina ERP_WEB_ORIGIN com a origem do console ERP '
+        '(--dart-define=ERP_WEB_ORIGIN=https://app.exemplo.com.br).',
+      );
 
   @override
   ConsumerState<ErpMobileApp> createState() => _ErpMobileAppState();

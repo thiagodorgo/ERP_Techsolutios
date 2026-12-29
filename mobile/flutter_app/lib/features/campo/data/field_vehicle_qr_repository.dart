@@ -4,13 +4,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_notifier.dart';
 import '../../../core/auth/session_http_client.dart';
+import '../../../core/config/app_config.dart';
 import '../../../core/network/api_contracts.dart';
 import '../../../core/network/api_error.dart';
 import '../../../core/network/http_client.dart';
 import '../domain/field_vehicle_qr.dart';
 
-// Configure ERP_WEB_ORIGIN quando o console e a API usam origens distintas.
-const _configuredWebOrigin = String.fromEnvironment('ERP_WEB_ORIGIN');
 final _labelCode = RegExp(r'^v1\.[A-Za-z0-9_-]{48}\.[A-Za-z0-9_-]{43}$');
 final _printedLabel = RegExp(
   r'^(https?://[^/?#@\\]+)/patios/processos/qr/([^/?#]+)$',
@@ -51,7 +50,7 @@ final fieldVehicleQrControllerProvider =
 final class FieldVehicleQrRepository {
   const FieldVehicleQrRepository(
     this._client, {
-    String webOrigin = _configuredWebOrigin,
+    String webOrigin = kErpWebOrigin,
   }) : _webOrigin = webOrigin;
 
   final Dio _client;
