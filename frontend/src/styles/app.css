@@ -8060,6 +8060,7 @@ button.opmap-os--atd {
 .pat-kpi-row--7 { grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .pat-kpi-row--7 .pat-kpi { min-width: 0; padding-inline: 12px; display: flex; flex-direction: column; justify-content: flex-start; }
 .pat-kpi-row--7 .pat-kpi__head { align-self: stretch; min-height: 30px; }
+.pat-kpi-row--8 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 @media (max-width: 1240px) { .pat-kpi-row--7 { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (max-width: 1340px) { .pat-kpi-row--6 .pat-kpi__value { font-size: 15.5px; letter-spacing: -0.4px; } }
 
@@ -8095,7 +8096,7 @@ button.opmap-os--atd {
   .nt-toolbar, .nt-next, .nt-weeks__head { align-items: stretch; flex-direction: column; }
   .nt-refresh { white-space: normal; }
   .nt-weeks__bars button { grid-template-columns: 90px minmax(0, 1fr) 24px; }
-  .pat-kpi-row--6, .pat-kpi-row--7 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pat-kpi-row--6, .pat-kpi-row--7, .pat-kpi-row--8 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pat-kpi-row--3 { grid-template-columns: minmax(0, 1fr); }
 }
 
@@ -9380,6 +9381,12 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 .pat-ab-detail-grid.dossie-ficha__perfil {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
+/* Entre 761 e 1100 px, com a barra lateral aberta, a coluna de 300 px esmaga as seções: uma coluna só. */
+@media (max-width: 1100px) {
+  .dossie-ficha .dossie-ficha__mesa {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 @media (max-width: 760px) {
   .dossie-ficha .dossie-ficha__mesa,
   .dossie-ficha .pat-ab-detail-grid {
@@ -9547,7 +9554,8 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 
 /* B-LEG-M11-08b — Acervo do sistema velho (referência `acervo-legado-3opcoes.reference.html`): as 3 aparências, o detalhe do
    usuário e do perfil antigos e a mesa da C. Só tokens; o resto vem das classes `.pat-*` e `.aparos-*` que já existem. */
-.acervo { display: flex; flex-direction: column; gap: var(--space-12); color: var(--text-primary); }
+.acervo { display: flex; flex-direction: column; gap: var(--space-12); color: var(--text-primary); min-width: 0; }
+.acervo > * { min-width: 0; }
 .acervo-aviso { background: var(--surface-panel-muted); border: 1px solid var(--border-subtle); color: var(--text-secondary); }
 .acervo-aviso b { color: var(--text-strong); }
 .acervo-recortes { display: flex; align-items: center; justify-content: space-between; gap: var(--space-12); flex-wrap: wrap; }
