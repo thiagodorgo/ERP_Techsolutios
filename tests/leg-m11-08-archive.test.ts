@@ -159,7 +159,7 @@ function legacyLetterDecision(letter: string) {
 }
 
 test("T-07 memória: S01–S13 preservam perfil e decisão sem capacidade", () => {
-  const keys = ["activitySourceRef", "cutoffAt", "historicalPayload", "lastActivityAt", "legacyProfileKey",
+  const keys = ["activitySourceRef", "cutoffAt", "historicalPayload", "isAuthority", "lastActivityAt", "legacyProfileKey",
     "mappedPermissionKeys", "mappedRoleKeys", "name", "nextAction", "normalizedEmail", "organizationMappingVersion",
     "permissionMappingIssue", "permissionMappingVersion", "reason", "sourceKey", "status", "withheldCapabilities"];
   for (let n = 1; n <= 13; n++) {
@@ -167,6 +167,7 @@ test("T-07 memória: S01–S13 preservam perfil e decisão sem capacidade", () =
     const decision = legacyLetterDecision(letter);
     assert.equal(decision.status, "awaiting_invitation", letter);
     assert.equal(decision.historicalPayload.us_nivel, letter);
+    assert.equal(decision.isAuthority, false, letter);
     assert.deepEqual(Object.keys(decision).sort(), keys, letter);
   }
 });
