@@ -52,6 +52,7 @@ export function FleetAccessPanel({ tenantId, canManage, enabledModules }: { read
     const current = ++round.current;
     const next = await getFleetAccess(tenantId, context);
     if (round.current === current) setData({ ...next, tenant: tenantId });
+    return next;
   }, [tenantId, context]);
 
   useEffect(() => {
@@ -118,8 +119,13 @@ export function FleetAccessPanel({ tenantId, canManage, enabledModules }: { read
             onChange={async (operation, screens, reason) => {
               setNotice(null);
               await changeFleetAccess(operation, tenantId, person.userId, { screens, reason }, context);
-              await load();
-              setNotice(`${operation === "grant" ? "Liberação" : "Revogação"} registrada para ${person.name}. A pessoa precisa entrar de novo no sistema.`);
+              const after = (await load()).people.find((entry) => entry.userId === person.userId);
+              // A revogação só tira o que a plataforma liberou: o que a releitura ainda mostra liberado é dito.
+              const kept = operation === "revoke" ? screens.filter((key) => after?.grantedScreens.includes(key)) : [];
+              setNotice(
+                `${operation === "grant" ? "Liberação" : "Revogação"} registrada para ${person.name}. A pessoa precisa entrar de novo no sistema.` +
+                  (kept.length > 0 ? ` Continua liberado por outra origem: ${screensText(kept)}. Este painel só revoga o que a plataforma liberou.` : ""),
+              );
             }}
           />
         )}

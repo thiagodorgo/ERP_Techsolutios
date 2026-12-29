@@ -1,11 +1,11 @@
 import { isMockMode } from "../../../config/env";
-import { ApiError, apiRequest, type ApiRequestOptions } from "../../../services/api/client";
+import { ApiError, apiRequest } from "../../../services/api/client";
 
 // B-FROTA-INTERLIGADA f7 — conferência dos gastos anteriores à ligação com o Financeiro. O servidor lista o que
 // ficou sem conta; a pessoa escolhe e confirma; o POST devolve o mesmo retrato conferido (o servidor recusa se mudou).
 
 export type ReviewSource = "fuel-logs" | "maintenance-orders" | "fines";
-export type ReviewContext = Pick<ApiRequestOptions, "token" | "tenantId" | "branchId" | "role" | "permissions">;
+export type ReviewContext = { readonly token?: string; readonly tenantId?: string; readonly branchId?: string; readonly role?: string; readonly permissions?: string[] };
 
 /** Gasto pronto para virar conta: o retrato inteiro volta no POST, sem a tela recalcular nada. */
 export type ReadyExpense = {

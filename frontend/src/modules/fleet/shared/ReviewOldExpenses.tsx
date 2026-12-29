@@ -209,11 +209,11 @@ function ReviewWindow({
             }}
             renderDetail={(row) => (
               <div style={{ display: "flex", flexWrap: "wrap", gap: "var(--space-16)", alignItems: "flex-end" }}>
-                <DetailProp label="Data do gasto" value={day(row.incurredAt)} />
-                <DetailProp label="Valor" value={money(row.amountCents)} />
-                {row.partyName ? <DetailProp label="Favorecido" value={row.partyName} /> : null}
-                {row.description ? <DetailProp label="Descrição" value={row.description} /> : null}
-                {row.dueDate ? <DetailProp label="Vencimento" value={day(row.dueDate)} /> : null}
+                <DetailProp label="Data do gasto">{day(row.incurredAt)}</DetailProp>
+                <DetailProp label="Valor">{money(row.amountCents)}</DetailProp>
+                {row.partyName ? <DetailProp label="Favorecido">{row.partyName}</DetailProp> : null}
+                {row.description ? <DetailProp label="Descrição">{row.description}</DetailProp> : null}
+                {row.dueDate ? <DetailProp label="Vencimento">{day(row.dueDate)}</DetailProp> : null}
                 {group === "needsDueDate" ? (
                   <>
                     <Input label="Vencimento" type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} />
@@ -222,8 +222,8 @@ function ReviewWindow({
                     </Button>
                   </>
                 ) : null}
-                {group === "paidNow" ? <DetailProp label="Situação" value="Pago na hora, sem conta no Financeiro. O pagamento precisa ser conferido no caixa." /> : null}
-                {group === "inactive" ? <DetailProp label="Situação" value="Abastecimento desativado com conta ainda de pé. Confira a conta no Financeiro." /> : null}
+                {group === "paidNow" ? <DetailProp label="Situação">Pago na hora, sem conta no Financeiro. O pagamento precisa ser conferido no caixa.</DetailProp> : null}
+                {group === "inactive" ? <DetailProp label="Situação">Abastecimento desativado com conta ainda de pé. Confira a conta no Financeiro.</DetailProp> : null}
               </div>
             )}
           />

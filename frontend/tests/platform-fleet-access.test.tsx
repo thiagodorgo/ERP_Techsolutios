@@ -51,6 +51,22 @@ test("filtra pelos blocos, libera com motivo e revoga", async () => {
   await screen.unmount();
 });
 
+test("revogar o que a releitura ainda mostra liberado é dito à pessoa", async () => {
+  const Panel = () => React.createElement(FleetAccessPanel, { tenantId: "org-1", canManage: true, enabledModules: ["vehicles", "telemetry"] });
+  const screen = await mount(Panel, {
+    url: "/",
+    respond: (call: Call) => (call.path === BASE ? json(200, { data: [people[0]] }) : call.path === `${BASE}/${uuid(1)}` ? json(200, { data: {} }) : undefined),
+  });
+  const { container } = screen;
+  await press(rows(container)[0]);
+  await change(container.querySelectorAll("input")[0], { checked: true });
+  await change(byLabel(container, "Motivo", "input"), { value: "Fim do acesso" });
+  await press(button(container, "Revogar (1)"));
+  assert.equal(calls.find((call) => call.method === "DELETE")!.body.reason, "Fim do acesso");
+  assert.match(plain(container), /Continua liberado por outra origem: Viaturas/);
+  await screen.unmount();
+});
+
 test("sem poder de mudar, não há ações; falha de leitura é erro, nunca lista vazia", async () => {
   const Panel = () => React.createElement(FleetAccessPanel, { tenantId: "org-1", canManage: false, enabledModules: ["vehicles", "telemetry"] });
   const screen = await mount(Panel, { url: "/", respond });

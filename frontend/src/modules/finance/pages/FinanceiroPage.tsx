@@ -564,6 +564,8 @@ function FinanceiroTabs() {
   };
 
   const receivable = payTitle?.direction !== "payable";
+  // Sem o bloco da Frota no resumo não sobra uma fileira vazia.
+  const atalhosComFrota = <>{atalhos}{model.summary.fleet && model.access.readPayables ? <div className="pat-kpi-row pat-kpi-row--4"><FleetCard model={model} /></div> : null}</>;
   return (
     <>
       {entryFocus?.status === "missing" ? (
@@ -580,8 +582,8 @@ function FinanceiroTabs() {
         </div>
       ) : null}
       {/* B e C não têm a fileira de indicadores da A: o cartão da Frota entra junto dos atalhos, que as três mostram. */}
-      {appearance === "B" ? <FinanceiroViewB {...model} shortcuts={<>{atalhos}<div className="pat-kpi-row pat-kpi-row--4"><FleetCard model={model} /></div></>} />
-        : appearance === "C" ? <FinanceiroViewC {...model} shortcuts={<>{atalhos}<div className="pat-kpi-row pat-kpi-row--4"><FleetCard model={model} /></div></>} />
+      {appearance === "B" ? <FinanceiroViewB {...model} shortcuts={atalhosComFrota} />
+        : appearance === "C" ? <FinanceiroViewC {...model} shortcuts={atalhosComFrota} />
         : <FinanceiroViewA {...model} readStatement={readStatement} readReconciliation={readReconciliation} />}
 
       {batchOpen ? (

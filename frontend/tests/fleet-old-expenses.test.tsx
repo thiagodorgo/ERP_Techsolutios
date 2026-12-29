@@ -71,6 +71,8 @@ test("sem vencimento lança pela rota da conta; gasto mudado recarrega e avisa; 
 
   await press(button(window_(), /Sem vencimento/));
   await press(rows(window_())[0]);
+  assert.match(plain(window_()), /Data do gasto02\/10\/2026/, "o detalhe mostra o valor das propriedades");
+  assert.match(plain(window_()), /ValorR\$ 50,00/);
   assert.equal(button(window_(), "Lançar conta")!.hasAttribute("disabled"), true);
   await change(byLabel(window_(), "Vencimento", "input"), { value: "2027-01-10" });
   await press(button(window_(), "Lançar conta"));
