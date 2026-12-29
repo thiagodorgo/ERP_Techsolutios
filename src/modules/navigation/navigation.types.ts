@@ -30,6 +30,7 @@ export type NavigationItem = {
   // que as rotas exigem (impound:transition + auction:*).
   readonly actionPermissions?: readonly string[];
   readonly requiredModules?: readonly string[];
+  readonly requiredAccessScope?: "ORGANIZATION";
   readonly platformOnly?: boolean;
   readonly tenantOnly?: boolean;
   readonly children?: readonly NavigationItem[];
@@ -38,6 +39,7 @@ export type NavigationItem = {
 };
 
 export type NavigationMenuContext = {
+  readonly organizationWide?: boolean;
   readonly userId?: string;
   readonly tenantId?: string;
   readonly roles: readonly string[];

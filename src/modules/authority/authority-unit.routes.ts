@@ -53,6 +53,20 @@ export function createAuthorityUnitRouter(
       sendResult(response, await controller.get(request));
     }),
   );
+  router.get(
+    "/authority-units/:unitId/yards",
+    requirePermission(AUTHORITY_UNIT_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.listUnitYards(request));
+    }),
+  );
+  router.put(
+    "/authority-units/:unitId/yards",
+    requirePermission(AUTHORITY_UNIT_PERMISSIONS.update),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.replaceUnitYards(request));
+    }),
+  );
   // PATCH único: edição de campos E desativação lógica (is_active=false no corpo — A-4). Não há DELETE.
   router.patch(
     "/authority-units/:unitId",

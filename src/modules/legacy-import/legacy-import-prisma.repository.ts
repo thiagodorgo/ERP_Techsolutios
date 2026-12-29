@@ -77,6 +77,7 @@ import { planLegacyBranches, type LegacySectorRow, type LegacyUopRow } from "./i
 import { LEGACY_PRF_TERM_TEMPLATE, planLegacyTermTemplates } from "./importers/term-template.js";
 import { persistLegacyGeographicProjection } from "./importers/geographic.import.js";
 import type { LegacyGeographyCounters } from "./importers/geographic.js";
+import { ensureDefaultYardLink } from "../authority/authority-unit.repository.js";
 import { AUTHORIZATION_GRANT_MODEL_PREFIX, applyLegacyM09Foundation, type M09ProjectionTarget } from "./importers/m09.import.js";
 import { applyLegacyM02Inspections } from "./importers/m02.import.js";
 import { applyLegacyM01Projection, type LegacySaleWriter } from "./importers/m01-projection.import.js";
@@ -2924,9 +2925,11 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
               where: { tenant_id_id: { tenant_id: tenantId, id: existingId } },
               data: importedYardId ? data : fields,
             });
+            if (importedYardId) await ensureDefaultYardLink(tx, tenantId, updated.id, importedYardId, actor);
             return { id: updated.id };
           }
           const created = await tx.authorityUnit.create({ data: { tenant_id: tenantId, ...data, created_by: actor } });
+          if (unitInput.defaultYardId) await ensureDefaultYardLink(tx, tenantId, created.id, unitInput.defaultYardId, actor);
           return { id: created.id };
         },
         ensureProviderVehicle: async (vehicleInput) => {

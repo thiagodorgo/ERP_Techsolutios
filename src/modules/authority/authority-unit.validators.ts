@@ -24,6 +24,20 @@ export function parseUnitIdParam(value: string | string[] | undefined): string {
   return raw.trim();
 }
 
+export function parseReplaceUnitYards(body: unknown): { yardIds: string[]; defaultYardId?: string } {
+  const { yardIds, defaultYardId } = (body ?? {}) as RawRecord;
+  if (!Array.isArray(yardIds) || yardIds.length > 500 ||
+      yardIds.some((id) => typeof id !== "string" || !UUID_RE.test(id)) ||
+      (defaultYardId !== undefined && (typeof defaultYardId !== "string" || !UUID_RE.test(defaultYardId)))) {
+    throw new AuthorityUnitError(422, "AUTHORITY_UNIT_YARDS_INVALID", "authority_unit_yards_invalid", "Informe pátios válidos da organização.");
+  }
+  const normalizedYards = (yardIds as string[]).map((id) => id.toLowerCase());
+  if (new Set(normalizedYards).size !== normalizedYards.length) {
+    throw new AuthorityUnitError(422, "AUTHORITY_UNIT_YARDS_INVALID", "authority_unit_yards_invalid", "Informe cada pátio uma única vez.");
+  }
+  return { yardIds: normalizedYards, ...(typeof defaultYardId === "string" ? { defaultYardId: defaultYardId.toLowerCase() } : {}) };
+}
+
 export function parseUnitName(value: unknown): string {
   if (typeof value !== "string") badRequest("name_required", "name is required.");
   const trimmed = (value as string).trim();

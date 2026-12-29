@@ -91,21 +91,14 @@ function filterNavigationByActorBoundary(
   context: NavigationMenuContext,
 ): NavigationItem[] {
   const platformActor = isPlatformActor(context);
+  const visible = (item: NavigationItem) =>
+    (!item.platformOnly || platformActor) && (!item.tenantOnly || Boolean(context.tenantId)) &&
+    (item.requiredAccessScope !== "ORGANIZATION" || context.organizationWide === true);
 
   return sortItems(items)
-    .map((item) =>
-      filterItemChildren(item, (child) => {
-        if (child.platformOnly && !platformActor) return false;
-        if (child.tenantOnly && !context.tenantId) return false;
-        return true;
-      }),
-    )
-    .filter((item): item is NavigationItem => item !== null)
-    .filter((item) => {
-      if (item.platformOnly && !platformActor) return false;
-      if (item.tenantOnly && !context.tenantId) return false;
-      return true;
-    });
+    .filter(visible)
+    .map((item) => filterItemChildren(item, visible))
+    .filter((item): item is NavigationItem => item !== null);
 }
 
 function isPlatformActor(context: NavigationMenuContext): boolean {
