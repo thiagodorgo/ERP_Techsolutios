@@ -5,7 +5,14 @@
 // opaca resolvida pelo emissor, nunca exposta em resposta pública.
 import type { FiscalDocument, FiscalDocumentRecipient, FiscalDocumentServiceSnapshot } from "./fiscal-document.types.js";
 
+export type NfseProviderStamp = Readonly<{
+  connectionId: string;
+  provider: string;
+  environment: "sandbox" | "production";
+}>;
+
 export type NfseIssueRequest = {
+  readonly providerStamp?: NfseProviderStamp;
   readonly stableKey: string;
   readonly issuer: {
     readonly document: string;
@@ -80,7 +87,7 @@ export type NfsePdfResult = { readonly bytes: Uint8Array };
 export interface NfseIssuerPort {
   readonly cancelIdempotent?: boolean;
   issue(request: NfseIssueRequest, nationalDocument?: FiscalDocument): Promise<NfseIssueOutcome>;
-  lookup(stableKey: string): Promise<NfseLookupResult>;
+  lookup(stableKey: string, stamp?: NfseProviderStamp): Promise<NfseLookupResult>;
   // Só not_found confirma a ausência da DPS consultada e permite reenvio nacional.
   lookupNationalDps?(dpsId: string, document?: FiscalDocument): Promise<NfseNationalLookupResult>;
   queryStatus?(context: NfseIssuerContext, target: NfseStatusTarget): Promise<NfseStatusResult>;

@@ -10,6 +10,7 @@ import {
   type NfseIssuerPort,
   type NfseNationalConfirmation,
   type NfseNationalLookupResult,
+  type NfseProviderStamp,
 } from "./nfse-issuer.port.js";
 import { readMunicipalServiceCode, stableNfseDispatchKey, type FiscalDocument } from "./fiscal-document.types.js";
 import { isValidAccessKey } from "./providers/national/national-nfse.contract.js";
@@ -76,7 +77,9 @@ export async function resolveStalledNfseDispatch(
       if (typeof issuer.lookupNationalDps !== "function") throw new NfseDispatchClosedError();
       if (leased.dpsId?.trim()) lookup = await issuer.lookupNationalDps(leased.dpsId, leased);
     } else {
-      lookup = await issuer.lookup(stableNfseDispatchKey(leased.id));
+      const stamp = await readProviderStamp(dependencies.repository, leased);
+      const stableKey = stableNfseDispatchKey(leased.id);
+      lookup = stamp ? await issuer.lookup(stableKey, stamp) : await issuer.lookup(stableKey);
     }
     if ("kind" in lookup && lookup.kind === "confirmed") {
       const outcome = await confirmNational(dependencies.repository, tenantId, leased, generation, lookup);
@@ -106,6 +109,18 @@ export async function resolveStalledNfseDispatch(
   }
   const changed = await dependencies.repository.markUnknown(tenantId, leased.id, new Date(), generation);
   return { documentId: leased.id, outcome: changed ? "unknown" : "already_resolved" };
+}
+
+async function readProviderStamp(
+  repository: FiscalDocumentRepository,
+  document: FiscalDocument,
+): Promise<NfseProviderStamp | undefined> {
+  if (!document.providerConnectionId) return undefined;
+  const stamp = await repository.readProviderStamp?.(document);
+  if (!stamp || stamp.connectionId !== document.providerConnectionId || stamp.provider !== document.provider) {
+    throw new NfseDispatchClosedError();
+  }
+  return stamp;
 }
 
 async function confirmNational(
@@ -149,6 +164,10 @@ async function runDispatch(
   let request: NfseIssueRequest;
   try {
     request = await dependencies.buildRequest(document);
+    if (!national) {
+      const stamp = await readProviderStamp(dependencies.repository, document);
+      if (stamp) request = { ...request, providerStamp: stamp };
+    }
   } catch (error) {
     await dependencies.repository.releaseLease(tenantId, document.id, generation, true);
     throw error;

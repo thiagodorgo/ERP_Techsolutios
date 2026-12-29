@@ -3942,6 +3942,10 @@ model FiscalDocument {
   dps_number                BigInt?
   provider_xml              Bytes?
   provider_xml_sha256       String?
+  provider_connection_id    String? @db.Uuid
+  provider                  String?
+  provider_source           String?
+  provider_connection_kind  String  @default("invoice")
   recipient_snapshot    Json
   classification_id     String   @db.Uuid
   tax_rule_id           String   @db.Uuid
@@ -3979,6 +3983,7 @@ model FiscalDocument {
   classification        FiscalServiceClassification @relation(fields: [tenant_id, classification_id], references: [tenant_id, id], onDelete: Restrict, map: "fiscal_documents_classification_fkey")
   tax_rule              FiscalTaxRule @relation(fields: [tenant_id, tax_rule_id], references: [tenant_id, id], onDelete: Restrict, map: "fiscal_documents_tax_rule_fkey")
   issuer_setting        TenantFiscalSetting @relation(fields: [tenant_id, issuer_setting_id], references: [tenant_id, id], onDelete: Restrict, map: "fiscal_documents_issuer_fkey")
+  provider_connection   ProviderConnection? @relation(fields: [tenant_id, provider_connection_id, provider_connection_kind], references: [tenant_id, id, kind], onDelete: Restrict, onUpdate: NoAction, map: "fiscal_documents_provider_connection_fkey")
   actions               FiscalDocumentAction[] @relation("FiscalDocumentActions")
   cancel_action         FiscalDocumentAction? @relation("FiscalDocumentCancelAction", fields: [tenant_id, cancel_action_id], references: [tenant_id, id], onDelete: Restrict, map: "fiscal_documents_cancel_action_fkey")
   events                FiscalDocumentEvent[]
@@ -9968,6 +9973,7 @@ model ProviderConnection {
   retired_at DateTime? @db.Timestamptz(6)
   updated_at DateTime @default(now()) @db.Timestamptz(6)
   credentials ProviderConnectionCredential[]
+  fiscal_documents FiscalDocument[]
   yard_assignments YardProviderAssignment[]
   change_requests ProviderChangeRequest[]
 
