@@ -15,6 +15,7 @@ import type { FinanceiroViewModel } from "../src/modules/finance/pages/views/Fin
 import { AGGREGATE_KEYS, FinanceiroViewA } from "../src/modules/finance/pages/views/FinanceiroViewA";
 import { FinanceiroViewB } from "../src/modules/finance/pages/views/FinanceiroViewB";
 import { FinanceiroViewC } from "../src/modules/finance/pages/views/FinanceiroViewC";
+import { PaymentMethodSettlementBlocks } from "../src/modules/finance/pages/views/financeiro.shared";
 
 // B-LEG-M13-08 fatia 08a (T-08A-03 + errata E4-A) — nas TRÊS aparências, os blocos de MEIO DE PAGAMENTO são clicáveis
 // (D-PADRAO-BLOCOS-CLICAVEIS) e filtram a LISTA do extrato NO SERVIDOR (R-1850.1): o clique seta o alvo `meio:<token>`,
@@ -140,6 +141,20 @@ for (const [name, View] of [["A", FinanceiroViewA], ["B", FinanceiroViewB], ["C"
     assert.match(html, /Filtro:\s*Outro/);
   });
 }
+
+test("T-08A-03: o clique no botão Outro seleciona o meio legado", () => {
+  const picked: string[] = [];
+  const block = PaymentMethodSettlementBlocks({
+    settled: [{ paymentMethod: SETTLED_PAYMENT_METHOD_OTHER, inflow: 12, outflow: 0, net: 12, entryCount: 1 }],
+    activeMethod: null,
+    onPick: (method) => picked.push(method),
+  });
+  const [button] = React.Children.toArray(block.props.children);
+  assert.ok(React.isValidElement<{ onClick: () => void }>(button));
+  assert.equal(button.type, "button");
+  button.props.onClick();
+  assert.deepEqual(picked, [SETTLED_PAYMENT_METHOD_OTHER]);
+});
 
 // --------------------------------------------------- estado NAVEGÁVEL (a cadeia que o clique dispara)
 
