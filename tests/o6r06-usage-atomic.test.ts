@@ -23,7 +23,7 @@ test("R1 · createRun grava 2 unidades no dublê; o REPLAY da mesma chave não a
   const { ChecklistService, InMemoryChecklistRepository, usageEvents, resetUsage } = await bootstrap();
   resetUsage();
 
-  const actor = { tenantId: randomUUID(), userId: randomUUID() };
+  const actor = { tenantId: randomUUID(), userId: randomUUID(), permissions: ["checklist_runs:create", "checklist_runs:complete"] };
   const service = new ChecklistService(new InMemoryChecklistRepository());
   const template = await publicarModelo(service, actor);
   const clientRunKey = `r1-${randomUUID()}`;
@@ -50,7 +50,7 @@ test("R2 · conclusão comum = 1, conclusão reaberta = 0, carimbo de fase em ru
   const { ChecklistService, InMemoryChecklistRepository, usageEvents, resetUsage } = await bootstrap();
   resetUsage();
 
-  const actor = { tenantId: randomUUID(), userId: randomUUID() };
+  const actor = { tenantId: randomUUID(), userId: randomUUID(), permissions: ["checklist_runs:create", "checklist_runs:complete"] };
   const repository = new InMemoryChecklistRepository();
   const service = new ChecklistService(repository);
   const template = await publicarModelo(service, actor);
@@ -118,7 +118,7 @@ test("R5 · a projeção diária é idempotente sob reentrega: agregar duas veze
   const { ChecklistService, InMemoryChecklistRepository, aggregateDay, resetUsage } = await bootstrap();
   resetUsage();
 
-  const actor = { tenantId: randomUUID(), userId: randomUUID() };
+  const actor = { tenantId: randomUUID(), userId: randomUUID(), permissions: ["checklist_runs:create", "checklist_runs:complete"] };
   const service = new ChecklistService(new InMemoryChecklistRepository());
   const template = await publicarModelo(service, actor);
   const run = await service.createRun(actor, { checklistId: template.id, answers: [] });
@@ -141,7 +141,7 @@ test("R6 · no dublê, reabrir também não cria unidade de criação", async ()
   const { ChecklistService, InMemoryChecklistRepository, usageEvents, resetUsage } = await bootstrap();
   resetUsage();
 
-  const actor = { tenantId: randomUUID(), userId: randomUUID() };
+  const actor = { tenantId: randomUUID(), userId: randomUUID(), permissions: ["checklist_runs:create", "checklist_runs:complete"] };
   const service = new ChecklistService(new InMemoryChecklistRepository());
   const template = await publicarModelo(service, actor);
 
@@ -209,7 +209,7 @@ async function publicarModelo(
 ): Promise<{ id: string }> {
   const template = await service.createTemplate(actor, {
     name: "Vistoria de coleta",
-    type: "towing_collection",
+    type: "custom",
     schema: {},
     components: [
       {

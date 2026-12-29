@@ -504,7 +504,7 @@ async function bootstrapMemoria() {
       const service = new checklists.ChecklistService(repository);
       const criado = await service.createTemplate(actor, {
         name: "Vistoria de coleta",
-        type: "towing_collection",
+        type: "custom",
         schema: {},
         components: [
           { type: "observation", label: "Observação", required: false, config: {}, validationRules: {}, visibilityRules: {} },
