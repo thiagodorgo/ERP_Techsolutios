@@ -445,10 +445,11 @@ export class ImpoundPaymentService {
       if (!intent || intent.methods.length !== 1 || (method !== "pix" && method !== "credit_card")) throw notFound();
       const amounts = await scope.readPublicAmounts?.(intent.id, method);
       if (!amounts) throw ledgerUnavailable("ledger_inputs_unset");
+      const payable = intent.status === "pending" && intent.expiresAt > this.clock();
       return {
         ...amounts, method, status: intent.status, expiresAt: intent.expiresAt.toISOString(),
-        checkoutAvailable: method === "credit_card" && intent.status === "pending" &&
-          intent.expiresAt > this.clock() && Boolean(intent.payUrl),
+        ...(payable && method === "pix" && intent.pixCopyPaste ? { pixCopyPaste: intent.pixCopyPaste } : {}),
+        checkoutAvailable: payable && method === "credit_card" && Boolean(intent.payUrl),
       };
     });
     if (!view) throw notFound();
