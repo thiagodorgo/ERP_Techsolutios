@@ -38,14 +38,14 @@ test("T-MO-12-db console mantém snapshot entre páginas síncronas e do job", a
       regime_daily_cap: profile.daily_cap, regime_release_requirements: [],
     };
   });
-  await withTenantRls(writer, tenantId, async (tx) => {
-    for (let page = 0; page < 4; page++) {
-      await tx.impoundProcess.createMany({ data: Array.from({ length: 500 }, () => ({ ...fixture })) });
-    }
-    await tx.impoundProcess.create({ data: {
-      ...fixture, id: targetId, entered_at: new Date("2026-11-04T12:00:00Z"), vehicle_model: "MODELO-ATUAL",
-    } });
-  });
+  for (let page = 0; page < 4; page++) {
+    await withTenantRls(writer, tenantId, (tx) => tx.impoundProcess.createMany({
+      data: Array.from({ length: 500 }, () => ({ ...fixture })),
+    }));
+  }
+  await withTenantRls(writer, tenantId, (tx) => tx.impoundProcess.create({ data: {
+    ...fixture, id: targetId, entered_at: new Date("2026-11-04T12:00:00Z"), vehicle_model: "MODELO-ATUAL",
+  } }));
 
   let afterFirstPage: (() => Promise<void>) | undefined;
   let queryCount = 0;
