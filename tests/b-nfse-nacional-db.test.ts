@@ -933,7 +933,14 @@ test("T-NAC-08 servidor [CA-02/CA-03/CA-08] recupera DPS, consulta, imprime, can
     ]);
   } finally {
     try {
-      for (const tenant of tenants) await sweepTenant(db, tenant, []);
+      for (const tenant of tenants) {
+        // As duas FKs RESTRICT exigem soltar a referência da nota antes da varredura da semente.
+        await withTenantRls(db, tenant, (tx) => tx.fiscalDocument.updateMany({
+          where: { tenant_id: tenant, cancel_action_id: { not: null } },
+          data: { cancel_action_id: null },
+        }));
+        await sweepTenant(db, tenant, []);
+      }
     } finally {
       await db.$disconnect();
     }
