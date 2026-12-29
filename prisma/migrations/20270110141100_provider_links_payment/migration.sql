@@ -1,5 +1,8 @@
 BEGIN;
 
+-- Abort if the migration role would see a filtered orphan count.
+SET LOCAL row_security = off;
+
 ALTER TABLE "impound_payment_intents"
     ADD CONSTRAINT "impound_payment_intents_connection_fkey"
     FOREIGN KEY ("tenant_id", "payment_connection_id", "provider_kind")

@@ -67,6 +67,12 @@ test("F4a de/para rejeita órfãos e valida as três FKs sem alterar os IDs", as
   await db.query("UPDATE provider_connections SET kind = 'invoice'");
   await rejectOrphan(/2 orphan connections, 0 orphan references/);
   await db.query("UPDATE provider_connections SET kind = 'payment'");
+  await db.query("UPDATE provider_connections SET provider = 'asaas'");
+  await rejectOrphan(/2 orphan connections, 0 orphan references/);
+  await db.query("UPDATE provider_connections SET provider = 'stripe'");
+  await db.query("UPDATE payment_connections SET provider = 'asaas'");
+  await rejectOrphan(/2 orphan connections, 0 orphan references/);
+  await db.query("UPDATE payment_connections SET provider = 'stripe'");
   await db.query("UPDATE impound_payment_refs SET intent_id = $1", [randomUUID()]);
   await rejectOrphan(/0 orphan connections, 1 orphan references/);
   await db.query("UPDATE impound_payment_refs SET intent_id = $1", [intent]);
