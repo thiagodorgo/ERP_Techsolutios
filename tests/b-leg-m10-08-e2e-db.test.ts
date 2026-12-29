@@ -108,6 +108,40 @@ test("M10-08 08c DB: chamado a custódia fecha uma única cadeia após queda e r
   const collection = await checklists.createRun(checklistActor, {
     checklistId: template.id, relatedEntityType: "work_order", relatedEntityId: orderId, role: "collection", answers: [],
   });
+  const { configureAttachmentScannerForTests, resetAttachmentScannerForTests } = await import("../src/modules/attachments/attachment.storage.js");
+  const { FakeEvidenceScanner } = await import("../src/modules/evidence/evidence-storage.js");
+  configureAttachmentScannerForTests(new FakeEvidenceScanner({ status: "clean" }));
+  t.after(resetAttachmentScannerForTests);
+  const [component] = template.components;
+  assert.ok(component);
+  await t.test("T-C07: a foto da coleta sobrevive ao reenvio e chega com a mesma OS", async () => {
+    const route = "/api/v1/mobile/checklist-runs/" + collection.id + "/attachments";
+    const where = { ...tenant, run_id: collection.id, component_id: component.id };
+    const upload = () => {
+      const form = new FormData();
+      form.set("componentId", component.id);
+      form.set("file", new Blob([new Uint8Array(JPEG_BYTES)], { type: "image/jpeg" }), "coleta.jpg");
+      return fetch(m.h.baseUrl + route, { method: "POST", headers: driver.headers, body: form });
+    };
+
+    configureAttachmentScannerForTests(new FakeEvidenceScanner({ status: "failed" }));
+    const unavailable = await upload();
+    assert.equal(unavailable.status, 503);
+    assert.equal((await unavailable.json()).error.reason, "scan_unavailable");
+    assert.equal(await admin.checklistAttachment.count({ where }), 0);
+
+    configureAttachmentScannerForTests(new FakeEvidenceScanner({ status: "clean" }));
+    const storedResponse = await upload();
+    const stored = data<{ id: string; runId: string; componentId: string; fileUrl: string }>(
+      { status: storedResponse.status, body: await storedResponse.json() }, 201,
+    );
+    assert.deepEqual([stored.runId, stored.componentId], [collection.id, component.id]);
+    assert.equal(stored.fileUrl, route + "/" + stored.id + "/download");
+    const downloaded = await fetch(m.h.baseUrl + stored.fileUrl, { headers: driver.headers });
+    assert.equal(downloaded.status, 200);
+    assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()), Buffer.from(JPEG_BYTES));
+    assert.equal(await admin.checklistAttachment.count({ where }), 1);
+  });
   const collectionReceipt = data<{ accepted: Array<{ client_action_id: string }> }>(
     await requestJson(m.h.baseUrl, "/api/v1/mobile/sync/checklist-actions", {
       method: "POST", headers: driver.headers,
@@ -193,10 +227,6 @@ test("M10-08 08c DB: chamado a custódia fecha uma única cadeia após queda e r
   assert.equal(custody.vehicle_plate, plate);
 
   const yardOperator = await pessoa(m, "legacy_yard_operator", { patios: [m.p1] });
-  const { configureAttachmentScannerForTests, resetAttachmentScannerForTests } = await import("../src/modules/attachments/attachment.storage.js");
-  const { FakeEvidenceScanner } = await import("../src/modules/evidence/evidence-storage.js");
-  configureAttachmentScannerForTests(new FakeEvidenceScanner({ status: "clean" }));
-  t.after(resetAttachmentScannerForTests);
   const path = `/api/v1/impound-processes/${custody.id}`;
   const headers = { ...yardOperator.headers, "x-screen-path": `/patios/processos/${custody.id}` };
   const reception = (method: string, suffix: string, body?: Record<string, unknown>) =>
@@ -254,4 +284,7 @@ test("M10-08 08c DB: chamado a custódia fecha uma única cadeia após queda e r
   assert.equal(await admin.workOrder.count({ where: tenant }), 1);
   assert.equal(await admin.fieldDispatch.count({ where: { ...order, operator_user_id: driver.userId } }), 1);
   assert.equal(await admin.impoundProcess.count({ where: linkedProcess }), 1);
+  assert.equal(await admin.checklistAttachment.count({
+    where: { ...tenant, run_id: collection.id, component_id: component.id },
+  }), 1);
 });
