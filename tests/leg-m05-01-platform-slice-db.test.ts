@@ -508,10 +508,11 @@ test("T-17b: porta HTTP da fatia comercial isola as organizações A e B", async
         import("../src/modules/platform/platform.routes.js"),
       ]);
       const repository = createPlatformPayoutSharePrismaRepository(role.client);
+      let currentRepository = repository;
       const app = express();
       app.use(express.json());
       app.use("/api/v1/platform", createPlatformRouter(
-        undefined, undefined, undefined, undefined, undefined, undefined, async () => repository));
+        undefined, undefined, undefined, undefined, undefined, undefined, async () => currentRepository));
       const server = app.listen(0, "127.0.0.1");
       await new Promise<void>((resolve) => server.once("listening", resolve));
       const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api/v1/platform`;
@@ -545,6 +546,34 @@ test("T-17b: porta HTTP da fatia comercial isola as organizações A e B", async
       });
 
       try {
+        // G1: fail after the receipt is written, inside the same transaction as the version and audit.
+        const beforeFailure = await snapshotOf(tenantA);
+        const writes: string[] = [];
+        const failingClient = role.client.$extends({
+          query: {
+            platformPayoutShareRate: { async create({ args, query }) {
+              const result = await query(args); writes.push("version"); return result;
+            } },
+            auditLog: { async create({ args, query }) {
+              const result = await query(args); writes.push("audit"); return result;
+            } },
+            platformPayoutShareActionReceipt: { async create({ args, query }) {
+              await query(args);
+              writes.push("receipt");
+              throw Object.assign(new Error("Database connection closed during the transaction"), { code: "P1017" });
+            } },
+          },
+        });
+        currentRepository = createPlatformPayoutSharePrismaRepository(failingClient as unknown as PrismaClient);
+        const failedResponse = await fetch(`${base}/tenants/${tenantA}/payout-share-rate/versions`, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-tenant-id": "platform", "x-user-id": actorUserId, "x-role": "platform_admin" },
+          body: JSON.stringify({ rate_percent: "3", reason: "Teste de rollback HTTP", client_action_id: "g1-http-rollback" }),
+        });
+        assert.equal(failedResponse.status, 500);
+        assert.deepEqual(writes, ["version", "audit", "receipt"]);
+        assert.deepEqual(await snapshotOf(tenantA), beforeFailure);
+        currentRepository = repository;
         const draftB = await request(`/tenants/${tenantB}/payout-share-rate/versions`, "POST",
           { rate_percent: "5", reason: "Condição comercial de B", client_action_id: "t17b-b-criar" });
         assert.equal(draftB.status, 201);

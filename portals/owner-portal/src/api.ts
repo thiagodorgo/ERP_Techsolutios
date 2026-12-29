@@ -84,6 +84,25 @@ export type ReleaseRequestOutcome =
   | { readonly kind: "rate_limited" }
   | { readonly kind: "error" };
 
+export type OwnerPayerInput = {
+  readonly payerName: string;
+  readonly payerDocument: string;
+  readonly phone: string;
+  readonly postalCode: string;
+  readonly street: string;
+  readonly number: string;
+  readonly complement?: string;
+  readonly neighborhood: string;
+  readonly city: string;
+  readonly state: string;
+};
+
+export type OwnerPayerOutcome =
+  | { readonly kind: "ok" }
+  | { readonly kind: "session_invalid" }
+  | { readonly kind: "rate_limited" }
+  | { readonly kind: "error" };
+
 function authHeader(session: string): Record<string, string> {
   return { authorization: `Bearer ${session}` };
 }
@@ -111,6 +130,35 @@ export async function submitReleaseRequest(session: string, note: string): Promi
     if (response.status === 429) return { kind: "rate_limited" };
     if (!response.ok) return { kind: "error" };
     return { kind: "ok" };
+  } catch {
+    return { kind: "error" };
+  }
+}
+
+export async function submitPayer(session: string, payer: OwnerPayerInput): Promise<OwnerPayerOutcome> {
+  try {
+    const response = await fetch("/portal/v1/owner/payer", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...authHeader(session) },
+      body: JSON.stringify({
+        payerName: payer.payerName,
+        payerDocument: payer.payerDocument,
+        phone: payer.phone,
+        postalCode: payer.postalCode,
+        street: payer.street,
+        number: payer.number,
+        complement: payer.complement,
+        neighborhood: payer.neighborhood,
+        city: payer.city,
+        state: payer.state,
+      }),
+    });
+
+    if (response.status === 401) return { kind: "session_invalid" };
+    if (response.status === 429) return { kind: "rate_limited" };
+    if (!response.ok) return { kind: "error" };
+    const payload = (await response.json()) as { data?: { received?: boolean } };
+    return payload.data?.received === true ? { kind: "ok" } : { kind: "error" };
   } catch {
     return { kind: "error" };
   }
