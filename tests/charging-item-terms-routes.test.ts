@@ -116,6 +116,27 @@ test("T-M03-10-03-EXEMPLO: detalhe da tarifa compara o mesmo item sem abrir um p
   });
 });
 
+test("T-M03-10-03-EXEMPLO-PERMISSAO: sem service_catalog:read, a prévia recusa e o GET simples segue 200", async () => {
+  await withChargeApi(async (api) => {
+    const tenant = api.tenantA;
+    const item = await api.addItem(tenant, { mode: "DISTANCE", unitPrice: 2.5, freeAllowance: 10, quantityCap: 15 });
+    const url = `/api/v1/tariffs/${api.tariffIdOf(item)}`;
+    const semCatalogo = headers(tenant, ["tariffs:read", "screen:billing_catalog"]);
+
+    // (a) com a prévia (example_quantity), a permissão adicional service_catalog:read é exigida e negada, sem valor na resposta.
+    const preview = await requestJson(api.baseUrl, `${url}?example_quantity=12`, { headers: semCatalogo });
+    assert.equal(preview.status, 403, JSON.stringify(preview.body));
+    assert.equal(preview.body.error.reason, "permission_required");
+    assert.equal(Object.hasOwn(preview.body, "data"), false, "a recusa não entrega valor");
+
+    // (b) o GET simples, sem prévia, segue aberto para a mesma pessoa: continua recebendo a tarifa.
+    const plain = await requestJson(api.baseUrl, url, { headers: semCatalogo });
+    assert.equal(plain.status, 200, JSON.stringify(plain.body));
+    assert.equal(typeof plain.body.data.id, "string", "a tarifa chega no GET simples");
+    assert.equal(Object.hasOwn(plain.body.data, "example"), false);
+  });
+});
+
 test("T-13/M-19 (R-3): unitAmount no corpo fora de AMOUNT → 422 unit_amount_not_allowed, nada gravado", async () => {
   await withChargeApi(async (api) => {
     const processId = await api.openProcess(api.tenantA);
