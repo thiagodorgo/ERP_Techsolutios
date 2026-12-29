@@ -194,7 +194,6 @@ async function prepareAuctionLotOutbox(
   createJobs: NonNullable<JobWorkerModules["createAuctionLotOutboxWorkerJobs"]>,
   workerOptions: JobWorkerOptions | undefined,
   injectedQueue: JobQueue | undefined,
-  resolveFiscalDocumentService: NonNullable<JobWorkerBootstrapOptions["resolveFiscalDocumentService"]>,
 ) {
   const [{ createDefaultJobRegistry }, { getDefaultJobQueue }] = await Promise.all([
     import("./job.registry.js"),
