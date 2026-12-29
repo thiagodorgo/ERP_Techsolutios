@@ -256,6 +256,7 @@ function Detail({ row }: { readonly row: AuctionPickupRow }) {
           <Field label="Valor do arremate"><Amount amount={row.amount} /></Field>
           <Field label="Retirado em">{formatDateTimeBr(row.releasedAt)}</Field>
           <Field label="Como saiu">{row.transportLabel ?? "—"}</Field>
+          <Field label="Retirado por">{row.collectorName ?? "—"}</Field>
         </div>
         <div className="pat-ab-detail-col">
           <div className="dcol-tit"><FileText size={14} aria-hidden="true" /> Nota fiscal</div>

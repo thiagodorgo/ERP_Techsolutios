@@ -42,6 +42,8 @@ export type AuctionPickupRow = {
   readonly plate: string | null;
   readonly sealNumber: string | null;
   readonly vehicleLabel: string;
+  /** Quem retirou, como o servidor manda (abreviado para quem não pode ver o nome inteiro). */
+  readonly collectorName: string | null;
   readonly lotNumber: string | null;
   readonly yardName: string | null;
   readonly branchName: string | null;

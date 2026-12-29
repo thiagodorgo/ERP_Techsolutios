@@ -59,6 +59,7 @@ function adaptRow(input: unknown, restricted: boolean): AuctionPickupRow | null 
     plate: asText(item.plate),
     sealNumber: asText(item.seal),
     vehicleLabel: vehicle || "Sem dados do veículo",
+    collectorName: asText(item.collector_name),
     lotNumber: asText(item.lot_number),
     yardName: asText(item.yard_name),
     branchName: asText(item.branch_name),
