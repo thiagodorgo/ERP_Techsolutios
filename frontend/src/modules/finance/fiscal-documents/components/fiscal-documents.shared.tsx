@@ -170,6 +170,12 @@ export function FiscalKpis({ model, columns = 4 }: { readonly model: FiscalDocum
     );
   }
   const go = (status: FiscalDocumentStatus | null) => model.onFilter({ ...model.filter, status: model.filter.status === status ? null : status });
+  const currentPage = model.list.loading ? null : model.list.data;
+  const allSelected = model.filter.status === null;
+  const totalNotes = allSelected ? currentPage?.pagination.totalItems : summary?.total;
+  const totalAmount = allSelected
+    ? formatCents(currentPage?.totalAmountCents)
+    : summary ? formatBrl(summary.totalAmount) : null;
   const count = (status: FiscalDocumentStatus) => summary?.byStatus[status];
   return (
     <div className={`pat-kpi-row pat-kpi-row--${columns} fiscal-kpis`}>
@@ -177,12 +183,12 @@ export function FiscalKpis({ model, columns = 4 }: { readonly model: FiscalDocum
         icon={ReceiptText}
         iconColor="var(--color-status-info)"
         iconBg="color-mix(in srgb, var(--color-status-info) 12%, var(--surface-panel))"
-        value={summary ? summary.total : "Indisponível"}
+        value={totalNotes ?? "Indisponível"}
         label="Notas fiscais"
-        hint={summary ? `${formatBrl(summary.totalAmount)} em notas` : "o servidor não respondeu"}
+        hint={totalAmount && totalAmount !== "—" ? `${totalAmount} em notas` : "Valor indisponível"}
         pressed={model.filter.status === null}
         onClick={() => model.onFilter({ ...model.filter, status: null })}
-        ariaLabel={`Notas fiscais: ${summary?.total ?? "indisponível"} — mostrar todas`}
+        ariaLabel={`Notas fiscais: ${totalNotes ?? "indisponível"} — mostrar todas`}
       />
       <KpiStatCard
         icon={CheckCircle2}
@@ -403,6 +409,7 @@ export function FiscalDetail({ model, document, withProgress }: { readonly model
           <Prop label="Nome">{document.partyName ?? "—"}</Prop>
           <Prop label="Emitida para">{document.recipientRole ? RECIPIENT_LABEL[document.recipientRole] : "—"}</Prop>
           <Prop label="Pátio">{yardNameOf(model, document.yardId)}</Prop>
+          <Prop label="Origem">Origem indisponível</Prop>
         </div>
         <div className="pat-ab-detail-col">
           <Prop label="Situação">

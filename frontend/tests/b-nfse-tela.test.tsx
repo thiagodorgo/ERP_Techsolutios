@@ -77,6 +77,7 @@ const DOCS = [
 const PAGE = {
   data: {
     items: DOCS,
+    total_amount_cents: 37000,
     summary: { total: 3, byStatus: { DRAFT: 0, PROCESSING: 1, UNKNOWN: 0, CONFIRMED: 1, REJECTED: 1, CANCELLING: 0, CANCELLED: 0 }, stuck: 1, totalAmount: "370.00" },
     pagination: { page: 1, pageSize: 25, totalItems: 3, totalPages: 1 },
   },
@@ -191,7 +192,7 @@ test("[CA-05] escolher A, B e C no menu real ⇒ a raiz vale a letra, com as mes
       assert.doesNotMatch(seen[letter]!.detail, /SituaçãoEmitida/, `${letter}: a recusada nunca aparece como emitida`);
     }
     assert.equal(calls.filter((c) => c.url.startsWith("/fiscal/documents?")).length, 1, "trocar de aparência não repete a chamada");
-    assert.match(seen.A!.page + seen.B!.page, /R\$ 370,00/, "o total vem do servidor (summary.totalAmount)");
+    assert.match(seen.A!.page + seen.B!.page, /R\$ 370,00/, "o total filtrado vem do servidor (total_amount_cents)");
     assert.match(text(container), /Parada na prefeitura/, "parada só pelo isStuck do servidor");
   } finally {
     await unmount();

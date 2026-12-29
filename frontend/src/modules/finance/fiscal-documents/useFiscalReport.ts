@@ -30,6 +30,7 @@ export function useFiscalReport(input: {
   const [error, setError] = useState<string | null>(null);
   const [printing, setPrinting] = useState<FiscalReportPrint | null>(null);
   const run = useRef(0);
+  const pending = useRef<number | null>(null);
   const kept = useRef<{ readonly key: string; readonly page: FiscalDocumentsPage; readonly report: FiscalReport } | null>(null);
 
   useEffect(() => {
@@ -38,6 +39,7 @@ export function useFiscalReport(input: {
     setPrinting(null);
     return () => {
       run.current += 1;
+      pending.current = null;
       kept.current = null;
     };
   }, [key]);
@@ -48,8 +50,9 @@ export function useFiscalReport(input: {
   const start = useCallback(
     async (kind: FiscalReportKind) => {
       const { context, query, list, refresh, toSheet } = latest.current;
-      if (locked || !latest.current.enabled || !list.data) return;
+      if (locked || pending.current !== null || !latest.current.enabled || !list.data) return;
       const mine = ++run.current;
+      pending.current = mine;
       const current = () => run.current === mine && latest.current.enabled;
       setBusy(kind);
       setError(null);
@@ -82,6 +85,7 @@ export function useFiscalReport(input: {
       } catch (failure) {
         if (current()) setError(fiscalReportRefusal(failure));
       } finally {
+        if (pending.current === mine) pending.current = null;
         if (current()) setBusy(null);
       }
     },

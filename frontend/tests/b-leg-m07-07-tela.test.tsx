@@ -142,6 +142,7 @@ const session = (userId: string, permissions: readonly string[]) => ({ ...mockSe
 
 async function mount(query = "", permissions: readonly string[] = EXPORT) {
   dom.storage.clear();
+  writeScreenAppearance(appearanceStorageKey("org-1", "pessoa-1"), "documentos-fiscais", "A");
   setStoredAuthSession(session("pessoa-1", permissions));
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify(organization("org-1", permissions)));
   dom.intervals.length = 0;
@@ -210,13 +211,13 @@ test("T-V1 12 por página, colunas do sistema anterior e total do servidor para 
       assert.deepEqual(elements(pager, (el) => el.localName === "option").map((el) => text(el).trim()), ["12"]);
       assert.match(text(pager), /1–12 de 13 notas/);
       assert.equal(total(view.container), "R$ 131,30", `${appearance}: 13 notas, não as 12 da página`);
-      assert.deepEqual(elements(view.container, (el) => el.localName === "th").map((el) => text(el).trim()), ["NÚMERO", "EMISSÃO", "PLACA", "NOME", "PÁTIO", "VALOR", "SITUAÇÃO"]);
+      assert.deepEqual(elements(view.container, (el) => el.localName === "th").map((el) => text(el).trim()), ["NÚMERO", "EMISSÃO", "PLACA", "NOME", "PÁTIO", "VALOR", "SITUAÇÃO", ""]);
       assert.match(text(view.container), /Emissões por dia/);
       assert.doesNotMatch(text(view.container), /Sem confirmação|Na fila de envio/, "situação que o servidor conta em outra não vira bloco zerado");
     }
     assert.equal(at("")[0]!.searchParams.get("pageSize"), "12");
     assert.equal(at("").length, 1, "trocar de aparência não relê");
-    await click(byLabel(view.container, /próxima/i));
+    await click(button(view.container, /^Próxima$/));
     assert.equal(rows(view.container).length, 1);
     assert.equal(view.search().get("pagina"), "2");
     assert.equal(total(view.container), "R$ 131,30", "o total não muda com a página");
@@ -238,6 +239,9 @@ test("T-V1e e T-V1i: Todos inclui rejeitadas e o aviso depende da contagem do se
     assert.equal(rows(view.container).length, 2);
     assert.match(aviso(), /O total inclui canceladas, rejeitadas e em processamento/);
     assert.doesNotMatch(aviso(), /R\$/);
+    await view.go("?busca=2026%2F1");
+    const cards = elements(view.container, (el) => (el.getAttribute("aria-label") ?? "").startsWith("Notas fiscais:"));
+    assert.match(cards[0]?.getAttribute("aria-label") ?? "", /^Notas fiscais: 1 —/);
     await view.go("?situacao=emitidas");
     assert.equal(aviso(), "");
     assert.equal(at("").at(-1)!.searchParams.get("status"), "CONFIRMED");
@@ -389,6 +393,26 @@ test("T-V3 Exportar e Imprimir travam durante leitura, depois de falha, com a li
   }
 });
 
+test("T-V3 dois acionamentos de exportação disparam uma consulta e um download", async () => {
+  docs = [doc("1")];
+  const view = await mount();
+  try {
+    let release!: () => void;
+    override = (url) => url.pathname === "/fiscal/documents/report" ? new Promise((resolve) => { release = () => resolve(answer(url)); }) : null;
+    const trigger = propsOf(byLabel(view.container, /^Exportar a lista/)!).onClick as () => void;
+    await act(async () => {
+      trigger();
+      trigger();
+    });
+    assert.equal(at("/report").length, 1);
+    await act(async () => release());
+    await settle();
+    assert.equal(downloads.length, 1);
+  } finally {
+    await view.unmount();
+  }
+});
+
 test("T-V3 revogar exportação com o relatório pendente descarta a resposta", async () => {
   docs = [doc("1")];
   const view = await mount();
@@ -507,6 +531,29 @@ test("T-V3 perder o acesso com a tela aberta esconde as notas", async () => {
   }
 });
 
+test("T-V1c Enter e Espaço abrem um detalhe por vez; Escape fecha", async () => {
+  docs = [doc("1"), doc("2")];
+  const view = await mount();
+  try {
+    const details = () => elements(view.container, (el) => el.hasAttribute("data-detalhe-de")).map((el) => el.getAttribute("data-detalhe-de"));
+    const key = async (index: number, keyName: string) => {
+      const handle = propsOf(rows(view.container)[index]!).onKeyDown as (event: { key: string; preventDefault: () => void }) => void;
+      await act(async () => handle({ key: keyName, preventDefault() {} }));
+      await settle();
+    };
+    const [first, second] = rows(view.container).map((row) => row.getAttribute("data-row-key"));
+    assert.ok(rows(view.container).every((row) => elements(row, (el) => el.localName === "button").length === 0));
+    await key(0, "Enter");
+    assert.deepEqual(details(), [first]);
+    await key(1, " ");
+    assert.deepEqual(details(), [second]);
+    await key(1, "Escape");
+    assert.deepEqual(details(), []);
+  } finally {
+    await view.unmount();
+  }
+});
+
 test("T-V1h link para o processo exige a mesma permissão do dossiê", async () => {
   docs = [doc("1")];
   const view = await mount("", READ);
@@ -514,6 +561,7 @@ test("T-V1h link para o processo exige a mesma permissão do dossiê", async () 
     const link = () => elements(view.container, (el) => el.localName === "a" && text(el) === "Abrir a ficha do processo")[0];
     await click(rows(view.container)[0]);
     assert.equal(link(), undefined);
+    assert.match(text(view.container), /Origem indisponível/);
     await view.toPermissions([...READ, "impound:read"]);
     await settle();
     assert.equal(link()?.getAttribute("href"), `/patios/processos/${PROCESS}`);

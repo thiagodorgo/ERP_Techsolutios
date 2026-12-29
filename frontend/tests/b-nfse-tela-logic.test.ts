@@ -57,7 +57,7 @@ test("[CA-02] dinheiro só como string decimal canônica: número cru é contrat
 
 test("[CA-04] campo fora da allowlist não entra na tela", () => {
   const adapted = adaptFiscalDocument({ ...SERVER_DOC, tenantId: "org-x", providerPayload: "<xml/>", storageKey: "s3://x", token: "t" }) as Record<string, unknown>;
-  assert.deepEqual(Object.keys(adapted).sort(), ["chargeId", "currency", "documentType", "id", "isStuck", "issuedAt", "number", "processId", "recipientRole", "status", "totalAmount", "yardId"]);
+  assert.deepEqual(Object.keys(adapted).sort(), ["chargeId", "currency", "documentType", "id", "isStuck", "issuedAt", "number", "partyName", "plate", "processId", "recipientRole", "status", "totalAmount", "yardId"]);
   for (const forbidden of ["tenantId", "providerPayload", "storageKey", "token"]) assert.equal(forbidden in adapted, false, forbidden);
 });
 
