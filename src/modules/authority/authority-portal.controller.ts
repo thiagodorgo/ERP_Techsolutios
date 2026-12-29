@@ -349,6 +349,67 @@ export class AuthorityPortalQueueController {
   }
 }
 
+// ── B-LEG-M10-02a — chamados do órgão e confirmação de chegada ────────────────────────────────────────────────
+import type { AuthorityRemovalCallsService } from "./authority-removal-calls.service.js";
+import { toAuthorityCallsPageDto } from "./authority-portal.dto.js";
+import { parseCallSituation, type QueuePagination } from "./authority-portal.validators.js";
+import type { AuthorityCallSituation } from "./authority-removal-calls.types.js";
+
+export type AuthorityRemovalCallsServiceResolver = () => Promise<AuthorityRemovalCallsService>;
+
+export class AuthorityRemovalCallsController {
+  constructor(private readonly resolveCallsService: AuthorityRemovalCallsServiceResolver) {}
+
+  async list(request: Request): Promise<ControllerResult> {
+    let query: QueuePagination & { readonly situation?: AuthorityCallSituation };
+    try {
+      query = { ...parseQueuePagination(request.query), situation: parseCallSituation(request.query.situation) };
+    } catch (error) {
+      if (error instanceof AuthorityPortalBadRequestError) return { status: 400, body: BAD_REQUEST_BODY };
+      throw error;
+    }
+    const service = await this.resolveCallsService();
+    const result = await service.listRemovalCalls(this.context(request), query);
+    if (result.kind === "session_invalid") return { status: 401, body: SESSION_INVALID_BODY };
+    if (result.kind === "rate_limited") return { status: 429, body: RATE_LIMITED_BODY };
+    return { status: 200, body: { data: toAuthorityCallsPageDto(result.value, query, result.now) } };
+  }
+
+  async confirmArrival(request: Request): Promise<ControllerResult> {
+    const callId = String(request.params.callId ?? "");
+    const service = await this.resolveCallsService();
+    const result = await service.confirmRemovalArrival(this.context(request), callId);
+    switch (result.kind) {
+      case "confirmed":
+      case "already_confirmed":
+        return {
+          status: 200,
+          body: {
+            data: {
+              callId: callId.toLowerCase(),
+              alreadyConfirmed: result.kind === "already_confirmed",
+              authorityArrival: { confirmed: true, confirmedAt: result.confirmedAt.toISOString(), canConfirm: false },
+            },
+          },
+        };
+      case "call_cancelled":
+        return { status: 409, body: { error: { code: "CONFLICT", reason: "call_cancelled", message: "Este chamado foi encerrado pelo pátio." } } };
+      case "call_not_dispatched":
+        return { status: 409, body: { error: { code: "CONFLICT", reason: "call_not_dispatched", message: "Este chamado ainda não tem guincho designado." } } };
+      case "not_found":
+        return { status: 404, body: { error: { code: "NOT_FOUND", message: "Recurso não encontrado." } } };
+      case "session_invalid":
+        return { status: 401, body: SESSION_INVALID_BODY };
+      case "rate_limited":
+        return { status: 429, body: RATE_LIMITED_BODY };
+    }
+  }
+
+  private context(request: Request) {
+    return { authorization: authorization(request), ip: clientIp(request), userAgent: userAgent(request) };
+  }
+}
+
 // ── B-LEG-M13-05a — controller do EDITAL mensal da autoridade (reports:org:read CONTRATUAL) ─────────────────
 import {
   AuthorityReportService,

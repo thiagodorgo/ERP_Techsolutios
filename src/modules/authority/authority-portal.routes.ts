@@ -4,12 +4,14 @@ import { createDefaultCepService, type CepService } from "../registry/geo/cep.se
 import {
   AuthorityPortalController,
   AuthorityPortalQueueController,
+  AuthorityRemovalCallsController,
   AuthorityReportController,
   type AuthorityAccessLinkRedeemServiceResolver,
   type AuthorityEdictPrintResult,
   type AuthorityPortalQueueServiceResolver,
   type AuthorityPortalServiceResolver,
   type AuthorityReportServiceResolver,
+  type AuthorityRemovalCallsServiceResolver,
   type AuthorityRemovalServiceResolver,
   type AuthorityRemovalTrackingServiceResolver,
 } from "./authority-portal.controller.js";
@@ -18,6 +20,7 @@ import { createDefaultAuthorityPortalQueueService } from "./authority-portal-que
 import { createDefaultAuthorityReportService } from "./authority-report.runtime.js";
 import { createDefaultAuthorityPortalService } from "./authority-portal.runtime.js";
 import { authorPhotoReadHandler } from "./authority-removal-photo-read.js";
+import { createDefaultAuthorityRemovalCallsService } from "./authority-removal-calls.service.js";
 import { createDefaultAuthorityRemovalService } from "./authority-removal.runtime.js";
 import { createDefaultAuthorityRemovalTrackingService } from "./authority-removal-tracking.service.js";
 import {
@@ -55,6 +58,7 @@ export function createAuthorityPortalRouter(
   resolveTrackingService: AuthorityRemovalTrackingServiceResolver = createDefaultAuthorityRemovalTrackingService,
   resolveRedeemService: AuthorityAccessLinkRedeemServiceResolver = createDefaultAuthorityAccessLinkRedeemService,
   resolveCepService: () => Promise<CepService> = createDefaultCepService,
+  resolveCallsService: AuthorityRemovalCallsServiceResolver = createDefaultAuthorityRemovalCallsService,
 ): Router {
   const router = Router();
   const controller = new AuthorityPortalController(resolveService, resolveRemovalService, resolveTrackingService, resolveRedeemService);
@@ -63,6 +67,7 @@ export function createAuthorityPortalRouter(
   const repairPhotoController = new AuthorityRepairPhotoController(resolveRepairPhotoService);
   const queueController = new AuthorityPortalQueueController(resolveQueueService);
   const reportController = new AuthorityReportController(resolveReportService);
+  const callsController = new AuthorityRemovalCallsController(resolveCallsService);
 
   // B-LEG-M14-03 — recusa uniforme ANTES de qualquer consulta ao arquivo. O portal nunca compartilha
   // o leitor tenant do ERP; este caminho existe apenas para tornar a negativa contratual explícita.
@@ -135,6 +140,15 @@ export function createAuthorityPortalRouter(
   router.post(
     "/removals",
     handle((request) => controller.requestRemoval(request)),
+  );
+  // B-LEG-M10-02a — os chamados do órgão (unidade da credencial e subordinadas) e a chegada confirmada por ele.
+  router.get(
+    "/removals",
+    handle((request) => callsController.list(request)),
+  );
+  router.post(
+    "/removals/:callId/arrival-confirmation",
+    handle((request) => callsController.confirmArrival(request)),
   );
   const readPhoto = authorPhotoReadHandler(async (request, response) => {
     const service = await resolveService();

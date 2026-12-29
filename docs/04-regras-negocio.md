@@ -192,3 +192,11 @@ Estas regras garantem que o ERP Techsolutions não seja apenas equivalente ao be
 | RS-005 | Todo módulo operacional deve contribuir para custo, margem, SLA ou rastreabilidade. |
 | RS-006 | Toda funcionalidade mobile crítica deve considerar internet instável. |
 | RS-007 | Toda recomendação automática deve explicar a razão da sugestão. |
+
+## Chegada do guincho confirmada pelo órgão (B-LEG-M10-02a)
+
+- O órgão que pediu a remoção acompanha o chamado no portal e confirma que o guincho chegou. Essa confirmação é separada do
+  "No local" do motorista: pode vir antes ou depois dela e não muda o despacho nem a OS.
+- Só a primeira confirmação grava quem confirmou e a hora do servidor. Repetir não altera nada.
+- Enxerga e confirma a unidade da credencial e as subordinadas. Pedido de outro órgão responde como inexistente.
+- Sem guincho designado ou com o chamado encerrado, não há o que confirmar.

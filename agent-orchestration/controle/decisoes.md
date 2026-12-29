@@ -8122,3 +8122,13 @@ Registro diário `B-REG-1112` (redator `reg-1112-cl`, Claude Opus 5.5, nível me
 - **Exceções decididas pelo dono:** o que já existe vindo do sistema antigo e o pedido do policial, completado na triagem.
 - **Origem:** um plano de 25/12 (processo sempre com pátio) trazia um aviso para "OS concluída sem pátio"; a parte foi cortada. O servidor já recusa OS sem pátio (`yardRequiredError`).
 - **Onde ficou:** `CLAUDE.md` e `AGENTS.md`, §A6-bis.
+
+## D-LEG-M10-02-CHAMADOS-DO-ORGAO (2026-12-28) — escolhas de execução do B-LEG-M10-02
+
+- **Fonte:** plano `plano-B-LEG-M10-02.md` e ordem do orquestrador de 28/12. As escolhas abaixo são do dev, não do dono.
+- **Referência pública:** `callId` é o `photo_target_ref` já existente, nunca o id do pedido.
+- **Situação e contagens:** a resposta traz `situation` e `summary` além da lista do plano §3.2, porque o padrão do dono pede
+  blocos clicáveis que filtram e batem com a lista; e `canConfirm`, para a tela não recalcular a regra do servidor.
+- **Pedido juntado:** mostra o andamento do pedido principal, sem dizer que houve junção; a confirmação fica na linha do próprio órgão.
+- **Trilha do portal:** ação nova `REMOVAL_ARRIVAL_CONFIRMED`; a lista usa `QUEUE_LISTED`, como as filas.
+- **Aparência:** a tela sai com UMA aparência (ordem do dono de 21/12), no lugar das três que o plano §5.3 previa.

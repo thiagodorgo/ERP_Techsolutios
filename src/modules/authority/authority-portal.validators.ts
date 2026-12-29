@@ -1,6 +1,8 @@
 // Ω5P PR-18a — validador do corpo do LOGIN público. Erro de FORMATO é genérico (400 BAD_REQUEST) e INDEPENDE da
 // existência do username → não é oráculo. Limites apertados (corpo minúsculo) reduzem superfície de abuso.
 
+import { AUTHORITY_CALL_SITUATIONS, type AuthorityCallSituation } from "./authority-removal-calls.types.js";
+
 export class AuthorityPortalBadRequestError extends Error {
   constructor(message = "Invalid request.") {
     super(message);
@@ -52,6 +54,14 @@ export function parseQueuePagination(query: Record<string, unknown>): QueuePagin
   if (limit < 1) throw new AuthorityPortalBadRequestError();
   const offset = parseNonNegativeInt(query.offset, undefined, 0);
   return { limit, offset };
+}
+
+// B-LEG-M10-02a — filtro da lista de chamados; valor fora da lista é 400, nunca "todos".
+export function parseCallSituation(value: unknown): AuthorityCallSituation | undefined {
+  if (value === undefined || value === "") return undefined;
+  const situation = AUTHORITY_CALL_SITUATIONS.find((item) => item === value);
+  if (!situation) throw new AuthorityPortalBadRequestError();
+  return situation;
 }
 
 // ── B-GRAVE-LOC-GATE-AUTORIDADE (aditivo) — corpo DO ACEITE do aviso de localização. Corpo EXATO {version: string}

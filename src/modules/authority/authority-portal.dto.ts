@@ -173,3 +173,46 @@ export function toPortalDashboardDto(entries: readonly PortalDashboardEntry[]): 
 } {
   return { queues: entries };
 }
+
+// ── B-LEG-M10-02a — chamados do órgão. Sem posição, coordenada, endereço, telefone, pessoa ou id interno: `callId` é a
+// referência opaca do pedido.
+import { authorityCallEta } from "./authority-removal-eta.js";
+import { isLiveDispatch, type AuthorityCallRow, type AuthorityCallsPage } from "./authority-removal-calls.types.js";
+
+export function toAuthorityCallTrackingDto(row: AuthorityCallRow, now: Date) {
+  const { dispatch } = row;
+  const eta = authorityCallEta(dispatch?.status ?? "", dispatch?.acceptedAt ?? null, dispatch?.estimatedMinutes ?? null, now);
+  return {
+    callId: row.callRef,
+    plate: row.plate,
+    requestedAt: row.requestedAt.toISOString(),
+    callStatus: row.callStatus,
+    situation: row.situation,
+    dispatch: dispatch && {
+      status: dispatch.status,
+      estimatedMinutes: eta.estimatedArrivalAt === null ? null : dispatch.estimatedMinutes,
+      estimatedArrivalAt: eta.estimatedArrivalAt,
+      etaMinutes: eta.etaMinutes,
+      updatedAt: dispatch.updatedAt.toISOString(),
+      arrivedAt: dispatch.arrivedAt?.toISOString() ?? null,
+      completedAt: dispatch.completedAt?.toISOString() ?? null,
+    },
+    timeline: row.timeline.map((event) => ({ status: event.status, occurredAt: event.occurredAt.toISOString() })),
+    authorityArrival: {
+      confirmed: row.authorityArrivalConfirmedAt !== null,
+      confirmedAt: row.authorityArrivalConfirmedAt?.toISOString() ?? null,
+      canConfirm: row.authorityArrivalConfirmedAt === null && row.callStatus === "DISPATCHED" && isLiveDispatch(dispatch?.status),
+    },
+  };
+}
+
+export function toAuthorityCallsPageDto(page: AuthorityCallsPage, query: { readonly limit: number; readonly offset: number }, now: Date) {
+  const { waiting, on_the_way, arrived, closed } = page.summary;
+  return {
+    items: page.items.map((row) => toAuthorityCallTrackingDto(row, now)),
+    total: page.total,
+    limit: query.limit,
+    offset: query.offset,
+    summary: { waiting, on_the_way, arrived, closed },
+  };
+}

@@ -119,6 +119,8 @@ type Row = {
   status: AuthorityRemovalStatus;
   readonly sessionRef: string | null;
   readonly requestedAt: Date;
+  authorityArrivalConfirmedAt: Date | null;
+  authorityArrivalConfirmedBy: string | null;
 };
 
 export class InMemoryAuthorityRemovalRepository implements AuthorityRemovalRepository {
@@ -210,6 +212,8 @@ export class InMemoryAuthorityRemovalRepository implements AuthorityRemovalRepos
       status: mergedIntoId ? "CANCELLED" : "OPEN",
       sessionRef: input.sessionRef ?? null,
       requestedAt: input.requestedAt,
+      authorityArrivalConfirmedAt: null,
+      authorityArrivalConfirmedBy: null,
     });
     return id;
   }
@@ -257,6 +261,16 @@ export class InMemoryAuthorityRemovalRepository implements AuthorityRemovalRepos
         for (const { index } of updates) this.rows[index] = { ...this.rows[index]!, yardId };
       },
     };
+  }
+
+  /** A chegada confirmada pelo órgão: só a primeira grava; a repetição devolve o instante que já estava lá. */
+  confirmAuthorityArrival(tenantId: string, requestId: string, at: Date, credentialId: string): { readonly changed: boolean; readonly confirmedAt: Date } {
+    const row = this.rows.find((item) => item.tenantId === tenantId && item.id === requestId);
+    if (!row) throw new Error("Authority removal request not found.");
+    if (row.authorityArrivalConfirmedAt) return { changed: false, confirmedAt: row.authorityArrivalConfirmedAt };
+    row.authorityArrivalConfirmedAt = at;
+    row.authorityArrivalConfirmedBy = credentialId;
+    return { changed: true, confirmedAt: at };
   }
 
   readForTests(): readonly Row[] {
