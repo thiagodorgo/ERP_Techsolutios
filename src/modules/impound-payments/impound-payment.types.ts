@@ -184,6 +184,7 @@ export type ImpoundPaymentRef = {
   readonly intentId: string;
   readonly tenantId: string;
   readonly provider: string;
+  readonly providerSource?: PaymentProviderSource;
   readonly account: IntentAccount;
   readonly externalChargeId?: string;
   readonly watch: WatchLevel;
@@ -236,6 +237,7 @@ export type NewIntentInput = {
   readonly payerName: string;
   readonly payerDocument: string;
   readonly provider: string;
+  readonly providerSource?: PaymentProviderSource;
   readonly account: IntentAccount;
   readonly expiresAt: Date;
   readonly actorId?: string;
