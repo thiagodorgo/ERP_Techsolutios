@@ -107,4 +107,27 @@ test("T-06D-02: tela, CSV e folha para PDF têm o mesmo conjunto M13 nas duas ro
       assert.match(html, /Total de Veículos<\/strong>: 201<\/p>/);
     });
   }
+
+  await t.test("as duas folhas limitam a impressão a 2.000 linhas com aviso", async () => {
+    const allPlates = Array.from({ length: 2001 }, (_, i) =>
+      `ABC${Math.floor(i / 260)}${String.fromCharCode(65 + Math.floor((i % 260) / 10))}0${i % 10}`,
+    );
+    const latestEntry = Date.parse("2026-12-15T12:00:00Z");
+    getMemoryProcessReportRepositoryForTests().setProcesses(tenantId, allPlates.map((plate, index) =>
+      seed(plate, new Date(latestEntry - index * 1000).toISOString()),
+    ));
+
+    for (const [kind, print] of [
+      ["movements", fetchAllProcessMovements],
+      ["removals", fetchAllRemovals],
+    ] as const) {
+      const rows = await print(filters);
+      assert.equal(rows.length, 2000, kind);
+      assert.deepEqual(rows.map(({ plate }) => plate), allPlates.slice(0, 2000), kind);
+      const html = renderToStaticMarkup(createElement(ProcessReportPrint, {
+        kind, title: "Relatório", rows, totalVehicles: allPlates.length,
+      }));
+      assert.match(html, /Impressão limitada às primeiras 2\.000 linhas\./, kind);
+    }
+  });
 });
