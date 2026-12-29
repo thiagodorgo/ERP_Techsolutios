@@ -7,6 +7,8 @@ import { canSeeFinancialRow, UUID_RE } from "../financial-entries/financial-yard
 import { FuelLogError } from "../fuel-logs/fuel-log.types.js";
 import { summarizeFleetConsumption, type FleetConsumptionSource } from "./fleet-consumption.js";
 
+type DriverRecovery = Extract<FleetConsumptionSource, { sourceType: "driver_recovery" }>;
+
 function cents(value: { mul(n: number): { toDecimalPlaces(n: number): { toNumber(): number } } } | null): number {
   return value?.mul(100).toDecimalPlaces(0).toNumber() ?? 0;
 }
@@ -153,7 +155,7 @@ async function readRecoveries(tx: Prisma.TransactionClient, tenantId: string, pe
     ...fines.map(({ id, vehicle_id }) => [`fine/${id}`, vehicle_id] as const),
     ...damages.map(({ id, vehicle_id }) => [`damage/${id}`, vehicle_id] as const),
   ]);
-  return entries.flatMap((entry): FleetConsumptionSource[] => {
+  return entries.flatMap((entry): DriverRecovery[] => {
     const vehicleId = vehicles.get(`${entry.source_type}/${entry.source_id}`);
     if (!vehicleId || !entry.settled_at) return [];
     return [{
