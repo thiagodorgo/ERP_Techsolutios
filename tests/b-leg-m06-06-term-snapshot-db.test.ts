@@ -8,7 +8,7 @@
 // (3) REEMISSÃO: a liberação usa o retrato congelado da retirada mesmo na primeira impressão e na nova versão.
 //     O compromisso ganha novo retrato na reemissão e preserva a versão antiga (CA4/CA5). O retirante do termo de
 //     liberação sai do retrato CONGELADO da autorização (party_snapshot), nunca do cadastro vivo.
-// A impressão do termo de liberação também exercita a migração 20270110077000_allow_auction_release_term_print
+// A impressão do termo de liberação também exercita a migração 20270110135800_allow_auction_release_term_print
 // (CHECK process_document_prints_type_chk): sem ela, o INSERT da impressão falha 23514.
 import "dotenv/config";
 
@@ -414,7 +414,7 @@ if (!connectionString) {
     assert.equal(documento.payload.roundNumber, 1);
     assert.equal(documento.documentId, releaseDocumentId, "impressão usa o documento já gravado pela retirada");
 
-    // CA3: a impressão deixa linha em process_document_prints (o CHECK aceita o tipo novo — migração 20270110077000).
+    // CA3: a impressão deixa linha em process_document_prints (o CHECK aceita o tipo novo — migração 20270110135800).
     assert.equal(await printsCount(tenantId, procFull), 1);
     const [print] = await query<{ document_type: string; with_personal_data: boolean; party_id: string; versioned_document_id: string }>(
       `SELECT document_type, with_personal_data, party_id, versioned_document_id FROM process_document_prints

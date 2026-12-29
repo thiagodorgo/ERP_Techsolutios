@@ -1078,4 +1078,3 @@ test("B-LEG-M06-06 G4: issue-and-print do compromisso recusa com conflito quando
   assert.deepEqual(repository.readAuctionTermSnapshotContextsForTests(), ["tx"],
     "leitura única resolvida na transação antes da recusa");
 });
-

@@ -7,7 +7,7 @@
 // judicial dedicada. Aditivo ao enum validado na APP (M01-07): não mexe na tabela nem nos tipos existentes.
 // B-LEG-M06-06 (06b · retrato) — AUCTION_RELEASE_TERM: termo de liberação de veículo leiloado, o segundo termo do
 // leilão. Aditivo ao enum validado na APP; no banco, só o CHECK de process_document_prints exige a migração de
-// acréscimo (20270110077000). Mesmo recorte e mesmas chaves do compromisso (D-DONO-2712-TERMOS-LEILAO).
+// acréscimo (20270110135800). Mesmo recorte e mesmas chaves do compromisso (D-DONO-2712-TERMOS-LEILAO).
 export const DOCUMENT_TYPES = ["RELEASE_RECEIPT", "AUCTION_COMMITMENT_TERM", "REPAIR_PRESENTATION_TERM", "JUDICIAL_RELEASE_TERM", "DRIVER_TERM", "REPAIR_SHOP_TERM", "TRANSPORT_AUTHORIZATION", "ENTRY_INSPECTION_TERM", "EXIT_INSPECTION_TERM", "AUCTION_RELEASE_TERM"] as const;
 export type ImpoundDocumentType = (typeof DOCUMENT_TYPES)[number];
 export type AuctionTermDocumentType = "AUCTION_COMMITMENT_TERM" | "AUCTION_RELEASE_TERM";
