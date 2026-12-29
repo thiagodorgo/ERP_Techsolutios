@@ -334,6 +334,29 @@ test("E8 veiculos sem WorkOrder do processo (M01) vai à espera, nunca some", as
   assert.ok([...target.issues.values()].some((issue) => issue.sourceTable === "veiculos" && issue.issueCode === "ORPHAN_PARENT"));
 });
 
+test("M09 não altera OS nem cria pendência para veículo excluído no legado", async () => {
+  const target = new MemoryTarget();
+  const input = baseInput(target);
+  const live = { ...input.veiculoRows[0]!, ve_apagado: "N" };
+  target.seedMap("veiculos", "3", "WorkOrder", "wo-de-carga-anterior");
+
+  const result = await applyLegacyM09Foundation({
+    ...input,
+    veiculoRows: [
+      live,
+      { ...live, ve_id: 2, ve_apagado: " s " },
+      { ...live, ve_id: 3, ve_apagado: "S" },
+      { ...live, ve_id: 4 },
+    ],
+  });
+
+  assert.equal(result.veiculoFields, 1);
+  assert.deepEqual(target.veiculoFieldsApplied, ["wo-veiculo-1"]);
+  assert.deepEqual([...target.issues.values()].map(({ sourceTable, sourceKeyRef, issueCode }) => ({ sourceTable, sourceKeyRef, issueCode })), [
+    { sourceTable: "veiculos", sourceKeyRef: legacyIssueKeyRef(input.sourceSystem, "veiculos", "4"), issueCode: "ORPHAN_PARENT" },
+  ]);
+});
+
 test("E9 reboque sem de-para cria exatamente a espera específica e não projeta", async () => {
   const target = new MemoryTarget();
   const input = baseInput(target);
