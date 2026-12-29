@@ -6,6 +6,8 @@ import test from "node:test";
 
 import express from "express";
 
+import { envSchema } from "../../src/config/env.js";
+import { selectVehicleRegistryProvider } from "../../src/modules/parties/external-lookup/external-lookup.factory.js";
 import type { ExternalLookupServiceResolver } from "../../src/modules/parties/external-lookup/external-lookup.controller.js";
 import { InMemoryExternalLookupRepository } from "../../src/modules/parties/external-lookup/external-lookup.repository.js";
 import { ExternalLookupService } from "../../src/modules/parties/external-lookup/external-lookup.service.js";
@@ -214,5 +216,83 @@ test("PUT external-lookups/limits/:userId devolve {userId, dailyLimit}", async (
     assert.deepEqual(body.data, { userId, dailyLimit: 5 });
   } finally {
     await http.close();
+  }
+});
+
+test("B-LEG-M08-10A consulta de proprietário percorre adaptador M01-13 e mantém allowlist HTTP", async () => {
+  const documentKey = "90000000256";
+  const upstream = express();
+  upstream.use(express.json());
+  const requests: Array<{ path: string; body: unknown }> = [];
+  const envelope = { status: { cod: 200 } };
+  upstream.post("/auth/login", (req, res) => {
+    requests.push({ path: req.path, body: null });
+    res.json({ ...envelope, body: { token: "synthetic-provider-session" } });
+  });
+  upstream.post("/api/vehicle/test-account", (req, res) => {
+    requests.push({ path: req.path, body: req.body });
+    res.json({
+      ...envelope,
+      body: {
+        error: null,
+        data: {
+          proprietarioAtual: { nomeProprietario: "Titular Sintético", docProprietario: documentKey },
+          rawMarker: "upstream-only-marker",
+        },
+      },
+    });
+  });
+  const server = upstream.listen(0, "127.0.0.1");
+  try {
+    await new Promise<void>((resolve) => server.once("listening", resolve));
+    const provider = selectVehicleRegistryProvider(envSchema.parse({
+      NODE_ENV: "test",
+      VEHICLE_REGISTRY_ENABLED: "true",
+      VEHICLE_REGISTRY_BASE_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+      VEHICLE_REGISTRY_ACCOUNT_ID: "test-account",
+      VEHICLE_REGISTRY_USERNAME: "synthetic-provider-user",
+      VEHICLE_REGISTRY_PASSWORD: "synthetic-provider-password",
+      VEHICLE_REGISTRY_OWNER_UNIT_COST: "1.250000",
+      VEHICLE_REGISTRY_VEHICLE_UNIT_COST: "2.500000",
+    }));
+    const tenantId = randomUUID();
+    const userId = randomUUID();
+    const processId = randomUUID();
+    const repository = new InMemoryExternalLookupRepository();
+    const partyId = randomUUID();
+    repository.seedParty({ id: partyId, tenantId, displayName: "Pessoa cadastrada", documentType: "CPF", documentKey, contacts: [] });
+    repository.seedProcess({ tenantId, processId, plate: "ABC1D23" });
+    await repository.setDailyLimit(tenantId, userId, 2, userId);
+    const service = new ExternalLookupService(repository, provider, {
+      listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }],
+    });
+    const http = await httpWith(service as unknown as Record<string, unknown>);
+    try {
+      assert.deepEqual(requests, []);
+      const response = await fetch(http.url(`/api/v1/impound-processes/${processId}/external-owner-lookup`), {
+        method: "POST",
+        headers: http.headers(tenantId, userId),
+      });
+      assert.equal(response.status, 201);
+      assert.deepEqual(requests, [
+        { path: "/auth/login", body: null },
+        { path: "/api/vehicle/test-account", body: { querycode: 2070, duplicity: true, keys: { placa: "ABC1D23" } } },
+      ]);
+      const body = (await response.json()) as { data: Record<string, unknown> };
+      assert.deepEqual(Object.keys(body.data).sort(), [
+        "application", "contactsAdded", "id", "occurredAt", "ownerSuggestion", "partyCreated", "partyId",
+        "remainingToday", "source", "status",
+      ]);
+      assert.equal(body.data.status, "FOUND");
+      assert.equal(body.data.application, "OWNER_LINKED");
+      assert.equal(body.data.partyId, partyId);
+      assert.equal(body.data.remainingToday, 1);
+      assert.equal(JSON.stringify(body).includes(documentKey), false);
+      assert.doesNotMatch(JSON.stringify(body), /upstream-only-marker|Titular Sintético|synthetic-provider-/);
+    } finally {
+      await http.close();
+    }
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });

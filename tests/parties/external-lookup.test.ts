@@ -86,6 +86,27 @@ test("consulta falha fechada sem teto e não chama o provedor pago", async () =>
   assert.equal(counter.calls, 0);
 });
 
+test("B-LEG-M08-10A provider indisponível recusa proprietário antes de reservar cota", async () => {
+  const repository = new InMemoryExternalLookupRepository();
+  repository.seedProcess({ tenantId: tenantA, processId: processA, plate: "ABC1D23" });
+  const counter = { calls: 0 };
+  const now = new Date("2026-12-03T15:00:00.000Z");
+  const service = new ExternalLookupService(
+    repository, { ...provider(counter), ready: false }, organizationWide, () => now,
+  );
+  await service.configureDailyLimit(actor(), userA, 1);
+
+  await assert.rejects(
+    () => service.lookupOwner(actor(), processA),
+    (error: unknown) => error instanceof ExternalLookupError
+      && error.statusCode === 503 && error.reason === "provider_unavailable",
+  );
+  assert.equal(counter.calls, 0);
+  assert.equal(repository.reservations.size, 0);
+  assert.equal(repository.calls.length, 0);
+  assert.equal(repository.usageCount(tenantA, userA, deriveBusinessDate(now)), 0);
+});
+
 test("teto é por organização e usuário e reinicia no dia de negócio seguinte (t1-08: dia America/Sao_Paulo, não UTC)", async () => {
   const repository = new InMemoryExternalLookupRepository();
   repository.seedProcess({ tenantId: tenantA, processId: processA, plate: "ABC1D23" });
