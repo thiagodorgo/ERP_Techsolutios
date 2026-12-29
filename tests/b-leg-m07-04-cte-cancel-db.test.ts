@@ -17,6 +17,7 @@ import { openPrismaKit } from "./helpers/ass-08c3-prisma-kit.js";
 import { closeServer, getBaseUrl } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
 import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 const issuerDocument = "00000000000000";
 const environment = "HOMOLOGATION";
@@ -27,7 +28,8 @@ async function seedFixture(db: PrismaClient, tenantId?: string) {
   })).id;
   const series = tenantId ? "008" : "007";
   const user = await db.user.create({ data: { tenant_id, name: "Operador", email: `${tag}@test.invalid`, status: "active" } });
-  const yard = await db.yard.create({ data: { tenant_id, name: `Pátio ${series}`, address: "Rua X, 1", city_ibge_code: "3550308" } });
+  const branch_id = await insertFilialSql(db, tenant_id);
+  const yard = await db.yard.create({ data: { tenant_id, branch_id, name: `Pátio ${series}`, address: "Rua X, 1", city_ibge_code: "3550308" } });
   const p = await db.jurisdictionProfile.create({
     data: { tenant_id, name: `Perfil ${series}`, scope: "PUBLIC_AGREEMENT", daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS" },
   });
