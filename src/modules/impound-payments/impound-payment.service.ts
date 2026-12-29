@@ -633,6 +633,10 @@ async function createPrismaImpoundPaymentService(): Promise<ImpoundPaymentServic
       const { createRuntimePatioRequery } = await import("../subscription-billing/outbox/channel.runtime.js");
       return createRuntimePatioRequery(prisma, intent, revalidateScope);
     },
+    async resolveCancellation(intent) {
+      const { createRecordedPatioPaymentPortResolver } = await import("../subscription-billing/outbox/channel.runtime.js");
+      return createRecordedPatioPaymentPortResolver(prisma)(intent);
+    },
   });
 }
 

@@ -35,26 +35,7 @@ export function createPrismaProviderResolverReader(
       });
     },
     async hasReadableCredential(connectionId) {
-      const kind = "api_token";
-      const credential = await tx.providerConnectionCredential.findFirst({
-        where: { tenant_id: tenantId, connection_id: connectionId, kind, revoked_at: null },
-        select: { id: true, ciphertext: true, iv: true, auth_tag: true, key_version: true },
-      });
-      if (!credential) return false;
-      const key = keyForVersion(keys, credential.key_version);
-      if (!key) return false;
-
-      try {
-        openProviderCredential({
-          ciphertext: Buffer.from(credential.ciphertext),
-          iv: Buffer.from(credential.iv),
-          authTag: Buffer.from(credential.auth_tag),
-          keyVersion: credential.key_version,
-        }, key, { tenantId, connectionId, kind, rowId: credential.id });
-        return true;
-      } catch {
-        return false;
-      }
+      return Boolean(await readPrismaPaymentApiToken(tx, keys, tenantId, connectionId));
     },
   };
 }
@@ -72,4 +53,31 @@ export function resolvePrismaProviderForYard(
     (provider) => Object.hasOwn(providerCatalog, provider) &&
       providerCatalog[provider as keyof typeof providerCatalog].adapterAvailable,
   ), { isolationLevel: "RepeatableRead" });
+}
+
+export async function readPrismaPaymentApiToken(
+  tx: Prisma.TransactionClient,
+  keys: VaultKeyProvider,
+  tenantId: string,
+  connectionId: string,
+) {
+  const kind = "api_token";
+  const credential = await tx.providerConnectionCredential.findFirst({
+    where: { tenant_id: tenantId, connection_id: connectionId, kind, revoked_at: null },
+    select: { id: true, ciphertext: true, iv: true, auth_tag: true, key_version: true },
+  });
+  if (!credential) return undefined;
+  const key = keyForVersion(keys, credential.key_version);
+  if (!key) return undefined;
+
+  try {
+    return openProviderCredential({
+      ciphertext: Buffer.from(credential.ciphertext),
+      iv: Buffer.from(credential.iv),
+      authTag: Buffer.from(credential.auth_tag),
+      keyVersion: credential.key_version,
+    }, key, { tenantId, connectionId, kind, rowId: credential.id });
+  } catch {
+    return undefined;
+  }
 }

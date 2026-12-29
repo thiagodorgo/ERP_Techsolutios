@@ -1,9 +1,9 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { env } from "../../config/env.js";
 import { withTenantRls } from "../../database/rls.js";
-import type { PaymentConnectionPort, PaymentConnectionResolution } from "../impound-payments/impound-payment.types.js";
+import type { ImpoundPaymentIntent, PaymentConnectionPort, PaymentConnectionResolution } from "../impound-payments/impound-payment.types.js";
 import { EnvVaultKeyProvider, type VaultKeyProvider } from "../subscription-billing/vault/vault-keys.js";
-import { createPrismaProviderResolverReader } from "./provider-resolver-prisma.reader.js";
+import { createPrismaProviderResolverReader, readPrismaPaymentApiToken } from "./provider-resolver-prisma.reader.js";
 import { ProviderResolutionError, resolveProviderForYard } from "./provider-resolver.js";
 
 export class YardPaymentConnectionPort implements PaymentConnectionPort {
@@ -16,6 +16,26 @@ export class YardPaymentConnectionPort implements PaymentConnectionPort {
     return withTenantRls(this.client, tenantId, (tx) => this.resolveInTransaction(tx, tenantId, yardId), {
       isolationLevel: "RepeatableRead",
     });
+  }
+
+  async readRecordedStripeConnection({ tenantId, provider, account }: Pick<ImpoundPaymentIntent, "tenantId" | "provider" | "account">) {
+    if (provider !== "stripe" || account.scope !== "organization") return undefined;
+
+    const environment = env.NODE_ENV === "production" ? "production" : "sandbox";
+    const connectionId = account.connectionId;
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const connection = await tx.providerConnection.findFirst({
+        where: {
+          tenant_id: tenantId, id: connectionId, provider, kind: "payment", environment,
+          status: { in: ["active", "retired"] },
+        },
+        select: { id: true },
+      });
+      if (!connection) return undefined;
+
+      const apiToken = await readPrismaPaymentApiToken(tx, this.keys, tenantId, connectionId);
+      return apiToken ? { environment, apiToken } as const : undefined;
+    }, { isolationLevel: "RepeatableRead" });
   }
 
   async resolveInTransaction(
