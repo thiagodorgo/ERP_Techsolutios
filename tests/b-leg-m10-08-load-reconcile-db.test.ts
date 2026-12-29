@@ -1,0 +1,166 @@
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+import { loadLegacySnapshot } from "../scripts/legacy-import/load.mjs";
+import { createPrismaClient } from "../src/database/pg-connection.js";
+import { withTenantRls } from "../src/database/rls.js";
+import {
+  buildM10CutoverEvidence,
+  type M10CutoverEvidenceInput,
+} from "../src/modules/legacy-import/contracts/m10-cutover-contract.js";
+import { LegacyImportBatchRunner, type RunLegacyImportInput } from "../src/modules/legacy-import/import-batch.runner.js";
+import { compileLegacyColumnPlan } from "../src/modules/legacy-import/legacy-column-plan.js";
+import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
+import { LegacyImportService } from "../src/modules/legacy-import/legacy-import.service.js";
+import { PrismaLegacyReconciliationRepository } from "../src/modules/legacy-import/reconciliation-prisma.repository.js";
+import { LegacyReconciliationService } from "../src/modules/legacy-import/reconciliation.service.js";
+import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { syntheticReconciliationSnapshot } from "./legacy-reconcile-test-support.js";
+
+const url = process.env.DATABASE_URL;
+const tableName = "status_veiculos";
+const sourceRow = { sv_id: "1", sv_descricao: "Estado sintético", sv_empresa: "", sv_apagado: "" };
+
+function archiveInput(tenantId: string): RunLegacyImportInput {
+  const inventory = readFileSync(new URL("../docs/migracao-legado/inventario-esquema-m14.csv", import.meta.url), "utf8")
+    .trimEnd().split(/\r?\n/).slice(1).map((line) => {
+      const [itemId, , , description, , usage] = line.split(";");
+      return { itemId, description, usage };
+    });
+  const columns = compileLegacyColumnPlan(inventory);
+  const tables = [...new Set(columns.map(({ table }) => table))].sort().map((name) => ({
+    name,
+    keyColumns: [name === tableName ? "sv_id" : columns.find(({ table }) => table === name)!.column],
+    rows: name === tableName ? [sourceRow] : [],
+  }));
+  return {
+    tenantId,
+    sourceSystem: "legacy-synthetic",
+    sourceSnapshot: "m10-cutover-synthetic",
+    extractorVersion: "extractor-v1",
+    transformerVersion: "transformer-v1",
+    dictionaryVersion: "dictionary-v1",
+    scope: "archive",
+    columns,
+    tables,
+    manifest: Object.fromEntries(tables.map(({ name, rows }) => [name, rows.length])),
+    sourceOrganizationMapVersion: "synthetic-map-v1",
+    sourceOrganizationMap: {},
+  };
+}
+
+test("M10-08 08b DB: compõe carga e reconciliação M14", { skip: !url && "Executado no backend-postgres do CI" }, async (t) => {
+  assert.ok(url);
+  const admin = createPrismaClient(url);
+  let role: Awaited<ReturnType<typeof createEphemeralRole>> | undefined;
+  let seededTenantId: string | undefined;
+  t.after(async () => {
+    try {
+      if (seededTenantId) {
+        const where = { tenant_id: seededTenantId };
+        await admin.legacyReconciliationResult.deleteMany({ where });
+        await admin.legacyImportIssue.deleteMany({ where });
+        await admin.legacyRecordMap.deleteMany({ where });
+        await admin.historicalRecord.deleteMany({ where });
+        await admin.legacyImportTenantLease.deleteMany({ where });
+        await admin.legacyImportBatch.deleteMany({ where });
+        await admin.tenant.delete({ where: { id: seededTenantId } });
+      }
+    } finally {
+      try {
+        await role?.drop();
+      } finally {
+        await admin.$disconnect();
+      }
+    }
+  });
+  role = await createEphemeralRole(admin, url);
+  const client = role.client;
+  const tenant = await admin.tenant.create({
+    data: { name: "Ensaio sintético M10", slug: `m10-ensaio-${randomUUID()}` },
+  });
+  const tenantId = seededTenantId = tenant.id;
+  const where = { tenant_id: tenantId };
+  const posture = await client.$queryRaw<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>`
+    SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user
+  `;
+  assert.deepEqual(posture, [{ rolsuper: false, rolbypassrls: false }]);
+  const service = new LegacyImportService(new LegacyImportBatchRunner(new PrismaLegacyImportRepository(client)));
+  const input = archiveInput(tenantId);
+  const actor = { tenantId, userId: randomUUID(), roles: ["platform_admin"], permissions: ["platform:legacy-import:run"], explicitPermissions: true } as const;
+  const read = () => withTenantRls(client, tenantId, async (tx) => ({
+    records: await tx.historicalRecord.findMany({ where, orderBy: { id: "asc" } }),
+    maps: await tx.legacyRecordMap.findMany({ where, orderBy: { id: "asc" } }),
+  }));
+
+  await t.test("T-B04: carga usa LegacyImportService, lote e LegacyRecordMap do M14", async () => {
+    await assert.rejects(loadLegacySnapshot(service, { ...actor, permissions: [] }, input, undefined),
+      { statusCode: 403, code: "platform_permission_required" });
+    assert.equal(await withTenantRls(client, tenantId, (tx) => tx.legacyImportBatch.count({ where })), 0);
+  });
+
+  const first = await loadLegacySnapshot(service, actor, input, undefined);
+  const saved = await read();
+
+  await t.test("T-B04: lote autorizado grava o registro e seu mapa histórico", () => {
+    assert.equal(first.state, "done");
+    assert.equal(first.rows_read, 1n);
+    assert.equal(saved.records.length, 1);
+    assert.ok(saved.maps.length > 0);
+    for (const map of saved.maps) {
+      assert.equal(map.import_batch_id, first.id);
+      assert.equal(map.target_model, "HistoricalRecord");
+      assert.equal(map.target_id, saved.records[0].id);
+    }
+    assert.equal(saved.records[0].tenant_id, tenantId);
+    assert.equal(saved.records[0].import_batch_id, first.id);
+  });
+
+  await t.test("T-B05: replay do mesmo snapshot conserva o lote, IDs, contagens e hashes", async () => {
+    const replay = await loadLegacySnapshot(service, actor, { ...input, existingBatchId: first.id }, undefined);
+    assert.equal(replay.id, first.id);
+    assert.equal(replay.rows_read, first.rows_read);
+    assert.equal(replay.rows_written, first.rows_written);
+    assert.deepEqual(await read(), saved);
+  });
+
+  await t.test("T-B08: contagens, centavos, fiscal e mídia usam a reconciliação M14 persistida", async () => {
+    const snapshot = syntheticReconciliationSnapshot();
+    snapshot.batchId = first.id;
+    snapshot.tables = [{
+      sourceTable: tableName,
+      sourceKeys: [sourceRow.sv_id],
+      preservedKeys: saved.records.map(({ source_key }) => source_key),
+      heldKeys: [],
+      structureOnlyKeys: [],
+    }];
+    const repository = new PrismaLegacyReconciliationRepository(client);
+    const report = await new LegacyReconciliationService(repository).generate(tenantId, null, snapshot);
+    const rows = await repository.list(tenantId, first.id);
+    assert.deepEqual(rows.map(({ dimension }) => dimension).sort(), ["counts", "fiscal", "media", "money", "parity"]);
+    for (const row of rows) {
+      assert.equal(row.report_version, report.version);
+      assert.equal(row.integrity_sha256, report.integritySha256);
+      assert.equal(row.status, "ready");
+    }
+    assert.equal(report.counts.closedTables, 1);
+    assert.deepEqual(report.money.totals.paid, { sourceCents: "1000", targetCents: "1000", differenceCents: "0" });
+    assert.equal(report.fiscal.differenceCount, 0);
+    assert.equal(report.media.requiredMissing, 0);
+
+    const sample: M10CutoverEvidenceInput = JSON.parse(
+      readFileSync(new URL("./fixtures/legacy-m10/cutover-evidence-synthetic.json", import.meta.url), "utf8"),
+    );
+    const evidence = buildM10CutoverEvidence({
+      ...sample,
+      batchRef: `sha256:${createHash("sha256").update(first.id).digest("hex")}`,
+      sourceSnapshotSha256: createHash("sha256").update(JSON.stringify(input.tables)).digest("hex"),
+      legacyReconciliation: { version: report.version, status: report.status, integritySha256: report.integritySha256 },
+    });
+    assert.equal(evidence.ready, true);
+    assert.equal(evidence.legacyReconciliation.integritySha256, report.integritySha256);
+    assert.equal((await repository.list(tenantId, first.id)).length, 5);
+  });
+});
