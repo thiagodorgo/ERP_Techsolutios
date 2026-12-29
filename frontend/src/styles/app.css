@@ -10346,3 +10346,18 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 [data-screen="payouts"] .ui-chip { line-height: 1.2; }
 [data-screen="payouts"] .ui-column-bars__bar { width: 18%; max-width: 20px; }
 [data-screen="payouts"] .process-report-table > .pat-ab-table { min-width: 1060px; }
+
+/* ── M11-09 · ficha de reativação de conta antiga: uma permissão por linha ── */
+.reactivation-form { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: 10px; max-width: 760px; }
+.reactivation-form h4 { margin: 4px 0 0; }
+.reactivation-perms { list-style: none; margin: 0; padding: 0; background: var(--surface-panel); border: 1px solid var(--tela-fio); border-radius: 10px; }
+.reactivation-perms li { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 44px; padding: 0 14px; }
+.reactivation-perms li + li { border-top: 1px solid var(--tela-fio); }
+.reactivation-perms li:hover { background: var(--surface-panel-muted); }
+.reactivation-perms li > span:first-child { min-width: 0; }
+.reactivation-perms__choice { display: flex; flex-shrink: 0; gap: 4px; white-space: nowrap; }
+.reactivation-perms__choice label, .reactivation-yards label { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; cursor: pointer; }
+.reactivation-perms__choice label { min-width: 84px; }
+.reactivation-yards { display: flex; flex-wrap: wrap; gap: 4px 20px; }
+.reactivation-reason, .online-payment-field { display: grid; gap: 4px; }
+.reactivation-submit { justify-content: space-between; flex-wrap: wrap; padding: 8px 0 4px; scroll-margin-bottom: 16px; }

@@ -136,9 +136,10 @@ function Reactivations({ context }: { readonly context: ReactivationContext }) {
   ];
 
   const columns: DenseColumn<ReactivationItem>[] = [
-    { key: "profile", header: "Nível no sistema antigo", render: (item) => <strong>{item.legacy_profile_key ?? "Não informado"}</strong> },
-    { key: "activity", header: "Último acesso", render: (item) => (item.last_activity_at ? formatErpInstant(item.last_activity_at) : "Sem registro") },
-    { key: "reason", header: "Por que está bloqueada", render: (item) => reactivationReasonLabel(item.reason) },
+    { key: "name", header: "Nome", width: "28%", render: (item) => <strong title={item.name ?? undefined}>{item.name ?? "Não informado"}</strong> },
+    { key: "profile", header: "Nível antigo", width: "16%", render: (item) => item.legacy_profile_key ?? "Não informado" },
+    { key: "activity", header: "Último acesso", width: "18%", render: (item) => (item.last_activity_at ? formatErpInstant(item.last_activity_at).split(",")[0] : "Sem registro") },
+    { key: "reason", header: "Motivo do bloqueio", width: "38%", render: (item) => <span title={reactivationReasonLabel(item.reason)}>{reactivationReasonLabel(item.reason)}</span> },
   ];
 
   return (
@@ -333,7 +334,7 @@ function ReactivationDetail({
 
   return (
     <div className="pat-ab-detail-content">
-      <div className="pat-ab-detail-grid">
+      <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
         <div className="pat-ab-detail-col">
           <DetailProp label="Nome">{sheet.name}</DetailProp>
           <DetailProp label="Nível no sistema antigo">{sheet.legacyProfile ?? "Não informado"}</DetailProp>
@@ -351,7 +352,9 @@ function ReactivationDetail({
       {refusal ? <Alert title="Não aprovado" tone="danger">{refusal}</Alert> : null}
       {sheet.withheldCapabilities.length > 0 ? (
         <Alert title="Há funções que esta conta não recebe de volta" tone="info">
-          {sheet.withheldCapabilities.length} função(ões) do sistema antigo ficam de fora por segurança.
+          {sheet.withheldCapabilities.length === 1
+            ? "1 função do sistema antigo fica de fora por segurança."
+            : `${sheet.withheldCapabilities.length} funções do sistema antigo ficam de fora por segurança.`}
         </Alert>
       ) : null}
       {!sheet.canApprove ? (
@@ -367,15 +370,15 @@ function ReactivationDetail({
             void submit();
           }}
         >
-          <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0 }}>
+          <fieldset disabled={busy} className="reactivation-form">
             <h4>Permissões — decida uma a uma</h4>
-            <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", rowGap: 4, columnGap: 48, gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))" }}>
+            <ul className="reactivation-perms">
               {sheet.permissions.map((key) => {
                 const label = reactivationPermissionLabel(key);
                 return (
-                  <li key={key} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, minHeight: 44 }} title={label}>
+                  <li key={key} title={label}>
                     <span>{label}</span>
-                    <span role="radiogroup" aria-label={label} style={{ display: "flex", gap: 12, whiteSpace: "nowrap" }}>
+                    <span role="radiogroup" aria-label={label} className="reactivation-perms__choice">
                       {(["approved", "denied"] as const).map((decision) => (
                         <label key={decision}>
                           <input
@@ -393,9 +396,9 @@ function ReactivationDetail({
               })}
             </ul>
             <h4>Pátios desta pessoa</h4>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 16 }}>
+            <div className="reactivation-yards">
               {sheet.yards.map((yard) => (
-                <label key={yard.id} style={{ minHeight: 44, display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <label key={yard.id}>
                   <input
                     type="checkbox"
                     checked={yardIds.includes(yard.id)}
@@ -405,13 +408,17 @@ function ReactivationDetail({
                 </label>
               ))}
             </div>
-            <label>
+            <label className="reactivation-reason">
               <span>Motivo da reativação (obrigatório)</span>
               <textarea className="ui-input" rows={2} maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)} />
             </label>
-            <div className="work-orders-actions" style={{ position: "sticky", bottom: 0, background: "var(--surface-panel)", padding: "8px 0" }}>
+            <div className="work-orders-actions reactivation-submit">
               <span aria-live="polite">
-                {undecided > 0 ? `Faltam decidir ${undecided} permissão(ões).` : `${allowed} de ${sheet.permissions.length} permitidas.`}
+                {undecided > 1
+                  ? `Faltam decidir ${undecided} permissões.`
+                  : undecided === 1
+                    ? "Falta decidir 1 permissão."
+                    : `${allowed} de ${sheet.permissions.length} ${allowed === 1 ? "permitida" : "permitidas"}.`}
               </span>
               <Button type="submit" disabled={!complete || busy}>
                 {busy ? "Aprovando…" : "Aprovar e enviar convite"}

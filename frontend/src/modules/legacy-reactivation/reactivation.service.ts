@@ -17,6 +17,7 @@ export type ReactivationItem = {
   readonly legacy_profile_key: string | null;
   readonly last_activity_at: string | null;
   readonly reason: string | null;
+  readonly name: string | null;
 };
 
 export type ReactivationList = { readonly items: readonly ReactivationItem[]; readonly next: string | null };

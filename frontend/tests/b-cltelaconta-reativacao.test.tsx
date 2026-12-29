@@ -74,7 +74,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     });
   }
   if (url.includes("/user-reactivations")) {
-    return json(200, { data: { items: [{ id: ID, legacy_profile_key: "7", last_activity_at: null, reason: "outside_activity_window" }], next: null } });
+    return json(200, { data: { items: [{ id: ID, name: "Conta Exemplo", legacy_profile_key: "7", last_activity_at: null, reason: "outside_activity_window" }], next: null } });
   }
   throw new Error(`rota não prevista: ${url}`);
 }) as typeof fetch;
@@ -135,7 +135,9 @@ test("linha sem botão abre a ficha; aprovar exige todas as decisões e manda ex
   const page = await mount();
   try {
     assert.equal(elements(page.container, (el) => el.localName === "tr").flatMap((row) => elements(row, (el) => el.localName === "button")).length, 0);
+    assert.match(text(find(page.container, (el) => el.localName === "tr" && text(el).includes("Sem uso recente"))[0]!), /^Conta Exemplo/, "o nome vem na primeira coluna");
     await fill(page, false);
+    assert.match(page.html(), /Falta decidir 1 permissão\./);
     assert.equal(propsOf(submitButton(page)).disabled, true, "falta decidir uma permissão");
     await fire(form(page), "onSubmit");
     assert.equal(calls.filter((call) => call.method === "POST").length, 0);
