@@ -191,7 +191,7 @@ function classificationExecutor() {
   return { run, centers, categories, accounts, customers, suppliers, records, issues, maps, tenantId, get calls() { return calls; } };
 }
 
-test("T-10/T-20 · três classificações, três esperas privadas e replay por chave exata", async () => {
+test("T-10/T-15/T-20 · três classificações no recorte local e replay por chave exata", async () => {
   const memory = classificationExecutor();
   const first = await memory.run("first");
   assert.equal(memory.calls, 1);

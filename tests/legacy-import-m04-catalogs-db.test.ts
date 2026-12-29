@@ -248,7 +248,7 @@ test("T-13/T-14/T-16 · classificação por organização e tipo, replay e recus
   ]), [0, 0, 0, 0]);
 });
 
-test("T-13/T-14/T-17 · sete origens pelo runner com segundo operador e zero lançamentos", async (t) => {
+test("T-13/T-14/T-17/T-20 · sete origens pelo runner com segundo operador e zero lançamentos", async (t) => {
   const admin = createPrismaClient(url);
   const role = await createEphemeralRole(admin, url);
   const tenantId = randomUUID();
@@ -307,6 +307,25 @@ test("T-13/T-14/T-17 · sete origens pelo runner com segundo operador e zero lan
   const targetReads: string[] = [];
   const client = role.client.$extends({
     query: {
+      costCenter: { async findMany({ args, query }) {
+        assert.equal(args.where?.tenant_id, tenantId);
+        targetReads.push("CostCenter");
+        return query(args);
+      } },
+      financialCategory: { async findMany({ args, query }) {
+        assert.equal(args.where?.tenant_id, tenantId);
+        targetReads.push(args.where?.kind === "HISTORICO" ? "HISTORICO" : "ORIGEM");
+        return query(args);
+      } },
+      financialInstitution: { async findFirst({ args, query }) {
+        if (args.where?.name) {
+          assert.deepEqual(args.where.OR, [{ tenant_id: tenantId }, { tenant_id: null }]);
+        } else {
+          assert.equal(args.where?.tenant_id, tenantId);
+        }
+        targetReads.push("FinancialInstitution");
+        return query(args);
+      } },
       customer: { async findFirst({ args, query }) {
         assert.equal(args.where?.tenant_id, tenantId);
         targetReads.push("Customer");
@@ -324,14 +343,20 @@ test("T-13/T-14/T-17 · sete origens pelo runner com segundo operador e zero lan
       } },
     },
   });
-  const runner = new LegacyImportBatchRunner(new PrismaLegacyImportRepository(
+  const repository = new PrismaLegacyImportRepository(
     client as unknown as PrismaClient, undefined, undefined, undefined, undefined, undefined, prove,
-  ));
+  );
+  const project = t.mock.method(repository, "projectM04Archive");
+  const runner = new LegacyImportBatchRunner(repository);
   const first = await runner.run(input);
+  assert.equal(project.mock.callCount(), 1, "T-20: uma chamada para o lote inicial");
+  assert.equal(project.mock.calls[0]?.arguments[1].importBatchId, first.id);
   assert.equal(first.state, "done");
   assert.equal(first.rows_read, 10n);
   assert.equal(first.rows_held, 2n);
-  assert.deepEqual(new Set(targetReads), new Set(["Customer", "Supplier", "FinancialAccount"]));
+  assert.deepEqual(new Set(targetReads), new Set([
+    "CostCenter", "HISTORICO", "ORIGEM", "FinancialInstitution", "Customer", "Supplier", "FinancialAccount",
+  ]), "T-15: as sete origens consultam destinos no recorte esperado");
   const byId = { where, orderBy: { id: "asc" as const } };
   const snapshot = async () => ({
     accounts: await admin.financialAccount.findMany(byId),
@@ -378,6 +403,8 @@ test("T-13/T-14/T-17 · sete origens pelo runner com segundo operador e zero lan
   assert.equal(first.created_by, input.actorUserId);
   assert.equal(second.created_by, secondOperator);
   assert.equal(m04CheckpointOf(second.checkpoint)?.replayed, 8);
+  assert.deepEqual(project.mock.calls.map(({ arguments: [, projection] }) => projection.importBatchId),
+    [first.id, second.id], "T-20: uma chamada em cada lote, mesmo no replay por outro operador");
   assert.deepEqual(await snapshot(), confirmed);
   rows.bancos[0] = { ...rows.bancos[0]!, row: { ...rows.bancos[0]!.row, bc_descricao: "Conta divergente" } };
   await assert.rejects(runner.run({ ...input, sourceSnapshot: "third" }), /legacy_m04_source_conflict/);
