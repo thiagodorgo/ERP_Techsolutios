@@ -10611,10 +10611,9 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
   .ckl-run-detail__narrow { display: block; }
 }
 
-/* Comparação saída × entrada: mora dentro da ficha e da janela; os indicadores quebram pela largura do quadro. */
-.comparacao-saida .pat-kpi-row.pat-kpi-row--4 { grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); }
-/* Em tela estreita a lista rola na horizontal em vez de cortar as três colunas. */
-.comparacao-saida__tabela { overflow-x: auto; contain: inline-size; }
+/* Comparação saída × entrada: mora dentro da ficha e da janela; a grade dos indicadores é a canônica "auto". */
+/* Em tela estreita indicadores e lista rolam na horizontal em vez de cortar. */
+.comparacao-saida__indicadores, .comparacao-saida__tabela { overflow-x: auto; contain: inline-size; }
 .comparacao-saida__tabela .pat-ab-table { min-width: 340px; }
 @media (max-width: 760px) { .comparacao-saida .pat-kpi__value { font-size: 20px; letter-spacing: -0.4px; } }
 

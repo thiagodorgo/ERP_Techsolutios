@@ -92,11 +92,13 @@ function Comparison({ data, context }: { readonly data: YardExitComparison; read
 
   return (
     <div className="page-stack comparacao-saida">
-      <div className="pat-kpi-row pat-kpi-row--4">
-        <KpiStatCard value={comparable ? data.differences.length : "—"} label="Itens diferentes" hint={comparable ? "Toque para ver a lista" : "Sem comparação"} onClick={() => { setFilter("all"); setExpanded(data.differences[0]?.key ?? null); }} />
-        <KpiStatCard value={count("entry")} label="Fotos da entrada" hint={data.entryStatus ? getChecklistRunStatusLabel(data.entryStatus) : "Sem vistoria"} pressed={filter === "entry-photos"} onClick={() => toggle("entry-photos")} />
-        <KpiStatCard value={count("exit")} label="Fotos da saída" hint={data.exitStatus ? getChecklistRunStatusLabel(data.exitStatus) : "Sem vistoria"} pressed={filter === "exit-photos"} onClick={() => toggle("exit-photos")} />
-        <KpiStatCard value={data.proof === "satisfied" ? "Completa" : "Pendente"} label="Prova de retirada" hint={PROOF_LABELS[data.proof]} pressed={filter === "proof"} onClick={() => toggle("proof")} />
+      <div className="comparacao-saida__indicadores">
+        <div className="pat-kpi-row pat-kpi-row--auto">
+          <KpiStatCard value={comparable ? data.differences.length : "—"} label="Itens diferentes" hint={comparable ? "Toque para ver a lista" : "Sem comparação"} onClick={() => { setFilter("all"); setExpanded(data.differences[0]?.key ?? null); }} />
+          <KpiStatCard value={count("entry")} label="Fotos da entrada" hint={data.entryStatus ? getChecklistRunStatusLabel(data.entryStatus) : "Sem vistoria"} pressed={filter === "entry-photos"} onClick={() => toggle("entry-photos")} />
+          <KpiStatCard value={count("exit")} label="Fotos da saída" hint={data.exitStatus ? getChecklistRunStatusLabel(data.exitStatus) : "Sem vistoria"} pressed={filter === "exit-photos"} onClick={() => toggle("exit-photos")} />
+          <KpiStatCard value={data.proof === "satisfied" ? "Completa" : "Pendente"} label="Prova de retirada" hint={PROOF_LABELS[data.proof]} pressed={filter === "proof"} onClick={() => toggle("proof")} />
+        </div>
       </div>
 
       {side || filter === "proof" ? (
