@@ -28,6 +28,7 @@ const { mockSession } = await import("../src/mocks/auth/context");
 const { FinancialReportPage } = await import("../src/modules/financial-reports/FinancialReportPage");
 const { buildFinancialSheet } = await import("../src/modules/financial-reports/financial-report.print");
 const { formatMoney } = await import("../src/modules/billing-report/BillingReportPage");
+const { buildFinancialExportPath, financialFiltersFromSearch } = await import("../src/modules/financial-reports/financial-reports.service");
 
 const h = React.createElement;
 const act = (React as unknown as { act: (callback: () => Promise<void> | void) => Promise<void> }).act;
@@ -64,11 +65,22 @@ test("os filtros escolhidos saem com nome, e o período com a data considerada",
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(status < 400 ? { data } : { error: { code: "X", reason: "r", message: "technical message" } }), { status, headers: { "content-type": "application/json" } });
 let server = { total: 201, changes: false };
+const BOLETO = { id: "00000000-0000-4000-8000-000000000001", name: "Boleto" };
+const CUSTOMER_ID = "00000000-0000-4000-8000-0000000000c1";
+const SUPPLIER_ID = "00000000-0000-4000-8000-0000000000f1";
+let documentTypes: { pages: { id: string; name: string }[][]; failures: number } = { pages: [[BOLETO]], failures: 0 };
 let calls: string[] = [];
 globalThis.fetch = (async (input: RequestInfo | URL) => {
   const url = new URL(String(input).replace(/^.*\/api\/v1/, ""), "http://x");
   calls.push(`${url.pathname}${url.search}`);
-  if (url.pathname === "/document-types") return new Response(JSON.stringify({ items: [{ id: "00000000-0000-4000-8000-000000000001", name: "Boleto" }] }), { headers: { "content-type": "application/json" } });
+  if (url.pathname === "/document-types") {
+    if (documentTypes.failures > 0) { documentTypes.failures -= 1; return json(null, 500); }
+    const skip = Number(url.searchParams.get("offset") ?? 0);
+    const all = documentTypes.pages.flat();
+    return new Response(JSON.stringify({ items: all.slice(skip, skip + 100), pagination: { limit: 100, offset: skip, total: all.length } }), { headers: { "content-type": "application/json" } });
+  }
+  if (url.pathname === "/customers") return json({ items: [{ id: CUSTOMER_ID, name: "Cliente Fictício" }] });
+  if (url.pathname === "/suppliers") return json({ items: [{ id: SUPPLIER_ID, name: "Fornecedor Fictício" }] });
   if (url.pathname === "/reports/scopes") return json({ branches: [], yards: [], uops: [], authorities: [] });
   if (url.pathname !== "/reports/financial-titles") return json({ items: [] });
   const limit = Number(url.searchParams.get("limit"));
@@ -78,13 +90,13 @@ globalThis.fetch = (async (input: RequestInfo | URL) => {
   return json({ items, total: server.total, totalAmount: server.changes && offset > 0 ? "1.00" : "9999.99", totalPaidAmount: "0.00", pendingReviewCount: 0, limit, offset });
 }) as typeof fetch;
 
-async function mount(permissions: readonly string[]) {
+async function mount(permissions: readonly string[], address = "/tela") {
   dom.storage.clear(); tab.clear(); calls = []; printCalls = 0;
   setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, id: "user-1", name: "Ana", roles: ["manager" as never], backendRoles: ["manager"], permissions: [...permissions] as never } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: "org-1", tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "manager", permissions, enabledModules: ["finance"], scope: "tenant" }));
   const root = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const app = createRoot(root as unknown as Element);
-  await act(async () => app.render(h(MemoryRouter, { initialEntries: ["/tela"] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(FinancialReportPage)))))));
+  await act(async () => app.render(h(MemoryRouter, { initialEntries: [address] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(FinancialReportPage)))))));
   await idle();
   return { root, close: async () => { await act(async () => app.unmount()); dom.doc.body.removeChild(root); } };
 }
@@ -146,9 +158,112 @@ test("sem a permissão de exportar não há botão de imprimir", async () => {
 test("o filtro de tipo de documento vem do cadastro", async () => {
   server = { total: 1, changes: false };
   const view = await mount(MONEY);
-  assert.ok(calls.includes("/document-types?limit=100"));
+  assert.ok(calls.includes("/document-types?limit=100&offset=0"));
   await act(async () => (propsOf(elements(view.root, (el) => el.localName === "button" && plain(el).includes("Filtrar"))[0]!).onClick as (event: unknown) => void)({ preventDefault() {}, stopPropagation() {} }));
   await idle();
   assert.match(plain(view.root), /Tipo de documentoTodos os tiposBoleto/);
+  await view.close();
+});
+
+const click = async (el: MiniDomElement | undefined) => {
+  assert.ok(el, "controle presente");
+  await act(async () => (propsOf(el).onClick as (event: unknown) => void)({ preventDefault() {}, stopPropagation() {} }));
+  await idle();
+};
+const byId = (root: MiniDomNode, id: string) => elements(root, (el) => el.getAttribute("id") === id)[0] as MiniDomElement | undefined;
+const choose = async (el: MiniDomElement | undefined, value: string) => {
+  assert.ok(el, "seletor presente");
+  await act(async () => (propsOf(el).onChange as (event: unknown) => void)({ target: { value } }));
+  await idle();
+};
+const openFilters = (root: MiniDomNode) => click(elements(root, (el) => el.localName === "button" && plain(el).includes("Filtrar"))[0] as MiniDomElement | undefined);
+const lists = () => calls.filter((call) => call.startsWith("/reports/financial-titles?"));
+const mainList = (view: string) => lists().filter((call) => call.includes(`view=${view}`) && call.includes("limit=50")).at(-1) ?? "";
+const WHO = [...MONEY, "customers:read", "suppliers:read"];
+
+test("cliente escolhido vai à lista, aos totais, ao chip e à folha; sai com um clique", async () => {
+  server = { total: 1, changes: false };
+  const view = await mount(WHO);
+  await openFilters(view.root);
+  calls = [];
+  await choose(byId(view.root, "con-pessoa"), CUSTOMER_ID);
+  assert.match(mainList("receivable_open"), new RegExp(`party_id=${CUSTOMER_ID}`));
+  assert.ok(lists().filter((call) => call.includes("view=payable")).every((call) => !call.includes("party_id")), "cliente não recorta contas a pagar");
+  assert.match(plain(view.root), /Cliente: Cliente Fictício/);
+  await print(view.root);
+  assert.match(plain(sheetOnPage()!), /Cliente: Cliente Fictício|Cliente: Pessoa Fictícia/);
+  assert.doesNotMatch(plain(sheetOnPage()!), /Cliente: Todos/);
+  calls = [];
+  await click(elements(elements(view.root, (el) => el.getAttribute("data-filtro-ativo") !== null && plain(el).includes("Cliente:"))[0]!, (el) => el.localName === "button")[0] as MiniDomElement | undefined);
+  assert.doesNotMatch(plain(view.root), /Cliente: Cliente Fictício/);
+  assert.ok(!mainList("receivable_open").includes("party_id"));
+  await view.close();
+});
+
+test("nas contas a pagar o seletor é de fornecedor; trocar para a receber tira o filtro", async () => {
+  server = { total: 1, changes: false };
+  const view = await mount(WHO, `/tela?vista=pagar&pessoa=${SUPPLIER_ID}`);
+  assert.match(mainList("payable_open"), new RegExp(`party_id=${SUPPLIER_ID}`));
+  await openFilters(view.root);
+  assert.match(plain(view.root), /FornecedorTodos os fornecedoresFornecedor Fictício/);
+  await print(view.root);
+  assert.match(plain(sheetOnPage()!), /Fornecedor: Fornecedor Fictício|Fornecedor: Pessoa Fictícia/);
+  calls = [];
+  await click(elements(view.root, (el) => el.getAttribute("role") === "tab" && plain(el) === "Contas a receber")[0] as MiniDomElement | undefined);
+  assert.ok(mainList("receivable_open"));
+  assert.ok(!mainList("receivable_open").includes("party_id"));
+  await view.close();
+});
+
+test("o arquivo exportado leva o mesmo cliente", () => {
+  const filters = financialFiltersFromSearch(new URLSearchParams(`pessoa=${CUSTOMER_ID}`));
+  assert.match(buildFinancialExportPath(filters, "csv"), new RegExp(`party_id=${CUSTOMER_ID}`));
+});
+
+test("sem permissão de ver o cadastro não há seletor de cliente", async () => {
+  server = { total: 1, changes: false };
+  const view = await mount(MONEY);
+  await openFilters(view.root);
+  assert.equal(byId(view.root, "con-pessoa"), undefined);
+  assert.ok(!calls.some((call) => call.startsWith("/customers")));
+  await view.close();
+});
+
+test("a folha abre na página, com a tabela, antes de imprimir", async () => {
+  server = { total: 1, changes: false };
+  const view = await mount(MONEY);
+  await click(button(view.root, "Ver folha"));
+  const dialog = elements(view.root, (el) => el.getAttribute("role") === "dialog")[0];
+  assert.ok(dialog, "janela da folha");
+  assert.match(plain(dialog), /Relação de Contas a Receber/);
+  assert.ok(elements(dialog, (el) => el.localName === "th" && el.getAttribute("scope") === "col").length >= 7);
+  assert.equal(sheetOnPage(), undefined);
+  assert.equal(printCalls, 0);
+  await click(elements(dialog, (el) => el.localName === "button" && plain(el).trim() === "Imprimir folha")[0] as MiniDomElement | undefined);
+  assert.equal(printCalls, 1);
+  assert.equal(elements(view.root, (el) => el.getAttribute("role") === "dialog").length, 0);
+  assert.ok(sheetOnPage());
+  await view.close();
+});
+
+test("tipos de documento: todos os lotes entram", async () => {
+  server = { total: 1, changes: false };
+  documentTypes = { pages: [Array.from({ length: 130 }, (_, index) => ({ id: `tipo-${index}`, name: `Tipo ${index}.` }))], failures: 0 };
+  const view = await mount(MONEY);
+  await openFilters(view.root);
+  assert.match(plain(view.root), /Tipo 129\./);
+  documentTypes = { pages: [[BOLETO]], failures: 0 };
+  await view.close();
+});
+
+test("falha ao consultar os tipos aparece, com tentar de novo", async () => {
+  server = { total: 1, changes: false };
+  documentTypes = { pages: [[BOLETO]], failures: 1 };
+  const view = await mount(MONEY);
+  await openFilters(view.root);
+  assert.match(plain(view.root), /Não foi possível carregar os tipos de documento/);
+  await click(button(view.root, "Tentar de novo"));
+  assert.match(plain(view.root), /Tipo de documentoTodos os tiposBoleto/);
+  assert.doesNotMatch(plain(view.root), /Não foi possível carregar os tipos/);
   await view.close();
 });

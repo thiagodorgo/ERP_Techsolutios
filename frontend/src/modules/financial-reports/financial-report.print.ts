@@ -28,7 +28,8 @@ export const FINANCIAL_PRINT_LAYOUT: Readonly<Record<FinancialView, { readonly t
 
 /** O que a pessoa escolheu, já com os nomes; o que ficou sem escolha sai como "Todos"/"Todas", como no sistema antigo. */
 export type FinancialPrintFilters = {
-  readonly documentType?: string; readonly history?: string; readonly costCenter?: string; readonly origin?: string; readonly account?: string;
+  /** Cliente (a receber/recebidas) ou fornecedor (a pagar/pagas). */
+  readonly party?: string; readonly documentType?: string; readonly history?: string; readonly costCenter?: string; readonly origin?: string; readonly account?: string;
   readonly from?: string; readonly to?: string; readonly basis: "due" | "issue";
   /** Recortes que o sistema antigo não tinha (filial, pátio, unidade, delegacia e busca): só saem quando usados. */
   readonly others: readonly (readonly [string, string])[];
@@ -63,7 +64,7 @@ export function buildFinancialSheet(input: {
     organizationName: input.organizationName,
     issuedAt: `Emitido em ${day} - ${clock}`,
     filters: [
-      [layout.party, "Todos"],
+      [layout.party, filters.party ?? "Todos"],
       ["Forma Pagto.", filters.documentType ?? "Todas"],
       ["Histórico", filters.history ?? "Todos"],
       ["Cent.Custo", filters.costCenter ?? "Todos"],

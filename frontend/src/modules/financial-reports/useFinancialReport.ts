@@ -30,6 +30,7 @@ export const NO_OPTIONS: FinancialOptions = { ...NO_FINANCIAL_SCOPES, accounts: 
 type Loaded = { readonly key: string; readonly summaryKey: string; readonly list: FinancialReport; readonly summaries: Partial<Record<FinancialView, ViewSummary>>; readonly at: string };
 type Failure = { readonly key: string; readonly forbidden: boolean; readonly message: string | null };
 const IDLE: ReportActionState = { busy: false, error: null };
+export type PrintMode = "print" | "view";
 export type FinancialPrint = { readonly sheet: FinancialSheet; readonly logoUrl: string | null };
 const CHANGED = "A lista mudou enquanto a impressão era preparada. Peça a impressão de novo.";
 const TOO_LONG = `São mais de ${PRINT_MAX_ROWS.toLocaleString("pt-BR")} títulos. Reduza o período ou os filtros para imprimir, ou use Exportar.`;
@@ -52,7 +53,7 @@ async function collectForPrint(filters: FinancialFilters, context: Parameters<ty
   return { ...report, items };
 }
 
-function printFilters(filters: FinancialFilters, options: FinancialOptions): FinancialPrintFilters {
+function printFilters(filters: FinancialFilters, options: FinancialOptions, partyName: string | undefined): FinancialPrintFilters {
   const name = (list: readonly ScopeOption[], id: string | undefined) => (id ? list.find((item) => item.id === id)?.name ?? "selecionado" : undefined);
   const others = ([
     ["Filial", name(options.branches, filters.branchId)], ["Pátio", name(options.yards, filters.yardId)],
@@ -60,7 +61,7 @@ function printFilters(filters: FinancialFilters, options: FinancialOptions): Fin
     ["Busca", filters.search],
   ] as const).flatMap(([label, value]) => (value ? [[label, value] as const] : []));
   return {
-    documentType: name(options.documentTypes, filters.documentTypeId), history: name(options.histories, filters.historyCategoryId),
+    party: filters.partyId ? partyName ?? "selecionado" : undefined, documentType: name(options.documentTypes, filters.documentTypeId), history: name(options.histories, filters.historyCategoryId),
     costCenter: name(options.costCenters, filters.costCenterId), origin: name(options.origins, filters.originCategoryId),
     account: name(options.accounts, filters.accountId), from: filters.from, to: filters.to, basis: filters.basis, others,
   };
@@ -74,6 +75,12 @@ export function guaranteedCurrency(report: FinancialReport | null): string | nul
   const currencies = new Set(report.items.map((row) => row.currency));
   return currencies.size === 1 ? [...currencies][0] : null;
 }
+/** Cliente não recorta contas a pagar, nem fornecedor as a receber: o bloco do outro lado mostra o que o clique abre. */
+export function filtersForView(filters: FinancialFilters, view: FinancialView): FinancialFilters {
+  const side = (id: FinancialView) => id.split("_")[0];
+  return { ...filters, view, ...(side(view) === side(filters.view) ? {} : { partyId: undefined }) };
+}
+
 const summaryOf = (view: FinancialView, report: FinancialReport): ViewSummary => ({
   total: report.total, amount: view.endsWith("_paid") ? report.totalPaidAmount : report.totalAmount, currency: guaranteedCurrency(report),
 });
@@ -105,7 +112,7 @@ export function useFinancialReport(filters: FinancialFilters, online: boolean) {
     try {
       const list = fetchFinancialReport(filters, context);
       const others = VIEWS.filter((view) => view.id !== filters.view).map(async (view) => {
-        const report = await fetchFinancialReport({ ...filters, view: view.id, limit: 1, offset: 0 }, context);
+        const report = await fetchFinancialReport({ ...filtersForView(filters, view.id), limit: 1, offset: 0 }, context);
         return [view.id, summaryOf(view.id, report)] as const;
       });
       const [listData, settled] = await Promise.all([list, Promise.allSettled(others)]);
@@ -134,15 +141,34 @@ export function useFinancialReport(filters: FinancialFilters, online: boolean) {
     void Promise.all([
       fetchFinancialScopes(),
       only(listFinancialAccounts(context).then((data) => data.items.map((account) => ({ id: account.id, name: account.name }))), []),
-      only(apiRequest<{ data?: unknown; items?: unknown }>("/document-types?limit=100", context).then(namedItems), []),
       only(listHistoryCategories(context).then((data) => data.items.map((item) => ({ id: item.id, name: item.name }))), []),
       only(classify("costCenter"), []),
       only(classify("origin"), []),
-    ]).then(([scopes, accounts, documentTypes, histories, costCenters, origins]) => { if (alive) setOptions({ ...scopes, accounts, documentTypes, histories, costCenters, origins }); });
+    ]).then(([scopes, accounts, histories, costCenters, origins]) => { if (alive) setOptions({ ...scopes, accounts, documentTypes: [], histories, costCenters, origins }); });
     return () => { alive = false; };
     // As listas mudam só com a organização.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scope]);
+
+  // Os tipos de documento vêm em lotes e podem ser pedidos de novo quando a consulta falha.
+  const [types, setTypes] = useState<{ readonly scope: string; readonly items: readonly ScopeOption[]; readonly failed: boolean } | null>(null);
+  const [typesAttempt, setTypesAttempt] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    setTypes(null);
+    loadDocumentTypes(context).then(
+      (items) => { if (alive) setTypes({ scope, items, failed: false }); },
+      (cause) => {
+        // Sem a permissão do cadastro o filtro só não aparece; não é falha a tentar de novo.
+        const refused = cause instanceof ApiError && (cause.status === 401 || cause.status === 403);
+        if (alive) setTypes({ scope, items: [], failed: !refused });
+      },
+    );
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scope, typesAttempt]);
+  const allOptions = useMemo(() => ({ ...options, documentTypes: types?.scope === scope ? types.items : [] }), [options, types, scope]);
+  const retryDocumentTypes = useCallback(() => setTypesAttempt((value) => value + 1), []);
 
   const activeScope = useRef(scope);
   useEffect(() => { activeScope.current = scope; setExportState(IDLE); return () => { activeScope.current = ""; }; }, [scope]);
@@ -168,9 +194,9 @@ export function useFinancialReport(filters: FinancialFilters, online: boolean) {
   currentCut.current = cut;
   const printing = useRef<string | null>(null);
   const [printState, setPrintState] = useState<{ readonly cut: string } & ReportActionState>({ cut, ...IDLE });
-  const [printed, setPrinted] = useState<{ readonly cut: string; readonly print: FinancialPrint } | null>(null);
+  const [printed, setPrinted] = useState<{ readonly cut: string; readonly mode: PrintMode; readonly print: FinancialPrint } | null>(null);
   useEffect(() => () => { currentCut.current = ""; }, []);
-  const runPrint = useCallback(async () => {
+  const runPrint = useCallback(async (mode: PrintMode = "print", partyName?: string) => {
     if (printing.current === cut) return;
     printing.current = cut;
     setPrintState({ cut, busy: true, error: null });
@@ -181,10 +207,10 @@ export function useFinancialReport(filters: FinancialFilters, online: boolean) {
       const logoUrl = logo?.status === "ready" ? logo.logoUrl : null;
       if (currentCut.current !== cut) { if (logoUrl) URL.revokeObjectURL(logoUrl); return; }
       const sheet = buildFinancialSheet({
-        view: filters.view, report, filters: printFilters(filters, options), organizationName: activeContext?.tenantName ?? "",
+        view: filters.view, report, filters: printFilters(filters, allOptions, partyName ?? report.items[0]?.partyName ?? undefined), organizationName: activeContext?.tenantName ?? "",
         now: new Date(), money: formatMoney, totalCurrency: guaranteedCurrency(report),
       });
-      setPrinted({ cut, print: { sheet, logoUrl } });
+      setPrinted({ cut, mode, print: { sheet, logoUrl } });
       setPrintState({ cut, ...IDLE });
     } catch (cause) {
       if (currentCut.current === cut) setPrintState({ cut, busy: false, error: printMessage(cause) });
@@ -192,16 +218,20 @@ export function useFinancialReport(filters: FinancialFilters, online: boolean) {
       if (printing.current === cut) printing.current = null;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cut, context, options]);
+  }, [cut, context, allOptions]);
   const logoUrl = printed?.print.logoUrl ?? null;
   useEffect(() => () => { if (logoUrl) URL.revokeObjectURL(logoUrl); }, [logoUrl]);
   const clearPrint = useCallback(() => setPrinted(null), []);
+  // A folha que está na tela é a mesma que vai para o papel.
+  const printShown = useCallback(() => setPrinted((current) => (current ? { ...current, mode: "print" } : current)), []);
 
   const failed = failure?.key === key ? failure : null;
   const list = loaded?.key === key ? loaded.list : null;
   const status: FinancialStatus = failed?.forbidden ? "forbidden" : list ? (list.items.length === 0 ? "empty" : "ready") : failed || !online ? "error" : "loading";
   return {
-    status, list, exportState, runExport, refresh, options, runPrint, clearPrint,
+    status, list, exportState, runExport, refresh, options: allOptions, runPrint, clearPrint, printShown, retryDocumentTypes,
+    documentTypesFailed: types?.scope === scope && types.failed,
+    printMode: printed?.cut === cut ? printed.mode : "print" as PrintMode,
     printState: printState.cut === cut ? { busy: printState.busy, error: printState.error } : IDLE,
     print: printed?.cut === cut && status !== "forbidden" ? printed.print : null,
     summaries: status !== "forbidden" && loaded?.summaryKey === summaryKey ? loaded.summaries : null,
@@ -214,6 +244,19 @@ export function useFinancialReport(filters: FinancialFilters, online: boolean) {
 function refusalMessage(cause: unknown): string | null {
   if (cause instanceof ApiError && cause.reason === "scope_forbidden") return "A filial, o pátio ou a unidade escolhida não está no seu acesso. Tire esse filtro para continuar.";
   return null;
+}
+
+async function loadDocumentTypes(context: Parameters<typeof apiRequest>[1]): Promise<ScopeOption[]> {
+  const all: ScopeOption[] = [];
+  for (let offset = 0; ;) {
+    const page = await apiRequest<{ data?: unknown; items?: unknown; pagination?: { total?: unknown } }>(`/document-types?limit=100&offset=${offset}`, context);
+    const body = (page.data ?? page) as { items?: unknown; pagination?: { total?: unknown } };
+    const size = Array.isArray(body.items) ? body.items.length : 0;
+    all.push(...namedItems(page));
+    offset += size;
+    const total = Number(body.pagination?.total ?? 0);
+    if (size === 0 || offset >= total) return all;
+  }
 }
 
 /** A lista de um cadastro `{ items: [{ id, name }] }`, com ou sem o envelope `data`. */
