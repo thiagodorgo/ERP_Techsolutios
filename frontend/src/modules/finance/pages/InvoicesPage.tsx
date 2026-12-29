@@ -74,7 +74,6 @@ function FiscalDocumentsContext({ processId, invalid, search }: { readonly proce
   const { can } = usePermissions();
   const { appearance } = useScreenAppearance(FISCAL_DOCUMENTS_APPEARANCE_KEY);
   const canRead = canReadFiscalDocuments({ has: can });
-  const canExport = canRead && canExportFiscalReport({ has: can });
 
   const navigate = useNavigate();
   const { activeContext } = useTenantContext();
@@ -83,7 +82,10 @@ function FiscalDocumentsContext({ processId, invalid, search }: { readonly proce
   const filterQuery = useMemo(() => fiscalFilterQuery(filter, processId), [filter, processId]);
   const query = useMemo(() => ({ ...filterQuery, page, pageSize: PAGE_SIZE }), [filterQuery, page]);
   const result = useFiscalDocuments(query, { enabled: canRead && !invalid });
-  const list = invalid && canRead ? { ...result, data: null, loading: false, failed: true, forbidden: false, stale: false } : result;
+  const list = invalid || !canRead
+    ? { ...result, data: null, loading: false, failed: canRead, forbidden: !canRead, stale: false }
+    : result;
+  const canExport = !list.forbidden && canExportFiscalReport({ has: can });
   const context = list.context;
 
   const [yards, setYards] = useState<readonly { readonly id: string; readonly name: string }[]>([]);
@@ -144,7 +146,7 @@ function FiscalDocumentsContext({ processId, invalid, search }: { readonly proce
     if (lastPage !== null) go(filter, lastPage);
   }, [lastPage, go, filter]);
 
-  const chart = chartPeriod(filter, saoPauloDay(new Date().toISOString())!);
+  const chart = list.forbidden || invalid ? null : chartPeriod(filter, saoPauloDay(new Date().toISOString())!);
   const daily = useFiscalDaily(context, chart && { ...fiscalFilterQuery({ ...filter, ...chart }, processId), sort: undefined }, list.lastUpdatedAt);
 
   const report = useFiscalReport({

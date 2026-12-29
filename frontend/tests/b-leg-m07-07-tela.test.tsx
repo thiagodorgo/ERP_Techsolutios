@@ -501,7 +501,7 @@ test("T-V3 perder o acesso com a tela aberta esconde as notas", async () => {
     await settle();
     assert.match(text(view.container), /Acesso não permitido/);
     assert.equal(rows(view.container).length, 0);
-    assert.deepEqual(locked(view.container), [true, true]);
+    assert.equal(byLabel(view.container, /^Exportar a lista|^Imprimir o relatório/), undefined);
   } finally {
     await view.unmount();
   }
