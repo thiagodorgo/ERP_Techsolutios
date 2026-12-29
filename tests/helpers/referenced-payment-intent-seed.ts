@@ -3,11 +3,25 @@ import type { Prisma } from "@prisma/client";
 
 import { insertFilialSql } from "./yard-branch-seed.js";
 
+export async function seedPaymentProviderConnection(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  provider: "asaas" | "stripe",
+  id = randomUUID(),
+): Promise<string> {
+  await tx.providerConnection.create({ data: {
+    tenant_id: tenantId, id, provider, kind: "payment", environment: "sandbox",
+    label: "Conexão de teste", status: "active", created_by: randomUUID(),
+  } });
+  return id;
+}
+
 export async function seedReferencedPaymentIntent(
   tx: Prisma.TransactionClient,
   tenantId: string,
   connectionId: string,
   intentId: string,
+  provider: "asaas" | "stripe" = "stripe",
 ): Promise<void> {
   const tenant = { tenant_id: tenantId };
   const branchId = await insertFilialSql(tx, tenantId);
@@ -25,12 +39,9 @@ export async function seedReferencedPaymentIntent(
     regime_auction_edict_business_days: profile.auction_edict_business_days,
     regime_daily_model: profile.daily_model, regime_daily_cap: profile.daily_cap, regime_release_requirements: [],
   } });
-  await tx.providerConnection.create({ data: {
-    ...tenant, id: connectionId, provider: "stripe", kind: "payment", environment: "sandbox",
-    label: "Stripe teste", status: "active", created_by: randomUUID(),
-  } });
+  await seedPaymentProviderConnection(tx, tenantId, provider, connectionId);
   await tx.impoundPaymentIntent.create({ data: {
-    ...tenant, id: intentId, process_id: process.id, provider: "stripe", payment_connection_id: connectionId,
+    ...tenant, id: intentId, process_id: process.id, provider, payment_connection_id: connectionId,
     amount: 100, methods: ["pix"], payer_name: "Pagador sintético", payer_document: "00000000000",
     expires_at: new Date(Date.now() + 3600000), settled_charge_ids: [],
   } });

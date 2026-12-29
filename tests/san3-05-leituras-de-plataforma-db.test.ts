@@ -11,6 +11,7 @@ import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { businessDateAtRequest } from "./helpers/business-date.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
 import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
+import { seedPaymentProviderConnection } from "./helpers/referenced-payment-intent-seed.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-SAN3-05 — T10, T11a–d e T12 do plano v3 (item 10 do gate vendável): as leituras e escritas de PLATAFORMA
@@ -1921,6 +1922,7 @@ async function semearReconciliacao(admin: PrismaClient, tariff: Awaited<ReturnTy
     `;
     assert.ok(process);
     const connection = await tx.paymentConnection.create({ data: { tenant_id, provider: "stripe", scope: "organization", methods: ["pix"] } });
+    await seedPaymentProviderConnection(tx, tenant_id, "stripe", connection.id);
     const intent = await tx.impoundPaymentIntent.create({ data: {
       tenant_id, process_id: process.id, amount: "1.01", methods: ["pix"], payer_name: "Pagador sintético",
       payer_document: "00000000000", provider: "stripe", payment_connection_id: connection.id,

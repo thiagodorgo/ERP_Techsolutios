@@ -7,6 +7,7 @@ import test, { after } from "node:test";
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { seedPaymentProviderConnection } from "./helpers/referenced-payment-intent-seed.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-PATIO-REC-01 F4 — o BANCO da cobrança on-line da taxa de pátio (plano v3 §4.1, §4.2, §4.8, §7 M-REC-1/M-REC-2; emenda §3.1
@@ -80,7 +81,7 @@ if (!connectionString) {
     try {
       const ids = [...h.tenants];
       if (ids.length > 0) {
-        for (const table of ["impound_payment_refs", "impound_payment_intents", "impound_processes", "jurisdiction_profiles", "user_access_scopes", "users"]) {
+        for (const table of ["impound_payment_refs", "impound_payment_intents", "provider_connections", "impound_processes", "jurisdiction_profiles", "user_access_scopes", "users"]) {
           await h.admin.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = ANY($1::uuid[])`, ids);
         }
         await h.admin.$executeRawUnsafe(`DELETE FROM tenants WHERE id = ANY($1::uuid[])`, ids);
@@ -91,12 +92,16 @@ if (!connectionString) {
     }
   });
 
+  const connectionByTenant = new Map<string, string>();
+
   // ---------------------------------------------------------------- semeadura (conexão administrativa)
   async function newTenant(h: Harness, tag: string): Promise<string> {
     const slug = `rec01-${tag}-${randomUUID().slice(0, 8)}`;
     const rows = await h.admin.$queryRawUnsafe<Array<{ id: string }>>(`INSERT INTO tenants (name, slug) VALUES ($1, $1) RETURNING id`, slug);
-    h.tenants.push(rows[0]!.id);
-    return rows[0]!.id;
+    const tenantId = rows[0]!.id;
+    h.tenants.push(tenantId);
+    connectionByTenant.set(tenantId, await seedPaymentProviderConnection(h.admin, tenantId, "asaas"));
+    return tenantId;
   }
 
   // B-SEG-RECORTE-PATIO F01 (EMENDA-READER): o serviço resolve o recorte do ATOR pelo leitor canônico; o ator destes cenários
@@ -162,17 +167,17 @@ if (!connectionString) {
       row.held ?? "0",
       row.held_reason ?? null,
       row.refunded ?? "0",
-      hasAccount ? (row.payment_connection_id ?? null) : randomUUID(),
+      hasAccount ? (row.payment_connection_id ?? null) : connectionByTenant.get(tenantId)!,
       row.payment_group_id ?? null,
       row.payment_group_connection_id ?? null,
     );
   }
 
-  function insertRef(client: PrismaClient, tenantId: string, columns: { connection?: string | null; group?: string | null; groupConnection?: string | null }) {
+  function insertRef(client: PrismaClient, tenantId: string, intentId: string, columns: { connection?: string | null; group?: string | null; groupConnection?: string | null }) {
     return client.$executeRawUnsafe(
       `INSERT INTO impound_payment_refs (intent_id, tenant_id, provider, payment_connection_id, payment_group_id, payment_group_connection_id)
        VALUES ($1::uuid, $2::uuid, 'asaas', $3::uuid, $4::uuid, $5::uuid)`,
-      randomUUID(),
+      intentId,
       tenantId,
       columns.connection ?? null,
       columns.group ?? null,
@@ -297,6 +302,8 @@ if (!connectionString) {
     const tenantId = await newTenant(h, "db7");
     const processId = await newProcess(h, tenantId);
     const statuses = { status: "cancelled", cancel_reason: "cancel" };
+    const connection = connectionByTenant.get(tenantId)!;
+    const groupAccount = { group: randomUUID(), groupConnection: randomUUID() };
     await expectViolation(
       insertIntent(h.admin, tenantId, processId, { ...statuses, payment_connection_id: null, payment_group_id: null, payment_group_connection_id: null }),
       "23514",
@@ -304,36 +311,36 @@ if (!connectionString) {
       "as duas conexões nulas",
     );
     await expectViolation(
-      insertIntent(h.admin, tenantId, processId, { ...statuses, payment_connection_id: randomUUID(), payment_group_id: randomUUID(), payment_group_connection_id: randomUUID() }),
+      insertIntent(h.admin, tenantId, processId, { ...statuses, payment_connection_id: connection, payment_group_id: groupAccount.group, payment_group_connection_id: groupAccount.groupConnection }),
       "23514",
       "impound_payment_intents_one_connection_chk",
       "as duas conexões preenchidas",
     );
     await expectViolation(
-      insertIntent(h.admin, tenantId, processId, { ...statuses, payment_connection_id: randomUUID(), payment_group_id: randomUUID() }),
+      insertIntent(h.admin, tenantId, processId, { ...statuses, payment_connection_id: connection, payment_group_id: groupAccount.group }),
       "23514",
       "impound_payment_intents_group_pair_chk",
       "grupo sem conexão de grupo",
     );
-    const [own] = await insertIntent(h.admin, tenantId, processId, { ...statuses, payment_connection_id: randomUUID() });
-    const [group] = await insertIntent(h.admin, tenantId, processId, { ...statuses, payment_group_id: randomUUID(), payment_group_connection_id: randomUUID() });
+    const [own] = await insertIntent(h.admin, tenantId, processId, { ...statuses, payment_connection_id: connection });
+    const [group] = await insertIntent(h.admin, tenantId, processId, { ...statuses, payment_group_id: groupAccount.group, payment_group_connection_id: groupAccount.groupConnection });
     assert.equal(own?.account_scope, "organization");
     assert.equal(group?.account_scope, "group");
 
-    await expectViolation(insertRef(h.admin, tenantId, {}), "23514", "impound_payment_refs_one_connection_chk", "referência sem conexão");
+    await expectViolation(insertRef(h.admin, tenantId, own!.id, {}), "23514", "impound_payment_refs_one_connection_chk", "referência sem conexão");
     await expectViolation(
-      insertRef(h.admin, tenantId, { connection: randomUUID(), group: randomUUID(), groupConnection: randomUUID() }),
+      insertRef(h.admin, tenantId, own!.id, { connection, ...groupAccount }),
       "23514",
       "impound_payment_refs_one_connection_chk",
       "referência com as duas conexões",
     );
     await expectViolation(
-      insertRef(h.admin, tenantId, { connection: randomUUID(), group: randomUUID() }),
+      insertRef(h.admin, tenantId, own!.id, { connection, group: groupAccount.group }),
       "23514",
       "impound_payment_refs_group_pair_chk",
       "referência com grupo e sem conexão de grupo",
     );
-    assert.equal(await insertRef(h.admin, tenantId, { group: randomUUID(), groupConnection: randomUUID() }), 1, "controle positivo da referência");
+    assert.equal(await insertRef(h.admin, tenantId, group!.id, groupAccount), 1, "controle positivo da referência");
   });
 
   test("T-DOM-28-db · K1 no Postgres: conexão de outra organização → 422 payment_connection_not_owned e 0 intenção gravada", async () => {
@@ -387,7 +394,7 @@ if (!connectionString) {
         payerName: "Maria",
         payerDocument: "52998224725",
         provider: "asaas",
-        account: { scope: "organization", connectionId: randomUUID() },
+        account: { scope: "organization", connectionId: connectionByTenant.get(tenantId)! },
         expiresAt: new Date(Date.now() + 86_400_000),
         occurredAt: new Date(),
       }),

@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { seedPaymentProviderConnection } from "./helpers/referenced-payment-intent-seed.js";
 
 // B-LEG-M03-05 — fatia 05b-1-R2 (emenda 05b-R2-2112): o POST real da cobrança on-line grava o RETRATO DO LIVRO
 // (`impound_payment_ledgers` + partes + linha de `patio_charge_outbox`) no MESMO `tx` da intenção e da referência, SÓ com
@@ -102,10 +103,12 @@ if (!connectionString) {
       };
 
       // ------------------------------------------------------------------ semeadura (conexão privilegiada)
+      const connections = new Map<string, string>();
       type Tenant = { id: string; ownerId: string; profileId: string; roles: Map<string, string> };
       const newTenant = async (label: string): Promise<Tenant> => {
         const tenant = await admin.tenant.create({ data: { name: `M0305b ${label} ${marca}`, slug: `m0305b-${label}-${marca}`, modules: ["patios"] } });
         tenants.push(tenant.id);
+        connections.set(tenant.id, await seedPaymentProviderConnection(admin, tenant.id, "stripe"));
         const owner = await admin.user.create({ data: { tenant_id: tenant.id, name: `M0305b dono ${label}`, email: `m0305b-dono-${label}-${marca}@example.com` } });
         const [profile] = await admin.$queryRawUnsafe<Array<{ id: string }>>(
           "INSERT INTO jurisdiction_profiles (tenant_id, name, scope) VALUES ($1::uuid, $2, 'PUBLIC_AGREEMENT') RETURNING id",
@@ -219,7 +222,7 @@ if (!connectionString) {
         connections: {
           resolve: async (tenantId: string) => ({
             ok: true as const,
-            account: { scope: "organization" as const, connectionId: randomUUID(), ownerTenantId: tenantId },
+            account: { scope: "organization" as const, connectionId: connections.get(tenantId)!, ownerTenantId: tenantId },
             provider: "stripe",
             methods: types.PAYMENT_METHODS,
           }),
