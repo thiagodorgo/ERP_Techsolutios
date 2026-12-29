@@ -1,0 +1,76 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  classifyLegacyEvidence,
+  decideBatchItem,
+  hashEvidence,
+  type LegacyBatchEvidence,
+} from "../src/modules/release/legacy-billed-period-evidence.js";
+
+// B-LEG-M03-CONFERENCIA-PERIODO (F4) — o lote só aceita o que bate exatamente: "nada cobrado" ou "cobrado e
+// recebido". Cada condição da seção "Lote" do plano, quebrada uma a uma, cai em "individual" (um a um).
+
+const clean: LegacyBatchEvidence = {
+  loadComplete: true,
+  hash: "a".repeat(64),
+  signals: [],
+  frozenUnpaid: false,
+  openCharge: false,
+  items: [],
+  receivedInFull: false,
+  billedThrough: null,
+};
+
+test("lote: so entra o que bate — nada cobrado", () => {
+  assert.equal(classifyLegacyEvidence(clean), "nothing_billed");
+  assert.equal(classifyLegacyEvidence({ ...clean, loadComplete: false }), "individual");
+  for (const signal of ["paid_date", "title_settled", "gateway_paid", "invoice"] as const) {
+    assert.equal(classifyLegacyEvidence({ ...clean, signals: [signal] }), "individual", signal);
+  }
+  assert.equal(classifyLegacyEvidence({ ...clean, frozenUnpaid: true }), "individual");
+  assert.equal(classifyLegacyEvidence({ ...clean, openCharge: true }), "individual");
+  // Item "marcado e em aberto" vira cobrança; item sem preço vai para um a um.
+  const priced = { ...clean, items: [{ description: "Reboque", quantity: "1", unitAmount: "164.00", amount: "164.00" }] };
+  assert.equal(classifyLegacyEvidence(priced), "nothing_billed");
+  const unpriced = { ...clean, items: [{ description: "Sem valor", quantity: "1", unitAmount: null, amount: null }] };
+  assert.equal(classifyLegacyEvidence(unpriced), "individual");
+});
+
+test("lote: so entra o que bate — cobrado e recebido (cada condicao quebrada cai um a um)", () => {
+  const received = { ...clean, signals: ["paid_date"], receivedInFull: true, billedThrough: "2026-06-15" };
+  assert.equal(classifyLegacyEvidence(received), "billed_and_received");
+  // Sinal de pagamento presente, mas o resumo não fecha o recebimento em cheio: cai para um a um.
+  assert.equal(classifyLegacyEvidence({ ...received, receivedInFull: false }), "individual");
+  // Conta ainda em aberto.
+  assert.equal(classifyLegacyEvidence({ ...received, openCharge: true, receivedInFull: false }), "individual");
+  // Valor travado sem recebimento.
+  assert.equal(classifyLegacyEvidence({ ...received, frozenUnpaid: true, receivedInFull: false }), "individual");
+  // Sinal de recebimento que não fecha a conta: recebimento parcial.
+  assert.equal(classifyLegacyEvidence({ ...clean, signals: ["gateway_paid"], receivedInFull: false }), "individual");
+  // Carga incompleta tira todos, mesmo com sinal.
+  assert.equal(classifyLegacyEvidence({ ...received, loadComplete: false }), "individual");
+});
+
+test("lote: reconfere o hash item a item", () => {
+  const item = { processId: "p-1", evidenceHash: "b".repeat(64) };
+  const decision = decideBatchItem({ ...clean, hash: "a".repeat(64) }, item);
+  assert.equal(decision.accepted, false);
+  assert.equal("reason" in decision && decision.reason, "legacy_billed_period_evidence_changed");
+  assert.equal(decideBatchItem({ ...clean, hash: "b".repeat(64) }, item).accepted, true);
+  assert.equal(hashEvidence(clean), "a".repeat(64));
+  assert.equal(hashEvidence(null), null);
+});
+
+test("lote: corpo do lote valida quantidade, hash e duplicatas", async () => {
+  const { parseLegacyBatchBody } = await import("../src/modules/release/legacy-billed-period-check.validators.js");
+  const item = { process_id: "1f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f", evidence_hash: "a".repeat(64) };
+  assert.equal(parseLegacyBatchBody({ items: [item], acknowledged_count: 1 }).items.length, 1);
+  const rejects = (body: unknown, reason: string) => assert.throws(() => parseLegacyBatchBody(body), (error: { reason?: string }) => error.reason === reason);
+  rejects({ items: [], acknowledged_count: 0 }, "invalid_items");
+  rejects({ items: Array.from({ length: 101 }, () => item), acknowledged_count: 101 }, "invalid_items");
+  rejects({ items: [item], acknowledged_count: 2 }, "invalid_acknowledged_count");
+  rejects({ items: [item, item], acknowledged_count: 2 }, "duplicate_process");
+  rejects({ items: [{ ...item, evidence_hash: "bad" }], acknowledged_count: 1 }, "invalid_evidence_hash");
+  rejects({ items: [{ ...item, process_id: "nao-uuid" }], acknowledged_count: 1 }, "invalid_uuid");
+});
