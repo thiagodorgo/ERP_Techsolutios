@@ -7,6 +7,7 @@ import type {
   ChecklistTemplate,
   ChecklistTemplateComponent,
 } from "./checklist.types.js";
+import { isCollectionExceptionRun } from "./checklist.types.js";
 
 export function toChecklistTemplateDto(template: ChecklistTemplate) {
   return {
@@ -169,6 +170,28 @@ export function toChecklistRunDto(run: ChecklistRun, options?: ChecklistRunDtoOp
     completedAt: run.completedAt?.toISOString() ?? null,
     createdAt: run.createdAt.toISOString(),
     updatedAt: run.updatedAt.toISOString(),
+  };
+}
+
+// d15colsrv (F3) — projeção de DETALHE por id (GET /mobile/checklist-runs/:runId/comparison). Aqui a fase e a
+// EXCEÇÃO DE COLETA/ENTREGA saem EXPLÍCITAS — é a tela de comparação que decide se a vistoria foi feita pela web
+// com justificativa de por que não foi feita no local (D-DONO-2912-VISTORIA-COLETA-WEB-TRES-REGRAS regra 3).
+// O padrão enxuto `toChecklistRunDto` continua SEM essas chaves (§allowlist de ausência, mesmo trato do `role`
+// em B-SAN3-14): o app de campo antigo não conhece e não deve mudar de comportamento.
+export function toChecklistRunDetailDto(run: ChecklistRun) {
+  return {
+    ...toChecklistRunDto(run),
+    role: run.role ?? null,
+    isCollectionException: isCollectionExceptionRun(run),
+    // Trio imutável gravado pelo servidor (CHECK/trigger no banco: ou os três, ou nenhum). `justifiedBy` é o
+    // UUID do ator — mesmo dado que `startedBy`/`completedBy` já expõem neste DTO.
+    collectionJustification: run.collectionJustifiedAt
+      ? {
+          reason: run.collectionJustification ?? "",
+          justifiedBy: run.collectionJustifiedBy ?? null,
+          justifiedAt: run.collectionJustifiedAt.toISOString(),
+        }
+      : null,
   };
 }
 

@@ -120,6 +120,14 @@ export type ChecklistRun = {
   // organização inteira num app que já está atualizado. O guard de ausência vive em
   // `tests/field-dispatch-multi-checklist.test.ts` e lista as 5 exigências para expor.
   readonly role?: ChecklistRunRole;
+  // d15colsrv (F1) — tipo do MODELO congelado no ato da criação da execução. Evidência de classificação da
+  // vistoria LEGADA (role = NULL). Não é exposto no DTO enxuto (allowlist de ausência como `role`).
+  readonly executionTemplateType?: ChecklistType;
+  // d15colsrv (F1) — justificativa da vistoria de coleta/entrega feita pela web. Uma por vistoria/versão,
+  // imutável uma vez gravada. Autor/hora do servidor.
+  readonly collectionJustification?: string;
+  readonly collectionJustifiedBy?: string;
+  readonly collectionJustifiedAt?: Date;
   readonly status: ChecklistRunStatus;
   readonly startedBy?: string;
   readonly completedBy?: string;
@@ -189,4 +197,22 @@ export class ChecklistError extends Error {
     super(message);
     this.name = "ChecklistError";
   }
+}
+
+/**
+ * d15colsrv (F1) — PREDICADO ÚNICO de classificação da vistoria que exige a exceção de escrita da gestão
+ * (coleta E entrega no destino, D-DONO-2912-VISTORIA-COLETA-WEB-TRES-REGRAS regra 3). Reusado nas rotas, no
+ * sync e no multipart (nota (c) da crítica).
+ *
+ * Regra de precedência (plano C2):
+ *   - fase gravada (`role`) PREVALECE: `collection`/`delivery` são fase de exceção; `custody_yard`,
+ *     `custody_exit` e `generic` NÃO (o tipo reutilizado do modelo não muda a fase);
+ *   - fase nula (vistoria legada, anterior à fase): o recorte simplificado usa o TIPO DO MODELO congelado na
+ *     criação (`execution_template_type`) — sem máquina de evidência histórica, sem backfill.
+ */
+export function isCollectionExceptionRun(
+  run: Pick<ChecklistRun, "role" | "executionTemplateType">,
+): boolean {
+  if (run.role != null) return run.role === "collection" || run.role === "delivery";
+  return run.executionTemplateType === "towing_collection" || run.executionTemplateType === "towing_delivery";
 }

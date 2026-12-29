@@ -117,6 +117,9 @@ export type CreateRunData = CreateChecklistRunInput & {
   // B-LEG-M02-03a — efeito que commita JUNTO com a run (mesma transação, mesmo contexto RLS). A vistoria de
   // pátio o usa para gravar o vínculo AUTO ao processo na mesma unidade atômica (§2.3 do plano).
   readonly afterRunInserted?: AfterRunInserted;
+  // d15colsrv (F2) — justificativa da vistoria de coleta/entrega gravada NO INSERT (uma por versão, atômica
+  // com a run e com a auditoria). Autor/hora vêm do servidor, nunca do DTO.
+  readonly collectionJustification?: string;
 };
 
 export type UpdateRunData = {
@@ -257,6 +260,19 @@ export type CreateRunResult = {
   readonly created: boolean;
 };
 
+// d15colsrv (F2)
+export type RecordCollectionJustificationData = {
+  readonly tenantId: string;
+  readonly runId: string;
+  readonly actorUserId: string;
+  readonly reason: string;
+};
+
+export type RecordCollectionJustificationResult = {
+  readonly run: ChecklistRun;
+  readonly recorded: boolean;
+};
+
 export type CurrentYardExitRunInput = {
   readonly tenantId: string;
   readonly processId: string;
@@ -299,6 +315,11 @@ export interface ChecklistRepository {
   // concluída é prova imutável — reescrevê-la mudaria retroativamente o que já foi assinado. Devolve `true`
   // quando carimbou de fato (a run existia no tenant e estava sem fase).
   stampRunRole(tenantId: string, runId: string, role: ChecklistRunRole): Promise<boolean>;
+  // d15colsrv (F2) — grava a justificativa da vistoria de coleta/entrega (primeira gravação única e imutável).
+  // Devolve null quando a run não existe no tenant (isolamento) ou não é da fase de exceção; `recorded:false`
+  // quando o reenvio idêntico do MESMO autor devolve o registro já existente; lança 409 `collection_justification_conflict`
+  // quando o primeiro registro é de texto/autor diferente (o primeiro vence).
+  recordCollectionJustification(data: RecordCollectionJustificationData): Promise<RecordCollectionJustificationResult | null>;
   // D-CHK-DISPATCH-CREATE — lista as runs de uma entidade relacionada (ex.: work_order) para o guincheiro baixar
   // o server_run_id da OS despachada. tenant-scoped (cross-tenant → lista vazia, nunca vaza existência).
   listRunsByRelatedEntity(
@@ -605,6 +626,11 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
       clientRunKey: data.clientRunKey,
       // CHECKLIST P1 PR-04c (§9) — a fase com que a vistoria nasce; ausente quando a run não vem do despacho.
       role: data.role,
+      // d15colsrv (F1/F2) — tipo do modelo congelado e justificativa gravada no INSERT (paridade com o Postgres).
+      executionTemplateType: currentTemplate.type,
+      collectionJustification: data.collectionJustification,
+      collectionJustifiedBy: data.collectionJustification ? data.actorUserId : undefined,
+      collectionJustifiedAt: data.collectionJustification ? now : undefined,
       status: "in_progress",
       startedBy: data.actorUserId,
       startedAt: now,
@@ -646,6 +672,38 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
 
     this.runs.set(runId, { ...run, role, updatedAt: new Date() });
     return true;
+  }
+
+  // d15colsrv (F2) — duble do Postgres: a primeira gravação vence; reenvio idêntico do mesmo autor devolve o
+  // registro existente; texto/autor diferente recusa (409). A imutabilidade/atomicidade de verdade é a suíte -db.
+  async recordCollectionJustification(data: RecordCollectionJustificationData): Promise<RecordCollectionJustificationResult | null> {
+    const run = this.runs.get(data.runId);
+
+    if (!run || run.tenantId !== data.tenantId) {
+      return null;
+    }
+
+    if (run.collectionJustifiedAt !== undefined) {
+      if (run.collectionJustifiedBy === data.actorUserId && run.collectionJustification === data.reason) {
+        return { run, recorded: false };
+      }
+      throw new ChecklistError(
+        409,
+        "COLLECTION_JUSTIFICATION_CONFLICT",
+        "collection_justification_conflict",
+        "This inspection already has a collection justification recorded.",
+      );
+    }
+
+    const updated: ChecklistRun = {
+      ...run,
+      collectionJustification: data.reason,
+      collectionJustifiedBy: data.actorUserId,
+      collectionJustifiedAt: new Date(),
+      updatedAt: new Date(),
+    };
+    this.runs.set(run.id, updated);
+    return { run: updated, recorded: true };
   }
 
   async listRunsByRelatedEntity(
