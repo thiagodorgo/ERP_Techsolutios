@@ -58,11 +58,10 @@ function loadRows(): Row[] {
 const PENDENTES = new Set<string>([
   'FLOW:app-campo-003', 'FLOW:app-campo-005', 'FLOW:app-campo-007', 'FLOW:app-campo-008',
   'FLOW:app-campo-009', 'FLOW:app-campo-015', 'FLOW:app-campo-016', 'FLOW:app-campo-017',
-  'FLOW:app-campo-018', 'FLOW:app-campo-019', 'FLOW:app-campo-021', 'FLOW:app-campo-042',
-  'FLOW:app-campo-043',
+  'FLOW:app-campo-018', 'FLOW:app-campo-019', 'FLOW:app-campo-042',
   'SCREEN:app-campo-005', 'SCREEN:app-campo-006', 'SCREEN:app-campo-007', 'SCREEN:app-campo-010',
   'SCREEN:app-campo-011', 'SCREEN:app-campo-012', 'SCREEN:app-campo-013', 'SCREEN:app-campo-015',
-  'SCREEN:app-campo-019', 'SCREEN:app-campo-020', 'SCREEN:app-campo-021', 'SCREEN:app-campo-023',
+  'SCREEN:app-campo-019', 'SCREEN:app-campo-020', 'SCREEN:app-campo-021',
   'SCREEN:app-campo-026', 'SCREEN:app-campo-027', 'SCREEN:app-campo-041', 'SCREEN:app-campo-048',
 ]);
 
