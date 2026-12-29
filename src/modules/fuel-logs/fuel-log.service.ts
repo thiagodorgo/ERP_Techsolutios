@@ -331,7 +331,7 @@ export class FuelLogService {
     if (recorded.clientActionFingerprint !== key.clientActionFingerprint) throw clientActionConflictError();
 
     const entry = await this.withEfficiency(actor, recorded);
-    if (recorded.paymentMode !== "on_account" || !this.references.unit) return entry;
+    if ((recorded.paymentMode !== "on_account" && recorded.paymentMode !== "paid_now") || !this.references.unit) return entry;
     const accountingPosting = await this.references.unit.run(actor, async ({ finance }) => {
       const title = await finance?.titles.findActiveBySource(actor.tenantId, "fuel_log", recorded.id, "payable");
       return fuelAccountingPosting(recorded, title);
@@ -469,7 +469,10 @@ export class FuelLogService {
           if (unit.finance) {
             const outcome = await reconcileFleetCostInUnit(unit.finance, actor, {
               ...toFuelCost(created, supplier?.name, { yardId }),
-              postLateAt: created.paymentMode === "on_account" ? now : undefined,
+              // P-4 (D-DONO-2212-RODADA-14 item 3): o gasto da frota lançado com o mês original fechado entra
+              // no mês corrente aberto. Vale igualmente para a prazo e pago na hora (com ou sem alçada): a
+              // gaveta aberta também guarda o gasto tardio, com a data real preservada e o aviso de lançamento.
+              postLateAt: created.paymentMode === "on_account" || created.paymentMode === "paid_now" ? now : undefined,
             });
             if (outcome.kind === "created") accountingPosting = fuelAccountingPosting(created, outcome.title);
             if (payment) {
@@ -477,7 +480,9 @@ export class FuelLogService {
                 throw new FuelLogError(422, "FUEL_LOG_INVALID", "fuel_payment_unavailable", "A baixa exige uma conta a pagar nova.");
               }
               await unit.validatePaymentAccount?.(payment.accountId, outcome.title.currency);
-              await settleFuelPayment(unit.finance, actor, outcome.title, payment, created.fueledAt, unit.requireOpenDrawer);
+              // A baixa segue a emissão do título: no lançamento tardio o título foi postado no mês corrente,
+              // e a baixa não pode cair no mês fechado da compra (o lançamento recusa período fechado).
+              await settleFuelPayment(unit.finance, actor, outcome.title, payment, outcome.title.issueDate, unit.requireOpenDrawer);
             }
           }
           return { fuelLog: created, accountingPosting };
