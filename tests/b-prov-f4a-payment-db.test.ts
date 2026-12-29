@@ -28,8 +28,14 @@ test("F4a leitor Prisma aplica tipo e ambiente, preserva a atribuição e exige 
     await tx.tenant.create({
       data: { id: tenantId, name: "Organização teste", slug: tenantId, status: "active" },
     });
+    const branch = await tx.branch.create({
+      data: { tenant_id: tenantId, code: "F01", name: "Filial", kind: "FILIAL" },
+    });
     await tx.yard.create({
-      data: { id: yardId, tenant_id: tenantId, name: "Pátio teste", address: "Rua de teste", active: true },
+      data: { id: yardId, tenant_id: tenantId, branch_id: branch.id, name: "Pátio teste", address: "Rua de teste", active: true },
+    });
+    await tx.yardArea.create({
+      data: { tenant_id: tenantId, yard_id: yardId, kind: "BLOCK", name: "Quadra" },
     });
     const base = { tenant_id: tenantId, kind: "payment", provider: "stripe", status: "active", created_by: actorId };
     await tx.providerConnection.createMany({ data: [
