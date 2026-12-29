@@ -108,6 +108,8 @@ async function fixture(t: TestContext) {
     state: () => structuredClone(Object.fromEntries(
       Object.entries(repo).filter(([, value]) => typeof value !== "function"))) as Record<string, unknown[]>,
     include: (processId: string) => svc.addLots({ tenantId, userId }, event.id, { process_ids: [processId] }),
+    preview: (permissions: readonly string[], processIds: readonly string[]) =>
+      svc.previewLots({ tenantId, userId, permissions }, event.id, { process_ids: processIds }),
     publish: () => repo.publish(tenantId, event.id, userId, new Date()),
     lots: async () => (await svc.listLots({ tenantId, userId }, event.id, {})).total,
   };
@@ -144,6 +146,14 @@ test("T-Y5-L8A M-Y5-L8A-1 nunca fornece subtotal quando falta um saldo autorizad
   f.balances.set(f.ids[1], { ...f.projection("125.50"), blocked: "no_current_tariff" });
   assert.deepEqual(await f.call("/lots/preview", permissions, input), unavailable);
   assert.equal(f.writes(), 0);
+});
+
+test("T-Y5-L8A serviço só devolve total com leitura de cobrança e alçada de projeção", async (t) => {
+  const f = await fixture(t);
+  const ids = [f.ids[1], f.ids[2]];
+  assert.deepEqual(await f.preview([read, project], ids), { count: 2, balance: null });
+  assert.deepEqual(await f.preview([read, chargingRead], ids), { count: 2, balance: null });
+  assert.deepEqual(await f.preview([read, chargingRead, project], ids), { count: 2, balance: "100.02" });
 });
 
 test("T-Y5-L8A aplica a guarda de leitura, o limite vigente e a régua de candidatos", async (t) => {

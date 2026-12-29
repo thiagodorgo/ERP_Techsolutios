@@ -1969,7 +1969,8 @@ export class AuctionEventService {
     const debtsSettled = await this.debtsSettled?.(actor.tenantId, c.processId);
 
     // P-EM749: só a permissão de projeção autoriza devolver o saldo.
-    const hasCharging = actor.permissions.includes("charging:project");
+    const hasCharging = actor.permissions.includes("charging:project")
+      && (mode !== "preview" || actor.permissions.includes("charging:read"));
     let balanceFields: { balance?: string; balance_as_of?: string; balance_snapshot?: string; balance_restricted?: true } = {};
     let projectionReason: string | undefined;
     try {
