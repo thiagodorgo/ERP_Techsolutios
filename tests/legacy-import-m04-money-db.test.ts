@@ -645,7 +645,7 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
       { key: [tenantId, launch.created_by, actionId], id: launch.id },
     ]);
     assert.deepEqual(divergent, { kind: "hold", motive: "ajuste_sem_predecessor" });
-    assert.equal(claimCalls.length, 2);
+    assert.equal(claimCalls.length, 1);
     assert.deepEqual(await persistedUnit(), beforeDivergence);
 
     const indexes = await admin.$queryRaw<Array<{ indexname: string; indexdef: string }>>`
