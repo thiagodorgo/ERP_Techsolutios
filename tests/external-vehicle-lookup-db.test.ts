@@ -8,6 +8,7 @@ import test, { before, after } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
+import { RlsUserAccessScopeRepository } from "../src/modules/core-saas/repositories/user-access-scope.repository.js";
 import { PrismaExternalLookupRepository } from "../src/modules/parties/external-lookup/external-lookup-prisma.repository.js";
 import { ExternalVehicleLookupService } from "../src/modules/parties/external-lookup/external-vehicle-lookup.service.js";
 import { ExternalLookupError } from "../src/modules/parties/external-lookup/external-lookup.types.js";
@@ -96,6 +97,19 @@ if (!connectionString) {
     await lookup(active);
     assert.deepEqual(await rows<object>(`SELECT * FROM third_party_vehicle_identities WHERE tenant_id IN ($1::uuid,$2::uuid) ORDER BY id`, f.tenantId, active.tenantId), before);
     assert.deepEqual(await rows<object>(`SELECT * FROM third_party_vehicle_identity_merge_events WHERE tenant_id=$1::uuid ORDER BY id`, f.tenantId), beforeEvents);
+  });
+
+  test("[V1 alcance] histórico usa o alcance efetivo do administrador persistido", async () => {
+    const f = await fixture();
+    const result = await lookup(f);
+    const slug = `historico-${randomUUID()}`;
+    const person = await db.user.create({ data: { tenant_id: f.tenantId, name: "Administrador sintético", email: `${slug}@example.invalid`, status: "ACTIVE" } });
+    const role = await db.role.create({ data: { tenant_id: f.tenantId, key: "tenant_admin", name: "Administrador sintético", scope: "tenant" } });
+    await db.userRoleAssignment.create({ data: { tenant_id: f.tenantId, user_id: person.id, role_id: role.id } });
+
+    const service = new ExternalVehicleLookupService(repository, f.provider, new RlsUserAccessScopeRepository(db));
+    const history = await service.listVehicleCalls({ ...f.actor, userId: person.id }, f.processId, 1, undefined);
+    assert.deepEqual(history.items.map(({ id }) => id), [result.id]);
   });
 
   test("[V3] erro na escrita deixa ficha intacta, preserva custo e responde erro", async () => {

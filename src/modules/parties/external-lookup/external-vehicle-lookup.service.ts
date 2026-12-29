@@ -1,5 +1,5 @@
 import { createLogger } from "../../../infra/logging/logger.js";
-import { canAccessScopedResource, resolveActorAccessScope, type UserAccessScopeReader } from "../../core-saas/access-scope/user-access-scope.js";
+import { canAccessScopedResource, resolveActorAccessScope, resolveEffectiveActorAccessScope, type UserAccessScopeReader } from "../../core-saas/access-scope/user-access-scope.js";
 import type { ExternalLookupActor } from "./external-lookup.types.js";
 import { ExternalLookupError, ExternalLookupReservationSettledError } from "./external-lookup.types.js";
 import type { ExtendedExternalLookupRepository } from "./external-vehicle-lookup.types.js";
@@ -103,16 +103,20 @@ export class ExternalVehicleLookupService {
     const processId = parseUuid(processIdValue, "processId");
     const page = parsePage(limitValue, cursorValue, 20, 100);
 
-    const context = await this.authorizedContext(actor, processId);
+    const context = await this.authorizedContext(actor, processId, resolveEffectiveActorAccessScope);
 
     return this.repository.listVehicleCallsByProcess(actor.tenantId, context.processId, page);
   }
 
-  private async authorizedContext(actor: ExternalLookupActor, processId: string): Promise<VehicleContext> {
+  private async authorizedContext(
+    actor: ExternalLookupActor,
+    processId: string,
+    resolveScope = resolveActorAccessScope,
+  ): Promise<VehicleContext> {
     const context = await this.repository.getVehicleContext(actor.tenantId, processId);
     if (!context) throw new ExternalLookupError(404, "IMPOUND_PROCESS_NOT_FOUND", "not_found", "Process was not found.");
 
-    const scope = await resolveActorAccessScope(this.accessScopes, actor);
+    const scope = await resolveScope(this.accessScopes, actor);
     if (!canAccessScopedResource(scope, { yardId: context.yardId, authorityId: context.authorityId })) {
       throw new ExternalLookupError(403, "EXTERNAL_LOOKUP_SCOPE_FORBIDDEN", "scope_forbidden", "The process is outside the actor access scope.");
     }
