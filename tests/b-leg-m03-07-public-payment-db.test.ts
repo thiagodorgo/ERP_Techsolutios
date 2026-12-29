@@ -184,6 +184,52 @@ test("T-R2-D03 / T-R1-D02: public domain replay and projection on the migrated d
     await assert.rejects(service.createOrReplayPublic(session, { ...action, method: "credit_card" }),
       { statusCode: 409, reason: "duplicate_action" });
     assert.deepEqual(await snapshot(), written);
+
+    const [{ PrismaSettlementUnitRunner }, { applyOnlinePayment }, { projectConfirmedStripe05bFee }] = await Promise.all([
+      import("../src/modules/charging/charge-prisma.repository.js"),
+      import("../src/modules/impound-payments/impound-payment.online-apply.js"),
+      import("../src/modules/subscription-billing/providers/provider-reconciliation.service.js"),
+    ]);
+    const runner = new PrismaSettlementUnitRunner(db);
+    const ledger = written.ledgers[0];
+    const chargeId = "ch_" + marker;
+    const providerIntentId = "pi_" + marker;
+    const paidAt = new Date();
+    const result = await applyOnlinePayment(runner, {
+      tenantId, intentId: first.id, provider: "stripe", reference: "patio:" + first.id,
+      ledgerReference: ledger.external_reference, providerIntentId, chargeId, account: first.account,
+      grossCents: 10_350, method: "pix", registeredAt: paidAt,
+      captures: [{ providerFactKey: chargeId, grossCents: 10_350, occurredAt: paidAt }],
+    });
+    assert.ok(result.outcome === "applied" && result.kind === "settled", JSON.stringify(result));
+    const settlementId = result.receipt.settlementId;
+    await runner.run(tenantId, unit => projectConfirmedStripe05bFee({ tenantId, unit, now: paidAt }, settlementId));
+
+    const { trails, fee } = await withTenantRls(db, tenantId, async tx => ({
+      trails: await tx.auditLog.findMany({
+        where: { tenant_id: tenantId, entity: "impound_payment_intent", entity_id: first.id, action: "impound_payment.applied" },
+        select: { actor_user_id: true, metadata: true },
+      }),
+      fee: await tx.billingProviderReconciliation.findFirst({
+        where: { tenant_id: tenantId, ledger_id: ledger.id, intent_id: first.id },
+        select: { fee_basis: true, reason: true, expected_provider_fee_cents: true },
+      }),
+    }));
+    assert.deepEqual(trails, [{
+      actor_user_id: null,
+      metadata: {
+        origin: "owner_portal", publicPrincipalId: ids.principalId, providerChargeId: chargeId,
+        providerPaidAt: paidAt.toISOString(), appliedCents: 10_000, heldCents: 0, reason: null,
+      },
+    }]);
+    assert.equal(fee?.reason, "provider_fee_missing");
+    assert.equal(fee.expected_provider_fee_cents, 100);
+    const basis = fee.fee_basis;
+    assert.ok(basis && typeof basis === "object" && !Array.isArray(basis));
+    assert.equal(basis.settlementId, settlementId);
+    assert.equal(basis.providerIntentId, providerIntentId);
+    assert.equal(basis.providerChargeId, chargeId);
+    assert.equal(basis.publicPrincipalId, ids.principalId);
   } finally {
     await db.$disconnect();
   }

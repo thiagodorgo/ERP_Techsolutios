@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
+import type { Prisma } from "@prisma/client";
 import express from "express";
 
 import { attachAuthenticatedActor } from "../src/modules/auth/middleware/authenticated-actor.middleware.js";
@@ -10,17 +11,21 @@ import { signAccessToken } from "../src/modules/auth/services/jwt.service.js";
 import { M03_POWER_PERMISSIONS, M03_SCREEN_PERMISSIONS } from "../src/modules/charging/m03-access.contract.js";
 import { createMemorySettlementUnitRunner } from "../src/modules/charging/charge.repository.js";
 import { getMemoryChargeRepositoryForTests } from "../src/modules/charging/charge.service.js";
+import type { SettlementUnitRunner } from "../src/modules/charging/charge.types.js";
 import type { Permission } from "../src/modules/core-saas/permissions/catalog.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/financial-accounts/financial-account.service.js";
 import { getMemoryFinancialEntryRepositoryForTests } from "../src/modules/financial-entries/financial-entry.service.js";
 import { ImpoundService, getMemoryImpoundRepositoryForTests } from "../src/modules/impound/impound.service.js";
 import type { ImpoundPaymentLedgerSnapshot } from "../src/modules/impound-payments/impound-payment-ledger.service.js";
+import { PrismaOnlinePaymentStore } from "../src/modules/impound-payments/impound-payment.online-store.prisma.js";
 import { InMemoryImpoundPaymentRepository } from "../src/modules/impound-payments/impound-payment.repository.js";
 import { createImpoundPaymentRouter } from "../src/modules/impound-payments/impound-payment.routes.js";
 import { ImpoundPaymentService } from "../src/modules/impound-payments/impound-payment.service.js";
 import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.service.js";
 import { composePatioRequery, composePatioSettlement } from "../src/modules/subscription-billing/outbox/channel.runtime.js";
 import type { PaymentProviderPort, PatioPaymentObservation } from "../src/modules/subscription-billing/providers/payment/payment-provider.port.js";
+import { InMemoryProviderReconciliationRepository } from "../src/modules/subscription-billing/providers/provider-reconciliation.repository.js";
+import { ProviderReconciliationService } from "../src/modules/subscription-billing/providers/provider-reconciliation.service.js";
 import { InMemoryStatementRepository } from "../src/modules/subscription-billing/statements/statement.repository.js";
 import { StatementService } from "../src/modules/subscription-billing/statements/statement.service.js";
 import { StatementSettlementService } from "../src/modules/subscription-billing/statements/statement-settlement.service.js";
@@ -214,15 +219,34 @@ test("CA-X1 / CA-4: authenticated public process reuses the provider applicator 
     { record: async () => {} });
   const events = new InMemoryWebhookEventRepository();
   const projectedPrincipals: Array<string | undefined> = [];
+  const auditWrites: Prisma.AuditLogCreateArgs["data"][] = [];
+  const auditStore = new PrismaOnlinePaymentStore({
+    auditLog: { async create({ data }: Prisma.AuditLogCreateArgs) { auditWrites.push(data); } },
+  } as unknown as Prisma.TransactionClient, w.tenantId);
+  const runner: Pick<SettlementUnitRunner, "run"> = {
+    run: (tenantId, work) => w.runner.run(tenantId, unit => work({
+      ...unit,
+      onlinePayments: {
+        ...unit.onlinePayments,
+        async appendTrail(trail) {
+          await unit.onlinePayments.appendTrail(trail);
+          await auditStore.appendTrail(trail);
+        },
+      },
+    })),
+  };
+  const reconciliations = new InMemoryProviderReconciliationRepository();
+  const feeService = new ProviderReconciliationService(reconciliations, () => now);
   const requery = composePatioRequery({
     events, refs: new InMemoryStatementRefRepository(),
     settlement: new StatementSettlementService(statements, statementService),
-    runner: w.runner, resolveReference: w.intents.resolveImpoundPaymentReference.bind(w.intents),
+    runner, resolveReference: w.intents.resolveImpoundPaymentReference.bind(w.intents),
     findIntent: w.intents.findById.bind(w.intents), now: () => now,
     resolvePort: async () => port as unknown as PaymentProviderPort,
     async projectConfirmedStripe05bFee(confirmed) {
       projectedPrincipals.push(confirmed.publicPrincipalId);
       if (projectedPrincipals.length === 1) throw new Error("Reprojection necessary");
+      await feeService.projectFee(confirmed);
     },
   });
   const service = new ImpoundPaymentService(w.intents, undefined, { isEnabled: async () => true },
@@ -237,6 +261,20 @@ test("CA-X1 / CA-4: authenticated public process reuses the provider applicator 
   const stored = await w.runner.findSettlementById(w.tenantId, settlement.id);
   assert.equal(stored?.publicPrincipalId, publicPrincipalId);
   assert.equal(stored?.actorUserId, undefined);
+  assert.deepEqual(auditWrites, [{
+    tenant_id: w.tenantId, actor_user_id: null, action: "impound_payment.applied",
+    entity: "impound_payment_intent", entity_id: w.intent.id,
+    metadata: {
+      origin: "owner_portal", publicPrincipalId, providerChargeId: event.providerChargeId,
+      providerPaidAt: event.occurredAt, appliedCents: 1000, heldCents: 0, reason: null,
+    },
+  }]);
+  const [fee, ...extraFees] = await reconciliations.list({ tenantId: w.tenantId });
+  assert.equal(extraFees.length, 0);
+  assert.ok(fee?.feeBasis);
+  assert.equal(fee.feeBasis.settlementId, settlement.id);
+  assert.equal(fee.feeBasis.providerChargeId, event.providerChargeId);
+  assert.equal(fee.feeBasis.publicPrincipalId, publicPrincipalId);
   assert.equal((await w.intents.findById(w.tenantId, w.intent.id))?.appliedCents, 1000);
   assert.equal((await events.listByProvider("stripe")).length, 1);
 });
