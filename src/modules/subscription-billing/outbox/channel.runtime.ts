@@ -32,7 +32,7 @@ import { taxProfileFromSettings, type InvoiceIssueContextResolver } from "./invo
 import { InMemoryOutboxRepository, type OutboxRepository } from "./outbox.repository.js";
 import { createPersistedDispatchAuditSink } from "./dispatch-audit.js";
 import { PATIO_CHARGE_PROVIDER } from "../../impound-payments/patio-charge.dispatch.js";
-import { createImpoundSettlementAdapter } from "../../impound-payments/impound-payment.provider-event.js";
+import { createImpoundSettlementAdapter, type ImpoundPayoutConfirmation } from "../../impound-payments/impound-payment.provider-event.js";
 import { createImpoundPaymentRequery, type ImpoundPaymentRequery } from "../../impound-payments/impound-payment.requery.js";
 import { runImpoundPaymentExpiry } from "../../impound-payments/impound-payment.expiry.js";
 import { createPrismaImpoundPaymentRepository } from "../../impound-payments/impound-payment-prisma.repository.js";
@@ -258,6 +258,8 @@ type PatioSettlementDeps = {
   readonly projectConfirmedStripe05bFee?: ProjectConfirmedStripe05bFee;
   readonly persistStripeFee?: boolean;
   readonly onApplied?: () => void;
+  /** Instalada somente após a homologação da fonte de crédito individual. */
+  readonly readPayoutConfirmation?: (notice: TrustedImpoundPayment) => Promise<ImpoundPayoutConfirmation | undefined>;
 };
 
 export function composePatioSettlement(deps: PatioSettlementDeps) {
@@ -323,7 +325,8 @@ export function composePatioSettlement(deps: PatioSettlementDeps) {
     apply: async notice => {
       const input = await boundInput(notice);
       if (!input) return "pending_reconciliation";
-      const result = await applyOnlinePayment(deps.runner, input);
+      const facts = notice.chargeStatus === "paid" ? await deps.readPayoutConfirmation?.(notice) : undefined;
+      const result = await applyOnlinePayment(deps.runner, input, facts ? { notice, facts } : undefined);
       if (result.outcome === "applied") {
         deps.onApplied?.();
         if (result.kind === "settled") {

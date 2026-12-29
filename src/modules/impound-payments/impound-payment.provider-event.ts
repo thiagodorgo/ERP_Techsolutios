@@ -56,10 +56,19 @@ function hasPositivePayment({ paidCents }: TrustedImpoundPayment): boolean {
   return paidCents !== undefined && Number.isSafeInteger(paidCents) && paidCents > 0;
 }
 
-/**
- * Passo transacional do consumidor 05b. A composição de produção fica desligada
- * até F3, quando a fonte oficial fornecer a obrigação e os créditos individuais.
- */
+export type ImpoundPayoutConfirmation = {
+  payment: Parameters<typeof settleConfirmedPayoutCredits>[1];
+  legacyChargePosition: Parameters<typeof settleConfirmedPayoutCredits>[2];
+  legacyConfirmation: LegacyObligationConfirmationPort;
+};
+
+export type RecordImpoundPayoutCredits = (
+  notice: TrustedImpoundPayment,
+  binding: Parameters<typeof settleConfirmedPayoutCredits>[0],
+  facts: ImpoundPayoutConfirmation,
+) => ReturnType<typeof settleConfirmedPayoutCredits>;
+
+/** Passo da baixa 05b com fatos obtidos na fonte oficial de crédito individual. */
 export function recordConfirmedImpoundPayoutCredits(
   tx: Prisma.TransactionClient,
   notice: TrustedImpoundPayment,

@@ -115,8 +115,51 @@ test("T-09 / T-2 · POST usa a baixa real e o worker reaplica o mesmo evt_ sem n
   const statementService = new StatementService(statements, { resolve: async () => ({ kind: "skip", reason: "no_subscription" }) },
     { record: async () => {} });
   const resolveReference = w.intents.resolveImpoundPaymentReference.bind(w.intents);
+  let confirmation: "off" | "divergent" | "confirmed" = "off";
+  let payoutCalls = 0;
+  const obligationKey = `${w.tenantId}:origem:fixture`;
+  const settlementRunner: Pick<import("../src/modules/charging/charge.types.js").SettlementUnitRunner, "run"> = {
+    run: (tenantId, work, reopenProcessId) => w.runner.run(tenantId, unit => {
+      const onlinePayments: typeof unit.onlinePayments = Object.create(unit.onlinePayments);
+      onlinePayments.recordPayoutCredits = async (notice, binding, facts) => {
+        payoutCalls++;
+        assert.equal(binding.tenantId, w.tenantId);
+        assert.equal(binding.yardId, w.yard.id);
+        assert.equal(binding.processId, w.process.id);
+        assert.equal(binding.intentId, w.intent.id);
+        assert.deepEqual(binding.account, w.intent.account);
+        assert.equal(binding.paymentRef, event.providerChargeId);
+        assert.equal(notice.externalEventId, event.eventId);
+        const saved = await unit.onlinePayments.read({
+          intentId: binding.intentId, provider: "stripe",
+          chargeId: binding.paymentRef, providerIntentId: w.resourceId, reference: event.externalReference,
+          account: binding.account, method: "pix", ledgerReference: "pcl_" + w.intent.id,
+        }, false);
+        assert.equal(saved?.intent.appliedCents, 1000);
+        if (confirmation === "divergent") return { status: "REVIEW", reason: "CONFLICTING_EVIDENCE" };
+        return { status: "REPLAY", receipt: { ...facts.payment, obligationKey, kind: "PRIMARY", state: "PAID" } };
+      };
+      return work({ ...unit, onlinePayments });
+    }, reopenProcessId),
+  };
   const settlementDeps = {
-    runner: w.runner, resolveReference, findIntent: w.intents.findById.bind(w.intents), now: () => now,
+    runner: settlementRunner, resolveReference, findIntent: w.intents.findById.bind(w.intents), now: () => now,
+    async readPayoutConfirmation() {
+      if (confirmation === "off") return undefined;
+      return {
+        payment: {
+          tenantId: w.tenantId, yardId: w.yard.id, obligationKey, channel: "NEW" as const,
+          paymentRef: event.providerChargeId, expectedCents: 1100, accumulatedCents: 1100, state: "PAID" as const,
+          confirmedAt: event.occurredAt, evidenceRef: "fixture", currency: "BRL",
+          recipientCredits: [{
+            recipientRef: "recipient", accountRef: "account", creditRef: "individual-credit",
+            creditedCents: 1000, creditedAt: event.occurredAt,
+          }],
+        },
+        legacyChargePosition: { state: "NO_LEGACY_CHARGE" as const, obligationKey, evidenceRef: "fixture" },
+        legacyConfirmation: { async findBySource() { return undefined; } },
+      };
+    },
   };
   const deps = {
     events, refs: new InMemoryStatementRefRepository(), ports: {}, patioPorts: { stripe: port as PaymentProviderPort },
@@ -170,7 +213,15 @@ test("T-09 / T-2 · POST usa a baixa real e o worker reaplica o mesmo evt_ sem n
     assert.equal(await events.find("stripe", event.eventId), undefined);
 
     proved = true;
+    confirmation = "divergent";
+    const before = { acts: await acts(), entries: await entries(), intent: await w.intents.findById(w.tenantId, w.intent.id) };
+    assert.deepEqual(await call(), { status: 200, body: { data: { status: "pending_reconciliation" } } });
+    assert.equal(payoutCalls, 1);
+    assert.deepEqual({ acts: await acts(), entries: await entries(), intent: await w.intents.findById(w.tenantId, w.intent.id) }, before);
+
+    confirmation = "confirmed";
     assert.deepEqual(await call(), { status: 200, body: { data: { status: "confirmed" } } });
+    assert.equal(payoutCalls, 2);
     const after = { acts: await acts(), entries: await entries(), intent: await w.intents.findById(w.tenantId, w.intent.id) };
     assert.equal(after.acts.length, 1);
     assert.equal(after.entries.length, 1);
@@ -178,6 +229,15 @@ test("T-09 / T-2 · POST usa a baixa real e o worker reaplica o mesmo evt_ sem n
     assert.equal((await events.find("stripe", event.eventId))?.provenance, "stripe_api");
     assert.equal(await reconcileWebhookEvent({ ...deps, impoundPayments: composePatioSettlement(settlementDeps) },
       { provider: "stripe", externalEventId: event.eventId }), "no_op");
+    assert.equal(await composePatioSettlement(settlementDeps).reconcileTrustedImpoundPayment({
+      tenantId: w.tenantId, intentId: w.intent.id, provider: "stripe", externalEventId: event.eventId,
+      externalResourceId: w.resourceId, receivedAt: now, providerPaidAt: paidAt, paidCents: 1100, chargeStatus: "paid",
+      stripeCharge: {
+        intentId: w.resourceId, chargeId: event.providerChargeId, method: "pix",
+        ledgerReference: "pcl_" + w.intent.id, adjustmentPending: false,
+      },
+    }), "applied");
+    assert.equal(payoutCalls, 3);
     assert.deepEqual({ acts: await acts(), entries: await entries(), intent: await w.intents.findById(w.tenantId, w.intent.id) }, after);
     assert.equal((await events.listByProvider("stripe")).length, 1);
   } finally {
