@@ -10,7 +10,7 @@ import {
   isMultipartAttachmentRequest,
   parseMultipartAttachmentRequest,
 } from "./attachment.storage.js";
-import { AttachmentError, FISCAL_MANUAL_DOCUMENT_ENTITY_TYPE } from "./attachment.types.js";
+import { AttachmentError, FISCAL_MANUAL_DOCUMENT_ENTITY_TYPE, USER_TERM_IDENTITY_ENTITY_TYPE } from "./attachment.types.js";
 
 export type AttachmentServiceResolver = () => Promise<AttachmentService>;
 
@@ -25,11 +25,12 @@ export class AttachmentController {
   async listAttachments(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const query = request.query as Record<string, unknown>;
-    const attachments = await service.listAttachments(
-      actor,
-      readString(query.entityType ?? query.entity_type),
-      readString(query.entityId ?? query.entity_id),
-    );
+    const entityType = readString(query.entityType ?? query.entity_type);
+    const entityId = readString(query.entityId ?? query.entity_id);
+    const attachments = await service.listAttachments(actor, entityType, entityId);
+    if (entityType === USER_TERM_IDENTITY_ENTITY_TYPE && query.view === "signature-status") {
+      return { body: { registered: attachments.some((attachment) => attachment.metadata.documentType === "signature") } };
+    }
     const names = await resolveUserNames(this.resolveUserName, actor.tenantId, attachments.map((a) => a.uploadedBy));
     return { body: toAttachmentListDto(attachments, names) };
   }

@@ -20,8 +20,6 @@ let preferences: Record<string, unknown> = {};
 let phone: () => Promise<Reply> | Reply;
 let signature: Reply;
 
-const attachment = (documentType: string) => ({ id: "anexo-1", fileName: "rubrica-da-marina.png", documentType, status: "stored", uploadedAt: "2026-12-20T10:00:00.000Z" });
-
 globalThis.fetch = (async (input: unknown, init: RequestInit = {}) => {
   const path = String(input).replace(/^.*\/api\/v1/, "");
   const method = init.method ?? "GET";
@@ -69,7 +67,7 @@ function seed(permissions: string[] = ["dashboard:read"], saved: Record<string, 
   calls = [];
   preferences = { ...saved };
   phone = () => ({ status: 200, payload: { data: { phone: "(11) 95555-0101" } } });
-  signature = { status: 200, payload: { items: [] } };
+  signature = { status: 200, payload: { registered: false } };
   window.localStorage.setItem(
     "erp-techsolutions.active-context",
     JSON.stringify({ tenantId: "org-1", tenantName: "Organização Exemplo", role: "manager", permissions }),
@@ -210,17 +208,17 @@ test("T-F6-TELEFONE: a resposta atrasada de quem saiu não aparece para quem ent
 
 test("T-F6-ASSINATURA: só a situação, só para quem emite termo, e só da própria pessoa", async () => {
   seed(["release:process"]);
-  signature = { status: 200, payload: { items: [attachment("signature")] } };
+  signature = { status: 200, payload: { registered: true, fileName: "rubrica-da-marina.png" } };
   let view = await mount();
   assert.equal(fact(view.container, "Assinatura para documentos"), "Cadastrada");
   assert.doesNotMatch(text(view.container), /rubrica-da-marina/, "nada do arquivo aparece");
-  assert.deepEqual(calls.filter((call) => call.path.startsWith("/attachments")).map((call) => call.path), ["/attachments?entityType=user_term_identity&entityId=pessoa-1"]);
+  assert.deepEqual(calls.filter((call) => call.path.startsWith("/attachments")).map((call) => call.path), ["/attachments?entityType=user_term_identity&entityId=pessoa-1&view=signature-status"]);
   await view.unmount();
 
   seed(["release:process"]);
-  signature = { status: 200, payload: { items: [attachment("functional_card")] } };
+  signature = { status: 200, payload: { registered: false } };
   view = await mount();
-  assert.match(fact(view.container, "Assinatura para documentos") ?? "", /Falta cadastrar/, "a carteira não vale como assinatura");
+  assert.match(fact(view.container, "Assinatura para documentos") ?? "", /Falta cadastrar/, "o estado falso indica que falta assinatura");
   await view.unmount();
 
   seed(["release:process"]);

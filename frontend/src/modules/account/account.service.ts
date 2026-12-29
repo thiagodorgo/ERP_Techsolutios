@@ -48,16 +48,12 @@ export async function getAccountPhone(context: AccountContext): Promise<{ readon
   return { phone: (await apiData<{ phone?: string }>("/me/phone", context)).phone?.trim() || null };
 }
 
-/**
- * Se a assinatura usada nos termos está cadastrada. Lê o próprio registro pela rota que a emissão de termos já usa e
- * devolve SÓ a situação: nome, endereço e imagem do arquivo não saem daqui.
- */
-export async function getOwnSignatureStatus(context: AccountContext, userId: string): Promise<{ readonly registered: boolean }> {
-  const { items } = await apiRequest<{ items: readonly { readonly documentType?: string | null }[] }>(
-    `/attachments?entityType=user_term_identity&entityId=${encodeURIComponent(userId)}`,
+/** A rota de anexos devolve somente se a assinatura da própria pessoa está cadastrada. */
+export function getOwnSignatureStatus(context: AccountContext, userId: string): Promise<{ readonly registered: boolean }> {
+  return apiRequest(
+    `/attachments?entityType=user_term_identity&entityId=${encodeURIComponent(userId)}&view=signature-status`,
     context,
   );
-  return { registered: items.some((item) => item.documentType === "signature") };
 }
 
 /** A conta mudou nesta aba: a sidebar lê de novo (foto, apelido, menu ao entrar). */
