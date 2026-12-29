@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
+import { acquireScopedTransactionLock } from "../../database/financial-period-lock.js";
 import { withTenantRls } from "../../database/rls.js";
 import { createPrismaLegacyImportRepositoryWithYards } from "./importers/yard-persistence.js";
 import { LegacyImportInProgressError } from "./legacy-import-lease.js";
@@ -17,7 +18,7 @@ export function createPrismaLegacyImportRunTarget(client: PrismaClient): LegacyI
 async function guardNewYardBatch(tx: Prisma.TransactionClient, tenantId: string, input: CreateLegacyImportBatchInput) {
   if (!input.yardSelection) throw new Error("legacy_import_yard_selection_required");
   // Fecha a janela entre a consulta inicial e a criação de lote + lease. A trava termina no commit da criação.
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`legacy_import_run:${tenantId}`}, 0))`;
+  await acquireScopedTransactionLock(tx, `legacy_import_run:${tenantId}`, "exclusive");
   if (await findYardBatch(tx, tenantId, input, input.yardSelection.sourceSystem)) {
     throw new LegacyImportInProgressError();
   }
