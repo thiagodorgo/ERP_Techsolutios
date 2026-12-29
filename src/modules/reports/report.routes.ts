@@ -1,6 +1,5 @@
 import { Router, type Request, type Response } from "express";
 
-import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { requireAnyPermission, requirePermission, requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
@@ -72,10 +71,10 @@ export function createReportRouter(resolveService?: ReportServiceResolver, resol
   router.get("/reports/removals/export", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await controller.exportRemovals(request))));
   router.get("/reports/removals/exports/:exportJobId", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await controller.getRemovalsExport(request))));
   router.get("/reports/release-queue/export", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.export), requirePermission("impound:read"), handleAsyncRoute(async (request, response) => {
-    await sendReleaseQueueExport(request, response, await releaseQueue.request(requireTenantContext(request), request.query));
+    sendExport(response, await releaseQueue.request(requireTenantContext(request), request.query));
   }));
   router.get("/reports/release-queue/exports/:exportJobId", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.export), requirePermission("impound:read"), handleAsyncRoute(async (request, response) => {
-    await sendReleaseQueueExport(request, response, await releaseQueue.get(requireTenantContext(request), parseJobId(request.params.exportJobId)));
+    sendExport(response, await releaseQueue.get(requireTenantContext(request), parseJobId(request.params.exportJobId)));
   }));
   // B-LEG-M13-05a — edital mensal (leitura PURA, sem money): lista JSON (read) e documento de impressão
   // (read + export). As duas mostram nome de proprietário e exigem também impound:notice_edict. O /print é um documento HTML INERTE — CSP sandbox + private,no-store,nosniff.
@@ -104,19 +103,6 @@ function loadMonthlyEdict(request: Request, includePreviousMonth: boolean, accep
   if (Object.keys(request.query).some((key) => !accepted.includes(key))) throw new ReportError(400, "REPORT_INVALID_REQUEST", "unexpected_filter", "Os filtros do relatório são inválidos.");
   const { month } = parseNotificationEdictMonth(request.query.month);
   return loadActorNoticeEdictPreview(requireTenantContext(request), month, includePreviousMonth);
-}
-
-async function sendReleaseQueueExport(request: Request, response: Response, result: Awaited<ReturnType<ReleaseQueueReport["request"]>>): Promise<void> {
-  if (result.status === 200) {
-    await recordRequestAuditBestEffort(request, {
-      action: "report.exported",
-      resourceType: "report",
-      outcome: "success",
-      severity: "info",
-      metadata: { report: "release_queue", row_count: String(result.file.rowCount) },
-    });
-  }
-  sendExport(response, result);
 }
 
 function sendJson(response: Response, result: { data: unknown }): void { response.status(200).json({ data: result.data }); }

@@ -123,6 +123,12 @@ export class ReportService {
     };
   }
 
+  recordReleaseQueueExport(actor: ReportActor, format: ReportExportFormat | "print", rowCount: number): Promise<void> {
+    return this.repository.recordExport(actor.tenantId, actor.userId, {
+      report: "release_queue", format, record_count: rowCount,
+    });
+  }
+
   async listScopes(actor: ReportActor): Promise<ReportScopeOptions | RemovalScopeOptions> {
     const scope = await this.scope(actor);
     const options = await this.repository.listScopes(actor.tenantId, { organizationWide: scope.organizationWide, branchIds: [...scope.branchIds], yardIds: [...scope.yardIds], authorityIds: [...scope.authorityIds] });

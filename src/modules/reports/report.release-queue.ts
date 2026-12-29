@@ -76,7 +76,9 @@ export class ReleaseQueueReport {
         }
       }
       if ((await impound.releaseQueueExportView(actor)).key !== key) throw unavailable();
-      return format === "print" ? buildPrint(rows) : buildTabularExport(format, HEADERS, rows, null, "liberacoes");
+      const file = format === "print" ? buildPrint(rows) : buildTabularExport(format, HEADERS, rows, null, "liberacoes");
+      await report.recordReleaseQueueExport(actor, format, file.rowCount).catch(() => { throw unavailable(); });
+      return file;
     };
     if (selectedCount <= this.syncLimit) return { status: 200, file: await generate() };
 

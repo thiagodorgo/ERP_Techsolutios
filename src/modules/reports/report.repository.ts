@@ -220,7 +220,8 @@ export class PrismaReportRepository implements ReportRepository {
 
   recordExport(tenantId: string, actorUserId: string, metadata: Prisma.InputJsonObject): Promise<void> {
     return withTenantRls(this.client, tenantId, async (tx) => {
-      await tx.auditLog.create({ data: { tenant_id: tenantId, actor_user_id: actorUserId, action: "reports.export.completed", entity: "financial_titles_report", metadata } });
+      const entity = metadata.report === "release_queue" ? "process_report" : "financial_titles_report";
+      await tx.auditLog.create({ data: { tenant_id: tenantId, actor_user_id: actorUserId, action: "reports.export.completed", entity, metadata } });
     });
   }
 }
