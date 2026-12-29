@@ -123,12 +123,12 @@ function buildDefaultResolver(
   const registry = new Map<string, AttachmentEntityDescriptor>();
 
   // Os 4 tipos da Frota (dano, multa, seguro, manutenção) pedem também a TELA da Frota, liberada por pessoa: sem ela o
-  // anexo não se lista, não se baixa, não se envia e não se apaga — a mesma porta das rotas de cada módulo.
+  // anexo exige a tela do registro pai. Anexar e remover exigem a ação que edita esse registro.
   registry.set("damage", {
     permRead: "damages:read",
     additionalReadPermissions: ["screen:fleet.damages"],
     additionalWritePermissions: ["screen:fleet.damages"],
-    permCreate: "damages:create",
+    permCreate: "damages:update",
     permUpdate: "damages:update",
     get: (actor, entityId) =>
       resolveVia(async () => {
@@ -145,7 +145,7 @@ function buildDefaultResolver(
     permRead: "fines:read",
     additionalReadPermissions: ["screen:fleet.fines"],
     additionalWritePermissions: ["screen:fleet.fines"],
-    permCreate: "fines:create",
+    permCreate: "fines:update",
     permUpdate: "fines:update",
     get: (actor, entityId) =>
       resolveVia(async () => {
@@ -162,7 +162,7 @@ function buildDefaultResolver(
     permRead: "insurance_policies:read",
     additionalReadPermissions: ["screen:fleet.insurance"],
     additionalWritePermissions: ["screen:fleet.insurance"],
-    permCreate: "insurance_policies:create",
+    permCreate: "insurance_policies:update",
     permUpdate: "insurance_policies:update",
     get: (actor, entityId) =>
       resolveVia(async () => {
@@ -179,7 +179,7 @@ function buildDefaultResolver(
     permRead: "maintenance_orders:read",
     additionalReadPermissions: ["screen:fleet.maintenance"],
     additionalWritePermissions: ["screen:fleet.maintenance"],
-    permCreate: "maintenance_orders:create",
+    permCreate: "maintenance_orders:update",
     permUpdate: "maintenance_orders:update",
     get: (actor, entityId) =>
       resolveVia(async () => {

@@ -11,7 +11,7 @@ import { ALL_ADMIN_ROLES, type Role } from "../src/modules/core-saas/permissions
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { dropDisposableGlobalRoles, ensureSharedGlobalRole, withPlatformAdminFixtureLock } from "./helpers/shared-global-roles.js";
 
-test("T-37 · os administradores só recebem tomada por concessão individual vigente", async (t) => {
+test("T-36'/T-37 · fila e recebimento nominais, tomada por concessão individual vigente", async (t) => {
   const adminUrl = process.env.DATABASE_URL;
   assert.ok(adminUrl, "backend-postgres requer DATABASE_URL");
   // O job geral migra o banco sem seed: o perfil global pode ter nascido noutra suíte, sem as concessões do catálogo.
@@ -43,6 +43,7 @@ test("T-37 · os administradores só recebem tomada por concessão individual vi
       await inTenant(async (tx) => {
         const where = { tenant_id: tenantId };
         await tx.userPermissionGrant.deleteMany({ where });
+        await tx.authSession.deleteMany({ where });
         await tx.userRoleAssignment.deleteMany({ where });
         await tx.auditLog.deleteMany({ where });
         await tx.user.deleteMany({ where });
@@ -78,9 +79,17 @@ test("T-37 · os administradores só recebem tomada por concessão individual vi
       await tx.userRoleAssignment.create({
         data: { tenant_id: tenantId, user_id: created.id, role_id: roleId },
       });
-      return created;
+      const session = await tx.authSession.create({
+        data: {
+          tenant_id: tenantId, user_id: created.id, refresh_token_hash: randomUUID(),
+          expires_at: new Date(Date.now() + 3_600_000),
+        },
+      });
+      return { ...created, sessionId: session.id };
     });
-    const token = await signAccessToken({ tenant_id: tenantId, user_id: user.id, email, roles: [key] });
+    const token = await signAccessToken({
+      tenant_id: tenantId, user_id: user.id, email, roles: [key], session_id: user.sessionId,
+    });
     const request = async (path: string, method: "GET" | "POST") => {
       const response = await fetch(base + path, { method, headers: { authorization: `Bearer ${token}` } });
       return { status: response.status, body: await response.json() };
@@ -92,7 +101,19 @@ test("T-37 · os administradores só recebem tomada por concessão individual vi
       }
     };
     await checkDenied();
+    const queueBefore = await request("", "GET");
     const receiveBefore = await request(`/${call}/receive`, "POST");
+    if (key === "tenant_admin") {
+      assert.equal(queueBefore.status, 200, JSON.stringify(queueBefore.body));
+      assert.deepEqual(queueBefore.body.data, []);
+      assert.equal(receiveBefore.status, 404, JSON.stringify(receiveBefore.body));
+      assert.equal(receiveBefore.body.error.reason, "authority_removal_not_found");
+    } else {
+      for (const result of [queueBefore, receiveBefore]) {
+        assert.equal(result.status, 403, JSON.stringify(result.body));
+        assert.equal(result.body.error.reason, "permission_required");
+      }
+    }
 
     const individual = await inTenant((tx) => tx.userPermissionGrant.create({
       data: {

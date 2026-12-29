@@ -147,7 +147,7 @@ async function createDefaultPersistentAuthorizationResolver(): Promise<Persisten
 // Prisma (tests/persistent-rbac-middleware.test.ts).
 export function createPersistentAuthorizationResolver(
   client: PrismaClient | Prisma.TransactionClient,
-  { ignoreIndividualGrants }: { readonly ignoreIndividualGrants?: boolean } = {},
+  { ignoreIndividualGrants, includeTargetState }: { readonly ignoreIndividualGrants?: boolean; readonly includeTargetState?: boolean } = {},
 ): PersistentAuthorizationResolver {
   let dependencies:
     | Promise<
@@ -191,7 +191,7 @@ export function createPersistentAuthorizationResolver(
         ignoreIndividualGrants ? undefined : new UserPermissionGrantRepository(tx),
       );
 
-      return service.resolveForActor(input);
+      return service.resolveForActor(input, { includeTargetState });
     };
 
     if ("$transaction" in client) return withTenantRls(client as PrismaClient, input.tenantId, resolveInTransaction);

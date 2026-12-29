@@ -1,3 +1,4 @@
+import { M03_SCREEN_PERMISSIONS } from "../charging/m03-access.contract.js";
 import type { NavigationItem } from "./navigation.types.js";
 
 // B-SAN3-18 (item 16 do portão) — REGRA DO REGISTRO, conferida por tests/san3-18-menu-modules.test.ts:
@@ -1346,6 +1347,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     order: 540,
     status: "implemented",
     requiredPermissions: ["tariffs:read"],
+    requiredAllPermissions: [M03_SCREEN_PERMISSIONS.billingCatalog],
     requiredScreenPermissions: ["screen:registry.tariffs"],
     requiredModules: ["master_data"],
     tenantOnly: true,

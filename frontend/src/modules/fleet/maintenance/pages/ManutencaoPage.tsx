@@ -706,7 +706,8 @@ export function ManutencaoPage() {
           order={editing}
           vehicles={vehicles}
           context={context}
-          canUploadAttachments={canCreate}
+          canUploadAttachments={canUpdate}
+          canEditItems={canCreate}
           canDeleteAttachments={canUpdate}
           canLaunchPayable={can("financial_titles:create")}
           canRemovePayable={can("financial_titles:update")}

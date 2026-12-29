@@ -486,6 +486,44 @@ if (!connectionString) {
     assert.equal(history[0].kind, "updated");
     const trail = await admin.auditLog.findFirst({ where: { tenant_id: org.tenantId, entity_id: batch.batchId, action: "financial_yard_stamp.applied" } });
     assert.ok(trail, "trilha gravada");
+    assert.deepEqual(trail.metadata, { count: 2, sum_cents: 23119 });
+  });
+
+  test("T-CB-03 trilha conta o título uma vez com parcelas de balcão e estorno", async () => {
+    const org = await organization();
+    const yardId = await org.yard();
+    const accountId = await org.account([yardId]);
+    const actor = await org.user("org");
+    const titleId = await org.title(null, { amount: 231.19 });
+    const processId = await org.process(yardId);
+    const first = await org.entry(null, accountId, { title_id: titleId, amount: 100.02 });
+    const second = await org.entry(null, accountId, { title_id: titleId, amount: 131.17 });
+    await org.settle(processId, titleId, first, accountId, actor.userId, { amount: 100.02 });
+    await org.settle(processId, titleId, second, accountId, actor.userId, { amount: 131.17 });
+    const reversal = await org.entry(null, accountId, { direction: "out", reversal_of: first, amount: 100.02 });
+    const statement = await statementAmounts(actor, accountId);
+    assert.equal(statement.balance, 13117);
+
+    const batch = ok(await call(actor, "POST", "/financial-yard-stamps/batches", { mode: "certain" }), 201);
+    assert.equal(batch.families.length, 1);
+    assert.equal(batch.families[0].amountCents, 23119);
+    assertConference(batch, batch.families[0].items, {
+      [`title:${titleId}`]: 23119,
+      [`entry:${first}`]: 10002,
+      [`entry:${second}`]: 13117,
+      [`entry:${reversal}`]: 10002,
+    });
+    const applied = ok(await call(actor, "POST", `/financial-yard-stamps/batches/${batch.batchId}/apply`, {}));
+    assert.deepEqual(applied.applied, [titleId]);
+    assert.equal(await yardsOfTitle(titleId), yardId);
+    const entries = await admin.financialEntry.findMany({ where: { tenant_id: org.tenantId, id: { in: [first, second, reversal] } } });
+    assert.equal(entries.length, 3);
+    assert.ok(entries.every((entry) => entry.yard_id === yardId));
+    assert.deepEqual(await statementAmounts(actor, accountId), statement);
+    const trail = await admin.auditLog.findFirstOrThrow({
+      where: { tenant_id: org.tenantId, entity_id: batch.batchId, action: "financial_yard_stamp.applied" },
+    });
+    assert.deepEqual(trail.metadata, { count: 4, sum_cents: 23119 });
   });
 
   test("T-CB-03 família manual confere as três origens e aplica só o pátio", async () => {

@@ -298,3 +298,61 @@ test("CA-F6-PERFIL · estado da assinatura retorna somente registered", async ()
     s.reset();
   }
 });
+
+test("Frota permite anexar a quem edita a ficha e reserva ao leitor a lista e o download", async () => {
+  process.env.CORE_SAAS_PERSISTENCE = "memory";
+  const [
+    { AttachmentService },
+    { InMemoryAttachmentRepository },
+    { createDefaultAttachmentEntityResolver },
+    { getMemoryDamageRepositoryForTests },
+    { getMemoryFineRepositoryForTests },
+    { getMemoryInsurancePolicyRepositoryForTests },
+    { getMemoryMaintenanceOrderRepositoryForTests },
+  ] = await Promise.all([
+    import("../src/modules/attachments/attachment.service.js"),
+    import("../src/modules/attachments/attachment.repository.js"),
+    import("../src/modules/attachments/attachment-entity-resolver.js"),
+    import("../src/modules/damages/damage.service.js"),
+    import("../src/modules/fines/fine.service.js"),
+    import("../src/modules/insurance-policies/insurance-policy.service.js"),
+    import("../src/modules/maintenance-orders/maintenance-order.service.js"),
+  ]);
+  const tenantId = randomUUID();
+  const userId = randomUUID();
+  const base = { tenantId, vehicleId: randomUUID(), createdBy: userId, updatedBy: userId };
+  const date = new Date("2026-11-01T00:00:00Z");
+  const damage = await getMemoryDamageRepositoryForTests().create({
+    ...base, data: date, gravidade: "leve", descricao: "Dano", status: "registrado", discountStatus: "no_driver",
+  });
+  const fine = await getMemoryFineRepositoryForTests().create({
+    ...base, numeroAuto: randomUUID(), dataInfracao: date, orgao: "DETRAN", valor: 100, pontos: 0, status: "recebida",
+  });
+  const insurance = await getMemoryInsurancePolicyRepositoryForTests().create({
+    ...base, seguradora: "Seguradora", numeroApolice: randomUUID(), vigenciaInicio: date,
+    vigenciaFim: new Date("2027-11-01T00:00:00Z"), valor: 100, status: "vigente",
+  });
+  const maintenance = await getMemoryMaintenanceOrderRepositoryForTests().create({
+    ...base, type: "preventiva", status: "agendada", scheduledFor: date,
+  });
+  const service = new AttachmentService(new InMemoryAttachmentRepository(), createDefaultAttachmentEntityResolver());
+  for (const [type, entity, action, screen] of [
+    ["damage", damage, "damages", "screen:fleet.damages"],
+    ["fine", fine, "fines", "screen:fleet.fines"],
+    ["insurance_policy", insurance, "insurance_policies", "screen:fleet.insurance"],
+    ["maintenance_order", maintenance, "maintenance_orders", "screen:fleet.maintenance"],
+  ] as const) {
+    const editor = actor(tenantId, [screen, `${action}:read`, `${action}:update`]);
+    const reader = actor(tenantId, [screen, `${action}:read`]);
+    const registrar = actor(tenantId, [screen, `${action}:read`, `${action}:create`]);
+    const file = () => ({ ...upload(entity.id), entityType: type });
+    const forbidden = { statusCode: 403, reason: "forbidden" };
+    await assert.rejects(service.createUploadedAttachment(reader, type, entity.id, file()), forbidden);
+    await assert.rejects(service.createUploadedAttachment(registrar, type, entity.id, file()), forbidden);
+    const attachment = await service.createUploadedAttachment(editor, type, entity.id, file());
+    assert.deepEqual((await service.listAttachments(reader, type, entity.id)).map(({ id }) => id), [attachment.id]);
+    assert.ok(await service.getAttachmentDownload(reader, attachment.id));
+    await assert.rejects(service.deleteAttachment(reader, attachment.id), forbidden);
+    await service.deleteAttachment(editor, attachment.id);
+  }
+});

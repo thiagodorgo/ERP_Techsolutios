@@ -186,6 +186,32 @@ test("T-24 toda rota tem uma classe e a desconhecida fica trancada", async (t) =
   });
 });
 
+test("R3-C classifica as oito rotas de selos e signatários com o alcance de cada ato", () => {
+  const evidence = "tests/b-seg-anexo-posse-db.test.ts";
+  for (const method of ["GET", "POST", "PATCH", "DELETE"] as const) {
+    for (const resource of ["signatories", "authority-seals"] as const) {
+      const id = method === "PATCH" || method === "DELETE" ? "/x" : "";
+      const path = `${PREFIXO}/letter-cadastros/${resource}${id}`;
+      const reach = resource === "signatories" ? "authority_credentials:manage"
+        : method === "GET" ? "impound:read" : "impound:update";
+      const route = areas.classifyYardArea(method, path);
+      assert.deepEqual([route.class, route.reach, route.evidence], ["SEPARA", [reach], evidence], `${method} ${path}`);
+    }
+  }
+});
+
+test("R3-C classifica os anexos genéricos mantendo as alternativas de permissão por tipo", () => {
+  for (const [method, path] of [
+    ["GET", "/attachments"], ["POST", "/attachments"],
+    ["GET", "/attachments/x/download"], ["DELETE", "/attachments/x"],
+  ] as const) {
+    const route = areas.classifyYardArea(method, `${PREFIXO}${path}`);
+    assert.equal(route.class, "SEPARA", `${method} ${path}`);
+    assert.equal(route.evidence, "tests/b-seg-anexo-posse-db.test.ts");
+    assert.ok(route.reachAlternatives && route.reachAlternatives.length > 1);
+  }
+});
+
 test("nota fiscal manual tem classe SEPARA na área de notas fiscais", () => {
   for (const [method, path] of [
     ["GET", "/impound-processes/x/manual-fiscal-documents"],
