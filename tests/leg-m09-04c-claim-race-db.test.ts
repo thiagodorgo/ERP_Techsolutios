@@ -23,7 +23,9 @@ test("04c · tomada e atribuição HTTP preservam chamado, despacho, OS e evento
     return createPrismaClient(runtimeUrl);
   });
   const { prisma: runtime } = await import("../src/database/prisma.js");
-  const { app } = await import("../src/app.js");
+  const { createApp } = await import("../src/app.js");
+  const { PrismaCoreSaasService } = await import("../src/modules/core-saas/services/prisma-core-saas.service.js");
+  const app = createApp(new PrismaCoreSaasService());
   const { signAccessToken } = await import("../src/modules/auth/services/jwt.service.js");
   const server = app.listen(0, "127.0.0.1");
   const tenantIds: string[] = [];

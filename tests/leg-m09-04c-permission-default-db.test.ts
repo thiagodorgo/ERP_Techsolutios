@@ -18,7 +18,9 @@ test("T-37 · os administradores só recebem tomada por concessão individual vi
     return createPrismaClient(runtimeUrl);
   });
   const { prisma: runtime } = await import("../src/database/prisma.js");
-  const { app } = await import("../src/app.js");
+  const { createApp } = await import("../src/app.js");
+  const { PrismaCoreSaasService } = await import("../src/modules/core-saas/services/prisma-core-saas.service.js");
+  const app = createApp(new PrismaCoreSaasService());
   const { signAccessToken } = await import("../src/modules/auth/services/jwt.service.js");
   const { id: tenantId } = await prisma.tenant.create({
     data: { name: "Concessões de tomada", slug: `claim-admin-${randomUUID()}`, modules: ["patios"] },
