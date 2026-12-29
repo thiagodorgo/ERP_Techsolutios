@@ -122,6 +122,55 @@ test("T-31–T-33: cancelamento da OS e recusa das etapas de chamado cancelado",
       assert.equal(eventos.length, indice + 1);
       assert.equal(eventos.filter((evento) => evento.to_status === etapa && evento.actor_user_id === tecnico.userId).length, 1);
     }
+
+    // Reconexão offline com mesmo client_action_id após cancelamento do chamado.
+    const acaoCanceladaId = randomUUID();
+    const acaoCanceladaBody = {
+      actions: [{ client_action_id: acaoCanceladaId, type: "field_dispatch.status_change", payload: { dispatch_id: ativo.despacho, status: "arrived" } }],
+    };
+    for (const _tentativa of [1, 2]) {
+      const tentativa = await chamar(m, tecnico, "/mobile/sync/work-order-actions", "POST", acaoCanceladaBody);
+      assert.equal(tentativa.status, 200, JSON.stringify(tentativa.body));
+      assert.equal(tentativa.body.data.already_applied.length, 0);
+      assert.equal(tentativa.body.data.conflicts.length, 1);
+      assert.equal(tentativa.body.data.conflicts[0].error.reason, "call_cancelled");
+      assert.equal(await m.h.admin.mobileActionReceipt.count({ where: { tenant_id: m.org, client_action_id: acaoCanceladaId } }), 0);
+    }
+    assert.deepEqual(await fotografia(ativo), antes);
+
+    const emCurso = await semear("open", "RECEIVED");
+    const acaoPreviaId = randomUUID();
+    const acaoPreviaBody = {
+      actions: [{ client_action_id: acaoPreviaId, type: "field_dispatch.status_change", payload: { dispatch_id: emCurso.despacho, status: "arrived" } }],
+    };
+    const chegadaAntes = await chamar(m, tecnico, "/mobile/sync/work-order-actions", "POST", acaoPreviaBody);
+    assert.equal(chegadaAntes.status, 200, JSON.stringify(chegadaAntes.body));
+    assert.equal(chegadaAntes.body.data.summary.accepted, 1);
+
+    const cancelamentoEmCurso = await chamar(m, gestor, `/work-orders/${emCurso.os}/cancel`, "POST", cancelamento);
+    assert.equal(cancelamentoEmCurso.status, 200, JSON.stringify(cancelamentoEmCurso.body));
+
+    const acaoPosId = randomUUID();
+    const reconexao = await chamar(m, tecnico, "/mobile/sync/work-order-actions", "POST", {
+      actions: [
+        acaoPreviaBody.actions[0],
+        { client_action_id: acaoPosId, type: "field_dispatch.status_change", payload: { dispatch_id: emCurso.despacho, status: "in_service" } },
+      ],
+    });
+    assert.equal(reconexao.status, 200, JSON.stringify(reconexao.body));
+    assert.equal(reconexao.body.data.summary.already_applied, 1);
+    assert.equal(reconexao.body.data.already_applied[0].client_action_id, acaoPreviaId);
+    assert.equal(reconexao.body.data.summary.conflicts, 1);
+    assert.equal(reconexao.body.data.conflicts[0].client_action_id, acaoPosId);
+    assert.equal(reconexao.body.data.conflicts[0].error.reason, "call_cancelled");
+    assert.equal(await m.h.admin.mobileActionReceipt.count({ where: { tenant_id: m.org, client_action_id: acaoPosId } }), 0);
+
+    const segundoReenvio = await chamar(m, tecnico, "/mobile/sync/work-order-actions", "POST", {
+      actions: [{ client_action_id: acaoPosId, type: "field_dispatch.status_change", payload: { dispatch_id: emCurso.despacho, status: "in_service" } }],
+    });
+    assert.equal(segundoReenvio.status, 200, JSON.stringify(segundoReenvio.body));
+    assert.equal(segundoReenvio.body.data.summary.already_applied, 0);
+    assert.equal(segundoReenvio.body.data.conflicts[0].error.reason, "call_cancelled");
   } finally {
     await desmontarSessaoReal(m.h);
   }

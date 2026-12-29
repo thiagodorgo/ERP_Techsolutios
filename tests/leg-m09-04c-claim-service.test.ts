@@ -51,9 +51,9 @@ function matches(where: Prisma.AuthorityRemovalRequestWhereInput, call: Call): b
   return true;
 }
 
-function fixture(mode: RemovalAssignmentMode = "CLAIM") {
+function fixture(mode: RemovalAssignmentMode = "CLAIM", customCalls?: Call[]) {
   const call = { id: "eligible", tenant_id: actor.tenantId, status: "OPEN", yard_id: "yard-a" };
-  const calls: Call[] = [
+  const calls: Call[] = customCalls ?? [
     { ...call, work_order_id: "order-a", work_order: { field_dispatches: [] } },
     { ...call, id: "triage", work_order_id: null, work_order: null },
     { ...call, id: "cancelled", status: "CANCELLED", work_order_id: "order-c", work_order: { field_dispatches: [] } },
@@ -168,4 +168,31 @@ test("T-22 focal: o vencedor repete a identidade original e não grava novos efe
   assert.deepEqual(replay, { ...first, kind: "already_applied" });
   assert.equal(receipts.length, 1);
   assert.equal(writes.length, 2);
+});
+
+test("T-040C-OSb: na mesma fila OPEN sem OS fica fora, enquanto OPEN e RECEIVED com OS entram e são tomados", async () => {
+  const { service, writes, receipts } = fixture("CLAIM", [
+    { id: "triagem-sem-os", tenant_id: "tenant", yard_id: "yard-a", status: "OPEN", work_order_id: null, work_order: null },
+    { id: "aberta-com-os", tenant_id: "tenant", yard_id: "yard-a", status: "OPEN", work_order_id: "os-aberta", work_order: { field_dispatches: [] } },
+    { id: "recebida-com-os", tenant_id: "tenant", yard_id: "yard-a", status: "RECEIVED", work_order_id: "os-recebida", work_order: { field_dispatches: [] } },
+    { id: "outro-patio-aberta", tenant_id: "tenant", yard_id: "yard-b", status: "OPEN", work_order_id: "os-b", work_order: { field_dispatches: [] } },
+  ]);
+
+  const page = await service.list(actor, { limit: 10, offset: 0 });
+  assert.deepEqual(page.items.map((item) => item.id), ["aberta-com-os", "recebida-com-os"]);
+  assert.equal(page.total, 2);
+
+  await assert.rejects(service.claim(actor, "triagem-sem-os"), { statusCode: 404, reason: "authority_removal_not_found" });
+  await assert.rejects(service.claim(actor, "outro-patio-aberta"), { statusCode: 404, reason: "authority_removal_not_found" });
+  assert.deepEqual(writes, []);
+
+  const firstOpen = await service.claim(actor, "aberta-com-os", { clientActionId: "act-open-1" });
+  assert.equal(firstOpen.kind, "accepted");
+  assert.equal(firstOpen.workOrderId, "os-aberta");
+  assert.deepEqual(await service.claim(actor, "aberta-com-os", { clientActionId: "act-open-1" }), { ...firstOpen, kind: "already_applied" });
+
+  const firstReceived = await service.claim(actor, "recebida-com-os", { clientActionId: "act-rec-1" });
+  assert.equal(firstReceived.kind, "accepted");
+  assert.equal(firstReceived.workOrderId, "os-recebida");
+  assert.equal(receipts.length, 2);
 });
