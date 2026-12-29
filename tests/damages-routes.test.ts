@@ -525,7 +525,7 @@ async function createWorkOrder(baseUrl: string, tenant: Tenant, user: User): Pro
     method: "POST",
     headers: authHeaders(tenant, user, "manager"),
     body: {
-      title: "Atendimento de guincho",
+      service_details: { is_vehicle: false }, title: "Atendimento de guincho",
       customerName: "Cliente Exemplo",
       serviceAddress: "Rua Exemplo, 123",
     },

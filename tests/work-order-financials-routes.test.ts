@@ -248,7 +248,7 @@ async function withFinancialApi(callback: (context: FinancialApiContext) => Prom
     const created = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders(tenant, user, "manager"),
-      body: { title: `OS Financeiro ${randomUUID()}` },
+      body: { service_details: { is_vehicle: false }, title: `OS Financeiro ${randomUUID()}` },
     });
     assert.equal(created.status, 201);
     return created.body.data.id as string;

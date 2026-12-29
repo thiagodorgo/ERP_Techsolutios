@@ -19,7 +19,7 @@ import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.type
 // ausente na lista). Registro em `docs/revisoes/SAN3/B-SAN3-26-dev.md`.
 
 const PLACA = "ABC1D23";
-const VEICULO = { customerName: "Proprietário de teste", service_details: { plate: PLACA, vehicle: "Gol", color: "Prata" } };
+const VEICULO = { customerName: "Proprietário de teste", service_details: { is_vehicle: true, plate: PLACA, vehicle: "Gol", color: "Prata" } };
 const DIGITOS_CERTOS = "23";
 // Sentinela de dígitos errados: letras que um UUID (hex) e uma data ISO nunca têm, para o teste de sigilo procurar
 // a cadeia no JSON inteiro sem falso positivo.
@@ -343,7 +343,7 @@ test("A5b — sem o resolver de catálogo (composição incompleta) a OS sem pla
     // sem resolveServiceCatalogTypeInfo
   });
   const gestor = { tenantId: randomUUID(), userId: randomUUID(), roles: ["manager"], permissions: [] } as never;
-  const os = await service.create(gestor, { title: "Residencial sem resolver", serviceCatalogId: residencialId });
+  const os = await service.create(gestor, { service_details: { is_vehicle: false }, title: "Residencial sem resolver", serviceCatalogId: residencialId });
   for (const etapa of ["assigned", "accepted", "on_route"]) {
     await service.changeStatus(gestor, os.id, { status: etapa }).catch(() => undefined);
   }
@@ -439,7 +439,7 @@ test("A7b — o technician pela rota HTTP e um papel fora das duas listas no ser
   const service = new WorkOrderService(new InMemoryWorkOrderRepository());
   const tenantId = randomUUID();
   const gestor = { tenantId, userId: randomUUID(), roles: ["manager"], permissions: [] } as never;
-  const os = await service.create(gestor, { title: "Placa e papel fora das listas", service_details: { plate: PLACA } });
+  const os = await service.create(gestor, { title: "Placa e papel fora das listas", service_details: { is_vehicle: true, plate: PLACA } });
   const fora = { tenantId, userId: randomUUID(), roles: ["viewer"], permissions: [] } as never;
   await assert.rejects(
     () => service.update(fora, os.id, { service_details: { plate: "XYZ9999" } }),
@@ -481,7 +481,7 @@ test("A8b (C26R2-08) — nenhum conflito da fila ecoa a confirmação: transiç�
   await withApi(async (ctx) => {
     const hG = ctx.h(ctx.seed.gestor, "manager");
     // (1) transição inválida (OS em `open`): o 409 vem antes da conferência e cai no ramo genérico de conflito.
-    const criada = await ctx.req("/api/v1/work-orders", { method: "POST", headers: hG, body: { title: "OS aberta", service_details: { plate: PLACA } } });
+    const criada = await ctx.req("/api/v1/work-orders", { method: "POST", headers: hG, body: { title: "OS aberta", service_details: { is_vehicle: true, plate: PLACA } } });
     assert.equal(criada.status, 201, JSON.stringify(criada.body));
     const aberta = criada.body.data.id as string;
     const invalida = await ctx.lote(hG, { work_order_id: aberta, ...noLocal(confirmacao(DIGITOS_ERRADOS)) });
@@ -550,7 +550,7 @@ test("A9b-plataforma — platform_admin e super_admin pela porta HTTP do serviç
   const tenantId = randomUUID();
   for (const papel of ["platform_admin", "super_admin"]) {
     const ator = { tenantId, userId: randomUUID(), roles: [papel], permissions: [] } as never;
-    const os = await service.create(ator, { title: `OS ${papel}`, service_details: { plate: PLACA } });
+    const os = await service.create(ator, { title: `OS ${papel}`, service_details: { is_vehicle: true, plate: PLACA } });
     for (const etapa of ["assigned", "accepted", "on_route"]) await service.changeStatus(ator, os.id, { status: etapa });
     const feito = await service.changeStatus(ator, os.id, { status: "on_site" }, { entry: "http_status_route" } as never);
     assert.equal(feito.status, "on_site", papel);
@@ -567,7 +567,7 @@ test("A9c — fail-closed: papel em nenhuma lista ([], viewer, finance) pela por
   const tenantId = randomUUID();
   const gestor = { tenantId, userId: randomUUID(), roles: ["manager"], permissions: [] } as never;
   for (const roles of [[], ["viewer"], ["finance"]]) {
-    const os = await service.create(gestor, { title: `OS ${roles.join("+") || "sem papel"}`, service_details: { plate: PLACA } });
+    const os = await service.create(gestor, { title: `OS ${roles.join("+") || "sem papel"}`, service_details: { is_vehicle: true, plate: PLACA } });
     for (const etapa of ["assigned", "accepted", "on_route"]) await service.changeStatus(gestor, os.id, { status: etapa });
     const ator = { tenantId, userId: randomUUID(), roles, permissions: [] } as never;
     await assert.rejects(
@@ -630,7 +630,7 @@ test("A12b — pela rota HTTP e pela fila, on_route e in_progress com a frase da
     const hT = ctx.h(ctx.seed.tecnico, "field_technician");
     const hG = ctx.h(ctx.seed.gestor, "manager");
     const aceita = async () => {
-      const criada = await ctx.req("/api/v1/work-orders", { method: "POST", headers: hG, body: { title: "OS A12b", service_details: { plate: PLACA } } });
+      const criada = await ctx.req("/api/v1/work-orders", { method: "POST", headers: hG, body: { title: "OS A12b", service_details: { is_vehicle: true, plate: PLACA } } });
       assert.equal(criada.status, 201, JSON.stringify(criada.body));
       const id = criada.body.data.id as string;
       const despacho = await ctx.req("/api/v1/operations/dispatches", { method: "POST", headers: hG, body: { workOrderId: id, operatorUserId: ctx.seed.tecnico.id } });
@@ -683,7 +683,7 @@ test("A12c — a atribuição (rota e fila) e o motivo do despacho também não 
     const hG = ctx.h(ctx.seed.gestor, "manager");
     const hA = ctx.h(ctx.seed.gestor, "tenant_admin");
     const nova = async () => {
-      const criada = await ctx.req("/api/v1/work-orders", { method: "POST", headers: hG, body: { title: "OS A12c", service_details: { plate: PLACA } } });
+      const criada = await ctx.req("/api/v1/work-orders", { method: "POST", headers: hG, body: { title: "OS A12c", service_details: { is_vehicle: true, plate: PLACA } } });
       assert.equal(criada.status, 201, JSON.stringify(criada.body));
       return criada.body.data.id as string;
     };

@@ -585,7 +585,7 @@ if (!connectionString) {
       }
 
       // OS: criar, ver as listas da tela, alocar e despachar.
-      const os = await passo(gestor, "POST", "/work-orders", { title: `OS ${placa}` });
+      const os = await passo(gestor, "POST", "/work-orders", { service_details: { is_vehicle: false }, title: `OS ${placa}` });
       await admin.$executeRawUnsafe(`UPDATE work_orders SET authority_unit_id = $1::uuid WHERE id = $2::uuid`, a.unidade, os.id);
       for (const caminho of ["/work-orders", `/work-orders/${os.id}`, "/teams", "/operator-profiles", "/customers", "/service-catalog", "/tenant/checklists", "/operations/dispatches"]) {
         await passo(gestor, "GET", caminho);

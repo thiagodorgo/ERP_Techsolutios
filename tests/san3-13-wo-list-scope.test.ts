@@ -338,7 +338,7 @@ async function criarOs(baseUrl: string, seed: SeedData, title = "OS de teste", t
   const criada = await requestJson(baseUrl, "/api/v1/work-orders", {
     method: "POST",
     headers: authHeaders(tenant ?? seed.tenantA, manager ?? seed.managerA, "manager"),
-    body: { title, customerName: "Cliente de teste", serviceAddress: "Rua de teste, 1" },
+    body: { service_details: { is_vehicle: false }, title, customerName: "Cliente de teste", serviceAddress: "Rua de teste, 1" },
   });
   assert.equal(criada.status, 201, `criação falhou: ${JSON.stringify(criada.body)}`);
   return criada.body.data.id as string;

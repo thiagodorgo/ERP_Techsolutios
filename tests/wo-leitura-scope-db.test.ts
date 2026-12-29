@@ -232,7 +232,7 @@ if (!connectionString) {
       );
       const G = h(u.gestor);
       const os = async (titulo: string, checklistId?: string) => {
-        const r = await http("POST", "/api/v1/work-orders", G, { title: titulo, priority: "urgent", ...(checklistId ? { checklistId } : {}) });
+        const r = await http("POST", "/api/v1/work-orders", G, { service_details: { is_vehicle: false }, title: titulo, priority: "urgent", ...(checklistId ? { checklistId } : {}) });
         assert.equal(r.s, 201, `OS ${titulo}: ${r.text}`);
         return r.j.data.id as string;
       };

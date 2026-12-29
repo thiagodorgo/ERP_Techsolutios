@@ -824,7 +824,7 @@ async function withApi(callback: (ctx: Ctx) => Promise<void>): Promise<void> {
     return { status: response.status, body: text ? JSON.parse(text) : null };
   };
   const criarOs = async () => {
-    const criada = await req("/api/v1/work-orders", { method: "POST", headers: hGestorA, body: { title: "OS do item 5" } });
+    const criada = await req("/api/v1/work-orders", { method: "POST", headers: hGestorA, body: { service_details: { is_vehicle: false }, title: "OS do item 5" } });
     assert.equal(criada.status, 201, JSON.stringify(criada.body));
     return criada.body.data.id as string;
   };

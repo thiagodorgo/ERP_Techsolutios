@@ -535,7 +535,7 @@ async function withApi(callback: (ctx: Ctx) => Promise<void>): Promise<void> {
     return { lote: true, status: r.status, acao: acao?.status, reason: acao?.error?.reason ?? r.body?.error?.reason, code: acao?.error?.code ?? r.body?.error?.code };
   };
   const criarOs = async (extra: Record<string, unknown> = {}): Promise<string> => {
-    const criada = await req("/api/v1/work-orders", { method: "POST", headers: h(managerA, "manager"), body: { title: "OS 07c", ...extra } });
+    const criada = await req("/api/v1/work-orders", { method: "POST", headers: h(managerA, "manager"), body: { service_details: { is_vehicle: false }, title: "OS 07c", ...extra } });
     assert.equal(criada.status, 201, `criação de OS falhou: ${JSON.stringify(criada.body)}`);
     return criada.body.data.id as string;
   };

@@ -253,7 +253,7 @@ async function createWorkOrder(ctx: Ctx, tenant: Tenant, user: User): Promise<st
   const created = await requestJson(ctx, "/api/v1/work-orders", {
     method: "POST",
     headers: headersFor(tenant, user),
-    body: { title: "OS de teste da evidência durável" },
+    body: { service_details: { is_vehicle: false }, title: "OS de teste da evidência durável" },
   });
   assert.equal(created.status, 201, `setup createWorkOrder: ${JSON.stringify(created.body)}`);
   return created.body.data.id as string;

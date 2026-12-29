@@ -252,7 +252,7 @@ type SeedData = {
 };
 
 async function createWo(baseUrl: string, seed: SeedData): Promise<string> {
-  const wo = await req(baseUrl, "/api/v1/work-orders", { method: "POST", headers: h(seed.tenantA, seed.managerA, "manager"), body: { title: "OS comentável" } });
+  const wo = await req(baseUrl, "/api/v1/work-orders", { method: "POST", headers: h(seed.tenantA, seed.managerA, "manager"), body: { service_details: { is_vehicle: false }, title: "OS comentável" } });
   assert.equal(wo.status, 201);
   return wo.body.data.id;
 }

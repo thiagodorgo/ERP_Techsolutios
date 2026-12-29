@@ -102,7 +102,7 @@ async function withApi(callback: (ctx: Ctx) => Promise<void>): Promise<void> {
     h,
     req,
     async osDoTecnico(corpo = {}) {
-      const criada = await req("/api/v1/work-orders", { method: "POST", headers: hGestor, body: { title: "OS GUI-D1", ...corpo } });
+      const criada = await req("/api/v1/work-orders", { method: "POST", headers: hGestor, body: { title: "OS GUI-D1", ...corpo, service_details: { is_vehicle: Boolean((corpo as { service_details?: { plate?: string } }).service_details?.plate), ...(corpo as { service_details?: object }).service_details } } });
       assert.equal(criada.status, 201, JSON.stringify(criada.body));
       const id = criada.body.data.id as string;
       const despacho = await req("/api/v1/operations/dispatches", {
@@ -372,7 +372,7 @@ test("D3b — sem placa/veículo/cor → null; vehicle:2019 e color:true → nul
   await withApi(async (ctx) => {
     const semNada = await ctx.osDoTecnico({});
     const soNaoTexto = await ctx.osDoTecnico({ service_details: { vehicle: 2019, color: true } });
-    const comPlacaNaoTexto = await ctx.osDoTecnico({ service_details: { plate: PLACA, vehicle: 2019, color: true } });
+    const comPlacaNaoTexto = await ctx.osDoTecnico({ service_details: { is_vehicle: true, plate: PLACA, vehicle: 2019, color: true } });
     const aparado = await ctx.osDoTecnico({ service_details: { vehicle: "  Onix  " } });
     const { porId } = await ctx.listaDoTecnico();
     assert.equal(porId.get(semNada)?.attendedVehicle, null);
@@ -428,7 +428,7 @@ test("D3c — a placa no modelo ou na cor anula o campo (regra do check-in + dob
 // ------------------------------------------------------------------------------------------------
 test("D3d — OS com placa e sem destino: destinationAddress null e o fim da placa não chega por outro campo do item", async () => {
   await withApi(async (ctx) => {
-    const id = await ctx.osDoTecnico({ serviceAddress: "Rua Só Coleta, 2", service_details: { plate: PLACA, vehicle: "Onix", color: "Prata" } });
+    const id = await ctx.osDoTecnico({ serviceAddress: "Rua Só Coleta, 2", service_details: { is_vehicle: true, plate: PLACA, vehicle: "Onix", color: "Prata" } });
     const { porId } = await ctx.listaDoTecnico();
     const item = porId.get(id);
     assert.ok(item, "a OS não veio na lista do técnico");

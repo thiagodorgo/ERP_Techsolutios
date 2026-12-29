@@ -13,7 +13,7 @@ import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 test("[congela no despacho] dispatch de OS com template publicado → checklistSnapshot na OS", async () => {
   await withApi(async ({ baseUrl, seed }) => {
     const tpl = await publishTemplate(baseUrl, headers(seed, "tenant_admin"), "Inspeção");
-    const wo = await createWO(baseUrl, seed, { title: "OS", checklistId: tpl.id });
+    const wo = await createWO(baseUrl, seed, { service_details: { is_vehicle: false }, title: "OS", checklistId: tpl.id });
     // antes do despacho: null
     const before = await req(baseUrl, `/api/v1/work-orders/${wo.id}`, { headers: headers(seed, "tenant_admin") });
     assert.equal(before.body.data.checklistSnapshot, null);
@@ -38,7 +38,7 @@ test("[G-1] conflito de despacho devolve 409 e preserva a OS e a vistoria", asyn
     const { getMemoryFieldDispatchRepositoryForTests } = await import("../src/modules/field-dispatch/field-dispatch.service.js");
     const { getMemoryWorkOrderRepositoryForTests } = await import("../src/modules/work-orders/work-order.service.js");
     const tpl = await publishTemplate(baseUrl, headers(seed, "tenant_admin"), "Vistoria G-1");
-    const wo = await createWO(baseUrl, seed, { title: "OS G-1", checklistId: tpl.id });
+    const wo = await createWO(baseUrl, seed, { service_details: { is_vehicle: false }, title: "OS G-1", checklistId: tpl.id });
     const tenantId = seed.tenantA.id;
     const orders = getMemoryWorkOrderRepositoryForTests();
     const before = await orders.freezeChecklistSnapshot({
@@ -67,7 +67,7 @@ test("[G-1] conflito de despacho devolve 409 e preserva a OS e a vistoria", asyn
 test("[imutável pós-edição] editar/republicar o template após o despacho NÃO muda o snapshot", async () => {
   await withApi(async ({ baseUrl, seed }) => {
     const tpl = await publishTemplate(baseUrl, headers(seed, "tenant_admin"), "Original");
-    const wo = await createWO(baseUrl, seed, { title: "OS", checklistId: tpl.id });
+    const wo = await createWO(baseUrl, seed, { service_details: { is_vehicle: false }, title: "OS", checklistId: tpl.id });
     await createDispatch(baseUrl, seed, wo.id, seed.techA.id);
     const v1 = (await req(baseUrl, `/api/v1/work-orders/${wo.id}`, { headers: headers(seed, "tenant_admin") })).body.data.checklistSnapshot;
 
@@ -85,7 +85,7 @@ test("[imutável pós-edição] editar/republicar o template após o despacho N�
 
 test("[OS sem checklist → null] dispatch de OS sem checklist_id → snapshot null; despacho 201", async () => {
   await withApi(async ({ baseUrl, seed }) => {
-    const wo = await createWO(baseUrl, seed, { title: "OS sem checklist" });
+    const wo = await createWO(baseUrl, seed, { service_details: { is_vehicle: false }, title: "OS sem checklist" });
     const dispatch = await createDispatch(baseUrl, seed, wo.id, seed.techA.id);
     assert.equal(dispatch.status, 201);
     const after = await req(baseUrl, `/api/v1/work-orders/${wo.id}`, { headers: headers(seed, "tenant_admin") });
@@ -96,7 +96,7 @@ test("[OS sem checklist → null] dispatch de OS sem checklist_id → snapshot n
 test("[template não publicado → null] dispatch de OS com checklist DRAFT → snapshot null", async () => {
   await withApi(async ({ baseUrl, seed }) => {
     const draft = await createTemplate(baseUrl, headers(seed, "tenant_admin"), "Rascunho");
-    const wo = await createWO(baseUrl, seed, { title: "OS", checklistId: draft.id });
+    const wo = await createWO(baseUrl, seed, { service_details: { is_vehicle: false }, title: "OS", checklistId: draft.id });
     await createDispatch(baseUrl, seed, wo.id, seed.techA.id);
     const after = await req(baseUrl, `/api/v1/work-orders/${wo.id}`, { headers: headers(seed, "tenant_admin") });
     assert.equal(after.body.data.checklistSnapshot, null);
@@ -106,7 +106,7 @@ test("[template não publicado → null] dispatch de OS com checklist DRAFT → 
 test("[reassign mantém o original] reassign do despacho NÃO re-congela o snapshot", async () => {
   await withApi(async ({ baseUrl, seed }) => {
     const tpl = await publishTemplate(baseUrl, headers(seed, "tenant_admin"), "Molde");
-    const wo = await createWO(baseUrl, seed, { title: "OS", checklistId: tpl.id });
+    const wo = await createWO(baseUrl, seed, { service_details: { is_vehicle: false }, title: "OS", checklistId: tpl.id });
     const dispatch = await createDispatch(baseUrl, seed, wo.id, seed.techA.id);
     const v1 = (await req(baseUrl, `/api/v1/work-orders/${wo.id}`, { headers: headers(seed, "tenant_admin") })).body.data.checklistSnapshot;
     // edita o template no meio, depois reassign — o reassign não deve tocar o snapshot
@@ -121,7 +121,7 @@ test("[reassign mantém o original] reassign do despacho NÃO re-congela o snaps
 test("[gatilho exato] WorkOrder.assign (sem FieldDispatch.create) NÃO congela snapshot", async () => {
   await withApi(async ({ baseUrl, seed }) => {
     const tpl = await publishTemplate(baseUrl, headers(seed, "tenant_admin"), "Molde");
-    const wo = await createWO(baseUrl, seed, { title: "OS", checklistId: tpl.id });
+    const wo = await createWO(baseUrl, seed, { service_details: { is_vehicle: false }, title: "OS", checklistId: tpl.id });
     // assign da OS (não é despacho) — não deve congelar
     await req(baseUrl, `/api/v1/work-orders/${wo.id}/assign`, { method: "POST", headers: headers(seed, "tenant_admin"), body: { operatorId: seed.techA.id } });
     const after = await req(baseUrl, `/api/v1/work-orders/${wo.id}`, { headers: headers(seed, "tenant_admin") });
@@ -132,7 +132,7 @@ test("[gatilho exato] WorkOrder.assign (sem FieldDispatch.create) NÃO congela s
 test("[§2.8 allowlist] o snapshot NÃO carrega tenant_id (nem no template)", async () => {
   await withApi(async ({ baseUrl, seed }) => {
     const tpl = await publishTemplate(baseUrl, headers(seed, "tenant_admin"), "Molde");
-    const wo = await createWO(baseUrl, seed, { title: "OS", checklistId: tpl.id });
+    const wo = await createWO(baseUrl, seed, { service_details: { is_vehicle: false }, title: "OS", checklistId: tpl.id });
     await createDispatch(baseUrl, seed, wo.id, seed.techA.id);
     const after = await req(baseUrl, `/api/v1/work-orders/${wo.id}`, { headers: headers(seed, "tenant_admin") });
     const raw = JSON.stringify(after.body.data.checklistSnapshot);
@@ -144,7 +144,7 @@ test("[§2.8 allowlist] o snapshot NÃO carrega tenant_id (nem no template)", as
 test("[payload enxuto] o list DTO de OS NÃO carrega checklistSnapshot", async () => {
   await withApi(async ({ baseUrl, seed }) => {
     const tpl = await publishTemplate(baseUrl, headers(seed, "tenant_admin"), "Molde");
-    const wo = await createWO(baseUrl, seed, { title: "OS", checklistId: tpl.id });
+    const wo = await createWO(baseUrl, seed, { service_details: { is_vehicle: false }, title: "OS", checklistId: tpl.id });
     await createDispatch(baseUrl, seed, wo.id, seed.techA.id);
     const list = await req(baseUrl, "/api/v1/work-orders", { headers: headers(seed, "tenant_admin") });
     assert.equal(list.status, 200);
@@ -157,7 +157,7 @@ test("[payload enxuto] o list DTO de OS NÃO carrega checklistSnapshot", async (
 test("[isolamento] snapshot da OS de A não é lido pela org B (404)", async () => {
   await withApi(async ({ baseUrl, seed }) => {
     const tpl = await publishTemplate(baseUrl, headers(seed, "tenant_admin"), "Molde");
-    const wo = await createWO(baseUrl, seed, { title: "OS A", checklistId: tpl.id });
+    const wo = await createWO(baseUrl, seed, { service_details: { is_vehicle: false }, title: "OS A", checklistId: tpl.id });
     await createDispatch(baseUrl, seed, wo.id, seed.techA.id);
     const cross = await req(baseUrl, `/api/v1/work-orders/${wo.id}`, { headers: headers(seed, "tenant_admin", "B") });
     assert.equal(cross.status, 404);
@@ -169,7 +169,7 @@ test("[isolamento] snapshot da OS de A não é lido pela org B (404)", async () 
 test("[despacho cria run] dispatch de OS com template publicado → run ligada à OS (GET run-por-OS)", async () => {
   await withApi(async ({ baseUrl, seed }) => {
     const tpl = await publishTemplate(baseUrl, headers(seed, "tenant_admin"), "Coleta");
-    const wo = await createWO(baseUrl, seed, { title: "OS", checklistId: tpl.id });
+    const wo = await createWO(baseUrl, seed, { service_details: { is_vehicle: false }, title: "OS", checklistId: tpl.id });
 
     // antes do despacho: nenhuma run
     const before = await runsForWorkOrder(baseUrl, seed, wo.id);
@@ -196,7 +196,7 @@ test("[despacho cria run] dispatch de OS com template publicado → run ligada �
 
 test("[despacho sem checklist] OS sem checklist_id → despacho 201 SEM run", async () => {
   await withApi(async ({ baseUrl, seed }) => {
-    const wo = await createWO(baseUrl, seed, { title: "OS sem checklist" });
+    const wo = await createWO(baseUrl, seed, { service_details: { is_vehicle: false }, title: "OS sem checklist" });
     const dispatch = await createDispatch(baseUrl, seed, wo.id, seed.techA.id);
     assert.equal(dispatch.status, 201);
 
@@ -209,7 +209,7 @@ test("[despacho sem checklist] OS sem checklist_id → despacho 201 SEM run", as
 test("[idempotência] re-despacho e reassign da mesma OS NÃO duplicam a run", async () => {
   await withApi(async ({ baseUrl, seed }) => {
     const tpl = await publishTemplate(baseUrl, headers(seed, "tenant_admin"), "Molde");
-    const wo = await createWO(baseUrl, seed, { title: "OS", checklistId: tpl.id });
+    const wo = await createWO(baseUrl, seed, { service_details: { is_vehicle: false }, title: "OS", checklistId: tpl.id });
 
     const d1 = await createDispatch(baseUrl, seed, wo.id, seed.techA.id);
     assert.equal(d1.status, 201);
@@ -232,7 +232,7 @@ test("[idempotência] re-despacho e reassign da mesma OS NÃO duplicam a run", a
 test("[GET run-por-OS] cross-tenant → 200 vazio; sem workOrderId → 422; sem checklist_runs:read → 403", async () => {
   await withApi(async ({ baseUrl, seed }) => {
     const tpl = await publishTemplate(baseUrl, headers(seed, "tenant_admin"), "Molde");
-    const wo = await createWO(baseUrl, seed, { title: "OS A", checklistId: tpl.id });
+    const wo = await createWO(baseUrl, seed, { service_details: { is_vehicle: false }, title: "OS A", checklistId: tpl.id });
     await createDispatch(baseUrl, seed, wo.id, seed.techA.id);
 
     // org B consulta a OS de A → 200 lista vazia (isolamento; nunca vaza existência, não 404).
@@ -268,7 +268,7 @@ test("[nao super-conta] dois despachos concorrentes da mesma OS → 1 run e 1 un
     resetCloudUsageRuntimeForTests();
 
     const tpl = await publishTemplate(baseUrl, headers(seed, "tenant_admin"), "Coleta");
-    const wo = await createWO(baseUrl, seed, { title: "OS", checklistId: tpl.id });
+    const wo = await createWO(baseUrl, seed, { service_details: { is_vehicle: false }, title: "OS", checklistId: tpl.id });
 
     // dois despachos CONCORRENTES da MESMA OS → mesma client_run_key determinística dispatch:<wo>:<tpl>.
     const [d1, d2] = await Promise.all([
@@ -302,7 +302,7 @@ test("[desambiguacao] OS que troca de checklist entre despachos → GET lista 2 
   await withApi(async ({ baseUrl, seed }) => {
     const tplA = await publishTemplate(baseUrl, headers(seed, "tenant_admin"), "Checklist A");
     const tplB = await publishTemplate(baseUrl, headers(seed, "tenant_admin"), "Checklist B");
-    const wo = await createWO(baseUrl, seed, { title: "OS", checklistId: tplA.id });
+    const wo = await createWO(baseUrl, seed, { service_details: { is_vehicle: false }, title: "OS", checklistId: tplA.id });
 
     const d1 = await createDispatch(baseUrl, seed, wo.id, seed.techA.id);
     assert.equal(d1.status, 201);

@@ -70,7 +70,7 @@ test("HTTP: cadastro direto sem OS não grava; OS válida cria", async () => {
   try {
     const vehicle = await request("/vehicles", { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "ABC1D23", model: "Guincho" });
     assert.equal(vehicle.status, 201, JSON.stringify(vehicle.body));
-    const os = await request("/work-orders", { title: "Atendimento", customerName: "Cliente", serviceAddress: "Rua Exemplo" });
+    const os = await request("/work-orders", { service_details: { is_vehicle: false }, title: "Atendimento", customerName: "Cliente", serviceAddress: "Rua Exemplo" });
     assert.equal(os.status, 201, JSON.stringify(os.body));
     const payload = { ...body, vehicle_id: vehicle.body.data.id };
     const denied = await request("/damages", payload);

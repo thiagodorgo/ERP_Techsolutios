@@ -33,7 +33,7 @@ test("[sticky] o conjunto resolve na CRIAÇÃO e nenhuma edição posterior re-r
     matches: [{ role: "collection", templateId: "TPL-A", ruleId: "RULE-1" }],
   });
 
-  const workOrder = await service.create(actor, { title: "Guincho com regra" });
+  const workOrder = await service.create(actor, { service_details: { is_vehicle: false }, title: "Guincho com regra" });
 
   assert.equal(resolveCalls.length, 1, "a resolução roda uma única vez, na criação");
   const created = await service.listChecklistSet(actor, workOrder.id);
@@ -59,17 +59,17 @@ test("[tri-state] ausente resolve · null limpa · lista sobrescreve · conjunto
     matches: [{ role: "collection", templateId: "TPL-A", ruleId: "RULE-1" }],
   });
 
-  const resolvida = await service.create(actor, { title: "Resolvida" });
+  const resolvida = await service.create(actor, { service_details: { is_vehicle: false }, title: "Resolvida" });
   assert.equal((await service.listChecklistSet(actor, resolvida.id)).length, 1);
 
   // `null` é a LIMPEZA deliberada — não existia caminho REST para deixar uma ordem sem vistoria.
-  const vazia = await service.create(actor, { title: "Sem vistoria", checklists: null });
+  const vazia = await service.create(actor, { service_details: { is_vehicle: false }, title: "Sem vistoria", checklists: null });
   assert.deepEqual(await service.listChecklistSet(actor, vazia.id), []);
   assert.equal(vazia.checklistId, undefined, "conjunto vazio ⇒ espelho vazio");
 
   // Override manual explícito: o operador manda o conjunto, a regra não decide.
   const manual = await service.create(actor, {
-    title: "Override",
+    service_details: { is_vehicle: false }, title: "Override",
     checklists: [
       { checklistId: templateB, role: "collection" },
       { checklistId: templateA, role: "delivery" },
@@ -87,7 +87,7 @@ test("[tri-state] ausente resolve · null limpa · lista sobrescreve · conjunto
 
   // Corpo contraditório: um id só não expressa um conjunto. Recusa explícita em vez de um lado vencer calado.
   await assertRejectsWithReason(
-    () => service.create(actor, { title: "Contraditória", checklistId: templateA, checklists: [{ checklistId: templateB }] }),
+    () => service.create(actor, { service_details: { is_vehicle: false }, title: "Contraditória", checklistId: templateA, checklists: [{ checklistId: templateB }] }),
     "checklist_set_conflict",
     400,
   );
@@ -98,7 +98,7 @@ test("[identidade com fase] o MESMO modelo serve coleta E entrega; repetir a mes
 
   // É o par que alimenta a tela de comparação do app — um schema, duas execuções, um resumo de divergências.
   const workOrder = await service.create(actor, {
-    title: "Coleta e entrega do mesmo formulário",
+    service_details: { is_vehicle: false }, title: "Coleta e entrega do mesmo formulário",
     checklists: [
       { checklistId: templateA, role: "collection" },
       { checklistId: templateA, role: "delivery" },
@@ -112,7 +112,7 @@ test("[identidade com fase] o MESMO modelo serve coleta E entrega; repetir a mes
   await assertRejectsWithReason(
     () =>
       service.create(actor, {
-        title: "Duas vezes a mesma etapa",
+        service_details: { is_vehicle: false }, title: "Duas vezes a mesma etapa",
         checklists: [
           { checklistId: templateA, role: "collection" },
           { checklistId: templateA, role: "collection" },
@@ -130,7 +130,7 @@ test("[ALTA 7a] o campo antigo no UPDATE não apaga a segunda vistoria: 409 com 
   // antigo, integração legada, o app) carrega `checklistId`. Antes, isso substituía o conjunto por uma linha
   // manual e a segunda vistoria sumia — em silêncio, sem volta.
   const duas = await service.create(actor, {
-    title: "Coleta + entrega",
+    service_details: { is_vehicle: false }, title: "Coleta + entrega",
     checklists: [
       { checklistId: templateA, role: "collection" },
       { checklistId: templateB, role: "delivery" },
@@ -149,7 +149,7 @@ test("[ALTA 7a] o campo antigo no UPDATE não apaga a segunda vistoria: 409 com 
   );
 
   // Com ≤1 vistoria (o caso de 100% das ordens de hoje) o campo antigo continua funcionando como sempre.
-  const uma = await service.create(actor, { title: "Uma vistoria", checklistId: templateA });
+  const uma = await service.create(actor, { service_details: { is_vehicle: false }, title: "Uma vistoria", checklistId: templateA });
   const reescrita = await service.update(actor, uma.id, { checklistId: templateC });
   assert.equal(reescrita.checklistId, templateC, "o espelho acompanha a troca");
   assert.deepEqual(
@@ -166,7 +166,7 @@ test("[P1 da verificação] `checklists` no UPDATE genérico é 409 SEMPRE — o
   // por aqui, o guincheiro apagava a vistoria de ENTREGA (a que alimenta a comparação coleta×entrega, prova
   // jurídica do estado do veículo) e depois zerava o conjunto com `checklists: null`.
   const workOrder = await service.create(actor, {
-    title: "Coleta + entrega",
+    service_details: { is_vehicle: false }, title: "Coleta + entrega",
     checklists: [
       { checklistId: templateA, role: "collection" },
       { checklistId: templateB, role: "delivery" },
@@ -197,7 +197,7 @@ test("[P1 da verificação] `checklists` no UPDATE genérico é 409 SEMPRE — o
 
   // O 409 NÃO depende do tamanho do conjunto (a fábrica do campo legado fala em "2+"; esta porta fecha sempre):
   // com UMA vistoria a resposta é a mesma.
-  const uma = await service.create(actor, { title: "Uma", checklists: [{ checklistId: templateA, role: "collection" }] });
+  const uma = await service.create(actor, { service_details: { is_vehicle: false }, title: "Uma", checklists: [{ checklistId: templateA, role: "collection" }] });
   await assertRejectsWithReason(
     () => service.update(actor, uma.id, { checklists: [] }),
     "checklist_set_requires_endpoint",
@@ -216,7 +216,7 @@ test("[P1 da verificação] `checklists` no UPDATE genérico é 409 SEMPRE — o
 test("[P3 da verificação] update RECUSADO por validação não escreve nada: conjunto, espelho e timeline intactos", async () => {
   const { service, actor, templateA, templateC } = setup({ matches: [] });
 
-  const workOrder = await service.create(actor, { title: "Atômica", checklistId: templateA });
+  const workOrder = await service.create(actor, { service_details: { is_vehicle: false }, title: "Atômica", checklistId: templateA });
   assert.equal(workOrder.checklistId, templateA);
 
   // O CENÁRIO EXATO do relatório: o corpo carrega a troca de vistoria (campo legado) E um campo inválido.
@@ -301,7 +301,7 @@ test("[ALTA 7b] o duplicate copia o CONJUNTO VIVO da origem; copy_checklist=fals
   const { service, actor, templateA, templateB } = setup({ matches: [] });
 
   const source = await service.create(actor, {
-    title: "Origem com duas vistorias",
+    service_details: { is_vehicle: false }, title: "Origem com duas vistorias",
     checklists: [
       { checklistId: templateA, role: "collection" },
       { checklistId: templateB, role: "delivery" },
@@ -333,7 +333,7 @@ test("[espelho] a coluna legada segue a primária: retirar a primária re-aponta
   const { service, actor, templateA, templateB } = setup({ matches: [] });
 
   const workOrder = await service.create(actor, {
-    title: "Espelho",
+    service_details: { is_vehicle: false }, title: "Espelho",
     checklists: [
       { checklistId: templateA, role: "collection" },
       { checklistId: templateB, role: "delivery" },
@@ -431,7 +431,7 @@ test("[ajuste do operador] o modelo precisa estar PUBLICADO; a inclusão de mode
   });
 
   const workOrder = await service.create(actor, {
-    title: "Publicação",
+    service_details: { is_vehicle: false }, title: "Publicação",
     checklists: [{ checklistId: templateA, role: "collection" }],
   });
 
@@ -441,7 +441,7 @@ test("[ajuste do operador] o modelo precisa estar PUBLICADO; a inclusão de mode
     400,
   );
   await assertRejectsWithReason(
-    () => service.create(actor, { title: "Override inválido", checklists: [{ checklistId: naoPublicado }] }),
+    () => service.create(actor, { service_details: { is_vehicle: false }, title: "Override inválido", checklists: [{ checklistId: naoPublicado }] }),
     "checklist_not_published",
     400,
   );
@@ -458,7 +458,7 @@ test("[ALTA 8 · §2.8] retirar vistoria exigida por CONTRATO exige confirmaçã
     },
   });
 
-  const workOrder = await service.create(actor, { title: "Exigência do contrato" });
+  const workOrder = await service.create(actor, { service_details: { is_vehicle: false }, title: "Exigência do contrato" });
 
   await assertRejectsWithReason(
     () =>
@@ -505,7 +505,7 @@ test("[timeline] incluir grava o evento com o rótulo do modelo; a porta genéri
   });
 
   const workOrder = await service.create(actor, {
-    title: "Eventos",
+    service_details: { is_vehicle: false }, title: "Eventos",
     checklists: [{ checklistId: templateA, role: "collection" }],
   });
 
@@ -542,7 +542,7 @@ test("[linha preservada] acrescentar pelo ajuste não toca a linha que fica: pro
     matches: [{ role: "collection", templateId: "TPL-A", ruleId }],
   });
 
-  const workOrder = await service.create(actor, { title: "Substituição" });
+  const workOrder = await service.create(actor, { service_details: { is_vehicle: false }, title: "Substituição" });
   await service.freezeChecklistSnapshot(actor, workOrder.id, { template: { name: "Congelado" } });
 
   // P1: declarar o conjunto pelo update genérico é porta FECHADA — mesmo um conjunto "inofensivo" que apenas
@@ -576,7 +576,7 @@ test("[rota] o ajuste exige a permissão de ENVIAR ao técnico e o detalhe passa
   await withApi(async ({ baseUrl, seed }) => {
     const coleta = await publishTemplate(baseUrl, headers(seed, "tenant_admin"), "Vistoria de Coleta");
     const entrega = await publishTemplate(baseUrl, headers(seed, "tenant_admin"), "Vistoria de Entrega");
-    const workOrder = await createWO(baseUrl, seed, { title: "OS do envio", checklistId: coleta.id });
+    const workOrder = await createWO(baseUrl, seed, { service_details: { is_vehicle: false }, title: "OS do envio", checklistId: coleta.id });
 
     // Quem não despacha não redefine o que vai a campo — o backend é a autoridade, a UI só molda.
     // O papel escolhido é DELIBERADO: o técnico de campo TEM `work_orders:read` e `work_orders:update` e não

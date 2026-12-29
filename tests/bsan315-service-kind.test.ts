@@ -119,7 +119,7 @@ async function withApi(callback: (ctx: Ctx) => Promise<void>): Promise<void> {
       const criada = await req("/api/v1/work-orders", {
         method: "POST",
         headers: hGestor,
-        body: { title: `OS BSAN315 ${randomUUID().slice(0, 6)}`, customerName: "Proprietário de teste", serviceDetails: { plate: "ABC1D23", vehicle: "Gol", color: "Prata" }, ...corpo },
+        body: { service_details: { is_vehicle: false }, title: `OS BSAN315 ${randomUUID().slice(0, 6)}`, customerName: "Proprietário de teste", serviceDetails: { plate: "ABC1D23", vehicle: "Gol", color: "Prata" }, ...corpo },
       });
       assert.equal(criada.status, 201, JSON.stringify(criada.body));
       return criada.body.data.id as string;
@@ -227,7 +227,7 @@ test("T-K1d — a chave serviceKind não aparece no create nem na mudança de si
     const criada = await ctx.req("/api/v1/work-orders", {
       method: "POST",
       headers: ctx.hGestor,
-      body: { title: "OS BSAN315 create", serviceCatalogId: await ctx.catalogo("socorro") },
+      body: { service_details: { is_vehicle: false }, title: "OS BSAN315 create", serviceCatalogId: await ctx.catalogo("socorro") },
     });
     assert.equal(criada.status, 201, JSON.stringify(criada.body));
     assert.equal("serviceKind" in criada.body.data, false, "o create expôs serviceKind");

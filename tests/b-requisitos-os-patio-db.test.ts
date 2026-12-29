@@ -107,7 +107,7 @@ if (!databaseUrl) {
     const r = await requestJson(m.h.baseUrl, `/api/v1${caminho}`, { method, headers: quem.headers, ...(body === undefined ? {} : { body }) } as never);
     return { status: r.status, body: r.body };
   };
-  const criar = (m: Mundo, quem: Pessoa, body: Record<string, unknown> = {}) => chamar(m, quem, "POST", "/work-orders", { title: "Remoção sintética", ...body });
+  const criar = (m: Mundo, quem: Pessoa, body: Record<string, unknown> = {}) => chamar(m, quem, "POST", "/work-orders", { service_details: { is_vehicle: false }, title: "Remoção sintética", ...body });
   const recusa = (r: Resposta) => [r.status, r.body.error?.reason];
   const contar = (m: Mundo) => m.h.admin.workOrder.count({ where: { tenant_id: m.org } });
   const patioGravado = async (m: Mundo, id: string) => (await m.h.admin.workOrder.findUniqueOrThrow({ where: { id }, select: { yard_id: true } })).yard_id;

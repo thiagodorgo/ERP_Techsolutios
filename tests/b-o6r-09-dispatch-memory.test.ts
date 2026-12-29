@@ -49,7 +49,7 @@ test("[P3 · domínio] repetição não publica field_dispatch.created e respond
 
 test("[A3] accepted→accepted: 200, 0 evento novo, accepted_at igual; cancelled→cancelled idem", async () => {
   await withMemoryServices(async (m) => {
-    const os = await m.workOrders.create(m.manager, { title: "OS no-op" });
+    const os = await m.workOrders.create(m.manager, { service_details: { is_vehicle: false }, title: "OS no-op" });
     const dispatch = await m.dispatches.create(m.manager, { workOrderId: os.id, operatorUserId: m.techA });
     const accepted = await m.dispatches.changeStatus(m.manager, dispatch.id, { status: "accepted" });
     const eventsBefore = (await m.dispatches.timeline(m.manager, dispatch.id)).length;
@@ -69,7 +69,7 @@ test("[A3] accepted→accepted: 200, 0 evento novo, accepted_at igual; cancelled
 
 test("[R2-03] accepted→accepted com observação → 422, 0 evento; sem observação → 200 no-op", async () => {
   await withMemoryServices(async (m) => {
-    const os = await m.workOrders.create(m.manager, { title: "OS mesmo status com texto" });
+    const os = await m.workOrders.create(m.manager, { service_details: { is_vehicle: false }, title: "OS mesmo status com texto" });
     const dispatch = await m.dispatches.create(m.manager, { workOrderId: os.id, operatorUserId: m.techA });
     await m.dispatches.changeStatus(m.manager, dispatch.id, { status: "accepted" });
     const eventsBefore = (await m.dispatches.timeline(m.manager, dispatch.id)).length;
@@ -135,7 +135,7 @@ test("[T17 · Prisma] createEvent recusa field_dispatch_created/status_changed/c
 
 test("[R2-11 · T7m] 2 POST simultâneos com a mesma chave na memória → 1 despacho, 1 atribuição da OS", async () => {
   await withMemoryServices(async (m) => {
-    const os = await m.workOrders.create(m.manager, { title: "OS corrida na memória" });
+    const os = await m.workOrders.create(m.manager, { service_details: { is_vehicle: false }, title: "OS corrida na memória" });
     const body = { workOrderId: os.id, operatorUserId: m.techA, idempotencyKey: `b-o6r-09-${randomUUID()}` };
     const [first, second] = await Promise.all([m.dispatches.create(m.manager, body), m.dispatches.create(m.manager, body)]);
 
@@ -226,7 +226,7 @@ async function withDispatchApi(
     const createdWorkOrder = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: managerHeaders(seed),
-      body: { title: "OS para despacho idempotente" },
+      body: { service_details: { is_vehicle: false }, title: "OS para despacho idempotente" },
     });
     assert.equal(createdWorkOrder.status, 201);
     await callback({ baseUrl, seed: { ...seed, workOrderId: createdWorkOrder.body.data.id }, broker: fieldOpsRealtimeBroker });

@@ -451,7 +451,7 @@ test("mobile work order action sync accepts, deduplicates, rejects and reports c
       method: "POST",
       headers,
       body: {
-        title: "Mobile roadside assistance",
+        service_details: { is_vehicle: false }, title: "Mobile roadside assistance",
         priority: "high",
       },
     });
@@ -2139,7 +2139,7 @@ async function createWorkOrderForEvidence(baseUrl: string, headers: Record<strin
   const created = await requestJson(baseUrl, "/api/v1/work-orders", {
     method: "POST",
     headers,
-    body: { title: "OS da evidência mobile" },
+    body: { service_details: { is_vehicle: false }, title: "OS da evidência mobile" },
   });
   assert.equal(created.status, 201, JSON.stringify(created.body));
   return created.body.data.id as string;
@@ -2768,12 +2768,12 @@ async function withMobileTowIntakeApi(
   };
 
   const createOpenWorkOrder = async (): Promise<string> => {
-    const os = await service.create(gestao as never, { title: "Reboque pré-entrada mobile" });
+    const os = await service.create(gestao as never, { service_details: { is_vehicle: false }, title: "Reboque pré-entrada mobile" });
     return os.id;
   };
 
   const createWorkOrderInProgress = async (): Promise<string> => {
-    const os = await service.create(gestao as never, { title: "Reboque pré-entrada mobile" });
+    const os = await service.create(gestao as never, { service_details: { is_vehicle: false }, title: "Reboque pré-entrada mobile" });
     let from = os.status;
     for (const status of ["assigned", "accepted", "on_route", "on_site", "in_progress"] as const) {
       const atual = await repo.findById(seed.tenantA.id, os.id);

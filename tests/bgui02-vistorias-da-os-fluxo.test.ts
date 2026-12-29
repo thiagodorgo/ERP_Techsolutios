@@ -259,7 +259,7 @@ async function publishTemplate(baseUrl: string, seed: SeedData, name: string): P
 }
 
 async function createWO(baseUrl: string, seed: SeedData): Promise<{ id: string }> {
-  const res = await req(baseUrl, "/api/v1/work-orders", { method: "POST", headers: headers(seed, "manager"), body: { title: "OS de guincho (tela de vistorias)" } });
+  const res = await req(baseUrl, "/api/v1/work-orders", { method: "POST", headers: headers(seed, "manager"), body: { service_details: { is_vehicle: false }, title: "OS de guincho (tela de vistorias)" } });
   assert.equal(res.status, 201, JSON.stringify(res.body));
   return { id: res.body.data.id as string };
 }

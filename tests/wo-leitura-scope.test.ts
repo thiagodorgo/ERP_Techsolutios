@@ -168,7 +168,7 @@ async function withApi(callback: (ctx: Ctx) => Promise<void>): Promise<void> {
   try {
     const s = await semear(http, h, { gestor: u.gestor, A: u.A, B: u.B, C: u.B });
     // A OS de B (a contagem do painel de B é 1 onde a organização tem 2).
-    const osB = (await http("POST", "/api/v1/work-orders", h(u.gestor, "tenant_admin"), { title: "OS de B" })).j.data.id as string;
+    const osB = (await http("POST", "/api/v1/work-orders", h(u.gestor, "tenant_admin"), { service_details: { is_vehicle: false }, title: "OS de B" })).j.data.id as string;
     // Em memória o id do core não é UUID, e o `assign` exige UUID: a OS de B chega a ele pelo despacho (que atribui pelo user id).
     const atrib = await http("POST", "/api/v1/operations/dispatches", h(u.gestor, "tenant_admin"), { workOrderId: osB, operatorUserId: u.B });
     assert.equal(atrib.s, 201, `semente: despacho da OS de B ${atrib.text}`);

@@ -37,7 +37,7 @@ function actor(tenantId: string = randomUUID()) {
 }
 
 // Reboque só nasce com proprietário, placa, modelo e cor.
-const VEICULO = { customerName: "Proprietário de teste", service_details: { plate: "ABC1D23", vehicle: "Gol", color: "Prata" } };
+const VEICULO = { customerName: "Proprietário de teste", service_details: { is_vehicle: true, plate: "ABC1D23", vehicle: "Gol", color: "Prata" } };
 
 function expect422DestinationRequired(error: unknown): true {
   const err = error as { statusCode?: number; reason?: string };
@@ -51,7 +51,7 @@ test("Ω3F-2a: CREATE de tipo que exige destino (reboque) sem destino → 422 de
   const manager = actor();
 
   await assert.rejects(
-    () => service.create(manager, { title: "Reboque sem destino", serviceCatalogId: reboqueId }),
+    () => service.create(manager, { service_details: { is_vehicle: false }, title: "Reboque sem destino", serviceCatalogId: reboqueId }),
     expect422DestinationRequired,
   );
 });
@@ -62,7 +62,7 @@ test("Ω3F-2a: CREATE persiste origem (service_*) e destino (destination_*) junt
 
   const reboque = await service.create(manager, {
     ...VEICULO,
-    title: "Reboque com destino",
+    service_details: { is_vehicle: false }, title: "Reboque com destino",
     serviceCatalogId: reboqueId,
     serviceAddress: "Rua Origem, 100",
     serviceCity: "Curitiba",
@@ -100,7 +100,7 @@ test("Ω3F-2a: tipo com requires_destination=false (socorro/residencial) NÃO di
   const { service, socorroId, residencialId } = await makeService();
   const manager = actor();
 
-  const socorro = await service.create(manager, { title: "Socorro", serviceCatalogId: socorroId });
+  const socorro = await service.create(manager, { service_details: { is_vehicle: false }, title: "Socorro", serviceCatalogId: socorroId });
   const residencial = await service.create(manager, {
     title: "Chaveiro residencial",
     serviceCatalogId: residencialId,
@@ -137,7 +137,7 @@ test("Ω3F-2a: UPDATE lê o tipo PERSISTIDO — apagar destino de OS que exige �
 
   const reboque = await service.create(manager, {
     ...VEICULO,
-    title: "Reboque",
+    service_details: { is_vehicle: false }, title: "Reboque",
     serviceCatalogId: reboqueId,
     destinationAddress: "Rua Destino, 1",
   });
@@ -190,7 +190,7 @@ test("Ω3F-2a (furo #2): apagar só o endereço de OS reboque com destino por PI
   // destino só por coordenada (pin) — hasDestination aceita coordenada válida.
   const os = await service.create(manager, {
     ...VEICULO,
-    title: "Reboque com pin",
+    service_details: { is_vehicle: false }, title: "Reboque com pin",
     serviceCatalogId: reboqueId,
     destinationLatitude: -25.5,
     destinationLongitude: -49.2,
@@ -233,7 +233,7 @@ test("Ω3F-2a (obs 1): destino 'lixo' (só cidade, sem endereço nem coordenada)
   const manager = actor();
 
   await assert.rejects(
-    () => service.create(manager, { title: "Reboque", serviceCatalogId: reboqueId, destinationCity: "Curitiba" }),
+    () => service.create(manager, { service_details: { is_vehicle: false }, title: "Reboque", serviceCatalogId: reboqueId, destinationCity: "Curitiba" }),
     expect422DestinationRequired,
   );
 });
@@ -258,13 +258,13 @@ test("Ω3F-2a: wiring padrão (createDefaultReferenceResolvers) lê requires_des
 
     // O resolver padrão lê o catálogo (mesmo singleton de memória) e aplica o 422.
     await assert.rejects(
-      () => workOrders.create(manager, { title: "OS reboque", serviceCatalogId: reboque.id }),
+      () => workOrders.create(manager, { service_details: { is_vehicle: false }, title: "OS reboque", serviceCatalogId: reboque.id }),
       expect422DestinationRequired,
     );
 
     const ok = await workOrders.create(manager, {
       ...VEICULO,
-      title: "OS reboque ok",
+      service_details: { is_vehicle: false }, title: "OS reboque ok",
       serviceCatalogId: reboque.id,
       destinationAddress: "Rua Destino real, 1",
     });
