@@ -18,6 +18,7 @@ const connectionString = process.env.DATABASE_URL;
 assert.ok(connectionString, "DATABASE_URL é obrigatória em backend-postgres");
 const admin = createPrismaClient(connectionString);
 const SYSTEM = "patio_legacy";
+const ORG_WIDE = { organizationWide: true, branchIds: new Set<string>(), yardIds: new Set<string>() };
 let role: EphemeralRole;
 
 before(async () => {
@@ -114,8 +115,8 @@ test("T-14: cada consulta do repositório só devolve a organização pedida, me
   // Conexão administradora de propósito: sem a política do banco, só o predicado da consulta separa as organizações.
   for (const client of [role.client, admin]) {
     const reader = new RlsPrismaLegacyPayoutHistoryRepository(client);
-    const [own] = await reader.listCandidates(a.tenantId, {});
-    assert.equal((await reader.listCandidates(a.tenantId, {})).length, 1);
+    const [own] = (await reader.listCandidates(a.tenantId, ORG_WIDE, {}, { limit: 1000 })).candidates;
+    assert.equal((await reader.listCandidates(a.tenantId, ORG_WIDE, {}, { limit: 1000 })).candidates.length, 1);
     assert.equal(await reader.findCandidate(a.tenantId, inB), null);
     const parts = await reader.listPartsForGroups(a.tenantId, [own!.groupKey]);
     assert.equal(parts.length, 2);
@@ -150,7 +151,7 @@ test("T-NOTA1/NOTA3: uma linha do par sem pátio não herda o pátio da outra, e
   await org.line("941", "Pátio", "62.38", { transaction: "tx-nota1", yardId });
   await org.line("942", "Gestor", "21.11", { transaction: "tx-nota1" });
   const reader = new RlsPrismaLegacyPayoutHistoryRepository(role.client);
-  const candidates = await reader.listCandidates(org.tenantId, {});
+  const candidates = (await reader.listCandidates(org.tenantId, ORG_WIDE, {}, { limit: 1000 })).candidates;
   assert.equal(candidates.length, 1);
   assert.equal(candidates[0]!.yardId, null, "sem pátio em uma linha, o grupo não herda o pátio da outra");
   assert.equal(candidates[0]!.branchId, org.branchId, "a filial vem de cc_empresa, na linha de conta_corrente");

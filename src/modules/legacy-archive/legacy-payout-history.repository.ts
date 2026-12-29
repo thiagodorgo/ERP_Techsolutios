@@ -1,7 +1,15 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
-import type { LegacyPayoutCandidate, LegacyPayoutFilter, LegacyPayoutHistoryReader, LegacyPayoutPartRow } from "./legacy-payout-history.types.js";
+import type {
+  LegacyPayoutCandidate,
+  LegacyPayoutCursor,
+  LegacyPayoutFilter,
+  LegacyPayoutHistoryReader,
+  LegacyPayoutPage,
+  LegacyPayoutPartRow,
+  LegacyPayoutScopeRestriction,
+} from "./legacy-payout-history.types.js";
 
 // B-LEG-M05-04a — cada linha antiga do repasse está em dois registros do arquivo: as colunas gerais e as de dinheiro. O
 // que as une é a chave primária da mesma linha de origem (`cc_id`), gravada no mapa da carga. O pátio vem do vínculo
@@ -69,19 +77,63 @@ function mapCandidate(row: CandidateRow): LegacyPayoutCandidate {
   return { groupKey: row.group_key, id: row.id, branchId: row.branch_id, yardId: row.yard_id, processId: row.process_id, date: row.date };
 }
 
+/** O recorte de pátio/filial vira predicado: sem organização inteira, só entram os IDs do próprio alcance. */
+function scopeWhere(scope: LegacyPayoutScopeRestriction): Prisma.Sql {
+  if (scope.organizationWide) return Prisma.empty;
+  const yardIds = [...scope.yardIds];
+  const branchIds = [...scope.branchIds];
+  if (yardIds.length === 0 && branchIds.length === 0) return Prisma.sql`AND FALSE`;
+  if (yardIds.length === 0) return Prisma.sql`AND "branch_id" = ANY(${branchIds}::uuid[])`;
+  if (branchIds.length === 0) return Prisma.sql`AND "yard_id" = ANY(${yardIds}::uuid[])`;
+  return Prisma.sql`AND ("yard_id" = ANY(${yardIds}::uuid[]) OR "branch_id" = ANY(${branchIds}::uuid[]))`;
+}
+
+/** Predicado do filtro comum (processo/intervalo/situação), aplicado sobre as colunas já agrupadas. */
+function filterWhere(filter: LegacyPayoutFilter): Prisma.Sql {
+  return Prisma.sql`
+    ${filter.processId ? Prisma.sql`AND "process_id" = ${filter.processId}` : Prisma.empty}
+    ${filter.from ? Prisma.sql`AND "date" >= ${filter.from}` : Prisma.empty}
+    ${filter.to ? Prisma.sql`AND "date" <= ${filter.to}` : Prisma.empty}
+    ${filter.status ? Prisma.sql`AND lower(${filter.status}::text) = ANY("statuses")` : Prisma.empty}`;
+}
+
+/**
+ * Mesma ordem do `ORDER BY` (data mais nova primeiro, sem data no fim, id desempata) como predicado keyset:
+ * só o que vem DEPOIS do cursor entra na página. `comesAfter` de `legacy-payout-history.service.ts` é o espelho.
+ */
+function afterCursor(cursor: LegacyPayoutCursor | undefined): Prisma.Sql {
+  if (!cursor) return Prisma.empty;
+  return Prisma.sql`AND (
+    ${cursor.date}::text IS NOT NULL AND (
+      "date" IS NULL OR
+      "date" COLLATE "C" < ${cursor.date}::text COLLATE "C" OR
+      ("date" = ${cursor.date}::text AND "id" COLLATE "C" > ${cursor.id}::text COLLATE "C")
+    )
+  )`;
+}
+
 export class RlsPrismaLegacyPayoutHistoryRepository implements LegacyPayoutHistoryReader {
   constructor(private readonly client: PrismaClient) {}
 
-  async listCandidates(tenantId: string, filter: LegacyPayoutFilter): Promise<readonly LegacyPayoutCandidate[]> {
+  async listCandidates(tenantId: string, scope: LegacyPayoutScopeRestriction, filter: LegacyPayoutFilter, page: LegacyPayoutPage): Promise<{ candidates: readonly LegacyPayoutCandidate[]; hasMore: boolean }> {
     const rows = await withTenantRls(this.client, tenantId, (tx) => tx.$queryRaw<CandidateRow[]>(Prisma.sql`
       SELECT "group_key", "id", "branch_id", "yard_id", "process_id", "date" FROM (${payoutGroups(tenantId)}) payout
       WHERE true
-        ${filter.processId ? Prisma.sql`AND "process_id" = ${filter.processId}` : Prisma.empty}
-        ${filter.from ? Prisma.sql`AND "date" >= ${filter.from}` : Prisma.empty}
-        ${filter.to ? Prisma.sql`AND "date" <= ${filter.to}` : Prisma.empty}
-        ${filter.status ? Prisma.sql`AND lower(${filter.status}::text) = ANY("statuses")` : Prisma.empty}
-      ORDER BY "date" COLLATE "C" DESC NULLS LAST, "id" COLLATE "C"`));
-    return rows.map(mapCandidate);
+        ${scopeWhere(scope)}
+        ${afterCursor(page.cursor)}
+        ${filterWhere(filter)}
+      ORDER BY "date" COLLATE "C" DESC NULLS LAST, "id" COLLATE "C"
+      LIMIT ${page.limit + 1}`));
+    return { candidates: rows.slice(0, page.limit).map(mapCandidate), hasMore: rows.length > page.limit };
+  }
+
+  async countCandidates(tenantId: string, scope: LegacyPayoutScopeRestriction, filter: LegacyPayoutFilter): Promise<number> {
+    const rows = await withTenantRls(this.client, tenantId, (tx) => tx.$queryRaw<{ count: bigint }[]>(Prisma.sql`
+      SELECT count(*)::bigint AS "count" FROM (${payoutGroups(tenantId)}) payout
+      WHERE true
+        ${scopeWhere(scope)}
+        ${filterWhere(filter)}`));
+    return Number(rows[0]?.count ?? 0n);
   }
 
   async findCandidate(tenantId: string, recordId: string): Promise<LegacyPayoutCandidate | null> {

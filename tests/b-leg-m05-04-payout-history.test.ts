@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 import type { Permission, Role } from "../src/modules/core-saas/permissions/catalog.js";
-import type { LegacyPayoutCandidate, LegacyPayoutFilter, LegacyPayoutHistoryReader, LegacyPayoutPartRow } from "../src/modules/legacy-archive/legacy-payout-history.types.js";
+import type { LegacyPayoutCandidate, LegacyPayoutFilter, LegacyPayoutHistoryReader, LegacyPayoutPartRow, LegacyPayoutScopeRestriction } from "../src/modules/legacy-archive/legacy-payout-history.types.js";
 
 process.env.LOG_LEVEL = "silent";
 process.env.CORE_SAAS_PERSISTENCE = "memory";
@@ -30,6 +30,13 @@ function seed(n: number, overrides: Partial<LegacyPayoutCandidate> = {}, parts: 
   return { candidate: { groupKey: `legacy:t:${n}`, id: uuid(n), date: "2025-03-04", processId: null, branchId: null, yardId: null, ...overrides }, parts };
 }
 
+/** Espelha o keyset do repositório: data mais nova primeiro, sem data no fim, id desempata. */
+function comesAfter(candidate: LegacyPayoutCandidate, cursor: { date: string | null; id: string }): boolean {
+  if (candidate.date === cursor.date) return candidate.id > cursor.id;
+  if (cursor.date === null) return false;
+  return candidate.date === null || candidate.date < cursor.date;
+}
+
 async function setup(seeds: readonly Seed[], scopes: Scope[] = [{ scopeType: "ORGANIZATION" }]) {
   const [{ default: express }, { createLegacyArchiveRouter, LegacyPayoutHistoryService }, access, { attachAuthenticatedActor }, { signAccessToken }] = await Promise.all([
     import("express"), import("../src/modules/legacy-archive/index.js"), import("../src/modules/core-saas/services/user-access-scope.service.js"),
@@ -39,11 +46,19 @@ async function setup(seeds: readonly Seed[], scopes: Scope[] = [{ scopeType: "OR
   const store = access.getMemoryUserAccessScopeStoreForTests();
   if (scopes.length > 0) await store.replace({ tenantId, userId, actorUserId: userId, scopes: scopes as never });
   const reads: { tenantId: string; filter?: LegacyPayoutFilter; groupKeys?: readonly string[] }[] = [];
+  const scopeAllows = (scope: LegacyPayoutScopeRestriction, candidate: LegacyPayoutCandidate) =>
+    scope.organizationWide || !!candidate.yardId && scope.yardIds.has(candidate.yardId) || !!candidate.branchId && scope.branchIds.has(candidate.branchId);
+  const allowed = (scope: LegacyPayoutScopeRestriction, filter: LegacyPayoutFilter) =>
+    seeds.map(({ candidate }) => candidate).filter(({ processId }) => !filter.processId || processId === filter.processId).filter((candidate) => scopeAllows(scope, candidate));
   const reader: LegacyPayoutHistoryReader = {
-    listCandidates: async (tenant, filter) => {
+    listCandidates: async (tenant, scope, filter, page) => {
       reads.push({ tenantId: tenant, filter });
-      return seeds.map(({ candidate }) => candidate).filter(({ processId }) => !filter.processId || processId === filter.processId);
+      const list = allowed(scope, filter);
+      const start = page.cursor ? list.findIndex((candidate) => comesAfter(candidate, page.cursor!)) : 0;
+      const candidates = start < 0 ? [] : list.slice(start, start + page.limit);
+      return { candidates, hasMore: start >= 0 && list.length > start + page.limit };
     },
+    countCandidates: async (tenant, scope, filter) => { reads.push({ tenantId: tenant, filter }); return allowed(scope, filter).length; },
     findCandidate: async (tenant, id) => { reads.push({ tenantId: tenant }); return seeds.find(({ candidate }) => candidate.id === id)?.candidate ?? null; },
     listPartsForGroups: async (tenant, groupKeys) => {
       reads.push({ tenantId: tenant, groupKeys });
@@ -243,11 +258,14 @@ test("T-14: as três consultas recortam a organização e as linhas de teste em 
   const client = { ...tx, $transaction: async (run: (value: typeof tx) => Promise<unknown>) => run(tx) };
   const repository = new RlsPrismaLegacyPayoutHistoryRepository(client as never);
   const tenantId = randomUUID();
-  await repository.listCandidates(tenantId, { processId: uuid(1), from: "2025-01-01", to: "2025-12-31", status: "Quitado" });
+  const orgWide = { organizationWide: true, branchIds: new Set<string>(), yardIds: new Set<string>() };
+  const filter = { processId: uuid(1), from: "2025-01-01", to: "2025-12-31", status: "Quitado" };
+  await repository.listCandidates(tenantId, orgWide, filter, { limit: 50 });
+  await repository.countCandidates(tenantId, orgWide, filter);
   await repository.findCandidate(tenantId, uuid(1));
   await repository.listPartsForGroups(tenantId, ["legacy:t:1"]);
   const archive = statements.filter(({ sql }) => sql.includes('"historical_records"'));
-  assert.equal(archive.length, 3);
+  assert.equal(archive.length, 4);
   for (const { sql, values } of archive) {
     const reads = sql.match(/"historical_records" "(core|money)"/g)!;
     for (const alias of ["core", "money"]) {
@@ -260,5 +278,31 @@ test("T-14: as três consultas recortam a organização e as linhas de teste em 
     assert.equal(values.filter((value) => value === tenantId).length, tenantFilters);
     assert.doesNotMatch(sql, /\b(INSERT|UPDATE|DELETE)\b/);
   }
-  assert.deepEqual([await repository.listPartsForGroups(tenantId, []), statements.length], [[], 3], "sem grupo não há consulta");
+  assert.deepEqual([await repository.listPartsForGroups(tenantId, []), statements.length], [[], 4], "sem grupo não há consulta");
+});
+
+test("T-NOTA2: a listagem não baixa a organização inteira — LIMIT no SQL, contagem separada e recorte de pátio no predicado", async () => {
+  const { RlsPrismaLegacyPayoutHistoryRepository } = await import("../src/modules/legacy-archive/legacy-payout-history.repository.js");
+  const spy = () => {
+    const statements: { sql: string }[] = [];
+    const tx = { $executeRaw: async () => 1, $executeRawUnsafe: async () => 1, $queryRaw: async (query: { sql: string }) => { statements.push(query); return []; } };
+    const client = { ...tx, $transaction: async (run: (value: typeof tx) => Promise<unknown>) => run(tx) };
+    return { statements, client };
+  };
+  const tenantId = randomUUID();
+  const yard = randomUUID();
+  const scoped = { organizationWide: false, branchIds: new Set<string>(), yardIds: new Set<string>([yard]) };
+  const first = spy();
+  const repository = new RlsPrismaLegacyPayoutHistoryRepository(first.client as never);
+  await repository.listCandidates(tenantId, scoped, {}, { limit: 200 });
+  await repository.countCandidates(tenantId, scoped, {});
+  const [listSql, countSql] = first.statements.map(({ sql }) => sql);
+  assert.ok(/LIMIT \?/.test(listSql!), "a página traz LIMIT para não transferir o acervo inteiro");
+  assert.match(listSql!, /"yard_id" = ANY\(\?::uuid\[\]\)/, "o recorte de pátio vai no predicado da lista");
+  assert.ok(/count\(\*\)/.test(countSql!), "o total é uma contagem no banco, não uma materialização");
+  assert.doesNotMatch(countSql!, /LIMIT/, "a contagem não pagina");
+  // Organização inteira não restringe por pátio/filial.
+  const second = spy();
+  await new RlsPrismaLegacyPayoutHistoryRepository(second.client as never).listCandidates(tenantId, { organizationWide: true, branchIds: new Set(), yardIds: new Set() }, {}, { limit: 10 });
+  assert.doesNotMatch(second.statements[0]!.sql, /"yard_id" = ANY|AND FALSE|"branch_id" = ANY/, "alcance de organização inteira não filtra por pátio/filial");
 });
