@@ -74,6 +74,7 @@ class RepairPhotoSyncService {
       var stop = false;
       try {
         final bytes = await _repository.blobStore.load(blobRef);
+        if (!_repository.live) return;
         if (bytes == null) {
           next = RepairPhotoStatus.fileMissing;
         } else {

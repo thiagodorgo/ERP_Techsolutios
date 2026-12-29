@@ -2,9 +2,14 @@
 // o que apaga o arquivo, de quem é a fila, o reenvio idempotente e a recusa de
 // PDF antes do envio. Contrato real passa pelo dio de verdade.
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:drift/native.dart';
+import 'package:erp_techsolutions_mobile/core/local_db/app_database.dart';
+import 'package:erp_techsolutions_mobile/core/local_db/database_provider.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:erp_techsolutions_mobile/core/evidence/evidence_blob_store.dart';
 import 'package:erp_techsolutions_mobile/core/evidence/evidence_picker.dart';
 import 'package:erp_techsolutions_mobile/features/repair_photos/data/repair_photo_sync.dart';
@@ -115,8 +120,12 @@ EvidencePickerResult _pdf() => EvidencePickerResult(
 );
 
 class _Aparelho {
-  final store = InMemoryRepairPhotoStore();
-  final blobs = InMemoryEvidenceBlobStore();
+  _Aparelho({RepairPhotoStore? store, EvidenceBlobStore? blobs})
+    : store = store ?? InMemoryRepairPhotoStore(),
+      blobs = blobs ?? InMemoryEvidenceBlobStore();
+
+  final RepairPhotoStore store;
+  final EvidenceBlobStore blobs;
   final servidor = _Servidor();
   bool sessaoViva = true;
 
@@ -147,6 +156,83 @@ class _Aparelho {
 }
 
 void main() {
+  test(
+    'SQLite reabre arquivo, recupera captura e repete a chave até stored',
+    () async {
+      final dir = Directory.systemTemp.createTempSync(
+        'd22reparo-2812-restart-',
+      );
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/erp.sqlite');
+      // Montar o schema de teste não precisa sincronizar cada DDL com o SSD.
+      // O banco e os blobs continuam em arquivos reabertos com outro executor.
+      final db = AppDatabase(
+        NativeDatabase(
+          file,
+          setup: (db) => db.execute('PRAGMA synchronous = OFF'),
+        ),
+      );
+      final providers = ProviderContainer(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+      );
+      final old = _Aparelho(
+        store: providers.read(repairPhotoStoreProvider),
+        blobs: FileEvidenceBlobStore(rootPath: dir.path),
+      );
+      late final RepairPhotoDraft captured;
+      try {
+        captured = await old.captura(_imagem(7));
+        // App interrompido depois da gravação atômica do arquivo.
+        await old.store.update(
+          captured.copyWith(status: RepairPhotoStatus.saving),
+        );
+      } finally {
+        providers.dispose();
+        await db.close();
+      }
+
+      final reopened = AppDatabase(NativeDatabase(file));
+      addTearDown(reopened.close);
+      final newProviders = ProviderContainer(
+        overrides: [appDatabaseProvider.overrideWithValue(reopened)],
+      );
+      addTearDown(newProviders.dispose);
+      final app = _Aparelho(
+        store: newProviders.read(repairPhotoStoreProvider),
+        blobs: FileEvidenceBlobStore(rootPath: dir.path),
+      );
+      final sync = app.servico();
+
+      for (final otherOwner in [_bia, _anaOutraOrg]) {
+        final other = app.repositorio(otherOwner);
+        final otherSync = app.servico(otherOwner);
+        expect(await other.loadDrafts(_apresentacao.id), isEmpty);
+        expect(await otherSync.pendingCount(otherOwner.tenantId), 0);
+        await otherSync.uploadTenant(otherOwner.tenantId);
+      }
+      expect(app.servidor.enviados, isEmpty);
+      expect(await sync.hasPendingUpload(_ana.tenantId), isTrue);
+      final drafts = await app.repositorio().loadDrafts(_apresentacao.id);
+      expect(drafts.single.status, RepairPhotoStatus.pending);
+      expect(drafts.single.clientActionId, captured.clientActionId);
+      expect(await app.blobs.load(captured.localBlobRef!), [7, 9]);
+
+      app.servidor.envio = _Falha.timeOut;
+      await sync.uploadTenant(_ana.tenantId);
+      expect(await app.blobs.load(captured.localBlobRef!), [7, 9]);
+      app.servidor.envio = (201, _foto('stored'));
+      await sync.uploadTenant(_ana.tenantId);
+      await sync.uploadTenant(_ana.tenantId);
+      expect(
+        app.servidor.enviados.map((request) => request['client_action_id']),
+        [captured.clientActionId, captured.clientActionId],
+      );
+      final stored = await app.repositorio().loadDrafts(_apresentacao.id);
+      expect(stored.single.status, RepairPhotoStatus.stored);
+      expect(stored.single.localBlobRef, isNull);
+      expect(await app.blobs.load(captured.localBlobRef!), isNull);
+    },
+  );
   test(
     'G3: só "stored" apaga o arquivo; rejected, scan_failed, pending_review, '
     '409, erro, 404, 503, 401, timeout e sem rede preservam',

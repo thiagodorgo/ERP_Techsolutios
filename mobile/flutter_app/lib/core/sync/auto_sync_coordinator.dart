@@ -6,6 +6,7 @@ import '../../features/auth/auth_models.dart';
 import '../../features/checklists/data/checklist_attachment_upload.dart';
 import '../../features/checklists/data/checklist_repository.dart';
 import '../../features/checklists/data/yard_entry_photo_upload.dart';
+import '../../features/repair_photos/data/repair_photo_sync.dart';
 import '../../features/work_orders/data/field_dispatch_repository.dart';
 import '../auth/auth_notifier.dart';
 import '../bootstrap/bootstrap_repository.dart';
@@ -242,6 +243,13 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
       try {
         pending = await ref
             .read(yardEntryPhotoServiceProvider)
+            .hasPendingUpload(tenantId);
+      } catch (_) {}
+    }
+    if (!pending && ref.mounted) {
+      try {
+        pending = await ref
+            .read(repairPhotoSyncServiceProvider)
             .hasPendingUpload(tenantId);
       } catch (_) {}
     }
@@ -487,6 +495,12 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
         await ref.read(yardEntryPhotoServiceProvider).uploadTenant(tenantId);
       } catch (_) {
         // Falha isolada: as fotos continuam guardadas para a próxima passada.
+      }
+      if (superseded()) return;
+      try {
+        await ref.read(repairPhotoSyncServiceProvider).uploadTenant(tenantId);
+      } catch (_) {
+        // Falha no reparo não bloqueia as demais filas.
       }
       if (superseded()) return;
       // Evidence metadata sync

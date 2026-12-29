@@ -10,6 +10,7 @@ import '../../core/location/location_consent_store.dart';
 import '../../core/network/connectivity_repository.dart';
 import '../../core/sync/auto_sync_coordinator.dart';
 import '../../features/auth/auth_models.dart';
+import '../../features/repair_photos/data/repair_photos_repository.dart';
 import '../theme/ps_cores.dart';
 import '../theme/ps_letra.dart';
 import 'erp_components.dart';
@@ -28,6 +29,69 @@ export 'theme_selector.dart';
 /// Diagnóstico (dev-only).
 class ProfileScreen extends ConsumerWidget {
   const ProfileScreen({super.key});
+
+  Future<void> _logout(BuildContext context, WidgetRef ref) async {
+    final auth = ref.read(authStateProvider.notifier);
+    final sessionKey = auth.liveSessionKey;
+    final epoch = auth.epoch;
+    final tenantId = ref
+        .read(authStateProvider)
+        .asData
+        ?.value
+        .session
+        ?.user
+        .tenantId;
+    if (sessionKey == null || tenantId == null) return;
+
+    int? pending;
+    try {
+      pending = await ref
+          .read(repairPhotosRepositoryProvider)
+          .pendingCount(tenantId);
+    } catch (_) {
+      // A falha de leitura também precisa permitir que a pessoa saia.
+    }
+    if (!context.mounted ||
+        auth.epoch != epoch ||
+        auth.liveSessionKey != sessionKey ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return;
+    }
+
+    if (pending != 0) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(
+            pending == null
+                ? 'Não foi possível conferir o envio'
+                : 'Há fotos de reparo não enviadas',
+          ),
+          content: const Text(
+            'As fotos que ainda não foram enviadas ficam guardadas neste '
+            'aparelho e só podem ser enviadas pela sua conta.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('Sair mesmo assim'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+    }
+
+    if (context.mounted &&
+        auth.epoch == epoch &&
+        auth.liveSessionKey == sessionKey) {
+      await auth.logout();
+    }
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -189,8 +253,7 @@ class ProfileScreen extends ConsumerWidget {
                       // Contornado, como na maquete aprovada (o fundo é o da
                       // superfície; o vermelho fica na borda e no texto).
                       FilledButton.icon(
-                        onPressed: () =>
-                            ref.read(authStateProvider.notifier).logout(),
+                        onPressed: () => _logout(context, ref),
                         icon: const Icon(Icons.logout),
                         label: const Text('Sair'),
                         style: FilledButton.styleFrom(

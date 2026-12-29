@@ -16,6 +16,8 @@ import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_replay_service.dart';
 import 'package:erp_techsolutions_mobile/features/auth/auth_models.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_local_store.dart';
+import 'package:erp_techsolutions_mobile/features/repair_photos/data/repair_photos_repository.dart';
+import 'package:erp_techsolutions_mobile/features/repair_photos/domain/repair_photo_models.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/profile_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -445,45 +447,87 @@ void main() {
       expect(find.textContaining('Bearer'), findsNothing);
     });
 
-    testWidgets('t13 — logout calls auth notifier logout', (tester) async {
-      final notifier = _FakeAuthNotifier(_authenticatedState());
+    for (final pending in [false, true]) {
+      testWidgets('t13 — sair do Perfil com reparo pendente: $pending', (
+        tester,
+      ) async {
+        final notifier = _FakeAuthNotifier(_authenticatedState());
+        final repairs = InMemoryRepairPhotoStore();
+        if (pending) {
+          await repairs.add(
+            RepairPhotoDraft(
+              owner: (tenantId: 'tenant-demo', userId: 'u-test'),
+              processId: 'process',
+              presentationId: 'presentation',
+              clientActionId: 'action',
+              position: 'PHOTO_01',
+              fileName: 'foto.jpg',
+              mimeType: 'image/jpeg',
+              sizeBytes: 2,
+              sha256: '',
+              capturedAt: DateTime.utc(2026, 12, 29),
+              localBlobRef: 'evidence-blob:12345678',
+            ),
+          );
+        }
 
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            authStateProvider.overrideWith(() => notifier),
-            bootstrapSessionProvider.overrideWith(
-              (ref) async => devBootstrapSession,
-            ),
-            syncReplayServiceProvider.overrideWithValue(
-              _NoopSyncReplayService(),
-            ),
-            workOrderSyncReplayServiceProvider.overrideWithValue(
-              _NoopWorkOrderSyncReplayService(),
-            ),
-            checklistSyncReplayServiceProvider.overrideWithValue(
-              _NoopChecklistSyncReplayService(),
-            ),
-            evidenceSyncReplayServiceProvider.overrideWithValue(
-              _NoopEvidenceSyncReplayService(),
-            ),
-          ],
-          child: MaterialApp.router(routerConfig: _router()),
-        ),
-      );
-      await tester.pumpAndSettle();
-      await tester.pump();
-      await tester.pumpAndSettle();
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              authStateProvider.overrideWith(() => notifier),
+              repairPhotoStoreProvider.overrideWithValue(repairs),
+              bootstrapSessionProvider.overrideWith(
+                (ref) async => devBootstrapSession,
+              ),
+              syncReplayServiceProvider.overrideWithValue(
+                _NoopSyncReplayService(),
+              ),
+              workOrderSyncReplayServiceProvider.overrideWithValue(
+                _NoopWorkOrderSyncReplayService(),
+              ),
+              checklistSyncReplayServiceProvider.overrideWithValue(
+                _NoopChecklistSyncReplayService(),
+              ),
+              evidenceSyncReplayServiceProvider.overrideWithValue(
+                _NoopEvidenceSyncReplayService(),
+              ),
+            ],
+            child: MaterialApp.router(routerConfig: _router()),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.pump();
+        await tester.pumpAndSettle();
 
-      await tester.drag(find.byType(ListView), const Offset(0, -800));
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(find.widgetWithText(FilledButton, 'Sair'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(FilledButton, 'Sair'));
-      await tester.pumpAndSettle();
+        await tester.drag(find.byType(ListView), const Offset(0, -800));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.widgetWithText(FilledButton, 'Sair'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(FilledButton, 'Sair'));
+        await tester.pumpAndSettle();
 
-      expect(notifier.logoutCalled, isTrue);
-    });
+        if (pending) {
+          expect(find.text('Há fotos de reparo não enviadas'), findsOneWidget);
+          expect(notifier.logoutCalled, isFalse);
+          await tester.tap(find.text('Cancelar'));
+          await tester.pumpAndSettle();
+          expect(notifier.logoutCalled, isFalse);
+
+          await tester.tap(find.widgetWithText(FilledButton, 'Sair'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Sair mesmo assim'));
+          await tester.pumpAndSettle();
+        }
+        expect(notifier.logoutCalled, isTrue);
+        expect(
+          (await repairs.loadWithFile((
+            tenantId: 'tenant-demo',
+            userId: 'u-test',
+          ))).length,
+          pending ? 1 : 0,
+        );
+      });
+    }
 
     testWidgets('t14 — expired session shows warning and login button', (
       tester,

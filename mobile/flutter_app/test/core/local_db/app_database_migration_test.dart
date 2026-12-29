@@ -171,6 +171,60 @@ Future<String> _seedLegacyDb(
 }
 
 void main() {
+  test(
+    'v27 → v28 cria fila de reparo e preserva o rascunho de recepção',
+    () async {
+      final dir = Directory.systemTemp.createTempSync(
+        'd22reparo-2812-upgrade-',
+      );
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/erp.sqlite');
+      final old = _LegacyDb(
+        NativeDatabase(file),
+        legacyVersion: 27,
+        onCreateSql: [
+          'CREATE TABLE yard_reception_drafts ('
+              'id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT NOT NULL, '
+              'user_id TEXT NOT NULL, process_id TEXT NOT NULL, '
+              'revision TEXT NOT NULL, edits_json TEXT NOT NULL)',
+          "INSERT INTO yard_reception_drafts VALUES (1, 'org', 'user', 'proc', 'r1', '{}')",
+        ],
+      );
+      expect(await _userVersion(old), 27);
+      await old.close();
+
+      final db = AppDatabase(NativeDatabase(file));
+      addTearDown(db.close);
+      expect(await _userVersion(db), 28);
+      expect(await _columns(db, 'repair_photo_drafts'), {
+        'tenant_id',
+        'user_id',
+        'client_action_id',
+        'process_id',
+        'presentation_id',
+        'position',
+        'file_name',
+        'mime_type',
+        'size_bytes',
+        'sha256',
+        'captured_at',
+        'local_blob_ref',
+        'status',
+        'attempts',
+      });
+      final row = await db
+          .customSelect('SELECT * FROM yard_reception_drafts')
+          .getSingle();
+      expect(row.data, {
+        'id': 1,
+        'tenant_id': 'org',
+        'user_id': 'user',
+        'process_id': 'proc',
+        'revision': 'r1',
+        'edits_json': '{}',
+      });
+    },
+  );
   test('v25 abre rascunho de dano preservando a fila do aparelho', () async {
     final dir = await Directory.systemTemp.createTemp('erp_mig_v25');
     addTearDown(() async {
@@ -186,7 +240,7 @@ void main() {
     );
     final db = AppDatabase(NativeDatabase(File(path)));
     addTearDown(db.close);
-    expect(await _userVersion(db), 27);
+    expect(await _userVersion(db), 28);
     expect(
       await _columns(db, 'expense_damage_draft'),
       containsAll(['tenant_id', 'user_id', 'report_id', 'slot', 'bytes']),
@@ -334,7 +388,7 @@ void main() {
         try {
           final app = open(reopened);
           final store = app.read(authorityRemovalStoreProvider);
-          expect(await _userVersion(reopened), 27);
+          expect(await _userVersion(reopened), 28);
           expect(await store.loadQueue(), actions);
           final queue = app.read(authorityRemovalQueueProvider);
           expect(await queue.actionsOf('a'), [actions[0]]);
@@ -444,7 +498,7 @@ void main() {
       // checklist_runs.kind (ALTER do schema 8) presente.
       expect(await _columns(db, 'checklist_runs'), contains('kind'));
 
-      expect(await _userVersion(db), 27);
+      expect(await _userVersion(db), 28);
     },
   );
 
@@ -492,7 +546,7 @@ void main() {
         ]),
       );
       expect(await _columns(db, 'checklist_runs'), contains('kind'));
-      expect(await _userVersion(db), 27);
+      expect(await _userVersion(db), 28);
     },
   );
 
@@ -529,7 +583,7 @@ void main() {
         final orders = await DriftWorkOrderLocalStore(db).loadWorkOrders();
         expect(orders.single.checkinMode, CheckinMode.unknown);
         expect(orders.single.checkinPlateTail, isNull);
-        expect(await _userVersion(db), 27);
+        expect(await _userVersion(db), 28);
       },
     );
 
@@ -558,7 +612,7 @@ void main() {
           await _columns(db, 'work_orders'),
           containsAll(<String>['checkin_mode', 'checkin_plate_tail']),
         );
-        expect(await _userVersion(db), 27);
+        expect(await _userVersion(db), 28);
       },
     );
 
