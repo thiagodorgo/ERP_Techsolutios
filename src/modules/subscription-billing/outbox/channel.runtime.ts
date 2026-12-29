@@ -234,6 +234,7 @@ export type ConfirmedStripePatioSettlement = {
   readonly intentId: string;
   readonly ledgerId: string;
   readonly settlementId: string;
+  readonly publicPrincipalId?: string;
   readonly providerIntentId: string;
   readonly providerChargeId: string;
   readonly expectedProviderFeeCents?: number;

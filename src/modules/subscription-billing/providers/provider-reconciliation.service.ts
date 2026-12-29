@@ -83,14 +83,15 @@ export async function createDefaultProviderReconciliationService(): Promise<Prov
 
 export function feeProjection(input: ConfirmedStripePatioSettlement) {
   const { tenantId, yardId, intentId, ledgerId, settlementId, providerIntentId, providerChargeId,
-    expectedProviderFeeCents, platformMarginCents } = input;
+    expectedProviderFeeCents, platformMarginCents, publicPrincipalId } = input;
   if (expectedProviderFeeCents === undefined || platformMarginCents === undefined || !input.facts.length) {
     throw new Error("Missing frozen Stripe fee basis.");
   }
   const facts = input.facts.map(fact => ({ ...fact, occurredAt: fact.occurredAt.toISOString() }));
   return {
     tenantId, yardId, intentId, ledgerId, expectedProviderFeeCents,
-    basis: { settlementId, providerIntentId, providerChargeId, platformMarginCents, facts },
+    basis: { settlementId, providerIntentId, providerChargeId, platformMarginCents, facts,
+      ...(publicPrincipalId ? { publicPrincipalId } : {}) },
   };
 }
 
@@ -124,6 +125,7 @@ export async function projectConfirmedStripe05bFee(scope: Stripe05bScope & {
     tenantId: basis.tenantId, yardId: basis.yardId, intentId: basis.intentId, ledgerId: basis.ledger.id,
     settlementId: basis.settlementId, providerIntentId: basis.providerIntentId, providerChargeId: basis.providerChargeId,
     expectedProviderFeeCents: basis.ledger.providerFeeCents, platformMarginCents: basis.ledger.platformMarginCents, facts,
+    ...(basis.publicPrincipalId ? { publicPrincipalId: basis.publicPrincipalId } : {}),
   };
   if (scope.project) return scope.project(confirmed);
   if (!frozenParts(basis.ledger)) throw new Error("Invalid frozen Stripe ledger.");

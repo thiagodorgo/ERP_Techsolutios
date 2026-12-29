@@ -12,6 +12,7 @@ export type FeeBasis = Readonly<{
   providerIntentId: string;
   providerChargeId: string;
   platformMarginCents: number;
+  publicPrincipalId?: string;
   facts: readonly FeeComponent[];
   conflicts: readonly { reason: string; settlementId: string; facts: readonly FeeComponent[] }[];
 }>;
@@ -116,7 +117,7 @@ export class InMemoryProviderReconciliationRepository implements ProviderReconci
 
 function sameFacts(a: FeeBasis, b: FeeProjection["basis"]) {
   return a.providerChargeId === b.providerChargeId && a.providerIntentId === b.providerIntentId &&
-    a.platformMarginCents === b.platformMarginCents && a.facts.length === b.facts.length &&
+    a.platformMarginCents === b.platformMarginCents && a.publicPrincipalId === b.publicPrincipalId && a.facts.length === b.facts.length &&
     a.facts.every((fact, index) => {
       const next = b.facts[index];
       return fact.moneyEventId === next.moneyEventId && fact.factKey === next.factKey &&
