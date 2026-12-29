@@ -29,6 +29,10 @@ async function yardStates(tx: ProviderChangeTargetReader, yardIds: readonly stri
 
 async function readState(tx: ProviderChangeTargetReader, change: ProviderChangeTarget, lock: boolean): Promise<ProviderChangeState> {
   const { operation, connectionId, yardIds, credentialKind } = change;
+  if (lock && (operation === "set_default" || operation === "assign_yards" || operation === "end_assignments")) {
+    // Tome a trava da escolha antes de qualquer linha do alvo, na mesma ordem para todos os retratos do padrão.
+    await tx.lockDefaultSelection();
+  }
   if (operation === "end_assignments") {
     return { currentDefaultId: await tx.readCurrentDefaultId(lock), yards: await yardStates(tx, yardIds, lock) };
   }

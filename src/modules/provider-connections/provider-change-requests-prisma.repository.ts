@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { acquireScopedTransactionLock } from "../../database/financial-period-lock.js";
 import { withTenantRlsBudget } from "../../database/rls.js";
 import { databaseErrorCodes } from "../../database/transient-db-error.js";
 import type { VaultKeyProvider } from "../subscription-billing/vault/vault-keys.js";
@@ -157,6 +158,9 @@ export function changeRequestTransaction(tx: Tx, actor: ProviderChangeActor, key
         SELECT id, kind FROM provider_connection_credentials
         WHERE tenant_id = ${tenantId}::uuid AND connection_id = ${connectionId}::uuid AND revoked_at IS NULL
         ORDER BY kind ${forUpdate(lock)}`;
+    },
+    lockDefaultSelection() {
+      return acquireScopedTransactionLock(tx, `provider_default:${tenantId.toLowerCase()}:${kind}:${environment}`, "exclusive");
     },
     async readCurrentDefaultId(lock) {
       const [row] = await tx.$queryRaw<{ id: string }[]>`

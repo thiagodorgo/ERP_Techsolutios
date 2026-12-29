@@ -233,6 +233,10 @@ async function fixture(t: TestContext) {
       },
       $executeRaw: async (parts: TemplateStringsArray, ...args: unknown[]) => {
         const { text, values } = run(parts, args);
+        if (text.includes("pg_advisory_xact_lock(")) {
+          assert.deepEqual(values, [`provider_default:${tenant}:payment:production`]);
+          return 1;
+        }
         if (text.includes("app.provider_default_target', ?")) defaultTarget = values[0] as string;
         if (text.includes("set_config")) {
           if (text.includes("current_tenant_id")) tenant = values[0] as string;
@@ -510,6 +514,36 @@ test("F3b dois gestores confirmam ao mesmo tempo: um aplica e o outro recebe req
   assert.deepEqual(responses.find(row => row.status === 409)?.body, { error: "request_not_pending" });
   assert.equal(actions(f).filter(action => action === "provider_connection.default_changed").length, 1);
   assert.equal(f.state.notices.length, 2);
+});
+
+test("G-01: confirmações de padrões distintos travam a escolha antes de ler o alvo e o padrão", async t => {
+  const f = await fixture(t);
+  f.state.connections.find(row => row.id === current)!.isDefault = false;
+  const requests = [];
+  for (const connectionId of [next, current]) {
+    const answer = await f.create(admin, { operation: "set_default", connectionId });
+    assert.equal(answer.status, 201);
+    requests.push(answer.body);
+  }
+
+  const results = [];
+  for (const [index, request] of requests.entries()) {
+    const start = f.statements.length;
+    results.push(outcome(await f.confirm(index === 0 ? manager : secondManager, request.id, request.stateHash)));
+    const statements = f.statements.slice(start);
+    const selection = statements.findIndex(sql => sql.includes("pg_advisory_xact_lock("));
+    const connection = statements.findIndex(sql => sql.includes("FROM provider_connections") && sql.includes("FOR UPDATE"));
+    const snapshot = statements.findIndex(sql => sql.includes("AND is_default") && sql.includes("FOR UPDATE"));
+    assert.ok(selection >= 0 && connection > selection && snapshot > connection,
+      "a escolha da organização deve ser travada antes das linhas do retrato");
+  }
+
+  assert.deepEqual(results, [
+    { status: 200, body: { id: requests[0].id, status: "applied" } }, refused(409, "state_changed"),
+  ]);
+  assert.deepEqual(f.state.connections.filter(row => row.isDefault).map(row => row.id), [next]);
+  assert.deepEqual(f.state.requests.map(row => row.status), ["applied", "stale"]);
+  assert.equal(actions(f).filter(action => action === "provider_connection.default_changed").length, 1);
 });
 
 test("F3b alvo alterado depois do pedido: state_changed, pedido velho e nada aplicado", async t => {

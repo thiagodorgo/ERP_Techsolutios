@@ -62,7 +62,7 @@ test("F3b pedidos de mudança da conta de pagamento em banco migrado sem semente
 
   const createGroup = async () => (await owner.economicGroup.create({ data: { name: "Grupo " + randomUUID() } })).id as string;
 
-  async function organization({ inGroup = true } = {}) {
+  async function organization({ inGroup = true, hasDefault = true } = {}) {
     const tenant_id = randomUUID();
     const groupId = await createGroup();
     const yardIds = [randomUUID(), randomUUID()].sort();
@@ -108,7 +108,7 @@ test("F3b pedidos de mudança da conta de pagamento em banco migrado sem semente
       } });
       return id;
     }
-    const current = await connection("active", true);
+    const current = await connection("active", hasDefault);
     const next = await connection("active");
     const draft = await connection("draft");
     const assignCurrent = () => owner.yardProviderAssignment.create({ data: {
@@ -341,6 +341,76 @@ test("F3b pedidos de mudança da conta de pagamento em banco migrado sem semente
     assert.equal((await org.audits("provider_change.applied")).length, 1);
     assert.equal((await org.audits("provider_connection.default_changed")).length, 1);
     await org.assertApplied("setDefault");
+  });
+
+  await t.test("G-01: dois pedidos para padrões distintos com retrato vazio aplicam uma única vez", async () => {
+    const org = await organization({ hasDefault: false });
+    const before = await org.target();
+    const firstRequest = await org.pending(org.changes.setDefault);
+    const secondRequest = await org.pending({ operation: "set_default", connectionId: org.current });
+    const { changeRequestTransaction, withProviderChangeTransaction } =
+      await import("../src/modules/provider-connections/provider-change-requests-prisma.repository.js");
+    const { CommittedRefusal, ProviderChangeRequestsService } =
+      await import("../src/modules/provider-connections/provider-change-requests.service.js");
+
+    let firstReady!: () => void;
+    const atFirstWrite = new Promise<void>(resolve => { firstReady = resolve; });
+    let secondReady!: () => void;
+    const secondReachedBarrier = new Promise<void>(resolve => { secondReady = resolve; });
+
+    const confirm = (userId: string, request: Row, beforeWrite: () => Promise<void>, onSelectionLock?: () => void) =>
+      withProviderChangeTransaction(role.client, org.tenant_id, tx => {
+        const actor = { tenantId: org.tenant_id, userId, roles: ["operator"] };
+        const repository = changeRequestTransaction(tx, actor, new EnvVaultKeyProvider(env));
+        const instrumented = new Proxy(repository, {
+          get(target, property, receiver) {
+            const method = Reflect.get(target, property, receiver);
+            if (property === "lockDefaultSelection" && onSelectionLock) {
+              return () => {
+                const locking = method();
+                onSelectionLock();
+                return locking;
+              };
+            }
+            if (property === "setDefault") {
+              return async (...args: Parameters<typeof repository.setDefault>) => {
+                await beforeWrite();
+                await repository.setDefault(...args);
+              };
+            }
+            return method;
+          },
+        });
+        return new ProviderChangeRequestsService(instrumented, actor, new EnvVaultKeyProvider(env), {
+          authorize: async () => "organization",
+          recognizeGroupManager: async () => true,
+        }).confirm(request.id, { reason: decision, stateHash: request.stateHash });
+      });
+
+    // Segura o primeiro após validar o retrato. Com a trava, o segundo sinaliza ao pedi-la.
+    // Sem a trava, ele só sinaliza depois de validar o próprio retrato vazio e aguarda o commit antes de escrever.
+    const first = confirm(org.manager.id, firstRequest, async () => {
+      firstReady();
+      await secondReachedBarrier;
+    });
+    await Promise.race([atFirstWrite, first]);
+    const second = confirm(org.secondManager.id, secondRequest, async () => {
+      secondReady();
+      await first;
+    }, secondReady).finally(secondReady);
+
+    const [applied, stale] = await Promise.all([first, second]);
+    assert.deepEqual(applied, { id: firstRequest.id, status: "applied" });
+    assert.deepEqual(stale, new CommittedRefusal(409, "state_changed"));
+    assert.deepEqual(
+      [(await org.request(firstRequest.id)).status, (await org.request(secondRequest.id)).status], ["applied", "stale"],
+    );
+    const after = await org.target();
+    assert.deepEqual(after.connections.filter(row => row.is_default).map(row => row.id), [org.next]);
+    assert.deepEqual(after.connections.find(row => row.id === org.current), before.connections.find(row => row.id === org.current));
+    assert.equal((await org.audits("provider_connection.default_changed")).length, 1);
+    assert.equal((await org.audits("provider_change.applied")).length, 1);
+    assert.equal((await org.audits("provider_change.stale")).length, 1);
   });
 
   await t.test("T-FDC-09: alvo alterado depois do pedido responde state_changed, o pedido fica velho e nada é aplicado", async () => {

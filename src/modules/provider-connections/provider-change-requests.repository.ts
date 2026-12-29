@@ -101,6 +101,8 @@ export interface ProviderChangeNotice {
 
 /** Leitura do alvo. Com `lock`, as linhas lidas ficam travadas até o fim da transação. */
 export interface ProviderChangeTargetReader {
+  /** Serializa retratos que dependem do padrão, inclusive quando ainda não há linha padrão. */
+  lockDefaultSelection(): Promise<void>;
   readConnection(id: string, lock: boolean): Promise<ChangeTargetConnection | null>;
   readLiveCredentials(connectionId: string, lock: boolean): Promise<readonly { id: string; kind: string }[]>;
   readCurrentDefaultId(lock: boolean): Promise<string | null>;
