@@ -44,6 +44,7 @@ const credential = (id: string, agentName: string, extra: Json = {}): Json => ({
 const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const refusal = (status: number, reason: string) => () => reply(status, { error: { code: "X", reason, message: "texto do servidor" } });
 
+let pendingList: Promise<Response> | undefined;
 let credentials: Json[] = [];
 let answers: (() => Response)[] = [];
 let posts: { path: string; body: unknown }[] = [];
@@ -55,7 +56,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     return answers.shift()!();
   }
   reads.push(path);
-  if (path === "/authority-credentials") return reply(200, { data: credentials });
+  if (path === "/authority-credentials") return pendingList ?? reply(200, { data: credentials });
   if (path === "/yards") return reply(200, { items: [{ id: YARD, name: "Pátio Norte", address: "Rua Sintética", active: true }], pagination: { limit: 100, offset: 0, total: 1 } });
   return reply(200, { data: [] });
 }) as typeof fetch;
@@ -290,5 +291,42 @@ test("A-15 / M-02B-02 / M-02B-A15 situação ACTIVE/SUSPENDED/REVOKED na lista, 
     assert.equal(reads.includes("/authority-credentials"), false, "sem permissão não consulta credenciais");
   } finally {
     await denied();
+  }
+});
+
+test("T-02B-01 carregamento, erro, nova tentativa, lista vazia e paginação", async () => {
+  let resolveList!: (response: Response) => void;
+  pendingList = new Promise<Response>((resolve) => { resolveList = resolve; });
+  credentials = [];
+  const close = await mount();
+  try {
+    says("Carregando");
+    await act(async () => {
+      resolveList(reply(503, { error: { code: "UNAVAILABLE", message: "Indisponível" } }));
+      await pendingList;
+    });
+    await settle();
+    says("Não foi possível carregar as credenciais");
+    silent("Nenhuma credencial cadastrada");
+    pendingList = undefined;
+    await click(button("Tentar novamente"));
+    says("Nenhuma credencial cadastrada");
+    assert.equal(reads.filter((path) => path === "/authority-credentials").length, 2);
+  } finally {
+    pendingList = undefined;
+    await close();
+  }
+
+  credentials = Array.from({ length: 151 }, (_, index) => credential(String(index), "Pessoa " + String(index).padStart(3, "0")));
+  const closeList = await mount();
+  try {
+    says("Pessoa 000");
+    silent("Pessoa 150");
+    await click(one((el) => el.getAttribute("aria-label") === "Próxima página", "avançar"));
+    silent("Pessoa 000");
+    await click(one((el) => el.getAttribute("aria-label") === "Página anterior", "voltar"));
+    says("Pessoa 000");
+  } finally {
+    await closeList();
   }
 });
