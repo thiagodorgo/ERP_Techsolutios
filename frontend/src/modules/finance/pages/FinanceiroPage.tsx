@@ -554,8 +554,8 @@ function FinanceiroTabs() {
     onExpenses: canOpenExpenses ? () => setExpensesOpen(true) : undefined,
     report: reportTab && can("reports:read") && can("reports:money:read")
       ? {
-          link: (search) => financialReportLink({
-            tab: reportTab, target: viewState.target, search, ...titleFilters,
+          link: (search, recorte) => financialReportLink({
+            tab: reportTab, target: viewState.target ?? recorte ?? null, search, ...titleFilters,
             fleet: state.fleet, today: saoPauloDay(new Date().toISOString())!,
           }),
           open: (href) => navigate(href),

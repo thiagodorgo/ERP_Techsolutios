@@ -103,7 +103,7 @@ function installFetch() {
     }
     if (pathname.endsWith("/nfse/pdf")) return pdf();
     if (pathname.endsWith("/nfse/eligibility")) return json(200, { data: { status: "ready", canManageSelectedYard: false } });
-    if (pathname === "/impound-processes") return json(200, { data: { items: [{ id: "proc-1", status: "RELEASED", vehiclePlate: "ZZZ9Z99" }], pagination: { total: 1, limit: 25, offset: 0 } } });
+    if (pathname === "/impound-processes") return json(200, { data: { items: [{ id: "proc-1", status: "RELEASED", vehiclePlate: "ZZZ9Z99", nfse: { worst: "confirmed", withNote: 1, confirmed: 1, withNoteAmount: "987.00", lines: [] } }], pagination: { total: 1, limit: 25, offset: 0 } } });
     return json(200, { data: { items: [] } });
   }) as typeof fetch;
 }
@@ -116,11 +116,11 @@ function reset(initial: ServerDoc[]) {
   for (const list of [tabs, blobs, downloads, calls]) list.length = 0;
 }
 
-async function mount(child: React.ReactElement, permissions: readonly string[]) {
+async function mount(child: React.ReactElement, permissions: readonly string[], columns: readonly string[] = ["status", "fiscal"]) {
   dom.storage.clear();
   setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["Financeiro" as never], permissions: [...permissions] } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: TENANT_ID, tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Financeiro", permissions, enabledModules: ["dashboard", "finance", "patios"], scope: "tenant" }));
-  writeScreenColumns(columnPrefsStorageKey(TENANT_ID, mockSession.user.id), PROCESS_LIST_SCREEN_KEY, ["status", "fiscal"]);
+  writeScreenColumns(columnPrefsStorageKey(TENANT_ID, mockSession.user.id), PROCESS_LIST_SCREEN_KEY, [...columns]);
   installFetch();
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(container as unknown as Element);
@@ -330,5 +330,19 @@ test("sem a tela fiscal, o dossiê não consulta documentos nem oferece impress�
     assert.equal(printButtons(dossier.container).length, 0);
   } finally {
     await dossier.unmount();
+  }
+});
+
+test("a coluna e o valor \"Valor com nota\" só aparecem a quem lê documentos fiscais", async () => {
+  for (const [permissions, visible] of [[["impound:read", "fiscal_documents:read"], true], [["impound:read"], false]] as const) {
+    reset([]);
+    const list = await mount(h(ProcessosPage), permissions, ["status", "fiscalAmount"]);
+    try {
+      assert.match(text(list.container), /ZZZ9Z99/, "a lista carregou");
+      assert.equal(/Valor com nota/.test(text(list.container)), visible);
+      assert.equal(/987,00/.test(text(list.container)), visible);
+    } finally {
+      await list.unmount();
+    }
   }
 });

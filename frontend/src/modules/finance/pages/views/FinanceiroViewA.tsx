@@ -103,7 +103,7 @@ export type FinanceiroViewModel = {
   readonly onNewEntry: () => void;
   readonly onExpenses?: () => void;
   /** B-LEG-M13-01 (01c) — presente nas abas de títulos para quem lê o relatório; a busca é da própria visão. */
-  readonly report?: { readonly link: (search: string) => ReportLink; readonly open: (href: string) => void };
+  readonly report?: { readonly link: (search: string, recorte?: "rotina") => ReportLink; readonly open: (href: string) => void };
   readonly onPay: (title: FinancialTitle, initialAccountId?: string) => void;
   /** Formulário de baixa inline da aparência B; a A ignora e conserva seu modal. */
   readonly payPanel?: { readonly titleId: string; readonly node: ReactNode } | null;

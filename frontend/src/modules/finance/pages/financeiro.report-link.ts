@@ -32,7 +32,9 @@ export function financialReportLink(input: ReportLinkInput): ReportLink {
   const period = input.target === "venc" ? { from: EARLIEST_DUE, to: addDays(input.today, -1) }
     : input.target === "hoje" ? { from: input.today, to: input.today }
       : input.target === "sem7" ? { from: addDays(input.today, 1), to: addDays(input.today, 7) }
-        : {};
+        // Recorte da conferência (visão C) sem indicador: vencidos, hoje e os próximos 7 dias.
+        : input.target === "rotina" ? { from: EARLIEST_DUE, to: addDays(input.today, 7) }
+          : {};
   const query = searchFromFinancialFilters({
     ...financialFiltersFromSearch(new URLSearchParams()),
     view: input.tab === "rec" ? "receivable_open" : "payable_open",

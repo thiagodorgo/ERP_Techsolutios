@@ -192,7 +192,7 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
       actions={
         <>
           {model.onExpenses ? <button type="button" className="pat-btn" onClick={model.onExpenses}>Despesas</button> : null}
-          {model.report ? <FinanceiroReportButton link={model.report.link("")} onOpen={model.report.open} /> : null}
+          {model.report ? <FinanceiroReportButton link={model.report.link(search, "rotina")} onOpen={model.report.open} /> : null}
           <YardStampsEntryLink />
           {canStart && !model.failed && model.access.readEntries && model.access.readTitles ? (
             <button type="button" className="pat-btn pat-btn--primary" onClick={startConference}>
