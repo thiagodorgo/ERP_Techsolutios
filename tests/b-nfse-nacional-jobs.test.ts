@@ -87,6 +87,7 @@ function setup() {
       coreSaasPersistence: "prisma",
       nationalNfseEnabled: true,
       nationalNfseRefresh,
+      nationalNfseCancel: null,
       queue,
       modules,
       startHeartbeat: false,
