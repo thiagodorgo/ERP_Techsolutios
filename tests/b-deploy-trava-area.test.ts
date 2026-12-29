@@ -248,6 +248,7 @@ test("T-24b ninguém decide sobre pessoa pela leitura crua do alcance", () => {
     "src/modules/core-saas/routes/users.routes.ts", // ler e gravar alcance
     "src/modules/core-saas/services/personal-data.service.ts", // pendência pessoal com resolveUsersReach no mesmo tx
     "src/modules/core-saas/store/prisma-core-saas.store.ts", // gestor de unidade edita pelo cargo, com a conta única
+    "src/modules/expense-management/expense-management.service.ts", // aprovação pelo alcance efetivo sobre o responsável
     "src/modules/field-dispatch/field-dispatch.service.ts", // escolher técnico no despacho, alcance efetivo em lote
     "src/modules/field-location/field-location.service.ts", // consultar posição de operadores, alcance efetivo em lote
     "src/modules/field-ops-realtime/field-ops-realtime.subscriber-filter.ts", // tempo real, alcance efetivo em lote
@@ -266,6 +267,9 @@ test("T-24b ninguém decide sobre pessoa pela leitura crua do alcance", () => {
   }
   assert.match(semComentario("src/modules/core-saas/routes/audit.routes.ts"), /\bresolveUsersReach\(/, "auditoria usa alcance efetivo em lote");
   assert.match(semComentario("src/modules/field-ops-realtime/field-ops-realtime.subscriber-filter.ts"), /\bresolveUsersReach\b/, "tempo real usa alcance efetivo em lote");
+  const despesas = semComentario("src/modules/expense-management/expense-management.service.ts");
+  assert.match(despesas, /\breadApprovalReach\(/, "aprovação usa alcance efetivo na transação");
+  assert.doesNotMatch(despesas, CRUA, "aprovação de despesa não usa a leitura crua");
   for (const rota of ["src/modules/auth/routes/auth.routes.ts", "src/modules/core-saas/routes/users.routes.ts"]) {
     assert.match(semComentario(rota), /\bresolveUserTargetReach\(/, `${rota} decide pela conta única`);
     assert.doesNotMatch(semComentario(rota), /\b(resolveActorAccessScope|resolveCanonicalUserAccessScopes|RlsUserAccessScopeRepository)\b/, `${rota} não lê a crua`);
