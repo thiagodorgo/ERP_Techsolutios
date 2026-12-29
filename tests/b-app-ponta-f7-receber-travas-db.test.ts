@@ -76,6 +76,41 @@ test("T-7-2-SEG memória · recusa o entregador e registra a pendência de outro
   assert.deepEqual(await repository.listEvents(tenantId, processId), events);
 });
 
+test("T-REC-CONF memória · quem entregou a OS não confirma a própria recepção", async () => {
+  const [{ InMemoryImpoundRepository }, { getMemoryWorkOrderRepositoryForTests }] = await Promise.all([
+    import("../src/modules/impound/impound.repository.js"),
+    import("../src/modules/work-orders/work-order.service.js"),
+  ]);
+  const repository = new InMemoryImpoundRepository();
+  const orders = getMemoryWorkOrderRepositoryForTests();
+  const [tenantId, yardId, processId, delivererId, receiverId] = Array.from({ length: 5 }, () => randomUUID());
+  const order = await orders.create({
+    tenantId, yardId, code: `OS-${randomUUID()}`, title: "Remoção", priority: "medium", status: "in_progress",
+  });
+  await orders.changeStatus({
+    tenantId, workOrderId: order.id, expectedStatus: "in_progress", status: "completed",
+    message: "Entrega concluída", actorUserId: delivererId,
+  });
+  repository.seedProcessForTests({
+    id: processId, tenantId, yardId, serviceOrderId: order.id, profileId: randomUUID(),
+    vehicleUnidentified: false, vehiclePlate: "REC0001", originAuthority: "Órgão de teste",
+    status: "RECEPTION", custodySeqHead: 0, createdAt: new Date(), updatedAt: new Date(),
+  });
+  const input = {
+    tenantId, processId, version: 0, paper: ["trv"] as const,
+    scope: {
+      organizationWide: false, yardIds: new Set([yardId]),
+      branchIds: new Set<string>(), teamIds: new Set<string>(), authorityIds: new Set<string>(),
+    },
+  };
+  await assert.rejects(
+    () => repository.confirmReceptionDocuments({ ...input, userId: delivererId }),
+    isGuardFailure("reception_deliverer_cannot_receive"),
+  );
+  const view = await repository.confirmReceptionDocuments({ ...input, userId: receiverId });
+  assert.equal(view.version, 1);
+});
+
 if (!databaseUrl) {
   test("FP-7 requer PostgreSQL migrado", { skip: "Defina DATABASE_URL." });
 } else {
@@ -122,7 +157,7 @@ if (!databaseUrl) {
     profileId = profile.id;
     const key = "legacy_yard_operator";
     const operator = await admin.role.create({ data: { tenant_id: tenantId, key, name: key, scope: "tenant" } });
-    for (const permissionKey of ["impound:read", "impound:transition", "screen:patios.processes"]) {
+    for (const permissionKey of ["impound:read", "impound:transition", "impound:receive", "screen:patios.processes"]) {
       const permission = await ensurePermission(admin, permissionKey);
       await admin.rolePermission.create({ data: { role_id: operator.id, permission_id: permission.id } });
     }
@@ -146,7 +181,13 @@ if (!databaseUrl) {
     const transitionPermission = await ensurePermission(admin, "impound:transition");
     await admin.userPermissionGrant.create({ data: {
       tenant_id: tenantId, user_id: readOnly.id, permission_id: transitionPermission.id,
-      effect: "deny", reason: "Operador de consulta da recepção",
+      effect: "deny", reason: "Operador de consulta: não dirige a FSM",
+      created_by: readOnly.id, updated_by: readOnly.id,
+    } });
+    const receivePermission = await ensurePermission(admin, "impound:receive");
+    await admin.userPermissionGrant.create({ data: {
+      tenant_id: tenantId, user_id: readOnly.id, permission_id: receivePermission.id,
+      effect: "deny", reason: "Operador de consulta da recepção: não registra recepção",
       created_by: readOnly.id, updated_by: readOnly.id,
     } });
     server = createApp(new PrismaCoreSaasService(new PrismaCoreSaasStore(role.client), role.client)).listen(0, "127.0.0.1");
@@ -397,7 +438,7 @@ if (!databaseUrl) {
     assert.equal((await pendingAudit(id)).length, 1);
   });
 
-  test("T-7-2-db respeita a permissão de transição e o pátio do ator", async () => {
+  test("T-7-2-db respeita a permissão de recepção e o pátio do ator", async () => {
     const id = await seedReception({ complete: false });
     const before = await state(id);
     const denied = await recordPending(id, { reason: "Aguardando conferência" }, readOnly);

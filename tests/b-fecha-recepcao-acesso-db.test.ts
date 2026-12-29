@@ -355,7 +355,7 @@ if (!connectionString) {
   // B-LEG-M10-03 03d (Vale 29/12): confirmar a RECEPÇÃO deixa de reusar a transição e exige a permissão própria
   // `impound:receive`. O técnico de campo (guincheiro) tenta confirmar o próprio reboque e é recusado; a negação
   // individual da permissão também recusa; o operador de pátio (web) confirma.
-  test("T-REC-02 03d: só impound:receive confirma a recepção (papel + mutação)", { timeout: CASE_TIMEOUT_MS }, async () => {
+  test("T-REC-02 03d: só impound:receive confirma a recepção, o entregador não confirma a própria e o recebimento final exige a chave", { timeout: CASE_TIMEOUT_MS }, async () => {
     const [yard] = orgA.yards as [Yard, Yard];
     const opener = await actorOf(orgA, "legacy_yard_operator", [{ yardId: yard.id }]);
     const created = await post(opener, entry(orgA, yard.id, suggestedItem(orgA)));
@@ -366,6 +366,7 @@ if (!connectionString) {
     assert.equal((await call(opener, "POST", `${route}/transitions`, screen, { to: "RECEPTION" })).status, 200, "leva o processo à recepção");
 
     const confirm = (actor: Actor) => call(actor, "POST", `${route}/reception-documents/confirm`, screen, { paper: ["trv"], version: 0 });
+    const receive = (actor: Actor) => call(actor, "POST", `${route}/transitions`, screen, { to: "ACTIVE_CUSTODY" });
 
     // Papel: guincheiro (field_technician) não tem impound:receive — nem o próprio reboque ele confirma.
     const guincheiro = await actorOf(orgA, "field_technician", [{ yardId: yard.id }]);
@@ -377,8 +378,26 @@ if (!connectionString) {
     const bloqueado = await actorOf(orgA, "legacy_yard_operator", [{ yardId: yard.id }], "impound:receive");
     await refused(orgA.id, 403, "negação individual de impound:receive", () => confirm(bloqueado));
 
-    // Quem recebe de verdade confirma.
+    // B-LEG-M10-03 03d (fix d14appxfix) — o entregador da OS é vinculado DE VERDADE: concluiu a OS deste processo.
+    const deliverer = await actorOf(orgA, "legacy_yard_operator", [{ yardId: yard.id }]);
+    const order = await admin.workOrder.create({
+      data: {
+        tenant_id: orgA.id, code: `OS-${randomUUID().slice(0, 8)}`, title: "Remoção", yard_id: yard.id,
+        status: "completed", completed_at: new Date(), completed_by: deliverer.userId,
+      },
+    });
+    await admin.impoundProcess.update({ where: { id: processId }, data: { service_order_id: order.id } });
+
+    // O entregador TEM impound:receive, mas não confirma a própria recepção (a mesma regra da pendência).
+    const auto = await confirm(deliverer);
+    assert.equal(auto.status, 409, auto.text);
+    assert.equal(auto.body.error?.reason, "reception_deliverer_cannot_receive");
+
+    // Quem recebe de verdade (não é o entregador) confirma.
     assert.equal((await confirm(opener)).status, 200, "operador de pátio confirma a recepção");
+
+    // O recebimento FINAL (RECEPTION→ACTIVE_CUSTODY) também exige impound:receive: a negação individual recusa sem gravar.
+    await refused(orgA.id, 403, "recebimento final sem impound:receive", () => receive(bloqueado));
   });
 
   for (const roleKey of FIVE) {
