@@ -51,6 +51,8 @@ type RefreshSessionResult =
       readonly refreshTokenExpiresAt: Date;
       readonly refreshTokenExpiresIn: number;
       readonly sessionId: string;
+      // B-APP-SO-CAMPO (fix d14appxfix) — papéis efetivos do token renovado, para a rota publicar a decisão do app.
+      readonly roles: readonly string[];
     }
   | {
       readonly ok: false;
@@ -452,6 +454,7 @@ export class AuthSessionService {
         refreshTokenExpiresAt,
         refreshTokenExpiresIn,
         sessionId: payload.session_id,
+        roles: tokenScope.roles,
       };
     });
   }

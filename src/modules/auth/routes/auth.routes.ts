@@ -20,6 +20,7 @@ import {
   type TokenBucketStore,
 } from "../../portal-shared/token-bucket.js";
 import { env } from "../../../config/env.js";
+import { resolveMobileAppChannel } from "../../mobile/mobile-access.js";
 import { webhookClientIp } from "../../subscription-billing/webhooks/subscription-billing.webhook.routes.js";
 import {
   attachAuthenticatedActor,
@@ -70,6 +71,17 @@ import type { AuthorityMobileAuthService } from "../../authority/authority-mobil
 // da fonte de verdade (catálogo), em vez de um mapa hardcoded que sai de sincronia.
 function resolveLoginPermissions(roleKeys: readonly string[]): string[] {
   return resolveKnownRolePermissions(roleKeys);
+}
+
+// B-APP-SO-CAMPO (fix d14appxfix) — a decisão de quem entra no app também vai em login/renovação/leitura de sessão,
+// na mesma forma do bootstrap (`access.channel.mobile_app`). O app lê o bootstrap como fonte; estes corpos publicam a
+// decisão para o ciclo inteiro da sessão, com o mesmo resolvedor fail-closed do servidor.
+function buildMobileAppAccess(permissions: readonly string[], roles: readonly string[]) {
+  return {
+    channel: {
+      mobile_app: resolveMobileAppChannel(permissions, { roles, adminEntry: env.MOBILE_APP_ADMIN_ENTRY }),
+    },
+  };
 }
 
 // B-LEG-M11-05F (E3-2a.3) — o 503 do 2º fator não pode ser mudo: a CLASSE e o motivo do erro vão no log
@@ -674,6 +686,10 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
           must_change_password: tokenScope.scope === "password_change",
           roles: tokenScope.restricted ? [] : loginResult.roles,
           permissions: tokenScope.restricted ? [] : resolveLoginPermissions(tokenScope.roles),
+          access: buildMobileAppAccess(
+            tokenScope.restricted ? [] : resolveLoginPermissions(tokenScope.roles),
+            tokenScope.roles,
+          ),
         },
       });
     } catch {
@@ -708,6 +724,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
         return;
       }
 
+      const refreshRoles = refreshResult.roles ?? [];
       response.status(200).json({
         data: {
           access_token: refreshResult.accessToken,
@@ -725,6 +742,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
           session_id: refreshResult.sessionId,
           sessionId: refreshResult.sessionId,
           personalData: refreshResult.personalData,
+          access: buildMobileAppAccess(resolveLoginPermissions(refreshRoles), refreshRoles),
         },
       });
     } catch {
@@ -873,6 +891,10 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
           must_change_password: tokenScope.scope === "password_change",
           roles: [...tokenScope.roles],
           permissions: tokenScope.restricted ? [] : resolveLoginPermissions(tokenScope.roles),
+          access: buildMobileAppAccess(
+            tokenScope.restricted ? [] : resolveLoginPermissions(tokenScope.roles),
+            tokenScope.roles,
+          ),
         },
       });
     } catch (error) {
