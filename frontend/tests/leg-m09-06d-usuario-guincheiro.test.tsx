@@ -507,3 +507,39 @@ test("sem leitura de guincheiros confirma e permanece em Usuários", async () =>
     assert.doesNotMatch(page.content(), /Acesso não autorizado|TELA GUINCHEIROS/);
   } finally { await page.unmount(); }
 });
+
+test("06d: Usuários nas três aparências (A, B, C) abre janela em paisagem e navega para Guincheiros após gravar", async () => {
+  const { appearanceStorageKey } = await import("../src/modules/appearance/appearance.storage");
+  const key = appearanceStorageKey(ORG, session.user.id)!;
+  assert.ok(key, "chave de aparência por tenant e usuário");
+
+  for (const app of ["A", "B", "C"] as const) {
+    // Reusa mount ajustando preferência pessoal antes da montagem
+    dom.storage.set(key, JSON.stringify({ usuarios: app }));
+    const originalClear = dom.storage.clear.bind(dom.storage);
+    dom.storage.clear = () => {
+      originalClear();
+      dom.storage.set(key, JSON.stringify({ usuarios: app }));
+    };
+    const page = await mount();
+    dom.storage.clear = originalClear;
+    try {
+      const rootEl = elements(dom.doc.body, (el) => el.getAttribute("data-aparencia") === app)[0];
+      assert.ok(rootEl, `aparência ${app} montada em Usuários`);
+      await page.openRow("Ana Ativa");
+      const btn = page.button(ACTION);
+      assert.ok(btn, `${app}: ação Usar como guincheiro visível`);
+      await page.fire(btn, "onClick");
+      const dlg = page.dialog();
+      assert.ok(dlg, `${app}: modal aberto`);
+      assert.match(dlg!.getAttribute("class") ?? "", /ui-modal--lg/, `${app}: modal Usar como guincheiro em paisagem (size=lg)`);
+      await page.change("tow-user-supplier", "sup-1");
+      await page.change("tow-user-yard", "yard-1");
+      await page.submit();
+      assert.equal(page.posts.length, 1, `${app}: 1 POST /tow-drivers/from-user`);
+      assert.match(page.content(), /TELA GUINCHEIROS/, `${app}: redireciona para tela de destino após gravar`);
+    } finally {
+      await page.unmount();
+    }
+  }
+});

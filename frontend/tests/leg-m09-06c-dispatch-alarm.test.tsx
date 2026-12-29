@@ -334,3 +334,40 @@ test("T-02C-06 pico: no maximo tres bipes no ciclo, replay silencioso e limpeza 
   assert.equal(audioCloses, closesBefore + 1);
   assert.equal(dom.intervals.filter((interval) => interval.ms === 10_000 && interval.fn).length, 0);
 });
+
+test("06c: intervalo máximo de 10s, preferência pessoal recarregada entre sessões e erro de leitura não dispara bipe", async () => {
+  const { INCOMING_REFRESH_MS } = await import("../src/modules/dispatch/useIncomingRemovals");
+  assert.ok(INCOMING_REFRESH_MS > 0 && INCOMING_REFRESH_MS <= 10_000, `intervalo ${INCOMING_REFRESH_MS}ms deve ser <= 10_000ms`);
+
+  queue = [item(CALL)];
+  alarmPreference = false;
+  beeps = 0;
+  dom.intervals.length = 0;
+  const first = await mount([READ]);
+  const activeIntervals = dom.intervals.filter((interval) => interval.fn && interval.ms > 0);
+  assert.ok(activeIntervals.some((interval) => interval.ms <= 10_000), "polling ativo <= 10s registrado");
+  await fire(button(first.container, /Ligar o som/), "onClick");
+  assert.equal(alarmPreference, true);
+  await first.unmount();
+
+  // Nova sessão recarrega preferência pessoal ligada do servidor sem autoplay até gesto no navegador.
+  const second = await mount([READ]);
+  try {
+    queue = [item(id(7)), item(CALL)];
+    await tick();
+    assert.equal(beeps, 0, "preferência salva não toca sem gesto nesta aba");
+    await fire(button(second.container, /Ativar o som neste navegador/), "onClick");
+    listStatus = 500;
+    queue = [item(id(8)), item(id(7)), item(CALL)];
+    await tick();
+    assert.equal(beeps, 0, "erro 500 no polling não dispara alarme falso");
+    listStatus = 200;
+    await tick();
+    assert.equal(beeps, 1, "novo chamado após reativar e recuperar leitura dispara 1 bipe");
+  } finally {
+    await second.unmount();
+    queue = [item(CALL)];
+    alarmPreference = false;
+    listStatus = 200;
+  }
+});

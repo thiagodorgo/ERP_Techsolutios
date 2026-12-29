@@ -121,11 +121,11 @@ function Switcher() {
   return null;
 }
 
-async function mount(route: string, tenant = "org-a") {
+async function mount(route: string, tenant = "org-a", perms: readonly string[] = ALL) {
   serverTenant = tenant;
   dom.storage.clear();
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["Gestor Operacional"], permissions: [...ALL] } });
-  dom.storage.set("erp-techsolutions.active-context", JSON.stringify(contextOf(tenant, tenant)));
+  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["Gestor Operacional"], permissions: [...perms] } });
+  dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ ...contextOf(tenant, tenant), permissions: [...perms] }));
   const container = dom.doc.createElement("div");
   dom.doc.body.appendChild(container);
   const root = createRoot(container as unknown as Element);
@@ -309,6 +309,36 @@ test("Concordância · 1 vigente / 5 vigentes, 1 vencida / 2 vencidas, 'vencendo
     await changeOrg("org-b");
     assert.match(labelOf(/Vigentes?/), /1\s*Vigente(?!s)/);
     assert.match(labelOf(/Vencidas?/), /1\s*Vencida(?!s)/);
+  } finally {
+    await page.unmount();
+  }
+});
+
+test("06f: sem provider_vehicles:update mantém data de vencimento e situação visíveis na linha e no detalhe sem botão Renovar", async () => {
+  const vigDay = addDays(TODAY, 30);
+  const expDay = addDays(TODAY, -5);
+  const rows = [
+    veh("v-read", "VIG1234", vigDay),
+    veh("e-read", "EXP5678", expDay),
+  ];
+  installServer({ byTenant: { "org-a": rows } });
+  const page = await mount("/cadastros/reboques", "org-a", ["provider_vehicles:read"]);
+  try {
+    const [y, m, d] = expDay.split("-");
+    const formattedExp = `${d}/${m}/${y}`;
+    const bodyText = text(page.container);
+    assert.match(bodyText, /EXP5678/);
+    assert.match(bodyText, new RegExp(formattedExp.replace(/\//g, "\\/")));
+    assert.match(bodyText, /Vencida/);
+    assert.match(bodyText, /Vigente/);
+    assert.equal(buttonWith(page.container, /Renovar/), undefined, "sem provider_vehicles:update botão Renovar fica oculto na raiz");
+
+    await openRow(page.container, "EXP5678");
+    const expandedText = text(page.container);
+    assert.match(expandedText, new RegExp(`Autorizado até.*${formattedExp.replace(/\//g, "\\/")}|${formattedExp.replace(/\//g, "\\/")}`));
+    assert.match(expandedText, /Vencida/);
+    assert.equal(buttonWith(page.container, /Renovar/), undefined, "no detalhe também não exibe Renovar sem permissão de atualizar");
+    assert.equal(buttonWith(page.container, /Editar/), undefined, "não exibe Editar sem provider_vehicles:update");
   } finally {
     await page.unmount();
   }
