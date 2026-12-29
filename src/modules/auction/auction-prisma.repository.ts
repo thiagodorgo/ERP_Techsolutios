@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { PrismaAuctionWinnerRepository } from "./auction-winner.repository.js";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { AUCTION_LIVE_PAYMENT_INTENT_STATUSES } from "./auction-lot-dispatch.types.js";
-import { canWriteBranchResource, type ReadableBranchResourceScope, YardBranchReader } from "../core-saas/access-scope/branch-resource-scope.js";
+import { canWriteBranchResource, canWriteBranchResourcesInTx, type ReadableBranchResourceScope, YardBranchReader } from "../core-saas/access-scope/branch-resource-scope.js";
 import type { EffectiveUserAccessScope, UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import type { AuctionEventReadScope, AuctionEventRepository, AuctionLotWriteScope } from "./auction.repository.js";
 import { assertLotEventReach, auctionEventNotFound, createAuctionInspectionComplete, auctionLotDebtsSettledError, auctionLotProcessNotFound, canAccessAuctionLotProcess, AUCTION_EVENT_SEARCH_DATE, AUCTION_EVENT_SEARCH_UUID, auctionLotVehicleLabel, businessDateAddDays, businessDateEndOfMonth, publicEventFields } from "./auction.repository.js";
@@ -2061,6 +2061,31 @@ function transactionYardBranches(tx: Prisma.TransactionClient): YardBranchReader
   };
 }
 
+async function assertAuctionEventWriteScope(
+  tx: Prisma.TransactionClient,
+  actor: { tenantId: string; userId: string },
+  eventId: string | undefined,
+  destination: string | null | undefined,
+): Promise<void> {
+  let currentBranch: string | null | undefined;
+  const allowed = await canWriteBranchResourcesInTx(tx, actor, async () => {
+    if (eventId !== undefined) {
+      const [event] = await tx.$queryRaw<Array<{ branch_id: string | null }>>`
+        SELECT branch_id FROM auction_events
+        WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${eventId}::uuid FOR UPDATE`;
+      if (!event) throw auctionEventNotFound();
+      currentBranch = event.branch_id;
+    }
+    return { branchIds: [currentBranch, destination].filter((branch): branch is string | null => branch !== undefined) };
+  });
+  if (allowed) return;
+  if (currentBranch !== undefined) {
+    const scope = await auctionTransactionScope(tx, actor.tenantId, actor.userId);
+    await assertLotEventReach(scope, currentBranch, actor.tenantId, transactionYardBranches(tx));
+  }
+  throw new AuctionError(403, "FORBIDDEN", "branch_scope_forbidden", "The actor cannot change auction events of this branch.");
+}
+
 function auctionEventScopeWhere(scope?: ReadableBranchResourceScope): Prisma.AuctionEventWhereInput {
   if (!scope || scope.organizationWide) return {};
   return { OR: [{ branch_id: { in: [...scope.branchIds] } }, ...(scope.includesGlobal ? [{ branch_id: null }] : [])] };
@@ -2176,10 +2201,16 @@ async function restrictionAlertCountFor(tx: Prisma.TransactionClient, tenantId: 
 export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
 
-  create(tenantId: string, actorId: string, actionId: string, fields: AuctionEventFields) {
+  create(tenantId: string, actorId: string, actionId: string, fields: AuctionEventFields, checkBranchScope = false) {
     return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      if (checkBranchScope) await assertAuctionEventWriteScope(tx, { tenantId, userId: actorId }, undefined, fields.branchId);
       const replay = await tx.auctionEvent.findFirst({ where: { tenant_id: tenantId, created_by: actorId, client_action_id: actionId } });
-      if (replay) return { event: eventFromDb(replay), created: false };
+      if (replay) {
+        if (checkBranchScope && replay.branch_id !== fields.branchId) {
+          await assertAuctionEventWriteScope(tx, { tenantId, userId: actorId }, replay.id, fields.branchId);
+        }
+        return { event: eventFromDb(replay), created: false };
+      }
       if (fields.branchId) {
         assertBranchFound(await tx.$queryRaw<Array<{ id: string }>>`
           SELECT id FROM branches WHERE tenant_id = ${tenantId}::uuid AND id = ${fields.branchId}::uuid`);
@@ -2195,6 +2226,9 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
       const row = await tx.auctionEvent.findFirst({ where: id ? { tenant_id: tenantId, id } :
         { tenant_id: tenantId, created_by: actorId, client_action_id: actionId } });
       if (!row) throw new AuctionError(409, "AUCTION_CONFLICT", "idempotency_conflict", "Event creation could not be resolved.");
+      if (checkBranchScope && !id && row.branch_id !== fields.branchId) {
+        await assertAuctionEventWriteScope(tx, { tenantId, userId: actorId }, row.id, fields.branchId);
+      }
       const event = eventFromDb(row);
       if (id) await tx.auctionEventChange.create({ data: { tenant_id: tenantId, event_id: id, version: 1,
         actor_id: actorId, before: Prisma.JsonNull, after: publicEventFields(event) as Prisma.InputJsonValue } });
@@ -2235,8 +2269,9 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
     });
   }
 
-  update(tenantId: string, eventId: string, actorId: string, expectedVersion: number, fields: AuctionEventFields, reason: string | null) {
+  update(tenantId: string, eventId: string, actorId: string, expectedVersion: number, fields: AuctionEventFields, reason: string | null, checkBranchScope = false) {
     return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      if (checkBranchScope) await assertAuctionEventWriteScope(tx, { tenantId, userId: actorId }, eventId, fields.branchId);
       const current = await tx.auctionEvent.findFirst({ where: { tenant_id: tenantId, id: eventId } });
       if (!current) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
       if (current.status === "CANCELLED" || current.version !== expectedVersion) throw new AuctionError(409, "AUCTION_CONFLICT", "version_conflict", "Auction event version changed.");
@@ -2259,8 +2294,9 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
     });
   }
 
-  cancel(tenantId: string, eventId: string, actorId: string, expectedVersion: number, reason: string) {
+  cancel(tenantId: string, eventId: string, actorId: string, expectedVersion: number, reason: string, checkBranchScope = false) {
     return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      if (checkBranchScope) await assertAuctionEventWriteScope(tx, { tenantId, userId: actorId }, eventId, undefined);
       const locked = await tx.$queryRaw<Array<{ id: string }>>`
         SELECT id FROM auction_events WHERE tenant_id = ${tenantId}::uuid AND id = ${eventId}::uuid FOR UPDATE`;
       if (!locked.length) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");

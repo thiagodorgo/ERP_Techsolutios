@@ -77,6 +77,25 @@ async function rejection(promise: Promise<unknown>) {
   return response;
 }
 
+test("T-F05-write: editar e cancelar distinguem só o evento que o ator pode ler", async () => {
+  const f = await fixture();
+  const branch = f.service([f.branch]);
+  const yard = f.service([f.yard]);
+  const absent = randomUUID();
+  const hiddenBefore = await f.repo.get(f.actor.tenantId, f.hidden.id);
+  const ownBefore = await f.repo.get(f.actor.tenantId, f.event.id);
+  for (const change of [
+    (service: AuctionEventService, id: string) => service.update(f.actor, id, { name: "Outro nome", expectedVersion: 1 }),
+    (service: AuctionEventService, id: string) => service.cancel(f.actor, id, { reason: "Motivo", expectedVersion: 1 }),
+  ]) {
+    assert.deepEqual(await rejection(change(branch, f.hidden.id)), await rejection(change(branch, absent)));
+    await assert.rejects(change(yard, f.event.id), (error: unknown) =>
+      error instanceof AuctionError && error.statusCode === 403 && error.reason === "branch_scope_forbidden");
+  }
+  assert.deepEqual(await f.repo.get(f.actor.tenantId, f.hidden.id), hiddenBefore);
+  assert.deepEqual(await f.repo.get(f.actor.tenantId, f.event.id), ownBefore);
+});
+
 test("T-F05b-list: recorta pátio e autoridade antes da página, total e saldo", async () => {
   const f = await fixture();
   const service = f.service([f.yard, f.byAuthority]);
