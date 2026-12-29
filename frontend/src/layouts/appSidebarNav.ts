@@ -1,3 +1,4 @@
+import { FINANCE_TITLE_SCREENS, hasFinanceTitleScreen } from "../modules/finance/screen-access";
 import { BILLING_REPORT_NAVIGATION, NOTICE_EDICT_NAVIGATION, STOCK_CUSTODY_NAVIGATION, isReportNavigationVisible, reportNavigationItem, type ReportNavigationSession } from "../modules/navigation/report-navigation.access";
 import {
   KeyRound,
@@ -462,6 +463,17 @@ export function buildSidebarNav(
         && reportSession.permissions.includes("fiscal_documents:read")
         && (reportSession.menu?.items.some((entry) => entry.path === item.path && entry.status === "implemented") ?? false);
     }
+    const titleSide = item.path === COBRANCAS.path ? "receivable" : item.path === PAGAMENTOS.path ? "payable" : undefined;
+    if (titleSide && reportSession) {
+      const permissions = reportSession.permissions;
+      if (!hasFinanceTitleScreen(permissions, reportSession.backendRoles, titleSide)) return false;
+      if (!permissions.includes("financial_titles:read") && !permissions.includes(FINANCE_TITLE_SCREENS[titleSide].read)) return false;
+    }
+    if (item.path === FECHAMENTO.path && reportSession) {
+      if (!reportSession.permissions.includes("financial_period:read")) return false;
+      if (reportSession.backendRoles?.some((role) => role.startsWith("legacy_"))
+          && !reportSession.permissions.includes("screen:finance.period_closes")) return false;
+    }
     const report = reportNavigationItem(item.path);
     return MVP_NAV_PATHS.has(item.path) && (report
       ? isReportNavigationVisible(reportSession, report)
@@ -612,6 +624,14 @@ export function canAccessExitQueue(
   return temFila && (!perfilLegado || temTela);
 }
 
+export function canAccessTariffs(menu: {
+  readonly items: readonly { readonly path: string; readonly status?: string }[];
+  readonly governedPaths: readonly string[];
+}): boolean {
+  return menu.governedPaths.includes(TARIFAS.path)
+    && menu.items.some((item) => item.path === TARIFAS.path && item.status !== "planned");
+}
+
 export function computeHiddenNavPaths(
   menuItems: readonly { readonly path: string; readonly status?: string }[],
   governedPaths: readonly string[],
@@ -622,6 +642,10 @@ export function computeHiddenNavPaths(
   const visible = new Set(menuItems.map((item) => item.path));
   for (const path of governedPaths) {
     if (!visible.has(path)) hidden.add(path);
+  }
+  if (!canAccessTariffs({ items: menuItems, governedPaths })) hidden.add(TARIFAS.path);
+  if (permissions && !permissions.includes("cheques:read")) {
+    hidden.add(CHEQUES.path);
   }
   if (permissions && !canAccessLeiloes(permissions, backendRoles)) {
     hidden.add(LEILOES.path);

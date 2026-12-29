@@ -214,6 +214,8 @@ function buildWhere(input: FuelLogFilters): Prisma.FuelLogWhereInput {
     tenant_id: input.tenantId,
     ...(input.clientActionId ? { client_action_id: input.clientActionId } : {}),
     ...(input.vehicleId ? { vehicle_id: input.vehicleId } : {}),
+    station: input.station,
+    payment_mode: input.paymentMode,
     ...(input.isActive !== undefined ? { is_active: input.isActive } : {}),
     ...(input.from || input.to ? { fueled_at: fueledAt } : {}),
     ...(input.search

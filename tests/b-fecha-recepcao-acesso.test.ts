@@ -21,6 +21,7 @@ import { getMemoryPriceTableRepositoryForTests, resetPriceTableRuntimeForTests }
 import { getMemoryServiceCatalogRepositoryForTests, resetServiceCatalogRuntimeForTests } from "../src/modules/service-catalog/service-catalog.service.js";
 import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.service.js";
 import { resetVehicleTypeRuntimeForTests } from "../src/modules/vehicle-types/vehicle-types.service.js";
+import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.service.js";
 import { memoryVehicleTypeId } from "./helpers/tipo-de-veiculo.js";
 
 // B-FECHA-RECEPCAO-TELA F0 — T-REC-12 (CA-12): quem não lança cobrança (sem charging:create) só abre a entrada com o
@@ -99,13 +100,13 @@ async function scenario(options: { readonly withRemoval?: boolean } = {}): Promi
   return { tenantId, userId: randomUUID(), profileId, yardId, otherYardId, removalCatalogId, additionalCatalogId, removalTariffId, additionalTariffId };
 }
 
-async function call(ctx: Ctx, asRole: string, method: string, path: string, body?: Json): Promise<{ status: number; body: Json; text: string }> {
+async function call(ctx: Ctx, asRole: string, method: string, path: string, body?: Json, screen = SCREEN): Promise<{ status: number; body: Json; text: string }> {
   // SEM_PRECO: o Operador com `charging:read` negada à pessoa. O cabeçalho só retira permissão do perfil, nunca acrescenta.
   const role = asRole === SEM_PRECO ? OPERADOR : asRole;
   const kept = asRole === SEM_PRECO ? { "x-permissions": (ROLE_PERMISSIONS as Record<string, readonly string[]>)[OPERADOR]!.filter((key) => key !== "charging:read").join(",") } : {};
   const response = await fetch(`${base}${path}`, {
     method,
-    headers: { "content-type": "application/json", "x-tenant-id": ctx.tenantId, "x-user-id": ctx.userId, "x-role": role, "x-screen-path": SCREEN, ...kept },
+    headers: { "content-type": "application/json", "x-tenant-id": ctx.tenantId, "x-user-id": ctx.userId, "x-role": role, "x-screen-path": screen, ...kept },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
   const text = await response.text();
@@ -272,4 +273,45 @@ test("T-REC-12g: a prévia com valores abre ao Operador, igual à da Liberação
   const refused = await preview(SEM_PRECO);
   assert.deepEqual([refused.status, refused.body.error?.reason], [403, "permission_required"], refused.text);
   assertNoMoney(refused, "prévia negada");
+});
+
+test("T-REC-F0b: o seletor recebe apenas vagas livres e os dados mínimos", async () => {
+  const ctx = await scenario({ withRemoval: false });
+  const yards = getMemoryYardRepositoryForTests();
+  const yard = await yards.createYard({
+    tenantId: ctx.tenantId, branchId: randomUUID(), name: "Patio da recepcao",
+    address: "Rua de teste", timezone: "America/Sao_Paulo",
+  });
+  const otherYard = await yards.createYard({
+    tenantId: ctx.tenantId, branchId: yard.branchId, name: "Outro patio",
+    address: "Outra rua", timezone: "America/Sao_Paulo",
+  });
+  const area = await yards.createArea({ tenantId: ctx.tenantId, yardId: yard.id, kind: "BLOCK", name: "A" });
+  const free = await yards.createSpot({
+    tenantId: ctx.tenantId, areaId: area.id, code: "01", vehicleClass: "CAR", covered: true,
+  });
+  const blocked = await yards.createSpot({ tenantId: ctx.tenantId, areaId: area.id, code: "02", vehicleClass: "CAR" });
+  await yards.updateSpot({ tenantId: ctx.tenantId, spotId: blocked.id, status: "BLOCKED" });
+  scopes = [{ scope_type: "YARD", yard_id: yard.id }];
+  const path = "/impound-processes/spot-options";
+  const detailScreen = "/patios/processos/" + randomUUID();
+  const yardOption = { id: yard.id, name: yard.name };
+
+  const list = await call(ctx, OPERADOR, "GET", path, undefined, detailScreen);
+  assert.equal(list.status, 200, list.text);
+  assert.deepEqual(list.body.data, { yards: [yardOption], spots: [] });
+  for (const role of [OPERADOR, LIBERACAO, "legacy_yard_supervisor"]) {
+    const result = await call(ctx, role, "GET", path + "?yard_id=" + yard.id, undefined, detailScreen);
+    assert.equal(result.status, 200, result.text);
+    assert.deepEqual(result.body.data, {
+      yards: [yardOption],
+      spots: [{ id: free.id, code: free.code, vehicleClass: "CAR", covered: true }],
+    });
+  }
+
+  const absent = await call(ctx, OPERADOR, "GET", path + "?yard_id=" + randomUUID(), undefined, detailScreen);
+  const outside = await call(ctx, OPERADOR, "GET", path + "?yard_id=" + otherYard.id, undefined, detailScreen);
+  assert.deepEqual([outside.status, outside.body.error], [404, absent.body.error]);
+  assert.equal(absent.status, 404);
+  assert.equal((await call(ctx, "legacy_consultation", "GET", path, undefined, detailScreen)).status, 403);
 });

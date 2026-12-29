@@ -2,8 +2,9 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import type { BranchRepository } from "../branches/branch.repository.js";
-import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { canAccessRequiredYard, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import type { FiscalDocumentRepository } from "../fiscal/fiscal-document.repository.js";
+import { getMemoryImpoundDocumentRepositoryForTests } from "../impound/impound.document.service.js";
 import type { InMemoryImpoundRepository } from "../impound/impound.repository.js";
 import { getMemoryProcessPartyRoleRepositoryForTests } from "../parties/process-party.service.js";
 import { moneyFromDecimalStrings } from "../reports/report.export.js";
@@ -20,7 +21,7 @@ type ReadPickupPages<T> = (page: (limit: number, offset: number) => Promise<Auct
 export interface AuctionPickupReportRepository {
   assertFilterReach(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters): Promise<void>;
   withExportPages<T>(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters, read: ReadPickupPages<T>, includeOwnerReference?: boolean): Promise<T>;
-  list(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters): Promise<AuctionPickupReportPage>;
+  list(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters, includeReleaseTerm?: boolean): Promise<AuctionPickupReportPage>;
 }
 
 type SqlRow = Omit<AuctionPickupReportRow, "dfe" | "historical"> & {
@@ -52,12 +53,43 @@ export class PrismaAuctionPickupReportRepository implements AuctionPickupReportR
     });
   }
 
-  list(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters): Promise<AuctionPickupReportPage> {
+  list(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters, includeReleaseTerm = false): Promise<AuctionPickupReportPage> {
     return withTenantRls(this.client, tenantId, async (tx) => {
       if (filters.source === "legacy") {
         return slicePickupPage(await this.listLegacySelection(tx, tenantId, scope, filters), filters);
       }
-      return this.listCurrentPage(tx, tenantId, scope, filters);
+      const page = await this.listCurrentPage(tx, tenantId, scope, filters);
+      if (!includeReleaseTerm) return page;
+
+      const eligible = page.items.filter((row): row is AuctionPickupReportRow & { processId: string } =>
+        row.processId !== null && canAccessRequiredYard(scope, row.yardId));
+      // A emissão no ato cria a V1. Reemissões preservam sourceAct, mas não substituem a V1 na relação.
+      if (eligible.length === 0) return page;
+      const terms = await tx.impoundProcessDocument.findMany({
+        where: {
+          tenant_id: tenantId,
+          document_type: "AUCTION_RELEASE_TERM",
+          version: 1,
+          OR: eligible.map((row) => ({
+            process_id: row.processId,
+            AND: [
+              { payload: { path: ["sourceAct", "kind"], equals: "AUCTION_PICKUP" } },
+              { payload: { path: ["sourceAct", "id"], equals: row.id } },
+            ],
+          })),
+        },
+        select: { process_id: true, document_id: true, version: true, issued_at: true },
+      });
+      return {
+        ...page,
+        items: page.items.map((row) => {
+          const [term, duplicate] = terms.filter((item) => item.process_id === row.processId);
+          return term && !duplicate ? {
+            ...row,
+            releaseTerm: { documentId: term.document_id, version: term.version, issuedAt: term.issued_at },
+          } : row;
+        }),
+      };
     });
   }
 
@@ -203,8 +235,26 @@ export class MemoryAuctionPickupReportRepository implements AuctionPickupReportR
     await this.listSelection(tenantId, scope, filters);
   }
 
-  async list(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters): Promise<AuctionPickupReportPage> {
-    return slicePickupPage(await this.listSelection(tenantId, scope, filters), filters);
+  async list(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters, includeReleaseTerm = false): Promise<AuctionPickupReportPage> {
+    const page = slicePickupPage(await this.listSelection(tenantId, scope, filters), filters);
+    if (!includeReleaseTerm) return page;
+
+    const documents = getMemoryImpoundDocumentRepositoryForTests();
+    const items = await Promise.all(page.items.map(async (row) => {
+      if (!row.processId || !canAccessRequiredYard(scope, row.yardId)) return row;
+      const versions = await documents.listDocumentsForProcess(tenantId, row.processId);
+      const [term, duplicate] = versions.filter((version) => {
+        const act = version.payload.sourceAct;
+        return version.documentType === "AUCTION_RELEASE_TERM" && version.version === 1 &&
+          act !== null && typeof act === "object" && !Array.isArray(act) &&
+          "kind" in act && act.kind === "AUCTION_PICKUP" && "id" in act && act.id === row.id;
+      });
+      return term && !duplicate ? {
+        ...row,
+        releaseTerm: { documentId: term.documentId, version: term.version, issuedAt: term.issuedAt },
+      } : row;
+    }));
+    return { ...page, items };
   }
 
   async withExportPages<T>(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters, read: ReadPickupPages<T>, includeOwnerReference = false): Promise<T> {

@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
-import { ExitDocumentError, getExitDocument, listExitDocumentPrints, listIssuedExitDocuments } from "./exit-documents.service";
+import type { TermHistoryItem } from "./exit-documents.adapter";
+import { ExitDocumentError, getExitDocument, getIssuedExitDocument, listExitDocumentPrints, listIssuedExitDocuments, listTermHistory } from "./exit-documents.service";
 import { listProcessParties } from "./processes.service";
 import type { ExitDocumentIssue, ExitDocumentPayload, ExitDocumentPrintRecord, ExitDocumentType, ExitDocumentsApiContext } from "./exit-documents.types";
 
@@ -95,6 +96,36 @@ export function useExitDocumentLoad(context: ExitDocumentsApiContext | undefined
   return { load, retry };
 }
 
+type ExitDocumentSnapshotLoad =
+  | { readonly status: "idle" | "loading" | "forbidden" | "error" }
+  | { readonly status: "ready"; readonly payload: ExitDocumentPayload };
+
+/** Carrega apenas o retrato selecionado. Metadados de transporte bastam para a reimpressão por ID. */
+export function useExitDocumentSnapshot(
+  context: ExitDocumentsApiContext | undefined, processId: string, documentType: ExitDocumentType, documentId: string | null,
+): { readonly load: ExitDocumentSnapshotLoad; readonly retry: () => void } {
+  const [attempt, setAttempt] = useState(0);
+  const request = useMemo(() => context && documentId && (documentType === "DRIVER_TERM" || documentType === "REPAIR_SHOP_TERM")
+    ? { context, processId, documentType, documentId, attempt }
+    : null, [context, processId, documentType, documentId, attempt]);
+  const [result, setResult] = useState<{ readonly request: typeof request; readonly load: ExitDocumentSnapshotLoad }>();
+  useEffect(() => {
+    if (!request) return;
+    let cancelled = false;
+    getIssuedExitDocument(request.context, request.processId, request.documentType, request.documentId)
+      .then((payload) => {
+        if (!cancelled) setResult({ request, load: { status: "ready", payload } });
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setResult({ request, load: { status: error instanceof ExitDocumentError && error.status === 403 ? "forbidden" : "error" } });
+      });
+    return () => { cancelled = true; };
+  }, [request]);
+  const retry = useCallback(() => setAttempt((current) => current + 1), []);
+  return { load: !request ? { status: "idle" } : result?.request === request ? result.load : { status: "loading" }, retry };
+}
+
 export type TransporterChoice = {
   readonly partyId: string;
   readonly name: string;
@@ -145,4 +176,34 @@ export function useTransporterChoices(context: ExitDocumentsApiContext | undefin
 
   const retry = useCallback(() => setAttempt((current) => current + 1), []);
   return { load, retry };
+}
+
+export type TermHistoryLoad =
+  | { readonly status: "idle" | "loading" | "forbidden" | "error" }
+  | { readonly status: "ready"; readonly items: readonly TermHistoryItem[] };
+
+/** Termos já emitidos. A leitura vale para UM processo e UMA organização: trocar recomeça e descarta a resposta antiga. */
+export function useTermHistory(context: ExitDocumentsApiContext | undefined, processId: string, enabled: boolean) {
+  const key = `${context?.tenantId ?? ""}|${context?.token ?? ""}|${processId}`;
+  const [state, setState] = useState<{ readonly key: string; readonly load: TermHistoryLoad }>({ key: "", load: { status: "idle" } });
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    if (!enabled || !context) return;
+    let cancelled = false;
+    setState((current) => (current.key === key && current.load.status === "ready" ? current : { key, load: { status: "loading" } }));
+    listTermHistory(context, processId)
+      .then((items) => {
+        if (!cancelled) setState({ key, load: { status: "ready", items } });
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) setState({ key, load: { status: error instanceof ExitDocumentError && error.status === 403 ? "forbidden" : "error" } });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [context, processId, key, enabled, attempt]);
+
+  const reload = useCallback(() => setAttempt((current) => current + 1), []);
+  return { load: state.key === key ? state.load : ({ status: "loading" } as const), reload };
 }

@@ -1,5 +1,6 @@
 import "dotenv/config";
 import assert from "node:assert/strict";
+import { isDeepStrictEqual } from "node:util";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import test from "node:test";
@@ -9,6 +10,7 @@ import { openPrismaKit, type PrismaKit } from "./helpers/ass-08c3-prisma-kit.js"
 import { closeServer, getBaseUrl, requestJson } from "./helpers/auth-identity-fixture.js";
 import { grantStatements, provisionMigrationGrants } from "./helpers/migration-grant-statements.js";
 import { PROVISIONED_GLOBAL_ROLE_KEYS } from "./helpers/shared-global-roles.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 // Banco próprio, só migrado, sem semente. A API roda com um papel sem BYPASSRLS; o dono da base só semeia, lê e
 // provoca as corridas segurando a linha do pedido.
@@ -67,7 +69,8 @@ test("F3b pedidos de mudança da conta de pagamento em banco migrado sem semente
     const groupId = await createGroup();
     const yardIds = [randomUUID(), randomUUID()].sort();
     await owner.tenant.create({ data: { id: tenant_id, name: "Organização F3b", slug: tenant_id, status: "active" } });
-    await owner.yard.createMany({ data: yardIds.map(id => ({ id, tenant_id, name: "Pátio F3b", address: "Rua de teste", active: true })) });
+    const branchId = await insertFilialSql(owner, tenant_id);
+    await owner.yard.createMany({ data: yardIds.map(id => ({ id, tenant_id, branch_id: branchId, name: "Pátio F3b", address: "Rua de teste", active: true })) });
     if (inGroup) await owner.economicGroupMember.create({ data: { tenant_id, group_id: groupId, valid_from: new Date("2020-01-01T00:00:00Z") } });
 
     async function person(name: string, roleKey: string | null, options: { group?: string; status?: string; identityId?: string } = {}) {
@@ -91,7 +94,7 @@ test("F3b pedidos de mudança da conta de pagamento em banco migrado sem semente
       const session = await owner.authSession.create({ data: {
         tenant_id, user_id: id, refresh_token_hash: randomUUID(), expires_at: new Date(Date.now() + 1_800_000),
       } });
-      return { id, identity, token: signAccessToken({ tenant_id, user_id: id, email, session_id: session.id, roles: [] }) };
+      return { id, identity, token: await signAccessToken({ tenant_id, user_id: id, email, session_id: session.id, roles: [] }) };
     }
     const admin = await person("admin", "tenant_admin");
     const otherAdmin = await person("outro admin", "tenant_admin");
@@ -291,8 +294,8 @@ test("F3b pedidos de mudança da conta de pagamento em banco migrado sem semente
     assert.deepEqual(await org.confirm(org.manager, pending), refused(403, "forbidden"));
     const after = await org.request(pending.id);
     assert.deepEqual([after.status, after.decided_by], ["pending", null]);
-    assert.equal(secretColumns(after).every((value, index) => Buffer.isBuffer(value)
-      ? value.equals(secretColumns(original)[index]) : value === secretColumns(original)[index]), true);
+    assert.ok(isDeepStrictEqual(secretColumns(after), secretColumns(original)),
+      "os campos protegidos do pedido pendente devem permanecer iguais");
     assert.deepEqual(await org.target(), before);
     assert.deepEqual(await org.audits(), audits);
     assert.deepEqual(await org.notices(), notices);

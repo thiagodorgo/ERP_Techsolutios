@@ -26,7 +26,11 @@ test("T-29 áreas abertas barram, fechadas avisam e alcance integral não acusa"
 
 test("T-29 anexos genéricos exigem as permissões do tipo na conferência", () => {
   const input = base();
-  input.areas = YARD_AREAS.filter((entry) => entry.area === "anexos");
+  const attachments = YARD_AREAS.filter((entry) => entry.area === "anexos");
+  assert.ok(attachments.length > 0);
+  assert.ok(attachments.every((entry) => entry.class === "SEPARA"));
+  // Simula área aberta com as combinações reais de permissões por tipo.
+  input.areas = attachments.map((entry) => ({ ...entry, class: "ABERTA" as const }));
   const person = input.people![0]!;
   for (const permissions of [["financial_entries:read"], ["damages:read"], ["screen:fleet.damages"]]) {
     input.people = [{ ...person, permissions }];

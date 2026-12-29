@@ -90,7 +90,9 @@ export class AuctionEventController {
     const actor = requireTenantContext(request);
     try {
       const result = await (await this.resolveService()).previewLots(actor, readRouteParam(request.params.eventId), request.body ?? {});
-      return { body: result };
+      const canReadProjectedBalance = actor.permissions.includes("charging:read")
+        && actor.permissions.includes("charging:project");
+      return { body: { count: result.count, balance: canReadProjectedBalance ? result.balance ?? null : null } };
     } catch (error) {
       return auctionReadinessResponse(error);
     }

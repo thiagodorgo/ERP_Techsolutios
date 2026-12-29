@@ -1,5 +1,6 @@
+import { resolveUsersReach, type UsersReach } from "../core-saas/access-scope/user-target-reach.js";
 import { createHash, randomUUID } from "node:crypto";
-import { ExpenseManagementError } from "./expense-management.types.js";
+import { ExpenseManagementError, expenseReportBalance } from "./expense-management.types.js";
 
 import {
   SyncActionAlreadyClaimedError,
@@ -54,6 +55,8 @@ export interface ExpenseDomainRepository {
  * transação aninhada nem readquire a fila da memória (v2 §4.3).
  */
 export interface ExpenseSyncTransactionRepository extends ExpenseDomainRepository {
+  readApprovalReach(input: Parameters<typeof resolveUsersReach>[0]): Promise<UsersReach>;
+  approveReportAsManager(report: ExpenseReport): Promise<ExpenseReport>;
   /** Busca EXATA pela chave gravada (crua do legado ou K2t). */
   findMobileActionReceipt(input: { readonly tenantId: string; readonly clientActionId: string }): Promise<MobileActionReceipt | undefined>;
   /** Lookup compatível: chave crua E K2t do mesmo id externo, origem discriminada pela busca. */
@@ -281,6 +284,16 @@ export class InMemoryExpenseManagementRepository implements ExpenseManagementRep
     return updated;
   }
 
+  readApprovalReach(input: Parameters<typeof resolveUsersReach>[0]): Promise<UsersReach> {
+    return resolveUsersReach(input);
+  }
+
+  async approveReportAsManager(report: ExpenseReport): Promise<ExpenseReport> {
+    const updated: ExpenseReport = { ...report, status: "approved_manager", updatedAt: new Date() };
+    this.reports.set(updated.id, { ...updated, items: [] });
+    return updated;
+  }
+
   async findMobileActionReceipt(input: { readonly tenantId: string; readonly clientActionId: string }): Promise<MobileActionReceipt | undefined> {
     const receipt = this.receipts.get(receiptKey(input.tenantId, input.clientActionId));
     return receipt?.tenantId === input.tenantId ? receipt : undefined;
@@ -478,7 +491,7 @@ export class InMemoryExpenseManagementRepository implements ExpenseManagementRep
     return {
       ...report,
       totalAmount,
-      reimbursementAmount: Math.abs(totalAmount - report.advanceAmount),
+      reimbursementAmount: expenseReportBalance(totalAmount, report.advanceAmount).reimbursementAmount,
     };
   }
 

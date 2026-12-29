@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
+import { InMemoryFinancialEntryRepository } from "../src/modules/financial-entries/financial-entry.repository.js";
 import { FINANCIAL_ENTRY_PAYMENT_METHODS } from "../src/modules/financial-entries/financial-entry.types.js";
 import {
   computeFinancialSummary,
@@ -20,6 +21,32 @@ import {
 // `summarizeByPaymentMethod` não existe — o teste fica vermelho pelo motivo certo.
 
 const NOW = new Date("2026-07-15T12:00:00-03:00"); // competência corrente de negócio 2026-07
+
+test("T-08A-04 memória: filtra Outro e os seis meios antes do total e da paginação", async () => {
+  const repository = new InMemoryFinancialEntryRepository();
+  const tenantId = randomUUID();
+  const accountId = randomUUID();
+  const methods = [...FINANCIAL_ENTRY_PAYMENT_METHODS, "legacy_voucher", "legacy_deposit"];
+  for (const [index, paymentMethod] of methods.entries()) {
+    await repository.create({
+      tenantId, accountId, direction: "in", amount: 12, currency: "BRL",
+      paymentMethod, occurredAt: new Date(NOW.getTime() + index), competencia: "2026-07",
+    });
+  }
+
+  const page = { tenantId, includeDeleted: false, limit: 1, offset: 0 };
+  const other = await repository.list({ ...page, paymentMethod: SETTLED_PAYMENT_METHOD_OTHER });
+  const next = await repository.list({ ...page, paymentMethod: SETTLED_PAYMENT_METHOD_OTHER, offset: 1 });
+  assert.deepEqual([other.total, next.total], [2, 2]);
+  assert.deepEqual(other.items.map(({ paymentMethod }) => paymentMethod), ["legacy_deposit"]);
+  assert.deepEqual(next.items.map(({ paymentMethod }) => paymentMethod), ["legacy_voucher"]);
+  for (const paymentMethod of FINANCIAL_ENTRY_PAYMENT_METHODS) {
+    const result = await repository.list({ ...page, paymentMethod });
+    assert.equal(result.total, 1);
+    assert.deepEqual(result.items.map((entry) => entry.paymentMethod), [paymentMethod]);
+  }
+  assert.equal((await repository.list(page)).total, methods.length);
+});
 
 function entry(over: Partial<EntryRow> = {}): EntryRow {
   return { direction: "in", amount: 100, competencia: "2026-07", paymentMethod: "pix", ...over };

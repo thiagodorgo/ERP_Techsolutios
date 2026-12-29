@@ -43,10 +43,10 @@ test("T-74: selo exige papel e impede duplicidade de papel ativo", async () => {
 });
 
 
-test("T-74: filial fora do alcance é 404 e não grava selo", async () => {
+test("T-74: criação sem escrita na filial é 403 e não grava selo", async () => {
   const response = await fetch(`${h.baseUrl}/api/v1/letter-cadastros/authority-seals`, { method: "POST", headers: restrictedHeaders, body: JSON.stringify({ ...body, role_title: "Papel restrito" }) });
-  assert.equal(response.status, 404);
-  assert.equal(((await response.json()) as any).error.reason, "not_found");
+  assert.equal(response.status, 403);
+  assert.equal(((await response.json()) as any).error.reason, "branch_write_forbidden");
   const rows = await h.admin.$queryRaw<Array<{ total: bigint }>>`SELECT count(*) AS total FROM official_authority_seals WHERE branch_id = ${body.branch_id}::uuid AND role_title = ${"Papel restrito"}`;
   assert.equal(Number(rows[0].total), 0);
 });

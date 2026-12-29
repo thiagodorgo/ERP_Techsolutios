@@ -58,7 +58,7 @@ test("CA-X1 migration drill: historical authors, public action uniqueness and se
         AND index_class.relname = 'impound_payment_intents_public_action_key'
     `);
     assert.equal(catalog.rowCount, 1);
-    assert.equal(catalog.rows[0].indexdef.replace(/pg_temp_[0-9]+\./, "").replace(/\s+/g, " "),
+    assert.equal(catalog.rows[0].indexdef.replace(/\bpg_temp(?:_[0-9]+)?\./, "").replace(/\s+/g, " "),
       "CREATE UNIQUE INDEX impound_payment_intents_public_action_key ON impound_payment_intents USING btree (tenant_id, process_id, public_principal_id, client_action_id) WHERE (public_principal_id IS NOT NULL)");
     assert.equal((await db.query("SELECT id FROM impound_payment_intents WHERE id = $1 AND public_principal_id IS NULL", [legacy])).rowCount, 1);
   } finally {
@@ -96,7 +96,7 @@ test("T-R2-D03 / T-R1-D02: public domain replay and projection on the migrated d
       const account = await tx.financialAccount.create({ data: { tenant_id: tenantId, name: "Pátio" } });
       const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO yards (tenant_id, branch_id, name, address, financial_account_id)
-        VALUES (${tenantId}::uuid, 'Pátio', 'Rua de teste', ${account.id}::uuid) RETURNING id
+        VALUES (${tenantId}::uuid, ${branchId}::uuid, 'Pátio', 'Rua de teste', ${account.id}::uuid) RETURNING id
       `;
       const [profile] = await tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO jurisdiction_profiles (tenant_id, name, scope, daily_model, daily_cap)

@@ -44,7 +44,7 @@ async function seedProcess(tx: Prisma.TransactionClient, org: Org) {
     vehicle_plate: "ABC1D23",
     regime_scope: profile.scope, regime_owner_notif_days: profile.owner_notif_days,
     regime_notice_edict_day: profile.notice_edict_day, regime_auction_eligible_day: profile.auction_eligible_day,
-    regime_auction_edict_business_days: profile.auction_eligible_business_days, regime_daily_model: profile.daily_model,
+    regime_auction_edict_business_days: profile.auction_edict_business_days, regime_daily_model: profile.daily_model,
     regime_daily_cap: profile.daily_cap, regime_release_requirements: [],
   } });
   return row.id;
@@ -240,20 +240,20 @@ test("T-MO-11 · leitura real: pessoas, pares, obs, fiscal por vínculo forte, t
     });
     const otherSystem = "monthly-synthetic-source";
     const otherRecordId = await archiveRecord(tx, a, {
-      table: "veiculos", version: "veiculos@2", sourceKey: "ve-100", sourceSystem: otherSystem,
-      payload: { ve_id: "ve-100", ve_empresa: "1", ve_patio: "001", ve_confirmado: "S", ve_apagado: "N" },
+      table: "veiculos", version: "veiculos@2", sourceKey: "ve-200", sourceSystem: otherSystem,
+      payload: { ve_id: "ve-200", ve_empresa: "1", ve_patio: "001", ve_confirmado: "S", ve_apagado: "N" },
     });
     await archiveRecord(tx, a, {
-      table: "veiculos_itens", version: "veiculos_itens@1", sourceKey: "it-1", sourceSystem: otherSystem,
+      table: "veiculos_itens", version: "veiculos_itens@1", sourceKey: "it-2", sourceSystem: otherSystem,
       payload: {
-        vei_id: "it-1", vei_id_veic: "ve-100", vei_empresa: "1", vei_item: "22",
+        vei_id: "it-2", vei_id_veic: "ve-200", vei_empresa: "1", vei_item: "22",
         vei_quant_cobrada: "7", vei_valtotal: "70.00", vei_obs: "outra fonte", vei_apagado: "N",
       },
     });
     await archiveRecord(tx, a, {
-      table: "documentos_fiscais", version: "documentos_fiscais@1", sourceKey: "df-1", sourceSystem: otherSystem,
+      table: "documentos_fiscais", version: "documentos_fiscais@1", sourceKey: "df-2", sourceSystem: otherSystem,
       payload: {
-        df_id: "df-1", df_id_veic: "ve-100", df_empresa: "1", df_patio: "001", df_numero: "8002",
+        df_id: "df-2", df_id_veic: "ve-200", df_empresa: "1", df_patio: "001", df_numero: "8002",
         df_status: "Confirmada", df_apagado: "N", df_tipo: "CT-e",
       },
     });
@@ -273,7 +273,7 @@ test("T-MO-11 · leitura real: pessoas, pares, obs, fiscal por vínculo forte, t
     { rowId: live.p1, processId: live.p1 },
     { rowId: live.p2, processId: live.p2 },
     { rowId: live.recordId, archive: { recordId: live.recordId, sourceKey: "ve-100", sourceSystem: LEGACY_ARCHIVE_SOURCE_SYSTEM } },
-    { rowId: live.otherRecordId, archive: { recordId: live.otherRecordId, sourceKey: "ve-100", sourceSystem: live.otherSystem } },
+    { rowId: live.otherRecordId, archive: { recordId: live.otherRecordId, sourceKey: "ve-200", sourceSystem: live.otherSystem } },
     { rowId: foreign.p, processId: foreign.p },
   ];
 

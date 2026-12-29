@@ -398,6 +398,7 @@ if (!connectionString) {
         "DELETE FROM audit_logs WHERE tenant_id = $1::uuid",
         "DELETE FROM user_access_scopes WHERE tenant_id = $1::uuid",
         "DELETE FROM yards WHERE tenant_id = $1::uuid",
+        "DELETE FROM branches WHERE tenant_id = $1::uuid",
         "DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = $1::uuid)",
         "DELETE FROM user_role_assignments WHERE tenant_id = $1::uuid",
         "DELETE FROM roles WHERE tenant_id = $1::uuid",

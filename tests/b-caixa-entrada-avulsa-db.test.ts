@@ -27,13 +27,13 @@ after(async () => { if (h) await desmontarSessaoReal(h); });
 
 const gate = ["charging:settle", "screen:impound_settlement"];
 const cashier = [...gate, "charging:cash_out"];
-const manager = [...cashier, "screen:patios.cash", "charging:cash_out_approve", "financial_entries:read", "financial_entries:update",
+const manager = [...cashier, "screen:patios.cash", "charging:cash_out_approve", "financial_entries:read", "financial_entries:update", "screen:finance.reconciliation",
   "financial_entries:reverse", "financial_entries:unreconcile", "reports:read", "reports:money:read", "financial_period:close"];
 
-async function fixture(opening = 100) {
+async function fixture(opening = 100, actorPermissions = manager, roleKey = "tenant_admin") {
   // O freio de entradas por endereço vive no servidor: cada caso começa com um servidor novo, sem afrouxar o limite.
   await h.religarServidor();
-  const org = await novaOrganizacao(h, "entrada", { roleKey: "tenant_admin" });
+  const org = await novaOrganizacao(h, "entrada", { roleKey });
   const tenant = org.tenantId;
   await h.admin.tenant.update({ where: { id: tenant }, data: { modules: [...TODOS_OS_MODULOS] } });
   const account = await h.admin.financialAccount.create({ data: { tenant_id: tenant, name: "Caixa" } });
@@ -58,7 +58,7 @@ async function fixture(opening = 100) {
   async function headers(user: { email: string; password: string }) {
     return portador((await entrar(h, { tenantId: tenant, email: user.email, password: user.password })).accessToken);
   }
-  await grant(org.roleId, manager);
+  await grant(org.roleId, actorPermissions);
   const actor = await headers(org);
   const author = await h.admin.user.findUniqueOrThrow({ where: { id: org.userId }, select: { name: true } });
 
@@ -235,6 +235,129 @@ test("T-05 · o resumo mantém recebimentos e reconhece o saldo temporário", as
   assert.equal(projection.totals.confirmedOut, "50.00");
   const close = data(await f.request(`/financial-periods/${period}/close`, "POST", {}), 200);
   assert.deepEqual(close.snapshot.entries, { in: { count: 1, sumAmount: 50 }, out: { count: 1, sumAmount: 50 }, net: 0 });
+});
+
+test("T-07A-02-db: conciliação exige chave de tela e ação na sessão real", async () => {
+  const refusals = [
+    ["screen:finance.reconciliation", "screen_permission_required"],
+    ["financial_entries:update", "permission_required"],
+  ] as const;
+  for (const [missing, reason] of refusals) {
+    const f = await fixture(100, manager.filter((permission) => permission !== missing));
+    const saved = data(await f.register(), 201);
+    const before = await persisted(f);
+    error(await f.request(`/financial-entries/${saved.entry.id}/reconcile`, "PATCH", {
+      reconciled: true, expected_reconciled: false, expected_reconciled_at: null,
+    }), 403, reason);
+    assert.deepEqual(await persisted(f), before, missing);
+  }
+});
+
+test("T-07A-02-db · Contas, política de Conciliação e Arquivo financeiro na sessão real", async () => {
+  const accountRead = "financial_accounts:read";
+  const accountsScreen = "screen:finance.accounts";
+  const entriesRead = "financial_entries:read";
+  const reconciliationScreen = "screen:finance.reconciliation";
+  const archiveScreen = "screen:finance.archive";
+  const archiveActions = ["legacy_archive:read", "legacy_archive:read_yard", "legacy_archive:read_financial"];
+  const listAccounts = "/financial-accounts";
+  const policy = "/financial-entries/reconciliation-policy";
+  const archive = ["/legacy-archive/records?screen=finance&source_table=conta_corrente", "/legacy-archive/summary?screen=finance"];
+
+  const onlyAccountAction = await fixture(100, [accountRead]);
+  error(await onlyAccountAction.request(listAccounts), 403, "screen_permission_required");
+  error(await onlyAccountAction.request(`${listAccounts}/${onlyAccountAction.account.id}`), 403, "screen_permission_required");
+
+  const onlyOtherActions = await fixture(100, [entriesRead, ...archiveActions]);
+  for (const path of [policy, ...archive]) {
+    error(await onlyOtherActions.request(path), 403, "screen_permission_required");
+  }
+  assert.equal((await onlyOtherActions.request("/legacy-archive/records?screen=yard&source_table=conta_corrente")).status, 200);
+
+  const onlyScreens = await fixture(100, [accountsScreen, reconciliationScreen, archiveScreen]);
+  for (const path of [listAccounts, `${listAccounts}/${onlyScreens.account.id}`, policy, ...archive]) {
+    error(await onlyScreens.request(path), 403, "permission_required");
+  }
+
+  const authorized = await fixture(100, [accountRead, accountsScreen, entriesRead, reconciliationScreen, archiveScreen, ...archiveActions]);
+  for (const path of [listAccounts, `${listAccounts}/${authorized.account.id}`, policy, ...archive]) {
+    assert.equal((await authorized.request(path)).status, 200, path);
+  }
+
+  for (const [screen, action] of [
+    ["screen:finance.receivables", "financial_receivables:read"],
+    ["screen:finance.payables", "financial_payables:read"],
+    ["screen:finance.statement", entriesRead],
+    ["screen:patios.yards", "yard:read"],
+  ]) {
+    const consumer = await fixture(100, [accountRead, screen, action]);
+    assert.equal((await consumer.request(listAccounts)).status, 200, screen);
+  }
+  const cheques = await fixture(100, [accountRead, "cheques:read"]);
+  assert.equal((await cheques.request(listAccounts)).status, 200);
+});
+
+test("G-02-db · sessão legada personalizada lista contas de cada tela consumidora", async (t) => {
+  const accountRead = "financial_accounts:read";
+  const list = "/financial-accounts?limit=100";
+  async function deny(f: Awaited<ReturnType<typeof fixture>>, keys: readonly string[]) {
+    for (const key of keys) {
+      const permission = await ensurePermission(h.admin, key);
+      await h.admin.userPermissionGrant.create({
+        data: {
+          tenant_id: f.tenant, user_id: f.org.userId, permission_id: permission.id, effect: "deny",
+          reason: "Isolar o acesso à tela de liquidações", created_by: f.org.userId, updated_by: f.org.userId,
+        },
+      });
+    }
+  }
+  for (const [screen, ...permissions] of [
+    ["Contas", "screen:finance.accounts"],
+    ["Extrato", "screen:finance.statement", "financial_entries:read"],
+    ["Conciliação", "screen:finance.reconciliation", "financial_entries:read"],
+    ["Financeiro", "screen:finance.dashboard", "financial_entries:read"],
+    ["Cheques", "cheques:read"],
+    ["A receber", "screen:finance.receivables", "financial_receivables:read"],
+    ["A pagar", "screen:finance.payables", "financial_payables:read"],
+    ["Recebidos", "financial_entries:read", "financial_receivables:read"],
+    ["Pagos", "financial_entries:read", "financial_payables:read"],
+    ["Sem pátio", "financial_titles:update", "financial_entries:update"],
+    ["Pátios", "screen:patios.yards", "yard:read"],
+    ["Detalhe do pátio", "screen:patios.yardDetail", "yard:read"],
+  ]) {
+    await t.test(screen, async () => {
+      const f = await fixture(100, [accountRead, ...permissions], "legacy_finance");
+      if (screen === "Recebidos" || screen === "Pagos") {
+        // A derivação pelo módulo também abre o painel e as abas de títulos.
+        // Isole o predicado da tela de liquidações no perfil personalizado.
+        await deny(f, ["screen:finance.dashboard", "screen:finance.receivables", "screen:finance.payables"]);
+      }
+      const response = await f.request(list);
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      assert.deepEqual(response.body.items.map((item: { id: string }) => item.id), [f.account.id]);
+    });
+  }
+  await t.test("sem tela consumidora", async () => {
+    const f = await fixture(100, [accountRead], "legacy_finance");
+    error(await f.request(list), 403, "screen_permission_required");
+  });
+  await t.test("leitura geral não reabre os lados negados individualmente", async () => {
+    const f = await fixture(100, [accountRead, "financial_entries:read", "financial_titles:read"], "legacy_finance");
+    await deny(f, ["screen:finance.dashboard", "financial_receivables:read", "financial_payables:read"]);
+    error(await f.request(list), 403, "screen_permission_required");
+  });
+  await t.test("Sem pátio exige leitura de contas", async () => {
+    const f = await fixture(100, ["financial_titles:update", "financial_entries:update"], "legacy_finance");
+    error(await f.request(list), 403, "permission_required");
+  });
+  await t.test("Sem pátio exige alcance da organização inteira", async () => {
+    const f = await fixture(100, [accountRead, "financial_titles:update", "financial_entries:update"], "legacy_finance");
+    await h.admin.userAccessScope.updateMany({
+      where: { tenant_id: f.tenant, user_id: f.org.userId },
+      data: { scope_type: "YARD", yard_id: f.yard.id },
+    });
+    error(await f.request(list), 403, "area_needs_whole_company");
+  });
 });
 
 test("T-06 · conciliação impede estorno sem mudar estado e desconciliação permite uma contrapartida", async () => {

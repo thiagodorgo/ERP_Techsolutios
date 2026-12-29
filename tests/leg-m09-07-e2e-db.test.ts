@@ -18,7 +18,7 @@ import { ensurePermission } from "./helpers/db-permissions.js";
 import { diaryApi, diaryApprover, diaryTestOrg } from "./helpers/diaria-perfil-db.js";
 import { recipientForStart } from "./helpers/release-recipient-start.js";
 import { JPEG_BYTES, PDF_BYTES } from "./helpers/upload-fixtures.js";
-import { desmontarSessaoReal, montarSessaoReal } from "./helpers/users-seg-desativado-sessao.js";
+import { desmontarSessaoReal, montarSessaoReal, novoUsuario } from "./helpers/users-seg-desativado-sessao.js";
 import { LEGACY_ARCHIVE_PAYLOAD_SCHEMAS } from "../src/modules/legacy-archive/legacy-archive.types.js";
 import { LegacyImportBatchRunner, type RunLegacyImportInput } from "../src/modules/legacy-import/import-batch.runner.js";
 import { compileLegacyM09ColumnPlan } from "../src/modules/legacy-import/importers/m09.js";
@@ -412,23 +412,40 @@ test("B-LEG-M09-07c · chamado importado chega à custódia e à liberação; re
     const before = { money: await moneyRows(), decisions: await decisionRows(), releases: await releaseRows(), events: await eventRows() };
     const originBefore = await admin.impoundProcess.findFirstOrThrow({ where: { tenant_id: org.tenantId, id: processId },
       select: { status: true, entered_at: true, frozen_at: true, yard_id: true, vehicle_plate: true } });
-    for (const key of ["release:revert", "impound:transition"]) {
+    const revoker = await novoUsuario(h, org.tenantId, "m09-revogacao", "manager");
+    const managerRole = await admin.role.findFirstOrThrow({ where: { tenant_id: org.tenantId, key: "manager" } });
+    for (const key of ["impound:transition", "impound:create"] as const) {
       const permission = await ensurePermission(admin, key);
-      await admin.rolePermission.upsert({ where: { role_id_permission_id: { role_id: org.roleId, permission_id: permission.id } },
-        create: { role_id: org.roleId, permission_id: permission.id }, update: {} });
+      await admin.rolePermission.upsert({
+        where: { role_id_permission_id: { role_id: managerRole.id, permission_id: permission.id } },
+        create: { role_id: managerRole.id, permission_id: permission.id }, update: {},
+      });
     }
+    await admin.userAccessScope.create({ data: {
+      tenant_id: org.tenantId, user_id: revoker.userId, scope_type: "ORGANIZATION",
+      created_by: org.userId, updated_by: org.userId,
+    } });
+    const revert = await ensurePermission(admin, "release:revert");
+    await admin.userPermissionGrant.create({ data: {
+      tenant_id: org.tenantId, user_id: revoker.userId, permission_id: revert.id, effect: "allow",
+      expires_at: new Date(Date.now() + 3_600_000), reason: "Ensaio de revogação",
+      created_by: org.userId, updated_by: org.userId,
+    } });
     const revertBody = { reason: "Reanálise do ato", reference: "OF-APROV", client_action_id: randomUUID() };
-    const reverted = accepted(await operator("POST", `${proc}/release/revert`, revertBody), 200) as { status: string; returnProcessId?: string };
+    const revertOperator = await diaryApi(h, { ...revoker, tenantId: org.tenantId });
+    const revertReply = await revertOperator("POST", `${proc}/release/revert`, revertBody);
+    const reverted = accepted(revertReply, 200) as { status: string };
+    const { returnProcessId } = revertReply.json as { returnProcessId?: string };
     assert.equal(reverted.status, "COMPLETED");
-    assert.equal(typeof reverted.returnProcessId, "string", "a revogação depois da saída faz nascer o processo de retorno");
+    assert.ok(typeof returnProcessId === "string", "a revogação depois da saída faz nascer o processo de retorno");
     const after = { money: await moneyRows(), decisions: await decisionRows(), releases: await releaseRows(), events: await eventRows() };
     const eventsAfterCount = await tenantEventCount();
     const eventsBeforeCount = await eventsBefore;
     const originAfter = await admin.impoundProcess.findFirstOrThrow({ where: { tenant_id: org.tenantId, id: processId },
       select: { status: true, entered_at: true, frozen_at: true, yard_id: true, vehicle_plate: true } });
-    const nextRow = await admin.impoundProcess.findFirstOrThrow({ where: { tenant_id: org.tenantId, id: reverted.returnProcessId! } });
+    const nextRow = await admin.impoundProcess.findFirstOrThrow({ where: { tenant_id: org.tenantId, id: returnProcessId } });
     const reversals = await admin.$queryRaw<Array<{ id: string; decision: string; actor_user_id: string | null; reason: string; reference: string | null }>>`SELECT id, release_id, reverses_decision_id, decision, actor_user_id, reason, reference FROM release_authority_reversals WHERE tenant_id = ${org.tenantId}::uuid ORDER BY created_at`;
-    const chargesOfReturn = await admin.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM process_charges WHERE tenant_id = ${org.tenantId}::uuid AND process_id = ${reverted.returnProcessId}::uuid`;
+    const chargesOfReturn = await admin.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM process_charges WHERE tenant_id = ${org.tenantId}::uuid AND process_id = ${returnProcessId}::uuid`;
     const withoutReentry = [
       wo.code === "LEG-CHM-1",
       processRow.service_order_id === wo.id,
@@ -443,6 +460,7 @@ test("B-LEG-M09-07c · chamado importado chega à custódia e à liberação; re
       JSON.stringify((before.events as unknown[]).slice()) === JSON.stringify((after.events as unknown[]).slice(0, (before.events as unknown[]).length)),
       (after.events as unknown[]).length >= (before.events as unknown[]).length,
       reversals.length === 1,
+      reversals[0]?.actor_user_id === revoker.userId,
       originAfter.status === "RELEASED",
       String(originAfter.entered_at?.toISOString?.() ?? originAfter.entered_at) === String(originBefore.entered_at?.toISOString?.() ?? originBefore.entered_at),
       (chargesOfReturn as Array<{ n: number }>)[0]!.n === 0,
@@ -532,7 +550,7 @@ test("B-LEG-M09-07c · chamado importado chega à custódia e à liberação; re
       assert.deepEqual(after.money, before.money, "nenhuma cobrança/baixa nova nem duplicada");
       assert.equal(reversals.length, 1, "um ato novo, acrescentado");
       assert.deepEqual(reversals.map(({ decision, actor_user_id, reason, reference }) => ({ decision, actor_user_id, reason, reference })),
-        [{ decision: "REVOKED", actor_user_id: org.userId, reason: revertBody.reason, reference: revertBody.reference }]);
+        [{ decision: "REVOKED", actor_user_id: revoker.userId, reason: revertBody.reason, reference: revertBody.reference }]);
       assert.deepEqual((after.events as unknown[]).slice(0, (before.events as unknown[]).length), before.events as unknown[],
         "a cadeia de custódia do processo de origem só acrescenta: nada é reescrito");
       assert.ok(eventsAfterCount > eventsBeforeCount || (after.events as unknown[]).length > (before.events as unknown[]).length,

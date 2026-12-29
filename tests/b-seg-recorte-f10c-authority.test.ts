@@ -158,8 +158,15 @@ test("T-F10c-COMPOSE/prisma: rota → default → fábrica → leitor e reposit�
   assert.ok(collect(router).news.includes("AuthorityUnitController(resolveService)"));
 });
 
-test("T-F10c-REG: o contrato segue com as mesmas quatro rotas, sem DELETE e sem rota de desativação", () => {
+test("T-F10c-REG: o contrato inclui as duas portas de vínculo e mantém a desativação no PATCH", () => {
   const stack = createAuthorityUnitRouter().stack as unknown as Array<{ route?: { path: string; methods: Record<string, boolean> } }>;
   const routes = stack.flatMap(({ route }) => (route ? Object.keys(route.methods).map((method) => `${method.toUpperCase()} ${route.path}`) : []));
-  assert.deepEqual(routes.sort(), ["GET /authority-units", "GET /authority-units/:unitId", "PATCH /authority-units/:unitId", "POST /authority-units"]);
+  assert.deepEqual(routes.sort(), [
+    "GET /authority-units",
+    "GET /authority-units/:unitId",
+    "GET /authority-units/:unitId/yards",
+    "PATCH /authority-units/:unitId",
+    "POST /authority-units",
+    "PUT /authority-units/:unitId/yards",
+  ]);
 });

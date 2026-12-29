@@ -7,6 +7,7 @@ import { Socket } from "node:net";
 import test, { type TestContext } from "node:test";
 import { checkServerIdentity, type SecureContext } from "node:tls";
 
+import { NfseDispatchClosedError } from "../src/modules/fiscal/nfse-issuer.port.js";
 import { NATIONAL_MAX_REQUEST_BODY_BYTES } from "../src/modules/fiscal/providers/national/national-nfse.contract.js";
 import {
   NationalNfseHttpClient,
@@ -115,6 +116,38 @@ test("[T-NAC-06] credencial marcada indisponível fecha o canal mesmo com materi
   await assert.rejects(transport(outgoing()), opaqueError);
   assert.equal(calls.length, 0);
 });
+
+const testAccessKey = "1".repeat(50);
+type ChannelGate = () => Promise<void>;
+const tlsOperations = {
+  despacho: (client: NationalNfseHttpClient, gate: ChannelGate) => client.issue("{}", gate),
+  recuperação: (client: NationalNfseHttpClient, gate: ChannelGate) => client.lookup("DPS-sintetica", "GET", gate),
+  consulta: (client: NationalNfseHttpClient, gate: ChannelGate) => client.lookupByAccessKey(testAccessKey, gate),
+  reconciliação: (client: NationalNfseHttpClient, gate: ChannelGate) => client.lookupCancellationEvent(testAccessKey, gate),
+};
+
+for (const [operation, run] of Object.entries(tlsOperations)) {
+  test(`[T-J1-NAC-5-TLS] fechamento durante a carga da credencial impede a conexão · ${operation}`, async (t) => {
+    setClock(t);
+    let open = true;
+    const { transport, load, calls, bodies, response } = setup(t, {
+      getTlsCredential: async () => {
+        open = false;
+        return credential;
+      },
+    });
+    response.statusCode = 204;
+    const client = new NationalNfseHttpClient(transport);
+    const outcome = await run(client, async () => {
+      if (!open) throw new NfseDispatchClosedError();
+    }).then(() => "respondeu", (error: unknown) => error);
+
+    assert.equal(load.mock.callCount(), 1);
+    assert.equal(calls.length, 0, "a credencial carregada depois do fechamento não autoriza HTTPS");
+    assert.deepEqual(bodies, []);
+    assert.ok(outcome instanceof NfseDispatchClosedError, "a recusa sem envio deve chegar ao despacho");
+  });
+}
 
 test("[T-NAC-06] credencial ausente, porta em erro e PEM inválido geram zero conexões", async (t) => {
   setClock(t);

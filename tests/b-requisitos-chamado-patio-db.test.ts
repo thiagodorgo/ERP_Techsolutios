@@ -259,6 +259,7 @@ if (!databaseUrl) {
     for (const pessoa of [semChave, leitor]) {
       assert.equal((await chamar(m, "PUT", url, troca, pessoa)).status, 403);
     }
+    // As portas de vínculos são DA_ORGANIZACAO. O serviço exige alcance integral.
     assert.deepEqual(recusa(await chamar(m, "GET", url, undefined, restrito)), [403, "org_scope_forbidden"]);
     assert.deepEqual(recusa(await chamar(m, "PUT", url, troca, restrito)), [403, "org_scope_forbidden"]);
     assert.equal((await chamar(m, "GET", url)).body.data.defaultYardId, m.p1);

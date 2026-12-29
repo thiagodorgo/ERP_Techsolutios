@@ -212,7 +212,7 @@ export function toRecordSaleDto(result: RecordSaleResult) {
         external_ref: attempt.externalRef ?? null,
         origin: attempt.origin ?? null,
       },
-      frozen_at: (result as unknown as { frozenAt?: Date | null }).frozenAt ? (result as unknown as { frozenAt: Date }).frozenAt.toISOString() : null,
+      frozen_at: result.frozenAt?.toISOString() ?? null,
       created: result.created,
       status: result.status,
     },

@@ -77,5 +77,19 @@ export function createSubscriptionBillingTenantRouter(
     }),
   );
 
+  router.post(
+    "/billing/subscription/additional-service-requests",
+    requirePermission("tenant_settings:update"),
+    handleAsyncRoute(async (request, response) => {
+      const actor = request.tenantContext;
+      if (!actor?.tenantId || actor.userId === "anonymous") {
+        throw new StatementError(403, "actor_required", "An authenticated subscription customer is required.");
+      }
+      const service = await resolveAdditionalServices();
+      const result = await service.createRequest(actor, request.body);
+      response.status(result.kind === "created" ? 201 : 200).json({ data: result.request });
+    }),
+  );
+
   return router;
 }

@@ -8,9 +8,9 @@ import { button, calls, details, field, FINANCE, json, key, link, mount, plain, 
 // B-LEG-M04-07 (07g) — Financeiro antigo (`?aba=arquivo`): só leitura, só os campos da lista fechada, valores na unidade certa.
 const { FinanceiroPage } = await import("../src/modules/finance/pages/FinanceiroPage");
 const { archiveValueText, FINANCIAL_ARCHIVE_SOURCES } = await import("../src/modules/finance/financial-archive/financial-archive.fields");
-const { FINANCIAL_LEGACY_SOURCES, LEGACY_ARCHIVE_PAYLOAD_SCHEMAS } = await import("../../src/modules/legacy-archive/legacy-archive.types");
+const { FINANCE_ARCHIVE_PROJECTED_SOURCES, FINANCIAL_LEGACY_SOURCES, LEGACY_ARCHIVE_PAYLOAD_SCHEMAS } = await import("../../src/modules/legacy-archive/legacy-archive.types");
 
-const PERMISSIONS = [...FINANCE, "legacy_archive:read", "legacy_archive:read_yard", "legacy_archive:read_financial"];
+const PERMISSIONS = [...FINANCE, "screen:finance.archive", "legacy_archive:read", "legacy_archive:read_yard", "legacy_archive:read_financial"];
 const URL_ARQUIVO = "/finance?aba=arquivo";
 const record = (n: number, sourceTable: string, payload: Record<string, unknown>, over: Record<string, unknown> = {}) => ({ id: uuid(n), sourceTable, recordClass: "historical", periodState: "historical", businessDate: "2025-03-09T00:00:00.000Z", payloadSchemaVersion: "x", payload, importedAt: "2026-12-01T15:00:00.000Z", deletedInSource: false, ...over });
 const ONLINE = record(1, "conta_corrente", {
@@ -32,6 +32,8 @@ test("07g arquivo financeiro A B C só mostra a projeção allowlisted", async (
   for (const appearance of ["A", "B", "C"] as const) {
     const screen = await mount(FinanceiroPage, { url: URL_ARQUIVO, permissions: PERMISSIONS, appearance, respond: server });
     const { container } = screen;
+    assert.equal(calls.find((call) => call.path === "/legacy-archive/summary")?.query.get("screen"), "finance");
+    assert.equal(reads().at(-1)?.query.get("screen"), "finance");
     assert.match(plain(container), /Financeiro antigo/);
     assert.match(plain(row(container, uuid(1))!), /09\/03\/2025.*DOC 71.*R\$ 1\.234,56/, "centavos do arquivo viram reais uma vez só");
     assert.ok(button(container, /Recebimentos de cobrança on-line: 42/), "a quantidade é a do servidor");
@@ -74,7 +76,7 @@ test("07g período e páginas vão ao servidor, e o filtro volta à primeira pá
 });
 
 test("07g sem uma das três permissões a tela não consulta, e a recusa e a falha não viram lista vazia", async () => {
-  for (const missing of ["legacy_archive:read", "legacy_archive:read_yard", "legacy_archive:read_financial"]) {
+  for (const missing of ["screen:finance.archive", "legacy_archive:read", "legacy_archive:read_yard", "legacy_archive:read_financial"]) {
     const { container, unmount } = await mount(FinanceiroPage, { url: URL_ARQUIVO, permissions: PERMISSIONS.filter((item) => item !== missing), respond: server });
     assert.match(plain(container), /Acesso não permitido/, missing);
     assert.equal(calls.filter((call) => call.path.startsWith("/legacy-archive")).length, 0, missing);
@@ -98,6 +100,7 @@ test("07g sem uma das três permissões a tela não consulta, e a recusa e a fal
 });
 
 test("07g a lista fechada só nomeia campo que o servidor projeta, sem dado de pagamento nem conteúdo bruto", () => {
+  assert.deepEqual(new Set(FINANCIAL_ARCHIVE_SOURCES.map(({ key }) => key)), FINANCE_ARCHIVE_PROJECTED_SOURCES);
   for (const source of FINANCIAL_ARCHIVE_SOURCES) {
     assert.ok(FINANCIAL_LEGACY_SOURCES.includes(source.key as never), `${source.key} exige a permissão financeira no servidor`);
     const projected: readonly string[] = LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[source.key as keyof typeof LEGACY_ARCHIVE_PAYLOAD_SCHEMAS].payloadFields;
@@ -112,7 +115,7 @@ test("07g a lista fechada só nomeia campo que o servidor projeta, sem dado de p
   assert.equal(archiveValueText({ a: 1 }), null);
 });
 
-// Os 37 códigos da matriz do plano (§6): cada um na tela que o atende, ou na lista do que ainda espera a etapa 07c.
+// Os 37 códigos da matriz do plano (§6): cada um na tela que o atende.
 const MATRIX: Readonly<Record<string, readonly string[]>> = {
   "registry/suppliers/pages/FornecedoresPage.tsx": ["cadastros-1-002", "cadastros-1-011", "cadastros-2-003"],
   "registry/customers/pages/ClientesPage.tsx": ["cadastros-1-007", "cobranca-2-005"],
@@ -126,12 +129,11 @@ const MATRIX: Readonly<Record<string, readonly string[]>> = {
   "finance/settlements/SettlementsPage.tsx": ["cobranca-1-009", "cobranca-2-009", "cobranca-2-011"],
   "finance/pages/FinanceiroPage.tsx": ["cobranca-2-006", "cobranca-2-008", "cobranca-2-010"],
   "finance/projected-cash-flow/ProjectedCashFlowPage.tsx": ["relatorios-2-006"],
+  "finance/titles/components/NovoTituloModal.tsx": ["cobranca-1-010", "cobranca-1-011", "cobranca-2-003", "cobranca-2-004"],
 };
-/** Nova conta a pagar, simples e parcelada: a tela é da 07c e ainda não existe. */
-const WAITING_07C = ["cobranca-1-010", "cobranca-1-011", "cobranca-2-003", "cobranca-2-004"];
 
 test("07g matriz fecha 37 de 37 IDs sem duplicata", () => {
-  const ids = [...Object.values(MATRIX).flat(), ...WAITING_07C];
+  const ids = Object.values(MATRIX).flat();
   assert.equal(ids.length, 37);
   assert.equal(new Set(ids).size, 37);
   for (const file of Object.keys(MATRIX)) assert.ok(existsSync(fileURLToPath(new URL(`../src/modules/${file}`, import.meta.url))), file);

@@ -25,6 +25,11 @@ export interface FineRepository {
 export class InMemoryFineRepository implements FineRepository {
   private readonly fines = new Map<string, Fine>();
 
+  restoreForCostUnit(tenantId: string, id: string, before: Fine | undefined): void {
+    if (before) this.fines.set(id, before);
+    else if (this.fines.get(id)?.tenantId === tenantId) this.fines.delete(id);
+  }
+
   async create(input: CreateFineInput): Promise<Fine> {
     // R3.3 — composite unique (tenant_id, numero_auto). Same number in another
     // tenant is allowed; duplicate in the SAME tenant is a 409.
@@ -35,7 +40,7 @@ export class InMemoryFineRepository implements FineRepository {
     const now = new Date();
     const fine: Fine = {
       ...input,
-      id: randomUUID(),
+      id: input.id ?? randomUUID(),
       isActive: input.isActive ?? true,
       createdAt: now,
       updatedAt: now,

@@ -163,19 +163,23 @@ export function adaptIssuedDocuments(response: unknown, documentType: VersionedE
   const rows = items.map(readRecord).filter((row) => row?.documentType === documentType);
   const issues = rows.map((row): ExitDocumentIssue | null => {
     if (!row) return null;
-    if (documentType === "TRANSPORT_AUTHORIZATION" && row.payload === null) {
-      // O DTO oculta o retrato no histórico. A rota de impressão recebe documentId.
-      const metadata = readIssueMetadata(row, documentType);
-      return metadata ? { ...metadata, payload: null } : null;
-    }
-    return adaptIssue(row, documentType);
+    const metadata = readIssueMetadata(row, documentType);
+    return metadata ? { ...metadata, payload: null } : null;
   });
   if (issues.some((issue) => issue === null)) return null;
   const sorted = (issues as ExitDocumentIssue[]).sort((a, b) => Date.parse(b.issuedAt) - Date.parse(a.issuedAt));
   return sorted.filter((issue, index) => sorted.findIndex((item) => item.documentId === issue.documentId) === index);
 }
 
-/** Resposta do POST …/issue-and-print (201): o retrato guardado e o registro da impressão. */
+/** Lê o retrato da emissão escolhida. */
+export function adaptIssuedDocumentDetail(
+  response: unknown, documentType: VersionedExitDocumentType, documentId: string,
+): IssuedExitDocument["issue"] | null {
+  const row = readRecord(readRecord(response)?.data);
+  return row?.documentType === documentType && row.documentId === documentId ? adaptIssue(row, documentType) : null;
+}
+
+/** O POST devolve o retrato guardado e o registro da impressão. */
 export function adaptIssuedPrint(response: unknown, documentType: VersionedExitDocumentType): IssuedExitDocument | null {
   const data = readRecord(readRecord(response)?.data);
   const row = readRecord(data?.document);
@@ -206,4 +210,28 @@ export function exitDocumentErrorMessage(reason: string | null, status: number):
   if (status === 403) return "O seu perfil não pode emitir este documento.";
   if (status === 0) return "Sem conexão com o servidor. Tente de novo.";
   return "Não foi possível registrar a impressão. Tente de novo.";
+}
+
+export type TermHistoryItem = {
+  readonly documentId: string;
+  readonly documentType: VersionedExitDocumentType;
+  readonly version: number | null;
+  readonly issuedAt: string;
+};
+
+/** GET …/documents → os termos de saída já emitidos, um por documento (na última versão), do mais recente ao mais antigo. */
+export function adaptTermHistory(response: unknown): readonly TermHistoryItem[] | null {
+  const items = readRecord(response)?.items;
+  if (!Array.isArray(items)) return null;
+  const byDocument = new Map<string, TermHistoryItem>();
+  for (const row of items.map(readRecord)) {
+    const documentType = EXIT_DOCUMENT_TYPES.find((type) => type === row?.documentType);
+    if (!row || !documentType) continue;
+    const metadata = readIssueMetadata(row, documentType);
+    if (!metadata) return null;
+    const version = typeof row.version === "number" && Number.isInteger(row.version) && row.version > 0 ? row.version : null;
+    const known = byDocument.get(metadata.documentId);
+    if (!known || (version ?? 0) > (known.version ?? 0)) byDocument.set(metadata.documentId, { ...metadata, version });
+  }
+  return [...byDocument.values()].sort((a, b) => Date.parse(b.issuedAt) - Date.parse(a.issuedAt));
 }

@@ -5,6 +5,7 @@ import { resolveEffectiveActorAccessScope, type UserAccessScopeReader } from "..
 import { createDefaultUserAccessScopeStore } from "../core-saas/services/user-access-scope.service.js";
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
 import { getMemoryFiscalDocumentRepositoryForTests } from "../fiscal/fiscal-document.service.js";
+import { canReadAuctionCommitmentTerm } from "../impound/impound.document.service.js";
 import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
 import { maskName } from "../parties/party.dto.js";
 import { PrismaPartyRepository } from "../parties/party-prisma.repository.js";
@@ -33,7 +34,8 @@ export class AuctionPickupReportService {
 
     const filters = parseAuctionPickupReportFilters(query);
     const { scope, canReadMoney, canReadPersonal } = await this.resolveAccess(actor);
-    const page = await this.repository.list(actor.tenantId, scope, filters);
+    const canReadReleaseTerm = canReadAuctionCommitmentTerm(actor);
+    const page = await this.repository.list(actor.tenantId, scope, filters, canReadReleaseTerm);
     const logCollectorReads = canReadPersonal ? this.logCollectorReads : undefined;
     if (logCollectorReads) {
       const collectorIds = new Set(page.items.flatMap((row) => row.collectorName?.trim() && row.collectorPartyId ? [row.collectorPartyId] : []));
@@ -47,7 +49,15 @@ export class AuctionPickupReportService {
     }
     const visibleTotal = canReadMoney ? page.summary.exactTotal : null;
     return {
-      items: page.items.map((row) => toPublicItem(row, canReadMoney, canReadPersonal, logCollectorReads !== undefined)),
+      items: page.items.map((row) => ({
+        ...toPublicItem(row, canReadMoney, canReadPersonal, logCollectorReads !== undefined),
+        release_term: canReadReleaseTerm && row.releaseTerm ? {
+          document_id: row.releaseTerm.documentId,
+          version: row.releaseTerm.version,
+          issued_at: row.releaseTerm.issuedAt.toISOString(),
+          available: true,
+        } : null,
+      })),
       total: page.total,
       total_sold_amount: visibleTotal,
       limit: filters.limit,

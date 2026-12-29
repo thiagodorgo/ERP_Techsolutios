@@ -102,7 +102,7 @@ if (!connectionString) {
       assert.equal(await valueOf(table), "DEFAULT", `${table}: a linha antiga nasce com o termo comum`);
       const extra = table === "branches" ? ["code", (n: string) => `'${n}'`] as const : ["address", () => "'Rua fictícia'"] as const;
       const insert = (value: string) => db.$executeRawUnsafe(
-        `INSERT INTO ${table} (tenant_id, name, ${extra[0]}, term_template) VALUES ('${TENANT}'::uuid, 'Linha ${value}', ${extra[1](value)}, '${value}')`,
+        `INSERT INTO ${table} (tenant_id, name, ${extra[0]}, term_template${table === "yards" ? ", branch_id" : ""}) VALUES ('${TENANT}'::uuid, 'Linha ${value}', ${extra[1](value)}, '${value}'${table === "yards" ? `, '${IDS.branches}'::uuid` : ""})`,
       );
       const update = (value: string) => db.$executeRawUnsafe(`UPDATE ${table} SET term_template = '${value}' WHERE id = '${IDS[table]}'::uuid`);
       for (const value of ["DEFAULT", "PRF"]) {

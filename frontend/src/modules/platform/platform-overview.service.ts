@@ -15,7 +15,7 @@ export async function getPlatformOverview(context: PlatformOverviewApiContext): 
   if (isMockMode()) return emptyPlatformOverview("mock");
 
   try {
-    const raw = await apiData<unknown>("/platform/overview", context);
+    const raw = await apiData<unknown>("/platform/overview", { ...context, retryOnUnauthorized: false });
     return { ...adaptPlatformOverview(raw), source: "api", forbidden: false, stale: false };
   } catch (err) {
     // 401/403 = recusa do servidor (sessão ou gate `platform:tenants:read`) → estado "acesso não permitido" (não é falha de sistema).

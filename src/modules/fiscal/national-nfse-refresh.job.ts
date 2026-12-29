@@ -67,15 +67,17 @@ export async function runNationalNfseRefreshCycle(
   let closed = 0;
   let failedOrganizations = 0;
   let budgetExhausted = false;
+  let scheduled = false;
   try {
     const tenantIds = await ports.listActiveOrganizations();
     organizations = tenantIds.length;
-    for (const tenantId of tenantIds) {
+    organizationsLoop: for (const tenantId of tenantIds) {
       if (refreshed + closed >= limit) { budgetExhausted = true; break; }
       try {
         // Por organização: até o limite do ciclo ou a fila vaziar ("idle"). O lease já obtido por
         // refreshNextDue é conservado — nada aqui reivindica ou libera posse de nota.
         for (;;) {
+          if (!(await ports.channelEnabled())) break organizationsLoop;
           const result = await ports.refreshNextDue(tenantId);
           if (result.outcome === "idle") break;
           if (result.outcome === "closed") closed += 1; else refreshed += 1;
@@ -87,10 +89,12 @@ export async function runNationalNfseRefreshCycle(
       }
     }
   } finally {
-    // Molde de comissões: o próximo ciclo é programado mesmo com falha no enumerador ou no processamento.
-    await ports.scheduleNextCycle({ delayMs: options.intervalMs ?? NATIONAL_NFSE_REFRESH_INTERVAL_MS });
+    if (await ports.channelEnabled()) {
+      await ports.scheduleNextCycle({ delayMs: options.intervalMs ?? NATIONAL_NFSE_REFRESH_INTERVAL_MS });
+      scheduled = true;
+    }
   }
-  return { enabled: true, organizations, refreshed, closed, failedOrganizations, budgetExhausted, scheduled: true };
+  return { enabled: true, organizations, refreshed, closed, failedOrganizations, budgetExhausted, scheduled };
 }
 
 /** Handler injetável do job: um ciclo por chamada (o registry/worker vem na fatia de wiring). */

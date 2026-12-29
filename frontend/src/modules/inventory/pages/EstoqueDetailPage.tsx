@@ -387,6 +387,7 @@ function EstoqueDetailPageForContext() {
 
       {movementFormOpen ? (
         <StockMovementFormModal
+          key={item.id}
           items={[item]}
           initialItemId={item.id}
           workOrders={workOrders}

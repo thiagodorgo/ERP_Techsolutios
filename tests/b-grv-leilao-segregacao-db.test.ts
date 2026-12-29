@@ -702,6 +702,7 @@ if (!connectionString) {
     const pickupActor = { ...actor(ctx), permissions: ["auction:pickup", "impound:transition"] };
     const body = { winner_party_id: winner, collector_party_id: winner, transport: { modality: "TOWED", plate: "ABC1D23", carrier_name: "Transportadora Teste" }, same_person_reason: why };
     await Reflect.apply(auction.authorizePickup, auction, [pickupActor, ctx.processId, body, true]);
+    await seedAuctionReleaseTermData(client, ctx.tenantId, ctx.processId, ctx.userId);
     await Reflect.apply(auction.recordPickup, auction, [pickupActor, ctx.processId, { same_person_reason: why }, true]);
     assert.deepEqual(await pickupState(ctx, spotId), { status: "TRANSFERRED_OUT", authorizations: 1, pickups: 1, spot: "FREE" });
     const counts = await withTenantRls(client, ctx.tenantId, async (tx) => {
@@ -1007,6 +1008,7 @@ if (!connectionString) {
         { path: "/pickup", body: { same_person_reason: reason }, status: 201 },
       ];
       for (const step of steps) {
+        if (step.path === "/pickup") await seedAuctionReleaseTermData(client, ctx.tenantId, ctx.processId, ctx.userId);
         const call = async () => {
           const response = await fetch(`${base}${step.path}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify(step.body) });
           return { status: response.status, text: await response.text() };

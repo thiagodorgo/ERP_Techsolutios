@@ -24,8 +24,9 @@ test("T-ADB01/02/03 — a consulta HTTP pagina os atos físicos do alcance e con
     try {
       const org = await seedOrganization();
       await seedOrganization();
+      const repository = new PrismaAuctionPickupReportRepository(role.client);
       const report = new AuctionPickupReportService(
-        new PrismaAuctionPickupReportRepository(role.client),
+        repository,
         new RlsUserAccessScopeRepository(role.client),
       );
       const app = express();
@@ -62,6 +63,12 @@ test("T-ADB01/02/03 — a consulta HTTP pagina os atos físicos do alcance e con
         assert.deepEqual([empty.total, empty.items], [0, []], "T-ADB02: ausência de concessões");
         const mixed = await get(org.users.mixed);
         assert.equal(mixed.total, 3);
+        const pageWithTerms = await repository.list(org.tenantId, {
+          organizationWide: true, yardIds: new Set(), branchIds: new Set(), authorityIds: new Set(), teamIds: new Set(),
+        }, { source: "current", status: "all", sort: "released_at", order: "desc", limit: 20, offset: 0 }, true);
+        assert.deepEqual(pageWithTerms.items.map((row) => row.releaseTerm ?? null), [
+          null, null, { documentId: org.releaseDocumentId, version: 1, issuedAt: pickedUpAt },
+        ], "T-ADB03-LIBERACAO: mesmo ato, versão da retirada e não a reemissão");
         const act = whole.items[2];
         assert.deepEqual(
           [act.process_id, act.released_at, act.plate, act.lot_number, act.sold_amount, act.transport],
@@ -113,7 +120,19 @@ test("T-ADB01/02/03 — a consulta HTTP pagina os atos físicos do alcance e con
       const a2 = await process(yard.id, authorityId, new Date("2026-07-16T15:00:00.000Z"));
       const b = await process(otherYard.id, otherAuthority, new Date("2026-07-17T15:00:00.000Z"));
       await process(yard.id, authorityId, null);
-      return { tenantId, users, a1: a1.pickupId, a2: a2.pickupId, b: b.pickupId, processId: a1.id };
+      const releaseDocumentId = randomUUID();
+      const term = {
+        tenant_id: tenantId, process_id: a1.id, document_id: releaseDocumentId,
+        document_type: "AUCTION_RELEASE_TERM", title: "Termo de liberação",
+        payload: { sourceAct: { kind: "AUCTION_PICKUP", id: a1.pickupId } }, issued_by: actor,
+      };
+      await tx.impoundProcessDocument.createMany({ data: [
+        { ...term, version: 1, issued_at: pickedUpAt },
+        { ...term, version: 2, issued_at: new Date("2026-07-20T15:00:00Z"), reason: "Correção posterior" },
+        { ...term, document_id: randomUUID(), version: 1, issued_at: pickedUpAt,
+          payload: { sourceAct: { kind: "AUCTION_PICKUP", id: randomUUID() } } },
+      ] });
+      return { tenantId, users, a1: a1.pickupId, a2: a2.pickupId, b: b.pickupId, processId: a1.id, releaseDocumentId };
 
       async function user(scopes: Array<{ scope_type: string; yard_id?: string; branch_id?: string; jurisdiction_profile_id?: string }>) {
         const row = await tx.user.create({ data: { tenant_id: tenantId, name: "Consulta", email: `${randomUUID()}@example.invalid`, status: "active" } });

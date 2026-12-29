@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-correcao-depois-da-saida-db.test.ts",
+  "destination": "postgres",
+  "reason": "B-CORRECAO-DEPOIS-DA-SAIDA: verifica correção, diárias e saída persistidas no PostgreSQL."
+}

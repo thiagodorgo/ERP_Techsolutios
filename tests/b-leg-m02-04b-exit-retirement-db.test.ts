@@ -157,10 +157,11 @@ if (!connectionString) {
     `;
     const [release] = await admin.$queryRaw`
       INSERT INTO impound_releases (
-        tenant_id, process_id, kind, status, recipient_name, recipient_party_id,
+        tenant_id, process_id, kind, status, recipient_name, recipient_phone, recipient_street, recipient_party_id,
         authority_approved_by, authority_approved_at, created_at
       )
-      SELECT old.tenant_id, old.process_id, 'STANDARD', 'AUTHORIZED', old.recipient_name, old.recipient_party_id,
+      SELECT old.tenant_id, old.process_id, 'STANDARD', 'AUTHORIZED', old.recipient_name,
+        old.recipient_phone, old.recipient_street, old.recipient_party_id,
         old.authority_approved_by, old.authority_approved_at, run.started_at + interval '1 second'
       FROM impound_releases old
       JOIN checklist_runs run ON run.tenant_id = old.tenant_id AND run.id = ${first.runId}::uuid

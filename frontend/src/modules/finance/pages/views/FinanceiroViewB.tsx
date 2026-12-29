@@ -155,11 +155,11 @@ export function FinanceiroViewB(model: FinanceiroViewModel) {
 
   const rail = (
     <aside className="financeiro-b__rail" aria-label="Contas">
-      <div className="financeiro-b__total">
+      {model.summaryAllowed !== false ? <div className="financeiro-b__total">
         <span>Total em caixa</span>
         {model.summaryLoading ? <i className="pat-skel" aria-hidden="true" /> : <b>{cashScope(model.summary.cash).value}</b>}
         <small>{`${cashScope(model.summary.cash).hint}${orgPending === null ? "" : ` · ${plural(orgPending, "lançamento", "lançamentos")} a conciliar`}`}</small>
-      </div>
+      </div> : null}
       <nav className="financeiro-b__accounts" aria-label="Contas em foco">
         {model.accounts.items.map((account) => {
           const accountBalance = model.balances[account.id] ?? null;
@@ -197,7 +197,7 @@ export function FinanceiroViewB(model: FinanceiroViewModel) {
   const visibleTitles = listedTitles.filter((title) => titleMatchesTarget(title, model.state.target) && titleMatchesSearch(title, search)).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
   const visibleEntries = model.entries.items.filter((entry) => entry.accountId === selected.id && entryMatchesSearch(entry, search));
   const entriesOfAccount = pending !== null && reconciled !== null ? pending + reconciled : null;
-  const openTitlesCount = model.summaryLoading ? null : model.summary.receivable.openCount + model.summary.payable.openCount;
+  const openTitlesCount = model.summaryLoading || model.summaryAllowed === false ? null : model.summary.receivable.openCount + model.summary.payable.openCount;
   const hasFilter = Boolean(model.state.target || search.trim());
 
   const chips: FilterChipItem[] = titlesMode ? [...(model.classificationChips ?? [])] : [];
@@ -264,7 +264,7 @@ export function FinanceiroViewB(model: FinanceiroViewModel) {
       <div className="financeiro-bc__blocks" role="group" aria-label="Blocos de resumo — clique para filtrar">
         {(
           [
-            ["venc", "Vencidos", model.titleFilterActive ? (titlesComplete ? loadedTitles.filter((title) => titleMatchesTarget(title, "venc")).length : null) : model.summaryLoading ? null : model.summary.receivable.overdueCount + model.summary.payable.overdueCount],
+            ["venc", "Vencidos", model.titleFilterActive ? (titlesComplete ? loadedTitles.filter((title) => titleMatchesTarget(title, "venc")).length : null) : (model.summaryLoading || model.summaryAllowed === false) ? null : model.summary.receivable.overdueCount + model.summary.payable.overdueCount],
             ["hoje", "Vencem hoje", titlesComplete ? loadedTitles.filter((title) => titleMatchesTarget(title, "hoje")).length : null],
             ["sem7", "Próximos 7 dias", titlesComplete ? loadedTitles.filter((title) => titleMatchesTarget(title, "sem7")).length : null],
             ["parcial", "Recebidos ou pagos em parte", titlesComplete ? loadedTitles.filter((title) => titleMatchesTarget(title, "parcial")).length : null],
@@ -434,13 +434,13 @@ export function FinanceiroViewB(model: FinanceiroViewModel) {
               </>
             )}
           </AnalyticCard>
-          <AnalyticCard className="financeiro-b__months" title="Liquidado por meio de pagamento" hint="clique num meio para filtrar o extrato">
+          {model.summaryAllowed !== false ? <AnalyticCard className="financeiro-b__months" title="Liquidado por meio de pagamento" hint="clique num meio para filtrar o extrato">
             <PaymentMethodSettlementBlocks
               settled={model.summary.settledByPaymentMethod}
               activeMethod={model.state.target?.startsWith("meio:") ? model.state.target.slice(5) : null}
               onPick={(method) => go({ tab: "ext", accountId: selected.id, target: model.state.target === `meio:${method}` ? null : `meio:${method}` })}
             />
-          </AnalyticCard>
+          </AnalyticCard> : null}
           <div className="financeiro-bc__panel" aria-label={titlesMode ? "Títulos a baixar da organização" : "Extrato da conta"}>
             <FinanceToolbar
               label="Dados da conta em foco"

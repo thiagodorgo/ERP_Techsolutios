@@ -306,6 +306,7 @@ async function cleanup(db: PrismaClient, tenantId: string) {
   await db.legacyImportBatch.deleteMany({ where });
   await db.workOrder.deleteMany({ where });
   await db.authorityCredential.deleteMany({ where });
+  await db.authorityUnitYard.deleteMany({ where });
   await db.authorityUnit.deleteMany({ where });
   await db.towDriver.deleteMany({ where });
   await db.providerVehicle.deleteMany({ where });

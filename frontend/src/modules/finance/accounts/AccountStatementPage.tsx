@@ -1,4 +1,5 @@
 import { ArrowDownRight, ArrowUpRight, ExternalLink, ListChecks, Plus, Printer, Receipt, Scale } from "lucide-react";
+import { ApiError } from "../../../services/api/client";
 import { useCallback, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 
@@ -14,8 +15,10 @@ import { useFinancialCategories } from "../classifications/useFinancialCategorie
 import { reconciliationPill } from "../entries/components/EntryDetail";
 import { LancamentoAvulsoForm } from "../entries/components/LancamentoAvulsoForm";
 import { paymentMethodLabel, useFinanceActions } from "../entries/useFinanceActions";
+import { useFinanceStatementAccess } from "../pages/financeiro.access";
 import { accountDayHref } from "../pages/financeiro.state";
 import { FilterChips, type FilterChipItem } from "../pages/views/FinanceiroViewA";
+import { canOpenFinanceSubscreen, FINANCE_TITLE_SCREENS, hasFinanceTitleScreen } from "../screen-access";
 import { SETTLEMENT_METHODS } from "../settlements/SettlementsPage";
 import { settlementPeriods } from "../settlements/settlement-periods";
 import { formatBRL } from "../titles/financial-titles.adapter";
@@ -48,6 +51,8 @@ export function AccountStatementPage() {
 }
 
 function AccountsLink() {
+  const { permissions } = usePermissions();
+  if (!canOpenFinanceSubscreen(permissions, "accounts")) return null;
   return (
     <Link className="pat-btn" to="/finance?aba=contas">
       <Scale size={15} aria-hidden="true" />
@@ -77,7 +82,7 @@ function StatementContent({ accountId, accounts }: { readonly accountId: string 
   const [page, setPage] = useState({ size: 20, offset: 0 });
   const [open, setOpen] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const [printing, setPrinting] = useState<"idle" | "loading" | "failed" | "changed">("idle");
+  const [printing, setPrinting] = useState<"idle" | "loading" | "failed" | "changed" | "limit">("idle");
   const [document, setDocument] = useState<StatementDocument | null>(null);
 
   const problem = periodProblem({ from: filters.from ?? "", to: filters.to ?? "" });
@@ -132,7 +137,11 @@ function StatementContent({ accountId, accounts }: { readonly accountId: string 
       setDocument({ organizationName: activeContext?.tenantName ?? "", statement, scope });
       setPrinting("idle");
     } catch (error) {
-      setPrinting(error instanceof StatementChangedError ? "changed" : "failed");
+      if (error instanceof ApiError && error.reason === "statement_print_limit") {
+        setPrinting("limit");
+      } else {
+        setPrinting(error instanceof StatementChangedError ? "changed" : "failed");
+      }
     }
   }
 
@@ -186,6 +195,9 @@ function StatementContent({ accountId, accounts }: { readonly accountId: string 
         }
       />
       {list.stale || totals.stale ? <StaleDataBanner lastUpdatedAt={list.lastUpdatedAt} onRetry={() => void refreshAll()} /> : null}
+      {printing === "limit" && (
+        <p role="alert">Mais de 2.000 lançamentos: refine os filtros para imprimir o extrato.</p>
+      )}
       {printing === "failed" || printing === "changed" ? (
         <div role="alert" className="pat-banner pat-banner--error">
           {printing === "changed" ? "A conta mudou enquanto o extrato era lido, e nada foi impresso. Imprima de novo." : "Não foi possível preparar o extrato inteiro para impressão. Tente de novo."}
@@ -340,7 +352,20 @@ function StatementContent({ accountId, accounts }: { readonly accountId: string 
 }
 
 function StatementDetail({ row: { entry, balanceAfter }, accountId }: { readonly row: StatementRow; readonly accountId: string }) {
-  const financeiro = accountDayHref(accountId, saoPauloDay(entry.occurredAt), entry.id);
+  const { session } = useAuth();
+  const { permissions } = usePermissions();
+  const canOpenStatement = useFinanceStatementAccess();
+  const canReconcile = canOpenFinanceSubscreen(permissions, "reconciliation") && permissions.includes("financial_entries:update");
+  const canReverse = permissions.includes("financial_entries:reverse");
+  const financeiro = canOpenStatement && (canReconcile || canReverse)
+    ? accountDayHref(accountId, saoPauloDay(entry.occurredAt), entry.id)
+    : null;
+  const side = entry.direction === "in" ? "receivable" : "payable";
+  const canReadTitle = hasFinanceTitleScreen(permissions, session?.user.backendRoles, side)
+    && (permissions.includes("financial_titles:read") || permissions.includes(FINANCE_TITLE_SCREENS[side].read));
+  const title = entry.titleId && canReadTitle
+    ? `${FINANCE_TITLE_SCREENS[side].path}&filtro=titulo:${encodeURIComponent(entry.titleId)}`
+    : null;
   return (
     <div className="pat-ab-detail-content">
       <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
@@ -364,8 +389,8 @@ function StatementDetail({ row: { entry, balanceAfter }, accountId }: { readonly
             Conciliar ou estornar no Financeiro
           </Link>
         ) : null}
-        {entry.titleId ? (
-          <Link className="pat-btn" to={`/finance?aba=${entry.direction === "in" ? "rec" : "pag"}&filtro=titulo:${encodeURIComponent(entry.titleId)}`}>
+        {title ? (
+          <Link className="pat-btn" to={title}>
             <Receipt size={14} aria-hidden="true" />
             Abrir o título
           </Link>

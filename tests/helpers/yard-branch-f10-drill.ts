@@ -3,7 +3,6 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { cp, mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -52,7 +51,7 @@ async function deployBeforeClosing(env: NodeJS.ProcessEnv): Promise<string[]> {
     return [];
   }
 
-  const staging = await mkdtemp(path.join(tmpdir(), "f10-yard-prefix-"));
+  const staging = await mkdtemp(path.join(root, "node_modules", "f10-yard-prefix-"));
   const prefix = path.join(staging, "migrations");
   await mkdir(prefix);
   for (const entry of await readdir(migrations, { withFileTypes: true })) {
@@ -76,7 +75,9 @@ async function deployBeforeClosing(env: NodeJS.ProcessEnv): Promise<string[]> {
   const client = /^generator client \{[\s\S]*?^\}/m;
   assert.match(currentSchema, yard);
   assert.match(currentSchema, client);
-  const historicalSchema = path.join(staging, "schema.prisma");
+  // O gerador prisma-client-js resolve seus pacotes a partir do diretório do schema.
+  const generation = await mkdtemp(path.join(root, "node_modules", ".f10-yard-schema-"));
+  const historicalSchema = path.join(generation, "schema.prisma");
   const historicalClient = path.join(staging, "client");
   await writeFile(historicalSchema, currentSchema
     .replace(yard, (model) => {
@@ -87,7 +88,14 @@ async function deployBeforeClosing(env: NodeJS.ProcessEnv): Promise<string[]> {
       return model.replace(branchId, "$1String?").replace(branch, "$1Branch?");
     })
     .replace(client, (generator) => generator.replace(/\}$/, `  output = ${JSON.stringify(historicalClient)}\n}`)));
-  await prisma(["generate", "--schema", historicalSchema], env, 120_000);
+  // A geração do schema completo compete por CPU com os demais arquivos no runner.
+  await prisma(["generate", "--schema", historicalSchema], env, 240_000).catch((error: Error & {
+    code?: string | number;
+    signal?: NodeJS.Signals;
+  }) => {
+    throw new Error(`Falha ao gerar Prisma para o prefixo F3 (${error.signal ?? error.code ?? "sem status"})
+${error.message}`, { cause: error });
+  });
 
   const loader = path.join(staging, "prisma-loader.mjs");
   await writeFile(loader, `export function resolve(specifier, context, nextResolve) {

@@ -1,3 +1,4 @@
+import 'package:erp_techsolutions_mobile/core/auth/auth_notifier.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_error.dart';
@@ -10,6 +11,7 @@ import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_user_scope.dart';
+import 'package:erp_techsolutions_mobile/features/auth/auth_models.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/data/entry_charge_remote_api.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/data/entry_charge_repository.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/data/entry_charge_sync_replay_service.dart';
@@ -45,6 +47,29 @@ final _registeredReceipt = EntryChargeReceipt(
   itemCount: 1,
   createdAt: DateTime.utc(2026, 12, 20, 18),
 );
+
+class _ReplayAuth extends AuthNotifier {
+  _ReplayAuth(this.user);
+
+  final String user;
+
+  @override
+  Future<AuthState> build() async => AuthState(
+    status: AuthStatus.authenticated,
+    session: AuthSession(
+      tokens: AuthTokens(accessToken: 'fixture', expiresAt: DateTime.utc(2099)),
+      user: AuthUser(
+        sub: user,
+        email: '$user@example.test',
+        tenantId: _tenant,
+        tenantRole: 'field_technician',
+        tenantRoles: const ['field_technician'],
+        permissions: const [],
+        scope: 'tenant',
+      ),
+    ),
+  );
+}
 
 enum _Reply {
   success,
@@ -435,12 +460,13 @@ void main() {
       ProviderContainer containerFor(String user) => ProviderContainer(
         overrides: [
           syncQueueRepositoryProvider.overrideWithValue(base),
-          syncQueueOwnerIdProvider.overrideWithValue(user),
+          authStateProvider.overrideWith(() => _ReplayAuth(user)),
           entryChargeRemoteApiProvider.overrideWithValue(api),
         ],
       );
       final userBContainer = containerFor(_userB);
       addTearDown(userBContainer.dispose);
+      await userBContainer.read(authStateProvider.future);
       await userBContainer
           .read(entryChargeSyncReplayServiceProvider)
           .replayTenant(_tenant);
@@ -461,6 +487,7 @@ void main() {
 
       final userAContainer = containerFor(_userA);
       addTearDown(userAContainer.dispose);
+      await userAContainer.read(authStateProvider.future);
       await userAContainer
           .read(entryChargeSyncReplayServiceProvider)
           .replayTenant(_tenant);

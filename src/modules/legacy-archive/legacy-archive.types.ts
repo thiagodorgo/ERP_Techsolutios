@@ -997,6 +997,12 @@ export const LEGACY_ARCHIVE_F08B_LINKED_SOURCES: ReadonlySet<LegacyArchiveSource
 ]);
 
 // B-LEG-M07-08 — o arquivo fiscal antigo é leitura financeira: exige `legacy_archive:read_financial`.
+export const FINANCE_ARCHIVE_PROJECTED_SOURCES: ReadonlySet<LegacyArchiveSourceTable> = new Set([
+  "conta_corrente", "contas", "documentos_fiscais", "itens_planilha_setor", "itens_planilha",
+  "patios_planilha", "auto_socorro_planilha", "itens_planilha_setor_antiga", "patio_split",
+  "itens_planilha_setor_split", "plataforma", "plataforma_valores", "tabela_servicos",
+]);
+
 export const FINANCIAL_LEGACY_SOURCES: readonly LegacyArchiveSourceTable[] = [
   ...M03_ARCHIVE_FINANCIAL_SOURCES,
   "conferencia_evidencia", "webhook", "itens_planilha_setor_antiga",

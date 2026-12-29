@@ -5,7 +5,15 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  aplicarIsencoes,
   avaliarTela,
+  compararTokens,
+  EXTENSOES_CODIGO,
+  fechoDeAcoes,
+  validarBordas,
+  valoresCor,
+  varrerAcoesBiblioteca,
+  varrerTokens,
   compararCores,
   compararTelas,
   contarHex,
@@ -22,11 +30,8 @@ import {
 // -----------------------------------------------------------------------------------------------
 // B-PADRAO-00 — CATRACA DO PADRÃO ÚNICO DE TELAS (P12: trava no `npm test`).
 //
-// O QUE ELE AFIRMA: dois censos congelados em `tests/fixtures/` (telas fora do padrão e hex fora de
-// token) só DIMINUEM. Rota/arquivo/valor novo é regressão; entrada congelada que sumiu é entrada
-// morta e falha fechado; encolher é permitido e é o objetivo. O censo de cores é por VALOR
-// normalizado (versao 2), então troca 1:1 de hex (`#112233` por `#445566`) também é acusada.
-//
+// O congelado guarda as telas, os fabricantes de ação da biblioteca, as cores e os tokens sem
+// definição. Ganhos de tela e de biblioteca exigem regenerar a lista no mesmo trabalho.
 // COMO ELE LÊ: pelas funções puras de `scripts/padrao-telas-census.mjs` (Apêndice A v2 do plano), as
 // MESMAS que geram os fixtures — o teste não reimplementa o scanner. Piso anti-vacuidade dentro dos
 // comparadores (`rotasTotal`/`arquivosTotal` atuais >= congelado).
@@ -38,6 +43,7 @@ import {
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const FIXTURE_TELAS = path.join(ROOT, "tests/fixtures/padrao-telas-telas-fora.json");
 const FIXTURE_CORES = path.join(ROOT, "tests/fixtures/padrao-telas-cores.json");
+const FIXTURE_TOKENS = path.join(ROOT, "tests/fixtures/padrao-telas-tokens.json");
 const ARQUIVOS_TOKEN = ["frontend/src/styles/tokens/tokens.css", "frontend/src/styles/marca.css"];
 const CAMINHOS_ANTIGOS = [
   "work-orders/components/StatePanel",
@@ -55,7 +61,7 @@ function lerCongelado(arquivo: string): any {
 }
 
 function rotasAtuais(): Set<string> {
-  const fontes = listarFontes(ROOT).filter((arquivo: string) => /\.tsx?$/.test(arquivo));
+  const fontes = listarFontes(ROOT).filter((arquivo: string) => EXTENSOES_CODIGO.includes(path.extname(arquivo)));
   const app = readFileSync(path.join(ROOT, "frontend/src/App.tsx"), "utf8");
   return new Set(mapearRotas(app, new Set(fontes)).map((rota: any) => rota.rota));
 }
@@ -86,17 +92,17 @@ test("B-PADRAO-00: catraca de telas — censo atual só diminui vs congelado", (
   assert.deepEqual(mortas, [], `entrada congelada morta (a rota sumiu; remova a entrada no mesmo PR): ${mortas.join(", ")}`);
 });
 
-test("B-PADRAO-00: catraca de cores por VALOR — hex só diminui vs congelado (versao 2)", () => {
+test("B-PADRAO-00: catraca de cores por VALOR — as cores só diminuem vs congelado (versão 3)", () => {
   const congelado = lerCongelado(FIXTURE_CORES);
   assert.equal(congelado.geradoPor, "scripts/padrao-telas-census.mjs", "congelado não vem do gerador canônico");
-  assert.equal(congelado.versao, 2, "congelado em forma antiga (versao != 2): regenere por script, não à mão");
+  assert.equal(congelado.versao, 3, "congelado em forma antiga (versão != 3): regenere por script, não à mão");
 
   const entradas = Object.entries(congelado.cores);
   assert.ok(entradas.length > 0, "congelado de cores vazio: a catraca ficaria verde por vacuidade");
   for (const [arquivo, valores] of entradas) {
     assert.equal(typeof valores, "object", `forma esperada { arquivo: { "#valor": count } }; ${arquivo} = ${JSON.stringify(valores)}`);
     for (const [valor, quantidade] of Object.entries(valores as Record<string, number>)) {
-      assert.match(valor, /^#[0-9a-f]{6}$/, `valor não normalizado no congelado: ${arquivo} ${valor}`);
+      assert.match(valor, /^(?:#[0-9a-f]{6}|(?:rgba?|hsla?)\([^()\s]*\))$/, `valor não normalizado no congelado: ${arquivo} ${valor}`);
       assert.ok(Number.isInteger(quantidade) && quantidade > 0, `contagem inválida no congelado: ${arquivo} ${valor} = ${quantidade}`);
     }
   }
@@ -183,7 +189,11 @@ test("B-PADRAO-00: regras de comparação — nova fora, regressão, morta, enco
   assert.match(regressao[0], /regressão em \/a: vazio/);
 
   const encolhimento = compararTelas(telasCongelado, { rotasTotal: 3, telas: { "/a": [], "/b": ["vazio"], "/c": [] } });
-  assert.deepEqual(encolhimento, [], "encolher (rota que passou a conformar) é permitido");
+  assert.deepEqual(encolhimento, [
+    "ganho solto em /a: erro — regenere a lista",
+    "ganho solto em /b: erro — regenere a lista",
+    "ganho solto em /c: header-ausente — regenere a lista",
+  ], "a melhoria precisa aparecer também no congelado");
 
   const mortas = entradasMortasTelas(telasCongelado, new Set(["/a", "/c"]));
   assert.deepEqual(mortas, ["/b"], "entrada congelada cuja rota sumiu é entrada morta");
@@ -196,7 +206,7 @@ test("B-PADRAO-00: regras de comparação — nova fora, regressão, morta, enco
 
   const arquivoNovo = compararCores(coresCongelado, { arquivosTotal: 3, cores: { ...coresCongelado.cores, "frontend/src/novo.tsx": { "#123456": 4 } } });
   assert.equal(arquivoNovo.length, 1, `arquivo novo com hex devia acusar: ${arquivoNovo.join(" | ")}`);
-  assert.match(arquivoNovo[0], /arquivo novo com hex fora de token: frontend\/src\/novo\.tsx \(4\)/);
+  assert.match(arquivoNovo[0], /arquivo novo com cor fora de token: frontend\/src\/novo\.tsx \(4\)/);
 
   const trocaUmPorUm = compararCores(coresCongelado, { arquivosTotal: 2, cores: { "frontend/src/x.tsx": { "#445566": 2 }, "frontend/src/y.css": { "#aabbcc": 1 } } });
   assert.ok(trocaUmPorUm.some((problema: string) => /cor nova em frontend\/src\/x\.tsx: #445566 \(2\)/.test(problema)), `troca 1:1 de valor (mesmo total) devia acusar cor nova: ${trocaUmPorUm.join(" | ")}`);
@@ -275,4 +285,238 @@ test("B-PADRAO-00: documento e registro da biblioteca publicados", () => {
     assert.ok(linha, `COMPONENT_LIBRARY.md não registra ${arquivo} na seção de registro React`);
     assert.match(linha as string, /B-PADRAO-00/, `o registro de ${arquivo} não cita o bloco B-PADRAO-00`);
   }
+});
+const congeladoVazio = { rotasTotal: 1, telas: {}, biblioteca: [] };
+const paginaDeTeste = "frontend/src/modules/exemplo/Tela.tsx";
+const colunaComBotao = "export const coluna = { key: 'acoes', cell: () => <button onClick={abrir} /> };";
+
+function montarFecho(arquivos: Record<string, string>) {
+  const ler = (arquivo: string) => arquivos[arquivo];
+  const problemas = new Set<string>();
+  const caminhos = fechoDeAcoes(paginaDeTeste, new Set(Object.keys(arquivos)), ler, problemas);
+  return {
+    problemas: [...problemas],
+    acoes: caminhos.some((arquivo: string) => avaliarTela([ler(arquivo)], arquivo).includes("acoes-na-linha")),
+    biblioteca: varrerAcoesBiblioteca(ROOT, Object.keys(arquivos), ler),
+  };
+}
+
+test("T-01 estado-antigo reprova tela nova", () => {
+  for (const amostra of ['<EmptyState />', '<ErrorState />', '<Alert title="Dados desatualizados" />']) {
+    const codigos = avaliarTela([amostra]);
+    assert.ok(codigos.includes("estado-antigo"), amostra);
+    assert.match(compararTelas(congeladoVazio, { rotasTotal: 1, telas: { "/nova": codigos } })[0], /tela nova fora do padrão: \/nova .*estado-antigo/);
+  }
+});
+
+test("T-02 componente local com nome de peça da biblioteca acusa componente-local", () => {
+  assert.ok(avaliarTela(["function Card() { return <div/>; }"]).includes("componente-local"), "a declaração local de Card precisa ser acusada");
+  assert.ok(!avaliarTela(['import { Card } from "../../components/patterns"; <Card />;']).includes("componente-local"));
+});
+
+test("T-03 acoes-na-linha exige coluna desenhada", () => {
+  const coluna = 'const c = { key: "actions", header: "Ações", render: () => <button /> };';
+  const seletor = 'const item = { key: "actions", label: "Ações", locked: true };';
+  assert.ok(avaliarTela([coluna]).includes("acoes-na-linha"));
+  assert.ok(!avaliarTela([seletor]).includes("acoes-na-linha"));
+});
+
+test("T-04 telas anteriores à sessão isentas dos códigos de dado", () => {
+  const atual = varrerTelas(ROOT);
+  for (const rota of ["/login", "/change-password", "/select-context"]) {
+    assert.ok(rotasAtuais().has(rota), rota);
+    assert.ok((atual.telas[rota] ?? []).every((codigo: string) => codigo === "componente-local"), rota);
+    assert.deepEqual(aplicarIsencoes(rota, ["estado-antigo", "header-ausente", "componente-local"]), ["componente-local"]);
+  }
+});
+
+test("T-05 cor em rgb, rgba e hsl entra no censo por valor", () => {
+  assert.deepEqual(valoresCor("RGB(1, 2, 3) rgba(0, 0, 0, .5) hsl(1, 2%, 3%) HSLA(1, 2%, 3%, .5)"), {
+    "rgb(1,2,3)": 1, "rgba(0,0,0,.5)": 1, "hsl(1,2%,3%)": 1, "hsla(1,2%,3%,.5)": 1,
+  });
+  const arquivo = "frontend/src/styles/app.css";
+  const atual = varrerCores(ROOT);
+  const cores = Object.fromEntries(Object.entries(atual.cores).map(([nome, valores]) => [nome, Object.fromEntries(
+    Object.entries(valores as Record<string, number>).filter(([valor]) => !valor.startsWith("rgba(")),
+  )]));
+  assert.ok(
+    compararCores({ ...atual, cores }, atual).some((problema: string) => problema.startsWith(`cor nova em ${arquivo}: rgba(`)),
+    "o censo de app.css precisa reconhecer rgba retirado do congelado",
+  );
+});
+
+test("T-06 token sem definição só diminui", () => {
+  const congelado = lerCongelado(FIXTURE_TOKENS);
+  const atual = varrerTokens(ROOT);
+  assert.deepEqual(compararTokens(congelado, atual), []);
+  assert.deepEqual(atual.tokens, congelado.tokens);
+  const antigo = { tokens: { "--antigo": ["x.tsx", "y.tsx"] } };
+  assert.deepEqual(compararTokens(antigo, { tokens: { "--antigo": ["x.tsx", "z.tsx"], "--inexistente": ["y.tsx"] } }), [
+    "token sem definição: --antigo em z.tsx",
+    "token sem definição: --inexistente em y.tsx",
+  ]);
+  assert.deepEqual(compararTokens(antigo, { tokens: { "--antigo": ["x.tsx"] } }), []);
+});
+
+test("T-07 ganho solto reprova até regenerar", () => {
+  const atual = { rotasTotal: 2, telas: { "/x": ["vazio"] } };
+  const antigo = { rotasTotal: 2, telas: { "/x": ["vazio", "header-proprio"], "/y": ["erro"] } };
+  assert.deepEqual(compararTelas(antigo, atual), [
+    "ganho solto em /x: header-proprio — regenere a lista",
+    "ganho solto em /y: erro — regenere a lista",
+  ]);
+  assert.deepEqual(compararTelas(atual, atual), []);
+});
+
+test("T-08 os 3 fixtures são a medição da árvore", () => {
+  const geradoPor = "scripts/padrao-telas-census.mjs";
+  assert.deepEqual(lerCongelado(FIXTURE_TELAS), { geradoPor, ...varrerTelas(ROOT) });
+  assert.deepEqual(lerCongelado(FIXTURE_CORES), { geradoPor, versao: 3, ...varrerCores(ROOT) });
+  assert.deepEqual(lerCongelado(FIXTURE_TOKENS), { geradoPor, ...varrerTokens(ROOT) });
+});
+
+test("T-09 estado-antigo: título de estado fora de StatePanel reprova em qualquer forma", () => {
+  for (const amostra of [
+    '<Alert title={x ? "Dados desatualizados" : y} />;',
+    'const t = " Acesso não permitido ";',
+    'import { EmptyState as Vazio } from "../../components"; <Vazio/>;',
+    'const aviso = `Sem conexão${sufixo}`;',
+  ]) assert.ok(avaliarTela([amostra]).includes("estado-antigo"), amostra);
+  assert.ok(!avaliarTela(['<StatePanel title="Acesso não permitido" />;']).includes("estado-antigo"));
+});
+
+test("T-10 componente-local: seta, memo, forwardRef e apelido de importação reprovam", () => {
+  for (const amostra of [
+    "const Card = () => <div/>;",
+    "const Card = memo(() => <div/>);",
+    "const Card = forwardRef(() => <div/>);",
+    'import { Cartao as Card } from "./auxiliar";',
+    "class Card {}",
+  ]) assert.ok(avaliarTela([amostra]).includes("componente-local"), amostra);
+  assert.ok(!avaliarTela(['import { KpiStatCard as Card } from "../../components/patterns";']).includes("componente-local"));
+});
+
+test("T-11 estilo-local: constante de estilo usada em style conta; cresce reprova; tela nova reprova", () => {
+  for (const atributo of ["style={card}", "style={{ ...card }}"]) {
+    assert.ok(avaliarTela([`const card = { padding: 1 } as const; <div ${atributo}/>;`]).includes("estilo-local"), atributo);
+  }
+  assert.ok(!avaliarTela(['const card = { padding: 1 }; <div className="card"/>;']).includes("estilo-local"));
+  const atual = { rotasTotal: 1, telas: { "/x": ["estilo-local"] }, estiloLocal: { "/x": 2 } };
+  assert.ok(compararTelas(congeladoVazio, atual).some((problema: string) => problema.includes("tela nova fora do padrão: /x")));
+  const antes = { ...atual, estiloLocal: { "/x": 1 } };
+  assert.deepEqual(compararTelas(antes, atual), ["regressão em /x: estilo-local 1 -> 2"]);
+  assert.deepEqual(compararTelas(atual, antes), ["ganho solto em /x: estilo-local 2 -> 1 — regenere a lista"]);
+});
+
+test("T-12 acoes-na-linha: botão em render reprova com qualquer chave, ordem e aspas", () => {
+  for (const amostra of [
+    "const c = { render: () => <button/>, key: 'x' };",
+    "const c = { render: () => <Link to='/x'/>, key: 'x' }; const lista = [{ ...c }];",
+    "function colunas() { return [{ render: () => <Chip onClick={abrir}/>, key: 'x' }]; }",
+    colunaComBotao,
+    "const c = { cell() { return <div><IconButton /></div>; }, key: 'x' };",
+  ]) assert.ok(avaliarTela([amostra]).includes("acoes-na-linha"), amostra);
+  for (const amostra of [
+    "const c = { key: 'actions', label: 'Ações', locked: true };",
+    "const c = { key: 'x', render: () => <span>nome</span> };",
+  ]) assert.ok(!avaliarTela([amostra]).includes("acoes-na-linha"), amostra);
+});
+
+test("T-13 telas com referência própria: só o layout é isento", () => {
+  const codigos = ["header-ausente", "acoes-na-linha", "componente-local", "estado-antigo", "estilo-local"];
+  for (const rota of ["/dispatch/console", "/operations/dispatches", "/platform/overview", "/platform/tenants/:tenantId"]) {
+    assert.deepEqual(aplicarIsencoes(rota, codigos), ["componente-local", "estado-antigo", "estilo-local"], rota);
+  }
+  assert.deepEqual(aplicarIsencoes("/outro", codigos), codigos);
+  assert.deepEqual(aplicarIsencoes("/operations/map", codigos), codigos.slice(1));
+});
+
+test("T-14 acoes-na-linha: helper em pasta compartilhada é lido, em qualquer número de saltos", () => {
+  for (const [importacao, intermedios] of [
+    ['import "../../lib/colunas";', {}],
+    ['import "../../hooks/useColunas";', { "frontend/src/hooks/useColunas.ts": 'import("../lib/colunas");' }],
+    ['import "../../services/colunas";', { "frontend/src/services/colunas.ts": 'export * from "../lib/colunas";' }],
+  ] as const) {
+    const arquivos = { [paginaDeTeste]: importacao, ...intermedios, "frontend/src/lib/colunas.tsx": colunaComBotao };
+    assert.deepEqual(montarFecho(arquivos), { problemas: [], acoes: true, biblioteca: [] });
+    assert.equal(montarFecho({ ...arquivos, "frontend/src/lib/colunas.tsx": "const x = { render: () => <span>nome</span> };" }).acoes, false);
+  }
+  const biblioteca = "frontend/src/components/acoes.tsx";
+  assert.deepEqual(montarFecho({ [paginaDeTeste]: 'import "../../components/acoes";', [biblioteca]: colunaComBotao }), {
+    problemas: [], acoes: false, biblioteca: [biblioteca],
+  });
+});
+
+test("T-15 acoes-na-linha-biblioteca: fábrica de coluna com botão na biblioteca reprova", () => {
+  const arquivo = "frontend/src/components/acoes.tsx";
+  const { biblioteca } = montarFecho({
+    [paginaDeTeste]: "",
+    [arquivo]: colunaComBotao,
+    "frontend/src/components/erp/index.tsx": "export const coluna = { cell: () => <Chip/> };",
+  });
+  const atual = { ...congeladoVazio, biblioteca };
+  assert.deepEqual(compararTelas(congeladoVazio, atual), [`acoes-na-linha-biblioteca: ${arquivo}`]);
+  assert.deepEqual(compararTelas(atual, congeladoVazio), [`ganho solto em ${arquivo}: acoes-na-linha-biblioteca — regenere a lista`]);
+});
+
+test("T-16 fecho de ações: borda fechada (apelido, import sem destino, pacote novo)", () => {
+  assert.match(validarBordas('{"compilerOptions":{"paths":{"@/*":["src/*"]}}}', "", {})[0], /apelido de caminho novo/);
+  assert.match(validarBordas("{}", "export default { resolve: { alias: {} } };", {})[0], /apelido de caminho novo/);
+  assert.match(validarBordas("{}", "", { dependencies: { "@tanstack/react-table": "^1" } })[0], /pacote novo no fecho/);
+  assert.deepEqual(validarBordas("{}", "", { dependencies: { react: "^19" } }), []);
+  assert.deepEqual(montarFecho({ [paginaDeTeste]: 'import "./nao-existe"; import "./tela.css";' }).problemas, [
+    `import sem destino no fecho: ${paginaDeTeste} -> ./nao-existe`,
+  ]);
+});
+
+test("T-17 fronteira da biblioteca: censo e fecho cobrem as mesmas extensões de código", () => {
+  for (const ext of EXTENSOES_CODIGO) {
+    const arquivo = `frontend/src/components/acoes${ext}`;
+    const { biblioteca } = montarFecho({ [paginaDeTeste]: "", [arquivo]: colunaComBotao });
+    assert.deepEqual(compararTelas(congeladoVazio, { ...congeladoVazio, biblioteca }), [`acoes-na-linha-biblioteca: ${arquivo}`]);
+  }
+  const jsx = "frontend/src/components/acoes.jsx";
+  const js = "frontend/src/components/acoes.js";
+  const jsxMedido = montarFecho({ [paginaDeTeste]: 'import "../../components/acoes";', [jsx]: colunaComBotao });
+  assert.deepEqual(jsxMedido.problemas, []);
+  assert.deepEqual(compararTelas(congeladoVazio, { ...congeladoVazio, biblioteca: jsxMedido.biblioteca }), [`acoes-na-linha-biblioteca: ${jsx}`]);
+  const jsMedido = montarFecho({ [paginaDeTeste]: "", [js]: colunaComBotao });
+  assert.deepEqual(compararTelas(congeladoVazio, { ...congeladoVazio, biblioteca: jsMedido.biblioteca }), [`acoes-na-linha-biblioteca: ${js}`]);
+  assert.deepEqual(montarFecho({ [paginaDeTeste]: 'import "../../lib/colunas";', "frontend/src/lib/colunas.jsx": colunaComBotao }), {
+    problemas: [], acoes: true, biblioteca: [],
+  });
+  assert.deepEqual(montarFecho({ [paginaDeTeste]: 'import "./x.mjs";' }).problemas, [
+    `extensão de import sem regra no fecho: ${paginaDeTeste} -> ./x.mjs`,
+  ]);
+  assert.deepEqual(montarFecho({ [paginaDeTeste]: 'import "./tela.css";' }), { problemas: [], acoes: false, biblioteca: [] });
+});
+
+test("T-16 fecho estrito segue os contratos da liberação e acusa uma ligação fora deles", () => {
+  const pagina = "frontend/src/modules/patios/release/Tela.tsx";
+  const adaptador = "frontend/src/modules/patios/release/release.adapter.ts";
+  const contrato = "src/modules/release/release-document-requirements.ts";
+  const regras = "src/modules/jurisdiction/jurisdiction.defaults.ts";
+  const arquivos = {
+    [pagina]: 'import "./release.adapter";',
+    [adaptador]: 'import "../../../../../src/modules/release/release-document-requirements";',
+    [contrato]: 'import type { Tipo } from "./apenas-tipo.js"; import "../jurisdiction/jurisdiction.defaults.js";',
+    [regras]: colunaComBotao,
+  };
+  const destinos = new Set(Object.keys(arquivos));
+  const problemas = new Set<string>();
+  const ler = (arquivo: keyof typeof arquivos) => arquivos[arquivo];
+  const fecho = fechoDeAcoes(pagina, destinos, ler, problemas);
+  assert.deepEqual([...problemas], []);
+  assert.ok(fecho.includes(regras), "as ações no destino transitivo precisam entrar no censo");
+  assert.ok(avaliarTela([ler(regras)]).includes("acoes-na-linha"), "a fábrica de botão continua detectável");
+
+  const novosProblemas = new Set<string>();
+  fechoDeAcoes(pagina, destinos, (arquivo: keyof typeof arquivos) =>
+    arquivo === regras ? 'import "./nao-declarado.js";' : ler(arquivo), novosProblemas);
+  assert.deepEqual([...novosProblemas], [`import sem destino no fecho: ${regras} -> ./nao-declarado.js`]);
+});
+
+test("fecho estrito é obrigatório no gerador e na guarda", () => {
+  const fonte = readFileSync(path.join(ROOT, "scripts/padrao-telas-census.mjs"), "utf8");
+  assert.doesNotMatch(fonte, /verificarFecho/, "a fronteira estrita deve rodar sem precisar de flag");
 });

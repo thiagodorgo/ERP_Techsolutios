@@ -21,7 +21,7 @@ export const FINE_PERMISSIONS = {
   create: "fines:create",
   update: "fines:update",
 } as const satisfies Record<string, Permission>;
-const FINE_SCREEN_PERMISSION = "screen:fleet.fines" as const;
+export const FINE_SCREEN_PERMISSION = "screen:fleet.fines" as const;
 
 export function createFineRouter(
   coreService: ICoreSaasService,
@@ -52,6 +52,25 @@ export function createFineRouter(
   );
 
   router.get(
+    "/fines/payable-review",
+    requirePermission(FINE_PERMISSIONS.read),
+    requirePermission(FINE_SCREEN_PERMISSION),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.listPayableReview(request));
+    }),
+  );
+
+  router.post(
+    "/fines/payable-review",
+    requirePermission(FINE_PERMISSIONS.read),
+    requirePermission(FINE_SCREEN_PERMISSION),
+    requirePermission("financial_titles:create"),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.confirmPayableReview(request));
+    }),
+  );
+
+  router.get(
     "/fines/:fineId",
     requirePermission(FINE_PERMISSIONS.read),
     requirePermission(FINE_SCREEN_PERMISSION),
@@ -71,13 +90,14 @@ export function createFineRouter(
 
   // Ω4C PR-07 (D-Ω4C-MULSEG-PAYABLE) — Contas a Pagar por origem: POST/DELETE/GET /fines/:id/payable
   // (source_type='fine', já no FINANCIAL_TITLE_SOURCE_TYPES → SEM migração). O factory PR-02 permanece
-  // INTOCADO; a multa injeta um resolveOwnership mais rico: prova a posse (get → 404 cross-tenant) E o
-  // either/or genuíno (débito ativo no extrato → 409 fine_disposition_conflict). Herda tenant + RBAC
+  // confere a posse e a guarda do lançamento manual. O título criado automaticamente pode ser
+  // consultado mesmo com recuperação no extrato. Herda tenant + RBAC
   // (financial_titles:create/update) do próprio módulo. `:id` = fineId.
   router.use(
     "/fines",
     createPayableSourceRoutes({
       sourceType: "fine",
+      beforeLaunch: async (actor, sourceId) => (await resolveService()).assertManualPayableAlreadyLinked(actor, sourceId),
       resolveOwnership: async (actor, sourceId) => {
         await (await resolveService()).assertPayableDispositionAllowed(actor, sourceId);
       },

@@ -2576,12 +2576,13 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   }
 
   async completeInspection(input: CompleteInspectionInput): Promise<CompleteInspectionResult> {
-    const process = await this.findProcessById(input.tenantId, input.processId);
-    if (!process) {
+    // Read and write the in-memory state in the same turn so a concurrent replay sees the first completion.
+    const process = this.processes.get(input.processId);
+    if (process?.tenantId !== input.tenantId) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
-    const inspection = await this.findInspectionByProcess(input.tenantId, input.processId);
-    if (!inspection) {
+    const inspection = this.inspections.get(input.processId);
+    if (inspection?.tenantId !== input.tenantId) {
       throw new ImpoundError(404, "IMPOUND_INSPECTION_NOT_FOUND", "inspection_not_found", "Intake inspection was not found for this process.");
     }
     // B-FECHA-RECEPCAO-TELA (F1a) — mesma regra do Prisma: concluir é uma vez só, e os dados mínimos são

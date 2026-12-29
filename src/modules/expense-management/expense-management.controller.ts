@@ -107,6 +107,12 @@ export class ExpenseManagementController {
     return { data: toExpenseReportDto(report) };
   }
 
+  async approveReportAsManager(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const report = await service.approveReportAsManager(actor, readRouteParam(request.params.reportId));
+    return { data: toExpenseReportDto(report) };
+  }
+
   async syncExpenseActions(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const result = await service.syncExpenseActions(actor, request.body ?? {});

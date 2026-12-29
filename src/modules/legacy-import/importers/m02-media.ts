@@ -24,7 +24,8 @@ export type LegacyM02MediaKind = "photo" | "signature" | "pdf" | "dfe_link";
 
 export type LegacyM02MediaCustody =
   | { readonly kind: "open"; readonly processId: string }
-  | { readonly kind: "closed"; readonly historicalRecordId: string };
+  | { readonly kind: "closed"; readonly historicalRecordId: string }
+  | { readonly kind: "unresolved" };
 
 export type LegacyM02MediaLegacyStatus = "ok" | "scan_failed" | "pending_review" | "corrupt";
 
@@ -159,7 +160,7 @@ function validatePiece(piece: LegacyM02MediaPieceInput): void {
   }
   if (piece.custody.kind === "open") assertNonBlank(piece.custody.processId, "process_id");
   else if (piece.custody.kind === "closed") assertNonBlank(piece.custody.historicalRecordId, "historical_record_id");
-  else throw new Error("legacy_m02_media_custody_invalid");
+  else if (piece.custody.kind !== "unresolved") throw new Error("legacy_m02_media_custody_invalid");
   // B-GRV-M02-15 — a passagem é obrigatória; instante de passagem presente tem de ser válido e a saída não antecede a
   // entrada. O instante da PEÇA não é validado aqui: sem data, a peça é retida pelo executor (decisão do dono, item 5).
   if (typeof piece.episode !== "object" || piece.episode === null) throw new Error("legacy_m02_media_episode_required");
@@ -209,15 +210,18 @@ function classify(
   return { status: "stored", issueClass: null };
 }
 
-export async function planLegacyM02Media(input: LegacyM02MediaPlanInput): Promise<LegacyM02MediaPlan> {
-  assertNonBlank(input.sourceSystem, "source_system");
+export function assertLegacyM02MediaPieces(pieces: readonly LegacyM02MediaPieceInput[]): void {
   const seenRefs = new Set<string>();
-  for (const piece of input.pieces) {
+  for (const piece of pieces) {
     validatePiece(piece);
-    if (seenRefs.has(piece.sourceRef)) throw new Error(`legacy_m02_media_duplicate_source_ref:${piece.sourceRef}`);
+    if (seenRefs.has(piece.sourceRef)) throw new Error("legacy_m02_media_duplicate_source_ref");
     seenRefs.add(piece.sourceRef);
   }
+}
 
+export async function planLegacyM02Media(input: LegacyM02MediaPlanInput): Promise<LegacyM02MediaPlan> {
+  assertNonBlank(input.sourceSystem, "source_system");
+  assertLegacyM02MediaPieces(input.pieces);
   const pieces: PlannedLegacyM02MediaPiece[] = [];
 
   // Devolve a custódia da primeira peça da mesma origem, ou null. Fechamento sobre `pieces` para manter
@@ -240,7 +244,7 @@ export async function planLegacyM02Media(input: LegacyM02MediaPlanInput): Promis
   };
 
   for (const piece of input.pieces) {
-    const bytes = await input.copy.readPiece({ sourceRef: piece.sourceRef });
+    const bytes = piece.custody.kind === "unresolved" ? null : await input.copy.readPiece({ sourceRef: piece.sourceRef });
     const { status, issueClass } = classify(piece, bytes);
     const checksumSha256 = bytes === null ? null : createHash("sha256").update(bytes).digest("hex");
     pieces.push({
@@ -259,7 +263,7 @@ export async function planLegacyM02Media(input: LegacyM02MediaPlanInput): Promis
       sizeBytes: bytes === null ? null : bytes.length,
       bytes,
     });
-    if (issueClass !== null) addIssue(piece, issueClass);
+    if (issueClass !== null && piece.custody.kind !== "unresolved") addIssue(piece, issueClass);
   }
 
   // Contador legado × arquivo físico: divergência vira pendência; o contador nunca vira prova.

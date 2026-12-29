@@ -25,6 +25,7 @@ const FULL = [
   "financial_entries:create",
   "financial_entries:update",
   "financial_accounts:read",
+  "screen:finance.accounts",
   "financial_accounts:update",
 ];
 
@@ -210,8 +211,10 @@ if (!connectionString) {
 
     // Leitura recortada com a conta servindo os dois pátios: restrito vê [y1] com sinal; wide vê os dois.
     const detailAntes = await call(restrito, "GET", `/financial-accounts/${conta}`);
+    assert.equal(detailAntes.status, 200, JSON.stringify(detailAntes.body));
     assert.deepEqual([detailAntes.body.data.yardIds, detailAntes.body.data.hasMoreYards], [[y1], true]);
     const listAntes = await call(restrito, "GET", "/financial-accounts");
+    assert.equal(listAntes.status, 200, JSON.stringify(listAntes.body));
     const item = listAntes.body.items.find((row: { id: string }) => row.id === conta);
     assert.deepEqual([item.yardIds, item.hasMoreYards], [[y1], true]);
 
@@ -231,6 +234,7 @@ if (!connectionString) {
     // Depois da retirada a conta já não serve a y1: para o restrito ela volta a ser 404 (§4.5-1); wide vê [y2].
     assert.deepEqual(reason(await call(restrito, "GET", `/financial-accounts/${conta}`)), [404, "account_not_found"]);
     const detailWide = await call(wide, "GET", `/financial-accounts/${conta}`);
+    assert.equal(detailWide.status, 200, JSON.stringify(detailWide.body));
     assert.deepEqual([detailWide.body.data.yardIds, detailWide.body.data.hasMoreYards], [[y2], false]);
   });
 
@@ -310,6 +314,7 @@ if (!connectionString) {
 
     const restrito = await o.user([y2]);
     const detailRestrito = await call(restrito, "GET", `/financial-accounts/${conta}`);
+    assert.equal(detailRestrito.status, 200, JSON.stringify(detailRestrito.body));
     assert.deepEqual([detailRestrito.body.data.yardIds, detailRestrito.body.data.hasMoreYards], [[y2], true]);
   });
 

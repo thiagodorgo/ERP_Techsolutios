@@ -89,6 +89,17 @@ class NativeGeolocatorLocationPort
   }
 }
 
+/// Leitura avulsa para um fluxo com aceite próprio. Consulta o aceite
+/// imediatamente antes de entregar a leitura à porta do sensor.
+Future<geo.Position?> readConsentedDevicePosition({
+  required GeolocatorLocationPort port,
+  required bool Function() hasConsent,
+  required geo.LocationSettings settings,
+}) async {
+  if (!hasConsent()) return null;
+  return port.getCurrentPosition(locationSettings: settings);
+}
+
 class GeolocatorDeviceLocationProvider
     implements
         DeviceLocationProvider,

@@ -65,6 +65,25 @@ export function createMaintenanceOrderRouter(
   );
 
   router.get(
+    "/maintenance-orders/payable-review",
+    requirePermission(MAINTENANCE_ORDER_PERMISSIONS.read),
+    requirePermission(MAINTENANCE_SCREEN_PERMISSION),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.listPayableReview(request));
+    }),
+  );
+
+  router.post(
+    "/maintenance-orders/payable-review",
+    requirePermission(MAINTENANCE_ORDER_PERMISSIONS.read),
+    requirePermission(MAINTENANCE_SCREEN_PERMISSION),
+    requirePermission("financial_titles:create"),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.confirmPayableReview(request));
+    }),
+  );
+
+  router.get(
     "/maintenance-orders/:maintenanceOrderId",
     requirePermission(MAINTENANCE_ORDER_PERMISSIONS.read),
     requirePermission(MAINTENANCE_SCREEN_PERMISSION),
@@ -136,6 +155,7 @@ export function createMaintenanceOrderRouter(
     "/maintenance-orders",
     createPayableSourceRoutes({
       sourceType: "maintenance_order",
+      beforeLaunch: async (actor, sourceId) => (await resolveService()).assertManualPayableAlreadyLinked(actor, sourceId),
       resolveOwnership: async (actor, sourceId) => {
         await (await resolveService()).get(actor, sourceId);
       },

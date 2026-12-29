@@ -4,8 +4,10 @@ import type {
   AuctionPickupFilters,
   AuctionPickupPage,
   AuctionPickupQuery,
+  AuctionPickupReleaseTerm,
   AuctionPickupRow,
   AuctionPickupSortKey,
+  LegacyAuctionPickupPage,
 } from "./auction-pickups.types";
 
 // B-LEG-M06-06 (06c) — funções PURAS da aba "Retirados": leitura da resposta do servidor, filtros no endereço da
@@ -20,23 +22,10 @@ type Json = Readonly<Record<string, unknown>>;
 const asRecord = (value: unknown): Json | null => (value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Json) : null);
 const asText = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value.trim() : null);
 
-
-function formatPickupMoney(value: string | null, currency: string): string {
-  const decimal = value?.match(/^(-?)(\d+)(?:\.(\d{1,2}))?$/);
-  if (currency !== "BRL" || !decimal) return formatMoney(value, currency);
-  const [, sign, whole, fraction = ""] = decimal;
-  const units = BigInt(whole);
-  const signedUnits = sign ? (units === 0n ? -0 : -units) : units;
-  const formatter = new Intl.NumberFormat("pt-BR", { style: "currency", currency });
-  return formatter.formatToParts(signedUnits)
-    .map((part) => part.type === "fraction" ? fraction.padEnd(2, "0") : part.value)
-    .join("");
-}
-
 // O valor só aparece quando o servidor diz, com todas as letras, que não está restrito. Restrito nunca vira zero.
 function adaptAmount(value: unknown, restricted: boolean, currency: string): AuctionPickupAmount {
   if (restricted) return { kind: "restricted" };
-  const text = formatPickupMoney(asText(value), currency);
+  const text = formatMoney(asText(value), currency);
   return text === "—" ? { kind: "missing" } : { kind: "value", text };
 }
 
@@ -46,19 +35,26 @@ function adaptTotalSold(value: unknown, restricted: boolean): string | null {
   return amount.kind === "value" ? amount.text : null;
 }
 
-function adaptRow(input: unknown, restricted: boolean): AuctionPickupRow | null {
-  const item = asRecord(input);
-  const id = asText(item?.id);
-  const processId = asText(item?.process_id);
-  if (!item || !id || !processId) return null;
+function adaptReleaseTerm(value: unknown, processId: string): AuctionPickupReleaseTerm | null {
+  const term = asRecord(value);
+  if (term?.available !== true) return null;
+  const documentId = asText(term.document_id);
+  const issuedAt = asText(term.issued_at);
+  const version = term.version;
+  return documentId && issuedAt && typeof version === "number" && Number.isSafeInteger(version) && version > 0
+    ? { kind: "release", processId, documentId, version, issuedAt }
+    : null;
+}
+
+function adaptRow(item: Json, id: string, restricted: boolean): Omit<AuctionPickupRow, "processId" | "releaseTerm"> {
   const invoice = asRecord(item.dfe);
   const vehicle = [asText(item.vehicle_brand), asText(item.vehicle_model), asText(item.vehicle_color)].filter(Boolean).join(" ");
   return {
     id,
-    processId,
     plate: asText(item.plate),
     sealNumber: asText(item.seal),
     vehicleLabel: vehicle || "Sem dados do veículo",
+    collectorName: asText(item.collector_name),
     lotNumber: asText(item.lot_number),
     yardName: asText(item.yard_name),
     branchName: asText(item.branch_name),
@@ -71,12 +67,40 @@ function adaptRow(input: unknown, restricted: boolean): AuctionPickupRow | null 
 }
 
 export function adaptAuctionPickupPage(response: unknown): AuctionPickupPage {
+  return adaptPickupPage(response, (item, id, restricted) => {
+    const processId = asText(item.process_id);
+    if (!processId && item.source !== "legacy") return null;
+    return {
+      ...adaptRow(item, id, restricted),
+      processId,
+      releaseTerm: processId ? adaptReleaseTerm(item.release_term, processId) : null,
+    };
+  });
+}
+
+export function adaptLegacyAuctionPickupPage(response: unknown): LegacyAuctionPickupPage {
+  return adaptPickupPage(response, (item, id, restricted) => item.source === "legacy" ? {
+    ...adaptRow(item, id, restricted),
+    processId: asText(item.process_id),
+    releaseTerm: null,
+    buyer: asText(item.buyer),
+    amountPendingReview: item.amount_pending_review === true,
+  } : null);
+}
+
+function adaptPickupPage<Row>(response: unknown, adaptItem: (item: Json, id: string, restricted: boolean) => Row | null) {
   const envelope = asRecord(response);
   const payload = asRecord(envelope?.data) ?? envelope;
   if (!payload || !Array.isArray(payload.items) || typeof payload.total !== "number") throw new Error("Resposta inesperada da lista de retirados.");
   const restricted = payload.money_restricted !== false;
   return {
-    items: payload.items.map((item) => adaptRow(item, restricted)).filter((row): row is AuctionPickupRow => row !== null),
+    items: payload.items.flatMap((raw) => {
+      const item = asRecord(raw);
+      const id = asText(item?.id);
+      if (!item || !id) return [];
+      const row = adaptItem(item, id, restricted);
+      return row === null ? [] : [row];
+    }),
     total: payload.total,
     totalSold: adaptTotalSold(payload.total_sold_amount, restricted),
   };
@@ -129,6 +153,7 @@ const PARAM = { from: "ret_de", to: "ret_ate", plate: "ret_placa", invoice: "ret
 const PARAM_WITHOUT_INVOICE = "ret_sem_nota";
 const PARAM_PAGE = "ret_pagina";
 const PARAM_SORT = "ret_ordem";
+const PARAM_SOURCE = "ret_origem";
 
 export function readPickupQuery(params: URLSearchParams): AuctionPickupQuery {
   const read = (key: keyof typeof PARAM) => params.get(PARAM[key])?.trim() ?? "";
@@ -152,14 +177,16 @@ export function readPickupQuery(params: URLSearchParams): AuctionPickupQuery {
     page: Number.isInteger(page) && page > 0 ? page : 1,
     sort: SORT_KEYS.find((key) => key === sort) ?? "released_at",
     dir: dir === "asc" ? "asc" : "desc",
+    ...(params.get(PARAM_SOURCE) === "antigo" ? { source: "legacy" as const } : {}),
   };
 }
 
 export function writePickupQuery(params: URLSearchParams, query: AuctionPickupQuery | null): void {
-  for (const name of [...Object.values(PARAM), PARAM_WITHOUT_INVOICE, PARAM_PAGE, PARAM_SORT]) params.delete(name);
+  for (const name of [...Object.values(PARAM), PARAM_WITHOUT_INVOICE, PARAM_PAGE, PARAM_SORT, PARAM_SOURCE]) params.delete(name);
   if (!query) return;
   for (const key of Object.keys(PARAM) as (keyof typeof PARAM)[]) if (query.filters[key]) params.set(PARAM[key], query.filters[key]);
   if (query.filters.withoutInvoice) params.set(PARAM_WITHOUT_INVOICE, "1");
+  if (query.source === "legacy") params.set(PARAM_SOURCE, "antigo");
   if (query.page > 1) params.set(PARAM_PAGE, String(query.page));
   if (query.sort !== "released_at" || query.dir !== "desc") params.set(PARAM_SORT, `${query.sort}.${query.dir}`);
 }
@@ -171,6 +198,7 @@ export function samePickupFilters(left: AuctionPickupFilters, right: AuctionPick
 export function buildPickupSearch(query: AuctionPickupQuery, pageSize: number): string {
   const { filters } = query;
   const search = new URLSearchParams();
+  if (query.source === "legacy") search.set("source", "legacy");
   if (filters.from && filters.to) {
     search.set("released_from", filters.from);
     search.set("released_to_exclusive", nextDay(filters.to));

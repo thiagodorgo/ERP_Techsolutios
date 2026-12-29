@@ -265,10 +265,8 @@ test("E1 — lista honesta: o que a tela mostra é o que a API devolveu", async 
   await loginAndActivateContext(page);
   await ensureWorkOrderId(page);
 
-  // A tela também conta as OS sem pátio (?yard=none&limit=1): não é a lista, e chega primeiro.
-  const listResponse = page.waitForResponse(
-    (response) => /\/api\/v1\/work-orders(\?|$)/.test(response.url()) && !/[?&]yard=none(&|$)/.test(response.url()) && response.request().method() === "GET",
-  );
+  // A tela faz consultas separadas para os indicadores. Compare a lista principal sem filtros.
+  const listResponse = page.waitForResponse(isUnfilteredWorkOrderList);
   await page.goto("/work-orders");
   await expect(page).toHaveURL(/\/work-orders$/);
   const response = await listResponse;
@@ -377,6 +375,11 @@ async function dispatchCountOf(response: { json(): Promise<unknown> }): Promise<
   return items.length;
 }
 
+function isUnfilteredWorkOrderList(response: { url(): string; request(): { method(): string } }): boolean {
+  const url = new URL(response.url());
+  return response.request().method() === "GET" && url.pathname === "/api/v1/work-orders" && url.searchParams.size === 0;
+}
+
 async function workOrderCodesOf(response: { json(): Promise<unknown> }): Promise<string[]> {
   const body = (await response.json()) as { items?: Array<{ code?: unknown }>; data?: Array<{ code?: unknown }> | { items?: Array<{ code?: unknown }> } };
   const items = Array.isArray(body.items) ? body.items : Array.isArray(body.data) ? body.data : Array.isArray(body.data?.items) ? body.data.items : [];
@@ -385,9 +388,7 @@ async function workOrderCodesOf(response: { json(): Promise<unknown> }): Promise
 
 /** Id de uma OS real do tenant demo: a primeira da lista, ou uma criada pela própria UI (prefixo E2E-SAN3-01). */
 async function ensureWorkOrderId(page: Page): Promise<string> {
-  const listResponse = page.waitForResponse(
-    (response) => /\/api\/v1\/work-orders(\?|$)/.test(response.url()) && response.request().method() === "GET",
-  );
+  const listResponse = page.waitForResponse(isUnfilteredWorkOrderList);
   await page.goto("/work-orders");
   const body = (await (await listResponse).json()) as { items?: Array<{ id?: unknown }> };
   const first = body.items?.find((item) => typeof item.id === "string" && UUID_RE.test(item.id));

@@ -105,16 +105,22 @@ async function resolveCounterOwner(
   tx: Prisma.TransactionClient,
   tenantId: string,
   observation: LegacyM02MediaCounterObservation,
+  requireProvenYard: boolean,
 ): Promise<{ readonly process_id: string | null; readonly historical_record_id: string | null } | null> {
   if (observation.custody === null) {
     return { process_id: null, historical_record_id: null };
   }
+  if (observation.custody.kind === "unresolved") return null;
   if (observation.custody.kind === "open") {
-    const process = await tx.impoundProcess.findFirst({ where: { tenant_id: tenantId, id: observation.custody.processId }, select: { id: true } });
+    const process = await tx.impoundProcess.findFirst({
+      where: { tenant_id: tenantId, id: observation.custody.processId, ...(requireProvenYard && { yard_id: { not: null } }) },
+      select: { id: true },
+    });
     return process === null ? null : { process_id: process.id, historical_record_id: null };
   }
   const record = await tx.historicalRecord.findFirst({ where: { tenant_id: tenantId, id: observation.custody.historicalRecordId }, select: { id: true } });
-  return record === null ? null : { process_id: null, historical_record_id: record.id };
+  if (!record || (requireProvenYard && !await hasExactHistoricalYard(tx, tenantId, record.id))) return null;
+  return { process_id: null, historical_record_id: record.id };
 }
 
 async function upsertLegacyM02MediaCounters(
@@ -124,7 +130,7 @@ async function upsertLegacyM02MediaCounters(
   observations: readonly LegacyM02MediaCounterObservation[],
 ): Promise<void> {
   for (const observation of observations) {
-    const owner = await resolveCounterOwner(tx, tenantId, observation);
+    const owner = await resolveCounterOwner(tx, tenantId, observation, input.requireProvenYard === true);
     if (owner === null) {
       await tx.legacyImportIssue.upsert({
         where: {
@@ -224,6 +230,7 @@ export type ApplyLegacyM02MediaInput = {
   readonly sourceSystem: string;
   readonly importBatchId: string;
   readonly actorUserId?: string | null;
+  readonly requireProvenYard?: true;
   readonly pieces: readonly LegacyM02MediaPieceInput[];
   readonly counters?: readonly LegacyM02MediaCounterInput[];
   readonly copy: LegacyM02MediaPrivateCopy;
@@ -367,6 +374,7 @@ async function applySlice(
         issues.push(objectConflictIssue(input.sourceSystem, piece));
         continue;
       }
+      if (input.requireProvenYard) throw new LegacyMediaIngestError("private_object_store_unavailable");
       throw error;
     }
   }
@@ -458,6 +466,9 @@ async function commitPendingPiece(
 ): Promise<PieceDecision> {
   // B-GRV-M02-15 (E-CX-06; decisão do dono, item 5) — sem instante válido a peça fica retida para revisão: nenhuma
   // passagem é presumida e nada é escrito (linha, evento da cadeia, head, cross-anchor).
+  if (piece.custody.kind === "unresolved") {
+    return { kind: "blocked", piece, origin: null, snapshot: null, issue: custodyEpisodeIssue(input.sourceSystem, piece, "no_unique_destination") };
+  }
   const eventAt = piece.eventAt;
   const undatedIssue: PieceDecision = { kind: "blocked", piece, origin: null, snapshot: null, issue: undatedCustodyIssue(input.sourceSystem, piece) };
   if (eventAt === null) return undatedIssue;
@@ -656,12 +667,17 @@ async function resolveCustody(
 ): Promise<CustodyResolution> {
   let legacy: { readonly processId: string | null; readonly historicalRecordId: string | null } | null = null;
   if (piece.custody.kind === "open") {
-    const process = await tx.impoundProcess.findFirst({ where: { tenant_id: tenantId, id: piece.custody.processId }, select: { id: true } });
-    legacy = process === null ? null : { processId: process.id, historicalRecordId: null };
-  } else {
+    const process = await tx.impoundProcess.findFirst({ where: { tenant_id: tenantId, id: piece.custody.processId }, select: { id: true, yard_id: true } });
+    legacy = process === null || (input.requireProvenYard && !process.yard_id)
+      ? null
+      : { processId: process.id, historicalRecordId: null };
+  } else if (piece.custody.kind === "closed") {
     const record = await tx.historicalRecord.findFirst({ where: { tenant_id: tenantId, id: piece.custody.historicalRecordId }, select: { id: true } });
     legacy = record === null ? null : { processId: null, historicalRecordId: record.id };
   }
+
+  if (input.requireProvenYard && legacy?.historicalRecordId &&
+      !await hasExactHistoricalYard(tx, tenantId, legacy.historicalRecordId)) legacy = null;
 
   const episode = piece.episode;
   if (legacy !== null && legacy.processId !== null && episode.enteredAt !== null) {
@@ -676,7 +692,8 @@ async function resolveCustody(
     );
     if (holders.size > 1) return { kind: "held", issueClass: "ambiguous_destination" };
     const [holder] = [...holders];
-    if (holder !== undefined) {
+    if (holder !== undefined && (!input.requireProvenYard ||
+        await tx.impoundProcess.findFirst({ where: { tenant_id: tenantId, id: holder, yard_id: { not: null } }, select: { id: true } }))) {
       const outcome = await appendLegacyCustodyEvent(impound, tenantId, input, piece, holder, "EXIT", episode.exitedAt);
       if (outcome === "created") events = await readLegacyCustodyEvents(tx, tenantId, input.sourceSystem, episode.vehicleSourceKey);
     }
@@ -690,7 +707,26 @@ async function resolveCustody(
   const picked = pickLegacyCustodyEpisodeAt(episodesFromEvents(events), eventAt);
   if (picked.kind === "ambiguous") return { kind: "held", issueClass: "ambiguous_destination" };
   if (picked.kind === "none") return { kind: "held", issueClass: "no_unique_destination" };
+  if (input.requireProvenYard && !await tx.impoundProcess.findFirst({
+    where: { tenant_id: tenantId, id: picked.episode.processId, yard_id: { not: null } },
+    select: { id: true },
+  })) return { kind: "held", issueClass: "no_unique_destination" };
   return { kind: "owner", processId: picked.episode.processId, historicalRecordId: null };
+}
+
+async function hasExactHistoricalYard(tx: Prisma.TransactionClient, tenantId: string, recordId: string): Promise<boolean> {
+  const yards = await tx.historicalLink.findMany({
+    where: {
+      tenant_id: tenantId,
+      historical_record_id: recordId,
+      target_entity_type: "Yard",
+      relation: "record_yard",
+      match_confidence: "exact",
+    },
+    select: { target_entity_id: true },
+    take: 2,
+  });
+  return yards.length === 1 && await tx.yard.count({ where: { tenant_id: tenantId, id: yards[0]!.target_entity_id } }) === 1;
 }
 
 async function appendLegacyCustodyEvent(

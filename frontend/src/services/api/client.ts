@@ -276,6 +276,8 @@ async function readErrorEnvelope(response: Response): Promise<{
   return {};
 }
 
+export type FinanceScreenPath = "/finance?aba=rec" | "/finance?aba=pag";
+
 export type ApiReadOptions = {
   /** Cancela a leitura em voo (atualização periódica que perdeu a vez ou troca de organização). */
   signal?: AbortSignal;
@@ -286,6 +288,7 @@ export type ApiReadOptions = {
 };
 
 type RequestOptions = ApiReadOptions & {
+  readonly screenPath?: FinanceScreenPath;
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
   token?: string;
@@ -394,8 +397,8 @@ async function fetchWithAuthRetry(
         (scopedOwner.sessionId === undefined || session.sessionId === scopedOwner.sessionId) &&
         screenOrganization() === scopedOwner.screenOrganization;
     }
-    return Boolean(owner &&
-      session.user.id === owner.user.id &&
+    return Boolean(owner?.user?.id &&
+      session.user?.id === owner.user.id &&
       session.tenant?.id === owner.tenant?.id &&
       screenOrganization() === initialScreenOrganization);
   };
@@ -423,16 +426,23 @@ async function fetchWithAuthRetry(
     if (response.status === 403) options.onForbidden?.();
     return response;
   };
-  const sentToken = matchesOwner(initialSession) ? initialSession?.accessToken : options.token;
+  const sentToken = matchesOwner(initialSession)
+    ? initialSession?.accessToken
+    : options.token ?? initialSession?.accessToken;
   const response = await send(sentToken);
   options.signal?.throwIfAborted();
 
-  if (response.status !== 401 || options.retryOnUnauthorized === false || !shouldAttemptRefresh(path, options)) {
+  if (response.status !== 401 || options.retryOnUnauthorized === false) return response;
+  const { reason } = await readErrorEnvelope(response.clone());
+  options.signal?.throwIfAborted();
+  if (reason === "session_inactive" || reason === "session_expired" || reason === "role_required") return response;
+
+  if (!shouldAttemptRefresh(path, options)) {
     handleUnauthorized(response, path);
     return response;
   }
 
-  if (typeof window === "undefined") return response;
+  if (!scopedOwner && !owner?.user?.id) return response;
   const currentSession = getStoredAuthSession();
   if (!currentSession || !matchesOwner(currentSession)) throw sessionChanged();
 
@@ -463,7 +473,9 @@ function buildAuthHeaders(options: RequestOptions, token: string | undefined): R
   const headers: Record<string, string> = {};
 
   if (token) headers.Authorization = `Bearer ${token}`;
-  if (typeof window !== "undefined" && window.location?.pathname) {
+  if (options.screenPath) {
+    headers["X-Screen-Path"] = options.screenPath;
+  } else if (typeof window !== "undefined" && window.location?.pathname !== "/finance" && window.location?.pathname) {
     headers["X-Screen-Path"] = window.location.pathname;
   }
 

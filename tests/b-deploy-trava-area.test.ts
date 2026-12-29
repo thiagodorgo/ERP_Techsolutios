@@ -186,6 +186,32 @@ test("T-24 toda rota tem uma classe e a desconhecida fica trancada", async (t) =
   });
 });
 
+test("R3-C classifica as oito rotas de selos e signatários com o alcance de cada ato", () => {
+  const evidence = "tests/b-seg-anexo-posse-db.test.ts";
+  for (const method of ["GET", "POST", "PATCH", "DELETE"] as const) {
+    for (const resource of ["signatories", "authority-seals"] as const) {
+      const id = method === "PATCH" || method === "DELETE" ? "/x" : "";
+      const path = `${PREFIXO}/letter-cadastros/${resource}${id}`;
+      const reach = resource === "signatories" ? "authority_credentials:manage"
+        : method === "GET" ? "impound:read" : "impound:update";
+      const route = areas.classifyYardArea(method, path);
+      assert.deepEqual([route.class, route.reach, route.evidence], ["SEPARA", [reach], evidence], `${method} ${path}`);
+    }
+  }
+});
+
+test("R3-C classifica os anexos genéricos mantendo as alternativas de permissão por tipo", () => {
+  for (const [method, path] of [
+    ["GET", "/attachments"], ["POST", "/attachments"],
+    ["GET", "/attachments/x/download"], ["DELETE", "/attachments/x"],
+  ] as const) {
+    const route = areas.classifyYardArea(method, `${PREFIXO}${path}`);
+    assert.equal(route.class, "SEPARA", `${method} ${path}`);
+    assert.equal(route.evidence, "tests/b-seg-anexo-posse-db.test.ts");
+    assert.ok(route.reachAlternatives && route.reachAlternatives.length > 1);
+  }
+});
+
 test("nota fiscal manual tem classe SEPARA na área de notas fiscais", () => {
   for (const [method, path] of [
     ["GET", "/impound-processes/x/manual-fiscal-documents"],
@@ -222,6 +248,7 @@ test("T-24b ninguém decide sobre pessoa pela leitura crua do alcance", () => {
     "src/modules/core-saas/routes/users.routes.ts", // ler e gravar alcance
     "src/modules/core-saas/services/personal-data.service.ts", // pendência pessoal com resolveUsersReach no mesmo tx
     "src/modules/core-saas/store/prisma-core-saas.store.ts", // gestor de unidade edita pelo cargo, com a conta única
+    "src/modules/expense-management/expense-management.service.ts", // aprovação pelo alcance efetivo sobre o responsável
     "src/modules/field-dispatch/field-dispatch.service.ts", // escolher técnico no despacho, alcance efetivo em lote
     "src/modules/field-location/field-location.service.ts", // consultar posição de operadores, alcance efetivo em lote
     "src/modules/field-ops-realtime/field-ops-realtime.subscriber-filter.ts", // tempo real, alcance efetivo em lote
@@ -240,6 +267,9 @@ test("T-24b ninguém decide sobre pessoa pela leitura crua do alcance", () => {
   }
   assert.match(semComentario("src/modules/core-saas/routes/audit.routes.ts"), /\bresolveUsersReach\(/, "auditoria usa alcance efetivo em lote");
   assert.match(semComentario("src/modules/field-ops-realtime/field-ops-realtime.subscriber-filter.ts"), /\bresolveUsersReach\b/, "tempo real usa alcance efetivo em lote");
+  const despesas = semComentario("src/modules/expense-management/expense-management.service.ts");
+  assert.match(despesas, /\breadApprovalReach\(/, "aprovação usa alcance efetivo na transação");
+  assert.doesNotMatch(despesas, CRUA, "aprovação de despesa não usa a leitura crua");
   for (const rota of ["src/modules/auth/routes/auth.routes.ts", "src/modules/core-saas/routes/users.routes.ts"]) {
     assert.match(semComentario(rota), /\bresolveUserTargetReach\(/, `${rota} decide pela conta única`);
     assert.doesNotMatch(semComentario(rota), /\b(resolveActorAccessScope|resolveCanonicalUserAccessScopes|RlsUserAccessScopeRepository)\b/, `${rota} não lê a crua`);

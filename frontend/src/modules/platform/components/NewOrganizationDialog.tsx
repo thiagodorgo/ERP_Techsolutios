@@ -56,7 +56,7 @@ export function NewOrganizationResultView({ result, onClose, permissions = [], a
     setCopied(true);
   }
   if (setup && organization) return <OrganizationSetupDialog organization={organization} item={setup} permissions={permissions} onClose={() => setSetup(null)} onChanged={refreshOrganization} />;
-  if (admin && organization) return <OrganizationAdminDialog organization={organization} onClose={() => setAdmin(false)} onConfirm={(input) => createTenantAdminUser(organization.id, input)} onDone={() => { setAdmin(false); void refreshOrganization(); }} />;
+  if (admin && organization) return <OrganizationAdminDialog key={organization.id} organization={organization} onClose={() => setAdmin(false)} onConfirm={(input) => createTenantAdminUser(organization.id, input)} onDone={() => { setAdmin(false); void refreshOrganization(); }} />;
   return <>
     <div className="ui-alert ui-alert--info"><strong>Organização criada.</strong> Os complementos abaixo refletem o retorno real da provisão.</div>
     <ul>{(["group", "costCenter", "profile", "subscription", "admin"] as const).map((key) => <li key={key}>{key === "group" ? "Grupo" : key === "costCenter" ? "Centro de custo padrão" : key === "profile" ? "Dados da empresa" : key === "subscription" ? "Plano" : "Administrador"}: {result.provisioning[key].status === "done" ? "Concluído" : result.provisioning[key].status === "failed" ? "Falhou" : "Pendente"}</li>)}</ul>
@@ -145,7 +145,7 @@ export function NewOrganizationDialog({ onClose, onCreated, groups: suppliedGrou
   ] as const;
 
   return <Modal title="Nova organização" open onClose={onClose} size="lg">
-    {result ? <NewOrganizationResultView result={result} onClose={onClose} permissions={permissions} adminEmail={adminEmail.trim()} /> : <>
+    {result ? <NewOrganizationResultView key={result.organization.id} result={result} onClose={onClose} permissions={permissions} adminEmail={adminEmail.trim()} /> : <>
       <StepList label="Criação da organização" steps={stepNames.map((name, index) => ({
         key: name,
         state: index < step ? "done" : index === step ? "current" : "future",

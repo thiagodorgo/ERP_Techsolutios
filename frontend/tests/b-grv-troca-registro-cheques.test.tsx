@@ -89,7 +89,7 @@ function okResponse(url: URL, side: "A" | "B"): Response {
   const limit = Number(url.searchParams.get("limit") ?? 20);
   const offset = Number(url.searchParams.get("offset") ?? 0);
   if (limit >= 20) {
-    const rows = side === "A" ? ROWS_A : ROWS_B;
+    const rows = status === "deposited" ? [] : side === "A" ? ROWS_A : ROWS_B;
     return json(200, toChequeListDto({ items: rows, total: rows.length, limit, offset }));
   }
   if (direction) return json(200, toChequeListDto({ items: [], total: side === "A" ? 9 : 7, limit, offset }));
@@ -129,10 +129,14 @@ function seed() {
 }
 
 /** Os três hooks reais do módulo, lado a lado, com o estado serializado para a asserção. */
-function Probe() {
+function Probe({ calendar = false }: { calendar?: boolean }) {
   const [scope, setScope] = React.useState<"A" | "B">("A");
   const filter = scope === "A" ? FILTER_A : FILTER_B;
-  const cheques = useCheques(filter, { offset: 0, limit: 20 }, { enabled: true });
+  const cheques = useCheques(
+    calendar ? { ...filter, direction: null, status: "pending" } : filter,
+    { offset: 0, limit: calendar ? 100 : 20 },
+    { enabled: !calendar || scope === "B" },
+  );
   const counts = useChequeCounts(filter.direction, filter.accountId, { enabled: true });
   const third = useChequeAccountCounts(scope === "A" ? IDS_A : IDS_B, { enabled: true });
   return h(
@@ -153,7 +157,7 @@ function Probe() {
   );
 }
 
-async function mountProbe() {
+async function mountProbe(calendar = false) {
   seed();
   installFetch();
   reloadCapturadoEmA = null;
@@ -161,7 +165,7 @@ async function mountProbe() {
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(container as unknown as Element);
   await act(async () => {
-    root.render(h(AuthProvider, null, h(TenantProvider, null, h(Probe))));
+    root.render(h(AuthProvider, null, h(TenantProvider, null, h(Probe, { calendar }))));
   });
   await settle();
   return {
@@ -294,6 +298,34 @@ test("G1 conclusão tardia da gravação de A: a recarga usa o filtro atual e a 
     assertSideB(final, final.lastUpdatedAt, "depois da recarga disparada pela gravação concluída sob o filtro A");
     assert.equal(tardiosA, 0, "a recarga pós-gravação não pede o filtro anterior (A)");
     assert.equal(tardiosB, 8, "a recarga pós-gravação pede o filtro atual (B)");
+  } finally {
+    await unmount();
+  }
+});
+
+test("P-CHEQUES-CALENDARIO-TROCA-APARENCIA: o fim da gravação preserva a leitura do calendário aberto", async () => {
+  const { container, unmount } = await mountProbe(true);
+  try {
+    await resolveSide("A");
+    await pressGravarA(container);
+    await pressIrB(container);
+    assert.equal(held.B.filter(({ url }) => url.includes("limit=100")).length, 2, "a aparência C inicia a leitura dos pendentes");
+
+    const reload = reloadCapturadoEmA;
+    assert.ok(reload, "a gravação começou com o calendário desativado");
+    let completion: Promise<void> | undefined;
+    await act(() => {
+      completion = reload();
+    });
+    await resolveSide("B");
+    await act(async () => {
+      await completion;
+    });
+
+    const state = probeState(container);
+    assert.deepEqual(state.items, ["chq-b1"], "o calendário mostra o cheque do recorte atual");
+    assert.equal(state.loading, false);
+    assert.equal(state.failed, false);
   } finally {
     await unmount();
   }

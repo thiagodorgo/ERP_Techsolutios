@@ -77,6 +77,8 @@ export class InMemoryFuelLogRepository implements FuelLogRepository {
       .filter((fuelLog) => fuelLog.tenantId === input.tenantId)
       .filter((fuelLog) => input.clientActionId === undefined || fuelLog.clientActionId === input.clientActionId)
       .filter((fuelLog) => input.vehicleId === undefined || fuelLog.vehicleId === input.vehicleId)
+      .filter((fuelLog) => input.station === undefined || fuelLog.station === input.station)
+      .filter((fuelLog) => input.paymentMode === undefined || (fuelLog.paymentMode ?? "not_informed") === input.paymentMode)
       .filter((fuelLog) => input.isActive === undefined || fuelLog.isActive === input.isActive)
       .filter((fuelLog) => input.from === undefined || fuelLog.fueledAt.getTime() >= input.from.getTime())
       .filter((fuelLog) => input.to === undefined || fuelLog.fueledAt.getTime() <= input.to.getTime())

@@ -29,9 +29,9 @@ test("path governado presente no menu → NÃO escondido", () => {
   assert.equal(hidden.has("/operations/map"), false);
 });
 
-test("fallback (governedPaths vazio) não esconde nada por provisionamento", () => {
+test("fallback esconde Tarifas até receber o menu do servidor", () => {
   const hidden = computeHiddenNavPaths([{ path: "/dashboard", status: "implemented" }], []);
-  assert.equal(hidden.size, 0);
+  assert.deepEqual([...hidden], ["/cadastros/tarifas"]);
 });
 
 test("buildSidebarNav do admin remove o Mapa quando ele está no conjunto escondido", () => {

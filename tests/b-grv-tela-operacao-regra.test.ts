@@ -80,7 +80,7 @@ function contextoDe(ator: Ator): object {
   return contexto;
 }
 
-async function chamarPortao(chamar: Portao, metodo: string, caminho: string, ator: Ator, cabecalho?: string) {
+async function chamarPortao(chamar: Portao, metodo: string, caminho: string, ator: Ator, cabecalho?: string, query: Readonly<Record<string, string>> = {}) {
   let recusa: { motivo: string; mensagem: string } | null = null;
   let passou = false;
   const resposta = {
@@ -94,6 +94,7 @@ async function chamarPortao(chamar: Portao, metodo: string, caminho: string, ato
     {
       method: metodo,
       baseUrl: "",
+      query,
       path: caminho,
       route: { path: caminho },
       header: (nome: string) => (nome.toLowerCase() === "x-screen-path" ? cabecalho : undefined),
@@ -107,9 +108,9 @@ async function chamarPortao(chamar: Portao, metodo: string, caminho: string, ato
 }
 
 /** `null` = todos os portões da rota deixam passar; senão, o motivo da primeira recusa. */
-async function respostaDaRota(rota: RotaComPortoes, ator: Ator, cabecalho?: string): Promise<string | null> {
+async function respostaDaRota(rota: RotaComPortoes, ator: Ator, cabecalho?: string, query: Readonly<Record<string, string>> = {}): Promise<string | null> {
   for (const portao of rota.portoes) {
-    const recusa = await chamarPortao(portao.chamar, rota.metodo, rota.caminho, ator, cabecalho);
+    const recusa = await chamarPortao(portao.chamar, rota.metodo, rota.caminho, ator, cabecalho, query);
     if (recusa) return recusa.motivo;
   }
   return null;
@@ -300,11 +301,28 @@ test("T-TOP-02 cabeçalho não decide; sem nenhuma tela ligada é 403; perfil so
         const quem = ator(papeis, negadas);
         if (!temAsPermissoes(rota, quem)) continue;
         combinacoes += 1;
+        const projecaoFinanceira = rota.metodo === "GET"
+          && ["/api/v1/legacy-archive/records", "/api/v1/legacy-archive/summary"].includes(rota.caminho)
+          && negadas.includes("screen:finance.archive");
+        if (projecaoFinanceira) {
+          // Main e0ed6053d: com a permissão da rota, a leitura do Acervo sem screen continua permitida.
+          const contexto = quem.nome + " " + rota.operacao;
+          const leituraDoAcervo = ator(papeis, ["screen:finance.archive"]);
+          assert.equal(await respostaDaRota(rota, leituraDoAcervo), null, contexto + " leitura do Acervo");
+          assert.equal(await respostaDaRota(rota, quem, undefined, { screen: "finance" }), "screen_permission_required", contexto);
+          assert.equal(await respostaDaRota(rota, quem, "/finance?aba=arquivo", { screen: "finance" }), "screen_permission_required", contexto);
+          continue;
+        }
         const depois = await respostaDaRota(rota, quem);
         const rotulo = `${quem.nome} ${rota.operacao} sem ${negadas.join(",")}`;
         if (negadas.length === chaves.length) {
-          assert.equal(depois, "screen_permission_required", rotulo);
-          assert.equal(await respostaDaRota(rota, quem, rota.telasDepois[0]!.path), "screen_permission_required", `${rotulo}, cabeçalho forjado`);
+          // As abas Pagos e Recebidos usam o seletor com permissão de ação, mesmo com todas as telas de conta negadas.
+          const consumidorDaLista = rota.operacao === "GET /api/v1/financial-accounts"
+            && quem.permissoes.has("financial_entries:read")
+            && ["financial_titles:read", "financial_payables:read", "financial_receivables:read"].some(chave => quem.permissoes.has(chave));
+          const esperado = consumidorDaLista ? null : "screen_permission_required";
+          assert.equal(depois, esperado, rotulo);
+          assert.equal(await respostaDaRota(rota, quem, rota.telasDepois[0]!.path), esperado, `${rotulo}, cabeçalho forjado`);
         }
         const mudouLigacao = rota.telasAntes.map((tela) => tela.id).join() !== rota.telasDepois.map((tela) => tela.id).join();
         if (depois === null && !passavaAntes(rota, quem) && !mudouLigacao) {
@@ -362,10 +380,18 @@ test("T-TOP-04 nome literal não casa com parâmetro e nenhuma rota fica solta",
     // B-LEG-M07-07 — a lista de notas é da tela Documentos fiscais e do painel da nota nas telas do processo.
     "GET /api/v1/fiscal/documents": "finance.fiscalDocuments,patios.processDetail,patios.processes",
     "GET /api/v1/fuel-logs/summary": "fleet.fuel",
+    // B-FROTA-INTERLIGADA: os três moldes literais não herdam a tela de um detalhe por :id.
+    "GET /api/v1/fuel-logs/payable-review": "",
+    "GET /api/v1/maintenance-orders/payable-review": "",
+    "GET /api/v1/fines/payable-review": "",
+    // B-LEG-M04-07a/07d: a lista serve aos seletores e o detalhe tem as telas Contas e Extrato.
+    "GET /api/v1/financial-accounts": "finance.accounts,finance.cheques,finance.dashboard,finance.payables,finance.receivables,finance.reconciliation,finance.statement,patios.yardDetail,patios.yards",
+    "GET /api/v1/financial-accounts/:financialAccountId": "finance.accounts,finance.statement",
     "GET /api/v1/impound-processes/auction-funnel": "patios.auctions",
     "GET /api/v1/impound-processes/branch-options": "patios.processes",
     "GET /api/v1/impound-processes/entry-charge-preview": "patios.processes",
     "GET /api/v1/impound-processes/exit-aggregates": "patios.judicialRemovals,patios.otherDestinations",
+    "GET /api/v1/impound-processes/spot-options": "patios.processDetail,patios.yardDetail",
     "GET /api/v1/impound-processes/yard-transfers": "patios.processes",
     "GET /api/v1/impound-processes/:processId/yard-transfer-options": "patios.processDetail",
     // Confirmação da vistoria antiga: lida pela lista e pelo detalhe do processo.
@@ -396,9 +422,12 @@ test("T-TOP-04 nome literal não casa com parâmetro e nenhuma rota fica solta",
   }
   const mudaram = todas.filter((rota) => ids(rota.telasAntes) !== ids(rota.telasDepois)).map((rota) => rota.operacao);
   assert.deepEqual(mudaram.filter((operacao) => !(operacao in esperado) && !operacao.endsWith("/entry-options") && !operacao.endsWith("/entry-charge-suggestion")), []);
-  // Só a opção literal perde o vínculo indevido com a tela de detalhes da OS.
+  // Os moldes literais não herdam as telas de detalhe da OS ou da Frota.
   assert.deepEqual(todas.filter((rota) => rota.telasAntes.length > 0 && rota.telasDepois.length === 0).map((rota) => rota.operacao), [
     "GET /api/v1/work-orders/vehicle-options",
+    "GET /api/v1/fuel-logs/payable-review",
+    "GET /api/v1/maintenance-orders/payable-review",
+    "GET /api/v1/fines/payable-review",
   ]);
 
   // Toda ligação embutida aponta para uma tela que existe.

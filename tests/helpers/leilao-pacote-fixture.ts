@@ -67,6 +67,8 @@ export async function withAuctionPackageFixture(work: (fixture: Awaited<ReturnTy
           await tx.auctionEvent.deleteMany({ where: { tenant_id: tenantId } });
           await tx.impoundProcess.deleteMany({ where: { tenant_id: tenantId } });
           await tx.jurisdictionProfile.deleteMany({ where: { tenant_id: tenantId } });
+          await tx.yard.deleteMany({ where: { tenant_id: tenantId } });
+          await tx.branch.deleteMany({ where: { tenant_id: tenantId } });
         });
         await cleanupIdentityFixture(client, [tenantId]);
       }

@@ -2,10 +2,13 @@ import { isMockMode } from "../../../config/env";
 import { ApiError, apiRequest } from "../../../services/api/client";
 import {
   adaptExitDocument,
+  adaptIssuedDocumentDetail,
   adaptIssuedDocuments,
   adaptIssuedPrint,
   adaptPrintList,
   adaptPrintRecord,
+  adaptTermHistory,
+  type TermHistoryItem,
   exitDocumentErrorMessage,
   exitDocumentSlug,
 } from "./exit-documents.adapter";
@@ -87,7 +90,7 @@ function documentsPath(processId: string): string {
   return `/impound-processes/${encodeURIComponent(processId)}/documents`;
 }
 
-// B-LEG-M02-12 — GET …/documents (impound:read): emissões deste tipo. Transporte traz só metadados.
+// B-LEG-M02-12 — GET …/documents (impound:read): metadados das emissões deste tipo.
 export async function listIssuedExitDocuments(
   context: ExitDocumentsApiContext,
   processId: string,
@@ -98,6 +101,22 @@ export async function listIssuedExitDocuments(
     const issues = adaptIssuedDocuments(await apiRequest<unknown>(documentsPath(processId), context), documentType);
     if (!issues) throw new ExitDocumentError(502, "issued_contract_invalid");
     return issues;
+  } catch (error) {
+    rethrow(error);
+  }
+}
+
+export async function getIssuedExitDocument(
+  context: ExitDocumentsApiContext,
+  processId: string,
+  documentType: Exclude<VersionedExitDocumentType, "TRANSPORT_AUTHORIZATION">,
+  documentId: string,
+): Promise<ExitDocumentPayload> {
+  try {
+    const path = `${documentsPath(processId)}/${encodeURIComponent(documentId)}`;
+    const issue = adaptIssuedDocumentDetail(await apiRequest<unknown>(path, context), documentType, documentId);
+    if (!issue) throw new ExitDocumentError(502, "issued_contract_invalid");
+    return issue.payload;
   } catch (error) {
     rethrow(error);
   }
@@ -143,6 +162,19 @@ export async function listExitDocumentPrints(
     const list = adaptPrintList(response);
     if (!list) throw new ExitDocumentError(502, "print_list_contract_invalid");
     return list;
+  } catch (error) {
+    rethrow(error);
+  }
+}
+
+// GET …/documents (impound:read) — o histórico dos termos de saída do processo. Reimprimir é o issue-and-print com o
+// `documentId` escolhido.
+export async function listTermHistory(context: ExitDocumentsApiContext, processId: string): Promise<readonly TermHistoryItem[]> {
+  if (isMockMode()) return [];
+  try {
+    const history = adaptTermHistory(await apiRequest<unknown>(documentsPath(processId), context));
+    if (!history) throw new ExitDocumentError(502, "issued_contract_invalid");
+    return history;
   } catch (error) {
     rethrow(error);
   }

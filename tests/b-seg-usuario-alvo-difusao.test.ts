@@ -274,6 +274,7 @@ test("T-USR-84b todo ponto que grava aviso usa só chaves da lista do tipo", () 
     "src/modules/notifications/notification.repository.ts",
     "src/modules/notifications/notification.service.ts",
     "src/modules/notifications/scheduled-notification.service.ts",
+    "src/modules/provider-connections/provider-change-notices.ts", // F3b: três tipos de mudança de conta, com seletor próprio.
     "src/modules/work-orders/approval.service.ts",
   ]);
 });

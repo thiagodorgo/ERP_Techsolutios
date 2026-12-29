@@ -28,6 +28,10 @@ export interface MaintenanceOrderRepository {
 export class InMemoryMaintenanceOrderRepository implements MaintenanceOrderRepository {
   private readonly orders = new Map<string, MaintenanceOrder>();
 
+  restoreForCostUnit(order: MaintenanceOrder): void {
+    this.orders.set(order.id, order);
+  }
+
   async create(input: CreateMaintenanceOrderInput): Promise<MaintenanceOrder> {
     const now = new Date();
     const order: MaintenanceOrder = {

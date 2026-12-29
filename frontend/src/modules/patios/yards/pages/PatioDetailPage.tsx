@@ -517,6 +517,7 @@ export function PatioDetailPage() {
 
       {spotAction?.kind === "allocate" ? (
         <ProcessPickerModal
+          key={spotAction.spot.id}
           spotId={spotAction.spot.id}
           spotCode={spotAction.spot.code}
           context={context}
@@ -528,6 +529,7 @@ export function PatioDetailPage() {
 
       {spotAction?.kind === "move" ? (
         <SpotPickerModal
+          key={`${spotAction.processId}:${spotAction.spot.id}`}
           processId={spotAction.processId}
           mode="move"
           fromSpotId={spotAction.spot.id}
@@ -540,6 +542,7 @@ export function PatioDetailPage() {
 
       {spotAction?.kind === "vacate" ? (
         <VacateSpotModal
+          key={`${spotAction.processId}:${spotAction.spot.id}`}
           processId={spotAction.processId}
           spotId={spotAction.spot.id}
           spotCode={spotAction.spot.code}

@@ -28,7 +28,7 @@ function fixture(scope?: typeof NO_FINANCIAL_REACH) {
     if (key === "findByIdForUpdate") return (...args: Parameters<typeof titles.findByIdForUpdate>) => { events.push("lock"); return target.findByIdForUpdate(...args); };
     return typeof value === "function" ? value.bind(target) : value;
   } });
-  const flags = { abatement: false, cheque: false, closed: "" };
+  const flags = { abatement: false, cheque: false, closed: "", activeStockExit: false, baseYardId: undefined as string | undefined };
   const finance = {
     titles: observedTitles, titleChanges: changes, lockActorYardScope: async () => scope,
     abatements: { findActiveByTitle: async () => flags.abatement ? { id: "abatement" } : undefined },
@@ -38,13 +38,14 @@ function fixture(scope?: typeof NO_FINANCIAL_REACH) {
   } as unknown as FinancialUowContext;
   const unit: FuelLogUnitOfWork = {
     run: async (_actor, work) => work({
-      fuelLogs, finance,
-      postExit: async () => {}, reverseExit: async () => {}, hasReversedExit: async () => false,
+      fuelLogs, finance, readVehicleBaseYard: async () => flags.baseYardId,
+      postExit: async () => {}, reverseExit: async (id) => { events.push(`reverse:${id}`); }, hasReversedExit: async () => false,
     } as Parameters<typeof work>[0]),
   };
   const service = new FuelLogService(fuelLogs, {
     unit, resolveVehicle: async () => true, isActiveOperator,
     resolveSupplier: async () => ({ id: supplier, name: "Fornecedor de teste" }),
+    hasActiveStockExit: async () => flags.activeStockExit,
   });
   return { service, fuelLogs, titles, changes, periods, flags, events };
 }
@@ -68,6 +69,27 @@ test("[FI-01] posto externo cria conta pelo gasto e replay não duplica", async 
   assert.equal(replay.fuelLog.id, first.fuelLog.id);
   assert.equal((await titles.findActiveBySource(actor.tenantId, "fuel_log", first.fuelLog.id, "payable"))?.id, title.id);
   assert.deepEqual(periods, ["2026-07"]);
+});
+
+test("[F3-PATIO] título conserva o pátio do dia após troca da base da viatura", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-07-10T12:00:00Z") });
+  const { service, titles, flags } = fixture();
+  const firstYard = randomUUID();
+  const secondYard = randomUUID();
+  flags.baseYardId = firstYard;
+  const body = { vehicle_id: vehicle, operator_id: actor.userId, fueled_at: new Date().toISOString(),
+    liters: 30, total_value: 123.45, odometer: 1000 };
+  const first = await service.create(actor, body);
+  assert.equal((await titles.findActiveBySource(actor.tenantId, "fuel_log", first.fuelLog.id, "payable"))?.yardId, firstYard);
+  flags.baseYardId = secondYard;
+  await service.update(actor, first.fuelLog.id, { total_value: 110 });
+  const previous = await titles.findActiveBySource(actor.tenantId, "fuel_log", first.fuelLog.id, "payable");
+  assert.equal(previous?.amount, 110);
+  assert.equal(previous?.yardId, firstYard);
+  const second = await service.create(actor, { ...body, odometer: 1010 });
+  assert.equal((await titles.findActiveBySource(actor.tenantId, "fuel_log", second.fuelLog.id, "payable"))?.yardId, secondYard);
+  const previousDay = await service.create(actor, { ...body, fueled_at: "2026-07-10T02:59:59Z", odometer: 1020 });
+  assert.equal((await titles.findActiveBySource(actor.tenantId, "fuel_log", previousDay.fuelLog.id, "payable"))?.yardId, undefined);
 });
 
 test("[FI-03] corrigir o valor do gasto corrige a mesma conta e registra histórico", async () => {
@@ -222,6 +244,49 @@ test("[FI-06] forma reservada de gasto do RDV não pode ser alterada pela Frota"
   });
   await assert.rejects(() => service.update(actor, created.fuelLog.id, { payment_mode: "on_account" }),
     (error: any) => error.statusCode === 409 && error.reason === "fuel_payment_mode_reserved");
+  await assert.rejects(() => service.update(actor, created.fuelLog.id, { total_value: 100 }),
+    { statusCode: 409, reason: "fuel_payment_mode_reserved" });
+  assert.equal((await service.get(actor, created.fuelLog.id)).fuelLog.totalValue, 123.45);
+});
+
+test("[FI-03-LEGADO] corrigir valor preserva vencimento, competência e favorecido da conta antiga", async () => {
+  const { service, fuelLogs, titles } = fixture();
+  const log = await fuelLogs.create({
+    tenantId: actor.tenantId, vehicleId: vehicle, operatorId: actor.userId, supplierId: supplier,
+    fueledAt: new Date("2026-07-10T12:00:00Z"), fuelType: "diesel", liters: 30,
+    totalValue: 123.45, odometer: 1000, stationType: "external", paymentMode: "not_informed",
+  });
+  const original = await titles.create({
+    tenantId: actor.tenantId, direction: "payable", partyType: "other", partyName: "Favorecido original",
+    description: "Abastecimento antigo", amount: 123.45, currency: "BRL",
+    issueDate: new Date("2026-08-01T15:00:00Z"), dueDate: new Date("2026-09-10T03:00:00Z"),
+    status: "open", competencia: "2026-08", sourceType: "fuel_log", sourceId: log.id,
+    createdBy: actor.userId,
+  });
+  await service.update(actor, log.id, {
+    total_value: 130, fueled_at: log.fueledAt.toISOString(), supplier_id: supplier, notes: "Ajuste",
+  });
+  const saved = await titles.findById(actor.tenantId, original.id);
+  assert.equal(saved?.amount, 130);
+  assert.deepEqual(saved?.dueDate, original.dueDate);
+  assert.deepEqual(saved?.issueDate, original.issueDate);
+  assert.equal(saved?.competencia, original.competencia);
+  assert.equal(saved?.partyType, original.partyType);
+  assert.equal(saved?.partyId, original.partyId);
+  assert.equal(saved?.partyName, original.partyName);
+});
+
+test("[F0-TANQUE-TEXTO] desativação textual devolve a baixa do tanque", async () => {
+  const { service, fuelLogs, events, flags } = fixture();
+  const log = await fuelLogs.create({
+    tenantId: actor.tenantId, vehicleId: vehicle, operatorId: actor.userId,
+    fueledAt: new Date("2026-07-10T12:00:00Z"), fuelType: "diesel", liters: 30,
+    totalValue: 123.45, odometer: 1000, stationType: "internal", paymentMode: "internal",
+  });
+  flags.activeStockExit = true;
+  await service.update(actor, log.id, { is_active: "false", liters: log.liters });
+  assert.equal((await fuelLogs.findById(actor.tenantId, log.id))?.isActive, false);
+  assert.deepEqual(events.filter((event) => event.startsWith("reverse:")), [`reverse:${log.id}`]);
 });
 
 test("[FI-03] corrigir a data do abastecimento atualiza emissão e competência", async () => {

@@ -83,6 +83,41 @@ test("B-LEG-M02-15a T-A16: tabelas e colunas do projetor = catálogo = esquema-e
   assert.equal(totalColumns, 348);
 });
 
+test("B-LEG-M02-15 A11: o inventário classifica cada coluna M02 do esquema esperado", () => {
+  const schema = readFileSync(new URL("../docs/migracao-legado/esquema-esperado.csv", import.meta.url), "utf8");
+  const expected = schema.trim().split(/\r?\n/).slice(1)
+    .map((line) => line.split(";"))
+    .filter(([, , module]) => module === "M02")
+    .map(([table, column]) => `${table}.${column}`);
+  assert.equal(expected.length, 401);
+
+  const inventory = readFileSync(new URL("../docs/migracao-legado/m02-inventario-colunas.md", import.meta.url), "utf8");
+  const documented: string[] = [];
+  let table: string | undefined;
+  let satellites = false;
+  for (const line of inventory.split(/\r?\n/)) {
+    if (line.startsWith("##")) {
+      table = /^### `(\w+)` \(\d+\)$/.exec(line)?.[1];
+      if (line.startsWith("## Fotos de veículos (")) table = "veiculos_fotos";
+      satellites = line.startsWith("## Colunas satélite (");
+    }
+    const entry = /^\| `([\w.]+)` \| ([^|]*)\|/.exec(line);
+    if ((!table && !satellites) || !entry) continue;
+    const key = table ? `${table}.${entry[1]}` : entry[1]!;
+    assert.match(key, /^\w+\.\w+$/, "origem qualificada por tabela");
+    assert.ok(entry[2]!.trim(), `${key} precisa de destino ou justificativa`);
+    documented.push(key);
+  }
+
+  assert.deepEqual(documented.sort(), expected.sort());
+  assert.equal(documented.filter((key) => SPEC_BY_TABLE.has(key.split(".")[0]!)).length, 341);
+  assert.equal(documented.filter((key) => key.startsWith("veiculos_fotos.")).length, 42);
+  assert.equal(documented.filter((key) => {
+    const table = key.split(".")[0]!;
+    return table !== "veiculos_fotos" && !SPEC_BY_TABLE.has(table);
+  }).length, 18);
+});
+
 test("B-LEG-M02-15a T-A16: vistoria (vev_*) e vistoriareboque planejam; vistoriaveiculo e vistoriacarreta são recusadas", () => {
   const antiga = planOne("vistoria", { vev_es: "E", vev_data_vistoria: "2023-04-10" });
   assert.ok(antiga.run, "vistoria planeja run candidata");

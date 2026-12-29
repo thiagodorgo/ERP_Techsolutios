@@ -1,5 +1,6 @@
 // B-APP-AUTORIDADE-MAPA — o Início com o mapa pequeno e o local do pedido
 // preenchido pela posição (D-DONO-2912, opção B). Sem rede e sem visão nativa.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -7,12 +8,16 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:geolocator/geolocator.dart' as geo;
 import 'package:maplibre_gl/maplibre_gl.dart';
 
+import 'package:erp_techsolutions_mobile/core/location/geolocator_device_location_provider.dart';
 import 'package:erp_techsolutions_mobile/core/network/connectivity_repository.dart';
 import 'package:erp_techsolutions_mobile/features/authority/data/authority_position_source.dart';
+import 'package:erp_techsolutions_mobile/features/authority/data/authority_position_source_native.dart';
 import 'package:erp_techsolutions_mobile/features/authority/data/authority_repository.dart';
 import 'package:erp_techsolutions_mobile/features/authority/domain/authority_position.dart';
+import 'package:erp_techsolutions_mobile/features/authority/domain/authority_session.dart';
 import 'package:erp_techsolutions_mobile/features/authority/state/authority_auth_notifier.dart';
 import 'package:erp_techsolutions_mobile/features/authority/state/authority_position_controller.dart';
 import 'package:erp_techsolutions_mobile/features/authority/ui/authority_home_screen.dart';
@@ -58,7 +63,96 @@ Future<void> _envia(WidgetTester t) async {
   await t.pumpAndSettle();
 }
 
+class _Sensor extends NativeGeolocatorLocationPort {
+  final permission = Completer<geo.LocationPermission>();
+  int checks = 0;
+  int reads = 0;
+  int streams = 0;
+
+  @override
+  Future<bool> isLocationServiceEnabled() async {
+    checks++;
+    return true;
+  }
+
+  @override
+  Future<geo.LocationPermission> checkPermission() => permission.future;
+
+  @override
+  Future<geo.Position> getCurrentPosition({
+    geo.LocationSettings? locationSettings,
+  }) async {
+    reads++;
+    return geo.Position(
+      latitude: -23,
+      longitude: -46,
+      timestamp: DateTime.utc(2026, 12, 28),
+      accuracy: 10,
+      altitude: 0,
+      altitudeAccuracy: 0,
+      heading: 0,
+      headingAccuracy: 0,
+      speed: 0,
+      speedAccuracy: 0,
+    );
+  }
+
+  @override
+  Stream<geo.Position> positionUpdates(geo.LocationSettings settings) {
+    streams++;
+    return const Stream.empty();
+  }
+}
+
 void main() {
+  test(
+    'fonte nativa exige aceite vigente antes de ler ou acompanhar o GPS',
+    () async {
+      final sensor = _Sensor();
+      final owner = sessao('a');
+      AuthoritySession? current = AuthoritySession(
+        token: owner.token,
+        authorityName: owner.authorityName,
+        credentialKey: owner.credentialKey,
+        locationNoticeRequired: true,
+        capabilities: owner.capabilities,
+      );
+      final source = DeviceAuthorityPositionSource(sensor, () => current);
+
+      expect((await source.read(ask: true)).fix, isNull);
+      expect(await source.updates().toList(), isEmpty);
+      expect(sensor.checks, 0);
+      expect(sensor.streams, 0);
+
+      current = owner;
+      final interrupted = source.read(ask: false);
+      current = sessao('b');
+      sensor.permission.complete(geo.LocationPermission.whileInUse);
+      expect((await interrupted).fix, isNull);
+      expect(sensor.reads, 0);
+
+      expect((await source.read(ask: false)).fix?.latitude, -23);
+      expect(sensor.reads, 1);
+    },
+  );
+
+  test('fonte nativa verifica a permissão ao abrir o fluxo de GPS', () async {
+    final session = sessao('a');
+    final denied = _Sensor();
+    denied.permission.complete(geo.LocationPermission.denied);
+    final deniedSource = DeviceAuthorityPositionSource(denied, () => session);
+
+    expect(await deniedSource.updates().toList(), isEmpty);
+    expect(denied.streams, 0, reason: 'GPS não abre sem permissão nativa');
+
+    final allowed = _Sensor();
+    allowed.permission.complete(geo.LocationPermission.whileInUse);
+    final allowedSource = DeviceAuthorityPositionSource(allowed, () => session);
+
+    await allowedSource.updates().drain<void>();
+    expect(allowed.streams, 1);
+  });
+
   group('Início', () {
     testWidgets('cartão com mapa, "Você está aqui", endereço e pedir aqui', (
       t,

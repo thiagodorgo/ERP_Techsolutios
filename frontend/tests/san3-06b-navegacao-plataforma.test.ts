@@ -52,7 +52,7 @@ test("T39 modo demonstração é vazio e só config/env.ts lê o interruptor", a
   }
 });
 
-test("T40 módulos não vaza código interno e inventário conserva 92 endpoints", () => {
+test("T40 módulos não vaza código interno e inventário registra os 97 endpoints", () => {
   const source = readFileSync(path.join(FRONTEND, "src/modules/platform/pages/PlatformTenantModulesPage.tsx"), "utf8");
   assert.match(source, /Módulos não encontrados/);
   assert.match(source, /Plano: \{planName\}/);
@@ -65,5 +65,19 @@ test("T40 módulos não vaza código interno e inventário conserva 92 endpoints
   // B-GRUPO-GESTOR-1a (FM): 77 → 80, as 3 rotas de gestores do grupo (GET/POST `…/economic-groups/:groupId/managers`, DELETE `…/managers/:managerId`).
   // B-LEG-M05-11 F2: 80 → 85, GET/POST de tarifas, GET/listagem e GET/detalhe de reconciliação, POST de decisão. 85 → 86, reenvio do convite do administrador.
   // 86 → 92, acesso à frota da organização (GET, PUT, DELETE) e serviços adicionais da cobrança (GET, POST, PATCH).
-  assert.match(output, /endpoints sob \/api\/v1\/platform = 92/);
+  // B-LEG-M05-01, EF2-06 e EF2-07: 92 → 97 com as cinco rotas de configuração comercial.
+  assert.match(output, /^# endpoints sob \/api\/v1\/platform = 97$/m);
+  const rate = "/api/v1/platform/tenants/:tenantId/payout-share-rate";
+  const rateRoutes = output.split(/\r?\n/).filter((line) => line.includes(rate)).map((line) => {
+    const [endpoint, permission] = line.split("|");
+    assert.equal(permission?.trim(), "platform:payout-share:manage");
+    return endpoint!.trim().replace(/\s+/g, " ");
+  });
+  assert.deepEqual(rateRoutes.sort(), [
+    `GET ${rate}`,
+    `GET ${rate}/versions`,
+    `POST ${rate}/versions`,
+    `POST ${rate}/versions/:rateId/activate`,
+    `POST ${rate}/versions/:rateId/contract-approval`,
+  ]);
 });

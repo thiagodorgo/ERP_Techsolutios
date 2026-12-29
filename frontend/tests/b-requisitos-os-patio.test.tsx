@@ -64,13 +64,13 @@ const order = (extra: Json = {}) => ({ id: "os-9", code: "OS-000009", title: "Re
 
 type YardAnswer = () => Response | Promise<Response>;
 let yardAnswers: YardAnswer[] = [];
-let postAnswers: (() => Response)[] = [];
+let postAnswers: YardAnswer[] = [];
 let yardReads = 0;
 let sent: { path: string; body: Json }[] = [];
 const yards = (...items: { id: string; name: string }[]): YardAnswer => () => reply(200, { data: { yards: items } });
 
 /** A última resposta de pátios vale para as leituras seguintes. */
-function serve(options: { yards: YardAnswer[]; posts?: (() => Response)[] }) {
+function serve(options: { yards: YardAnswer[]; posts?: YardAnswer[] }) {
   yardAnswers = [...options.yards];
   postAnswers = [...(options.posts ?? [])];
   yardReads = 0;
@@ -166,6 +166,31 @@ const NEW = "work-order-yard";
 const DUP = "duplicate-work-order-yard";
 const QUOTE = "quote-field-yard";
 const page = <WorkOrderCreatePage />;
+
+test("T-12 Nova OS: resposta após sair não tira a pessoa da rota atual", async () => {
+  let respond!: (response: Response) => void;
+  const response = new Promise<Response>((resolve) => { respond = resolve; });
+  serve({ yards: [yards(NORTE)], posts: [() => response] });
+  const m = await mount(page);
+  try {
+    await change(titleInput(m), "Remoção de teste");
+    await fillCall(m);
+    const form = one(m, (el) => el.localName === "form", "formulário");
+    const send = propsOf(form).onSubmit as (event: { preventDefault(): void }) => Promise<void>;
+    let saving: Promise<void> | undefined;
+    await act(async () => { saving = send({ preventDefault() {} }); });
+    assert.deepEqual(sent.map(({ path }) => path), ["/work-orders"]);
+    await m.render(null);
+    assert.equal(location, "/inicio");
+    await act(async () => {
+      respond(reply(201, { data: order() }));
+      await saving;
+    });
+    assert.equal(location, "/inicio", "a resposta pertence à página que já fechou");
+  } finally {
+    await m.unmount();
+  }
+});
 const duplicate = (yardId: string | null | undefined, tenantId = ORG_A) => (
   <DuplicateWorkOrderModal workOrderId="os-1" workOrderCode="OS-000001" yardId={yardId} context={{ tenantId, permissions: OPERATOR }} onClose={() => undefined} />
 );

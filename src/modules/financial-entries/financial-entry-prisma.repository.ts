@@ -7,6 +7,7 @@ import { assertPeriodOpenSharedInTx } from "../financial-titles/financial-title-
 import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
 import { canAccessRequiredYard } from "../core-saas/access-scope/user-access-scope.js";
 import { accountReachFromYards, NO_FINANCIAL_REACH, UUID_RE } from "./financial-yard-scope.js";
+import { FINANCIAL_ENTRY_PAYMENT_METHODS } from "./financial-entry.types.js";
 import type {
   AggregateFinancialEntryInput,
   CreateFinancialEntryInput,
@@ -32,6 +33,7 @@ import {
   periodClosedError,
   toAggregateItem,
   undoReasonRequiredError,
+  accountNotFoundError,
   type AccountReader,
   type FinancialAccountRef,
   type FinancialEntryAggregateReader,
@@ -536,7 +538,12 @@ export class RlsPrismaFinancialStatementReader implements FinancialStatementRead
     return this.prismaClient.$transaction(
       async (tx) => {
         await setTenantRlsContext(tx, input.tenantId);
-        return new PrismaFinancialStatementReader(tx).listStatement(input, openingBalanceCents);
+        const reader = new PrismaFinancialStatementReader(tx);
+        if (!input.print) return reader.listStatement(input, openingBalanceCents);
+        const snapshotAccount = await new PrismaAccountReader(tx).findAccount(input.tenantId, input.accountId);
+        if (!snapshotAccount) throw accountNotFoundError();
+        const page = await reader.listStatement(input, Math.round(snapshotAccount.openingBalance * 100));
+        return { ...page, snapshotAccount };
       },
       { isolationLevel: "RepeatableRead" },
     );
@@ -711,7 +718,13 @@ function buildWhere(input: ListFinancialEntryInput): Prisma.FinancialEntryWhereI
   if (input.yardIds !== undefined) and.push({ yard_id: { in: [...input.yardIds] } });
   if (input.direction !== undefined) and.push({ direction: input.direction });
   if (input.category !== undefined) and.push({ category: input.category });
-  if (input.paymentMethod !== undefined) and.push({ payment_method: input.paymentMethod });
+  if (input.paymentMethod !== undefined) {
+    and.push({
+      payment_method: input.paymentMethod === "other"
+        ? { notIn: [...FINANCIAL_ENTRY_PAYMENT_METHODS] }
+        : input.paymentMethod,
+    });
+  }
   if (input.reconciled !== undefined) and.push({ reconciled: input.reconciled });
   if (input.divergenceType !== undefined) and.push({ divergence_type: input.divergenceType });
   if (input.occurredFrom !== undefined) and.push({ occurred_at: { gte: input.occurredFrom } });

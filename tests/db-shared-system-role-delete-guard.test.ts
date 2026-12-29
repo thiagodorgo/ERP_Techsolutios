@@ -67,6 +67,7 @@ test("o detector reconhece as duas formas que causaram a main vermelha (controle
 // -----------------------------------------------------------------------------------------------
 
 const HELPER_DE_PAPEL_GLOBAL = "helpers/shared-global-roles.ts";
+const DRILL_EXPORTACAO_LEILAO = "b-leg-m06-06-pickup-export-migration-drill-db.test.ts";
 
 const PAPEL_DE_ORGANIZACAO_PELO_ID = "apaga pelo id papéis que o próprio arquivo criou COM tenant_id (papel da organização)";
 const DRILL_INSERE_SE_FALTAR = "drill de migração: INSERT ... WHERE NOT EXISTS do papel global, nunca apagado";
@@ -90,6 +91,7 @@ const ESCRITAS_CONGELADAS: ReadonlyMap<string, { readonly count: number; readonl
   ["b-j5-perm-operador-migration-drill-db.test.ts", { count: 1, reason: DRILL_EM_BASE_PROPRIA }],
   ["b-leg-m13-07-financial-audit-db.test.ts", { count: 1, reason: PAPEL_DE_ORGANIZACAO_PELO_ID }],
   ["b-leg-m05-07-notice-edict-permission-migration-drill-db.test.ts", { count: 1, reason: "drill da migração real sobre TEMP TABLE roles própria da sessão (ON COMMIT DROP), nunca o roles compartilhado" }],
+  [DRILL_EXPORTACAO_LEILAO, { count: 1, reason: "drill da migração de exportação: semeia roles em uma tabela temporária da própria conexão" }],
   ["b-leg-m02-06b-permissions-migration-drill-db.test.ts", { count: 1, reason: DRILL_INSERE_SE_FALTAR }],
   ["b-leg-m07-04-permissions-migration-drill-db.test.ts", { count: 1, reason: DRILL_INSERE_SE_FALTAR }],
   ["b-leg-m08-05p-permissions-migration-drill-db.test.ts", { count: 1, reason: DRILL_INSERE_SE_FALTAR }],
@@ -97,6 +99,7 @@ const ESCRITAS_CONGELADAS: ReadonlyMap<string, { readonly count: number; readonl
   ["b-leg-m10-05p-legacy-import-write-permission-migration-drill-db.test.ts", { count: 1, reason: DRILL_INSERE_SE_FALTAR }],
   ["leg-m09-04c-work-orders-claim-migration-drill-db.test.ts", { count: 1, reason: DRILL_EM_BASE_PROPRIA }],
   ["leg-m01-01b-grants-migration-drill-db.test.ts", { count: 1, reason: DRILL_INSERE_SE_FALTAR }],
+  ["leg-m04-07-screen-permissions-migration-drill-db.test.ts", { count: 1, reason: "drill M04-07: roles temporária local à sessão, criada antes do INSERT, com FKs em pg_temp" }],
   ["leg-m04-02a-permission-keys-migration-drill-db.test.ts", { count: 1, reason: DRILL_INSERE_SE_FALTAR }],
   ["b-leg-m03-01-migration-drill-db.test.ts", { count: 1, reason: "drill em esquema descartável próprio (id fixo), fora do banco compartilhado" }],
   ["leg-m05-01-permissions-migration-drill-db.test.ts", { count: 2, reason: "drill da migração real em esquema próprio (roles criada nele, search_path local), numa transação sempre desfeita; nunca escreve no roles compartilhado" }],
@@ -185,7 +188,19 @@ test("papel global só nasce e só morre pelo helper compartilhado (ratchet de e
   for (const file of arquivosDeTeste(TESTS_DIR)) {
     const rel = path.relative(TESTS_DIR, file).replaceAll("\\", "/");
     if (rel === eu || rel === HELPER_DE_PAPEL_GLOBAL) continue;
-    const n = escritasDePapelSemOrganizacao(readFileSync(file, "utf8"));
+    const fonte = readFileSync(file, "utf8");
+    if (rel === DRILL_EXPORTACAO_LEILAO) {
+      const lotes = [...fonte.matchAll(/\bawait db\.query\(\x60([^\x60]*)\x60\);/g)];
+      const sementes = lotes.filter(([, sql]) => /\bINSERT INTO roles\b/i.test(sql!));
+      assert.equal(sementes.length, 1, "o drill semeia roles em um único lote de SQL");
+      const comandos = sementes[0]![1]!.trim().split(";").map((sql) => sql.trim()).filter(Boolean);
+      assert.deepEqual(
+        comandos.map((sql) => sql.match(/^(?:CREATE TEMP TABLE|INSERT INTO)\s+\w+/i)?.[0]),
+        ["CREATE TEMP TABLE roles", "CREATE TEMP TABLE permissions", "CREATE TEMP TABLE role_permissions", "INSERT INTO roles"],
+        "o mesmo lote cria as três tabelas temporárias antes de inserir qualquer papel",
+      );
+    }
+    const n = escritasDePapelSemOrganizacao(fonte);
     if (n > 0) medido.set(rel, n);
   }
 

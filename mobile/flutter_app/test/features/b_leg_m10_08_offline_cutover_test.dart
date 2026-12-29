@@ -39,7 +39,7 @@ void main() {
       ('erro', const ApiNetworkError(), SyncStatus.failed),
       ('timeout', TimeoutException('sem recibo'), SyncStatus.failed),
       ('stored', 'stored', SyncStatus.synced),
-      ('uploaded', 'uploaded', SyncStatus.synced),
+      ('uploaded', 'uploaded', SyncStatus.failed),
     ]) {
       test('$label mantém a foto até a confirmação definitiva', () async {
         const tenant = 'organizacao-sintetica';
@@ -95,21 +95,23 @@ void main() {
           expect(outcome.uploaded.single.localId, saved.localId);
           expect(outcome.failed, isEmpty);
           expect(saved.serverId, 'anexo-servidor');
-          if (label == 'stored') {
-            expect(saved.localBlobRef, isNull);
-            expect(await blobs.load(blobRef), isNull);
-          } else {
-            expect(saved.uploadedAt, isNotNull);
-            expect(saved.localBlobRef, blobRef);
-            expect(await blobs.load(blobRef), bytes);
-            expect((await service.uploadTenant(tenant)).uploaded, isEmpty);
-            expect(api.requests, hasLength(1));
-          }
+          expect(saved.localBlobRef, isNull);
+          expect(await blobs.load(blobRef), isNull);
         } else {
           expect(outcome.uploaded, isEmpty);
           expect(outcome.failed.single.localId, saved.localId);
           expect(saved.localBlobRef, blobRef);
           expect(await blobs.load(blobRef), bytes);
+          if (label == 'uploaded') {
+            expect(saved.serverId, 'anexo-servidor');
+            expect(saved.uploadedAt, isNull);
+            final retry = await service.uploadTenant(tenant);
+            expect(retry.uploaded, isEmpty);
+            expect(api.requests, hasLength(2));
+            expect(api.requests.last.bytes, bytes);
+            expect(retry.failed.single.localBlobRef, blobRef);
+            expect(await blobs.load(blobRef), bytes);
+          }
         }
       });
     }

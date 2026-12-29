@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-prov-f3b-change-requests-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exige PostgreSQL real em banco próprio migrado sem semente para registrar e confirmar pedidos de mudança de conta de pagamento."
+}

@@ -56,6 +56,25 @@ export function createFuelLogRouter(resolveService: FuelLogServiceResolver = cre
   );
 
   router.get(
+    "/fuel-logs/payable-review",
+    requirePermission(FUEL_LOG_PERMISSIONS.read),
+    requirePermission(FUEL_SCREEN_PERMISSION),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.listPayableReview(request));
+    }),
+  );
+
+  router.post(
+    "/fuel-logs/payable-review",
+    requirePermission(FUEL_LOG_PERMISSIONS.read),
+    requirePermission(FUEL_SCREEN_PERMISSION),
+    requirePermission("financial_titles:create"),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.confirmPayableReview(request));
+    }),
+  );
+
+  router.get(
     "/fuel-logs/:fuelLogId",
     requirePermission(FUEL_LOG_PERMISSIONS.read),
     requirePermission(FUEL_SCREEN_PERMISSION),

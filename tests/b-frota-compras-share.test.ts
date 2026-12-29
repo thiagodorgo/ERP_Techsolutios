@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import test from "node:test";
 import express from "express";
 import { buildMeteringTables } from "../scripts/build-metering-census.mjs";
@@ -15,12 +16,12 @@ import type { PurchaseQuoteActorContext } from "../src/modules/purchase-quotes/p
 
 const digest = (token: string) => createHash("sha256").update(token).digest("hex");
 
-async function world(costsVisible = true) {
+async function world(costsVisible: boolean | (() => Promise<boolean>) = true) {
   const tenantId = randomUUID(), userId = randomUUID(), yardId = randomUUID();
   const actor = { tenantId, userId, roles: ["manager"], permissions: ["purchase_quotes:share"] } as PurchaseQuoteActorContext;
   const repository = new InMemoryPurchaseQuoteRepository();
   const service = new PurchaseQuoteService(repository, {
-    resolveCostsVisible: async () => costsVisible,
+    resolveCostsVisible: typeof costsVisible === "function" ? costsVisible : async () => costsVisible,
     resolveSupplier: async () => null,
     accessScopes: { listByUserForTenant: async (user, tenant) => user === userId && tenant === tenantId ? [{ scope_type: "YARD", yard_id: yardId }] : [] },
     resolveApprovals: async () => { throw new Error("not used"); },
@@ -100,6 +101,51 @@ test("T-SHARE-8 cotacao anulada devolve o mesmo 404 sem consumir o link", async 
   });
 });
 
+test("T-07-EMISSAO cotação anulada recusa tanto emitir quanto renovar o link", async () => {
+  const w = await world();
+  const neverShared = await w.repository.create({
+    tenantId: w.tenantId,
+    supplierId: w.quote.supplier_id,
+    supplierName: w.quote.supplier_name ?? "Fornecedor A",
+    yardId: w.yardId,
+    vehicleId: null,
+    title: "Cotação sem emissão",
+    notes: null,
+    requestedBy: w.userId,
+    items: [{ inventoryItemId: null, description: "Filtro", partNumber: null, quantity: "1.000", unitValue: "10.00" }],
+  });
+  await w.service.share(w.actor, w.quote.id);
+  for (const id of [w.quote.id, neverShared.id]) {
+    await w.service.update(w.actor, id, { status: "void" });
+  }
+
+  const shares = (w.repository as unknown as { shares: Map<string, unknown> }).shares;
+  const previous = structuredClone(shares.get(w.quote.id));
+  const app = express();
+  app.use(attachAuthenticatedActor());
+  app.use("/api/v1", createPurchaseQuoteRouter({
+    resolveService: async () => w.service,
+    resolveAuthorization: async () => ({ source: "persistent_rbac", roles: ["manager"], permissions: ["purchase_quotes:share"] }),
+  }));
+  const jwt = await signAccessToken({ user_id: w.userId, tenant_id: w.tenantId, email: "sintetico@example.invalid", roles: ["manager"] });
+  await serve(app, async (base) => {
+    const issue = (id: string) => fetch(base + "/api/v1/purchase-quotes/" + id + "/share", {
+      method: "POST",
+      headers: { authorization: "Bearer " + jwt },
+    });
+    const missing = await issue(randomUUID());
+    assert.equal(missing.status, 404);
+    const missingBody = await missing.json();
+    for (const id of [w.quote.id, neverShared.id]) {
+      const response = await issue(id);
+      assert.equal(response.status, 404);
+      assert.deepEqual(await response.json(), missingBody);
+    }
+  });
+  assert.ok(isDeepStrictEqual(shares.get(w.quote.id), previous), "a recusa preserva o retrato e os marcadores anteriores");
+  assert.equal(shares.has(neverShared.id), false);
+});
+
 test("T-SHARE-7 custo oculto recusa emissão HTTP sem gravar chave", async () => {
   const w = await world(false);
   const app = express();
@@ -140,9 +186,11 @@ test("T-SHARE-4 rotas exigem chave, e pública retorna 404 uniforme e limita ori
     const publicUrl = `${base}/api/v1/purchase-quotes/shared/`;
     const head = await fetch(publicUrl + data.token, { method: "HEAD" });
     assert.equal(head.status, 404);
-    const first = await fetch(publicUrl + data.token);
+    const first = await fetch(publicUrl + data.token, { cache: "force-cache", headers: { "if-none-match": "*" } });
     assert.equal(first.status, 200);
+    assert.equal(first.headers.get("etag"), null);
     assert.equal(first.headers.get("referrer-policy"), "no-referrer");
+    assert.equal((await first.json() as { data: { total: string } }).data.total, "20.00");
     const used = await fetch(publicUrl + data.token);
     const invalid = await fetch(publicUrl + randomUUID());
     assert.equal(used.status, 404); assert.equal(invalid.status, 404);
@@ -162,6 +210,40 @@ test("T-SHARE-4 rotas exigem chave, e pública retorna 404 uniforme e limita ori
   });
 });
 
+
+test("T-SHARE-ORIGEM distingue clientes no limite atrás de um proxy confiável", async () => {
+  const w = await world();
+  const app = express();
+  app.use("/shared", createPublicPurchaseQuoteShareRouter(async () => w.service, 1));
+  await serve(app, async (base) => {
+    const invalidUrl = base + "/shared/" + randomUUID();
+    const from = (ip: string) => fetch(invalidUrl, { headers: { "x-forwarded-for": ip } });
+    for (let index = 0; index < 30; index++) {
+      assert.equal((await from("192.0.2.10")).status, 404);
+    }
+    assert.equal((await from("192.0.2.10")).status, 429);
+    assert.equal((await from("192.0.2.11")).status, 404);
+  });
+});
+
+test("T-SHARE-CUSTO resolve a visibilidade antes de abrir a transação", async () => {
+  let inTransaction = false;
+  const w = await world(async () => {
+    assert.equal(inTransaction, false);
+    return true;
+  });
+  const withTenant = w.repository.withTenant.bind(w.repository);
+  w.repository.withTenant = async (tenantId, work) => {
+    inTransaction = true;
+    try {
+      return await withTenant(tenantId, work);
+    } finally {
+      inTransaction = false;
+    }
+  };
+  const issued = await w.service.share(w.actor, w.quote.id);
+  assert.ok(await w.service.consumeShare(issued.token, null));
+});
 
 test("T-SHARE-5 app real não escreve token no log mesmo com caminho codificado ou erro", () => {
   const token = randomUUID();

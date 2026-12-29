@@ -513,7 +513,6 @@ const exceptions = new Map([
   ["components/LancamentoChargeModal.tsx|buildInput|Number(delta) === 0", 1],
   ["components/LancamentoChargeModal.tsx|buildInput|Math.abs(Number(delta)).toFixed(2)", 1],
   ["components/LancamentoChargeModal.tsx|buildInput|Number(quantity) <= 0", 1],
-  ["charges.adapter.ts|formatMoney|Number(value)", 1],
   ["charges.adapter.ts|normalizeMoneyInput|Number(withDot)", 1],
   ["charges.adapter.ts|normalizeMoneyInput|numeric.toFixed(2)", 1],
   ["charges.adapter.ts|readNumber|Number(value)", 1],

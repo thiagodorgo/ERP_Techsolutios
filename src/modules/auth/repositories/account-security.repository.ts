@@ -5,6 +5,7 @@ import {
   LOGIN_LOCKOUT_MAX_FAILED_ATTEMPTS,
   LOGIN_LOCKOUT_MINUTES,
 } from "../anonymous-login.constants.js";
+import { tryAcquireNamedLockExclusive } from "../../../database/financial-period-lock.js";
 import { setTenantRlsContext, withTenantRls } from "../../../database/rls.js";
 import { assertWriterSeesTarget, readWriterAndTargetReach, writerManagesTarget } from "../../core-saas/access-scope/effective-reach.js";
 import { targetNotManageableError } from "../../core-saas/services/tenant-admin-guard.js";
@@ -516,10 +517,7 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
   async recheckPasswordUnchanged(tenantId: string, userId: string, sinceMs: number): Promise<boolean> {
     return withTenantRls(this.client, tenantId, async (tx) => {
       const key = await passwordFamilyLockKey(tx, tenantId, userId);
-      const [row] = await tx.$queryRaw<Array<{ locked: boolean }>>`
-        SELECT pg_try_advisory_xact_lock(hashtext(${key})) AS locked
-      `;
-      if (row?.locked !== true) return false;
+      if (!(await tryAcquireNamedLockExclusive(tx, key))) return false;
       const user = await tx.user.findFirst({
         where: { id: userId, tenant_id: tenantId },
         include: { local_auth_credentials: { select: { password_updated_at: true }, take: 1 } },

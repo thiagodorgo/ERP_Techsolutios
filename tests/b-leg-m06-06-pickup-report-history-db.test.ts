@@ -93,7 +93,7 @@ test("T-ADB03 e T-ADB04 histórico — GET recorta a saída física antes de con
 
         const dfe = await get(org.yardUser, legacy + "&dfe=000123");
         assert.deepEqual(dfe.items, [{
-          id: org.first, source: "legacy", process_id: null, auction_event_id: null,
+          id: org.first, source: "legacy", release_term: null, process_id: null, auction_event_id: null,
           lot_number: "07", seal: "L-1", plate: "ABC1D23", vehicle_brand: "Marca",
           vehicle_model: "Modelo", vehicle_color: "Azul", vehicle_type: null, removal_document: null,
           vehicle_chassis: null, process_status: null, owner_name: null, uop_name: null,
@@ -101,7 +101,7 @@ test("T-ADB03 e T-ADB04 histórico — GET recorta a saída física antes de con
           branch_id: org.branch.id, branch_name: "Filial A", entered_at: "2024-04-10T03:00:00.000Z",
           released_at: "2024-05-10T03:00:00.000Z",
           dfe: { type: "NF-e", number: "000123", issued_at: "2024-05-09T00:00:00.000Z", status: null },
-          transport: { modality: null }, sold_amount: null, currency: "BRL", buyer: "C. S.", amount_pending_review: true,
+          transport: { modality: null }, sold_amount: null, currency: "BRL", buyer: "C. S.", collector_name: null, amount_pending_review: true,
         }], "T-ADB04: somente a ficha do veículo, sem chave, link ou conteúdo fiscal");
         const missing = await get(org.yardUser, legacy + period + "&status=dfe_missing");
         assert.deepEqual(ids(missing), [org.second]);

@@ -9,9 +9,15 @@ import {
   screensForOperation,
 } from "../src/modules/navigation/screen-access.registry.js";
 import { requirePermission } from "../src/modules/core-saas/middleware/rbac.middleware.js";
-import { PERMISSION_CATALOG, ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
-import { FLEET_SCREEN_PERMISSION_KEYS } from "../src/modules/core-saas/permissions/legacy-access.catalog.js";
+import { isAdminPermissionAllowedForRole, PERMISSION_CATALOG, ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
+import { FINANCE_SUBSCREEN_READ, FLEET_SCREEN_PERMISSION_KEYS } from "../src/modules/core-saas/permissions/legacy-access.catalog.js";
+import { getMenuForCurrentUser } from "../src/modules/navigation/navigation.service.js";
 import { NAVIGATION_REGISTRY } from "../src/modules/navigation/navigation.registry.js";
+
+const MONEY_REPORTS = [
+  ["screen:reports.financialTitles", "/relatorios/financeiro"],
+  ["screen:reports.monthlyAuthority", "/relatorios/autoridade-mensal"],
+] as const;
 
 const PUBLIC_OR_REDIRECT_ROUTES = new Set([
   "/login",
@@ -49,9 +55,10 @@ test("A-03: todas as telas atuais têm chave estável no catálogo versionado", 
     TENANT_SCREEN_PERMISSION_KEYS.filter(
       (permission) => !(FLEET_SCREEN_PERMISSION_KEYS as readonly string[]).includes(permission) && permission !== "screen:reports.stock"
         && permission !== "screen:reports.billing"
+        && !MONEY_REPORTS.some(([screen]) => screen === permission)
         && permission !== "screen:reports.noticeEdict"
         && permission !== "screen:finance.payouts"
-        && permission !== "screen:patios.cash",
+        && permission !== "screen:patios.cash" && !Object.hasOwn(FINANCE_SUBSCREEN_READ, permission),
     ).every((permission) => ROLE_PERMISSIONS.legacy_consultation.includes(permission)),
   );
   // B-LEG-M13-03 F2 (decisoes-dono.md:2631) — Estoque em custódia mostra saldo: só quatro perfis, e a Consulta não é um deles.
@@ -188,4 +195,61 @@ test("T-16 (B-LEG-M01-01c): Outros destinos e Ordens judiciais implementadas, co
     assert.equal(screen.permission, `screen:${item.id}`);
   }
   assert.match(SCREEN_ACCESS_CATALOG_VERSION, /^\d{4}-\d{2}-\d{2}\.m01-01$/);
+});
+
+test("T-07A-07: catálogo, leitura, navegação e provisão das quatro telas financeiras", async () => {
+  const expected = [
+    ["screen:finance.accounts", "/finance?aba=contas", ["financial_accounts:read"]],
+    ["screen:finance.statement", "/finance?aba=extrato", ["financial_entries:read"]],
+    ["screen:finance.reconciliation", "/finance?aba=conc", ["financial_entries:read"]],
+    ["screen:finance.archive", "/finance?aba=arquivo", ["legacy_archive:read", "legacy_archive:read_yard", "legacy_archive:read_financial"]],
+  ] as const;
+  const sql = await readFile(new URL("../prisma/migrations/20270110140400_m04_07_finance_screen_permissions/migration.sql", import.meta.url), "utf8");
+  const grants = new Map([...sql.matchAll(/\('(screen:finance\.[^']+)', ARRAY\[([^\]]+)\]\)/g)].map(([, key, roles]) => [
+    key,
+    [...roles!.matchAll(/'([^']+)'/g)].map(([, role]) => role).sort(),
+  ]));
+  assert.equal(grants.size, expected.length);
+  for (const [key, path, read] of expected) {
+    assert.equal(PERMISSION_CATALOG.filter((permission) => permission === key).length, 1, key);
+    const entry = SCREEN_ACCESS_CATALOG.find((screen) => screen.permission === key);
+    assert.equal(entry?.path, path, key);
+    assert.deepEqual(entry?.gatePermissions, [key], key);
+    assert.deepEqual(entry?.actionPermissions, read, key);
+    assert.match(sql, new RegExp(`\\('${key.replace(".", "\\.")}', '[^']+'\\)`));
+
+    const roles: string[] = [];
+    for (const [role, permissions] of Object.entries(ROLE_PERMISSIONS)) {
+      const hasRead = read.every((action) => permissions.includes(action));
+      assert.equal(permissions.includes(key), hasRead, `${role}: ${key}`);
+      if (hasRead) roles.push(role);
+    }
+    assert.deepEqual(grants.get(key), roles.sort(), key);
+    for (const role of ["super_admin", "platform_admin", "tenant_admin"] as const) {
+      assert.equal(isAdminPermissionAllowedForRole(role, key), ROLE_PERMISSIONS[role].includes(key), `${role}: gate persistido de ${key}`);
+    }
+  }
+});
+
+test("A-03 · relatórios financeiros preservam o acesso por papel e módulo", () => {
+  const actionKeys = ["reports:read", "reports:money:read"];
+  for (const [role, permissions] of Object.entries(ROLE_PERMISSIONS)) {
+    const keys: readonly string[] = permissions;
+    const hadAccess = actionKeys.every((key) => keys.includes(key));
+    for (const [screen, path] of MONEY_REPORTS) {
+      assert.equal(keys.includes(screen), hadAccess, `${role}: concessão de ${screen}`);
+      for (const enabledModules of [[], ["finance"]]) {
+        const menu = getMenuForCurrentUser({
+          tenantId: "11111111-1111-1111-1111-111111111111",
+          roles: [role], permissions: keys, enabledModules,
+        });
+        assert.equal(menu.some((item) => item.path === path), hadAccess && enabledModules.includes("finance"),
+          `${role}: ${path} com módulos ${enabledModules.join(",")}`);
+      }
+      assert.equal(getMenuForCurrentUser({
+        tenantId: "11111111-1111-1111-1111-111111111111", roles: [role],
+        permissions: [screen, "reports:money:read"], enabledModules: ["finance"],
+      }).some((item) => item.path === path), false, `${screen} não substitui reports:read`);
+    }
+  }
 });

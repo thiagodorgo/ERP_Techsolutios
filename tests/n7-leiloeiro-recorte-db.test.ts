@@ -38,10 +38,13 @@ test("pátio confirmado pelo banco lê a filial e o geral sem alterar registros"
     const localSign = await admin.createSignatory(actor, sign);
     const otherSign = await admin.createSignatory(actor, { ...sign, branch_id: b.id });
     assert.deepEqual((await reader.listSignatories(actor)).map(x => x.id), [localSign.id]);
-    await assert.rejects(reader.getSignatory(actor, otherSign.id), { statusCode: 404 });
-    for (const row of [localSign, otherSign]) {
-      await assert.rejects(reader.updateSignatory(actor, row.id, { full_name: "Outro" }), { statusCode: 404 });
-      await assert.rejects(reader.deleteSignatory(actor, row.id), { statusCode: 404 });
+    const hidden = { statusCode: 404, reason: "not_found" };
+    await assert.rejects(reader.getSignatory(actor, otherSign.id), hidden);
+    // CA-14, R3-B.5 distingue a ficha que o pátio pode ler da ficha invisível.
+    const writeForbidden = { statusCode: 403, reason: "branch_write_forbidden" };
+    for (const [row, denial] of [[localSign, writeForbidden], [otherSign, hidden]] as const) {
+      await assert.rejects(reader.updateSignatory(actor, row.id, { full_name: "Outro" }), denial);
+      await assert.rejects(reader.deleteSignatory(actor, row.id), denial);
       assert.deepEqual(await repo.findSignatory(tenantId, row.id), row);
     }
     const moved = await admin.updateAuctioneer(actor, local.id, { branch_id: b.id });

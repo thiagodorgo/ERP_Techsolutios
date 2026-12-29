@@ -143,7 +143,7 @@ test("buildSidebarNav não duplica itens já presentes no menu do papel", async 
   const stockPath = "/relatorios/estoque";
   const nav = buildSidebarNav(["Financeiro"], new Set(), null, ["financeiro"], {
     backendRoles: ["finance"],
-    permissions: ["reports:read", "reports:money:read", "screen:reports.stock"],
+    permissions: ["reports:read", "reports:money:read", "screen:reports.stock", "financial_titles:read", "financial_period:read"],
     menu: { items: [{ path: stockPath }], governedPaths: [stockPath], enabledModules: ["finance"] },
   });
   const paths = nav.flatMap((group) => group.items.map((item) => item.path));

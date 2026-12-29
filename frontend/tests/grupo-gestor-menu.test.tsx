@@ -231,7 +231,7 @@ test("GM-MENU-7 a fiação no AppShell.tsx: 1 hook, 1 buildSidebarNav com o 3º 
   );
   assert.match(
     shell,
-    /\}, \[session\?\.user\?\.roles, session\?\.user\?\.backendRoles, menu\.items, menu\.governedPaths, permissions, groupPanelOrganizations, reportSession\]\);/,
+    /\}, \[session\?\.user\?\.roles, session\?\.user\?\.backendRoles, menu\.items, menu\.governedPaths, menu\.loading, permissions, groupPanelOrganizations, reportSession\]\);/,
     "o useMemo do menu depende das permissões e do número de pátios",
   );
 });

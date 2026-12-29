@@ -70,6 +70,19 @@ if (!url) {
     const whole = await org.listCashFlowProjection(actor, day, now);
     assert.equal(whole.totals.confirmedIn, "5.00"); assert.equal(whole.openingConfirmedBalance, "105.00");
   });
+  test("T-07F-01-db os quatro períodos conservam o acumulado após o último movimento", async () => {
+    const from = "2026-12-26";
+    const ends = [[7, "2027-01-01"], [30, "2027-01-24"], [60, "2027-02-23"], [90, "2027-03-25"]] as const;
+    for (const [days, to] of ends) {
+      const result = await org.listCashFlowProjection(actor, { from, to, currency: "BRL" }, now);
+      assert.equal(result.days.length, days);
+      assert.equal(result.days[0]?.date, from);
+      assert.equal(result.days.at(-1)?.date, to);
+      assert.deepEqual(result.totals, { confirmedIn: "5.00", confirmedOut: "0.00", forecastIn: "1006.30", forecastOut: "0.00" });
+      assert.equal(result.days.at(-1)?.projectedBalance, "1111.30");
+    }
+  });
+
   test("-db from passado recusa 422", async () => {
     await assert.rejects(org.listCashFlowProjection(actor, { from: "2026-12-25", to: "2026-12-26", currency: "BRL" }, now), (error: unknown) => error instanceof ReportError && error.statusCode === 422 && error.reason === "projection_from_in_past");
   });
@@ -103,6 +116,32 @@ if (!url) {
     const future = await restricted.listCashFlowProjectionItems(actor, { ...day, from: "2026-12-28", to: "2026-12-28" }, { limit: 50, offset: 0 }, now);
     assert.deepEqual(future.items.map((item) => item.amount), ["0.20"]);
     assert.equal(future.totalAmount, "0.20");
+  });
+
+  test("T-17-db recusa moeda incompatível no saldo anterior em série e detalhe", async (t) => {
+    const filters = { from: "2026-12-27", to: "2026-12-27", currency: "BRL" };
+    const page = { limit: 50, offset: 0 };
+    const series = () => org.listCashFlowProjection(actor, filters, now);
+    const items = () => org.listCashFlowProjectionItems(actor, filters, page, now);
+    const expected = { statusCode: 409, code: "REPORT_CURRENCY_MISMATCH", reason: "currency_mismatch" };
+    const cleanSeries = await series();
+    const cleanItems = await items();
+    assert.equal(cleanSeries.openingConfirmedBalance, "105.00");
+    assert.equal(cleanItems.totalAmount, "0.10");
+
+    const id = randomUUID();
+    const where = { id, tenant_id: tenant };
+    t.after(async () => { await admin.financialEntry.deleteMany({ where }); });
+    await admin.financialEntry.create({ data: {
+      ...where, account_id: account, yard_id: yardA, direction: "in", amount: "4.00", currency: "USD",
+      payment_method: "pix", occurred_at: new Date("2026-12-25T12:00:00Z"), competencia: "2026-12",
+    } });
+    await assert.rejects(series(), expected);
+    await assert.rejects(items(), expected);
+
+    await admin.financialEntry.updateMany({ where, data: { deleted_at: now } });
+    assert.deepEqual(await series(), cleanSeries);
+    assert.deepEqual(await items(), cleanItems);
   });
 
   // B-LEG-M04-06 06a (d1nm0406provas-2712, T-12 · CA A-02/A-11) — DUAS organizações no mesmo

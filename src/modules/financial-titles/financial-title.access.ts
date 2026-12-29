@@ -1,4 +1,5 @@
-import type { Permission } from "../core-saas/permissions/catalog.js";
+import type { Permission, Role } from "../core-saas/permissions/catalog.js";
+import { SCREEN_ACCESS_CATALOG, screenMatchesPath } from "../navigation/screen-access.registry.js";
 import {
   FINANCIAL_TITLE_DIRECTIONS,
   FinancialTitleError,
@@ -17,7 +18,31 @@ export type FinancialTitleAction = (typeof FINANCIAL_TITLE_ACTIONS)[number];
 export type TitleAccessActor = {
   readonly permissions: readonly Permission[];
   readonly deniedPermissions?: readonly Permission[];
+  readonly screenedDirections?: readonly FinancialTitleDirection[];
 };
+
+const TITLE_SCREEN_IDS = { receivable: "finance.receivables", payable: "finance.payables" } as const;
+const titleScreens = SCREEN_ACCESS_CATALOG.filter(
+  (screen) => screen.id === TITLE_SCREEN_IDS.receivable || screen.id === TITLE_SCREEN_IDS.payable,
+);
+
+export function titleScreenDirections(
+  actor: TitleAccessActor & { readonly roles: readonly Role[] },
+  path: string | undefined,
+  requiresLegacyScreen: boolean,
+): readonly FinancialTitleDirection[] | undefined {
+  const screen = path === undefined ? undefined : titleScreens.find((candidate) => screenMatchesPath(candidate, path));
+  const legacy = actor.roles.some((role) => role.startsWith("legacy_"));
+  const complementsOnly = actor.roles.every((role) => role === "legacy_complement_manage_financial_titles");
+  const enforceScreen = legacy && (requiresLegacyScreen || !complementsOnly || screen !== undefined);
+  if (!enforceScreen && screen === undefined) return undefined;
+  return FINANCIAL_TITLE_DIRECTIONS.filter((direction) => {
+    const id = TITLE_SCREEN_IDS[direction];
+    if (screen && screen.id !== id) return false;
+    const key = `screen:${id}` as const;
+    return !enforceScreen || (actor.permissions.includes(key) && !actor.deniedPermissions?.includes(key));
+  });
+}
 
 const GENERAL_PERMISSIONS = {
   read: "financial_titles:read",
@@ -56,7 +81,7 @@ export function titleRoutePermissions(action: FinancialTitleAction): readonly Pe
 
 export function canActOnTitle(actor: TitleAccessActor, action: FinancialTitleAction, direction: string): boolean {
   const side = titleSidePermission(action, direction);
-  if (side === undefined) return false;
+  if (side === undefined || (actor.screenedDirections && !actor.screenedDirections.some((item) => item === direction))) return false;
 
   const denied = new Set(actor.deniedPermissions ?? []);
   if (denied.has(side)) return false;

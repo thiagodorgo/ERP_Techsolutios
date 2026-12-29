@@ -127,7 +127,7 @@ test("T-F3-DB-01: auditor consulta a regra de repasse e só a gestão confirma n
       t.diagnostic(`GET auditor: ${read.status}, ${read.body?.status}, v${read.body?.version}`);
       assert.deepEqual(read, {
         status: 200,
-        body: { id: activeId, yardId, scope: "YARD", recipientId, percentage: "12.500000", status: "ACTIVE", version: 1, effectiveFrom: initial.body?.effectiveFrom },
+        body: { id: activeId, yardId, scope: "YARD", recipientId, percentage: "12.500000", shares: [{ recipientId, recipientName: "Recebedor sintético", percentage: "12.500000" }], status: "ACTIVE", version: 1, effectiveFrom: initial.body?.effectiveFrom },
       });
 
       const before = await snapshot();

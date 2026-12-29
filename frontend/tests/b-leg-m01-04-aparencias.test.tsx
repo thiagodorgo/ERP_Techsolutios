@@ -80,6 +80,7 @@ function installFetch() {
     }
     if (path === `/impound-processes/${PROCESS_ID}`) return json(200, { data: DETAIL });
     if (path === `/impound-processes/${PROCESS_ID}/events` || path.endsWith("/custody-history") || path.endsWith("/checklist-runs") || path.endsWith("/charge-comments") || path.endsWith("/received-documents") || path.endsWith("/notifications")) return json(200, { items: [] });
+    if (path.endsWith("/manual-fiscal-documents")) return json(200, { data: [] });
     if (path === "/impound-processes/branch-options") return json(200, { data: { sectors: [], uops: [], defaultBranchId: null, defaultUopId: null } });
     if (path === "/yards" || path === "/vehicle-types") return json(200, { items: [], pagination: { limit: 100, offset: 0, total: 0 } });
     if (path === "/patios/dashboard/summary") return json(200, { data: { occupancy: [], processesByPhase: {}, releaseQueueDepth: 0 } });

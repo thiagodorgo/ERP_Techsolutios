@@ -67,10 +67,8 @@ test("T-B1 classificações financeiras ocultam entrada, rota, abas e ações pe
   assert.equal(canAccessFinancialClassifications(["financial_categories:read", "screen:registry.financialClassifications"]), true);
 
   const appSource = await readFile(new URL("../src/App.tsx", import.meta.url), "utf8");
-  assert.match(
-    appSource,
-    /PermissionGuard permissions=\{\["cost_centers:read", "financial_categories:read"\]\}>\s*<PermissionGuard permissions=\{\["screen:registry\.financialClassifications"\]\}>/,
-  );
+  assert.match(appSource, /path="\/cadastros\/classificacoes-financeiras"\s+element=\{<FinancialSharedReadRoute screen="classifications"><FinancialClassificationsPage \/><\/FinancialSharedReadRoute>\}/);
+  assert.match(appSource, /screen === "classifications" && canAccessFinancialClassifications\(permissions\)\) return children/);
 
   const serverMenuPaths = (enabledModules: string[]) =>
     getMenuForCurrentUser({

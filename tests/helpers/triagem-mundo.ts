@@ -121,6 +121,7 @@ export async function noConsole(m: MundoTriagem, quem: Pessoa, method: string, c
 export const pessoa = (m: MundoTriagem, papel: string, alcance: Alcance): Promise<Pessoa> => novaPessoa(m.h, m.org, papel, alcance);
 
 export type LinhaDoPedido = {
+  readonly photo_target_ref: string;
   readonly id: string; readonly credential_id: string; readonly status: string; readonly plate: string | null; readonly owner_name: string | null;
   readonly vehicle_model: string | null; readonly vehicle_color: string | null; readonly yard_id: string | null; readonly service_catalog_id: string | null;
   readonly work_order_id: string | null; readonly merged_into_id: string | null; readonly client_action_id: string | null; readonly address: string | null;

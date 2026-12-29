@@ -1,3 +1,4 @@
+import { M03_SCREEN_PERMISSIONS } from "../charging/m03-access.contract.js";
 import type { NavigationItem } from "./navigation.types.js";
 
 // B-SAN3-18 (item 16 do portão) — REGRA DO REGISTRO, conferida por tests/san3-18-menu-modules.test.ts:
@@ -480,6 +481,13 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     requiredPermissions: ["financial_period:read"],
     requiredModules: ["finance"],
     tenantOnly: true,
+    actionPermissions: ["financial_period:read", "financial_period:close", "financial_period:reopen"],
+    relatedEndpoints: [
+      "GET /api/v1/financial-periods",
+      "GET /api/v1/financial-periods/:period",
+      "POST /api/v1/financial-periods/:period/close",
+      "POST /api/v1/financial-periods/:period/reopen",
+    ],
   },
   // B-LEG-M05-10 (F1) — Repasse: a leitura dos repasses da organização. A chave da tela só nasce por concessão: derivada de
   // `payouts:read`, tirar a tela de alguém não a tiraria.
@@ -860,6 +868,34 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     requiredModules: ["finance"],
     tenantOnly: true,
     relatedEndpoints: ["GET /api/v1/reports/billing", "GET /api/v1/reports/billing/export", "GET /api/v1/reports/billing/exports/:exportJobId"],
+  },
+  {
+    id: "reports.financialTitles",
+    label: "Contas a receber e a pagar",
+    path: "/relatorios/financeiro",
+    icon: "Wallet",
+    group: "tenant",
+    order: 278,
+    status: "implemented",
+    requiredPermissions: ["reports:money:read"],
+    actionPermissions: ["screen:reports.financialTitles"],
+    requiredAllPermissions: ["reports:read"],
+    requiredModules: ["finance"],
+    tenantOnly: true,
+  },
+  {
+    id: "reports.monthlyAuthority",
+    label: "Prestação mensal",
+    path: "/relatorios/autoridade-mensal",
+    icon: "ScrollText",
+    group: "tenant",
+    order: 279,
+    status: "implemented",
+    requiredPermissions: ["reports:money:read"],
+    actionPermissions: ["screen:reports.monthlyAuthority"],
+    requiredAllPermissions: ["reports:read"],
+    requiredModules: ["finance"],
+    tenantOnly: true,
   },
   // B-LEG-M05-07 (07b) — Edital mensal de notificação: a permissão da rota mais a chave da tela, no módulo Pátios.
   {
@@ -1346,6 +1382,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     order: 540,
     status: "implemented",
     requiredPermissions: ["tariffs:read"],
+    requiredAllPermissions: [M03_SCREEN_PERMISSIONS.billingCatalog],
     requiredScreenPermissions: ["screen:registry.tariffs"],
     requiredModules: ["master_data"],
     tenantOnly: true,
@@ -1720,7 +1757,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "finance",
     order: 450,
     status: "implemented",
-    requiredPermissions: [],
+    requiredPermissions: ["financial_titles:read", "financial_receivables:read"],
     requiredModules: ["finance"],
     tenantOnly: true,
     relatedEndpoints: [
@@ -1739,12 +1776,14 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "finance",
     order: 455,
     status: "implemented",
-    requiredPermissions: [],
+    requiredPermissions: ["financial_titles:read", "financial_payables:read"],
     requiredModules: ["finance"],
     tenantOnly: true,
     relatedEndpoints: [
       "GET /api/v1/financial-titles",
       "POST /api/v1/financial-titles",
+      "POST /api/v1/financial-titles/installments",
+      "POST /api/v1/financial-titles/installments/preview",
       "GET /api/v1/financial-titles/:financialTitleId",
       "POST /api/v1/financial-titles/:financialTitleId/pay",
     ],

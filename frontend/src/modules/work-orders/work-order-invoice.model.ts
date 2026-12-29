@@ -114,6 +114,8 @@ export const INVOICE_UI_REASONS: Readonly<Record<string, InvoiceOutcome>> = Obje
 // frase genérica, que não afirma nada. Retrato da A0 (sonda da Emenda 1 na `origin/main@24f7e792`): 72 pares, 18 na lista
 // acima e 54 aqui.
 export const INVOICE_REASONS_OUT_OF_SCOPE: Readonly<Record<string, string>> = Object.freeze({
+  "400 legacy_user_review_invalid_input": "Identificador ou dados inválidos na revisão de contas importadas.",
+  "403 legacy_user_company_admin_required": "A revisão de contas importadas exige administrador da organização.",
   "409 screen_organization_mismatch": "A tela é de outra organização: a recusa vem antes da rota e vale para toda gravação da web, não é regra do faturamento; a tela recomeça na organização nova.",
   // --- lançar, editar e apagar ITEM da OS (as outras ações da aba; não passam pela rota de faturamento)
   "400 invalid_client_action_id": "Id de ação da fila offline, no lançamento de item e na criação de título à mão; o faturamento não lê esse campo.",

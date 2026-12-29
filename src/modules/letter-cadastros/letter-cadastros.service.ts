@@ -50,6 +50,23 @@ export class LetterCadastrosService {
     if (!canWriteBranchResource(scope, branchId)) throw this.notFound(); // segrecorte:n7:global predicate
   }
 
+  private requireLetterArtifactWrite(scope: EffectiveUserAccessScope, branchId: string) {
+    if (!canWriteBranchResource(scope, branchId)) {
+      throw new LetterCadastrosError(403, "LETTER_CADASTROS_FORBIDDEN", "branch_write_forbidden", "Branch write forbidden.");
+    }
+  }
+
+  private async requireReadableLetterArtifact<T extends { readonly branchId: string }>(
+    actor: LetterActor,
+    scope: EffectiveUserAccessScope,
+    record: T | undefined,
+  ): Promise<T> {
+    if (!record || !canReadBranchResource(await this.readable(actor, scope), record.branchId)) {
+      throw this.notFound();
+    }
+    return record;
+  }
+
   private async scopedAuctioneerList(actor: LetterActor) {
     const scope = await this.scope(actor);
     const filter = await this.filter(actor, scope);
@@ -137,23 +154,22 @@ export class LetterCadastrosService {
   }
 
   async getSignatory(actor: LetterActor, id: string) {
-    const reach = await this.readable(actor, await this.scope(actor));
-    const x = await this.repository.findSignatory(actor.tenantId, parseUuid(id, "signatoryId"));
-    if (!x || !canReadBranchResource(reach, x.branchId)) throw this.notFound(); // segrecorte:n7:getSignatory predicate
-    return x;
+    const scope = await this.scope(actor);
+    const record = await this.repository.findSignatory(actor.tenantId, parseUuid(id, "signatoryId"));
+    return this.requireReadableLetterArtifact(actor, scope, record); // segrecorte:n7:getSignatory predicate
   }
 
   async assertSignatoryWritable(actor: LetterActor, id: string) {
     const scope = await this.scope(actor);
-    const current = await this.repository.findSignatory(actor.tenantId, parseUuid(id, "signatoryId"));
-    if (!current) throw this.notFound();
-    this.requireWrite(scope, current.branchId);
+    const record = await this.repository.findSignatory(actor.tenantId, parseUuid(id, "signatoryId"));
+    const current = await this.requireReadableLetterArtifact(actor, scope, record);
+    this.requireLetterArtifactWrite(scope, current.branchId);
   }
 
   async createSignatory(actor: LetterActor, b: Raw) {
     const scope = await this.scope(actor);
     const branchId = parseUuid(b.branch_id ?? b.branchId, "branch_id");
-    this.requireWrite(scope, branchId); // segrecorte:n7:createSignatory predicate
+    this.requireLetterArtifactWrite(scope, branchId); // segrecorte:n7:createSignatory predicate
     if (b.attachment_id !== undefined || b.attachmentId !== undefined) throw new LetterCadastrosError(422, "LETTER_CADASTROS_INVALID", "artifact_link_requires_patch", "Create the record before linking its artifact.");
     const unit = b.authority_unit_id ?? b.authorityUnitId;
     assertCreationRequirements("officialSignatory", { authority_unit_id: unit });
@@ -177,9 +193,9 @@ export class LetterCadastrosService {
   async updateSignatory(actor: LetterActor, idRaw: string, b: Raw) {
     const scope = await this.scope(actor);
     const id = parseUuid(idRaw, "signatoryId");
-    const current = await this.repository.findSignatory(actor.tenantId, id);
-    if (!current) throw this.notFound();
-    this.requireWrite(scope, current.branchId); // segrecorte:n7:updateSignatory predicate
+    const record = await this.repository.findSignatory(actor.tenantId, id);
+    const current = await this.requireReadableLetterArtifact(actor, scope, record);
+    this.requireLetterArtifactWrite(scope, current.branchId); // segrecorte:n7:updateSignatory predicate
     if (b.attachment_id !== undefined || b.attachmentId !== undefined) await this.assertArtifactBelongsToRecord(actor.tenantId, parseUuid(b.attachment_id ?? b.attachmentId, "attachment_id"), OFFICIAL_SIGNATORY_SIGNATURE_ENTITY_TYPE, id);
     const patch: Record<string, unknown> = {};
     if (b.attachment_id !== undefined || b.attachmentId !== undefined) patch.attachmentId = b.attachment_id ?? b.attachmentId;
@@ -192,9 +208,9 @@ export class LetterCadastrosService {
 
   async deleteSignatory(actor: LetterActor, id: string) {
     const scope = await this.scope(actor);
-    const current = await this.repository.findSignatory(actor.tenantId, parseUuid(id, "signatoryId"));
-    if (!current) throw this.notFound();
-    this.requireWrite(scope, current.branchId); // segrecorte:n7:deleteSignatory predicate
+    const record = await this.repository.findSignatory(actor.tenantId, parseUuid(id, "signatoryId"));
+    const current = await this.requireReadableLetterArtifact(actor, scope, record);
+    this.requireLetterArtifactWrite(scope, current.branchId); // segrecorte:n7:deleteSignatory predicate
     const x = await this.repository.deleteSignatory(actor.tenantId, current.id, actor.userId);
     if (!x) throw this.notFound();
     return x;
@@ -208,16 +224,15 @@ export class LetterCadastrosService {
   }
 
   async getSeal(actor: LetterActor, id: string) {
-    const reach = await this.readable(actor, await this.scope(actor));
-    const x = await this.repository.findSeal(actor.tenantId, parseUuid(id, "sealId"));
-    if (!x || !canReadBranchResource(reach, x.branchId)) throw this.notFound();
-    return x;
+    const scope = await this.scope(actor);
+    const record = await this.repository.findSeal(actor.tenantId, parseUuid(id, "sealId"));
+    return this.requireReadableLetterArtifact(actor, scope, record);
   }
   async assertSealWritable(actor: LetterActor, id: string) {
     const scope = await this.scope(actor);
-    const current = await this.repository.findSeal(actor.tenantId, parseUuid(id, "sealId"));
-    if (!current) throw this.notFound();
-    this.requireWrite(scope, current.branchId);
+    const record = await this.repository.findSeal(actor.tenantId, parseUuid(id, "sealId"));
+    const current = await this.requireReadableLetterArtifact(actor, scope, record);
+    this.requireLetterArtifactWrite(scope, current.branchId);
   }
   async createSeal(actor: LetterActor, b: Raw) {
     const scope = await this.scope(actor);
@@ -225,7 +240,7 @@ export class LetterCadastrosService {
     const roleTitle = this.parseSealRole(b.role_title ?? b.roleTitle);
     const branchId = parseUuid(b.branch_id ?? b.branchId, "branch_id");
     const authorityUnitId = parseUuid(b.authority_unit_id ?? b.authorityUnitId, "authority_unit_id");
-    this.requireWrite(scope, branchId);
+    this.requireLetterArtifactWrite(scope, branchId);
     const authorizedFrom = parseDate(b.authorized_from ?? b.authorizedFrom, "authorized_from");
     const rawUntil = b.authorized_until ?? b.authorizedUntil;
     const authorizedUntil = rawUntil === undefined ? null : parseDate(rawUntil, "authorized_until");
@@ -243,9 +258,9 @@ export class LetterCadastrosService {
   async updateSeal(actor: LetterActor, idRaw: string, b: Raw) {
     const scope = await this.scope(actor);
     const id = parseUuid(idRaw, "sealId");
-    const current = await this.repository.findSeal(actor.tenantId, id);
-    if (!current) throw this.notFound();
-    this.requireWrite(scope, current.branchId);
+    const record = await this.repository.findSeal(actor.tenantId, id);
+    const current = await this.requireReadableLetterArtifact(actor, scope, record);
+    this.requireLetterArtifactWrite(scope, current.branchId);
     const roleTitle = this.parseSealRole(b.role_title ?? b.roleTitle ?? current.roleTitle);
     if (b.attachment_id !== undefined || b.attachmentId !== undefined) await this.assertArtifactBelongsToRecord(actor.tenantId, parseUuid(b.attachment_id ?? b.attachmentId,"attachment_id"), OFFICIAL_AUTHORITY_SEAL_ENTITY_TYPE,id);
     const patch: Record<string, unknown> = {roleTitle};
@@ -277,9 +292,9 @@ export class LetterCadastrosService {
   }
   async deleteSeal(actor: LetterActor, id: string) {
     const scope = await this.scope(actor);
-    const current = await this.repository.findSeal(actor.tenantId, parseUuid(id, "sealId"));
-    if (!current) throw this.notFound();
-    this.requireWrite(scope, current.branchId);
+    const record = await this.repository.findSeal(actor.tenantId, parseUuid(id, "sealId"));
+    const current = await this.requireReadableLetterArtifact(actor, scope, record);
+    this.requireLetterArtifactWrite(scope, current.branchId);
     const deleted = await this.repository.deleteSeal(actor.tenantId, current.id, actor.userId);
     if (!deleted) throw this.notFound();
     return deleted;

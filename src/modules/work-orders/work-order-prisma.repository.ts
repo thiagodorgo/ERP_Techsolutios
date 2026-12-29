@@ -1542,6 +1542,7 @@ function buildWhere(input: ListWorkOrdersInput): Prisma.WorkOrderWhereInput {
     ...(input.priority ? { priority: input.priority } : {}),
     ...(input.assignedOperatorId ? { assigned_operator_id: input.assignedOperatorId } : {}),
     ...(input.assignedUserId ? { assigned_user_id: input.assignedUserId } : {}),
+    ...(input.customerId ? { customer_id: input.customerId } : {}),
     ...(input.from || input.to
       ? {
           created_at: {

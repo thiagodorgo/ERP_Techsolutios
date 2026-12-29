@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-cadsem-liberacao-retirador-start-db.test.ts",
+  "destination": "postgres",
+  "reason": "T-71: verifica o retrato do retirador e a liberação persistida no PostgreSQL."
+}

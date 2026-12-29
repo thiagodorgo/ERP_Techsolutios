@@ -223,7 +223,10 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // P-SAN-CORS (Ω-INFRA-3): allowlist por ambiente. Vazio (dev/test) → `origin: true` reflete a
   // origem da requisição; em produção o gate do env.ts garante array não-vazio e sem curinga.
   // Sem `credentials: true` — a autenticação é 100% Bearer, não usa cookie de sessão.
-  app.use(cors({ origin: env.CORS_ORIGINS.length > 0 ? env.CORS_ORIGINS : true }));
+  app.use(cors({
+    origin: env.CORS_ORIGINS.length > 0 ? env.CORS_ORIGINS : true,
+    exposedHeaders: ["Content-Disposition", "Date"],
+  }));
   // B-ASS-08b — webhook de cobrança, em `/api/v1/webhooks/billing/:provider`. Router PRÓPRIO, montado ANTES de
   // `express.json`, do `pinoHttp` e de QUALQUER `attachAuthenticatedActor` (o provedor não tem token nosso). A decisão
   // (canal desligado / provedor desconhecido / `enabled=false` / cofre indisponível) vem ANTES de qualquer parser e, quando

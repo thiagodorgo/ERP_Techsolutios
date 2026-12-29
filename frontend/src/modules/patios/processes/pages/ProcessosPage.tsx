@@ -34,6 +34,8 @@ import type { VehicleTypeItem } from "../../../registry/vehicle-types/vehicle-ty
 import { NovoProcessoModal } from "../components/NovoProcessoModal";
 import { PreEntradaModal } from "../components/PreEntradaModal";
 import { ProcessStatusChip } from "../components/ProcessStatusChip";
+import { ManualNotesDetail, NfseSummaryCards } from "../components/NfseListPanel";
+import { NFSE_FILTER_LABELS, nfseCellText } from "../nfse-list";
 import { IndicatorCard, ProcessosViewA } from "../components/aparencias/ProcessosViewA";
 import type { ListFocus, ProcessosViewProps } from "../components/aparencias/ProcessosViewA";
 import { ProcessosViewB } from "../components/aparencias/ProcessosViewB";
@@ -408,6 +410,11 @@ export function ProcessosPage() {
       key: "fiscal",
       header: "Nota fiscal",
       render: (process) => {
+        // Liberado: o pior estado e as contagens vêm na própria linha. Fora disso, o indicador de nota do processo.
+        if (process.nfse) {
+          const cell = nfseCellText(process.nfse);
+          return <span style={ellipsisStyle} title={cell.title} data-nota-da-linha="">{cell.label}{cell.count ? <span style={mutedStyle}>{cell.count}</span> : null}</span>;
+        }
         const indicator = fiscalIndicatorOf(fiscalSummaries.get(process.id));
         if (indicator === "none") return <span style={mutedStyle}>—</span>;
         return indicator === "available"
@@ -455,6 +462,7 @@ export function ProcessosPage() {
           {extra}
           {/* B-LEG-M07-06 — a coluna "Nota fiscal" abre a nota por aqui: a linha não tem botão. */}
           {fiscalColumnOn && fiscalSummaries.get(process.id)?.hasNfse ? <NfseRowNotes processId={process.id} /> : null}
+          {canReadFiscal ? <ManualNotesDetail context={context} processId={process.id} /> : null}
         </>
       }
     />
@@ -631,7 +639,20 @@ export function ProcessosPage() {
   const viewProps: ProcessosViewProps = {
     headerActions,
     filters: filterRow,
-    notices: <>{notices}<YardTransfersPanel context={context} onChanged={() => void reload()} />{personGapPanel}</>,
+    notices: <>
+      {notices}
+      <YardTransfersPanel context={context} onChanged={() => void reload()} />
+      {personGapPanel}
+      {canReadFiscal && activeContext ? (
+        <NfseSummaryCards
+          context={context}
+          yardId={yardFilter}
+          revision={countsRevision}
+          active={focus?.key.startsWith("nfse:") ? focus.key.slice(5) : null}
+          onToggle={(filter) => onFocus({ key: `nfse:${filter}`, label: NFSE_FILTER_LABELS[filter], filters: { nfseSituation: filter } })}
+        />
+      ) : null}
+    </>,
     extraChips,
     // Trocar para a fila de recebimento não deixa as linhas da consulta anterior sob o filtro novo.
     items: awaitingReceipt && loading ? [] : items,

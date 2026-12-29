@@ -56,8 +56,8 @@ function attachmentArea(
     return [[action, ...(descriptor.additionalWritePermissions ?? [])]];
   });
   return {
-    method: verb, pattern, area: "anexos", class: "ABERTA", owner: "B-SEG-RECORTE-PATIO F11",
-    reach: [...new Set(reachAlternatives.flat())], reachAlternatives, evidence: null,
+    method: verb, pattern, area: "anexos", class: "SEPARA", owner: null,
+    reach: [...new Set(reachAlternatives.flat())], reachAlternatives, evidence: "tests/b-seg-anexo-posse-db.test.ts",
   };
 }
 
@@ -94,7 +94,9 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /payouts/yards/:yardId/rules/history",
   ]),
   // B-LEG-M05-10 (F1): lista, somas e detalhe recortam os pátios da pessoa no banco.
-  ...area({ area: "repasses-da-organizacao", class: "SEPARA", owner: null, reach: ["payouts:read"],
+  ...area({ area: "repasses-da-organizacao", class: "SEPARA", owner: null,
+    reach: ["payouts:read", "screen:finance.payouts"],
+    reachAlternatives: [["payouts:read", "screen:finance.payouts"]],
     evidence: "tests/b-leg-m05-10-payout-ledger-db.test.ts" }, [
     "GET /payouts",
     "GET /payouts/summary",
@@ -440,6 +442,8 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /impound-processes/:processId/yard-transfers/:transferId/receive",
     "POST /impound-processes/:processId/yard-transfers/:transferId/cancel",
   ]),
+  { method: "GET", pattern: "/impound-processes/spot-options", area: "processos", class: "SEPARA",
+    owner: null, reach: ["impound:allocate"], evidence: "tests/b-fecha-recepcao-acesso.test.ts" },
   { method: "GET", pattern: "/impound-processes/:processId/reception-documents", area: "processos", class: "SEPARA",
     owner: null, reach: ["impound:read"], evidence: "tests/b-app-ponta-f6-documentos-recepcao-db.test.ts" },
   { method: "POST", pattern: "/impound-processes/:processId/reception-documents/confirm", area: "processos", class: "SEPARA",
@@ -547,6 +551,12 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /impound-processes/:processId/external-owner-lookup",
     "GET /impound-processes/:processId/external-owner-lookups",
     "POST /impound-processes/:processId/external-vehicle-lookup",
+  ]),
+  ...area({
+    area: "consulta-externa-do-processo", class: "SEPARA", owner: null,
+    reach: ["impound:read"],
+    evidence: "tests/external-vehicle-lookup-db.test.ts",
+  }, [
     "GET /impound-processes/:processId/external-vehicle-lookups",
   ]),
   ...area({
@@ -956,6 +966,21 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
   ...area({
     area: "relatorios-do-patio", class: "SEPARA", owner: null,
+    reach: ["reports:money:read", "reports:read"],
+    evidence: "tests/leg-m13-05-monthly-console-permissions-db.test.ts",
+  }, [
+    "GET /reports/monthly-authority-information",
+  ]),
+  ...area({
+    area: "relatorios-do-patio", class: "SEPARA", owner: null,
+    reach: ["reports:export", "reports:money:read", "reports:read"],
+    evidence: "tests/leg-m13-05-monthly-authority.test.ts",
+  }, [
+    "GET /reports/monthly-authority-information/export",
+    "GET /reports/monthly-authority-information/exports/:exportJobId",
+  ]),
+  ...area({
+    area: "relatorios-do-patio", class: "SEPARA", owner: null,
     reach: ["impound:notice_edict", "reports:export", "reports:read"],
     evidence: "tests/leg-m13-05-edicts-db.test.ts",
   }, [
@@ -1154,6 +1179,27 @@ export const YARD_AREAS: readonly YardArea[] = [
     "DELETE /insurance-policies/:id/payable",
   ]),
   ...area({
+    area: "valores-da-os-e-da-frota", class: "FECHADA", owner: "B-SEG-FINANCEIRO-PATIO",
+    reach: ["financial_titles:create", "fuel_logs:read", "screen:fleet.fuel"], evidence: null,
+  }, [
+    "GET /fuel-logs/payable-review",
+    "POST /fuel-logs/payable-review",
+  ]),
+  ...area({
+    area: "valores-da-os-e-da-frota", class: "FECHADA", owner: "B-SEG-FINANCEIRO-PATIO",
+    reach: ["financial_titles:create", "maintenance_orders:read", "screen:fleet.maintenance"], evidence: null,
+  }, [
+    "GET /maintenance-orders/payable-review",
+    "POST /maintenance-orders/payable-review",
+  ]),
+  ...area({
+    area: "valores-da-os-e-da-frota", class: "FECHADA", owner: "B-SEG-FINANCEIRO-PATIO",
+    reach: ["financial_titles:create", "fines:read", "screen:fleet.fines"], evidence: null,
+  }, [
+    "GET /fines/payable-review",
+    "POST /fines/payable-review",
+  ]),
+  ...area({
     area: "tarifas", class: "SEPARA", owner: null,
     reach: ["screen:billing_catalog", "tariffs:create", "tariffs:read", "tariffs:update"],
     evidence: "tests/b-seg-recorte-f02b-tariffs-db.test.ts",
@@ -1257,6 +1303,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /users/:userId",
     "PATCH /users/:userId",
     "GET /users/:userId/permission-grants",
+    "GET /users/:userId/screen-access",
     "POST /users/:userId/permission-grants",
     "DELETE /users/:userId/permission-grants/:grantId",
   ]),
@@ -1508,6 +1555,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     "PUT /tenant-settings/:key",
     "GET /billing/subscription",
     "GET /billing/subscription/additional-services",
+    "POST /billing/subscription/additional-service-requests",
     "GET /reports/scopes",
     "GET /tenant/checklist-components",
     "GET /tenant/checklists",
@@ -1552,20 +1600,45 @@ export const YARD_AREAS: readonly YardArea[] = [
     "PATCH /letter-cadastros/auctioneers/:id",
     "DELETE /letter-cadastros/auctioneers/:id",
     "PUT /letter-cadastros/auctioneers/assignments/by-edict",
-    "GET /letter-cadastros/authority-seals",
-    "POST /letter-cadastros/authority-seals",
-    "PATCH /letter-cadastros/authority-seals/:id",
-    "DELETE /letter-cadastros/authority-seals/:id",
-    "GET /letter-cadastros/signatories",
-    "POST /letter-cadastros/signatories",
-    "PATCH /letter-cadastros/signatories/:id",
-    "DELETE /letter-cadastros/signatories/:id",
     "GET /vehicle-identities",
     "POST /vehicle-identities",
     "GET /vehicle-identities/:identityId",
     "PATCH /vehicle-identities/:identityId",
     "POST /vehicle-identities/:identityId/unmerge-admin",
     "POST /vehicle-identities/:targetId/merge",
+  ]),
+  ...area({
+    area: "cadastros-do-patio-da-organizacao", class: "DA_ORGANIZACAO", owner: null,
+    reach: ["authority_units:read"], evidence: null,
+  }, [
+    "GET /authority-units/:unitId/yards",
+  ]),
+  ...area({
+    area: "cadastros-do-patio-da-organizacao", class: "DA_ORGANIZACAO", owner: null,
+    reach: ["authority_units:update"], evidence: null,
+  }, [
+    "PUT /authority-units/:unitId/yards",
+  ]),
+  ...area({
+    area: "signatarios-por-filial", class: "SEPARA", owner: null,
+    reach: ["authority_credentials:manage"], evidence: "tests/b-seg-anexo-posse-db.test.ts",
+  }, [
+    "GET /letter-cadastros/signatories",
+    "POST /letter-cadastros/signatories",
+    "PATCH /letter-cadastros/signatories/:id",
+    "DELETE /letter-cadastros/signatories/:id",
+  ]),
+  ...area({
+    area: "selos-da-autoridade-por-filial", class: "SEPARA", owner: null,
+    reach: ["impound:read"], evidence: "tests/b-seg-anexo-posse-db.test.ts",
+  }, ["GET /letter-cadastros/authority-seals"]),
+  ...area({
+    area: "selos-da-autoridade-por-filial", class: "SEPARA", owner: null,
+    reach: ["impound:update"], evidence: "tests/b-seg-anexo-posse-db.test.ts",
+  }, [
+    "POST /letter-cadastros/authority-seals",
+    "PATCH /letter-cadastros/authority-seals/:id",
+    "DELETE /letter-cadastros/authority-seals/:id",
   ]),
   ...area({
     area: "proprios-avisos", class: "DA_ORGANIZACAO", owner: null,
@@ -1853,6 +1926,12 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /expense-reports/:reportId/items/:itemId/receipt/file",
     "POST /expense-reports/:reportId/submit",
     "POST /mobile/sync/expense-actions",
+  ]),
+  ...area({
+    area: "aprovacao-de-despesas", class: "SEPARA", owner: null,
+    reach: ["expense_report:approve_manager", "expense_report:read"], evidence: "tests/b-frota-interligada-f1-db.test.ts",
+  }, [
+    "POST /expense-reports/:reportId/manager-approval",
   ]),
   ...area({
     area: "outras-pessoas", class: "ABERTA", owner: "B-SEG-USUARIO-ALVO (B)",

@@ -1695,7 +1695,7 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     await this.winners.save(undefined, {
       ...input.winner, tenantId: input.tenantId, saleId: sale.id, recordedBy: input.actorId,
     });
-    return { attempt: sale, created: false, status: process.status };
+    return { attempt: sale, created: false, status: process.status, frozenAt: process.frozenAt };
   }
 
   async getSaleCalendar(tenantId: string, processId: string, eventId?: string): Promise<AuctionSaleCalendar> {
@@ -1746,7 +1746,7 @@ export class InMemoryAuctionRepository implements AuctionRepository {
             ...input.winner, tenantId: input.tenantId, saleId: existing.id, recordedBy: input.actorId,
           });
         }
-        return { attempt: existing, created: false, status: process.status };
+        return { attempt: existing, created: false, status: process.status, frozenAt: process.frozenAt };
       }
       throw new AuctionError(409, "AUCTION_CONFLICT", "auction_round_conflict", "This round already has a recorded outcome; the sale cannot overwrite it.");
     }
@@ -1821,7 +1821,7 @@ export class InMemoryAuctionRepository implements AuctionRepository {
       throw error;
     }
     this.attempts.push(attempt);
-    return { attempt, created: true, status: "AUCTIONED" };
+    return { attempt, created: true, status: "AUCTIONED", frozenAt: saleStopAt };
   }
 
   // CONSUMAÇÃO (AUCTIONED→AUCTION_CLOSED): a confirmação de pagamento/nota é validada no serviço (guarda PURA — sem

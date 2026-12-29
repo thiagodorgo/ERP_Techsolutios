@@ -69,6 +69,7 @@ export type FinancialTitlesData = {
 };
 
 export type FinancialTitlesApiContext = {
+  readonly screenPath?: import("../../../services/api/client").FinanceScreenPath;
   readonly token?: string;
   readonly tenantId?: string;
   readonly branchId?: string;
@@ -120,6 +121,37 @@ export type PayFinancialTitlePayload = {
   // B-LEG-M04-07 — abatimento concedido na baixa: os dois juntos, e só quando quitam o título.
   readonly abatement_amount?: number;
   readonly abatement_reason?: string;
+};
+
+// B-LEG-M04-07 (07c) — corpo comum da criação de título (POST /financial-titles, …/installments e a prévia).
+export type CreateTitleBase = {
+  readonly direction: FinancialTitleDirection;
+  readonly party_type: FinancialTitlePartyType;
+  readonly party_id?: string;
+  readonly party_name: string;
+  readonly document?: string;
+  readonly description?: string;
+  readonly issue_date: string;
+  readonly account_id: string;
+  readonly yard_id?: string;
+  readonly cost_center_id?: string;
+  readonly origin_category_id?: string;
+  readonly financial_category_id?: string;
+};
+export type CreateFinancialTitlePayload = CreateTitleBase & { readonly amount: number; readonly due_date: string; readonly client_action_id: string };
+export type PreviewInstallmentsPayload = CreateTitleBase & {
+  readonly total_amount: number;
+  readonly installments: { readonly count: number; readonly first_due_date: string; readonly interval_months: number };
+};
+/** A grade vai como a prévia a mostrou: vencimento e valor de cada parcela, calculados pelo servidor. */
+export type CreateInstallmentsPayload = CreateTitleBase & {
+  readonly total_amount: number;
+  readonly installments: readonly { readonly due_date: string; readonly amount: number }[];
+  readonly client_action_id: string;
+};
+export type InstallmentPreview = {
+  readonly totalAmount: number;
+  readonly installments: readonly { readonly number: number; readonly label: string; readonly dueDate: string; readonly amount: number }[];
 };
 
 // B-J4-FINANCEIRO-DIA — corpo do PATCH /financial-titles/:id (edição de título ABERTO). Só os campos editáveis viajam;

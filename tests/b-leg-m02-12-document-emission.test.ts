@@ -5,6 +5,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 
+import { adaptPresentationsResponse, adaptRepairTerm, termMatches } from "../frontend/src/modules/patios/presentations/presentations.adapter.js";
 import { PERMISSION_CATALOG, ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
 
@@ -197,6 +198,164 @@ test("T-12A-06: reimpressão lê a versão congelada e não deriva do estado viv
   });
 });
 
+test("T-012 servidor: reimprime a versão solicitada depois de uma correção", async () => {
+  await withEmissionApi(async ({ baseUrl, seed, registerProcess, registerRelease, counts, loggedPartyIds }) => {
+    const processId = randomUUID();
+    const headers = authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["release:process"]);
+    const documents = `/api/v1/impound-processes/${processId}/documents`;
+    const post = (path: string, body: Record<string, unknown>) =>
+      requestJson(baseUrl, path, { method: "POST", headers, body });
+    const printPath = `${documents}/RELEASE_RECEIPT/issue-and-print`;
+    registerProcess(seed.tenantA.id, processId);
+    registerRelease(seed.tenantA.id, processId);
+
+    const first = await post(printPath, {});
+    assert.equal(first.status, 201);
+    const original = first.body.data.document;
+    const { documentId } = original;
+    const correctedParty = randomUUID();
+    assert.equal(first.body.data.print.partyId, DEFAULT_PARTY_ID);
+    assert.equal(original.payload.recipientPartyId, undefined);
+    registerRelease(seed.tenantA.id, processId, {
+      recipientName: "DESTINATÁRIO CORRIGIDO",
+      releasedAt: new Date("2026-11-29T10:00:00.000Z"),
+      settledTotal: "120.50",
+      recipientPartyId: correctedParty,
+    });
+    const correction = await post(`${documents}/${documentId}/versions`, { reason: "Correção do destinatário" });
+    assert.equal(correction.status, 201);
+    assert.equal(correction.body.data.version, 2);
+
+    const historical = await post(printPath, { documentId, version: 1 });
+    assert.equal(historical.status, 201);
+    assert.deepEqual(historical.body.data.document, original);
+    assert.equal(historical.body.data.print.partyId, DEFAULT_PARTY_ID);
+    assert.deepEqual(loggedPartyIds(), [DEFAULT_PARTY_ID, DEFAULT_PARTY_ID]);
+
+    const latest = await post(printPath, { documentId });
+    assert.equal(latest.status, 201);
+    assert.equal(latest.body.data.document.version, 2);
+    assert.equal(latest.body.data.print.partyId, correctedParty);
+    assert.deepEqual(loggedPartyIds(), [DEFAULT_PARTY_ID, DEFAULT_PARTY_ID, correctedParty]);
+    assert.equal(latest.body.data.document.payload.recipientName, "DESTINATÁRIO CORRIGIDO");
+
+    const effects = () => [counts.versions(), counts.prints(), counts.logs()];
+    assert.deepEqual(effects(), [2, 3, 3]);
+    for (const body of [{ version: 1 }, { documentId, version: 0 }, { documentId, version: "1" }, { documentId, version: null }]) {
+      assert.equal((await post(printPath, body)).status, 400);
+      assert.deepEqual(effects(), [2, 3, 3]);
+    }
+    const missing = await post(printPath, { documentId, version: 3 });
+    assert.equal(missing.status, 404);
+    assert.equal(missing.body.error.reason, "document_not_found");
+    assert.deepEqual(effects(), [2, 3, 3]);
+  });
+});
+
+test("G1 vínculo histórico: reimprime recibo antigo com a pessoa da liberação concluída original", async () => {
+  await withEmissionApi(async ({ baseUrl, seed, registerProcess, registerRelease, storeLegacyReceipt, loggedPartyIds }) => {
+    const processId = randomUUID();
+    const oldPartyId = randomUUID();
+    const headers = authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["release:process"]);
+    registerProcess(seed.tenantA.id, processId);
+    registerRelease(seed.tenantA.id, processId, {
+      recipientName: "DESTINATÁRIO ANTIGO",
+      releasedAt: new Date("2026-11-28T10:00:00.000Z"),
+      settledTotal: "120.50",
+      recipientPartyId: oldPartyId,
+    });
+    const legacy = await storeLegacyReceipt(processId);
+    registerRelease(seed.tenantA.id, processId);
+    const response = await requestJson(baseUrl, `/api/v1/impound-processes/${processId}/documents/RELEASE_RECEIPT/issue-and-print`, {
+      method: "POST", headers, body: { documentId: legacy.documentId, version: 1 },
+    });
+    assert.equal(response.status, 201);
+    assert.equal(response.body.data.document.payload.recipientName, "DESTINATÁRIO ANTIGO");
+    assert.equal(response.body.data.print.partyId, oldPartyId);
+    assert.deepEqual(loggedPartyIds(), [oldPartyId]);
+  });
+});
+
+test("G1 legado: recibo sem vínculo congelado não atribui a impressão ao destinatário atual", async () => {
+  await withEmissionApi(async ({ baseUrl, seed, registerProcess, registerRelease, storeLegacyReceipt, counts }) => {
+    const processId = randomUUID();
+    const headers = authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["release:process", "impound:read"]);
+    const path = `/api/v1/impound-processes/${processId}/documents`;
+    registerProcess(seed.tenantA.id, processId);
+    registerRelease(seed.tenantA.id, processId);
+    const legacy = await storeLegacyReceipt(processId);
+    const assertReprintRejected = async () => {
+      const response = await requestJson(baseUrl, `${path}/RELEASE_RECEIPT/issue-and-print`, {
+        method: "POST", headers, body: { documentId: legacy.documentId, version: 1 },
+      });
+      assert.equal(response.status, 409);
+      assert.equal(response.body.error.reason, "receipt_recipient_snapshot_unavailable");
+      assert.deepEqual([counts.versions(), counts.prints(), counts.logs()], [1, 0, 0]);
+    };
+    await assertReprintRejected();
+    const historicalRelease = {
+      recipientName: "DESTINATÁRIO ANTIGO",
+      releasedAt: new Date("2026-11-28T10:00:00.000Z"),
+      settledTotal: "120.50",
+    };
+    registerRelease(seed.tenantA.id, processId, { ...historicalRelease, settledTotal: "999.99", recipientPartyId: randomUUID() });
+    await assertReprintRejected();
+    registerRelease(seed.tenantA.id, processId, { ...historicalRelease, recipientPartyId: randomUUID() });
+    await assertReprintRejected();
+
+    const detail = await requestJson(baseUrl, `${path}/${legacy.documentId}/versions/1`, { headers });
+    assert.equal(detail.status, 200);
+    assert.equal(detail.body.data.payload.recipientName, "DESTINATÁRIO ANTIGO");
+  });
+});
+
+test("TV-012: histórico pagina versões sem entregar o conteúdo do termo", async () => {
+  await withEmissionApi(async ({ baseUrl, seed, registerProcess, registerRelease, counts }) => {
+    const processId = randomUUID();
+    const headers = authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["release:process", "impound:read"]);
+    const path = `/api/v1/impound-processes/${processId}/documents`;
+    const post = (url: string, body: Record<string, unknown>) =>
+      requestJson(baseUrl, url, { method: "POST", headers, body });
+    registerProcess(seed.tenantA.id, processId);
+    registerRelease(seed.tenantA.id, processId);
+
+    const issued = await post(`${path}/RELEASE_RECEIPT/issue-and-print`, {});
+    assert.equal(issued.status, 201);
+    const history = `${path}/${issued.body.data.document.documentId}/versions`;
+    const correct = async () => assert.equal((await post(history, { reason: "Correção para MARIA SOUZA" })).status, 201);
+    await correct();
+    await correct();
+
+    const readPage = async (query: string, version: number, nextBeforeVersion: number | null) => {
+      const result = await requestJson(baseUrl, `${history}?${query}`, { headers });
+      assert.equal(result.status, 200);
+      assert.deepEqual(result.body.versions.map((item: { version: number }) => item.version), [version]);
+      assert.equal(result.body.nextBeforeVersion, nextBeforeVersion);
+      assert.deepEqual(Object.keys(result.body.versions[0]).sort(), ["documentId", "documentType", "documentTypeLabel", "issuedAt", "title", "version"]);
+    };
+    await readPage("limit=1", 3, 3);
+    await correct();
+    await readPage("limit=1&before_version=3", 2, 2);
+    await readPage("limit=1&before_version=2", 1, null);
+    assert.equal((await requestJson(baseUrl, `${history}?limit=0`, { headers })).status, 400);
+    assert.equal((await requestJson(baseUrl, `${history}?before_version=1.5`, { headers })).status, 400);
+
+    const unpaged = await requestJson(baseUrl, history, { headers });
+    assert.equal(unpaged.status, 200);
+    assert.deepEqual(unpaged.body.versions.map((item: { version: number }) => item.version), [4, 3, 2, 1]);
+    assert.equal(unpaged.body.nextBeforeVersion, undefined);
+    assert.ok(!JSON.stringify(unpaged.body).includes("MARIA SOUZA"));
+    assert.ok(!JSON.stringify(unpaged.body).includes(DEFAULT_PARTY_ID));
+    const collection = await requestJson(baseUrl, path, { headers });
+    assert.equal(collection.status, 200);
+    assert.ok(!JSON.stringify(collection.body).includes("MARIA SOUZA"));
+    const original = await requestJson(baseUrl, history + "/1", { headers });
+    assert.equal(original.status, 200);
+    assert.equal(original.body.data.payload.recipientName, "MARIA SOUZA");
+    assert.equal(counts.prints(), 1);
+  });
+});
+
 test("B-LEG-M02-11: termo de reapresentação com presentation_id só emite para a reapresentação escolhida pelo servidor", async () => {
   await withEmissionApi(async ({ baseUrl, seed, registerProcess, registerPresentation, counts }) => {
     const processId = randomUUID();
@@ -241,6 +400,43 @@ test("B-LEG-M02-11: termo de reapresentação com presentation_id só emite para
     const reimpresso = await emitir({ presentation_id: atual, documentId });
     assert.equal(reimpresso.status, 201, JSON.stringify(reimpresso.body));
     assert.deepEqual([counts.versions(), counts.prints()], [1, 2]);
+  });
+});
+
+test("G3: reabrir e imprimir o termo de reapresentação reutiliza o documento da coleção", async () => {
+  await withEmissionApi(async ({ baseUrl, seed, registerProcess, registerPresentation, counts }) => {
+    const processId = randomUUID();
+    const presentation = { id: randomUUID(), version: 3, presentedAt: null };
+    const dueAt = new Date("2026-12-10T10:00:00.000Z");
+    const headers = authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["release:process", "impound:read"]);
+    const path = `/api/v1/impound-processes/${processId}/documents`;
+    const emit = (documentId?: string) => requestJson(baseUrl, `${path}/REPAIR_PRESENTATION_TERM/issue-and-print`, {
+      method: "POST",
+      headers,
+      body: { presentation_id: presentation.id, ...(documentId ? { documentId } : {}) },
+    });
+    registerProcess(seed.tenantA.id, processId);
+    registerPresentation(seed.tenantA.id, processId, { id: presentation.id, version: presentation.version, dueAt });
+
+    const first = await emit();
+    assert.equal(first.status, 201);
+    const collection = await requestJson(baseUrl, path, { headers });
+    assert.equal(collection.status, 200);
+    const [item] = adaptPresentationsResponse({
+      total: 1,
+      items: [{ ...presentation, processId, dueAt: dueAt.toISOString(), state: "OPEN" }],
+    }).items;
+    assert.ok(item);
+    const selected = (collection.body.items as unknown[]).map(adaptRepairTerm)
+      .find((term) => term !== null && termMatches(term, item));
+
+    const reprint = await emit(selected?.documentId);
+    assert.equal(reprint.status, 201);
+    assert.deepEqual([counts.versions(), counts.prints()], [1, 2]);
+    assert.equal(reprint.body.data.document.documentId, first.body.data.document.documentId);
+    assert.deepEqual(collection.body.items[0].payload, {
+      dueAt: dueAt.toISOString(), sourceAct: { kind: "REPAIR_PRESENTATION", id: presentation.id, version: presentation.version },
+    });
   });
 });
 
@@ -300,6 +496,8 @@ type SeedData = {
 
 type EmissionApiContext = {
   readonly baseUrl: string;
+  readonly loggedPartyIds: () => string[];
+  readonly storeLegacyReceipt: (processId: string) => Promise<{ documentId: string }>;
   readonly seed: SeedData;
   readonly registerProcess: (tenantId: string, processId: string) => void;
   readonly registerRelease: (tenantId: string, processId: string, subject?: ReleaseSubject) => void;
@@ -362,6 +560,15 @@ async function withEmissionApi(callback: (context: EmissionApiContext) => Promis
   try {
     await callback({
       baseUrl,
+      loggedPartyIds: () => repository.dataAccessLogEntriesForTests().map((entry) => entry.partyId),
+      storeLegacyReceipt: (processId) => repository.createDocument({
+        tenantId: seed.tenantA.id,
+        processId,
+        documentType: "RELEASE_RECEIPT",
+        title: "Termo de liberação",
+        payload: { recipientName: "DESTINATÁRIO ANTIGO", releasedAt: "2026-11-28T10:00:00.000Z", settledTotal: "120.50" },
+        issuedBy: seed.adminA.id,
+      }),
       seed,
       registerProcess: (tenantId, processId) => repository.registerProcessForTests(tenantId, processId, { yardId }),
       registerRelease: (tenantId, processId, subject) =>

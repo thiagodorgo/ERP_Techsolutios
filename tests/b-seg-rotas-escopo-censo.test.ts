@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test, { after, before } from "node:test";
 
-const TETO_LEGADO = 589;
+const TETO_LEGADO = 577;
 
 // Medidas sem ator em 19/12 (bate de scripts/plat-perm-censo.mjs, app em memória). Portão herdado da entidade no serviço
 // (comentário de src/modules/attachments/attachment.routes.ts); revisão na pendência P-SEG-ROTAS-ANEXOS-SEM-ATOR.
@@ -198,6 +198,9 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     "POST /api/v1/maintenance-orders/:maintenanceOrderId/workshop",
     "POST /api/v1/impound-processes/:processId/documents/:documentType/issue-and-print", // TS-1, F06
     "GET /api/v1/impound-processes/:processId/charges/:chargeId/nfse/eligibility", // FISCUNIAO
+    "GET /api/v1/auction-pickups/export", // B-LEG-M06-06: geração pelo alcance do solicitante
+    "GET /api/v1/auction-pickups/exports/:exportJobId", // B-LEG-M06-06: download pelo mesmo alcance
+    "GET /api/v1/fiscal/documents/daily-summary", // B-LEG-M07-07: resumo fiscal por pátio
     "GET /api/v1/fiscal/documents/:id/print",
     "GET /api/v1/fiscal/documents/report",
     "POST /api/v1/auction-events/:eventId/lots/preview", // prévia do saldo dos aptos, só leitura
@@ -206,6 +209,11 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     "GET /api/v1/payouts/:payoutId", // B-LEG-M05-10
     "GET /api/v1/payouts/summary", // B-LEG-M05-10
     "GET /api/v1/payouts/yards/:yardId/rules/history", // B-LEG-M05-10
+    "GET /api/v1/reports/monthly-authority-information", // B-LEG-M13-05: prestação mensal
+    "GET /api/v1/reports/monthly-authority-information/export",
+    "GET /api/v1/reports/monthly-authority-information/exports/:exportJobId",
+    "GET /api/v1/impound-processes/spot-options", // B-FECHA-RECEPCAO: alcance do pátio para alocação
+    "POST /api/v1/expense-reports/:reportId/manager-approval", // alcance do gestor sobre o solicitante
   ];
   for (const rota of rotasPatioDosTrens) assert.equal(instantaneo[rota]?.escopo, "PATIO", `${rota}: escopo de pátio`);
   const patio = Object.values(instantaneo).filter((valor) => valor.escopo === "PATIO");
@@ -221,7 +229,7 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
   // gestor de um só pátio usa dentro do alcance (404 fora dele); provadas em tests/b-usuarios-por-patio-db.test.ts.
   // + 1 das opções do vínculo da OS (B-LEG-M10-03 03a-B): GET /impound-processes/:processId/service-order-link/options
   // — o mesmo recorte de pátio do PUT (canAccessRequiredYard), provado em tests/b-leg-m10-03-service-order-link-db.test.ts.
-  assert.equal(patioAnterior.length, 108, "108 rotas PATIO (1 do resumo de notas do pátio, B-LEG-M07-02 02c + 1 das opções do vínculo da OS, B-LEG-M10-03 + 4 do detalhe, histórico, correção e notificação da apresentação, B-LEG-M05-08d + 1 da criação de política de comissão, F18 + 6 do repasse do pátio, B-LEG-M05-01 + 5 das saídas do caixa, B-CAIXA-SAIDAS + 1 do vínculo da OS com o processo, B-LEG-M10-03 + 2 da projeção de caixa e do detalhe, B-LEG-M04-06 + 3 da troca de pátio, B-SAIDA-SEM-AUTORIZACAO + 2 do movimento e do histórico do caixa, B-PAGINA-DO-CAIXA F1 + 1 do completar e trocar o pátio da OS, demanda 26 F3 + 6 da triagem de pedidos da autoridade + 12 + 2 do transporte da liberação, B-LEG-M01-06a + 3 da retirada do arrematante, B-LEG-M06-05a + 1 da lista de recibos, B-LEG-M03-04 04d + 3 da conferência do sistema antigo, B-LEG-M03-CONFERENCIA-PERIODO F2 + 2 da abertura do processo, B-FECHA-RECEPCAO-TELA F0 + 1 do estorno da quitação, B-LEG-M03-08a + 2 das fotos do sistema antigo, B-LEILAO-ENVIO-E-RETORNO FA1 + 1 da prévia da quitação, B-FECHA-BALCAO-QUITACAO-TELA A + 4 da escrita da filial, B-SEG-FILIAL-ESCRITA + 2 da Visão da organização, B-USERS-CONCESSAO-PAINEL + 4 do lote e do caixa, B-J4 + 4 do caixa do balcão, B-FECHA-BALCAO-CAIXA C1a + 1 de desfazer a autorização da saída, B-AUTORIZACAO-INTERNA-DESFAZER + 1 dos pátios da nova OS, B-REQUISITOS-OS-PATIO + 20 de títulos e cheques, B-SEG-FINANCEIRO-PATIO + 3 das regras de vistoria por pátio, F21 + 1 dos contadores de mídia do sistema antigo, B-LEG-M02-15b + 3 do relatório de faturamento, B-LEG-M13-04 + 1 da entrega da remoção, B-LEG-M09-04 + 1 do edital mensal, B-LEG-M05-07 + 2 da troca administrada de e-mail, B-USUARIO-TROCA-EMAIL)");
+  assert.equal(patioAnterior.length, 121, "121 rotas PATIO (1 do diagnóstico de acesso por tela + 12 de anexos, selos e signatários, B-SEG-ANEXO-GENERICO + 1 do resumo de notas do pátio, B-LEG-M07-02 02c + 1 das opções do vínculo da OS, B-LEG-M10-03 + 4 do detalhe, histórico, correção e notificação da apresentação, B-LEG-M05-08d + 1 da criação de política de comissão, F18 + 6 do repasse do pátio, B-LEG-M05-01 + 5 das saídas do caixa, B-CAIXA-SAIDAS + 1 do vínculo da OS com o processo, B-LEG-M10-03 + 2 da projeção de caixa e do detalhe, B-LEG-M04-06 + 3 da troca de pátio, B-SAIDA-SEM-AUTORIZACAO + 2 do movimento e do histórico do caixa, B-PAGINA-DO-CAIXA F1 + 1 do completar e trocar o pátio da OS, demanda 26 F3 + 6 da triagem de pedidos da autoridade + 12 + 2 do transporte da liberação, B-LEG-M01-06a + 3 da retirada do arrematante, B-LEG-M06-05a + 1 da lista de recibos, B-LEG-M03-04 04d + 3 da conferência do sistema antigo, B-LEG-M03-CONFERENCIA-PERIODO F2 + 2 da abertura do processo, B-FECHA-RECEPCAO-TELA F0 + 1 do estorno da quitação, B-LEG-M03-08a + 2 das fotos do sistema antigo, B-LEILAO-ENVIO-E-RETORNO FA1 + 1 da prévia da quitação, B-FECHA-BALCAO-QUITACAO-TELA A + 4 da escrita da filial, B-SEG-FILIAL-ESCRITA + 2 da Visão da organização, B-USERS-CONCESSAO-PAINEL + 4 do lote e do caixa, B-J4 + 4 do caixa do balcão, B-FECHA-BALCAO-CAIXA C1a + 1 de desfazer a autorização da saída, B-AUTORIZACAO-INTERNA-DESFAZER + 1 dos pátios da nova OS, B-REQUISITOS-OS-PATIO + 20 de títulos e cheques, B-SEG-FINANCEIRO-PATIO + 3 das regras de vistoria por pátio, F21 + 1 dos contadores de mídia do sistema antigo, B-LEG-M02-15b + 3 do relatório de faturamento, B-LEG-M13-04 + 1 da entrega da remoção, B-LEG-M09-04 + 1 do edital mensal, B-LEG-M05-07 + 2 da troca administrada de e-mail, B-USUARIO-TROCA-EMAIL)");
   for (const rota of [
     "GET /api/v1/authority-removals",
     "GET /api/v1/authority-removals/:callId",

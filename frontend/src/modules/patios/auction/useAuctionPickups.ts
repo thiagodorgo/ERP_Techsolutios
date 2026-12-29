@@ -112,9 +112,9 @@ export function useAuctionPickups(enabled: boolean, query: AuctionPickupQuery, t
 
   const loadCounts = useCallback(async () => {
     const mine = ++latestCounts.current;
-    const next = active ? await countAuctionPickups(context, today) : NO_COUNTS;
+    const next = active ? await countAuctionPickups(context, today, query.source) : NO_COUNTS;
     if (mine === latestCounts.current) setCounts(next);
-  }, [active, context, today]);
+  }, [active, context, today, query.source]);
 
   useEffect(() => {
     void loadList(false);

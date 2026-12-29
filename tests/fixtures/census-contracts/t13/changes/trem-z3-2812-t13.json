@@ -273,6 +273,41 @@
       "kind": "add",
       "key": "L1\tsrc/modules/reports/monthly-authority.money.ts\t-.readMonthlyAuthorityMoney\ttx.impoundPaymentReceipt\timpoundPaymentReceipt.findMany.where.intent.is.process\timpound_processes\tPARAMETRO(tx)\t×1",
       "reason": "Autorização de 29/12 01:26 para readMonthlyAuthorityMoney em dbd1ae74d: filtro de recibos com organização explícita no recibo, na intenção e no processo e recortes de unidade e pátio preservados em a7b5a0949."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-unit.repository.ts\t-.ensureDefaultYardLink\ttx.authorityUnitYard\tauthorityUnitYard.upsert\tauthority_unit_yards\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização expressa de 29/12 04:42 para fd185f09d: upsert do vínculo por organização, unidade e pátio, na transação da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-unit.repository.ts\t-.readUnitYards\ttx\tRAW-SQL($queryRaw)\tauthority_unit_yards\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização expressa de 29/12 04:42 para fd185f09d: leitura dos vínculos por organização e unidade, na transação da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-unit.repository.ts\t-.readUnitYards\ttx\tRAW-SQL($queryRaw)\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização expressa de 29/12 04:42 para fd185f09d: leitura de pátios na mesma organização do vínculo, na transação da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-unit.repository.ts\tPrismaAuthorityUnitRepository.updateInTx\ttx\tRAW-SQL($queryRaw)\tauthority_units\tPARAMETRO(tx)\t×2",
+      "reason": "Autorização expressa de 29/12 04:42 para fd185f09d: leitura e gravação da unidade por organização e id, na transação da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-unit.repository.ts\tPrismaAuthorityUnitRepository.updateInTx\ttx\tRAW-SQL($queryRaw)\twork_orders\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização expressa de 29/12 04:42 para fd185f09d: atualização de OS da unidade na mesma organização com pátio nulo, na transação da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-unit.repository.ts\tPrismaAuthorityUnitRepository.updateInTx\ttx\tRAW-SQL($queryRaw)\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização expressa de 29/12 04:42 para fd185f09d: leitura do pátio ativo por organização e id, na transação da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-unit.repository.ts\tPrismaAuthorityUnitRepository.updateInTx\ttx.workOrderEvent\tworkOrderEvent.createMany\twork_order_events\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização expressa de 29/12 04:42 para fd185f09d: gravação dos eventos da organização para as OS afetadas, na transação da organização."
     }
   ]
 }

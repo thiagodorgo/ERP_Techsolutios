@@ -4,7 +4,7 @@ import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-c
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { canReadNonDebtMoney } from "../core-saas/permissions/money-visibility.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
-import { toImpoundDocumentDto, toImpoundDocumentListDto, toImpoundDocumentVersionsDto, toIssuedDocumentPrintDto } from "./impound.document.dto.js";
+import { toImpoundDocumentDto, toImpoundDocumentListDto, toImpoundDocumentVersionHistoryDto, toImpoundDocumentVersionsDto, toIssuedDocumentPrintDto } from "./impound.document.dto.js";
 import type { DocumentMoneyVisibility } from "./impound.document.dto.js";
 import { canReadAuctionCommitmentTerm } from "./impound.document.service.js";
 import type { ImpoundDocumentService } from "./impound.document.service.js";
@@ -41,7 +41,14 @@ export class ImpoundDocumentController {
 
   async listDocumentVersions(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const versions = await service.listDocumentVersions(actor, readRouteParam(request.params.processId), readRouteParam(request.params.documentId));
+    const processId = readRouteParam(request.params.processId);
+    const documentId = readRouteParam(request.params.documentId);
+    const { limit, before_version: beforeVersion } = request.query;
+    if (limit !== undefined || beforeVersion !== undefined) {
+      const page = await service.listDocumentVersionHistory(actor, processId, documentId, { limit, beforeVersion });
+      return { body: toImpoundDocumentVersionHistoryDto(page.latest, page.versions, page.nextBeforeVersion) };
+    }
+    const versions = await service.listDocumentVersions(actor, processId, documentId);
     return { body: toImpoundDocumentVersionsDto(versions[0] ?? null, versions, this.moneyVisibility(actor)) };
   }
 
@@ -86,6 +93,7 @@ export class ImpoundDocumentController {
     const body = (request.body ?? {}) as Record<string, unknown>;
     const selectors: DocumentSourceSelectors = {
       ...(typeof body.documentId === "string" && body.documentId.length > 0 ? { documentId: body.documentId } : {}),
+      ...(body.version !== undefined ? { version: body.version } : {}),
       // A forma do valor é conferida no serviço (400); para os outros tipos o campo é ignorado.
       ...(documentType === "REPAIR_PRESENTATION_TERM" && body.presentation_id !== undefined
         ? { presentationId: body.presentation_id as string }

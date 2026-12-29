@@ -17,6 +17,7 @@ import { openPrismaKit } from "./helpers/ass-08c3-prisma-kit.js";
 import { closeServer, getBaseUrl } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
 import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 const issuerDocument = "00000000000000";
 const environment = "HOMOLOGATION";
@@ -27,7 +28,8 @@ async function seedFixture(db: PrismaClient, tenantId?: string) {
   })).id;
   const series = tenantId ? "008" : "007";
   const user = await db.user.create({ data: { tenant_id, name: "Operador", email: `${tag}@test.invalid`, status: "active" } });
-  const yard = await db.yard.create({ data: { tenant_id, name: `Pátio ${series}`, address: "Rua X, 1", city_ibge_code: "3550308" } });
+  const branch_id = await insertFilialSql(db, tenant_id);
+  const yard = await db.yard.create({ data: { tenant_id, branch_id, name: `Pátio ${series}`, address: "Rua X, 1", city_ibge_code: "3550308" } });
   const p = await db.jurisdictionProfile.create({
     data: { tenant_id, name: `Perfil ${series}`, scope: "PUBLIC_AGREEMENT", daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS" },
   });
@@ -141,7 +143,7 @@ test("04b PostgreSQL: intenção durável, ocupação, D7 e sequência na mesma 
       assert.equal((await repo.findById(tenant_id, action.document_id))?.id, action.document_id);
     });
 
-    await t.test("T04B-06 replay, conflito de chave e intenção aberta", async () => {
+    await t.test("T04B-06 replay, conflito de chave e intenção aberta", async (t) => {
       let calls = 0;
       let lookupCalls = 0;
       const requests = [action, action].map((intent) => ({ ...intent, client_action_id: randomUUID() }));
@@ -207,7 +209,7 @@ test("04b PostgreSQL: intenção durável, ocupação, D7 e sequência na mesma 
         const steps = (chargeId: string, confirmationVersion = 1, stateRegistration: string | null = "123456789") => ({
           authorize: async (_tx: Prisma.TransactionClient, yardId: string | null) => assert.equal(yardId, fixture.document.yard_id),
           prepare: async () => ({
-            sequence: { issuerDocument, series, environment }, yardId: fixture.document.yard_id,
+            sequence: { issuerDocument, series: fixture.document.series, environment }, yardId: fixture.document.yard_id,
             profileVersion: 1, confirmationVersion, recipient,
             stateRegistration: stateRegistration ?? undefined, serviceSnapshot: {},
             items: [{ chargeId, classificationId: fixture.classification.id }],

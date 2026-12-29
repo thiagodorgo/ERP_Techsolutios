@@ -28,9 +28,15 @@ test("censo RBAC M01-05a registra hold e revoga void revert dos tres admins", ()
       assert.equal(RBAC_APROVADO.ROLE_PERMISSIONS[role].includes(key), false, `censo ${role} conserva ${key}`);
     }
   }
-  for (const role of ["manager", "legacy_yard_supervisor", "legacy_unit_manager", "legacy_unit_authority_manager"]) {
-    assert.equal(ROLE_PERMISSIONS[role].at(-1), "impound:hold", `${role} deve terminar com hold`);
-    assert.equal(RBAC_APROVADO.ROLE_PERMISSIONS[role].at(-1), "impound:hold", `censo ${role} deve terminar com hold`);
+  const suffixes = {
+    manager: ["impound:hold", "screen:finance.accounts", "screen:finance.statement", "screen:finance.reconciliation", "screen:finance.archive"],
+    legacy_yard_supervisor: ["impound:hold"],
+    legacy_unit_manager: ["impound:hold", "screen:finance.accounts"],
+    legacy_unit_authority_manager: ["impound:hold", "screen:finance.accounts"],
+  };
+  for (const [role, suffix] of Object.entries(suffixes)) {
+    assert.deepEqual(ROLE_PERMISSIONS[role].slice(-suffix.length), suffix, `${role} deve preservar hold e a sequência M04-07`);
+    assert.deepEqual(RBAC_APROVADO.ROLE_PERMISSIONS[role].slice(-suffix.length), suffix, `censo ${role} deve preservar hold e a sequência M04-07`);
   }
 });
 

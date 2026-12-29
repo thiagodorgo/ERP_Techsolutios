@@ -87,6 +87,15 @@ export type ExpenseReport = {
   readonly items: readonly ExpenseItem[];
 };
 
+export function expenseReportBalance(totalAmount: number, advanceAmount: number) {
+  // Os valores do RDV têm a escala NUMERIC(20, 6) no banco.
+  const balance = Number((totalAmount - advanceAmount).toFixed(6));
+  return {
+    reimbursementAmount: Math.max(0, balance),
+    advanceReturnAmount: Math.max(0, -balance),
+  };
+}
+
 export type ExpenseItem = {
   readonly id: string;
   readonly tenantId: string;

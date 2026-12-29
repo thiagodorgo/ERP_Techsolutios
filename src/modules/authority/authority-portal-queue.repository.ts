@@ -139,7 +139,7 @@ export interface AuthorityPortalQueueCredentialReader {
   findById(
     tenantId: string,
     id: string,
-  ): Promise<{ readonly status: string; readonly authorityUnitId: string | null } | undefined>;
+  ): Promise<{ readonly status: string; readonly authorityUnitId: string | null; readonly canUploadPhotos?: boolean } | undefined>;
 }
 
 // ── InMemory (dev/test) ────────────────────────────────────────────────────────────────────────────────────────

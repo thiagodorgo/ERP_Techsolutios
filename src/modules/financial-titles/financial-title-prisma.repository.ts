@@ -541,6 +541,7 @@ function buildViewFilters(input: ListFinancialTitleInput): Prisma.Sql[] {
   // B-LEG-M04-02a (§3.1) — o recorte de lados permitidos vale nas linhas E no total (M9).
   if (input.directions !== undefined) filters.push(Prisma.sql`direction = ANY(${[...input.directions]}::text[])`);
   if (input.sourceTypes !== undefined) filters.push(Prisma.sql`source_type = ANY(${[...input.sourceTypes]}::text[])`);
+  if (input.sourceId !== undefined) filters.push(Prisma.sql`source_id = ${input.sourceId}::uuid`);
   if (input.status !== undefined) filters.push(Prisma.sql`status = ${input.status}`);
   if (input.partyType !== undefined) filters.push(Prisma.sql`party_type = ${input.partyType}`);
   if (input.partyId !== undefined) filters.push(Prisma.sql`party_id = ${input.partyId}::uuid`);
@@ -585,8 +586,10 @@ function buildWhere(input: ListFinancialTitleInput): Prisma.FinancialTitleWhereI
   // B-LEG-M04-02a (§3.1) — recorte por lados permitidos, aplicado no WHERE (itens E total).
   if (input.directions !== undefined) and.push({ direction: { in: [...input.directions] } });
   if (input.sourceTypes !== undefined) and.push({ source_type: { in: [...input.sourceTypes] } });
+  if (input.sourceId !== undefined) and.push({ source_id: input.sourceId });
   if (input.status !== undefined) and.push({ status: input.status });
   if (input.partyType !== undefined) and.push({ party_type: input.partyType });
+  if (input.partyId !== undefined) and.push({ party_id: input.partyId });
   if (input.costCenterId !== undefined) and.push({ cost_center_id: input.costCenterId });
   if (input.withoutCostCenter === true) and.push({ cost_center_id: null });
   if (input.financialCategoryId !== undefined) and.push({ financial_category_id: input.financialCategoryId });

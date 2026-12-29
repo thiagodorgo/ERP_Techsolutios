@@ -863,4 +863,66 @@ body {
 
 .dash-card-static {
   cursor: default;
+
+/* B-LEG-M09-04b (3B) e fotos do reparo. */
+.yard-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.field-static {
+  margin: 0;
+  min-height: 24px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.yard-retry,
+.back-button {
+  min-height: 44px;
+  margin-top: 0;
+}
+
+.dash-card-active {
+  border-color: var(--brand);
+  border-width: 2px;
+}
+
+.row-extra {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.row-extra .btn-primary {
+  margin-top: 0;
+}
+
+.photo-thumb {
+  margin: 0;
+}
+
+.photo-thumb img {
+  display: block;
+  width: 100%;
+  max-height: 240px;
+  object-fit: contain;
+  border: var(--borda-width) solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+}
+
+/* T-51 — no celular o formulário é maior que a tela: a ação principal acompanha o pé do quadro. */
+@media (max-width: 600px) {
+  .form-primary {
+    position: sticky;
+    bottom: 12px;
+    z-index: 1;
+    box-shadow: 0 0 0 4px var(--card);
+  }
+/* B-J5 F3 — acompanhar o guincho dentro do detalhe do chamado. */
+.call-tracking {
+  margin: 0 0 8px;
 }

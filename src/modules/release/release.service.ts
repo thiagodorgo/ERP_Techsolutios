@@ -38,7 +38,8 @@ import { createSamePersonNotice, createUndoNotice, readSamePersonAudience, type 
 import { renajudActiveError } from "./release-renajud-guard.js";
 import { InMemoryReleaseRepository, type ReleaseRepository } from "./release.repository.js";
 import { RELEASE_PERMISSIONS } from "./release.routes.js";
-import { isAutomaticallyManagedReleaseRequirement, YARD_EXIT_INSPECTION_REQUIREMENT, yardExitReleaseError } from "./release-document-requirements.js";
+import { isAutomaticallyManagedReleaseRequirement, YARD_EXIT_INSPECTION_REQUIREMENT } from "./release-document-requirements.js";
+import { yardExitReleaseError } from "./yard-exit-release-error.js";
 import {
   createPrismaLegacyBilledPeriodReader,
   type LegacyBilledPeriodResult,

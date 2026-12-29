@@ -51,6 +51,15 @@ test("[snapshot] customer_id congela nome/documento/telefone no momento da criac
       headers: authHeaders(seed.tenantA, seed.managerA),
     });
 
+    // B-LEG-M04-07 (07e) — a lista por cliente vai pelo cadastro: acha a OS mesmo com o nome trocado, e só as dele.
+    const other = await requestJson(baseUrl, "/api/v1/work-orders", { method: "POST", headers: authHeaders(seed.tenantA, seed.managerA), body: { title: "OS sem cliente do cadastro" } });
+    assert.equal(other.status, 201);
+    const byCustomer = (value: string, tenant = seed.tenantA, user = seed.managerA) => requestJson(baseUrl, `/api/v1/work-orders?customer_id=${value}`, { headers: authHeaders(tenant, user) });
+    const mine = await byCustomer(customerId);
+    assert.deepEqual([mine.status, mine.body.items.map((item: { id: string }) => item.id), mine.body.pagination.total], [200, [firstOsId], 1]);
+    assert.equal((await byCustomer("x")).status, 400, "malformado nunca vira a lista inteira");
+    assert.deepEqual((await byCustomer(customerId, seed.tenantB, seed.managerB)).body.items, [], "outra organização não acha nada");
+
     // A new OS for the same customer takes a fresh snapshot.
     const secondOs = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { createMemoryYardService, resetYardRuntimeForTests } from "../src/modules/yard/yard.service.js";
-import { seedMemoryFilial } from "./helpers/yard-branch-seed.js";
+import { seedMemoryFilial } from "./helpers/yard-branch-memory-seed.js";
 
 test("F16 edição não apaga município, CEP ou fuso", async () => {
   resetYardRuntimeForTests();

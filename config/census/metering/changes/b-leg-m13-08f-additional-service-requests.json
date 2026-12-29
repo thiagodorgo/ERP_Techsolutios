@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m13-08f-additional-service-requests",
+  "reason": "Registra a tabela de solicitações de serviços adicionais, com tenant_id obrigatório e FORCE RLS.",
+  "decisionRef": "R-MED-9",
+  "operations": [
+    { "kind": "include", "table": "additional_service_requests" }
+  ]
+}

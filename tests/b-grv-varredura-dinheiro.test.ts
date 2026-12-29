@@ -312,7 +312,25 @@ test("T-VAR-01/02 · censo + varredura de dinheiro em toda rota alcançável por
       consume: async () => view, startForRepair: async () => ({ transitioned: true, view }),
       returnFromRepair: async () => view,
     });
+    const [{ ImpoundService }, { InMemoryImpoundRepository }, { getMemoryYardRepositoryForTests }] = await Promise.all([
+      import("../src/modules/impound/impound.service.js"),
+      import("../src/modules/impound/impound.repository.js"),
+      import("../src/modules/yard/yard.service.js"),
+    ]);
+    const spotService = new ImpoundService(new InMemoryImpoundRepository());
+    const spotYards = getMemoryYardRepositoryForTests();
+    const spotYard = await spotYards.createYard({
+      tenantId: tenant.id, branchId: randomUUID(), name: "Pátio da varredura",
+      address: "Rua de teste", timezone: "America/Sao_Paulo",
+    });
+    const spotArea = await spotYards.createArea({ tenantId: tenant.id, yardId: spotYard.id, kind: "BLOCK", name: "A" });
+    const spot = await spotYards.createSpot({
+      tenantId: tenant.id, areaId: spotArea.id, code: "A01", vehicleClass: "CAR", covered: true,
+    });
+    const spotOptionsPath = "/api/v1/impound-processes/spot-options";
+    const spotOptionsQuery = `${spotOptionsPath}?yard_id=${spotYard.id}`;
     const impoundService = comFallback({
+      listSpotOptions: spotService.listSpotOptions.bind(spotService),
       readReceptionDocuments: async () => receptionDocumentsView(undefined, ["crlv"]),
       confirmReceptionDocuments: async () => receptionDocumentsView({
         version: 1, paper: ["crlv"], present: ["crlv"], checkedById: processId,
@@ -545,7 +563,9 @@ test("T-VAR-01/02 · censo + varredura de dinheiro em toda rota alcançável por
       const token = await emitirToken(papel);
       const batidas: Batida[] = [];
       await emLotes(percursoRico.rotas, async (rota) => {
-        const path = preencherParametros(rota.path, () => processId);
+        const path = rota.path === spotOptionsPath
+          ? spotOptionsQuery
+          : preencherParametros(rota.path, () => processId);
         batidas.push(await bater(baseRico, token, rota.method, rota.path, path));
       });
       return batidas;
@@ -562,6 +582,17 @@ test("T-VAR-01/02 · censo + varredura de dinheiro em toda rota alcançável por
       batidasSoDebito.push(...batidas);
     }
     const batidasComValor = await varrerRico(PAPEL_COM_VALOR);
+    const spotResponse = await fetch(baseRico + spotOptionsQuery, {
+      headers: { authorization: `Bearer ${await emitirToken(PAPEL_DE_DEBITO)}` },
+      signal: AbortSignal.timeout(8000),
+    });
+    assert.equal(spotResponse.status, 200);
+    assert.deepEqual(await spotResponse.json(), {
+      data: {
+        yards: [{ id: spotYard.id, name: spotYard.name }],
+        spots: [{ id: spot.id, code: spot.code, vehicleClass: "CAR", covered: true }],
+      },
+    });
 
     // ——— Contra o verde vazio.
     const comCorpo = batidasYard.filter((b) => b.comCorpo);

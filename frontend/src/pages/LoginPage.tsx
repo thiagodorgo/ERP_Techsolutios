@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { CircleAlert, CircleCheck, TriangleAlert } from "lucide-react";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
@@ -63,7 +63,8 @@ export function LoginPage() {
   // O passe vale a partir da resposta do servidor; daqui sai o prazo escrito na tela do cadastro.
   const [challengeExpiresAt, setChallengeExpiresAt] = useState<number | null>(() => challenge ? Date.now() + challenge.expiresIn * 1000 : null);
   const [failure, setFailure] = useState<SecondFactorVerificationError["failure"] | null>(null);
-  const [enrollment, setEnrollment] = useState<SecondFactorEnrollment | null>(null);
+  const [enrollment, setEnrollment] = useState<{ id: number; details: SecondFactorEnrollment } | null>(null);
+  const nextEnrollmentId = useRef(0);
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [completedSession, setCompletedSession] = useState<AuthSession | null>(null);
   const [recovering, setRecovering] = useState(false);
@@ -89,7 +90,8 @@ export function LoginPage() {
         setChallengeExpiresAt(Date.now() + currentError.challenge.expiresIn * 1000);
         if (currentError.challenge.purpose === "enroll") {
           try {
-            setEnrollment(await startForcedEnrollment(currentError.challenge.challengeToken));
+            const details = await startForcedEnrollment(currentError.challenge.challengeToken);
+            setEnrollment({ id: ++nextEnrollmentId.current, details });
           } catch (enrollmentError) {
             setChallenge(null);
             setError(enrollmentError instanceof Error ? enrollmentError.message : "Não foi possível iniciar a confirmação.");
@@ -195,7 +197,8 @@ export function LoginPage() {
     setLoading(true);
     setError("");
     try {
-      setEnrollment(await startForcedEnrollment(challenge.challengeToken, currentPassword));
+      const details = await startForcedEnrollment(challenge.challengeToken, currentPassword);
+      setEnrollment({ id: ++nextEnrollmentId.current, details });
     } catch (currentError) {
       setError(currentError instanceof Error ? currentError.message : "Não foi possível iniciar o cadastro.");
     } finally {
@@ -224,7 +227,8 @@ export function LoginPage() {
             <SecondFactorStep busy={loading} error={error} onConfirm={confirmSecondFactor} onBack={resetSecondFactor} />
           ) : challenge?.purpose === "enroll" && (enrollment || recoveryCodes.length > 0 || failure === "expired") ? (
             <SecondFactorEnrollmentStep
-              enrollment={enrollment}
+              key={enrollment?.id}
+              enrollment={enrollment?.details ?? null}
               busy={loading}
               error={error}
               failure={failure}

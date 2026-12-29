@@ -120,13 +120,15 @@ for (const persistence of ["memória", "Postgres"] as const) {
       }
     });
 
-    await t.test("filial fora do alcance segue com 404 e cadastros válidos gravam com 201", async t => {
+    await t.test("filial sem escrita recusa leiloeiro com 404 e signatário com 403; cadastros válidos gravam com 201", async t => {
       const { auctioneer, signatory, post, count, otherBranchId, branchId, unitId } = await fixture(t, persistence, true);
-      for (const [route, payload] of [[auctioneers, auctioneer], [signatories, signatory]] as const) {
-        const response = await post(route, { ...payload, branch_id: otherBranchId });
-        assert.equal(response.status, 404, JSON.stringify(response.body));
-        assert.deepEqual(await count(), empty);
-      }
+      const hiddenAuctioneer = await post(auctioneers, { ...auctioneer, branch_id: otherBranchId });
+      assert.equal(hiddenAuctioneer.status, 404, JSON.stringify(hiddenAuctioneer.body));
+      assert.deepEqual(await count(), empty);
+      const forbiddenSignatory = await post(signatories, { ...signatory, branch_id: otherBranchId });
+      assert.equal(forbiddenSignatory.status, 403, JSON.stringify(forbiddenSignatory.body));
+      assert.equal(forbiddenSignatory.body.error.reason, "branch_write_forbidden");
+      assert.deepEqual(await count(), empty);
       const createdAuctioneer = await post(auctioneers, {
         name: auctioneer.name, branchId, registrationNumber: "  REG-01  ",
       });

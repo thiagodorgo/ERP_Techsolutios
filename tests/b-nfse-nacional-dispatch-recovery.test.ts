@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { InMemoryFiscalDocumentRepository } from "../src/modules/fiscal/fiscal-document.repository.js";
+import { refreshNextFiscalDocument } from "../src/modules/fiscal/fiscal-status.jobs.js";
 import type { FiscalDocument } from "../src/modules/fiscal/fiscal-document.types.js";
 import {
   dispatchNextPendingNfse,
   resolveStalledNfseDispatch,
   type NfseDispatchDependencies,
 } from "../src/modules/fiscal/nfse-dispatch.jobs.js";
-import type { NfseIssueOutcome, NfseIssuerPort, NfseNationalLookupResult } from "../src/modules/fiscal/nfse-issuer.port.js";
+import { NfseDispatchClosedError, type NfseIssueOutcome, type NfseIssuerPort, type NfseNationalLookupResult } from "../src/modules/fiscal/nfse-issuer.port.js";
 
 const now = new Date("2026-12-27T12:00:00.000Z");
 const tenantId = "org-test";
@@ -184,6 +185,7 @@ function setup(
   return {
     repository,
     calls,
+    dependencies,
     attempt,
     dispatch,
     readDocument,
@@ -192,6 +194,76 @@ function setup(
       issuer: lookupAvailable ? issuer : issuerWithoutDpsLookup,
     }, { now }),
   };
+}
+
+test("T-NAC-05 · despacho, recuperação e consulta filtram NATIONAL antes do lease", async (t) => {
+  const nationalId = "00000000-0000-4000-8000-000000000002";
+  const options = { now, providerCode: "NATIONAL" } as const;
+  for (const operation of ["despacho", "recuperação", "consulta"] as const) {
+    await t.test(operation, async () => {
+      const { dependencies, readDocument, calls } = setup(null, async () => ({ found: false }), undefined, null);
+      const repository = new InMemoryFiscalDocumentRepository();
+      const legacy: FiscalDocument = {
+        ...await readDocument(),
+        status: operation === "consulta" ? "PROCESSING" : "DRAFT",
+        dispatchState: operation === "despacho" ? "PENDING" : operation === "consulta" ? "DONE" : "UNKNOWN",
+      };
+      repository.seedDocumentForTests(legacy);
+      repository.seedDocumentForTests({ ...legacy, id: nationalId, providerCode: "NATIONAL", dpsId });
+      const scopedDependencies = { ...dependencies, repository };
+      const result = operation === "despacho"
+        ? await dispatchNextPendingNfse(tenantId, scopedDependencies, options)
+        : operation === "recuperação"
+          ? await resolveStalledNfseDispatch(tenantId, scopedDependencies, options)
+          : await refreshNextFiscalDocument(tenantId, {
+            repository,
+            refreshClaimed: async (document) => {
+              calls.push(`GET:${document.id}`);
+              return document;
+            },
+          }, options);
+      assert.equal(result.documentId, nationalId);
+      assert.deepEqual(await repository.findById(tenantId, legacy.id), legacy);
+      const expectedCall = operation === "despacho" ? "POST" : operation === "recuperação" ? `DPS:${dpsId}` : `GET:${nationalId}`;
+      assert.ok(calls.includes(expectedCall));
+    });
+  }
+});
+
+for (const phase of ["durante o preparo", "durante a gravação do intento"] as const) {
+  test(`T-J1-NAC-5 · despacho sem POST nem SENT persistente se o canal fecha ${phase}`, async (t) => {
+    const run = setup(dpsId, async () => ({ found: false }), confirmation);
+    let available = true;
+    const { repository, buildRequest } = run.dependencies;
+    const markSent = repository.markSent.bind(repository);
+    const markSentSpy = t.mock.method(repository, "markSent", async (...args: Parameters<typeof markSent>) => {
+      const stored = await markSent(...args);
+      if (phase === "durante a gravação do intento") available = false;
+      return stored;
+    });
+    const result = await dispatchNextPendingNfse(tenantId, {
+      ...run.dependencies,
+      buildRequest: async (document) => {
+        const request = await buildRequest(document);
+        if (phase === "durante o preparo") available = false;
+        return request;
+      },
+    }, {
+      now,
+      providerCode: "NATIONAL",
+      assertChannelOpen: async () => {
+        if (!available) throw new NfseDispatchClosedError();
+      },
+    });
+
+    assert.deepEqual(run.calls, [`build:${dpsId}`]);
+    assert.equal(markSentSpy.mock.callCount(), phase === "durante o preparo" ? 0 : 1);
+    assert.deepEqual(result, { documentId, outcome: "closed" });
+    const persisted = await run.readDocument();
+    assert.equal(persisted.dispatchState, "PENDING");
+    assert.equal(persisted.dispatchLeaseUntil, null);
+    assert.equal(persisted.status, "DRAFT");
+  });
 }
 
 test("T-NAC-02 [CA-02] confirma no despacho nacional com a geração e a DPS reservadas", async () => {

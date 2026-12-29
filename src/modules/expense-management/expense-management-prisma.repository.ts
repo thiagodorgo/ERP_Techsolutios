@@ -3,6 +3,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import { canAccessScopedResource, resolveActorAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { resolveUsersReach, type UsersReach } from "../core-saas/access-scope/user-target-reach.js";
 import { PrismaFuelLogRepository } from "../fuel-logs/fuel-log-prisma.repository.js";
 import { FuelLogService } from "../fuel-logs/fuel-log.service.js";
 import { FuelLogError } from "../fuel-logs/fuel-log.types.js";
@@ -36,7 +37,7 @@ import type {
   MobileActionReceipt,
   UpdateExpenseReportInput,
 } from "./expense-management.types.js";
-import { ExpenseManagementError } from "./expense-management.types.js";
+import { ExpenseManagementError, expenseReportBalance } from "./expense-management.types.js";
 import { expensePolicyNotFound, expensePolicySuperseded } from "./expense-management.repository.js";
 import type {
   ExpenseManagementRepository,
@@ -167,7 +168,7 @@ export class PrismaExpenseManagementRepository implements ExpenseSyncTransaction
         city: input.city ?? null,
         advance_amount: input.advanceAmount,
         total_amount: 0,
-        reimbursement_amount: input.advanceAmount,
+        reimbursement_amount: 0,
         currency: input.currency,
         policy_version: input.policyVersion ?? null,
         created_by: input.createdBy,
@@ -318,6 +319,19 @@ export class PrismaExpenseManagementRepository implements ExpenseSyncTransaction
     return mapReportRecord(report);
   }
 
+  readApprovalReach(input: Parameters<typeof resolveUsersReach>[0]): Promise<UsersReach> {
+    return resolveUsersReach(input, this.client);
+  }
+
+  async approveReportAsManager(report: ExpenseReport): Promise<ExpenseReport> {
+    const updated = await this.client.expenseReport.update({
+      where: { tenant_id_id: { tenant_id: report.tenantId, id: report.id } },
+      data: { status: "approved_manager", reimbursement_amount: report.reimbursementAmount },
+      include: reportInclude,
+    });
+    return mapReportRecord(updated);
+  }
+
   async findMobileActionReceipt(input: { readonly tenantId: string; readonly clientActionId: string }): Promise<MobileActionReceipt | undefined> {
     const receipt = await this.client.mobileActionReceipt.findUnique({
       where: {
@@ -437,7 +451,7 @@ export class PrismaExpenseManagementRepository implements ExpenseSyncTransaction
 
   private async recalculateReport(report: ExpenseReport): Promise<ExpenseReport> {
     const totalAmount = report.items.reduce((sum, item) => sum + item.amount, 0);
-    const reimbursementAmount = Math.abs(totalAmount - report.advanceAmount);
+    const { reimbursementAmount } = expenseReportBalance(totalAmount, report.advanceAmount);
     const updated = await this.client.expenseReport.update({
       where: { tenant_id_id: { tenant_id: report.tenantId, id: report.id } },
       data: { total_amount: totalAmount, reimbursement_amount: reimbursementAmount },
@@ -725,6 +739,10 @@ async function routeExpenseDestination(
 }
 
 function mapReportRecord(record: Prisma.ExpenseReportGetPayload<{ include: typeof reportInclude }>): ExpenseReport {
+  const advanceAmount = Number(record.advance_amount);
+  const totalAmount = Number(record.total_amount);
+  // As versões anteriores guardavam o saldo em módulo nesta coluna.
+  const { reimbursementAmount } = expenseReportBalance(totalAmount, advanceAmount);
   return {
     id: record.id,
     tenantId: record.tenant_id,
@@ -737,9 +755,9 @@ function mapReportRecord(record: Prisma.ExpenseReportGetPayload<{ include: typeo
     projectId: record.project_id ?? undefined,
     costCenter: record.cost_center ?? undefined,
     city: record.city ?? undefined,
-    advanceAmount: Number(record.advance_amount),
-    totalAmount: Number(record.total_amount),
-    reimbursementAmount: Number(record.reimbursement_amount),
+    advanceAmount,
+    totalAmount,
+    reimbursementAmount,
     currency: record.currency,
     policyVersion: record.policy_version ?? undefined,
     createdBy: record.created_by,

@@ -19,6 +19,10 @@ import {
   resetProfessionalStatementRuntimeForTests,
 } from "../src/modules/professional-statements/professional-statement.service.js";
 import type { ProfessionalStatementActorContext } from "../src/modules/professional-statements/professional-statement.types.js";
+import {
+  toProfessionalStatementEntryDto,
+  toProfessionalStatementGroupDto,
+} from "../src/modules/professional-statements/professional-statement.dto.js";
 
 // Ω4C PR-03 — rotas /api/v1/professional-statements (Extrato do profissional): AJUSTE (201), saldo DERIVADO
 // (Σcredit − Σdebit), parcelamento fiel, trava RN-EXT-01 (409 statement_entry_locked), isolamento 404,
@@ -68,6 +72,13 @@ test("[MUL-01] createForSource lança fine/debit (amount REAL) e é idempotente 
     assert.equal(first[0]?.direction, "debit");
     assert.equal(first[0]?.sourceType, "fine");
     assert.equal(first[0]?.amount, 150.5);
+    const entry = first[0]!;
+    assert.equal(toProfessionalStatementEntryDto(entry, false, -150.5).description, "Multa");
+    const limitedDetail = toProfessionalStatementGroupDto(first, false);
+    assert.equal(limitedDetail.description, "Multa");
+    assert.equal(limitedDetail.installments[0]?.description, "Multa");
+    assert.equal(limitedDetail.totalAmount, 150.5);
+    assert.equal(toProfessionalStatementGroupDto(first, true).description, "Multa AI-1");
     const groupId = first[0]?.groupId;
 
     // Reprocessar a MESMA origem → devolve o grupo existente (idempotente), sem duplicar.

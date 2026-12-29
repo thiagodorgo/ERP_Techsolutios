@@ -420,6 +420,7 @@ const OTHER_ACCOUNT = { ...PAYMENT_ACCOUNT, id: "acc-banco", name: "Outra conta"
 const READ_ENTRIES = "financial_entries:read";
 const READ_ACCOUNTS = "financial_accounts:read";
 const READ_TITLES = "financial_titles:read";
+const EXTRATO_SCREENS = ["screen:finance.statement", "screen:finance.reconciliation"];
 const settledWith = (over: Record<string, unknown>) => ok({ data: { ...SETTLED.data, settlement: { ...SETTLED.data.settlement, titleId: TITLE, accountId: ACCOUNT, ...over } } });
 const DAY_STATEMENT = `/finance?aba=ext&conta=${ACCOUNT}&filtro=dia%3A2026-12-22`;
 const EXTRATO = `${DAY_STATEMENT}&lancamento=${ENTRY_ID}`;
@@ -471,8 +472,8 @@ test("T-B-03: gate exige as portas do servidor e conta legível; atalhos exigem 
       ["lê títulos, não lê o livro", ["financial_titles:read"], 0, 0],
       ["só a leitura antiga da página", ["finance:read"], 0, 0],
       ["lê o livro sem contas", [READ_ENTRIES], 0, 0],
-      ["lê títulos e o livro sem contas", [READ_ENTRIES, READ_TITLES], 1, 0],
-      ["lê contas e o livro", [READ_ENTRIES, READ_ACCOUNTS], 0, 1],
+      ["lê títulos e o livro sem contas", [...EXTRATO_SCREENS, READ_ENTRIES, READ_TITLES], 1, 0],
+      ["lê contas e o livro", [...EXTRATO_SCREENS, READ_ENTRIES, READ_ACCOUNTS], 0, 1],
     ];
     for (const [name, extra, receivable, statement] of cases) {
       const view = await settleFromPanel([...PERMISSIONS, ...extra]);
@@ -489,7 +490,7 @@ test("T-B-03: gate exige as portas do servidor e conta legível; atalhos exigem 
 });
 
 test("T-B-07: sucesso usa settlement.id no GET detalhado e só oferece extrato da conta/data com leitura financeira", async (t) => {
-  const ALL = [...PERMISSIONS, "screen:financial_receipt_detail", READ_ENTRIES, READ_ACCOUNTS];
+  const ALL = [...PERMISSIONS, ...EXTRATO_SCREENS, "screen:financial_receipt_detail", READ_ENTRIES, READ_ACCOUNTS];
   const receiptReads = () => calls.filter((call) => call.includes("/settlement-receipt/"));
 
   await t.test("o recibo é o do ato, com pagador e item; o extrato abre na conta e no dia do pagamento", async () => {
@@ -570,7 +571,7 @@ test("G-01: o extrato da janela e do cartão respeita a aparência do Financeiro
       const granted = keys.filter((_, index) => (mask & (1 << index)) !== 0);
       const allowed = granted.includes(READ_ENTRIES) && granted.includes(appearance === "C" ? READ_TITLES : READ_ACCOUNTS);
       await t.test(appearance + " · " + (granted.join(", ") || "sem leitura financeira"), async () => {
-        const view = await settleFromPanel([...PERMISSIONS, ...granted], undefined, undefined, { appearance });
+        const view = await settleFromPanel([...PERMISSIONS, ...EXTRATO_SCREENS, ...granted], undefined, undefined, { appearance });
         let hrefs: readonly (string | null)[];
         try {
           const statementLinks = (root: MiniDomNode) => links(root, /Ver no extrato/).map((link) => link.getAttribute("href"));
@@ -604,7 +605,7 @@ test("G-01: o extrato da janela e do cartão respeita a aparência do Financeiro
 test("Nota 1: B abre a conta do pagamento fora da primeira página e avisa se ela não existir", async (t) => {
   for (const location of ["later-page", "missing"] as const) {
     await t.test(location, async () => {
-      const view = await settleFromPanel([...PERMISSIONS, READ_ENTRIES, READ_ACCOUNTS], undefined, undefined, { appearance: "B", accountLocation: location });
+      const view = await settleFromPanel([...PERMISSIONS, ...EXTRATO_SCREENS, READ_ENTRIES, READ_ACCOUNTS], undefined, undefined, { appearance: "B", accountLocation: location });
       try {
         const href = links(dialog(view.container)!, /Ver no extrato/)[0]?.getAttribute("href");
         assert.equal(href, EXTRATO);
@@ -648,7 +649,7 @@ test("N-01: o link destaca a quitação fora da primeira página e avisa quando 
     ["A", "later-page"], ["B", "later-page"], ["C", "later-page"], ["A", "missing"], ["A", "other-day"],
   ] as const) {
     await t.test(`${appearance} · ${location}`, async () => {
-      const view = await settleFromPanel([...PERMISSIONS, READ_ENTRIES, READ_ACCOUNTS, READ_TITLES], undefined, undefined, { appearance });
+      const view = await settleFromPanel([...PERMISSIONS, ...EXTRATO_SCREENS, READ_ENTRIES, READ_ACCOUNTS, READ_TITLES], undefined, undefined, { appearance });
       entryLocation = location;
       try {
         const href = links(dialog(view.container)!, /Ver no extrato/)[0]?.getAttribute("href");

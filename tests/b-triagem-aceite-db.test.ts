@@ -67,6 +67,46 @@ if (!databaseUrl) {
     });
   }
 
+  test("T-36' · admin nominal recebe e a concessão individual habilita Receber", async () => {
+    const m = await mundo();
+    const admin = await pessoa(m, "tenant_admin", "empresa");
+    const viewer = await novaPessoa(m.h, m.org, "viewer", "empresa");
+    const adminCall = await entrar(m);
+    const viewerCall = await entrar(m);
+    const initialOrders = await totalDeOs(m);
+
+    const nominal = await noConsole(m, admin, "POST", `/${adminCall.id}/receive`);
+    assert.equal(nominal.status, 200, JSON.stringify(nominal.body));
+    const denied = await noConsole(m, viewer, "POST", `/${viewerCall.id}/receive`);
+    assert.equal(denied.status, 403, JSON.stringify(denied.body));
+    assert.equal(denied.body.error.reason, "permission_required");
+    assert.equal((await linha(m, viewerCall.id)).status, "OPEN");
+    assert.equal(await totalDeOs(m), initialOrders + 1);
+
+    const grant = await fetch(`${m.h.baseUrl}/api/v1/users/${viewer.userId}/permission-grants`, {
+      method: "POST",
+      headers: { ...admin.headers, "content-type": "application/json" },
+      body: JSON.stringify({
+        permission: "authority_removals:receive",
+        effect: "allow",
+        reason: "Atendimento na triagem",
+        expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+      }),
+    });
+    assert.equal(grant.status, 200, await grant.text());
+    const revoked = await noConsole(m, viewer, "POST", `/${viewerCall.id}/receive`);
+    assert.equal(revoked.status, 401, JSON.stringify(revoked.body));
+    assert.equal(revoked.body.error.reason, "session_inactive");
+    const received = await noConsole(m, await viewer.entrarNovamente(), "POST", `/${viewerCall.id}/receive`);
+    assert.equal(received.status, 200, JSON.stringify(received.body));
+    for (const call of [adminCall, viewerCall]) {
+      const stored = await linha(m, call.id);
+      assert.equal(stored.status, "RECEIVED");
+      assert.ok(stored.work_order_id);
+    }
+    assert.equal(await totalDeOs(m), initialOrders + 2);
+  });
+
   test("TRI aceite: sem local só avisa, e o aceite passa", async () => {
     const m = await mundo();
     const pedido = await entrar(m, { location: undefined });

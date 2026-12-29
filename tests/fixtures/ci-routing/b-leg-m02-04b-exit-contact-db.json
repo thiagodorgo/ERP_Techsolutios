@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m02-04b-exit-contact-db.test.ts",
+  "destination": "postgres",
+  "reason": "T-22: confere o contato e o retrato imutável da saída no PostgreSQL."
+}
