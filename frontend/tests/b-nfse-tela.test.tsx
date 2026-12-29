@@ -79,6 +79,15 @@ const PAGE = {
     items: DOCS,
     total_amount_cents: 37000,
     summary: { total: 3, byStatus: { DRAFT: 0, PROCESSING: 1, UNKNOWN: 0, CONFIRMED: 1, REJECTED: 1, CANCELLING: 0, CANCELLED: 0 }, stuck: 1, totalAmount: "370.00" },
+    filteredSummary: { stuck: 1, byStatus: {
+      DRAFT: { count: 0, totalAmount: "0.00" },
+      PROCESSING: { count: 1, totalAmount: "80.00" },
+      UNKNOWN: { count: 0, totalAmount: "0.00" },
+      CONFIRMED: { count: 1, totalAmount: "250.00" },
+      REJECTED: { count: 1, totalAmount: "40.00" },
+      CANCELLING: { count: 0, totalAmount: "0.00" },
+      CANCELLED: { count: 0, totalAmount: "0.00" },
+    } },
     pagination: { page: 1, pageSize: 25, totalItems: 3, totalPages: 1 },
   },
 };

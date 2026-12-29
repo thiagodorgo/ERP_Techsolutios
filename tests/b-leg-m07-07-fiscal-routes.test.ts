@@ -28,6 +28,52 @@ test("T-05 impressão por ID só permite estados finais e oculta outro pátio", 
   await assert.rejects(print, (error: any) => error.statusCode === 404);
 });
 
+test("T-08 PDF e erros não publicam dados privados do emissor", async (t) => {
+  const { default: express } = await import("express");
+  const { createFiscalRouter } = await import("../src/modules/fiscal/fiscal.routes.js");
+  const app = express();
+  const externalId = "https://issuer.invalid/private-bucket/storage-key?token=fixture-private-token";
+  const privateFields = /issuer\.invalid|private-bucket|storage-key|fixture-private-token/;
+  const pdf = Buffer.from("%PDF-1.4\n%%EOF");
+  let upstreamFailure = false;
+  const service = new FiscalDocumentService(
+    { findById: async (tenant: string, id: string) => tenant === tenantId && id === documentId
+      ? { id, tenantId, yardId, status: "CONFIRMED", externalId, issuerSettingId: randomUUID() } : undefined } as never,
+    {} as never, {} as never, { assertAccess: async () => undefined } as never,
+    { fetchPdf: async () => {
+      if (upstreamFailure) throw new Error(externalId);
+      return { bytes: pdf };
+    } } as never,
+  );
+  const logs: unknown[] = [];
+  app.use((request, _response, next) => {
+    request.actor = { userId: actor.userId, tenantId, roles: ["manager"], authType: "jwt" } as never;
+    request.log = { warn: (...args: unknown[]) => logs.push(args), error: (...args: unknown[]) => logs.push(args) } as never;
+    next();
+  });
+  app.use("/api/v1", createFiscalRouter(async () => ({} as never), async () => service,
+    async () => ({ roles: ["manager"], permissions: ["fiscal_documents:read"], deniedPermissions: [] })));
+  const server = app.listen(0, "127.0.0.1");
+  t.after(() => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())));
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  const base = `http://127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}/api/v1/fiscal/documents`;
+  const request = (id: string) => fetch(`${base}/${id}/print`);
+  const success = await request(documentId);
+  assert.equal(success.status, 200);
+  assert.equal(success.headers.get("content-type"), "application/pdf");
+  assert.equal(success.headers.get("cache-control"), "private, no-store");
+  assert.doesNotMatch(JSON.stringify([...success.headers]), privateFields);
+  assert.deepEqual(Buffer.from(await success.arrayBuffer()), pdf);
+
+  upstreamFailure = true;
+  for (const response of [await request(documentId), await request(randomUUID())]) {
+    assert.equal(response.ok, false);
+    assert.doesNotMatch(JSON.stringify([...response.headers]), privateFields);
+    assert.doesNotMatch(await response.text(), privateFields);
+  }
+  assert.doesNotMatch(JSON.stringify(logs), privateFields);
+});
+
 test("T-06 relatório preserva filtro e recusa mais de 100 documentos", async () => {
   let count = 100;
   let query: any;
