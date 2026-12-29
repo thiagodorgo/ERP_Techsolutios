@@ -62,8 +62,7 @@ export class PrismaAuthorityRemovalTrackingRepository implements AuthorityRemova
           },
         },
       });
-      // Os módulos são a configuração comercial direta das organizações sem assinatura.
-      return subscription === null || subscription.addons.length > 0;
+      return subscription !== null && subscription.addons.length > 0;
     });
   }
 

@@ -204,7 +204,7 @@ if (!connectionString) {
           where: { id: a.tenantId },
           data: { modules: ["vehicles", "telemetry"] },
         });
-        assert.equal((await get(serverA, rA2.request, cA2)).data.position, null);
+        assert.deepEqual((await get(serverA, rA2.request, cA2)).data, statusOnly);
 
         const basePlan = await admin.subscriptionPlan.findUniqueOrThrow({ where: { code: "starter" } });
         const trackingPlan = await admin.subscriptionPlan.findUniqueOrThrow({ where: { code: "tracking_basic" } });
@@ -299,6 +299,26 @@ if (!connectionString) {
           assert.equal(denied.status, 404);
           assert.doesNotMatch(denied.text, /latitude|longitude|-23\.|-46\./);
         }
+      });
+
+      await t.test("T-J5-06 · J1-01B após cancelamento o despacho em rota retorna só a situação", async () => {
+        const subscription = await admin.tenantSubscription.findFirstOrThrow({
+          where: { tenant_id: a.tenantId, valid_to: null },
+        });
+        const endedAt = new Date();
+        await admin.$transaction([
+          admin.tenantSubscription.update({
+            where: { id: subscription.id },
+            data: { status: "ended", valid_to: endedAt },
+          }),
+          admin.tenantSubscriptionAddon.updateMany({
+            where: { tenant_id: a.tenantId, subscription_id: subscription.id, valid_to: null },
+            data: { valid_to: endedAt },
+          }),
+        ]);
+        const cancelled = await get(serverA, rA2.request, cA2);
+        assert.equal(cancelled.status, 200);
+        assert.deepEqual(cancelled.data, { status: "on_route", terminal: false });
       });
     } finally {
       for (const server of servers) server.close();

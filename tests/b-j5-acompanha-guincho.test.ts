@@ -1,13 +1,17 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import type { PrismaClient } from "@prisma/client";
 
 import { signAuthoritySession } from "../src/modules/portal-shared/index.js";
 import {
   AuthorityRemovalTrackingService,
   estimateTowTravel,
 } from "../src/modules/authority/authority-removal-tracking.service.js";
-import type { AuthorityRemovalTrackingRepository } from "../src/modules/authority/authority-removal-tracking.repository.js";
+import {
+  PrismaAuthorityRemovalTrackingRepository,
+  type AuthorityRemovalTrackingRepository,
+} from "../src/modules/authority/authority-removal-tracking.repository.js";
 
 test("T-J5-04 · rótulo honesto de distância e tempo", () => {
   assert.deepEqual(estimateTowTravel(14), {
@@ -148,4 +152,25 @@ test("T-J5-06 · portal sem rastreamento contratado recebe somente a situação"
   const token = await signAuthoritySession({ credentialId }, { secret });
   const result = await service.getRemovalTracking({ authorization: "Bearer " + token, requestId });
   assert.deepEqual(result, { kind: "status_only", status: "on_route", terminal: false });
+});
+
+test("T-J5-06 · J1-01B exige assinatura e adicional de rastreamento vigentes", async () => {
+  let subscription: { addons: Array<{ id: string }> } | null = { addons: [{ id: randomUUID() }] };
+  const tx = {
+    $executeRaw: async () => 0,
+    tenant: { findUnique: async () => ({ modules: ["vehicles", "telemetry"] }) },
+    tenantSubscription: { findFirst: async () => subscription },
+  };
+  const prisma = {
+    $transaction: <T>(work: (client: typeof tx) => Promise<T>) => work(tx),
+  } as unknown as PrismaClient;
+  const repository = new PrismaAuthorityRemovalTrackingRepository(prisma);
+  const tenantId = randomUUID();
+  const at = new Date("2026-12-29T12:00:00.000Z");
+
+  assert.equal(await repository.canShowTracking(tenantId, at), true);
+  subscription = { addons: [] };
+  assert.equal(await repository.canShowTracking(tenantId, at), false);
+  subscription = null;
+  assert.equal(await repository.canShowTracking(tenantId, at), false, "módulos preservados não liberam após cancelamento");
 });
