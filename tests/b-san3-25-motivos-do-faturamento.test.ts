@@ -375,7 +375,7 @@ function extrairRetrato(root: string): Retrato {
       const nome = args[0];
       const webhookFonte = "src/modules/provider-connections/provider-webhook.routes.ts";
       const webhookImportado = nome === "PROVIDER_WEBHOOK_MOUNT_PATH"
-        && /import\s*\{[^}]*PROVIDER_WEBHOOK_MOUNT_PATH[^}]*\}\s*from\s*"\.\/modules\/provider-connections\/provider-webhook\.routes\.js"/.test(app);
+        && /import\s*\{[^}]*\bPROVIDER_WEBHOOK_MOUNT_PATH\b[^}]*\}\s*from\s*"\.\/modules\/provider-connections\/provider-webhook\.routes\.js"/.test(app);
       caminho = resolveConst(app, nome)
         ?? (webhookImportado ? resolveConst(rd(webhookFonte), nome) : undefined)
         ?? "?" + nome;
