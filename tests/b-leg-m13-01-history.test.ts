@@ -35,3 +35,34 @@ test("T-20: lote operacional concluído sem G não comprova efeito financeiro", 
   } as unknown as Prisma.TransactionClient;
   assert.deepEqual(await readUnconfirmedM04TitleIds(tx, "00000000-0000-4000-8000-000000000000"), ["titulo-importado-pendente"]);
 });
+
+test("T-19: consumidor prova cópia nominal, pendência, versão divergente e lote incompleto no SQL", async () => {
+  let sql = "";
+  const tx = {
+    async $queryRaw(strings: TemplateStringsArray) {
+      sql = strings.join("?");
+      return [{ id: "titulo-pendente" }];
+    },
+  } as unknown as Prisma.TransactionClient;
+
+  const ids = await readUnconfirmedM04TitleIds(tx, "00000000-0000-4000-8000-000000000000");
+  assert.deepEqual(ids, ["titulo-pendente"]);
+
+  // Cópia nominal no vivo: o título entra pelo mapa 1:1 E pelo lançamento m04, deduplicado pela UNIÃO
+  // (uma ocorrência promovida já representada no vivo entra uma vez pelo vínculo nominal). UNION ALL
+  // duplicaria a mesma ocorrência e quebraria o contrato do produtor.
+  assert.ok(sql.includes("UNION"), "imported_titles deve unir as duas origens sem duplicar o mesmo id");
+  assert.ok(!sql.includes("UNION ALL"), "a união nominal deve deduplicar (nunca UNION ALL)");
+  assert.ok(sql.includes("t.launch_id = l.id"), "o lançamento m04 liga ao título pelo vínculo nominal launch_id");
+
+  // Linha pendente: o comprovado (proven) sai; o que não está em proven segue como pendência.
+  assert.ok(sql.includes("NOT EXISTS"), "a saída exclui apenas o comprovado (proven) e preserva a pendência");
+
+  // Versão divergente: compatibilidade exige o par (source_table, payload_schema_version) do contrato.
+  assert.ok(sql.includes("h.payload_schema_version"), "a evidência é julgada pela versão publicada do payload");
+
+  // Lote incompleto: o efeito só conta com lote concluído (finished_at + checkpoint complete + não dry_run).
+  assert.ok(sql.includes("b.finished_at IS NOT NULL"), "lote sem fim não comprova efeito financeiro");
+  assert.ok(sql.includes("b.checkpoint->'complete' = 'true'::jsonb"), "checkpoint completo é exigido");
+  assert.ok(sql.includes("NOT b.dry_run"), "lote seco não comprova efeito financeiro");
+});
