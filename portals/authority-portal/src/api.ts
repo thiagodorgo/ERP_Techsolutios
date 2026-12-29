@@ -752,6 +752,8 @@ export async function downloadMonthly(
     return { kind: "error" };
   } catch {
     return { kind: "error" };
+  }
+}
 
 // B-LEG-M09-04b (3B) — os pátios que a unidade desta credencial pode escolher. O servidor responde 401 tanto para a
 // sessão que terminou quanto para a unidade sem pátio liberado; por isso esta leitura nunca derruba a sessão: a tela

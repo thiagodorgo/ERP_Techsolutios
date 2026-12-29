@@ -2268,6 +2268,7 @@ function renderMonthlyPage(query: MonthlyQuery, page: MonthlyPage, go: (next: Mo
     content.push(monthlyExportButton(query), rowList("grid-monthly", ["Placa", "Veículo", "Entrada", "Recebido", "Situação"], page.items.map(monthlyRow)), pager(page, (next) => go(query, next)));
   }
   renderQueueScreen("monthly", content, true);
+}
 
 function repairThumb(view: RepairView, photo: RepairPhoto, label: string): Node {
   const box = el("figure", { class: "photo-thumb" }, [el("p", { class: "field-hint", role: "status" }, ["Carregando a foto…"])]);

@@ -13,7 +13,7 @@ import type { FiscalDocumentsState } from "./useFiscalDocuments";
 // tela, é descartado: nada é impresso nem baixado.
 
 export type FiscalReportKind = "print" | "export";
-export type FiscalReportPrint = { readonly id: number; readonly sheet: FiscalReportSheet; readonly logoUrl: string | null };
+export type FiscalReportPrint = { readonly sheet: FiscalReportSheet; readonly logoUrl: string | null };
 
 export function useFiscalReport(input: {
   readonly enabled: boolean;
