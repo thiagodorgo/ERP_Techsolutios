@@ -54,10 +54,16 @@ export class RlsUserAccessScopeRepository {
           withLegacyBranch({ tenantId, userId: person.id, persisted: persisted.filter((row) => row.user_id === person.id), legacyBranchId: person.branch_id }),
         ]),
       );
-      const yards = await tx.yard.findMany({
-        where: { tenant_id: tenantId, branch_id: { in: branchIdsOf([...scopesByUser.values()].flat()) } },
-        select: { id: true, branch_id: true },
-      });
+      const allScopes = [...scopesByUser.values()].flat();
+      const allBranchIds = branchIdsOf(allScopes);
+      const allYardGroupIds = yardGroupIdsOf(allScopes);
+      // F8 — a MESMA condição do leitor de uma pessoa: pátios das filiais OU dos grupos, de todas as pessoas de uma vez.
+      const yards = allBranchIds.length === 0 && allYardGroupIds.length === 0
+        ? []
+        : await tx.yard.findMany({
+            where: yardScopeReadWhere(tenantId, allBranchIds, allYardGroupIds),
+            select: { id: true, branch_id: true, yard_group_id: true },
+          });
       const assignments = await tx.userRoleAssignment.findMany({
         where: { tenant_id: tenantId, user_id: { in: ids }, role: { key: "tenant_admin" } },
         select: { user_id: true },
@@ -95,14 +101,16 @@ export async function resolveCanonicalUserAccessScopes(
       : null;
   const scopes = withLegacyBranch({ tenantId, userId, persisted: persistedScopes, legacyBranchId: legacyUser?.branch_id ?? null });
   const branchIds = branchIdsOf(scopes);
+  // F8 — o grupo é a segunda origem de pátios (a par com a filial). Sair ANTES só vale sem filial E sem grupo.
+  const yardGroupIds = yardGroupIdsOf(scopes);
 
-  if (branchIds.length === 0) return scopes;
+  if (branchIds.length === 0 && yardGroupIds.length === 0) return scopes;
 
-  // A filial legada e uma unidade operacional dentro do tenant. Materializar seus patios
-  // descendentes preserva o recorte velho tambem em recursos que armazenam apenas yard_id.
+  // A filial legada e os grupos da pessoa materializam seus pátios descendentes: preserva o recorte velho
+  // (filial) e dá o grupo (pátios do grupo, inclusive os criados depois). Uma condição só para os dois leitores.
   const yards = await tx.yard.findMany({
-    where: { tenant_id: tenantId, branch_id: { in: branchIds } },
-    select: { id: true, branch_id: true },
+    where: yardScopeReadWhere(tenantId, branchIds, yardGroupIds),
+    select: { id: true, branch_id: true, yard_group_id: true },
   });
 
   return canonicalScopeRows({ tenantId, userId, scopes, yards });
@@ -110,8 +118,23 @@ export async function resolveCanonicalUserAccessScopes(
 
 type ScopeRow = Awaited<ReturnType<UserAccessScopeRepository["listByUserForTenant"]>>[number];
 
+type YardReadRow = { readonly id: string; readonly branch_id: string | null; readonly yard_group_id: string | null };
+
 function branchIdsOf(scopes: ReadonlyArray<{ readonly scope_type: string; readonly branch_id: string | null }>): string[] {
   return [...new Set(scopes.flatMap((scope) => (scope.scope_type === "BRANCH" && scope.branch_id ? [scope.branch_id] : [])))];
+}
+
+function yardGroupIdsOf(scopes: ReadonlyArray<{ readonly scope_type: string; readonly yard_group_id: string | null }>): string[] {
+  return [...new Set(scopes.flatMap((scope) => (scope.scope_type === "YARD_GROUP" && scope.yard_group_id ? [scope.yard_group_id] : [])))];
+}
+
+// F8 — UMA condição só para os dois leitores (a pessoa única e a leitura de muitas): pátios das filiais OU dos grupos.
+// `OR` vazio não conta — por isso o early-return/skip quando os dois conjuntos estão vazios.
+function yardScopeReadWhere(tenantId: string, branchIds: readonly string[], yardGroupIds: readonly string[]): Prisma.YardWhereInput {
+  const or: Prisma.YardWhereInput[] = [];
+  if (branchIds.length > 0) or.push({ branch_id: { in: [...branchIds] } });
+  if (yardGroupIds.length > 0) or.push({ yard_group_id: { in: [...yardGroupIds] } });
+  return { tenant_id: tenantId, OR: or };
 }
 
 // Sem concessão gravada, a filial antiga do cadastro vale como se fosse uma. O prefixo do id é o que a distingue.
@@ -132,6 +155,7 @@ function withLegacyBranch(input: {
       yard_id: null,
       team_id: null,
       jurisdiction_profile_id: null,
+      yard_group_id: null,
       created_by: input.userId,
       updated_by: input.userId,
       created_at: new Date(0),
@@ -140,30 +164,37 @@ function withLegacyBranch(input: {
   ];
 }
 
-// As linhas da pessoa mais os pátios das filiais dela. `yards` pode trazer pátios de outras filiais (a leitura de muitos).
+// As linhas da pessoa mais os pátios das filiais E dos grupos dela. `yards` pode trazer pátios de outras
+// filiais/grupos (a leitura de muitas): o filtro por usuário é refeito aqui, com os conjuntos de quem é a conta.
 function canonicalScopeRows(input: {
   readonly tenantId: string;
   readonly userId: string;
   readonly scopes: readonly ScopeRow[];
-  readonly yards: ReadonlyArray<{ readonly id: string; readonly branch_id: string | null }>;
+  readonly yards: ReadonlyArray<YardReadRow>;
 }) {
   const { tenantId, userId, scopes } = input;
   const branchIds = new Set(branchIdsOf(scopes));
+  const yardGroupIds = new Set(yardGroupIdsOf(scopes));
 
   return [
     ...scopes,
-    ...input.yards.filter((yard) => yard.branch_id !== null && branchIds.has(yard.branch_id)).map((yard) => ({
-      id: `derived-yard:${yard.id}`,
-      tenant_id: tenantId,
-      user_id: userId,
-      scope_type: "YARD",
-      branch_id: null,
-      yard_id: yard.id,
-      team_id: null,
-      jurisdiction_profile_id: null,
-      created_at: new Date(0),
-      updated_at: new Date(0),
-    })),
+    ...input.yards
+      // F8 — pátio derivado da filial OU do grupo da pessoa. Pátio que muda de grupo muda de alcance na hora:
+      // a derivação lê o grupo corrente do pátio, nunca um vínculo gravado à parte.
+      .filter((yard) => (yard.branch_id !== null && branchIds.has(yard.branch_id)) || (yard.yard_group_id !== null && yardGroupIds.has(yard.yard_group_id)))
+      .map((yard) => ({
+        id: `derived-yard:${yard.id}`,
+        tenant_id: tenantId,
+        user_id: userId,
+        scope_type: "YARD",
+        branch_id: null,
+        yard_id: yard.id,
+        team_id: null,
+        jurisdiction_profile_id: null,
+        yard_group_id: null,
+        created_at: new Date(0),
+        updated_at: new Date(0),
+      })),
   ];
 }
 
