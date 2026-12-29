@@ -7,6 +7,7 @@ import { AppProviders } from "./providers/AppProviders";
 import { useAuth } from "./providers/AuthProvider";
 import { usePermissions } from "./providers/PermissionProvider";
 import { canAccessExitQueue, canAccessLeiloes } from "./layouts/appSidebarNav";
+import { TariffsRouteGuard } from "./guards/TariffsRouteGuard";
 import { ErrorState } from "./components/ui";
 import { AppShell } from "./layouts/AppShell";
 import { PlatformLayout } from "./layouts/PlatformLayout";
@@ -489,11 +490,9 @@ export function App() {
             <Route
               path="/cadastros/tarifas"
               element={
-                <PermissionGuard permissions={["tariffs:read"]}>
-                  <PermissionGuard permissions={["screen:billing_catalog"]}>
-                    <TarifasPage />
-                  </PermissionGuard>
-                </PermissionGuard>
+                <TariffsRouteGuard>
+                  <TarifasPage />
+                </TariffsRouteGuard>
               }
             />
             <Route

@@ -154,6 +154,26 @@ if (!connectionString) {
   const tableUrl = (id: string) => `/price-tables/${id}`;
   const post = (owner: Account, table: string) => call(owner, "POST", "/tariffs", { ...input, price_table_id: table });
 
+  test("Consulta gerencial vê Tarifas no menu e na API somente com ajuste individual", async () => {
+    const consultation = await account("consulta-gerencial", "legacy_management_consultation", [grantX()]);
+    const path = "/cadastros/tarifas";
+    const hasMenu = async () => {
+      const reply = await call(consultation, "GET", "/navigation/menu");
+      expect(reply, 200);
+      const menu = reply.body.data as unknown as ReadonlyArray<{ path: string }>;
+      return menu.some((entry) => entry.path === path);
+    };
+    assert.equal(await hasMenu(), false);
+    expect(await call(consultation, "GET", "/tariffs"), 403, "permission_required");
+
+    await ensurePermission(h().admin, "screen:billing_catalog");
+    expect(await call(org, "POST", `/users/${consultation.userId}/permission-grants`, {
+      permission: "screen:billing_catalog", effect: "allow", reason: "Conferir tarifas da filial",
+    }), 200);
+    assert.equal(await hasMenu(), true);
+    assert.ok((await list(consultation)).ids.includes(x.tariff));
+  });
+
   test("T-F02b-WIRE-DB: o app usa as fábricas Prisma com leitura e escrita por filial", async () => {
     const [role] = await h().client.$queryRaw<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>`
       SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user
