@@ -72,7 +72,11 @@ test("T-06 futuro não contém realizado e títulos pagos não são previstos", 
 });
 
 test("T-10 série vazia tem todos os dias e zeros", async () => {
-  const result = await new ReportService(new InMemoryReportRepository()).listCashFlowProjection(actor, { from: "2026-12-26", to: "2026-12-28", currency: "BRL" }, now);
+  const service = new ReportService(new InMemoryReportRepository());
+  const query = { from: "2026-12-26", to: "2026-12-28", currency: "BRL" };
+  const result = await service.listCashFlowProjection(actor, query, now);
+  const items = await service.listCashFlowProjectionItems(actor, query, { limit: 50, offset: 0 }, now);
+  assert.deepEqual(items, { items: [], total: 0, totalAmount: "0.00", limit: 50, offset: 0 });
   assert.deepEqual(result.days.map((day) => day.date), ["2026-12-26", "2026-12-27", "2026-12-28"]);
   assert.equal(result.openingConfirmedBalance, "0.00");
   assert.deepEqual(result.totals, { confirmedIn: "0.00", confirmedOut: "0.00", forecastIn: "0.00", forecastOut: "0.00" });
@@ -92,13 +96,17 @@ test("T-08 data civil em São Paulo agrupa instante antes da virada local", asyn
   assert.equal(result.days[1]?.confirmedIn, "0.00");
 });
 
-test("filtro por um pátio não soma o saldo da conta que também serve a outro", async () => {
+test("T-04 aplica branch_id e yard_id dentro do escopo do ator na série e nos itens", async () => {
   const repo = new InMemoryReportRepository();
   const entry = (id: string, accountId: string, yardId: string, amount: string) => ({ id, accountId, yardId, occurredAt: new Date("2026-12-26T15:00:00Z"), direction: "in", amount, currency: "BRL" });
   repo.setProjectionData(tenant, {
     yards: [{ id: yardA, branchId: branch }, { id: yardB, branchId: null }],
     accounts: [{ id: "shared", currency: "BRL", openingBalance: "100.00", yardIds: [yardA, yardB] }],
-    entries: [entry("a", "shared", yardA, "5.00"), entry("b", "shared", yardB, "900.00")], titles: [],
+    entries: [entry("a", "shared", yardA, "5.00"), entry("b", "shared", yardB, "900.00")],
+    titles: [
+      { id: "title-a", yardId: yardA, dueDate: "2026-12-26", direction: "receivable", amount: "0.30", paidAmount: "0.10", currency: "BRL", status: "partially_paid" },
+      { id: "title-b", yardId: yardB, dueDate: "2026-12-26", direction: "receivable", amount: "850.00", paidAmount: "0.00", currency: "BRL", status: "open" },
+    ],
   });
   const query = { from: "2026-12-26", to: "2026-12-26", currency: "BRL" };
   const twoYards = new ReportService(repo, { async listByUserForTenant() { return [{ scope_type: "YARD", yard_id: yardA }, { scope_type: "YARD", yard_id: yardB }]; } });
@@ -106,6 +114,14 @@ test("filtro por um pátio não soma o saldo da conta que também serve a outro"
     const result = await service.listCashFlowProjection(actor, { ...query, ...filter }, now);
     assert.equal(result.consolidated, false); assert.equal(result.openingConfirmedBalance, null);
     assert.equal(result.days[0]?.projectedBalance, null); assert.equal(result.totals.confirmedIn, "5.00");
+    assert.deepEqual(result.totals, { confirmedIn: "5.00", confirmedOut: "0.00", forecastIn: "0.20", forecastOut: "0.00" });
+    const items = await service.listCashFlowProjectionItems(actor, { ...query, ...filter }, { limit: 2, offset: 0 }, now);
+    assert.deepEqual(items.items.map(({ sourceId, kind, amount }) => ({ sourceId, kind, amount })), [
+      { sourceId: "a", kind: "confirmed", amount: result.totals.confirmedIn },
+      { sourceId: "title-a", kind: "forecast", amount: result.totals.forecastIn },
+    ]);
+    assert.equal(items.total, 2);
+    assert.equal(items.totalAmount, "5.20");
   }
   const whole = await twoYards.listCashFlowProjection(actor, query, now);
   assert.equal(whole.openingConfirmedBalance, "1005.00"); assert.equal(whole.totals.confirmedIn, "905.00");

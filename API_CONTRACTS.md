@@ -2855,6 +2855,18 @@ Confirmado usa lançamentos não excluídos de contas ativas por `occurred_at`; 
 
 Resposta `data`: `items[] {source: entry|title, sourceId, date, direction: in|out, kind: confirmed|forecast, amount, currency, description, partyName}`, `total`, `totalAmount`, `limit`, `offset`. O detalhe segue o mesmo período, moeda e alcance da série, na mesma transação tenant/RLS com snapshot consistente: confirmados são os lançamentos não excluídos de contas ativas na data-base (`occurred_at` no dia civil de negócio); previstos são os títulos não pagos/não cancelados com saldo restante (`amount - paid_amount` > 0) no intervalo, por `due_date` civil; vencidos anteriores à data-base permanecem apenas no `overdueOpen` da série. Registro sem pátio segue a regra da série: visível só para quem alcança a organização inteira (fail-closed). Ordenação determinística: `date` ASC, `kind` ASC (confirmado antes de previsto), `sourceId` ASC. A paginação vem depois dos filtros: `total` e `totalAmount` (soma exata em centavos dos valores dos itens, sem sinal) cobrem o conjunto filtrado inteiro, inclusive em página vazia, e reconciliam com `totals` da série para o mesmo recorte. A allowlist não inclui conta, tenant, documento, token ou chave técnica; `partyName` é sempre `null` em lançamentos. Dado pessoal: sem `parties:read_personal`, `partyName` sai mascarado (iniciais) e `description` não traz o texto gravado, e sim um genérico pelo tipo do item: `Título`, `Recebimento` (lançamento de entrada) ou `Pagamento` (lançamento de saída), mesmo quando a descrição gravada é `null`. Com a chave, os dois campos saem como gravados.
 
+#### Remoções e Guarda (B-LEG-M13-02)
+
+| Método | Caminho | Permissões | Descrição |
+|---|---|---|---|
+| GET | `/api/v1/reports/removals` | `reports:read` ou `reports:yard_removals` | Relação de Remoção e Guarda no ERP web, com total de veículos e contagem por delegacia. |
+| GET | `/api/v1/reports/removals/export` | `reports:read` + `reports:export` | Exporta o mesmo recorte em CSV ou XLSX (`format=csv` ou `format=xlsx`, padrão CSV). Acima de 10 mil linhas, responde 202 com o identificador do job. |
+| GET | `/api/v1/reports/removals/exports/:exportJobId` | `reports:read` + `reports:export` | Consulta ou baixa a exportação pelo usuário que a solicitou na mesma organização. |
+
+A lista e a exportação aceitam período `from`/`to` (`YYYY-MM-DD`, inclusive), `date_type=auto|entry|exit|payment` (padrão `auto`), `profile_id` (delegacia), `uop_id`, `origin`, `vehicle_type_id` e `branch_id` ou `yard_id`. Para `date_type=exit`, o período é obrigatório. `status`, `group` e `plate` preenchidos retornam 400. O servidor restringe o resultado aos pátios que o ator pode consultar.
+
+Na lista, `limit` vai de 1 a 200 (padrão 50), e `offset` vai de 0 a 1.000.000 (padrão 0). A resposta tem `data {items, pagination {limit,offset,total}, totalVehicles, byAuthority [{id,label,total}]}`. `totalVehicles` e `byAuthority` cobrem todo o conjunto filtrado, inclusive quando a página está vazia. Cada item traz `id`, `plate`, `brand`, `model`, `drv`, `ownerName`, `driverName`, `uopName`, `yardName`, `enteredAt` e `releasedAt`. Os nomes de proprietário e condutor/responsável usam máscara para quem não tem `parties:read_personal`.
+
 ### 4.2 Estoque em custódia (B-LEG-M13-03)
 
 | Método | Caminho | Permissões | Descrição |
