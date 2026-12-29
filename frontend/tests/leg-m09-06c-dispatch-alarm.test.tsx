@@ -234,7 +234,7 @@ test("B-J5 CA-03: erro de receive preserva chamado e sucesso relê", async () =>
 // Uma batida do relógio de 10 s.
 const tick = async () => {
   await act(async () => {
-    for (const interval of [...dom.intervals]) if (interval.ms === 10_000) interval.fn();
+    for (const interval of [...dom.intervals]) if (interval.ms === 10_000) interval.fn?.();
   });
   await settle();
 };
