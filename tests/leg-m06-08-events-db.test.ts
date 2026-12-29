@@ -86,26 +86,27 @@ test("T-04 · evento DRAFT importado usa a filial do pátio na rota real", async
   ]);
   const event = await h.admin.auctionEvent.findFirstOrThrow({ where: { tenant_id: tenantId, branch_id: branch.id } });
   const catalog = `${h.baseUrl}/api/v1/auction-events`;
-  const request = async (account: Parameters<typeof entrar>[1], path = "") => {
-    const session = await entrar(h, account);
+  const request = async (session: Awaited<ReturnType<typeof entrar>>, path = "") => {
     const response = await fetch(catalog + path, { headers: portador(session.accessToken) });
     return { status: response.status, body: await response.json() };
   };
-  const detail = await request(owner, `/${event.id}`);
+  const ownerSession = await entrar(h, owner);
+  const detail = await request(ownerSession, `/${event.id}`);
   assert.equal(detail.status, 200, JSON.stringify(detail.body));
   assert.equal(detail.body.id, event.id);
   assert.equal(detail.body.status, "DRAFT");
-  const ownCatalog = await request(owner);
+  const ownCatalog = await request(ownerSession);
   assert.equal(ownCatalog.status, 200, JSON.stringify(ownCatalog.body));
   assert.deepEqual(ownCatalog.body.items.map(({ id }: { id: string }) => id), [event.id]);
-  const yardLots = await request(owner, `/${event.id}/lots`);
+  const yardLots = await request(ownerSession, `/${event.id}/lots`);
   assert.equal(yardLots.status, 200, JSON.stringify(yardLots.body));
   assert.deepEqual(yardLots.body, { items: [], total: 0 });
   for (const account of [{ ...otherBranchUser, tenantId }, otherTenant]) {
-    const rejected = await request(account, `/${event.id}`);
+    const session = await entrar(h, account);
+    const rejected = await request(session, `/${event.id}`);
     assert.equal(rejected.status, 404, JSON.stringify(rejected.body));
     assert.equal(rejected.body.error.reason, "event_not_found");
-    const excludedCatalog = await request(account);
+    const excludedCatalog = await request(session);
     assert.equal(excludedCatalog.status, 200, JSON.stringify(excludedCatalog.body));
     assert.deepEqual(excludedCatalog.body.items, []);
   }
