@@ -4,6 +4,7 @@ import {
   AUTHORITY_ANTI_ABUSE_DEFAULTS,
   InMemoryPortalAccessLogRepository,
   createPrismaPortalAccessLogRepository,
+  type PortalAccessLogRepository,
 } from "../portal-shared/index.js";
 import {
   AuthorityPortalReadContextResolver,
@@ -67,9 +68,12 @@ export class AuthorityRemovalCallsService {
           callRef: callRef.toLowerCase(),
           credentialId: authorized.credentialId,
           confirmedAt,
+          accessEntry: this.readContext.logEntry("REMOVAL_ARRIVAL_CONFIRMED", "AUTHORIZED", authorized),
         })
       : { kind: "not_found" };
-    await this.readContext.log("REMOVAL_ARRIVAL_CONFIRMED", LOG_OUTCOME[outcome.kind], authorized);
+    if (outcome.kind !== "confirmed" && outcome.kind !== "already_confirmed") {
+      await this.readContext.log("REMOVAL_ARRIVAL_CONFIRMED", LOG_OUTCOME[outcome.kind], authorized);
+    }
     return this.settle(startMs, outcome);
   }
 
@@ -82,12 +86,10 @@ export class AuthorityRemovalCallsService {
 }
 
 const LOG_OUTCOME = {
-  confirmed: "AUTHORIZED",
-  already_confirmed: "AUTHORIZED",
   call_cancelled: "CONFLICT",
   call_not_dispatched: "CONFLICT",
   not_found: "NOT_FOUND",
-} as const satisfies Record<ConfirmAuthorityArrivalOutcome["kind"], string>;
+} as const;
 
 const MIN_LATENCY_MS = 200;
 let singleton: Promise<AuthorityRemovalCallsService> | undefined;
@@ -107,12 +109,12 @@ async function buildDefaultService(): Promise<AuthorityRemovalCallsService> {
     import("./authority-credential.repository.js"),
     import("./authority-unit.repository.js"),
   ]);
-  const [credentials, units, accessLog, calls] = await Promise.all([
+  const [credentials, units, accessLog] = await Promise.all([
     usePrisma ? credentialModule.createPrismaAuthorityCredentialRepository() : credentialModule.getMemoryAuthorityCredentialRepository(),
     usePrisma ? unitModule.createPrismaAuthorityUnitRepository() : unitModule.getMemoryAuthorityUnitRepository(),
     usePrisma ? createPrismaPortalAccessLogRepository() : new InMemoryPortalAccessLogRepository(),
-    usePrisma ? createPrismaCallsRepository() : createMemoryCallsRepository(),
   ]);
+  const calls = await (usePrisma ? createPrismaCallsRepository() : createMemoryCallsRepository(accessLog));
   return new AuthorityRemovalCallsService({
     tenantId: env.PORTAL_TENANT_ID,
     credentials,
@@ -134,7 +136,7 @@ async function createPrismaCallsRepository(): Promise<AuthorityRemovalCallsRepos
   return new PrismaAuthorityRemovalCallsRepository(prisma);
 }
 
-export async function createMemoryCallsRepository(): Promise<AuthorityRemovalCallsRepository> {
+export async function createMemoryCallsRepository(accessLog: PortalAccessLogRepository): Promise<AuthorityRemovalCallsRepository> {
   const [workOrders, dispatches, removals, { InMemoryAuthorityRemovalCallsRepository }] = await Promise.all([
     import("../work-orders/work-order.service.js").then((module) => module.getMemoryWorkOrderRepositoryForTests()),
     import("../field-dispatch/field-dispatch.service.js").then((module) => module.getMemoryFieldDispatchRepositoryForTests()),
@@ -142,6 +144,6 @@ export async function createMemoryCallsRepository(): Promise<AuthorityRemovalCal
     import("./authority-removal-calls.repository.js"),
   ]);
   return new InMemoryAuthorityRemovalCallsRepository(
-    removals.getMemoryAuthorityRemovalRepository(workOrders), workOrders, dispatches,
+    removals.getMemoryAuthorityRemovalRepository(workOrders), workOrders, dispatches, accessLog,
   );
 }

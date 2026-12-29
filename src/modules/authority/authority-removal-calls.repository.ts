@@ -2,6 +2,8 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import type { FieldDispatch, FieldDispatchEvent, FieldDispatchStatus } from "../field-dispatch/field-dispatch.types.js";
+import { portalAccessLogData } from "../portal-shared/portal-access-log.repository.js";
+import type { PortalAccessLogRepository } from "../portal-shared/portal-access-log.types.js";
 import type { InMemoryWorkOrderRepository } from "../work-orders/work-order.repository.js";
 import {
   AUTHORITY_CALL_SITUATIONS,
@@ -179,6 +181,11 @@ export class PrismaAuthorityRemovalCallsRepository implements AuthorityRemovalCa
           entity_id: confirmed[0].id,
           metadata: { confirmedAt: confirmed[0].confirmedAt.toISOString() },
         });
+        if (input.accessEntry) {
+          await tx.portalAccessLog.create({
+            data: portalAccessLogData({ ...input.accessEntry, tenantId: input.tenantId }),
+          });
+        }
         return { kind: "confirmed", confirmedAt: confirmed[0].confirmedAt };
       }
 
@@ -216,10 +223,12 @@ type DispatchReader = {
 type MemoryCall = { readonly requestId: string; readonly live: boolean; readonly row: AuthorityCallRow };
 
 export class InMemoryAuthorityRemovalCallsRepository implements AuthorityRemovalCallsRepository {
+  private readonly pendingConfirmations = new Map<string, Promise<ConfirmAuthorityArrivalOutcome>>();
   constructor(
     private readonly removals: InMemoryAuthorityRemovalRepository,
     private readonly workOrders: Pick<InMemoryWorkOrderRepository, "findById">,
     private readonly dispatches: DispatchReader,
+    private readonly accessLog: PortalAccessLogRepository,
   ) {}
 
   async listPortalCalls(input: ListAuthorityCallsInput): Promise<AuthorityCallsPage> {
@@ -235,14 +244,27 @@ export class InMemoryAuthorityRemovalCallsRepository implements AuthorityRemoval
   }
 
   async confirmArrivalAtomic(input: ConfirmAuthorityArrivalInput): Promise<ConfirmAuthorityArrivalOutcome> {
+    const key = `${input.tenantId}/${input.callRef}`;
+    const previous = this.pendingConfirmations.get(key);
+    // Uma falha de registro não impede a próxima tentativa de verificar e confirmar o mesmo chamado.
+    const attempt = (previous?.catch(() => undefined) ?? Promise.resolve()).then(() => this.confirmAndLog(input));
+    this.pendingConfirmations.set(key, attempt);
+    try {
+      return await attempt;
+    } finally {
+      if (this.pendingConfirmations.get(key) === attempt) this.pendingConfirmations.delete(key);
+    }
+  }
+
+  private async confirmAndLog(input: ConfirmAuthorityArrivalInput): Promise<ConfirmAuthorityArrivalOutcome> {
     const call = (await this.calls(input.tenantId, input.unitIds)).find((item) => item.row.callRef === input.callRef);
     if (!call) return { kind: "not_found" };
-    // Conferir e gravar no mesmo passo síncrono: dois pedidos juntos não passam os dois.
-    if (call.row.callStatus === "DISPATCHED" && call.live) {
-      const result = this.removals.confirmAuthorityArrival(input.tenantId, call.requestId, input.confirmedAt, input.credentialId);
-      return { kind: result.changed ? "confirmed" : "already_confirmed", confirmedAt: result.confirmedAt };
+    if (call.row.authorityArrivalConfirmedAt || call.row.callStatus !== "DISPATCHED" || !call.live) {
+      return explainRefusal({ confirmedAt: call.row.authorityArrivalConfirmedAt, cancelled: call.row.callStatus === "CANCELLED" });
     }
-    return explainRefusal({ confirmedAt: call.row.authorityArrivalConfirmedAt, cancelled: call.row.callStatus === "CANCELLED" });
+    if (input.accessEntry) await this.accessLog.append({ ...input.accessEntry, tenantId: input.tenantId });
+    const result = this.removals.confirmAuthorityArrival(input.tenantId, call.requestId, input.confirmedAt, input.credentialId);
+    return { kind: result.changed ? "confirmed" : "already_confirmed", confirmedAt: result.confirmedAt };
   }
 
   private async calls(tenantId: string, unitIds: readonly string[]): Promise<MemoryCall[]> {

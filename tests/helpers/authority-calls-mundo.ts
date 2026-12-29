@@ -107,7 +107,7 @@ export async function openCallsWorld(connectionString: string) {
             await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
             for (const table of [
               "field_dispatch_events", "field_dispatches", "field_operator_locations", "authority_removal_requests", "audit_logs",
-              "work_orders", "authority_credentials", "authority_units", "yards", "branches", "users",
+              "portal_access_logs", "work_orders", "authority_credentials", "authority_units", "yards", "branches", "users",
             ]) await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);
           });
           await admin.tenant.delete({ where: { id: tenantId } });
@@ -124,6 +124,7 @@ export async function openCallsWorld(connectionString: string) {
     return {
       admin, a, b, close,
       roleName: role.roleName,
+      client: role.client,
       calls: new PrismaAuthorityRemovalCallsRepository(role.client),
       units: new PrismaAuthorityUnitRepository(role.client),
       /** Espera, sem relógio fixo, que `count` conexões do papel sob teste parem numa trava. */

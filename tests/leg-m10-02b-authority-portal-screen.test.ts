@@ -57,7 +57,7 @@ const world = () => {
       const already = state.rows.find((item) => item.callRef === callRef)!.authorityArrivalConfirmedAt;
       const confirmedAt = already ?? NOW;
       state.rows = state.rows.map((item) => (item.callRef === callRef ? { ...item, authorityArrivalConfirmedAt: confirmedAt } : item));
-      return { data: { callId: callRef, alreadyConfirmed: already !== null, authorityArrival: { confirmed: true, confirmedAt: confirmedAt.toISOString() } } };
+      return { data: { callId: callRef, alreadyConfirmed: already !== null, authorityArrival: { confirmed: true, confirmedAt: confirmedAt.toISOString(), canConfirm: false } } };
     }
     if (state.list) return state.list;
     const situation = query.get("situation");
@@ -293,4 +293,22 @@ test("T-02B-06 a tela fala português de negócio e não mostra referência inte
   }
   const attrs = tela.root.all(() => true).flatMap((el) => [...el.attrs.values()]).join(" ");
   assert.doesNotMatch(attrs, /[0-9a-f]{8}-[0-9a-f]{4}/, "nem nos atributos");
+});
+
+test("J1-03 / CA-02-12 HTTP 200 fora do contrato mantém a confirmação por fazer", async () => {
+  const good = { callId: ref(2), alreadyConfirmed: false, authorityArrival: { confirmed: true, confirmedAt: NOW.toISOString(), canConfirm: false } };
+  for (const [name, data] of [
+    ["confirmacao contraditoria", { ...good, authorityArrival: { ...good.authorityArrival, confirmed: false } }],
+    ["data invalida", { ...good, authorityArrival: { ...good.authorityArrival, confirmedAt: "sem-data" } }],
+    ["outro chamado", { ...good, callId: ref(3) }],
+    ["reenvio sem booleano", { ...good, alreadyConfirmed: "false" }],
+    ["acao ainda disponivel", { ...good, authorityArrival: { ...good.authorityArrival, canConfirm: true } }],
+  ] as const) {
+    const tela = await abrirChamados((state) => { state.confirm = { status: 200, data }; });
+    await tela.abrirConfirmacao("TST2A00");
+    await tela.press("Confirmar chegada");
+    assert.ok(tela.modal(), name);
+    assert.match(tela.modal()!.visible, /Não foi possível confirmar agora/, name);
+    assert.doesNotMatch(tela.root.visible, /Chegada confirmada em/, name);
+  }
 });

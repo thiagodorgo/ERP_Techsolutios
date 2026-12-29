@@ -39,14 +39,22 @@ export type RemovalCallsPanelProps = AcceptedRemovalsState & {
   readonly canSeeTechnicians: boolean;
   readonly canOpenWorkOrder: boolean;
   readonly onRetry: () => void;
+  readonly offset: number;
+  readonly pageSize: number;
+  readonly changePage: (offset: number) => void;
   /** Cria o despacho pela rota real; rejeita quando o servidor recusa. */
   readonly onAssign: (workOrderId: string, operatorUserId: string) => Promise<void>;
 };
 
 export function RemovalCallsPanel(props: RemovalCallsPanelProps) {
-  const { items, total, status, stale, lastUpdatedAt, onRetry } = props;
+  const { items, total, status, stale, lastUpdatedAt, onRetry, offset, pageSize, changePage } = props;
   const [expanded, setExpanded] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  function goToPage(nextOffset: number) {
+    setExpanded(null);
+    changePage(nextOffset);
+  }
 
   return (
     <section aria-label="Chamados sem guincho" data-block="removals-without-truck" style={{ marginBottom: "var(--space-16)" }}>
@@ -95,8 +103,14 @@ export function RemovalCallsPanel(props: RemovalCallsPanelProps) {
             </div>
           </div>
         ) : null}
-        {status === "ready" && total > items.length ? (
-          <p style={{ margin: "8px 0 0", fontSize: "var(--text-xs)", color: "var(--text-secondary)" }}>Mostrando os {items.length} primeiros de {total}.</p>
+        {status === "ready" && total > pageSize ? (
+          <nav className="dense-pagination" aria-label="Paginação dos chamados">
+            <div className="dense-pagination__nav">
+              <span className="dense-pagination__range" aria-live="polite">{offset + 1}–{offset + items.length} de {total}</span>
+              <Button type="button" size="sm" variant="secondary" disabled={offset === 0} onClick={() => goToPage(offset - pageSize)}>Anterior</Button>
+              <Button type="button" size="sm" variant="secondary" disabled={offset + pageSize >= total} onClick={() => goToPage(offset + pageSize)}>Próxima</Button>
+            </div>
+          </nav>
         ) : null}
       </Card>
     </section>

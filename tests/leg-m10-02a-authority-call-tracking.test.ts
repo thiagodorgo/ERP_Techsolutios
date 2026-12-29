@@ -46,7 +46,7 @@ async function world() {
     tenantId,
     credentials,
     units,
-    calls: new InMemoryAuthorityRemovalCallsRepository(removals, workOrders, dispatches),
+    calls: new InMemoryAuthorityRemovalCallsRepository(removals, workOrders, dispatches, accessLog),
     accessLog,
     antiAbuse: new AntiAbuse(AUTHORITY_ANTI_ABUSE_DEFAULTS),
     logSecret: "log",
@@ -319,4 +319,29 @@ test("sessão ausente ou credencial suspensa: 401 igual, e a trilha do portal n�
     ["REMOVAL_ARRIVAL_CONFIRMED", "SESSION_INVALID"], ["REMOVAL_ARRIVAL_CONFIRMED", "SESSION_INVALID"],
   ]);
   for (const secret of ["AAA1A11", unitId, author.id, created.requestId]) assert.ok(!JSON.stringify(rows).includes(secret));
+}));
+
+test("J1-01 / CA-02-06 falha no registro de acesso reverte a confirmação; reenvio grava uma vez", () => withWorld(async (w) => {
+  const unitId = await w.unit();
+  const actor = await w.credential(unitId);
+  const call = await w.call(actor.id, unitId, "ABC1D23");
+  await w.dispatch(call.requestId, "on_route", NOW);
+  const append = w.accessLog.append.bind(w.accessLog);
+  let fail = true;
+  w.accessLog.append = async (entry) => {
+    if (fail && entry.action === "REMOVAL_ARRIVAL_CONFIRMED") throw new Error("Falha controlada no registro");
+    await append(entry);
+  };
+  const logs = () => w.accessLog.readForTests().filter((entry) => entry.action === "REMOVAL_ARRIVAL_CONFIRMED");
+
+  const rejection = await w.confirm(actor.session, call.photoTargetRef);
+  const row = w.row(call.requestId);
+  assert.deepEqual([rejection.status, row.authorityArrivalConfirmedAt, row.authorityArrivalConfirmedBy, logs().length], [500, null, null, 0]);
+
+  fail = false;
+  const attempts = await Promise.all([w.confirm(actor.session, call.photoTargetRef), w.confirm(actor.session, call.photoTargetRef)]);
+  assert.deepEqual(attempts.map((response) => response.status), [200, 200]);
+  assert.deepEqual(attempts.map((response) => response.body.data.alreadyConfirmed).sort(), [false, true]);
+  assert.equal(w.row(call.requestId).authorityArrivalConfirmedBy, actor.id);
+  assert.deepEqual(logs().map((entry) => entry.outcome), ["AUTHORIZED"]);
 }));

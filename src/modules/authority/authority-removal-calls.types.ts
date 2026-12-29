@@ -1,4 +1,5 @@
 import type { FieldDispatchStatus } from "../field-dispatch/field-dispatch.types.js";
+import type { AppendPortalAccessLogInput } from "../portal-shared/portal-access-log.types.js";
 import type { AuthorityRemovalStatus } from "./authority-removal.types.js";
 
 // B-LEG-M10-02a — os chamados de remoção que o órgão vê no portal e a confirmação de chegada feita por ele.
@@ -54,6 +55,7 @@ export type ConfirmAuthorityArrivalInput = {
   readonly callRef: string;
   readonly credentialId: string;
   readonly confirmedAt: Date;
+  readonly accessEntry?: AppendPortalAccessLogInput;
 };
 
 export type ConfirmAuthorityArrivalOutcome =

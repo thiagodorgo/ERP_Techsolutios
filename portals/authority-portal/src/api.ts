@@ -567,10 +567,17 @@ export async function confirmRemovalArrival(session: string, callId: string): Pr
     if (response.status === 403 && error.code === "LOCATION_NOTICE_REQUIRED") return { kind: "notice_required" };
     if (response.status === 409 && error.reason === "call_cancelled") return { kind: "refused", reason: "closed" };
     if (response.status === 409 && error.reason === "call_not_dispatched") return { kind: "refused", reason: "no_truck" };
-    const data = isObject(body.data) ? body.data : {};
-    const confirmedAt = isObject(data.authorityArrival) ? str(data.authorityArrival.confirmedAt) : undefined;
-    if (response.status !== 200 || !confirmedAt) return { kind: "error" };
-    return { kind: "confirmed", alreadyConfirmed: data.alreadyConfirmed === true, confirmedAt };
+    if (response.status !== 200 || !isObject(body.data)) return { kind: "error" };
+    const { callId: responseCallId, alreadyConfirmed, authorityArrival } = body.data;
+    if (
+      responseCallId !== callId.toLowerCase() || typeof alreadyConfirmed !== "boolean" ||
+      !isObject(authorityArrival) || authorityArrival.confirmed !== true || authorityArrival.canConfirm !== false
+    ) return { kind: "error" };
+    const confirmedAt = str(authorityArrival.confirmedAt);
+    if (!confirmedAt) return { kind: "error" };
+    const instant = new Date(confirmedAt);
+    if (!Number.isFinite(instant.getTime()) || instant.toISOString() !== confirmedAt) return { kind: "error" };
+    return { kind: "confirmed", alreadyConfirmed, confirmedAt };
   } catch {
     return { kind: "error" };
   } finally {

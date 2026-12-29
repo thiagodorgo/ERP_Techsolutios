@@ -9,9 +9,9 @@ export const REMOVALS_PAGE_LIMIT = 200;
 const path = (id: string, suffix = "") => `/authority-removals/${encodeURIComponent(id)}${suffix}`;
 
 // D-007: sem linha inventada. Modo de demonstração → fila vazia; erro real sobe para a tela mostrar o estado.
-export async function listRemovals(context: RequestsApiContext, query: RemovalListQuery, limit = REMOVALS_PAGE_LIMIT, signal?: AbortSignal): Promise<RemovalPage> {
+export async function listRemovals(context: RequestsApiContext, query: RemovalListQuery, limit = REMOVALS_PAGE_LIMIT, signal?: AbortSignal, offset = 0): Promise<RemovalPage> {
   if (isMockMode()) return { items: [], total: 0 };
-  const params = new URLSearchParams({ limit: String(limit), offset: "0" });
+  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
   if (query.status) params.set("status", query.status);
   if (query.pending !== undefined) params.set("pending", String(query.pending));
   return adaptPage(await apiRequest<unknown>(`/authority-removals?${params.toString()}`, { ...context, signal }));

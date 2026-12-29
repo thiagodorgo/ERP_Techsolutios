@@ -31,7 +31,7 @@ const settle = async () => {
 
 const AT = "2026-12-20T12:00:00.000Z";
 const call = (n: number, extra: Record<string, unknown> = {}) => ({
-  id: `00000000-0000-4000-8000-00000000000${n}`, plate: `TST${n}A00`, vehicleModel: "Sedan", vehicleColor: "Prata", status: "RECEIVED", pendingFields: [], hasNewInfo: false,
+  id: `00000000-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`, plate: `TST${n}A00`, vehicleModel: "Sedan", vehicleColor: "Prata", status: "RECEIVED", pendingFields: [], hasNewInfo: false,
   joinedCount: 0, requestedAt: AT, receivedAt: AT, updatedAt: AT, authorityName: "Órgão Sintético", yardId: "y1", yardName: "Pátio Norte", workOrderId: `os-${n}`, ...extra,
 });
 const place = (id: string, userId: string, name: string, status: string) => ({
@@ -41,6 +41,7 @@ const place = (id: string, userId: string, name: string, status: string) => ({
 const server = {
   calls: [call(1), call(2)] as ReturnType<typeof call>[],
   listStatus: 200,
+  dispatches: [] as { id: string; status: string; workOrderId: string; operatorUserId: string; observation: string }[],
   locationStatus: 200,
   writeStatus: 200,
   held: null as Promise<void> | null,
@@ -59,12 +60,17 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     return json(200, { data: { id: "d-1", ...body, createdAt: AT, updatedAt: AT } });
   }
   if (url.includes("/authority-removals?")) {
-    return server.listStatus === 200 ? json(200, { data: server.calls, pagination: { total: server.calls.length, limit: 200, offset: 0 } }) : json(server.listStatus, { error: { message: "x" } });
+    const query = new URL(url, "http://localhost").searchParams;
+    const offset = Number(query.get("offset"));
+    const limit = Number(query.get("limit"));
+    return server.listStatus === 200
+      ? json(200, { data: server.calls.slice(offset, offset + limit), pagination: { total: server.calls.length, limit, offset } })
+      : json(server.listStatus, { error: { message: "x" } });
   }
   if (url.includes("/field-locations/latest")) {
     return server.locationStatus === 200 ? json(200, { items: [place("a", "u-ocupado", "Técnico Um", "in_service"), place("b", "u-livre", "Técnico Dois", "available")] }) : json(server.locationStatus, {});
   }
-  if (url.includes("/operations/dispatches")) return json(200, { items: [], pagination: { limit: 20, offset: 0, total: 0 } });
+  if (url.includes("/operations/dispatches")) return json(200, { items: server.dispatches, pagination: { limit: 20, offset: 0, total: server.dispatches.length } });
   if (url.includes("/work-orders")) return json(200, { items: [], pagination: { limit: 100, offset: 0, total: 0 } });
   return json(404, {});
 }) as typeof fetch;
@@ -72,8 +78,8 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 const READ = ["field_dispatch:read", "work_orders:read", "authority_removals:read"];
 const ALL = [...READ, "field_dispatch:create", "field_location:read"];
 
-async function mount(permissions: string[] = ALL) {
-  Object.assign(server, { calls: [call(1), call(2)], locationStatus: 200, writeStatus: 200, held: null, seen: [] });
+async function mount(permissions: string[] = ALL, fixture: { calls?: typeof server.calls; dispatches?: typeof server.dispatches } = {}) {
+  Object.assign(server, { calls: fixture.calls ?? [call(1), call(2)], dispatches: fixture.dispatches ?? [], locationStatus: 200, writeStatus: 200, held: null, seen: [] });
   dom.storage.clear();
   dom.intervals.length = 0;
   setStoredSessionPermissions({ ...mockSession, user: { ...mockSession.user, roles: [] } }, permissions);
@@ -101,7 +107,7 @@ async function mount(permissions: string[] = ALL) {
     options: () => elements(container, (el) => el.localName === "option").map((el) => [el.getAttribute("value") ?? String(propsOf(el).value ?? ""), text(el)]),
     select: () => elements(container, (el) => el.localName === "select")[0],
     writes: () => server.seen.filter((item) => item.method === "POST"),
-    tick: async () => { await act(async () => { for (const interval of [...dom.intervals]) interval.fn(); }); await settle(); },
+    tick: async () => { await act(async () => { for (const interval of [...dom.intervals]) interval.fn?.(); }); await settle(); },
     unmount: async () => { await act(async () => root.unmount()); dom.doc.body.removeChild(container); },
   };
 }
@@ -202,4 +208,40 @@ test("T-02C-05 o som de chamado novo é só do Console: aqui chamado que chega n
   assert.equal(sounds, 0);
   assert.ok(!server.seen.some((item) => item.url.includes("/preferences")));
   await tela.unmount();
+});
+
+test("T-02C-02 os cards filtram os despachos e a fila permite navegar por todos os chamados", async () => {
+  const tela = await mount(ALL, {
+    calls: Array.from({ length: 21 }, (_, index) => call(index + 1)),
+    dispatches: [
+      { id: "d-rota", status: "on_route", workOrderId: "os-rota", operatorUserId: "motorista-1", observation: "Despacho na estrada" },
+      { id: "d-fim", status: "completed", workOrderId: "os-fim", operatorUserId: "motorista-2", observation: "Despacho encerrado" },
+    ],
+  });
+  try {
+    const card = () => elements(tela.container, (el) => el.localName === "button" && text(el).includes("Em trânsito"))[0];
+    const dispatchList = () => elements(tela.container, (el) => el.getAttribute("aria-label") === "Lista de despachos")[0];
+    assert.match(text(card()!), /1Em trânsito/);
+    await tela.fire(card(), "onClick");
+    assert.ok(!tela.panel(), "a fila sem guincho não pertence aos despachos em trânsito");
+    assert.equal(propsOf(card()!)["aria-pressed"], true);
+    assert.equal(dispatchList()!.childNodes.length, 1);
+    await tela.fire(card(), "onClick");
+    assert.equal(propsOf(card()!)["aria-pressed"], false);
+    assert.equal(dispatchList()!.childNodes.length, 2);
+
+    assert.equal(tela.rows().length, 20);
+    assert.match(text(tela.rows()[0]!), /TST1A00/);
+    await tela.fire(tela.button("Próxima"), "onClick");
+    assert.equal(tela.rows().length, 1);
+    assert.match(text(tela.rows()[0]!), /TST21A00/);
+    assert.ok(server.seen.some((entry) => /authority-removals.*offset=20/.test(entry.url)));
+
+    server.calls = [call(1)];
+    await tela.tick();
+    assert.equal(tela.rows().length, 1);
+    assert.match(text(tela.rows()[0]!), /TST1A00/, "a ultima pagina desapareceu; volta para uma pagina valida");
+  } finally {
+    await tela.unmount();
+  }
 });

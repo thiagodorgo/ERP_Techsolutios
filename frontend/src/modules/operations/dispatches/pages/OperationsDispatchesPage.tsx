@@ -69,6 +69,7 @@ function DispatchesScreen() {
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
 
   const canSeeCalls = can("authority_removals:read");
+  const showCalls = canSeeCalls && group === "all";
   const calls = useAcceptedRemovals(canSeeCalls && !denied);
 
   const known = lastUpdatedAt !== null && !denied;
@@ -256,7 +257,7 @@ function DispatchesScreen() {
             </div>
           ) : null}
 
-          {canSeeCalls ? (
+          {showCalls ? (
             <RemovalCallsPanel
               {...calls}
               canAssign={canCreate}

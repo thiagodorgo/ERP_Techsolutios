@@ -17,21 +17,37 @@ export type AcceptedRemovalsState = {
   readonly lastUpdatedAt: string | null;
 };
 
+const PAGE_SIZE = 20;
 const INITIAL: AcceptedRemovalsState = { items: [], total: 0, status: "loading", stale: false, lastUpdatedAt: null };
 
 export function useAcceptedRemovals(enabled: boolean) {
   const context = useRequestsContext();
   const [state, setState] = useState<AcceptedRemovalsState>(INITIAL);
+  const [offset, setOffset] = useState(0);
+  const currentOffset = useRef(0);
   const inFlight = useRef<AbortController | null>(null);
+
+  const changePage = useCallback((nextOffset: number) => {
+    inFlight.current?.abort();
+    currentOffset.current = nextOffset;
+    setState(INITIAL);
+    setOffset(nextOffset);
+  }, []);
 
   const refresh = useCallback(async () => {
     if (!enabled || !context.ready) return;
     inFlight.current?.abort();
     const controller = new AbortController();
     inFlight.current = controller;
+    // Uma atribuição pode terminar depois de a pessoa navegar para outra página.
+    const requestedOffset = currentOffset.current;
     try {
-      const page = await listRemovals(context, { status: "RECEIVED" }, undefined, controller.signal);
+      const page = await listRemovals(context, { status: "RECEIVED" }, PAGE_SIZE, controller.signal, requestedOffset);
       if (controller.signal.aborted) return;
+      if (requestedOffset > 0 && requestedOffset >= page.total) {
+        changePage(Math.max(0, Math.ceil(page.total / PAGE_SIZE) - 1) * PAGE_SIZE);
+        return;
+      }
       setState({ items: page.items, total: page.total, status: "ready", stale: false, lastUpdatedAt: new Date().toISOString() });
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -41,17 +57,17 @@ export function useAcceptedRemovals(enabled: boolean) {
     } finally {
       if (inFlight.current === controller) inFlight.current = null;
     }
-  }, [context, enabled]);
+  }, [changePage, context, enabled]);
 
   useEffect(() => {
     void refresh();
     return () => inFlight.current?.abort();
-  }, [refresh]);
+  }, [offset, refresh]);
 
   const tick = useCallback(async () => {
     if (!inFlight.current) await refresh();
   }, [refresh]);
   useAutoRefresh(tick, { enabled: enabled && context.ready && state.status !== "forbidden" });
 
-  return { ...state, context, refresh };
+  return { ...state, context, refresh, offset, pageSize: PAGE_SIZE, changePage };
 }

@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 
-import { setTenantRlsContext } from "../../database/rls.js";
+import { withTenantRls } from "../../database/rls.js";
 import type {
   AppendPortalAccessLogInput,
   PortalAccessLogRepository,
@@ -46,24 +46,25 @@ export class PrismaPortalAccessLogRepository implements PortalAccessLogRepositor
   constructor(private readonly prismaClient: PrismaClient) {}
 
   async append(input: AppendPortalAccessLogInput): Promise<void> {
-    await this.prismaClient.$transaction(async (tx) => {
-      await setTenantRlsContext(tx, input.tenantId);
-      await tx.portalAccessLog.create({
-        data: {
-          tenant_id: input.tenantId,
-          portal: input.portal,
-          action: input.action,
-          outcome: input.outcome,
-          process_id: input.processId ?? null,
-          query_fingerprint: input.queryFingerprint ?? null,
-          ip_hash: input.ipHash,
-          user_agent: input.userAgent ?? null,
-          session_id: input.sessionId ?? null,
-          occurred_at: input.occurredAt,
-        },
-      });
+    await withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
+      await tx.portalAccessLog.create({ data: portalAccessLogData(input) });
     });
   }
+}
+
+export function portalAccessLogData(input: AppendPortalAccessLogInput): Prisma.PortalAccessLogUncheckedCreateInput {
+  return {
+    tenant_id: input.tenantId,
+    portal: input.portal,
+    action: input.action,
+    outcome: input.outcome,
+    process_id: input.processId ?? null,
+    query_fingerprint: input.queryFingerprint ?? null,
+    ip_hash: input.ipHash,
+    user_agent: input.userAgent ?? null,
+    session_id: input.sessionId ?? null,
+    occurred_at: input.occurredAt,
+  };
 }
 
 export async function createPrismaPortalAccessLogRepository(): Promise<PrismaPortalAccessLogRepository> {

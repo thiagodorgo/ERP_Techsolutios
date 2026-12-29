@@ -2,7 +2,9 @@ import "dotenv/config";
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import type { AddressInfo } from "node:net";
 import test from "node:test";
+import type { PrismaClient } from "@prisma/client";
 
 import type { ConfirmAuthorityArrivalOutcome } from "../src/modules/authority/authority-removal-calls.types.js";
 import { openCallsWorld, type SeededCall } from "./helpers/authority-calls-mundo.js";
@@ -126,6 +128,91 @@ if (!connectionString) {
       assert.deepEqual(await operation(), before);
       const audits = await w.a.audits(call.id);
       assert.deepEqual(audits.map((audit) => [audit.actor_user_id, audit.metadata]), [[null, { confirmedAt: at("12:20").toISOString() }]]);
+    }
+  });
+
+  inWorld("J1-01 / CA-02-06 PostgreSQL: falha no registro pela rota reverte confirmacao e auditoria", async (w) => {
+    const [
+      { createPortalApp }, { createAuthorityPortalRouter }, { AuthorityRemovalCallsService },
+      { PrismaAuthorityRemovalCallsRepository }, { PrismaAuthorityCredentialRepository }, portal,
+    ] = await Promise.all([
+      import("../src/portal-app.js"),
+      import("../src/modules/authority/authority-portal.routes.js"),
+      import("../src/modules/authority/authority-removal-calls.service.js"),
+      import("../src/modules/authority/authority-removal-calls.repository.js"),
+      import("../src/modules/authority/authority-credential.repository.js"),
+      import("../src/modules/portal-shared/index.js"),
+    ]);
+    const unitId = await w.a.unit();
+    const credentialId = await w.a.credential(unitId);
+    const call = await w.a.call({ unitId, credentialId, dispatch: { status: "on_route", acceptedAt: at("12:00") } });
+    let failWrite = true;
+    let rejectedWrites = 0;
+    const client = w.client.$extends({
+      query: {
+        portalAccessLog: {
+          async create({ args, query }) {
+            if (failWrite && args.data.action === "REMOVAL_ARRIVAL_CONFIRMED") {
+              try {
+                return await query({ ...args, data: { ...args.data, action: "TEST_INVALID_PORTAL_ACTION" } });
+              } catch (error) {
+                if (String(error).includes("portal_access_logs_action_chk")) rejectedWrites += 1;
+                throw error;
+              }
+            }
+            return query(args);
+          },
+        },
+      },
+    }) as unknown as PrismaClient;
+
+    const sessionSecret = "segredo-sintetico-para-teste-do-portal";
+    const service = new AuthorityRemovalCallsService({
+      tenantId: w.a.tenantId, credentials: new PrismaAuthorityCredentialRepository(w.client),
+      units: w.units, calls: new PrismaAuthorityRemovalCallsRepository(client),
+      accessLog: new portal.PrismaPortalAccessLogRepository(client),
+      antiAbuse: new portal.AntiAbuse(portal.AUTHORITY_ANTI_ABUSE_DEFAULTS),
+      logSecret: "log-sintetico", sessionSecret, minLatencyMs: 0, now: () => at("12:20").getTime(),
+    });
+    const router = createAuthorityPortalRouter(
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      async () => service,
+    );
+    const session = await portal.signAuthoritySession({ credentialId }, { secret: sessionSecret });
+    const server = createPortalApp({ authorityRouter: router }).listen(0, "127.0.0.1");
+    try {
+      await new Promise<void>((resolve, reject) => {
+        server.once("listening", resolve);
+        server.once("error", reject);
+      });
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/portal/v1/authority/removals/${call.callRef}/arrival-confirmation`;
+      const confirm = async () => {
+        const response = await fetch(url, { method: "POST", headers: { authorization: `Bearer ${session}` } });
+        return { status: response.status, body: await response.json() };
+      };
+      const accessTrail = () => w.admin.portalAccessLog.findMany({
+        where: { tenant_id: w.a.tenantId, action: "REMOVAL_ARRIVAL_CONFIRMED" },
+      });
+      const before = await w.a.stored(call.id);
+      const error = await confirm();
+      assert.equal(error.status, 500);
+      assert.equal(rejectedWrites, 1, "o CHECK rejeitou o INSERT real");
+      assert.deepEqual(await w.a.stored(call.id), before);
+      assert.deepEqual(await w.a.audits(call.id), []);
+      assert.deepEqual(await accessTrail(), []);
+
+      failWrite = false;
+      const success = await confirm();
+      const replay = await confirm();
+      assert.deepEqual([success.status, replay.status], [200, 200]);
+      assert.deepEqual([success.body.data.alreadyConfirmed, replay.body.data.alreadyConfirmed], [false, true]);
+      assert.deepEqual(await w.a.stored(call.id), {
+        status: "DISPATCHED", authority_arrival_confirmed_at: at("12:20"), authority_arrival_confirmed_by: credentialId,
+      });
+      assert.equal((await w.a.audits(call.id)).length, 1);
+      assert.deepEqual((await accessTrail()).map((entry) => entry.outcome), ["AUTHORIZED"]);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     }
   });
 
