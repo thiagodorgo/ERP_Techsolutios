@@ -7,6 +7,7 @@ import type { AddressInfo } from "node:net";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
+import { createPrismaImpoundLedgerInputs } from "../src/modules/impound-payments/impound-payment-ledger-inputs.prisma.js";
 import { calculatePayoutPlan } from "../src/modules/payouts/payout-allocation.engine.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 
@@ -195,8 +196,9 @@ if (!connectionString) {
       // ------------------------------------------------------------------ portas do serviço (canal aberto, conta da organização)
       const portCalls: Array<{ method: string; tenantId: string; yardId: string; processId: string; serviceDueCents: number }> = [];
       // Porta de entradas ABERTA e pronta para QUALQUER meio (CA-05B-6): devolve Y 8_000, R = devido − 8_000, margem "2.5" e a
-      // tarifa pix fixa 100. É dublê de teste; a composição de produção segue com a que recusa.
+      // tarifa pix fixa 100. O caminho feliz de reemissão usa o resolvedor Prisma com as vigências semeadas.
       let platformRecipientRef: string | undefined;
+      let useRuntimeInputs = false;
       let payout: { yardActive: boolean; rule: null; plan: ReturnType<typeof calculatePayoutPlan> } | undefined;
       const ledgerInputs = {
         async resolve(input: { tenantId: string; yardId: string; processId: string; serviceDueCents: number; method: string; at: Date }) {
@@ -233,7 +235,9 @@ if (!connectionString) {
           }),
         } as never,
         gate: { isEnabled: async () => true },
-        ledgerInputs: ledgerInputs as never,
+        ledgerInputsInTransaction: tx => ({
+          resolve: input => useRuntimeInputs ? createPrismaImpoundLedgerInputs(tx).resolve(input) : ledgerInputs.resolve(input),
+        }),
         resolveCancellation: async () => ({
           getCharge: async id => {
             providerCalls.push("get:" + id);
@@ -581,7 +585,8 @@ if (!connectionString) {
           assert.deepEqual(await snapshot(), original);
 
           providerConfirms = true;
-          const reissued = await reissue();
+          useRuntimeInputs = true;
+          const reissued = await reissue().finally(() => { useRuntimeInputs = false; });
           assert.equal(reissued.status, 202, reissued.text);
           const newId = reissued.body.intent?.id;
           assert.ok(newId && newId !== intentId);

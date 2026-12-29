@@ -8,6 +8,7 @@ import {
   ImpoundPaymentError,
   LIVE_INTENT_STATUSES,
   LIVE_LINK_STATUSES,
+  type ImpoundLedgerInputsPort,
   type ImpoundPaymentIntent,
   type ImpoundPaymentRef,
   type ImpoundPayoutReservation,
@@ -38,6 +39,7 @@ export type FrozenPublicPaymentAmounts = {
 };
 
 export interface IntentWriteScope {
+  readonly ledgerInputs?: ImpoundLedgerInputsPort;
   readPublicAmounts?(intentId: string, method: string): Promise<FrozenPublicPaymentAmounts | undefined>;
   findPublicPayer?(): Promise<PublicPaymentPayer | undefined>;
   findPublicByAction?(principalId: string, clientActionId: string): Promise<ImpoundPaymentIntent | undefined>;

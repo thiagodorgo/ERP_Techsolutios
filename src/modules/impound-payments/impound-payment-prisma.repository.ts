@@ -14,6 +14,7 @@ import { ImpoundPaymentLedgerError } from "./impound-payment-ledger.service.js";
 import { writeLedgerInTx } from "./impound-payment-ledger.prisma.js";
 import {
   ImpoundPaymentError,
+  type ImpoundLedgerInputsPort,
   LIVE_LINK_STATUSES,
   type CancelReason,
   type HeldReason,
@@ -155,7 +156,10 @@ const NO_TARIFF: TariffResolver = async () => undefined;
 // Wrapper RLS: cada método abre UMA transação da organização (`withTenantRls`). A criação inteira — trava do processo, estado
 // do dossiê, devido capado, irmãs, intenção, referência e fila — roda num só `tx` (v3 §5.2, R-KEEP-3).
 export class RlsPrismaImpoundPaymentRepository implements ImpoundPaymentRepository, ImpoundExpiryRepository {
-  constructor(private readonly prismaClient: PrismaClient) {}
+  constructor(
+    private readonly prismaClient: PrismaClient,
+    private readonly ledgerInputs?: (tx: Prisma.TransactionClient) => ImpoundLedgerInputsPort,
+  ) {}
 
   processExists(tenantId: string, processId: string): Promise<boolean> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundPaymentRepository(tx).processExists(tenantId, processId));
@@ -241,6 +245,7 @@ export class RlsPrismaImpoundPaymentRepository implements ImpoundPaymentReposito
       const charges = new ChargeService(new PrismaChargeRepository(tx), NO_TARIFF);
       const releases = new PrismaReleaseRepository(tx);
       return work({
+        ledgerInputs: this.ledgerInputs?.(tx),
         findYardAccount: () => findYardAccount(tx, tenantId, locked.yardId),
         findPublicPayer: async () => {
           // O encerramento de um papel existente pode atualizar só o vínculo, sem a trava do processo.

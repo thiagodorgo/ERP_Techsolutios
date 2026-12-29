@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { env } from "../../config/env.js";
 import { assertRowsBelongToTenant } from "../../database/rls.js";
@@ -149,7 +149,7 @@ export class ImpoundPaymentService {
     private readonly scopeReader?: UserAccessScopeReader,
     private readonly processes?: ImpoundProcessScopePort,
     // B-LEG-M03-05 (05b-1-R2) — as entradas do livro. Ausente = nenhum retrato montado (`ledgers: []`): o caminho durável
-    // recusa como hoje (`channel_disabled`) e a memória guarda a linha como hoje. A composição Prisma liga a que RECUSA.
+    // recusa como hoje, e a memória guarda a linha como hoje.
     private readonly ledgerInputs?: ImpoundLedgerInputsPort,
     private readonly settlementUnit?: SettlementUnitRunner,
     private readonly requeryPayment?: ImpoundPaymentRequery,
@@ -205,7 +205,7 @@ export class ImpoundPaymentService {
       if (!account || !account.isActive || account.status !== "active" || account.currency !== "BRL") {
         throw ledgerUnavailable("ledger_yard_unset");
       }
-      const snapshot = await this.buildLedger(method, {
+      const snapshot = await this.buildLedger(scope.ledgerInputs, method, {
         tenantId, processId, yardId: state.yardId, serviceDueCents: due.dueCents, intentId: randomUUID(), at: this.clock(),
       });
       if (!snapshot) throw ledgerUnavailable("ledger_inputs_unset");
@@ -353,7 +353,7 @@ export class ImpoundPaymentService {
         : { actorId: internal!.actorId, clientActionId: internalInput?.clientActionId };
       // A recusa financeira antecede a primeira escrita. Pedidos internos com vários meios mantêm a fila sem livro.
       const id = randomUUID();
-      const snapshot = await this.buildLedger(input.methods.length === 1 ? input.methods[0] : undefined, {
+      const snapshot = await this.buildLedger(scope.ledgerInputs, input.methods.length === 1 ? input.methods[0] : undefined, {
         tenantId, processId: normalizedId, yardId: state.yardId, serviceDueCents: due.dueCents,
         intentId: id, actorId: internal?.actorId, at: now,
       });
@@ -577,6 +577,7 @@ export class ImpoundPaymentService {
 
   // A porta resolve os valores dentro da trava, antes das escritas da intenção.
   private async buildLedger(
+    scopedInputs: ImpoundLedgerInputsPort | undefined,
     method: PaymentMethod | undefined,
     context: {
       readonly tenantId: string;
@@ -588,11 +589,12 @@ export class ImpoundPaymentService {
       readonly at: Date;
     },
   ) {
-    if (!method || !this.ledgerInputs) return undefined;
+    const ledgerInputs = scopedInputs ?? this.ledgerInputs;
+    if (!method || !ledgerInputs) return undefined;
     const { yardId, serviceDueCents } = context;
     if (!yardId) throw ledgerUnavailable("ledger_yard_unset");
 
-    const resolution = await this.ledgerInputs.resolve({ ...context, yardId, method });
+    const resolution = await ledgerInputs.resolve({ ...context, yardId, method });
     if (!resolution.ok) throw ledgerUnavailable(resolution.reason);
 
     const value = {
@@ -687,6 +689,7 @@ export type ImpoundPaymentPorts = {
   readonly gate?: OnlinePaymentChannelGate;
   readonly clock?: () => Date;
   readonly ledgerInputs?: ImpoundLedgerInputsPort;
+  readonly ledgerInputsInTransaction?: (tx: Prisma.TransactionClient) => ImpoundLedgerInputsPort;
   readonly requery?: ImpoundPaymentRequery;
   readonly resolveCancellation?: ResolveReissueCancellation;
 };
@@ -745,7 +748,7 @@ export function resetImpoundPaymentRuntimeForTests(): void {
   defaultServicePromise = undefined;
 }
 
-// Sem o REC-04 e o REC-02a, as portas são as de PADRÃO FAIL-CLOSED: nenhuma cobrança nasce em produção.
+// A ativação do canal e a conexão seguem o portão de produção do REC-02a/REC-04.
 export async function createDefaultImpoundPaymentService(): Promise<ImpoundPaymentService> {
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
     return createMemoryImpoundPaymentService();
@@ -755,8 +758,12 @@ export async function createDefaultImpoundPaymentService(): Promise<ImpoundPayme
 }
 
 async function createPrismaImpoundPaymentService(): Promise<ImpoundPaymentService> {
-  const { prisma } = await import("../../database/prisma.js");
+  const [{ prisma }, { createPrismaImpoundLedgerInputs }] = await Promise.all([
+    import("../../database/prisma.js"),
+    import("./impound-payment-ledger-inputs.prisma.js"),
+  ]);
   return buildPrismaImpoundPaymentService(prisma, {
+    ledgerInputsInTransaction: createPrismaImpoundLedgerInputs,
     async resolveCancellation(intent) {
       const { resolvePatioReissueCancellation } = await import("../subscription-billing/outbox/channel.runtime.js");
       return resolvePatioReissueCancellation(intent);
@@ -779,10 +786,9 @@ export async function buildPrismaImpoundPaymentService(client: PrismaClient, por
   ]);
   const scopeReader: UserAccessScopeReader | undefined = new RlsUserAccessScopeRepository(client); // segrecorte:F01 wire
   const processes = scopeReader ? new ImpoundService(new RlsPrismaImpoundRepository(client), undefined, scopeReader) : undefined;
-  // B-LEG-M03-05 (05b-1-R2, R2.4 item 7) — sem porta de entradas injetada, a que RECUSA: nenhuma cobrança de um meio nasce
-  // em produção até a fatia que liga a regra de repasse, a tarifa e a margem do M05-01 F2.
+  // A montagem explícita sem resolvedor de entradas recusa a criação sem retrato.
   return new ImpoundPaymentService(
-    new RlsPrismaImpoundPaymentRepository(client),
+    new RlsPrismaImpoundPaymentRepository(client, ports.ledgerInputsInTransaction),
     ports.connections,
     ports.gate,
     ports.clock,
