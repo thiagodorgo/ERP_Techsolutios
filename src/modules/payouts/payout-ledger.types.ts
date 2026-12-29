@@ -77,6 +77,8 @@ export type PayoutLedgerDetail = {
     readonly invoiceTax: string;
     readonly municipalTax: string;
     readonly distributableBase: string;
+    /** Percentual congelado na cobrança, quando a versão da regra o registrava. */
+    readonly yardPercentage: string | null;
     /** O que fica com a organização depois da tarifa e dos impostos. */
     readonly organizationNet: string;
   };

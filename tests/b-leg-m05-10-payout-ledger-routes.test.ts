@@ -114,13 +114,14 @@ test("T-D15SOC-INTENT: lista e detalhe devolvem a referencia da conferencia", as
   const { RlsPrismaPayoutLedgerReader } = await import("../src/modules/payouts/payout-ledger.prisma.js");
   const payoutId = randomUUID();
   const intentId = randomUUID();
+  let frozenYardPercentage: string | null = "80.000000";
   const payment = { intent_id: intentId, settled_at: new Date("2026-07-01T12:00:00Z"), paid_amount: "100.00" };
   const tx = {
     $executeRaw: async () => 0,
     $queryRaw: async ({ text }: Prisma.Sql) => {
       if (text.includes('AS "total"')) return [{ total: 1 }];
       if (text.includes('AS "payout_id"')) return [{ ...payment, id: randomUUID(), payout_id: payoutId, kind: "share", status: "CALCULATED" }];
-      if (text.includes('AS "organization_net"')) return [{ ...payment, id: payoutId }];
+      if (text.includes('AS "organization_net"')) return [{ ...payment, id: payoutId, yard_percentage: frozenYardPercentage }];
       return [];
     },
   };
@@ -132,6 +133,11 @@ test("T-D15SOC-INTENT: lista e detalhe devolvem a referencia da conferencia", as
     assert.deepEqual([list.status, detail.status], [200, 200]);
     assert.deepEqual([list.body.items[0].payoutId, detail.body.id], [payoutId, payoutId]);
     assert.deepEqual([list.body.items[0].intentId, detail.body.intentId], [intentId, intentId]);
+    assert.equal(detail.body.calculation.yardPercentage, "80.000000");
+    frozenYardPercentage = "0.000000";
+    assert.equal((await h.get("finance", `/${payoutId}`)).body.calculation.yardPercentage, "0.000000");
+    frozenYardPercentage = null;
+    assert.equal((await h.get("finance", `/${payoutId}`)).body.calculation.yardPercentage, null);
   } finally { await h.close(); }
 });
 

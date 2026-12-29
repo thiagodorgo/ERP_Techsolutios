@@ -126,7 +126,9 @@ test("B-LEG-M05-10 (F1): o livro só conta o que foi pago, com organização e p
 
   const detail = await reader.find(whole, ruled.chargeId);
   assert.equal(detail?.intentId, ruled.intentId);
+  assert.equal((await reader.find(whole, unruled.chargeId))?.calculation.yardPercentage, null);
   assert.deepEqual(detail?.calculation, {
+    yardPercentage: "100.000000",
     gross: "100.00", platformMargin: "0.00", serviceDue: "100.00", gatewayFee: "0.00", invoiceTax: "5.00", municipalTax: "2.00", distributableBase: "93.00", organizationNet: "0.00",
   });
   assert.deepEqual(detail?.parts.map((part) => [part.amount, part.percentage]), [
