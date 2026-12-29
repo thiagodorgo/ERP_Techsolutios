@@ -75,8 +75,10 @@ export class AuthorityRemovalTrackingService {
 }
 
 function toTrackingView(record: RemovalTrackingRecord, nowMs: number): RemovalTrackingView {
-  // G-ISO985-01 / contrato 6: despacho terminal encerra o acompanhamento — o status fica, a posição e o tempo não.
-  const terminal = TERMINAL_DISPATCH_STATUSES.has(record.status);
+  // A chegada confirmada no pátio encerra o acompanhamento antes da finalização do despacho.
+  const dispatchEnded = TERMINAL_DISPATCH_STATUSES.has(record.status);
+  const terminal = dispatchEnded || record.yardArrived;
+  const capturedAt = terminal ? null : record.capturedAt;
   const hasPosition = !terminal && record.latitude !== null && record.longitude !== null;
   const hasYard = record.yardLatitude !== null && record.yardLongitude !== null;
   const distanceKm = hasPosition && hasYard
@@ -86,13 +88,13 @@ function toTrackingView(record: RemovalTrackingRecord, nowMs: number): RemovalTr
       ) / 1_000
     : null;
   return {
-    status: record.status,
+    status: !dispatchEnded && record.yardArrived ? "arrived" : record.status,
     terminal,
     driverLabel: record.driverLabel,
     towVehicleLabel: record.towVehicleLabel,
     position: hasPosition ? { latitude: record.latitude!, longitude: record.longitude! } : null,
-    capturedAt: record.capturedAt?.toISOString() ?? null,
-    isStale: record.capturedAt === null || nowMs - record.capturedAt.getTime() > STALE_THRESHOLD_MS,
+    capturedAt: capturedAt?.toISOString() ?? null,
+    isStale: !terminal && (capturedAt === null || nowMs - capturedAt.getTime() > STALE_THRESHOLD_MS),
     yardLabel: record.yardLabel,
     travel: estimateTowTravel(distanceKm),
   };

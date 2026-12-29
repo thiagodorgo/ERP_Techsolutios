@@ -190,6 +190,32 @@ if (!connectionString) {
         assert.equal(otherTenantTracking, undefined, "pedido de outra organização é invisível");
       });
 
+      await t.test("T-J5-08 · a chegada ao pátio é lida da linha do tempo da OS", async () => {
+        const target = {
+          tenantId: seeded.tenantA,
+          credentialId: seeded.credentialA,
+          requestId: seeded.requestA,
+        };
+        assert.ok(ownTracking && typeof ownTracking === "object");
+        assert.equal(ownTracking.yardArrived, false);
+
+        await admin.workOrderEvent.create({
+          data: {
+            tenant_id: seeded.tenantA,
+            work_order_id: seeded.workOrderA,
+            event_type: "work_order_yard_arrival",
+            actor_user_id: seeded.operatorA,
+            message: "Chegada ao pátio registrada pelo técnico.",
+            metadata: { source: "mobile_sync" },
+          },
+        });
+
+        const afterArrival = await tracking.findOwnTracking(target);
+        assert.ok(afterArrival && typeof afterArrival === "object");
+        assert.equal(afterArrival.status, ownTracking.status);
+        assert.equal(afterArrival.yardArrived, true);
+      });
+
       const legacy = await withTenantRls(app, seeded.tenantA, (tx) =>
         new PrismaFieldDispatchRepository(tx).findById(seeded.tenantA, seeded.legacyDispatchA),
       );

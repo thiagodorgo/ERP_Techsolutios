@@ -24,12 +24,14 @@ test("T-J5-04 · projeção calcula linha reta e marca posição antiga sem inve
   const credentialId = randomUUID();
   const requestId = randomUUID();
   const secret = "b-j5-tracking-unit-session-secret";
+  let yardArrived = false;
   const repository: AuthorityRemovalTrackingRepository = {
     async findOwnTracking(input) {
       assert.equal(input.credentialId, credentialId);
       assert.equal(input.requestId, requestId);
       return {
         status: "on_route",
+        yardArrived,
         driverLabel: "Equipe operacional",
         towVehicleLabel: "TOW1A23 · Guincho",
         latitude: -23.5505,
@@ -67,6 +69,16 @@ test("T-J5-04 · projeção calcula linha reta e marca posição antiga sem inve
     "travel",
     "yardLabel",
   ]);
+
+  yardArrived = true;
+  const afterArrival = await service.getRemovalTracking({ authorization: 'Bearer ' + token, requestId });
+  assert.equal(afterArrival.kind, "ok");
+  assert.equal(afterArrival.value.status, "arrived");
+  assert.equal(afterArrival.value.terminal, true, "T-J5-08: a chegada encerra a leitura antes da finalização");
+  assert.equal(afterArrival.value.position, null);
+  assert.equal(afterArrival.value.travel, null);
+  assert.equal(afterArrival.value.capturedAt, null);
+  assert.equal(afterArrival.value.isStale, false);
 });
 
 test("T-J5-06 · sessão usa somente a credencial assinada e alheio recebe não encontrado", async () => {

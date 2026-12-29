@@ -4,6 +4,7 @@ import { withTenantRls } from "../../database/rls.js";
 
 export type RemovalTrackingRecord = {
   readonly status: string;
+  readonly yardArrived: boolean;
   readonly driverLabel: string;
   readonly towVehicleLabel: string;
   readonly latitude: number | null;
@@ -35,6 +36,13 @@ export class PrismaAuthorityRemovalTrackingRepository implements AuthorityRemova
     return withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
       const rows = await tx.$queryRaw<RemovalTrackingRecord[]>`
         SELECT d.status AS status,
+               EXISTS (
+                 SELECT 1
+                   FROM work_order_events arrival
+                  WHERE arrival.tenant_id = w.tenant_id
+                    AND arrival.work_order_id = w.id
+                    AND arrival.event_type = 'work_order_yard_arrival'
+               ) AS "yardArrived",
                u.name AS "driverLabel",
                concat_ws(' · ', v.plate, NULLIF(v.model, '')) AS "towVehicleLabel",
                loc.latitude AS latitude,
