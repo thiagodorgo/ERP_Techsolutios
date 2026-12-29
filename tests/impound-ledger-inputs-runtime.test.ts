@@ -12,7 +12,7 @@ test("T-REISSUE-RUNTIME · Pix usa tarifa vigente e compõe os dois livros", asy
     payoutRule: { findMany: async () => [] },
     tenantPayoutSetting: { findMany: async () => [{ id: "tax", invoice_tax_rate: 20, municipal_tax_rate: 0, valid_from: at, valid_to: null }] },
     yardPayoutTaxSetting: { findMany: async () => [] },
-    payoutPlatformMarginRule: { findMany: async () => [{ id: "margin", status: "ACTIVE", version: 1, percentage: 2.5,
+    payoutPlatformMarginRule: { findMany: async () => [{ id: "margin", status: "ACTIVE", version: 1, percentage: 1,
       effective_from: at, effective_to: null, contract_approved_at: at }] },
     payoutRecipient: { findMany: async () => [
       { id: "manager", kind: "ORGANIZATION", status: "ACTIVE", payment_account_ref: "manager-account", account_confirmed_at: at },
@@ -28,7 +28,7 @@ test("T-REISSUE-RUNTIME · Pix usa tarifa vigente e compõe os dois livros", asy
         assert.deepEqual(query.where, { provider: "stripe", currency: "BRL", payment_method: "pix",
           card_region: "not_applicable", installment_count: 0, effective_from: { lte: at } });
         return { id: "tariff", payment_method: "pix", card_region: "not_applicable", installment_count: 0,
-          fixed_fee_cents: 100, percentage_rate_micros: 0, effective_from: at, created_at: at, created_by: null };
+          fixed_fee_cents: 250, percentage_rate_micros: 0, effective_from: at, created_at: at, created_by: null };
       },
     },
   } as unknown as Prisma.TransactionClient;
@@ -40,12 +40,14 @@ test("T-REISSUE-RUNTIME · Pix usa tarifa vigente e compõe os dois livros", asy
     { ok: false, reason: "provider_tariff_dimensions_unresolved" });
   assert.equal(tariffReads, 1);
   assert.equal(result.payout.plan.gatewayFeeCents, 0n);
+  assert.equal(result.payout.plan.platformMarginCents, 100n);
+  assert.equal(result.payout.plan.grossCents, 10_100n);
   assert.equal(result.payout.plan.holds[0]?.amountCents, 8_000n);
   const charge = buildLedgerSnapshot({
     ...result.value, tenantId: "org", intentId: "intent", operation: "charge:pix", createdBy: null,
   });
-  assert.deepEqual([charge.amountCents, charge.providerFeeCents, charge.platformMarginCents], [10_350, 100, 250]);
+  assert.deepEqual([charge.amountCents, charge.providerFeeCents, charge.platformMarginCents], [10_350, 250, 100]);
   assert.deepEqual(charge.parts.map(part => [part.kind, part.amountCents]), [
-    ["YARD", 8_000], ["MANAGER", 2_000], ["PLATFORM_MARGIN", 250],
+    ["YARD", 8_000], ["MANAGER", 2_000], ["PLATFORM_MARGIN", 100],
   ]);
 });
