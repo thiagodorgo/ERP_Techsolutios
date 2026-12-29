@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart' as drift;
 import 'package:drift/native.dart';
 import 'package:erp_techsolutions_mobile/app/router.dart';
@@ -89,6 +90,7 @@ void main() {
       final receipt = (await _FakePicker().pickImage(
         EvidenceCaptureSource.gallery,
       ))!;
+      expect(photo.bytes, isNot(equals(receipt.bytes)));
       await first.saveDamageEvidence(
         report.localId,
         DamageEvidenceSlot.photo,
@@ -102,6 +104,7 @@ void main() {
       final reopened = open();
       final draft = await reopened.loadDamageEvidence(report.localId);
       expect(draft[DamageEvidenceSlot.photo]?.bytes, photo.bytes);
+      expect(draft[DamageEvidenceSlot.receipt]?.bytes, receipt.bytes);
       expect(
         draft[DamageEvidenceSlot.receipt]?.captureSource,
         EvidenceCaptureSource.gallery,
@@ -146,8 +149,14 @@ void main() {
       expect(await open().loadDamageEvidence(report.localId), isEmpty);
       final receipts = result.report.items.single.receipts;
       expect(receipts.length, 2);
+      final evidenceByHash = {photo.sha256: photo, receipt.sha256: receipt};
+      expect(receipts.map((entry) => entry.sha256Hash), [
+        photo.sha256,
+        receipt.sha256,
+      ]);
       for (final attachment in receipts) {
-        expect(await blobs.load(attachment.localReference!), photo.bytes);
+        final bytes = await blobs.load(attachment.localReference!);
+        expect(bytes, evidenceByHash[attachment.sha256Hash]!.bytes);
       }
       expect(
         (await queue.actionsForTenant(
@@ -470,15 +479,18 @@ CREATE TABLE expense_items (
 
 class _FakePicker implements EvidencePickerService {
   @override
-  Future<EvidencePickerResult?> pickImage(EvidenceCaptureSource source) async =>
-      EvidencePickerResult(
-        fileName: 'evidencia.jpg',
-        mimeType: 'image/jpeg',
-        sizeBytes: 16,
-        captureSource: source,
-        sha256: 'c' * 64,
-        bytes: Uint8List.fromList(List<int>.filled(16, 3)),
-      );
+  Future<EvidencePickerResult?> pickImage(EvidenceCaptureSource source) async {
+    final isCamera = source == EvidenceCaptureSource.camera;
+    final bytes = Uint8List.fromList(List<int>.filled(16, isCamera ? 3 : 7));
+    return EvidencePickerResult(
+      fileName: isCamera ? 'foto-dano.jpg' : 'comprovante.jpg',
+      mimeType: 'image/jpeg',
+      sizeBytes: bytes.length,
+      captureSource: source,
+      sha256: sha256.convert(bytes).toString(),
+      bytes: bytes,
+    );
+  }
 }
 
 class _ReceiptApi implements ExpenseReceiptUploadApi {
