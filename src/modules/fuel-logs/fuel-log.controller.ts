@@ -58,6 +58,16 @@ export class FuelLogController {
     return { data: await service.summary(actor, request.query as Record<string, unknown>) };
   }
 
+  async listPayableReview(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    return { body: await service.listPayableReview(actor, request.query as Record<string, unknown>) };
+  }
+
+  async confirmPayableReview(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    return { data: await service.confirmPayableReview(actor, request.body ?? {}) };
+  }
+
   async get(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const entry = await service.get(actor, readRouteParam(request.params.fuelLogId));

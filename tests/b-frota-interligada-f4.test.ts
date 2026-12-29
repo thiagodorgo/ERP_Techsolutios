@@ -424,3 +424,38 @@ test("T-F7-OFICINA — conferência usa serviço e peças compradas e preserva r
   assert.equal(title?.amount, 128.65);
   assert.equal((await titles.list({ tenantId: tenant.id, includeDeleted: true, limit: 10, offset: 0 })).total, 2);
 });
+
+test("T-F7-POSTO — conferência mostra a conta que ficou ativa e lança só a seleção", async (t) => {
+  const { tenant, vehicle, driver, titles, request } = await fixture(t);
+  const { getMemoryFuelLogRepositoryForTests } = await import("../src/modules/fuel-logs/fuel-log.service.js");
+  const logs = getMemoryFuelLogRepositoryForTests();
+  const common = {
+    tenantId: tenant.id, vehicleId: vehicle.id, operatorId: driver.id, fuelType: "diesel",
+    stationType: "external", liters: 20, odometer: 1000, fueledAt: new Date("2026-11-08T13:00:00Z"),
+  } as const;
+  const pending = await logs.create({ ...common, totalValue: 123.45, paymentMode: "not_informed", paymentDueDate: "2026-12-08" });
+  const withoutDueDate = await logs.create({ ...common, totalValue: 50, paymentMode: "not_informed" });
+  const inactive = await logs.create({ ...common, totalValue: 90, paymentMode: "on_account", isActive: false });
+  await logs.create({ ...common, totalValue: 12, paymentMode: "expense_report" });
+  const kept = await titles.create({
+    tenantId: tenant.id, direction: "payable", partyType: "other", partyName: "Posto",
+    amount: 90, currency: "BRL", status: "open", sourceType: "fuel_log", sourceId: inactive.id,
+    issueDate: common.fueledAt, dueDate: new Date("2026-12-08T13:00:00Z"), competencia: "2026-11", createdBy: driver.id,
+  });
+
+  const path = "/fuel-logs/payable-review";
+  const page = await request(path);
+  assert.equal(page.status, 200, JSON.stringify(page.body));
+  assert.deepEqual(page.body.items.map(({ id }: { id: string }) => id), [pending.id]);
+  assert.deepEqual(page.body.needsDueDate.map(({ id }: { id: string }) => id), [withoutDueDate.id]);
+  assert.deepEqual(page.body.inactiveWithPayable.map(({ id }: { id: string }) => id), [inactive.id]);
+
+  const result = await request(path, "POST", { items: page.body.items });
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  const replay = await request(path, "POST", { items: page.body.items });
+  assert.equal(replay.status, 200, JSON.stringify(replay.body));
+  assert.deepEqual(replay.body.data, result.body.data);
+  assert.equal((await titles.findActiveBySource(tenant.id, "fuel_log", pending.id, "payable"))?.amount, 123.45);
+  assert.equal((await titles.findActiveBySource(tenant.id, "fuel_log", inactive.id, "payable"))?.id, kept.id);
+  assert.equal(await titles.findActiveBySource(tenant.id, "fuel_log", withoutDueDate.id, "payable"), undefined);
+});

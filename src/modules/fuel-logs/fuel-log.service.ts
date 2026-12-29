@@ -1,9 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { deriveBusinessDate } from "../../config/business-time.js";
+import { deriveBusinessDate, deriveCompetencia } from "../../config/business-time.js";
 import { canSeeFinancialRow } from "../financial-entries/financial-yard-scope.js";
-import { titleNotFoundError } from "../financial-titles/financial-title.repository.js";
-import type { FinancialTitle } from "../financial-titles/financial-title.types.js";
+import { periodClosedError, titleNotFoundError } from "../financial-titles/financial-title.repository.js";
+import { FinancialTitleError, type FinancialTitle } from "../financial-titles/financial-title.types.js";
 import { reconcileFleetCostInUnit } from "../fleet-finance/fleet-cost-link.js";
+import {
+  confirmReviewedPayable, fleetPayableSnapshot, hasFleetPayableHistory, parseFleetPayableSelection, requireFleetPayableReview,
+} from "../fleet-finance/fleet-payable-review.js";
 import type { FleetCost } from "../fleet-finance/fleet-cost.types.js";
 import { parseBusinessDate } from "../../config/business-time.js";
 import { registerMemoryFuelOwnerReader } from "../fleet-finance/fleet-cost-owner.js";
@@ -154,6 +157,27 @@ function toFuelCost(log: FuelLog, supplierName?: string, options?: { readonly la
     partyId: log.supplierId, partyName: supplierName ?? "Posto não informado",
     incurredAt: log.fueledAt, dueDate: parseBusinessDate(log.paymentDueDate ?? log.fueledAt),
     description: "Abastecimento da frota", launchLegacy: options?.launchLegacy, yardId: options?.yardId,
+  };
+}
+
+function isFuelPayableReviewCandidate(log: FuelLog): boolean {
+  return log.isActive && log.stationType === "external" && log.totalValue > 0 &&
+    (log.paymentMode === undefined || log.paymentMode === "not_informed" || log.paymentMode === "on_account");
+}
+
+async function readFuelReviewCost(
+  finance: FinancialUowContext,
+  log: FuelLog,
+): Promise<FleetCost | undefined> {
+  if (!isFuelPayableReviewCandidate(log) || !log.paymentDueDate) return undefined;
+  const supplier = log.supplierId ? await finance.suppliers.findById(log.tenantId, log.supplierId) : undefined;
+  return toFuelCost(log, supplier?.name);
+}
+
+function fuelReviewSummary(log: FuelLog) {
+  return {
+    id: log.id, sourceType: "fuel_log", incurredAt: log.fueledAt.toISOString(),
+    amountCents: Math.round(log.totalValue * 100),
   };
 }
 
@@ -440,6 +464,72 @@ export class FuelLogService {
    * by the maintenance module (F2 R1.2) so the odometer stays monotonic across
    * BOTH fuel_logs and maintenance_orders.
    */
+  async listPayableReview(actor: FuelLogActorContext, query: RawRecord) {
+    return this.runPayableReview(actor, async (unit, finance) => {
+      const page = await unit.fuelLogs.list({
+        ...readFuelLogFilters(actor, query), limit: parseLimit(query.limit), offset: parseOffset(query.offset),
+      });
+      const items = [];
+      const needsDueDate = [];
+      const inactiveWithPayable = [];
+      for (const log of page.items) {
+        if (!log.isActive) {
+          if (await finance.titles.findActiveBySource(actor.tenantId, "fuel_log", log.id, "payable")) {
+            inactiveWithPayable.push(fuelReviewSummary(log));
+          }
+          continue;
+        }
+        if (!isFuelPayableReviewCandidate(log) || await hasFleetPayableHistory(finance, actor.tenantId, "fuel_log", log.id)) continue;
+        const cost = await readFuelReviewCost(finance, log);
+        if (cost) items.push(fleetPayableSnapshot(cost));
+        else needsDueDate.push(fuelReviewSummary(log));
+      }
+      const nextOffset = page.offset + page.items.length;
+      return { items, needsDueDate, inactiveWithPayable, nextOffset: nextOffset < page.total ? nextOffset : null };
+    });
+  }
+
+  async confirmPayableReview(actor: FuelLogActorContext, body: RawRecord) {
+    const items = parseFleetPayableSelection(body.items, "fuel_log");
+    return this.runPayableReview(actor, async (unit, finance) => {
+      const periods = new Set<string>();
+      for (const { id } of items) {
+        const log = await this.getEntity(actor, id, unit.fuelLogs);
+        if (isFuelPayableReviewCandidate(log) && log.paymentDueDate &&
+            !(await finance.titles.findActiveBySource(actor.tenantId, "fuel_log", id, "payable"))) {
+          periods.add(deriveCompetencia(log.fueledAt));
+        }
+      }
+      // A competência precede a linha do abastecimento, como na edição e no lançamento unitário.
+      for (const period of [...periods].sort()) await finance.assertPeriodOpenShared(period, periodClosedError);
+      const locked = new Map<string, FuelLog>();
+      for (const id of items.map((item) => item.id).sort()) {
+        const log = await unit.fuelLogs.findByIdForUpdate(actor.tenantId, id);
+        if (!log) throw new FuelLogError(404, "FUEL_LOG_NOT_FOUND", "not_found", "Fuel log was not found.");
+        locked.set(id, log);
+      }
+      const results = [];
+      for (const reviewed of items) {
+        const log = locked.get(reviewed.id);
+        const cost = log && await readFuelReviewCost(finance, log);
+        results.push(await confirmReviewedPayable(finance, actor, cost, reviewed));
+      }
+      return results;
+    });
+  }
+
+  private runPayableReview<T>(
+    actor: FuelLogActorContext,
+    work: (unit: FuelLogUnit, finance: FinancialUowContext) => Promise<T>,
+  ): Promise<T> {
+    const unit = this.references.unit;
+    if (!unit) throw new FinancialTitleError(403, "FINANCIAL_TITLE_FORBIDDEN", "module_not_enabled", "Financeiro não habilitado.");
+    return unit.run(actor, async (ctx) => {
+      const scope = await ctx.finance?.lockActorYardScope(actor.userId);
+      return work(ctx, requireFleetPayableReview(ctx.finance, scope));
+    });
+  }
+
   /** Lançamento da rota antiga: origem e conta sob as mesmas travas e com dados da origem. */
   async launchPayable(actor: FuelLogActorContext, fuelLogId: string, amount: number, dueDate: string, yardId?: string) {
     const observed = await this.getEntity(actor, fuelLogId);
@@ -658,8 +748,8 @@ export class FuelLogService {
     return resolver ? resolver(actor, fuelLogId) : false;
   }
 
-  private async getEntity(actor: FuelLogActorContext, fuelLogId: string): Promise<FuelLog> {
-    const fuelLog = await this.repository.findById(actor.tenantId, parseRequiredUuid(fuelLogId, "fuelLogId"));
+  private async getEntity(actor: FuelLogActorContext, fuelLogId: string, repo = this.repository): Promise<FuelLog> {
+    const fuelLog = await repo.findById(actor.tenantId, parseRequiredUuid(fuelLogId, "fuelLogId"));
 
     if (!fuelLog) {
       throw new FuelLogError(404, "FUEL_LOG_NOT_FOUND", "not_found", "Fuel log was not found.");

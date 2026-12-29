@@ -268,6 +268,37 @@ if (!databaseUrl) {
     assert.equal(await admin.financialTitle.count({ where: fuelTitles(tenantId) }), 0, "correção do legado");
   });
 
+  test("T-F7-POSTO-db — revisões separam conta inativa e confirmam só a seleção", async () => {
+    const { tenantId, vehicle, seedActor } = await seedTenant();
+    const actor = await seedActor("Conferente", ["fuel_logs:read", "screen:fleet.fuel", "financial_titles:create"]);
+    await concederOrganizacao(admin, tenantId, actor.userId);
+    const data = {
+      tenant_id: tenantId, vehicle_id: vehicle.id, operator_id: actor.userId, created_by: actor.userId,
+      fueled_at: new Date("2026-11-08T13:00:00Z"), liters: 20, total_value: 123.45, odometer: 1000,
+      payment_mode: "not_informed", payment_due_date: new Date("2026-12-08T00:00:00Z"),
+    };
+    const fuel = await admin.fuelLog.create({ data });
+    const inactive = await admin.fuelLog.create({ data: { ...data, is_active: false } });
+    const kept = await admin.financialTitle.create({
+      data: {
+        tenant_id: tenantId, direction: "payable", party_type: "other", party_name: "Posto",
+        description: "Conta antiga", amount: 123.45, currency: "BRL", status: "open",
+        issue_date: data.fueled_at, due_date: data.payment_due_date, competencia: "2026-11",
+        source_type: "fuel_log", source_id: inactive.id, created_by: actor.userId, updated_by: actor.userId,
+      },
+    });
+    const path = "/fuel-logs/payable-review";
+    const page = await json(200, call(actor, path));
+    assert.deepEqual(page.items.map(({ id }: { id: string }) => id), [fuel.id]);
+    assert.deepEqual(page.inactiveWithPayable.map(({ id }: { id: string }) => id), [inactive.id]);
+    const first = await json(200, call(actor, path, "POST", { items: page.items }));
+    const replay = await json(200, call(actor, path, "POST", { items: page.items }));
+    assert.deepEqual(replay.data, first.data);
+    assert.equal(await admin.financialTitle.count({ where: fuelTitles(tenantId) }), 2);
+    assert.equal((await admin.financialTitle.findUniqueOrThrow({ where: { id: kept.id } })).status, "open");
+    assert.equal(await admin.financialTitleChange.count({ where: { tenant_id: tenantId, kind: "launched" } }), 1);
+  });
+
   test("T-F5-RDV-db — aprovação usa sessão persistida, respeita pátio e registra um único ato", async () => {
     const { tenantId, seedActor } = await seedTenant(["expense_management"]);
     const approve = ["expense_report:read", "expense_report:approve_manager"] as const;
