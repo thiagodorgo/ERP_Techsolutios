@@ -311,6 +311,26 @@ if (!databaseUrl) {
     assert.equal(await admin.financialTitleChange.count({ where: { tenant_id: tenantId, kind: "launched" } }), 1);
   });
 
+  test("T-F6-CENTRO-db — título usa o centro Frota ativo da organização", async () => {
+    const { tenantId, vehicle, seedActor } = await seedTenant();
+    const author = await seedActor("Responsável pelo abastecimento", FROTA);
+    await concederOrganizacao(admin, tenantId, author.userId);
+    const center = await admin.costCenter.create({
+      data: { tenant_id: tenantId, name: "Frota", is_active: false },
+    });
+    const getTitle = (id: string) =>
+      admin.financialTitle.findFirstOrThrow({ where: { ...fuelTitles(tenantId), source_id: id } });
+    const input = fuelInput(vehicle.id, author.userId);
+
+    const { data: before } = await json(201, call(author, "/fuel-logs", "POST", input));
+    assert.equal((await getTitle(before.id)).cost_center_id, null);
+
+    await admin.costCenter.update({ where: { id: center.id }, data: { is_active: true } });
+    const { data: after } = await json(201, call(author, "/fuel-logs", "POST", { ...input, odometer: input.odometer + 1 }));
+    assert.equal((await getTitle(after.id)).cost_center_id, center.id);
+    assert.equal((await getTitle(before.id)).cost_center_id, null);
+  });
+
   test("T-F7-CARTAO-db — confirmar cartão legado preserva o vencimento da fatura e cria uma única conta", async () => {
     const { tenantId, vehicle, seedActor } = await seedTenant();
     const actor = await seedActor("Conferente do cartão", ["fuel_logs:read", "screen:fleet.fuel", "financial_titles:create"]);

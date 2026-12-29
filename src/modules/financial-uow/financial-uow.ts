@@ -88,6 +88,7 @@ import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-ac
 export interface FinancialUowContext {
   /** Posse da conta, lida na transação corrente, sem conceder acesso à Frota. */
   isFleetManagedFuelLog(sourceId: string): Promise<boolean>;
+  findActiveCostCenterIdByName?(name: string): Promise<string | undefined>;
   readonly classificationActions: ClassificationActionRepository;
   readonly validateClassification?: (centerId: string, originId: string) => Promise<{ center: boolean; origin: boolean }>;
   readonly titles: FinancialTitleRepository;
@@ -190,6 +191,11 @@ export class MemoryFinancialUnitOfWork implements FinancialUnitOfWork {
       const ctx: FinancialUowContext = {
         rollbackOnlineEffects: rollback,
         isFleetManagedFuelLog: (sourceId) => readMemoryFuelOwner(tenantId, sourceId),
+        findActiveCostCenterIdByName: async (name) => {
+          const { findMemoryCostCenterByName } = await import("../registry/financial-classifications/financial-classifications.service.js");
+          const center = await findMemoryCostCenterByName(tenantId, name);
+          return center?.isActive ? center.id : undefined;
+        },
         classificationActions: {
           findByKey: async (tenant, actor, key) => findAction(tenant, actor, key),
           claim: async (action) => { if (findAction(action.tenantId, action.actorUserId, action.clientActionId)) return undefined; const row = { ...action, createdAt: new Date() }; pendingActions.push(row); return row; },

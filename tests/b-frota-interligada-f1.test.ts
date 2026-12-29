@@ -28,8 +28,10 @@ function fixture(scope?: typeof NO_FINANCIAL_REACH) {
     if (key === "findByIdForUpdate") return (...args: Parameters<typeof titles.findByIdForUpdate>) => { events.push("lock"); return target.findByIdForUpdate(...args); };
     return typeof value === "function" ? value.bind(target) : value;
   } });
+  const fleetCostCenterId = randomUUID();
   const flags = { abatement: false, cheque: false, closed: "", activeStockExit: false, baseYardId: undefined as string | undefined };
   const finance = {
+    findActiveCostCenterIdByName: async (name: string) => name === "Frota" ? fleetCostCenterId : undefined,
     titles: observedTitles, titleChanges: changes, lockActorYardScope: async () => scope,
     abatements: { findActiveByTitle: async () => flags.abatement ? { id: "abatement" } : undefined },
     cheques: { findPendingByTitle: async () => flags.cheque ? [{ id: "cheque" }] : [] },
@@ -47,7 +49,7 @@ function fixture(scope?: typeof NO_FINANCIAL_REACH) {
     resolveSupplier: async () => ({ id: supplier, name: "Fornecedor de teste" }),
     hasActiveStockExit: async () => flags.activeStockExit,
   });
-  return { service, fuelLogs, titles, changes, periods, flags, events };
+  return { service, fuelLogs, titles, changes, periods, flags, events, fleetCostCenterId };
 }
 
 test("[FI-01] posto externo cria conta pelo gasto e replay não duplica", async () => {
@@ -69,6 +71,24 @@ test("[FI-01] posto externo cria conta pelo gasto e replay não duplica", async 
   assert.equal(replay.fuelLog.id, first.fuelLog.id);
   assert.equal((await titles.findActiveBySource(actor.tenantId, "fuel_log", first.fuelLog.id, "payable"))?.id, title.id);
   assert.deepEqual(periods, ["2026-07"]);
+});
+
+test("T-F6-CENTRO cria o título no centro Frota configurado e preserva a reclassificação", async () => {
+  const { service, titles, fleetCostCenterId } = fixture();
+  const { fuelLog } = await service.create(actor, {
+    vehicle_id: vehicle, operator_id: actor.userId, fueled_at: "2026-07-10T12:00:00Z",
+    liters: 30, total_value: 123.45, odometer: 1000,
+  });
+  const title = await titles.findActiveBySource(actor.tenantId, "fuel_log", fuelLog.id, "payable");
+  assert.ok(title);
+  assert.equal(title.costCenterId, fleetCostCenterId);
+
+  const otherCenterId = randomUUID();
+  await titles.update({ tenantId: actor.tenantId, financialTitleId: title.id, costCenterId: otherCenterId });
+  await service.update(actor, fuelLog.id, { total_value: 130 });
+  const after = await titles.findById(actor.tenantId, title.id);
+  assert.equal(after?.amount, 130);
+  assert.equal(after?.costCenterId, otherCenterId);
 });
 
 test("[F3-PATIO] título conserva o pátio do dia após troca da base da viatura", async (t) => {
