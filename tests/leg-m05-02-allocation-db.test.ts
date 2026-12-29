@@ -336,9 +336,9 @@ test("T-30 · ORGANIZATION é obrigatória e margem positiva exige PLATFORM", as
 });
 
 function createMarginRule(base: Fixture, percentage: number) {
-  return admin.payoutPlatformMarginRule.create({
+  return admin.platformPayoutShareRate.create({
     data: {
-      tenant_id: base.tenantId, version: 1, percentage, status: "ACTIVE",
+      tenant_id: base.tenantId, version: 1, rate_percent: percentage, status: "ACTIVE",
       effective_from: effectiveFrom, reason: "Margem de teste", contract_approved_at: effectiveFrom,
       contract_approved_by: base.actorId, created_by: base.actorId, updated_by: base.actorId,
     },
