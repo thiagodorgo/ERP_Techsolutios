@@ -172,6 +172,7 @@ const knownAdditionalDifferences: typeof knownInlineDifferences = {
   "finance.invoices": { "sem:001": "tenant_admin", "todos:110": "viewer" },
   "finance.fiscalDocuments": { "sem:001": "tenant_admin" },
   "tenant.fiscalConfiguration": { "sem:001": "manager tenant_admin" },
+  "tenant.integrations": { "sem:001": "tenant_admin" },
   "finance.payments": { "sem:001": "manager tenant_admin viewer" },
   "finance.cheques": { "sem:001": "manager tenant_admin viewer" },
   "finance.period_closes": { "sem:001": "manager tenant_admin viewer" },

@@ -143,7 +143,7 @@ test("T-SERP-06M-MEM a porta de entradas do livro só é chamada com UM meio; 2 
   const lines = repository.outboxForTests();
   assert.deepEqual(
     lines.map((line) => line.ledgers.map((ledger) => [ledger.operation, ledger.yardId, ledger.serviceDueCents, ledger.platformMarginCents, ledger.providerFeeCents, ledger.amountCents])),
-    [[["charge:pix", yardId, 10_000, 250, 100, 10_350]], [], []],
+    [[["charge:pix", yardId, 10_000, 0, 100, 10_100]], [], []], // sem divisão no Stripe, a margem não entra na cobrança
   );
   assert.deepEqual(reservations, [payout, undefined, undefined], "T-02B-DOIS-LIVROS: o plano congelado segue na mesma unidade");
 

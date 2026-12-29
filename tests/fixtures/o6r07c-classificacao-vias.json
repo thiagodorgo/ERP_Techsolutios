@@ -29,7 +29,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 196
+  "n": 198
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -37,7 +37,7 @@
  },
  "MIDDLEWARE /api/v1 · tenantContextMiddleware": {
   "classe": "MIDDLEWARE",
-  "n": 91
+  "n": 92
  },
  "MIDDLEWARE /api/v1 · yardAreaGate": {
   "classe": "MIDDLEWARE",
@@ -1256,6 +1256,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/legacy-import/batches/:batchId/reconciliation": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -3431,6 +3435,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/execute-before-open": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/legacy-import/holds/:issueId/complete": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -4229,7 +4237,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 106
+  "n": 107
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",

@@ -116,7 +116,7 @@ test("T-F4-OFICINA — conclusão soma estoque no custo, lança só serviço e c
   const earlierPeriod = deriveCompetencia(new Date(Date.parse(`${currentPeriod}-01T12:00:00Z`) - 86_400_000));
   periods.setPeriodStatus(tenant.id, earlierPeriod, "closed");
   const { body: late } = await request("/maintenance-orders", "POST", {
-    vehicle_id: vehicle.id, type: "corretiva", description: "Conserto em período já encerrado",
+    vehicle_id: vehicle.id, type: "corretiva", supplier: "Oficina de teste", description: "Conserto em período já encerrado",
   });
   const latePath = `/maintenance-orders/${late.data.id}`;
   assert.equal((await request(latePath, "PATCH", { status: "em_execucao" })).status, 200);

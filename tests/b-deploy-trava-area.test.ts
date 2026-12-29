@@ -260,6 +260,7 @@ test("T-24b ninguém decide sobre pessoa pela leitura crua do alcance", () => {
     "src/modules/professional-statements/professional-statement.service.ts", // ler e montar o extrato de outra pessoa
     "src/modules/teams/team.service.ts", // integrantes da equipe, alcance efetivo em lote
     "src/modules/technician-performance/technician-performance.service.ts", // filtrar técnicos no desempenho, alcance efetivo em lote
+    "src/modules/work-orders/approval.controller.ts", // nomes nas aprovações, alcance efetivo em lote
     "src/modules/work-orders/work-order.service.ts", // atribuir OS a outra pessoa, alcance efetivo em lote
   ]);
   for (const arquivo of ["src/modules/auth/services/identity-link.service.ts", "src/modules/auth/services/session-admin.service.ts"]) {

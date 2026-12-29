@@ -567,6 +567,34 @@
       "routeTemplate": "/api/v1/mobile/checklists/available",
       "sourceFile": "frontend/src/modules/checklists/checklist-runtime.adapter.ts",
       "reason": "ChecklistsPage.tsx contém o ramo de Vistorias e o de Montagem, com permissão por aba. O coletor percorre ambos ao entrar pelo editor."
+    },
+    {
+      "screenId": "tenant.integrations",
+      "method": "GET",
+      "routeTemplate": "/api/v1/approvals/pending",
+      "sourceFile": "frontend/src/modules/work-orders/approval.service.ts",
+      "reason": "Chamada da moldura AppShell em tela nova: selo de Aprovações do menu (AppShell.tsx:77)."
+    },
+    {
+      "screenId": "tenant.integrations",
+      "method": "GET",
+      "routeTemplate": "/api/v1/group-panel/scope",
+      "sourceFile": "frontend/src/modules/group-panel/group-panel.service.ts",
+      "reason": "Chamada da moldura AppShell em tela nova: decide se o Painel do grupo entra no menu (AppShell.tsx:38)."
+    },
+    {
+      "screenId": "tenant.integrations",
+      "method": "GET",
+      "routeTemplate": "/api/v1/notifications/unread-count",
+      "sourceFile": "frontend/src/modules/notifications/notification.adapter.ts",
+      "reason": "Chamada da moldura AppShell em tela nova: contagem do sino."
+    },
+    {
+      "screenId": "tenant.integrations",
+      "method": "GET",
+      "routeTemplate": "/api/v1/yards",
+      "sourceFile": "frontend/src/modules/patios/yards/yards.service.ts",
+      "reason": "Leitura protegida pela permissão da própria rota (yards): a tela de Integrações lista os pátios para escolher o alcance do provedor."
     }
   ]
 }

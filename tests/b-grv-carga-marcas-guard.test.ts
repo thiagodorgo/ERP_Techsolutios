@@ -44,8 +44,9 @@ const HOMONYMS: Readonly<Record<string, readonly string[]>> = { historico: ["m06
 /** Leituras pontuais de sinais; não criam registros das tabelas lidas. F6 prova marcas e preço no teste próprio. */
 const READ_FOR_SIGNALS: Readonly<Record<string, readonly string[]>> = {
   contas: ["m01-projection.ts", "m03-conference-evidence.ts"],
-  veiculos_itens: ["m01-projection.ts", "m03-conference-evidence.ts", "m06.import.ts"],
-  itens_planilha: ["m03-conference-evidence.ts"],
+  // m04-vehicle-items.ts só classifica a linha para a conferência do M03; não grava nem cria registro.
+  veiculos_itens: ["m01-projection.ts", "m03-conference-evidence.ts", "m04-vehicle-items.ts", "m06.import.ts"],
+  itens_planilha: ["m03-conference-evidence.ts", "m04-vehicle-items.ts"],
   itens_planilha_setor: ["m03-conference-evidence.ts"],
 };
 

@@ -200,12 +200,13 @@ test("T-D15SOC-SPLIT: 80% do patio, socios 60/40, residual e margem separada", a
     rule: { id: "rule", profileId: "profile" },
     allocations: [["RULE", "owner-as-partner", 4_560n], ["RULE", "partner", 3_040n], ["RESIDUAL", null, 2_400n], ["PLATFORM_MARGIN", null, 100n]],
     holds: [],
-    ledger: [["YARD", 7_600], ["MANAGER", 2_400], ["PLATFORM_MARGIN", 100]],
-    charged: 10_350,
+    // D-DONO-2912-TAXA-DA-PLATAFORMA-SO-PELO-STRIPE: sem divisão, o pagador não paga a margem.
+    ledger: [["YARD", 7_600], ["MANAGER", 2_400]],
+    charged: 10_250,
   });
   const legacy = await compose({ taxRate: 5, shares });
   assert.deepEqual(legacy.allocations, [["RULE", "owner-as-partner", 5_700n], ["RULE", "partner", 3_800n], ["RESIDUAL", null, 500n], ["PLATFORM_MARGIN", null, 100n]]);
   const zero = await compose({ taxRate: 5, yardPercentage: "0", shares });
   assert.deepEqual(zero.allocations, [["RESIDUAL", null, 10_000n], ["PLATFORM_MARGIN", null, 100n]]);
-  assert.deepEqual(zero.ledger, [["MANAGER", 10_000], ["PLATFORM_MARGIN", 100]]);
+  assert.deepEqual(zero.ledger, [["MANAGER", 10_000]]);
 });
