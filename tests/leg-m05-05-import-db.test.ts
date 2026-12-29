@@ -144,7 +144,7 @@ async function organization(label: string, options: { readonly profile: "platfor
     : await payouts().publishYardPayoutProfile(actor, options.profile === "platform"
       ? { yardId: yard, receiptMode: "PLATFORM_ACCOUNT", shares: [{ recipientId: recipient.id, percentage: "100" }] }
       : { yardId: yard, receiptMode: "CARD_MACHINE_MANUAL", shares: [] });
-  return { tenant, user, yard, batch, sourceSystem, actor, recipient, profile };
+  return { tenant, user, yard, branchId: fixtureBranchId, batch, sourceSystem, actor, recipient, profile };
 }
 
 function draftInput(org: Awaited<ReturnType<typeof organization>>, rows: Array<Record<string, unknown>>): M05ArchiveInput {
@@ -162,7 +162,10 @@ function draftInput(org: Awaited<ReturnType<typeof organization>>, rows: Array<R
   test("T-REP-RESUMO: conta DRAFT criada, sem contar decisão repetida", async () => {
     const org = await organization("summary", { profile: "platform", confirmed: false });
     const repository = new PrismaLegacyImportRepository(role.client as PrismaClient, clock, legacyM05TaxReader);
-    const projection = draftInput(org, [{ pa_id: "1", pa_perc: "75,25" }, { pa_id: "3", pa_perc: "75,25" }]);
+    const projection = {
+      ...draftInput(org, [{ pa_id: "1", pa_empresa: "1", pa_perc: "75,25" }, { pa_id: "3", pa_empresa: "1", pa_perc: "75,25" }]),
+      sourceOrganizationMap: { "1": org.branchId },
+    };
     await repository.projectM05Archive(org.tenant, projection);
     const checkpoint = (await admin.legacyImportBatch.findUniqueOrThrow({ where: { id: org.batch } })).checkpoint as { m05PayoutSummary: { draftsCreated: number } };
     assert.equal(checkpoint.m05PayoutSummary.draftsCreated, 1);

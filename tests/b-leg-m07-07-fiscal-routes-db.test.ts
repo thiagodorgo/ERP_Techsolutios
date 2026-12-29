@@ -47,7 +47,7 @@ test("T-07 DB: sessão real respeita negação da tela e exige exportação no r
   const foreign = await novaOrganizacao(h, "fiscal-relatorio-outra", { roleKey: "manager" });
   const foreignYard = await db.yard.create({ data: { tenant_id: foreign.tenantId, branch_id: await insertFilialSql(db, foreign.tenantId), name: "Outro pátio", address: "Rua C" } });
   async function makeDocument(tenant: string, user: string, yard: string, plate?: string) {
-    const profile = await db.jurisdictionProfile.create({ data: { tenant_id: tenant, name: "Perfil", scope: "PUBLIC_AGREEMENT" } });
+    const profile = await db.jurisdictionProfile.create({ data: { tenant_id: tenant, name: `Perfil ${yard}`, scope: "PUBLIC_AGREEMENT" } });
     const process = await db.impoundProcess.create({ data: {
       tenant_id: tenant, profile_id: profile.id, yard_id: yard, origin_authority: "Autoridade",
       ...(plate ? { vehicle_plate: plate } : { vehicle_unidentified: true, unidentified_reason: "Não identificada" }), status: "ACTIVE_CUSTODY", entered_at: new Date(),
@@ -56,7 +56,7 @@ test("T-07 DB: sessão real respeita negação da tela e exige exportação no r
       regime_daily_model: "ROLLING_24H", regime_daily_cap: "SIX_MONTHS", regime_release_requirements: [],
     } });
     const charge = await db.processCharge.create({ data: { tenant_id: tenant, process_id: process.id, kind: "REMOVAL", quantity: 1, unit_amount: 10, total_amount: 10, currency: "BRL" } });
-    const classification = await db.fiscalServiceClassification.create({ data: { tenant_id: tenant, service_code: "06.04", description: "Serviço", created_by: user, updated_by: user } });
+    const classification = await db.fiscalServiceClassification.findFirst({ where: { tenant_id: tenant, service_code: "06.04" } }) ?? await db.fiscalServiceClassification.create({ data: { tenant_id: tenant, service_code: "06.04", description: "Serviço", created_by: user, updated_by: user } });
     const rule = await db.fiscalTaxRule.create({ data: { tenant_id: tenant, yard_id: yard, scope_type: "YARD", tax_level: "MUNICIPAL", tax_code: "ISS", rate_percent: 5, regime: "1", created_by: user } });
     const issuer = await db.tenantFiscalSetting.create({ data: { tenant_id: tenant, scope_type: "TENANT", issuer_document: "12345678000190", issuer_municipality_code: "3550308", credential_secret_ref: "secret://fixture", created_by: user } });
     return db.fiscalDocument.create({ data: {
