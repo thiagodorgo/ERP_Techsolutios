@@ -18,6 +18,8 @@ import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_stalled_resolver.dart';
 import 'package:erp_techsolutions_mobile/features/campo/ui/materiais_usados_tela.dart';
+import 'package:erp_techsolutions_mobile/features/campo/ui/atendimento_concluido_tela.dart';
+import 'package:erp_techsolutions_mobile/features/campo/ui/campo_kit.dart';
 import 'package:erp_techsolutions_mobile/features/prestador/data/prestador_local_store.dart';
 import 'package:erp_techsolutions_mobile/features/prestador/data/prestador_repository.dart';
 import 'package:erp_techsolutions_mobile/features/prestador/domain/prestador_models.dart';
@@ -273,6 +275,31 @@ void main() {
       expect(gateRoute(container), '/work-orders/$_wo');
       expect(find.text('Acesso não permitido'), findsNothing);
       expect(find.byType(MateriaisUsadosScreen), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'conclusão do prestador informa que a assinatura só vale na tela',
+    (t) async {
+      for (final situacao in [CampoSituacao.offline, CampoSituacao.falha]) {
+        await t.pumpWidget(
+          MaterialApp(
+            home: AtendimentoConcluidoTela(
+              tipo: TipoAtendimento.prestador,
+              codigoOs: 'OS-D14',
+              servico: 'Manutenção',
+              cliente: 'Cliente',
+              situacao: situacao,
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+        expect(
+          find.textContaining('A assinatura ainda não é guardada'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('as fotos e a assinatura'), findsNothing);
+      }
     },
   );
 

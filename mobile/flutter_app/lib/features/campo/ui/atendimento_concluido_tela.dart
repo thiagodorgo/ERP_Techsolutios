@@ -73,6 +73,7 @@ class AtendimentoConcluidoTela extends StatelessWidget {
     final enviando =
         situacao == CampoSituacao.fila || situacao == CampoSituacao.offline;
     final falha = situacao == CampoSituacao.falha;
+    final prestador = tipo == TipoAtendimento.prestador;
     final estimada = comissao == ComissaoSituacao.estimada || enviando || falha;
 
     Widget metrica(
@@ -129,17 +130,19 @@ class AtendimentoConcluidoTela extends StatelessWidget {
       corpo: [
         CampoTopoSituacao(
           situacao: situacao,
-          textoSemRede:
-              'Sem conexão. A conclusão, as fotos e a assinatura ficam guardadas no aparelho e vão quando a internet voltar.',
+          textoSemRede: prestador
+              ? 'Sem conexão. A conclusão e as fotos ficam guardadas no aparelho e vão quando a internet voltar. A assinatura ainda não é guardada nem enviada à central.'
+              : 'Sem conexão. A conclusão, as fotos e a assinatura ficam guardadas no aparelho e vão quando a internet voltar.',
           textoDesatualizado: 'O valor da comissão pode ter mudado na central.',
         ),
         if (falha)
-          const CampoCartaoSituacao(
+          CampoCartaoSituacao(
             tom: CampoTom.erro,
             icone: Icons.error_outline,
             titulo: 'A central não aceitou a conclusão',
-            texto:
-                'Nada foi perdido: a conclusão, as fotos e a assinatura seguem na fila, no aparelho.',
+            texto: prestador
+                ? 'A conclusão e as fotos seguem na fila, no aparelho. A assinatura ainda não é guardada nem enviada à central.'
+                : 'Nada foi perdido: a conclusão, as fotos e a assinatura seguem na fila, no aparelho.',
           ),
         if (comissao != ComissaoSituacao.semComissao)
           CampoCartao(
