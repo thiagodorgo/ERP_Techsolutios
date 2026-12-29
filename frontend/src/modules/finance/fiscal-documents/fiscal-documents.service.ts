@@ -52,6 +52,7 @@ export async function getFiscalDaily(context: FiscalApiContext, query: FiscalDoc
 const EMPTY_PAGE: FiscalDocumentsPage = {
   items: [],
   summary: { total: 0, byStatus: { DRAFT: 0, PROCESSING: 0, UNKNOWN: 0, CONFIRMED: 0, REJECTED: 0, CANCELLING: 0, CANCELLED: 0 }, stuck: 0, totalAmount: "0.00" },
+  filteredSummary: null,
   pagination: { page: 1, pageSize: 0, totalItems: 0, totalPages: 1 },
   totalAmountCents: 0,
 };
