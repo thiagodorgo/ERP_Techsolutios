@@ -189,6 +189,41 @@ if (!connectionString) {
     assert.equal(result.document.voidClientActionId, "void-action");
   });
 
+  test("T-15 · a nota manual retém o processo antes e depois da anulação", async () => {
+    const constraint = "fiscal_manual_documents_process_fkey";
+    const definitions = await admin.$queryRaw<Array<{ definition: string }>>`
+      SELECT pg_get_constraintdef(oid) AS definition
+      FROM pg_constraint
+      WHERE conrelid = 'public.fiscal_manual_documents'::regclass AND conname = ${constraint}
+    `;
+    assert.deepEqual(definitions.map(({ definition }) => definition.replace(/\s+/g, " ")), [
+      "FOREIGN KEY (tenant_id, process_id) REFERENCES impound_processes(tenant_id, id) ON UPDATE CASCADE ON DELETE RESTRICT",
+    ]);
+
+    const { input, tenantId, processId } = await createFixture();
+    const repo = repository();
+    const { document } = await repo.register(input, authorization);
+    const deleteProcess = () => withTenantRls(admin, tenantId, (tx) => tx.$executeRaw`
+      DELETE FROM impound_processes WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid
+    `);
+    const isProcessForeignKeyViolation = (error: unknown) => {
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2010") return false;
+      const adapter = error.meta?.driverAdapterError as
+        { cause?: { originalCode?: string; originalMessage?: string } } | undefined;
+      return adapter?.cause?.originalCode === "23503" &&
+        adapter.cause.originalMessage?.includes(`"${constraint}"`) === true;
+    };
+
+    await assert.rejects(deleteProcess, isProcessForeignKeyViolation);
+    await repo.void({
+      ...input, documentId: document.id, clientActionId: "void-for-retention", reason: "Nota duplicada",
+    }, authorization);
+    await assert.rejects(deleteProcess, isProcessForeignKeyViolation);
+    const retained = await repo.findById(tenantId, processId, document.id);
+    assert.equal(retained?.id, document.id);
+    assert.equal(retained?.status, "VOIDED");
+  });
+
   function simultaneousAuthorization() {
     let waiting = 0;
     let release!: () => void;
