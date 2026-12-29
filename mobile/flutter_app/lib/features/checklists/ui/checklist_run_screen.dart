@@ -14,6 +14,7 @@ import '../../../core/network/api_error.dart';
 import '../../../core/permissions/mobile_gates.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
+import '../../campo/ui/evidencia_assinatura_telas.dart';
 import '../../work_orders/data/work_order_repository.dart';
 import '../../work_orders/domain/work_order_models.dart';
 import '../data/checklist_repository.dart';
@@ -23,7 +24,6 @@ import '../domain/signature_image.dart';
 import 'checklist_navigation.dart';
 import 'checklist_partes.dart';
 import 'entrega_diferencas_card.dart';
-import 'signature_pad.dart';
 import 'vehicle_asset_helper.dart';
 import 'yard_entry_photos_screen.dart';
 
@@ -1460,7 +1460,15 @@ class _SignatureField extends StatelessWidget {
   Future<void> _capture(BuildContext context) async {
     final name = await _askName(context);
     if (name == null || !context.mounted) return;
-    final encoded = await showSignatureCaptureSheet(context, title: _title);
+    final encoded = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (captureContext) => AssinaturaPaisagemTela(
+          titulo: _title,
+          onConfirmar: (strokes) => Navigator.of(captureContext).pop(strokes),
+        ),
+      ),
+    );
     if (encoded == null) return;
     final bytes = await SignatureImage.renderPng(encoded);
     if (bytes.isEmpty) return;
