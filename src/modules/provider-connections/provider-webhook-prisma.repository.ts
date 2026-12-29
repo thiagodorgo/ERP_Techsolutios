@@ -3,7 +3,7 @@ import type { PrismaClient } from "@prisma/client";
 import { env } from "../../config/env.js";
 import { withTenantRls } from "../../database/rls.js";
 import { createLogger } from "../../infra/logging/logger.js";
-import { EnvVaultKeyProvider, keyForVersion } from "../subscription-billing/vault/vault-keys.js";
+import { EnvVaultKeyProvider, keyForVersion, type VaultKeyProvider } from "../subscription-billing/vault/vault-keys.js";
 import { openProviderCredential } from "./provider-connections.vault.js";
 import { verifyStripeConnectionWebhook } from "./provider-webhook.verifier.js";
 
@@ -14,7 +14,10 @@ export function hashProviderWebhookKey(key: string): string {
   return createHash("sha256").update(key, "utf8").digest("hex");
 }
 
-export function createProviderWebhookRepository(client: PrismaClient, keys = new EnvVaultKeyProvider(env)) {
+export function createProviderWebhookRepository(
+  client: PrismaClient,
+  keys: VaultKeyProvider = new EnvVaultKeyProvider(env),
+) {
   return {
     async findRoute(key: string) {
       return client.providerWebhookRoute.findFirst({

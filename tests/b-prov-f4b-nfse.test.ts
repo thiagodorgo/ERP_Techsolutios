@@ -124,4 +124,3 @@ test("F4b vínculo gravado indisponível recusa antes de enviar a nota", async (
   assert.deepEqual(scenario.issued, []);
   assert.deepEqual(scenario.consulted, []);
 });
-

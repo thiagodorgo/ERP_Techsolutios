@@ -2,12 +2,15 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { env } from "../../config/env.js";
 import { withTenantRls } from "../../database/rls.js";
 import type { PaymentConnectionPort, PaymentConnectionResolution } from "../impound-payments/impound-payment.types.js";
-import { EnvVaultKeyProvider } from "../subscription-billing/vault/vault-keys.js";
+import { EnvVaultKeyProvider, type VaultKeyProvider } from "../subscription-billing/vault/vault-keys.js";
 import { createPrismaProviderResolverReader } from "./provider-resolver-prisma.reader.js";
 import { ProviderResolutionError, resolveProviderForYard } from "./provider-resolver.js";
 
 export class YardPaymentConnectionPort implements PaymentConnectionPort {
-  constructor(private readonly client: PrismaClient, private readonly keys = new EnvVaultKeyProvider(env)) {}
+  constructor(
+    private readonly client: PrismaClient,
+    private readonly keys: VaultKeyProvider = new EnvVaultKeyProvider(env),
+  ) {}
 
   resolve(tenantId: string, yardId?: string): Promise<PaymentConnectionResolution> {
     return withTenantRls(this.client, tenantId, (tx) => this.resolveInTransaction(tx, tenantId, yardId), {
