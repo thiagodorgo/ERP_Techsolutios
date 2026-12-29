@@ -98,6 +98,8 @@ test("PostgreSQL · T-M0608-JUNTO retoma os dois relatórios, conserva integrida
     const savedM05 = await reconciliation.list(tenant.id, partial.id);
     assert.equal(savedM05.length, 5);
     assert.ok(savedM05.every(row => row.report_version === primary));
+    assert.equal((await service.get(actor, partial.id)).status, "blocked");
+    assert.equal((await service.get(actor, partial.id, primary)).status, "ready");
     assert.deepEqual(await monetaryEffects(), before);
     const identity = {
       batch_ref: partial.id, snapshot_sha256: "a".repeat(64), manifest_sha256: "b".repeat(64),

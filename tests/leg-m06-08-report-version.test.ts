@@ -102,6 +102,25 @@ test("T-M0608-VERSAO conserva o bloqueio de M06 nos portões do lote misto", asy
   assert.deepEqual(result.gates.gate_05, { passed: false, reason: "reconciliation_row_partition_invalid" });
 });
 
+test("T-M0608-JUNTO a leitura do lote bloqueia enquanto faltar o relatório M06", async () => {
+  class CombinedRepository extends InMemoryLegacyReconciliationRepository {
+    async readBatchReports(tenant: string, batchId: string) {
+      return { rows: await this.list(tenant, batchId), expectedVersions: [v1, m06Version] };
+    }
+  }
+  const service = new LegacyReconciliationService(new CombinedRepository(), scopes);
+  const historical = await service.generate(tenantId, null, primary);
+  const partial = await service.get(actor, primary.batchId);
+  assert.equal(partial.status, "blocked");
+  assert.equal(partial.integritySha256, historical.integritySha256);
+  assert.equal((await service.get(actor, primary.batchId, v1)).status, "ready");
+
+  await service.generate(tenantId, null, m06);
+  const complete = await service.get(actor, primary.batchId);
+  assert.equal(complete.status, "ready");
+  assert.deepEqual(complete.reports?.map(({ version }) => version), [v1, m06Version]);
+});
+
 test("T-M0608-VERSAO calcula os totais públicos de @1 ou @2 com M06 em primeiro", async () => {
   for (const [snapshot, version] of [[primary, v1], [{ ...primary, geography: [] }, v2]] as const) {
     for (const expected of [undefined, [version, m06Version]] as const) {

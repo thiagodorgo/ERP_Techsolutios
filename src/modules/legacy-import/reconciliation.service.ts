@@ -52,8 +52,11 @@ export class LegacyReconciliationService {
       throw new LegacyReconciliationHttpError(400, "invalid_report_version");
     }
 
+    const batchReports = requestedVersion === undefined
+      ? await this.repository.readBatchReports?.(actor.tenantId, batchId) : undefined;
+    const rows = batchReports?.rows ?? await this.repository.list(actor.tenantId, batchId);
     const groups = new Map<string, LegacyReconciliationResult[]>();
-    for (const row of await this.repository.list(actor.tenantId, batchId)) {
+    for (const row of rows) {
       if (requestedVersion !== undefined && row.report_version !== requestedVersion) continue;
       const group = groups.get(row.report_version);
       if (group) group.push(row);
@@ -61,6 +64,9 @@ export class LegacyReconciliationService {
     }
 
     const reports = [...groups.keys()].sort().map((version) => readReport(groups.get(version)!));
+    const expected = batchReports?.expectedVersions;
+    const incomplete = expected !== undefined && (!Array.isArray(expected) || expected.length === 0 ||
+      new Set(expected).size !== expected.length || !expected.every(version => groups.has(version)));
     const primary = reports[0];
     if (!primary && requestedVersion !== undefined && !issueReportOnly) {
       throw new LegacyReconciliationHttpError(404, "reconciliation_not_found");
@@ -72,7 +78,7 @@ export class LegacyReconciliationService {
     if (!primary) {
       if (!issueReport) throw new LegacyReconciliationHttpError(404, "reconciliation_not_found");
       const { complete, updatedAt, summary } = issueReport;
-      const status = complete && !m05Blocked && !summary.openBlocking ? "ready" : "blocked";
+      const status = complete && !incomplete && !m05Blocked && !summary.openBlocking ? "ready" : "blocked";
       return {
         batchId,
         version: LEGACY_BATCH_ISSUE_REPORT_VERSION,
@@ -89,7 +95,7 @@ export class LegacyReconciliationService {
     return {
       batchId,
       ...primary,
-      status: m05Blocked || issueReport?.summary.openBlocking ? "blocked" : status,
+      status: incomplete || m05Blocked || issueReport?.summary.openBlocking ? "blocked" : status,
       ...(issueReport ? { issueSummary: issueReport.summary } : {}),
       ...(reports.length > 1 ? { reports } : {}),
       ...(m05PayoutSummary ? { m05PayoutSummary } : {}),

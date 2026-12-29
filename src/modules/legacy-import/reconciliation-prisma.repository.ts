@@ -70,6 +70,21 @@ export async function saveLegacyReconciliationTx(
 export class PrismaLegacyReconciliationRepository implements LegacyReconciliationRepository {
   constructor(private readonly client: PrismaClient) {}
 
+  readBatchReports(tenantId: string, batchId: string) {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const batch = await tx.legacyImportBatch.findFirst({
+        where: { tenant_id: tenantId, id: batchId },
+        select: { checkpoint: true, reconciliation_results: { where: { tenant_id: tenantId } } },
+      });
+      const checkpoint = batch?.checkpoint;
+      return {
+        rows: batch?.reconciliation_results ?? [],
+        expectedVersions: checkpoint && typeof checkpoint === "object" && !Array.isArray(checkpoint)
+          ? checkpoint.expectedReconciliationVersions : undefined,
+      };
+    }, { isolationLevel: "RepeatableRead" });
+  }
+
   batchIssueReport(tenantId: string, batchId: string) {
     return withTenantRls(this.client, tenantId, async (tx) => {
       const batch = await tx.legacyImportBatch.findFirst({
