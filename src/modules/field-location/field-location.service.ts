@@ -14,6 +14,7 @@ import {
   type FieldLocationRepository,
 } from "./field-location.repository.js";
 import {
+  FIELD_LOCATION_SOURCES,
   FieldLocationError,
   type FieldLocationActorContext,
   type FieldLocationStoredSource,
@@ -87,6 +88,15 @@ export type FieldLocationServiceOptions = {
 // (falha fechada): nunca vira "pode".
 export type FieldLocationReachReader = typeof resolveUsersReach;
 
+// B-J5 (D-DONO-2212-CARRO-NO-MAPA-SO-COM-RASTREAMENTO) — a organização só vê viatura (rastreador) no Mapa
+// Operacional com o módulo Frota ligado E rastreamento contratado (o molde de `canShowTracking` do authority).
+// Leitor injetado no serviço para a costura de teste; erro na leitura vira "sem rastreamento" (falha fechada).
+export type TrackingAvailabilityReader = (tenantId: string, at: Date) => Promise<boolean>;
+
+// Valor padrão em memória: sem costura, preserva o comportamento anterior (a viatura é isenta de consentimento
+// como sempre foi). O serviço Prisma injeta o leitor real (módulos + addon de rastreamento).
+const trackingAlwaysAvailable: TrackingAvailabilityReader = () => Promise.resolve(true);
+
 export class FieldLocationService {
   private readonly consentGate = new HolderWriteGate(HOLDER_CONSENT_SLOTS);
 
@@ -95,6 +105,7 @@ export class FieldLocationService {
     private readonly resolveOperatorProfileService: () => Promise<OperatorProfileService> = createDefaultOperatorProfileService,
     private readonly options: FieldLocationServiceOptions = {},
     private readonly readReach: FieldLocationReachReader = resolveUsersReach,
+    private readonly canShowTracking: TrackingAvailabilityReader = trackingAlwaysAvailable,
   ) {}
 
   // B-SAN3-17 (item 52, P5 do plano v2): primeiro a validação (400), depois o perfil do ATOR (422
@@ -202,30 +213,38 @@ export class FieldLocationService {
   // B-SEG-USUARIO-ALVO B1b: operador fora do alcance do ator = `undefined`, igual a quem nunca enviou — a mesma porta
   // fecha o mapa da OS (resolveAssignedOperatorLocation) e as rotas de geo (loadRouteEndpointsForTenant), que chamam
   // este método; a isenção de consentimento da viatura (traccar) NÃO isenta o alcance.
+  // B-J5 (D-DONO-2212-CARRO-NO-MAPA-SO-COM-RASTREAMENTO): sem Frota + rastreamento contratado a viatura não conta,
+  // então a fonte isenta fica vazia e só o ponto do app (com consentimento) sobrevive no `keepLive`.
   async latestLiveForOperator(
     actor: FieldLocationActorContext,
     operatorUserId: string,
   ): Promise<FieldOperatorLocation | undefined> {
     if (!(await this.canReadOperator(actor, operatorUserId))) return undefined; // usuario-alvo=local-ao-vivo
+    const trackingVisible = await this.canShowTracking(actor.tenantId, new Date()).catch(() => false);
     const consented = await this.consentedOperators(actor, [operatorUserId]);
     const points = await this.repository.listHistory({
       tenantId: actor.tenantId,
       operatorUserId,
-      sources: consented.has(operatorUserId) ? undefined : CONSENT_EXEMPT_SOURCES,
+      sources: consented.has(operatorUserId)
+        ? (trackingVisible ? undefined : FIELD_LOCATION_SOURCES) // consentido: tudo, mas sem a viatura quando sem rastreamento
+        : (trackingVisible ? CONSENT_EXEMPT_SOURCES : []),
       limit: 1,
     });
-    return this.keepLive(points, consented)[0];
+    return this.keepLive(points, consented, trackingVisible)[0];
   }
 
   // B-SAN3-17 (P7 (a) do dono; CR17R2-02; Emenda 1 da abertura 2.1 e 2.2): o mapa ao vivo do despacho para na hora de
   // mostrar a posição enviada pelo app de quem não consente. O ponto mais novo de quem não consente dá lugar ao último
   // ponto da viatura dele (respeitando o `since`); se não há, o operador sai da página. Custo: 1 leitura de perfil por
   // operador da lista, mais 1 de histórico por operador sem consentimento cujo ponto mais novo é do app.
+  // B-J5 (D-DONO-2212-CARRO-NO-MAPA-SO-COM-RASTREAMENTO): sem Frota + rastreamento contratado a consulta do latest já
+  // exclui a viatura (`sources` sem `traccar`) — o ponto do rastreador não aparece e nem esconde o ponto do app.
   async listLatest(
     actor: FieldLocationActorContext,
     input: Omit<ListLatestFieldLocationsInput, "tenantId">,
   ): Promise<readonly FieldOperatorLocation[]> {
     const limit = normalizeLimit(input.limit);
+    const trackingVisible = await this.canShowTracking(actor.tenantId, new Date()).catch(() => false);
     // B-SEG-USUARIO-ALVO B1b — o alcance entra DENTRO da consulta, ANTES do limite: os candidatos são os
     // operadores com ponto na janela, resolvidos em lote numa leitura só; filtrar depois do limite
     // esconderia gente do próprio pátio atrás de pontos mais recentes de quem está fora.
@@ -238,14 +257,17 @@ export class FieldLocationService {
       since: input.since,
       limit,
       operatorUserIds: visible, // usuario-alvo=local-ultimas
+      sources: trackingVisible ? undefined : FIELD_LOCATION_SOURCES, // B-J5: sem rastreamento, só app/web/system
     });
     const consented = await this.consentedOperators(actor, latest.map((point) => point.operatorUserId));
     const candidates: FieldOperatorLocation[] = [];
     for (const point of latest) {
-      if (this.keepLive([point], consented).length === 1) {
+      if (this.keepLive([point], consented, trackingVisible).length === 1) {
         candidates.push(point);
         continue;
       }
+      // B-J5: sem rastreamento não há viatura para dar lugar ao ponto do app de quem não consente.
+      if (!trackingVisible) continue;
       const exempt = await this.repository.listHistory({
         tenantId: actor.tenantId,
         operatorUserId: point.operatorUserId,
@@ -255,7 +277,7 @@ export class FieldLocationService {
       });
       candidates.push(...exempt);
     }
-    return this.keepLive(candidates, consented).sort(byRecordedAtDesc);
+    return this.keepLive(candidates, consented, trackingVisible).sort(byRecordedAtDesc);
   }
 
   async listHistory(
@@ -281,9 +303,15 @@ export class FieldLocationService {
     });
   }
 
-  private keepLive(points: readonly FieldOperatorLocation[], consented: ReadonlySet<string>): FieldOperatorLocation[] {
+  private keepLive(
+    points: readonly FieldOperatorLocation[],
+    consented: ReadonlySet<string>,
+    trackingVisible: boolean,
+  ): FieldOperatorLocation[] {
     return points
-      .filter((point) => point.source === "traccar" || consented.has(point.operatorUserId));
+      // B-J5: a viatura (`traccar`) depende do rastreamento contratado; o ponto do app depende do
+      // consentimento do titular. Sem contrato, a viatura some mesmo para quem consente.
+      .filter((point) => (point.source === "traccar" ? trackingVisible : consented.has(point.operatorUserId)));
   }
 
   // B-SEG-USUARIO-ALVO B1b — o MESMO portão de /users (modelo em core-saas/routes/users.routes.ts): o predicado
@@ -541,7 +569,17 @@ export function resetFieldLocationRuntimeForTests(): void {
 
 async function createPrismaFieldLocationService(): Promise<FieldLocationService> {
   const { createPrismaFieldLocationRepository } = await import("./field-location-prisma.repository.js");
+  const { PrismaAuthorityRemovalTrackingRepository } = await import("../authority/authority-removal-tracking.repository.js");
+  const { prisma } = await import("../../database/prisma.js");
   const repository = await createPrismaFieldLocationRepository();
 
-  return new FieldLocationService(repository);
+  // B-J5 (D-DONO-2212-CARRO-NO-MAPA-SO-COM-RASTREAMENTO): o MESMO gate do portal da autoridade
+  // (módulos vehicles+telemetry E addon de rastreamento), lido pela sessão da organização.
+  return new FieldLocationService(
+    repository,
+    undefined,
+    undefined,
+    undefined,
+    (tenantId, at) => new PrismaAuthorityRemovalTrackingRepository(prisma).canShowTracking(tenantId, at).catch(() => false),
+  );
 }
