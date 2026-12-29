@@ -17,7 +17,9 @@ const admin = service("ORGANIZATION", null);
 const branch = service("BRANCH", own);
 const patio = service("YARD", yard);
 const foreign = service("BRANCH", other);
+// B-SEG-ANEXO-GENERICO CA-14, R3-B.5.
 const hidden = { statusCode: 404, reason: "not_found" };
+const branchWriteForbidden = { statusCode: 403, reason: "branch_write_forbidden" };
 const unit = await getMemoryAuthorityUnitRepository().create({
   tenantId: actor.tenantId, kind: "ORGAO", name: "Unidade N7", parentUnitId: null, defaultYardId: null, createdBy: actor.userId,
 });
@@ -81,11 +83,12 @@ test("atribuição confere leiloeiro e edital independentemente", async () => {
 test("signatário: pátio lê, filial grava e outra filial recebe 404", async () => {
   const x = await branch.createSignatory(actor, sign);
   await assert.rejects(foreign.updateSignatory(actor, x.id, { attachment_id: randomUUID() }), hidden);
-  for (const reader of [foreign, patio]) {
-    await assert.rejects(reader.createSignatory(actor, sign), hidden);
-    await assert.rejects(reader.updateSignatory(actor, x.id, { full_name: "Outro" }), hidden);
-    await assert.rejects(reader.deleteSignatory(actor, x.id), hidden);
-  }
+  await assert.rejects(foreign.createSignatory(actor, sign), branchWriteForbidden);
+  await assert.rejects(foreign.updateSignatory(actor, x.id, { full_name: "Outro" }), hidden);
+  await assert.rejects(foreign.deleteSignatory(actor, x.id), hidden);
+  await assert.rejects(patio.createSignatory(actor, sign), branchWriteForbidden);
+  await assert.rejects(patio.updateSignatory(actor, x.id, { full_name: "Outro" }), branchWriteForbidden);
+  await assert.rejects(patio.deleteSignatory(actor, x.id), branchWriteForbidden);
   await assert.rejects(foreign.getSignatory(actor, x.id), hidden);
   assert.deepEqual(await foreign.listSignatories(actor), []);
   for (const reader of [admin, branch, patio]) {
@@ -103,9 +106,9 @@ test("pátio lê selo e não pode criar, editar nem revogar", async () => {
   const body = { branch_id: own, authority_unit_id: randomUUID(), role_title: "Direção", authorized_from: "2026-01-01" };
   const seal = await branch.createSeal(actor, body);
   assert.equal((await patio.getSeal(actor, seal.id)).id, seal.id);
-  await assert.rejects(patio.createSeal(actor, { ...body, role_title: "Gestão" }), hidden);
-  await assert.rejects(patio.updateSeal(actor, seal.id, { role_title: "Gestão" }), hidden);
-  await assert.rejects(patio.deleteSeal(actor, seal.id), hidden);
+  await assert.rejects(patio.createSeal(actor, { ...body, role_title: "Gestão" }), branchWriteForbidden);
+  await assert.rejects(patio.updateSeal(actor, seal.id, { role_title: "Gestão" }), branchWriteForbidden);
+  await assert.rejects(patio.deleteSeal(actor, seal.id), branchWriteForbidden);
   await assert.rejects(foreign.getSeal(actor, seal.id), hidden);
 });
 
