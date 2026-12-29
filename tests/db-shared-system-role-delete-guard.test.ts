@@ -117,7 +117,6 @@ const ESCRITAS_CONGELADAS: ReadonlyMap<string, { readonly count: number; readonl
   ["legacy-reconcile-migration-drill-db.test.ts", { count: 1, reason: DRILL_EM_BASE_PROPRIA }],
   ["n9-purchase-quote-share-permission-migration-drill-db.test.ts", { count: 1, reason: "drill da migração real sobre TEMP TABLE roles própria da sessão (pg_temp), descartada com a conexão; nunca escreve no roles compartilhado" }],
   ["plat-perm-migration-drill-db.test.ts", { count: 1, reason: DRILL_EM_BASE_PROPRIA }],
-  ["provider-vehicles-screen-migration-drill-db.test.ts", { count: 1, reason: DRILL_EM_BASE_PROPRIA }],
   ["rec-01-migration-drill-db.test.ts", { count: 1, reason: DRILL_EM_BASE_PROPRIA }],
   ["wo-leitura-scope-db.test.ts", { count: 1, reason: "cria o papel global sob a MESMA trava do provisionamento (pg_advisory_xact_lock 20260863) e não o apaga" }],
   [

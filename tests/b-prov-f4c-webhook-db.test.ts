@@ -80,7 +80,7 @@ test("T-F4C-08-db evento Stripe sem cobrança é persistido uma vez após valida
           await tx.branch.deleteMany({ where });
           await tx.providerConnection.deleteMany({ where });
           await tx.userRoleAssignment.deleteMany({ where });
-          await tx.role.deleteMany({ where });
+          await tx.role.deleteMany({ where: { tenant_id: id } });
           await tx.user.deleteMany({ where });
           await tx.tenant.deleteMany({ where: { id } });
         });

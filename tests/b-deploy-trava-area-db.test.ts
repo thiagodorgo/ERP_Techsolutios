@@ -328,7 +328,9 @@ if (!connectionString) {
       "POST /fuel-logs/payable-review",
       "POST /maintenance-orders/payable-review",
     ]);
-    assert.equal(fechadas.length, 129, "123 rotas anteriores e seis portas de revisão de valores da frota");
+    // Emitir a chave de aviso do provedor é ato da organização inteira, como o resto das credenciais externas.
+    assert.equal(fechadas.filter((linha) => linha.method === "POST" && linha.pattern === "/provider-connections/:connectionId/webhook-key").length, 1);
+    assert.equal(fechadas.length, 130, "123 rotas anteriores, seis portas de revisão de valores da frota e a chave de aviso do provedor");
 
     await t.test("toda rota trancada dá a mesma recusa a pátio, filial e sem pátio, exista ou não o recurso, e nada é gravado", async () => {
       const antes = await retrato();
