@@ -103,6 +103,36 @@ test("T-F05b-DB: lista usa o alcance persistido e a inclusão relê a concessão
     return { projectionBalance: "20.00", asOf, asOfSource: "requested" };
   }, yards);
   const list = (process_id: string) => service.listEligible(actor, eventId, { process_id, offset: 0, limit: 1 });
+  await t.test("T-F05-DB/write: gravação relê a filial depois da conferência do serviço", async () => {
+    const before = (await repository.get(tenantId, eventId))!;
+    const originalBranch = before.branchId!;
+    const otherBranch = foreign.branch_id!;
+    await withTenantRls(client, tenantId, (tx) => tx.userAccessScope.update({
+      where: { id: scopeId }, data: { branch_id: otherBranch },
+    }));
+    try {
+      const fields = {
+        branchId: originalBranch, name: "Mudança", auctionOn: before.auctionOn,
+        edictOn: before.edictOn, classification: before.classification,
+        legacyClassificationLabel: before.legacyClassificationLabel,
+      };
+      await assert.rejects(repository.create(tenantId, userId, randomUUID(), fields, true), {
+        statusCode: 403, reason: "branch_scope_forbidden",
+      });
+      await assert.rejects(repository.update(tenantId, eventId, userId, before.version, fields, null, true), {
+        statusCode: 404, reason: "event_not_found",
+      });
+      await assert.rejects(repository.cancel(tenantId, eventId, userId, before.version, "Cancelamento de teste", true), {
+        statusCode: 404, reason: "event_not_found",
+      });
+      assert.deepEqual(await repository.get(tenantId, eventId), before);
+      assert.deepEqual(await repository.changes(tenantId, eventId), []);
+    } finally {
+      await withTenantRls(client, tenantId, (tx) => tx.userAccessScope.update({
+        where: { id: scopeId }, data: { branch_id: originalBranch },
+      }));
+    }
+  });
   assert.deepEqual((await list(own.id)).items.map((item) => item.process_id), [own.id]);
   assert.equal((await list(foreign.id)).total, 0);
   await assert.rejects(service.addLots(actor, eventId, { process_ids: [own.id, foreign.id] }), {

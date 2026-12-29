@@ -112,7 +112,9 @@ test("T-01c0-FX-2 situation=passed em memória aplica filial e data depois do st
   });
   await repo.publish(tenantId, passedB.event.id, seedActor, new Date());
 
-  const service = new AuctionEventService(repo);
+  const service = new AuctionEventService(repo, {
+    listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }],
+  });
   const byBranch = await service.list(actor(tenantId), { situation: "passed", branch_id: branchA });
   assert.deepEqual(byBranch.items.map((row) => row.event.id), [passedA.event.id]);
 

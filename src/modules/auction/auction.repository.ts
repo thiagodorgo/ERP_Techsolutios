@@ -215,12 +215,12 @@ export function formatAuctionLotNumber(number: bigint): string {
 }
 
 export interface AuctionEventRepository {
-  create(tenantId: string, actorId: string, actionId: string, fields: AuctionEventFields): Promise<{ event: AuctionEventRecord; created: boolean }>;
+  create(tenantId: string, actorId: string, actionId: string, fields: AuctionEventFields, checkBranchScope?: boolean): Promise<{ event: AuctionEventRecord; created: boolean }>;
   list(tenantId: string, query: AuctionEventListQuery, scope?: AuctionEventReadScope): Promise<{ items: Array<{ event: AuctionEventRecord; lotCount: number }>; total: number }>;
   get(tenantId: string, eventId: string): Promise<AuctionEventRecord | undefined>;
   changes(tenantId: string, eventId: string): Promise<AuctionEventChangeRecord[]>;
-  update(tenantId: string, eventId: string, actorId: string, expectedVersion: number, fields: AuctionEventFields, reason: string | null): Promise<AuctionEventRecord>;
-  cancel(tenantId: string, eventId: string, actorId: string, expectedVersion: number, reason: string): Promise<AuctionEventRecord>;
+  update(tenantId: string, eventId: string, actorId: string, expectedVersion: number, fields: AuctionEventFields, reason: string | null, checkBranchScope?: boolean): Promise<AuctionEventRecord>;
+  cancel(tenantId: string, eventId: string, actorId: string, expectedVersion: number, reason: string, checkBranchScope?: boolean): Promise<AuctionEventRecord>;
   addLot(tenantId: string, eventId: string, processId: string, actorId: string, classification: AuctionLotRecord["classification"], legacyLabel: string | null): Promise<{ lot: AuctionLotRecord; created: boolean }>;
   // B-LEG-M06-02: inclusão em massa com snapshot de saldo — transacional, idempotente, lock em ordem
   addLots(tenantId: string, eventId: string, processIds: string[], actorId: string,

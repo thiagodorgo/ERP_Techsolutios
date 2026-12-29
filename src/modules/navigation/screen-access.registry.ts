@@ -301,6 +301,10 @@ export const SCREEN_EMBEDDED_OPERATIONS: Readonly<Record<string, readonly string
 const SCREENS_ANSWER_ALONE: ReadonlySet<string> = new Set([
   ...YARD_CASH_SHARED_OPERATIONS,
   "GET /api/v1/impound-processes/spot-options",
+  // O serviço valida a direção declarada ou a do título antes de liberar a operação financeira.
+  "GET /api/v1/financial-titles/next-document",
+  "POST /api/v1/financial-titles",
+  "POST /api/v1/financial-titles/:financialTitleId/pay",
   // B-LEG-M07-07: a tela Documentos fiscais e o painel da nota nas telas do processo leem a mesma lista.
   "GET /api/v1/fiscal/documents",
 ].map((operation) => {

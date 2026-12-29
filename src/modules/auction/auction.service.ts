@@ -1828,14 +1828,9 @@ export class AuctionEventService {
     private readonly candidatePages?: AuctionEligibilityPagesPort,
   ) {}
 
-  private resolveScope(actor: AuctionActorContext): Promise<EffectiveUserAccessScope> {
-    return resolveScope(this.accessScopes, actor);
-  }
-
   private resolveEventCatalogScope(actor: AuctionActorContext): Promise<EffectiveUserAccessScope> {
-    return this.accessScopes
-      ? resolveEffectiveActorAccessScope(this.accessScopes, actor)
-      : this.resolveScope(actor);
+    if (!this.accessScopes) throw this.scopeReaderUnavailable();
+    return resolveEffectiveActorAccessScope(this.accessScopes, actor);
   }
 
   private scopeReaderUnavailable(): AuctionError {
@@ -1844,7 +1839,7 @@ export class AuctionEventService {
 
   private requireScope(actor: AuctionActorContext): Promise<EffectiveUserAccessScope> {
     if (!this.accessScopes) throw this.scopeReaderUnavailable();
-    return this.resolveScope(actor);
+    return resolveActorAccessScope(this.accessScopes, actor);
   }
 
   private async readableBranches(actor: AuctionActorContext, scope: EffectiveUserAccessScope) {
@@ -1874,7 +1869,7 @@ export class AuctionEventService {
     if (!fields.branchId) throw new AuctionError(422, "AUCTION_INVALID", "branch_id_required", "branch_id is required.");
     if (!fields.edictOn) throw new AuctionError(422, "AUCTION_INVALID", "edict_on_invalid", "Date must be YYYY-MM-DD.");
     this.requireWritableBranch(await this.resolveEventCatalogScope(actor), fields.branchId);
-    return this.repository.create(actor.tenantId, actor.userId, actionId, fields);
+    return this.repository.create(actor.tenantId, actor.userId, actionId, fields, true);
   }
   private async readScope(actor: AuctionActorContext, processes: EffectiveUserAccessScope): Promise<AuctionEventReadScope> {
     return { events: await this.readableBranches(actor, processes), processes };
@@ -1900,8 +1895,9 @@ export class AuctionEventService {
   }
   async update(actor: AuctionActorContext, eventId: string, body: RawRecord) {
     const id = parseRequiredUuid(eventId, "eventId");
-    const current = await this.repository.get(actor.tenantId, id);
-    if (!current) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
+    const scope = await this.requireScope(actor);
+    const current = this.requireReadableEvent(await this.repository.get(actor.tenantId, id), await this.readableBranches(actor, scope));
+    this.requireWritableBranch(scope, current.branchId);
     const merged = {
       branch_id: Object.hasOwn(body, "branch_id") ? body.branch_id : current.branchId,
       name: Object.hasOwn(body, "name") ? body.name : current.name,
@@ -1910,27 +1906,24 @@ export class AuctionEventService {
       classification: Object.hasOwn(body, "classification") ? body.classification : current.classification,
       legacy_classification_label: Object.hasOwn(body, "legacy_classification_label") ? body.legacy_classification_label : current.legacyClassificationLabel,
     };
-    const scope = await this.resolveScope(actor);
-    this.requireWritableBranch(scope, current.branchId);
     const fields = readEventFields(merged);
     this.requireWritableBranch(scope, fields.branchId);
     const version = expectedVersion(body);
     if (version !== current.version) throw new AuctionError(409, "AUCTION_CONFLICT", "version_conflict", "Auction event version changed.");
     return this.repository.update(actor.tenantId, id, actor.userId, version, fields,
-      typeof body.reason === "string" ? body.reason.trim().slice(0, 500) || null : null);
+      typeof body.reason === "string" ? body.reason.trim().slice(0, 500) || null : null, true);
   }
   async cancel(actor: AuctionActorContext, eventId: string, body: RawRecord) {
     const id = parseRequiredUuid(eventId, "eventId");
     const version = expectedVersion(body);
     const reason = requiredReason(body);
-    const scope = await this.resolveScope(actor);
+    const scope = await this.requireScope(actor);
     if (!scope.organizationWide) {
-      const current = await this.repository.get(actor.tenantId, id);
-      if (!current) throw auctionEventNotFound();
+      const current = this.requireReadableEvent(await this.repository.get(actor.tenantId, id), await this.readableBranches(actor, scope));
       this.requireWritableBranch(scope, current.branchId);
       if (version !== current.version) throw new AuctionError(409, "AUCTION_CONFLICT", "version_conflict", "Auction event version changed.");
     }
-    return this.repository.cancel(actor.tenantId, id, actor.userId, version, reason);
+    return this.repository.cancel(actor.tenantId, id, actor.userId, version, reason, true);
   }
   async addLot(actor: AuctionActorContext, eventId: string, body: RawRecord) {
     const result = await this.includeLots(actor, eventId, { process_ids: [parseRequiredUuid(body.process_id, "process_id")] },
@@ -1941,7 +1934,7 @@ export class AuctionEventService {
   async listLots(actor: AuctionActorContext, eventId: string, query: RawRecord) {
     const id = parseRequiredUuid(eventId, "eventId");
     const { offset, limit } = page(query);
-    const scope = await this.resolveScope(actor);
+    const scope = await this.requireScope(actor);
     return this.repository.listLots(actor.tenantId, id, offset, limit, await this.readScope(actor, scope));
   }
 
@@ -2201,10 +2194,10 @@ export class AuctionEventService {
   }
 
   async publish(actor: AuctionActorContext, eventId: string, body: RawRecord): Promise<AuctionEventRecord> {
+    const scope = await this.requireScope(actor);
     const id = parseRequiredUuid(eventId, "eventId");
     const event = await this.repository.get(actor.tenantId, id);
     if (!event) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
-    const scope = await this.resolveScope(actor);
     if (!scope.organizationWide && !canAccessScopedResource(scope, { branchId: event.branchId })) {
       throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
     }
