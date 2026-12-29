@@ -164,7 +164,14 @@ void main() {
       );
       addTearDown(() => dir.delete(recursive: true));
       final file = File('${dir.path}/erp.sqlite');
-      final db = AppDatabase(NativeDatabase(file));
+      // Montar o schema de teste não precisa sincronizar cada DDL com o SSD.
+      // O banco e os blobs continuam em arquivos reabertos com outro executor.
+      final db = AppDatabase(
+        NativeDatabase(
+          file,
+          setup: (db) => db.execute('PRAGMA synchronous = OFF'),
+        ),
+      );
       final providers = ProviderContainer(
         overrides: [appDatabaseProvider.overrideWithValue(db)],
       );
