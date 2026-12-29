@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../shared/theme/erp_mobile_theme.dart';
+import '../../../shared/theme/ps_letra.dart';
 import '../../checklists/ui/vehicle_asset_helper.dart';
 import 'campo_kit.dart';
 
@@ -537,7 +538,7 @@ class _Marca extends StatelessWidget {
         '$numero',
         style: TextStyle(
           color: cores.fundo,
-          fontSize: 12,
+          fontSize: PsLetra.legenda,
           fontWeight: FontWeight.w800,
         ),
       ),

@@ -9,7 +9,6 @@
   "lib/features/authority/ui/authority_profile_screen.dart": 1,
   "lib/features/authority/ui/authority_request_removal_screen.dart": 6,
   "lib/features/authority/ui/authority_requests_list.dart": 4,
-  "lib/features/campo/ui/checklist_coleta_tela.dart": 1,
   "lib/features/checklists/ui/checklist_available_screen.dart": 2,
   "lib/features/checklists/ui/checklist_partes.dart": 4,
   "lib/features/checklists/ui/entrega_diferencas_card.dart": 4,
