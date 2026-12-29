@@ -5,9 +5,11 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import { withTenantRls } from "../src/database/rls.js";
 import { RlsPrismaImpoundPaymentRepository } from "../src/modules/impound-payments/impound-payment-prisma.repository.js";
 import { createPatioRecoveryIngress } from "../src/modules/subscription-billing/webhooks/patio-recovery-ingress.js";
 import { PrismaWebhookEventRepository } from "../src/modules/subscription-billing/webhooks/webhook-events.prisma.js";
+import { seedReferencedPaymentIntent } from "./helpers/referenced-payment-intent-seed.js";
 
 test("T-REC-INGRESS-DB: consulta e webhook disputam o índice existente e a primeira gravação prevalece", async () => {
   const url = process.env.DATABASE_URL;
@@ -37,10 +39,12 @@ test("T-REC-INGRESS-DB: consulta e webhook disputam o índice existente e a prim
     `;
     assert.ok(tenant);
     tenantId = tenant.id;
-    await db.$executeRaw`
-      INSERT INTO impound_payment_refs (intent_id, tenant_id, provider, payment_connection_id)
-      VALUES (${intentId}::uuid, ${tenant.id}::uuid, 'stripe', ${account.connectionId}::uuid)
-    `;
+    await withTenantRls(db, tenant.id, async (tx) => {
+      await seedReferencedPaymentIntent(tx, tenant.id, account.connectionId, intentId);
+      await tx.impoundPaymentRef.create({ data: {
+        intent_id: intentId, tenant_id: tenant.id, provider: "stripe", payment_connection_id: account.connectionId,
+      } });
+    });
     const refs = new RlsPrismaImpoundPaymentRepository(db);
     const ingest = createPatioRecoveryIngress({
       events,
@@ -95,8 +99,18 @@ test("T-REC-INGRESS-DB: consulta e webhook disputam o índice existente e a prim
     try {
       await db.billingWebhookEvent.deleteMany({ where: { provider: "stripe", external_event_id: { in: [externalEventId, signedFirstId, conflictId] } } });
       if (tenantId) {
-        await db.impoundPaymentRef.deleteMany({ where: { tenant_id: tenantId, intent_id: intentId } });
-        await db.tenant.delete({ where: { id: tenantId } });
+        const id = tenantId;
+        await withTenantRls(db, id, async (tx) => {
+          const where = { tenant_id: id };
+          await tx.impoundPaymentRef.deleteMany({ where });
+          await tx.impoundPaymentIntent.deleteMany({ where });
+          await tx.providerConnection.deleteMany({ where });
+          await tx.impoundProcess.deleteMany({ where });
+          await tx.jurisdictionProfile.deleteMany({ where });
+          await tx.yard.deleteMany({ where });
+          await tx.branch.deleteMany({ where });
+          await tx.tenant.delete({ where: { id } });
+        });
       }
     } finally {
       await db.$disconnect();
