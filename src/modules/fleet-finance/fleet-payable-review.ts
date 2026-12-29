@@ -46,7 +46,7 @@ export function parseFleetPayableSelection(value: unknown, origin: FinancialTitl
         typeof incurredAt !== "string" || typeof dueDate !== "string" || typeof partyName !== "string" || typeof description !== "string") {
       throw invalidSelection();
     }
-    return { id: parseRequiredUuid(id, "id").toLowerCase(), sourceType, amountCents, incurredAt, dueDate, partyName, description };
+    return { id: parseRequiredUuid(id, "id").toLowerCase(), sourceType: origin, amountCents, incurredAt, dueDate, partyName, description };
   });
   if (new Set(items.map(({ id }) => id)).size !== items.length) throw invalidSelection();
   return items;
