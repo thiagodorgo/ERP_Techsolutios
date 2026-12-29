@@ -2,7 +2,7 @@ import type { PayoutRecipient as PrismaPayoutRecipient, Prisma, PrismaClient } f
 
 import { withTenantRls } from "../../database/rls.js";
 import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
-import { activatedRuleId, assertExpectedActiveRule } from "./payout-activation.js";
+import { activatedRuleId, assertExpectedActiveRule, assertHistoricalDraftMayActivate, isHistoricalDraft } from "./payout-activation.js";
 import { carryProfileEntries, payoutRuleShares } from "./payout-shares.js";
 import type {
   ActivatePayoutDraftRecord,
@@ -246,6 +246,13 @@ export class PrismaPayoutRepository {
     `;
     const current = activeRows[0];
     assertExpectedActiveRule(input.expectedActiveRuleId, current);
+    if (current) {
+      const draftRule = mapRule(draft);
+      const origin = isHistoricalDraft(draftRule) ? undefined : await this.client.legacyRecordMap.findFirst({
+        where: { tenant_id: input.tenantId, target_model: "PayoutRule", target_id: draft.id }, select: { id: true },
+      });
+      assertHistoricalDraftMayActivate(isHistoricalDraft(draftRule, !!origin), current);
+    }
     // A-01: o instante da troca so e lido agora, com a trava de escopo e a versao vigente em maos.
     const occurredAt = input.now();
 

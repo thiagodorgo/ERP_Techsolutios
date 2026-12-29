@@ -280,3 +280,26 @@ test("T-11 -db: RLS FORCE, política, FKs, CHECKs e índices do perfil de repass
     "yard_payout_profiles_immutable_trigger", "yard_payout_profiles_no_delete_trigger", "yard_payout_profiles_sum_trigger",
   ]);
 });
+
+test("T-F3-DB-05/06 -db: rascunho importado depois da regra em vigor não a substitui e fica na lista de pendências", async () => {
+  const org = await organization("tf3", { profile: "platform", confirmed: true });
+  const manual = await payouts().createDraftRule(org.actor, {
+    yardId: org.yard, scope: "YARD", recipientId: org.recipient.id, percentage: "60", effectiveFrom: "2026-01-01T00:00:00Z", reason: "regra criada aqui",
+  });
+  const active = await payouts().activateDraftRule(org.actor, manual.id, { reason: "primeira regra" });
+  await importer().projectM05Archive(org.tenant, input(org, [{ pa_id: "1", pa_perc: "75,25" }]));
+  const before = (await counts(org.tenant)).rules;
+  const imported = before.find((rule) => rule.status === "DRAFT")!;
+  assert.equal(await admin.legacyRecordMap.count({ where: { tenant_id: org.tenant, target_model: "PayoutRule", target_id: imported.id } }), 1);
+  const audits = () => admin.auditLog.count({ where: { tenant_id: org.tenant, action: "payout_rule.activate" } });
+  assert.equal(await audits(), 1);
+
+  for (const expectedActiveRuleId of [undefined, active.id]) {
+    await assert.rejects(payouts().activateDraftRule(org.actor, imported.id, { reason: "confirmação", effectiveFrom: NOW, expectedActiveRuleId }),
+      { statusCode: 409, reason: "payout_rule_history_not_confirmable" });
+  }
+  assert.deepEqual((await counts(org.tenant)).rules, before, "a recusa vem antes de toda escrita");
+  assert.equal(await audits(), 1);
+  assert.deepEqual((await payouts().listDraftRulesMissingVigency(org.actor, org.yard)).map((rule) => [rule.id, rule.pendingReason]),
+    [[imported.id, "active_rule_exists"]]);
+});
