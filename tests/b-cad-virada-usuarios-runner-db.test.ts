@@ -48,6 +48,9 @@ test("T-18-db · CA-F10-4: usuário entra com alcance explícito, perfil e orige
     const firstAccount = await tx.financialAccount.create({ data: { ...where, name: "Conta A" } });
     const secondAccount = await tx.financialAccount.create({ data: { ...where, name: "Conta B" } });
     const actor = await tx.user.create({ data: { ...where, name: "Operador", email: `${slug}@example.invalid`, status: "active" } });
+    await tx.userAccessScope.create({ data: {
+      ...where, user_id: actor.id, scope_type: "ORGANIZATION", created_by: actor.id, updated_by: actor.id,
+    } });
     return { actor, branch, group, firstAccount, secondAccount };
   });
 
@@ -116,7 +119,7 @@ test("T-18-db · CA-F10-4: usuário entra com alcance explícito, perfil e orige
   await assert.rejects(faultedRunner.run({ ...input, targetYardLegacyId: "7" }), { message: scopeFailure.message });
   const failedBatch = await inTenant(async (tx) => {
     assert.equal(await tx.user.count({ where }), 1);
-    assert.equal(await tx.userAccessScope.count({ where }), 0);
+    assert.equal(await tx.userAccessScope.count({ where: { ...where, user_id: { not: actor.id } } }), 0);
     assert.equal(await tx.userRoleAssignment.count({ where }), 0);
     assert.equal(await tx.legacyRecordMap.count({ where: { ...where, source_table: "usuarios" } }), 0);
     assert.equal(await tx.historicalRecord.count({ where: { ...where, source_table: "usuarios" } }), 0);
