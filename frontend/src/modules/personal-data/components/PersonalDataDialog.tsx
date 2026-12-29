@@ -23,7 +23,8 @@ export type PersonalDataDialogProps = {
   /** Envia o que foi preenchido. Devolve a recusa, ou nada quando o servidor gravou. */
   readonly onSubmit: (patch: PersonalValues) => Promise<PersonalFailure | null>;
   readonly onDefer: () => void;
-  readonly onSignOut: () => void;
+  readonly onSignOut?: () => void;
+  readonly managedUserName?: string;
 };
 
 const INPUT_PROPS: Readonly<Record<PersonalField, { type: string; autoComplete: string; inputMode?: "numeric" | "tel" | "email"; placeholder?: string }>> = {
@@ -45,7 +46,7 @@ function format(field: PersonalField, value: string): string {
   return value;
 }
 
-export function PersonalDataDialog({ pending, initial, onSubmit, onDefer, onSignOut }: PersonalDataDialogProps) {
+export function PersonalDataDialog({ pending, initial, onSubmit, onDefer, onSignOut, managedUserName }: PersonalDataDialogProps) {
   const [values, setValues] = useState<PersonalValues>(initial);
   const [errors, setErrors] = useState<PersonalErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
@@ -109,7 +110,7 @@ export function PersonalDataDialog({ pending, initial, onSubmit, onDefer, onSign
       event.stopPropagation();
       return;
     }
-    if (event.key === "Escape" && !pending.bloqueado) {
+    if (event.key === "Escape" && (managedUserName || !pending.bloqueado)) {
       event.stopPropagation();
       onDefer();
       return;
@@ -129,12 +130,13 @@ export function PersonalDataDialog({ pending, initial, onSubmit, onDefer, onSign
     }
   }
 
-  const title = pending.bloqueado ? "Complete os seus dados para continuar" : "Complete os seus dados";
+  const title = managedUserName ? `Completar dados de ${managedUserName}`
+    : pending.bloqueado ? "Complete os seus dados para continuar" : "Complete os seus dados";
 
   return (
-    <Modal title={title} open size="lg" onClose={pending.bloqueado ? undefined : onDefer}>
+    <Modal title={title} open size="lg" onClose={pending.bloqueado && !managedUserName ? undefined : onDefer}>
       <form className="dados-pessoais" ref={formRef} onSubmit={(event) => void submit(event)} onKeyDown={onKeyDown} noValidate>
-        {pending.bloqueado ? (
+        {managedUserName ? null : pending.bloqueado ? (
           <Alert title="O prazo terminou" tone="warning">
             {pending.prazoEm ? `O prazo foi até ${formatDeadline(pending.prazoEm)} (horário de São Paulo). ` : ""}
             Para voltar a usar o sistema, complete os dados abaixo.
@@ -182,7 +184,7 @@ export function PersonalDataDialog({ pending, initial, onSubmit, onDefer, onSign
                   {errors[field]}
                 </small>
               ) : HELPERS[field] ? (
-                <small id={`dados-pessoais-ajuda-${field}`} className="dados-pessoais__ajuda">{HELPERS[field]}</small>
+                <small id={`dados-pessoais-ajuda-${field}`} className="dados-pessoais__ajuda">{field === "email" && managedUserName ? "Confira o e-mail atual do cadastro." : HELPERS[field]}</small>
               ) : null}
             </div>
           ))}
@@ -195,13 +197,13 @@ export function PersonalDataDialog({ pending, initial, onSubmit, onDefer, onSign
         ) : null}
 
         <footer className="dados-pessoais__rodape">
-          {pending.bloqueado ? (
+          {pending.bloqueado && !managedUserName ? (
             <Button type="button" variant="ghost" onClick={onSignOut} disabled={busy}>
               Sair
             </Button>
           ) : (
             <Button type="button" variant="ghost" onClick={onDefer} disabled={busy}>
-              Completar depois
+              {managedUserName ? "Fechar" : "Completar depois"}
             </Button>
           )}
           <Button type="submit" disabled={busy}>

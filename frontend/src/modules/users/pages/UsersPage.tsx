@@ -20,6 +20,7 @@ import { AccessGrantDialog } from "../components/AccessGrantDialog";
 import { PermissoesExtrasDialog } from "../components/PermissoesExtrasDialog";
 import { WorkOrderCreateGrantDialog } from "../components/WorkOrderCreateGrantDialog";
 import { LateEntryGrantDialog } from "../components/LateEntryGrantDialog";
+import { ManagedPersonalData } from "../components/ManagedPersonalData";
 import { InvitationResultDialog } from "../components/InvitationResultDialog";
 import { OrganizationViewBadge, OrganizationViewControl } from "../components/OrganizationViewControl";
 import { ResendInvitationFlow } from "../components/ResendInvitationFlow";
@@ -586,6 +587,15 @@ export function UsersPage() {
               </div>
             ) : null}
             <div className="pat-ab-detail-actions users-detail-actions">
+              {context.token && context.tenantId && can("users.read") ? (
+                <ManagedPersonalData
+                  key={JSON.stringify([context.tenantId, context.branchId, user.id])}
+                  context={context}
+                  userId={user.id}
+                  now={now}
+                  onSaved={refresh}
+                />
+              ) : null}
               {isTenantAdmin && activeContext?.tenantId && user.manageable === true ? (
                 <button type="button" className="pat-btn" onClick={() => setExtrasTarget({ id: user.id, tenantId: activeContext.tenantId })}>
                   Permissões extras
