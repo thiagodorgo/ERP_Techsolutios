@@ -455,6 +455,7 @@ function DossieContent({
             reading={inspectionReading}
             canInspect={canInspect}
             canTransition={canTransition}
+            canRegisterPending={process.canRegisterReceptionPending === true}
             onOpen={onOpenReception}
           />
         ) : null}
