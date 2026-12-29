@@ -47,7 +47,7 @@ async function montar(cenario: { permissions?: readonly string[]; mode?: Mode; i
   const { PermissionProvider } = await import("../src/providers/PermissionProvider");
   const { LegacyHoldsPage } = await import("../src/modules/legacy-archive/pages/LegacyHoldsPage");
 
-  const permissions = [...(cenario.permissions ?? ["legacy_import:read", "legacy_import:hold_resolve"])];
+  const permissions = [...(cenario.permissions ?? ["legacy_import:read", "legacy_import:read_holds", "legacy_import:hold_resolve"])];
   window.localStorage.clear();
   setStoredSessionPermissions(mockSessionForEmail("gestor.web@techsolutions.example"), permissions);
   window.localStorage.setItem("erp-techsolutions.active-context", JSON.stringify({
@@ -110,6 +110,11 @@ test("espera: decidir só aparece para quem tem a permissão", async () => {
   confere(leitor.byClass("pat-ab-detail-row")[0]);
   confere(!leitor.botao("Resolver"));
   await leitor.fechar();
+  // Sem a chave da fila de espera, a chave de decidir sozinha não basta (mesmo predicado do servidor).
+  const semFila = await montar({ permissions: ["legacy_import:read", "legacy_import:hold_resolve"] });
+  await semFila.clicar(semFila.rows()[0]);
+  confere(!semFila.botao("Resolver"));
+  await semFila.fechar();
   const gestor = await montar();
   await gestor.clicar(gestor.rows()[0]);
   confere(gestor.botao("Resolver"));

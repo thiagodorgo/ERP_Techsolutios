@@ -60,6 +60,7 @@ async function mount(scenario: Scenario = {}) {
   const posts: unknown[] = [];
   const requests: string[] = [];
   const vehicleRequests: string[] = [];
+  let shellMenuRead = false;
   dom.storage.clear();
   setStoredAuthSession({ ...session, tenant: { ...session.tenant, id: ORG }, user: { ...session.user, permissions, backendRoles: scenario.legacy ? ["legacy_operador"] : ["operator"] } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: ORG, tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Gestor Operacional", permissions, enabledModules: ["users"], scope: "tenant" }));
@@ -71,7 +72,10 @@ async function mount(scenario: Scenario = {}) {
       vehicleRequests.push(url);
       await scenario.waitForEquipment;
     }
-    const response = scenario.response;
+    // O menu do shell (PermissionProvider) carrega antes; a falha do caso vale para a leitura feita depois dele.
+    const fromShell = operation === "GET /navigation/menu" && !shellMenuRead;
+    if (fromShell) shellMenuRead = true;
+    const response = fromShell ? undefined : scenario.response;
     if (response?.operation === operation && response.status !== 200) {
       if (init?.method === "POST") posts.push(JSON.parse(String(init.body)));
       if (response.status === "rede") throw new TypeError("Falha de rede");
@@ -110,6 +114,8 @@ async function mount(scenario: Scenario = {}) {
     );
   });
   await settle();
+  // A leitura do shell não conta: o que os casos observam é a leitura feita pela própria tela.
+  if (scenario.response?.operation === "GET /navigation/menu") requests.splice(requests.indexOf("GET /navigation/menu"), 1);
 
   const all = (name: string) => elements(container, (el) => el.localName === name);
   const button = (label: string) => all("button").find((el) => text(el).trim() === label);

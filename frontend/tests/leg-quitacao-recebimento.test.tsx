@@ -206,7 +206,7 @@ function installFetch(server: Server = {}) {
 
 function seed(permissions: readonly string[]) {
   dom.storage.clear();
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["manager" as never], permissions: [...permissions] as never } });
+  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: TENANT_ID }, user: { ...mockSession.user, roles: ["manager" as never], permissions: [...permissions] as never } });
   dom.storage.set(
     "erp-techsolutions.active-context",
     JSON.stringify({

@@ -14,7 +14,7 @@ type PaymentState = {
   readonly error: ImpoundPaymentReadError | null;
 };
 
-export type PaymentRequery = { readonly busy: boolean; readonly outcome: RequeryOutcome | "unavailable" | null };
+export type PaymentRequery = { readonly busy: boolean; readonly outcome: RequeryOutcome | "unavailable" | null; readonly paymentId?: string };
 const IDLE_REQUERY: PaymentRequery = { busy: false, outcome: null };
 
 const INITIAL_STATE: PaymentState = { payment: null, history: [], loading: false, loaded: false, error: null };
@@ -84,6 +84,7 @@ export function useImpoundPayment(processId: string, enabled: boolean) {
   // "Consultar pagamento": o resultado vale só para o processo em que foi pedido.
   const [requery, setRequery] = useState<PaymentRequery>(IDLE_REQUERY);
   const currentConsult = useRef(0);
+  const paymentId = state.payment?.id;
   useEffect(() => {
     currentConsult.current += 1;
     setRequery(IDLE_REQUERY);
@@ -99,10 +100,10 @@ export function useImpoundPayment(processId: string, enabled: boolean) {
       outcome = "unavailable";
     }
     if (currentConsult.current !== consultId) return;
-    setRequery({ busy: false, outcome });
+    setRequery({ busy: false, outcome, paymentId });
     if (outcome !== "unavailable") await reload();
     return outcome;
-  }, [activeContext, context, enabled, processId, reload]);
+  }, [activeContext, context, enabled, paymentId, processId, reload]);
 
   return { ...state, denied: state.error?.denied ?? false, reload, requery, consult, context, tenantId: activeContext?.tenantId ?? "" };
 }

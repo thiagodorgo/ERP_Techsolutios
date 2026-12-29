@@ -386,7 +386,8 @@ test("T-34 o que falta para liberar vem dos checks do servidor (C ao lado; B na 
 
   const b = await mount({ appearance: "B" });
   try {
-    const tab = elements(b.container, (el) => el.getAttribute("role") === "tab" && text(el).includes("Débitos e liberação"))[0];
+    const tab = elements(b.container, (el) => el.getAttribute("role") === "tab" && /^(Débitos e liberação|Liberação)$/.test(text(el)))[0];
+    assert.equal(tab && text(tab), "Liberação", "sem acesso aos débitos, a aba não os anuncia");
     await press(tab);
     const box = byData(b.container, "data-secao", "falta-liberar");
     assert.ok(box, "B: a aba mostra o que falta para liberar");
