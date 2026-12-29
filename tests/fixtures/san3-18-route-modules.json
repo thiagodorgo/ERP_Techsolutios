@@ -243,6 +243,7 @@
  "GET /api/v1/impound-processes/entry-options": "{patios}",
  "GET /api/v1/impound-processes/exit-aggregates": "{patios}",
  "GET /api/v1/impound-processes/legacy-billed-periods/queue": "{patios}",
+ "POST /api/v1/impound-processes/legacy-billed-periods/batch": "{patios}",
  "GET /api/v1/impound-processes/spot-options": "{patios}",
  "GET /api/v1/impound-processes/yard-transfers": "{patios}",
  "GET /api/v1/impound-qr/:code": "{patios}",
