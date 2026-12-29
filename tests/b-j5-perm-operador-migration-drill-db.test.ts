@@ -196,7 +196,9 @@ test("T-PO-05 / CA-3 E4: JWT da organização recebe 403 antes do grant e 201 ap
       const profile = await admin.jurisdictionProfile.create({ data: {
         tenant_id: tenant.id, name: "Perfil E4", scope: "PUBLIC_AGREEMENT", daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS",
       } });
-      const yard = await admin.yard.create({ data: { tenant_id: tenant.id, name: "Pátio E4", address: "Rua Sintética, 1" } });
+      const { insertFilialSql } = await import("./helpers/yard-branch-seed.js");
+      const branchId = await insertFilialSql(admin, tenant.id);
+      const yard = await admin.yard.create({ data: { tenant_id: tenant.id, branch_id: branchId, name: "Pátio E4", address: "Rua Sintética, 1" } });
       const actor = { tenantId: tenant.id, userId: user.id, roles: ["tenant_admin"] as const, permissions: ["impound:read", "impound:create"] as const };
       const process = await new ImpoundService(new RlsPrismaImpoundRepository(admin)).create(actor, withSeededVehicleType(actor, {
         profile_id: profile.id, yard_id: yard.id, origin_authority: "Autoridade solicitante",

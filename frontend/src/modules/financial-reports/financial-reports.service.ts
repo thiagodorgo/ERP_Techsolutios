@@ -1,6 +1,6 @@
 // B-LEG-M13-01 (fatia 01c) — quatro relatórios de contas. Todo número vem pronto do servidor; a tela não soma dinheiro.
-import { apiRequest } from "../../services/api/client";
-import { downloadReportFile, fetchScopes, type ReportFile } from "../process-reports/process-reports.service";
+import { apiBlobRequest, apiRequest } from "../../services/api/client";
+import { downloadReportResponses, fetchScopes, type ReportFile } from "../process-reports/process-reports.service";
 
 export const FINANCIAL_REPORT_PATH = "/reports/financial-titles";
 export const FINANCIAL_EXPORT_JOBS_PATH = "/reports/exports";
@@ -134,7 +134,12 @@ export async function fetchFinancialReport(filters: FinancialFilters, context?: 
 
 export function downloadFinancial(filters: FinancialFilters, format: "csv" | "xlsx", wait?: (ms: number) => Promise<void>): Promise<ReportFile> {
   const name = `${SLUGS[filters.view]}.${format}`;
-  return downloadReportFile(buildFinancialExportPath(filters, format), (id) => `${FINANCIAL_EXPORT_JOBS_PATH}/${encodeURIComponent(id)}`, name, wait);
+  return downloadReportResponses(
+    () => apiBlobRequest(buildFinancialExportPath(filters, format)),
+    (id) => apiBlobRequest(`${FINANCIAL_EXPORT_JOBS_PATH}/${encodeURIComponent(id)}`),
+    name,
+    wait,
+  );
 }
 
 export type ScopeOption = { readonly id: string; readonly name: string };

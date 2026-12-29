@@ -93,13 +93,22 @@ export function downloadExport(report: ProcessReportKind, filters: ProcessMoveme
 
 /** O caminho de arquivo de qualquer relatório do servidor: baixa na hora ou acompanha a fila até o arquivo ficar pronto. */
 export async function downloadReportFile(path: string, jobPath: (jobId: string) => string, fallbackName: string, wait: (ms: number) => Promise<void> = sleep): Promise<ReportFile> {
-  let response = await apiBlobRequest(path);
+  return downloadReportResponses(() => apiBlobRequest(path), (jobId) => apiBlobRequest(jobPath(jobId)), fallbackName, wait);
+}
+
+export async function downloadReportResponses(
+  requestExport: () => ReturnType<typeof apiBlobRequest>,
+  requestJob: (jobId: string) => ReturnType<typeof apiBlobRequest>,
+  fallbackName: string,
+  wait: (ms: number) => Promise<void> = sleep,
+): Promise<ReportFile> {
+  let response = await requestExport();
   if (!response.contentType?.includes("application/json")) return { blob: response.blob, fileName: response.fileName ?? fallbackName };
   const jobId = readExportJobId(JSON.parse(await response.blob.text()));
   if (!jobId) throw new Error("O servidor não devolveu o arquivo nem a fila de preparo.");
   for (let attempt = 0; attempt < 20; attempt += 1) {
     await wait(3000);
-    response = await apiBlobRequest(jobPath(jobId));
+    response = await requestJob(jobId);
     if (!response.contentType?.includes("application/json")) return { blob: response.blob, fileName: response.fileName ?? fallbackName };
   }
   throw new Error("O arquivo ainda está sendo preparado; tente de novo em instantes.");
