@@ -222,7 +222,7 @@ test("T-31 cards da liberação mostram o estado do checklist e levam à seção
   await view.unmount();
 
   // Guia de débitos indisponível nunca aparece como quitada.
-  // Decisão do dono de 28/12: operador de pátio com acesso de leitura vê os débitos na liberação.
+  // D-DONO-2212-RODADA-1: operador de pátio com acesso de leitura vê os débitos na liberação.
   serve();
   const noStatement = await mount([...OPERATOR, "charging:read", "screen:impound_charges"], { statement: null });
   assert.match(text(card(noStatement.container, "Débitos")), /Pendentes/);

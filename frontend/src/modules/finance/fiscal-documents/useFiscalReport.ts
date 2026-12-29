@@ -28,7 +28,8 @@ export function useFiscalReport(input: {
   const key = JSON.stringify([input.enabled, input.context.tenantId, input.query]);
   const [busy, setBusy] = useState<FiscalReportKind | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [printing, setPrinting] = useState<FiscalReportPrint | null>(null);
+  const [snapshot, setPrinting] = useState<{ readonly scope: string; readonly id: number; readonly print: FiscalReportPrint } | null>(null);
+  const printing = snapshot?.scope === key ? snapshot : null;
   const run = useRef(0);
   const pending = useRef<number | null>(null);
   const kept = useRef<{ readonly key: string; readonly page: FiscalDocumentsPage; readonly report: FiscalReport } | null>(null);
@@ -77,7 +78,7 @@ export function useFiscalReport(input: {
         const logo = yardId ? await loadIssuingLogo(context, yardId) : null;
         const logoUrl = logo?.status === "ready" ? logo.logoUrl : null;
         if (current() && latest.current.list.data === shown && !latest.current.list.stale) {
-          setPrinting({ sheet, logoUrl });
+          setPrinting({ scope: key, id: mine, print: { sheet, logoUrl } });
         } else {
           if (logoUrl) URL.revokeObjectURL(logoUrl);
           if (current()) setError(REPORT_CHANGED);
@@ -92,7 +93,7 @@ export function useFiscalReport(input: {
     [key, locked],
   );
 
-  const logoUrl = printing?.logoUrl ?? null;
+  const logoUrl = snapshot?.print.logoUrl ?? null;
   useEffect(() => () => {
     if (logoUrl) URL.revokeObjectURL(logoUrl);
   }, [logoUrl]);
