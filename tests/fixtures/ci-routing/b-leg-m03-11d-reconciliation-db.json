@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m03-11d-reconciliation-db.test.ts",
+  "destination": "postgres",
+  "reason": "F11d relê os agregados M03 persistidos no PostgreSQL."
+}

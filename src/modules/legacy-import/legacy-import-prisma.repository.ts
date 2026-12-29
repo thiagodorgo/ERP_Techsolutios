@@ -229,12 +229,13 @@ async function commitM04MoneyRow(
   entry: M04ArchiveEntry,
   revisionKey: string,
   unit: readonly M04ArchiveEntry[],
+  yardId: string | undefined,
 ): Promise<{ kind: "applied" | "replayed" | "historical" } | { kind: "hold"; motive: string }> {
   const money = entry.money!;
   if (money.kind === "hold") return money;
-  const pair = money.kind === "ready" ? money.confirmedPair : undefined;
+  const pair = money.confirmedPair;
   const identity = ({ table, sourceKey }: M04ArchiveEntry["origin"]) => JSON.stringify([table, sourceKey]);
-  if (pair ? unit.length !== 2 || unit.filter(({ money }) => money?.kind === "ready").length !== 1
+  if (pair ? unit.length !== 2 || unit.filter(({ money }) => money && "confirmedPair" in money && money.confirmedPair !== undefined).length !== 1
     || unit.some(({ origin }) => !pair.some((member) => identity(member) === identity(origin)))
     : unit.length !== 1) return { kind: "hold", motive: "par_incompleto" };
   const actorUserId = input.actorUserId;
@@ -255,7 +256,7 @@ async function commitM04MoneyRow(
   });
   const { table, sourceKey } = entry.origin;
   const [terminals, ...titlesByOrigin] = await Promise.all([
-    mapsFor(entry.record.sourceTable, sourceKey, "M04TerminalAccount"),
+    Promise.all(unit.map((member) => mapsFor(member.record.sourceTable, member.origin.sourceKey, "M04TerminalAccount"))),
     ...unit.map((member) => mapsFor(member.record.sourceTable, member.origin.sourceKey, "FinancialTitle")),
   ]);
   const titles = titlesByOrigin[0] ?? [];
@@ -264,18 +265,22 @@ async function commitM04MoneyRow(
   }
   if (money.kind === "history") {
     if (titles.length) return { kind: "hold", motive: "estorno_ou_cancelamento_de_origem_promovida" };
-    if (!terminals.length) {
+    if (terminals.some((maps) => !maps.length)) {
       const revision = await tx.historicalRecord.findUniqueOrThrow({
         where: { tenant_id_source_table_source_key: {
           tenant_id: tenantId, source_table: entry.record.sourceTable, source_key: revisionKey,
         } },
         select: { id: true },
       });
-      await writeMap(entry.record.sourceTable, sourceKey, "M04TerminalAccount", revision.id);
+      for (const [index, member] of unit.entries()) {
+        if (terminals[index]!.length === 0) {
+          await writeMap(member.record.sourceTable, member.origin.sourceKey, "M04TerminalAccount", revision.id);
+        }
+      }
     }
     return { kind: "historical" };
   }
-  if (terminals.length) return { kind: "hold", motive: "encerrado_reaparece_aberto" };
+  if (terminals.some((maps) => maps.length > 0)) return { kind: "hold", motive: "encerrado_reaparece_aberto" };
   if (titles.length && !unique(titles)) return { kind: "hold", motive: "destino_previo_sem_claim" };
 
   const { projection } = money;
@@ -332,7 +337,7 @@ async function commitM04MoneyRow(
   const actionOrigin = pair ? legacyM04PairOrigin(originOf(pair[0]), originOf(pair[1])) : originOf(entry.origin);
   const result = await applyLegacyM04Finance(createFinancialUowContextForTx(tx, tenantId), {
     ...input, tenantId, actorUserId, origin: actionOrigin,
-    projection, account, party, settlement, correction,
+    projection, account, party, settlement, correction, yardId: pair ? yardId : undefined,
   }, unique(titles), entryId);
   if (result.kind === "applied") {
     for (const member of unit) await writeMap(member.record.sourceTable, member.origin.sourceKey, "FinancialTitle", result.titleId);
@@ -1445,6 +1450,8 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     let held = false;
     let catalogDecided = false;
     let moneyApplied = false;
+    const moneyPair = unit.some(({ money }) => money && "confirmedPair" in money && money.confirmedPair);
+    const unresolvedPairYard = moneyPair && candidates.some(({ entry, yardId }) => entry.yardSourceKey && !yardId);
     for (const { entry, saved, sourceKey, proofRef, yardId } of candidates) {
       const { record, origin, yardSourceKey } = entry;
       if (!saved) {
@@ -1476,8 +1483,8 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         }
       }
       const issues = [...entry.issues];
-      if (entry.money && (issues.length === 0 || entry.money.kind !== "ready")) {
-        const money = await commitM04MoneyRow(tx, tenantId, input, entry, sourceKey, unit);
+      if (entry.money && !unresolvedPairYard && (issues.length === 0 || entry.money.kind !== "ready")) {
+        const money = await commitM04MoneyRow(tx, tenantId, input, entry, sourceKey, unit, yardId ?? undefined);
         if (money.kind === "hold") issues.push(...m04HoldDraft(origin.table,
           legacyIssueKeyRef(input.sourceSystem, origin.table, origin.sourceKey), [money.motive]));
         moneyApplied ||= money.kind === "applied";
@@ -1486,7 +1493,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         const ref = legacyIssueKeyRef(input.sourceSystem, origin.table, origin.sourceKey);
         issues.push(...m04HoldDraft(origin.table, ref, ["par_incompleto"]));
       }
-      if (!entry.money && sourceKey !== record.sourceKey && !issues.some((issue) => issue.issueCode === "ORPHAN_PARENT")) {
+      if (!moneyPair && !entry.money && sourceKey !== record.sourceKey && !issues.some((issue) => issue.issueCode === "ORPHAN_PARENT")) {
         const ref = legacyIssueKeyRef(input.sourceSystem, origin.table, origin.sourceKey);
         issues.push(...m04HoldDraft(origin.table, ref, ["par_recombinado"]));
       }

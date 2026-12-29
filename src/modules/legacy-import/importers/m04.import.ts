@@ -246,6 +246,8 @@ type M04SourceProof = {
   readonly accountState?: { readonly state: string; readonly isTest: boolean };
   /** Vínculo do produtor M04-05: origem `bancos` comprovada da conta competente que recebe os fatos financeiros da conta. */
   readonly accountProducer?: M04Origin;
+  /** Origem da contraparte devedora confirmada para ambas as metades pelo extrator. */
+  readonly pairParty?: M04Origin;
   readonly revisionProof?: { readonly id: string; readonly predecessorId?: string; readonly previousCents: string };
   readonly settlementProof?: { readonly author: M04Origin; readonly paymentMethod: NonNullable<M04ResolvedMoney["settlement"]>["paymentMethod"] };
 };
@@ -842,7 +844,10 @@ export function prepareM04Archive(
       const payload = privateM04Payload(plan, table, source.row);
       const integritySha256 = digestM04(payload);
       const money: M04PreparedMoney | undefined = unprovenKey ? { kind: "hold", motive: "par_incompleto" }
-        : projectMoney ? prepareM04Money(plan, origin, source.row, sourceProof) : undefined;
+        : projectMoney ? prepareM04Money(plan, origin, source.row, sourceProof)
+        : input.financialMoney && (table === "atendimento_seguradora" || table === "veiculos_custo")
+          ? { kind: "hold", motive: "status_desconhecido" }
+          : undefined;
       const record: LegacyHistoricalRecordInput = {
         sourceSystem,
         sourceTable: m04PrivateSourceTable(table),
@@ -932,11 +937,26 @@ export function prepareM04Archive(
       grouped.add(partnerKey);
       const first = entries.get(key)!;
       const second = entries.get(partnerKey)!;
-      const terminal = first.pairHalf && second.pairHalf
-        && decideM04PairCandidate(plan, first.pairHalf, second.pairHalf).kind === "history";
-      units.push([first.entry, second.entry].map((entry) => terminal
-        ? { ...entry, issues: entry.issues.filter(({ reason }) => reason !== "m04_par_incompleto") }
-        : entry));
+      const halves = first.pairHalf && second.pairHalf ? [first.pairHalf, second.pairHalf] as const : null;
+      const decision = halves ? decideM04PairCandidate(plan, ...halves) : null;
+      const pairEntries = [first.entry, second.entry];
+      const canPreparePair = pairEntries.every(({ missingReferences, issues }) => missingReferences.length === 0
+        && issues.every(({ reason }) => reason === "m04_par_incompleto"))
+        && (first.entry.yardSourceKey ?? null) === (second.entry.yardSourceKey ?? null);
+      const ready = decision?.kind === "candidate" && halves && canPreparePair
+        ? prepareM04PairMoney(decision, halves) : undefined;
+      const history = decision?.kind === "history"
+        ? { kind: "history" as const, confirmedPair: decision.origins }
+        : undefined;
+      const money = ready ?? history;
+      units.push(pairEntries.map((entry) => {
+        if (!ready && decision?.kind !== "history") return entry;
+        return {
+          ...entry,
+          issues: entry.issues.filter(({ reason }) => reason !== "m04_par_incompleto"),
+          ...(money && entry.origin.sourceKey === money.confirmedPair[0].sourceKey && { money }),
+        };
+      }));
       continue;
     }
     // Origem sem vínculo, metade isolada/não recíproca (par_incompleto anexado na leitura) ou disputada
@@ -1159,6 +1179,7 @@ export type M04ResolvedMoney = {
   readonly transformerVersion: string;
   readonly actorUserId: string;
   readonly projection: M04MoneyProjection;
+  readonly yardId?: string;
   readonly account: { id: string; currency: string };
   readonly party: { id: string; name: string };
   readonly correction?: { readonly previousCents: bigint; readonly predecessorChangeId?: string; readonly confirmedChangeId?: string };
@@ -1188,7 +1209,7 @@ export async function applyLegacyM04Finance(
   }
   const { actionId, claimActorId } = buildM04ClaimInput({ ...input, effect: "obligation" });
   const fingerprint = (amount: bigint) => digestM04([direction, amount.toString(), account.id, account.currency, party.id,
-    issueDate, dueDate, document ?? null]);
+    issueDate, dueDate, document ?? null, ...(input.yardId ? [input.yardId] : [])]);
   const competencia = issueDate.slice(0, 7);
   const settlementActionId = buildM04ClaimInput({ ...input, effect: "settlement" }).actionId;
   const settlementPeriod = settlement?.paidOn.slice(0, 7);
@@ -1206,6 +1227,7 @@ export async function applyLegacyM04Finance(
     if (fingerprint(initialCents) !== prior.requestFingerprint
       || title.accountId !== account.id || title.partyId !== party.id
       || title.competencia !== competencia || title.dueDate.toISOString().slice(0, 10) !== dueDate
+      || (input.origin.members.length === 2 && (title.yardId ?? undefined) !== input.yardId)
       || (title.document ?? undefined) !== document) {
       return { kind: "hold", motive: "ajuste_sem_predecessor" } as const;
     }
@@ -1293,7 +1315,7 @@ export async function applyLegacyM04Finance(
   if (!launch) throw new M04OriginClaimConflict();
   const title = await ctx.titles.create({
     tenantId, direction, partyType: direction === "receivable" ? "customer" : "supplier",
-    partyId: party.id, partyName: party.name, document, amount, currency: account.currency,
+    partyId: party.id, partyName: party.name, document, amount, currency: account.currency, yardId: input.yardId,
     issueDate: new Date(issueDate + "T00:00:00.000Z"), dueDate: new Date(dueDate + "T00:00:00.000Z"),
     status: "open", competencia, accountId: account.id, launchId: launch.id,
     installmentNumber: 1, installmentTotal: 1, createdBy: actorUserId, updatedBy: actorUserId,
@@ -1314,7 +1336,7 @@ export async function applyLegacyM04Finance(
 
 
 export type M04PreparedMoney =
-  | { readonly kind: "history" }
+  | { readonly kind: "history"; readonly confirmedPair?: readonly [M04Origin, M04Origin] }
   | { readonly kind: "hold"; readonly motive: string }
   | {
       readonly kind: "ready";
@@ -1323,6 +1345,50 @@ export type M04PreparedMoney =
       readonly confirmedPair?: readonly [M04Origin, M04Origin];
       readonly settlement?: Omit<NonNullable<M04ResolvedMoney["settlement"]>, "historicalAuthorId"> & { readonly author: M04Origin };
     };
+
+function prepareM04PairMoney(
+  candidate: Extract<M04PairCandidateDecision, { kind: "candidate" }>,
+  halves: readonly [M04PairHalfInput, M04PairHalfInput],
+): (Extract<M04PreparedMoney, { kind: "ready" }> & { confirmedPair: typeof candidate.origins }) | undefined {
+  const [first, second] = halves;
+  const account = first.proof?.accountProducer;
+  const party = first.proof?.pairParty;
+  const issueDate = m04FinancialDay(candidate.values.cc_emissao);
+  const dueDate = m04FinancialDay(candidate.values.cc_vencto);
+  if (account?.table !== "bancos" || !account.sourceKey.trim()
+    || second.proof?.accountProducer?.table !== account.table
+    || second.proof.accountProducer.sourceKey !== account.sourceKey
+    || party?.table !== "pessoas" || !party.sourceKey.trim()
+    || second.proof?.pairParty?.table !== party.table || second.proof.pairParty.sourceKey !== party.sourceKey
+    || !issueDate || !dueDate || second.row.cc_emissao !== first.row.cc_emissao
+    || second.row.cc_vencto !== first.row.cc_vencto) return undefined;
+
+  const a = first.proof?.settlementProof;
+  const b = second.proof?.settlementProof;
+  let settlement;
+  if (candidate.entry) {
+    const paidOn = m04FinancialDay(candidate.entry.occurredAt);
+    if (!paidOn || a?.author.table !== "usuarios" || !a.author.sourceKey.trim()
+      || b?.author.table !== a.author.table || b.author.sourceKey !== a.author.sourceKey
+      || b.paymentMethod !== a.paymentMethod || first.row.cc_tipo_docto !== second.row.cc_tipo_docto) return undefined;
+    settlement = { ...a, paidOn, cents: candidate.entry.cents };
+  } else if (a || b) {
+    return undefined;
+  }
+  return {
+    kind: "ready",
+    confirmedPair: candidate.origins,
+    projection: {
+      direction: "receivable",
+      cents: candidate.cents,
+      accountSourceKey: account.sourceKey,
+      partySourceKey: party.sourceKey,
+      issueDate,
+      dueDate,
+    },
+    ...(settlement && { settlement }),
+  };
+}
 
 function prepareM04Money(
   plan: ReturnType<typeof compileLegacyM04ColumnPlan>, origin: M04Origin,
