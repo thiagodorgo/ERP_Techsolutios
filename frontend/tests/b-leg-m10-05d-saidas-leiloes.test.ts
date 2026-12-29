@@ -79,6 +79,10 @@ test("T-05D-02 veículo com processo judicial não entra no leilão: sem caixa d
   assert.match(text(janela()), /Há um bloqueio/);
   assert.equal(caixas().length, 0, "retido pela justiça não tem caixa");
   assert.doesNotMatch(text(janela()), /judicial_case_restriction|block_restriction/);
+  // A classificação é obrigatória: sem ela o botão fica travado e nada sai.
+  const incluir = () => tela.button(/^Incluir \d+ veículo/, janela());
+  assert.equal(propsOf(incluir()!).disabled, true, "sem classificação não inclui");
+  await tela.change(all(janela(), (el) => el.localName === "select")[0], { value: "CONSERVED" });
   await tela.press(tela.button(/^Incluir \d+ veículo/, janela()) ?? tela.button(/^Incluir/, janela()), "enviar");
   const [post] = calls.filter((call) => call.method === "POST");
   assert.ok(post, "o envio saiu");
