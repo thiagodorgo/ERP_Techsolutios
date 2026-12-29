@@ -34,7 +34,7 @@ import type {
 
 const STEP_ORDER: readonly WorkshopStatus[] = ["scheduled", "confirmed", "in_service", "done"];
 
-const flowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-4)", flexWrap: "wrap", margin: "var(--space-8) 0 var(--space-12)" };
+const flowStyle: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-8)", listStyle: "none", padding: 0, margin: "var(--space-8) 0" };
 const factsStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-8)", marginBottom: "var(--space-12)" };
 const factLabelStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 const hintStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };

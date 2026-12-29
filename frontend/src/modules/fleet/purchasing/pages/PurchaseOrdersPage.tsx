@@ -14,12 +14,14 @@ const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat
 const actionsStyle: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-8)", marginTop: "var(--space-12)" };
 const itemStyle: CSSProperties = { display: "flex", justifyContent: "space-between", gap: "var(--space-8)", padding: "var(--space-6) 0", borderBottom: "1px solid var(--border-subtle)" };
 
+const STATUS_LABEL: Readonly<Record<string, string>> = { draft: "Rascunho", submitted: "Aguardando aprovação", approved: "Aprovado", rejected: "Recusado", ordered: "Pedido feito", received: "Recebido", canceled: "Cancelado", cancelled: "Cancelado" };
+
 export function PurchaseOrdersContent({ items, permissions, busyId, onAction }: { items: readonly PurchaseOrderRow[]; permissions: readonly string[]; busyId?: string | null; onAction?: (id: string, action: "edit" | "submit" | "approve" | "reject" | "order") => void }) {
   if (!items.length) return <EmptyState title="Nenhum pedido de compra" detail="Crie um pedido para iniciar o fluxo de aprovação." />;
   const canUpdate = canPurchaseOrderAction(permissions, PURCHASE_ORDER_PERMISSIONS.update);
   const canApprove = canPurchaseOrderAction(permissions, PURCHASE_ORDER_PERMISSIONS.approve);
   return <div style={gridStyle}>{items.map((order) => <Card key={order.id}>
-    <div style={{ display: "flex", justifyContent: "space-between", gap: "var(--space-8)" }}><strong>{order.title}</strong><Chip>{order.status}</Chip></div>
+    <div style={{ display: "flex", justifyContent: "space-between", gap: "var(--space-8)" }}><strong>{order.title}</strong><Chip>{STATUS_LABEL[order.status] ?? "Em andamento"}</Chip></div>
     <p style={{ color: "var(--text-secondary)" }}>{order.supplierName ?? "Fornecedor não informado"}</p>
     <div>{order.items.map((item) => <div key={item.id} style={itemStyle}><span>{item.description}</span><span>{item.quantity} × {item.unitValue === null ? "—" : `R$ ${item.unitValue}`}</span></div>)}</div>
     <div style={actionsStyle}>

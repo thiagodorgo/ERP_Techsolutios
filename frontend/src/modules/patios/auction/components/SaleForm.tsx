@@ -9,7 +9,7 @@ import type { SaleInput } from "../auction.types";
 // Registro do ARREMATE (LOTTED→AUCTIONED, impound:transition). Gate no backend: winner + sold>=min_bid (sigiloso) +
 // nota (art. 34). §2.8: winner_ref é minimizado (rótulo/máscara, nunca PII completa) — o backend mascara na leitura.
 // O valor arrematado é público (base de I7); dinheiro normalizado à string canônica "0.00".
-const gridStyle = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12 } as const;
+const gridStyle = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12, alignItems: "start" } as const;
 const footerStyle = { display: "flex", justifyContent: "flex-end", marginTop: 12 } as const;
 
 export function SaleForm({
