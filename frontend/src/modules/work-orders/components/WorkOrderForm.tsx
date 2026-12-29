@@ -1,6 +1,7 @@
 import { Plus } from "lucide-react";
 import { type CSSProperties, type FormEvent, type ReactNode, useState } from "react";
 
+import { AddressSuggestInput } from "../../../components/patterns/AddressSuggestInput";
 import { CepField, useCepFill } from "../../../components/patterns/CepField";
 import { Alert, Button, Card, Input, Select } from "../../../components/ui";
 import { CustomerFormModal } from "../../registry/customers/components/CustomerFormModal";
@@ -436,7 +437,7 @@ export function WorkOrderForm({
           </Card>
           <Card title="Origem do atendimento">
             <div className="form-section">
-              <Input label="Endereço de origem" value={state.serviceAddress} onChange={(event) => setState({ ...state, serviceAddress: event.target.value })} />
+              <AddressSuggestInput context={context} label="Endereço de origem" value={state.serviceAddress} onChange={(next) => setState((current) => ({ ...current, serviceAddress: next }))} />
               <Input label="Cidade" value={state.serviceCity} onChange={(event) => setState({ ...state, serviceCity: event.target.value })} />
               <Input label="Estado" value={state.serviceState} onChange={(event) => setState({ ...state, serviceState: event.target.value })} maxLength={2} />
               <CepField
@@ -455,7 +456,7 @@ export function WorkOrderForm({
           {requiresDestination ? (
             <Card title="Destino do reboque">
               <div className="form-section">
-                <Input label="Endereço de destino" value={state.destinationAddress} onChange={(event) => setState({ ...state, destinationAddress: event.target.value })} />
+                <AddressSuggestInput context={context} label="Endereço de destino" value={state.destinationAddress} onChange={(next) => setState((current) => ({ ...current, destinationAddress: next }))} />
                 <Input label="Cidade" value={state.destinationCity} onChange={(event) => setState({ ...state, destinationCity: event.target.value })} />
                 <Input label="Estado" value={state.destinationState} onChange={(event) => setState({ ...state, destinationState: event.target.value })} maxLength={2} />
                 <CepField

@@ -14,6 +14,7 @@ export type { InitialsAvatarProps } from "./InitialsAvatar";
 
 export { CepField, cepAddressLine } from "./CepField";
 export type { CepFieldProps, CepAddressLine } from "./CepField";
+export { AddressSuggestInput } from "./AddressSuggestInput";
 export { CepAddressFields } from "./CepAddressFields";
 export type { CepAddressFieldsProps, AddressFormValue } from "./CepAddressFields";
 
