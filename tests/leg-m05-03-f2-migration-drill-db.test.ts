@@ -10,7 +10,7 @@ import { splitStatements } from "../scripts/migration-transaction-guard.mjs";
 // B-LEG-M05-03 F2 — drill aditivo da migração de hold/release/estorno/outbox: objetos por nome
 // e definição completa normalizada, RLS FORCE, triggers diferidos e bloco de DELETE na fila.
 
-const migration = new URL("../prisma/migrations/20270111060000_leg_m05_03_hold_refund_outbox/migration.sql", import.meta.url);
+const migration = new URL("../prisma/migrations/20270111070000_leg_m05_03_hold_refund_outbox/migration.sql", import.meta.url);
 const tables = ["payout_hold_refund_parts", "payout_hold_releases", "payout_outbox_events", "payout_refund_parts", "payout_refunds"];
 const databaseUrl = process.env.DATABASE_URL;
 

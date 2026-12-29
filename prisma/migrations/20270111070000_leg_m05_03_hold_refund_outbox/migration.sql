@@ -32,6 +32,26 @@ BEGIN
     RETURN NEW;
   END IF;
 
+  -- G2: ramo CANCELLED do reissue da reserva (igual a 20270110141507). Canceler charge/allocation
+  -- (e hold cujo ÚNICO campo mudado é o status) continua passando pela guarda de dinheiro
+  -- payout_assert_reissue_cancellable; repreender este ramo quebrava releasePayoutReservation.
+  IF TG_OP = 'UPDATE' AND NEW.status = 'CANCELLED' AND OLD.status <> 'CANCELLED' THEN
+    IF TG_TABLE_NAME = 'payout_charges' AND OLD.status IN ('CALCULATED', 'SENT')
+       AND (to_jsonb(NEW) - ARRAY['status', 'updated_at', 'cancelled_at', 'cancelled_by', 'cancel_reason']) =
+           (to_jsonb(OLD) - ARRAY['status', 'updated_at', 'cancelled_at', 'cancelled_by', 'cancel_reason']) THEN
+      PERFORM payout_assert_reissue_cancellable(OLD.tenant_id, OLD.intent_id, OLD.process_id, OLD.id, OLD.status = 'SENT');
+      RETURN NEW;
+    ELSIF TG_TABLE_NAME = 'payout_allocations' AND OLD.status IN ('CALCULATED', 'SENT')
+       AND (to_jsonb(NEW) - ARRAY['status', 'recipient_kind']) = (to_jsonb(OLD) - ARRAY['status', 'recipient_kind']) THEN
+      PERFORM payout_assert_reissue_cancellable(OLD.tenant_id, OLD.intent_id, OLD.process_id, OLD.charge_id, OLD.status = 'SENT');
+      RETURN NEW;
+    ELSIF TG_TABLE_NAME = 'payout_holds' AND OLD.status = 'DUE'
+       AND (to_jsonb(NEW) - 'status') = (to_jsonb(OLD) - 'status') THEN
+      PERFORM payout_assert_reissue_cancellable(OLD.tenant_id, OLD.intent_id, OLD.process_id, OLD.charge_id, false);
+      RETURN NEW;
+    END IF;
+  END IF;
+
   IF TG_OP = 'UPDATE' AND TG_TABLE_NAME = 'payout_holds' THEN
     IF NEW."tenant_id" = OLD."tenant_id" AND NEW."id" = OLD."id"
        AND NEW."charge_id" = OLD."charge_id" AND NEW."intent_id" = OLD."intent_id"
