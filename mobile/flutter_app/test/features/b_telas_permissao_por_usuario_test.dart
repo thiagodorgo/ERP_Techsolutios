@@ -278,6 +278,12 @@ void main() {
     boot.response = revoked;
     network.setOnline();
     await settleGate(tester);
+    expect(
+      container
+          .read(mobileScreenAccessProvider)
+          .allows(MobileScreen.towInspection),
+      isFalse,
+    );
     expect(gateRoute(container), '/');
     expect(find.byType(ChecklistRunScreen), findsNothing);
     await gateGo(

@@ -101,9 +101,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
   final accessChanged = ChangeNotifier();
   ref.onDispose(accessChanged.dispose);
   ref.listen(
-    appEntryProvider.select((snapshot) => snapshot.value),
+    mobileScreenAccessProvider,
     (_, _) => accessChanged.notifyListeners(),
   );
+  ref.listen(appWebOnlyProvider, (_, _) => accessChanged.notifyListeners());
 
   return GoRouter(
     refreshListenable: Listenable.merge([notifier, accessChanged]),

@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../features/auth/auth_models.dart';
 import '../auth/auth_notifier.dart';
 import '../network/connectivity_repository.dart';
 import 'bootstrap_repository.dart';
@@ -21,18 +22,32 @@ typedef MobileAppEntry = ({
 ///
 /// Não limpa o cache do bootstrap nem toca fila, evidência ou rascunho: o envio
 /// do que está no aparelho depende da sessão da organização.
-final appEntryProvider = StreamProvider<MobileAppEntry?>((ref) async* {
+final appEntryProvider = StreamProvider<MobileAppEntry?>((ref) {
   final key = ref.watch(sessionKeyProvider);
   final offline = ref.watch(
     networkStatusProvider.select((s) => s == NetworkStatus.offline),
   );
   final session = ref.read(authStateProvider).asData?.value.session;
-  if (key == null || session == null) {
-    yield null;
-    return;
-  }
+  if (key == null || session == null)
+    return Stream<MobileAppEntry?>.value(null);
   final repo = ref.watch(mobileBootstrapRepositoryProvider);
+  return _entryAnswers(
+    ref,
+    key: key,
+    offline: offline,
+    session: session,
+    repo: repo,
+  );
+}, retry: (_, _) => null);
 
+Stream<MobileAppEntry> _entryAnswers(
+  Ref ref, {
+  required String key,
+  required bool offline,
+  required AuthSession session,
+  required MobileBootstrapRepository repo,
+}) async* {
+  if (!ref.mounted) return;
   BootstrapSession? saved;
   MobileAppEntry cachedAnswer() =>
       (key: key, allowed: saved?.mobileAppAllowed, access: saved?.screenAccess);
@@ -62,9 +77,9 @@ final appEntryProvider = StreamProvider<MobileAppEntry?>((ref) async* {
       access: asked.screenAccess,
     );
   } catch (_) {
-    yield cachedAnswer();
+    if (ref.mounted) yield cachedAnswer();
   }
-}, retry: (_, _) => null);
+}
 
 /// `true` = já se sabe se a sessão viva usa o app ou só a web. Sem rede e sem
 /// resposta guardada também conta: a pergunta terminou.
