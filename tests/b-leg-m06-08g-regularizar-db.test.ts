@@ -41,6 +41,12 @@ async function seedLegacySale(tag: string, withExit: boolean): Promise<Seeded> {
   );
 
   const { processId, attemptId } = await withTenantRls(db, tenantId, async (tx) => {
+    await tx.userAccessScope.createMany({
+      data: [requester.id, approver.id, otherApprover.id].map((userId) => ({
+        tenant_id: tenantId, user_id: userId, scope_type: "ORGANIZATION",
+        created_by: requester.id, updated_by: requester.id,
+      })),
+    });
     const service = await tx.serviceCatalog.create({ data: { tenant_id: tenantId, name: `Diaria ${tag} ${suffix}` } });
     const profile = await tx.jurisdictionProfile.create({
       data: {
@@ -336,6 +342,7 @@ after(async () => {
   for (const tenantId of createdTenants) {
     try {
       // Limpeza em cascata pelo tenant (Restrict só em FKs de processo; apagar o tenant varre as linhas sintéticas).
+      await withTenantRls(db, tenantId, (tx) => tx.userAccessScope.deleteMany({ where: { tenant_id: tenantId } }));
       await db.tenant.deleteMany({ where: { id: tenantId } });
     } catch {
       // A permanência de uma organização sintética não derruba a suíte; o banco é descartável no CI.

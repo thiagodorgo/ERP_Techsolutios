@@ -1086,6 +1086,12 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
 
   // ---- FECHADA: ainda não separa por pátio; só a empresa inteira entra, até o bloco dono entregar ----
+  // 08g: os dois atos de regularização são reservados ao administrador com alcance da organização inteira.
+  ...area({ area: "regularizacao-de-venda-importada", class: "FECHADA", owner: "B-LEG-M06-08 08g",
+    reach: ["impound:read"], evidence: null }, [
+    "POST /impound-processes/:processId/legacy-sale-regularization/request",
+    "POST /impound-processes/:processId/legacy-sale-regularization/approve",
+  ]),
   ...area({
     area: "leilao-por-processo", class: "FECHADA", owner: "B-SEG-RECORTE-PATIO F04a",
     reach: [
