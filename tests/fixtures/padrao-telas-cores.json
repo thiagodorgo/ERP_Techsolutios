@@ -19,14 +19,6 @@
       "#2563eb": 1,
       "#e2e8f0": 1
     },
-    "frontend/src/modules/appearance/AppearanceMenu.tsx": {
-      "#ffffff": 1,
-      "#e2e8f0": 2,
-      "#0f172a": 2,
-      "#64748b": 3,
-      "#2563eb": 2,
-      "rgb(152342/18%)": 1
-    },
     "frontend/src/modules/auth/auth.adapter.ts": {
       "#552277": 1
     },
