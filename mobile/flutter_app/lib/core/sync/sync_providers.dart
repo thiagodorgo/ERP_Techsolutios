@@ -32,7 +32,6 @@ import '../../features/checklists/data/entry_charge_sync_replay_service.dart';
 import 'sync_action_factory.dart';
 import 'sync_action_store.dart';
 import 'sync_engine.dart';
-import 'sync_interrupted_reclaim.dart';
 import 'sync_models.dart';
 import 'sync_queue_repository.dart';
 import 'sync_queue_reclaim_service.dart';
@@ -167,13 +166,20 @@ bool Function() _beginQueueSession(Ref ref) {
   if (!ref.mounted) return () => false;
   final epoch = ref.read(authStateProvider.notifier).epoch;
   if (!ref.mounted) return () => false;
-  final owner = ref.read(syncQueueOwnerIdProvider);
-  return () =>
-      owner != null &&
-      ref.mounted &&
-      ref.read(authStateProvider.notifier).epoch == epoch &&
-      ref.mounted &&
-      ref.read(syncQueueOwnerIdProvider) == owner;
+  final auth = ref.read(authStateProvider).asData?.value;
+  final user = auth?.session?.user;
+  if (auth?.isAuthenticated != true || user == null) return () => false;
+  return () {
+    if (!ref.mounted || ref.read(authStateProvider.notifier).epoch != epoch) {
+      return false;
+    }
+    if (!ref.mounted) return false;
+    final current = ref.read(authStateProvider).asData?.value;
+    final currentUser = current?.session?.user;
+    return current?.isAuthenticated == true &&
+        currentUser?.sub == user.sub &&
+        currentUser?.tenantId == user.tenantId;
+  };
 }
 
 final expenseSyncApiProvider = Provider<ExpenseSyncApi>(
@@ -432,6 +438,8 @@ final checklistSyncReplayServiceProvider = Provider<ChecklistSyncReplayService>(
     return ChecklistSyncReplayService(
       queue: ref.watch(replaySyncQueueRepositoryProvider),
       api: ref.watch(checklistSyncBatchApiProvider),
+      beginSession: () => _beginQueueSession(ref),
+      recoveryQueue: ref.watch(syncQueueRepositoryProvider),
       supportedActionTypes: backendChecklistActionTypes,
       extraEligibility: checklistActionReadyForBackend,
     );
@@ -460,35 +468,8 @@ final evidenceSyncReplayServiceProvider = Provider<EvidenceSyncReplayService>((
     ),
     entityUpdater: buildEvidenceSyncEntityUpdater(store),
     beginSession: () => _beginQueueSession(ref),
-    restorePending: (actions) async {
-      // Após Sair, a fila com escopo já não pode gravar pelo antigo dono.
-      for (final pending in actions) {
-        final currentActions = await recoveryQueue.actionsForTenant(
-          pending.tenantId,
-        );
-        for (final current in currentActions) {
-          if (current.clientActionId != pending.clientActionId ||
-              current.userId != pending.userId ||
-              current.type != pending.type) {
-            continue;
-          }
-          if (current.status == SyncStatus.syncing ||
-              (current.status == SyncStatus.conflict &&
-                  current.lastErrorCode == syncInterruptedErrorCode)) {
-            await recoveryQueue.update(
-              current.copyWith(
-                status: SyncStatus.pending,
-                lastErrorCode: pending.lastErrorCode,
-                lastSafeError: pending.lastSafeError,
-                clearLastErrorCode: pending.lastErrorCode == null,
-                clearLastSafeError: pending.lastSafeError == null,
-              ),
-            );
-          }
-          break;
-        }
-      }
-    },
+    restorePending: (marked, pending) =>
+        restoreInterruptedReplay(recoveryQueue, marked, pending),
   );
 });
 

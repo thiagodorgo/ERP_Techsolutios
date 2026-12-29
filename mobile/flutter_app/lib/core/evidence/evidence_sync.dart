@@ -283,7 +283,7 @@ class EvidenceSyncReplayService {
     this.maxRetry = 5,
     EvidenceSyncEntityUpdater? entityUpdater,
     bool Function() Function()? beginSession,
-    Future<void> Function(Iterable<SyncAction>)? restorePending,
+    Future<void> Function(SyncAction, SyncAction)? restorePending,
   }) : _queue = queue,
        _api = api,
        _entityUpdater = entityUpdater,
@@ -294,7 +294,7 @@ class EvidenceSyncReplayService {
   final EvidenceSyncBatchApi _api;
   final EvidenceSyncEntityUpdater? _entityUpdater;
   final bool Function() Function()? _beginSession;
-  final Future<void> Function(Iterable<SyncAction>)? _restorePending;
+  final Future<void> Function(SyncAction, SyncAction)? _restorePending;
   final _activeTenants = <String>{};
   final int maxRetry;
 
@@ -319,15 +319,16 @@ class EvidenceSyncReplayService {
     SyncAction Function(SyncAction)? toPending,
   ]) async {
     if (marked.isEmpty) return _empty;
-    final pending = marked.map(
-      toPending ?? (action) => action.copyWith(status: SyncStatus.pending),
-    );
-    final restore = _restorePending;
-    if (restore != null) {
-      await restore(pending);
-    } else {
-      for (final action in pending) {
-        await _queue.update(action);
+    for (final action in marked) {
+      final expected = action.copyWith(status: SyncStatus.syncing);
+      final pending =
+          toPending?.call(action) ??
+          action.copyWith(status: SyncStatus.pending);
+      final restore = _restorePending;
+      if (restore != null) {
+        await restore(expected, pending);
+      } else {
+        await restoreInterruptedReplay(_queue, expected, pending);
       }
     }
     return _empty;
@@ -365,10 +366,12 @@ class EvidenceSyncReplayService {
       // dart format off
     } on ApiSessionExpiredError { // sessão morta: lote de evidência
       // dart format on
+      if (!alive()) return _defer(marked);
       return _defer(marked, backToPendingSessionExpired);
     } on ApiPersonalDataRestrictedError {
       return _defer(marked);
     } on ApiReplayDeferredError catch (error) {
+      if (!alive()) return _defer(marked);
       return _defer(marked, (action) => backToPendingDeferred(action, error));
     } catch (_) {
       // A falha de transporte passa pela mesma guarda da resposta.

@@ -8,6 +8,7 @@ import '../network/work_order_api_codec.dart';
 import 'sync_models.dart';
 import 'sync_conflict_resolver.dart';
 import 'sync_queue_repository.dart';
+import 'sync_user_scope.dart';
 import 'sync_session_changed.dart';
 import 'sync_session_expired.dart';
 
@@ -2361,6 +2362,8 @@ class ChecklistSyncReplayService {
     required SyncQueueRepository queue,
     required ChecklistSyncBatchApi api,
     this.maxRetry = 5,
+    this.beginSession,
+    this.recoveryQueue,
     Set<String>? supportedActionTypes,
     bool Function(SyncAction action)? extraEligibility,
   }) : _queue = queue,
@@ -2371,10 +2374,41 @@ class ChecklistSyncReplayService {
   final SyncQueueRepository _queue;
   final ChecklistSyncBatchApi _api;
   final int maxRetry;
+  final bool Function() Function()? beginSession;
+  final SyncQueueRepository? recoveryQueue;
   final Set<String> _supportedActionTypes;
   final bool Function(SyncAction action)? _extraEligibility;
 
+  static const _empty = SyncReplayResult(synced: [], failed: [], conflicts: []);
+
+  Future<SyncReplayResult> _defer(List<SyncAction> marked) async {
+    for (final action in marked) {
+      await restoreInterruptedReplay(
+        recoveryQueue ?? _queue,
+        action,
+        action.copyWith(status: SyncStatus.pending),
+      );
+    }
+    return _empty;
+  }
+
   Future<SyncReplayResult> replayTenant(String tenantId) async {
+    final alive = beginSession?.call() ?? () => true;
+    if (!alive()) return _empty;
+    final marked = <SyncAction>[];
+    try {
+      return await _replay(tenantId, alive, marked);
+    } on SyncOwnershipError {
+      if (alive()) rethrow;
+      return await _defer(marked);
+    }
+  }
+
+  Future<SyncReplayResult> _replay(
+    String tenantId,
+    bool Function() alive,
+    List<SyncAction> marked,
+  ) async {
     final all = await _queue.pendingForTenant(tenantId);
     final eligible = all
         .where((a) => _supportedActionTypes.contains(a.type))
@@ -2383,9 +2417,7 @@ class ChecklistSyncReplayService {
         .where((a) => _extraEligibility?.call(a) ?? true)
         .toList();
 
-    if (eligible.isEmpty) {
-      return const SyncReplayResult(synced: [], failed: [], conflicts: []);
-    }
+    if (eligible.isEmpty) return _empty;
 
     // ORDEM DO LOTE (junta PR-B): o backend processa o batch NA ORDEM do array.
     // Ordenar por created_at garante divergence → ack → complete na sequência em
@@ -2404,8 +2436,11 @@ class ChecklistSyncReplayService {
       for (final a in ordered) a.copyWith(status: SyncStatus.syncing),
     ];
     for (final a in syncing) {
+      if (!alive()) return _defer(marked);
       await _queue.update(a);
+      marked.add(a);
     }
+    if (!alive()) return _defer(marked);
 
     List<SyncActionResult> results;
     try {
@@ -2414,17 +2449,22 @@ class ChecklistSyncReplayService {
     } on ApiSessionExpiredError { // sessão morta: lote de checklist
       // dart format on
       for (final a in syncing) {
+        if (!alive()) return _defer(marked);
         await _queue.update(backToPendingSessionExpired(a));
       }
       return const SyncReplayResult(synced: [], failed: [], conflicts: []);
     } on ApiReplayDeferredError catch (error) {
       for (final a in syncing) {
+        if (!alive()) return _defer(marked);
         await _queue.update(backToPendingDeferred(a, error));
       }
       return const SyncReplayResult(synced: [], failed: [], conflicts: []);
+    } on SyncOwnershipError {
+      rethrow;
     } catch (_) {
       final failed = <SyncAction>[];
       for (final a in syncing) {
+        if (!alive()) return _defer(marked);
         final f = a.copyWith(
           status: SyncStatus.failed,
           retryCount: a.retryCount + 1,
@@ -2509,6 +2549,7 @@ class ChecklistSyncReplayService {
         };
       }
 
+      if (!alive()) return _defer(marked);
       await _queue.update(next);
 
       switch (next.status) {

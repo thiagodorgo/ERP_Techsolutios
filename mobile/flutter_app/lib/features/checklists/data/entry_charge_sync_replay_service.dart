@@ -1,6 +1,5 @@
 import '../../../core/network/api_contracts.dart';
 import '../../../core/network/api_error.dart';
-import '../../../core/sync/sync_interrupted_reclaim.dart';
 import '../../../core/sync/sync_models.dart';
 import '../../../core/sync/sync_queue_repository.dart';
 import '../../../core/sync/sync_session_changed.dart';
@@ -32,21 +31,11 @@ class EntryChargeSyncReplayService {
   Future<EntryChargeReplayOutcome?> _interrupt(SyncAction action) async {
     final queue = recoveryQueue;
     if (queue == null) return null;
-    final actions = await queue.actionsForTenant(action.tenantId);
-    for (final current in actions) {
-      if (current.clientActionId != action.clientActionId ||
-          current.userId != action.userId ||
-          current.type != action.type) {
-        continue;
-      }
-      if (current.status == SyncStatus.syncing ||
-          (current.status == SyncStatus.conflict &&
-              current.lastErrorCode == syncInterruptedErrorCode)) {
-        await queue.update(action.copyWith(status: SyncStatus.pending));
-      }
-      break;
-    }
-
+    await restoreInterruptedReplay(
+      queue,
+      _markSyncing(action),
+      action.copyWith(status: SyncStatus.pending),
+    );
     return null;
   }
 
@@ -85,6 +74,12 @@ class EntryChargeSyncReplayService {
     }
   }
 
+  SyncAction _markSyncing(SyncAction action) => action.copyWith(
+    status: SyncStatus.syncing,
+    clearLastErrorCode: true,
+    clearLastSafeError: true,
+  );
+
   Future<EntryChargeReplayOutcome?> _replay(
     SyncAction action,
     bool Function() alive,
@@ -103,12 +98,7 @@ class EntryChargeSyncReplayService {
       return EntryChargeReplayOutcome(action: failed);
     }
 
-    final syncing = action.copyWith(
-      status: SyncStatus.syncing,
-      clearLastErrorCode: true,
-      clearLastSafeError: true,
-    );
-    await _queue.update(syncing);
+    await _queue.update(_markSyncing(action));
     try {
       if (!alive()) return await _interrupt(action);
       final replayIdentity = <String, Object?>{

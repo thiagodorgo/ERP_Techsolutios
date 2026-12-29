@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:erp_techsolutions_mobile/core/auth/auth_notifier.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_action_factory.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_interrupted_reclaim.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
@@ -225,12 +226,8 @@ void main() {
     final batch = trigger();
     await api.started.future;
     auth.epoch++;
-    await queue.update(
-      actions.first.copyWith(
-        status: SyncStatus.conflict,
-        lastErrorCode: 'SYNC_INTERRUPTED',
-      ),
-    );
+    final marked = (await queue.actionsForTenant(_tenant)).first;
+    await queue.update(reclaimInterruptedSyncing([marked]).single);
     api.release.complete();
     expect(await batch, isEmpty);
     expect(await queue.actionsForTenant(_tenant), actions);
