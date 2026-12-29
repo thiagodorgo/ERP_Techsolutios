@@ -413,4 +413,35 @@ if (!adminUrl) {
     assert.equal((await h.entries.balance(s.actor, accountId)).balance, 210, "saldo = abertura nova + lançamento");
     await teardownTenant(s.tenantId);
   });
+
+  test("T14e-db create×create na mesma conta: dois lançamentos serializam no row lock e ambos entram; saldo confere", async () => {
+    // Corrida de DOIS lançamentos avulsos na MESMA conta (R1/R2/R8). Cada create avulso passa
+    // `reserveAccount: true` e segura o `SELECT ... FOR UPDATE` da linha da conta no create cru
+    // (financial-entry-prisma.repository.ts:158). O 2º create fica preso NA CONTA até o 1º commitar;
+    // os dois entram e o saldo fecha (nenhum lançamento perdido, nenhuma escrita parcial).
+    const s = await seedTenant("t14e");
+    const accountId = await s.account("Corrida E");
+    await withGate(s.tenantId, "INSERT ON financial_entries", async (key, release) => {
+      const first = captureSettled(h.entries.create(s.actor, { account_id: accountId, direction: "in", amount: 10, payment_method: "pix" }));
+      await waitForOwnAdvisoryWaiters(admin, { applicationName, lockKey: key, minWaiters: 1, label: "1º create no portão do INSERT" });
+      const firstPid = await pidAtGate(key);
+      assert.equal(await holdsAccountRow(firstPid), true, "o 1º create chega ao INSERT já com a linha da conta reservada");
+      const second = captureSettled(h.entries.create(s.actor, { account_id: accountId, direction: "in", amount: 20, payment_method: "pix" }));
+      const phase = await waitForOwnBlockedOrSettled(admin, {
+        applicationName,
+        blockedBy: firstPid,
+        loser: second,
+        queryFragment: "financial_accounts",
+        label: "2º create preso na linha da conta pelo 1º create",
+      });
+      assert.match(phase, /^bloqueado: /, `o 2º create tinha de esperar a conta; veio ${phase}`);
+      await release();
+      assert.equal((await first).status, "fulfilled");
+      assert.equal((await second).status, "fulfilled");
+    });
+    assert.equal((await accountRow(accountId)).opening, "100.00");
+    assert.equal(await entryCount(accountId), 2);
+    assert.equal((await h.entries.balance(s.actor, accountId)).balance, 130, "saldo = abertura + 10 + 20 (nenhum lançamento perdido)");
+    await teardownTenant(s.tenantId);
+  });
 }
