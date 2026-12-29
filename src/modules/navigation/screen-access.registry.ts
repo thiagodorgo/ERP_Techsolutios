@@ -62,6 +62,10 @@ export const FINANCIAL_ACCOUNT_ACTION_CONSUMERS = [
 // Rotas reais que não são itens de menu (detalhes, criação e consoles deep-linkáveis).
 // O teste do catálogo compara esta lista com App.tsx e falha quando uma nova tela nasce sem classificação.
 const routeOnlyLabels: Readonly<Record<string, string>> = {
+  "finance.accounts": "Contas",
+  "finance.statement": "Extrato",
+  "finance.reconciliation": "Conciliação",
+  "finance.archive": "Arquivo",
   "platform.overview": "Visão geral",
   "platform.dashboard": "Painel",
   "platform.tenants": "Organizações",
