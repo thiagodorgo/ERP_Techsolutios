@@ -9,6 +9,9 @@ export function cutoverLockKey(tenantId: string): string {
 type CutoverWritePolicy = CutoverIdentity & {
   readonly import_batch_id: string;
   readonly t0: string | null;
+  readonly prepared_at: Date | null;
+  readonly observed_at: Date;
+  readonly policy_version: number;
   readonly operational_mode: string;
   readonly phase: string;
 };
@@ -27,7 +30,8 @@ export async function readCutoverPolicy(
 ): Promise<CutoverWritePolicy | null> {
   await acquireScopedTransactionLock(tx, cutoverLockKey(tenantId), lock);
   const [state] = await tx.$queryRaw<CutoverWritePolicy[]>`
-    SELECT operational_mode, phase, t0, import_batch_id, batch_ref, snapshot_sha256, manifest_sha256,
+    SELECT operational_mode, phase, t0, prepared_at, clock_timestamp() AS observed_at, policy_version,
+           import_batch_id, batch_ref, snapshot_sha256, manifest_sha256,
            approved_head, contract_version, transformer_version
     FROM public.legacy_cutover_states
     WHERE tenant_id = ${tenantId}::uuid AND is_current

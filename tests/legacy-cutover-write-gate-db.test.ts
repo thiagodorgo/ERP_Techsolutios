@@ -25,6 +25,52 @@ if (!connectionString) {
   const connection = withApplicationName(connectionString, applicationName);
   process.env.DATABASE_URL = connection;
 
+  test("T-2912-01-db início sob trava, auditoria indivisível e aprovação revogada", async () => {
+    const h = await bootstrap(connection);
+    try {
+      const s = await seedCustody(h, "preparing", new Date());
+      const { tenantId } = s;
+      const batchId = randomUUID();
+      const scope = { tenantId, batchId, identity };
+      await h.withTenantRls(h.client, tenantId, async (tx) => {
+        await tx.$executeRaw`
+          INSERT INTO public.legacy_import_batches
+            (id, tenant_id, source_snapshot, extractor_version, transformer_version, dictionary_version, scope)
+          VALUES (${batchId}::uuid, ${tenantId}::uuid, 'fixture', 'v1', 'v2', 'v1', 'archive')
+        `;
+      });
+      const { createPrismaCutoverTransitions } = await import("../src/modules/legacy-import/cutover-state-prisma.repository.js");
+      const { createPrismaCutoverAdmission } = await import("../src/modules/legacy-import/cutover-admission-prisma.js");
+      let actorId = randomUUID();
+      let approved = true;
+      const transitions = createPrismaCutoverTransitions(h.client, {
+        async readApproval() {
+          return approved ? { ...scope, actorId, t0, coverageApproved: true, openingApproved: false } : undefined;
+        },
+        async readPreviousWork() { return {}; },
+      });
+      const state = () => h.withTenantRls(h.client, tenantId, async (tx) => ({
+        rows: await tx.legacyCutoverState.findMany({ where: { tenant_id: tenantId, is_current: true } }),
+        audit: await tx.auditLog.count({ where: { tenant_id: tenantId, entity_id: batchId } }),
+      }));
+      await assert.rejects(transitions.prepare(scope), { code: "P2003" });
+      assert.deepEqual(await state(), { rows: [], audit: 0 });
+      actorId = s.userId;
+      await transitions.prepare(scope);
+      const preparing = await state();
+      assert.equal(preparing.rows[0]?.operational_mode, "PREPARING");
+      assert.ok(preparing.rows[0]?.prepared_at instanceof Date);
+      assert.equal(preparing.audit, 1);
+      assert.ok(await createPrismaCutoverAdmission(h.client).begin(tenantId, "job"));
+      await assert.rejects(transitions.freeze(scope), /cutover_lifetime_unverified/);
+      approved = false;
+      await assert.rejects(transitions.freeze(scope), /cutover_approval_missing/);
+      assert.deepEqual(await state(), preparing);
+    } finally {
+      await h.client.$disconnect();
+    }
+  });
+
   test("T-10B-EST-W PG: exclusivo publica T0 antes da leitura e balcão não grava na recusa", async () => {
     const h = await bootstrap(connection);
     try {
