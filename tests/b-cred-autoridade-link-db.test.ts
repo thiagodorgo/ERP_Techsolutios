@@ -1,6 +1,7 @@
 import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import type { Server } from "node:http";
 import test, { after } from "node:test";
 
@@ -101,15 +102,30 @@ if (!databaseUrl) {
     return { status: response.status, text: await response.text() };
   };
 
+  const defaultStates = ["ausente", "inativo", "ativo"] as const;
+  const linkStates = ["ausente", "inativo", "ativo"] as const;
+
   test("J3-23/CA-27-db: emissão pelo console já libera pátios no portal, sem editar vínculos", async () => {
     const w = await world();
     const { signAuthoritySession } = await import("../src/modules/portal-shared/index.js");
     const { env } = await import("../src/config/env.js");
+    const { AUTHORITY_LOCATION_NOTICE_VERSION } = await import("../src/modules/authority/authority-location-notice.js");
     const agencyName = "Órgão de emissão J3-23";
     const issue = (unitName: string) => created(w, w.a, { authority_name: agencyName, authority_unit_name: unitName });
     const checkPortal = async (id: string) => {
       const session = await signAuthoritySession({ credentialId: id }, { secret: env.PORTAL_AUTHORITY_SESSION_SECRET });
-      const response = await fetch(`${w.portal}/portal/v1/authority/yards`, { headers: { authorization: `Bearer ${session}` } });
+      const headers = { authorization: `Bearer ${session}` };
+      const url = `${w.portal}/portal/v1/authority`;
+      const blocked = await fetch(`${url}/yards`, { headers });
+      assert.equal(blocked.status, 403);
+      assert.equal((await blocked.json()).error.code, "LOCATION_NOTICE_REQUIRED");
+      const accepted = await fetch(`${url}/location-notice/accept`, {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ version: AUTHORITY_LOCATION_NOTICE_VERSION }),
+      });
+      assert.equal(accepted.status, 204);
+      const response = await fetch(`${url}/yards`, { headers });
       assert.deepEqual({ status: response.status, body: await response.json() }, {
         status: 200, body: { data: { items: [{ id: w.a.yard, name: "Pátio a" }], defaultYardId: w.a.yard } },
       });
@@ -125,17 +141,70 @@ if (!databaseUrl) {
     assert.equal(agencyLink.is_active, true);
 
     await checkPortal((await issue("Segunda unidade")).id);
-    // Unidade anterior à regra de pátio obrigatório. Só a emissão pode preencher o vínculo neste teste.
-    const legacy = await w.h.admin.authorityUnit.create({
-      data: { tenant_id: w.a.id, kind: "UOP", name: "Unidade preexistente", parent_unit_id: agency.id },
+    const inactive = await w.h.admin.yard.create({
+      data: { tenant_id: w.a.id, name: "Pátio inativo de emissão", address: "Rua Sintética", active: false },
     });
-    const filled = await issue(legacy.name);
-    assert.equal(filled.authorityUnitId, legacy.id);
-    await checkPortal(filled.id);
+
+    for (const [yardId, status] of [[null, 400], [inactive.id, 422]] as const) {
+      const before = await counts(w, w.a.id);
+      const response = await post(w, w.a, "", criteria(w.a, {
+        authority_name: agencyName, authority_unit_name: `Nova ${status}`, yard_id: yardId,
+      }));
+      assert.equal(response.status, status);
+      assert.deepEqual(await counts(w, w.a.id), before);
+    }
+
+    for (const defaultState of defaultStates) {
+      for (const linkState of linkStates) {
+        const name = `Unidade preexistente padrão ${defaultState} vínculo ${linkState}`;
+        const yardId = defaultState === "inativo" ? inactive.id : w.a.yard;
+        const legacy = await w.h.admin.authorityUnit.create({
+          data: {
+            tenant_id: w.a.id, kind: "UOP", name, parent_unit_id: agency.id,
+            default_yard_id: defaultState === "ausente" ? null : yardId,
+          },
+        });
+        if (linkState !== "ausente") {
+          await w.h.admin.authorityUnitYard.create({
+            data: { tenant_id: w.a.id, unit_id: legacy.id, yard_id: yardId, is_active: linkState === "ativo" },
+          });
+        }
+
+        const before = await counts(w, w.a.id);
+        if (defaultState === "inativo") {
+          const response = await post(w, w.a, "", criteria(w.a, {
+            authority_name: agencyName, authority_unit_name: name, yard_id: yardId,
+          }));
+          assert.equal(response.status, 422, name);
+          assert.deepEqual(await counts(w, w.a.id), before, name);
+        } else {
+          const filled = await issue(name);
+          assert.equal(filled.authorityUnitId, legacy.id, name);
+          await checkPortal(filled.id);
+          assert.deepEqual(await counts(w, w.a.id), {
+            ...before, credentials: before.credentials + 1, yardLinks: before.yardLinks + Number(linkState === "ausente"),
+          }, name);
+        }
+      }
+    }
+
+    // A falha posterior à tentativa de reparo deve preservar a unidade antiga sem vínculo.
+    const legacy = await w.h.admin.authorityUnit.create({
+      data: { tenant_id: w.a.id, kind: "UOP", name: "Unidade para rollback", parent_unit_id: agency.id, default_yard_id: w.a.yard },
+    });
+    const username = `rollback-${randomUUID().slice(0, 8)}`;
+    await created(w, w.a, { authority_name: agencyName, authority_unit_name: "Primeira unidade", username });
+    const before = await counts(w, w.a.id);
+    const duplicate = await post(w, w.a, "", criteria(w.a, {
+      authority_name: agencyName, authority_unit_name: legacy.name, username,
+    }));
+    assert.equal(duplicate.status, 409);
+    assert.deepEqual(await counts(w, w.a.id), before);
   });
 
   test("J3-23/CA-27-db: projeção legada mantém vínculo ativo para o pátio importado na criação e na atualização", async () => {
-    const { h, a } = await world();
+    const w = await world();
+    const { h, a } = w;
     const { PrismaLegacyImportRepository } = await import("../src/modules/legacy-import/legacy-import-prisma.repository.js");
     const repository = new PrismaLegacyImportRepository(h.client);
     const batch = await repository.createBatch(a.id, {
@@ -148,6 +217,12 @@ if (!databaseUrl) {
       data: { tenant_id: a.id, name: "Pátio da recarga", address: "Rua Sintética" },
     });
     const sourceSystem = "legado-j3-23";
+    const inventory = readFileSync(new URL("../docs/migracao-legado/inventario-esquema-m09.csv", import.meta.url), "utf8")
+      .trim().split(/\r?\n/).slice(1)
+      .map((line) => {
+        const columns = line.split(";");
+        return { itemId: columns[0]!, description: columns[3]!, usage: columns[5]! };
+      });
     await h.admin.legacyRecordMap.createMany({ data: [
       { source_table: "delegacias", source_key: "7", target_model: "AuthorityUnit", target_id: parent.id },
       { source_table: "patios", source_key: "4", target_model: "Yard", target_id: a.yard },
@@ -158,7 +233,7 @@ if (!databaseUrl) {
     })) });
     const project = async (yardKey: number) => {
       const result = await repository.projectM09Foundation(a.id, {
-        sourceSystem, importBatchId: batch.id, inventory: [], authorityUnitRows: {
+        sourceSystem, importBatchId: batch.id, inventory, authorityUnitRows: {
           sectorRows: [], delegaciaRows: [],
           uopRows: [{ uop_id: 5, uop_nome: "Unidade migrada", uop_delegacia: 7, uop_patio: yardKey, uop_apagado: "N" }],
         },
@@ -178,6 +253,75 @@ if (!databaseUrl) {
     const updated = await project(8);
     assert.equal(updated.id, createdUnit.id);
     assert.equal(updated.default_yard_id, secondYard.id);
+
+    const inactive = await h.admin.yard.create({
+      data: { tenant_id: a.id, name: "Pátio inativo da importação", address: "Rua Sintética", active: false },
+    });
+    const inactiveKey = 9;
+    const map = async (sourceTable: string, sourceKey: number, targetModel: string, targetId: string) =>
+      h.admin.legacyRecordMap.create({ data: {
+        tenant_id: a.id, source_system: sourceSystem, source_table: sourceTable, source_key: String(sourceKey),
+        source_key_normalized: String(sourceKey), target_model: targetModel, target_id: targetId,
+        relation_type: "1:1", import_batch_id: batch.id,
+      } });
+    await map("patios", inactiveKey, "Yard", inactive.id);
+    const { PrismaAuthorityUnitRepository } = await import("../src/modules/authority/authority-unit.repository.js");
+    const units = new PrismaAuthorityUnitRepository(h.client);
+    const importCredential = async (key: number, expectedYard: string | null, yardKey?: number) => {
+      const before = await counts(w, a.id);
+      const result = await repository.projectM09Foundation(a.id, {
+        sourceSystem, importBatchId: batch.id, inventory,
+        authorityUnitRows: yardKey === undefined ? undefined : {
+          sectorRows: [], delegaciaRows: [],
+          uopRows: [{ uop_id: key, uop_nome: `Nova importada ${key}`, uop_delegacia: 7, uop_patio: yardKey, uop_apagado: "N" }],
+        },
+        autoridadeRows: [{
+          au_id: key, au_descricao: "Agente sintético", au_uop: key, au_apagado: "N",
+          au_empresa: null, au_registro: null, au_uf: null, au_delegacia: null, au_setor: null,
+          au_cidade: null, au_orgao: null, au_liberado: "N", au_lanca_foto: "N", au_cart_funcional: null, au_trv: null,
+        }],
+      });
+      const credential = await h.admin.authorityCredential.findUnique({
+        where: { tenant_id_username: { tenant_id: a.id, username: `agente-${key}` } },
+      });
+      if (expectedYard === null) {
+        assert.equal(result.credentials, 0);
+        assert.equal(credential, null);
+        assert.deepEqual(await counts(w, a.id), before);
+        assert.ok(result.held > 0);
+        return;
+      }
+      assert.equal(result.credentials, 1);
+      assert.ok(credential?.authority_unit_id);
+      assert.equal(credential.status, "SUSPENDED");
+      const yards = await units.listPortalYards(a.id, credential.authority_unit_id);
+      assert.ok(yards);
+      assert.equal(yards.defaultYardId, expectedYard);
+      assert.ok(yards.items.some(({ id }) => id === expectedYard));
+    };
+
+    await importCredential(62100, null, 0);
+    await importCredential(62101, null, inactiveKey);
+    await importCredential(62102, a.yard, 4);
+
+    let key = 62103;
+    for (const defaultState of defaultStates) {
+      for (const linkState of linkStates) {
+        const yardId = defaultState === "inativo" ? inactive.id : a.yard;
+        const legacy = await h.admin.authorityUnit.create({ data: {
+          tenant_id: a.id, kind: "UOP", name: `Importação padrão ${defaultState} vínculo ${linkState}`, parent_unit_id: parent.id,
+          default_yard_id: defaultState === "ausente" ? null : yardId,
+        } });
+        await map("uop", key, "AuthorityUnit", legacy.id);
+        if (linkState !== "ausente") {
+          await h.admin.authorityUnitYard.create({ data: {
+            tenant_id: a.id, unit_id: legacy.id, yard_id: yardId, is_active: linkState === "ativo",
+          } });
+        }
+        await importCredential(key, defaultState === "ativo" ? yardId : null);
+        key += 1;
+      }
+    }
   });
 
   test("CRED-LINK-11-db três organizações e dois órgãos no mesmo pátio: a credencial nova só vê a própria unidade; 404 uniforme fora", async () => {

@@ -614,9 +614,7 @@ export class PrismaAuthorityCredentialRepository implements AuthorityCredentialR
           `;
           if (!held[0]) throw unitYardConflict();
         }
-        if (!plan.unit || plan.mustFillYard) {
-          await ensureDefaultYardLink(tx, input.tenantId, unitId, input.yardId, input.createdBy);
-        }
+        await ensureDefaultYardLink(tx, input.tenantId, unitId, input.yardId, input.createdBy);
         const rows = await tx.$queryRaw<PrismaRow[]>`
           INSERT INTO authority_credentials
             (tenant_id, authority_name, username, password_hash, created_by,

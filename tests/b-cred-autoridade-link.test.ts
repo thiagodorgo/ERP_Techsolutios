@@ -177,7 +177,7 @@ test("CRED-LINK-03 pátio fora do escopo, de outra organização ou aleatório d
 });
 
 // O teste -db correspondente passa pelo HTTP. Aqui, a porta de SQL deixa observável o vínculo antes de consultar pátios.
-for (const scenario of ["órgão novo", "unidade nova", "pátio preenchido"] as const) {
+for (const scenario of ["órgão novo", "unidade nova", "padrão ausente", "padrão ativo sem vínculo"] as const) {
   test(`J3-23/CA-27 Prisma · ${scenario} · emissão disponibiliza o pátio do portal`, async () => {
     const tenantId = randomUUID();
     const userId = randomUUID();
@@ -187,7 +187,7 @@ for (const scenario of ["órgão novo", "unidade nova", "pátio preenchido"] as 
       is_active: true, created_by: userId, updated_by: userId, created_at: new Date(), updated_at: new Date(),
     });
     const agency = makeUnit("ORGAO", "Polícia Militar", null, yardId);
-    const legacyUnit = makeUnit("UOP", "1º Batalhão", agency.id, null);
+    const legacyUnit = makeUnit("UOP", "1º Batalhão", agency.id, scenario === "padrão ativo sem vínculo" ? yardId : null);
     const units = scenario === "órgão novo" ? [] : scenario === "unidade nova" ? [agency] : [agency, legacyUnit];
     const activeLinks = new Set(scenario === "órgão novo" ? [] : [agency.id]);
     type LinkKeys = { tenant_id: string; unit_id: string; yard_id: string };

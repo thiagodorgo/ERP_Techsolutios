@@ -3045,6 +3045,15 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           return { id: created.id };
         },
         ensureAuthorityCredential: async (credentialInput) => {
+          const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
+            SELECT y.id FROM authority_units u
+            JOIN yards y ON y.tenant_id = u.tenant_id AND y.id = u.default_yard_id
+            WHERE u.tenant_id = ${tenantId}::uuid AND u.id = ${credentialInput.authorityUnitId}::uuid
+              AND u.is_active AND y.active
+            FOR SHARE OF u, y
+          `;
+          if (!yard) return null;
+          await ensureDefaultYardLink(tx, tenantId, credentialInput.authorityUnitId, yard.id, actor);
           const existingId = await resolveMap("autoridades", credentialInput.sourceKey, "AuthorityCredential");
           if (existingId) {
             // Replay: atualiza só o cadastro; NUNCA rotaciona senha nem reabre credencial suspensa.
