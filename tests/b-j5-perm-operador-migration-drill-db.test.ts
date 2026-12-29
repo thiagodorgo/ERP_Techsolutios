@@ -19,6 +19,15 @@ const roles = ["super_admin", "platform_admin", "tenant_admin", "manager", "lega
 const migrationName = "20261227100000_grant_charging_entry_items";
 const migration = new URL(`../prisma/migrations/${migrationName}/migration.sql`, import.meta.url);
 
+async function ensureGlobalRole(client: pg.Client, key: string, scope: string) {
+  await client.query(
+    `INSERT INTO roles (id, tenant_id, key, name, scope)
+     SELECT $1, NULL, $2, $2, $3
+     WHERE NOT EXISTS (SELECT 1 FROM roles WHERE tenant_id IS NULL AND key = $2)`,
+    [randomUUID(), key, scope],
+  );
+}
+
 test("B-J5-PERM CA-7: migração e provisionamento idempotentes preservam concessões individuais", async () => {
   assert.ok(url, "DATABASE_URL obrigatório para teste -db");
   const name = `bj5perm_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
@@ -37,7 +46,7 @@ test("B-J5-PERM CA-7: migração e provisionamento idempotentes preservam conces
     assert.doesNotMatch(sql.replace(/^--.*$/gm, ""), /\b(DELETE|UPDATE)\b/i);
     // Só no banco descartável do drill: platform_admin é pseudo-papel e o provisionador não o cria.
     // A linha sintética mede o predicado da migração para uma eventual cópia global preexistente.
-    await client.query("INSERT INTO roles (id,tenant_id,key,name,scope) VALUES ($1,NULL,'platform_admin','platform_admin','platform')", [randomUUID()]);
+    await ensureGlobalRole(client, "platform_admin", "platform");
     const provision = () => execFileSync(process.execPath, ["--import", "tsx", "scripts/provision-rbac.ts"], { env: { ...process.env, DATABASE_URL: target.toString() }, timeout: 900_000, stdio: "pipe" });
     provision(); // Cria charging:create antes de semear as concessões individuais antigas.
     const tenant = randomUUID();
@@ -151,9 +160,11 @@ test("T-PO-05 / CA-3 E4: JWT da organização recebe 403 antes do grant e 201 ap
     ]);
     const roleIds = new Map<string, string>();
     const screen = await admin.permission.findUniqueOrThrow({ where: { key: "screen:impound_charges" } });
+    await migrationClient.connect();
+    migrationConnected = true;
     for (const key of ["super_admin", "tenant_admin", "platform_admin"]) {
-      const row = await admin.role.findFirst({ where: { key, tenant_id: null } })
-        ?? await admin.role.create({ data: { key, name: key, scope: key === "tenant_admin" ? "tenant" : "platform" } });
+      await ensureGlobalRole(migrationClient, key, key === "tenant_admin" ? "tenant" : "platform");
+      const row = await admin.role.findFirstOrThrow({ where: { key, tenant_id: null } });
       roleIds.set(key, row.id);
       const grant = { role_id: row.id, permission_id: screen.id };
       await admin.rolePermission.upsert({ where: { role_id_permission_id: grant }, create: grant, update: {} });
@@ -229,8 +240,6 @@ test("T-PO-05 / CA-3 E4: JWT da organização recebe 403 antes do grant e 201 ap
       assert.deepEqual(await fixture.counts(), fixture.before);
     }
 
-    await migrationClient.connect();
-    migrationConnected = true;
     await migrationClient.query(readFileSync(migration, "utf8"));
 
     // O grant da cópia sintética de platform_admin é observável no banco. A sessão
