@@ -2132,3 +2132,20 @@ test("F16 desatualizado: a atualização em 2º plano falha → faixa 'Dados des
     await unmount();
   }
 });
+
+test("[M13-01 01c] o Financeiro abre o relatório com os filtros da aba, só para quem vê relatório de dinheiro", async () => {
+  const without = await mount({ url: "/finance?aba=rec" });
+  try {
+    assert.equal(elements(without.container, (el) => el.localName === "button" && /Relatório e exportação/.test(text(el))).length, 0);
+  } finally {
+    await without.unmount();
+  }
+  const probe = await mount({ url: "/finance?aba=rec", permissions: [...FINANCE, "reports:read", "reports:money:read"] });
+  try {
+    const found = elements(probe.container, (el) => el.localName === "button" && /Relatório e exportação/.test(text(el)));
+    assert.equal(found.length, 1);
+    assert.equal(propsOf(found[0]!).disabled, false);
+  } finally {
+    await probe.unmount();
+  }
+});
