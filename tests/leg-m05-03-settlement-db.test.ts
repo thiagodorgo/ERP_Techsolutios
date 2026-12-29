@@ -29,11 +29,7 @@ test("T-01/T-02 F1 · duas entregas simultâneas fazem uma baixa e o replay pres
       });
       const branchId = await insertFilialSql(tx, tenantId);
       const yard = await tx.yard.create({
-<<<<<<< HEAD
         data: { tenant_id: tenantId, branch_id: branchId, name: "Pátio sintético", address: "Rua 1", active: true },
-=======
-        data: { tenant_id: tenantId, branch_id: await insertFilialSql(tx, tenantId), name: "Pátio sintético", address: "Rua 1", active: true },
->>>>>>> feat/n9zsrvsrv6
       });
       const profile = await tx.jurisdictionProfile.create({
         data: { tenant_id: tenantId, name: "Perfil", scope: "PUBLIC_AGREEMENT" },

@@ -18,11 +18,6 @@ test("F1 cadastro, máscara, histórico, trilha e rollback de rotação", async 
     await assert.rejects(db.$transaction(async tx => {
       await setTenantRlsContext(tx, tenantId);
       await tx.tenant.create({ data: { id: tenantId, name: "F1", slug: tenantId } });
-<<<<<<< HEAD
-      await tx.user.create({ data: { id: userId, tenant_id: tenantId, name: "F1", status: "active", email: userId + "@example.invalid" } });
-      const role = await tx.role.create({ data: { tenant_id: tenantId, key: "tenant_admin", name: "Admin", scope: "tenant" } });
-      await tx.userRoleAssignment.create({ data: { tenant_id: tenantId, user_id: userId, role_id: role.id } });
-=======
       async function createActor(id: string, key: "tenant_admin" | "auditor") {
         await tx.user.create({ data: {
           id, tenant_id: tenantId, name: "F1", email: id + "@example.invalid", status: "active",
@@ -33,7 +28,6 @@ test("F1 cadastro, máscara, histórico, trilha e rollback de rotação", async 
       await createActor(userId, "tenant_admin");
       const auditorId = randomUUID();
       await createActor(auditorId, "auditor");
->>>>>>> feat/n9zsrvsrv6
       // O teste mantém a massa dentro de uma transação externa e reproduz rollback de cada operação.
       let failAudit = false;
       const client = { $transaction: async (work: (inner: typeof tx) => Promise<unknown>) => {

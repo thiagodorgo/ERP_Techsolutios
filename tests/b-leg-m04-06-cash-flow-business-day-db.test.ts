@@ -66,15 +66,6 @@ test("T-15-db usa occurred_at e due_date no fuso de negócio", {
     competencia: "2019-02",
     issue_date: new Date("2019-02-12T12:00:00.000Z"),
   };
-<<<<<<< HEAD
-  await prisma.tenant.create({ data: { id: tenantId, name: "Caixa sintético", slug: `cash-day-${tenantId}` } });
-  const branchId = await insertFilialSql(prisma, tenantId);
-  await prisma.$transaction([
-    prisma.yard.create({ data: { id: yardId, tenant_id: tenantId, branch_id: branchId, name: "Pátio sintético", address: "Endereço sintético" } }),
-    prisma.financialAccount.create({ data: { id: accountId, tenant_id: tenantId, name: "Conta sintética", currency: "BRL", opening_balance: "0.00" } }),
-    prisma.financialAccountYard.create({ data: { tenant_id: tenantId, account_id: accountId, yard_id: yardId } }),
-    prisma.financialEntry.createMany({ data: [
-=======
   await prisma.$transaction(async (tx) => {
     await tx.tenant.create({ data: { id: tenantId, name: "Caixa sintético", slug: `cash-day-${tenantId}` } });
     const branchId = await insertFilialSql(tx, tenantId);
@@ -82,7 +73,6 @@ test("T-15-db usa occurred_at e due_date no fuso de negócio", {
     await tx.financialAccount.create({ data: { id: accountId, tenant_id: tenantId, name: "Conta sintética", currency: "BRL", opening_balance: "0.00" } });
     await tx.financialAccountYard.create({ data: { tenant_id: tenantId, account_id: accountId, yard_id: yardId } });
     await tx.financialEntry.createMany({ data: [
->>>>>>> feat/n9zsrvsrv6
       { ...entry, occurred_at: beforeToday, amount: "0.17" },
       { ...entry, id: openingEntryId, occurred_at: startToday, amount: "0.11" },
       { ...entry, id: closingEntryId, occurred_at: beforeTomorrow, direction: "out", amount: "0.07" },

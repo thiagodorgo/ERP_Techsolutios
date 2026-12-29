@@ -69,13 +69,8 @@ test("F3b pedidos de mudança da conta de pagamento em banco migrado sem semente
     const groupId = await createGroup();
     const yardIds = [randomUUID(), randomUUID()].sort();
     await owner.tenant.create({ data: { id: tenant_id, name: "Organização F3b", slug: tenant_id, status: "active" } });
-<<<<<<< HEAD
-    const branch_id = await insertFilialSql(owner, tenant_id);
-    await owner.yard.createMany({ data: yardIds.map(id => ({ id, tenant_id, branch_id, name: "Pátio F3b", address: "Rua de teste", active: true })) });
-=======
     const branchId = await insertFilialSql(owner, tenant_id);
     await owner.yard.createMany({ data: yardIds.map(id => ({ id, tenant_id, branch_id: branchId, name: "Pátio F3b", address: "Rua de teste", active: true })) });
->>>>>>> feat/n9zsrvsrv6
     if (inGroup) await owner.economicGroupMember.create({ data: { tenant_id, group_id: groupId, valid_from: new Date("2020-01-01T00:00:00Z") } });
 
     async function person(name: string, roleKey: string | null, options: { group?: string; status?: string; identityId?: string } = {}) {
