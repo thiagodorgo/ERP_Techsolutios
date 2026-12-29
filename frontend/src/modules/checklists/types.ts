@@ -1,3 +1,5 @@
+import type { CollectionJustification } from "./checklist-collection";
+
 export type TenantChecklistType = "towing_collection" | "towing_delivery" | "technical_evidence" | "custom";
 
 export type TenantChecklistStatus = "draft" | "published" | "inactive" | "archived";
@@ -236,6 +238,10 @@ export type ChecklistRun = {
   // anterior e traz o motivo declarado na reabertura.
   reopenedFromRunId?: string | null;
   reopenReason?: string | null;
+  // d15colsrv (F4) — só a leitura de detalhe (comparação) traz a fase, a exceção e a justificativa.
+  role?: string | null;
+  isCollectionException?: boolean;
+  collectionJustification?: CollectionJustification | null;
   status: ChecklistRunStatus;
   startedBy?: string | null;
   completedBy?: string | null;
@@ -261,6 +267,7 @@ export type CreateChecklistRunInput = {
   checklistId: string;
   relatedEntityType?: string;
   relatedEntityId?: string;
+  collectionJustification?: string;
   answers?: ChecklistRunAnswer[];
 };
 

@@ -1137,7 +1137,7 @@ export function App() {
             <Route
               path="/operations/checklists/:checklistId/run"
               element={
-                <PermissionGuard permissions={["checklist_runs:create"]}>
+                <PermissionGuard permissions={["checklist_runs:create", "checklist_runs:execute_collection_exception"]}>
                   <ChecklistRuntimePage />
                 </PermissionGuard>
               }
@@ -1146,7 +1146,7 @@ export function App() {
             <Route
               path="/operations/checklists/vistoria/:runId"
               element={
-                <PermissionGuard permissions={["checklist_runs:create"]}>
+                <PermissionGuard permissions={["checklist_runs:create", "checklist_runs:execute_collection_exception", "checklist_runs:read"]}>
                   <ChecklistRuntimePage />
                 </PermissionGuard>
               }

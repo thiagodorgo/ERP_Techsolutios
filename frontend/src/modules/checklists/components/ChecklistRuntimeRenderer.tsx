@@ -29,6 +29,7 @@ export function ChecklistRuntimeRenderer({
   validationErrors,
   saving,
   completed,
+  readOnly,
   onAnswerChange,
   onSave,
   onAttachmentUploaded,
@@ -48,6 +49,8 @@ export function ChecklistRuntimeRenderer({
   readonly validationErrors?: readonly ChecklistRuntimeValidationError[];
   readonly saving?: boolean;
   readonly completed?: boolean;
+  /** Só consulta: sem botão de ação. */
+  readonly readOnly?: boolean;
   readonly onAnswerChange: (componentId: string, value: unknown) => void;
   readonly onSave: () => Promise<unknown>;
   readonly onAttachmentUploaded: (attachment: ChecklistAttachment) => void;
@@ -73,7 +76,7 @@ export function ChecklistRuntimeRenderer({
   return (
     <section className="checklist-runtime-renderer">
       <Alert title="Execução do checklist" tone="info">
-        Preencha os campos abaixo. Os obrigatórios têm um asterisco (*).
+        {readOnly ? "Somente consulta: os campos abaixo não podem ser alterados." : "Preencha os campos abaixo. Os obrigatórios têm um asterisco (*)."}
       </Alert>
       {orderedComponents.map((component) => (
         <ChecklistRuntimeField
@@ -98,12 +101,14 @@ export function ChecklistRuntimeRenderer({
           onAcknowledgeRun={onAcknowledgeRun}
         />
       ))}
-      <div className="checklist-runtime-actions">
-        <Button type="button" variant="secondary" onClick={onSave} disabled={saving || completed || !run}>
-          <Save size={16} />
-          {saving ? "Salvando..." : "Salvar rascunho"}
-        </Button>
-      </div>
+      {readOnly ? null : (
+        <div className="checklist-runtime-actions">
+          <Button type="button" variant="secondary" onClick={onSave} disabled={saving || completed || !run}>
+            <Save size={16} />
+            {saving ? "Salvando..." : "Salvar rascunho"}
+          </Button>
+        </div>
+      )}
     </section>
   );
 }

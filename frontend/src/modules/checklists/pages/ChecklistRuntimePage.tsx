@@ -6,7 +6,16 @@ import { StickyActionBar } from "../../../components/erp";
 import { PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../components/patterns";
 import { Alert, Button, Skeleton } from "../../../components/ui";
 import { useAuth } from "../../../providers/AuthProvider";
+import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
+import {
+  APP_ONLY_NOTICE,
+  COLLECTION_EXCEPTION_PERMISSION,
+  collectionErrorMessage,
+  collectionReason,
+  isCollectionTemplateType,
+  type CollectionJustification,
+} from "../checklist-collection";
 import { describeChecklistRunLock } from "../checklist-run-lock";
 import {
   acknowledgeRun,
@@ -14,6 +23,7 @@ import {
   completeChecklistRun,
   createChecklistRun,
   getRunComparison,
+  recordCollectionJustification,
   renderChecklist,
   reportDivergence,
   updateChecklistRun,
@@ -26,7 +36,9 @@ import {
   type ChecklistRuntimeValidationError,
 } from "../checklist-runtime.validation";
 import { ChecklistRunSummary } from "../components/ChecklistRunSummary";
+import { CollectionJustificationDialog } from "../components/CollectionJustificationDialog";
 import { ChecklistRuntimeRenderer } from "../components/ChecklistRuntimeRenderer";
+import { WebCollectionSeal } from "../components/WebCollectionSeal";
 import type {
   ChecklistAttachment,
   ChecklistMarker,
@@ -43,6 +55,9 @@ export function ChecklistRuntimePage() {
   const { checklistId, runId } = useParams();
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
+  const { can } = usePermissions();
+  const canException = can(COLLECTION_EXCEPTION_PERMISSION);
+  const canCreate = can("checklist_runs:create");
   const context = useMemo(() => buildChecklistContext(session?.accessToken, activeContext), [activeContext, session?.accessToken]);
   const [schema, setSchema] = useState<ChecklistRenderSchema | null>(null);
   const [run, setRun] = useState<ChecklistRun | null>(null);
@@ -61,6 +76,12 @@ export function ChecklistRuntimePage() {
   const [stale, setStale] = useState<"load" | "comparison" | null>(null);
   const [loadedAt, setLoadedAt] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  // Coleta/entrega pela web: "justify" = falta o motivo (nada se escreve antes); "consult" = este perfil só consulta.
+  const [gate, setGate] = useState<"justify" | "consult" | null>(null);
+  const [justification, setJustification] = useState<CollectionJustification | null>(null);
+  const [justifying, setJustifying] = useState(false);
+  const [justifyError, setJustifyError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   // Organização, filial e modelo do que está na tela: trocar qualquer um recomeça, sem resíduo do anterior.
   const scope = `${activeContext?.tenantId ?? ""}|${activeContext?.branchId ?? ""}|${checklistId ?? ""}|${runId ?? ""}`;
   const shownScope = useRef(scope);
@@ -82,6 +103,10 @@ export function ChecklistRuntimePage() {
     setValidationErrors([]);
     setStale(null);
     setMessage(null);
+    setGate(null);
+    setJustification(null);
+    setJustifyError(null);
+    setNotice(null);
   }
 
   /** O servidor recusou a leitura: nada do que estava na tela fica. */
@@ -102,36 +127,56 @@ export function ChecklistRuntimePage() {
 
       try {
         let rendered: ChecklistRenderSchema;
-        let createdRun: ChecklistRun;
+        let createdRun: ChecklistRun | null = null;
+        let nextGate: "justify" | "consult" | null = null;
+        let recorded: CollectionJustification | null = null;
         let saved: ChecklistRuntimeAnswers = {};
         if (runId) {
           const current = await getRunComparison(context, runId);
+          const exception = current.run.isCollectionException === true;
+          // Fora da coleta/entrega a porta continua a mesma: só quem pode iniciar execução abre.
+          if (!exception && !canCreate) {
+            if (active) refuse();
+            return;
+          }
           rendered = current.template?.components?.length ? current.template : await renderChecklist(context, current.run.templateId);
           createdRun = { ...current.run, attachments: current.attachments, markers: current.markers };
+          if (exception) {
+            recorded = current.run.collectionJustification ?? null;
+            if (!canException) nextGate = "consult";
+            else if (!recorded && !current.run.reopenedFromRunId && !describeChecklistRunLock(current.run.status)) nextGate = "justify";
+          }
           saved = Object.fromEntries(current.answers.map((answer) => [answer.componentId, answer.value]));
         } else {
           rendered = await renderChecklist(context, checklistId!);
-          createdRun = await createChecklistRun(context, { checklistId: checklistId!, answers: [] });
+          // Coleta/entrega: nada é criado antes da justificativa, e quem não pode só consulta.
+          if (isCollectionTemplateType(rendered.type)) nextGate = canException ? "justify" : "consult";
+          else if (!canCreate) {
+            if (active) refuse();
+            return;
+          } else createdRun = await createChecklistRun(context, { checklistId: checklistId!, answers: [] });
         }
 
         if (!active) return;
         setSchema(rendered);
         setRun(createdRun);
         setAnswers(saved);
-        setAttachments(createdRun.attachments ?? []);
-        setMarkers(createdRun.markers ?? []);
+        setAttachments(createdRun?.attachments ?? []);
+        setMarkers(createdRun?.markers ?? []);
+        setGate(nextGate);
+        setJustification(recorded);
         setRefused(false);
         setStale(null);
         setLoadedAt(new Date().toISOString());
 
-        if (hasComparisonComponent(rendered)) {
+        if (createdRun && (hasComparisonComponent(rendered) || recorded)) {
           void refreshComparison(createdRun.id, active);
         }
       } catch (cause) {
         if (!active) return;
-        if (isChecklistRefusal(cause)) refuse();
+        if (isChecklistRefusal(cause) && !collectionReason(cause)) refuse();
         else {
-          setError(runId ? "Não foi possível abrir a vistoria." : "Não foi possível iniciar a execução do checklist.");
+          setError(collectionErrorMessage(cause, runId ? "Não foi possível abrir a vistoria." : "Não foi possível iniciar a execução do checklist."));
           setStale("load");
         }
       } finally {
@@ -144,7 +189,7 @@ export function ChecklistRuntimePage() {
     return () => {
       active = false;
     };
-  }, [checklistId, runId, context, attempt]);
+  }, [checklistId, runId, context, attempt, canException, canCreate]);
 
   if (!context) {
     return <StatePanel tone="error" title="Contexto operacional indisponível" detail="Selecione uma organização antes de executar checklists." />;
@@ -158,7 +203,8 @@ export function ChecklistRuntimePage() {
   // precisa dizer o PORQUÊ, não só desabilitar o botão: o backend responde 409 e o técnico ficaria olhando
   // para um formulário mudo. A cópia vive em `checklist-run-lock` (a tela de execuções do PR-05 usa a mesma).
   const lock = describeChecklistRunLock(run?.status);
-  const locked = lock !== null;
+  const consulting = gate === "consult";
+  const locked = lock !== null || gate !== null;
   const progress = schema ? calculateChecklistRuntimeProgress(schema, answers, attachments, markers) : null;
 
   async function handleSave(): Promise<boolean> {
@@ -180,8 +226,8 @@ export function ChecklistRuntimePage() {
       }
       setMessage("Rascunho salvo com sucesso.");
       return true;
-    } catch {
-      setError("Não foi possível salvar o rascunho.");
+    } catch (cause) {
+      handleWriteFailure(cause, "Não foi possível salvar o rascunho.");
       return false;
     } finally {
       setSaving(false);
@@ -213,8 +259,8 @@ export function ChecklistRuntimePage() {
         void refreshComparison(details.run.id);
       }
       setMessage("Checklist concluído com sucesso.");
-    } catch {
-      setError("Não foi possível concluir o checklist.");
+    } catch (cause) {
+      handleWriteFailure(cause, "Não foi possível concluir o checklist.");
     } finally {
       setCompleting(false);
     }
@@ -223,7 +269,7 @@ export function ChecklistRuntimePage() {
   async function handleAddMarker(input: CreateChecklistMarkerInput) {
     if (!context || !run) return;
 
-    const marker = await addMarker(context, run.id, input);
+    const marker = await addMarker(context, run.id, input).catch((cause: unknown) => rethrowWriteFailure(cause));
     setMarkers((current) => [...current, marker]);
     setValidationErrors((current) => current.filter((item) => item.componentId !== input.componentId));
   }
@@ -244,7 +290,7 @@ export function ChecklistRuntimePage() {
       metadata: {
         sourceAttachmentId: attachment.id,
       },
-    });
+    }).catch((cause: unknown) => rethrowWriteFailure(cause));
     setRun(details.run);
     setAttachments(details.attachments);
     setMarkers(details.markers);
@@ -258,12 +304,56 @@ export function ChecklistRuntimePage() {
     const { run: details } = await acknowledgeRun(context, run.id, {
       message,
       observation,
-    });
+    }).catch((cause: unknown) => rethrowWriteFailure(cause));
     setRun(details.run);
     setAttachments(details.attachments);
     setMarkers(details.markers);
     await refreshComparison(details.run.id);
     setMessage("Ciência registrada com sucesso.");
+  }
+
+  /** A recusa do contrato vira frase; faltando a justificativa, o pedido dela abre; já gravada, a tela relê. */
+  function handleWriteFailure(cause: unknown, fallback: string) {
+    const reason = collectionReason(cause);
+    if (reason === "collection_justification_required" && canException) setGate("justify");
+    if (reason === "collection_justification_conflict" || reason === "collection_justification_not_applicable") {
+      setNotice(collectionErrorMessage(cause, fallback));
+      setAttempt((current) => current + 1);
+      return;
+    }
+    setError(collectionErrorMessage(cause, fallback));
+  }
+
+  function rethrowWriteFailure(cause: unknown): never {
+    if (collectionReason(cause)) handleWriteFailure(cause, "Não foi possível gravar.");
+    throw cause;
+  }
+
+  async function handleJustify(reason: string) {
+    if (!context) return;
+
+    setJustifying(true);
+    setJustifyError(null);
+
+    try {
+      if (run) {
+        await recordCollectionJustification(context, run.id, reason);
+        setGate(null);
+        setAttempt((current) => current + 1);
+      } else {
+        const created = await createChecklistRun(context, { checklistId: checklistId!, answers: [], collectionJustification: reason });
+        // Passa para o endereço da vistoria criada: recarregar a página não cria outra.
+        navigate(`/operations/checklists/vistoria/${encodeURIComponent(created.id)}`, { replace: true });
+      }
+    } catch (cause) {
+      const conflict = collectionReason(cause);
+      if (run && (conflict === "collection_justification_conflict" || conflict === "collection_justification_not_applicable")) {
+        setGate(null);
+        handleWriteFailure(cause, "Não foi possível registrar a justificativa.");
+      } else setJustifyError(collectionErrorMessage(cause, "Não foi possível registrar a justificativa. Verifique a conexão e tente de novo."));
+    } finally {
+      setJustifying(false);
+    }
   }
 
   async function refreshComparison(runId: string, active = true) {
@@ -274,6 +364,7 @@ export function ChecklistRuntimePage() {
       const nextComparison = await getRunComparison(context, runId);
       if (active) {
         setComparison(nextComparison);
+        if (nextComparison.run.collectionJustification) setJustification(nextComparison.run.collectionJustification);
         setStale(null);
         setLoadedAt(new Date().toISOString());
       }
@@ -337,6 +428,17 @@ export function ChecklistRuntimePage() {
           {message}
         </Alert>
       ) : null}
+      {notice ? (
+        <Alert title="Atenção operacional" tone="warning">
+          {notice}
+        </Alert>
+      ) : null}
+      {consulting && schema && run ? (
+        <Alert title="Somente consulta" tone="warning">
+          {APP_ONLY_NOTICE}
+        </Alert>
+      ) : null}
+      {justification ? <WebCollectionSeal justification={justification} /> : null}
       {lock ? (
         <Alert title={lock.title} tone="info">
           {lock.notice}
@@ -369,11 +471,14 @@ export function ChecklistRuntimePage() {
           actions={<StatePanelAction label="Tentar de novo" onClick={() => setAttempt((current) => current + 1)} />}
         />
       ) : null}
+      {consulting && schema && !run ? (
+        <StatePanel tone="forbidden" title="Somente consulta" detail={APP_ONLY_NOTICE} />
+      ) : null}
       {!loading && !schema && !stale ? (
         <StatePanel tone="empty" title="Checklist indisponível" detail="O checklist publicado não retornou itens para execução." />
       ) : null}
 
-      {schema ? (
+      {schema && run ? (
         <div className="checklist-runtime-layout">
           <ChecklistRuntimeRenderer
             key={`${schema.id}:${schema.version}:${run?.id ?? ""}`}
@@ -388,6 +493,7 @@ export function ChecklistRuntimePage() {
             validationErrors={validationErrors}
             saving={saving}
             completed={locked}
+            readOnly={consulting}
             onAnswerChange={handleAnswerChange}
             onSave={handleSave}
             onAttachmentUploaded={(attachment) => {
@@ -413,7 +519,7 @@ export function ChecklistRuntimePage() {
 
       </div>
 
-      {schema && run ? (
+      {schema && run && !consulting ? (
         <StickyActionBar>
           <Button type="button" variant="secondary" onClick={handleSave} disabled={saving || locked}>
             {saving ? "Salvando..." : "Salvar rascunho"}
@@ -424,6 +530,14 @@ export function ChecklistRuntimePage() {
           </Button>
         </StickyActionBar>
       ) : null}
+
+      <CollectionJustificationDialog
+        open={gate === "justify"}
+        saving={justifying}
+        error={justifyError}
+        onCancel={() => navigate("/operations/checklists")}
+        onSubmit={(reason) => void handleJustify(reason)}
+      />
     </div>
   );
 }
