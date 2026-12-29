@@ -13,7 +13,7 @@ import { changePurchaseOrder, decidePurchaseOrder, listPurchaseOrders, type Purc
 import { moneyLabel, orderTotalLabel } from "../total";
 import { PurchaseQuotesPanel } from "./PurchaseQuotesPanel";
 
-const STATUS_LABEL: Readonly<Record<string, string>> = { draft: "Rascunho", submitted: "Aguardando aprovação", approved: "Aprovado", rejected: "Recusado", ordered: "Pedido feito", received: "Recebido", canceled: "Cancelado", cancelled: "Cancelado" };
+const STATUS_LABEL: Readonly<Record<string, string>> = { draft: "Rascunho", submitted: "Aguardando aprovação", approved: "Aprovado", rejected: "Rejeitado", ordered: "Pedido feito", received: "Recebido", canceled: "Cancelado", cancelled: "Cancelado" };
 
 type OrderAction = "edit" | "submit" | "approve" | "reject" | "order";
 
@@ -45,7 +45,7 @@ const INDICATORS = [
   { status: "submitted", label: "Aguardando aprovação", icon: Send, color: "var(--ps-aviso)", bg: "var(--ps-aviso-fundo)" },
   { status: "approved", label: "Aprovados", icon: CheckCircle2, color: "var(--ps-ok)", bg: "var(--ps-ok-fundo)" },
   { status: "ordered", label: "Pedidos feitos", icon: FilePlus2, color: "var(--ps-ok)", bg: "var(--ps-ok-fundo)" },
-  { status: "rejected", label: "Recusados", icon: ShieldX, color: "var(--ps-perigo)", bg: "var(--ps-perigo-fundo)" },
+  { status: "rejected", label: "Rejeitados", icon: ShieldX, color: "var(--ps-perigo)", bg: "var(--ps-perigo-fundo)" },
   { status: "canceled", label: "Cancelados", icon: XCircle, color: "var(--ps-perigo)", bg: "var(--ps-perigo-fundo)" },
 ] as const;
 
