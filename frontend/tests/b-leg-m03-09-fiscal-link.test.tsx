@@ -8,7 +8,7 @@ process.env.VITE_API_BASE_URL = "/api/v1";
 const dom = installMiniDom();
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { MemoryRouter, Route, Routes, useLocation } = await import("react-router-dom");
+const { MemoryRouter, Route, Routes, useLocation, useNavigate } = await import("react-router-dom");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
@@ -19,6 +19,7 @@ const { ProcessoDossiePage } = await import("../src/modules/patios/processes/pag
 const { FiscalDocumentsPage } = await import("../src/modules/finance/pages/InvoicesPage");
 
 const processId = "77777777-7777-4777-8777-777777777777";
+const nextProcessId = "99999999-9999-4999-8999-999999999999";
 const unavailableId = "88888888-8888-4888-8888-888888888888";
 const fiscalPath = "/finance/documentos-fiscais";
 const destination = `${fiscalPath}?processId=${processId}`;
@@ -41,6 +42,7 @@ async function mount(t: TestContext, entry: string, appearance = "A", grants = p
   const requests: URL[] = [];
   const missing = new Set<string>();
   const chargeReads: string[] = [];
+  const statements: URL[] = [];
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
     const url = new URL(String(input), "http://localhost");
     const path = url.pathname.replace("/api/v1", "");
@@ -48,7 +50,15 @@ async function mount(t: TestContext, entry: string, appearance = "A", grants = p
     if (path === `/impound-processes/${processId}`) {
       return respond({ data: { id: processId, vehiclePlate: "TST0A00", status: "IN_REMOVAL", custodySeqHead: 1 } });
     }
+    if (path === `/impound-processes/${nextProcessId}`) {
+      return respond({ data: { id: nextProcessId, vehiclePlate: "TST0B00", status: "IN_REMOVAL", custodySeqHead: 1 } });
+    }
+    if (path === `/impound-processes/${nextProcessId}/charges/statement`) {
+      statements.push(url);
+      return respond({ data: { processId: nextProcessId, total: "50.00", paidTotal: "0.00", balance: "50.00", lines: [] } });
+    }
     if (path === statementPath) {
+      statements.push(url);
       chargeReads.push(path);
       return respond({ data: {
         processId, total: "123.45", paidTotal: "23.45", balance: "100.00",
@@ -95,8 +105,10 @@ async function mount(t: TestContext, entry: string, appearance = "A", grants = p
     dom.doc.body.removeChild(container);
   });
   let address = "";
+  let navigate: ReturnType<typeof useNavigate>;
   function CurrentAddress() {
     const { pathname, search } = useLocation();
+    navigate = useNavigate();
     address = pathname + search;
     return null;
   }
@@ -115,7 +127,7 @@ async function mount(t: TestContext, entry: string, appearance = "A", grants = p
       </PermissionProvider></TenantProvider></AuthProvider>
     </MemoryRouter>,
   ));
-  return { container, requests, missing, chargeReads, address: () => address };
+  return { container, requests, missing, chargeReads, statements, go: (path: string) => act(() => { void navigate(path); }), address: () => address };
 }
 
 async function openReleaseSection(container: MiniDomElement, appearance: string) {
@@ -247,4 +259,24 @@ test("com a leitura fiscal e sem a tela, a guia oculta o destino fiscal", async 
   assert.match(text(guide), /Lançar encargo/);
   assert.equal(links.length, 0);
   assert.doesNotMatch(text(guide), /Documentos fiscais do processo/);
+});
+
+test("T-M03-10-04-PROJECAO · trocar de processo descarta a data de simulação", async t => {
+  const { container, go, statements } = await mount(t, dossier, "A", [...permissions, "charging:project"]);
+  const input = () => elements(container, el => el.getAttribute("id") === "m03-guia-retirar-em")[0]!;
+  const asOf = "2099-01-02";
+  const change = propsOf(input()).onChange as (event: { currentTarget: { value: string } }) => void;
+  await act(() => change({ currentTarget: { value: asOf } }));
+  assert.equal(statements.at(-1)?.searchParams.get("asOf"), asOf);
+
+  const nextPath = `/impound-processes/${nextProcessId}/charges/statement`;
+  await go(`/patios/processos/${nextProcessId}`);
+  const nextReads = statements.filter(url => url.pathname.endsWith(nextPath));
+  assert.ok(nextReads.length);
+  assert.ok(nextReads.every(url => !url.searchParams.has("asOf")), nextReads.map(url => url.search).join(", "));
+  assert.equal(propsOf(input()).value, "");
+
+  await go(dossier);
+  assert.ok(statements.at(-1)?.pathname.endsWith(statementPath));
+  assert.equal(statements.at(-1)?.searchParams.get("asOf"), null);
 });
