@@ -37,6 +37,7 @@ after(async () => {
       await client.priceTable.deleteMany({ where });
       await client.serviceCatalog.deleteMany({ where });
       await client.yard.deleteMany({ where });
+      await client.legacyImportTenantBranchBinding.deleteMany({ where });
       await client.branch.deleteMany({ where });
       await client.tenant.delete({ where: { id: tenantId } });
     }

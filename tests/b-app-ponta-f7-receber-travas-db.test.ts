@@ -3,10 +3,8 @@ import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import test, { after, before } from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
-import { InMemoryImpoundRepository } from "../src/modules/impound/impound.repository.js";
 import { resolveTransition } from "../src/modules/impound/impound.transitions.js";
 import { ImpoundError, type ImpoundProcess } from "../src/modules/impound/impound.types.js";
-import { getMemoryWorkOrderRepositoryForTests } from "../src/modules/work-orders/work-order.service.js";
 import { closeServer, createEphemeralRole, getBaseUrl, requestJson, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
 
@@ -33,6 +31,10 @@ test("FP-7 guarda pura recusa autoria coincidente e aceita autor ausente", () =>
 });
 
 test("T-7-2-SEG memória · recusa o entregador e registra a pendência de outro operador", async () => {
+  const [{ InMemoryImpoundRepository }, { getMemoryWorkOrderRepositoryForTests }] = await Promise.all([
+    import("../src/modules/impound/impound.repository.js"),
+    import("../src/modules/work-orders/work-order.service.js"),
+  ]);
   const repository = new InMemoryImpoundRepository();
   const orders = getMemoryWorkOrderRepositoryForTests();
   const [tenantId, yardId, processId, delivererId, receiverId] = Array.from({ length: 5 }, () => randomUUID());
@@ -118,7 +120,7 @@ if (!databaseUrl) {
     profileId = profile.id;
     const key = "legacy_yard_operator";
     const operator = await admin.role.create({ data: { tenant_id: tenantId, key, name: key, scope: "tenant" } });
-    for (const permissionKey of ["impound:read", "impound:transition"]) {
+    for (const permissionKey of ["impound:read", "impound:transition", "screen:patios.processes"]) {
       const permission = await ensurePermission(admin, permissionKey);
       await admin.rolePermission.create({ data: { role_id: operator.id, permission_id: permission.id } });
     }

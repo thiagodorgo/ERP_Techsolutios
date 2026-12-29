@@ -88,7 +88,8 @@ async function fixture(enteredAt?: Date) {
       });
       await getMemoryTariffRepositoryForTests().create({
         tenantId, priceTableId: table.id, serviceCatalogId: dailyServiceCatalogId, name: "Diária",
-        unitPrice: 40, currency: "BRL", origin: "test", status: "active",
+        unitPrice: 40, currency: "BRL", origin: "test", status: "active", billingMode: "DAILY",
+        validFrom: enteredAt ?? now,
       });
     },
     readDetailBinding: async () => toImpoundProcessDetailDto(

@@ -70,7 +70,9 @@ test("T-17 identidade: placa equivalente em outro pátio prevalece e a referênc
     });
 
     const result = await findOpenImpoundByIdentityTx(tx, tenantId, { plateKey: "ABC1D23", chassisKey: "9BW123" });
-    assert.deepEqual(result, { processId: match.id, yardId: otherYard.id, profileId: profile.id });
+    assert.deepEqual(result, {
+      processId: match.id, yardId: otherYard.id, profileId: profile.id, status: "ACTIVE_CUSTODY", enteredAt: null,
+    });
     assert.equal(await findOpenImpoundByIdentityTx(tx, tenantId, { plateKey: "XYZ0000", chassisKey: "9BW123" }), null);
   });
 });
@@ -82,7 +84,7 @@ test("T-17 identidade: sem placa consulta o chassi normalizado", async () => {
     });
 
     assert.deepEqual(await findOpenImpoundByIdentityTx(tx, tenantId, { chassisKey: "9BWAB123" }), {
-      processId: match.id, yardId: otherYard.id, profileId: profile.id,
+      processId: match.id, yardId: otherYard.id, profileId: profile.id, status: "RECEPTION", enteredAt: null,
     });
   });
 });

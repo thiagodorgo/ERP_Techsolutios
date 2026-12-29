@@ -46,6 +46,9 @@ test("T-19-db · CA-F10-5: prévia conserva as tabelas e divergência por tipo d
     const group = await tx.yardGroup.create({ data: { ...where, name: "Grupo" } });
     const account = await tx.financialAccount.create({ data: { ...where, name: "Conta" } });
     const actor = await tx.user.create({ data: { ...where, name: "Operador", email: `${slug}@example.invalid`, status: "active" } });
+    await tx.userAccessScope.create({ data: {
+      ...where, user_id: actor.id, scope_type: "ORGANIZATION", created_by: actor.id, updated_by: actor.id,
+    } });
     return { actor, branch, group, account };
   });
   const blank = Object.fromEntries(LEGACY_USER_COLUMNS.map((column) => [column, null])) as LegacyUserRow;

@@ -464,6 +464,12 @@ for (const [scenario, count, endSecond, reason] of [
     const roles = getMemoryProcessPartyRoleRepositoryForTests();
     const actor = { ...f.actor, permissions: ["impound:read", "release:process", "screen:patios:termos:imprimir"] };
 
+    const { getMemoryProviderVehicleRepositoryForTests } = await import("../src/modules/provider-vehicles/provider-vehicle.service.js");
+    const { getMemorySupplierRepositoryForTests } = await import("../src/modules/suppliers/supplier.service.js");
+    getMemorySupplierRepositoryForTests().accessDirectory.grant(f.tenantId, f.actor.userId, { type: "ORGANIZATION", resourceId: null });
+    const vehicles = getMemoryProviderVehicleRepositoryForTests();
+    let authorizationCount = 0;
+
     async function registerTransporter(processId: string, displayName: string, isActive = true) {
       const party = await parties.create({
         tenantId: f.tenantId, kind: "PERSON", displayName, documentType: "NONE",
@@ -473,6 +479,10 @@ for (const [scenario, count, endSecond, reason] of [
       const role = await roles.create({
         tenantId: f.tenantId, processId, partyId: party.id, role: "TRANSPORTER", source: "MANUAL",
         snapshot: { displayName, documentType: "NONE", documents: [], contacts: [], recordedAt: new Date().toISOString() },
+      });
+      vehicles.seedLegacyForTests({
+        tenantId: f.tenantId, yardId: f.source.yardId, plate: `SYN3A0${++authorizationCount}`, kind: "RAMPA",
+        transporterPartyId: party.id, authorizedUntil: new Date(Date.now() + 7 * 86_400_000),
       });
       return { party, role };
     }

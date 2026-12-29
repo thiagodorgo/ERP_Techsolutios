@@ -401,6 +401,11 @@ export function legacyDocument(value: unknown, foreign: unknown, foreignCode: un
   return { documentType: "NONE", documentKey: null, documentCountry: null, confidence: "PROVISIONAL", rawValue: raw.length > 0 ? raw : null, hold };
 }
 
+function legacyDocumentHoldReason(document: PlannedDocument): string {
+  if (document.hold === "DOCUMENTO_COM_FORMATO_DE_OUTRO_CAMPO") return "documento_com_formato_de_outro_campo";
+  return document.rawValue?.trim() ? "documento_invalido_no_legado" : "documento_vazio_no_legado";
+}
+
 // §3.6 — o nome do retrato preserva a grafia EXATA (sem trim/maiúscula). Vazio → null (PESSOA_SEM_NOME).
 export function legacyPersonName(value: unknown): string | null {
   const raw = text(value);
@@ -571,7 +576,7 @@ function personFromPrefix(
     if (email.contact) contacts.push(email.contact);
     else if (email.hold) holds.push({ code: email.hold, severity: "review", reason: "email_invalido_no_legado", column: `${prefix}_email`, sourceTable, sourceKey });
   }
-  if (document.hold) holds.push({ code: document.hold, severity: "blocking", reason: document.hold === "DOCUMENTO_INVALIDO" ? "documento_invalido_no_legado" : "documento_com_formato_de_outro_campo", column: docColumn, sourceTable, sourceKey });
+  if (document.hold) holds.push({ code: document.hold, severity: "blocking", reason: legacyDocumentHoldReason(document), column: docColumn, sourceTable, sourceKey });
   const documents: SnapshotDocument[] = [];
   if (document.documentKey) documents.push({ type: document.documentType, value: document.documentKey, source: "legacy_import" });
   const cnh = text(row[`${prefix}_cnh`]);
@@ -982,7 +987,7 @@ export function planLegacyRegistryPeople(rows: readonly LegacyM08Row[]): LegacyR
     const email = legacyEmail(row.pe_email);
     if (email.contact) contacts.push(email.contact);
     else if (email.hold) holds.push({ code: email.hold, severity: "review", reason: "email_invalido_no_legado", column: "pe_email", sourceTable: "pessoas", sourceKey });
-    if (document.hold) holds.push({ code: document.hold, severity: "blocking", reason: document.hold === "DOCUMENTO_INVALIDO" ? "documento_invalido_no_legado" : "documento_com_formato_de_outro_campo", column: "pe_cpfcnpj", sourceTable: "pessoas", sourceKey });
+    if (document.hold) holds.push({ code: document.hold, severity: "blocking", reason: legacyDocumentHoldReason(document), column: "pe_cpfcnpj", sourceTable: "pessoas", sourceKey });
     const documents: SnapshotDocument[] = document.documentKey ? [{ type: document.documentType, value: document.documentKey, source: "legacy_import" }] : [];
     const kinds = legacyPartyKinds(row);
     plan.holds.push(...holds);
@@ -1012,7 +1017,7 @@ export function planLegacyYardParties(rows: readonly LegacyM08Row[]): LegacyYard
     const email = legacyEmail(row.pa_email);
     if (email.contact) contacts.push(email.contact);
     else if (email.hold) holds.push({ code: email.hold, severity: "review", reason: "email_invalido_no_legado", column: "pa_email", sourceTable: "patios", sourceKey });
-    if (document.hold) holds.push({ code: document.hold, severity: "blocking", reason: document.hold === "DOCUMENTO_INVALIDO" ? "documento_invalido_no_legado" : "documento_com_formato_de_outro_campo", column: "pa_cpfcnpj", sourceTable: "patios", sourceKey });
+    if (document.hold) holds.push({ code: document.hold, severity: "blocking", reason: legacyDocumentHoldReason(document), column: "pa_cpfcnpj", sourceTable: "patios", sourceKey });
     const documents: SnapshotDocument[] = document.documentKey ? [{ type: document.documentType, value: document.documentKey, source: "legacy_import" }] : [];
     const candidate: RoleCandidate = { role: null, organizationCode, sourceTable: "patios", sourceKey, name, document, documents, contacts, kinds: [], holds, recordedAt: null, periodState: "historical" };
     const bank = legacyBankAccountRead(row);
