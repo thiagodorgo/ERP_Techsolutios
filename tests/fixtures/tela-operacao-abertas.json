@@ -523,9 +523,6 @@
   "telaDesligadaSegueRecusando": [
     "screen:finance.receivables :: GET /api/v1/financial-titles",
     "screen:finance.receivables :: GET /api/v1/financial-titles/:financialTitleId",
-    "screen:finance.receivables :: GET /api/v1/financial-titles/next-document",
-    "screen:finance.receivables :: POST /api/v1/financial-titles",
-    "screen:finance.receivables :: POST /api/v1/financial-titles/:financialTitleId/pay",
     "screen:patios.processDetail :: GET /api/v1/impound-processes/:processId/inspection/suggestion",
     "screen:patios.yardDetail :: PATCH /api/v1/yards/:yardId",
     "screen:patios.yards :: PATCH /api/v1/yards/:yardId",

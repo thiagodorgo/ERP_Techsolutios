@@ -12,7 +12,7 @@ import {
   toFinancialTitleListDto,
   toPartyBridgeDto,
 } from "./financial-title.dto.js";
-import { titleScreenDirections } from "./financial-title.access.js";
+import { titleOperationScreenDirections, titleScreenDirections } from "./financial-title.access.js";
 import type { FinancialTitle } from "./financial-title.types.js";
 import type { FinancialTitleService } from "./financial-title.service.js";
 import { parseOptionalClientActionId } from "./financial-title.validators.js";
@@ -31,7 +31,7 @@ export class FinancialTitleController {
   }
 
   async create(request: Request) {
-    const [service, actor] = await this.resolveServiceWithActor(request);
+    const [service, actor] = await this.resolveServiceWithActor(request, true);
     const body = (request.body ?? {}) as Record<string, unknown>;
     // B-LEG-M04-01 — cadastro rápido de pessoa no ato: devolve o título E a entidade vinculada (party),
     // para o formulário em curso manter o lançamento sem perder dado (financeiro-004).
@@ -113,7 +113,7 @@ export class FinancialTitleController {
 
   /** B-LEG-M04-02b (§3.4) — sugestão do próximo documento numérico por organização e direção. */
   async nextDocument(request: Request) {
-    const [service, actor] = await this.resolveServiceWithActor(request);
+    const [service, actor] = await this.resolveServiceWithActor(request, true);
     return { data: await service.nextDocument(actor, request.query as Record<string, unknown>) };
   }
 
@@ -201,12 +201,14 @@ export class FinancialTitleController {
     });
   }
 
-  private async resolveServiceWithActor(request: Request) {
+  private async resolveServiceWithActor(request: Request, screenByDirection = false) {
     const context = requireTenantContext(request);
     // B-LEG-M04-02a (§3.1) — o ator leva as negações vigentes para a regra por lado do serviço.
     const actor = { ...context, deniedPermissions: readDeniedPermissions(context) };
-    const screenedDirections = titleScreenDirections(actor, request.get("X-Screen-Path"),
-      request.method === "GET" || (request.method === "POST" && request.route?.path !== "/financial-titles/:financialTitleId/classification"));
+    const screenedDirections = screenByDirection
+      ? titleOperationScreenDirections(actor)
+      : titleScreenDirections(actor, request.get("X-Screen-Path"),
+        request.method === "GET" || (request.method === "POST" && request.route?.path !== "/financial-titles/:financialTitleId/classification"));
     return [await this.resolveService(), { ...actor, screenedDirections }] as const;
   }
 }

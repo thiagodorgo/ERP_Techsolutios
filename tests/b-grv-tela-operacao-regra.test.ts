@@ -273,6 +273,12 @@ const CAIXA_DO_BALCAO = [
   "POST /api/v1/yard-cash-sessions/open",
 ];
 
+const TITULOS_POR_LADO = [
+  "GET /api/v1/financial-titles/next-document",
+  "POST /api/v1/financial-titles",
+  "POST /api/v1/financial-titles/:financialTitleId/pay",
+];
+
 test("T-TOP-02 cabeçalho não decide; sem nenhuma tela ligada é 403; perfil somado não perde acesso", async (t) => {
   // Cabeçalho: nenhum, falso, e o de cada tela do catálogo que mais confundia a regra antiga.
   for (const papel of ANTIGOS) {
@@ -289,6 +295,7 @@ test("T-TOP-02 cabeçalho não decide; sem nenhuma tela ligada é 403; perfil so
   // que a regra antiga recusasse, e nada fecha; com todas desligadas, 403 da tela, com qualquer cabeçalho.
   const abriu: string[] = [];
   const abriuNoCaixa = new Set<string>();
+  const deixouOServicoDecidirOLado = new Set<string>();
   const fechou: string[] = [];
   let combinacoes = 0;
   const seguemRecusadas = new Set<string>();
@@ -313,6 +320,9 @@ test("T-TOP-02 cabeçalho não decide; sem nenhuma tela ligada é 403; perfil so
           if (CAIXA_DO_BALCAO.includes(rota.operacao)) {
             assert.ok(negadas.length < chaves.length, rotulo);
             abriuNoCaixa.add(rota.operacao);
+          } else if (TITULOS_POR_LADO.includes(rota.operacao)) {
+            assert.ok(negadas.length < chaves.length, rotulo);
+            deixouOServicoDecidirOLado.add(rota.operacao);
           } else abriu.push(rotulo);
         }
         if (depois !== null && passavaAntes(rota, quem) && !mudouLigacao) fechou.push(rotulo);
@@ -324,6 +334,7 @@ test("T-TOP-02 cabeçalho não decide; sem nenhuma tela ligada é 403; perfil so
   }
   assert.deepEqual(abriu, []);
   assert.deepEqual([...abriuNoCaixa].sort(), [...CAIXA_DO_BALCAO].sort());
+  assert.deepEqual([...deixouOServicoDecidirOLado].sort(), [...TITULOS_POR_LADO].sort());
   assert.deepEqual(fechou, []);
   // Os casos em que outra tela ligada existe e, mesmo assim, desligar UMA continua recusando (o alcance é pergunta do dono).
   assert.deepEqual([...seguemRecusadas].sort(), congelado.telaDesligadaSegueRecusando);

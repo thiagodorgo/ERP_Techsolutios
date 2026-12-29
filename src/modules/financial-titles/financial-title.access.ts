@@ -26,6 +26,15 @@ const titleScreens = SCREEN_ACCESS_CATALOG.filter(
   (screen) => screen.id === TITLE_SCREEN_IDS.receivable || screen.id === TITLE_SCREEN_IDS.payable,
 );
 
+export function titleOperationScreenDirections(actor: TitleAccessActor & { readonly roles: readonly Role[] }): readonly FinancialTitleDirection[] | undefined {
+  const legacyDirections = titleScreenDirections(actor, undefined, true);
+  if (legacyDirections !== undefined) return legacyDirections;
+
+  const denied = actor.deniedPermissions;
+  if (!denied?.some((key) => key === "screen:finance.receivables" || key === "screen:finance.payables")) return undefined;
+  return FINANCIAL_TITLE_DIRECTIONS.filter((direction) => !denied.includes(`screen:${TITLE_SCREEN_IDS[direction]}`));
+}
+
 export function titleScreenDirections(
   actor: TitleAccessActor & { readonly roles: readonly Role[] },
   path: string | undefined,

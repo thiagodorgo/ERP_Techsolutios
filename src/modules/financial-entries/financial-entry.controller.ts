@@ -1,5 +1,5 @@
 import type { Request } from "express";
-import { titleScreenDirections } from "../financial-titles/financial-title.access.js";
+import { titleOperationScreenDirections } from "../financial-titles/financial-title.access.js";
 
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { readDeniedPermissions } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
@@ -89,7 +89,7 @@ export class FinancialEntryController {
   async payTitle(request: Request) {
     const [service, context] = await this.resolveServiceWithActor(request);
     const actor = { ...context, deniedPermissions: readDeniedPermissions(context) };
-    const screenedDirections = titleScreenDirections(actor, request.get("X-Screen-Path"), true);
+    const screenedDirections = titleOperationScreenDirections(actor);
     const body = (request.body ?? {}) as Record<string, unknown>;
     let item: FinancialEntry;
     try {
