@@ -27,7 +27,7 @@ import {
   createMemoryYardService,
   resetYardRuntimeForTests,
 } from "../../src/modules/yard/yard.service.js";
-import { criarPatioComFilial } from "./yard-branch-seed.js";
+import { criarPatioComFilial } from "./yard-branch-memory-seed.js";
 import {
   createMemoryJurisdictionService,
   resetJurisdictionRuntimeForTests,

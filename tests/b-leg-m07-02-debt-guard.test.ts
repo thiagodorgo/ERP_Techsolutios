@@ -16,7 +16,7 @@ import { getMemoryImpoundRepositoryForTests } from "../src/modules/impound/impou
 import { getMemoryPriceTableRepositoryForTests } from "../src/modules/price-tables/price-table.service.js";
 import { getMemoryTariffRepositoryForTests } from "../src/modules/tariffs/tariff.service.js";
 import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.service.js";
-import { seedMemoryFilial } from "./helpers/yard-branch-seed.js";
+import { seedMemoryFilial } from "./helpers/yard-branch-memory-seed.js";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
