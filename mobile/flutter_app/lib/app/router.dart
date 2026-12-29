@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import '../core/auth/auth_notifier.dart';
 import '../core/auth/session_renewal.dart';
 import '../core/bootstrap/app_entry_provider.dart';
+import '../core/bootstrap/bootstrap_session.dart';
 import '../core/config/app_config.dart';
 import '../core/location/location_gate.dart';
 import '../core/diagnostics/diagnostics_screen.dart';
@@ -74,21 +75,38 @@ Widget _fieldVehicleQr(BuildContext context, GoRouterState state) =>
       onVoltar: () => context.canPop() ? context.pop() : context.go('/'),
     );
 
+const _mobileScreensByRoute = {
+  '/': MobileScreen.workOrders,
+  '/work-orders': MobileScreen.workOrders,
+  '/work-orders/new': MobileScreen.workOrders,
+  '/work-orders/:workOrderId': MobileScreen.workOrders,
+  '/received-work-orders/:dispatchId': MobileScreen.workOrders,
+  '/work-orders/:workOrderId/technician-stock': MobileScreen.workOrders,
+  '/work-orders/:workOrderId/approval-request': MobileScreen.workOrders,
+  fieldVehicleQrRoutePath: MobileScreen.workOrders,
+  '/field-map': MobileScreen.workOrders,
+  '/work-orders/:workOrderId/execute': MobileScreen.towExecution,
+  '/work-orders/:workOrderId/service': MobileScreen.towExecution,
+  '/work-orders/:workOrderId/conclusion': MobileScreen.towExecution,
+  '/work-orders/:workOrderId/checklists': MobileScreen.towInspection,
+  '/checklists/:checklistId/run': MobileScreen.towInspection,
+  '/checklists/:checklistId/comparison': MobileScreen.towInspection,
+  '/checklists/:checklistId/run/damage-map': MobileScreen.towInspection,
+  '/checklists/:checklistId/run/acknowledgement': MobileScreen.towInspection,
+};
+
 final appRouterProvider = Provider<GoRouter>((ref) {
   final notifier = ref.watch(routerNotifierProvider);
 
-  // B-APP-SO-CAMPO: a resposta do servidor chega depois da sessão; o roteador
-  // reavalia quando ela muda.
-  final webOnly = ValueNotifier<bool>(false);
-  ref.onDispose(webOnly.dispose);
-  ref.listen<bool>(
-    appWebOnlyProvider,
-    (_, value) => webOnly.value = value,
-    fireImmediately: true,
+  final accessChanged = ChangeNotifier();
+  ref.onDispose(accessChanged.dispose);
+  ref.listen(
+    appEntryProvider.select((snapshot) => snapshot.value),
+    (_, _) => accessChanged.notifyListeners(),
   );
 
   return GoRouter(
-    refreshListenable: Listenable.merge([notifier, webOnly]),
+    refreshListenable: Listenable.merge([notifier, accessChanged]),
     initialLocation: '/splash',
     redirect: (context, state) {
       final authAsync = ref.read(authStateProvider);
@@ -150,23 +168,48 @@ final appRouterProvider = Provider<GoRouter>((ref) {
 
       // B-APP-SO-CAMPO: quem usa o sistema pela web só tem esta tela, antes do
       // portão de localização (dele não se captura localização).
-      final isWebOnly = loc == '/web-only';
-      if (ref.read(appWebOnlyProvider)) return isWebOnly ? null : '/web-only';
-      if (isWebOnly) return '/';
+      String? withEntry() {
+        final isWebOnly = loc == '/web-only';
+        if (ref.read(appWebOnlyProvider)) return isWebOnly ? null : '/web-only';
 
-      final gate = ref.read(locationGateProvider);
-      unawaited(ref.read(locationGateProvider.notifier).recheck());
-      if (!gate.isOpen) {
-        return loc == '/location-gate' ? null : '/location-gate';
+        final access = ref.read(mobileScreenAccessProvider);
+        final home = access.allowedHome == MobileScreen.workOrders
+            ? '/'
+            : '/web-only';
+        if (isWebOnly) return home == loc ? null : home;
+        if (loc == '/' && home != '/') return home;
+        final requiredScreen = _mobileScreensByRoute[state.fullPath];
+        if (requiredScreen != null && !access.allows(requiredScreen))
+          return home;
+        if (!access.towAllowed ||
+            loc == '/authority' ||
+            loc.startsWith('/authority/')) {
+          return home;
+        }
+
+        final gate = ref.read(locationGateProvider);
+        unawaited(ref.read(locationGateProvider.notifier).recheck());
+        if (!gate.isOpen) {
+          return loc == '/location-gate' ? null : '/location-gate';
+        }
+
+        // B-APP-ORG (69): a organização já foi escolhida no login (a senha decidiu,
+        // ou a pessoa escolheu no 409). Trocar é um ato voluntário: B-APP-ORG-2
+        // (A2) tirou a rota da Seleção; troca-se tocando num chamado ou num bloco
+        // de "Outros pátios", na lista de chamados.
+        if (isLoginRoute || loc == '/location-gate') return home;
+
+        return null;
       }
 
-      // B-APP-ORG (69): a organização já foi escolhida no login (a senha decidiu,
-      // ou a pessoa escolheu no 409). Trocar é um ato voluntário: B-APP-ORG-2
-      // (A2) tirou a rota da Seleção; troca-se tocando num chamado ou num bloco
-      // de "Outros pátios", na lista de chamados.
-      if (isLoginRoute || loc == '/location-gate') return '/';
-
-      return null;
+      if (ref.read(appEntryKnownProvider)) return withEntry();
+      return ref.read(appEntryProvider.future).then((entry) {
+        if (!ref.mounted) return '/location-gate';
+        if (entry == null || entry.key != ref.read(sessionKeyProvider)) {
+          return loc == '/location-gate' ? null : '/location-gate';
+        }
+        return withEntry();
+      });
     },
     routes: [
       GoRoute(

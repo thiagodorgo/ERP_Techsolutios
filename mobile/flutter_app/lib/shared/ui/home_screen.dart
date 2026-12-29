@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/auth/role_labels.dart';
 import '../../core/bootstrap/bootstrap_repository.dart';
+import '../../core/bootstrap/app_entry_provider.dart';
 import '../../core/bootstrap/bootstrap_session.dart';
 import '../../core/config/app_config.dart';
 import '../../core/navigation/navigation_launcher.dart';
@@ -167,7 +168,10 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
     final expenseRepository = ref.watch(expenseRepositoryProvider);
     final session = widget.session;
     final resolver = const PermissionResolver();
-    final podeLerOs = resolver.has(session.permissions, 'work_orders:read');
+    final screenAccess = ref.watch(mobileScreenAccessProvider);
+    final podeLerOs =
+        screenAccess.allows(MobileScreen.workOrders) &&
+        resolver.has(session.permissions, 'work_orders:read');
     final woRepository = podeLerOs
         ? ref.watch(workOrderRepositoryProvider)
         : null;
@@ -188,8 +192,12 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
       'expense_report:read',
       'expense_report:read_own',
     ]);
-    final podeAtender = resolver.has(session.permissions, 'work_orders:status');
-    final podeLerQr = canReadFieldVehicleQr(session);
+    final podeAtender =
+        screenAccess.allows(MobileScreen.towExecution) &&
+        resolver.has(session.permissions, 'work_orders:status');
+    final podeLerQr =
+        screenAccess.allows(MobileScreen.workOrders) &&
+        canReadFieldVehicleQr(session);
     final modoDev = widget.modoDev;
 
     final now = widget.clock();

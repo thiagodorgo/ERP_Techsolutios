@@ -234,6 +234,8 @@ BootstrapSession _parseMinimal(Map<String, dynamic> j) {
     expensePolicy: _expensePolicyFromJson(
       j['expensePolicy'] as Map<String, dynamic>? ?? const {},
     ),
+    mobileAppAllowed: _mobileAppAllowedFrom(j),
+    screenAccess: _screenAccessFrom(j),
   );
 }
 
@@ -395,7 +397,25 @@ BootstrapSession _parseExpanded(Map<String, dynamic> j) {
     contractMeta: contractMeta,
     syncCursors: syncCursors,
     mobileAppAllowed: _mobileAppAllowedFrom(j),
+    screenAccess: _screenAccessFrom(j),
   );
+}
+
+MobileScreenAccess _screenAccessFrom(Map<String, dynamic> j) {
+  final access = j['access'];
+  return switch (access) {
+    final Map<String, dynamic> fields &&
+        {
+          'channel': {'tow_app': {'allowed': final bool allowed}},
+          'screens': final screens,
+        } =>
+      MobileScreenAccess.fromFields(
+        towAllowed: allowed,
+        home: fields['home'],
+        screens: screens,
+      ),
+    _ => const MobileScreenAccess.closed(),
+  };
 }
 
 /// `access.channel.mobile_app.allowed`; ausente ou de outra forma = `null`.
