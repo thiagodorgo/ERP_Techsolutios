@@ -1,4 +1,4 @@
-import { buildSidebarNav, YARD_CASH_PATH, YARD_CASH_PERMISSIONS } from "../../layouts/appSidebarNav";
+import { buildSidebarNav, computeHiddenNavPaths, YARD_CASH_PATH, YARD_CASH_PERMISSIONS } from "../../layouts/appSidebarNav";
 import { reportNavigationItem, type ReportNavigationSession } from "../../modules/navigation/report-navigation.access";
 import { tenantNavigation } from "../../navigation/tenantNavigation";
 
@@ -26,7 +26,12 @@ export function buildCommandDestinations(
   const seen = new Set<string>();
   const destinations: CommandDestination[] = [];
 
-  for (const group of buildSidebarNav(roles, new Set(), null, [], reportSession)) {
+  // A mesma regra de módulo do menu lateral: o que o servidor governa e não devolve no menu, a paleta não oferece.
+  const hidden = reportSession
+    ? computeHiddenNavPaths(reportSession.menu.items, reportSession.menu.governedPaths, reportSession.permissions, reportSession.backendRoles)
+    : new Set<string>();
+
+  for (const group of buildSidebarNav(roles, hidden, null, [], reportSession)) {
     for (const item of group.items) {
       if (seen.has(item.path)) continue;
       if (!reportNavigationItem(item.path)) {

@@ -1,5 +1,4 @@
 import { apiRequest } from "../../../services/api/client";
-import { buildQuery } from "../processes/processes.service";
 import type { ImpoundStatus, ProcessesApiContext } from "../processes/processes.types";
 
 // B-LEG-M10-05 (05d) — os totais da fila de Liberações contados no servidor (`queue_totals=true`): por pátio, por
@@ -42,7 +41,8 @@ export function adaptQueueTotals(response: unknown, status: ImpoundStatus): Queu
 
 export async function fetchQueueTotals(context: ProcessesApiContext, status: ImpoundStatus): Promise<QueueStatusTotals | null> {
   try {
-    return adaptQueueTotals(await apiRequest<unknown>(`/impound-processes${buildQuery({ status, limit: 1 })}&queue_totals=true`, context), status);
+    const query = new URLSearchParams({ status, limit: "1", queue_totals: "true" });
+    return adaptQueueTotals(await apiRequest<unknown>(`/impound-processes?${query}`, context), status);
   } catch {
     return null;
   }

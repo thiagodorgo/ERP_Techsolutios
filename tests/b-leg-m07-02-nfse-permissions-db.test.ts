@@ -422,7 +422,7 @@ if (!connectionString) {
           await tx.userAccessScope.deleteMany(tenantFilter);
           await tx.authSession.deleteMany(tenantFilter);
           await tx.userRoleAssignment.deleteMany(tenantFilter);
-          await tx.role.deleteMany(tenantFilter);
+          await tx.role.deleteMany({ where: { tenant_id: tenantId } });
           await tx.yard.deleteMany(tenantFilter);
           await tx.jurisdictionProfile.deleteMany(tenantFilter);
         });

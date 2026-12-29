@@ -994,6 +994,9 @@
   "GET /api/v1/platform/tenants/:tenantId/detail": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/platform/tenants/:tenantId/fleet-access": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/platform/tenants/:tenantId/modules": {
     "classe": "NAO-ALCANCADA"
   },
@@ -1022,6 +1025,9 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/professional-statements/:groupId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/provider-assignments": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/provider-connections": {
@@ -1444,6 +1450,14 @@
     "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
   },
   "MIDDLEWARE /api/v1/platform · (anônima)": {
+    "classe": "CAMADA-COM-CAMINHO",
+    "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
+  },
+  "MIDDLEWARE /api/v1/provider-assignments · (anônima)": {
+    "classe": "CAMADA-COM-CAMINHO",
+    "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
+  },
+  "MIDDLEWARE /api/v1/provider-assignments · tenantContextMiddleware": {
     "classe": "CAMADA-COM-CAMINHO",
     "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
   },

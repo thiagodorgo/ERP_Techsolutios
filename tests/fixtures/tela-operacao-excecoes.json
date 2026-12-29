@@ -2,6 +2,41 @@
   "regra": "Exceção individual de par exige motivo comprovado (decisão do dono ou desenho registrado no produto, com arquivo:linha). Exceção não usada falha o teste; motivo em branco falha o teste.",
   "excecoes": [
     {
+      "screenId": "finance.dashboard",
+      "method": "GET",
+      "routeTemplate": "/api/v1/legacy-archive/records",
+      "sourceFile": "frontend/src/modules/finance/financial-archive/financial-archive.service.ts",
+      "reason": "B-LEG-M04-07 07g: FinanceiroPage.tsx condiciona a aba Financeiro antigo às permissões próprias do acervo. A operação mantém o vínculo com tenant.legacyArchive (navigation.registry.ts:127)."
+    },
+    {
+      "screenId": "fleet.damages",
+      "method": "GET",
+      "routeTemplate": "/api/v1/operator-profiles/:profileId",
+      "sourceFile": "frontend/src/modules/registry/operator-profiles/operator-profiles.service.ts",
+      "reason": "DamageFormModal.tsx:136-157 consulta o cadastro do responsável somente para resolver seu nome quando ele não está na lista carregada. Mantém o vínculo e a permissão de Profissionais (navigation.registry.ts:1258)."
+    },
+    {
+      "screenId": "registry.customers",
+      "method": "GET",
+      "routeTemplate": "/api/v1/financial-titles",
+      "sourceFile": "frontend/src/modules/finance/linked-records/party-finance.service.ts",
+      "reason": "B-LEG-M04-07 07e: ClientesPage.tsx:376 hospeda PartyFinance. PartyFinance.tsx:26-34 só consulta títulos quando há permissão financeira de leitura. A rota mantém as telas financeiras (navigation.registry.ts:1689,1708)."
+    },
+    {
+      "screenId": "registry.suppliers",
+      "method": "GET",
+      "routeTemplate": "/api/v1/financial-titles",
+      "sourceFile": "frontend/src/modules/finance/linked-records/party-finance.service.ts",
+      "reason": "B-LEG-M04-07 07e: FornecedoresPage.tsx:425 hospeda PartyFinance. PartyFinance.tsx:26-34 só consulta títulos quando há permissão financeira de leitura. A rota mantém as telas financeiras (navigation.registry.ts:1689,1708)."
+    },
+    {
+      "screenId": "registry.guincheiros",
+      "method": "GET",
+      "routeTemplate": "/api/v1/provider-vehicles",
+      "sourceFile": "frontend/src/modules/fleet/reboques/reboques.service.ts",
+      "reason": "GuincheirosPage.tsx:117-118 exige provider_vehicles:read para carregar opções de equipamento. A rota mantém o vínculo com a tela de Reboques (navigation.registry.ts:1190)."
+    },
+    {
       "screenId": "patios.processDetail",
       "method": "GET",
       "routeTemplate": "/api/v1/impound-processes/:processId/release",

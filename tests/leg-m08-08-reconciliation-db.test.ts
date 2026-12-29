@@ -168,10 +168,17 @@ if (!connectionString) {
     try {
       const branch = await world.createBranch("EMP1");
       const fixture = buildLegM0808Fixture({ organizations: ["EMP1"] });
+      // A política M08 classifica documentos incompletos como revisão. A conta
+      // bancária legada ainda exige confirmação antes do encerramento.
+      const patios = fixture.rows.patios!.map(row => ({ ...row, pa_conta_num: "1234" }));
       await applyLegacyM08People({
         sourceSystem: "patio_legacy", importBatchId: world.batchId, inventory: inventoryRows(),
-        sourceOrganizationMap: { EMP1: branch }, rows: fixture.rows, target: await world.peopleTarget(),
+        sourceOrganizationMap: { EMP1: branch }, rows: { ...fixture.rows, patios }, target: await world.peopleTarget(),
       });
+      assert.equal(await world.admin.legacyImportIssue.count({
+        where: { tenant_id: world.tenantId, import_batch_id: world.batchId, issue_code: "CONTA_BANCARIA_A_CONFIRMAR",
+          severity: "blocking", state: "open" },
+      }), 1);
       const issues = new LegacyImportIssuesService(new PrismaLegacyImportIssueRepository(world.roleClient));
       await assert.rejects(
         issues.assertBatchCanClose(world.tenantId, world.batchId),

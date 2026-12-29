@@ -563,6 +563,7 @@ export function ExtratoProfissionalPage() {
 
       {modalOpen && selectedId && !refused ? (
         <StatementAdjustmentModal
+          key={selectedId}
           operatorProfileId={selectedId}
           professionalName={selectedProfileName}
           context={context}

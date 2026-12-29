@@ -163,6 +163,8 @@ if (!connectionString) {
       `DROP TABLE "impound_payment_ledger_parts"`,
       `DROP TABLE "impound_payment_ledgers"`,
       `DROP TABLE "impound_payment_refs"`,
+      // O livro de repasse foi instalado depois da M-REC-1 e referencia a intenção.
+      `ALTER TABLE "payout_charges" DROP CONSTRAINT "payout_charges_intent_process_fkey"`,
       `DROP TABLE "impound_payment_intents"`,
     ];
     await db.$transaction(down.map((statement: string) => db.$executeRawUnsafe(statement)));

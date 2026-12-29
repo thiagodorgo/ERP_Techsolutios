@@ -465,11 +465,16 @@ if (!databaseUrl) {
     assert.equal(primeira.removalCalls, 2);
     assert.deepEqual(await os(901), { yard_id: m.p1, authority_unit: { name: "Delegacia sintética" } }, "o chamado da autoridade com delegacia de pátio ativo nasce");
     assert.deepEqual(await os(902), { yard_id: m.p1, authority_unit: { name: "Delegacia sintética" } }, "a delegacia com pátio também resolve o chamado aberto");
-    assert.deepEqual([await os(903), await os(904)], [null, null], "a UOP de pátio inativo não nasceu: os chamados dela esperam");
+    assert.deepEqual([await os(903), await os(904)], [null, null], "o chamado aberto da UOP inativa espera e o encerrado fica no acervo");
     // O que ficou segurado não some dos números: a UOP 6 não virou cadastro e a espera está gravada.
     assert.equal(await m.h.admin.authorityUnit.count({ where: { tenant_id: m.org, kind: "UOP", name: "UOP de pátio desativado" } }), 0, "a unidade de pátio inativo não vira cadastro");
     assert.equal(await m.h.admin.legacyImportIssue.count({ where: { tenant_id: m.org, source_table: "uop", reason: "Pátio padrão inativo." } }), 1, "a unidade de pátio inativo fica segurada");
-    assert.equal(await naEspera(), 2, "os dois chamados da autoridade sem unidade nascida esperam");
+    assert.equal(await naEspera(), 1, "só o chamado aberto da autoridade sem unidade entra na espera");
+    const heldCall = await m.h.admin.legacyImportIssue.findFirstOrThrow({
+      where: { tenant_id: m.org, source_table: "atendimento", issue_code: "ORPHAN_PARENT" },
+    });
+    const { legacyIssueKeyRef } = await import("../src/modules/legacy-import/legacy-import-issues.service.js");
+    assert.equal(heldCall.source_key_ref, legacyIssueKeyRef("patio_legacy", "atendimento", "903"));
     assert.equal(await m.h.admin.historicalRecord.count({ where: { tenant_id: m.org, source_table: "atendimento" } }), 4, "o original dos quatro está guardado");
 
     // Reimport: o pátio que a pessoa pôs na delegacia fica; a OS já criada segue como está.

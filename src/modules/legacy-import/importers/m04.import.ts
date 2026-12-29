@@ -610,7 +610,13 @@ export function prepareM04Archive(
       if (Object.keys(source.row).some((column) => !columnsByTable.get(table)?.has(column))) {
         throw new Error(`legacy_m04_unknown_column:${table}`);
       }
-      const { issues, missingReferences } = projectM04Row(plan, sourceSystem, table, source);
+      // Só o catálogo habilitado admite o identificador numérico. A prova e o
+      // arquivo usam a linha original, inclusive os zeros de chaves textuais.
+      const id = source.row.fn_id;
+      const validateAsText = table === "financeiras" && institutions && typeof id === "number"
+        && Number.isSafeInteger(id) && String(id) === source.sourceKey;
+      const validated = validateAsText ? { ...source, row: { ...source.row, fn_id: String(id) } } : source;
+      const { issues, missingReferences } = projectM04Row(plan, sourceSystem, table, validated);
       const payload = privateM04Payload(plan, table, source.row);
       const integritySha256 = digestM04(payload);
       const money: M04PreparedMoney | undefined = unprovenKey ? { kind: "hold", motive: "par_incompleto" }

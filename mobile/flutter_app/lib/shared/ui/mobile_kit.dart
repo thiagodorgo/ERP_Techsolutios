@@ -547,27 +547,40 @@ class MobileOsCard extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        children: [
-                          Text(
-                            code,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: context.psCores.textoMudo,
+                      // Sem largura para tudo, a situação desce para a linha
+                      // de baixo: o código da OS nunca é cortado.
+                      SizedBox(
+                        width: double.infinity,
+                        child: Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 8,
+                          runSpacing: 4,
+                          children: [
+                            Wrap(
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 8,
+                              runSpacing: 4,
+                              children: [
+                                Text(
+                                  code,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: context.psCores.textoMudo,
+                                  ),
+                                ),
+                                if (priorityLabel != null)
+                                  MobilePill(
+                                    label: priorityLabel!,
+                                    tone: priorityTone,
+                                  ),
+                              ],
                             ),
-                          ),
-                          if (priorityLabel != null) ...[
-                            const SizedBox(width: 8),
-                            MobilePill(
-                              label: priorityLabel!,
-                              tone: priorityTone,
-                            ),
+                            if (statusLabel != null)
+                              MobilePill(label: statusLabel!, tone: statusTone),
                           ],
-                          const Spacer(),
-                          if (statusLabel != null)
-                            MobilePill(label: statusLabel!, tone: statusTone),
-                        ],
+                        ),
                       ),
                       const SizedBox(height: 6),
                       Text(

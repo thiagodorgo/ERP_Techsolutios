@@ -173,8 +173,8 @@ export const LEITORES_VIVOS: readonly Leitor[] = [
   {
     arquivo: "src/modules/legacy-archive/legacy-archive-promotion.repository.ts",
     regra: "R2",
-    texto: "const profile = await tx.jurisdictionProfile.findFirst({",
-    motivo: "F6: a inclusão do legado abre nova recepção e forma o retrato com o perfil escolhido para o destino, filtrado por tenant_id e id",
+    texto: "return tx.jurisdictionProfile.findFirst({",
+    motivo: "F6: a prévia e a inclusão reutilizam o leitor do perfil de destino. A busca usa tenant_id e id na transação da organização e a inclusão copia o retrato para a nova recepção.",
     pendencia: null,
   },
   {

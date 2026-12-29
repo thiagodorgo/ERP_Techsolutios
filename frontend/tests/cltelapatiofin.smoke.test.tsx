@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { afterEach } from "node:test";
 
 import { elements, installMiniDom, propsOf, serialize, type MiniDomElement } from "./helpers/mini-dom";
 
@@ -9,6 +9,11 @@ process.env.VITE_USE_MOCKS = "false";
 process.env.VITE_API_BASE_URL = "/api/v1";
 
 const { doc, intervals } = installMiniDom();
+/** As telas ainda montadas: o caso que falha no meio não chega ao `fechar`, e a tela dele sujaria os casos seguintes. */
+const abertas = new Set<() => Promise<void>>();
+afterEach(async () => {
+  for (const fechar of [...abertas]) await fechar();
+});
 /** Com mensagem própria: sem ela o node relê o arquivo inteiro para montar o texto do erro, e a falha leva minutos. */
 function ok(value: unknown, message = "esperava verdadeiro"): asserts value {
   assert.equal(Boolean(value), true, message);
@@ -198,9 +203,11 @@ async function montar(cenario: Cenario) {
     await esperar();
   };
   const fechar = async () => {
+    if (!abertas.delete(fechar)) return;
     await act(async () => { root.unmount(); });
     doc.body.removeChild(container);
   };
+  abertas.add(fechar);
   // Remunerações abre com a janela do filtro (decisão do dono); os testes do resumo a fecham.
   if (tela === "remuneracoes" && botao("Voltar")) await clicar(botao("Voltar"));
   return { all, byClass, botao, link, rotulo, rows, rowKeys, row, card, cardValue, bar, state, detail, clicar, duasVezes, tecla, mudar, segundoPlano, esperar, fechar, server, endereco: () => endereco, html: () => serialize(doc.body) };
@@ -393,13 +400,14 @@ test("liberações: cabeçalho, detalhe com o dossiê, cartões, gráficos e ord
 
 test("liberações: os cinco estados", async () => {
   await cincoEstados("liberacoes", () => ({ data: [], pagination: { limit: 100, offset: 0, total: 0 } }), ["reports:export"], /AAA1A11|REM-i1/);
-  // B-LEG-M10-05 (05d) — a tela pede cada situação ao servidor; só a cortada leva o total dele, e o aviso segue nos outros.
+  // B-LEG-M10-05 (05d) — a tela pede cada situação ao servidor; só a cortada leva o total dele. "Na fila" soma o
+  // total da cortada (900) com a lida inteira (1); o aviso fica só no cartão que o servidor não contou.
   const cortada = await montar({ tela: "liberacoes", main: ({ url }) => {
     const data = PROCESSES.filter((item) => url.includes(`status=${item.status}&`) && !url.includes("offset="));
     return { data, pagination: { limit: 100, offset: 0, total: url.includes("status=RELEASE_IN_PROGRESS&") ? 900 : data.length } };
   } });
-  assert.deepEqual(["Na fila", "Liberação em andamento", "Liberado para reparo"].map(cortada.cardValue), ["3", "900", "1"]);
-  assert.deepEqual(cortada.byClass("pat-kpi__hint").map((el) => el.textContent), ["nos primeiros 3", "restituição definitiva", "saída para reparo", "nos primeiros 3"]);
+  assert.deepEqual(["Na fila", "Liberação em andamento", "Liberado para reparo"].map(cortada.cardValue), ["901", "900", "1"]);
+  assert.deepEqual(cortada.byClass("pat-kpi__hint").map((el) => el.textContent), ["restituições e reparos", "restituição definitiva", "saída para reparo", "nos primeiros 3"]);
   assert.match(cortada.html(), /nos primeiros 3 de 901/);
   await cortada.fechar();
 });

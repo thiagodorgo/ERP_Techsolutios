@@ -519,10 +519,17 @@ if (!connectionString) {
   test("recibo e termos avisam que a entrada foi corrigida e o valor nao mudou", { timeout: TIMEOUT }, async () => {
     const notice = "Data de entrada corrigida depois da saída; o valor cobrado não mudou.";
     const left = await released();
+    const term = async () => (await ok(request(boss, "GET", `${left}/release/term`))).data;
+    const beforeCorrection = await term();
+    assert.equal(beforeCorrection.vehicle.enteredDate, "14/06/2026");
+    assert.ok(!beforeCorrection.charges.observation.includes(notice));
     await ok(correct(left, EARLIER));
-    // O termo da liberação comum só sai com a liberação aberta, quando a entrada ainda mexe na cobrança. Se um dia ele puder
-    // ser reemitido depois da saída, tem de levar o aviso (entryCorrectedNotice).
-    assert.equal((await request(boss, "GET", `${left}/release/term`)).status, 404);
+    const corrected = await term();
+    assert.equal(corrected.vehicle.enteredDate, "13/06/2026");
+    assert.deepEqual(corrected.amount, beforeCorrection.amount);
+    assert.deepEqual(corrected.charges.items, beforeCorrection.charges.items);
+    assert.equal(corrected.charges.total, beforeCorrection.charges.total);
+    assert.equal(corrected.charges.observation, [beforeCorrection.charges.observation, notice].filter(Boolean).join(" "));
 
     const { toManualSettlementReceiptDto } = await import("../src/modules/charging/charge.dto.js");
     const court = await judicial();

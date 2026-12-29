@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-y-2812-metering",
+  "reason": "O catálogo do Trem Y inclui dez tabelas com RLS forçado e tenant_id obrigatório, elegíveis pelo critério R-MED-9.",
+  "decisionRef": "R-MED-9",
+  "operations": [
+    { "kind": "include", "table": "duplicate_payment_refund_cases" },
+    { "kind": "include", "table": "fiscal_cte_profiles" },
+    { "kind": "include", "table": "payout_allocations" },
+    { "kind": "include", "table": "payout_charges" },
+    { "kind": "include", "table": "payout_holds" },
+    { "kind": "include", "table": "payout_obligation_receipts" },
+    { "kind": "include", "table": "platform_payout_share_action_receipts" },
+    { "kind": "include", "table": "platform_payout_share_rates" },
+    { "kind": "include", "table": "tenant_payout_settings" },
+    { "kind": "include", "table": "yard_payout_tax_settings" }
+  ]
+}

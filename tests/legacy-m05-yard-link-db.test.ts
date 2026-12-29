@@ -195,7 +195,20 @@ test("T-08A-M05-02: import vincula as fontes diretas, preserva o original M08 e 
   });
   const replay = await fx.runner.run({ ...input, existingBatchId: batch.id });
   assert.equal(replay.id, batch.id);
-  assert.deepEqual(replay.checkpoint, batch.checkpoint);
+  assert.deepEqual(replay.checkpoint, {
+    complete: true, lastTable: "fotos", nextTableIndex: 27,
+    m05PayoutSummary: {
+      version: 1, rowsRead: 8, rowsArchived: 8, draftsCreated: 0,
+      issuesByCode: { M05_E01: 0, M05_E02: 0, M05_E03: 0, M05_E04: 4, M05_E05: 0, M05_E06: 0 },
+    },
+    issueSummary: {
+      openBlocking: 0,
+      reasons: [
+        { code: "M05_E04", count: 4, reason: "Correspondência de pátio ausente.", severity: "review" },
+        { code: "M05_E04", count: 1, reason: "Correspondência de pessoa ausente.", severity: "review" },
+      ],
+    },
+  });
   assert.equal(await admin.legacyImportIssue.count({
     where: {
       tenant_id: fx.tenantId, import_batch_id: batch.id, issue_code: "M05_E04",

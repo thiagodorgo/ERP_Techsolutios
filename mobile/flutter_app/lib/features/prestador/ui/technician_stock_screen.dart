@@ -565,8 +565,8 @@ class _StockDetail extends StatelessWidget {
   }
 }
 
-/// J-564 C3-03 — o campo do detalhe como na opção A: o rótulo em 10, 700, caixa alta e na cor dos rótulos
-/// (`.det__g small`); o valor em 13, 700 (`.det__g span`); o código em fonte mono, 12,5, 500 (`.mono`).
+/// J-564 C3-03 — o campo do detalhe como na opção A: o rótulo em 700, caixa alta e na cor dos rótulos
+/// (`.det__g small`), com a letra no piso de 12 do app; o valor em 13, 700 (`.det__g span`); o código em fonte mono, 12,5, 500 (`.mono`).
 class _DetailField extends StatelessWidget {
   const _DetailField({
     required this.label,

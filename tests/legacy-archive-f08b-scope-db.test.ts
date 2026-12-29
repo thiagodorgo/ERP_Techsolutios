@@ -128,7 +128,7 @@ async function seed(client: PrismaClient) {
   const privateRecord = await createRecord("m04fin__patios", "privado", yardA2.id);
   const attachment = await admin.historicalAttachment.create({ data: {
     ...where, historical_record_id: linked.get("patios")!, import_batch_id: batch.id,
-    source_table: "patios", source_column: "sintetico", kind: "pdf", status: "stored",
+    source_system: "patio_legacy", source_table: "patios", source_key: "ligado", source_column: "sintetico", piece_role: "pdf", kind: "pdf", status: "stored",
     storage_provider: "local", storage_key: tenant.id + "/archive/synthetic.pdf",
     checksum_sha256: createHash("sha256").update(bytes).digest("hex"), size_bytes: BigInt(bytes.length),
     integrity_verified_at: new Date("2025-01-01"), content_check_approved_at: new Date("2025-01-01"),

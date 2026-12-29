@@ -5181,7 +5181,8 @@ model PayoutAllocation {
   process_id          String                 @db.Uuid
   kind                String
   recipient_id        String                 @db.Uuid
-  recipient_kind      String                 @default(dbgenerated("CASE kind WHEN 'RULE' THEN 'YARD' WHEN 'RESIDUAL' THEN 'ORGANIZATION' ELSE 'PLATFORM' END"))
+  /// Calculado pelo PostgreSQL na migração do livro de repasse.
+  recipient_kind      String
   rule_id             String?                @db.Uuid
   rule_version        Int?
   profile_id          String?                @db.Uuid

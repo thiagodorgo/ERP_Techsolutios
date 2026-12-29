@@ -11,6 +11,7 @@
 // fica vermelho. Na dúvida, ABERTA com dono; SEPARA exige o teste, com sessão real, em que o recurso de outro pátio
 // responde como o inexistente. Quem separa uma área muda a linha dela no mesmo PR.
 
+import { createDefaultAttachmentEntityResolver } from "../attachments/attachment-entity-resolver.js";
 import { CEP_LOOKUP_PERMISSIONS } from "../registry/geo/cep.permissions.js";
 import { normalizeRoutePath } from "./route-modules.js";
 
@@ -25,6 +26,7 @@ export type YardArea = {
   readonly owner: string | null;
   // Permissões que levam à área: basta uma. `*` = qualquer sessão da organização.
   readonly reach: readonly string[];
+  readonly reachAlternatives?: readonly (readonly string[])[];
   readonly evidence: string | null;
 };
 
@@ -39,6 +41,24 @@ function area(shared: Omit<YardArea, "method" | "pattern">, routes: readonly str
     const [method = "", pattern = ""] = route.split(" ");
     return { method, pattern, ...shared };
   });
+}
+
+function attachmentArea(
+  verb: "GET" | "POST" | "DELETE",
+  pattern: string,
+): YardArea {
+  const resolver = createDefaultAttachmentEntityResolver();
+  const reachAlternatives = resolver.entityTypes().flatMap((type) => {
+    const descriptor = resolver.descriptorFor(type);
+    if (!descriptor) return [];
+    if (verb === "GET") return [[descriptor.permRead, ...(descriptor.additionalReadPermissions ?? [])]];
+    const action = verb === "POST" ? descriptor.permCreate : descriptor.permUpdate;
+    return [[action, ...(descriptor.additionalWritePermissions ?? [])]];
+  });
+  return {
+    method: verb, pattern, area: "anexos", class: "ABERTA", owner: "B-SEG-RECORTE-PATIO F11",
+    reach: [...new Set(reachAlternatives.flat())], reachAlternatives, evidence: null,
+  };
 }
 
 export const YARD_AREAS: readonly YardArea[] = [
@@ -1752,16 +1772,10 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /mobile/checklists/:checklistId/render",
     "POST /mobile/sync/checklist-actions",
   ]),
-  ...area({
-    area: "anexos", class: "ABERTA", owner: "B-SEG-RECORTE-PATIO F11",
-    reach: ANY_SIGNED_IN,
-    evidence: null,
-  }, [
-    "GET /attachments",
-    "POST /attachments",
-    "DELETE /attachments/:attachmentId",
-    "GET /attachments/:attachmentId/download",
-  ]),
+  attachmentArea("GET", "/attachments"),
+  attachmentArea("POST", "/attachments"),
+  attachmentArea("DELETE", "/attachments/:attachmentId"),
+  attachmentArea("GET", "/attachments/:attachmentId/download"),
   ...area({
     area: "reboques-e-guincheiros", class: "ABERTA", owner: "B-SEG-RECORTE-PATIO F10a/F10b",
     reach: ["provider_vehicles:read", "tow_drivers:read"],

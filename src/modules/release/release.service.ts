@@ -5,6 +5,7 @@ import { env } from "../../config/env.js";
 import { getMemoryChecklistRepositoryForTests } from "../checklists/checklist.service.js";
 import { evaluateYardExitProof, proofInputFromRunDetails } from "../checklists/yard-exit-proof.js";
 import { createMemoryChargeService } from "../charging/charge.service.js";
+import { entryCorrectedNotice } from "../impound/impound-billing-entry.js";
 import { reconcileRemovalToExit } from "../charging/charge.accrual.service.js";
 import { ownProcessIdentifiers } from "../charging/charge.comments.js";
 import { buildPrismaChargeTermItemsReader, createMemoryChargeTermItemsReader } from "../charging/charge.term-items.js";
@@ -283,6 +284,7 @@ export class ReleaseService {
     const settlement = [...events].filter((event) => event.type === "SETTLEMENT").sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime())[0];
     const entered = process.enteredAt;
     const zone = yard.timezone;
+    const entryNotice = entryCorrectedNotice(process);
     return {
       kind: view.release.kind,
       titleVariant,
@@ -292,7 +294,9 @@ export class ReleaseService {
       recipient: { name: view.release.recipientName ?? "", document: view.release.recipientDocument ?? "", documentKind: recipientParty?.documentType === "FOREIGN" ? "FOREIGN" : "CPF_CNPJ", phone: recipientParty?.contacts.find((contact) => contact.kind === "PHONE" && contact.isCurrent)?.phone ?? view.release.recipientPhone ?? "" },
       yard: { addressLine: yard.address, neighborhood: yard.addressNeighborhood ?? "", cityState: city && state ? `${city} - ${state}` : city || state, city },
       amount: { receivedTotal: view.release.settledTotal ?? "", paidAt: settlement?.occurredAt.toISOString() ?? null, releasedAt: view.release.releasedAt?.toISOString() ?? null },
-      charges,
+      charges: entryNotice
+        ? { ...charges, observation: [charges.observation, entryNotice].filter(Boolean).join(" ") }
+        : charges,
       personalDataRead,
     };
   }

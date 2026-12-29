@@ -275,7 +275,7 @@ if (!url) {
       this: InstanceType<typeof PrismaAttachmentRepository>, tenantId: string, attachmentId: string,
     ) {
       const removed = await original.call(this, tenantId, attachmentId);
-      if (removed?.id === anterior.id) throw new Error("falha forçada após a retirada");
+      if (removed?.id === anterior.id) throw Object.assign(new Error("conexão interrompida após a retirada"), { code: "ECONNRESET" });
       return removed;
     });
     try {

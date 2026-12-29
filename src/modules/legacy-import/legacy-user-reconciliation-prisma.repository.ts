@@ -1,4 +1,5 @@
 import type { LegacyUserReconciliation, Prisma, PrismaClient } from "@prisma/client";
+import { acquireScopedTransactionLock } from "../../database/financial-period-lock.js";
 import { z } from "zod";
 
 import { withTenantRls } from "../../database/rls.js";
@@ -72,7 +73,7 @@ export class PrismaLegacyUserReconciliationRepository {
     return withTenantRls(this.client, tenantId, async (tx) => {
       if (access) await access.assertLease(tx);
       // Serializa origens e aliases da mesma organização, inclusive quando ainda não há linha para travar.
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`legacy_user_review:${tenantId}`}, 0))`;
+      await acquireScopedTransactionLock(tx, `legacy_user_review:${tenantId}`, "exclusive");
       const cutover = await isCutoverBatch(tx, tenantId, input.importBatchId);
       const existing = await tx.legacyUserReconciliation.findFirst({
         where: { tenant_id: tenantId, source_system: LEGACY_ARCHIVE_SOURCE_SYSTEM, source_table: "usuarios", source_key: input.decision.sourceKey },

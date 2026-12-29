@@ -18,6 +18,7 @@ const SOURCE_SYSTEM = "legacy-synthetic";
 const SOURCE_COLUMN = "vi_assinatura";
 const PROOF = new Date("2026-10-01T12:00:00Z");
 const GATES = ["legacy_archive:read", "legacy_archive:read_yard", "legacy_archive:read_media", "legacy_archive:export"] as const;
+const CHECKLIST_GATES = ["impound:read", "checklist_runs:read"] as const;
 const NOT_FOUND = {
   error: { code: "LEGACY_ARCHIVE_NOT_FOUND", reason: "not_found", message: "Registro não encontrado." },
 };
@@ -170,8 +171,8 @@ before(async () => {
   b = await seedOrganization(admin, "b", false);
   assert.ok(a.secondYard);
 
-  const permissions = await Promise.all([...GATES, "work_orders:approve"].map((key) => ensurePermission(admin, key)));
-  async function session(tenantId: string, scope: Scope, key = "manager", grants: readonly string[] = GATES): Promise<Session> {
+  const permissions = await Promise.all([...GATES, ...CHECKLIST_GATES, "work_orders:approve"].map((key) => ensurePermission(admin, key)));
+  async function session(tenantId: string, scope: Scope, key = "manager", grants: readonly string[] = [...GATES, ...CHECKLIST_GATES]): Promise<Session> {
     return withTenantRls(admin, tenantId, async (tx) => {
       const user = await tx.user.create({
         data: { tenant_id: tenantId, name: "Ator sintético", email: `${randomUUID()}@example.test`, status: "active" },
