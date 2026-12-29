@@ -83,6 +83,7 @@ async function cleanup(tenantId: string) {
     await tx.impoundRelease.deleteMany({ where: { tenant_id: tenantId } });
     await tx.partyDataAccessLog.deleteMany({ where: { tenant_id: tenantId } });
     await tx.providerVehicle.deleteMany({ where: { tenant_id: tenantId } });
+    await tx.processPartyRole.deleteMany({ where: { tenant_id: tenantId } });
     await tx.partyKind.deleteMany({ where: { tenant_id: tenantId } });
     await tx.party.deleteMany({ where: { tenant_id: tenantId } });
     await tx.impoundProcess.deleteMany({ where: { tenant_id: tenantId } });
@@ -586,8 +587,27 @@ test("T-12B-05/08/10: rota de transporte valida fonte e ato e grava a versão qu
       assert.equal(await prisma.partyDataAccessLog.count({ where: auditWhere }), 0);
 
       await prisma.impoundProcess.update({ where: { id: f.processId }, data: { status: "ACTIVE_CUSTODY" } });
+      const currentAuthorization = new Date(Date.now() + 7 * 86_400_000);
       const carrier = await prisma.providerVehicle.create({ data: {
         tenant_id: f.tenantId, plate: "SYN2A12", kind: "RAMPA", transporter_party_id: party.id,
+        authorized_until: currentAuthorization,
+      } });
+      const unlinked = await print({ partyId: party.id });
+      const unlinkedBody = await unlinked.json();
+      assert.equal(unlinked.status, 422, JSON.stringify(unlinkedBody));
+      assert.equal(unlinkedBody.error.reason, "transporter_not_authorized");
+      assert.equal(await prisma.impoundProcessDocument.count({ where }), 0);
+      assert.equal(await prisma.processDocumentPrint.count({ where }), 0);
+      assert.equal(await prisma.partyDataAccessLog.count({ where: auditWhere }), 0);
+
+      const role = await prisma.processPartyRole.create({ data: {
+        ...where, party_id: party.id, role: "TRANSPORTER", source: "MANUAL",
+        snapshot: {
+          displayName: party.display_name, documentType: "CPF", documents: [], contacts: [],
+          recordedAt: new Date().toISOString(),
+        },
+      } });
+      await prisma.providerVehicle.update({ where: { id: carrier.id }, data: {
         authorized_until: new Date("2000-01-01T00:00:00Z"),
       } });
       const expired = await print({ partyId: party.id });
@@ -597,7 +617,7 @@ test("T-12B-05/08/10: rota de transporte valida fonte e ato e grava a versão qu
       assert.equal(await prisma.processDocumentPrint.count({ where }), 0);
       assert.equal(await prisma.partyDataAccessLog.count({ where: auditWhere }), 0);
       await prisma.providerVehicle.update({ where: { id: carrier.id }, data: {
-        authorized_until: new Date(Date.now() + 7 * 86_400_000),
+        authorized_until: currentAuthorization,
       } });
       const response = await print({ partyId: party.id, payload: { documentFields: { party: { displayName: "Nome injetado" } } } });
       const issued = await response.json();
@@ -619,6 +639,7 @@ test("T-12B-05/08/10: rota de transporte valida fonte e ato e grava a versão qu
       assert.equal(await prisma.processDocumentPrint.count({ where }), 1);
       assert.equal(await prisma.partyDataAccessLog.count({ where: auditWhere }), 1);
       await prisma.party.update({ where: { id: party.id }, data: { display_name: "Transportador alterado", is_active: false } });
+      await prisma.processPartyRole.update({ where: { id: role.id }, data: { ended_at: new Date() } });
       const responseAgain = await print({ documentId: document.documentId });
       const reprinted = await responseAgain.json();
       assert.equal(responseAgain.status, 201, JSON.stringify(reprinted));
