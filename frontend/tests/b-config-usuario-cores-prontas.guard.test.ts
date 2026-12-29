@@ -113,6 +113,17 @@ test("F8: toda cor de conteúdo e de papel usada nas telas existe no tokens.css"
   assert.deepEqual(unknown, []);
 });
 
+test("F8.11: Filiais usa o mesmo tom no ícone e no fundo do cartão de tipo", () => {
+  const page = read("modules/registry/branches/pages/FiliaisPage.tsx");
+  const card = read("components/patterns/KpiStatCard.tsx");
+  const css = read("styles/tokens/tokens.css");
+  // O painel é branco no claro. No F9, o fundo deve acompanhar tanto o painel quanto a cor do ícone.
+  assert.match(css, /--surface-panel:s*#ffffffs*;/i);
+  assert.match(page, /iconColor={`var(${block.token})`}s+iconBg={tint(block.token)}/);
+  assert.match(page, /color-mix(in srgb, var(${token}) 14%, var(--surface-panel))/);
+  assert.match(card, /background:s*iconBg,s*color:s*iconColor/);
+});
+
 /** O que na folha geral fica com cor própria: o desenho do mapa e as peças de vidro escuro sobre ele, a prévia do aparelho no
  *  editor de checklist (sempre escura) e a folha impressa (sempre branca). */
 const FIXED_COLOR_RULE = /opmap|-print|operations-map|erp-map|checklist-runtime-damage|\.ckb-pv-|^\d+%|^\.b-(?:urgente|alta|media|baixa)\b/;
