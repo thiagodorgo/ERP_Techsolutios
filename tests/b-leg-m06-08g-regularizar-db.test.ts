@@ -69,6 +69,8 @@ async function seedLegacySale(tag: string, withExit: boolean): Promise<Seeded> {
         unidentified_reason: "Em identificação",
         status: "AUCTION_CLOSED",
         frozen_at: new Date("2025-03-01T00:00:00.000Z"),
+        billing_entry_locked_at: new Date("2025-03-01T00:00:00.000Z"),
+        billing_entered_at: new Date("2025-01-01T00:00:00.000Z"),
         entered_at: new Date("2025-01-01T00:00:00.000Z"),
         custody_seq_head: 0,
         regime_scope: "PUBLIC_AGREEMENT",
@@ -156,6 +158,7 @@ test("T-08G-01: desfazer (pedido+aprovação por pessoas distintas) volta a ACTI
     const process = await tx.impoundProcess.findUniqueOrThrow({ where: { tenant_id: s.tenantId, id: s.processId } });
     assert.equal(process.status, "ACTIVE_CUSTODY");
     assert.equal(process.frozen_at?.toISOString(), "2025-03-01T00:00:00.000Z", "congelamento da diária permanece até a conferência");
+    assert.deepEqual([process.billing_entry_locked_at, process.billing_entered_at], [null, null], "a passagem reaberta não conserva a data presa da cobrança");
     const attempt = await tx.auctionAttempt.findUniqueOrThrow({ where: { tenant_id: s.tenantId, id: s.attemptId } });
     assert.equal(attempt.outcome, "SOLD", "a venda importada NÃO é apagada");
     const event = await tx.custodyEvent.findFirstOrThrow({ where: { tenant_id: s.tenantId, process_id: s.processId, type: "STATUS_CHANGE" } });

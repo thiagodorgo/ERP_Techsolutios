@@ -191,7 +191,7 @@ test("G1 07:38 · mudança no resolvedor exige rever a matriz de paridade com SQ
   const resolver = readFileSync(new URL("../src/modules/payouts/payout-allocation.service.ts", import.meta.url), "utf8")
     .replace(/\/\/[^\r\n]*/g, "").replace(/\s+/g, "");
   assert.equal(createHash("sha256").update(resolver).digest("hex"),
-    "77be04ffd0485f4b0b64b957d99e60a8a14dad596b0c59c5f3c8827f6edfee58",
+    "27cee08b5f926090d9b744b16bf36256ff3b357a39b8e15a7b2120cd3d799f14",
     "Revise os predicados de seleção no SQL e os casos de paridade antes de atualizar esta assinatura.");
 });
 

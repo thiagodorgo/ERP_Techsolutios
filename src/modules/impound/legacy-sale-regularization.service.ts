@@ -148,7 +148,10 @@ export class LegacySaleRegularizationService {
       occurredAt,
       actorId: actor.userId,
     });
-    await tx.impoundProcess.update({ where: { tenant_id: actor.tenantId, id: processId }, data: { status: target.toStatus } });
+    // Desfazer reabre uma passagem encerrada: solta a data presa da cobrança na mesma escrita. `frozen_at` fica, e
+    // nenhuma diária corre até a conferência do período (T-08G-01).
+    const reopened = target.toStatus === "ACTIVE_CUSTODY" ? { billing_entry_locked_at: null, billing_entered_at: null } : {};
+    await tx.impoundProcess.update({ where: { tenant_id: actor.tenantId, id: processId }, data: { status: target.toStatus, ...reopened } });
     await insertCustodyEventTx(tx, actor.tenantId, processId, approved.process.custody_seq_head, approved.process.custody_hash_head, {
       type: "STATUS_CHANGE",
       payload: target.payload,

@@ -105,8 +105,9 @@ test("M10-08 08c DB: chamado a custódia fecha uma única cadeia após queda e r
     }],
   });
   await checklists.publishTemplate(checklistActor, template.id, undefined, regraSemEfeito());
-  const collection = await checklists.createRun(checklistActor, {
-    checklistId: template.id, relatedEntityType: "work_order", relatedEntityId: orderId, role: "collection", answers: [],
+  // A vistoria da coleta nasce do despacho e quem preenche é o guincheiro no app, sem a exceção da web.
+  const collection = await checklists.provisionDispatchRun(checklistActor, {
+    checklistId: template.id, clientRunKey: randomUUID(), relatedEntityType: "work_order", relatedEntityId: orderId, role: "collection",
   });
   const { configureAttachmentScannerForTests, resetAttachmentScannerForTests } = await import("../src/modules/attachments/attachment.storage.js");
   const { FakeEvidenceScanner } = await import("../src/modules/evidence/evidence-storage.js");

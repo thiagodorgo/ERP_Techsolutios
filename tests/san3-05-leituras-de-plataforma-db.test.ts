@@ -97,6 +97,7 @@ const SUPERFICIE: ReadonlyMap<string, Superficie> = new Map([
   [`POST ${P}/billing/plans`, S("SEM-FORCE", ["subscription_plans"], "catálogo global")],
   [`PATCH ${P}/billing/plans/:planId`, S("SEM-FORCE", ["subscription_plans", "subscription_plan_versions"], "catálogo global")],
   [`POST ${P}/billing/plans/:planId/versions`, S("SEM-FORCE", ["subscription_plans", "subscription_plan_versions"], "catálogo global; a ressincronização condicional tem prova própria no B-ASS-02")],
+  [`GET ${P}/vehicle-margins`, S("FORCE-POR-TENANT", ["platform_payout_share_rates", "impound_manual_settlements", "impound_processes"], "recebido por fora de uma organização, sob withTenantRls")],
   [`GET ${P}/billing/tenants/:tenantId/subscription`, S("FORCE-POR-TENANT", ["tenant_subscriptions", "tenant_subscription_addons"], "withTenantRls")],
   [`GET ${P}/billing/tenants/:tenantId/subscription/history`, S("FORCE-POR-TENANT", ["tenant_subscriptions", "tenant_subscription_addons"], "withTenantRls")],
   [`PUT ${P}/billing/tenants/:tenantId/subscription`, S("FORCE-POR-TENANT", ["tenant_subscriptions", "tenant_subscription_addons"], "withTenantRls")],
@@ -526,6 +527,18 @@ if (!connectionString) {
           const versoes = (historico.body.data as unknown[]).map(dadosTaxa);
           assert.deepEqual(versoes, [vigente]);
           registrarRota(`GET ${modelo}/versions`, versoes);
+
+          await semearRecebidoNoBalcao(admin, tenantId);
+          const margens = await http("GET", `${P}/vehicle-margins?tenantId=${tenantId}`);
+          assert.equal(margens.status, 200, JSON.stringify(margens.body));
+          const relatorio = margens.body.data as { rows: Array<Record<string, unknown>> } & Record<string, unknown>;
+          assert.equal(relatorio.rows.length, 1);
+          assert.equal(relatorio.rows[0]!.rateId, id, "a estimativa usa a taxa vigente da própria organização");
+          // R$ 200,00 a 2,5%: R$ 5,00 estimados e nunca cobrados.
+          const { rows: _linhas, ...totais } = relatorio;
+          assert.deepEqual(totais, { totalCount: 1, totalReceivedCents: 20_000, totalEstimatedMarginCents: 500 });
+          assert.equal(relatorio.rows[0]!.charged, false);
+          registrarRota(`GET ${P}/vehicle-margins`, totais);
         }
 
         // S1 — GET /cloud-usage/summary (listEvents sem tenant)
@@ -1961,6 +1974,40 @@ async function semearTarifaReconciliacao(admin: PrismaClient) {
     where: { provider_currency_payment_method_card_region_installment_count_effective_from: dimensions },
     create: { ...dimensions, fixed_fee_cents: 1, percentage_rate_micros: 0n, calculation_rule: "gross_up_minimum_net_v1" },
     update: {},
+  });
+}
+
+/** Um recebimento de R$ 200,00 no balcão, pago agora: já dentro da taxa que o cenário acabou de ativar. */
+async function semearRecebidoNoBalcao(admin: PrismaClient, tenant_id: string): Promise<void> {
+  await admin.$transaction(async (tx) => {
+    const paidAt = new Date();
+    const branch = await tx.branch.create({ data: { tenant_id, name: "Filial sintética", code: "MARG" } });
+    const yard = await tx.yard.create({ data: { tenant_id, branch_id: branch.id, name: "Pátio sintético", address: "Rua de teste" } });
+    const profile = await tx.jurisdictionProfile.create({ data: { tenant_id, name: "Perfil sintético", scope: "PUBLIC_AGREEMENT" } });
+    const [process] = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO impound_processes
+        (tenant_id, profile_id, yard_id, branch_id, origin_authority, vehicle_unidentified, unidentified_reason,
+         status, entered_at, frozen_at)
+      VALUES (${tenant_id}::uuid, ${profile.id}::uuid, ${yard.id}::uuid, ${branch.id}::uuid, 'Autoridade sintética',
+              true, 'Placa ilegível', 'RELEASE_IN_PROGRESS', ${paidAt}, ${paidAt})
+      RETURNING id
+    `;
+    assert.ok(process);
+    const account = await tx.financialAccount.create({ data: { tenant_id, name: "Caixa sintético" } });
+    const competencia = paidAt.toISOString().slice(0, 7);
+    const title = await tx.financialTitle.create({ data: {
+      tenant_id, direction: "receivable", party_type: "other", party_name: "Pagador sintético", amount: "200.00", currency: "BRL",
+      issue_date: paidAt, due_date: paidAt, status: "paid", competencia, yard_id: yard.id,
+    } });
+    const entry = await tx.financialEntry.create({ data: {
+      tenant_id, account_id: account.id, title_id: title.id, yard_id: yard.id, direction: "in", amount: "200.00", currency: "BRL",
+      payment_method: "pix", occurred_at: paidAt, competencia,
+    } });
+    await tx.impoundManualSettlement.create({ data: {
+      tenant_id, process_id: process.id, actor_user_id: randomUUID(), client_action_id: `counter:${randomUUID()}`,
+      request_fingerprint: "f".repeat(64), title_id: title.id, entry_id: entry.id, account_id: account.id, payment_method: "pix",
+      amount: "200.00", paid_at: paidAt, receipt_snapshot: {}, origin: "counter",
+    } });
   });
 }
 
