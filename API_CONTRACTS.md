@@ -2892,6 +2892,18 @@ Resposta `data`: `items[] {source: entry|title, sourceId, date, direction: in|ou
 
 A resposta de `GET /api/v1/reports/financial-titles` inclui `data.pendingReviewCount`, a quantidade de títulos legados do mesmo recorte que aguardam conferência. Esses títulos ficam fora das linhas e dos totais. A exportação síncrona e a do job incluem uma linha com a quantidade pendente quando ela for maior que zero.
 
+### Reativação de contas legadas (M11-09b)
+
+As cinco rotas exigem sessão de administrador da organização e as permissões `legacy_import:read` e `legacy_import:read_holds`. A organização vem da sessão.
+
+| Método | Rota | Resposta |
+|---|---|---|
+| GET | `/api/v1/legacy-import/user-reactivations` | Lista paginada por `after`, quando informado. |
+| GET | `/api/v1/legacy-import/user-reactivations/:reconciliationId` | Ficha da conta e versão da revisão. |
+| POST | `/api/v1/legacy-import/user-reactivations/:reconciliationId/approve` | Exige também `legacy_import:hold_resolve`. Recebe `version`, `reason`, `yardIds` e `permissions`. Devolve `userId`, `approvalId`, `status` e `invitationStatus`. |
+| POST | `/api/v1/legacy-import/user-reactivations/:reconciliationId/resend-invitation` | Exige também `legacy_import:hold_resolve`. Recebe `requestId` UUID e devolve `invitationStatus`. |
+| GET | `/api/v1/legacy-import/user-reactivation-acceptance/:batchId` | Exige também `legacy_import:read_reconciliation`. Consulta o recibo de aceitação do lote. |
+
 ### Prestação mensal da autoridade (M13-05)
 
 | Método | Rota | Acesso | Resposta |

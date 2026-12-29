@@ -64,7 +64,7 @@ Future<Map<String, dynamic>> _qrBridge([String? code]) async {
       '--import',
       'tsx',
       'test/features/campo/field_vehicle_qr_bridge.mjs',
-      if (code != null) code,
+      ?code,
     ],
     environment: {'TSX_TSCONFIG_PATH': '../../frontend/tsconfig.json'},
     stdoutEncoding: utf8,

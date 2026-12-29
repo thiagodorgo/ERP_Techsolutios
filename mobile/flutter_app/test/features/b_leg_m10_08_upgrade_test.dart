@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:drift/drift.dart';
+import 'package:drift/drift.dart' hide isNull;
 import 'package:drift/native.dart';
 import 'package:erp_techsolutions_mobile/core/auth/auth_token_storage.dart';
 import 'package:erp_techsolutions_mobile/core/evidence/evidence_blob_store.dart';
@@ -127,8 +127,9 @@ void main() {
       final temp = await Directory.systemTemp.createTemp('m10-upgrade-');
       final dbFile = File('${temp.path}/erp_mobile.db');
       final bytes = Uint8List.fromList([17, 43, 81]);
-      await FileEvidenceBlobStore(rootPath: temp.path)
-          .save(bytes, contentType: 'image/jpeg', ref: ref);
+      await FileEvidenceBlobStore(
+        rootPath: temp.path,
+      ).save(bytes, contentType: 'image/jpeg', ref: ref);
       final old = _Schema24(NativeDatabase(dbFile));
       try {
         await old.customStatement(
@@ -171,7 +172,7 @@ void main() {
             (local_id, server_id, tenant_id, checklist_id, work_order_id,
              schema_version, status, executed_by_user_id, started_at, sync_status)
           VALUES ('vistoria-local', 'vistoria-servidor', ?, 'modelo', 'ordem',
-                  '1', 'in_progress', ?, 1, 'synced')
+                  '1', 'inProgress', ?, 1, 'synced')
         ''',
           [tenant, user],
         );

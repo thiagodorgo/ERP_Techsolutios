@@ -94,6 +94,16 @@ void main() {
       expect(updated!.uploadStatus, SyncStatus.synced);
       expect(updated.uploadErrorCode, isNull);
       expect(updated.uploadedAt, DateTime.utc(2026, 6, 18, 13));
+      expect(updated.localBlobRef, fixture.blobRef);
+      final afterReentry = _FakeEvidenceUploadApi();
+      await EvidenceBinaryUploadService(
+        canUpload: (_) async => true,
+        store: fixture.store,
+        blobStore: fixture.blobStore,
+        api: afterReentry,
+      ).uploadTenant(_tenantId);
+      expect(afterReentry.requests, isEmpty);
+      expect(await fixture.blobStore.load(fixture.blobRef), [22, 23, 24]);
     },
   );
 

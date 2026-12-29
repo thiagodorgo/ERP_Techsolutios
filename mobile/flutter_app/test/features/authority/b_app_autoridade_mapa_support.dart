@@ -172,7 +172,7 @@ class Mundo {
   Widget app(Widget tela) => ProviderScope(
     overrides: [
       authorityAuthStateProvider.overrideWith(
-        aviso ? SessaoAviso.new : Sessao.new,
+        aviso ? SessaoAviso.new : () => Sessao(canUploadPhotos: false),
       ),
       authorityRepositoryProvider.overrideWithValue(servidor),
       authorityRemovalStoreProvider.overrideWithValue(Cofre()),

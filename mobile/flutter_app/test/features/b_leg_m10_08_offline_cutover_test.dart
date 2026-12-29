@@ -95,8 +95,16 @@ void main() {
           expect(outcome.uploaded.single.localId, saved.localId);
           expect(outcome.failed, isEmpty);
           expect(saved.serverId, 'anexo-servidor');
-          expect(saved.localBlobRef, isNull);
-          expect(await blobs.load(blobRef), isNull);
+          if (label == 'stored') {
+            expect(saved.localBlobRef, isNull);
+            expect(await blobs.load(blobRef), isNull);
+          } else {
+            expect(saved.uploadedAt, isNotNull);
+            expect(saved.localBlobRef, blobRef);
+            expect(await blobs.load(blobRef), bytes);
+            expect((await service.uploadTenant(tenant)).uploaded, isEmpty);
+            expect(api.requests, hasLength(1));
+          }
         } else {
           expect(outcome.uploaded, isEmpty);
           expect(outcome.failed.single.localId, saved.localId);

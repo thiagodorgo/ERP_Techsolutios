@@ -1,0 +1,253 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-z3-2812-t13",
+  "reason": "Acessos medidos e autorizados da terceira leva do trem Z.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reactivation.repository.ts\t-.assertCompanyAdmin\ttx.user\tuser.findFirst\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "Reativação M11-09b: -.assertCompanyAdmin usa a transação da organização no alcance homologado para users."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reactivation.repository.ts\t-.assertCompanyAdmin\ttx.user\tuser.findFirst.where.role_assignments\tuser_role_assignments\tPARAMETRO(tx)\t×1",
+      "reason": "Reativação M11-09b: -.assertCompanyAdmin usa a transação da organização no alcance homologado para user_role_assignments."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reactivation.repository.ts\t-.assertCompanyAdmin\ttx.user\tuser.findFirst.where.role_assignments.some.role\troles\tPARAMETRO(tx)\t×1",
+      "reason": "Reativação M11-09b: -.assertCompanyAdmin usa a transação da organização no alcance homologado para roles."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reactivation.repository.ts\t-.prepareAccount\ttx.user\tuser.create\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "Reativação M11-09b: -.prepareAccount usa a transação da organização no alcance homologado para users."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reactivation.repository.ts\t-.prepareAccount\ttx.user\tuser.findMany\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "Reativação M11-09b: -.prepareAccount usa a transação da organização no alcance homologado para users."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reactivation.repository.ts\t-.prepareAccount\ttx.user\tuser.findMany.select._count.select.access_scopes\tuser_access_scopes\tPARAMETRO(tx)\t×1",
+      "reason": "Reativação M11-09b: -.prepareAccount usa a transação da organização no alcance homologado para user_access_scopes."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reactivation.repository.ts\t-.prepareAccount\ttx.user\tuser.findMany.select._count.select.auth_sessions\tauth_sessions\tPARAMETRO(tx)\t×1",
+      "reason": "Reativação M11-09b: -.prepareAccount usa a transação da organização no alcance homologado para auth_sessions."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reactivation.repository.ts\t-.prepareAccount\ttx.user\tuser.findMany.select._count.select.local_auth_credentials\tlocal_auth_credentials\tPARAMETRO(tx)\t×1",
+      "reason": "Reativação M11-09b: -.prepareAccount usa a transação da organização no alcance homologado para local_auth_credentials."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reactivation.repository.ts\t-.prepareAccount\ttx.user\tuser.findMany.select._count.select.permission_grants\tuser_permission_grants\tPARAMETRO(tx)\t×1",
+      "reason": "Reativação M11-09b: -.prepareAccount usa a transação da organização no alcance homologado para user_permission_grants."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reactivation.repository.ts\t-.prepareAccount\ttx.user\tuser.findMany.select._count.select.role_assignments\tuser_role_assignments\tPARAMETRO(tx)\t×1",
+      "reason": "Reativação M11-09b: -.prepareAccount usa a transação da organização no alcance homologado para user_role_assignments."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reactivation.repository.ts\t-.prepareAccount\ttx.user\tuser.findMany.select._count.select.user_invitations\tuser_invitations\tPARAMETRO(tx)\t×1",
+      "reason": "Reativação M11-09b: -.prepareAccount usa a transação da organização no alcance homologado para user_invitations."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reactivation.repository.ts\t-.readAccount\ttx.legacyUserReconciliation\tlegacyUserReconciliation.findFirst\tlegacy_user_reconciliations\tPARAMETRO(tx)\t×1",
+      "reason": "Reativação M11-09b: -.readAccount usa a transação da organização no alcance homologado para legacy_user_reconciliations."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reactivation.repository.ts\t-.readAccount\ttx.legacyUserReconciliation\tlegacyUserReconciliation.findFirst.include.historical_record\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "Reativação M11-09b: -.readAccount usa a transação da organização no alcance homologado para historical_records."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reactivation.repository.ts\t-.readAccount\ttx.legacyUserReconciliation\tlegacyUserReconciliation.findFirst.include.import_batch\tlegacy_import_batches\tPARAMETRO(tx)\t×1",
+      "reason": "Reativação M11-09b: -.readAccount usa a transação da organização no alcance homologado para legacy_import_batches."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reactivation.repository.ts\t-.readApproval\ttx.auditLog\tauditLog.findFirst\taudit_logs\tPARAMETRO(tx)\t×1",
+      "reason": "Reativação M11-09b: -.readApproval usa a transação da organização no alcance homologado para audit_logs."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reactivation.repository.ts\t-.readSheet\ttx.legacyRecordMap\tlegacyRecordMap.findMany\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "Reativação M11-09b: -.readSheet usa a transação da organização no alcance homologado para legacy_record_maps."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reactivation.repository.ts\t-.readSheet\ttx.role\trole.findMany\troles\tPARAMETRO(tx)\t×1",
+      "reason": "Reativação M11-09b: -.readSheet usa a transação da organização no alcance homologado para roles."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reactivation.repository.ts\t-.readSheet\ttx.yard\tyard.findMany\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "Reativação M11-09b: -.readSheet usa a transação da organização no alcance homologado para yards."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reactivation.repository.ts\t-.useReviewLock\ttx\tRAW-SQL($executeRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "Reativação M11-09b: -.useReviewLock usa a transação da organização no alcance homologado para ?."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.money.ts\t-.readMonthlyAuthorityMoney\ttx\tRAW-SQL($queryRaw)\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "Prestação mensal da autoridade: historical_records, no contexto e recorte de organização medidos no voto d3fecha7b."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.money.ts\t-.readMonthlyAuthorityMoney\ttx\tRAW-SQL($queryRaw)\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "Prestação mensal da autoridade: legacy_record_maps, no contexto e recorte de organização medidos no voto d3fecha7b."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.money.ts\t-.readMonthlyAuthorityMoney\ttx.impoundManualSettlement\timpoundManualSettlement.findMany\timpound_manual_settlements\tPARAMETRO(tx)\t×2",
+      "reason": "Prestação mensal da autoridade: impound_manual_settlements, no contexto e recorte de organização medidos no voto d3fecha7b."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.money.ts\t-.readMonthlyAuthorityMoney\ttx.impoundManualSettlement\timpoundManualSettlement.findMany.select.entry\tfinancial_entries\tPARAMETRO(tx)\t×2",
+      "reason": "Prestação mensal da autoridade: financial_entries, no contexto e recorte de organização medidos no voto d3fecha7b."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.money.ts\t-.readMonthlyAuthorityMoney\ttx.impoundManualSettlement\timpoundManualSettlement.findMany.select.online_allocations\timpound_online_settlement_allocations\tPARAMETRO(tx)\t×1",
+      "reason": "Prestação mensal da autoridade: impound_online_settlement_allocations, no contexto e recorte de organização medidos no voto d3fecha7b."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.money.ts\t-.readMonthlyAuthorityMoney\ttx.impoundManualSettlement\timpoundManualSettlement.findMany.select.reversal\timpound_settlement_reversals\tPARAMETRO(tx)\t×1",
+      "reason": "Prestação mensal da autoridade: impound_settlement_reversals, no contexto e recorte de organização medidos no voto d3fecha7b."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.money.ts\t-.readMonthlyAuthorityMoney\ttx.impoundManualSettlement\timpoundManualSettlement.findMany.where.process\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "Prestação mensal da autoridade: impound_processes, no contexto e recorte de organização medidos no voto d3fecha7b."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.money.ts\t-.readMonthlyAuthorityMoney\ttx.impoundOnlineSettlementUnlink\timpoundOnlineSettlementUnlink.findMany\timpound_online_settlement_unlinks\tPARAMETRO(tx)\t×1",
+      "reason": "Prestação mensal da autoridade: impound_online_settlement_unlinks, no contexto e recorte de organização medidos no voto d3fecha7b."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.money.ts\t-.readMonthlyAuthorityMoney\ttx.impoundPaymentReceipt\timpoundPaymentReceipt.findMany\timpound_payment_receipts\tPARAMETRO(tx)\t×1",
+      "reason": "Prestação mensal da autoridade: impound_payment_receipts, no contexto e recorte de organização medidos no voto d3fecha7b."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.money.ts\t-.readMonthlyAuthorityMoney\ttx.impoundPaymentReceipt\timpoundPaymentReceipt.findMany.select.events\timpound_payment_money_events\tPARAMETRO(tx)\t×1",
+      "reason": "Prestação mensal da autoridade: impound_payment_money_events, no contexto e recorte de organização medidos no voto d3fecha7b."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.money.ts\t-.readMonthlyAuthorityMoney\ttx.impoundPaymentReceipt\timpoundPaymentReceipt.findMany.select.events.select.entry\tfinancial_entries\tPARAMETRO(tx)\t×1",
+      "reason": "Prestação mensal da autoridade: financial_entries, no contexto e recorte de organização medidos no voto d3fecha7b."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.money.ts\t-.readMonthlyAuthorityMoney\ttx.impoundPaymentReceipt\timpoundPaymentReceipt.findMany.select.intent\timpound_payment_intents\tPARAMETRO(tx)\t×1",
+      "reason": "Prestação mensal da autoridade: impound_payment_intents, no contexto e recorte de organização medidos no voto d3fecha7b."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.money.ts\t-.readMonthlyAuthorityMoney\ttx.impoundPaymentReceipt\timpoundPaymentReceipt.findMany.where.intent\timpound_payment_intents\tPARAMETRO(tx)\t×1",
+      "reason": "Prestação mensal da autoridade: impound_payment_intents, no contexto e recorte de organização medidos no voto d3fecha7b."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.projection.ts\t-.readMonthlyAuthorityProjection\ttx\tRAW-SQL($queryRaw)\tfiscal_documents\tPARAMETRO(tx)\t×1",
+      "reason": "Prestação mensal da autoridade: fiscal_documents, no contexto e recorte de organização medidos no voto d3fecha7b."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.projection.ts\t-.readMonthlyAuthorityProjection\ttx\tRAW-SQL($queryRaw)\tfiscal_manual_documents\tPARAMETRO(tx)\t×1",
+      "reason": "Prestação mensal da autoridade: fiscal_manual_documents, no contexto e recorte de organização medidos no voto d3fecha7b."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.projection.ts\t-.readMonthlyAuthorityProjection\ttx\tRAW-SQL($queryRaw)\thistorical_records\tPARAMETRO(tx)\t×2",
+      "reason": "Prestação mensal da autoridade: historical_records, no contexto e recorte de organização medidos no voto d3fecha7b."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.projection.ts\t-.readMonthlyAuthorityProjection\ttx\tRAW-SQL($queryRaw)\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "Prestação mensal da autoridade: impound_processes, no contexto e recorte de organização medidos no voto d3fecha7b."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.projection.ts\t-.readMonthlyAuthorityProjection\ttx\tRAW-SQL($queryRaw)\tlegacy_import_batches\tPARAMETRO(tx)\t×1",
+      "reason": "Prestação mensal da autoridade: legacy_import_batches, no contexto e recorte de organização medidos no voto d3fecha7b."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.projection.ts\t-.readMonthlyAuthorityProjection\ttx\tRAW-SQL($queryRaw)\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "Prestação mensal da autoridade: legacy_record_maps, no contexto e recorte de organização medidos no voto d3fecha7b."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.projection.ts\t-.readMonthlyAuthorityProjection\ttx\tRAW-SQL($queryRaw)\tprocess_charge_comments\tPARAMETRO(tx)\t×1",
+      "reason": "Prestação mensal da autoridade: process_charge_comments, no contexto e recorte de organização medidos no voto d3fecha7b."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.projection.ts\t-.readMonthlyAuthorityProjection\ttx\tRAW-SQL($queryRaw)\tprocess_charges\tPARAMETRO(tx)\t×1",
+      "reason": "Prestação mensal da autoridade: process_charges, no contexto e recorte de organização medidos no voto d3fecha7b."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.projection.ts\t-.readMonthlyAuthorityProjection\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "Prestação mensal da autoridade: ?, no contexto e recorte de organização medidos no voto d3fecha7b."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.service.ts\tPrismaMonthlyAuthoritySource.readScope\ttx.yard\tyard.findMany\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "Prestação mensal da autoridade: yards, no contexto e recorte de organização medidos no voto d3fecha7b."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/report.history.repository.ts\t-.readUnconfirmedM04TitleIds\ttx\tRAW-SQL($queryRaw)\tfinancial_entries\tPARAMETRO(tx)\t×1",
+      "reason": "Relatórios M04-08: leitura de financial_entries com tenant_id no filtro e nas junções."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/report.history.repository.ts\t-.readUnconfirmedM04TitleIds\ttx\tRAW-SQL($queryRaw)\tfinancial_title_changes\tPARAMETRO(tx)\t×1",
+      "reason": "Relatórios M04-08: leitura de financial_title_changes com tenant_id no filtro e nas junções."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/report.history.repository.ts\t-.readUnconfirmedM04TitleIds\ttx\tRAW-SQL($queryRaw)\tfinancial_title_launches\tPARAMETRO(tx)\t×1",
+      "reason": "Relatórios M04-08: leitura de financial_title_launches com tenant_id no filtro e nas junções."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/report.history.repository.ts\t-.readUnconfirmedM04TitleIds\ttx\tRAW-SQL($queryRaw)\tfinancial_titles\tPARAMETRO(tx)\t×1",
+      "reason": "Relatórios M04-08: leitura de financial_titles com tenant_id no filtro e nas junções."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/report.history.repository.ts\t-.readUnconfirmedM04TitleIds\ttx\tRAW-SQL($queryRaw)\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "Relatórios M04-08: leitura de historical_records com tenant_id no filtro e nas junções."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/report.history.repository.ts\t-.readUnconfirmedM04TitleIds\ttx\tRAW-SQL($queryRaw)\tlegacy_import_batches\tPARAMETRO(tx)\t×1",
+      "reason": "Relatórios M04-08: leitura de legacy_import_batches com tenant_id no filtro e nas junções."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/report.history.repository.ts\t-.readUnconfirmedM04TitleIds\ttx\tRAW-SQL($queryRaw)\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "Relatórios M04-08: leitura de legacy_record_maps com tenant_id no filtro e nas junções."
+    }
+  ]
+}

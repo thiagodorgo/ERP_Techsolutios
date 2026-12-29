@@ -38,9 +38,9 @@ class _CofreComFalhaNaPrimeiraFoto extends InMemoryEvidenceBlobStore {
   int tentativas = 0;
 
   @override
-  Future<String> save(Uint8List bytes, {required String contentType}) async {
+  Future<String> save(Uint8List bytes, {required String contentType, String? ref}) async {
     if (++tentativas == 1) throw const FileSystemException('Falha no blob');
-    return super.save(bytes, contentType: contentType);
+    return super.save(bytes, contentType: contentType, ref: ref);
   }
 }
 
