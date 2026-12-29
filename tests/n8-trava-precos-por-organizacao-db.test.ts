@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -37,7 +38,7 @@ test("N8 db: conferência aberta permite publicar em outra organização e segur
     await db.userAccessScope.create({ data: {
       tenant_id, user_id: userId, scope_type: "ORGANIZATION", created_by: userId, updated_by: userId,
     } });
-    const yard = await db.yard.create({ data: { tenant_id, name: "Pátio de teste", address: "Endereço de teste" } });
+    const yard = await db.yard.create({ data: { tenant_id, branch_id: await insertFilialSql(db, tenant_id), name: "Pátio de teste", address: "Endereço de teste" } });
     const profile = await db.jurisdictionProfile.create({ data: {
       tenant_id, name: "Perfil de teste", scope: "PUBLIC_AGREEMENT", release_requirements: [],
       daily_service_catalog_id: own.serviceId,

@@ -228,6 +228,7 @@ if (!connectionString) {
         await tx.$executeRawUnsafe(`DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = $1::uuid)`, tenantId);
         await tx.$executeRawUnsafe(`DELETE FROM roles WHERE tenant_id = $1::uuid`, tenantId);
         await tx.$executeRawUnsafe(`DELETE FROM users WHERE tenant_id = $1::uuid`, tenantId);
+        await tx.$executeRawUnsafe(`DELETE FROM branches WHERE tenant_id = $1::uuid`, tenantId);
         await tx.$executeRawUnsafe(`DELETE FROM tenants WHERE id = $1::uuid`, tenantId);
       });
     }

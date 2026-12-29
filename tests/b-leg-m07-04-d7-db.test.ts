@@ -416,6 +416,7 @@ async function teardownTenant(tenantId: string): Promise<void> {
       await tx.$executeRawUnsafe(`DELETE FROM "${table}" WHERE tenant_id = '${tenantId}'::uuid`);
     }
   });
+  await admin.$executeRaw`DELETE FROM branches WHERE tenant_id = ${tenantId}::uuid`;
   await admin.$executeRaw`DELETE FROM tenants WHERE id = ${tenantId}::uuid`;
 }
 

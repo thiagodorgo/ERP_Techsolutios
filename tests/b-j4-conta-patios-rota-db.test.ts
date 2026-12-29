@@ -4,6 +4,7 @@
 // a trava FOR UPDATE contra duas edições ao mesmo tempo e o caso da segunda conta do mandato: recebimento em
 // conta não vinculada segue 422 account_not_linked_to_yard e passa depois do vínculo.
 // Harness espelho de tests/b-j4-baixa-agrupada-caixa-db.test.ts (sem seed: organizações, papéis e concessões próprios).
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -83,6 +84,7 @@ if (!connectionString) {
         await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
         await tx.$executeRawUnsafe("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = ANY($1::uuid[]))", tenants);
         for (const { name } of tables) await tx.$executeRawUnsafe(`DELETE FROM "${name}" WHERE tenant_id = ANY($1::uuid[])`, tenants);
+        await tx.$executeRawUnsafe("DELETE FROM branches WHERE tenant_id = ANY($1::uuid[])", tenants);
         await tx.$executeRawUnsafe("DELETE FROM tenants WHERE id = ANY($1::uuid[])", tenants);
       },
       { timeout: 60_000 },
@@ -127,7 +129,7 @@ if (!connectionString) {
       }
       return { tenantId, userId };
     };
-    const yard = async () => (await admin.yard.create({ data: { tenant_id: tenantId, name: `P ${randomUUID().slice(0, 6)}`, address: "x" } })).id;
+    const yard = async () => (await admin.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(admin, tenantId), name: `P ${randomUUID().slice(0, 6)}`, address: "x" } })).id;
     const account = async (yards: string[]) => {
       const { id } = await admin.financialAccount.create({
         data: { tenant_id: tenantId, name: `C ${randomUUID()}`, kind: "cash", currency: "BRL", opening_balance: 0, is_active: true },

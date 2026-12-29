@@ -147,6 +147,7 @@ if (connectionString) {
         for (const table of ["legacy_user_reconciliations", "legacy_record_maps", "historical_records", "legacy_import_batches", "users", "yards", "branches"]) {
           await admin.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = ANY($1::uuid[])`, tenantIds);
         }
+        await admin.branch.deleteMany({ where: { tenant_id: { in: tenantIds } } });
         await admin.tenant.deleteMany({ where: { id: { in: tenantIds } } });
       }
     } finally {

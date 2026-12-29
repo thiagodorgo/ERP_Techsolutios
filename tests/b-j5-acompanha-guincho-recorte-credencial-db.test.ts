@@ -267,6 +267,7 @@ if (!connectionString) {
           await admin.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = ANY($1::uuid[])`, tenants);
         }
         await admin.$executeRawUnsafe("DELETE FROM traccar_quarantine_items WHERE instance_key = $1", instance);
+        await admin.$executeRawUnsafe("DELETE FROM branches WHERE tenant_id = ANY($1::uuid[])", tenants);
         await admin.$executeRawUnsafe("DELETE FROM tenants WHERE id = ANY($1::uuid[])", tenants);
       }
       if (dropRole) await dropRole();

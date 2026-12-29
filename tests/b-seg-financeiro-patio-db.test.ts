@@ -2,6 +2,7 @@
 // NOSUPERUSER NOBYPASSRLS. Pátios 1 e 2 na mesma filial, e uma segunda organização. Toda recusa por pátio tem de ser
 // IGUAL à do id inexistente (código, razão e mensagem) e não pode mudar nada no banco.
 // Corrida é parada por TRAVA de outra conexão, nunca por relógio (tests/helpers/pg-barrier.ts).
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -147,6 +148,7 @@ if (!connectionString) {
         await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
         await tx.$executeRawUnsafe("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = ANY($1::uuid[]))", tenants);
         for (const { name } of tables) await tx.$executeRawUnsafe(`DELETE FROM "${name}" WHERE tenant_id = ANY($1::uuid[])`, tenants);
+        await tx.$executeRawUnsafe("DELETE FROM branches WHERE tenant_id = ANY($1::uuid[])", tenants);
         await tx.$executeRawUnsafe("DELETE FROM tenants WHERE id = ANY($1::uuid[])", tenants);
       },
       { timeout: 60_000 },
@@ -1237,7 +1239,7 @@ if (!connectionString) {
     for (const key of ROLE_PERMISSIONS.finance) {
       await admin.rolePermission.create({ data: { role_id: org.roleId, permission_id: (await ensurePermission(admin, key)).id } });
     }
-    const yard = async (name: string) => (await admin.yard.create({ data: { tenant_id: org.tenantId, name, address: "x" } })).id;
+    const yard = async (name: string) => (await admin.yard.create({ data: { tenant_id: org.tenantId, branch_id: await insertFilialSql(admin, org.tenantId), name, address: "x" } })).id;
     const accountId = (await admin.financialAccount.create({ data: { tenant_id: org.tenantId, name: "Conta", kind: "bank", currency: "BRL" } })).id;
     const seed = async (yardId: string, chequeNumber: string): Promise<Record<string, string>> => ({
       "financial-titles": (

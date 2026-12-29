@@ -172,8 +172,8 @@ if (!connectionString) {
        VALUES ($1::uuid, $2::uuid, 'Pátio Leilão', 'Rua 1', 'America/Sao_Paulo', $3::uuid,
                'Rodovia do Pátio', '500', 'Distrito Pátio', 'Cidade do Pátio', 'PR') RETURNING id`, tenantId, branch, account);
     yard2 = await one(
-      `INSERT INTO yards (tenant_id, name, address, timezone, financial_account_id)
-       VALUES ($1::uuid, 'Pátio Alheio', 'Rua 2', 'America/Sao_Paulo', $2::uuid) RETURNING id`, tenantId, account);
+      `INSERT INTO yards (tenant_id, name, address, timezone, financial_account_id, branch_id)
+       VALUES ($1::uuid, 'Pátio Alheio', 'Rua 2', 'America/Sao_Paulo', $2::uuid, $3::uuid) RETURNING id`, tenantId, account, branch);
     const profile = await one(
       `INSERT INTO jurisdiction_profiles (tenant_id, name, scope, daily_model, daily_cap, release_requirements)
        VALUES ($1::uuid, 'Perfil', 'PUBLIC_AGREEMENT', 'ROLLING_24H', 'SIX_MONTHS', '[]'::jsonb) RETURNING id`, tenantId);

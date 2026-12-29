@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
@@ -542,7 +543,7 @@ test("CA-2a a CA-2d: a rota de catálogo nomeia somente os perfis no alcance", a
   const org = await diaryTestOrg(h, "diaria-alcance");
   const { tenantId } = org;
   const yardA = await yardFixture(tenantId);
-  const yardB = await h.admin.yard.create({ data: { tenant_id: tenantId, name: "Pátio B", address: "Rua Dois", timezone: "UTC" } });
+  const yardB = await h.admin.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(h.admin, tenantId), name: "Pátio B", address: "Rua Dois", timezone: "UTC" } });
   const daily = await seedDbDailyPricing(h.admin, tenantId);
   const otherDaily = await seedDbDailyPricing(h.admin, tenantId);
   const profile = async (name: string, serviceId: string, yardId?: string, active = true) => {
@@ -591,7 +592,7 @@ test("CA-3a: Prisma acusa lacuna de cobertura de pátio legado sem filial com UO
   const org = await diaryTestOrg(h, "diaria-cobertura-sem-filial");
   const { tenantId, userId } = org;
   const yard = await h.admin.yard.create({ data: {
-    tenant_id: tenantId, name: "Pátio legado", address: "Rua Um", timezone: "UTC",
+    tenant_id: tenantId, branch_id: await insertFilialSql(h.admin, tenantId), name: "Pátio legado", address: "Rua Um", timezone: "UTC",
   } });
   const uop = await h.admin.branch.create({ data: {
     tenant_id: tenantId, name: "Unidade", code: "UOP", kind: "UOP", yard_id: yard.id,

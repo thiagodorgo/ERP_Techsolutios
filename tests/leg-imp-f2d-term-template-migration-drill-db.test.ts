@@ -61,7 +61,7 @@ if (!connectionString) {
     assert.deepEqual(await checks(), [], "o rollback do cabeçalho tira as duas restrições");
     await db.$executeRawUnsafe(`INSERT INTO tenants (id, name, slug) VALUES ('${TENANT}'::uuid, 'Organização fictícia', 'leg-imp-f2-0005-a')`);
     await db.$executeRawUnsafe(`INSERT INTO branches (id, tenant_id, name, code) VALUES ('${IDS.branches}'::uuid, '${TENANT}'::uuid, 'Filial antiga', 'ANTIGA')`);
-    await db.$executeRawUnsafe(`INSERT INTO yards (id, tenant_id, name, address) VALUES ('${IDS.yards}'::uuid, '${TENANT}'::uuid, 'Pátio antigo', 'Rua fictícia')`);
+    await db.$executeRawUnsafe(`INSERT INTO yards (id, tenant_id, name, address, branch_id) VALUES ('${IDS.yards}'::uuid, '${TENANT}'::uuid, 'Pátio antigo', 'Rua fictícia', '${IDS.branches}'::uuid)`);
     await db.$transaction(body.map((statement) => db.$executeRawUnsafe(statement)));
   });
 

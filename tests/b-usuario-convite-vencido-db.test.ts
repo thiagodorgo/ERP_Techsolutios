@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after, before, mock } from "node:test";
@@ -274,7 +275,7 @@ if (!url) {
     const visible = await createTarget(tenantId, "patio-visivel-vencido");
     const hidden = await createTarget(tenantId, "patio-fora-do-alcance-vencido");
     const yard = async (name: string) => harness.admin.yard.create({ data: {
-      tenant_id: tenantId, name, address: "Rua do teste", address_city: "Cidade", address_state: "SP",
+      tenant_id: tenantId, branch_id: await insertFilialSql(harness.admin, tenantId), name, address: "Rua do teste", address_city: "Cidade", address_state: "SP",
     } });
     const yardA = await yard("Pátio A vencido");
     const yardB = await yard("Pátio B vencido");

@@ -27,7 +27,7 @@ test("T-1 PostgreSQL: vínculos e publicação pelo app respeitam escopo, tarifa
     });
     const foreignOrg = await novaOrganizacao(h, "f19-externo");
     const foreignYard = await h.admin.yard.create({
-      data: { tenant_id: foreignOrg.tenantId, name: "Pátio externo", address: "Rua Sintética, 2", city_ibge_code: "3550308" },
+      data: { tenant_id: foreignOrg.tenantId, branch_id: await insertFilialSql(h.admin, foreignOrg.tenantId), name: "Pátio externo", address: "Rua Sintética, 2", city_ibge_code: "3550308" },
     });
     const a = await yard("Pátio A", branchId, "3550308");
     const b = await yard("Pátio B", otherBranchId, "3304557");

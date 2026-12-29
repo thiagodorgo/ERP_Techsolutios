@@ -728,6 +728,7 @@ async function purgeTenants(admin: any, tenantIds: readonly string[]): Promise<v
   await admin.$transaction(async (tx: any) => {
     await tx.$executeRawUnsafe(`SET LOCAL session_replication_role = 'replica'`);
     for (const { table_name } of tables) await tx.$executeRawUnsafe(`DELETE FROM "${table_name}" WHERE tenant_id = ANY($1::uuid[])`, tenantIds);
+    await tx.$executeRawUnsafe(`DELETE FROM branches WHERE tenant_id = ANY($1::uuid[])`, tenantIds);
     await tx.$executeRawUnsafe(`DELETE FROM tenants WHERE id = ANY($1::uuid[])`, tenantIds);
   }, { timeout: 60_000 });
 }

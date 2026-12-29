@@ -1,4 +1,5 @@
 // Banco próprio do CI: não executado na máquina do dev. A consulta usa o repositório Prisma real sob RLS.
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -26,7 +27,7 @@ if (!url) {
     const posture = await admin.$queryRaw<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>`SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = ${role.roleName}`;
     assert.deepEqual(posture, [{ rolsuper: false, rolbypassrls: false }]);
     await admin.tenant.create({ data: { id: tenant, name: "Projeção", slug: `projection-${tenant}` } });
-    await admin.yard.createMany({ data: [{ id: yardA, tenant_id: tenant, name: "A", address: "A" }, { id: yardB, tenant_id: tenant, name: "B", address: "B" }] });
+    await admin.yard.createMany({ data: [{ id: yardA, tenant_id: tenant, branch_id: await insertFilialSql(admin, tenant), name: "A", address: "A" }, { id: yardB, tenant_id: tenant, branch_id: await insertFilialSql(admin, tenant), name: "B", address: "B" }] });
     await admin.financialAccount.create({ data: { id: account, tenant_id: tenant, name: "Conta", currency: "BRL", opening_balance: "100.00" } });
     await admin.financialAccountYard.createMany({ data: [{ tenant_id: tenant, account_id: account, yard_id: yardA }, { tenant_id: tenant, account_id: account, yard_id: yardB }] });
     await admin.financialEntry.create({ data: { id: entryId, description: "Recebimento", tenant_id: tenant, account_id: account, yard_id: yardA, direction: "in", amount: "5.00", currency: "BRL", payment_method: "pix", occurred_at: new Date("2026-12-26T15:00:00Z"), competencia: "2026-12" } });
@@ -50,6 +51,7 @@ if (!url) {
     await admin.financialAccountYard.deleteMany({ where: { tenant_id: tenant } });
     await admin.financialAccount.deleteMany({ where: { tenant_id: tenant } });
     await admin.yard.deleteMany({ where: { tenant_id: tenant } });
+    await admin.branch.deleteMany({ where: { tenant_id: tenant } });
     await admin.tenant.deleteMany({ where: { id: tenant } });
     await admin.$disconnect();
   });
@@ -112,7 +114,7 @@ if (!url) {
     const tenantB = randomUUID(); const yardBorg = randomUUID(); const accountBorg = randomUUID();
     const entryBorg = randomUUID(); const titleBorg = randomUUID();
     await admin.tenant.create({ data: { id: tenantB, name: "Org B", slug: `projection-b-${tenantB}` } });
-    await admin.yard.create({ data: { id: yardBorg, tenant_id: tenantB, name: "Pátio B", address: "B" } });
+    await admin.yard.create({ data: { id: yardBorg, tenant_id: tenantB, branch_id: await insertFilialSql(admin, tenantB), name: "Pátio B", address: "B" } });
     await admin.financialAccount.create({ data: { id: accountBorg, tenant_id: tenantB, name: "Conta B", currency: "BRL", opening_balance: "777.00" } });
     await admin.financialAccountYard.create({ data: { tenant_id: tenantB, account_id: accountBorg, yard_id: yardBorg } });
     await admin.financialEntry.create({ data: { id: entryBorg, description: "Movimento B", tenant_id: tenantB, account_id: accountBorg, yard_id: yardBorg, direction: "in", amount: "123.00", currency: "BRL", payment_method: "pix", occurred_at: new Date("2026-12-26T15:00:00Z"), competencia: "2026-12" } });
@@ -123,6 +125,7 @@ if (!url) {
       await admin.financialAccountYard.deleteMany({ where: { tenant_id: tenantB } });
       await admin.financialAccount.deleteMany({ where: { tenant_id: tenantB } });
       await admin.yard.deleteMany({ where: { tenant_id: tenantB } });
+      await admin.branch.deleteMany({ where: { tenant_id: tenantB } });
       await admin.tenant.deleteMany({ where: { id: tenantB } });
     });
     const day = { from: "2026-12-26", to: "2026-12-26", currency: "BRL" };

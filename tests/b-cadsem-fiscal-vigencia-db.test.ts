@@ -6,6 +6,7 @@ import { withTenantRls } from "../src/database/rls.js";
 import { RlsPrismaFiscalRepository } from "../src/modules/fiscal/fiscal-prisma.repository.js";
 import { FiscalService } from "../src/modules/fiscal/fiscal.service.js";
 import { RlsUserAccessScopeRepository } from "../src/modules/core-saas/repositories/user-access-scope.repository.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 // Executar somente no job com banco descartável e migrações aplicadas.
 test("criação fiscal concorrente mantém um código e preserva alcance", async () => {
@@ -36,7 +37,8 @@ test("criação fiscal concorrente mantém um código e preserva alcance", async
     const count = await withTenantRls(db, tenant, (tx) => tx.fiscalServiceClassification.count({ where: { tenant_id: tenant } }));
     assert.equal(count, 1);
     const yard = randomUUID();
-    await db.$executeRaw`INSERT INTO yards (id, tenant_id, name, address) VALUES (${yard}::uuid, ${tenant}::uuid, 'Patio fiscal', 'Endereco de teste')`;
+    const fixtureBranchId = await insertFilialSql(db, tenant);
+    await db.$executeRaw`INSERT INTO yards (id, tenant_id, name, address, branch_id) VALUES (${yard}::uuid, ${tenant}::uuid, 'Patio fiscal', 'Endereco de teste', ${fixtureBranchId}::uuid)`;
     const yardAuthorizer = { async assertAccess() {}, async resolveAccessScope() { return { organizationWide: true, branchIds: new Set<string>(), yardIds: new Set<string>(), teamIds: new Set<string>(), authorityIds: new Set<string>() }; } };
     const yardService = new FiscalService(new RlsPrismaFiscalRepository(db), undefined, yardAuthorizer);
     const rule = { scopeType: "YARD", yardId: yard, taxLevel: "MUNICIPAL", taxCode: "ISS", ratePercent: "5", regime: "1", source: "Lei", effectiveFrom: "2026-01-01" };

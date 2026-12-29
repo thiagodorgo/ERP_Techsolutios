@@ -68,6 +68,7 @@ if (!baseUrl) {
         "impound_outbox_events", "custody_events", "auction_attempts", "auction_edicts", "process_legal_restrictions", "yard_spots", "yard_areas",
         "impound_processes", "user_permission_grants", "user_role_assignments", "user_access_scopes", "yards", "branches", "jurisdiction_profiles", "audit_logs", "users", "impound_process_documents", "service_catalog", "price_tables", "tariffs",
       ]) await tx.$executeRawUnsafe(`DELETE FROM "${table}" WHERE tenant_id = $1::uuid`, tenantId);
+      await tx.$executeRawUnsafe("DELETE FROM branches WHERE tenant_id = $1::uuid", tenantId);
       await tx.$executeRawUnsafe("DELETE FROM tenants WHERE id = $1::uuid", tenantId);
     }, { timeout: 60_000 });
   }

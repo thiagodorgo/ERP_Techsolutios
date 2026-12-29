@@ -26,6 +26,7 @@ import { reconcileWebhookEvent } from "../src/modules/subscription-billing/webho
 import { InMemoryStatementRefRepository } from "../src/modules/subscription-billing/webhooks/statement-refs.repository.js";
 import { PrismaWebhookEventRepository } from "../src/modules/subscription-billing/webhooks/webhook-events.prisma.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 let db = admin;
 let runtime: Awaited<ReturnType<typeof createEphemeralRole>> | undefined;
@@ -65,9 +66,10 @@ async function fixture() {
     const [branch] = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO branches (tenant_id, name, code) VALUES (${tenantId}::uuid, 'Filial', 'F1') RETURNING id
     `;
+    const fixtureBranchId = await insertFilialSql(tx, tenantId);
     const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO yards (tenant_id, name, address, financial_account_id)
-      VALUES (${tenantId}::uuid, 'Pátio', 'Rua', ${account.id}::uuid) RETURNING id
+      INSERT INTO yards (tenant_id, name, address, financial_account_id, branch_id)
+      VALUES (${tenantId}::uuid, 'Pátio', 'Rua', ${account.id}::uuid, ${fixtureBranchId}::uuid) RETURNING id
     `;
     const [profile] = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO jurisdiction_profiles (tenant_id, name, scope, daily_model, daily_cap)

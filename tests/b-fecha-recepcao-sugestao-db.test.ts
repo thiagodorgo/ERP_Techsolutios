@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -24,8 +25,8 @@ test("T-REC-07 sugestão vigente, ausência, recorte e DTO mínimo", async () =>
     const tag = randomUUID().slice(0, 8);
     const org = await admin.tenant.create({ data: { name: `Teste ${tag}`, slug: `teste-${tag}`, modules: ["dashboard", "patios", "impound", "tenant_checklist", "work_orders"] } });
     const other = await admin.tenant.create({ data: { name: `Outra ${tag}`, slug: `outra-${tag}`, modules: ["dashboard", "patios", "impound"] } });
-    const yard = await admin.yard.create({ data: { tenant_id: org.id, name: "Pátio um", address: "Rua um" } });
-    const yard2 = await admin.yard.create({ data: { tenant_id: org.id, name: "Pátio dois", address: "Rua dois" } });
+    const yard = await admin.yard.create({ data: { tenant_id: org.id, branch_id: await insertFilialSql(admin, org.id), name: "Pátio um", address: "Rua um" } });
+    const yard2 = await admin.yard.create({ data: { tenant_id: org.id, branch_id: await insertFilialSql(admin, org.id), name: "Pátio dois", address: "Rua dois" } });
     async function actor(tenantId: string, yardId?: string) {
       const user = await admin.user.create({ data: { tenant_id: tenantId, name: "Responsável", email: `${randomUUID()}@example.test`, status: "active" } });
       const access = await admin.role.create({ data: { tenant_id: tenantId, key: "tenant_admin", name: "Administrador", scope: "tenant" } });

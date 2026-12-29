@@ -124,10 +124,11 @@ async function main(): Promise<void> {
     // Toda OS nasce com um pátio responsável: o primeiro da organização ou um de demonstração.
     let yard = await tx.yard.findFirst({ where: { tenant_id: tenantId, active: true }, orderBy: { created_at: "asc" }, select: { id: true } });
     if (!yard) {
+      if (!branch) throw new Error("Filial MAIN não encontrada para o pátio de demonstração.");
       const group =
         (await tx.yardGroup.findFirst({ where: { tenant_id: tenantId, active: true }, select: { id: true } })) ??
         (await tx.yardGroup.create({ data: { tenant_id: tenantId, name: "Grupo de demonstração", created_by: adminId }, select: { id: true } }));
-      yard = await tx.yard.create({ data: { tenant_id: tenantId, branch_id: branch?.id ?? null, yard_group_id: group.id, name: "Pátio de demonstração", address: "Endereço de demonstração", created_by: adminId }, select: { id: true } });
+      yard = await tx.yard.create({ data: { tenant_id: tenantId, branch_id: branch.id, yard_group_id: group.id, name: "Pátio de demonstração", address: "Endereço de demonstração", created_by: adminId }, select: { id: true } });
     }
 
     // 3 viaturas.

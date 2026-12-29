@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import "dotenv/config";
 import assert from "node:assert/strict";
 import test, { after, before } from "node:test";
@@ -47,7 +48,7 @@ if (!url) {
         daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS", release_requirements: [],
       } });
       for (const suffix of index === 0 ? ["P1", "P2"] : ["P1"]) {
-        const yard = await admin.yard.create({ data: { tenant_id: tenantId, name: `Pátio ${letter}-${suffix}`, address: `Rua ${letter}-${suffix}`, address_city: "Cidade", address_state: "SP" } });
+        const yard = await admin.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(admin, tenantId), name: `Pátio ${letter}-${suffix}`, address: `Rua ${letter}-${suffix}`, address_city: "Cidade", address_state: "SP" } });
         const process = await admin.impoundProcess.create({ data: {
           tenant_id: tenantId, profile_id: profile.id, yard_id: yard.id,
           origin_authority: `Autoridade ${letter}`, vehicle_plate: `${letter.toUpperCase()}-${suffix}`,

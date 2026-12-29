@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -128,7 +129,7 @@ test("N9 parte 3 -db: alcance no app e escrita serializada na nota fiscal", {
         expires_at: new Date(Date.now() + 3_600_000),
       } });
       for (const id of [yard, otherYard]) {
-        await tx.yard.create({ data: { id, tenant_id: tenantId, name: "Pátio de teste", address: "Rua de teste" } });
+        await tx.yard.create({ data: { id, tenant_id: tenantId, branch_id: await insertFilialSql(tx, tenantId), name: "Pátio de teste", address: "Rua de teste" } });
       }
       await tx.$executeRaw`INSERT INTO jurisdiction_profiles (id, tenant_id, name, scope)
         VALUES (${profileId}::uuid, ${tenantId}::uuid, 'Perfil fiscal', 'PUBLIC_AGREEMENT')`;
@@ -320,6 +321,7 @@ test("N9 parte 3 -db: alcance no app e escrita serializada na nota fiscal", {
         await tx.user.deleteMany({ where });
         await tx.$executeRaw`DELETE FROM jurisdiction_profiles WHERE tenant_id = ${tenantId}::uuid AND id = ${profileId}::uuid`;
       });
+      await db.branch.deleteMany({ where: { tenant_id: tenantId } });
       await db.tenant.deleteMany({ where: { id: tenantId } });
     } finally {
       try { await runtime.drop(); } finally { await db.$disconnect(); }

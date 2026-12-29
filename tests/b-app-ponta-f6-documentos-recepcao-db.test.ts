@@ -4,6 +4,7 @@ import type { Server } from "node:http";
 import test, { after, before } from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { closeServer, createEphemeralRole, getBaseUrl, requestJson, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 const databaseUrl = process.env.ADMIN_DATABASE_URL ?? process.env.DATABASE_URL;
 const modules = ["dashboard", "mobile", "tenant_checklist", "field_operations", "impound", "work_orders", "patios"];
@@ -94,8 +95,8 @@ if (!databaseUrl) {
     await admin.$disconnect();
   });
 
-  function createYard(org: string) {
-    return admin.yard.create({ data: { tenant_id: org, name: "Pátio sintético", address: "Endereço de teste" } });
+  async function createYard(org: string) {
+    return admin.yard.create({ data: { tenant_id: org, branch_id: await insertFilialSql(admin, org), name: "Pátio sintético", address: "Endereço de teste" } });
   }
 
   async function processIn(status: "RECEPTION" | "ACTIVE_CUSTODY" = "RECEPTION") {

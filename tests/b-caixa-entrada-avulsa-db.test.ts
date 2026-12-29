@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
@@ -36,7 +37,7 @@ async function fixture(opening = 100) {
   const tenant = org.tenantId;
   await h.admin.tenant.update({ where: { id: tenant }, data: { modules: [...TODOS_OS_MODULOS] } });
   const account = await h.admin.financialAccount.create({ data: { tenant_id: tenant, name: "Caixa" } });
-  const yard = await h.admin.yard.create({ data: { tenant_id: tenant, name: "Pátio", address: "Endereço", financial_account_id: account.id } });
+  const yard = await h.admin.yard.create({ data: { tenant_id: tenant, branch_id: await insertFilialSql(h.admin, tenant), name: "Pátio", address: "Endereço", financial_account_id: account.id } });
   await h.admin.financialAccountYard.create({ data: { tenant_id: tenant, account_id: account.id, yard_id: yard.id } });
   await h.admin.userAccessScope.create({ data: {
     tenant_id: tenant, user_id: org.userId, scope_type: "ORGANIZATION", created_by: org.userId, updated_by: org.userId,
@@ -308,7 +309,7 @@ test("T-09 · estorno de outra pessoa exige a permissão de aprovação", async 
   const foreign = await fixture();
   const foreignSupply = data(await foreign.register(), 201);
   const state = await persisted(f);
-  const otherYard = await h.admin.yard.create({ data: { tenant_id: f.tenant, name: "Outro pátio", address: "Endereço" } });
+  const otherYard = await h.admin.yard.create({ data: { tenant_id: f.tenant, branch_id: await insertFilialSql(h.admin, f.tenant), name: "Outro pátio", address: "Endereço" } });
   const unseen = await f.other([otherYard.id]);
   error(await f.register(supply(), undefined, foreign.session.id), 404, "cash_session_not_found");
   error(await f.reverse(foreignSupply.id), 404, "cash_in_not_found");

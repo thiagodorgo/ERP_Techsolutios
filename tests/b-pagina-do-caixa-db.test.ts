@@ -12,6 +12,7 @@
  * As rotas /api/v1/yard-cash-sessions/movements e /history nascem na F1 com o COUNTER_GATE (charging:settle +
  * screen:impound_settlement), o mesmo portão das quatro rotas do caixa do balcão (B-FECHA-BALCAO-CAIXA C1a).
  */
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -662,7 +663,7 @@ test("C-04: o contado anterior sobrevive ao corte do histórico e à troca de co
   });
   const vizinho = await h.admin.yard.create({
     data: {
-      tenant_id: c.tenantId, name: "Pátio vizinho", address: "Endereço 2",
+      tenant_id: c.tenantId, branch_id: await insertFilialSql(h.admin, c.tenantId), name: "Pátio vizinho", address: "Endereço 2",
       financial_account_id: novaConta.id,
     },
   });
@@ -863,8 +864,8 @@ test("T-F2-GAV-01: totals.drawer soma as gavetas abertas do recorte, na regra de
   const h = await harness();
   const c = await seedCounter(h);
   // Pátio B entra no recorte do ator; pátio C fica FORA (a gaveta dele não pode somar).
-  const yardB = await h.admin.yard.create({ data: { tenant_id: c.tenantId, name: "Pátio B Gaveta", address: "Endereço B", financial_account_id: c.accountId } });
-  const yardC = await h.admin.yard.create({ data: { tenant_id: c.tenantId, name: "Pátio C Fora", address: "Endereço C", financial_account_id: c.accountId } });
+  const yardB = await h.admin.yard.create({ data: { tenant_id: c.tenantId, branch_id: await insertFilialSql(h.admin, c.tenantId), name: "Pátio B Gaveta", address: "Endereço B", financial_account_id: c.accountId } });
+  const yardC = await h.admin.yard.create({ data: { tenant_id: c.tenantId, branch_id: await insertFilialSql(h.admin, c.tenantId), name: "Pátio C Fora", address: "Endereço C", financial_account_id: c.accountId } });
   await h.admin.userAccessScope.create({ data: { tenant_id: c.tenantId, user_id: c.userId, scope_type: "YARD", yard_id: yardB.id, created_by: c.userId, updated_by: c.userId } });
 
   // Pátio A: caixa aberto com 100,00 + entrada em dinheiro 50,00 − saída em dinheiro 20,00 = 130,00.
@@ -916,7 +917,7 @@ test("T-F2-GAV-02: totals.drawer e nulo para quem nao pode ver valores", opcoes(
     await h.admin.rolePermission.create({ data: { role_id: org.roleId, permission_id: (await ensurePermission(h.admin, key)).id } });
   }
   await h.admin.tenant.update({ where: { id: org.tenantId }, data: { modules: ["patios"] } });
-  const yard = await h.admin.yard.create({ data: { tenant_id: org.tenantId, name: "Pátio Sem Valor", address: "Endereço 1" } });
+  const yard = await h.admin.yard.create({ data: { tenant_id: org.tenantId, branch_id: await insertFilialSql(h.admin, org.tenantId), name: "Pátio Sem Valor", address: "Endereço 1" } });
   const account = await h.admin.financialAccount.create({ data: { tenant_id: org.tenantId, name: "Conta Sem Valor", is_active: true } });
   await h.admin.yard.update({ where: { id: yard.id }, data: { financial_account_id: account.id } });
   await h.admin.userAccessScope.create({ data: { tenant_id: org.tenantId, user_id: org.userId, scope_type: "YARD", yard_id: yard.id, created_by: org.userId, updated_by: org.userId } });

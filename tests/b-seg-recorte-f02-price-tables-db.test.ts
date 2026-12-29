@@ -11,6 +11,8 @@ import test, { after } from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 
+import { assertYardFixturePhase, historicalYardFixture, runHistoricalYardFixture } from "./helpers/yard-branch-f10-drill.js";
+
 const connectionString = process.env.DATABASE_URL;
 
 if (!connectionString) {
@@ -41,7 +43,9 @@ if (!connectionString) {
     const yard = (name: string, branchId: string | null) => id("INSERT INTO yards (tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,$3,'Rua F02')", seed.tenant, branchId, name);
     const yardA = await yard("Pátio A", seed.branchX);
     await yard("Pátio B", seed.branchY);
-    const yardNoBranch = await yard("Pátio sem filial", null);
+    const yardNoBranch = historicalYardFixture
+      ? await yard("Pátio sem filial", null)
+      : await yard("Pátio de filial sem tabelas", await branch("SEM-TABELAS"));
 
     const table = (tenantId: string, name: string, branchId: string | null, status: string, active: boolean, description: string | null) =>
       id("INSERT INTO price_tables (tenant_id,name,branch_id,status,is_active,description) VALUES ($1::uuid,$2,$3::uuid,$4,$5,$6)", tenantId, name, branchId, status, active, description);
@@ -125,6 +129,7 @@ if (!connectionString) {
   const VISIBLE_TO_X = ["Diaria X", "Guincho X", "Guincho geral"];
 
   test("T-F02-WIRE-DB setup: app real, fábrica default e papel sem bypass", async () => {
+    await assertYardFixturePhase(admin);
     role = await createEphemeralRole(admin, connectionString, (url) => createPrismaClient(url));
     const [posture] = await role.client.$queryRawUnsafe<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>("SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user");
     assert.deepEqual(posture, { rolsuper: false, rolbypassrls: false });
@@ -321,4 +326,10 @@ if (!connectionString) {
     await role?.drop();
     await admin.$disconnect();
   });
+
+  if (!historicalYardFixture) {
+    test("F3: preserva o cenário de pátio sem filial no prefixo histórico", async (t) => {
+      t.diagnostic(await runHistoricalYardFixture(connectionString, import.meta.url));
+    });
+  }
 }

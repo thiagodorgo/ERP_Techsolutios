@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -24,7 +25,8 @@ if (!url) {
     const seed = async () => {
       const tenantId = randomUUID(), yardId = randomUUID(), ana = { tenantId, userId: randomUUID() }, bia = { tenantId, userId: randomUUID() };
       await admin.$executeRawUnsafe("INSERT INTO tenants (id,name,slug) VALUES ($1::uuid,'Organização sintética',$2)", tenantId, `repasse-${tenantId}`);
-      await admin.$executeRawUnsafe("INSERT INTO yards (id,tenant_id,name,address) VALUES ($1::uuid,$2::uuid,'Pátio sintético','Endereço sintético')", yardId, tenantId);
+      const fixtureBranchId = await insertFilialSql(admin, tenantId);
+      await admin.$executeRawUnsafe("INSERT INTO yards (id,tenant_id,name,address, branch_id) VALUES ($1::uuid,$2::uuid,'Pátio sintético','Endereço sintético', $3::uuid)", yardId, tenantId, fixtureBranchId);
       for (const { userId } of [ana, bia]) {
         await admin.$executeRawUnsafe("INSERT INTO users (id,tenant_id,name,email) VALUES ($1::uuid,$2::uuid,'Pessoa sintética',$3)", userId, tenantId, `${userId}@example.test`);
       }

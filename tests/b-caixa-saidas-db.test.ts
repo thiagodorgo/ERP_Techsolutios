@@ -57,7 +57,7 @@ test("T-CAIXA-FILA-SNAPSHOT: página e total preservam o estado da fila durante 
   const slug = `cashout-snapshot-${randomUUID()}`;
   const org = await createOrgWithUser(admin, { name: "Operador", slug, email: `${slug}@example.test`, password: "SenhaForte#123", roleKey: "legacy_release_operator" });
   tenants.push(org.tenantId);
-  const yard = await admin.yard.create({ data: { tenant_id: org.tenantId, name: "Patio", address: "Endereco" } });
+  const yard = await admin.yard.create({ data: { tenant_id: org.tenantId, branch_id: await insertFilialSql(admin, org.tenantId), name: "Patio", address: "Endereco" } });
   const account = await admin.financialAccount.create({ data: { tenant_id: org.tenantId, name: "Caixa" } });
   await admin.financialAccountYard.create({ data: { tenant_id: org.tenantId, yard_id: yard.id, account_id: account.id } });
   const session = await admin.financialCashSession.create({ data: { tenant_id: org.tenantId, yard_id: yard.id, account_id: account.id, opening_amount: 100, opened_by: org.userId } });
@@ -367,7 +367,7 @@ async function fixtureCorrecao(prefix: string) {
   const slug = `${prefix}-${randomUUID()}`;
   const org = await createOrgWithUser(admin, { name: "Operador", slug, email: `${slug}@example.test`, password: "SenhaForte#123", roleKey: "legacy_release_operator" });
   tenants.push(org.tenantId);
-  const yard = await admin.yard.create({ data: { tenant_id: org.tenantId, name: "Patio", address: "Endereco" } });
+  const yard = await admin.yard.create({ data: { tenant_id: org.tenantId, branch_id: await insertFilialSql(admin, org.tenantId), name: "Patio", address: "Endereco" } });
   await admin.userAccessScope.create({ data: { tenant_id: org.tenantId, user_id: org.userId, scope_type: "YARD", yard_id: yard.id, created_by: org.userId, updated_by: org.userId } });
   const account = await admin.financialAccount.create({ data: { tenant_id: org.tenantId, name: "Caixa" } });
   await admin.financialAccountYard.create({ data: { tenant_id: org.tenantId, yard_id: yard.id, account_id: account.id } });

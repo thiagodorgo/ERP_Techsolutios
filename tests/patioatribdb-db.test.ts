@@ -6,6 +6,7 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { createPrismaProviderAssignmentsRepository } from "../src/modules/provider-connections/provider-assignments-prisma.repository.js";
 import type { ResolveProviderAssignmentScope } from "../src/modules/provider-connections/provider-assignments.repository.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 test("T-F3-04/17: vínculo por ambiente, unicidade da viva e troca com histórico", async () => {
   assert.ok(process.env.DATABASE_URL, "DATABASE_URL é obrigatório");
@@ -155,8 +156,9 @@ test("T-F3-03/06/09/11/15/17: Prisma mantém histórico, trilha e ambientes na u
       await tx.user.create({ data: {
         id: actor.userId, tenant_id: tenantId, name: "Operador F3", email: `${tenantId}@example.invalid`,
       } });
+      const branchId = await insertFilialSql(tx, tenantId);
       await tx.yard.createMany({ data: yardIds.map(id => ({
-        id, tenant_id: tenantId, name: "Pátio F3", address: "Rua de teste",
+        id, tenant_id: tenantId, branch_id: branchId, name: "Pátio F3", address: "Rua de teste",
       })) });
       await tx.userAccessScope.create({ data: {
         tenant_id: tenantId, user_id: actor.userId, scope_type: "YARD", yard_id: yardId,

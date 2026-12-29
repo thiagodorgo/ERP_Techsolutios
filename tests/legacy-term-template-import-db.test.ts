@@ -10,6 +10,7 @@ import { assertLegacyImportBranch } from "../src/modules/legacy-import/legacy-im
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import { LEGACY_IMPORT_SCOPES } from "../src/modules/legacy-import/legacy-import.types.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { assertYardFixturePhase, historicalYardFixture, runHistoricalYardFixture } from "./helpers/yard-branch-f10-drill.js";
 
 const url = process.env.DATABASE_URL;
 const A = "00000613-0004-4000-8000-000000000001";
@@ -57,7 +58,12 @@ if (!url) {
     repository = new PrismaLegacyImportRepository(role.client);
     const batch = await newBatch();
     for (const [key, name, branchId] of [["10", "sem filial, empresa 2", null], ["11", "com filial, empresa 2", branches.f1], ["12", "sem filial, empresa 1", null]] as const) {
-      const yard = await admin.yard.create({ data: { tenant_id: A, branch_id: branchId, name, address: "Rua fictícia" } });
+      const yard = historicalYardFixture && branchId === null
+        ? (await admin.$queryRaw<Array<{ id: string }>>`
+          INSERT INTO yards (tenant_id, name, address)
+          VALUES (${A}::uuid, ${name}, 'Rua fictícia') RETURNING id
+        `)[0]!
+        : await admin.yard.create({ data: { tenant_id: A, branch_id: branchId ?? branches.f2, name, address: "Rua fictícia" } });
       await admin.legacyRecordMap.create({ data: {
         tenant_id: A, source_system: "legado-teste", source_table: "patios", source_key: key, source_key_normalized: key,
         target_model: "Yard", target_id: yard.id, relation_type: "1:1", import_batch_id: batch.id,
@@ -93,7 +99,12 @@ if (!url) {
     assert.match(issues[0]!.reason, /mais de uma empresa/);
   });
 
-  test("T-F2d-db-02: marca a filial da empresa 2 e o pátio sem filial; repetir o lote não muda nada", async () => {
+  test("T-F2d-db-02: marca a filial da empresa 2 e o pátio sem filial; repetir o lote não muda nada", async (t) => {
+    if (!historicalYardFixture) {
+      t.diagnostic(await runHistoricalYardFixture(url, import.meta.url));
+      return;
+    }
+    await assertYardFixturePhase(admin);
     const batch = await newBatch();
     const input = { sourceSystem: "legado-teste", importBatchId: batch.id, sourceOrganizationMap: { "1": branches.f1, "2": branches.f2 }, patioRows };
     await repository.projectTermTemplates(A, input);

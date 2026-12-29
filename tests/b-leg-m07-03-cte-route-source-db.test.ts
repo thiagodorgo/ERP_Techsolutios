@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -26,7 +27,7 @@ test("T-CV-db preserva o retrato anterior, autor e instante e resolve somente a 
         data: { tenant_id: tenantId, name: "Perfil fiscal", scope: "PUBLIC_AGREEMENT" },
       });
       const yard = await tx.yard.create({
-        data: { tenant_id: tenantId, name: "Pátio fiscal", address: "Endereço de teste" },
+        data: { tenant_id: tenantId, branch_id: await insertFilialSql(tx, tenantId), name: "Pátio fiscal", address: "Endereço de teste" },
       });
       const [process] = await tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO impound_processes (tenant_id, profile_id, yard_id, vehicle_plate, status, entered_at, origin_authority,

@@ -5,6 +5,7 @@ import test from "node:test";
 import { requestJson } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
 import { desmontarSessaoReal, entrar, montarSessaoReal, novaOrganizacao, novoUsuario, portador } from "./helpers/users-seg-desativado-sessao.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 const url = process.env.ADMIN_DATABASE_URL ?? process.env.DATABASE_URL;
 assert.ok(url, "DATABASE_URL é obrigatório");
@@ -43,8 +44,9 @@ test("T-2 PostgreSQL: portas autorizadas, recusa atômica, replay v2, recuperaç
     await grant(userId, "fiscal_config:manage", "allow");
     await grant(yardUser.userId, "fiscal_config:manage", "deny");
     const seed = await withTenantRls(h.admin, tenantId, async (tx) => {
+      const fixtureBranchId = await insertFilialSql(tx, tenantId);
       const createYard = (name: string) => tx.yard.create({ data: {
-        tenant_id: tenantId, name, address: "Rua Sintética", city_ibge_code: "3550308",
+        tenant_id: tenantId, branch_id: fixtureBranchId, name, address: "Rua Sintética", city_ibge_code: "3550308",
       } });
       const yard = await createYard("Fiscal A");
       const otherYard = await createYard("Fiscal B");

@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -22,8 +23,8 @@ test("T-07 DB: sessão real respeita negação da tela e exige exportação no r
     const permission = await ensurePermission(db, key);
     await db.rolePermission.create({ data: { role_id: roleId, permission_id: permission.id } });
   }
-  const yardA = await db.yard.create({ data: { tenant_id: tenantId, name: "Pátio A", address: "Rua A" } });
-  const yardB = await db.yard.create({ data: { tenant_id: tenantId, name: "Pátio B", address: "Rua B" } });
+  const yardA = await db.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(db, tenantId), name: "Pátio A", address: "Rua A" } });
+  const yardB = await db.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(db, tenantId), name: "Pátio B", address: "Rua B" } });
   await db.userAccessScope.create({ data: { tenant_id: tenantId, user_id: userId, scope_type: "YARD", yard_id: yardA.id, created_by: userId, updated_by: userId } });
   const screen = await ensurePermission(db, "screen:finance.fiscalDocuments");
   const deniedScreen = await db.userPermissionGrant.create({ data: { tenant_id: tenantId, user_id: userId, permission_id: screen.id, effect: "deny", reason: "teste", created_by: userId, updated_by: userId } });
@@ -40,7 +41,7 @@ test("T-07 DB: sessão real respeita negação da tela e exige exportação no r
   assert.equal(report.status, 200, JSON.stringify(report.body));
   assert.equal((report.body.data as { total_amount_cents: number }).total_amount_cents, 0);
   const foreign = await novaOrganizacao(h, "fiscal-relatorio-outra", { roleKey: "manager" });
-  const foreignYard = await db.yard.create({ data: { tenant_id: foreign.tenantId, name: "Outro pátio", address: "Rua C" } });
+  const foreignYard = await db.yard.create({ data: { tenant_id: foreign.tenantId, branch_id: await insertFilialSql(db, foreign.tenantId), name: "Outro pátio", address: "Rua C" } });
   async function makeDocument(tenant: string, user: string, yard: string) {
     const profile = await db.jurisdictionProfile.create({ data: { tenant_id: tenant, name: "Perfil", scope: "PUBLIC_AGREEMENT" } });
     const process = await db.impoundProcess.create({ data: {

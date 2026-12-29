@@ -10,6 +10,7 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 import { closeServer, getBaseUrl, requestJson } from "./helpers/auth-identity-fixture.js";
 import { grantStatements, provisionMigrationGrants } from "./helpers/migration-grant-statements.js";
 import { PROVISIONED_GLOBAL_ROLE_KEYS } from "./helpers/shared-global-roles.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 const path = "/api/v1/provider-assignments";
 const sandbox = { kind: "payment", environment: "sandbox" } as const;
@@ -98,8 +99,9 @@ test("F3 atribuições HTTP em banco migrado sem seed", { timeout: 600_000 }, as
 
     await withTenantRls(db, tenant_id, async tx => {
       await tx.tenant.create({ data: { id: tenant_id, name: "Organização F3", slug: tenant_id, status: "active" } });
+      const fixtureBranchId = await insertFilialSql(tx, tenant_id);
       await tx.yard.createMany({ data: yardIds.map(id => ({
-        id, tenant_id, name: "Pátio F3", address: "Rua de teste", active: true,
+        id, tenant_id, branch_id: fixtureBranchId, name: "Pátio F3", address: "Rua de teste", active: true,
       })) });
       for (const [id, key] of [[oid, "tenant_admin"], [operator, "operator"], [auditor, "auditor"]]) {
         const role = await tx.role.findFirstOrThrow({ where: { tenant_id: null, key } });

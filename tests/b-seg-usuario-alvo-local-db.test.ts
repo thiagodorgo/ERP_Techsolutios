@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -153,7 +154,7 @@ if (!connectionString) {
   }
 
   const novoPatio = async (h: Harness, tenantId: string, nome: string): Promise<string> =>
-    (await h.admin.yard.create({ data: { tenant_id: tenantId, name: nome, address: "Rua do Teste" } })).id;
+    (await h.admin.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(h.admin, tenantId), name: nome, address: "Rua do Teste" } })).id;
 
   async function gravarEscopo(h: Harness, tenantId: string, userId: string, tipo: "ORGANIZATION" | "YARD", yardId?: string): Promise<void> {
     await h.admin.userAccessScope.create({

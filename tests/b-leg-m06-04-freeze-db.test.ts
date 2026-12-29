@@ -169,6 +169,7 @@ if (!connectionString) {
         await tx.$executeRawUnsafe(`DELETE FROM "${table}" WHERE tenant_id = $1::uuid`, tenantId);
       }
     });
+    await client.branch.deleteMany({ where: { tenant_id: tenantId } });
     await client.tenant.deleteMany({ where: { id: tenantId } });
   }
 

@@ -242,5 +242,6 @@ async function cleanup(db: ReturnType<typeof createPrismaClient>, tenant: string
     await tx.$executeRawUnsafe("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = $1::uuid)", tenant);
     await tx.$executeRawUnsafe("DELETE FROM roles WHERE tenant_id = $1::uuid", tenant);
   });
+  await db.$executeRawUnsafe("DELETE FROM branches WHERE tenant_id = $1::uuid", tenant);
   await db.$executeRawUnsafe("DELETE FROM tenants WHERE id = $1::uuid", tenant);
 }

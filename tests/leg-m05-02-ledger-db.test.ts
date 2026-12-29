@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -62,7 +63,7 @@ async function seedBase(options: SeedOptions = {}) {
     data: { tenant_id: tenantId, name: "Operador", email: `${tenantId}@example.invalid` },
   });
   const { id: yardId } = await admin.yard.create({
-    data: { tenant_id: tenantId, name: "Pátio do teste", address: "Rua 1", active: options.yardActive ?? true },
+    data: { tenant_id: tenantId, branch_id: await insertFilialSql(admin, tenantId), name: "Pátio do teste", address: "Rua 1", active: options.yardActive ?? true },
   });
   const { id: jurisdictionId } = await admin.jurisdictionProfile.create({
     data: { tenant_id: tenantId, name: "Perfil", scope: "PUBLIC_AGREEMENT" },
@@ -695,7 +696,7 @@ type SourceFactCase = {
 const sourceFactCases: SourceFactCase[] = [
   { field: "process_id", prepare: async (base) => ({ process_id: (await base.createProcess("ABC1D24")).id }) },
   { field: "yard_id", prepare: async (base) => ({
-    yard_id: (await admin.yard.create({ data: { tenant_id: base.tenantId, name: "Outro pátio", address: "Rua 2" } })).id,
+    yard_id: (await admin.yard.create({ data: { tenant_id: base.tenantId, branch_id: await insertFilialSql(admin, base.tenantId), name: "Outro pátio", address: "Rua 2" } })).id,
   }) },
   { field: "service_due_amount", prepare: async () => ({ service_due_amount: 101 }) },
   { field: "rule_business_at", prepare: async () => ({ rule_business_at: new Date(ruleBusinessAt.getTime() + 1) }) },
@@ -1047,7 +1048,7 @@ for (const scenario of selectionScenarios) {
     const base = await seedBase();
     const manager = await admin.payoutRecipient.create({ data: recipientData(base, "ORGANIZATION", null) });
     const ruleYard = scenario.otherYard ? (await admin.yard.create({ data: {
-      tenant_id: base.tenantId, name: "Outro pátio", address: "Rua 2",
+      tenant_id: base.tenantId, branch_id: await insertFilialSql(admin, base.tenantId), name: "Outro pátio", address: "Rua 2",
     } })).id : base.yardId;
     const partner = await admin.payoutRecipient.create({ data: {
       ...recipientData(base, "YARD", ruleYard, "Parceiro"), status: "ACTIVE",

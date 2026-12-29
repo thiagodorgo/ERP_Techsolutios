@@ -1,3 +1,4 @@
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -43,6 +44,7 @@ test("regua: sem AR so com aviso registrado", async (t) => {
         await tx.jurisdictionProfile.deleteMany({ where: { tenant_id: tenantId } });
         await tx.userAccessScope.deleteMany({ where: { tenant_id: tenantId } });
         await tx.user.deleteMany({ where: { tenant_id: tenantId } });
+        await tx.branch.deleteMany({ where: { tenant_id: tenantId } });
         await tx.tenant.delete({ where: { id: tenantId } });
       });
     } finally {
@@ -55,7 +57,7 @@ test("regua: sem AR so com aviso registrado", async (t) => {
     data: { tenant_id: tenantId, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id },
   });
   const actor = { tenantId, userId: user.id, roles: [], permissions: [] };
-  const yard = await prisma.yard.create({ data: { tenant_id: tenantId, name: "Pátio", address: "Rua A" } });
+  const yard = await prisma.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(prisma, tenantId), name: "Pátio", address: "Rua A" } });
   const profile = await prisma.jurisdictionProfile.create({
     data: { tenant_id: tenantId, name: "Convênio", scope: "PUBLIC_AGREEMENT", auction_eligible_day: 60, owner_notif_days: 10, notice_edict_day: 30, required_photo_sets: ["FRONT"] },
   });

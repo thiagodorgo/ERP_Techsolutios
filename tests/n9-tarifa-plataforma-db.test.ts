@@ -16,6 +16,7 @@ import type { TrustedImpoundPayment } from "../src/modules/impound-payments/impo
 import type { OnlinePaymentInput } from "../src/modules/impound-payments/impound-payment.online-apply.js";
 import { withRoleCatalogLock } from "./helpers/auth-identity-fixture.js";
 import { composePatioSettlement } from "../src/modules/subscription-billing/outbox/channel.runtime.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 const paidAt = new Date("2027-02-13T15:00:00Z");
 const receivedAt = new Date("2027-03-14T15:00:00Z");
 const registeredAt = new Date("2027-04-15T15:00:00Z");
@@ -35,9 +36,10 @@ async function fixture(captureAt = paidAt) {
     const [branch] = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO branches (tenant_id, name, code) VALUES (${tenantId}::uuid, 'Filial', 'F1') RETURNING id
     `;
+    const fixtureBranchId = await insertFilialSql(tx, tenantId);
     const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO yards (tenant_id, name, address, financial_account_id)
-      VALUES (${tenantId}::uuid, 'Pátio', 'Rua', ${account.id}::uuid) RETURNING id
+      INSERT INTO yards (tenant_id, name, address, financial_account_id, branch_id)
+      VALUES (${tenantId}::uuid, 'Pátio', 'Rua', ${account.id}::uuid, ${fixtureBranchId}::uuid) RETURNING id
     `;
     const [profile] = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO jurisdiction_profiles (tenant_id, name, scope, daily_model, daily_cap)

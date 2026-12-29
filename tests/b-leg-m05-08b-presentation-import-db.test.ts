@@ -3,6 +3,7 @@
 // NOBYPASSRLS (createEphemeralRole); o arquivo M14 (historical_records) é semeado pelo escritor nomeado
 // (commitTable do M14) na forma persistida: mesmo tipo de registro, hash e os 29 campos.
 // NÃO MEDIDO localmente nesta rodada (sem Postgres próprio no braço); medido pelo backend-postgres do CI.
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -71,9 +72,10 @@ if (!connectionString) {
         "INSERT INTO jurisdiction_profiles (id, tenant_id, name, scope) VALUES ($1::uuid, $2::uuid, $3, 'PUBLIC_AGREEMENT')",
         profileId, tenantId, `Perfil ${plate}`,
       );
+      const fixtureBranchId = await insertFilialSql(admin, tenantId);
       await admin.$executeRawUnsafe(
-        "INSERT INTO yards (id, tenant_id, name, address) VALUES ($1::uuid, $2::uuid, $3, $4)",
-        yardId, tenantId, `Pátio ${plate}`, `Endereço ${plate}`,
+        "INSERT INTO yards (id, tenant_id, name, address, branch_id) VALUES ($1::uuid, $2::uuid, $3, $4, $5::uuid)",
+        yardId, tenantId, `Pátio ${plate}`, `Endereço ${plate}`, fixtureBranchId,
       );
     };
 
@@ -374,6 +376,7 @@ if (!connectionString) {
           ]) {
             await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);
           }
+          await tx.$executeRawUnsafe("DELETE FROM branches WHERE tenant_id = $1::uuid", tenantId);
           await tx.$executeRawUnsafe("DELETE FROM tenants WHERE id = $1::uuid", tenantId);
         }
       });

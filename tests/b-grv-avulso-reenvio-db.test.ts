@@ -111,6 +111,7 @@ if (!adminUrl) {
         await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);
       }
     }, { timeout: 30_000 });
+    await admin.$executeRawUnsafe("DELETE FROM branches WHERE tenant_id = $1::uuid", tenantId);
     await admin.$executeRawUnsafe("DELETE FROM tenants WHERE id = $1::uuid", tenantId);
   }
 

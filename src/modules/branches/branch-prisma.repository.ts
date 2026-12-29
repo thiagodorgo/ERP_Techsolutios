@@ -123,7 +123,7 @@ export class PrismaBranchRepository implements BranchRepository {
       where: { tenant_id: tenantId, id: yardId, ...(onlyActive ? { active: true } : {}) },
       select: { branch_id: true },
     });
-    return yard ? yard.branch_id ?? "" : undefined;
+    return yard?.branch_id;
   }
 }
 

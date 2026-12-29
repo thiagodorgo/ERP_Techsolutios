@@ -2178,15 +2178,16 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         },
         select: { target_id: true },
       });
-      await tx.yard.updateMany({
-        where: {
-          tenant_id: tenantId,
-          id: { in: mappings.map((mapping) => mapping.target_id) },
-          branch_id: null, // term-template-yard-only
-          term_template: "DEFAULT",
-        },
-        data: { term_template: LEGACY_PRF_TERM_TEMPLATE },
-      });
+      if (mappings.length === 0) return;
+      // O ensaio do prefixo ainda executa a carga sobre o schema anterior à filial obrigatória.
+      await tx.$executeRaw`
+        UPDATE "yards"
+        SET "term_template" = ${LEGACY_PRF_TERM_TEMPLATE}, "updated_at" = CURRENT_TIMESTAMP
+        WHERE "tenant_id" = ${tenantId}::uuid
+          AND "id" IN (${Prisma.join(mappings.map(({ target_id }) => Prisma.sql`${target_id}::uuid`))})
+          AND "branch_id" IS NULL
+          AND "term_template" = 'DEFAULT'
+      `;
     });
   }
 

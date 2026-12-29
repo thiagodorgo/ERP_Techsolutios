@@ -168,6 +168,7 @@ if (!connectionString) {
           "tenant_fiscal_settings", "yards", "branches", "jurisdiction_profiles", "users"]) {
           await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenant.id);
         }
+        await tx.branch.deleteMany({ where: { tenant_id: tenant.id } });
         await tx.tenant.delete({ where: { id: tenant.id } });
       });
       await admin.$disconnect();

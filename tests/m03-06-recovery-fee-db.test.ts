@@ -15,6 +15,7 @@ import { PATIO_CHARGE_KIND, type PatioChargeOutboxRow } from "../src/modules/imp
 import { composePatioRecovery } from "../src/modules/subscription-billing/outbox/channel.runtime.js";
 import type { PatioProviderEvent } from "../src/modules/subscription-billing/providers/payment/payment-provider.port.js";
 import { projectConfirmedStripe05bFee } from "../src/modules/subscription-billing/providers/provider-reconciliation.service.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 assert.ok(databaseUrl, "DATABASE_URL é obrigatória.");
@@ -48,9 +49,10 @@ async function fixture() {
     const [account] = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO financial_accounts (tenant_id, name) VALUES (${tenantId}::uuid, ${mark}) RETURNING id
     `;
+    const fixtureBranchId = await insertFilialSql(tx, tenantId);
     const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO yards (tenant_id, name, address, financial_account_id)
-      VALUES (${tenantId}::uuid, ${mark}, 'Rua', ${account.id}::uuid) RETURNING id
+      INSERT INTO yards (tenant_id, name, address, financial_account_id, branch_id)
+      VALUES (${tenantId}::uuid, ${mark}, 'Rua', ${account.id}::uuid, ${fixtureBranchId}::uuid) RETURNING id
     `;
     const actor = await seedYardOperator(tx, tenantId, yard.id);
     const [profile] = await tx.$queryRaw<Array<{ id: string }>>`

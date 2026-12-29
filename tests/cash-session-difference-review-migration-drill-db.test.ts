@@ -56,8 +56,12 @@ async function seedClosedCashSession(db: Client) {
     "INSERT INTO financial_accounts (tenant_id, name, kind, currency) VALUES ($1, $2, 'cash', 'BRL') RETURNING id",
     [tenant.id, label],
   );
+  const { rows: [branch] } = await db.query(
+    "INSERT INTO branches (tenant_id, name, code, kind) VALUES ($1, 'Filial de caixa', $2, 'FILIAL') RETURNING id",
+    [tenant.id, label],
+  );
   const { rows: [yard] } = await db.query(
-    "INSERT INTO yards (tenant_id, name, address) VALUES ($1, $2, 'Rua de teste') RETURNING id", [tenant.id, label],
+    "INSERT INTO yards (tenant_id, name, address, branch_id) VALUES ($1, $2, 'Rua de teste', $3) RETURNING id", [tenant.id, label, branch.id],
   );
   const { rows: [session] } = await db.query(`
     INSERT INTO financial_cash_sessions

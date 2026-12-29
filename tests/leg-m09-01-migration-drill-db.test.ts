@@ -241,7 +241,7 @@ if (!connectionString) {
     });
     const branch = await db.branch.create({ data: { tenant_id: t, name: `Filial ${suffix}`, code: `F-${suffix}`, kind: "FILIAL", status: "active" } });
     const supplier = await db.supplier.create({ data: { tenant_id: t, name: `Prestador ${suffix}` } });
-    const yard = await db.yard.create({ data: { tenant_id: t, name: `Patio ${suffix}`, address: "Endereco sintatico" } });
+    const yard = await db.yard.create({ data: { tenant_id: t, branch_id: branch.id, name: `Patio ${suffix}`, address: "Endereco sintatico" } });
     const user = await db.user.create({ data: { tenant_id: t, name: "Motorista Sintetico", email: `motorista-${suffix}@example.invalid`, status: "active" } });
     // B-CADASTROS-COMPLETOS (F7): o guincheiro exige pátio único no alcance do usuário vinculado.
     await db.userAccessScope.create({ data: { tenant_id: t, user_id: user.id, scope_type: "YARD", yard_id: yard.id, created_by: user.id, updated_by: user.id } });
@@ -318,7 +318,7 @@ if (!connectionString) {
     const branchA1 = await db.branch.create({ data: { tenant_id: tenantA.id, name: `Filial A1 ${suffix}`, code: `FA1-${suffix}` } });
     const branchB = await db.branch.create({ data: { tenant_id: tenantB.id, name: `Filial B ${suffix}`, code: `FB-${suffix}` } });
     const supplierA = await db.supplier.create({ data: { tenant_id: tenantA.id, name: `Prestador A ${suffix}` } });
-    const yardA = await db.yard.create({ data: { tenant_id: tenantA.id, name: `Patio A ${suffix}`, address: "Endereco sintatico" } });
+    const yardA = await db.yard.create({ data: { tenant_id: tenantA.id, branch_id: branchA1.id, name: `Patio A ${suffix}`, address: "Endereco sintatico" } });
     const userA1 = await db.user.create({ data: { tenant_id: tenantA.id, name: "Motorista A1 Sintetico", email: `ma1-${suffix}@example.invalid`, status: "active" } });
     const userA2 = await db.user.create({ data: { tenant_id: tenantA.id, name: "Motorista A2 Sintetico", email: `ma2-${suffix}@example.invalid`, status: "active" } });
     // B-CADASTROS-COMPLETOS (F7): cada guincheiro precisa de pátio único no alcance do usuário vinculado.

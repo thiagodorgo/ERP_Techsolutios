@@ -355,6 +355,7 @@ if (!connectionString) {
           for (const table of ["audit_logs", "impound_outbox_events", "custody_events", "impound_presentation_versions", "impound_presentations", "process_notification_dispatches", "process_notifications", "attachments", "user_access_scopes", "impound_releases", "impound_processes", "yards", "branches", "jurisdiction_profiles", "users"]) {
             await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);
           }
+          await tx.$executeRawUnsafe("DELETE FROM branches WHERE tenant_id = $1::uuid", tenantId);
           await tx.$executeRawUnsafe("DELETE FROM tenants WHERE id = $1::uuid", tenantId);
         }
       });

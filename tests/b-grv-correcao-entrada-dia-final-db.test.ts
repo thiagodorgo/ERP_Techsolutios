@@ -101,6 +101,7 @@ if (!connectionString) {
       await admin.$transaction(async (tx: any) => {
         await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
         for (const { table_name } of tables) await tx.$executeRawUnsafe(`DELETE FROM "${table_name}" WHERE tenant_id = $1::uuid`, tenantId);
+        await tx.$executeRawUnsafe("DELETE FROM branches WHERE tenant_id = $1::uuid", tenantId);
         await tx.$executeRawUnsafe("DELETE FROM tenants WHERE id = $1::uuid", tenantId);
       }, { timeout: 60_000 });
     }

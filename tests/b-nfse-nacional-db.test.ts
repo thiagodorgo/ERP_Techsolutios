@@ -28,6 +28,7 @@ import {
 } from "../src/modules/fiscal/nfse-dispatch.jobs.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { sweepTenant } from "./helpers/sweep-tenant.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -43,7 +44,7 @@ async function seed(db: ReturnType<typeof createPrismaClient>, tenants: string[]
       data: { tenant_id: tenantId, name: "Operador sintético", email: randomUUID() + "@example.invalid", status: "active" },
     });
     const { id: yardId } = await tx.yard.create({
-      data: { tenant_id: tenantId, name: "Pátio sintético", address: "Rua Teste 1", city_ibge_code: "3550308" },
+      data: { tenant_id: tenantId, branch_id: await insertFilialSql(tx, tenantId), name: "Pátio sintético", address: "Rua Teste 1", city_ibge_code: "3550308" },
     });
     const profile = await tx.jurisdictionProfile.create({
       data: { tenant_id: tenantId, name: "Perfil DPS", scope: "PUBLIC_AGREEMENT" },
@@ -713,8 +714,8 @@ test("[CA-02/CA-03] PostgreSQL recupera DPS e cancelamento pelo adaptador e grav
         const sent = gunzipSync(Buffer.from(dpsXmlGZipB64, "base64")).toString("utf8");
         assert.ok(sent.includes(signature));
         assert.ok(sent.includes('<infDPS Id="' + document.dpsId + '">'));
-        assert.match(sent, /<vServ>10.01</vServ>/);
-        assert.match(sent, /<CPF>39053344705</CPF>/);
+        assert.ok(sent.includes("<vServ>10.01</vServ>"));
+        assert.ok(sent.includes(`<CPF>${input.recipient.documentKey}</CPF>`));
         noteXml = '<NFSe xmlns="' + namespace + '" versao="1.02"><infNFSe Id="NFS' + accessKey + '">' +
           '<xLocEmi>São Paulo</xLocEmi><xLocPrestacao>São Paulo</xLocPrestacao><nNFSe>42</nNFSe>' +
           '<xTribNac>Serviço fiscal</xTribNac><verAplic>fiscal-fixture</verAplic><ambGer>2</ambGer>' +
