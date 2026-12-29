@@ -1571,7 +1571,10 @@ function adaptVehicleLookupItem(input: unknown): VehicleLookupItem | null {
   const application = readString(record, ["vehicleApplication"]) as VehicleLookupApplication | undefined;
   const fields = (readArray(record.filledFields) ?? []).filter((field): field is VehicleLookupField => typeof field === "string" && VEHICLE_LOOKUP_FIELDS.includes(field as VehicleLookupField));
   const found = status === "FOUND";
+  const unitCost = readString(record, ["unitCost"]);
+  const currency = readString(record, ["currency"]);
   return {
+    ...(unitCost !== undefined && currency !== undefined ? { unitCost, currency } : {}),
     id,
     occurredAt,
     status,

@@ -903,6 +903,8 @@ export type VehicleLookupItem = {
   readonly restrictions: readonly VehicleLookupRestriction[] | null;
   readonly observedAt: string | null;
   readonly performedByName: string | null;
+  readonly unitCost?: string;
+  readonly currency?: string;
 };
 
 export type VehicleLookupAvailability = "AVAILABLE" | "PROVIDER_UNAVAILABLE" | "NO_DAILY_LIMIT" | "LIMIT_REACHED";
