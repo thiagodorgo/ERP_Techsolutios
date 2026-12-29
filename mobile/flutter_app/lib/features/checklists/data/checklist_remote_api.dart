@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import '../../../core/network/api_contracts.dart';
 import '../../../core/network/api_error.dart';
 import '../../../core/network/http_client.dart';
+import '../domain/checklist_comparison.dart';
 import '../domain/checklist_models.dart';
 import '../domain/yard_entry_photo.dart';
 import '../domain/yard_process_models.dart';
@@ -90,6 +91,12 @@ abstract class YardCorrectionRemoteApi {
     required String processId,
     required String clientActionId,
   }) => Future.error(const ApiNetworkError());
+
+  /// B-LEG-M02-04b — mesmo recibo de criar/ADOTAR, para a run de SAÍDA.
+  Future<YardRunCreateOutcome> createOrAdoptYardExitRun({
+    required String processId,
+    required String clientActionId,
+  }) => Future.error(const ApiNetworkError());
 }
 
 /// Run pré-criada pelo despacho (D-CHK-DISPATCH-CREATE) baixada pelo guincheiro.
@@ -125,6 +132,22 @@ abstract class YardChecklistRemoteApi {
       Future.error(const ApiNetworkError());
 
   Future<String> createYardRun({
+    required String processId,
+    required String clientActionId,
+  }) => Future.error(const ApiNetworkError());
+
+  /// B-LEG-M02-04b — a disponibilidade da vistoria de SAÍDA
+  /// (`?phase=exit`), mesmo contrato da entrada.
+  Future<YardChecklistAvailability> fetchYardExitAvailability(
+    String processId,
+  ) => Future.error(const ApiNetworkError());
+
+  /// B-LEG-M02-04b — comparação entrada × saída lida do servidor.
+  Future<YardExitComparison> fetchYardExitComparison(String processId) =>
+      Future.error(const ApiNetworkError());
+
+  /// B-LEG-M02-04b — criação da run de SAÍDA (`phase=exit`).
+  Future<String> createYardExitRun({
     required String processId,
     required String clientActionId,
   }) => Future.error(const ApiNetworkError());
@@ -281,13 +304,22 @@ class DioChecklistRemoteApi
   final Dio _client;
 
   @override
-  Future<YardChecklistAvailability> fetchYardAvailability(
+  Future<YardChecklistAvailability> fetchYardAvailability(String processId) =>
+      _fetchYardAvailabilityForPhase(processId, 'entry');
+
+  @override
+  Future<YardChecklistAvailability> fetchYardExitAvailability(
     String processId,
+  ) => _fetchYardAvailabilityForPhase(processId, 'exit');
+
+  Future<YardChecklistAvailability> _fetchYardAvailabilityForPhase(
+    String processId,
+    String phase,
   ) async {
     try {
       final response = await _client.get(
         '/api/v1/mobile/yard-checklists/${Uri.encodeComponent(processId)}/available',
-        queryParameters: const {'phase': 'entry'},
+        queryParameters: {'phase': phase},
       );
       final body = response.data as Map<String, dynamic>;
       final data = (body['data'] as Map<String, dynamic>?) ?? body;
@@ -330,6 +362,20 @@ class DioChecklistRemoteApi
     }
   }
 
+  @override
+  Future<YardExitComparison> fetchYardExitComparison(String processId) async {
+    try {
+      final response = await _client.get(
+        '/api/v1/impound-processes/${Uri.encodeComponent(processId)}/yard-checklist-comparison',
+      );
+      final body = response.data as Map<String, dynamic>;
+      final data = (body['data'] as Map<String, dynamic>?) ?? body;
+      return YardExitComparison.fromJson(data, processId: processId);
+    } on DioException catch (e) {
+      throw mapDioError(e);
+    }
+  }
+
   Map<String, dynamic> _asSafeMap(Object? value) {
     if (value is Map<String, dynamic>) return value;
     if (value is Map) return Map<String, dynamic>.from(value);
@@ -355,10 +401,38 @@ class DioChecklistRemoteApi
   }
 
   @override
-  Future<YardRunCreateOutcome> createOrAdoptYardRun({
+  Future<String> createYardExitRun({
     required String processId,
     required String clientActionId,
   }) async {
+    try {
+      final outcome = await createOrAdoptYardExitRun(
+        processId: processId,
+        clientActionId: clientActionId,
+      );
+      return outcome.serverRunId;
+    } on YardRunConflict {
+      throw const ApiConflictError();
+    }
+  }
+
+  @override
+  Future<YardRunCreateOutcome> createOrAdoptYardRun({
+    required String processId,
+    required String clientActionId,
+  }) => _createOrAdoptYardRunForPhase(processId, clientActionId, 'entry');
+
+  @override
+  Future<YardRunCreateOutcome> createOrAdoptYardExitRun({
+    required String processId,
+    required String clientActionId,
+  }) => _createOrAdoptYardRunForPhase(processId, clientActionId, 'exit');
+
+  Future<YardRunCreateOutcome> _createOrAdoptYardRunForPhase(
+    String processId,
+    String clientActionId,
+    String phase,
+  ) async {
     try {
       final response = await _client.post(
         '/api/v1/mobile/sync/checklist-actions',
@@ -369,7 +443,7 @@ class DioChecklistRemoteApi
               'client_action_id': clientActionId,
               'type': 'checklist.yard_run_create',
               'local_created_at': DateTime.now().toUtc().toIso8601String(),
-              'payload': {'process_id': processId, 'phase': 'entry'},
+              'payload': {'process_id': processId, 'phase': phase},
             },
           ],
         },
