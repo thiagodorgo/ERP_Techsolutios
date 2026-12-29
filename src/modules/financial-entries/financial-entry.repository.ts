@@ -16,7 +16,7 @@ import type {
   ReconcileFinancialEntryInput,
   UpdateFinancialEntryInput,
 } from "./financial-entry.types.js";
-import { FinancialEntryError } from "./financial-entry.types.js";
+import { FINANCIAL_ENTRY_PAYMENT_METHODS, FinancialEntryError } from "./financial-entry.types.js";
 
 export interface FinancialEntryRepository {
   create(input: CreateFinancialEntryInput): Promise<FinancialEntry>;
@@ -338,6 +338,8 @@ export function reconciliationStaleError(): FinancialEntryError {
   );
 }
 
+const STANDARD_PAYMENT_METHODS = new Set<string>(FINANCIAL_ENTRY_PAYMENT_METHODS);
+
 export class InMemoryFinancialEntryRepository implements FinancialEntryRepository, FinancialEntryAggregateReader, FinancialEntryReplayReader, FinancialStatementReader {
   private readonly entries = new Map<string, FinancialEntry>();
 
@@ -388,6 +390,7 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
   }
 
   async list(input: ListFinancialEntryInput): Promise<ListFinancialEntryResult> {
+    const { paymentMethod } = input;
     const filtered = this.sorted()
       .filter((entry) => entry.tenantId === input.tenantId)
       .filter((entry) => (input.includeDeleted ? true : entry.deletedAt == null))
@@ -395,6 +398,12 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
       .filter((entry) => isInYards(entry, input.yardIds))
       .filter((entry) => input.direction === undefined || entry.direction === input.direction)
       .filter((entry) => input.category === undefined || entry.category === input.category)
+      .filter((entry) => {
+        if (paymentMethod === undefined) return true;
+        return paymentMethod === "other"
+          ? !STANDARD_PAYMENT_METHODS.has(entry.paymentMethod)
+          : entry.paymentMethod === paymentMethod;
+      })
       .filter((entry) => input.reconciled === undefined || entry.reconciled === input.reconciled)
       .filter((entry) => input.divergenceType === undefined || entry.divergenceType === input.divergenceType)
       .filter((entry) => input.occurredFrom === undefined || entry.occurredAt.getTime() >= input.occurredFrom.getTime())
