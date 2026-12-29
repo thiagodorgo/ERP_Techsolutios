@@ -201,7 +201,7 @@ const INVOICE_SITIOS_NAO_LITERAIS: ReadonlyArray<{ readonly sitio: string; reado
     produz: "fábrica 422 de parcelas: amount_overflow, installment_amount_too_small, installment_sum_mismatch; nasce nas rotas de parcelas e na prévia.",
   },
   {
-    sitio: "P1 src/modules/financial-titles/financial-title.service.ts | throw new FinancialTitleError(409, \"FINANCIAL_TITLE_CONFLICT\", sourceRemoval ? \"fleet_cost_linked\" : \"title_owned_by_fleet\", \"Desative ou corrija o abastecimento na Frota.\");",
+    sitio: "P1 src/modules/financial-titles/title-edit-in-unit.ts | throw new FinancialTitleError(409, \"FINANCIAL_TITLE_CONFLICT\", sourceRemoval ? \"fleet_cost_linked\" : \"title_owned_by_fleet\", \"Desative ou corrija o abastecimento na Frota.\");",
     produz: "título de abastecimento da Frota: fleet_cost_linked na retirada pela origem, title_owned_by_fleet ao alterar, cancelar ou excluir o título; nasce nas rotas do título, nunca no faturamento da OS, que só cria título de OS.",
   }
 ];
