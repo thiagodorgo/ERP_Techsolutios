@@ -85,13 +85,18 @@ test("[R6] derivação de tela nunca entrega chave de FLEET_SCREEN_PERMISSION_KE
   const derived = deriveScreenPermissions(PERMISSION_CATALOG, ALL_MODULES);
   assert.deepEqual(fleetOf(derived), []);
 
-  // Contra conserto exagerado: toda outra tela de organização com módulo continua derivada.
+  // M04-07a também exige concessão explícita, mesmo com o catálogo completo.
   const others = SCREEN_ACCESS_CATALOG
     .filter((entry) => !entry.id.startsWith("platform.") && entry.modules.length > 0)
     .flatMap((entry) => entry.gatePermissions)
     .filter((key) => !FLEET.has(key));
   assert.ok(others.length > 0);
-  assert.deepEqual(others.filter((key) => !derived.includes(key)), [], "tela fora de Frota deixou de derivar");
+  assert.deepEqual(others.filter((key) => !derived.includes(key)).sort(), [
+    "screen:finance.accounts",
+    "screen:finance.archive",
+    "screen:finance.reconciliation",
+    "screen:finance.statement",
+  ], "somente as quatro telas financeiras ficam fora da derivação além da Frota");
 });
 
 test("[R6] resolvedor persistente: nenhum papel recebe tela de Frota sem concessão nominal", async () => {
