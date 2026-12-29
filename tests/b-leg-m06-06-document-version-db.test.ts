@@ -309,7 +309,8 @@ if (!connectionString) {
 
     const versions = await call(chefe, "GET", `${doc(procA, documentId)}/versions`);
     assert.equal(versions.status, 200, JSON.stringify(versions.body));
-    assert.equal(versions.body.versions[0].payload.winnerRef, "Arrematante 01");
+    assert.equal(versions.body.versions[0].payload.soldAmount, "9500.00");
+    assert.equal(versions.body.versions[0].payload.winnerRef, undefined);
     assert.equal(await partyLogs(chefe.userId), baseParty + 3, "histórico positivo trilha cada versão");
 
     for (const negado of [semPessoal, semDinheiro]) {
@@ -327,7 +328,8 @@ if (!connectionString) {
     const colecaoChefe = await call(chefe, "GET", docs(procA));
     assert.equal(colecaoChefe.status, 200, JSON.stringify(colecaoChefe.body));
     const itemChefe = colecaoChefe.body.items.find((item: any) => item.documentType === "AUCTION_COMMITMENT_TERM");
-    assert.equal(itemChefe.payload.winnerRef, "Arrematante 01", "com as duas chaves a coleção entrega o conteúdo");
+    assert.equal(itemChefe.payload.soldAmount, "9500.00");
+    assert.equal(itemChefe.payload.winnerRef, undefined, "a coleção não entrega o nome");
 
     for (const negado of [semPessoal, semDinheiro]) {
       const antesTrilha = await partyLogs(negado.userId);

@@ -172,11 +172,17 @@ export type CreateImpoundDocumentVersionInput = {
   readonly issuedBy?: string;
 };
 
+export type DocumentVersionsPage = {
+  readonly limit: number;
+  readonly beforeVersion?: number;
+};
+
 // B-LEG-M02-12 (12a) — seleção de fonte da emissão. `documentId` ausente = emissão NOVA (nova versão v1 com
 // payload derivado); presente = reimpressão da versão congelada daquele documento (nenhum recálculo). A allowlist
 // é exata: qualquer outra chave do corpo é ignorada.
 export type DocumentSourceSelectors = {
   readonly documentId?: string;
+  readonly version?: unknown;
   // Só para o termo de reapresentação: identifica a obrigação da tela na emissão e no retrato congelado.
   readonly presentationId?: string;
   readonly partyId?: unknown;
@@ -247,6 +253,7 @@ export type ExitInspectionSnapshot = {
 
 export interface ImpoundDocumentTransaction {
   findLatestByDocumentId(tenantId: string, processId: string, documentId: string): Promise<ImpoundProcessDocument | undefined>;
+  findByDocumentIdAndVersion(tenantId: string, processId: string, documentId: string, version: number): Promise<ImpoundProcessDocument | undefined>;
   resolveExitInspection(actor: import("./impound.types.js").ImpoundActorContext, processId: string): Promise<ExitInspectionSnapshot & { issuerDisplayLabel: string }>;
   assertEntryScope(actor: import("./impound.types.js").ImpoundActorContext, processId: string): Promise<void>;
   findRepairPresentationSubject(tenantId: string, processId: string, presentationId?: string): Promise<RepairPresentationDocumentSubject | undefined>;

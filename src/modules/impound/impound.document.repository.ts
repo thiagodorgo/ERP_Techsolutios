@@ -22,6 +22,7 @@ import type {
   CreateImpoundDocumentVersionInput,
   CreatePersonalDataAccessLogInput,
   DocumentPayload,
+  DocumentVersionsPage,
   ImpoundProcessDocument,
   ImpoundDocumentProcessScope,
   ImpoundDocumentTransaction,
@@ -44,10 +45,10 @@ export interface ImpoundDocumentRepository {
   findLatestByDocumentId(tenantId: string, processId: string, documentId: string): Promise<ImpoundProcessDocument | undefined>;
   // B-LEG-M06-06 (06b) — a versão EXATA presa a um ato; nunca a última.
   findByDocumentIdAndVersion(tenantId: string, processId: string, documentId: string, version: number): Promise<ImpoundProcessDocument | undefined>;
-  listVersionsByDocumentId(tenantId: string, processId: string, documentId: string): Promise<readonly ImpoundProcessDocument[]>;
+  listVersionsByDocumentId(tenantId: string, processId: string, documentId: string, page?: DocumentVersionsPage): Promise<readonly ImpoundProcessDocument[]>;
   createDocument(input: CreateImpoundDocumentInput): Promise<ImpoundProcessDocument>;
   createDocumentVersion(input: CreateImpoundDocumentVersionInput, nextVersion: number): Promise<ImpoundProcessDocument>;
-  findCompletedReleaseSubject(tenantId: string, processId: string): Promise<ReleaseDocumentSubject | undefined>;
+  findCompletedReleaseSubject(tenantId: string, processId: string, releasedAt?: Date): Promise<ReleaseDocumentSubject | undefined>;
   findEffectiveSaleSubject(tenantId: string, processId: string): Promise<AuctionDocumentSubject | undefined>;
   findRepairPresentationSubject(tenantId: string, processId: string, presentationId?: string): Promise<RepairPresentationDocumentSubject | undefined>;
   findJudicialReleaseSubject(tenantId: string, processId: string): Promise<JudicialReleaseDocumentSubject | undefined>;
@@ -140,7 +141,7 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
   private readonly processes = new Set<string>(); // `${tenantId}:${processId}`
   private readonly processScopes = new Map<string, ImpoundDocumentProcessScope>();
   private readonly rows: ImpoundProcessDocument[] = [];
-  private readonly releaseSubjects = new Map<string, ReleaseDocumentSubject>();
+  private readonly releaseSubjects = new Map<string, ReleaseDocumentSubject[]>();
   private readonly saleSubjects = new Map<string, AuctionDocumentSubject>();
   private readonly presentationSubjects = new Map<string, RepairPresentationDocumentSubject>();
   private readonly presentationSubjectsById = new Map<string, RepairPresentationDocumentSubject>();
@@ -181,10 +182,13 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     return versions.find((row) => row.version === version);
   }
 
-  async listVersionsByDocumentId(tenantId: string, processId: string, documentId: string): Promise<readonly ImpoundProcessDocument[]> {
+  async listVersionsByDocumentId(tenantId: string, processId: string, documentId: string, page?: DocumentVersionsPage): Promise<readonly ImpoundProcessDocument[]> {
+    const beforeVersion = page?.beforeVersion;
     return this.rows
-      .filter((row) => row.tenantId === tenantId && row.processId === processId && row.documentId === documentId)
-      .sort((left, right) => right.version - left.version);
+      .filter((row) => row.tenantId === tenantId && row.processId === processId && row.documentId === documentId &&
+        (beforeVersion === undefined || row.version < beforeVersion))
+      .sort((left, right) => right.version - left.version)
+      .slice(0, page?.limit);
   }
 
   async createDocument(input: CreateImpoundDocumentInput): Promise<ImpoundProcessDocument> {
@@ -193,8 +197,11 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     return row;
   }
 
-  async findCompletedReleaseSubject(tenantId: string, processId: string): Promise<ReleaseDocumentSubject | undefined> {
-    return this.releaseSubjects.get(`${tenantId}:${processId}`);
+  async findCompletedReleaseSubject(tenantId: string, processId: string, releasedAt?: Date): Promise<ReleaseDocumentSubject | undefined> {
+    const releases = this.releaseSubjects.get(`${tenantId}:${processId}`) ?? [];
+    if (releasedAt === undefined) return releases.at(-1);
+    const candidates = releases.filter((release) => release.releasedAt.getTime() === releasedAt.getTime());
+    return candidates.length === 1 ? candidates[0] : undefined;
   }
 
   async findEffectiveSaleSubject(tenantId: string, processId: string): Promise<AuctionDocumentSubject | undefined> {
@@ -326,6 +333,7 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     const result = await work({
       assertEntryScope,
       findLatestByDocumentId: (tenantId, processId, documentId) => this.findLatestByDocumentId(tenantId, processId, documentId),
+      findByDocumentIdAndVersion: (tenantId, processId, documentId, version) => this.findByDocumentIdAndVersion(tenantId, processId, documentId, version),
       findRepairPresentationSubject: (tenantId, processId, presentationId) => this.findRepairPresentationSubject(tenantId, processId, presentationId),
       resolveExitInspection: async (actor, processId) => {
         await assertEntryScope(actor, processId);
@@ -523,7 +531,10 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
   }
 
   registerCompletedReleaseForTests(tenantId: string, processId: string, subject: ReleaseDocumentSubject): void {
-    this.releaseSubjects.set(`${tenantId}:${processId}`, subject);
+    const key = `${tenantId}:${processId}`;
+    const releases = this.releaseSubjects.get(key) ?? [];
+    releases.push(subject);
+    this.releaseSubjects.set(key, releases);
   }
 
   registerEffectiveSaleForTests(tenantId: string, processId: string, subject: AuctionDocumentSubject): void {

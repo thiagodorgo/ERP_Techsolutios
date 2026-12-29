@@ -167,6 +167,30 @@ export class ImpoundDocumentService {
     return document;
   }
 
+  async listDocumentVersionHistory(actor: ImpoundActorContext, processId: string, documentId: string, query: {
+    readonly limit: unknown;
+    readonly beforeVersion: unknown;
+  }) {
+    const { processId: validProcessId, inYard } = await this.requireScopedProcess(actor, processId, "process");
+    const validDocumentId = parseRequiredUuid(documentId, "documentId");
+    const limit = query.limit === undefined ? 20 : parseDocumentVersion(query.limit);
+    if (limit > 100) {
+      throw new ImpoundDocumentError(400, "IMPOUND_DOCUMENT_INVALID", "invalid_limit", "Informe um limite entre 1 e 100.");
+    }
+    const beforeVersion = query.beforeVersion === undefined ? undefined : parseDocumentVersion(query.beforeVersion);
+
+    const latest = await this.repository.findLatestByDocumentId(actor.tenantId, validProcessId, validDocumentId);
+    if (!latest) return { latest: null, versions: [], nextBeforeVersion: null };
+    if (isAuctionTermType(latest.documentType)) this.assertAuctionTermAccess(actor, inYard);
+    const rows = await this.repository.listVersionsByDocumentId(actor.tenantId, validProcessId, validDocumentId, {
+      limit: limit + 1,
+      beforeVersion,
+    });
+    const versions = rows.slice(0, limit);
+    const nextBeforeVersion = rows.length > limit ? versions[limit - 1]!.version : null;
+    return { latest, versions, nextBeforeVersion };
+  }
+
   async listDocumentVersions(actor: ImpoundActorContext, processId: string, documentId: string): Promise<readonly ImpoundProcessDocument[]> {
     const { processId: validProcessId, inYard } = await this.requireScopedProcess(actor, processId, "process");
     const validDocumentId = parseRequiredUuid(documentId, "documentId");
@@ -264,8 +288,7 @@ export class ImpoundDocumentService {
 
   // ── B-LEG-M02-12 (12a): emissão + impressão do termo ────────────────────────────────────────────────────
   // FRESH (sem documentId): snapshot v1 derivado do ato no servidor + impressão + log de PII, tudo numa transação.
-  // REPRINT (com documentId): a fonte é a VERSÃO CONGELADA (payload nunca recomputado do estado vivo); a
-  // classificação de PII continua derivada do destinatário atual do ato (único lugar onde vive o vínculo de pessoa).
+  // REPRINT: o conteúdo e o vínculo de pessoa vêm da mesma versão congelada.
   async issueAndRegisterDocumentPrint(
     actor: ImpoundActorContext,
     processId: string,
@@ -282,6 +305,22 @@ export class ImpoundDocumentService {
     const commitment = documentType === "AUCTION_COMMITMENT_TERM";
     const release = documentType === "AUCTION_RELEASE_TERM";
     if (isAuctionTermType(documentType)) this.assertAuctionTermAccess(actor, inYard);
+
+    let requestedVersion: number | undefined;
+    if (selectors.version !== undefined) {
+      if (selectors.documentId === undefined || typeof selectors.version !== "number") {
+        throw new ImpoundDocumentError(400, "IMPOUND_DOCUMENT_VERSION_INVALID", "invalid_document_version",
+          "Informe o documento e o número inteiro positivo da versão para reimprimir.");
+      }
+      requestedVersion = parseDocumentVersion(String(selectors.version));
+    }
+    const findReprintVersion = (
+      reader: Pick<ImpoundDocumentRepository, "findLatestByDocumentId" | "findByDocumentIdAndVersion">,
+      documentId: string,
+    ) => requestedVersion === undefined
+      ? reader.findLatestByDocumentId(actor.tenantId, validProcessId, documentId)
+      : reader.findByDocumentIdAndVersion(actor.tenantId, validProcessId, documentId, requestedVersion);
+
     if (release) {
       const act = await this.repository.findAuctionReleaseAct(actor.tenantId, validProcessId);
       if (!act) {
@@ -291,7 +330,7 @@ export class ImpoundDocumentService {
       const frozen = selectors.documentId === undefined
         ? (await this.repository.listDocumentsForProcess(actor.tenantId, validProcessId))
             .find((document) => document.documentType === "AUCTION_RELEASE_TERM")
-        : await this.repository.findLatestByDocumentId(actor.tenantId, validProcessId, parseRequiredUuid(selectors.documentId, "documentId"));
+        : await findReprintVersion(this.repository, parseRequiredUuid(selectors.documentId, "documentId"));
       if (selectors.documentId !== undefined && frozen?.documentType !== documentType) {
         throw new ImpoundDocumentError(404, "IMPOUND_DOCUMENT_NOT_FOUND", "document_not_found", "Document was not found for this process.");
       }
@@ -307,7 +346,7 @@ export class ImpoundDocumentService {
       if (documentType === "EXIT_INSPECTION_TERM" || documentType === "TRANSPORT_AUTHORIZATION") {
         return this.repository.runInTransaction(actor.tenantId, async (tx) => {
           await tx.assertEntryScope(actor, validProcessId);
-          const frozen = await tx.findLatestByDocumentId(actor.tenantId, validProcessId, validDocumentId);
+          const frozen = await findReprintVersion(tx, validDocumentId);
           if (!frozen || frozen.documentType !== documentType) {
             throw new ImpoundDocumentError(404, "IMPOUND_DOCUMENT_NOT_FOUND", "document_not_found", "Document was not found for this process.");
           }
@@ -317,11 +356,11 @@ export class ImpoundDocumentService {
           return this.registerPrint(tx, actor, validProcessId, documentType, frozen, person.partyId, person.withPersonalData);
         });
       }
-      const frozen = await this.repository.findLatestByDocumentId(actor.tenantId, validProcessId, validDocumentId);
+      const frozen = await findReprintVersion(this.repository, validDocumentId);
       if (!frozen || frozen.documentType !== documentType) {
         throw new ImpoundDocumentError(404, "IMPOUND_DOCUMENT_NOT_FOUND", "document_not_found", "Document was not found for this process.");
       }
-      const people = await this.resolvePrintPersonalData(actor, validProcessId, documentType);
+      const people = await this.resolveReprintPerson(actor, validProcessId, frozen);
       return this.repository.runInTransaction(actor.tenantId, async (tx) => {
         if (documentType === "ENTRY_INSPECTION_TERM") await tx.assertEntryScope(actor, validProcessId);
         if (expectedPresentationId !== undefined) {
@@ -346,11 +385,10 @@ export class ImpoundDocumentService {
       ? parseRequiredUuid(selectors.partyId, "partyId").toLowerCase()
       : undefined;
     const legacyPayload = resolvesInTransaction ? undefined : await this.resolveDocumentPayload(actor, validProcessId, documentType);
-    const people = await this.resolvePrintPersonalData(actor, validProcessId, documentType);
     const title = DOCUMENT_TYPE_LABELS[documentType];
     return this.repository.runInTransaction(actor.tenantId, async (tx) => {
       let payload: DocumentPayload;
-      let printPerson = people;
+      let printPerson: { partyId: string | null; withPersonalData: boolean } = { partyId: null, withPersonalData: false };
       if (documentType === "ENTRY_INSPECTION_TERM") {
         const source = await tx.resolveEntryInspection(actor, validProcessId);
         payload = assertSafeDocumentPayload({
@@ -386,6 +424,7 @@ export class ImpoundDocumentService {
       } else {
         if (!legacyPayload) throw new Error("missing document payload");
         payload = legacyPayload;
+        printPerson = this.readFrozenPrintPerson(documentType, payload);
       }
       if (commitment) {
         // G4 (dinheiro) — leitura ÚNICA na transação; venda mudou desde a prévia → 409, zero documento/impressão.
@@ -448,6 +487,7 @@ export class ImpoundDocumentService {
         }
         return assertSafeDocumentPayload({
           recipientName: release.recipientName,
+          recipientPartyId: release.recipientPartyId ?? null,
           releasedAt: release.releasedAt.toISOString(),
           settledTotal: release.settledTotal,
           ...(responsibleAgent ? { responsibleAgent } : {}),
@@ -512,23 +552,38 @@ export class ImpoundDocumentService {
     });
   }
 
-  // Fonte da pessoa no recibo legado; o transportador é resolvido na transação, junto com seu retrato.
-  private async resolvePrintPersonalData(
-    actor: ImpoundActorContext,
-    processId: string,
+  private async resolveReprintPerson(actor: ImpoundActorContext, processId: string, document: ImpoundProcessDocument) {
+    const { documentType, payload } = document;
+    if (documentType !== "RELEASE_RECEIPT" || payload.recipientPartyId !== undefined) {
+      return this.readFrozenPrintPerson(documentType, payload);
+    }
+
+    // Recibos anteriores ao vínculo no retrato só usam o ato concluído que corresponde à versão.
+    const { releasedAt, recipientName, settledTotal } = payload;
+    if (typeof releasedAt === "string") {
+      const instant = new Date(releasedAt);
+      if (Number.isFinite(instant.getTime()) && instant.toISOString() === releasedAt) {
+        const release = await this.repository.findCompletedReleaseSubject(actor.tenantId, processId, instant);
+        if (release?.releasedAt.toISOString() === releasedAt &&
+            release.recipientName === recipientName && release.settledTotal === settledTotal) {
+          return this.readFrozenPrintPerson(documentType, { recipientPartyId: release.recipientPartyId ?? null });
+        }
+      }
+    }
+    return this.readFrozenPrintPerson(documentType, payload);
+  }
+
+  private readFrozenPrintPerson(
     documentType: ImpoundDocumentType,
-  ): Promise<{ readonly partyId: string | null; readonly withPersonalData: boolean }> {
-    if (documentType !== "RELEASE_RECEIPT") {
-      return { partyId: null, withPersonalData: false };
+    payload: DocumentPayload,
+  ): { partyId: string | null; withPersonalData: boolean } {
+    if (documentType !== "RELEASE_RECEIPT") return { partyId: null, withPersonalData: false };
+    const partyId = payload.recipientPartyId;
+    if (partyId !== null && typeof partyId !== "string") {
+      throw new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", "receipt_recipient_snapshot_unavailable",
+        "Esta versão do recibo não registra o vínculo com o destinatário.");
     }
-    const release = await this.repository.findCompletedReleaseSubject(actor.tenantId, processId);
-    if (!release) {
-      throw new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", "process_not_released", "Release receipt requires a completed release for this custody process.");
-    }
-    if (release.recipientPartyId === undefined) {
-      return { partyId: null, withPersonalData: false };
-    }
-    return { partyId: release.recipientPartyId, withPersonalData: true };
+    return { partyId, withPersonalData: partyId !== null };
   }
 
   private async registerPrint(
@@ -733,8 +788,8 @@ async function resolveDefaultResponsibleAgentIdentity(
 }
 
 // Inteiro positivo no limite da coluna (int4): "1", nunca "01", "1.0", "-1" ou "última".
-function parseDocumentVersion(value: string): number {
-  const version = /^[1-9]\d{0,9}$/.test(value) ? Number(value) : 0;
+function parseDocumentVersion(value: unknown): number {
+  const version = typeof value === "string" && /^[1-9]\d{0,9}$/.test(value) ? Number(value) : 0;
   if (version < 1 || version > 2_147_483_647) {
     throw new ImpoundDocumentError(400, "IMPOUND_DOCUMENT_VERSION_INVALID", "invalid_document_version", "Document version must be a positive integer.");
   }
