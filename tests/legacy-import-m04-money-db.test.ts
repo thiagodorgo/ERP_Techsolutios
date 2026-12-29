@@ -12,7 +12,7 @@ import { PrismaFinancialTitleLaunchRepository } from "../src/modules/financial-t
 import { createFinancialUowContextForTx } from "../src/modules/financial-uow/financial-uow-prisma.js";
 import {
   applyLegacyM04Finance, LEGACY_M04_PAIR_CLAIM_ACTOR_ID, M04OriginClaimConflict, m04CheckpointOf,
-  type M04ProveSource, type M04SourceRow,
+  type M04ProveSource, type M04ResolvedMoney, type M04SourceRow,
 } from "../src/modules/legacy-import/importers/m04.import.js";
 import { legacyM04OriginActionId, legacyM04PairOrigin, legacyM04RowOrigin } from "../src/modules/legacy-import/importers/m04.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
@@ -276,7 +276,7 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
 
     const repository = new PrismaReportRepository(role.client);
     const reporting = new ReportService(repository);
-    const viewer = { ...actor(operator.id), permissions: ["reports:read", "reports:export"] };
+    const viewer: AuthenticatedActor = { ...actor(operator.id), permissions: ["reports:read", "reports:export"] };
     const filtersFor = (view: FinancialReportView): FinancialReportFilters => {
       const paid = M04_FINANCIAL_REPORT_CONTRACT.views[view].paid;
       return {
@@ -425,6 +425,15 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
       legacyM04RowOrigin("conta_corrente", pair.gestorSourceKey, input.sourceSystem),
     );
     const actionId = legacyM04OriginActionId(origin, "obligation");
+    const competingMoney = {
+      tenantId, actorUserId: replayOperator.id, origin, sourceSnapshot: pairSnapshot,
+      transformerVersion: input.transformerVersion, account, party: customer,
+      projection: {
+        direction: "receivable", cents: 12512n, accountSourceKey: "001", partySourceKey: "cliente",
+        issueDate: "2020-01-01", dueDate: "2020-02-01",
+      },
+      settlement: { cents: 12512n, paidOn: "2020-02-01", historicalAuthorId: historicalAuthor.id, paymentMethod: "pix" },
+    } satisfies M04ResolvedMoney;
     const launches = PrismaFinancialTitleLaunchRepository.prototype;
     const claim = launches.claim;
     const findByKey = launches.findByKey;
@@ -466,15 +475,7 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
       contender = withTenantRls(clientB, tenantId, async (tx) => {
         const [backend] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
         assert.equal(backend?.pid, pidB);
-        return applyLegacyM04Finance(createFinancialUowContextForTx(tx, tenantId), {
-          tenantId, actorUserId: replayOperator.id, origin, sourceSnapshot: pairSnapshot,
-          transformerVersion: input.transformerVersion, account, party: customer,
-          projection: {
-            direction: "receivable", cents: 12512n, accountSourceKey: "001", partySourceKey: "cliente",
-            issueDate: "2020-01-01", dueDate: "2020-02-01",
-          },
-          settlement: { cents: 12512n, paidOn: "2020-02-01", historicalAuthorId: historicalAuthor.id, paymentMethod: "pix" },
-        }, undefined);
+        return applyLegacyM04Finance(createFinancialUowContextForTx(tx, tenantId), competingMoney, undefined);
       }, { isolationLevel: "ReadCommitted", timeout: 15_000 });
       const blocked = await waitForOwnBlockedOrSettled(admin, {
         applicationName: applicationB, loserPid: pidB, blockedBy: pidA,
@@ -544,6 +545,31 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
     const sameOperatorReplay = await runPair(clientA, operator.id, accountRows);
     assert.equal(m04CheckpointOf(sameOperatorReplay.checkpoint)?.replayed, 1);
     assert.deepEqual(await snapshot(), committed);
+
+    // Use the mapped destination to reach the winner's fingerprint check with a divergent request.
+    const persistedUnit = () => Promise.all([
+      snapshot(),
+      admin.financialTitleChange.findMany({ where, orderBy: { id: "asc" } }),
+      admin.historicalRecord.findMany({ where, orderBy: { id: "asc" } }),
+      admin.legacyRecordMap.findMany({ where, orderBy: { id: "asc" } }),
+      admin.historicalLink.findMany({ where, orderBy: { id: "asc" } }),
+      admin.legacyImportIssue.findMany({ where, orderBy: { id: "asc" } }),
+      admin.legacyImportBatch.findMany({ where, orderBy: { id: "asc" } }),
+    ]);
+    const beforeDivergence = await persistedUnit();
+    const readsBeforeDivergence = reads.length;
+    const divergent = await withTenantRls(clientB, tenantId, (tx) => applyLegacyM04Finance(
+      createFinancialUowContextForTx(tx, tenantId),
+      { ...competingMoney, projection: { ...competingMoney.projection, issueDate: "2020-01-02" } },
+      title.id,
+      entry.id,
+    ));
+    assert.deepEqual(reads.slice(readsBeforeDivergence), [
+      { key: [tenantId, launch.created_by, actionId], id: launch.id },
+    ]);
+    assert.deepEqual(divergent, { kind: "hold", motive: "ajuste_sem_predecessor" });
+    assert.equal(claimCalls.length, 2);
+    assert.deepEqual(await persistedUnit(), beforeDivergence);
 
     const indexes = await admin.$queryRaw<Array<{ indexname: string; indexdef: string }>>`
       SELECT indexname, indexdef FROM pg_indexes
