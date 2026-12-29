@@ -8,6 +8,11 @@
       "kind": "add",
       "key": "L1\tsrc/modules/reports/notification-edict.repository.ts\tPrismaNotificationEdictRepository.listHistorico\ttx\tRAW-SQL($queryRaw)\thistorical_records\tPARAMETRO(tx)\t×1",
       "reason": "B-LEG-M13-05a: listHistorico recebe exclusivamente o tx do callback de withTenantRls aberto por list. As rotas ERP exigem reports:read e o print também reports:export; o portal exige JWE, credencial ACTIVE e unidade/descendentes. A consulta filtra historical_records pelo tenant_id do contexto autenticado e pela janela do edital, e o braço histórico permanece fail-closed para unitIds ou escopos que não podem ser expressos por branch_id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/notification-edict.repository.ts\tPrismaNotificationEdictRepository.listHistorico\ttx\tRAW-SQL($queryRaw)\tauthority_unit_yards\tPARAMETRO(tx)\t×1",
+      "reason": "D-DONO-1812-EDITAL-HISTORICO-2: o registro antigo SEM unidade entra pelo pátio só quando o vínculo ativo authority_unit_yards prova que o pátio atende UM único órgão (fonte explícita = o próprio vínculo; nenhum campo na resposta). listHistorico lê authority_unit_yards numa consulta `$queryRaw` própria, na mesma tx/tenant de withTenantRls, fechada em auy.tenant_id = input.tenantId e auy.is_active, com HAVING count(DISTINCT auy.unit_id) = 1 — a exclusividade é contada sobre TODOS os vínculos ativos do pátio, antes do escopo da credencial; a unidade resolvida precisa cair no escopo autorizado e a unidade informada com de-para inexistente/ambíguo continua fora. Provado em tests/leg-m13-05-edicts-db.test.ts (G2) sob papel NOSUPERUSER NOBYPASSRLS."
     }
   ]
 }

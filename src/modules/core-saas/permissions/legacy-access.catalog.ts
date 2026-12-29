@@ -184,6 +184,9 @@ export const LEGACY_ACCESS_PERMISSION_KEYS = [
   "screen:patios:processo:fotos",
   "screen:patios:processo:fotos:invalidar",
   "screen:patios:processo:nfse",
+  // B-LEG-M02-13 (13b) — seção Ficha de Avaliação do dossiê (D-DONO-1412-RESPOSTAS: chave LIBERADA aos admins,
+  // fora do born-block; operacionais por concessão explícita em YARD_WORK/ROLE_PERMISSIONS + migração).
+  "screen:patios:processo:ficha-avaliacao",
   ...TENANT_SCREEN_PERMISSION_KEYS,
 ] as const;
 
@@ -261,6 +264,8 @@ const YARD_WORK = [
   "impound:allocate",
   "impound:create",
   "impound:inspect",
+  // B-LEG-M02-13 (13b) — a seção Ficha de Avaliação acompanha o conjunto operacional que já tem impound:read/inspect.
+  "screen:patios:processo:ficha-avaliacao",
   "impound:photos_upload_repairs",
   "impound:yard_checklist_create",
   "impound:transition",

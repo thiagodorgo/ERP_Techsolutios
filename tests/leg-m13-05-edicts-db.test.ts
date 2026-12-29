@@ -17,6 +17,7 @@ import { PrismaNoticeEdictRepository } from "../src/modules/impound/impound.noti
 import { DEFAULT_ROLES, resolvePermissionsForRoles } from "../src/modules/core-saas/permissions/catalog.js";
 import { buildNoticeEdictPreview } from "../src/modules/impound/impound.notification-edict.service.js";
 import { PrismaNotificationEdictRepository } from "../src/modules/reports/notification-edict.repository.js";
+import { NotificationEdictService } from "../src/modules/reports/notification-edict.service.js";
 import type { NotificationEdictQuery } from "../src/modules/reports/notification-edict.types.js";
 import { NOTIFICATION_EDICT_KIND } from "../src/modules/reports/notification-edict.types.js";
 import {
@@ -921,5 +922,31 @@ if (!connectionString) {
 
     assert.deepEqual(plates(await repo.list(query(w.tenantA, { unitIds: [w.u1, w.u2] }))), ["CTRL-U2"]);
     assert.deepEqual(plates(await repo.list(query(w.tenantA, { unitIds: [w.u2] }))), ["CTRL-U2"]);
+  });
+
+  test("G2: lista e impresso admitem histórico sem unidade somente pelo vínculo a órgão único", async () => {
+    assert.ok(db && role, "depende do setup");
+    const w = await portalWorld("t914-g2");
+    await db.$executeRaw`
+      INSERT INTO authority_unit_yards (tenant_id, unit_id, yard_id)
+      VALUES
+        (${w.tenantA}::uuid, ${w.u2}::uuid, ${w.yardExclusive}::uuid),
+        (${w.tenantA}::uuid, ${w.u2}::uuid, ${w.yardShared}::uuid),
+        (${w.tenantA}::uuid, ${w.u3}::uuid, ${w.yardShared}::uuid)
+    `;
+    await oldVehicle(w.tenantA, "G2-EXCLUSIVO", { ve_patio: "31" });
+    await oldVehicle(w.tenantA, "G2-COMPARTILHADO", { ve_patio: "30" });
+    await oldVehicle(w.tenantA, "G2-OUTRO-ORGAO", { ve_uop: "6", ve_patio: "31" });
+    await oldVehicle(w.tenantA, "G2-UNIDADE-SEM-MAPA", { ve_uop: "77", ve_patio: "31" });
+
+    const service = new NotificationEdictService(new PrismaNotificationEdictRepository(role!.client));
+    const input = query(w.tenantA, { unitIds: [w.u1, w.u2], status: "DUE" });
+    const result = await service.listFromQuery(input);
+    const document = await service.documentFromQuery(input);
+    assert.deepEqual(result.items.map(({ plate }) => plate), ["G2-EXCLUSIVO"]);
+    assert.equal(document.rowCount, 1);
+    const html = document.body.toString("utf8");
+    assert.match(html, /<td>G2-EXCLUSIVO<\/td>/);
+    assert.doesNotMatch(html, /G2-(?:COMPARTILHADO|OUTRO-ORGAO|UNIDADE-SEM-MAPA)/);
   });
 }
