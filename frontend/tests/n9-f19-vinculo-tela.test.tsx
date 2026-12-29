@@ -84,7 +84,8 @@ const okServer: Server = {
 
 async function open(permissions: string[], server: Partial<Server> = {}) {
   dom.storage.clear();
-  setStoredSessionPermissions(mockSessionForEmail("gestor.web@techsolutions.example"), permissions);
+  const session = mockSessionForEmail("gestor.web@techsolutions.example");
+  setStoredSessionPermissions({ ...session, tenant: { id: "org-1", name: "Organização" } }, permissions);
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({
     tenantId: "org-1", tenantName: "Organização", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz",
     role: "Gestor Operacional", permissions, enabledModules: ["dashboard"], scope: "tenant",
@@ -142,12 +143,15 @@ async function submit(root: MiniDomNode) {
 
 test("T-4A1 com a chave fiscal e sem a de Configurações, o menu tem a entrada e o endereço direto abre", async () => {
   const screen = await open(["fiscal_config:manage"]);
-  assert.ok(main(screen.node), "a tela abriu pelo endereço");
-  assert.match(text(main(screen.node)), /Qual serviço fiscal cada pátio usa/);
-  assert.equal(screen.calls.some((call) => call.key.includes("tenant-settings") || call.key.includes("/settings")), false, "não consulta os parâmetros gerais");
-  const link = all(screen.node, "a").filter((el) => el.getAttribute("href") === PATH);
-  assert.equal(link.length, 1, "a barra lateral tem a entrada, uma vez");
-  await screen.unmount();
+  try {
+    assert.ok(main(screen.node), "a tela abriu pelo endereço");
+    assert.match(text(main(screen.node)), /Qual serviço fiscal cada pátio usa/);
+    assert.equal(screen.calls.some((call) => call.key.includes("tenant-settings") || call.key.includes("/settings")), false, "não consulta os parâmetros gerais");
+    const link = all(screen.node, "a").filter((el) => el.getAttribute("href") === PATH);
+    assert.equal(link.length, 1, "a barra lateral tem a entrada, uma vez");
+  } finally {
+    await screen.unmount();
+  }
   for (const role of ["Administrador", "Gestor Operacional", "Financeiro"]) {
     const paths = (permissions: string[]) => buildSidebarNav([role], computeHiddenNavPaths([], [], permissions)).flatMap((group) => group.items.map((item) => item.path));
     assert.equal(paths(["fiscal_config:manage"]).filter((path) => path === PATH).length, 1, role);
