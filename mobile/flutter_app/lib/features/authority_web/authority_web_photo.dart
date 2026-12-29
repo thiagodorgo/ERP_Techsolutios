@@ -39,7 +39,10 @@ class AuthorityWebPhotoPicker implements EvidencePickerService {
     final url = file.path;
     try {
       final bytes = await file.readAsBytes();
-      if (bytes.isEmpty || bytes.length > evidenceMaxFileSizeBytes) return null;
+      if (bytes.isEmpty) return null;
+      if (bytes.length > evidenceMaxFileSizeBytes) {
+        throw const EvidenceTooLargeException();
+      }
       return EvidencePickerResult(
         fileName: 'foto',
         mimeType: 'image/jpeg',

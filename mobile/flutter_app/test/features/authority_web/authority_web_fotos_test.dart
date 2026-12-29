@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:erp_techsolutions_mobile/authority_web/authority_web_app.dart';
@@ -30,8 +31,9 @@ const _photosPath = '$kAuthorityRemovalsPath/$_target/photos';
 
 class _Picker implements EvidencePickerService {
   final revoked = <String>[];
+  Uint8List file = _png;
   late final web = AuthorityWebPhotoPicker(
-    pick: (_) async => XFile.fromData(_png, path: 'blob:foto'),
+    pick: (_) async => XFile.fromData(file, path: 'blob:foto'),
     revokeObjectUrl: revoked.add,
   );
 
@@ -127,6 +129,24 @@ void main() {
     await ui.settle();
     expect(_uploads(tab), hasLength(1));
     expect(tab.posts, hasLength(1));
+    await ui.close();
+  });
+
+  testWidgets('foto acima de 10 MB é recusada com aviso', (tester) async {
+    final (:tab, :picker) = _open();
+    picker.file = Uint8List(10 * 1024 * 1024 + 1)..setAll(0, _png);
+    final ui = await _Ui.open(tester, tab);
+    await ui.go('/authority/request-removal');
+    await ui.addPhoto();
+    expect(find.text('Use foto JPG ou PNG de até 10 MB'), findsOneWidget);
+    expect(find.byType(PsPhotoThumb), findsNothing);
+    expect(picker.revoked, ['blob:foto']);
+
+    // Uma foto que cabe entra em seguida e o aviso sai.
+    picker.file = _png;
+    await ui.addPhoto();
+    expect(find.byType(PsPhotoThumb), findsOneWidget);
+    expect(find.text('Use foto JPG ou PNG de até 10 MB'), findsNothing);
     await ui.close();
   });
 

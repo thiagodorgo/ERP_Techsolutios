@@ -141,7 +141,19 @@ class _AuthorityRequestRemovalScreenState
       _picking = true;
       _photoProblem = null;
     });
-    final picked = await ref.read(evidencePickerProvider).pickImage(source);
+    EvidencePickerResult? picked;
+    try {
+      picked = await ref.read(evidencePickerProvider).pickImage(source);
+    } on EvidenceTooLargeException {
+      if (!mounted) return;
+      setState(() {
+        _picking = false;
+        if (owner == _owner) {
+          _photoProblem = 'Use foto JPG ou PNG de até 10 MB';
+        }
+      });
+      return;
+    }
     if (!mounted) return;
     setState(() {
       _picking = false;
