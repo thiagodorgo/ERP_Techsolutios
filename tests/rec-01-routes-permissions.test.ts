@@ -202,7 +202,7 @@ test("T-04 · POST reissue mantém a intenção após timeout e devolve a nova n
     const prior = { ...repo.allIntentsForTests()[0]!, externalChargeId: "pi_test" };
     repo.seedIntentForTests(prior);
     const send = () => call(baseUrl, path + "/reissue", { method: "POST", headers: auth,
-      body: { ...body, intentId: prior.id, clientActionId: "retry-route" } });
+      body: { ...body, methods: ["pix"], intentId: prior.id, clientActionId: "retry-route" } });
     assert.equal((await send()).status, 409);
     assert.deepEqual(repo.allIntentsForTests(), [prior]);
     confirmed = true;

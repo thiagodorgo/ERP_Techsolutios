@@ -216,6 +216,7 @@ export interface ImpoundLedgerInputsPort {
 }
 
 export type NewIntentInput = {
+  readonly id?: string;
   readonly tenantId: string;
   readonly processId: string;
   readonly amountCents: number;

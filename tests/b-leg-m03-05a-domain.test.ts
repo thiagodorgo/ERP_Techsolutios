@@ -46,7 +46,7 @@ test("T-04 · Stripe confirma antes da troca, serializa pedidos e preserva hist�
   const first = await service.create(user, processId, BODY);
   const prior = { ...first, externalChargeId: "pi_test" };
   repository.seedIntentForTests(prior);
-  const issue = (clientActionId: string) => service.create(user, processId, { ...BODY, intentId: first.id, clientActionId }, true);
+  const issue = (clientActionId: string) => service.create(user, processId, { ...BODY, methods: ["pix"], intentId: first.id, clientActionId }, true);
   for (mode of ["timeout", "ambiguous"]) {
     assert.equal(await reasonOf(issue("retry")), "cancellation_unconfirmed");
     assert.deepEqual(repository.allIntentsForTests(), [prior]);
@@ -74,6 +74,41 @@ test("T-04 · Stripe confirma antes da troca, serializa pedidos e preserva hist�
   assert.deepEqual(repository.allIntentsForTests().map(row => row.status), ["cancelled", "pending"]);
   assert.equal(repository.outboxForTests().length, 2);
   assert.deepEqual(repository.allRefsForTests().map(ref => ref.watch), ["none", "open"]);
+});
+
+test("T-04 · livro recusado preserva a cobrança no provedor e no ERP", async () => {
+  const repository = fakeRepository(IN_RELEASE);
+  const user = actor(randomUUID());
+  const processId = randomUUID();
+  const connectionId = randomUUID();
+  const connection: PaymentConnectionPort = {
+    resolve: async tenantId => ({ ok: true, provider: "stripe", methods: PAYMENT_METHODS,
+      account: { scope: "organization", connectionId, ownerTenantId: tenantId } }),
+  };
+  const issuer = new ImpoundPaymentService(repository, connection, OPEN, undefined, ORGANIZATION_SCOPE_READER, ORG_PROCESS);
+  const original = await issuer.create(user, processId, { ...BODY, methods: ["pix"] });
+  const prior = { ...original, externalChargeId: "cs_test" };
+  repository.seedIntentForTests(prior);
+  let cancellations = 0;
+  const reissuer = new ImpoundPaymentService(
+    repository, connection, OPEN, undefined, ORGANIZATION_SCOPE_READER, ORG_PROCESS,
+    { resolve: async () => ({ ok: false, reason: "provider_tariff_not_configured" }) },
+    undefined, undefined, async () => ({
+      getCharge: async () => ({ status: cancellations === 0 ? "pending" : "cancelled", paidCents: 0, raw: {} }),
+      cancelCharge: async chargeId => {
+        cancellations++;
+        return { chargeId, status: "cancelled" };
+      },
+    }),
+  );
+  const priorRefs = repository.allRefsForTests();
+  assert.equal(await reasonOf(reissuer.create(user, processId, {
+    ...BODY, methods: ["pix"], intentId: prior.id, clientActionId: "rejected-ledger",
+  }, true)), "provider_tariff_not_configured");
+  assert.equal(cancellations, 0, "a cobrança anterior deve continuar pagável no Stripe");
+  assert.deepEqual(repository.allIntentsForTests(), [prior]);
+  assert.deepEqual(repository.allRefsForTests(), priorRefs);
+  assert.equal(repository.outboxForTests().length, 1);
 });
 
 const CPF = "529.982.247-25";

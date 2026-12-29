@@ -94,6 +94,7 @@ export class PrismaImpoundPaymentRepository {
     try {
       const row = await this.client.impoundPaymentIntent.create({
         data: {
+          id: input.id,
           tenant_id: input.tenantId,
           process_id: input.processId,
           status: "pending",
