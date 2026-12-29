@@ -296,6 +296,12 @@ function processFromSql(): Prisma.Sql {
   return Prisma.sql`FROM impound_processes ip LEFT JOIN yards y ON y.tenant_id = ip.tenant_id AND y.id = ip.yard_id`;
 }
 
+function processAuthorityJoinSql(): Prisma.Sql {
+  return Prisma.sql`
+    LEFT JOIN jurisdiction_profiles jp ON jp.tenant_id = ip.tenant_id AND jp.id = ip.profile_id
+  `;
+}
+
 function latestReleaseSql(): Prisma.Sql {
   return Prisma.sql`(SELECT MAX(r.released_at) FROM impound_releases r WHERE r.tenant_id = ip.tenant_id AND r.process_id = ip.id AND r.status = 'COMPLETED' AND r.released_at IS NOT NULL)`;
 }
@@ -533,7 +539,7 @@ export class PrismaProcessReportRepository implements ProcessReportRepository {
         LEFT JOIN yards y ON y.tenant_id = ip.tenant_id AND y.id = ip.yard_id
         LEFT JOIN branches sb ON sb.tenant_id = ip.tenant_id AND sb.id = ip.branch_id
         LEFT JOIN branches ub ON ub.tenant_id = ip.tenant_id AND ub.id = ip.uop_id
-        LEFT JOIN jurisdiction_profiles jp ON jp.tenant_id = ip.tenant_id AND jp.id = ip.profile_id
+        ${processAuthorityJoinSql()}
         LEFT JOIN vehicle_types vt ON vt.tenant_id = ip.tenant_id AND vt.id = ip.vehicle_type_id
         WHERE ${Prisma.join(movementConditions(input), " AND ")}
         ORDER BY ${movementOrderSql(input)}
@@ -599,7 +605,7 @@ export class PrismaProcessReportRepository implements ProcessReportRepository {
         const groups = await tx.$queryRaw<Array<{ id: string | null; name: string | null; total: number }>>`
           SELECT ip.profile_id AS id, jp.name, COUNT(*)::int AS total
           ${processFromSql()}
-          LEFT JOIN jurisdiction_profiles jp ON jp.tenant_id = ip.tenant_id AND jp.id = ip.profile_id
+          ${processAuthorityJoinSql()}
           WHERE ${where}
           GROUP BY ip.profile_id, jp.name
         `;
