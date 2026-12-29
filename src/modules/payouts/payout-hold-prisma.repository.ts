@@ -7,6 +7,8 @@ export type PayoutHoldRow = {
   readonly intentId: string;
   readonly processId: string;
   readonly yardId: string;
+  readonly ruleId: string | null;
+  readonly dueRecipientId: string | null;
   readonly status: string;
   readonly amountCents: bigint;
   readonly remainingCents: bigint;
@@ -31,9 +33,11 @@ export class PrismaPayoutHoldRepository {
   async lockHold(tenantId: string, holdId: string): Promise<PayoutHoldRow | undefined> {
     const rows = await this.tx.$queryRaw<Array<{
       id: string; charge_id: string; intent_id: string; process_id: string; yard_id: string;
+      rule_id: string | null; due_recipient_id: string | null;
       status: string; amount_cents: bigint; remaining_cents: bigint;
     }>>`
       SELECT h.id, h.charge_id, h.intent_id, h.process_id, c.yard_id,
+             c.rule_id, h.due_recipient_id,
              h.status, (h.amount * 100)::bigint AS amount_cents,
              (h.remaining_amount * 100)::bigint AS remaining_cents
       FROM payout_holds h
@@ -45,7 +49,37 @@ export class PrismaPayoutHoldRepository {
     if (!row) return undefined;
     return {
       id: row.id, tenantId, chargeId: row.charge_id, intentId: row.intent_id, processId: row.process_id,
-      yardId: row.yard_id, status: row.status, amountCents: row.amount_cents, remainingCents: row.remaining_cents,
+      yardId: row.yard_id, ruleId: row.rule_id, dueRecipientId: row.due_recipient_id,
+      status: row.status, amountCents: row.amount_cents, remainingCents: row.remaining_cents,
+    };
+  }
+
+  /**
+   * G3: regra ACTIVE e conta confirmada são lidas NO BANCO, na MESMA transação do release —
+   * nunca do corpo do pedido. Devolve o snapshot a gravar em `payout_hold_releases.rule_snapshot`
+   * ou undefined quando a regra não está ACTIVE ou a conta do recebedor não está confirmada.
+   */
+  async readConfirmedReleaseRule(tenantId: string, ruleId: string, dueRecipientId: string): Promise<Record<string, unknown> | undefined> {
+    const rows = await this.tx.$queryRaw<Array<{
+      rule_id: string; rule_version: number; rule_status: string; rule_scope: string;
+      rule_percentage: string | null; rule_yard_percentage: string | null;
+      recipient_id: string; payment_account_ref: string; account_confirmed_at: Date;
+    }>>`
+      SELECT r.id AS rule_id, r.version AS rule_version, r.status AS rule_status, r.scope AS rule_scope,
+             (r.percentage)::text AS rule_percentage, r.yard_percentage::text AS rule_yard_percentage,
+             rec.id AS recipient_id, rec.payment_account_ref, rec.account_confirmed_at
+      FROM payout_rules r
+      JOIN payout_recipients rec ON rec.tenant_id = r.tenant_id AND rec.id = ${dueRecipientId}::uuid
+      WHERE r.tenant_id = ${tenantId}::uuid AND r.id = ${ruleId}::uuid
+        AND r.status = 'ACTIVE'
+        AND rec.status = 'ACTIVE' AND rec.payment_account_ref IS NOT NULL AND rec.account_confirmed_at IS NOT NULL
+    `;
+    const row = rows[0];
+    if (!row) return undefined;
+    return {
+      version: row.rule_version,
+      rule: { id: row.rule_id, status: row.rule_status, version: row.rule_version, scope: row.rule_scope, percentage: row.rule_percentage, yardPercentage: row.rule_yard_percentage },
+      account: { recipientId: row.recipient_id, paymentAccountRef: row.payment_account_ref, confirmedAt: row.account_confirmed_at.toISOString() },
     };
   }
 
@@ -91,11 +125,13 @@ export class PrismaPayoutHoldRepository {
     return row.remaining_cents;
   }
 
-  /** Estorno antes do despacho: reduz o hold na MESMA transação (sem criar release). */
+  /** Estorno antes do despacho: reduz o hold na MESMA transação (sem criar release). No zero,
+   * o gatilho de ciclo de vida move o status para CANCELLED (DUE→CANCELLED). */
   async reduceHoldForRefund(tenantId: string, holdId: string, cents: bigint): Promise<bigint> {
     const rows = await this.tx.$queryRaw<Array<{ remaining_cents: bigint }>>`
       UPDATE payout_holds
-      SET remaining_amount = remaining_amount - (${cents}::numeric / 100)
+      SET remaining_amount = remaining_amount - (${cents}::numeric / 100),
+          status = CASE WHEN (remaining_amount - (${cents}::numeric / 100)) = 0 THEN 'CANCELLED' ELSE status END
       WHERE tenant_id = ${tenantId}::uuid AND id = ${holdId}::uuid AND remaining_amount >= (${cents}::numeric / 100)
       RETURNING (remaining_amount * 100)::bigint AS remaining_cents
     `;

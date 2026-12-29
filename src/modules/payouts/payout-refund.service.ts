@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 
 import { appendPayoutOutboxEventTx } from "./payout-outbox-prisma.repository.js";
+import { PrismaPayoutHoldRepository } from "./payout-hold-prisma.repository.js";
 import { PrismaPayoutRefundRepository } from "./payout-refund-prisma.repository.js";
 import { PayoutError } from "./payout.types.js";
 
@@ -85,6 +86,7 @@ export async function createPayoutRefundTx(
   },
 ): Promise<PayoutRefundResult> {
   const repo = new PrismaPayoutRefundRepository(tx);
+  const holdRepo = new PrismaPayoutHoldRepository(tx);
   const totalCents = sumPayoutRefundParts(input.parts);
   const existing = await repo.findHead(input.tenantId, input.chargeId, input.refundRef);
   if (existing) return { status: "REPLAY", refundId: existing.id, totalCents: existing.amountCents };
@@ -96,7 +98,11 @@ export async function createPayoutRefundTx(
     if (part.kind === "allocation") {
       await repo.createPart({ tenantId: input.tenantId, refundId: head.id, allocationId: part.allocationId, amountCents: part.cents });
     } else {
+      // G1: estorno antes do despacho reduz o retido na MESMA transação. A trava FOR UPDATE
+      // serializa release×estorno; no zero o gatilho de ciclo de vida move para CANCELLED.
+      await holdRepo.lockHold(input.tenantId, part.holdId);
       await repo.createHoldPart({ tenantId: input.tenantId, refundId: head.id, holdId: part.holdId, amountCents: part.cents });
+      await holdRepo.reduceHoldForRefund(input.tenantId, part.holdId, part.cents);
     }
   }
   const outboxEventId = await appendPayoutOutboxEventTx(tx, {

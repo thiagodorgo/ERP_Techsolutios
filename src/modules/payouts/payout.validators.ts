@@ -163,16 +163,14 @@ export function parseReconciliationWriteBody(body: unknown) {
   };
 }
 
-/** Solicitação de liberação de hold: motivo obrigatório, alvo do provedor e chave de idempotência. */
+/** Solicitação de liberação de hold: motivo obrigatório, alvo do provedor e chave de idempotência.
+   * A regra e a conta são lidas do banco (G3) — `ruleSnapshot` NUNCA vem do corpo. */
 export function parseHoldReleaseBody(body: unknown) {
-  const value = validatedObject(body, ["reason", "target", "idempotencyKey", "ruleSnapshot"]);
-  const ruleSnapshot = value.ruleSnapshot;
-  if (ruleSnapshot !== undefined && ruleSnapshot !== null && (typeof ruleSnapshot !== "object" || Array.isArray(ruleSnapshot))) return invalid();
+  const value = validatedObject(body, ["reason", "target", "idempotencyKey"]);
   return {
     reason: text(value.reason),
     target: text(value.target),
     idempotencyKey: text(value.idempotencyKey),
-    ruleSnapshot: (ruleSnapshot ?? null) as Record<string, unknown> | null,
   };
 }
 

@@ -9,7 +9,7 @@ import { withTenantRls } from "../../database/rls.js";
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveActorReach } from "../core-saas/access-scope/user-target-reach.js";
 import { appendPayoutOutboxEventTx } from "./payout-outbox-prisma.repository.js";
-import { PrismaPayoutHoldRepository } from "./payout-hold-prisma.repository.js";
+import { PrismaPayoutHoldRepository, type PayoutHoldRow } from "./payout-hold-prisma.repository.js";
 import { PayoutError, type PayoutActor } from "./payout.types.js";
 import { newPayoutDisposition } from "./payout-settlement.service.js";
 
@@ -130,22 +130,36 @@ export type PayoutHoldReleaseResult =
   | { status: "RELEASED"; releaseId: string; outboxEventId: string; releasedCents: bigint; remainingCents: bigint }
   | { status: "REPLAY"; releaseId: string; releasedCents: bigint };
 
-/** snapshot confirmado de regra + conta do recebedor (o charge.rule_accounts do livro). */
-function isConfirmedRuleSnapshot(snapshot: unknown): snapshot is Record<string, unknown> {
-  return typeof snapshot === "object" && snapshot !== null && Object.keys(snapshot).length > 0;
+/**
+ * G3: regra ATIVA e conta confirmada são lidas NO BANCO, na MESMA transação do release —
+ * nunca do corpo do pedido (âncora M35 do plano). Devolve o snapshot a gravar na release.
+ */
+async function payout_hold_release_rule_check(
+  repo: PrismaPayoutHoldRepository,
+  tenantId: string,
+  hold: PayoutHoldRow,
+): Promise<Record<string, unknown>> {
+  if (!hold.ruleId || !hold.dueRecipientId) {
+    throw new PayoutError(409, "hold_rule_unconfirmed", "Hold requires an active rule and a confirmed account.");
+  }
+  const snapshot = await repo.readConfirmedReleaseRule(tenantId, hold.ruleId, hold.dueRecipientId);
+  if (!snapshot) {
+    throw new PayoutError(409, "hold_rule_unconfirmed", "Hold requires an active rule and a confirmed account.");
+  }
+  return snapshot;
 }
 
 /**
  * Libera o hold dentro da transação do chamador. `remaining_amount` cai a zero e a linha de
  * outbox `PENDING` é gravada no mesmo COMMIT; qualquer falha no meio não deixa metade (a
- * transação é uma só). Replay devolve o release já gravado sem novo pagamento.
+ * transação é uma só). Replay devolve o release já gravado sem novo pagamento. A regra e a
+ * conta confirmada vêm do banco (nunca do corpo).
  */
 export async function releasePayoutHoldTx(
   tx: Prisma.TransactionClient,
   input: {
     readonly tenantId: string;
     readonly holdId: string;
-    readonly ruleSnapshot: unknown;
     readonly target: string;
     readonly idempotencyKey: string;
     readonly reason: string;
@@ -160,9 +174,7 @@ export async function releasePayoutHoldTx(
   if (hold.status !== "DUE" || hold.remainingCents <= 0n) {
     throw new PayoutError(409, "hold_not_releasable", "Hold is already released or cancelled.");
   }
-  if (!isConfirmedRuleSnapshot(input.ruleSnapshot)) {
-    throw new PayoutError(409, "hold_rule_unconfirmed", "Hold requires a confirmed rule and account.");
-  }
+  const ruleSnapshot = await payout_hold_release_rule_check(repo, input.tenantId, hold);
   const releasedCents = hold.remainingCents;
   const outboxEventId = await appendPayoutOutboxEventTx(tx, {
     tenantId: input.tenantId,
@@ -175,7 +187,7 @@ export async function releasePayoutHoldTx(
     payload: { holdId: hold.id, chargeId: hold.chargeId, releasedCents: releasedCents.toString(), reason: input.reason },
   });
   const release = await repo.createRelease({
-    tenantId: input.tenantId, holdId: input.holdId, outboxEventId, ruleSnapshot: input.ruleSnapshot, releasedCents,
+    tenantId: input.tenantId, holdId: input.holdId, outboxEventId, ruleSnapshot, releasedCents,
   });
   const remainingCents = await repo.decreaseHold(input.tenantId, input.holdId, releasedCents);
   return { status: "RELEASED", releaseId: release.id, outboxEventId, releasedCents, remainingCents };
@@ -190,7 +202,7 @@ export class PayoutHoldService {
     private readonly clock: () => Date = () => new Date(),
   ) {}
 
-  async release(actor: PayoutActor, holdId: string, input: { ruleSnapshot: unknown; target: string; idempotencyKey: string; reason: string }) {
+  async release(actor: PayoutActor, holdId: string, input: { target: string; idempotencyKey: string; reason: string }) {
     const scope = await this.reachOf({ tenantId: actor.tenantId, actorUserId: actor.userId });
     return withTenantRls(this.client, actor.tenantId, async (tx) => {
       const repo = new PrismaPayoutHoldRepository(tx);
@@ -201,7 +213,7 @@ export class PayoutHoldService {
         throw new PayoutError(404, "not_found", "Payout hold was not found.");
       }
       return releasePayoutHoldTx(tx, {
-        tenantId: actor.tenantId, holdId, ruleSnapshot: input.ruleSnapshot, target: input.target,
+        tenantId: actor.tenantId, holdId, target: input.target,
         idempotencyKey: input.idempotencyKey, reason: input.reason, occurredAt: this.clock(),
       });
     });
