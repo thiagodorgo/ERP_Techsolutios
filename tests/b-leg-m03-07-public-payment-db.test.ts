@@ -169,6 +169,11 @@ test("T-R2-D03 / T-R1-D02: public domain replay and projection on the migrated d
     const [first, replay] = await Promise.all([service.createOrReplayPublic(session, action), service.createOrReplayPublic(session, action)]);
     assert.equal(first.id, replay.id);
     const written = await snapshot();
+    assert.deepEqual(await service.readPublicPayment(session), {
+      method: "pix", status: "pending", expiresAt: first.expiresAt.toISOString(),
+      yardAmountCents: 10_000, platformFeeCents: 250, providerFeeCents: 100,
+      totalPayableCents: 10_350, currency: "BRL", checkoutAvailable: false,
+    });
     assert.equal(written.intents.length, 1);
     assert.equal(written.intents[0].public_principal_id, ids.principalId);
     assert.equal(written.intents[0].created_by, null);

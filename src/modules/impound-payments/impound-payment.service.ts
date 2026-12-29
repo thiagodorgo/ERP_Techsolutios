@@ -359,16 +359,39 @@ export class ImpoundPaymentService {
     return live.at(-1) ?? null;
   }
 
+  private async findCurrentPublicIntent(scope: IntentWriteScope) {
+    const payer = await scope.findPublicPayer?.();
+    if (!payer) throw notFound();
+    const intents = (await scope.listByProcess()).filter(intent => intent.publicPrincipalId === payer.id);
+    return intents.filter(row => (LIVE_INTENT_STATUSES as readonly string[]).includes(row.status)).at(-1) ?? intents.at(-1);
+  }
+
+  async readPublicPayment(session: PublicPaymentSession) {
+    const { tenantId, processId } = session;
+    if (!await this.gate.isEnabled(tenantId)) throw requeryUnavailable();
+    const view = await this.repository.withProcessLock(tenantId, processId, async scope => {
+      const intent = await this.findCurrentPublicIntent(scope);
+      const method = intent?.methods[0];
+      if (!intent || intent.methods.length !== 1 || (method !== "pix" && method !== "credit_card")) throw notFound();
+      const amounts = await scope.readPublicAmounts?.(intent.id, method);
+      if (!amounts) throw ledgerUnavailable("ledger_inputs_unset");
+      return {
+        ...amounts, method, status: intent.status, expiresAt: intent.expiresAt.toISOString(),
+        checkoutAvailable: method === "credit_card" && intent.status === "pending" &&
+          intent.expiresAt > this.clock() && Boolean(intent.payUrl),
+      };
+    });
+    if (!view) throw notFound();
+    return view;
+  }
+
   async requeryPublicPayment(session: PublicPaymentSession) {
     const { tenantId, processId } = session;
     if (!await this.gate.isEnabled(tenantId)) throw requeryUnavailable();
     const readCurrent = () => this.repository.withProcessLock(tenantId, processId, async scope => {
-      const payer = await scope.findPublicPayer?.();
+      const intent = await this.findCurrentPublicIntent(scope);
       const state = await scope.loadReleaseState();
-      if (!payer || !state?.yardId) throw notFound();
-      const intents = (await scope.listByProcess()).filter(intent => intent.publicPrincipalId === payer.id);
-      const intent = intents.filter(row => (LIVE_INTENT_STATUSES as readonly string[]).includes(row.status)).at(-1) ?? intents.at(-1);
-      if (!intent) throw notFound();
+      if (!intent || !state?.yardId) throw notFound();
       return { intent, yardId: state.yardId };
     });
     const current = await readCurrent();

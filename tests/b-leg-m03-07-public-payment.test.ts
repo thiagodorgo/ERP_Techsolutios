@@ -76,3 +76,17 @@ test("T-R2-04: concurrent replay has one intent, reference and outbox; a differe
   changePayer(undefined);
   await assert.rejects(service.createOrReplayPublic(session, input), { statusCode: 404 });
 });
+
+test("CA-4: portal status reads the frozen ledger after the current debt changes", async () => {
+  const { service, repository, session, changeDue, changePayer } = fixture();
+  await service.createOrReplayPublic(session, { clientActionId: randomUUID(), method: "pix" });
+  changeDue(20_000);
+  assert.deepEqual(await service.readPublicPayment(session), {
+    method: "pix", status: "pending", expiresAt: "2026-12-29T15:00:00.000Z",
+    yardAmountCents: 10_000, platformFeeCents: 250, providerFeeCents: 100,
+    totalPayableCents: 10_350, currency: "BRL", checkoutAvailable: false,
+  });
+  assert.equal(repository.outboxForTests().length, 1);
+  changePayer(undefined);
+  await assert.rejects(service.readPublicPayment(session), { statusCode: 404 });
+});

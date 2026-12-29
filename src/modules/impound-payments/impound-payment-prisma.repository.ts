@@ -262,6 +262,25 @@ export class RlsPrismaImpoundPaymentRepository implements ImpoundPaymentReposito
           } });
           return row ? mapIntent(row) : undefined;
         },
+        readPublicAmounts: async (intentId, method) => {
+          if (!locked.yardId) return undefined;
+          const ledger = await tx.impoundPaymentLedger.findUnique({
+            where: { tenant_id_yard_id_intent_id_operation: {
+              tenant_id: tenantId, yard_id: locked.yardId, intent_id: intentId, operation: "charge:" + method,
+            } },
+            select: {
+              service_due_cents: true, platform_margin_cents: true, provider_fee_cents: true,
+              amount_cents: true, currency: true,
+            },
+          });
+          return ledger ? {
+            yardAmountCents: ledger.service_due_cents,
+            platformFeeCents: ledger.platform_margin_cents,
+            providerFeeCents: ledger.provider_fee_cents,
+            totalPayableCents: ledger.amount_cents,
+            currency: ledger.currency,
+          } : undefined;
+        },
         settleableDue: () => charges.getSettleableDueCents(tenantId, processId),
         listByProcess: () => repository.listByProcess(tenantId, processId),
         findByClientAction: (_scopeTenantId, actorId, clientActionId) => repository.findByClientAction(tenantId, actorId, clientActionId),

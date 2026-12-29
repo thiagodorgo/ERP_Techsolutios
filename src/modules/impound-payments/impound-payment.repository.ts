@@ -28,7 +28,16 @@ import type { PatioChargeOutboxStatus } from "./patio-charge.repository.js";
 // `tx`: a leitura do estado do processo, o devido capado, as irmãs, e as gravações da intenção, da referência e da fila.
 export type YardPaymentAccount = Pick<FinancialAccount, "currency" | "isActive" | "status">;
 
+export type FrozenPublicPaymentAmounts = {
+  yardAmountCents: number;
+  platformFeeCents: number;
+  providerFeeCents: number;
+  totalPayableCents: number;
+  currency: string;
+};
+
 export interface IntentWriteScope {
+  readPublicAmounts?(intentId: string, method: string): Promise<FrozenPublicPaymentAmounts | undefined>;
   findPublicPayer?(): Promise<PublicPaymentPayer | undefined>;
   findPublicByAction?(principalId: string, clientActionId: string): Promise<ImpoundPaymentIntent | undefined>;
   findYardAccount(): Promise<YardPaymentAccount | undefined>;
@@ -283,6 +292,16 @@ export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepositor
     return {
       findYardAccount: async () => yardId ? this.sources.findYardAccount(tenantId, yardId) : undefined,
       findPublicPayer: async () => this.sources.findPublicPayer?.(tenantId, processId),
+      readPublicAmounts: async (intentId, method) => {
+        const ledger = this.readOnlineLedger(tenantId, intentId, "charge:" + method);
+        return ledger && ledger.yardId === yardId ? {
+          yardAmountCents: ledger.serviceDueCents,
+          platformFeeCents: ledger.platformMarginCents,
+          providerFeeCents: ledger.providerFeeCents,
+          totalPayableCents: ledger.amountCents,
+          currency: ledger.currency,
+        } : undefined;
+      },
       findPublicByAction: async (principalId, clientActionId) => [...this.intents.values()].find(intent =>
         intent.tenantId === tenantId && intent.processId === processId &&
         intent.publicPrincipalId === principalId && intent.clientActionId === clientActionId),
