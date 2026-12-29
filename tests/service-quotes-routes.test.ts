@@ -249,6 +249,34 @@ test("[isolamento] POST forjando tenant_id no corpo é ignorado; registro perten
 
 // ---------- Ω3F-4b: approve → cria OS + share ----------
 
+test("T-78 aprovação completa a placa da OS de veículo no próprio pedido", async () => {
+  await withQuoteApi(async ({ baseUrl, seed, seedServiceCatalog }) => {
+    const headers = authHeaders(seed.tenantA, seed.managerA, "manager");
+    const serviceCatalogId = await seedServiceCatalog(seed.tenantA.id, true);
+    const created = await requestJson(baseUrl, "/api/v1/service-quotes", {
+      method: "POST", headers,
+      body: { ...completeQuoteFields(), service_catalog_id: serviceCatalogId,
+        price_source: "manual", unit_price: 120 },
+    });
+    assert.equal(created.status, 201);
+    const { getMemoryServiceQuoteRepositoryForTests } = await import("../src/modules/service-quotes/service-quote.service.js");
+    const legacy = await getMemoryServiceQuoteRepositoryForTests().update({
+      tenantId: seed.tenantA.id, serviceQuoteId: created.body.data.id,
+      expectedStatus: "draft", expectedVersion: created.body.data.version,
+      fields: { vehiclePlate: undefined },
+    });
+    assert.ok(legacy);
+    const approved = await requestJson(baseUrl, `/api/v1/service-quotes/${created.body.data.id}/approve`, {
+      method: "POST", headers, body: { expected_version: legacy.version, plate: "abc-1d23" },
+    });
+    assert.equal(approved.status, 200);
+    const { getMemoryWorkOrderRepositoryForTests } = await import("../src/modules/work-orders/work-order.service.js");
+    const order = await getMemoryWorkOrderRepositoryForTests().findById(seed.tenantA.id, approved.body.data.workOrderId);
+    assert.equal(order?.serviceDetails?.plate, "ABC1D23");
+    assert.equal(order?.serviceDetails?.is_vehicle, true);
+  });
+});
+
 test("POST /:id/approve (manager) cria OS: 200 com workOrderId+createdWorkOrderId e status approved; replay → 409", async () => {
   await withQuoteApi(async ({ baseUrl, seed, seedServiceCatalog }) => {
     const serviceCatalogId = await seedServiceCatalog(seed.tenantA.id);
@@ -367,7 +395,7 @@ type SeedTariffFn = (
   opts: { readonly serviceCatalogId: string; readonly customerId?: string; readonly unitPrice: number; readonly currency?: string },
 ) => Promise<void>;
 
-type SeedServiceCatalogFn = (tenantId: string) => Promise<string>;
+type SeedServiceCatalogFn = (tenantId: string, isVehicleService?: boolean) => Promise<string>;
 
 type QuoteApiContext = {
   readonly baseUrl: string;
@@ -408,9 +436,10 @@ async function withQuoteApi(callback: (context: QuoteApiContext) => Promise<void
   resetServiceCatalogRuntimeForTests();
   resetWorkOrderRuntimeForTests();
 
-  const seedServiceCatalog: SeedServiceCatalogFn = async (tenantId) => {
+  const seedServiceCatalog: SeedServiceCatalogFn = async (tenantId, isVehicleService = false) => {
     const catalogActor = { tenantId, userId: randomUUID(), roles: ["manager"], permissions: [] } as never;
-    const created = await createMemoryServiceCatalogService().create(catalogActor, exigenciasDoServico({ name: `Serviço ${randomUUID()}` }));
+    const created = await createMemoryServiceCatalogService().create(catalogActor,
+      exigenciasDoServico({ name: `Serviço ${randomUUID()}`, is_vehicle_service: isVehicleService }));
     return created.id;
   };
 

@@ -7,6 +7,7 @@ import {
   type WorkOrderStatus,
   WorkOrderError,
 } from "./work-order.types.js";
+import { BR_PLATE_PATTERN, foldPlateText } from "./work-order.checkin.js";
 import {
   WORK_ORDER_CHECKLIST_ROLES,
   isWorkOrderChecklistRole,
@@ -207,6 +208,24 @@ export function parseServiceDetails(value: unknown): Record<string, unknown> | u
   }
 
   return result;
+}
+
+export function validateWorkOrderVehicleDetails(
+  details: Readonly<Record<string, unknown>> | null | undefined,
+  catalogDeclaration?: boolean,
+): Record<string, unknown> {
+  const isVehicle = catalogDeclaration ?? details?.is_vehicle;
+  if (typeof isVehicle !== "boolean") {
+    throw new WorkOrderError(422, "WORK_ORDER_UNPROCESSABLE", "work_order_vehicle_flag_required", "Informe se a OS é de veículo.");
+  }
+  if (!isVehicle) return { ...details, is_vehicle: false };
+
+  const text = typeof details?.plate === "string" ? foldPlateText(details.plate).trim() : "";
+  const [match] = text.matchAll(BR_PLATE_PATTERN);
+  if (!match || match[0] !== text) {
+    throw new WorkOrderError(422, "WORK_ORDER_UNPROCESSABLE", "plate_required", "Informe uma placa válida, como ABC1234 ou ABC1D23.");
+  }
+  return { ...details, is_vehicle: true, plate: match.slice(1, 8).join("") };
 }
 
 export function parseOptionalCoordinate(value: unknown, field: string, min: number, max: number): number | undefined {

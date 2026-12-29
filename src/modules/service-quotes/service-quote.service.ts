@@ -370,7 +370,7 @@ export class ServiceQuoteService {
       throw new ServiceQuoteError(422, "SERVICE_QUOTE_UNPROCESSABLE", "quote_empty", "This quote has no billable total to approve.");
     }
 
-    const missing = missingQuoteFields(quote);
+    const missing = missingQuoteFields(quote).filter((field) => field !== "vehicle_plate");
     if (missing.length > 0) throw quoteIncompleteError(missing);
     if (quote.workOrderId && env.CORE_SAAS_PERSISTENCE === "prisma") {
       const { yardId: osYardId } = await resolveServiceQuoteOsYard(actor.tenantId, quote.workOrderId);
@@ -396,7 +396,8 @@ export class ServiceQuoteService {
       destinationLongitude: quote.destinationLongitude,
       ...(quote.customerId ? {} : { customerName: quote.ownerName }),
       service_details: {
-        plate: quote.vehiclePlate,
+        plate: body.plate === undefined ? quote.vehiclePlate : body.plate,
+        ...(body.is_vehicle === undefined ? {} : { is_vehicle: body.is_vehicle }),
         vehicle: quote.vehicleModel,
         color: quote.vehicleColor,
         ...(quote.activationMode ? { activation_mode: quote.activationMode } : {}),
