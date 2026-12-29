@@ -3,6 +3,7 @@ import { env } from "../../config/env.js";
 import { withTenantRls } from "../../database/rls.js";
 import type { ImpoundPaymentIntent, PaymentConnectionPort, PaymentConnectionResolution } from "../impound-payments/impound-payment.types.js";
 import { EnvVaultKeyProvider, type VaultKeyProvider } from "../subscription-billing/vault/vault-keys.js";
+import { isProviderAdapterAvailable, providerCatalog } from "./provider-connections.catalog.js";
 import { createPrismaProviderResolverReader, readPrismaPaymentApiToken } from "./provider-resolver-prisma.reader.js";
 import { ProviderResolutionError, resolveProviderForYard } from "./provider-resolver.js";
 
@@ -51,14 +52,15 @@ export class YardPaymentConnectionPort implements PaymentConnectionPort {
     } as const;
     try {
       const resolved = await resolveProviderForYard(
-        createPrismaProviderResolverReader(tx, this.keys, input), input, (provider) => provider === "stripe",
+        createPrismaProviderResolverReader(tx, this.keys, input), input,
+        (provider) => provider === "stripe" && isProviderAdapterAvailable(provider),
       );
       return {
         ok: true,
         account: { scope: "organization", ownerTenantId: tenantId, connectionId: resolved.connectionId },
         provider: resolved.provider,
         source: resolved.source,
-        methods: ["pix", "credit_card"],
+        methods: providerCatalog.stripe.supportedMethods,
       };
     } catch (error) {
       if (error instanceof ProviderResolutionError) return { ok: false, reason: error.code };

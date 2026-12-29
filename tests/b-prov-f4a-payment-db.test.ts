@@ -67,6 +67,13 @@ test("F4a leitor Prisma aplica tipo e ambiente, preserva a atribuição e exige 
     assert.deepEqual(resolved, {
       connectionId: assignedId, provider: "stripe", environment: "sandbox", source: "yard",
     });
+    assert.deepEqual(await new YardPaymentConnectionPort(db, keys).resolveInTransaction(tx, tenantId, yardId), {
+      ok: true,
+      account: { scope: "organization", ownerTenantId: tenantId, connectionId: assignedId },
+      provider: "stripe",
+      source: "yard",
+      methods: ["pix", "credit_card"],
+    });
     const production = createPrismaProviderResolverReader(tx, keys, { ...request, environment: "production" });
     assert.equal(await production.findAssignedConnection(yardId), null);
     assert.equal((await production.findDefaultConnection())?.id, productionId);

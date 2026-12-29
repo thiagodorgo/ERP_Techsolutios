@@ -2,7 +2,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { env } from "../../config/env.js";
 import { withTenantRls } from "../../database/rls.js";
 import { keyForVersion, type VaultKeyProvider } from "../subscription-billing/vault/vault-keys.js";
-import { providerCatalog } from "./provider-connections.catalog.js";
+import { isProviderAdapterAvailable } from "./provider-connections.catalog.js";
 import { openProviderCredential } from "./provider-connections.vault.js";
 import { resolveProviderForYard, type ProviderResolutionInput, type ProviderResolverReader } from "./provider-resolver.js";
 
@@ -50,8 +50,7 @@ export function resolvePrismaProviderForYard(
   return withTenantRls(client, input.tenantId, (tx) => resolveProviderForYard(
     createPrismaProviderResolverReader(tx, keys, request),
     request,
-    (provider) => Object.hasOwn(providerCatalog, provider) &&
-      providerCatalog[provider as keyof typeof providerCatalog].adapterAvailable,
+    isProviderAdapterAvailable,
   ), { isolationLevel: "RepeatableRead" });
 }
 
