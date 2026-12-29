@@ -24,6 +24,7 @@ import {
 } from "../impound/impound.intake.types.js";
 import {
   isVerifiedAttachment,
+  LegacyArchiveError,
   legacyArchiveNotFound,
   readVerifiedAttachmentFile,
   type LegacyArchiveStorageReader,
@@ -66,18 +67,38 @@ export class LegacyProcessPhotoGateway {
 
   async listServableProcessPhotos(tenantId: string, processId: string, use: LegacyProcessPhotoUse): Promise<readonly LegacyProcessPhoto[]> {
     const photos = await this.loadPhotos(tenantId, processId, use);
-    return photos.map(({ row, stage, position }) => ({ id: row.id, stage, position, available: isServablePhoto(row) }));
+    const listed: LegacyProcessPhoto[] = [];
+    for (const { row, stage, position } of photos) {
+      // O pacote e a confirmação conferem os bytes ao abrir cada foto.
+      const available = isServablePhoto(row) && (use !== "dossier" || await this.hasReadableFile(tenantId, row));
+      listed.push({ id: row.id, stage, position, available });
+    }
+    return listed;
   }
 
   async openServableProcessPhoto(tenantId: string, processId: string, photoId: string, use: LegacyProcessPhotoUse): Promise<LegacyProcessPhotoFile> {
     const wanted = photoId.toLowerCase();
     const photo = (await this.loadPhotos(tenantId, processId, use)).find(({ row }) => row.id === wanted);
     if (!photo || !isServablePhoto(photo.row)) throw legacyArchiveNotFound();
-    const body = await readVerifiedAttachmentFile(tenantId, photo.row, this.getStorageObject);
+    return this.readPhoto(tenantId, photo.row);
+  }
+
+  private async hasReadableFile(tenantId: string, row: HistoricalAttachment): Promise<boolean> {
+    try {
+      await this.readPhoto(tenantId, row);
+      return true;
+    } catch (error) {
+      if (error instanceof LegacyArchiveError && (error.reason === "not_found" || error.reason === "storage_unavailable")) return false;
+      throw error;
+    }
+  }
+
+  private async readPhoto(tenantId: string, row: HistoricalAttachment): Promise<LegacyProcessPhotoFile> {
+    const body = await readVerifiedAttachmentFile(tenantId, row, this.getStorageObject);
     // O tipo vem dos bytes: um documento guardado no lugar de uma foto não sai por aqui.
     const extension = IMAGE_EXTENSIONS[sniffMimeType(body) ?? ""];
     if (!extension) throw legacyArchiveNotFound();
-    return { body, fileName: `foto-sistema-antigo-${photo.row.id}.${extension}`, sizeBytes: body.length };
+    return { body, fileName: `foto-sistema-antigo-${row.id}.${extension}`, sizeBytes: body.length };
   }
 
   private async loadPhotos(tenantId: string, processId: string, use: LegacyProcessPhotoUse): Promise<readonly PlacedPhoto[]> {

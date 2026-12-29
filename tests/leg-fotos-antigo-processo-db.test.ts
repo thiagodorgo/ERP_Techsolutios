@@ -308,7 +308,7 @@ if (!connectionString) {
       assert.ok(!visible.includes(secret), `não pode aparecer: ${secret}`);
     }
 
-    // Conferida na lista, mas o que está guardado não confere: não sai.
+    // A lista mantém a posição da foto cujo arquivo não pode ser servido.
     const tampered = await seedPiece(orgA, process, { position: "ADDITIONAL_01" });
     writeFileSync(tampered.file, Buffer.concat([JPEG_BYTES, Buffer.from("trocada")]));
     const outside = await seedPiece(orgA, process, { position: "ADDITIONAL_02", storageKey: `${orgB.id}/${orgA.id}/${randomUUID()}` });
@@ -322,6 +322,12 @@ if (!connectionString) {
     const unreachable = await get(actor, fileRoute(process, lost.id));
     assert.equal(unreachable.status, 503, unreachable.text);
     assert.ok(!unreachable.text.includes(lost.key) && !unreachable.text.includes(path.basename(storageDir)), "a falha não conta onde o arquivo mora");
+
+    const availability = new Map(listed(await get(actor, listRoute(process))).map((photo) => [photo.id, photo.available]));
+    assert.equal(availability.get(front.id), true);
+    for (const item of [tampered, outside, disguised, lost]) {
+      assert.equal(availability.get(item.id), false, item.source);
+    }
   });
 
   test("fotos do antigo: original e derivada sao uma foto", { timeout: CASE_TIMEOUT_MS }, async () => {
