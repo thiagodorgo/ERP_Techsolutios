@@ -72,3 +72,18 @@ test("solicitação exige billing read e tenant settings update e conserva o sna
   assert.deepEqual(await submit(input), { status: 200, body: created.body });
   assert.equal((await submit({ ...input, client_action_id: "request-2" })).status, 404);
 });
+
+test("T-08F-02: falha interna de persistência responde 500 sem expor o erro", async () => {
+  const repository = new InMemoryAdditionalServiceRepository();
+  const service = new AdditionalServiceService(repository);
+  const failure = new Error("additional_service_request_write_failed");
+  repository.submit = async () => { throw failure; };
+
+  await assert.rejects(
+    service.createRequest(
+      { tenantId: "requests-customer", userId: "requests-actor" },
+      { code: "gravame", client_action_id: "request-failed" },
+    ),
+    { statusCode: 500, code: "INTERNAL_SERVER_ERROR", reason: "unknown_error", message: "Unexpected error." },
+  );
+});
