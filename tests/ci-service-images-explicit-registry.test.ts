@@ -96,14 +96,19 @@ function serviceImages(source: string): ImageLine[] {
   return images;
 }
 
+// `FROM ${NOME}` vale pelo padrão do ARG global (antes do primeiro FROM). ARG sem padrão fica cru e a trava recusa.
 function dockerfileBaseImages(source: string): ImageLine[] {
   const images: ImageLine[] = [];
   const lines = source.split(/\r?\n/);
+  const defaults = new Map<string, string>();
 
   for (let index = 0; index < lines.length; index += 1) {
     const trimmed = lines[index]?.trim() ?? "";
+    const arg = images.length === 0 ? trimmed.match(/^arg\s+(\w+)=(\S+)$/i) : null;
+    if (arg) defaults.set(arg[1]!, arg[2]!);
     if (!/^from\s+/i.test(trimmed)) continue;
-    const image = trimmed.match(/^from\s+(?:--platform\S+\s+)?(\S+)/i)?.[1];
+    const written = trimmed.match(/^from\s+(?:--platform\S+\s+)?(\S+)/i)?.[1];
+    const image = written?.replace(/^\$\{(\w+)\}$/, (raw, name: string) => defaults.get(name) ?? raw);
     if (image) images.push({ line: index + 1, image });
   }
 
@@ -165,6 +170,13 @@ test("flagra FROM sem registro em Dockerfile", () => {
   assert.deepEqual(violationsIn(source, "dockerfile"), [
     { line: 1, image: "postgres:16", reason: "fora do ECR Public sem exceção nomeada" },
   ]);
+});
+
+test("FROM com ARG vale pelo padrão do ARG, e ARG sem padrão é recusado", () => {
+  const from = "FROM ${NODE_BASE_IMAGE} AS builder";
+  assert.deepEqual(violationsIn(`ARG NODE_BASE_IMAGE=public.ecr.aws/docker/library/node:20\n${from}`, "dockerfile"), []);
+  assert.equal(violationsIn(`ARG NODE_BASE_IMAGE=docker.io/library/node:20\n${from}`, "dockerfile")[0]?.reason, "Docker Hub");
+  assert.equal(violationsIn(`ARG NODE_BASE_IMAGE\n${from}`, "dockerfile").length, 1);
 });
 
 test("toda imagem do repositório usa ECR ou exceção nomeada (workflows, compose e Dockerfile)", () => {

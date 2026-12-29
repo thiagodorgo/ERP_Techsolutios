@@ -825,6 +825,23 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # O registro público da AWS limita downloads por endereço, e os runners dividem endereços: em 29/12 o trem AA caiu
+      # três vezes assim, sem teste nenhum rodar. Escolhe o primeiro registro que responde pela MESMA imagem oficial.
+      - name: Choose a registry that serves the Node base image
+        run: |
+          set -eo pipefail
+          for try in 1 2 3; do
+            for image in public.ecr.aws/docker/library/node:20-bookworm-slim mirror.gcr.io/library/node:20-bookworm-slim docker.io/library/node:20-bookworm-slim; do
+              if docker pull --quiet "$image"; then
+                echo "NODE_BASE_IMAGE=$image" >> "$GITHUB_ENV"
+                exit 0
+              fi
+            done
+            sleep $((try * 20))
+          done
+          echo "nenhum registro serviu a imagem do Node" >&2
+          exit 1
+
       - name: Build backend image (push to GHCR only on main)
         uses: docker/build-push-action@v6
         with:
@@ -836,6 +853,7 @@ jobs:
           build-args: |
             APP_VERSION=${{ github.sha }}
             GIT_COMMIT=${{ github.sha }}
+            NODE_BASE_IMAGE=${{ env.NODE_BASE_IMAGE }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -853,6 +871,7 @@ jobs:
           build-args: |
             APP_VERSION=${{ github.sha }}
             GIT_COMMIT=${{ github.sha }}
+            NODE_BASE_IMAGE=${{ env.NODE_BASE_IMAGE }}
           cache-from: type=gha
 
       - name: Verify creation requirements inside built image
@@ -879,6 +898,8 @@ jobs:
         with:
           context: .
           target: builder
+          build-args: |
+            NODE_BASE_IMAGE=${{ env.NODE_BASE_IMAGE }}
           push: false
           load: true
           tags: erp-o6r-smoke-migrate:latest
@@ -892,6 +913,8 @@ jobs:
         with:
           context: .
           target: builder
+          build-args: |
+            NODE_BASE_IMAGE=${{ env.NODE_BASE_IMAGE }}
           push: false
           load: true
           tags: erp-trc01-demo-migrate:latest
