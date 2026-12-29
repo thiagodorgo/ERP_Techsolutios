@@ -60,6 +60,9 @@ const CLOSED_PORTAL_ROTAS = [
   "GET /portal/v1/authority/removals/:photoTargetRef/photos/:photoRef",
   // B-LEG-M05-07: PDF da prévia mensal, com o mesmo leitor e a mesma sessão da lista.
   "GET /portal/v1/authority/notification-edicts/pdf",
+  // B-LEG-M10-02a: chamados do órgão (unidade da credencial e subordinadas) e a chegada confirmada por ele; sessão do portal.
+  "GET /portal/v1/authority/removals",
+  "POST /portal/v1/authority/removals/:callId/arrival-confirmation",
 ].sort();
 
 const CLOSED_SET = new Set(CLOSED_PORTAL_ROTAS);
@@ -75,8 +78,8 @@ before(async () => {
   rotas = [...new Set(percurso.rotas.map((route) => `${route.method} ${route.path}`))].sort();
 });
 
-test("B-M2: o portal monta exatamente as 50 rotas fechadas", () => {
-  assert.equal(rotas.length, 50, `rotas enumeradas: ${rotas.length}`);
+test("B-M2: o portal monta exatamente as 52 rotas fechadas", () => {
+  assert.equal(rotas.length, 52, `rotas enumeradas: ${rotas.length}`);
   assert.deepEqual(rotas, CLOSED_PORTAL_ROTAS);
 });
 

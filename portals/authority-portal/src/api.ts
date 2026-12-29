@@ -419,9 +419,15 @@ function parsePresentationItem(raw: unknown): PortalPresentationItem | null {
   return { presentationId, vehiclePlate, dueAt, state };
 }
 
-async function readPortal<T>(session: string, endpoint: string, query: PageRequest | null, parse: (data: unknown) => T | null): Promise<ReadOutcome<T>> {
+async function readPortal<T>(
+  session: string,
+  endpoint: string,
+  query: PageRequest | null,
+  parse: (data: unknown) => T | null,
+  filters: Readonly<Record<string, string>> = {},
+): Promise<ReadOutcome<T>> {
   if (!isPortalReadEndpoint(endpoint)) return { kind: "error" };
-  const url = query ? `${endpoint}?${new URLSearchParams({ limit: String(query.limit), offset: String(query.offset) }).toString()}` : endpoint;
+  const url = query ? `${endpoint}?${new URLSearchParams({ limit: String(query.limit), offset: String(query.offset), ...filters }).toString()}` : endpoint;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), READ_TIMEOUT_MS);
   try {
@@ -461,4 +467,120 @@ export function listPresentations(session: string, endpoint: string, page: PageR
 
 export function getDashboard(session: string, endpoint: string): Promise<ReadOutcome<readonly PortalDashboardEntry[]>> {
   return readPortal(session, endpoint, null, parseDashboard);
+}
+
+// B-LEG-M10-02b — chamados do órgão: GET /removals (lista com filtro por situação) e POST /removals/:callId/arrival-confirmation.
+// A situação, a previsão e quem pode confirmar vêm prontos do servidor. Item fora do contrato derruba a lista; campo extra
+// do servidor é descartado.
+export const PORTAL_CALL_SITUATIONS = ["waiting", "on_the_way", "arrived", "closed"] as const;
+export type PortalCallSituation = (typeof PORTAL_CALL_SITUATIONS)[number];
+
+export type PortalCall = {
+  readonly callId: string;
+  readonly plate: string | null;
+  readonly requestedAt: string;
+  readonly cancelled: boolean;
+  readonly situation: PortalCallSituation;
+  readonly etaMinutes: number | null;
+  readonly estimatedArrivalAt: string | null;
+  readonly driverArrivedAt: string | null;
+  readonly completedAt: string | null;
+  readonly timeline: readonly { readonly status: string; readonly occurredAt: string }[];
+  readonly confirmedAt: string | null;
+  readonly canConfirm: boolean;
+};
+
+export type PortalCallsPage = PortalPage<PortalCall> & { readonly summary: Readonly<Record<PortalCallSituation, number>> };
+
+function parseCallEvent(raw: unknown): { status: string; occurredAt: string } | null {
+  if (!isObject(raw)) return null;
+  const status = str(raw.status);
+  const occurredAt = str(raw.occurredAt);
+  return status && occurredAt ? { status, occurredAt } : null;
+}
+
+function parseCall(raw: unknown): PortalCall | null {
+  if (!isObject(raw) || !isObject(raw.authorityArrival)) return null;
+  const { dispatch, authorityArrival: arrival } = raw;
+  if (dispatch !== null && !isObject(dispatch)) return null;
+  const truck: Json = dispatch ?? { etaMinutes: null, estimatedArrivalAt: null, arrivedAt: null, completedAt: null };
+  const callId = str(raw.callId);
+  const plate = strOrNull(raw.plate);
+  const requestedAt = str(raw.requestedAt);
+  const callStatus = str(raw.callStatus);
+  const situation = PORTAL_CALL_SITUATIONS.find((known) => known === raw.situation);
+  const etaMinutes = truck.etaMinutes === null ? null : count(truck.etaMinutes);
+  const estimatedArrivalAt = strOrNull(truck.estimatedArrivalAt);
+  const driverArrivedAt = strOrNull(truck.arrivedAt);
+  const completedAt = strOrNull(truck.completedAt);
+  const timeline = parseList(raw.timeline, parseCallEvent);
+  const confirmedAt = strOrNull(arrival.confirmedAt);
+  if (
+    !callId || plate === undefined || !requestedAt || !callStatus || !situation || etaMinutes === undefined ||
+    estimatedArrivalAt === undefined || driverArrivedAt === undefined || completedAt === undefined || timeline === null ||
+    confirmedAt === undefined || typeof arrival.canConfirm !== "boolean"
+  ) {
+    return null;
+  }
+  return {
+    callId, plate, requestedAt, cancelled: callStatus === "CANCELLED", situation, etaMinutes, estimatedArrivalAt,
+    driverArrivedAt, completedAt, timeline, confirmedAt, canConfirm: arrival.canConfirm,
+  };
+}
+
+function parseCallsPage(raw: unknown): PortalCallsPage | null {
+  const page = parsePage(raw, parseCall);
+  if (page === null || !isObject(raw) || !isObject(raw.summary)) return null;
+  const [waiting, on_the_way, arrived, closed] = PORTAL_CALL_SITUATIONS.map((situation) => count((raw.summary as Json)[situation]));
+  if (waiting === undefined || on_the_way === undefined || arrived === undefined || closed === undefined) return null;
+  return { ...page, summary: { waiting, on_the_way, arrived, closed } };
+}
+
+export function listRemovalCalls(session: string, page: PageRequest, situation: PortalCallSituation | null): Promise<ReadOutcome<PortalCallsPage>> {
+  return readPortal(session, "/portal/v1/authority/removals", page, parseCallsPage, situation ? { situation } : {});
+}
+
+export type ConfirmArrivalOutcome =
+  | { readonly kind: "confirmed"; readonly alreadyConfirmed: boolean; readonly confirmedAt: string }
+  | { readonly kind: "refused"; readonly reason: "closed" | "no_truck" | "unavailable" }
+  | { readonly kind: "session_expired" }
+  | { readonly kind: "notice_required" }
+  | { readonly kind: "rate_limited" }
+  | { readonly kind: "error" };
+
+// Sem corpo: quem confirma e a hora são do servidor. Só o 200 com a hora gravada é sucesso.
+export async function confirmRemovalArrival(session: string, callId: string): Promise<ConfirmArrivalOutcome> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), READ_TIMEOUT_MS);
+  try {
+    const response = await fetch(`/portal/v1/authority/removals/${encodeURIComponent(callId)}/arrival-confirmation`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${session}` },
+      signal: controller.signal,
+    });
+    if (response.status === 401) return { kind: "session_expired" };
+    if (response.status === 404) return { kind: "refused", reason: "unavailable" };
+    if (response.status === 429) return { kind: "rate_limited" };
+    const body: unknown = await response.json();
+    if (!isObject(body)) return { kind: "error" };
+    const error = isObject(body.error) ? body.error : {};
+    if (response.status === 403 && error.code === "LOCATION_NOTICE_REQUIRED") return { kind: "notice_required" };
+    if (response.status === 409 && error.reason === "call_cancelled") return { kind: "refused", reason: "closed" };
+    if (response.status === 409 && error.reason === "call_not_dispatched") return { kind: "refused", reason: "no_truck" };
+    if (response.status !== 200 || "error" in body || !isObject(body.data)) return { kind: "error" };
+    const { callId: responseCallId, alreadyConfirmed, authorityArrival } = body.data;
+    if (
+      responseCallId !== callId.toLowerCase() || typeof alreadyConfirmed !== "boolean" ||
+      !isObject(authorityArrival) || authorityArrival.confirmed !== true || authorityArrival.canConfirm !== false
+    ) return { kind: "error" };
+    const confirmedAt = str(authorityArrival.confirmedAt);
+    if (!confirmedAt) return { kind: "error" };
+    const instant = new Date(confirmedAt);
+    if (!Number.isFinite(instant.getTime()) || instant.toISOString() !== confirmedAt) return { kind: "error" };
+    return { kind: "confirmed", alreadyConfirmed, confirmedAt };
+  } catch {
+    return { kind: "error" };
+  } finally {
+    clearTimeout(timer);
+  }
 }

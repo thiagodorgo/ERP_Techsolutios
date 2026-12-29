@@ -3,7 +3,10 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import pg from "pg";
 
-import { PORTAL_ACTIONS } from "../src/modules/portal-shared/portal-access-log.types.js";
+import { PORTAL_ACTIONS as CURRENT_ACTIONS } from "../src/modules/portal-shared/portal-access-log.types.js";
+
+// O drill para nesta migração; a confirmação de chegada entrou depois, em 20270110135500.
+const PORTAL_ACTIONS = CURRENT_ACTIONS.filter((action) => action !== "REMOVAL_ARRIVAL_CONFIRMED");
 
 const migrations = new URL("../prisma/migrations/", import.meta.url);
 const migration = "20270108085700_m03_07_owner_payment_actions";

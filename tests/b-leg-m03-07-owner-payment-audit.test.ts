@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { PORTAL_ACTIONS } from "../src/modules/portal-shared/portal-access-log.types.js";
 
-test("T-R1-D04: o catálogo de auditoria preserva as 19 ações e acrescenta as cinco do portal do dono em ordem", () => {
+test("T-R1-D04: o catálogo de auditoria preserva as 19 ações e acrescenta, em ordem, as cinco do portal do dono e a confirmação de chegada", () => {
   assert.deepEqual(PORTAL_ACTIONS, [
     "CHALLENGE_ISSUED",
     "LOOKUP",
@@ -29,5 +29,6 @@ test("T-R1-D04: o catálogo de auditoria preserva as 19 ações e acrescenta as 
     "PAYMENT_REQUERY_REQUESTED",
     "PAYMENT_CONFIRMED_VIEWED",
     "PAYER_RECORDED",
+    "REMOVAL_ARRIVAL_CONFIRMED",
   ]);
 });

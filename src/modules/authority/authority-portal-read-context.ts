@@ -2,6 +2,7 @@ import {
   AntiAbuse,
   ipHash,
   sessionRateKey,
+  type AppendPortalAccessLogInput,
   type PortalAccessLogRepository,
   type PortalAction,
   type PortalOutcome,
@@ -96,7 +97,11 @@ export class AuthorityPortalReadContextResolver {
   // Allowlist do log (mesma §2.8/T-015): credKey (HMAC) + ipHash + outcome. NUNCA placa, unitId, processId,
   // tenant_id externo, PII, reference/note, base64 ou storage key.
   async log(action: PortalAction, outcome: PortalOutcome, ctx: AuthorityReadContext): Promise<void> {
-    await this.deps.accessLog.append({
+    await this.deps.accessLog.append(this.logEntry(action, outcome, ctx));
+  }
+
+  logEntry(action: PortalAction, outcome: PortalOutcome, ctx: AuthorityReadContext): AppendPortalAccessLogInput {
+    return {
       tenantId: this.deps.tenantId,
       portal: "AUTHORITY",
       action,
@@ -105,6 +110,6 @@ export class AuthorityPortalReadContextResolver {
       ipHash: ctx.ip,
       userAgent: ctx.ua,
       occurredAt: new Date(),
-    });
+    };
   }
 }

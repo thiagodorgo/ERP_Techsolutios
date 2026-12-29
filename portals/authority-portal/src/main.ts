@@ -2,6 +2,7 @@ import "./styles.css";
 import {
   lookupCep,
   acceptLocationNotice,
+  confirmRemovalArrival,
   decideApproval,
   getDashboard,
   getLocationNotice,
@@ -9,12 +10,16 @@ import {
   listPresentations,
   listQueue,
   listQueues,
+  listRemovalCalls,
   login,
   redeemAccessLink,
   requestRemoval,
   type DecideInput,
   type LoginOutcome,
   type PendingApprovalItem,
+  type PortalCall,
+  type PortalCallsPage,
+  type PortalCallSituation,
   type PortalDashboardEntry,
   type PortalPage,
   type PortalPresentationItem,
@@ -68,7 +73,7 @@ function header(): HTMLElement {
 // Ω5P PR-19 — navegação entre "Solicitar remoção" (18b) e "Aprovações pendentes" (19), só quando autenticado.
 // B-LEG-M09-02 (fatia 3) — mais uma aba por fila DESCOBERTA em GET /queues, na ordem e com o rótulo do servidor.
 // Sem filas lidas (ou credencial sem unidade) fica uma aba "Filas do órgão", que lê de novo e explica o vazio.
-type NavKey = "removal" | "approvals" | "queues" | `queue:${string}`;
+type NavKey = "removal" | "calls" | "approvals" | "queues" | `queue:${string}`;
 
 function navTab(label: string, key: NavKey, active: NavKey, onclick: () => void): HTMLButtonElement {
   const button = el("button", { class: key === active ? "nav-tab nav-tab-active" : "nav-tab", type: "button", onclick }, [label]);
@@ -79,6 +84,7 @@ function navTab(label: string, key: NavKey, active: NavKey, onclick: () => void)
 function nav(active: NavKey): HTMLElement {
   const tabs = [
     navTab("Solicitar remoção", "removal", active, () => renderRemovalForm()),
+    navTab("Meus chamados", "calls", active, () => renderRemovalCalls()),
     navTab("Aprovações pendentes", "approvals", active, () => renderApprovals()),
   ];
   if (portalQueues && portalQueues.length > 0) {
@@ -781,10 +787,11 @@ function renderRemovalConfirmed(): void {
         el("span", { class: "confirm-icon", ariaHidden: "true" }, ["✓"]),
         el("h2", { class: "message-title" }, ["Solicitação registrada"]),
         el("p", { class: "message-body" }, [
-          "A solicitação de remoção foi registrada e encaminhada para atendimento. O acompanhamento fica disponível no console do órgão.",
+          "A solicitação de remoção foi registrada e encaminhada para atendimento. Acompanhe o guincho em Meus chamados.",
         ]),
       ]),
-      el("button", { class: "btn-primary", type: "button", onclick: () => renderRemovalForm() }, ["Nova solicitação"]),
+      el("button", { class: "btn-primary", type: "button", onclick: () => renderRemovalCalls() }, ["Acompanhar em Meus chamados"]),
+      el("button", { class: "btn-secondary", type: "button", onclick: () => renderRemovalForm() }, ["Nova solicitação"]),
       el("button", { class: "btn-secondary", type: "button", onclick: () => signOut() }, ["Sair"]),
     ]),
   );
@@ -1252,18 +1259,22 @@ type RowSpec = {
   readonly badge: { readonly text: string; readonly tone: RowTone };
   readonly summary: string;
   readonly details: readonly (readonly [string, string])[];
+  readonly extra?: readonly Node[]; // o que vem depois das propriedades, no detalhe (linha do tempo, ação)
+  readonly startOpen?: boolean;
+  readonly onToggle?: (open: boolean) => void;
 };
 
 let rowDetailSeq = 0;
 
 function rowList(gridClass: string, columns: readonly string[], rows: readonly RowSpec[]): HTMLElement {
   const head = el("div", { class: `row-head ${gridClass}`, ariaHidden: "true" }, columns.map((column) => el("span", { class: "row-cell" }, [column])));
-  let open: { readonly row: HTMLButtonElement; readonly detail: HTMLElement } | null = null;
+  let open: { readonly row: HTMLButtonElement; readonly detail: HTMLElement; readonly spec: RowSpec } | null = null;
   const close = (): void => {
     if (!open) return;
     open.row.setAttribute("aria-expanded", "false");
     open.row.classList.remove("row-open");
     open.detail.hidden = true;
+    open.spec.onToggle?.(false);
     open = null;
   };
   const items = rows.map((spec) => {
@@ -1278,16 +1289,22 @@ function rowList(gridClass: string, columns: readonly string[], rows: readonly R
     row.setAttribute("aria-label", spec.summary);
     const detail = el("div", { class: "row-detail", id: detailId, hidden: true }, [
       el("dl", { class: "detail-list" }, spec.details.flatMap(([term, value]) => [el("dt", {}, [term]), el("dd", {}, [value])])),
+      ...(spec.extra ?? []),
     ]);
+    const show = (): void => {
+      row.setAttribute("aria-expanded", "true");
+      row.classList.add("row-open");
+      detail.hidden = false;
+      open = { row, detail, spec };
+    };
     row.addEventListener("click", () => {
       const wasOpen = open !== null && open.row === row;
       close();
       if (wasOpen) return;
-      row.setAttribute("aria-expanded", "true");
-      row.classList.add("row-open");
-      detail.hidden = false;
-      open = { row, detail };
+      show();
+      spec.onToggle?.(true);
     });
+    if (spec.startOpen) show();
     return el("li", { class: "row-item" }, [row, detail]);
   });
   const list = el("ul", { class: "row-list" }, items);
@@ -1313,10 +1330,14 @@ function pager(page: PortalPage<unknown>, go: (offset: number) => void): HTMLEle
   ]);
 }
 
+function filterChip(text: string, removeLabel: string, onRemove: () => void): HTMLElement {
+  const remove = el("button", { class: "chip-remove", type: "button", onclick: onRemove }, ["✕"]);
+  remove.setAttribute("aria-label", removeLabel);
+  return el("div", { class: "chip" }, [el("span", { class: "chip-text" }, [text]), remove]);
+}
+
 function originChip(label: string): HTMLElement {
-  const remove = el("button", { class: "chip-remove", type: "button", onclick: () => backToDashboard() }, ["✕"]);
-  remove.setAttribute("aria-label", "Tirar o filtro e voltar ao painel");
-  return el("div", { class: "chip" }, [el("span", { class: "chip-text" }, [`Aberto pelo painel: ${label}`]), remove]);
+  return filterChip(`Aberto pelo painel: ${label}`, "Tirar o filtro e voltar ao painel", () => backToDashboard());
 }
 
 type RowsPage = {
@@ -1430,6 +1451,290 @@ function presentationRow(item: PortalPresentationItem): RowSpec {
       ["Situação", overdue ? "Vencida: o prazo de apresentação já passou." : "No prazo: apresentação pendente dentro do prazo."],
     ],
   };
+}
+
+// ── MEUS CHAMADOS (B-LEG-M10-02b) ────────────────────────────────────────────────────────────────────────────────
+// As remoções pedidas pelo órgão e pelas unidades vinculadas. Mesmas peças das filas: blocos que filtram, linha de uma linha
+// e um detalhe por vez. No detalhe, a linha do tempo do guincho e a confirmação de que ele chegou. A situação, a previsão
+// e quem pode confirmar vêm do servidor; a tela não calcula nada disso.
+const CALLS_REFRESH_MS = 60_000;
+let callsTimer: ReturnType<typeof setTimeout> | undefined; // uma atualização sozinha por vez
+
+const CALL_BLOCKS: readonly { readonly situation: PortalCallSituation; readonly label: string; readonly empty: string }[] = [
+  { situation: "waiting", label: "Aguardando guincho", empty: "Nenhum chamado aguardando guincho." },
+  { situation: "on_the_way", label: "A caminho", empty: "Nenhum guincho a caminho." },
+  { situation: "arrived", label: "No local", empty: "Nenhum guincho no local." },
+  { situation: "closed", label: "Encerrados", empty: "Nenhum chamado encerrado." },
+];
+
+const CALL_EVENTS: Readonly<Record<string, string>> = {
+  assigned: "Guincho designado",
+  reassigned: "Guincho trocado",
+  accepted: "Motorista aceitou",
+  on_route: "Guincho a caminho",
+  arrived: "Motorista informou a chegada",
+  in_service: "Remoção em andamento",
+  completed: "Remoção concluída",
+  cancelled: "Designação cancelada",
+  failed: "Atendimento interrompido",
+};
+
+type CallsView = {
+  readonly situation: PortalCallSituation | null;
+  readonly offset: number;
+  readonly openCall?: string | null;
+  readonly notice?: string;
+  readonly quiet?: boolean; // atualização sozinha: não tira o foco de onde a pessoa está
+};
+
+function renderRemovalCalls(view: CallsView = { situation: null, offset: 0 }): void {
+  loadRead(
+    "calls",
+    "Carregando os chamados…",
+    "os chamados do órgão",
+    () => renderRemovalCalls(view),
+    (session) => listRemovalCalls(session, { limit: PAGE_SIZE, offset: view.offset }, view.situation),
+    (page) => renderCallsPage(view, page),
+  );
+}
+
+function callSituation(call: PortalCall): { readonly short: string; readonly text: string; readonly tone: RowTone } {
+  if (call.cancelled) return { short: "Encerrado", text: "Encerrado pelo pátio", tone: "danger" };
+  if (call.situation === "closed") return { short: "Concluído", text: "Remoção concluída", tone: "ok" };
+  if (call.situation === "arrived") return { short: "No local", text: "Guincho no local", tone: "ok" };
+  if (call.situation === "on_the_way") return { short: "A caminho", text: "Guincho a caminho", tone: "neutral" };
+  return { short: "Aguardando", text: "Aguardando guincho", tone: "neutral" };
+}
+
+function etaText(call: PortalCall): string {
+  if (call.situation !== "on_the_way" || call.etaMinutes === null) return "—";
+  return call.etaMinutes === 0 ? "Agora" : `${call.etaMinutes} min`;
+}
+
+function renderCallsPage(view: CallsView, page: PortalCallsPage): void {
+  const seq = ++viewSeq; // o que a tela anterior ainda tinha em voo é descartado
+  const loadedAt = nowLabel();
+  let openCall = view.openCall ?? null;
+  const go = (next: Partial<CallsView>): void => renderRemovalCalls({ situation: view.situation, offset: view.offset, openCall, ...next });
+  const block = CALL_BLOCKS.find((item) => item.situation === view.situation);
+
+  const status = el("p", { class: "calls-status", role: "status" }, view.notice ? [view.notice] : []);
+  const refresh = (quiet: boolean): void => {
+    if (!authoritySession || seq !== viewSeq) return;
+    const staleNotice = (): void => {
+      status.className = "calls-status calls-status-stale";
+      status.textContent = `Não foi possível atualizar. Estes dados são das ${loadedAt}.`;
+      schedule();
+    };
+    if (isOffline()) {
+      staleNotice();
+      return;
+    }
+    void listRemovalCalls(authoritySession, { limit: PAGE_SIZE, offset: view.offset }, view.situation).then((outcome) => {
+      if (seq !== viewSeq) return;
+      if (root?.querySelector(".authority-arrival-modal")) schedule(); // com o quadro aberto a lista espera
+      else if (outcome.kind === "ok") renderCallsPage({ situation: view.situation, offset: view.offset, openCall, quiet }, outcome.value);
+      else if (outcome.kind === "session_expired") expireSession();
+      else if (outcome.kind === "notice_required") evaluateLocationGate();
+      else staleNotice();
+    });
+  };
+  const schedule = (): void => {
+    clearTimeout(callsTimer);
+    callsTimer = setTimeout(() => refresh(true), CALLS_REFRESH_MS);
+  };
+
+  const blocks = CALL_BLOCKS.map((item) => {
+    const active = item.situation === view.situation;
+    const total = page.summary[item.situation].toLocaleString("pt-BR");
+    const button = el("button", {
+      class: active ? "dash-card call-block call-block-active" : "dash-card call-block",
+      type: "button",
+      onclick: () => go({ situation: active ? null : item.situation, offset: 0, openCall: null }),
+    }, [el("span", { class: "dash-card-label" }, [item.label]), el("span", { class: "dash-card-count" }, [total])]);
+    button.setAttribute("aria-pressed", String(active));
+    button.setAttribute("aria-label", `${item.label}: ${total}. ${active ? "Tirar o filtro." : "Filtrar a lista."}`);
+    return button;
+  });
+
+  const content: Node[] = [
+    screenTitle("Meus chamados"),
+    el("p", { class: "screen-lead" }, ["Remoções pedidas pelo órgão e pelas unidades vinculadas. Toque na linha para acompanhar o guincho."]),
+    el("div", { class: "dash-grid" }, blocks),
+    status,
+  ];
+  if (block) content.push(filterChip(`Filtro: ${block.label}`, "Tirar o filtro", () => go({ situation: null, offset: 0, openCall: null })));
+  if (page.items.length === 0) {
+    const beyond = page.total > 0;
+    content.push(
+      el("div", { class: "card message" }, [
+        el("p", { class: "message-body" }, [beyond ? "Esta página não tem mais itens." : block?.empty ?? "Nenhuma remoção pedida até agora."]),
+      ]),
+      beyond
+        ? el("button", { class: "btn-secondary", type: "button", onclick: () => go({ offset: 0 }) }, ["Voltar à primeira página"])
+        : el("button", { class: "btn-secondary", type: "button", onclick: () => refresh(false) }, ["Atualizar"]),
+    );
+  } else {
+    const rows = page.items.map((call) => callRow(call, call.callId === openCall, (open) => {
+      openCall = open ? call.callId : openCall === call.callId ? null : openCall;
+    }, (notice) => go({ openCall: call.callId, notice })));
+    content.push(
+      rowList("grid-calls", ["Placa", "Pedido", "Previsão", "Situação"], rows),
+      pager(page, (offset) => (offset === page.offset ? refresh(false) : go({ offset, openCall: null }))),
+    );
+  }
+  const focused = view.quiet ? document.activeElement?.getAttribute("aria-label") : null;
+  const scroll = view.quiet ? window.scrollY : 0;
+  renderQueueScreen("calls", content, !view.quiet);
+  if (view.quiet) {
+    if (focused) [...(root?.querySelectorAll<HTMLElement>("button") ?? [])].find((button) => button.getAttribute("aria-label") === focused)?.focus();
+    window.scrollTo(0, scroll);
+  }
+  schedule();
+}
+
+function callRow(call: PortalCall, startOpen: boolean, onToggle: (open: boolean) => void, onConfirmed: (notice?: string) => void): RowSpec {
+  const plate = plateLabel(call.plate);
+  const situation = callSituation(call);
+  const eta = etaText(call);
+  const extra: Node[] = [];
+  if (call.timeline.length > 0) {
+    extra.push(
+      el("h2", { class: "call-steps-title" }, ["Andamento"]),
+      el("ol", { class: "call-steps" }, call.timeline.map((event) => el("li", { class: "call-step" }, [
+        el("span", {}, [CALL_EVENTS[event.status] ?? "Situação atualizada"]),
+        el("time", { dateTime: event.occurredAt }, [formatDate(event.occurredAt, true)]),
+      ]))),
+    );
+  }
+  if (call.canConfirm) {
+    const confirm = el("button", { class: "btn-primary", type: "button" }, ["Confirmar chegada do guincho"]);
+    confirm.addEventListener("click", () => openArrivalModal(call, confirm, onConfirmed));
+    extra.push(confirm);
+  }
+  return {
+    cells: [plate, shortMoment(call.requestedAt), eta],
+    badge: { text: situation.short, tone: situation.tone },
+    summary: `${plate}, pedido em ${formatDate(call.requestedAt, true)}, ${situation.text}${eta === "—" ? "" : `, previsão ${eta}`}`,
+    details: [
+      ["Situação", situation.text],
+      ["Pedido em", formatDate(call.requestedAt, true)],
+      ["Previsão de chegada", etaDetail(call)],
+      ["Chegada informada", formatDate(call.driverArrivedAt, true)],
+      ["Confirmada pelo órgão", call.confirmedAt ? formatDate(call.confirmedAt, true) : "Ainda não"],
+    ],
+    extra,
+    startOpen,
+    onToggle,
+  };
+}
+
+function shortMoment(iso: string): string {
+  return formatDate(iso, true).replace(/\/\d{4},?/, "");
+}
+
+function etaDetail(call: PortalCall): string {
+  const eta = etaText(call);
+  return eta === "—" || !call.estimatedArrivalAt ? "Não informada" : `${eta} · ${formatDate(call.estimatedArrivalAt, true)}`;
+}
+
+const ARRIVAL_REFUSALS = {
+  closed: "Este chamado foi encerrado pelo pátio. Não há chegada a confirmar.",
+  no_truck: "Este chamado ainda não tem guincho designado.",
+  unavailable: "Este chamado não está mais disponível para a sua credencial.",
+} as const;
+
+// Quadro em paisagem: os dados em colunas e os botões sempre à vista. Só a resposta do servidor vira sucesso; o erro mantém
+// o quadro aberto. Enquanto envia, nada fecha nem reenvia.
+function openArrivalModal(call: PortalCall, opener: HTMLElement, onDone: (notice?: string) => void): void {
+  if (!root || !authoritySession) return;
+  const session = authoritySession;
+  const seq = viewSeq;
+  let sending = false;
+  let refused = false;
+  const error = el("p", { class: "form-error", role: "alert" });
+  const back = el("button", { class: "btn-secondary", type: "button" }, ["Voltar"]);
+  const confirm = el("button", { class: "btn-primary", type: "button" }, ["Confirmar chegada"]);
+  const facts: readonly (readonly [string, string])[] = [
+    ["Placa", plateLabel(call.plate)],
+    ["Pedido em", formatDate(call.requestedAt, true)],
+    ["Situação", callSituation(call).text],
+    ["Previsão de chegada", etaDetail(call)],
+  ];
+  const dialog = el("div", { class: "modal modal--landscape authority-arrival-modal", role: "dialog" }, [
+    el("h2", { class: "modal-title", id: "chegada-titulo" }, ["O guincho chegou?"]),
+    el("div", { class: "modal-body" }, [
+      el("dl", { class: "modal-facts" }, facts.map(([term, value]) => el("div", {}, [el("dt", {}, [term]), el("dd", {}, [value])]))),
+      el("p", { class: "modal-text" }, ["Confirme depois de ver o guincho no local. A confirmação grava a sua credencial e a hora, e não pode ser desfeita."]),
+      error,
+    ]),
+    el("div", { class: "modal-footer" }, [back, confirm]),
+  ]);
+  dialog.setAttribute("aria-modal", "true");
+  dialog.setAttribute("aria-labelledby", "chegada-titulo");
+  const overlay = el("div", { class: "modal-overlay" }, [dialog]);
+  const close = (): void => {
+    if (sending) return;
+    overlay.remove();
+    if (refused) onDone(); // o chamado mudou no servidor: a lista é lida de novo
+    else opener.focus();
+  };
+  const setSending = (value: boolean): void => {
+    sending = value;
+    back.disabled = value;
+    confirm.disabled = value;
+    confirm.textContent = value ? "Confirmando…" : "Confirmar chegada";
+  };
+  back.addEventListener("click", close);
+  overlay.addEventListener("click", (event) => {
+    if (event.target === overlay) close();
+  });
+  dialog.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") close();
+    if (event.key !== "Tab") return;
+    event.preventDefault(); // o foco não sai do quadro
+    (document.activeElement === back && !confirm.hidden ? confirm : back).focus();
+  });
+  confirm.addEventListener("click", () => {
+    if (sending) return;
+    if (isOffline()) {
+      error.textContent = "Você está offline. Conecte-se para confirmar a chegada.";
+      return;
+    }
+    error.textContent = "";
+    setSending(true);
+    void confirmRemovalArrival(session, call.callId).then((outcome) => {
+      if (seq !== viewSeq) return;
+      setSending(false);
+      if (outcome.kind === "confirmed") {
+        overlay.remove();
+        const when = formatDate(outcome.confirmedAt, true);
+        onDone(outcome.alreadyConfirmed ? `A chegada já estava confirmada desde ${when}.` : `Chegada confirmada em ${when}.`);
+        return;
+      }
+      if (outcome.kind === "session_expired") {
+        expireSession();
+        return;
+      }
+      if (outcome.kind === "notice_required") {
+        evaluateLocationGate();
+        return;
+      }
+      if (outcome.kind === "refused") {
+        refused = true;
+        confirm.hidden = true;
+        error.textContent = ARRIVAL_REFUSALS[outcome.reason];
+        back.focus();
+        return;
+      }
+      error.textContent = outcome.kind === "rate_limited"
+        ? "Muitas tentativas em pouco tempo. Aguarde alguns minutos e tente novamente."
+        : "Não foi possível confirmar agora. Tente de novo: a chegada só é gravada uma vez.";
+      confirm.focus();
+    });
+  });
+  root.append(overlay);
+  confirm.focus();
 }
 
 function signOut(): void {
