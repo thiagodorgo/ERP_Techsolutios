@@ -162,7 +162,8 @@ function toFuelCost(log: FuelLog, supplierName?: string, options?: { readonly la
 
 function isFuelPayableReviewCandidate(log: FuelLog): boolean {
   return log.isActive && log.stationType === "external" && log.totalValue > 0 &&
-    (log.paymentMode === undefined || log.paymentMode === "not_informed" || log.paymentMode === "on_account");
+    (log.paymentMode === undefined || log.paymentMode === "not_informed" ||
+      log.paymentMode === "on_account" || log.paymentMode === "fleet_card");
 }
 
 function isFuelSettlementReviewCandidate(log: FuelLog): boolean {

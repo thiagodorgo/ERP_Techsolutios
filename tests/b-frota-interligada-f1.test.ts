@@ -249,6 +249,31 @@ test("[FI-06] forma reservada de gasto do RDV não pode ser alterada pela Frota"
   assert.equal((await service.get(actor, created.fuelLog.id)).fuelLog.totalValue, 123.45);
 });
 
+test("T-F7-CARTAO inclui o legado de cartão na revisão sem alterar o vencimento confirmado", async () => {
+  const { service, fuelLogs, titles } = fixture();
+  const fuel = {
+    tenantId: actor.tenantId, vehicleId: vehicle, operatorId: actor.userId, supplierId: supplier,
+    fueledAt: new Date("2026-07-10T12:00:00Z"), fuelType: "diesel", liters: 30,
+    totalValue: 123.45, odometer: 1000, stationType: "external", paymentMode: "fleet_card",
+  } as const;
+  const dated = await fuelLogs.create({ ...fuel, paymentDueDate: "2026-08-10" });
+  const undated = await fuelLogs.create({ ...fuel, odometer: 1010 });
+  const review = await service.listPayableReview(actor, {});
+  assert.deepEqual(review.items.map(({ id }) => id), [dated.id]);
+  assert.deepEqual(review.needsDueDate.map(({ id }) => id), [undated.id]);
+  assert.equal(await titles.findActiveBySource(actor.tenantId, "fuel_log", dated.id, "payable"), undefined);
+
+  const result = await service.confirmPayableReview(actor, { items: review.items });
+  assert.deepEqual(await service.confirmPayableReview(actor, { items: review.items }), result);
+  const title = await titles.findActiveBySource(actor.tenantId, "fuel_log", dated.id, "payable");
+  assert.ok(title);
+  assert.deepEqual(result, [{ id: dated.id, titleId: title.id }]);
+  assert.equal(title.amount, 123.45);
+  assert.equal(title.dueDate.toISOString().slice(0, 10), "2026-08-10");
+  assert.equal(await titles.findActiveBySource(actor.tenantId, "fuel_log", undated.id, "payable"), undefined);
+  assert.deepEqual((await service.listPayableReview(actor, {})).items, []);
+});
+
 test("[FI-03-LEGADO] corrigir valor preserva vencimento, competência e favorecido da conta antiga", async () => {
   const { service, fuelLogs, titles } = fixture();
   const log = await fuelLogs.create({
