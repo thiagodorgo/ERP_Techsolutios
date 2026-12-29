@@ -797,7 +797,7 @@ test("T-NAC-08 servidor [CA-02/CA-03/CA-08] recupera DPS, consulta, imprime, can
       await tx.fiscalServiceClassification.update({
         where: { tenant_id_id: { tenant_id: tenantId, id: input.classification.id } },
         data: {
-          all_branches: true, service_municipality_code: "3550308", municipal_service_code: "06.04",
+          all_branches: true, service_municipality_code: "3550308", municipal_service_code: "06.04", national_service_code: "060401",
           effective_from: new Date("2026-01-01T00:00:00Z"),
           municipal_source_ref: "https://municipio.example/diario/2026-01/lei-1#06.04",
         },
@@ -926,6 +926,7 @@ test("T-NAC-08 servidor [CA-02/CA-03/CA-08] recupera DPS, consulta, imprime, can
         return originalIssuer;
       },
     } as FiscalService;
+    let municipalityAdhered = false;
     const service = new FiscalDocumentService(
       repository, fiscal, new RlsPrismaProcessPartyRoleRepository(db),
       {
@@ -937,7 +938,20 @@ test("T-NAC-08 servidor [CA-02/CA-03/CA-08] recupera DPS, consulta, imprime, can
           return { organizationWide: false, yardIds: new Set([yardId]), branchIds: new Set<string>(),
             teamIds: new Set<string>(), authorityIds: new Set<string>() };
         },
-      }, issuer, actions,
+      }, issuer, actions, undefined, undefined, undefined,
+      {
+        requiredParameterNames: ["issRate"],
+        port: {
+          async lookup({ municipalityCode, nationalTaxCode }) {
+            assert.deepEqual({ municipalityCode, nationalTaxCode }, { municipalityCode: "3550308", nationalTaxCode: "060401" });
+            return {
+              municipalityCode,
+              adhesion: municipalityAdhered ? "confirmed" : "not_adhered",
+              service: { nationalTaxCode, parameters: { issRate: "5.00" } },
+            };
+          },
+        },
+      },
     );
     const app = express();
     const permissions = ["fiscal_documents:read", "fiscal_documents:issue", "screen:patios:processo:nfse",
@@ -963,16 +977,21 @@ test("T-NAC-08 servidor [CA-02/CA-03/CA-08] recupera DPS, consulta, imprime, can
     }
     const issueUrl = apiUrl + "/impound-processes/" + input.processId + "/charges/" + input.chargeId + "/nfse";
     const issueBody = { recipientRole: "OWNER", client_action_id: input.clientActionId };
-    const issue = () => readData(issueUrl, 202, {
+    const issue = (status = 202) => readData(issueUrl, status, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(issueBody),
     });
+    await issue(422);
+    assert.equal(await repository.findByCharge(tenantId, input.processId, input.chargeId), undefined);
+    assert.deepEqual(fake.recorded, []);
+    municipalityAdhered = true;
     const issued = await issue();
     assert.equal(issued.status, "DRAFT");
     assert.equal(issued.totalAmount, "10.01");
     const document = await repository.findById(tenantId, issued.id);
     assert.ok(document?.dpsId);
+    assert.equal(document.dpsNumber, "1");
     reservedDpsId = document.dpsId;
     assert.equal((await issue()).id, document.id);
     assert.deepEqual(fake.recorded, []);
