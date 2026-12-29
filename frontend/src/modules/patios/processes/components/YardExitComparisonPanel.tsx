@@ -11,6 +11,7 @@ import { Alert, Button, Card, Skeleton } from "../../../../components/ui";
 import { downloadChecklistAttachment } from "../../../checklists/checklist-attachments.service";
 import { getRunOverview, type OverviewPhoto } from "../../../checklists/checklist-overview";
 import { useEvidenceSources } from "../../../checklists/components/ChecklistEvidencePhotos";
+import type { ChecklistApiContext } from "../../../checklists/types";
 import { getChecklistRunStatusLabel } from "../processes.adapter";
 import type { ProcessesApiContext } from "../processes.types";
 import { useYardExitComparison } from "../useYardExitComparison";
@@ -30,6 +31,8 @@ const ACKNOWLEDGEMENT_LABEL: Record<YardExitComparison["acknowledgement"], strin
   pending: "Falta confirmar as diferenças",
   acknowledged: "Diferenças confirmadas",
 };
+
+const toChecklistContext = (context: ProcessesApiContext): ChecklistApiContext => ({ ...context, tenantId: context.tenantId ?? "", role: context.role ?? "", permissions: context.permissions ?? [] });
 
 const COLUMNS: readonly DenseColumn<YardDifference>[] = [
   { key: "label", header: "Item", render: (row) => <strong>{row.label}</strong> },
@@ -67,7 +70,7 @@ function Comparison({ data, context }: { readonly data: YardExitComparison; read
   const { photos, loading, failed, retry } = useRunPhotos(context, data.entryRunId, data.exitRunId);
   const sources = useEvidenceSources(
     photos.filter((photo) => photo.status === "available"),
-    (photo) => downloadChecklistAttachment(context, photo.runId, photo.id),
+    (photo) => downloadChecklistAttachment(toChecklistContext(context), photo.runId, photo.id),
   );
 
   const toggle = (next: Filter) => setFilter((current) => (current === next ? "all" : next));
@@ -164,7 +167,7 @@ function useRunPhotos(context: ProcessesApiContext, entryRunId: string | null, e
   useEffect(() => {
     let active = true;
     const read = async (runId: string | null, side: Side): Promise<RunPhoto[]> =>
-      runId ? (await getRunOverview(context, runId)).photos.map((photo) => ({ ...photo, runId, side })) : [];
+      runId ? (await getRunOverview(toChecklistContext(context), runId)).photos.map((photo) => ({ ...photo, runId, side })) : [];
     setState((before) => ({ ...before, loading: true, failed: false }));
     void Promise.all([read(entryRunId, "entry"), read(exitRunId, "exit")]).then(
       ([entry, exit]) => { if (active) setState({ photos: [...entry, ...exit], loading: false, failed: false }); },
