@@ -209,15 +209,15 @@ test("T-04 · G-01 · POST reissue retoma a confirmação tardia e devolve a nov
           }
         },
         checkReissueConstraints: async () => {
-          if (rejectReservation || (failFinalWrite && !validating)) throw new Error("Falha antes do commit final");
+          if (rejectReservation || (failFinalWrite && !validating)) throw new ImpoundPaymentError(500, "INTERNAL_SERVER_ERROR", "unknown_error", "Unexpected error.");
         },
       });
     });
     if (failAfterClaim && result && typeof result === "object" && "port" in result) {
-      throw new Error("Falha depois do pedido persistido, antes do POST Stripe");
+      throw new ImpoundPaymentError(500, "INTERNAL_SERVER_ERROR", "unknown_error", "Unexpected error.");
     }
     if (loseFinalResponse && result && typeof result === "object" && "id" in result) {
-      throw new Error("Falha depois do commit final");
+      throw new ImpoundPaymentError(500, "INTERNAL_SERVER_ERROR", "unknown_error", "Unexpected error.");
     }
     return result;
   };
@@ -372,8 +372,10 @@ test("T-12 · o POST recusa dados que só o servidor pode decidir", async () => 
         method: "POST", headers: headers(tenantId, "manager"),
         body: { payerName: "Maria", payerDocument: CPF, methods: ["pix"], [field]: 1 },
       });
-      assert.equal(response.status, 400, field);
-      assert.equal((response.body.error as { reason?: string }).reason, "unknown_field", field);
+      const blockedByPaymentBoundary = field === "split";
+      assert.equal(response.status, blockedByPaymentBoundary ? 422 : 400, field);
+      assert.equal((response.body.error as { reason?: string }).reason,
+        blockedByPaymentBoundary ? "grouped_multimeans_historical_only" : "unknown_field", field);
     }
   });
   assert.deepEqual(repo.allIntentsForTests(), []);
