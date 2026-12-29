@@ -110,6 +110,7 @@ test("T04B-05 queda depois do contato fica pendente e o replay consulta antes", 
       return { kind: "accepted" };
     },
   });
+  f.actor.permissions.push("fiscal_documents:read");
   const pending = await f.cancel();
   assert.equal(pending.status, 202);
   assert.equal(pending.data.status, "CONFIRMED");
@@ -124,6 +125,7 @@ test("T04B-05 queda depois do contato fica pendente e o replay consulta antes", 
 test("T04B-06 replay, conflito de chave e intenção aberta", async () => {
   const f = fixture({ cancel: async () => ({ kind: "accepted" }) });
   assert.equal((await f.cancel()).status, 200);
+  f.actor.permissions.push("fiscal_documents:read");
   assert.equal((await f.cancel()).data.replayed, true);
   await assert.rejects(f.cancel("Outro motivo de cancelamento"), code(409, "idempotency_conflict"));
   await assert.rejects(f.cancel(reason, "action-02"), code(422, "cte_cancel_invalid_state"));
@@ -154,8 +156,16 @@ test("T04B-11 D7 recusa estorno com CT-e vivo", async () => {
   }
 });
 
-test("T04B-13 resposta sem chave nem motivo", async () => {
+test("T04B-13 resposta mínima sem leitura e sem chave nem motivo com leitura", async () => {
   const f = fixture({ cancel: async () => ({ kind: "accepted" }) });
+  const uncertain = fixture({ cancel: async () => ({ kind: "unknown" }) });
+  const pending = await uncertain.cancel();
+  assert.equal(pending.status, 202);
+  assert.deepEqual(pending.data, { id: uncertain.document.id, status: "CONFIRMED" });
+
+  const receipt = await f.cancel();
+  assert.deepEqual(receipt.data, { id: f.document.id, status: "CANCELLED" });
+  f.actor.permissions.push("fiscal_documents:read");
   const { data } = await f.cancel();
   assert.deepEqual(Object.keys(data).sort(), ["cancelPending", "cancelledAt", "documentType", "id", "number", "replayed", "status"]);
 });
@@ -175,7 +185,7 @@ test("Porta de produção fechada conserva CT-e confirmado e responde 503 no rep
   assert.deepEqual(await f.repo.findById(f.actor.tenantId, f.document.id), f.document);
 });
 
-test("O job consulta uma intenção incerta sem reenviar quando o emissor já recebeu", async () => {
+test("O resolvedor consulta uma intenção incerta sem reenviar quando o emissor já recebeu", async () => {
   let lookups = 0;
   let calls = 0;
   const f = fixture({

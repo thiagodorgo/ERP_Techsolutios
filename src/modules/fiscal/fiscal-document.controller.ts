@@ -75,7 +75,10 @@ export class FiscalDocumentController {
       await this.audit(request, cancelPending ? "fiscal.cte.cancel_pending" : "fiscal.cte.cancelled", document.id, {
         status: document.status, replayed,
       });
-      return { status: cancelPending ? 202 : 200, data: { ...document, cancelPending, replayed } };
+      const data = actor.permissions.includes("fiscal_documents:read")
+        ? { ...document, cancelPending, replayed }
+        : { id: document.id, status: document.status };
+      return { status: cancelPending ? 202 : 200, data };
     }
     await this.audit(request, "fiscal.document.cancel_requested", result.document.id, {
       status: result.document.status, replayed: result.replayed,
