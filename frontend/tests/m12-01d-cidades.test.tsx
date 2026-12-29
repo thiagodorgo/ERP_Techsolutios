@@ -159,6 +159,16 @@ test("o cartão Estados conta as UFs atendidas e leva ao gráfico, sem filtrar a
     await press(estados(view.container));
     assert.equal(rows(view.container).length, 3);
     assert.equal(dom.doc.activeElement.getAttribute("data-testid"), "cidades-por-uf");
+    assert.equal(estados(view.container)?.getAttribute("aria-pressed"), "false");
+
+    const ufSp = () => elements(view.container, (el) => el.localName === "button" && el.getAttribute("data-alvo") === "SP")[0];
+    await press(ufSp());
+    assert.equal(estados(view.container)?.getAttribute("aria-pressed"), "true");
+    assert.equal(rows(view.container).length, 2);
+
+    await press(ufSp());
+    assert.equal(estados(view.container)?.getAttribute("aria-pressed"), "false");
+    assert.equal(rows(view.container).length, 3);
   } finally { await view.unmount(); }
 });
 
