@@ -203,6 +203,7 @@ export function buildFinancialReportSpec(actor: ReportActor, filters: FinancialR
     tenantId: actor.tenantId,
     generatedAt: new Date(clock()),
     ...filters,
+    searchDocumentOnly: !actor.permissions.includes("parties:read_personal"),
     profile: FINANCIAL_VIEW_PROFILES[filters.view],
     ...(scope.organizationWide ? {} : {
       allowedBranchIds: [...scope.branchIds],

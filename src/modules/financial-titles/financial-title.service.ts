@@ -210,6 +210,11 @@ export function buildFinancialTitleListInput(actor: FinancialTitleActorContext, 
   const scopedDirections = directions.filter(
     (direction) => direction === viewDirection && (requestedDirection === undefined || requestedDirection === direction),
   );
+  const personal = actor.permissions.includes("parties:read_personal");
+  const partyName = optionalString(query.party_name ?? query.partyName);
+  if (partyName !== undefined && !personal) {
+    throw new FinancialTitleError(403, "FINANCIAL_TITLE_FORBIDDEN", "permission_denied", "A pesquisa por nome exige acesso a dados pessoais.");
+  }
   return {
     ...shared,
     // Aberto nunca inclui o excluído (§5.1), ainda que a query peça.
@@ -218,7 +223,8 @@ export function buildFinancialTitleListInput(actor: FinancialTitleActorContext, 
     statuses: FINANCIAL_TITLE_OPEN_STATUSES,
     directions: scopedDirections,
     partyId: optionalString(query.party_id ?? query.partyId),
-    partyName: optionalString(query.party_name ?? query.partyName),
+    partyName,
+    searchDocumentOnly: !personal,
     search: optionalString(query.search),
     dueCivilFrom: parseCivilFilterDate(query.from ?? query.dueFrom, "from"),
     dueCivilTo: parseCivilFilterDate(query.to ?? query.dueTo, "to"),

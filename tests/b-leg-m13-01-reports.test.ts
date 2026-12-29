@@ -421,3 +421,19 @@ test("07c: relatório autorizado mantém o nome e exportação restrita entrega 
     assert.doesNotMatch(csv, /Cliente ana/);
   }
 });
+
+test("títulos: pesquisa e totais usam somente documento sem acesso ao nome", async () => {
+  const repository = new InMemoryReportRepository();
+  repository.setRows(TENANT_A, [{ ...row("123", "10.25"), partyName: "Pessoa Sigilosa", description: "Pessoa Sigilosa" }]);
+  const service = new ReportService(repository);
+  const pagination = { limit: 1, offset: 0 };
+  const name = { ...filters, search: "Sigilosa" };
+  const document = { ...filters, search: "DOC-123" };
+  const personal: ReportActor = { ...actor, permissions: [...actor.permissions, "parties:read_personal"] };
+
+  assert.equal((await service.listFinancialTitles(actor, name, pagination)).total, 0);
+  assert.equal((await service.listFinancialTitles(actor, document, pagination)).items[0]?.partyName, "P. S.");
+  assert.equal((await service.listFinancialTitles(personal, name, pagination)).total, 1);
+  const exported = await service.requestExport(actor, name, "csv");
+  assert.equal(exported.status === 200 && exported.file.rowCount, 0);
+});

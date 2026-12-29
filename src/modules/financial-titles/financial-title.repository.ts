@@ -405,7 +405,8 @@ export class InMemoryFinancialTitleRepository implements FinancialTitleRepositor
     if (input.partyName !== undefined && !normalizeSearchText(title.partyName).includes(normalizeSearchText(input.partyName))) return false;
     if (input.search !== undefined) {
       const needle = normalizeSearchText(input.search);
-      const haystack = `${normalizeSearchText(title.partyName)} ${normalizeSearchText(title.document ?? "")}`;
+      const document = normalizeSearchText(title.document ?? "");
+      const haystack = input.searchDocumentOnly ? document : `${normalizeSearchText(title.partyName)} ${document}`;
       if (!haystack.includes(needle)) return false;
     }
     if (input.overdue !== undefined && isTitleOverdue(title.status, title.dueDate, now) !== input.overdue) return false;

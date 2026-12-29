@@ -556,11 +556,12 @@ function buildViewFilters(input: ListFinancialTitleInput): Prisma.Sql[] {
   if (input.yardIds !== undefined) filters.push(Prisma.sql`yard_id = ANY(${[...input.yardIds]}::uuid[])`);
   if (input.launchId !== undefined) filters.push(Prisma.sql`launch_id = ${input.launchId}::uuid`);
   if (input.partyName !== undefined) filters.push(Prisma.sql`${normalizedColumn("party_name")} LIKE ${likePattern(input.partyName)}`);
-  // `search` procura no nome OU no documento (o mesmo efeito do predicado em memória).
+  // O documento do título continua pesquisável com ou sem acesso a nomes.
   if (input.search !== undefined) {
-    filters.push(
-      Prisma.sql`(${normalizedColumn("party_name")} LIKE ${likePattern(input.search)} OR ${normalizedColumn("document")} LIKE ${likePattern(input.search)})`,
-    );
+    const documentMatch = Prisma.sql`${normalizedColumn("document")} LIKE ${likePattern(input.search)}`;
+    filters.push(input.searchDocumentOnly
+      ? documentMatch
+      : Prisma.sql`(${normalizedColumn("party_name")} LIKE ${likePattern(input.search)} OR ${documentMatch})`);
   }
   // B-LEG-M04-03a (R9) — o período da vista é a DATA CIVIL do vencimento, inclusivo nos dois limites.
   if (input.dueCivilFrom !== undefined) filters.push(Prisma.sql`${DUE_CIVIL_DATE} >= ${input.dueCivilFrom}`);

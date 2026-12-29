@@ -126,9 +126,10 @@ function buildSettlementFilters(input: ListFinancialSettlementInput): Prisma.Sql
   if (input.paymentMethod !== undefined) filters.push(Prisma.sql`e.payment_method = ${input.paymentMethod}`);
   if (input.partyName !== undefined) filters.push(Prisma.sql`${normalizedTitleColumn("party_name")} LIKE ${likePattern(input.partyName)}`);
   if (input.search !== undefined) {
-    filters.push(
-      Prisma.sql`(${normalizedTitleColumn("party_name")} LIKE ${likePattern(input.search)} OR ${normalizedTitleColumn("document")} LIKE ${likePattern(input.search)})`,
-    );
+    const documentMatch = Prisma.sql`${normalizedTitleColumn("document")} LIKE ${likePattern(input.search)}`;
+    filters.push(input.searchDocumentOnly
+      ? documentMatch
+      : Prisma.sql`(${normalizedTitleColumn("party_name")} LIKE ${likePattern(input.search)} OR ${documentMatch})`);
   }
   if (input.occurredCivilFrom !== undefined) filters.push(Prisma.sql`${OCCURRED_CIVIL_DATE} >= ${input.occurredCivilFrom}::date`);
   if (input.occurredCivilTo !== undefined) filters.push(Prisma.sql`${OCCURRED_CIVIL_DATE} <= ${input.occurredCivilTo}::date`);

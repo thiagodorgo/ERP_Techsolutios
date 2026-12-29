@@ -114,7 +114,7 @@ type Ambiente = {
 
 const CHAVES_FIXAS = ["CC1", "CC2", "CC3", "FC1", "FC2", "OC1", "OC2", "DT1", "DT2", "CX1", "CX2", "CX_E1", "CX_E2", "PARTE_A", "PARTE_B", "PARTE_C", "PARTE_D", "PARTE_E", "PARTE_F", "PARTE_G"] as const;
 
-function atorDe(tenantId: string, permissions: readonly Permission[] = ["financial_titles:read", "financial_entries:read"]): Ator {
+function atorDe(tenantId: string, permissions: readonly Permission[] = ["financial_titles:read", "financial_entries:read", "parties:read_personal"]): Ator {
   return { tenantId, userId: randomUUID(), roles: ["finance"], permissions };
 }
 

@@ -342,7 +342,12 @@ function financialWhere(input: FinancialReportQuery): Prisma.FinancialTitleWhere
   if (input.costCenterId) where.cost_center_id = input.costCenterId;
   if (input.originCategoryId) where.origin_category_id = input.originCategoryId;
   if (input.accountId) where.account_id = input.accountId;
-  if (input.search) where.AND = [{ OR: [{ party_name: { contains: input.search, mode: "insensitive" } }, { document: { contains: input.search, mode: "insensitive" } }, { description: { contains: input.search, mode: "insensitive" } }] }];
+  if (input.search) {
+    const match = { contains: input.search, mode: "insensitive" } as const;
+    where.AND = input.searchDocumentOnly
+      ? [{ document: match }]
+      : [{ OR: [{ party_name: match }, { document: match }, { description: match }] }];
+  }
   const scope = buildFinancialScopePredicate(input);
   if (scope) where.AND = [...asWhereList(where.AND), scope];
   return where;
@@ -438,7 +443,9 @@ function memoryRowMatchesFilters(row: FinancialReportRow, input: FinancialReport
   if (input.originCategoryId && row.originCategoryId !== input.originCategoryId) return false;
   if (input.accountId && row.accountId !== input.accountId) return false;
   if (input.search) {
-    const haystack = `${row.partyName} ${row.document ?? ""} ${row.description ?? ""}`.toLocaleLowerCase("pt-BR");
+    const document = row.document ?? "";
+    const searchable = input.searchDocumentOnly ? document : `${row.partyName} ${document} ${row.description ?? ""}`;
+    const haystack = searchable.toLocaleLowerCase("pt-BR");
     if (!haystack.includes(input.search.toLocaleLowerCase("pt-BR"))) return false;
   }
   return true;
