@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
+import { env } from "../src/config/env.js";
 import {
   startJobWorkerIfEnabled,
   type JobWorkerModules,
@@ -349,17 +350,24 @@ test("T04B-05 job de cancelamento resolve CT-e incerto sem replay HTTP", async (
 for (const enabled of [true, false]) {
   test(`CA-04B-08 · boot padrão do cancelamento fiscal com flag ${enabled}`, async () => {
     const { options, starts, redis } = setup();
-    const result = await startJobWorkerIfEnabled({
-      jobsWorkerEnabled: options.jobsWorkerEnabled,
-      coreSaasPersistence: options.coreSaasPersistence,
-      nationalNfseEnabled: enabled,
-      modules: options.modules,
-      queue: options.queue,
-      startHeartbeat: false,
-    });
+    const previous = {
+      JOBS_WORKER_ENABLED: env.JOBS_WORKER_ENABLED,
+      CORE_SAAS_PERSISTENCE: env.CORE_SAAS_PERSISTENCE,
+      NFSE_NATIONAL_ENABLED: env.NFSE_NATIONAL_ENABLED,
+    };
+    Object.assign(env, { JOBS_WORKER_ENABLED: true, CORE_SAAS_PERSISTENCE: "prisma", NFSE_NATIONAL_ENABLED: enabled });
+    try {
+      const result = await startJobWorkerIfEnabled({
+        modules: options.modules,
+        queue: options.queue,
+        startHeartbeat: false,
+      });
 
-    assert.equal(result.started, true);
-    assert.equal(typeof starts[0]?.registry?.get(NATIONAL_NFSE_CANCEL_JOB_NAME), enabled ? "function" : "undefined");
-    assert.equal(redis.jobs.filter(({ name }) => name === NATIONAL_NFSE_CANCEL_JOB_NAME).length, enabled ? 1 : 0);
+      assert.equal(result.started, true);
+      assert.equal(typeof starts[0]?.registry?.get(NATIONAL_NFSE_CANCEL_JOB_NAME), enabled ? "function" : "undefined");
+      assert.equal(redis.jobs.filter(({ name }) => name === NATIONAL_NFSE_CANCEL_JOB_NAME).length, enabled ? 1 : 0);
+    } finally {
+      Object.assign(env, previous);
+    }
   });
 }
