@@ -3,7 +3,7 @@ import test from "node:test";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { conferInitialAccessAreas, type AreaConferenceInput, type ConferenceGrant } from "../src/modules/core-saas/access-scope/initial-access-areas.js";
 import { LOCATION_SCREEN_KEYS, PLATFORM_ONLY_SCREEN_KEYS } from "../src/modules/core-saas/permissions/fleet-grant-authority.js";
-import type { YardArea } from "../src/modules/navigation/yard-areas.js";
+import { YARD_AREAS, type YardArea } from "../src/modules/navigation/yard-areas.js";
 
 const now = new Date("2026-12-27T12:00:00Z");
 const area = (kind: YardArea["class"], reach: string[], name: string): YardArea => ({ method: "GET", pattern: "/", area: name, class: kind, owner: "bloco", reach, evidence: null });
@@ -22,6 +22,18 @@ test("T-29 áreas abertas barram, fechadas avisam e alcance integral não acusa"
   input.people = [{ id: "p1", active: true, wholeOrganization: true, permissions: ["read"] }];
   input.areas = [area("ABERTA", ["*"], "aberta")];
   assert.deepEqual(conferInitialAccessAreas(input).open, []);
+});
+
+test("T-29 anexos genéricos exigem as permissões do tipo na conferência", () => {
+  const input = base();
+  input.areas = YARD_AREAS.filter((entry) => entry.area === "anexos");
+  const person = input.people![0]!;
+  for (const permissions of [["financial_entries:read"], ["damages:read"], ["screen:fleet.damages"]]) {
+    input.people = [{ ...person, permissions }];
+    assert.deepEqual(conferInitialAccessAreas(input).open, []);
+  }
+  input.people = [{ ...person, permissions: ["damages:read", "screen:fleet.damages"] }];
+  assert.deepEqual(conferInitialAccessAreas(input).open.map((finding) => finding.area), ["anexos"]);
 });
 
 test("T-30 pessoa ativa fora da lista barra", () => {

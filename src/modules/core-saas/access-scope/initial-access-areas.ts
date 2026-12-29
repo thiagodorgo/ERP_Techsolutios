@@ -38,8 +38,11 @@ export function conferInitialAccessAreas(input: AreaConferenceInput): AreaConfer
     if (person.wholeOrganization) continue;
     const permissions = new Set(person.permissions!);
     for (const area of areas) {
-      if ((area.class !== "ABERTA" && area.class !== "FECHADA") ||
-          !area.reach.some((key) => key === "*" || permissions.has(key))) continue;
+      if (area.class !== "ABERTA" && area.class !== "FECHADA") continue;
+      const reachesArea = area.reachAlternatives
+        ? area.reachAlternatives.some((keys) => keys.every((key) => permissions.has(key)))
+        : area.reach.some((key) => key === "*" || permissions.has(key));
+      if (!reachesArea) continue;
       const key = JSON.stringify([person.id, area.class, area.area, area.owner]);
       if (seen.has(key)) continue;
       seen.add(key);
