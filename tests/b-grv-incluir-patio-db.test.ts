@@ -40,6 +40,7 @@ test("F6 via HTTP grava uma única recepção e reverte o ato quando a baixa fal
     const [
       { createApp }, { PrismaCoreSaasService }, { PrismaCoreSaasStore }, { signAccessToken },
       { createPrismaLegacyImportRunTarget }, { ApprovalService }, { RlsPrismaApprovalRepository },
+      { RlsPrismaChargeRepository }, { assertLegacyBilledPeriodConfirmedTx },
     ] = await Promise.all([
       import("../src/app.js"),
       import("../src/modules/core-saas/services/prisma-core-saas.service.js"),
@@ -48,6 +49,8 @@ test("F6 via HTTP grava uma única recepção e reverte o ato quando a baixa fal
       import("../src/modules/legacy-import/legacy-import-run-prisma.js"),
       import("../src/modules/work-orders/approval.service.js"),
       import("../src/modules/work-orders/approval-prisma.repository.js"),
+      import("../src/modules/charging/charge-prisma.repository.js"),
+      import("../src/modules/release/release-legacy-billed-period.js"),
     ]);
 
     const keys = ["legacy_archive:read", "legacy_archive:read_yard", "legacy_archive:promote", "impound:create"] as const;
@@ -229,6 +232,35 @@ test("F6 via HTTP grava uma única recepção e reverte o ato quando a baixa fal
     assert.equal(excludedProcess.entered_at?.toISOString(), excludedApproval.decidedAt.toISOString());
     assert.equal(excludedProcess.declared_entered_at?.toISOString(), "2020-04-12T03:00:00.000Z");
     assert.equal((await snapshot()).charges, 0);
+
+    // T-18: a inclusão aciona os portões reais de diária e liberação nos dois modos de origem.
+    const charges = new RlsPrismaChargeRepository(db);
+    for (const [included, expectedEntry] of [
+      [process, "2020-04-12T03:00:00.000Z"],
+      [excludedProcess, excludedApproval.decidedAt.toISOString()],
+    ] as const) {
+      const readReleaseGate = () => withTenantRls(db, tenantId, (tx) =>
+        assertLegacyBilledPeriodConfirmedTx(tx, tenantId, included.id, "start"));
+
+      assert.equal((await charges.loadAccrualContext(tenantId, included.id))?.legacyHold, true);
+      await assert.rejects(readReleaseGate, { reason: "legacy_billed_period_unconfirmed" });
+
+      // A conferência sintética declara que nada foi cobrado e não altera o marco da inclusão.
+      await withTenantRls(db, tenantId, (tx) => tx.legacyBilledPeriodCheck.create({
+        data: {
+          ...where,
+          impound_process_id: included.id,
+          status: "confirmed",
+          checked_by: approver.id,
+          other_charges: "none",
+        },
+      }));
+
+      const accrual = await charges.loadAccrualContext(tenantId, included.id);
+      assert.equal(accrual?.legacyHold, false);
+      assert.equal(accrual?.enteredAt?.toISOString(), expectedEntry);
+      assert.equal((await readReleaseGate()).status, "confirmed");
+    }
   } finally {
     try {
       if (server) await closeServer(server);
