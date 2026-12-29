@@ -165,15 +165,6 @@ export const APPEARANCE_SCREENS: readonly AppearanceScreen[] = [
       { value: "C", label: "Como o app vai ver" },
     ],
   },
-  {
-    key: "processo-dossie",
-    label: "Ficha do processo",
-    options: [
-      { value: "A", label: "Página padrão, seções empilhadas" },
-      { value: "B", label: "Indicadores no topo e abas" },
-      { value: "C", label: "Resumo em blocos e seções que abrem" },
-    ],
-  },
   // B-LEG-M11-08 (fatia 08b) — Acervo do sistema velho (referência `screen-refs/acervo-legado-3opcoes.reference.html`).
   // Padrão A. Contêiner: `modules/legacy-archive/pages/LegacyArchivePage.tsx`.
   {
@@ -211,4 +202,5 @@ export const READY_SCREENS: Readonly<Record<string, Appearance>> = Object.freeze
   "ordens-judiciais": "B",
   "leiloes": "B",
   "vistoria-correcao": "B",
+  "processo-dossie": "C",
 });

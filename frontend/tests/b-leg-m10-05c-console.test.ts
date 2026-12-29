@@ -4,6 +4,7 @@ import test, { after } from "node:test";
 
 import { propsOf, text } from "./helpers/mini-dom";
 import { act, all, assertSemErroNoConsole, calls, dom, event, h, montar, recusa, servidor, settle, type Call, type Reply } from "./helpers/pagina-viva";
+import { abrirTodas } from "./helpers/abrir-todas";
 
 // B-LEG-M10-05 (05c) — Processos, Ficha do processo e Notificações no padrão do console, com as páginas REAIS:
 //   T-05C-01 aparências registradas, a A de partida, mesmos dados e ações;
@@ -22,7 +23,6 @@ const { NotificacoesPage } = await import("../src/modules/patios/notifications/p
 const { DossiePrintDocument } = await import("../src/modules/patios/processes/components/DossiePrintDocument");
 const { QrLabelPrintAction } = await import("../src/modules/patios/processes/qr-label/QrLabelPrintAction");
 const { APPEARANCE_SCREENS } = await import("../src/modules/appearance/appearance.registry");
-const { SCREEN_DEFAULT_APPEARANCE } = await import("../src/modules/appearance/appearance.storage");
 
 after(assertSemErroNoConsole);
 
@@ -54,10 +54,9 @@ const rede = (over: Rede = {}) => (call: Call): Reply => {
 const PROCESSOS = { page: ProcessosPage, route: "/patios/processos", permissions: ["impound:read"] };
 const listas = () => calls.filter((call) => call.path === "/impound-processes" && call.query.get("limit") !== "1");
 
-test("T-05C-01 Ficha registrada com a A de partida; Processos é um desenho só, com as mesmas linhas e o detalhe", async () => {
+test("T-05C-01 Ficha e Processos são um desenho só, com as mesmas linhas e o detalhe", async () => {
   assert.equal(APPEARANCE_SCREENS.find((screen) => screen.key === "processos"), undefined);
-  assert.deepEqual(APPEARANCE_SCREENS.find((screen) => screen.key === "processo-dossie")?.options.map((option) => option.value), ["A", "B", "C"]);
-  assert.equal((SCREEN_DEFAULT_APPEARANCE as Record<string, string>)["processo-dossie"] ?? "A", "A");
+  assert.equal(APPEARANCE_SCREENS.find((screen) => screen.key === "processo-dossie"), undefined);
   servidor(rede());
   const tela = await montar(PROCESSOS);
   assert.equal(all(tela.main(), (el) => el.hasAttribute("data-aparencia"))[0]?.getAttribute("data-aparencia"), "B");
@@ -180,10 +179,15 @@ const ficha = (base: () => Reply) => (call: Call): Reply => {
   return null;
 };
 const FICHA = { page: ProcessoDossiePage, route: "/patios/processos/:processId", url: `/patios/processos/${ID}`, permissions: ["impound:read", "impound:notify"] };
+async function montarFicha(over: Partial<Parameters<typeof montar>[0]> = {}) {
+  const tela = await montar({ ...FICHA, ...over });
+  if (await abrirTodas(tela.main(), act)) await settle();
+  return tela;
+}
 
-test("T-05C-04 a ficha traz dados, restrições, documentos, notificações e histórico, na aparência de partida", async () => {
+test("T-05C-04 a ficha traz dados, restrições, documentos, notificações e histórico", async () => {
   servidor(ficha(() => ({ body: { data: detalhe() } })));
-  const tela = await montar(FICHA);
+  const tela = await montarFicha();
   const conteudo = tela.text();
   let posicao = -1;
   for (const secao of [/ABC1D23/, /Restrições legais/, /Restrição judicial de transferência/]) {
@@ -253,12 +257,12 @@ test("T-05C-05 Processos: carregando, vazio, erro com nova tentativa, acesso nã
 
 test("T-05C-05 Ficha: acesso não permitido não deixa dado; a linha em foco tem contorno visível", async () => {
   servidor(ficha(() => recusa(403)));
-  const negada = await montar(FICHA);
+  const negada = await montarFicha();
   assert.ok(negada.state("forbidden") >= 1);
   assert.doesNotMatch(negada.text(), /ABC1D23|Renajud/);
   await negada.unmount();
   servidor(ficha(() => recusa(500)));
-  const erro = await montar(FICHA);
+  const erro = await montarFicha();
   assert.match(erro.text(), /Não foi possível carregar/);
   await erro.unmount();
   assert.match(CSS, /tr[^{}]*:focus-visible[^{}]*\{[^}]*outline/, "contorno do foco na linha");
@@ -274,7 +278,7 @@ test("T-05C-05 Ficha: o histórico que falha na atualização automática não a
   let quebrado = false;
   const base = ficha(() => ({ body: { data: detalhe({ status: "JUDICIAL_HOLD", statusLabel: "Bloqueio judicial" }) } }));
   servidor((call) => call.path !== `/impound-processes/${ID}/events` ? base(call) : quebrado ? recusa(500) : { body: { items: [bloqueio] } });
-  const tela = await montar(OPERADOR);
+  const tela = await montarFicha(OPERADOR);
   assert.match(tela.text(), /Bloqueio registrado/);
   await tela.change(porId(tela, "ato-levantar-motivo"), { value: "Ordem revogada pelo juízo" });
   await tela.change(porId(tela, "ato-levantar-documento"), { value: "Ofício 12/2026" });
@@ -295,7 +299,7 @@ test("T-05C-05 Ficha: o histórico que falha na atualização automática não a
 test("T-05C-05 Ficha: histórico que nunca foi lido aparece como falha, não como vazio", async () => {
   const base = ficha(() => ({ body: { data: detalhe() } }));
   servidor((call) => (call.path === `/impound-processes/${ID}/events` ? recusa(500) : base(call)));
-  const tela = await montar(OPERADOR);
+  const tela = await montarFicha(OPERADOR);
   assert.match(tela.text(), /Não foi possível carregar o histórico/);
   assert.doesNotMatch(tela.text(), /Nenhum evento de custódia/);
   await tela.unmount();
@@ -306,7 +310,7 @@ test("T-05C-05 Ficha: a leitura da vaga que falha não vira \"sem vaga\" nem ofe
   let patio = "yard-1";
   const base = ficha(() => ({ body: { data: detalhe({ yardId: patio }) } }));
   servidor((call) => (/^\/yards\/[^/]+\/occupancy$/.test(call.path) ? ocupacao : call.path === "/yards" ? YARDS : base(call)));
-  const tela = await montar(OPERADOR);
+  const tela = await montarFicha(OPERADOR);
   assert.ok(calls.some((call) => call.path === "/yards/yard-1/occupancy"));
   assert.doesNotMatch(tela.text(), /Sem vaga alocada/);
   assert.match(tela.text(), /Não foi possível ler a vaga/);
@@ -369,7 +373,7 @@ test("T-05C-07 Linha do tempo: bloqueio, levantamento, troca de pátio e código
     evento(5, "Ajuste", { reason: "motivo_que_ninguem_traduziu", campoNovo: "VALOR_NOVO", source_system: "origem-x" }),
     evento(6, "Notificação", { event: "issued", kind: "OWNER_INITIAL", channel: "IN_PERSON", status: "ISSUED" }),
   ] } });
-  const tela = await montar(OPERADOR);
+  const tela = await montarFicha(OPERADOR);
   const texto = tela.text();
   for (const esperado of [/Ato: Bloqueio registrado/, /De: Custódia ativa/, /Para: Bloqueio judicial/, /Ato: Bloqueio levantado/, /Documento: Ofício 12\/2026/, /Etapa: Chegada confirmada/, /Registro: Diária/, /Referência: 05\/10\/2026/, /Valor total: R\$\s1\.234,50/, /Ocorrência: Notificação emitida/, /Canal: Pessoalmente/]) assert.match(texto, esperado);
   assert.doesNotMatch(texto, /\bAction\b|\bHOLD|holdId|Hold Id|Phase|received|Yard Id|chargeId|Charge Id|\bBRL\b|Total Amount|ninguem|Campo Novo|VALOR_NOVO|origem-x|Source|issued|IN_PERSON|\bhash\b/);
@@ -380,7 +384,7 @@ test("T-05C-08 Ficha: vaga que não se leu agora aparece como a última conhecid
   let ocupacao: Reply = vagas("A-01");
   const base = ficha(() => ({ body: { data: detalhe({ yardId: "yard-1" }) } }));
   servidor((call) => (/^\/yards\/[^/]+\/occupancy$/.test(call.path) ? ocupacao : call.path === "/yards" ? YARDS : base(call)));
-  const tela = await montar(OPERADOR);
+  const tela = await montarFicha(OPERADOR);
   const travado = (label: string) => propsOf(tela.button(label)!).disabled === true;
   assert.deepEqual([travado("Mover vaga"), travado("Liberar vaga")], [false, false]);
   await tela.press(tela.button("Liberar vaga"), "Liberar vaga");
@@ -402,7 +406,7 @@ test("T-05C-08 Ficha: sem o histórico, transição, bloqueio e saída ficam tra
   let quebrado = false;
   const base = ficha(() => ({ body: { data: detalhe({ status: "ACTIVE_CUSTODY", statusLabel: "Custódia ativa" }) } }));
   servidor((call) => call.path !== `/impound-processes/${ID}/events` ? base(call) : quebrado ? recusa(500) : { body: { items: [] } });
-  const tela = await montar({ ...OPERADOR, permissions: [...OPERADOR.permissions, "impound:transition", "impound:void"] });
+  const tela = await montarFicha({ ...OPERADOR, permissions: [...OPERADOR.permissions, "impound:transition", "impound:void"] });
   const painel = () => all(tela.main(), (el) => el.getAttribute("data-painel") === "atos-do-processo")[0]!;
   await tela.change(porId(tela, "ato-bloqueio-fundamento"), { value: "Ordem da 1ª Vara" });
   await tela.change(porId(tela, "ato-anular-motivo"), { value: "Aberto por engano" });
@@ -430,7 +434,7 @@ test("T-05C-08 Ficha: a janela de saída já aberta trava o envio quando o hist�
   let quebrado = false;
   const base = ficha(() => ({ body: { data: detalhe({ status: "ACTIVE_CUSTODY", statusLabel: "Custódia ativa" }) } }));
   servidor((call) => call.path !== `/impound-processes/${ID}/events` ? base(call) : quebrado ? recusa(500) : { body: { items: [] } });
-  const tela = await montar({ ...OPERADOR, permissions: [...OPERADOR.permissions, "impound:transition", "release:process", "release:approve"] });
+  const tela = await montarFicha({ ...OPERADOR, permissions: [...OPERADOR.permissions, "impound:transition", "release:process", "release:approve"] });
   await tela.press(tela.button("Registrar saída"), "Registrar saída");
   const janela = () => tela.dialogs()[0]!;
   const enviar = () => all(janela(), (el) => el.getAttribute("data-acao") === "registrar-saida")[0]!;

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
 import { elements, hasClass, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
+import { abrirTodas } from "./helpers/abrir-todas";
 
 // B-FECHA-RECEPCAO-TELA (F1b) — o painel e a janela "Recepção do veículo", com o serviço e o cliente HTTP reais do front
 // contra um servidor simulado que segue o contrato (revisão nova a cada gravação, conflito pela revisão, 404 sem vistoria,
@@ -642,7 +643,9 @@ async function mountInApp(node: unknown, path = "/", appearance = "A") {
   dom.intervals.length = 0;
   setStoredSessionPermissions({ ...mockSession, user: { ...mockSession.user, roles: [] } }, PERMISSIONS);
   dom.win.localStorage.setItem("erp-techsolutions.active-context", JSON.stringify(ACTIVE_CONTEXT));
-  return mount(h(MemoryRouter, { initialEntries: [path] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, node)))));
+  const page = await mount(h(MemoryRouter, { initialEntries: [path] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, node)))));
+  if (await abrirTodas(page.container, act)) await settle();
+  return page;
 }
 async function backgroundRefresh() {
   await act(async () => {
@@ -661,7 +664,6 @@ test("A15: modal e página do dossiê montam Pessoas do processo para o mesmo pr
     const server = createServer();
     const page = await mountInApp(entry, url, "B");
     try {
-      if (url === path) await press(page.container, "Identificação");
       assert.match(visible(page.container), /Pessoas do processo/, url === path ? "página" : "modal");
       assert.ok(server.log.some(({ method, path }) => method === "GET" && path.endsWith(`/${ID}/parties`)));
     } finally {

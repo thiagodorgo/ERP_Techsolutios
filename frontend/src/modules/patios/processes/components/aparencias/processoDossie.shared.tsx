@@ -3,14 +3,14 @@ import type { ReactNode } from "react";
 
 import { Card } from "../../../../../components/ui";
 import type { ReleaseView } from "../../../release/release.types";
-import { formatDate } from "../../processes.adapter";
+import { formatDate, NO_SERVER_DATA } from "../../processes.adapter";
+import { photoPositionLabel } from "../../recepcao.logic";
+import { InspectionAbsence } from "../RecepcaoPanel";
 import type { ImpoundStatus, InspectionView, LegalRestriction, OperationalProfile, ProcessDetail, VerifyResult } from "../../processes.types";
 
-// B-LEG-M01-04 (fatia 04b) — Ficha do processo, aparência A · "Página padrão, seções empilhadas" (referência aprovada
-// `screen-refs/processo-dossie-3opcoes.reference.html`, opção A). É a página de hoje com as seções novas da 04a:
-// Restrições legais em primeiro (é o que trava a liberação) e o Perfil operacional. Os painéis (vistoria, ofícios,
-// débitos, liberação…) continuam montados no CONTÊINER (`ProcessoDossiePage.tsx`) e chegam aqui prontos: as três
-// aparências só os arrumam. Este arquivo também guarda as peças que as três dividem.
+// B-LEG-M01-04 (fatia 04b) — peças da Ficha do processo (`screen-refs/processo-dossie-3opcoes.reference.html`). A tela
+// tem aparência única (C, B-CONFIGURACOES-USUARIO D1). Os painéis (vistoria, ofícios, débitos, liberação…) são montados
+// no CONTÊINER (`ProcessoDossiePage.tsx`) e chegam aqui prontos.
 
 /** As seções que o contêiner monta (painéis com estado e ações próprios). */
 export type DossieSections = {
@@ -205,25 +205,33 @@ export function ReleaseChecksCard({ release, failed, status }: { readonly releas
   );
 }
 
-export function ProcessoDossieViewA({ process, header, banners, sections, release, releaseFailed, now, restrictionsAction }: ProcessoDossieViewProps) {
+/** Situação das fotos obrigatórias: só o `complete` do servidor (sem a vistoria, nada a afirmar: ela pode não existir ou não ter sido lida). */
+export function photosStatus(inspection: InspectionView): string {
+  if (!inspection) return "Sem dados";
+  return inspection.complete ? "Completa" : "Incompleta";
+}
+
+export function RequiredSetsCard({ inspection }: { readonly inspection: InspectionView }) {
   return (
-    <div data-aparencia="A" className="page-stack">
-      {header}
-      {banners}
-      <LegalRestrictionsCard process={process} now={now} action={restrictionsAction} />
-      <OperationalProfileCard profile={process.operationalProfile} />
-      {sections.identity}
-      {sections.integrity}
-      {sections.timeline}
-      {sections.history}
-      {sections.inspection}
-      {sections.documents}
-      {sections.checklist}
-      {sections.fsm}
-      {sections.debts}
-      <ReleaseChecksCard release={release} failed={releaseFailed} status={process.status} />
-      {sections.release}
-      {sections.auction}
-    </div>
+    <Card title="Conjuntos exigidos">
+      {!inspection ? (
+        <InspectionAbsence>
+          <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>A vistoria de recepção ainda não foi registrada.</p>
+        </InspectionAbsence>
+      ) : inspection.requiredSets.length === 0 ? (
+        <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>O servidor não exige conjunto de fotos para este processo.</p>
+      ) : (
+        <>
+          <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13 }}>
+            {inspection.requiredSets.map((code) => (
+              <li key={code}>{photoPositionLabel(inspection.positions, code)}</li>
+            ))}
+          </ul>
+          <p style={{ margin: "8px 0 0", fontSize: 12, color: "var(--text-secondary)" }}>
+            Situação: <strong>{photosStatus(inspection)}</strong> · fotos feitas de cada conjunto: {NO_SERVER_DATA}
+          </p>
+        </>
+      )}
+    </Card>
   );
 }

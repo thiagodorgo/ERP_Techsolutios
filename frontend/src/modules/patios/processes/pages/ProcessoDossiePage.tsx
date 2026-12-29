@@ -9,7 +9,7 @@ import { VehicleDrawingProvider, vehicleDrawingType } from "../../../../componen
 import { canAccessExitQueue } from "../../../../layouts/appSidebarNav";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
-import { useScreenAppearance } from "../../../appearance";
+import { SingleDesignNotice } from "../../../appearance";
 import { useNavigationMenu } from "../../../navigation/useNavigationMenu";
 import { AuctionPanel } from "../../auction/components/AuctionPanel";
 import { GuiaDebitos } from "../../charges/components/GuiaDebitos";
@@ -51,9 +51,7 @@ import { VacateSpotModal } from "../components/VacateSpotModal";
 import { VehicleLookupPanel } from "../components/VehicleLookupPanel";
 import { VincularOsModal } from "../components/VincularOsModal";
 import { InTransitPill, YardTransferCard } from "../components/YardTransferCard";
-import { ProcessoDossieViewA } from "../components/aparencias/ProcessoDossieViewA";
-import type { DossieSections, ProcessoDossieViewProps } from "../components/aparencias/ProcessoDossieViewA";
-import { ProcessoDossieViewB } from "../components/aparencias/ProcessoDossieViewB";
+import type { DossieSections, ProcessoDossieViewProps } from "../components/aparencias/processoDossie.shared";
 import { ProcessoDossieViewC } from "../components/aparencias/ProcessoDossieViewC";
 import { deriveActiveHold, deriveDuplicateOf, deriveReturnProcess, getVehicleLabel } from "../processes.adapter";
 import { receiptSection } from "../recepcao.logic";
@@ -65,11 +63,10 @@ import { useProcessChecklistRuns } from "../useProcessChecklistRuns";
 import { useDossieIndicators, useProcessDossie } from "../useProcessDossie";
 import { useYardTransferReach } from "../useYardTransfers";
 
-// B-LEG-M01-04 (fatia 04b) — a Ficha do processo sai com as 3 aparências aprovadas
-// (`screen-refs/processo-dossie-3opcoes.reference.html`; D-TELAS-SAEM-COM-TRES, D-APARENCIA-POR-USUARIO). Este arquivo é
-// o CONTÊINER: as leituras, os painéis com ação própria (vistoria, ofícios, notificações, débitos, liberação, leilão) e
-// os modais ficam aqui; as vistas A/B/C só arrumam as seções. Os estados §7 (carregando, acesso não permitido, erro com
-// "tentar de novo", não encontrado e desatualizado) são do contêiner, iguais nas três.
+// B-LEG-M01-04 (fatia 04b) — a Ficha do processo (`screen-refs/processo-dossie-3opcoes.reference.html`, aparência única
+// C; B-CONFIGURACOES-USUARIO D1). Este arquivo é o CONTÊINER: as leituras, os painéis com ação própria (vistoria,
+// ofícios, notificações, débitos, liberação, leilão) e os modais ficam aqui; a vista só arruma as seções. Os estados §7
+// (carregando, acesso não permitido, erro com "tentar de novo", não encontrado e desatualizado) são do contêiner.
 const backLinkStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 6, color: "var(--tela-info)", fontSize: 13, fontWeight: 700, marginBottom: 14, textDecoration: "none" };
 
 const RECEIPT_ANCHOR = "receber-veiculo";
@@ -95,7 +92,6 @@ function ProcessoDossiePageContent() {
   const { session } = useAuth();
   const { can, permissions } = usePermissions();
   const menu = useNavigationMenu();
-  const { appearance } = useScreenAppearance("processo-dossie");
   const location = useLocation();
   // O endereço da lista de onde a ficha foi aberta (com os filtros); aberta direto, o voltar leva à lista limpa.
   const [listSearch] = useState(() => {
@@ -325,14 +321,14 @@ function ProcessoDossiePageContent() {
     const sections: DossieSections = {
       identity: (
         <>
-          {/* B-LEG-M01-13 (13b) — Consulta externa do veículo, no topo da Identificação: na aparência A fica logo abaixo
-              de Restrições legais (maquete EM-MAQ-13b); o painel arruma o próprio corpo pela aparência do usuário. */}
+          {/* B-LEG-M01-13 (13b) — Consulta externa do veículo, no topo da Identificação: fica logo abaixo
+              de Restrições legais (maquete EM-MAQ-13b); o painel usa o mesmo desenho da ficha. */}
           {canExternalLookup ? (
-            <VehicleLookupPanel appearance={appearance} process={process} context={context} onFichaChanged={() => void reload()} />
+            <VehicleLookupPanel appearance="C" process={process} context={context} onFichaChanged={() => void reload()} />
           ) : null}
           <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} spotUnread={spotUnread} vehicleTypeName={vehicleType?.name ?? null} canOpenServiceOrder={canOpenServiceOrder} />
           <ProcessFinancialInstitutionCard process={process} context={context} onChanged={() => void reload()} />
-          <ProcessPeopleCard processId={process.id} context={context} canUpdate={canUpdate} onChanged={() => void reload()} appearance={appearance} financialInstitutionName={process.financialInstitutionName} enteredAt={process.enteredAt} vehiclePlate={process.vehiclePlate} />
+          <ProcessPeopleCard processId={process.id} context={context} canUpdate={canUpdate} onChanged={() => void reload()} appearance="C" financialInstitutionName={process.financialInstitutionName} enteredAt={process.enteredAt} vehiclePlate={process.vehiclePlate} />
         </>
       ),
       integrity: (
@@ -411,7 +407,7 @@ function ProcessoDossiePageContent() {
             />
           </div>
           {/* B-LEG-M01-05 (05c, D4) — Atos do processo (bloquear, levantar, anular, reentrar): painel único, no mesmo
-              espaço da transição de estado nas 3 aparências; cada cartão só existe com a chave e no estado certo. */}
+              espaço da transição de estado; cada cartão só existe com a chave e no estado certo. */}
           <ProcessoAtosPanel
             process={process}
             activeHold={activeHold}
@@ -490,8 +486,8 @@ function ProcessoDossiePageContent() {
             fiscalTrigger={process.status === "RELEASED" ? <NfseReleaseTrigger processId={process.id} yardId={process.yardId} lines={statement?.lines ?? null} /> : null}
           />
           {/* B-NFSE-TELA (F3) — as notas fiscais de serviço do processo, logo depois da Liberação (referência
-              `nfse-3opcoes.reference.html`); o painel segue a aparência da ficha. */}
-          <NfseProcessPanel processId={process.id} yardId={process.yardId} released={process.status === "RELEASED"} lines={statement?.lines ?? null} appearance={appearance} />
+              `nfse-3opcoes.reference.html`); o painel usa o desenho da ficha. */}
+          <NfseProcessPanel processId={process.id} yardId={process.yardId} released={process.status === "RELEASED"} lines={statement?.lines ?? null} appearance="C" />
           <ManualNotesPanel key={process.id} processId={process.id} />
           <ExitDocumentsPanel processId={process.id} processStatus={process.status} context={context} />
         </>
@@ -536,11 +532,11 @@ function ProcessoDossiePageContent() {
       now,
       restrictionsAction: <EncerrarRestricao key={process.id} process={process} context={context} onClosed={() => void reload()} />,
     };
-    // A aparência é escolha PESSOAL do usuário; as três mostram os mesmos dados e as mesmas ações.
     view = (
       <InspectionReadingProvider value={inspectionReading}>
         <VehicleDrawingProvider value={vehicleType === undefined ? null : vehicleDrawingType(vehicleType)}>
-          {appearance === "B" ? <ProcessoDossieViewB {...viewProps} /> : appearance === "C" ? <ProcessoDossieViewC {...viewProps} /> : <ProcessoDossieViewA {...viewProps} />}
+          <SingleDesignNotice screenKey="processo-dossie" />
+          <ProcessoDossieViewC {...viewProps} />
         </VehicleDrawingProvider>
       </InspectionReadingProvider>
     );
@@ -586,7 +582,7 @@ function ProcessoDossiePageContent() {
           onRefreshStatement={() => reloadStatement()}
           debtBalance={statement?.balance ?? null}
           currency={statement?.currency ?? "BRL"}
-          appearance={appearance}
+          appearance="C"
           eventsUnread={eventsUnread}
           onRetry={() => void reload(true)}
           onClose={() => setExitModalOpen(false)}
