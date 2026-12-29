@@ -169,8 +169,12 @@ export function buildT13Contract(baseFile, historyFile, changesDirectory, { exce
       touchedHere.add(operation.key);
       const previous = touched.get(operation.key);
       if (operation.kind === "add") {
-        if (previous) throw new Error(`${event.id}: alterações incompatíveis da chave ${operation.key}`);
+        // Chave baixada só volta dizendo, em `reabre`, o id do evento que fez a última baixa.
+        if (previous && (previous.kind !== "remove" || operation.reabre !== previous.eventId)) {
+          throw new Error(`${event.id}: alterações incompatíveis da chave ${operation.key}`);
+        }
         if (entries.has(operation.key)) throw new Error(`${event.id}: add existente ${operation.key}`);
+        if (!previous && operation.reabre !== undefined) throw new Error(`${event.id}: reabre sem baixa anterior ${operation.key}`);
         entries.set(operation.key, { key: operation.key, reason: operation.reason, decisionRef: event.decisionRef });
       } else if (operation.kind === "remove") {
         if (previous && previous.kind !== "add") throw new Error(`${event.id}: alterações incompatíveis da chave ${operation.key}`);
