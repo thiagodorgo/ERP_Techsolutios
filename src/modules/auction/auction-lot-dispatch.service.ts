@@ -1,6 +1,6 @@
 import {
   canAccessScopedResource,
-  resolveActorAccessScope,
+  resolveEffectiveActorAccessScope,
   type EffectiveUserAccessScope,
   type UserAccessScopeReader,
 } from "../core-saas/access-scope/user-access-scope.js";
@@ -62,7 +62,10 @@ export class AuctionLotDispatchService {
     if (!this.accessScopes) {
       throw new AuctionError(503, "SCOPE_READER_UNAVAILABLE", "scope_reader_unavailable", "Access scope reader is unavailable.");
     }
-    return resolveActorAccessScope(this.accessScopes, actor);
+    // O MESMO resolvedor de alcance do restante do leilão: `readEffectiveReachForTenant` quando o leitor for o
+    // canônico (RlsUserAccessScopeRepository) — filial legada e grupo materializam seus pátios derivados; sem abrir
+    // pátio de outro grupo nem de outra organização (o fallback é o listByUserForTenant canônico).
+    return resolveEffectiveActorAccessScope(this.accessScopes, actor);
   }
 
   async create(actor: DispatchActor, eventId: string, body: Record<string, unknown>): Promise<{ id: string }> {

@@ -2342,12 +2342,19 @@ const memoryEventScopes: UserAccessScopeReader = {
   },
   async listByUserForTenant(userId, tenantId) {
     const grants = await getMemoryUserAccessScopeStoreForTests().listByUserForTenant(userId, tenantId);
+    if (grants.some((grant) => grant.scope_type === "ORGANIZATION")) return grants;
     const branchIds = grants.flatMap((grant) => grant.scope_type === "BRANCH" && grant.branch_id ? [grant.branch_id] : []);
-    if (!branchIds.length || grants.some((grant) => grant.scope_type === "ORGANIZATION")) return grants;
+    // F8 — a segunda origem de pátios: o grupo, a par da filial (a MESMA derivação do leitor canônico).
+    const yardGroupIds = grants.flatMap((grant) => grant.scope_type === "YARD_GROUP" && grant.yard_group_id ? [grant.yard_group_id] : []);
+    if (!branchIds.length && !yardGroupIds.length) return grants;
     const { items } = await getMemoryYardRepositoryForTests().listYards({
-      tenantId, allowedBranchIds: branchIds, allowedYardIds: [], offset: 0, limit: Number.MAX_SAFE_INTEGER,
+      tenantId, allowedBranchIds: undefined, allowedYardIds: undefined, offset: 0, limit: Number.MAX_SAFE_INTEGER,
     });
-    return [...grants, ...items.map((yard) => ({ scope_type: "YARD", yard_id: yard.id }))];
+    const derivedYards = items.filter((yard) =>
+      (yard.branchId !== undefined && branchIds.includes(yard.branchId)) ||
+      (yard.yardGroupId !== undefined && yardGroupIds.includes(yard.yardGroupId)),
+    );
+    return [...grants, ...derivedYards.map((yard) => ({ scope_type: "YARD", yard_id: yard.id }))];
   },
 };
 
