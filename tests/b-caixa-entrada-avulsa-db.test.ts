@@ -356,7 +356,7 @@ test("G-02-db · sessão legada personalizada lista contas de cada tela consumid
       where: { tenant_id: f.tenant, user_id: f.org.userId },
       data: { scope_type: "YARD", yard_id: f.yard.id },
     });
-    error(await f.request(list), 403, "screen_permission_required");
+    error(await f.request(list), 403, "area_needs_whole_company");
   });
 });
 
