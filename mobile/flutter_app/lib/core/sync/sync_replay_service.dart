@@ -1736,20 +1736,24 @@ class WorkOrderSyncReplayService {
   }
 
   /// Limpa SOMENTE o rascunho do `(tenantId, userId, workOrderLocalId)` que o
-  /// próprio `action` carrega — o `resultMap` já casou esta resposta com o
-  /// `client_action_id` da ação, portanto nenhum escopo alheio é limpo.
+  /// próprio `action` carrega, quando os campos ainda são os mesmos enviados.
+  /// O recibo de uma revisão anterior preserva qualquer edição posterior.
   Future<void> clearAcceptedTowIntakeDraft(SyncAction action) async {
     final localId = _readBackendWorkOrderId(action.payload['local_id']);
     final userId = _normalizeUserIdForDraft(action.userId);
     final tenantId = action.tenantId.trim();
-    if (localId == null || userId == null || tenantId.isEmpty) return;
+    final sent = TowIntakeDraft.fromPayload(action.payload);
+    if (localId == null || userId == null || tenantId.isEmpty || sent == null) {
+      return;
+    }
 
-    await _intakeDraftStore.clear(
+    await _intakeDraftStore.clearIfMatches(
       TowIntakeScope(
         tenantId: tenantId,
         userId: userId,
         workOrderLocalId: localId,
       ),
+      sent,
     );
   }
 

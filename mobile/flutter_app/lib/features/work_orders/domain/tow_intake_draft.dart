@@ -7,6 +7,7 @@
 /// replay compatível).
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -278,7 +279,7 @@ class TowIntakeDraft {
 abstract class TowIntakeDraftStore {
   Future<TowIntakeDraft?> load(TowIntakeScope scope);
   Future<void> save(TowIntakeScope scope, TowIntakeDraft draft);
-  Future<void> clear(TowIntakeScope scope);
+  Future<void> clearIfMatches(TowIntakeScope scope, TowIntakeDraft sent);
 }
 
 /// Implementação em memória (chave idêntica ao padrão de `ServiceNotes`).
@@ -301,8 +302,10 @@ class InMemoryTowIntakeDraftStore implements TowIntakeDraftStore {
   }
 
   @override
-  Future<void> clear(TowIntakeScope scope) async {
-    _entries.remove(_key(scope));
+  Future<void> clearIfMatches(TowIntakeScope scope, TowIntakeDraft sent) async {
+    final key = _key(scope);
+    final current = _entries[key];
+    if (current != null && _sameDraft(current, sent)) _entries.remove(key);
   }
 }
 
@@ -311,6 +314,21 @@ class SecureTowIntakeDraftStore implements TowIntakeDraftStore {
   const SecureTowIntakeDraftStore(this._storage);
 
   final FlutterSecureStorage _storage;
+  static Future<void>? _pendingWrite;
+
+  static Future<void> _serializeWrite(Future<void> Function() write) async {
+    final previous = _pendingWrite;
+    final done = Completer<void>();
+    final pending = done.future;
+    _pendingWrite = pending;
+    try {
+      if (previous != null) await previous;
+      await write();
+    } finally {
+      done.complete();
+      if (identical(_pendingWrite, pending)) _pendingWrite = null;
+    }
+  }
 
   static String _key(TowIntakeScope scope) {
     final identity = jsonEncode([
@@ -335,11 +353,26 @@ class SecureTowIntakeDraftStore implements TowIntakeDraftStore {
 
   @override
   Future<void> save(TowIntakeScope scope, TowIntakeDraft draft) =>
-      _storage.write(key: _key(scope), value: jsonEncode(draft._toFields()));
+      _serializeWrite(
+        () => _storage.write(
+          key: _key(scope),
+          value: jsonEncode(draft._toFields()),
+        ),
+      );
 
   @override
-  Future<void> clear(TowIntakeScope scope) => _storage.delete(key: _key(scope));
+  Future<void> clearIfMatches(TowIntakeScope scope, TowIntakeDraft sent) =>
+      _serializeWrite(() async {
+        final key = _key(scope);
+        final current = await _storage.read(key: key);
+        if (current == jsonEncode(sent._toFields())) {
+          await _storage.delete(key: key);
+        }
+      });
 }
+
+bool _sameDraft(TowIntakeDraft current, TowIntakeDraft sent) =>
+    jsonEncode(current._toFields()) == jsonEncode(sent._toFields());
 
 /// Fallback para instâncias construídas diretamente, fora dos providers.
 final sharedTowIntakeDraftStore = InMemoryTowIntakeDraftStore();

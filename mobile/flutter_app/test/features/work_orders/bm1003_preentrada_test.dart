@@ -669,6 +669,39 @@ void main() {
     },
   );
 
+  test('recibo da pré-entrada preserva revisão local posterior', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    const store = SecureTowIntakeDraftStore(FlutterSecureStorage());
+    final queue = InMemorySyncQueueRepository();
+    final repo = _repo(
+      session: _session(permissions: _fullPerms()),
+      queue: queue,
+      draftStore: store,
+    );
+    final sent = _validDraft();
+    await repo.completeTowWorkOrderWithIntake(_localId, sent);
+    final action = (await queue.actionsForTenant(_tenant)).single;
+    final revised = sent.copyWith(drvNumber: 'DRV-REVISADO');
+    await repo.saveTowIntakeDraft(_localId, revised);
+
+    final result = await WorkOrderSyncReplayService(
+      queue: queue,
+      api: MockWorkOrderSyncBatchApi(
+        results: [
+          SyncActionResult(
+            clientActionId: action.clientActionId,
+            status: 'processed',
+            resultRef: 'server-ref-1',
+          ),
+        ],
+      ),
+      towIntakeDraftStore: store,
+    ).replayTenant(_tenant);
+
+    expect(result.synced.single.clientActionId, action.clientActionId);
+    expect((await store.load(_scope()))?.drvNumber, 'DRV-REVISADO');
+  });
+
   testWidgets('preentrada usa um unico layout independente de AppAppearance', (
     t,
   ) async {
@@ -828,7 +861,8 @@ class _ReadOnceFailingDraftStore implements TowIntakeDraftStore {
       delegate.save(scope, draft);
 
   @override
-  Future<void> clear(TowIntakeScope scope) => delegate.clear(scope);
+  Future<void> clearIfMatches(TowIntakeScope scope, TowIntakeDraft sent) =>
+      delegate.clearIfMatches(scope, sent);
 }
 
 void _judgeDraftReadFailure() {
