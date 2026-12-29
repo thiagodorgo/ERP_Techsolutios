@@ -5,6 +5,7 @@ import { createPersistentRbacContextMiddleware } from "../../core-saas/middlewar
 import { handleAsyncRoute } from "../../core-saas/routes/http.js";
 import type { ICoreSaasService } from "../../core-saas/services/core-saas-service.interface.js";
 import { CoreSaasError } from "../../core-saas/types/core-saas.types.js";
+import { redactVehicleMarginReportValues, restrictVehicleMarginReportToYards } from "../../impound-payments/vehicle-margin-report.service.js";
 
 export type TowDriverMeResolver = (tenantId: string, userId: string) => Promise<{
   readonly id: string;
@@ -133,13 +134,23 @@ export function createMeRouter(
   router.get(
     "/me/vehicle-margins",
     handleAsyncRoute(async (request, response) => {
-      const tenantId = request.tenantContext?.tenantId;
-      if (!tenantId || tenantId === "anonymous") {
+      const actor = request.tenantContext;
+      const tenantId = actor?.tenantId;
+      const userId = actor?.userId;
+      if (!tenantId || tenantId === "anonymous" || !userId || userId === "anonymous") {
         response.status(401).json({ error: { code: "UNAUTHORIZED", message: "Tenant context required." } });
         return;
       }
+      // CA-5 — recorte de pátio: a organização inteira só para quem enxerga todos os pátios (`organizationWide`);
+      // os demais recebem só os pátios do próprio alcance efetivo.
+      const scope = await resolveVehicleMarginYardScope(tenantId, userId);
       const report = await readVehicleMarginReport(tenantId);
-      response.status(200).json({ data: report });
+      const scoped = scope.organizationWide
+        ? report
+        : restrictVehicleMarginReportToYards(report, scope.yardIds);
+      // CA-5 — permissão de ver valores: quem não tem `reports:money:read` não recebe os campos de dinheiro.
+      const canSeeValues = actor.permissions.includes("reports:money:read");
+      response.status(200).json({ data: canSeeValues ? scoped : redactVehicleMarginReportValues(scoped) });
     }),
   );
 
@@ -207,4 +218,20 @@ async function readVehicleMarginReport(tenantId: string) {
     import("../../../database/prisma.js"), import("../../impound-payments/vehicle-margin-report.prisma.js"),
   ]);
   return createVehicleMarginReportRepository(prisma).read(tenantId);
+}
+
+// CA-5 — alcance EFETIVO do usuário na organização (o mesmo leitor canônico do relatório de Faturamento): administrador
+// sem alcance gravado vale empresa inteira; quem tem pátio/filial/equipe/autoridade gravados segue restrito. Sem banco,
+// falha fechada (503).
+async function resolveVehicleMarginYardScope(tenantId: string, userId: string) {
+  const { env } = await import("../../../config/env.js");
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
+    throw new CoreSaasError(503, "persistence_unavailable", "Vehicle margin report requires database persistence.", "Vehicle margin report requires database persistence.");
+  }
+  const [{ prisma }, { RlsUserAccessScopeRepository }, { resolveEffectiveActorAccessScope }] = await Promise.all([
+    import("../../../database/prisma.js"),
+    import("../../core-saas/repositories/user-access-scope.repository.js"),
+    import("../../core-saas/access-scope/user-access-scope.js"),
+  ]);
+  return resolveEffectiveActorAccessScope(new RlsUserAccessScopeRepository(prisma), { userId, tenantId });
 }

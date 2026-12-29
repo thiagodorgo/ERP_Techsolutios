@@ -102,3 +102,41 @@ export function buildVehicleMarginReport(
     : null;
   return { rows: reportRows, totalCount, totalReceivedCents, totalEstimatedMarginCents };
 }
+
+// CA-5 (permissão, D-DONO-2912-TAXA-DA-PLATAFORMA-SO-PELO-STRIPE) — recorte de pátio da rota /me. Quem não enxerga a
+// organização inteira só recebe as linhas dos pátios do seu alcance; linha sem pátio (yardId null) não entra no recorte
+// (canAccessRequiredYard exige pátio nominal). Os totais são recalculados para valerem sobre o recorte, nunca sobre o todo.
+export function restrictVehicleMarginReportToYards(
+  report: VehicleMarginReport,
+  allowedYardIds: ReadonlySet<string>,
+): VehicleMarginReport {
+  const rows = report.rows.filter((row) => row.yardId !== null && allowedYardIds.has(row.yardId));
+  const totalCount = rows.reduce((sum, row) => sum + row.count, 0);
+  const totalReceivedCents = rows.reduce((sum, row) => sum + row.receivedCents, 0);
+  const everyRowHasRate = rows.every((row) => row.estimatedMarginCents !== null);
+  const totalEstimatedMarginCents = everyRowHasRate
+    ? rows.reduce((sum, row) => sum + (row.estimatedMarginCents ?? 0), 0)
+    : null;
+  return { rows, totalCount, totalReceivedCents, totalEstimatedMarginCents };
+}
+
+// CA-5 — a organização inteira (todos os pátios) só para quem enxerga todos os pátios (`organizationWide`). Quem não vê
+// VALORES (permissão `reports:money:read`) não recebe os campos de dinheiro — fica só quantidade e dimensões (mês/pátio).
+export type VehicleMarginReportRowWithoutValues = Readonly<{
+  month: string;
+  yardId: string | null;
+  count: number;
+  charged: false;
+}>;
+
+export type VehicleMarginReportWithoutValues = Readonly<{
+  rows: readonly VehicleMarginReportRowWithoutValues[];
+  totalCount: number;
+}>;
+
+export function redactVehicleMarginReportValues(report: VehicleMarginReport): VehicleMarginReportWithoutValues {
+  return {
+    totalCount: report.totalCount,
+    rows: report.rows.map(({ month, yardId, count, charged }) => ({ month, yardId, count, charged })),
+  };
+}
