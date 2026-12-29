@@ -8,12 +8,11 @@ import { databaseErrorCodes } from "../../database/transient-db-error.js";
 import { EnvVaultKeyProvider } from "../subscription-billing/vault/vault-keys.js";
 import { env } from "../../config/env.js";
 import { isProtectedLifecycleChange } from "./provider-change-policy.js";
-import { credentialView } from "./provider-connections.dto.js";
+import { credentialView, providerConnectionView, type ProviderConnectionListRow } from "./provider-connections.dto.js";
 import {
   activateConnection, auditProviderConnection, lockLiveCredential, lockProviderConnection, makeConnectionDefault, replaceCredential,
 } from "./provider-connection-writes.js";
 import { prepareCredential, rejectWrite } from "./credential-write.js";
-import type { ProviderConnection } from "./provider-connections.repository.js";
 import { ProviderConnectionService } from "./provider-connections.service.js";
 import { containsLikelyProviderKey } from "./provider-key-text.js";
 import { assignmentTransaction, withProviderAssignmentsTransaction } from "./provider-assignments-prisma.repository.js";
@@ -157,17 +156,19 @@ export class ProviderStore {
 
   list() {
     return this.run("provider_connections:read", async tx => {
-      const rows = await tx.$queryRaw<(ProviderConnection & { isDefault: boolean })[]>`
-        SELECT id,kind,provider,environment,label,status,is_default AS "isDefault"
+      const rows = await tx.$queryRaw<ProviderConnectionListRow[]>`
+        SELECT id,kind,provider,environment,label,status,is_default AS "isDefault",
+               created_at AS "createdAt",updated_at AS "updatedAt"
         FROM provider_connections WHERE tenant_id = ${this.actor.tenantId}::uuid ORDER BY created_at,id`;
       const live = await tx.$queryRaw<(Live & { connectionId: string })[]>`
         SELECT connection_id AS "connectionId",kind,last4,created_at AS "createdAt"
         FROM provider_connection_credentials WHERE tenant_id = ${this.actor.tenantId}::uuid AND revoked_at IS NULL`;
       const byKey = new Map(live.map(row => [row.connectionId + row.kind, row]));
-      return rows.map(row => ({
-        ...row, apiToken: credentialView(byKey.get(row.id + "api_token") ?? null),
-        webhookSecret: credentialView(byKey.get(row.id + "webhook_secret") ?? null),
-      }));
+      return rows.map(row => providerConnectionView(
+        row,
+        byKey.get(row.id + "api_token") ?? null,
+        byKey.get(row.id + "webhook_secret") ?? null,
+      ));
     });
   }
 

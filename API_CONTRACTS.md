@@ -3337,7 +3337,7 @@ A resposta da prévia vem em `data`: `month`, `items`, `totalRecords`, `incomple
 
 A organização vem da sessão autenticada. O cadastro é da organização. As atribuições a pátios pertencem à F3.
 
-- GET `/api/v1/provider-connections` exige `provider_connections:read` e retorna a lista com estado, ambiente e indicadores mascarados por tipo de credencial.
+- GET `/api/v1/provider-connections` exige `provider_connections:read` e retorna estado, ambiente, datas, padrão, `adapterAvailable` e os indicadores mascarados `credentials.api_token` e `credentials.webhook_secret`. Os campos `apiToken` e `webhookSecret` mantêm o mesmo indicador para clientes existentes.
 - POST `/api/v1/provider-connections` exige `provider_connections:manage` e recebe `kind`, `provider`, `environment` e `label`. Retorna 201 com o rascunho.
 - PUT `/api/v1/provider-connections/:connectionId/credentials` exige `provider_connections:manage` e recebe `kind` e `value`. Retorna 200 com configuração, sufixo e data. Erros incluem 403 por autoridade insuficiente, 404 por conexão ausente, 422 por confirmação pendente ou entrada inválida e 503 por cofre indisponível.
 - POST `/api/v1/provider-connections/:connectionId/webhook-key` exige `provider_connections:manage` e conexão Stripe de pagamento. Retorna 201 com `webhookKey` uma vez, com `Cache-Control: no-store`. A chave antiga é revogada na mesma transação.
