@@ -75,6 +75,7 @@ let calls: Call[] = [];
 let teams: Record<string, Team[]> = {};
 /** Resposta forçada da próxima escrita em /teams (o 409 da trava do servidor). */
 let writeReason: string | null = null;
+let teamReadStatus = 200;
 /** Segura o detalhe da organização A, para chegar depois da troca de organização. */
 let holdDetail: Promise<void> | null = null;
 
@@ -84,6 +85,7 @@ const apiError = (status: number, reason: string) => json(status, { error: { cod
 function installFetch() {
   calls = [];
   writeReason = null;
+  teamReadStatus = 200;
   holdDetail = null;
   teams = { [ORG_A]: [GUINCHO, RONDA, COBRANCA], [ORG_B]: [NORTE] };
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -95,6 +97,7 @@ function installFetch() {
     calls.push({ method, path, tenant, body });
     const own = teams[tenant ?? ""] ?? [];
 
+    if (method === "GET" && path === "/teams" && teamReadStatus !== 200) return apiError(teamReadStatus, "acesso_recusado");
     if (method === "GET" && path === "/teams") return json(200, { data: toTeamListDto({ items: own, total: own.length, limit: 100, offset: 0 }) });
     if (method === "GET" && path === "/users") return json(200, { data: USERS[tenant ?? ""] ?? [], items: USERS[tenant ?? ""] ?? [], pagination: { limit: 200, offset: 0, total: 2 } });
     // B-USUARIOS-POR-PATIO F2 — o seletor de líder trocou a fonte para GET /users/options (só id, nome, situação, tem equipe).
@@ -578,4 +581,20 @@ test("T-05 · CA-05: detalhe do usuário separa departamento e escopo não ofere
   } finally {
     await page.unmount();
   }
+});
+
+test("P-RECUSA Equipes preserva texto digitado e avisa", async () => {
+  seed(); installFetch();
+  const page = await mount(h(EquipesPage));
+  try {
+    await press(buttonByText(page.container, "Nova equipe"), "Nova equipe");
+    await type(byId(page.container, "team-field-name"), "Rascunho preservado", "nome");
+    teamReadStatus = 403;
+    const interval = [...dom.intervals].reverse().find((item) => item.fn !== null);
+    assert.ok(interval?.fn);
+    await act(async () => interval.fn?.());
+    await settle();
+    assert.equal(propsOf(byId(page.container, "team-field-name")!).value, "Rascunho preservado");
+    assert.match(text(page.container), /acesso/i);
+  } finally { await page.unmount(); }
 });

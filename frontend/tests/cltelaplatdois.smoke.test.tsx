@@ -265,3 +265,19 @@ test("paradas honestas: cabeçalho da biblioteca e um estado do padrão, sem nú
     await page.unmount();
   }
 });
+
+test("P-RECUSA Configurações preserva texto digitado e avisa", async () => {
+  let status = 200;
+  const page = await settings(["tenant_settings:read", "tenant_settings:update"], onlyParams(() => status));
+  try {
+    const field = elements(page.container, (el) => el.getAttribute("id") === "tenant-setting-organization-business-name")[0];
+    assert.ok(field);
+    await act(async () => (propsOf(field).onChange as (event: unknown) => void)({ target: { value: "Rascunho preservado" } }));
+    status = 403;
+    await tick();
+    const retained = elements(page.container, (el) => el.getAttribute("id") === "tenant-setting-organization-business-name")[0];
+    assert.ok(retained);
+    assert.equal(propsOf(retained).value, "Rascunho preservado");
+    assert.match(text(page.container), /acesso/i);
+  } finally { await page.unmount(); }
+});

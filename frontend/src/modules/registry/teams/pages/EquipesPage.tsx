@@ -122,15 +122,13 @@ function EquipesContent() {
   }, [listed]);
   const shownTeams = useMemo(() => (typeFilter ? listed.filter((team) => team.type === typeFilter) : listed), [listed, typeFilter]);
 
-  // O servidor recusou a leitura: nada do que estava na tela fica, nem reabre sozinho se o acesso voltar.
+  // A recusa limpa a listagem e os detalhes; o formulário aberto conserva o texto digitado.
   useEffect(() => {
     if (!refused) return;
     detailRequest.current += 1;
     setExpandedTeamId(null);
     setTeamDetails({});
     setUsers([]);
-    setModalOpen(false);
-    setEditing(null);
     setActionError(null);
   }, [refused]);
 
@@ -330,19 +328,12 @@ function EquipesContent() {
     />
   );
 
-  if (!canRead) {
-    return (
-      <section className="page-stack work-orders-page">
-        {header}
-        <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem acesso às equipes. Peça ao administrador da organização." />
-      </section>
-    );
-  }
-
   return (
     <section className="page-stack work-orders-page">
       {header}
 
+      {!canRead ? <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem acesso às equipes. Peça ao administrador da organização." /> : null}
+      {canRead ? <>
       {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
 
       <div className="pat-kpi-row pat-kpi-row--4" aria-live="polite">
@@ -500,6 +491,7 @@ function EquipesContent() {
         ) : null}
       </Card>
 
+      </> : null}
       {modalOpen ? (
         <TeamFormModal
           key={editing?.id ?? "new"}
@@ -507,6 +499,7 @@ function EquipesContent() {
           context={context}
           users={users}
           allowTypeChoice
+          accessRefused={refused}
           onClose={closeModal}
           onSaved={() => {
             closeModal();

@@ -32,11 +32,13 @@ export function TenantSettingRow({
   canUpdate,
   context,
   onSaved,
+  onDirtyChange,
 }: {
   readonly item: TenantSettingItem;
   readonly canUpdate: boolean;
   readonly context: TenantSettingsApiContext;
   readonly onSaved?: (saved?: TenantSettingItem) => void;
+  readonly onDirtyChange?: (key: string, dirty: boolean) => void;
 }) {
   const [draft, setDraft] = useState(item.value);
   const [saving, setSaving] = useState(false);
@@ -50,6 +52,7 @@ export function TenantSettingRow({
 
   function changeDraft(value: string) {
     setDraft(value);
+    onDirtyChange?.(item.key, value !== item.value);
     setStatus("idle");
     setErrorMessage(null);
   }
@@ -61,6 +64,7 @@ export function TenantSettingRow({
     try {
       const saved = await upsertTenantSetting(context, item.key, { value: draft });
       setStatus("saved");
+      onDirtyChange?.(item.key, false);
       onSaved?.(saved ?? undefined);
     } catch (error) {
       setStatus("error");

@@ -67,6 +67,7 @@ export function TeamFormModal({
   onSaved,
   onMembersChanged,
   allowTypeChoice = false,
+  accessRefused = false,
 }: {
   readonly team: Team | null;
   readonly context: TeamsApiContext;
@@ -77,6 +78,7 @@ export function TeamFormModal({
   readonly onSaved: (created?: Team) => void;
   readonly onMembersChanged?: () => void;
   // Só o cadastro de Equipes escolhe o tipo. O cadastro rápido da OS cria sempre equipe operacional: departamento não atende OS.
+  readonly accessRefused?: boolean;
   readonly allowTypeChoice?: boolean;
 }) {
   const isEdit = Boolean(team);
@@ -287,6 +289,7 @@ export function TeamFormModal({
   return (
     <Modal title={!team ? "Nova equipe" : isAdministrativeTeam(team) ? "Editar departamento" : "Editar equipe"} open onClose={onClose} size="lg">
       <form onSubmit={handleSubmit} noValidate>
+        {accessRefused ? <div role="alert">Acesso recusado na atualização. Seu texto foi mantido; confira seu acesso antes de salvar.</div> : null}
         {serverError ? (
           <Alert title="Não foi possível salvar" tone="danger">
             {serverError}
