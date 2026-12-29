@@ -11,3 +11,5 @@ O ensaio técnico e o de aceite usam bancos descartáveis independentes, horári
 | 5 | `go-no-go` | Compare contagens, totais, rejeições e hash do conteúdo reconciliado dos dois ensaios. Correlacione o conteúdo com os dois artefatos privados, que têm referências e horários próprios. Aplique o [checklist do app](go-no-go-app.md). |
 
 O M14 define a restauração operacional. O ensaio do app registra o resultado e o vínculo com o lote, snapshot e versões aprovados. Consulte também o [roteiro de ensaio do M14](../roteiro-ensaio.md).
+
+A entrada `buildM10CutoverArtifact(services, measurements)` espera que o executor componha `services.load` com `loadLegacySnapshot` e uma instância autenticada de `LegacyImportService`. A porta `services.reconcile` recebe o lote concluído e usa `LegacyReconciliationService.generate` com o snapshot conciliado desse lote. O adaptador devolve somente `m10_cutover@1`. O chamador guarda o artefato no registro privado de ensaio e compõe o go/no-go do M14.
