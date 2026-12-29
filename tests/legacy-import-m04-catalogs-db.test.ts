@@ -6,7 +6,7 @@ import type { PrismaClient } from "@prisma/client";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { LegacyImportBatchRunner, type RunLegacyImportInput } from "../src/modules/legacy-import/import-batch.runner.js";
-import { m04CheckpointOf, type M04ProveSource, type M04SourceRow } from "../src/modules/legacy-import/importers/m04.import.js";
+import { m04CheckpointOf, prepareM04Archive, type M04ProveSource, type M04SourceRow } from "../src/modules/legacy-import/importers/m04.import.js";
 import { legacyIssueKeyRef } from "../src/modules/legacy-import/legacy-import-issues.service.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
@@ -24,6 +24,31 @@ function catalogFixture() {
   const rows: Record<string, M04SourceRow[]> = Object.fromEntries(sources.map((table) => [table, []]));
   return { inventory, sources, rows };
 }
+
+test("T-11: a chave numérica só é aceita no catálogo com origem comprovada", () => {
+  const { inventory, rows, sources } = catalogFixture();
+  rows.financeiras = [
+    { sourceKey: "001", row: { fn_id: "001", fn_nome: "Primeira" } },
+    { sourceKey: "1", row: { fn_id: 1, fn_nome: "Segunda" } },
+    { sourceKey: "02", row: { fn_id: 2, fn_nome: "Terceira" } },
+    { sourceKey: "3.5", row: { fn_id: 3.5, fn_nome: "Quarta" } },
+    { sourceKey: "9007199254740992", row: { fn_id: Number.MAX_SAFE_INTEGER + 1, fn_nome: "Quinta" } },
+  ];
+  const manifest = Object.fromEntries(sources.map(table => [table, rows[table]!.length]));
+  const identity = {
+    sourceSnapshot: "first", extractorVersion: "fixture", transformerVersion: "fixture",
+    dictionaryVersion: "fixture", scope: "finance" as const,
+  };
+  const project = (financialInstitutions?: true) => prepareM04Archive(
+    randomUUID(), "synthetic-m04-catalog", identity, { inventory, rows, manifest, financialInstitutions }, () => ({}),
+  ).units.flat();
+  const catalog = project(true);
+  assert.deepEqual(catalog.filter(entry => !entry.issues.length).map(entry => [
+    entry.origin.sourceKey, entry.record.payload.fn_id, entry.institution,
+  ]), [["001", "001", { name: "Primeira" }], ["1", "1", { name: "Segunda" }]]);
+  assert.deepEqual(project().filter(entry => !entry.issues.length).map(entry => entry.origin.sourceKey), ["001"]);
+  assert.equal(rows.financeiras[1]!.row.fn_id, 1);
+});
 
 test("T-10/T-11 · financeiras por fn_id com conflitos locais, globais e no pacote; replay sem dinheiro", async (t) => {
   const admin = createPrismaClient(url);
