@@ -67,6 +67,7 @@ if (!databaseUrl) {
   const counts = async (w: World, tenantId: string) => ({
     credentials: await w.h.admin.authorityCredential.count({ where: { tenant_id: tenantId } }),
     units: await w.h.admin.authorityUnit.count({ where: { tenant_id: tenantId } }),
+    yardLinks: await w.h.admin.authorityUnitYard.count({ where: { tenant_id: tenantId } }),
   });
 
   // O serviço real sobre o papel do app, com uma porta de e-mail que guarda a mensagem.
@@ -99,6 +100,85 @@ if (!databaseUrl) {
     });
     return { status: response.status, text: await response.text() };
   };
+
+  test("J3-23/CA-27-db: emissão pelo console já libera pátios no portal, sem editar vínculos", async () => {
+    const w = await world();
+    const { signAuthoritySession } = await import("../src/modules/portal-shared/index.js");
+    const { env } = await import("../src/config/env.js");
+    const agencyName = "Órgão de emissão J3-23";
+    const issue = (unitName: string) => created(w, w.a, { authority_name: agencyName, authority_unit_name: unitName });
+    const checkPortal = async (id: string) => {
+      const session = await signAuthoritySession({ credentialId: id }, { secret: env.PORTAL_AUTHORITY_SESSION_SECRET });
+      const response = await fetch(`${w.portal}/portal/v1/authority/yards`, { headers: { authorization: `Bearer ${session}` } });
+      assert.deepEqual({ status: response.status, body: await response.json() }, {
+        status: 200, body: { data: { items: [{ id: w.a.yard, name: "Pátio a" }], defaultYardId: w.a.yard } },
+      });
+    };
+
+    await checkPortal((await issue("Primeira unidade")).id);
+    const agency = await w.h.admin.authorityUnit.findFirstOrThrow({
+      where: { tenant_id: w.a.id, kind: "ORGAO", name: agencyName },
+    });
+    const agencyLink = await w.h.admin.authorityUnitYard.findUniqueOrThrow({
+      where: { tenant_id_unit_id_yard_id: { tenant_id: w.a.id, unit_id: agency.id, yard_id: w.a.yard } },
+    });
+    assert.equal(agencyLink.is_active, true);
+
+    await checkPortal((await issue("Segunda unidade")).id);
+    // Unidade anterior à regra de pátio obrigatório. Só a emissão pode preencher o vínculo neste teste.
+    const legacy = await w.h.admin.authorityUnit.create({
+      data: { tenant_id: w.a.id, kind: "UOP", name: "Unidade preexistente", parent_unit_id: agency.id },
+    });
+    const filled = await issue(legacy.name);
+    assert.equal(filled.authorityUnitId, legacy.id);
+    await checkPortal(filled.id);
+  });
+
+  test("J3-23/CA-27-db: projeção legada mantém vínculo ativo para o pátio importado na criação e na atualização", async () => {
+    const { h, a } = await world();
+    const { PrismaLegacyImportRepository } = await import("../src/modules/legacy-import/legacy-import-prisma.repository.js");
+    const repository = new PrismaLegacyImportRepository(h.client);
+    const batch = await repository.createBatch(a.id, {
+      sourceSnapshot: "j3-23", extractorVersion: "1", transformerVersion: "1", dictionaryVersion: "1", scope: "archive",
+    });
+    const parent = await h.admin.authorityUnit.create({
+      data: { tenant_id: a.id, kind: "DELEGACIA", name: "Delegacia migrada" },
+    });
+    const secondYard = await h.admin.yard.create({
+      data: { tenant_id: a.id, name: "Pátio da recarga", address: "Rua Sintética" },
+    });
+    const sourceSystem = "legado-j3-23";
+    await h.admin.legacyRecordMap.createMany({ data: [
+      { source_table: "delegacias", source_key: "7", target_model: "AuthorityUnit", target_id: parent.id },
+      { source_table: "patios", source_key: "4", target_model: "Yard", target_id: a.yard },
+      { source_table: "patios", source_key: "8", target_model: "Yard", target_id: secondYard.id },
+    ].map((row) => ({
+      ...row, tenant_id: a.id, source_system: sourceSystem, source_key_normalized: row.source_key,
+      relation_type: "1:1", import_batch_id: batch.id,
+    })) });
+    const project = async (yardKey: number) => {
+      const result = await repository.projectM09Foundation(a.id, {
+        sourceSystem, importBatchId: batch.id, inventory: [], authorityUnitRows: {
+          sectorRows: [], delegaciaRows: [],
+          uopRows: [{ uop_id: 5, uop_nome: "Unidade migrada", uop_delegacia: 7, uop_patio: yardKey, uop_apagado: "N" }],
+        },
+      });
+      assert.equal(result.units, 1);
+      const unit = await h.admin.authorityUnit.findFirstOrThrow({
+        where: { tenant_id: a.id, kind: "UOP", name: "Unidade migrada", parent_unit_id: parent.id },
+      });
+      const link = await h.admin.authorityUnitYard.findUniqueOrThrow({
+        where: { tenant_id_unit_id_yard_id: { tenant_id: a.id, unit_id: unit.id, yard_id: unit.default_yard_id! } },
+      });
+      assert.equal(link.is_active, true);
+      return unit;
+    };
+    const createdUnit = await project(4);
+    assert.equal(createdUnit.default_yard_id, a.yard);
+    const updated = await project(8);
+    assert.equal(updated.id, createdUnit.id);
+    assert.equal(updated.default_yard_id, secondYard.id);
+  });
 
   test("CRED-LINK-11-db três organizações e dois órgãos no mesmo pátio: a credencial nova só vê a própria unidade; 404 uniforme fora", async () => {
     const w = await world();
@@ -240,7 +320,9 @@ if (!databaseUrl) {
     );
     assert.deepEqual(responses.map((response) => response.status), [201, 201, 201, 201]);
     assert.equal(new Set(responses.map((response) => (response.body.data as { authorityUnitId: string }).authorityUnitId)).size, 1);
-    assert.deepEqual(await counts(w, w.c.id), { credentials: before.credentials + 4, units: before.units + 2 }, "um órgão e uma unidade");
+    assert.deepEqual(await counts(w, w.c.id), {
+      credentials: before.credentials + 4, units: before.units + 2, yardLinks: before.yardLinks + 2,
+    }, "um órgão e uma unidade, ambos vinculados ao pátio");
 
     // Usuário repetido desfaz a unidade criada na mesma transação.
     const username = `repetido-${randomUUID().slice(0, 8)}`;

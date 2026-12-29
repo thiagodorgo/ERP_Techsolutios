@@ -272,7 +272,7 @@ function formatPortalYards(items: PortalAuthorityYards["items"], defaultYardId: 
   return { items, defaultYardId: items.some(({ id }) => id === defaultYardId) ? defaultYardId : null };
 }
 
-async function ensureDefaultYardLink(tx: Prisma.TransactionClient, tenantId: string, unitId: string, yardId: string, userId: string | null): Promise<void> {
+export async function ensureDefaultYardLink(tx: Prisma.TransactionClient, tenantId: string, unitId: string, yardId: string, userId: string | null): Promise<void> {
   const keys = { tenant_id: tenantId, unit_id: unitId, yard_id: yardId };
   await tx.authorityUnitYard.upsert({
     where: { tenant_id_unit_id_yard_id: keys },

@@ -21,7 +21,7 @@ import {
   yardNotFound,
   type UnitTextPlan,
 } from "./authority-unit-text.js";
-import { getMemoryAuthorityUnitRepository, type InMemoryAuthorityUnitRepository } from "./authority-unit.repository.js";
+import { ensureDefaultYardLink, getMemoryAuthorityUnitRepository, type InMemoryAuthorityUnitRepository } from "./authority-unit.repository.js";
 import type { AuthorityUnit, AuthorityUnitKind } from "./authority-unit.types.js";
 
 // Ω5P PR-18a — repositório da AuthorityCredential (memory×prisma pelo mesmo env-gate das demais fatias). A tabela é
@@ -588,6 +588,7 @@ export class PrismaAuthorityCredentialRepository implements AuthorityCredentialR
           `;
           createdUnits.push(unitFromPrisma(rows[0]!));
           agencyId = rows[0]!.id;
+          await ensureDefaultYardLink(tx, input.tenantId, agencyId, input.yardId, input.createdBy);
         }
         let unitId = plan.unit?.id;
         if (!unitId) {
@@ -612,6 +613,9 @@ export class PrismaAuthorityCredentialRepository implements AuthorityCredentialR
             FOR SHARE
           `;
           if (!held[0]) throw unitYardConflict();
+        }
+        if (!plan.unit || plan.mustFillYard) {
+          await ensureDefaultYardLink(tx, input.tenantId, unitId, input.yardId, input.createdBy);
         }
         const rows = await tx.$queryRaw<PrismaRow[]>`
           INSERT INTO authority_credentials

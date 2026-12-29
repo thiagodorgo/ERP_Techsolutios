@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import type { PrismaClient } from "@prisma/client";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 
@@ -13,11 +14,11 @@ import { hashOpaqueValue } from "../src/modules/auth/services/account-security.c
 import type { AuthorityAccessLinkMessage } from "../src/modules/authority/authority-access-link.delivery.js";
 import { InMemoryAuthorityAccessLinkRepository } from "../src/modules/authority/authority-access-link.repository.js";
 import { AuthorityAccessLinkService, AUTHORITY_ACCESS_LINK_TTL_MS } from "../src/modules/authority/authority-access-link.service.js";
-import { InMemoryAuthorityCredentialRepository } from "../src/modules/authority/authority-credential.repository.js";
+import { InMemoryAuthorityCredentialRepository, PrismaAuthorityCredentialRepository } from "../src/modules/authority/authority-credential.repository.js";
 import { createAuthorityCredentialRouter } from "../src/modules/authority/authority-credential.routes.js";
 import { AuthorityCredentialService } from "../src/modules/authority/authority-credential.service.js";
 import { AuthorityCredentialError } from "../src/modules/authority/authority-credential.types.js";
-import { InMemoryAuthorityUnitRepository } from "../src/modules/authority/authority-unit.repository.js";
+import { InMemoryAuthorityUnitRepository, PrismaAuthorityUnitRepository } from "../src/modules/authority/authority-unit.repository.js";
 import type { AuthorityUnit, AuthorityUnitKind } from "../src/modules/authority/authority-unit.types.js";
 
 const FAST = { N: 2 ** 10, r: 8, p: 1, keylen: 32 };
@@ -173,6 +174,91 @@ test("CRED-LINK-03 pátio fora do escopo, de outra organização ou aleatório d
 
   const { credential } = await restricted.service.create(restricted.actor, body({ yard_id: mine.toUpperCase() }));
   assert.ok(credential.authorityUnitId, "no próprio pátio o ator restrito usa a unidade que já existe");
+});
+
+// O teste -db correspondente passa pelo HTTP. Aqui, a porta de SQL deixa observável o vínculo antes de consultar pátios.
+for (const scenario of ["órgão novo", "unidade nova", "pátio preenchido"] as const) {
+  test(`J3-23/CA-27 Prisma · ${scenario} · emissão disponibiliza o pátio do portal`, async () => {
+    const tenantId = randomUUID();
+    const userId = randomUUID();
+    const yardId = randomUUID();
+    const makeUnit = (kind: AuthorityUnitKind, name: string, parentId: string | null, yard: string | null) => ({
+      id: randomUUID(), tenant_id: tenantId, kind, name, parent_unit_id: parentId, default_yard_id: yard,
+      is_active: true, created_by: userId, updated_by: userId, created_at: new Date(), updated_at: new Date(),
+    });
+    const agency = makeUnit("ORGAO", "Polícia Militar", null, yardId);
+    const legacyUnit = makeUnit("UOP", "1º Batalhão", agency.id, null);
+    const units = scenario === "órgão novo" ? [] : scenario === "unidade nova" ? [agency] : [agency, legacyUnit];
+    const activeLinks = new Set(scenario === "órgão novo" ? [] : [agency.id]);
+    type LinkKeys = { tenant_id: string; unit_id: string; yard_id: string };
+    const tx = {
+      authorityUnitYard: {
+        upsert: async ({ create, where }: { create: LinkKeys; where: { tenant_id_unit_id_yard_id: LinkKeys } }) => {
+          assert.equal(create.tenant_id, tenantId);
+          assert.equal(create.yard_id, yardId);
+          assert.deepEqual(where.tenant_id_unit_id_yard_id, { tenant_id: tenantId, unit_id: create.unit_id, yard_id: yardId });
+          assert.ok(units.some((unit) => unit.id === create.unit_id));
+          activeLinks.add(create.unit_id);
+        },
+      },
+      $executeRaw: async (strings: TemplateStringsArray, ...args: unknown[]) => {
+        if (strings.join("?").includes("UPDATE authority_units SET default_yard_id")) {
+          assert.equal(args[3], legacyUnit.id);
+          legacyUnit.default_yard_id = args[0] as string;
+        }
+      },
+      $queryRaw: async (strings: TemplateStringsArray, ...args: unknown[]) => {
+        const sql = strings.join("?").trim();
+        if (sql.startsWith("SELECT active FROM yards")) return [{ active: true }];
+        if (sql.startsWith("SELECT * FROM authority_units")) return units;
+        if (sql.startsWith("INSERT INTO authority_units")) {
+          const isAgency = sql.includes("'ORGAO'");
+          const unit = makeUnit(isAgency ? "ORGAO" : "UOP", args[1] as string,
+            isAgency ? null : args[2] as string, args[isAgency ? 2 : 3] as string);
+          units.push(unit);
+          return [unit];
+        }
+        if (sql.startsWith("SELECT id FROM authority_units")) {
+          return units.filter((unit) => unit.id === args[1] && unit.default_yard_id === args[2]);
+        }
+        if (sql.startsWith("INSERT INTO authority_credentials")) return [{ id: randomUUID(), authority_unit_id: args[8] }];
+        if (sql.startsWith("SELECT y.id, y.name, u.default_yard_id")) {
+          return units.filter((unit) => unit.id === args[1] && activeLinks.has(unit.id))
+            .map((unit) => ({ id: yardId, name: "Pátio", default_yard_id: unit.default_yard_id }));
+        }
+        assert.fail(`Consulta inesperada no dublê: ${sql}`);
+      },
+    };
+    const client = { $transaction: async (work: (executor: typeof tx) => Promise<unknown>) => work(tx) } as unknown as PrismaClient;
+    const unitRepository = new PrismaAuthorityUnitRepository(client);
+    const service = new AuthorityCredentialService(new PrismaAuthorityCredentialRepository(client), FAST, unitRepository, {
+      scopeReader: { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] },
+    });
+    const { credential } = await service.create({ tenantId, userId, permissions: UNIT_PERMISSIONS }, body({ yard_id: yardId }));
+    const expected = { items: [{ id: yardId, name: "Pátio" }], defaultYardId: yardId };
+    assert.ok(credential.authorityUnitId);
+    assert.deepEqual(await unitRepository.listPortalYards(tenantId, credential.authorityUnitId), expected);
+    assert.deepEqual(await unitRepository.listPortalYards(tenantId, units[0]!.id), expected);
+  });
+}
+
+test("J3-23/CA-27 memória · emissão disponibiliza o pátio de unidades novas e preexistentes", async () => {
+  const h = harness();
+  const { getMemoryYardRepositoryForTests } = await import("../src/modules/yard/yard.service.js");
+  const { id: yardId } = await getMemoryYardRepositoryForTests().createYard({
+    tenantId: h.actor.tenantId, branchId: randomUUID(), timezone: "America/Sao_Paulo", name: "Pátio", address: "Rua de teste",
+  });
+  const expected = { items: [{ id: yardId, name: "Pátio" }], defaultYardId: yardId };
+  const issue = (name: string) => h.service.create(h.actor, body({ yard_id: yardId, authority_unit_name: name }));
+  const first = await issue("Primeira unidade");
+  const agency = first.createdUnits[0]!;
+  const second = await issue("Segunda unidade");
+  const legacy = await h.unit("UOP", "Unidade preexistente", agency, null);
+  const filled = await issue(legacy.name);
+  assert.equal(filled.credential.authorityUnitId, legacy.id);
+  for (const unitId of [agency.id, first.credential.authorityUnitId!, second.credential.authorityUnitId!, legacy.id]) {
+    assert.deepEqual(await h.units.listPortalYards(h.actor.tenantId, unitId), expected);
+  }
 });
 
 test("CRED-LINK-04 unidade em texto acha a do mesmo órgão, cria quando falta, nunca cruza órgão; ambígua e pátio diferente dão 409", async () => {
