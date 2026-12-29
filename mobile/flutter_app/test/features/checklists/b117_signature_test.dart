@@ -94,6 +94,7 @@ Widget _wrapRun(
       ),
     ],
     child: MaterialApp.router(
+      debugShowCheckedModeBanner: false,
       routerConfig: router,
       theme: theme,
       builder: (context, child) => MediaQuery(
@@ -268,12 +269,30 @@ void main() {
         });
       }
       for (final mode in AppThemeMode.values) {
+        final theme = temaDe(mode);
+        const captureFont = WidgetStatePropertyAll(
+          TextStyle(fontFamily: 'Roboto'),
+        );
+        final captureTheme = theme.copyWith(
+          filledButtonTheme: FilledButtonThemeData(
+            style: (theme.filledButtonTheme.style ?? const ButtonStyle())
+                .copyWith(textStyle: captureFont),
+          ),
+          outlinedButtonTheme: OutlinedButtonThemeData(
+            style: (theme.outlinedButtonTheme.style ?? const ButtonStyle())
+                .copyWith(textStyle: captureFont),
+          ),
+        );
         for (final scale in [1.0, 1.3, 2.0]) {
           await t.pumpWidget(const SizedBox.shrink());
           await t.pumpWidget(
             RepaintBoundary(
               key: capturaKey,
-              child: _wrapRun(_store(), theme: temaDe(mode), scale: scale),
+              child: _wrapRun(
+                _store(),
+                theme: capturasDir == null ? theme : captureTheme,
+                scale: scale,
+              ),
             ),
           );
           await t.pumpAndSettle();
