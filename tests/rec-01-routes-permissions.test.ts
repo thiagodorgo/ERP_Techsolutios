@@ -174,7 +174,7 @@ test("T-DOM-13 · operator não gera cobrança on-line: 403 permission_required"
   });
 });
 
-test("T-04 · POST reissue mantém a intenção após timeout e devolve a nova no replay", async () => {
+test("T-04 · POST reissue recusa PaymentIntent, retoma Checkout e devolve a nova no replay", async () => {
   resetAll();
   const tenantId = randomUUID();
   const processId = await processInRelease(tenantId);
@@ -205,6 +205,14 @@ test("T-04 · POST reissue mantém a intenção após timeout e devolve a nova n
       body: { ...body, methods: ["pix"], intentId: prior.id, clientActionId: "retry-route" } });
     assert.equal((await send()).status, 409);
     assert.deepEqual(repo.allIntentsForTests(), [prior]);
+
+    const checkout = { ...prior, externalChargeId: "cs_test" };
+    repo.seedIntentForTests(checkout);
+    assert.equal((await send()).status, 409);
+    const [requested] = repo.allIntentsForTests();
+    assert.deepEqual(repo.allIntentsForTests(), [{
+      ...checkout, status: "cancel_requested", cancelReason: "cancel", updatedAt: requested!.updatedAt,
+    }]);
     confirmed = true;
     const result = await send();
     assert.equal(result.status, 202);

@@ -279,7 +279,7 @@ export class ImpoundPaymentService {
         const resuming = prior?.cancelReason === "cancel" &&
           (prior.status === "cancel_requested" || (prior.status === "cancelled" && siblings.at(-1)?.id === prior.id));
         if (!prior || !(prior.status === "pending" || resuming) || prior.paidCents !== 0 || prior.heldCents !== 0 ||
-            prior.refundedCents !== 0 || !prior.externalChargeId || prior.provider !== "stripe" || resolution.provider !== "stripe" ||
+            prior.refundedCents !== 0 || !prior.externalChargeId?.startsWith("cs_") || prior.provider !== "stripe" || resolution.provider !== "stripe" ||
             prior.account.scope !== "organization" || prior.account.connectionId !== intentAccount.connectionId ||
             !expiry || live.some(intent => intent.id !== prior.id) || !this.resolveCancellation) throw conflict;
         // Valida o livro antes de solicitar a expiração. Na retomada, recalcula o devido sob a mesma trava.

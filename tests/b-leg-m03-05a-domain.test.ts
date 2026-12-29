@@ -45,7 +45,7 @@ test("T-04 Â· Stripe confirma antes da troca, serializa pedidos e preserva histÃ
     },
   }));
   const first = await service.create(user, processId, BODY);
-  const prior = { ...first, externalChargeId: "pi_test" };
+  const prior = { ...first, externalChargeId: "cs_test" };
   repository.seedIntentForTests(prior);
   const issue = (clientActionId: string) => service.create(user, processId, { ...BODY, methods: ["pix"], intentId: first.id, clientActionId }, true);
   for (mode of ["timeout", "ambiguous"]) {

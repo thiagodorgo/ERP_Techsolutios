@@ -537,7 +537,7 @@ export async function createChannelRuntime(options: {
       expireImpoundPayments: (tenantId, now) => runImpoundPaymentExpiry({
         repo: impoundRepository,
         resolvePort: async (intent) => {
-          if (intent.cancelReason === "cancel" && intent.externalChargeId?.startsWith("cs_")) {
+          if (intent.cancelReason === "cancel") {
             return resolvePatioReissueCancellation(intent, vault);
           }
           if (intent.provider !== PATIO_CHARGE_PROVIDER || !env.BILLING_PROVIDERS_ENABLED || vault.vault.status() !== "available") return undefined;
