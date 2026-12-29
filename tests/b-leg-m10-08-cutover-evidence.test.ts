@@ -5,10 +5,10 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { buildM10CutoverArtifact } from "../scripts/legacy-import/m10-cutover-evidence.mjs";
+import { buildM10CutoverArtifact, compareM10CutoverRehearsals } from "../scripts/legacy-import/m10-cutover-evidence.mjs";
 import { validateM10CutoverEvidence, type M10CutoverEvidenceInput } from "../src/modules/legacy-import/contracts/m10-cutover-contract.js";
 import { reconcileLegacySnapshot } from "../src/modules/legacy-import/reconciliation.engine.js";
-import type { LegacyReconciliationReport, LegacyReconciliationSnapshot } from "../src/modules/legacy-import/reconciliation.types.js";
+import type { LegacyReconciliationSnapshot } from "../src/modules/legacy-import/reconciliation.types.js";
 import { syntheticReconciliationSnapshot } from "./legacy-reconcile-test-support.js";
 
 function fixture(name: string) {
@@ -35,38 +35,40 @@ function services(id: string, reconciliation: M10CutoverEvidenceInput["legacyRec
   };
 }
 
-function rehearsalContent(
-  evidence: ReturnType<typeof validateM10CutoverEvidence>,
-  report: LegacyReconciliationReport,
-) {
-  const { batchId, integritySha256: reportHash, ...reconciliationContent } = report;
-  const { batchRef, drill, integritySha256: _evidenceHash, legacyReconciliation, ...stable } = evidence;
-  assert.equal(batchRef, `sha256:${createHash("sha256").update(batchId).digest("hex")}`);
-  assert.deepEqual(legacyReconciliation, { version: report.version, status: report.status, integritySha256: reportHash });
-
-  const { runId: _runId, startedAt: _startedAt, finishedAt: _finishedAt, ...drillContent } = drill;
-  return { ...stable, drill: drillContent, legacyReconciliation: reconciliationContent };
-}
-
 test("T-D01: dois ensaios sintéticos produzem o mesmo conteúdo reconciliado", async () => {
   const first = rehearsal(1);
   const second = rehearsal(2);
   const snapshot = syntheticReconciliationSnapshot();
   const reportA = reconcileLegacySnapshot(snapshot);
   const reportB = reconcileLegacySnapshot({ ...snapshot, batchId: "00000000-0000-4000-8000-000000000002" });
-  const a = await buildM10CutoverArtifact(services(reportA.batchId, reportA), first.input);
-  const b = await buildM10CutoverArtifact(services(reportB.batchId, reportB), second.input);
+  const rehearsalA = { services: services(reportA.batchId, reportA), measurements: first.input };
+  const rehearsalB = { services: services(reportB.batchId, reportB), measurements: second.input };
+  const { first: a, second: b, contentSha256, equivalent } = await compareM10CutoverRehearsals(rehearsalA, rehearsalB);
+  assert.equal(equivalent, true);
+  assert.equal(contentSha256.first, contentSha256.second);
+  for (const [evidence, report] of [[a, reportA], [b, reportB]] as const) {
+    assert.equal(evidence.batchRef, `sha256:${createHash("sha256").update(report.batchId).digest("hex")}`);
+    assert.equal(evidence.legacyReconciliation.integritySha256, report.integritySha256);
+  }
+  assert.deepEqual(rehearsalA.services.calls, ["load", "reconcile"]);
+  assert.deepEqual(rehearsalB.services.calls, ["load", "reconcile"]);
   assert.notEqual(a.batchRef, b.batchRef);
   assert.notEqual(a.legacyReconciliation.integritySha256, b.legacyReconciliation.integritySha256);
   assert.equal(a.ready, true);
   assert.equal(b.ready, true);
   assert.notEqual(a.drill.runId, b.drill.runId);
   assert.notEqual(a.integritySha256, b.integritySha256);
-  const contentA = rehearsalContent(a, reportA);
-  const contentB = rehearsalContent(b, reportB);
-  const checksum = (content: typeof contentA) => createHash("sha256").update(JSON.stringify(content)).digest("hex");
-  assert.deepEqual(contentA, contentB);
-  assert.equal(checksum(contentA), checksum(contentB));
+  const sameLot = await compareM10CutoverRehearsals(rehearsalA, {
+    services: services(reportA.batchId, reportA), measurements: second.input,
+  });
+  assert.equal(sameLot.equivalent, false);
+  const sameRun = await compareM10CutoverRehearsals(rehearsalA, {
+    services: services(reportB.batchId, reportB), measurements: first.input,
+  });
+  assert.equal(sameRun.equivalent, false);
+  const callsBefore = [...rehearsalA.services.calls];
+  await assert.rejects(compareM10CutoverRehearsals(rehearsalA, undefined), /m10_cutover_services_required/);
+  assert.deepEqual(rehearsalA.services.calls, callsBefore);
 
   const [settlement] = snapshot.money;
   const [document] = snapshot.fiscal;
@@ -80,11 +82,12 @@ test("T-D01: dois ensaios sintéticos produzem o mesmo conteúdo reconciliado", 
   };
   for (const [change, patch] of Object.entries(changes)) {
     const report = reconcileLegacySnapshot({ ...snapshot, batchId: reportB.batchId, ...patch });
-    const evidence = await buildM10CutoverArtifact(services(report.batchId, report), second.input);
-    assert.equal(evidence.ready, true, change);
-    const changedContent = rehearsalContent(evidence, report);
-    assert.notDeepEqual(contentA, changedContent, change);
-    assert.notEqual(checksum(contentA), checksum(changedContent), change);
+    const result = await compareM10CutoverRehearsals(rehearsalA, {
+      services: services(report.batchId, report), measurements: second.input,
+    });
+    assert.equal(result.second.ready, true, change);
+    assert.equal(result.equivalent, false, change);
+    assert.notEqual(result.contentSha256.first, result.contentSha256.second, change);
   }
 });
 
