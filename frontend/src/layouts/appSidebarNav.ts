@@ -1,4 +1,4 @@
-import { BILLING_REPORT_NAVIGATION, NOTICE_EDICT_NAVIGATION, STOCK_CUSTODY_NAVIGATION, isReportNavigationVisible, reportNavigationItem, type ReportNavigationSession } from "../modules/navigation/report-navigation.access";
+import { canAccessGovernedMenuPath, BILLING_REPORT_NAVIGATION, NOTICE_EDICT_NAVIGATION, STOCK_CUSTODY_NAVIGATION, isReportNavigationVisible, reportNavigationItem, type ReportNavigationSession } from "../modules/navigation/report-navigation.access";
 import {
   KeyRound,
   AlertTriangle,
@@ -602,13 +602,7 @@ export function canAccessExitQueue(
   return temFila && (!perfilLegado || temTela);
 }
 
-export function canAccessGovernedMenuPath(menu: {
-  readonly items: readonly { readonly path: string; readonly status?: string }[];
-  readonly governedPaths: readonly string[];
-}, path: string): boolean {
-  return menu.governedPaths.includes(path)
-    && menu.items.some((item) => item.path === path && item.status !== "planned");
-}
+export { canAccessGovernedMenuPath };
 
 export function canAccessTariffs(menu: Parameters<typeof canAccessGovernedMenuPath>[0]): boolean {
   return canAccessGovernedMenuPath(menu, TARIFAS.path);

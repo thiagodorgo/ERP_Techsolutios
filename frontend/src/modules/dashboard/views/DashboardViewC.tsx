@@ -110,7 +110,7 @@ function QueueDetail({ model, item }: { readonly model: DashboardViewModel; read
           ) : (
             <span className="pat-ab-detail-note">Seu perfil vê esta OS no painel, mas não abre ordens de serviço.</span>
           )}
-          {item.kind === "os_sem_operador" && model.access.can("field_dispatch:create") ? (
+          {item.kind === "os_sem_operador" && model.access.readDispatches && model.access.can("field_dispatch:create") ? (
             <button type="button" className="pat-btn" onClick={() => model.onNavigate(`/operations/dispatches?workOrderId=${workOrderId}`)}>
               <Send size={14} aria-hidden="true" />
               Despachar

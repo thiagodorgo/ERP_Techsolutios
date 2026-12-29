@@ -177,6 +177,13 @@ test("[DC9] 'Sem técnico': vem da página de OS lida, entra por último, uma ve
   assert.match(detail, /Prioridade ?: Baixa/);
   assert.match(detail, /Abrir OS/);
   assert.match(detail, /Despachar/);
+  const createOnly = [...GESTOR.filter((permission) => permission !== "field_dispatch:read"), "field_dispatch:create"];
+  const withoutDispatchRead = renderToString(<DashboardViewC {...buildDashModel(
+    { workOrders, state: { linha: "fila:os_sem_operador:OS-2026-0430" } }, createOnly,
+  ).model} />);
+  const restrictedDetail = visibleText(/class="pat-ab-detail-row"[\s\S]*?<\/tr>/.exec(withoutDispatchRead)?.[0] ?? "");
+  assert.match(restrictedDetail, /Abrir OS/);
+  assert.doesNotMatch(restrictedDetail, /Despachar/);
   assert.equal(calls.length, 0);
   // Sem mais OS no servidor, nada de "Ver todas".
   const all = renderToString(<DashboardViewC {...buildDashModel({ workOrders: await pageBlock(11) }).model} />);

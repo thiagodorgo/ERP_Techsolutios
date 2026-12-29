@@ -23,7 +23,7 @@ test("Nova OS só renderiza com work_orders:create", () => {
 
 test("KPI integra o detalhe clicável existente e não usa navegação direta no card", () => {
   // O detalhe de cada cartão é o MESMO `buildDashboardKpiDetail` de antes, agora num painel embaixo dos cartões (não pop-up).
-  assert.match(sharedSource, /buildDashboardKpiDetail\(kpi, mapDashboardSource\(model\.summary\.source\), seriesAsTimeseries\(model\), model\.access\.can\)/);
+  assert.match(sharedSource, /buildDashboardKpiDetail\(\s*kpi, mapDashboardSource\(model\.summary\.source\), seriesAsTimeseries\(model\), model\.access\.can, model\.access\.canAccessGovernedPath,\s*\)/);
   const cardsBlock = sharedSource.slice(sharedSource.indexOf("export function DashKpiGrid"), sharedSource.indexOf("export function RegistryStrip"));
   assert.ok(cardsBlock.length > 0, "bloco dos cartões encontrado");
   assert.match(cardsBlock, /onClick=\{\(\) => model\.onState\(toggleCard\(model, card\.key\)\)\}/);

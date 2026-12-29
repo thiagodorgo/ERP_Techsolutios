@@ -39,6 +39,14 @@ export type ReportNavigationMenu = {
   readonly enabledModules: readonly string[];
 };
 
+export function canAccessGovernedMenuPath(
+  menu: Pick<ReportNavigationMenu, "items" | "governedPaths">,
+  path: string,
+): boolean {
+  return menu.governedPaths.includes(path)
+    && menu.items.some((item) => item.path === path && item.status !== "planned");
+}
+
 export type ReportNavigationSession = {
   readonly backendRoles?: readonly string[];
   readonly permissions: readonly string[];
