@@ -10,7 +10,12 @@ import type {
   PayoutObligationReceipt,
   PayoutObligationReceiptReader,
 } from "../src/modules/payouts/payout-obligation.types.js";
-import { persistPayoutObligationReceipt } from "../src/modules/payouts/payout-settlement.service.js";
+import {
+  persistPayoutObligationReceipt,
+  settleConfirmedPayoutCredits,
+  type PayoutCreditBinding,
+  type PayoutCreditStore,
+} from "../src/modules/payouts/payout-settlement.service.js";
 
 const obligation = {
   tenantId: "tenant-fixture",
@@ -83,29 +88,133 @@ function settlementFixture(options: { withLegacyEvidence?: boolean; credited?: b
         receipt.kind === "PRIMARY");
     },
   };
+  const context = {
+    receipts: {
+      ...reader,
+      async lockObligation(scope: typeof obligation) {
+        assert.deepEqual(scope, obligation);
+        return true;
+      },
+      async save(decision: Parameters<Parameters<typeof persistPayoutObligationReceipt>[1]["receipts"]["save"]>[0]) {
+        receipts.push(decision.receipt);
+      },
+    },
+    legacyConfirmation: legacyConfirmationDouble,
+  };
   async function confirm(
     payment: PayoutObligationPaymentConfirmation,
     legacyChargePosition?: LegacyChargePosition,
   ) {
     return persistPayoutObligationReceipt(
       { payment, legacyChargePosition },
-      {
-        receipts: {
-          ...reader,
-          async lockObligation(scope) {
-            assert.deepEqual(scope, obligation);
-            return true;
-          },
-          async save(decision) {
-            receipts.push(decision.receipt);
-          },
-        },
-        legacyConfirmation: legacyConfirmationDouble,
-      },
+      context,
     );
   }
-  return { confirm, receipts, legacyLookups };
+  return { confirm, receipts, legacyLookups, context };
 }
+
+const binding: PayoutCreditBinding = {
+  ...obligation, processId: "fixture-process", intentId: "fixture-intent", provider: "stripe",
+  paymentRef: newPayment.paymentRef, account: { scope: "organization", connectionId: "fixture-connection" },
+};
+const firstCredit = { ...legacyCredit, creditRef: "credit-one", accountRef: "account-one" };
+const secondCredit = {
+  ...firstCredit, recipientRef: "other-partner", creditRef: "credit-two", accountRef: "account-two", creditedCents: 4000,
+};
+
+function creditFixture() {
+  const fixture = settlementFixture();
+  const parts = [firstCredit, secondCredit].map((credit, index) => ({
+    id: String(index), recipientRef: credit.recipientRef, accountRef: credit.accountRef,
+    amountCents: credit.creditedCents, status: "SENT",
+  }));
+  const recorded = new Map<string, typeof firstCredit>();
+  const credits: PayoutCreditStore = {
+    async readCharge() {
+      return { account: binding.account, provider: binding.provider, currency: "BRL", grossCents: 10000, allocations: parts };
+    },
+    async hasRecordedCredit(_tenantId, id, credit) {
+      return recorded.get(id)?.creditRef === credit.creditRef;
+    },
+    async insertCredit(creditBinding, id, credit) {
+      assert.deepEqual(creditBinding, binding);
+      assert.equal(recorded.has(id), false);
+      recorded.set(id, credit);
+      parts.find(part => part.id === id)!.status = "SETTLED";
+    },
+  };
+  const apply = (
+    payment: Parameters<typeof settleConfirmedPayoutCredits>[1],
+    source = binding,
+    position: LegacyChargePosition = finalPosition,
+  ) => settleConfirmedPayoutCredits(source, payment, position, {
+    ...fixture.context, credits, receipts: {
+      ...fixture.context.receipts,
+      async lockObligation({ tenantId, yardId, obligationKey }) {
+        return fixture.context.receipts.lockObligation({ tenantId, yardId, obligationKey });
+      },
+    },
+  });
+  return { ...fixture, parts, recorded, apply };
+}
+
+test("T-01/T-03 somente o crédito comprovado liquida sua parte e replay não recalcula", async () => {
+  const fixture = creditFixture();
+  const payment = { ...newPayment, recipientCredits: [firstCredit] };
+  assert.equal((await fixture.apply(payment)).status, "NEW_RECEIPT");
+  assert.equal((await fixture.apply(payment)).status, "REPLAY");
+  assert.deepEqual(fixture.parts.map(part => part.status), ["SETTLED", "SENT"]);
+  assert.deepEqual([...fixture.recorded], [["0", firstCredit]]);
+  assert.equal((await fixture.apply({ ...payment, recipientCredits: [secondCredit] })).status, "REPLAY");
+  assert.deepEqual(fixture.parts.map(part => part.status), ["SETTLED", "SETTLED"]);
+  assert.deepEqual([...fixture.recorded], [["0", firstCredit], ["1", secondCredit]]);
+});
+
+test("T-04/T-05 parcial não liquida e excedente não altera os valores congelados", async () => {
+  const fixture = creditFixture();
+  const payment = { ...newPayment, recipientCredits: [firstCredit] };
+  for (const amount of [4000, undefined]) {
+    // @ts-expect-error Simula o valor ausente no retorno externo.
+    assert.equal((await fixture.apply({ ...payment, state: "PARTIALLY_PAID", accumulatedCents: amount })).status, "REVIEW");
+  }
+  assert.deepEqual(fixture.receipts, []);
+  assert.equal(fixture.recorded.size, 0);
+  const overpaid = { ...payment, accumulatedCents: 12000 };
+  assert.equal((await fixture.apply(overpaid)).status, "NEW_RECEIPT");
+  assert.equal((await fixture.apply(overpaid)).status, "REPLAY");
+  assert.deepEqual([...fixture.recorded.values()].map(credit => credit.creditedCents), [6000]);
+});
+
+test("T-06 organização, conexão ou recebedor incompatível rejeita a confirmação inteira", async () => {
+  const fixture = creditFixture();
+  const payment = { ...newPayment, recipientCredits: [firstCredit] };
+  assert.equal((await fixture.apply({ ...payment, tenantId: "another-tenant" })).status, "REVIEW");
+  assert.equal((await fixture.apply(payment, {
+    ...binding, account: { scope: "organization", connectionId: "another-connection" },
+  })).status, "REVIEW");
+  for (const invalid of [
+    { ...secondCredit, recipientRef: "another-recipient" },
+    { ...secondCredit, accountRef: "another-account" },
+  ]) {
+    assert.equal((await fixture.apply({ ...payment, recipientCredits: [firstCredit, invalid] })).status, "REVIEW");
+  }
+  assert.deepEqual(fixture.receipts, []);
+  assert.equal(fixture.recorded.size, 0);
+});
+
+test("T-07 retenção e cobrança duplicada não dão baixa de repasse", async () => {
+  const payment = { ...newPayment, recipientCredits: [firstCredit] };
+  const held = creditFixture();
+  assert.equal((await held.apply(payment, binding, { state: "UNKNOWN" })).status, "NEW_RECEIPT");
+  assert.equal(held.recorded.size, 0);
+
+  const duplicate = creditFixture();
+  await duplicate.confirm(legacyPayment);
+  const result = await duplicate.apply(payment);
+  assert.equal(result.status, "NEW_RECEIPT");
+  assert.equal(result.receipt.kind, "DUPLICATE_HELD");
+  assert.equal(duplicate.recorded.size, 0);
+});
 
 test("T-07 antiga e nova em ambas as ordens geram uma PRIMARY e uma DUPLICATE_HELD com um caso", async () => {
   for (const [first, second] of [[legacyPayment, newPayment], [newPayment, legacyPayment]] as const) {

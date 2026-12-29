@@ -1,5 +1,10 @@
 // O consumidor confere o vínculo no índice antes de entregar dinheiro confirmado à unidade da baixa.
 
+import type { Prisma } from "@prisma/client";
+import type { LegacyObligationConfirmationPort } from "../payouts/payout-legacy-confirmation.port.js";
+import { PrismaPayoutObligationRepository } from "../payouts/payout-obligation-prisma.repository.js";
+import { PrismaPayoutSettlementRepository } from "../payouts/payout-settlement-prisma.repository.js";
+import { settleConfirmedPayoutCredits } from "../payouts/payout-settlement.service.js";
 import type {
   ImpoundReconcileOutcome,
   ImpoundSettlementPort,
@@ -49,4 +54,29 @@ export function createImpoundSettlementAdapter(deps: ImpoundSettlementAdapterDep
 
 function hasPositivePayment({ paidCents }: TrustedImpoundPayment): boolean {
   return paidCents !== undefined && Number.isSafeInteger(paidCents) && paidCents > 0;
+}
+
+/**
+ * Passo transacional do consumidor 05b. A composição de produção fica desligada
+ * até F3, quando a fonte oficial fornecer a obrigação e os créditos individuais.
+ */
+export function recordConfirmedImpoundPayoutCredits(
+  tx: Prisma.TransactionClient,
+  notice: TrustedImpoundPayment,
+  binding: Parameters<typeof settleConfirmedPayoutCredits>[0],
+  payment: Parameters<typeof settleConfirmedPayoutCredits>[1],
+  legacyChargePosition: Parameters<typeof settleConfirmedPayoutCredits>[2],
+  legacyConfirmation: LegacyObligationConfirmationPort,
+): ReturnType<typeof settleConfirmedPayoutCredits> {
+  if (notice.tenantId !== binding.tenantId || notice.intentId !== binding.intentId ||
+      notice.provider !== binding.provider || notice.stripeCharge?.chargeId !== binding.paymentRef ||
+      notice.stripeCharge.adjustmentPending || notice.chargeStatus !== "paid" ||
+      notice.paidCents !== payment.accumulatedCents) {
+    return Promise.resolve({ status: "REVIEW", reason: "UNVERIFIED_PAYMENT" });
+  }
+  return settleConfirmedPayoutCredits(binding, payment, legacyChargePosition, {
+    receipts: new PrismaPayoutObligationRepository(tx, binding.processId),
+    credits: new PrismaPayoutSettlementRepository(tx),
+    legacyConfirmation,
+  });
 }
