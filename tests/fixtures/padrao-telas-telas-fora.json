@@ -324,7 +324,6 @@
       "kpi-popup"
     ],
     "/finance/documentos-fiscais": [
-      "componente-local",
       "estilo-local"
     ],
     "/finance/cheques": [
@@ -462,7 +461,7 @@
     "/patios/pedidos": 3,
     "/patios/notificacoes": 14,
     "/patios/apresentacoes": 21,
-    "/patios/perfis": 15,
+    "/patios/perfis": 14,
     "/patios/tarifas": 9,
     "/patios/painel": 10,
     "/fleet/fuel": 21,

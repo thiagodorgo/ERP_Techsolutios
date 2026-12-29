@@ -50,6 +50,11 @@ export const ROTAS = [
   ["3C", "estoque", "/inventory"],
   ["3C", "item", "/inventory/itm-1", { lista: false }],
   ["3C", "espera-legado", "/legacy-import/holds"],
+  ["3D", "liberacoes", "/patios/liberacoes"],
+  ["3D", "perfis", "/patios/perfis"],
+  ["3D", "painel", "/patios/painel", { lista: false }],
+  ["3D", "remuneracoes", "/finance/commissions", { fechar: "Voltar" }],
+  ["3D", "faturas", "/finance/documentos-fiscais"],
   ["3E", "despachos", "/operations/dispatches", { linha: "[data-despacho] button" }],
   ["3E", "console", "/dispatch/console", { lista: false }],
   ["3E", "operadores", "/field-operators"],
@@ -108,6 +113,8 @@ function montarApi() {
   const an = dubles("cltelaacessosnotif.smoke.test.tsx");
   const plat = dubles("cltelaplataforma.smoke.test.tsx");
   const cad = dubles("cltelacadequipes.smoke.test.tsx");
+  const pf = dubles("cltelapatiofin.smoke.test.tsx");
+  const nf = dubles("b-nfse-tela.test.tsx");
   const org = dubles("helpers/plat-org.fixture.ts");
   const lista = (items) => ({ items, pagination: { limit: 100, offset: 0, total: items.length } });
   const data = (valor) => ({ data: valor });
@@ -143,6 +150,11 @@ function montarApi() {
     const [, recurso, id] = caminho.split("/");
     switch (recurso) {
       case "financial-institutions": return lista(cad.financeiras);
+      case "impound-processes": return { data: pf.PROCESSES, pagination: lista(pf.PROCESSES).pagination };
+      case "jurisdiction-profiles": return { data: pf.PROFILES, pagination: lista(pf.PROFILES).pagination };
+      case "patios": return data(pf.SUMMARY);
+      case "commissions": return caminho.includes("calculations") ? { items: pf.CALCULATIONS, pagination: lista(pf.CALCULATIONS).pagination } : data(pf.PAYEES);
+      case "fiscal": return /daily-summary/.test(caminho) ? data({ days: [] }) : nf.PAGE;
       case "parties": {
         const [um1, um2] = cad.people;
         if (caminho === "/parties/registry") return data({ rows: cad.people.map((party) => ({ party, processCount: 1, activeProcessCount: 1 })), total: 2, page: 1, pageSize: 25, summary: { active: 2, noDocument: 0, noAddress: 2, withProcess: 2 }, byKind: { CLIENT: 1, SUPPLIER: 1 }, registrationsByMonth: [{ month: "05/2026", total: 1 }, { month: "06/2026", total: 1 }] });
@@ -321,7 +333,7 @@ async function main(filtros) {
     if (!no) throw new Error("o vite não subiu");
     browser = await chromium.launch();
     for (const [fatia, nome, rota, opcoes = {}] of escolhidas) {
-      const { lista = true, cartoes = true, plataforma = false, pronto, profissional = false, navega = false, linha: seletor = ".pat-ab-row, .pat-table__row" } = opcoes;
+      const { lista = true, cartoes = true, plataforma = false, pronto, profissional = false, navega = false, fechar, linha: seletor = ".pat-ab-row, .pat-table__row" } = opcoes;
       const contexto = await browser.newContext({ viewport: { width: JANELAS[0][0], height: JANELAS[0][1] } });
       const page = await contexto.newPage();
       const erros = [];
@@ -351,6 +363,8 @@ async function main(filtros) {
           await campo.locator("option").nth(1).waitFor({ state: "attached", timeout: 20000 });
           await campo.selectOption({ index: 1 });
         }
+        // Tela que abre numa janela de escolha (Remunerações): fecha a janela para medir a tela.
+        if (fechar) await page.getByRole("button", { name: fechar }).click();
         const linhas = page.locator(seletor);
         await (lista ? linhas.first() : page.locator(pronto ?? "h1, .pat-page-header, .pat-kpi").first()).waitFor({ timeout: 20000 });
         if (cartoes) await page.locator(".pat-kpi").first().waitFor({ timeout: 8000 }).catch(() => falha("todas", "sem linha de cartões"));
@@ -394,7 +408,7 @@ async function main(filtros) {
         }
       } catch (e) {
         const texto = await page.locator("body").innerText().catch(() => "");
-        falha("todas", `não deu para medir: ${String(e.message).split("\n")[0].slice(0, 160)} | tela: ${texto.replace(/\s+/g, " ").slice(-200)}`);
+        falha("todas", `não deu para medir: ${String(e.message).split("\n")[0].slice(0, 160)} ${String(e.message).split("\n").slice(1, 14).join(" | ")} | tela: ${texto.replace(/\s+/g, " ").slice(-200)}`);
       }
       for (const erro of erros) falha("todas", `erro na página: ${erro.slice(0, 200)}`);
       await contexto.close();

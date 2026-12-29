@@ -6,6 +6,7 @@ import type { DenseColumn, DenseListSort } from "../../../components/dense-list"
 import { DenseTable } from "../../../components/dense-list";
 import { DetailProp } from "../../../components/patterns";
 import { ProcessStatusChip } from "../processes/components/ProcessStatusChip";
+import { useNarrowScreen } from "../../registry/price-tables/useNarrowScreen";
 import { formatDate, getVehicleLabel } from "../processes/processes.adapter";
 import type { ProcessListItem } from "../processes/processes.types";
 
@@ -26,7 +27,7 @@ export function buildReleaseQueueColumns(yardNameById: ReadonlyMap<string, strin
   const columns: ReleaseQueueColumn[] = [
     {
       key: "vehicle",
-      width: "150px",
+      width: "12%",
       header: "Identificação",
       sortable: true,
       sortValue: (process) => getVehicleLabel(process),
@@ -41,13 +42,13 @@ export function buildReleaseQueueColumns(yardNameById: ReadonlyMap<string, strin
     },
     {
       key: "seal",
-      width: "110px",
+      width: "8%",
       header: "Lacre",
       render: (process) => process.sealNumber ? <span className="pat-mono">{process.sealNumber}</span> : <span style={mutedStyle}>Sem lacre</span>,
     },
     {
       key: "brand",
-      width: "120px",
+      width: "8%",
       header: "Fabricante",
       sortable: true,
       sortValue: (process) => process.vehicleBrand ?? "",
@@ -55,7 +56,7 @@ export function buildReleaseQueueColumns(yardNameById: ReadonlyMap<string, strin
     },
     {
       key: "model",
-      width: "120px",
+      width: "9%",
       header: "Modelo",
       sortable: true,
       sortValue: (process) => process.vehicleModel ?? "",
@@ -63,7 +64,7 @@ export function buildReleaseQueueColumns(yardNameById: ReadonlyMap<string, strin
     },
     {
       key: "color",
-      width: "90px",
+      width: "6%",
       header: "Cor",
       sortable: true,
       sortValue: (process) => process.vehicleColor ?? "",
@@ -72,7 +73,7 @@ export function buildReleaseQueueColumns(yardNameById: ReadonlyMap<string, strin
     {
       id: "release-owner-display-name",
       key: "owner",
-      width: "140px",
+      width: "11%",
       header: "Proprietário",
       sortable: true,
       sortValue: (process) => process.ownerDisplayName ?? "",
@@ -80,13 +81,13 @@ export function buildReleaseQueueColumns(yardNameById: ReadonlyMap<string, strin
     },
     {
       key: "removalDocument",
-      width: "180px",
+      width: "10%",
       header: "Documento de remoção",
       render: (process) => process.removalDocumentNumber || <span style={mutedStyle}>—</span>,
     },
     {
       key: "status",
-      width: "190px",
+      width: "12%",
       header: "Situação",
       sortable: true,
       sortValue: (process) => process.statusLabel,
@@ -94,7 +95,7 @@ export function buildReleaseQueueColumns(yardNameById: ReadonlyMap<string, strin
     },
     {
       key: "enteredAt",
-      width: "110px",
+      width: "8%",
       header: "Entrada",
       sortable: true,
       tabular: true,
@@ -103,13 +104,13 @@ export function buildReleaseQueueColumns(yardNameById: ReadonlyMap<string, strin
     },
     {
       key: "yard",
-      width: "130px",
+      width: "7%",
       header: "Pátio",
       render: (process) => process.yardId ? yardNameById.get(process.yardId) ?? "Pátio" : <span style={mutedStyle}>Sem pátio</span>,
     },
     {
       key: "authority",
-      width: "190px",
+      width: "9%",
       header: "Autoridade solicitante",
       sortable: true,
       sortValue: (process) => process.originAuthority,
@@ -196,6 +197,10 @@ function cellText(process: ProcessListItem, key: string, yardNameById: ReadonlyM
   return values[key] ?? undefined;
 }
 
+// Janela menor mostra só as colunas que cabem inteiras; o resto está no detalhe da linha. Larguras em %.
+const NARROW_COLUMNS: Record<string, number> = { vehicle: 30, owner: 28, status: 26, enteredAt: 16 };
+const MEDIUM_COLUMNS: Record<string, number> = { vehicle: 14, seal: 11, model: 12, owner: 16, status: 22, enteredAt: 11, yard: 14 };
+
 // A tabela rola dentro do `.ui-table-wrap`; o detalhe acompanha a parte visível.
 const tableScrollStyle: CSSProperties = { containerType: "inline-size" };
 const detailStyle: CSSProperties = { position: "sticky", left: 20, width: "calc(100cqw - 40px)", boxSizing: "border-box" };
@@ -233,7 +238,7 @@ export function ReleaseQueueDetail({ process, yardNameById }: { readonly process
 }
 
 // Tabela (desktop) + cartões (celular) sobre as MESMAS linhas visíveis; o CSS escolhe qual aparece. As colunas têm largura
-// fixa: abaixo da soma delas, a tabela rola na horizontal dentro do `.ui-table-wrap`.
+// relativa; na janela estreita entram menos colunas.
 export function ReleaseQueueRows({
   rows,
   columns,
@@ -248,13 +253,17 @@ export function ReleaseQueueRows({
   readonly onSort: (key: string) => void;
 }) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const narrow = useNarrowScreen("(max-width: 1100px)");
+  const medium = useNarrowScreen("(max-width: 1679px)");
+  const widths = narrow ? NARROW_COLUMNS : medium ? MEDIUM_COLUMNS : null;
+  const visibleColumns = widths ? columns.filter((column) => column.key in widths).map((column) => ({ ...column, width: `${widths[column.key]}%` })) : columns;
   return (
     <>
       <div className="ui-table-wrap" style={tableScrollStyle}>
         <DenseTable
           rows={rows}
           keyForRow={(process) => process.id}
-          columns={columns}
+          columns={visibleColumns}
           cellTitle={(process, key) => cellText(process, key, yardNameById)}
           sort={sort}
           onSort={onSort}
