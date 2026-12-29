@@ -452,6 +452,56 @@ if (!databaseUrl) {
     assert.equal(await admin.financialTitleChange.count({ where: { tenant_id: tenantId, kind: "launched" } }), 1);
   });
 
+  test("T-F6-CENTRO-db — título usa o centro Frota ativo da organização", async () => {
+    const { tenantId, vehicle, seedActor } = await seedTenant();
+    const author = await seedActor("Responsável pelo abastecimento", FROTA);
+    await concederOrganizacao(admin, tenantId, author.userId);
+    const center = await admin.costCenter.create({
+      data: { tenant_id: tenantId, name: "Frota", is_active: false },
+    });
+    const getTitle = (id: string) =>
+      admin.financialTitle.findFirstOrThrow({ where: { ...fuelTitles(tenantId), source_id: id } });
+    const input = fuelInput(vehicle.id, author.userId);
+
+    const { data: before } = await json(201, call(author, "/fuel-logs", "POST", input));
+    assert.equal((await getTitle(before.id)).cost_center_id, null);
+
+    await admin.costCenter.update({ where: { id: center.id }, data: { is_active: true } });
+    const { data: after } = await json(201, call(author, "/fuel-logs", "POST", { ...input, odometer: input.odometer + 1 }));
+    assert.equal((await getTitle(after.id)).cost_center_id, center.id);
+    assert.equal((await getTitle(before.id)).cost_center_id, null);
+  });
+
+  test("T-F7-CARTAO-db — confirmar cartão legado preserva o vencimento da fatura e cria uma única conta", async () => {
+    const { tenantId, vehicle, seedActor } = await seedTenant();
+    const actor = await seedActor("Conferente do cartão", ["fuel_logs:read", "screen:fleet.fuel", "financial_titles:create"]);
+    await concederOrganizacao(admin, tenantId, actor.userId);
+    const dueDate = new Date("2026-12-08T03:00:00Z");
+    const fuel = await admin.fuelLog.create({
+      data: {
+        tenant_id: tenantId, vehicle_id: vehicle.id, operator_id: actor.userId, created_by: actor.userId,
+        fueled_at: new Date("2026-11-08T13:00:00Z"), liters: 20, total_value: 123.45, odometer: 1000,
+        station_type: "external", payment_mode: "fleet_card", payment_due_date: dueDate,
+      },
+    });
+
+    const path = "/fuel-logs/payable-review";
+    const page = await json(200, call(actor, path));
+    assert.deepEqual(page.items.map(({ id }: { id: string }) => id), [fuel.id]);
+    const where = { ...fuelTitles(tenantId), source_id: fuel.id };
+    assert.equal(await admin.financialTitle.count({ where }), 0);
+
+    const first = await json(200, call(actor, path, "POST", { items: page.items }));
+    const replay = await json(200, call(actor, path, "POST", { items: page.items }));
+    const titles = await admin.financialTitle.findMany({ where });
+    assert.equal(titles.length, 1);
+    assert.deepEqual(first.data, [{ id: fuel.id, titleId: titles[0].id }]);
+    assert.deepEqual(replay.data, first.data);
+    assert.equal(titles[0].amount.toString(), "123.45");
+    assert.equal(titles[0].due_date.toISOString(), dueDate.toISOString());
+    assert.equal((await admin.fuelLog.findUniqueOrThrow({ where: { id: fuel.id } })).payment_mode, "fleet_card");
+  });
+
   test("T-F5-RDV-db — aprovação usa sessão persistida, respeita pátio e registra um único ato", async () => {
     const { tenantId, seedActor, branchId } = await seedTenant(["expense_management"]);
     const approve = ["expense_report:read", "expense_report:approve_manager"] as const;

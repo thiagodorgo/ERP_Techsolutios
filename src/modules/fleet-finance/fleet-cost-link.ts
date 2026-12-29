@@ -94,6 +94,7 @@ export async function reconcileFleetCostInUnit(
   }
   if (previous) assertCurrentTitleAccess?.(previous);
   const title = await ctx.titles.create({
+    costCenterId: previous ? previous.costCenterId : await ctx.findActiveCostCenterIdByName?.("Frota"),
     tenantId: actor.tenantId, direction: "payable", partyType: cost.partyId ? "supplier" : "other", partyId: cost.partyId,
     partyName: cost.partyName, description: cost.description, amount, currency: "BRL",
     issueDate, dueDate: cost.dueDate, status: "open", competencia, sourceType: cost.sourceType, sourceId: cost.sourceId, yardId: previous?.yardId ?? cost.yardId,
