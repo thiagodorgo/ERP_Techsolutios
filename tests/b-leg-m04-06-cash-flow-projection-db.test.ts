@@ -105,6 +105,32 @@ if (!url) {
     assert.equal(future.totalAmount, "0.20");
   });
 
+  test("T-17-db recusa moeda incompatível no saldo anterior em série e detalhe", async (t) => {
+    const filters = { from: "2026-12-27", to: "2026-12-27", currency: "BRL" };
+    const page = { limit: 50, offset: 0 };
+    const series = () => org.listCashFlowProjection(actor, filters, now);
+    const items = () => org.listCashFlowProjectionItems(actor, filters, page, now);
+    const expected = { statusCode: 409, code: "REPORT_CURRENCY_MISMATCH", reason: "currency_mismatch" };
+    const cleanSeries = await series();
+    const cleanItems = await items();
+    assert.equal(cleanSeries.openingConfirmedBalance, "105.00");
+    assert.equal(cleanItems.totalAmount, "0.10");
+
+    const id = randomUUID();
+    const where = { id, tenant_id: tenant };
+    t.after(async () => { await admin.financialEntry.deleteMany({ where }); });
+    await admin.financialEntry.create({ data: {
+      ...where, account_id: account, yard_id: yardA, direction: "in", amount: "4.00", currency: "USD",
+      payment_method: "pix", occurred_at: new Date("2026-12-25T12:00:00Z"), competencia: "2026-12",
+    } });
+    await assert.rejects(series(), expected);
+    await assert.rejects(items(), expected);
+
+    await admin.financialEntry.updateMany({ where, data: { deleted_at: now } });
+    assert.deepEqual(await series(), cleanSeries);
+    assert.deepEqual(await items(), cleanItems);
+  });
+
   // B-LEG-M04-06 06a (d1nm0406provas-2712, T-12 · CA A-02/A-11) — DUAS organizações no mesmo
   // PostgreSQL, ator da organização A sob o papel efêmero SEM bypass (rolsuper=false e
   // rolbypassrls=false, medidos no before): série, detalhe e totais de A nunca cruzam para B,
