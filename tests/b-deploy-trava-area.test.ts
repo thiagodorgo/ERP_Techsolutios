@@ -187,7 +187,7 @@ test("T-24 toda rota tem uma classe e a desconhecida fica trancada", async (t) =
 });
 
 test("R3-C classifica as oito rotas de selos e signatários com o alcance de cada ato", () => {
-  const evidence = "tests/n9-leiloeiro-anexos-db.test.ts";
+  const evidence = "tests/b-seg-anexo-posse-db.test.ts";
   for (const method of ["GET", "POST", "PATCH", "DELETE"] as const) {
     for (const resource of ["signatories", "authority-seals"] as const) {
       const id = method === "PATCH" || method === "DELETE" ? "/x" : "";

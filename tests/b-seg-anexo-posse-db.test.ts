@@ -6,6 +6,7 @@ import test from "node:test";
 import { closeServer, createEphemeralRole, getBaseUrl, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { sweepTenant } from "./helpers/sweep-tenant.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
+import { verifyLetterCadastrosAttachmentMatrix } from "./helpers/letter-cadastros-attachment-matrix.js";
 
 // O trabalho de banco roda no backend-postgres; os dados são exclusivos deste teste.
 // A2 corte 1 (CA-09/CA-10/CA-11/CA-13): os casos T-ANX-DB-06/07/08/10 rodam como SUBTESTES deste, porque o
@@ -273,6 +274,10 @@ test("T-ANX-DB-01 papel sem bypass: custódia e ofício de outro pátio ou organ
       const absentList = await callAs(pessoas.tokenSemAlcance, "GET", listPath(randomUUID()));
       assert.equal(absentList.status, 404);
       assert.deepEqual(await callAs(pessoas.tokenSemAlcance, "GET", listPath(pessoas.alvoDentro.id)), absentList);
+    });
+
+    await t.test("T-ANX-DB-09/11 · fichas e anexos de selo e assinatura na filial", { timeout: 240_000 }, async () => {
+      await verifyLetterCadastrosAttachmentMatrix(admin, base, signAccessToken, tenants);
     });
   } finally {
     if (server) await closeServer(server);

@@ -1557,7 +1557,7 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
   ...area({
     area: "signatarios-por-filial", class: "SEPARA", owner: null,
-    reach: ["authority_credentials:manage"], evidence: "tests/n9-leiloeiro-anexos-db.test.ts",
+    reach: ["authority_credentials:manage"], evidence: "tests/b-seg-anexo-posse-db.test.ts",
   }, [
     "GET /letter-cadastros/signatories",
     "POST /letter-cadastros/signatories",
@@ -1566,11 +1566,11 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
   ...area({
     area: "selos-da-autoridade-por-filial", class: "SEPARA", owner: null,
-    reach: ["impound:read"], evidence: "tests/n9-leiloeiro-anexos-db.test.ts",
+    reach: ["impound:read"], evidence: "tests/b-seg-anexo-posse-db.test.ts",
   }, ["GET /letter-cadastros/authority-seals"]),
   ...area({
     area: "selos-da-autoridade-por-filial", class: "SEPARA", owner: null,
-    reach: ["impound:update"], evidence: "tests/n9-leiloeiro-anexos-db.test.ts",
+    reach: ["impound:update"], evidence: "tests/b-seg-anexo-posse-db.test.ts",
   }, [
     "POST /letter-cadastros/authority-seals",
     "PATCH /letter-cadastros/authority-seals/:id",
