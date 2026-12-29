@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
-import 'evidence_sync.dart';
+import 'evidence_blob_store_contract.dart';
 
 enum EvidenceCaptureSource { camera, gallery }
 
