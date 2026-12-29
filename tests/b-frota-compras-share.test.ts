@@ -140,7 +140,7 @@ test("T-SHARE-4 rotas exigem chave, e pública retorna 404 uniforme e limita ori
     const publicUrl = `${base}/api/v1/purchase-quotes/shared/`;
     const head = await fetch(publicUrl + data.token, { method: "HEAD" });
     assert.equal(head.status, 404);
-    const first = await fetch(publicUrl + data.token, { headers: { "if-none-match": "*" } });
+    const first = await fetch(publicUrl + data.token, { cache: "force-cache", headers: { "if-none-match": "*" } });
     assert.equal(first.status, 200);
     assert.equal(first.headers.get("etag"), null);
     assert.equal(first.headers.get("referrer-policy"), "no-referrer");
