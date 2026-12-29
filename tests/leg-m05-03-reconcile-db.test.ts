@@ -129,8 +129,10 @@ test("F3 · conferência acompanha os fatos gravados e respeita pátio, processo
 test("F3 · GRAVE-3: o esperado é o total do livro (com tarifa) e um centavo a mais vira divergência", async () => {
   const org = await seedOrganization();
   const yardId = await org.yard("Pátio Com Tarifa");
-  // O livro da cobrança grava serviço 100,00 + tarifa Pix 2,50 = 102,50; o bruto do repasse segue sem tarifa.
-  const withFee = async (payment: Payment) => {
+  // O livro da cobrança grava serviço 100,00 + tarifa Pix = total do livro; o bruto do repasse segue sem tarifa.
+  // GR-02: cada pagamento usa uma vigência própria — duas tarifas da mesma dimensão na mesma vigência violariam a unique.
+  const withBook = async (payment: Payment, effectiveFrom: Date, feeCents = 250) => {
+    const amountCents = 10_000 + feeCents;
     await withTenantRls(admin, org.tenantId, async (tx) => {
       await tx.billingProviderConfig.upsert({
         where: { provider: "stripe" },
@@ -141,7 +143,7 @@ test("F3 · GRAVE-3: o esperado é o total do livro (com tarifa) e um centavo a 
       await tx.$executeRaw`
         INSERT INTO billing_provider_tariffs
           (id, provider, currency, payment_method, card_region, installment_count, fixed_fee_cents, percentage_rate_micros, calculation_rule, effective_from)
-        VALUES (${tariffId}::uuid, 'stripe', 'BRL', 'pix', 'not_applicable', 0, 250, 0, 'gross_up_minimum_net_v1', ${start})`;
+        VALUES (${tariffId}::uuid, 'stripe', 'BRL', 'pix', 'not_applicable', 0, ${feeCents}, 0, 'gross_up_minimum_net_v1', ${effectiveFrom})`;
       await tx.$executeRaw`
         INSERT INTO impound_payment_ledgers (
           id, tenant_id, yard_id, intent_id, operation, provider, external_reference, status, currency,
@@ -150,17 +152,22 @@ test("F3 · GRAVE-3: o esperado é o total do livro (com tarifa) e um centavo a 
           tariff_fixed_fee_cents, tariff_percentage_rate_micros, tariff_calculation_rule, charge_business_at, request_fingerprint, created_by
         ) VALUES (
           ${randomUUID()}::uuid, ${org.tenantId}::uuid, ${yardId}::uuid, ${payment.intentId}::uuid, 'charge:pix', 'stripe', 'ledger-fixture', 'PENDING', 'BRL',
-          10000, 0, 0, 250, 10250,
-          ${tariffId}::uuid, ${start}, 'pix', 'not_applicable', 0,
-          250, 0, 'gross_up_minimum_net_v1', ${businessAt}, ${"ab".repeat(32)}, NULL
+          10000, 0, 0, ${feeCents}, ${amountCents},
+          ${tariffId}::uuid, ${effectiveFrom}, 'pix', 'not_applicable', 0,
+          ${feeCents}, 0, 'gross_up_minimum_net_v1', ${businessAt}, ${"ab".repeat(32)}, NULL
         )`;
     });
   };
 
   const exact = await seedPayment(org, yardId, "ABC1D23");
   const overpaid = await seedPayment(org, yardId, "XYZ9K88");
-  await withFee(exact);
-  await withFee(overpaid);
+  const bookAboveReceipt = await seedPayment(org, yardId, "PLA7X90");
+  const exactFrom = start;
+  const overpaidFrom = new Date(Date.UTC(2025, 0, 2));
+  const bookAboveFrom = new Date(Date.UTC(2025, 0, 3));
+  await withBook(exact, exactFrom);
+  await withBook(overpaid, overpaidFrom);
+  await withBook(bookAboveReceipt, bookAboveFrom, 500);
 
   const reader = new RlsPrismaPayoutReconciliationReader(role.client);
   const read = async (payment: Payment) => {
@@ -172,12 +179,19 @@ test("F3 · GRAVE-3: o esperado é o total do livro (com tarifa) e um centavo a 
   assert.equal((await read(exact)).expectedAmount, "102.50", "o esperado é o total cobrado, tarifa inclusa");
   await exact.settle(paidAt);
   await overpaid.settle(paidAt);
+  await bookAboveReceipt.settle(paidAt);
   await saveReceipt(org, exact, { channel: "NEW", paymentRef: `ch_${randomUUID()}`, obligationKey: `${org.tenantId}:titulo:1`, expectedCents: 10_250, accumulatedCents: 10_250 });
   await saveReceipt(org, overpaid, { channel: "NEW", paymentRef: `ch_${randomUUID()}`, obligationKey: `${org.tenantId}:titulo:2`, expectedCents: 10_250, accumulatedCents: 10_251 });
+  // GR-03: o esperado é o total do livro (105,00), não o recibo histórico (102,50); receber exatamente 105,00 fecha sem divergência.
+  await saveReceipt(org, bookAboveReceipt, { channel: "NEW", paymentRef: `ch_${randomUUID()}`, obligationKey: `${org.tenantId}:titulo:3`, expectedCents: 10_250, accumulatedCents: 10_500 });
 
   const exactView = await read(exact);
   assert.deepEqual([exactView.state, exactView.divergences], ["awaiting_credits", []], "pagamento exato com tarifa fecha sem divergência");
   assert.deepEqual(exactView.receipts.map((receipt) => [receipt.expectedAmount, receipt.receivedAmount]), [["102.50", "102.50"]]);
   const overpaidView = await read(overpaid);
   assert.deepEqual([overpaidView.state, overpaidView.divergences], ["needs_review", ["paid_above_expected"]], "um centavo a mais continua acusado");
+  const bookAboveView = await read(bookAboveReceipt);
+  assert.equal(bookAboveView.expectedAmount, "105.00", "o cabeçalho projeta o total do livro, tarifa inclusa");
+  assert.deepEqual(bookAboveView.receipts.map((receipt) => [receipt.expectedAmount, receipt.receivedAmount]), [["102.50", "105.00"]]);
+  assert.deepEqual([bookAboveView.state, bookAboveView.divergences], ["awaiting_credits", []], "receber o total do livro sobre recibo histórico menor não é pagamento a maior");
 });
