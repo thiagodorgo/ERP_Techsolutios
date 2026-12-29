@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 
+import { env } from "../src/config/env.js";
 import { DEFAULT_ROLES, getRolePermissions, type Permission } from "../src/modules/core-saas/permissions/catalog.js";
 import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-core-saas.adapter.js";
 import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.service.js";
@@ -29,7 +30,7 @@ function fixture(tenantId: string, code: LegacyImportIssueCode) {
   const tx = {
     $executeRaw: async () => 1,
     legacyImportIssue: {
-      findFirst: async () => issue,
+      findFirst: async () => ({ ...issue }),
       findFirstOrThrow: async () => issue,
       updateMany: async ({ data }: { data: object }) => {
         Object.assign(issue, data);
@@ -126,6 +127,88 @@ for (const role of ["super_admin", "platform_admin"] as const) {
     current.assertUnchanged();
   });
 }
+
+test("T-12: decisão M05 preserva a allowlist do DTO, do log HTTP, da auditoria e do erro", async (t) => {
+  const logs: string[] = [];
+  const write = process.stdout.write.bind(process.stdout);
+  t.mock.method(process.stdout, "write", (...args: Parameters<typeof write>) => {
+    const line = String(args[0]);
+    if (!line.startsWith('{"level":')) return write(...args);
+    logs.push(line);
+    return true;
+  });
+  const previousLevel = env.LOG_LEVEL;
+  env.LOG_LEVEL = "info";
+  t.after(() => { env.LOG_LEVEL = previousLevel; });
+  const { createApp } = await import("../src/app.js");
+  const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
+  const tenant = core.createTenant({ name: "Organização sintética", modules: [] });
+  const user = core.createUser({
+    tenantId: tenant.id, name: "Operador sintético", email: "t12@example.invalid", roles: ["tenant_admin"],
+  });
+  const current = fixture(tenant.id, "M05_E01");
+  const privateFields = {
+    source_key_ref: "origem-interna-t12",
+    amount: "7843.21",
+    bank_account: "conta-antiga-t12",
+    storage_path: "/acervo-privado/t12",
+    url: "https://acervo.example.invalid/t12",
+    token: "token-sintetico-t12",
+    base64: "bTA1LXByaXZhZG8tMTI=",
+  };
+  Object.assign(current.issue, privateFields);
+  const app = createApp(new MemoryCoreSaasAdapter(core), {
+    resolveLegacyImportIssuesService: async () => current.service,
+  });
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>(resolve => server.once("listening", resolve));
+  t.after(() => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
+  const route = `/api/v1/legacy-import/issues/${current.issue.id}/resolve`;
+  const endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}${route}`;
+
+  async function decide(permissions: readonly Permission[]) {
+    return fetch(`${endpoint}?trace=${privateFields.token}`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json", "x-tenant-id": tenant.id, "x-user-id": user.id,
+        "x-role": "tenant_admin", "x-permissions": permissions.join(","),
+      },
+      body: JSON.stringify({ state: "resolved", resolution_note: "Revisão sintética." }),
+    });
+  }
+
+  const denied = await decide(m14);
+  assert.equal(denied.status, 403);
+  const error = await denied.json();
+  assert.equal(error.error.reason, "payouts_reconcile_required");
+  assert.deepEqual(Object.keys(error.error).sort(), ["code", "message", "reason"]);
+  assert.equal(current.issue.state, "open");
+  assert.deepEqual(current.audits, []);
+
+  const decided = await decide([...m14, reconcile]);
+  assert.equal(decided.status, 200);
+  const { data } = await decided.json();
+  assert.equal(data.issueCode, "M05_E01");
+  assert.equal(data.state, "resolved");
+  assert.equal(current.audits.length, 1);
+  const audit = current.audits[0] as { data: { action: string; entity_id: string; metadata: unknown } };
+  assert.equal(audit.data.action, "legacy_import.issue.decided");
+  assert.equal(audit.data.entity_id, current.issue.id);
+  assert.deepEqual(audit.data.metadata, { issue_code: "M05_E01", previous_state: "open", next_state: "resolved" });
+
+  const requestLogs = logs.flatMap(line => line.trim().split("\n")).map(line => JSON.parse(line))
+    .filter(entry => entry.req?.path === route);
+  assert.deepEqual(requestLogs.map(entry => entry.res?.statusCode), [403, 200]);
+  for (const [surface, output] of Object.entries({ data, error, audit, logs })) {
+    for (const [field, value] of Object.entries(privateFields)) {
+      assert.ok(!JSON.stringify(output).includes(value), `${surface} expôs ${field}`);
+    }
+  }
+  assert.deepEqual(Object.keys(data).sort(), [
+    "archiveRecordId", "createdAt", "id", "importBatchId", "issueCode", "reason",
+    "resolutionNote", "resolvedAt", "resolvedBy", "severity", "sourceTable", "state",
+  ]);
+});
 
 test("T-09: relatório por lote projeta apenas contadores e bloqueia diferença de uma linha", () => {
   const summary = {
