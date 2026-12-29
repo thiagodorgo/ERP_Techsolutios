@@ -9,6 +9,7 @@ import { parseStockSuspensions, STOCK_CAP_DAYS_SETTING_KEY, stockTermNumber } fr
 import { ENTRY_YARD_ID_SQL } from "../impound/impound-yard-transfer.js";
 import type { ProcessCharge } from "../charging/charge.types.js";
 import { toMoneyString } from "../charging/charge.validators.js";
+import { readUnconfirmedM04TitleIds } from "./report.history.repository.js";
 import { moneyFromDecimalStrings, registerQueriedFinancialSpec } from "./report.export.js";
 import type { DailyCap, DailyModel } from "../jurisdiction/jurisdiction.types.js";
 import type {
@@ -43,11 +44,16 @@ export class PrismaReportRepository implements ReportRepository {
   listFinancialTitles(input: FinancialReportQuery): Promise<FinancialReportResult> {
     registerQueriedFinancialSpec(input.spec);
     return withTenantRls(this.client, input.tenantId, async (tx) => {
-      const where = financialWhere(input);
-      const [rows, total, sums] = await Promise.all([
+      const filtered = financialWhere(input);
+      const unconfirmedIds = await readUnconfirmedM04TitleIds(tx, input.tenantId);
+      const where = unconfirmedIds.length ? { AND: [filtered, { id: { notIn: unconfirmedIds } }] } : filtered;
+      const [rows, total, sums, pendingReviewCount] = await Promise.all([
         listFinancialRows(tx, input, where),
         tx.financialTitle.count({ where }),
         tx.financialTitle.aggregate({ where, _sum: { amount: true, paid_amount: true } }),
+        unconfirmedIds.length
+          ? tx.financialTitle.count({ where: { AND: [filtered, { id: { in: unconfirmedIds } }] } })
+          : 0,
       ]);
       return {
         items: rows.map((row): FinancialReportRow => ({
@@ -63,12 +69,13 @@ export class PrismaReportRepository implements ReportRepository {
           issueDate: row.issue_date, dueDate: row.due_date, paymentDate: row.financial_entries[0]?.occurred_at ?? null,
         })),
         total,
+        pendingReviewCount,
         totalAmount: sums._sum.amount?.toFixed(2) ?? "0.00",
         totalPaidAmount: sums._sum.paid_amount?.toFixed(2) ?? "0.00",
         limit: input.limit,
         offset: input.offset,
       };
-    });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
 
   // B-LEG-M13-03 F1 — estoque em custódia: o conjunto (Q1, com o contexto do motor de diárias) e as
@@ -248,7 +255,7 @@ export class InMemoryReportRepository implements ReportRepository {
         return rightDate - leftDate || (left.id < right.id ? 1 : left.id > right.id ? -1 : 0);
       });
     const sum = (key: "amount" | "paidAmount") => moneyFromDecimalStrings(filtered.map((row) => row[key]));
-    return { items: filtered.slice(input.offset, input.offset + input.limit), total: filtered.length, totalAmount: sum("amount"), totalPaidAmount: sum("paidAmount"), limit: input.limit, offset: input.offset };
+    return { items: filtered.slice(input.offset, input.offset + input.limit), total: filtered.length, totalAmount: sum("amount"), totalPaidAmount: sum("paidAmount"), pendingReviewCount: 0, limit: input.limit, offset: input.offset };
   }
   setStockProcesses(tenantId: string, processes: readonly StockProcessSeed[]): void {
     this.stockProcesses = [...this.stockProcesses.filter((stored) => stored.tenantId !== tenantId), ...processes.map((seed) => ({ tenantId, seed }))];

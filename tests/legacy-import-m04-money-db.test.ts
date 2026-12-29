@@ -10,6 +10,10 @@ import { LegacyImportBatchRunner, type RunLegacyImportInput } from "../src/modul
 import { M04OriginClaimConflict, m04CheckpointOf, type M04ProveSource, type M04SourceRow } from "../src/modules/legacy-import/importers/m04.import.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import { LegacyImportService } from "../src/modules/legacy-import/legacy-import.service.js";
+import { M04_FINANCIAL_REPORT_CONTRACT, m04ReportDecimalToCents } from "../src/modules/legacy-import/m04-financial-report.contract.js";
+import { PrismaReportRepository } from "../src/modules/reports/report.repository.js";
+import { ReportService } from "../src/modules/reports/report.service.js";
+import { FINANCIAL_VIEW_PROFILES, type FinancialReportFilters, type FinancialReportView } from "../src/modules/reports/report.types.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e preservam IDs entre operadores", async (t) => {
@@ -44,7 +48,7 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
     ...(origin.sourceKey === "open" && source.ct_valor === "150,00" && {
       revisionProof: { id: "retificacao-confirmada-1", previousCents: "12512" },
     }),
-    ...(["receive", "pay", "overpay"].includes(origin.sourceKey) && {
+    ...(["receive", "pay", "overpay", "report-receive", "report-pay"].includes(origin.sourceKey) && {
       settlementProof: { author: { table: "usuarios", sourceKey: "autor-7" }, paymentMethod: "pix" },
     }),
   });
@@ -221,4 +225,111 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
   assert.equal(new Set(exactBeforeReplay.map(({ target_id }) => target_id)).size, 2, "T-52: o auxiliar não identifica o título");
   await service.run(actor(replayOperator.id), { ...exactInput, sourceSnapshot: "chaves-exatas-replay" });
   assert.deepEqual(await exactMaps(), exactBeforeReplay);
+
+  await t.test("T-19/T-20/T-21: quatro vistas leem o gravador com precisão, filtros e confirmação de lote", async () => {
+    const reportRow = (key: string, direction: "P" | "R", settled: boolean, amount: string) =>
+      changeRow(key, {
+        ct_cliente_forn: direction === "R" ? "cliente" : "fornecedor",
+        ct_receber_pagar: direction, ct_valor: amount, ct_emissao: "2022-01-03",
+        ct_vencto: "2022-03-11",
+        ...(settled ? { ct_pagto: "2022-04-12", ct_valorpago: amount } : {}),
+      }, settled);
+    const reportRows = { ...rows, contas: [
+      reportRow("report-open-r", "R", false, "450,17"),
+      reportRow("report-open-p", "P", false, "550,27"),
+      reportRow("report-receive", "R", true, "650,37"),
+      reportRow("report-pay", "P", true, "750,47"),
+      // Esta entrada não pode efetivar caixa nem gerar um segundo título.
+      changeRow("report-held", {
+        ct_emissao: "2022-01-03", ct_vencto: "2022-03-11", ct_valor: "999999999999,99",
+      }),
+    ] };
+    const published = await service.run(actor(operator.id), {
+      ...input, sourceSnapshot: "contrato-quatro-vistas",
+      m04Projection: { ...input.m04Projection, rows: reportRows, manifest: { ...input.m04Projection.manifest, contas: 5 } },
+    });
+    assert.equal(published.state, "done");
+    const publishedMaps = await admin.legacyRecordMap.findMany({
+      where: { ...where, import_batch_id: published.id, target_model: "FinancialTitle" },
+      select: { source_key: true, target_id: true },
+    });
+    assert.equal(publishedMaps.length, 4);
+
+    const repository = new PrismaReportRepository(role.client);
+    const reporting = new ReportService(repository);
+    const viewer = { ...actor(operator.id), permissions: ["reports:read", "reports:export"] };
+    const filtersFor = (view: FinancialReportView): FinancialReportFilters => {
+      const paid = M04_FINANCIAL_REPORT_CONTRACT.views[view].paid;
+      return {
+        view, dateType: paid ? "payment" : "due",
+        from: new Date(paid ? "2022-04-12" : "2022-03-11"),
+        toExclusive: new Date(paid ? "2022-04-13" : "2022-03-12"),
+      };
+    };
+    const list = (view: FinancialReportView) => reporting.listFinancialTitles(viewer, filtersFor(view), { limit: 10, offset: 0 });
+    const cases = [
+      { view: "receivable_open", key: "report-open-r", cents: 45017n, amount: "450.17" },
+      { view: "payable_open", key: "report-open-p", cents: 55027n, amount: "550.27" },
+      { view: "receivable_paid", key: "report-receive", cents: 65037n, amount: "650.37" },
+      { view: "payable_paid", key: "report-pay", cents: 75047n, amount: "750.47" },
+    ] as const;
+    for (const { view, key, cents, amount } of cases) {
+      const page = await list(view);
+      const target = publishedMaps.find(({ source_key }) => source_key === key);
+      assert.ok(target);
+      assert.deepEqual(page.items.map(({ id }) => id), [target.target_id]);
+      assert.equal(page.total, 1);
+      assert.equal(page.pendingReviewCount, 0);
+      const paid = M04_FINANCIAL_REPORT_CONTRACT.views[view].paid;
+      assert.equal(m04ReportDecimalToCents(paid ? page.totalPaidAmount : page.totalAmount), cents);
+      const exported = await reporting.requestExport(viewer, filtersFor(view), "csv");
+      assert.equal(exported.status, 200);
+      assert.ok(exported.status === 200);
+      assert.equal(exported.file.rowCount, page.total);
+      assert.ok(exported.file.body.toString("utf8").split("\r\n").at(-1)?.split(";").includes(amount));
+    }
+
+    const scopeSpec = { tenantId, ...filtersFor("receivable_open"), generatedAt: new Date(),
+      profile: FINANCIAL_VIEW_PROFILES.receivable_open, allowedYardIds: [] };
+    const excludedByScope = await repository.listFinancialTitles({ ...scopeSpec, spec: scopeSpec, limit: 10, offset: 0 });
+    assert.equal(excludedByScope.total, 0);
+    assert.equal(excludedByScope.pendingReviewCount, 0);
+
+    const missingBatch = { tenant_id_id: { ...where, id: published.id } };
+    await admin.legacyImportBatch.update({ where: missingBatch, data: { state: "running" } });
+    try {
+      const pending = await list("receivable_open");
+      assert.equal(pending.total, 0);
+      assert.equal(pending.totalAmount, "0.00");
+      assert.equal(pending.pendingReviewCount, 1);
+    } finally {
+      await admin.legacyImportBatch.update({ where: missingBatch, data: { state: "done" } });
+    }
+
+    const evidenceMap = await admin.legacyRecordMap.findFirstOrThrow({
+      where: { ...where, import_batch_id: published.id, target_model: "HistoricalRecord", source_key: "report-open-r" },
+    });
+    const evidence = { tenant_id_id: { ...where, id: evidenceMap.target_id } };
+    await admin.historicalRecord.update({ where: evidence, data: { payload_schema_version: "m04_fin_contas@99" } });
+    try {
+      const pending = await list("receivable_open");
+      assert.equal(pending.totalAmount, "0.00");
+      assert.equal(pending.pendingReviewCount, 1);
+    } finally {
+      await admin.historicalRecord.update({ where: evidence, data: { payload_schema_version: "m04_fin_contas@1" } });
+    }
+    const nominalMap = await admin.legacyRecordMap.findFirstOrThrow({
+      where: { ...where, import_batch_id: published.id, target_model: "FinancialTitle", source_key: "report-open-r" },
+    });
+    const nominalKey = { tenant_id_id: { ...where, id: nominalMap.id } };
+    await admin.legacyRecordMap.update({ where: nominalKey, data: { relation_type: "1:N" } });
+    try {
+      const pending = await list("receivable_open");
+      assert.equal(pending.totalAmount, "0.00");
+      assert.equal(pending.pendingReviewCount, 1);
+    } finally {
+      await admin.legacyRecordMap.update({ where: nominalKey, data: { relation_type: "1:1" } });
+    }
+    assert.equal((await list("receivable_open")).totalAmount, "450.17");
+  });
 });
