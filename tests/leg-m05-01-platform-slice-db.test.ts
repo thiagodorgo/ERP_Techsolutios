@@ -558,7 +558,9 @@ test("T-17b: porta HTTP da fatia comercial isola as organizações A e B", async
               const result = await query(args); writes.push("audit"); return result;
             } },
             platformPayoutShareActionReceipt: { async create({ args, query }) {
-              await query(args); writes.push("receipt"); throw new Error("injected rollback failure");
+              await query(args);
+              writes.push("receipt");
+              throw Object.assign(new Error("Database connection closed during the transaction"), { code: "P1017" });
             } },
           },
         });
