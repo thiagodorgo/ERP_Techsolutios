@@ -1099,8 +1099,12 @@ class CampoFoto extends StatelessWidget {
         onTap: onTap ?? () {},
         borderRadius: BorderRadius.circular(10),
         child: Container(
-          width: 88,
-          height: 88,
+          // Cresce com a letra, para a etiqueta não sair cortada.
+          constraints: const BoxConstraints(
+            minWidth: 104,
+            maxWidth: 156,
+            minHeight: 104,
+          ),
           decoration: BoxDecoration(
             color: add ? c.superficie : c.superficie2,
             borderRadius: BorderRadius.circular(10),
@@ -1109,40 +1113,30 @@ class CampoFoto extends StatelessWidget {
               width: add ? 1.5 : 1,
             ),
           ),
-          child: Stack(
+          padding: const EdgeInsets.all(4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      add ? Icons.photo_camera_outlined : Icons.image_outlined,
-                      size: add ? 24 : 28,
-                      color: c.textoMudo,
-                    ),
-                    if (add)
-                      Text(
-                        rotulo,
-                        textAlign: TextAlign.center,
-                        maxLines: 2,
-                        style: t.labelSmall,
-                      ),
-                  ],
-                ),
+              Icon(
+                add ? Icons.photo_camera_outlined : Icons.image_outlined,
+                size: 24,
+                color: c.textoMudo,
+              ),
+              Text(
+                rotulo,
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                style: t.labelSmall,
               ),
               if (!add)
-                Positioned(
-                  left: 4,
-                  right: 4,
-                  bottom: 4,
-                  child: CampoChip(
-                    situacao == CampoFotoSituacao.enviada
-                        ? 'Enviada'
-                        : 'No aparelho',
-                    tom: situacao == CampoFotoSituacao.enviada
-                        ? CampoTom.sucesso
-                        : CampoTom.pendente,
-                  ),
+                CampoChip(
+                  situacao == CampoFotoSituacao.enviada
+                      ? 'Enviada'
+                      : 'No aparelho',
+                  tom: situacao == CampoFotoSituacao.enviada
+                      ? CampoTom.sucesso
+                      : CampoTom.pendente,
                 ),
             ],
           ),
