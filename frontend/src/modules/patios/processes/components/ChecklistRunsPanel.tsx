@@ -11,6 +11,7 @@ import { StatePanel, StatePanelAction } from "../../../../components/patterns/St
 import { Alert, Button, Card, Chip, EmptyState, Modal, Select, Skeleton } from "../../../../components/ui";
 import { formatDateTime, getChecklistRunStatusLabel, getChecklistRunStatusTone } from "../processes.adapter";
 import type { ChecklistRunSummaryItem, InspectionVersionItem } from "../processes.types";
+import { WebCollectionSeal } from "../../../checklists/components/WebCollectionSeal";
 import {
   ActionCard,
   changedLaudoFields,
@@ -152,6 +153,7 @@ export function ChecklistRunsPanel({
                               rótulo genérico só quando o backend não resolve o nome. */}
                           <span style={primaryStyle}>{run.templateName ?? "Checklist do guincho"}</span>
                           <small style={legendStyle}>{`Formulário v${run.templateVersion}`}</small>
+                          {run.collectionJustification ? <WebCollectionSeal justification={run.collectionJustification} /> : null}
                           {isSuperseded && currentInList && (
                             <small style={legendStyle}>
                               {`Versão vigente: ${currentInList.templateName ?? "Checklist do guincho"} · Formulário v${currentInList.templateVersion} · iniciada em ${formatDateTime(currentInList.startedAt)}`}{" "}
@@ -340,7 +342,7 @@ export function buildVistoriaRows(chain: readonly InspectionVersionItem[], runs:
       correction,
       awaiting,
       when: correction ? run.startedAt : (run.completedAt ?? run.startedAt),
-      act: correction ? "Reaberta para correção" : "Preenchida pelo guincheiro",
+      act: correction ? "Reaberta para correção" : run.collectionJustification ? "Feita pela web" : "Preenchida pelo guincheiro",
       reason: null,
       statusLabel: !current ? "Versão substituída" : awaiting ? "Aguardando o guincheiro" : getChecklistRunStatusLabel(run.status),
       statusTone: !current ? "default" : awaiting ? "warning" : getChecklistRunStatusTone(run.status),
@@ -416,6 +418,11 @@ function FilterChip({ filter, onClear }: { readonly filter: VistoriaFilter | nul
       </span>
     </div>
   );
+}
+
+/** Quem preencheu a versão: a justificativa gravada é a prova de que foi pela web. */
+function filledBy(run: ChecklistRunSummaryItem | null): string {
+  return run?.collectionJustification ? "Pela web" : "Guincheiro (aplicativo)";
 }
 
 function Prop({ label, children }: { readonly label: string; readonly children: ReactNode }) {
@@ -613,10 +620,11 @@ export function ChecklistCorrectionPanel({ runs, loading, error, denied, loadedA
             ) : (
               <Prop label="Situação">{isAwaitingCorrection(run) ? "Aguardando o guincheiro" : getChecklistRunStatusLabel(run.status)}</Prop>
             )}
+            {run.collectionJustification ? <WebCollectionSeal justification={run.collectionJustification} /> : null}
             {run.reopenedFromRunId ? (
               <>
                 <Prop label="Reaberta em">{formatDateTime(run.startedAt)}</Prop>
-                <Prop label="Quem preenche">Guincheiro (aplicativo)</Prop>
+                <Prop label="Quem preenche">{filledBy(run)}</Prop>
               </>
             ) : null}
           </div>
@@ -909,8 +917,9 @@ function ComparisonDetail({ row, chain, rows, actions }: { readonly row: Vistori
             <Prop label={row.correction ? "Reaberta em" : "Concluída em"}>{formatDateTime(row.correction ? run.startedAt : run.completedAt)}</Prop>
           </div>
           <div className="pat-ab-detail-col">
-            <Prop label={row.correction ? "Quem preenche" : "Preenchida por"}>Guincheiro (aplicativo)</Prop>
+            <Prop label={row.correction ? "Quem preenche" : "Preenchida por"}>{filledBy(run)}</Prop>
             <Prop label="Situação">{row.statusLabel}</Prop>
+            {run?.collectionJustification ? <WebCollectionSeal justification={run.collectionJustification} /> : null}
           </div>
         </div>
         {previous?.run ? (
@@ -974,7 +983,7 @@ function PropertiesDetail({ row, chain, rows, actions }: { readonly row: Vistori
       <>
         <Prop label="Formulário">{`v${run.templateVersion} · versão ${row.version}`}</Prop>
         <Prop label={row.correction ? "Reaberta em" : "Concluída em"}>{formatDateTime(row.correction ? run.startedAt : run.completedAt)}</Prop>
-        {row.correction ? <Prop label="Quem preenche">Guincheiro (aplicativo)</Prop> : <Prop label="Preenchida por">Guincheiro (aplicativo)</Prop>}
+        <Prop label={row.correction ? "Quem preenche" : "Preenchida por"}>{filledBy(run)}</Prop>
       </>
     );
     right = (
@@ -982,6 +991,7 @@ function PropertiesDetail({ row, chain, rows, actions }: { readonly row: Vistori
         <Prop label="Situação">{run.supersededByRunId === null ? row.statusLabel : `Substituída · na época: ${getChecklistRunStatusLabel(run.status)}`}</Prop>
         {previous?.run ? <Prop label="Versão anterior">{`v${previous.version}, concluída em ${formatDateTime(previous.run.completedAt)}`}</Prop> : null}
         {vigente?.run ? <Prop label="Substituída por">{`v${vigente.version} em ${formatDateTime(vigente.run.startedAt)}`}</Prop> : null}
+        {run.collectionJustification ? <WebCollectionSeal justification={run.collectionJustification} /> : null}
       </>
     );
   }

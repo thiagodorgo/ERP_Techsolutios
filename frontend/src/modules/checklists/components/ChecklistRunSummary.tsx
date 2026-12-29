@@ -5,6 +5,7 @@ import { checklistTypeLabel } from "../checklist.constants";
 import type { ChecklistRuntimeProgress } from "../checklist-runtime.validation";
 import type { ChecklistAttachment, ChecklistMarker, ChecklistRenderSchema, ChecklistRun, ChecklistRunAnswer, ChecklistRunComparison } from "../types";
 import { ChecklistRunStatusBadge } from "./ChecklistRunStatusBadge";
+import { WebCollectionSeal } from "./WebCollectionSeal";
 
 export function ChecklistRunSummary({
   schema,
@@ -59,6 +60,14 @@ export function ChecklistRunSummary({
               <span>
                 {progress.requiredCompleted}/{progress.requiredTotal} obrigatórios · {progress.percent}%
               </span>
+            </div>
+          </article>
+        ) : null}
+        {comparison?.run.collectionJustification ? (
+          <article>
+            <ShieldCheck size={18} />
+            <div>
+              <WebCollectionSeal justification={comparison.run.collectionJustification} />
             </div>
           </article>
         ) : null}

@@ -121,6 +121,14 @@ export function createChecklistRunFromApi(
   }).then((response) => response.data);
 }
 
+export function recordCollectionJustificationFromApi(context: ChecklistApiContext, runId: string, reason: string): Promise<ChecklistRun> {
+  return apiRequest<ApiResponse<ChecklistRun>>(`/mobile/checklist-runs/${encodeURIComponent(runId)}/collection-justification`, {
+    ...toRequestOptions(context),
+    method: "POST",
+    body: { reason },
+  }).then((response) => response.data);
+}
+
 export function updateChecklistRunFromApi(
   context: ChecklistApiContext,
   runId: string,

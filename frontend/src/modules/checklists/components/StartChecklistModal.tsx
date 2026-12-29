@@ -4,11 +4,23 @@ import { useNavigate } from "react-router-dom";
 import { StatePanel, StatePanelAction } from "../../../components/patterns";
 import { Modal, Skeleton } from "../../../components/ui";
 import { listAvailableChecklists } from "../checklist-runtime.service";
+import { isCollectionTemplateType } from "../checklist-collection";
 import { checklistTypeLabel } from "../checklist.constants";
 import type { ChecklistApiContext, ChecklistAvailableItem } from "../types";
 
 /** "Iniciar": escolhe o checklist publicado e segue para o início que já existe. */
-export function StartChecklistModal({ context, open, onClose }: { readonly context: ChecklistApiContext; readonly open: boolean; readonly onClose: () => void }) {
+export function StartChecklistModal({
+  context,
+  open,
+  onClose,
+  collectionOnly = false,
+}: {
+  readonly context: ChecklistApiContext;
+  readonly open: boolean;
+  readonly onClose: () => void;
+  /** Quem só tem a exceção de coleta/entrega vê apenas esses checklists. */
+  readonly collectionOnly?: boolean;
+}) {
   const navigate = useNavigate();
   const [items, setItems] = useState<readonly ChecklistAvailableItem[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -17,11 +29,12 @@ export function StartChecklistModal({ context, open, onClose }: { readonly conte
     setFailed(false);
     setItems(null);
     try {
-      setItems(await listAvailableChecklists(context));
+      const available = await listAvailableChecklists(context);
+      setItems(collectionOnly ? available.filter((item) => isCollectionTemplateType(item.type)) : available);
     } catch {
       setFailed(true);
     }
-  }, [context]);
+  }, [context, collectionOnly]);
 
   useEffect(() => {
     if (open) void load();
