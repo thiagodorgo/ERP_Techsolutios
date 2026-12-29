@@ -63,7 +63,8 @@ test("T-36'/T-37 · fila e recebimento nominais, tomada por concessão individua
 
   const claim = await prisma.permission.findUniqueOrThrow({ where: { key: "work_orders:claim" } });
   const grants = await prisma.rolePermission.findMany({
-    where: { permission_id: claim.id },
+    // O banco é compartilhado: perfis próprios de organizações de outras suítes não são padrão do catálogo.
+    where: { permission_id: claim.id, role: { OR: [{ tenant_id: null }, { tenant_id: tenantId }] } },
     select: { role: { select: { key: true, tenant_id: true } } },
   });
   assert.deepEqual(grants, [{ role: { key: "field_technician", tenant_id: null } }]);
