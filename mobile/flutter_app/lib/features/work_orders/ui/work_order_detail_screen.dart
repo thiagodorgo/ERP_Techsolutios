@@ -22,6 +22,7 @@ import '../../checklists/ui/checklist_navigation.dart';
 import '../../prestador/domain/prestador_flow.dart';
 import '../data/work_order_conflict_resolution_service.dart';
 import '../data/work_order_repository.dart';
+import '../data/work_order_vehicle.dart';
 import '../data/work_order_yard_options.dart';
 import '../domain/work_order_conclusion.dart';
 import '../domain/work_order_models.dart';
@@ -29,6 +30,7 @@ import 'abrir_no_gps_button.dart';
 import 'checkin_confirm_dialog.dart';
 import 'detalhe_os_view.dart';
 import 'new_work_order_screen.dart';
+import 'work_order_vehicle_fields.dart';
 import 'registry_assignment_section.dart';
 import 'work_order_conclusion_screen.dart' show hasRetainedTowIntakeRevision;
 import 'work_order_operational_map_screen.dart';
@@ -504,6 +506,12 @@ class _WorkOrderConflictResolutionPanelState
         // B-REQUISITOS-OS-PATIO-APP — a criação voltou por causa do pátio: UMA saída, escolher o pátio.
         final yardAction = conflicts.where(isYardChoiceConflict).firstOrNull;
         if (yardAction != null) return _yardCard(context, yardAction);
+        final vehicleAction = conflicts
+            .where(isVehicleChoiceConflict)
+            .firstOrNull;
+        if (vehicleAction != null) {
+          return _vehicleCard(context, vehicleAction);
+        }
         final safeMessage = _firstSafeMessage(conflicts);
         final canAcceptServer = conflicts.any(_hasRemoteReference);
 
@@ -624,6 +632,56 @@ class _WorkOrderConflictResolutionPanelState
     setState(() => _resolving = true);
     try {
       await chooseWorkOrderYard(context, ref, action);
+    } finally {
+      if (mounted) setState(() => _resolving = false);
+    }
+  }
+
+  /// F25 — a criação voltou por causa do veículo: UMA saída, responder e reenviar.
+  Widget _vehicleCard(BuildContext context, SyncAction action) {
+    return Card(
+      key: const Key('work-order-vehicle-conflict-card'),
+      color: Theme.of(context).colorScheme.errorContainer,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.warning_amber_outlined),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Falta o veículo desta OS',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                ),
+                const OperationalStatusChip(
+                  label: 'Conflito',
+                  status: 'danger',
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(vehicleConflictText(action)),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              key: const Key('work-order-vehicle-answer'),
+              onPressed: _resolving ? null : () => _answerVehicle(action),
+              icon: const Icon(Icons.directions_car_outlined),
+              label: const Text('Informar o veículo'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _answerVehicle(SyncAction action) async {
+    setState(() => _resolving = true);
+    try {
+      await answerWorkOrderVehicle(context, ref, action);
     } finally {
       if (mounted) setState(() => _resolving = false);
     }
@@ -874,6 +932,134 @@ class _WorkOrderYardDialogState extends ConsumerState<_WorkOrderYardDialog> {
     );
   }
 }
+
+/// F25 — a saída do conflito de veículo, no detalhe da OS e na Sincronização. A MESMA ação volta para a fila com a
+/// resposta e, com internet, segue na hora.
+Future<bool> answerWorkOrderVehicle(
+  BuildContext context,
+  WidgetRef ref,
+  SyncAction action, {
+  VoidCallback? onSynced,
+}) async {
+  final service = ref.read(workOrderConflictResolutionServiceProvider);
+  final repository = ref.read(workOrderRepositoryProvider);
+  final sync = ref.read(autoSyncCoordinatorProvider.notifier);
+  final container = ProviderScope.containerOf(context, listen: false);
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  void say(String text) =>
+      messenger?.showSnackBar(SnackBar(content: Text(text)));
+
+  final answer = await showDialog<({bool isVehicle, String plate})>(
+    context: context,
+    builder: (_) => _WorkOrderVehicleDialog(action: action),
+  );
+  if (answer == null) return false;
+
+  final bool saved;
+  try {
+    saved = await service.answerVehicleAndRetry(
+      tenantId: action.tenantId,
+      clientActionId: action.clientActionId,
+      isVehicle: answer.isVehicle,
+      plate: answer.plate,
+    );
+  } on SyncOwnershipError {
+    say('Só quem criou esta OS pode informar o veículo.');
+    return false;
+  }
+  await repository.refreshLocalState();
+  if (!saved) {
+    say('Esta OS já não espera o veículo.');
+    return false;
+  }
+
+  if (container.read(networkStatusProvider) == NetworkStatus.offline) {
+    say('Veículo guardado. A OS segue quando a internet voltar.');
+    return true;
+  }
+  say('Veículo guardado. Enviando a OS.');
+  unawaited(
+    sync.triggerManual().then((_) async {
+      await repository.refreshLocalState();
+      onSynced?.call();
+    }),
+  );
+  return true;
+}
+
+class _WorkOrderVehicleDialog extends StatefulWidget {
+  const _WorkOrderVehicleDialog({required this.action});
+
+  final SyncAction action;
+
+  @override
+  State<_WorkOrderVehicleDialog> createState() =>
+      _WorkOrderVehicleDialogState();
+}
+
+class _WorkOrderVehicleDialogState extends State<_WorkOrderVehicleDialog> {
+  final _formKey = GlobalKey<FormState>();
+  late final _plate = TextEditingController(
+    text:
+        widget.action.payload[WorkOrderVehicleContract.plateField] as String? ??
+        '',
+  );
+  late bool? _isVehicle =
+      widget.action.payload[WorkOrderVehicleContract.flagField] as bool?;
+
+  @override
+  void dispose() {
+    _plate.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Informar o veículo'),
+      scrollable: true,
+      content: SizedBox(
+        width: double.maxFinite,
+        child: Form(
+          key: _formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(vehicleConflictText(widget.action)),
+              const SizedBox(height: 16),
+              WorkOrderVehicleFields(
+                isVehicle: _isVehicle,
+                onAnswer: (value) => setState(() => _isVehicle = value),
+                plateController: _plate,
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          key: const Key('work-order-vehicle-confirm'),
+          onPressed: () {
+            if (!_formKey.currentState!.validate()) return;
+            Navigator.of(
+              context,
+            ).pop((isVehicle: _isVehicle!, plate: _plate.text.trim()));
+          },
+          child: const Text('Enviar'),
+        ),
+      ],
+    );
+  }
+}
+
+String vehicleConflictText(SyncAction action) =>
+    WorkOrderVehicleContract.conflictMessage(action.lastErrorCode) ??
+    'Informe se esta OS é de veículo.';
 
 /// O motivo do conflito em linguagem de quem usa, com o nome do pátio recusado quando o aparelho o conhece.
 String yardConflictText(SyncAction action) {

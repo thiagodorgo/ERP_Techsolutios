@@ -949,9 +949,18 @@ class WorkOrderSyncCodec {
         'priority': priority == null ? null : _backendPriority(priority),
         'scheduled_at': scheduledAt,
         'yard_id': yardId,
+        'service_details': _createServiceDetails(source),
         'metadata': const {'source': 'mobile_local_create'},
       }..removeWhere((_, value) => value == null),
     );
+  }
+
+  /// Veículo declarado na Nova OS (F25). Fila antiga, sem resposta, vai sem o campo e o servidor é quem cobra.
+  Map<String, Object?>? _createServiceDetails(Map<String, Object?> source) {
+    final isVehicle = source['is_vehicle'];
+    if (isVehicle is! bool) return null;
+    final plate = _readNonEmptyString(source['plate']);
+    return {'is_vehicle': isVehicle, 'plate': ?(isVehicle ? plate : null)};
   }
 
   Map<String, Object?> _statusPayload(Map<String, Object?> source) {
