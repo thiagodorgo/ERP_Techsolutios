@@ -158,24 +158,85 @@ if (!connectionString) {
       ),
     );
     assert.equal(await h.admin.historicalRecord.count({ where: { tenant_id: h.tenantIds[1]!, source_table: "m10_pagamentos" } }), 1);
+
+    // R3 — rollback DEPOIS da escrita (o molde do T-29/T-33 do M04): numa carga VÁLIDA de M10, a gravação
+    // da pendência roda e então falha; a transação única do `commitTable` (acervo + mapa + pendência +
+    // contadores) volta inteira — nada parcial fica no acervo, no mapa nem nas pendências.
+    const faultClient = (h.role.client as PrismaClient).$extends({
+      query: {
+        legacyImportIssue: {
+          async upsert({ args, query }) {
+            await query(args);
+            throw new Error("synthetic_m10_after_issue");
+          },
+        },
+      },
+    });
+    const faultRunner = new LegacyImportBatchRunner(
+      new PrismaLegacyImportRepository(faultClient as unknown as PrismaClient),
+    );
+    await assert.rejects(
+      () => faultRunner.run(runInput(h.tenantIds[2]!, { payments: [paymentRow()] })),
+      /synthetic_m10_after_issue/,
+    );
+    assert.equal(await h.admin.historicalRecord.count({ where: { tenant_id: h.tenantIds[2]!, source_table: "m10_pagamentos" } }), 0, "acervo rolou para trás");
+    assert.equal(await h.admin.legacyRecordMap.count({ where: { tenant_id: h.tenantIds[2]!, source_table: "m10_pagamentos" } }), 0, "mapa rolou para trás");
+    assert.equal(await h.admin.legacyImportIssue.count({ where: { tenant_id: h.tenantIds[2]!, source_table: "m10_pagamentos" } }), 0, "pendência não ficou");
   });
 
-  test("T-06A-06: historical_records e legacy_import_issues têm ENABLE + FORCE e política de locatário", async () => {
+  test("T-06A-06: RLS ENABLE + FORCE e o texto INTEGRAL de USING e WITH CHECK nas duas tabelas", async () => {
     const h = await harness();
     const rows = await h.admin.$queryRawUnsafe<
-      Array<{ table: string; enabled: boolean; forced: boolean; policies: number; using_count: number; check_count: number }>
+      Array<{
+        table: string;
+        policy: string;
+        enabled: boolean;
+        forced: boolean;
+        using_expr: string;
+        with_check_expr: string;
+      }>
     >(
-      `SELECT c.relname::text AS table, c.relrowsecurity AS enabled, c.relforcerowsecurity AS forced,
-              (SELECT count(*)::int FROM pg_policies p WHERE p.schemaname='public' AND p.tablename=c.relname) AS policies,
-              (SELECT count(*)::int FROM pg_policies p WHERE p.schemaname='public' AND p.tablename=c.relname AND p.qual LIKE '%app.current_tenant_id%') AS using_count,
-              (SELECT count(*)::int FROM pg_policies p WHERE p.schemaname='public' AND p.tablename=c.relname AND p.with_check LIKE '%app.current_tenant_id%') AS check_count
+      `SELECT c.relname::text AS table, p.polname::text AS policy,
+              c.relrowsecurity AS enabled, c.relforcerowsecurity AS forced,
+              pg_get_expr(p.polqual, p.polrelid) AS using_expr,
+              pg_get_expr(p.polwithcheck, p.polrelid) AS with_check_expr
          FROM pg_class c
-        WHERE c.relname IN ('historical_records','legacy_import_issues')
+         JOIN pg_policy p ON p.polrelid = c.oid
+        WHERE c.relname IN ('historical_records', 'legacy_import_issues')
         ORDER BY c.relname`,
     );
-    assert.deepEqual(rows, ["historical_records", "legacy_import_issues"].map((table) => ({
-      table, enabled: true, forced: true, policies: 1, using_count: 1, check_count: 1,
-    })));
+    const normal = (expr: string) => expr.replace(/\s+/g, " ").trim();
+    // Predicado INTEGRAL (normalizado), nunca `some(regex)`/substring: o mesmo formato que os drills de
+    // migração já conferem (`pg_get_expr` com `NULLIF` para o acervo; sem `NULLIF` para as pendências).
+    assert.deepEqual(
+      rows.map((row) => ({
+        table: row.table,
+        policy: row.policy,
+        enabled: row.enabled,
+        forced: row.forced,
+        using: normal(row.using_expr),
+        with_check: normal(row.with_check_expr),
+      })),
+      [
+        {
+          table: "historical_records",
+          policy: "historical_records_tenant_isolation",
+          enabled: true,
+          forced: true,
+          using: "(tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid)",
+          with_check: "(tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid)",
+        },
+        {
+          table: "legacy_import_issues",
+          policy: "legacy_import_issues_tenant_isolation",
+          enabled: true,
+          forced: true,
+          using: "(tenant_id = (current_setting('app.current_tenant_id'::text, true))::uuid)",
+          with_check: "(tenant_id = (current_setting('app.current_tenant_id'::text, true))::uuid)",
+        },
+      ],
+      "USING e WITH CHECK comparados pelo texto integral normalizado, não por substring",
+    );
   });
 
   async function bootstrap() {
