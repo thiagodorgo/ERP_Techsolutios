@@ -3433,8 +3433,8 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).listInspectionPhotosByProcess(tenantId, processId));
   }
 
-  listRepairPhotos(tenantId: string, inspectionId: string, presentationId: string): Promise<readonly InspectionPhoto[]> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).listRepairPhotos(tenantId, inspectionId, presentationId));
+  listRepairPhotos(tenantId: string, inspectionId: string, presentationId: string, includeInvalidated?: boolean): Promise<readonly InspectionPhoto[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).listRepairPhotos(tenantId, inspectionId, presentationId, includeInvalidated));
   }
 
   getInspectionPhotoAttachment(tenantId: string, processId: string, attachmentId: string, includeInvalidated?: boolean): Promise<InspectionPhotoAttachment | undefined> {
