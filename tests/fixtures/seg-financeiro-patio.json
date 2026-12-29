@@ -179,6 +179,7 @@
     "src/modules/registry/financial-classifications/financial-classifications-prisma.repository.ts": {"alcance": "recebe", "motivo": "uso, origem e sugestão recebem os yardIds do serviço e recortam pelo pátio do título"},
     "src/modules/registry/financial-classifications/financial-classifications.service.ts": {"alcance": "recorta", "motivo": "uso e sugestão de classificação: resolve o alcance e passa yardIds à consulta"},
     "src/modules/reports/report.cash-flow.repository.ts": {"alcance": "recebe", "motivo": "a projeção de caixa recebe o alcance do serviço; conta com lançamento de pátio fora do alcance não entra no saldo"},
+    "src/modules/reports/report.history.repository.ts": {"alcance": "organizacao", "motivo": "consulta interna só devolve IDs de títulos M04 ainda não confirmados no tenant. O relatório aplica esses IDs ao mesmo filtro de pátio das linhas e pendências."},
     "src/modules/reports/report.repository.ts": {"alcance": "recebe", "motivo": "o relatório de títulos recebe o alcance do serviço e recorta pelo pátio do título, não da conta"},
     "src/modules/work-orders/work-order-billing.ts": {"alcance": "recebe", "motivo": "diz só quais das OS recebidas já têm título de faturamento; o serviço entrega os ids já recortados e não sai valor nem pátio do título"},
     "src/modules/yard/yard-prisma.repository.ts": { "alcance": "recorta", "motivo": "só pergunta se a conta do pátio já teve liquidação, no pátio travado e depois de canSeeYard; não devolve linha" }
