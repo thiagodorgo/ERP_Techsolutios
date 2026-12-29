@@ -29,3 +29,45 @@ export async function readCutoverDrain(store: CutoverAdmissionStore, tenantId: s
   const active = await store.count(tenantId);
   return { ready: active === 0n, active };
 }
+/** Evidência do servidor, lida sob a trava exclusiva da organização. */
+export type CutoverPreparation = {
+  readonly mode: string;
+  readonly preparedAtMs: number;
+  readonly nowMs: number;
+  readonly maximumLifetimeMs?: number;
+  readonly previousJobs?: number;
+  readonly previousDispatches?: number;
+};
+
+function validLifetime(value: number | undefined): value is number {
+  return value !== undefined && Number.isSafeInteger(value) && value > 0;
+}
+
+export function freezeBlocker(evidence: CutoverPreparation) {
+  const { mode, preparedAtMs, nowMs, maximumLifetimeMs, previousJobs, previousDispatches } = evidence;
+  if (mode !== "PREPARING") return "cutover_not_preparing";
+  if (!validLifetime(maximumLifetimeMs)) return "cutover_lifetime_unverified";
+  if (!Number.isSafeInteger(preparedAtMs) || !Number.isSafeInteger(nowMs) ||
+      preparedAtMs < 0 || nowMs - preparedAtMs <= maximumLifetimeMs) return "cutover_preparation_pending";
+  if (previousJobs === undefined || previousDispatches === undefined ||
+      !Number.isSafeInteger(previousJobs) || !Number.isSafeInteger(previousDispatches) ||
+      previousJobs < 0 || previousDispatches < 0) return "cutover_previous_work_unverified";
+  if (previousJobs > 0 || previousDispatches > 0) return "cutover_previous_work_pending";
+  return undefined;
+}
+
+export type CutoverWorkReference = {
+  readonly id: string;
+  readonly edge: CutoverAdmissionEdge;
+  readonly admittedAtMs: number;
+};
+
+/** Identifica pendências para o técnico sem alterar a admissão ou liberar a carga. */
+export function stuckCutoverWork(rows: readonly CutoverWorkReference[], nowMs: number, maximumLifetimeMs?: number) {
+  if (!validLifetime(maximumLifetimeMs)) throw new Error("cutover_lifetime_unverified");
+  if (!Number.isSafeInteger(nowMs) || rows.some(({ admittedAtMs }) =>
+    !Number.isSafeInteger(admittedAtMs) || admittedAtMs < 0 || admittedAtMs > nowMs)) {
+    throw new Error("cutover_admission_time_invalid");
+  }
+  return rows.filter(({ admittedAtMs }) => nowMs - admittedAtMs > maximumLifetimeMs);
+}
