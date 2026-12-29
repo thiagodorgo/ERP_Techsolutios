@@ -7,7 +7,9 @@ import 'package:drift/native.dart';
 import 'package:erp_techsolutions_mobile/core/auth/auth_token_storage.dart';
 import 'package:erp_techsolutions_mobile/core/evidence/evidence_blob_store.dart';
 import 'package:erp_techsolutions_mobile/core/local_db/app_database.dart';
+import 'package:erp_techsolutions_mobile/core/local_db/drift_checklist_local_store.dart';
 import 'package:erp_techsolutions_mobile/core/local_db/drift_sync_action_store.dart';
+import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -22,10 +24,11 @@ class _Schema24 extends GeneratedDatabase {
   @override
   Iterable<TableInfo<Table, dynamic>> get allTables => const [];
 
-  // The queue table from the parent of the schema-25 migration.
+  // As duas tabelas vêm da versão anterior à migração para o schema 25.
   @override
   MigrationStrategy get migration => MigrationStrategy(
-    onCreate: (m) => m.database.customStatement('''
+    onCreate: (m) async {
+      await m.database.customStatement('''
       CREATE TABLE sync_actions (
         client_action_id TEXT NOT NULL PRIMARY KEY,
         tenant_id TEXT NOT NULL,
@@ -39,7 +42,25 @@ class _Schema24 extends GeneratedDatabase {
         last_safe_error TEXT,
         user_id TEXT
       )
-    '''),
+    ''');
+      await m.database.customStatement('''
+        CREATE TABLE checklist_attachments (
+          local_id TEXT NOT NULL PRIMARY KEY,
+          run_id TEXT NOT NULL,
+          field_id TEXT NOT NULL,
+          file_name TEXT NOT NULL,
+          mime_type TEXT NOT NULL,
+          size_bytes INTEGER NOT NULL,
+          checksum TEXT,
+          sync_status TEXT NOT NULL,
+          local_blob_ref TEXT,
+          upload_status TEXT NOT NULL DEFAULT 'pending',
+          attachment_server_id TEXT,
+          uploaded_at INTEGER,
+          upload_error_code TEXT
+        )
+      ''');
+    },
   );
 }
 
@@ -81,17 +102,33 @@ void main() {
           (client_action_id, tenant_id, type, payload_json, status, created_at,
            retry_count, last_error_code, last_safe_error, user_id)
         VALUES
-          ('pendente', ?, 'evidence.create', ?, 'pending', 1, 0, NULL, NULL, ?),
-          ('conflito', ?, 'checklist.complete', '{}', 'conflict', 2, 1,
+          ('pendente', ?, 'checklist_attachment.attach', ?, 'pending', 1, 0, NULL, NULL, ?),
+          ('conflito', ?, 'checklist_run.complete', '{}', 'conflict', 2, 1,
            'version_conflict', 'revisar vistoria', ?)
       ''',
           [
             tenant,
-            jsonEncode({'local_blob_ref': ref}),
+            jsonEncode({
+              'local_att_id': 'foto-local',
+              'local_run_id': 'vistoria-local',
+              'field_id': 'foto',
+              'file_name': 'foto.jpg',
+              'mime_type': 'image/jpeg',
+              'size_bytes': bytes.length,
+            }),
             user,
             tenant,
             user,
           ],
+        );
+        await old.customStatement(
+          '''
+          INSERT INTO checklist_attachments
+            (local_id, run_id, field_id, file_name, mime_type, size_bytes,
+             sync_status, local_blob_ref, upload_status)
+          VALUES ('foto-local', 'vistoria-local', 'foto', 'foto.jpg', 'image/jpeg', ?, 'pending', ?, 'pending')
+        ''',
+          [bytes.length, ref],
         );
         final oldVersion = await old
             .customSelect('PRAGMA user_version')
@@ -133,8 +170,18 @@ void main() {
       expect(conflict.retryCount, 1);
       expect(conflict.lastErrorCode, 'version_conflict');
       expect(conflict.lastSafeError, 'revisar vistoria');
-      expect(pending.payload['local_blob_ref'], ref);
-      expect(await FileEvidenceBlobStore(rootPath: temp.path).load(ref), bytes);
+      expect(pending.type, ChecklistSyncActionTypes.attachmentAttach);
+      expect(conflict.type, ChecklistSyncActionTypes.runComplete);
+      final attachments = await DriftChecklistLocalStore(current)
+          .loadAttachments('vistoria-local', 'foto');
+      final attachment = attachments.single;
+      expect(attachment.localId, pending.payload['local_att_id']);
+      expect(attachment.localBlobRef, ref);
+      expect(
+        await FileEvidenceBlobStore(rootPath: temp.path)
+            .load(attachment.localBlobRef!),
+        bytes,
+      );
     },
   );
 }
