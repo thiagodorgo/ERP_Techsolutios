@@ -39,7 +39,7 @@ import {
 } from "./nfse-dispatch.jobs.js";
 import { refreshNextFiscalDocument, type FiscalStatusJobResult } from "./fiscal-status.jobs.js";
 import { resolveStalledNfseCancel, type FiscalCancelJobOptions, type FiscalCancelJobResult } from "./fiscal-cancel.jobs.js";
-import { ClosedNfseIssuer, NfseDispatchClosedError, type NfseIssueRequest, type NfseIssuerPort, type NfseStatusResult, type NfseStatusTarget } from "./nfse-issuer.port.js";
+import { ClosedNfseIssuer, NfseDispatchClosedError, type AssertNfseChannelOpen, type NfseIssueRequest, type NfseIssuerPort, type NfseStatusResult, type NfseStatusTarget } from "./nfse-issuer.port.js";
 import { renderNationalDanfsePdf } from "./providers/national/national-danfse.renderer.js";
 import { isNationalCancellationEventId } from "./providers/national/national-nfse.cancel-evidence.js";
 import { isNationalCancellationReason } from "./providers/national/national-nfse.cancel-envelope.js";
@@ -349,21 +349,22 @@ export class FiscalDocumentService {
     return this.refreshClaimed(actor.tenantId, claimed, actor.userId);
   }
 
-  refreshNextDue(tenantId: string, options: { now?: Date; leaseMs?: number; providerCode?: "NATIONAL" } = {}): Promise<FiscalStatusJobResult> {
+  refreshNextDue(tenantId: string, options: { now?: Date; leaseMs?: number; providerCode?: "NATIONAL"; assertChannelOpen?: AssertNfseChannelOpen } = {}): Promise<FiscalStatusJobResult> {
     return refreshNextFiscalDocument(tenantId, {
       repository: this.documents,
-      refreshClaimed: (claimed) => this.refreshClaimed(tenantId, claimed, null),
+      refreshClaimed: (claimed) => this.refreshClaimed(tenantId, claimed, null, options.assertChannelOpen),
     }, options);
   }
 
-  async refreshClaimed(tenantId: string, claimed: FiscalDocument, actorId: string | null): Promise<FiscalDocument> {
+  async refreshClaimed(tenantId: string, claimed: FiscalDocument, actorId: string | null, assertChannelOpen?: AssertNfseChannelOpen): Promise<FiscalDocument> {
     const generation = claimed.refreshGeneration!;
     try {
       const context = await this.fiscal.resolveDocumentIssuer(tenantId, claimed.issuerSettingId);
       const national = claimed.providerCode === "NATIONAL";
       const target: NfseStatusTarget = fiscalStatusTarget(claimed);
       if (!this.issuer.queryStatus) throw new NfseDispatchClosedError();
-      const providerStatus = await this.issuer.queryStatus(national ? { ...context, tenantId } : context, target);
+      if (assertChannelOpen) await assertChannelOpen();
+      const providerStatus = await this.issuer.queryStatus(national ? { ...context, tenantId } : context, target, assertChannelOpen);
       const now = new Date();
       const next = this.applyIssuerStatus(claimed, providerStatus, now);
       const changed = next.status !== claimed.status || next.failureCode !== claimed.failureCode || next.cancelFailureCode !== claimed.cancelFailureCode;

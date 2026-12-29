@@ -5,6 +5,7 @@ import {
   publishWorkerHealthSource,
   type HeartbeatRedis,
 } from "./job.heartbeat.js";
+import { NfseDispatchClosedError } from "../../modules/fiscal/nfse-issuer.port.js";
 import type { FiscalDocumentService } from "../../modules/fiscal/fiscal-document.service.js";
 import type { NationalNfseDispatchPorts } from "../../modules/fiscal/national-nfse-dispatch.job.js";
 import type { NationalNfseRefreshPorts } from "../../modules/fiscal/national-nfse-refresh.job.js";
@@ -129,6 +130,25 @@ async function loadJobWorkerModules(): Promise<JobWorkerModules> {
   };
 }
 
+async function assertNationalNfseChannelOpen(channelEnabled: () => boolean | Promise<boolean>): Promise<void> {
+  if (!(await channelEnabled())) throw new NfseDispatchClosedError();
+}
+
+function guardNationalNfseOperation<Result>(
+  channelEnabled: () => boolean | Promise<boolean>,
+  run: (tenantId: string) => Promise<Result>,
+): (tenantId: string) => Promise<Result | { outcome: "idle" }> {
+  return async (tenantId) => {
+    try {
+      await assertNationalNfseChannelOpen(channelEnabled);
+    } catch (error) {
+      if (error instanceof NfseDispatchClosedError) return { outcome: "idle" };
+      throw error;
+    }
+    return run(tenantId);
+  };
+}
+
 async function prepareNationalNfseJobs(
   refresh: Omit<NationalNfseRefreshPorts, "scheduleNextCycle"> | undefined,
   dispatch: Omit<NationalNfseDispatchPorts, "scheduleNextCycle"> | undefined,
@@ -164,20 +184,20 @@ async function prepareNationalNfseJobs(
     refresh && {
       channelEnabled: () => refresh.channelEnabled(),
       listActiveOrganizations: () => refresh.listActiveOrganizations(),
-      refreshNextDue: (tenantId) => refresh.refreshNextDue(tenantId),
+      refreshNextDue: guardNationalNfseOperation(() => refresh.channelEnabled(), (tenantId) => refresh.refreshNextDue(tenantId)),
       scheduleNextCycle: enqueueRefreshTick,
     },
     dispatch && {
       channelEnabled: () => dispatch.channelEnabled(),
       listActiveOrganizations: () => dispatch.listActiveOrganizations(),
-      dispatchNextPendingNationalNfse: (tenantId) => dispatch.dispatchNextPendingNationalNfse(tenantId),
-      resolveStalledNationalNfseDispatch: (tenantId) => dispatch.resolveStalledNationalNfseDispatch(tenantId),
+      dispatchNextPendingNationalNfse: guardNationalNfseOperation(() => dispatch.channelEnabled(), (tenantId) => dispatch.dispatchNextPendingNationalNfse(tenantId)),
+      resolveStalledNationalNfseDispatch: guardNationalNfseOperation(() => dispatch.channelEnabled(), (tenantId) => dispatch.resolveStalledNationalNfseDispatch(tenantId)),
       scheduleNextCycle: enqueueDispatchTick,
     },
     cancel && {
       channelEnabled: () => cancel.channelEnabled(),
       listActiveOrganizations: () => cancel.listActiveOrganizations(),
-      reconcileNextNationalCancel: (tenantId) => cancel.reconcileNextNationalCancel(tenantId),
+      reconcileNextNationalCancel: guardNationalNfseOperation(() => cancel.channelEnabled(), (tenantId) => cancel.reconcileNextNationalCancel(tenantId)),
       scheduleNextCycle: enqueueCancelTick,
     },
   );
@@ -237,10 +257,13 @@ export async function startJobWorkerIfEnabled(
   const modules = options.modules ?? (await loadJobWorkerModules());
   const nationalNfseEnabled = options.nationalNfseEnabled ?? env.NFSE_NATIONAL_ENABLED;
   const runtime = nationalNfseEnabled ? options.nationalNfseRuntime : undefined;
-  const nationalSelection = { providerCode: "NATIONAL" } as const;
   const channel = runtime && {
     channelEnabled: () => runtime.channelEnabled(),
     listActiveOrganizations: () => runtime.listActiveOrganizations(),
+  };
+  const nationalSelection = channel && {
+    providerCode: "NATIONAL" as const,
+    assertChannelOpen: () => assertNationalNfseChannelOpen(channel.channelEnabled),
   };
   const refresh = options.nationalNfseRefresh ?? (runtime && channel && {
     ...channel,
