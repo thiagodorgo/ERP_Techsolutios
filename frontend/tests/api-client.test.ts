@@ -155,3 +155,102 @@ for (const scenario of ["same user and organization", "different user", "differe
     }
   });
 }
+
+for (const scenario of [
+  "renovação entre PATCHes",
+  "renovação durante o refresh local",
+  "troca de pessoa",
+  "troca de organização da sessão",
+  "troca de organização da tela",
+  "saída",
+  "nova sessão da mesma pessoa",
+] as const) {
+  test(`J1-F6-01-R2 · ${scenario}`, async (t) => {
+    const { ApiError } = await import("../src/services/api/client");
+    const { setScreenOrganization } = await import("../src/services/api/screen-organization");
+    const { authSessionStorageKey, clearStoredAuthSession, setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
+    const { patchAccountPreferences, saveColorScheme } = await import("../src/modules/account/account.service");
+    const { mockSession } = await import("../src/mocks/auth/context");
+
+    const previousMode = process.env.VITE_USE_MOCKS;
+    process.env.VITE_USE_MOCKS = "false";
+    const entries = new Map<string, string>();
+    const storage = g.window!.localStorage as Storage;
+    t.mock.method(storage, "getItem", (key: string) => entries.get(key) ?? null);
+    t.mock.method(storage, "setItem", (key: string, value: string) => entries.set(key, value));
+    t.mock.method(storage, "removeItem", (key: string) => entries.delete(key));
+    t.after(() => {
+      clearStoredAuthSession();
+      setScreenOrganization(null);
+      if (previousMode === undefined) delete process.env.VITE_USE_MOCKS;
+      else process.env.VITE_USE_MOCKS = previousMode;
+    });
+
+    const initial = { ...mockSession, tenant: { id: "org-a", name: "A" }, accessToken: "original", refreshToken: "refresh-original" };
+    const renewed = { ...initial, accessToken: "renewed", refreshToken: "refresh-renewed" };
+    setStoredAuthSession(initial);
+    setScreenOrganization(initial.tenant.id);
+
+    const context = { token: initial.accessToken, tenantId: initial.tenant.id };
+    const sent: { authorization: string | null; patch: unknown }[] = [];
+    let refreshes = 0;
+    const duringRefresh = scenario === "renovação durante o refresh local";
+    t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+      if (url.endsWith("/auth/refresh")) {
+        refreshes++;
+        assert.ok(duringRefresh);
+        entries.set(authSessionStorageKey, JSON.stringify(renewed));
+        return new Response(null, { status: 401 });
+      }
+      assert.match(url, /\/me\/preferences$/);
+      assert.equal(init.method, "PATCH");
+      const authorization = new Headers(init.headers).get("Authorization");
+      const patch: unknown = JSON.parse(String(init.body));
+      sent.push({ authorization, patch });
+      if (duringRefresh && authorization === "Bearer original") return new Response(null, { status: 401 });
+      return Response.json({ data: patch });
+    });
+
+    const text = { textSize: "large" } as const;
+    const color = { colorScheme: "azul" };
+    assert.deepEqual(await patchAccountPreferences(context, text), text);
+
+    switch (scenario) {
+      case "renovação entre PATCHes":
+        entries.set(authSessionStorageKey, JSON.stringify(renewed));
+        break;
+      case "troca de pessoa":
+        entries.set(authSessionStorageKey, JSON.stringify({ ...renewed, user: { ...initial.user, id: "person-b" } }));
+        break;
+      case "troca de organização da sessão":
+        entries.set(authSessionStorageKey, JSON.stringify({ ...renewed, tenant: { id: "org-b", name: "B" } }));
+        break;
+      case "troca de organização da tela":
+        setScreenOrganization("org-b");
+        break;
+      case "saída":
+        entries.delete(authSessionStorageKey);
+        break;
+      case "nova sessão da mesma pessoa":
+        entries.set(authSessionStorageKey, JSON.stringify({ ...renewed, sessionId: "new-session" }));
+        break;
+    }
+
+    const first = { authorization: "Bearer original", patch: text };
+    if (scenario === "renovação entre PATCHes" || duringRefresh) {
+      assert.equal(await saveColorScheme(context, "azul"), "account");
+      assert.deepEqual(sent, [
+        first,
+        ...(duringRefresh ? [{ authorization: "Bearer renewed", patch: text }] : []),
+        { authorization: "Bearer renewed", patch: color },
+      ]);
+    } else {
+      await assert.rejects(
+        () => saveColorScheme(context, "azul"),
+        (error: unknown) => error instanceof ApiError && error.status === 409 && error.reason === "screen_organization_mismatch",
+      );
+      assert.deepEqual(sent, [first]);
+    }
+    assert.equal(refreshes, duringRefresh ? 1 : 0);
+  });
+}

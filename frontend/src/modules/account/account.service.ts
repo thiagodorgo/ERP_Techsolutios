@@ -72,7 +72,7 @@ export function getAccountPreferences(context: AccountContext): Promise<AccountP
 }
 
 export function patchAccountPreferences(context: AccountContext, patch: AccountPreferencesPatch): Promise<AccountPreferences> {
-  return apiData<AccountPreferences>("/me/preferences", { ...context, method: "PATCH", body: patch });
+  return apiData<AccountPreferences>("/me/preferences", { ...context, authScope: context, method: "PATCH", body: patch });
 }
 
 /**

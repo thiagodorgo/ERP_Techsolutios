@@ -279,7 +279,16 @@ type RequestOptions = ApiReadOptions & {
   retryOnUnauthorized?: boolean;
   /** Notifica o chamador do 403 antes que o serviço possa convertê-lo em fallback. */
   onForbidden?: () => void;
+  /** Objeto compartilhado pelos pedidos da mesma gravação. */
+  authScope?: object;
 };
+
+const authScopeOwners = new WeakMap<object, {
+  userId: string;
+  tenantId: string | undefined;
+  sessionId: string | undefined;
+  screenOrganization: string | null;
+}>();
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const method = options.method ?? "GET";
@@ -349,17 +358,38 @@ async function fetchWithAuthRetry(
   const owner = options.token === undefined || options.token === initialSession?.accessToken
     ? initialSession
     : getPreviousRefreshOwner(options.token);
-  const matchesOwner = (session: ReturnType<typeof getStoredAuthSession>) =>
-    Boolean(owner && session &&
+  const scope = options.authScope;
+  let scopedOwner = scope && authScopeOwners.get(scope);
+  const matchesOwner = (session: ReturnType<typeof getStoredAuthSession>) => {
+    if (!session) return false;
+    if (scopedOwner) {
+      return session.user.id === scopedOwner.userId &&
+        session.tenant?.id === scopedOwner.tenantId &&
+        (scopedOwner.sessionId === undefined || session.sessionId === scopedOwner.sessionId) &&
+        screenOrganization() === scopedOwner.screenOrganization;
+    }
+    return Boolean(owner &&
       session.user.id === owner.user.id &&
       session.tenant?.id === owner.tenant?.id &&
       screenOrganization() === initialScreenOrganization);
+  };
   const sessionChanged = () => new ApiError(
     409,
     "A sessão mudou. Nada foi gravado. Saia do sistema e entre de novo.",
     "ORGANIZATION_CHANGED",
     OTHER_ORGANIZATION,
   );
+  if (scopedOwner && !matchesOwner(initialSession)) throw sessionChanged();
+  if (scope && !scopedOwner && initialSession && matchesOwner(initialSession)) {
+    scopedOwner = {
+      userId: initialSession.user.id,
+      tenantId: initialSession.tenant?.id,
+      sessionId: initialSession.sessionId,
+      screenOrganization: initialScreenOrganization,
+    };
+    authScopeOwners.set(scope, scopedOwner);
+  }
+
   const send = async (token: string | undefined) => {
     const init = buildInit(token);
     if (organization) init.headers = { ...(init.headers as Record<string, string>), "X-Screen-Organization": organization };
@@ -389,7 +419,7 @@ async function fetchWithAuthRetry(
       // A renovação pode limpar a sessão original ao falhar ou preservar uma que entrou no meio.
       const storedSession = getStoredAuthSession();
       if (storedSession && !matchesOwner(storedSession)) throw sessionChanged();
-      return response;
+      if (!scopedOwner || !storedSession || storedSession.accessToken === sentToken) return response;
     }
   }
 

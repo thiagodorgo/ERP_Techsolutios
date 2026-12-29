@@ -148,9 +148,10 @@ function AccountSettings({ scope, initialSection }: { readonly scope: AccountSco
           ...(listDensity !== savedDensity ? { listDensity: listDensity === "comfortable" ? null : listDensity } : {}),
           ...(sidebarStart !== savedStart ? { sidebarStart } : {}),
         };
-        if (Object.keys(patch).length > 0) await patchAccountPreferences(context, patch);
+        const saveContext = { ...context };
+        if (Object.keys(patch).length > 0) await patchAccountPreferences(saveContext, patch);
         if (scheme !== savedScheme) {
-          if ((await saveColorScheme(context, scheme)) === "local-only") message = LOCAL_ONLY_SCHEME_NOTICE;
+          if ((await saveColorScheme(saveContext, scheme)) === "local-only") message = LOCAL_ONLY_SCHEME_NOTICE;
           chooseThemeColor(userId, scheme);
           revert.current = null;
         }
