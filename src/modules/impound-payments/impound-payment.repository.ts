@@ -28,6 +28,7 @@ import type { PatioChargeOutboxStatus } from "./patio-charge.repository.js";
 export type YardPaymentAccount = Pick<FinancialAccount, "currency" | "isActive" | "status">;
 
 export interface IntentWriteScope {
+  readonly providerTransaction?: import("@prisma/client").Prisma.TransactionClient;
   findYardAccount(): Promise<YardPaymentAccount | undefined>;
   loadReleaseState(): Promise<ProcessReleaseState | undefined>;
   settleableDue(): Promise<SettleableDue | undefined>;

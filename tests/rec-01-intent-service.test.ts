@@ -264,6 +264,39 @@ test("T-F4A-11 recusa o pátio alterado após a resolução da conta", async () 
   assert.equal(repository.outboxForTests().length, 0);
 });
 
+test("T-F4A-16 mudança da seleção sob a trava recusa sem intenção ou fila", async () => {
+  const tenantId = randomUUID();
+  const processId = randomUUID();
+  const yardId = randomUUID();
+  const connectionId = randomUUID();
+  const repository = new InMemoryImpoundPaymentRepository({
+    processState: async () => ({ ...IN_RELEASE, yardId }),
+    settleableDue: async () => ({ dueCents: 35_000, overAccruedUnreconciled: false, currency: "BRL" }),
+    findYardAccount: async () => ({ status: "active", isActive: true, currency: "BRL" }),
+  });
+  const calls: Array<[string, string | undefined]> = [];
+  const connections: PaymentConnectionPort = {
+    async resolve(owner, yard) {
+      calls.push([owner, yard]);
+      return {
+        ok: true,
+        account: { scope: "organization", ownerTenantId: owner, connectionId },
+        provider: "stripe",
+        source: calls.length === 1 ? "yard" : "organization_default",
+        methods: ["pix", "credit_card"],
+      };
+    },
+  };
+  const service = new ImpoundPaymentService(repository, connections, OPEN, undefined, ORGANIZATION_SCOPE_READER, {
+    get: async () => ({ yardId }),
+  });
+
+  assert.equal(await reasonOf(service.create(actor(tenantId), processId, BODY)), "provider_changed");
+  assert.deepEqual(calls, [[tenantId, yardId], [tenantId, yardId]]);
+  assert.equal(repository.allIntentsForTests().length, 0);
+  assert.equal(repository.outboxForTests().length, 0);
+});
+
 test("T-DOM-8 · (b) cada recusa do resolvedor vira 422 com o motivo, sem gravar nada", async () => {
   for (const refusal of PAYMENT_RESOLVER_REASONS) {
     const repository = fakeRepository(IN_RELEASE);

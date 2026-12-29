@@ -20,6 +20,7 @@ import { getMemoryReleaseRepositoryForTests } from "../release/release.service.j
 import type { TariffResolver } from "../tariffs/tariff-resolution.js";
 import { SplitAmountMismatchError, SplitDestinationInvalidError } from "../subscription-billing/providers/payment/payment-errors.js";
 import { ProviderTariffError } from "../subscription-billing/providers/provider-tariff.service.js";
+import { YardPaymentConnectionPort } from "../provider-connections/yard-payment-connection.port.js";
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
 import { ImpoundPaymentLedgerError, buildLedgerSnapshot, type ImpoundPaymentLedgerSnapshot } from "./impound-payment-ledger.service.js";
 import {
@@ -231,6 +232,18 @@ export class ImpoundPaymentService {
 
       if (resolvedYardId !== undefined && state.yardId !== resolvedYardId) {
         throw new ImpoundPaymentError(409, "ONLINE_PAYMENT_CONFLICT", "yard_changed", "The process yard changed before creating the payment.");
+      }
+
+      if (resolution.source) {
+        const resolveInTransaction = this.connections.resolveInTransaction?.bind(this.connections);
+        const current = resolveInTransaction
+          ? scope.providerTransaction && await resolveInTransaction(scope.providerTransaction, tenantId, state.yardId)
+          : await this.connections.resolve(tenantId, state.yardId);
+        if (!current?.ok || current.source !== resolution.source || current.provider !== resolution.provider ||
+            current.account.scope !== "organization" || current.account.ownerTenantId !== tenantId ||
+            current.account.connectionId !== intentAccount.connectionId) {
+          throw new ImpoundPaymentError(409, "ONLINE_PAYMENT_CONFLICT", "provider_changed", "The payment provider changed before creating the payment.");
+        }
       }
 
       // (d) devido CAPADO ao teto (§5.1). Diária acima do teto não reconciliada → um único valor público por débito (L16).
@@ -636,7 +649,7 @@ export async function buildPrismaImpoundPaymentService(client: PrismaClient, por
   // em produção até a fatia que liga a regra de repasse, a tarifa e a margem do M05-01 F2.
   return new ImpoundPaymentService(
     new RlsPrismaImpoundPaymentRepository(client),
-    ports.connections,
+    ports.connections ?? new YardPaymentConnectionPort(client),
     ports.gate,
     ports.clock,
     scopeReader,

@@ -238,6 +238,7 @@ export class RlsPrismaImpoundPaymentRepository implements ImpoundPaymentReposito
       const charges = new ChargeService(new PrismaChargeRepository(tx), NO_TARIFF);
       const releases = new PrismaReleaseRepository(tx);
       return work({
+        providerTransaction: tx,
         findYardAccount: () => findYardAccount(tx, tenantId, locked.yardId),
         loadReleaseState: async () => {
           const view = await releases.getActiveReleaseView(tenantId, processId);

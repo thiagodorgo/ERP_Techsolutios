@@ -1,0 +1,45 @@
+import type { Prisma, PrismaClient } from "@prisma/client";
+import { env } from "../../config/env.js";
+import { withTenantRls } from "../../database/rls.js";
+import type { PaymentConnectionPort, PaymentConnectionResolution } from "../impound-payments/impound-payment.types.js";
+import { EnvVaultKeyProvider } from "../subscription-billing/vault/vault-keys.js";
+import { createPrismaProviderResolverReader } from "./provider-resolver-prisma.reader.js";
+import { ProviderResolutionError, resolveProviderForYard } from "./provider-resolver.js";
+
+export class YardPaymentConnectionPort implements PaymentConnectionPort {
+  constructor(private readonly client: PrismaClient, private readonly keys = new EnvVaultKeyProvider(env)) {}
+
+  resolve(tenantId: string, yardId?: string): Promise<PaymentConnectionResolution> {
+    return withTenantRls(this.client, tenantId, (tx) => this.resolveInTransaction(tx, tenantId, yardId), {
+      isolationLevel: "RepeatableRead",
+    });
+  }
+
+  async resolveInTransaction(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    yardId?: string,
+  ): Promise<PaymentConnectionResolution> {
+    const input = {
+      tenantId,
+      yardId: yardId ?? null,
+      kind: "payment",
+      environment: env.NODE_ENV === "production" ? "production" : "sandbox",
+    } as const;
+    try {
+      const resolved = await resolveProviderForYard(
+        createPrismaProviderResolverReader(tx, this.keys, input), input, (provider) => provider === "stripe",
+      );
+      return {
+        ok: true,
+        account: { scope: "organization", ownerTenantId: tenantId, connectionId: resolved.connectionId },
+        provider: resolved.provider,
+        source: resolved.source,
+        methods: ["pix", "credit_card"],
+      };
+    } catch (error) {
+      if (error instanceof ProviderResolutionError) return { ok: false, reason: error.code };
+      throw error;
+    }
+  }
+}

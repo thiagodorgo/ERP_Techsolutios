@@ -18,8 +18,20 @@ export interface ProviderResolverReader {
   hasReadableCredential(connectionId: string): Promise<boolean>;
 }
 
-function fail(code: string): never {
-  throw Object.assign(new Error(code), { status: 422, code });
+export type ProviderResolutionFailure =
+  | "yard_required" | "yard_provider_not_active" | "provider_not_configured"
+  | "adapter_unavailable" | "credential_unreadable";
+
+export class ProviderResolutionError extends Error {
+  readonly status = 422;
+
+  constructor(readonly code: ProviderResolutionFailure) {
+    super(code);
+  }
+}
+
+function fail(code: ProviderResolutionFailure): never {
+  throw new ProviderResolutionError(code);
 }
 
 export async function resolveProviderForYard(
