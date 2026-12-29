@@ -11,6 +11,12 @@ import { createMemoryAuctionService, getMemoryAuctionRepositoryForTests, resetAu
 import { AuctionError, type AuctionActorContext } from "../src/modules/auction/auction.types.js";
 import { getMemoryPartyRepositoryForTests, resetPartyRuntimeForTests } from "../src/modules/parties/party.service.js";
 import { resetProcessPartyRuntimeForTests, getMemoryProcessPartyRoleRepositoryForTests } from "../src/modules/parties/process-party.service.js";
+import {
+  createMemoryImpoundDocumentService,
+  getMemoryImpoundDocumentRepositoryForTests,
+  resetImpoundDocumentRuntimeForTests,
+} from "../src/modules/impound/impound.document.service.js";
+import { AUCTION_RELEASE_TERM_TITLE } from "../src/modules/impound/impound.document.types.js";
 import { getMemoryYardRepositoryForTests, resetYardRuntimeForTests } from "../src/modules/yard/yard.service.js";
 import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 import { authorizedExit } from "./helpers/exit-authorization.js";
@@ -198,4 +204,64 @@ test("segregacao: quem registrou o arremate nao autoriza nem registra a saida (m
   await assert.rejects(() => ctx.service.recordPickup(ctx.actor, ctx.processId), isAuction(403, "self_pickup_forbidden"));
   const departed = await ctx.service.recordPickup(other, ctx.processId);
   assert.equal(departed.created, true, "outra pessoa registra a saida");
+});
+
+// B-LEG-M06-06 (G1, conserto 20:04) — o modo memória (padrão de desenvolvimento) espelha o Prisma: registrar a
+// retirada cria a V1 do termo de liberação com o retrato do dia, ancora o ato e grava a trilha; a impressão sai
+// da versão gravada. Sem o conserto, a retirada devolvia created=true sem criar o termo e a impressão morria
+// em pickup_not_recorded.
+test("T-R05-G1 — retirada em memória cria o termo de liberação e a impressão sai da versão gravada", async () => {
+  const t1 = new Date("2026-12-01T10:00:00.000Z");
+  const t2 = new Date("2026-12-02T15:30:00.000Z");
+  const ctx = await setup({ clock: t1 });
+  resetImpoundDocumentRuntimeForTests();
+  const documents = getMemoryImpoundDocumentRepositoryForTests();
+
+  const authorization = await ctx.service.authorizePickup(ctx.actor, ctx.processId, selfBody(ctx));
+  assert.equal(authorization.created, true, "autorização gravada");
+  assert.equal(documents.countDocumentVersionsForTests(), 0, "autorizar não cria o termo");
+
+  ctx.service.setPickupClockForTests(() => t2);
+  const pickup = await ctx.service.recordPickup(ctx.actor, ctx.processId);
+  assert.equal(pickup.created, true, "retirada gravada");
+
+  const rows = await documents.listDocumentsForProcess(ctx.tenantId, ctx.processId);
+  const term = rows.find((row) => row.documentType === "AUCTION_RELEASE_TERM");
+  assert.ok(term, "a retirada cria o AUCTION_RELEASE_TERM em memória, igual ao Prisma");
+  assert.equal(term.version, 1, "V1 nascida no ato");
+  assert.equal(term.title, AUCTION_RELEASE_TERM_TITLE);
+  assert.deepEqual(term.payload.sourceAct, { kind: "AUCTION_PICKUP", id: pickup.pickup.id }, "origem presa ao ato");
+  assert.equal(term.payload.roundNumber, 1, "rodada da autorização vigente");
+  const snapshot = term.payload.snapshot as Record<string, unknown>;
+  assert.equal(snapshot.releasedAt, t2.toISOString(), "releasedAt = instante do ato (nunca o relógio da impressão)");
+  assert.equal(snapshot.retriever !== undefined && snapshot.auctioneerName !== undefined, true, "retrato do dia montado");
+  const act = await documents.findAuctionReleaseAct(ctx.tenantId, ctx.processId);
+  assert.equal(act?.pickupId, pickup.pickup.id, "ato ancorado para a impressão");
+  const audit = documents.actAuditLogEntriesForTests();
+  assert.equal(audit.length, 1, "trilha de ato da criação do termo");
+  assert.equal(audit[0].action, "impound.document.auction_release_term.created");
+  assert.deepEqual(audit[0].metadata, { processId: ctx.processId, pickupId: pickup.pickup.id }, "metadados só com ids opacos");
+
+  // A impressão serve a versão gravada na retirada (nunca pickup_not_recorded) e não cria segunda versão.
+  const reader: ImpoundActorContext = {
+    tenantId: ctx.tenantId, userId: randomUUID(), roles: ["manager"],
+    permissions: ["impound:read", "release:process", "parties:read_personal", "reports:money:read"],
+  };
+  await getMemoryUserAccessScopeStoreForTests().replace({
+    tenantId: ctx.tenantId, userId: reader.userId, actorUserId: reader.userId,
+    scopes: [{ scopeType: "ORGANIZATION", resourceId: null }],
+  });
+  const issued = await createMemoryImpoundDocumentService()
+    .issueAndRegisterDocumentPrint(reader, ctx.processId, "AUCTION_RELEASE_TERM", {});
+  assert.equal(issued.document.documentId, term.documentId, "impressão usa a V1 gravada na retirada");
+  assert.deepEqual(issued.document.payload.snapshot, snapshot, "papel serve o retrato congelado do ato");
+  assert.equal(issued.print.withPersonalData, true, "impressão com o dado pessoal do retirante preso ao ato");
+  assert.equal(issued.print.partyId, pickup.pickup.pickedUpByPartyId);
+  assert.equal(documents.countDocumentVersionsForTests(), 1, "imprimir não cria versão");
+  assert.equal(documents.countPrintsForTests(), 1, "impressão registrada");
+
+  // Reentrega idempotente não duplica o termo.
+  const replay = await ctx.service.recordPickup(ctx.actor, ctx.processId);
+  assert.equal(replay.created, false);
+  assert.equal(documents.countDocumentVersionsForTests(), 1, "reentrega não cria segundo termo");
 });

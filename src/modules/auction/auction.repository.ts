@@ -2346,6 +2346,19 @@ export class InMemoryAuctionRepository implements AuctionRepository {
       });
       await deps.vacateSpots(input.tenantId, input.processId, input.actorId);
       this.pickups.push(pickup);
+      // B-LEG-M06-06 (G1) — o modo memória espelha o Prisma (createAuctionReleaseTermAtPickup na transação da
+      // retirada): registrar a retirada faz nascer a V1 do termo de liberação com o retrato do dia, ancora o
+      // ato para a impressão e grava a trilha. Sem isto a impressão devolve pickup_not_recorded em memória.
+      const { getMemoryImpoundDocumentRepositoryForTests } = await import("../impound/impound.document.service.js");
+      const documents = getMemoryImpoundDocumentRepositoryForTests();
+      documents.registerProcessForTests(input.tenantId, input.processId, { yardId: process.yardId ?? null });
+      await documents.createAuctionReleaseTermAtPickup(input.tenantId, input.processId, input.actorId, {
+        pickupId: pickup.id,
+        authorizationId: authorization.id,
+        collectorPartyId: pickup.pickedUpByPartyId,
+        roundNumber: authorization.soldRound,
+        pickedUpAt: pickup.pickedUpAt,
+      });
       return { pickup, created: true };
     };
     if (exceptionReason === null) return work();

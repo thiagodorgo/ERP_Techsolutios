@@ -4,6 +4,7 @@ import { USER_TERM_IDENTITY_ENTITY_TYPE } from "../attachments/attachment.types.
 import { createCoreSaasService } from "../core-saas/core-saas-runtime.js";
 import { getMemoryUserAccessScopeStoreForTests } from "../core-saas/services/user-access-scope.service.js";
 import {
+  canAccessRequiredYard,
   canAccessScopedResource,
   resolveEffectiveActorAccessScope,
   type UserAccessScopeReader,
@@ -14,6 +15,7 @@ import {
   ImpoundDocumentError,
   assertSafeDocumentPayload,
   isImpoundDocumentType,
+  type AuctionCommitmentIssuance,
   type DocumentPayload,
   type DocumentSourceSelectors,
   type ImpoundDocumentTransaction,
@@ -104,12 +106,15 @@ export class ImpoundDocumentService {
   // o DTO completa o contrato com payload null) e os demais documentos seguem a própria política (E-03). Com
   // as duas chaves, cada versão entregue é auditada ANTES da entrega.
   async listDocuments(actor: ImpoundActorContext, processId: string): Promise<readonly ImpoundProcessDocument[]> {
-    const validProcessId = await this.requireProcess(actor, processId);
-    const documents = await this.repository.listDocumentsForProcess(actor.tenantId, validProcessId);
-    const commitments = documents.filter((document) => document.documentType === "AUCTION_COMMITMENT_TERM");
+    const { processId: validProcessId, inYard } = await this.requireScopedProcess(actor, processId, "process");
+    const rows = await this.repository.listDocumentsForProcess(actor.tenantId, validProcessId);
+    const documents = inYard ? rows : rows.filter((document) => !isAuctionTermType(document.documentType));
+    // B-LEG-M06-06 (06b · retrato) — os DOIS termos do leilão (compromisso e liberação) carregam dado pessoal e
+    // valor: mesmo predicado compartilhado e mesma trilha (D-DONO-2712-TERMOS-LEILAO).
+    const commitments = documents.filter((document) => isAuctionTermType(document.documentType));
     if (commitments.length === 0) return documents;
     if (!canReadAuctionCommitmentTerm(actor)) {
-      return documents.map((document) => document.documentType === "AUCTION_COMMITMENT_TERM" ? { ...document, payload: {} } : document);
+      return documents.map((document) => isAuctionTermType(document.documentType) ? { ...document, payload: {} } : document);
     }
     await this.repository.runInTransaction(actor.tenantId, async (tx) => {
       for (const document of commitments) {
@@ -120,20 +125,20 @@ export class ImpoundDocumentService {
   }
 
   async getDocument(actor: ImpoundActorContext, processId: string, documentId: string): Promise<ImpoundProcessDocument> {
-    const validProcessId = await this.requireProcess(actor, processId);
+    const { processId: validProcessId, inYard } = await this.requireScopedProcess(actor, processId, "process");
     const validDocumentId = parseRequiredUuid(documentId, "documentId");
     const document = await this.repository.findLatestByDocumentId(actor.tenantId, validProcessId, validDocumentId);
-    return this.deliverDocument(actor, validProcessId, document);
+    return this.deliverDocument(actor, validProcessId, document, inYard);
   }
 
   // B-LEG-M06-06 (06b) — a versão EXATA presa ao ato: a reimpressão nunca troca o retrato pelo da correção posterior.
   // Mesmas portas e mesma trilha de `getDocument`; versão que não existe responde o mesmo 404. Só lê.
   async getDocumentVersion(actor: ImpoundActorContext, processId: string, documentId: string, version: string): Promise<ImpoundProcessDocument> {
-    const validProcessId = await this.requireProcess(actor, processId);
+    const { processId: validProcessId, inYard } = await this.requireScopedProcess(actor, processId, "process");
     const validDocumentId = parseRequiredUuid(documentId, "documentId");
     const validVersion = parseDocumentVersion(version);
     const document = await this.repository.findByDocumentIdAndVersion(actor.tenantId, validProcessId, validDocumentId, validVersion);
-    return this.deliverDocument(actor, validProcessId, document);
+    return this.deliverDocument(actor, validProcessId, document, inYard);
   }
 
   /** Porta única da entrega de UM documento: existência, perfil, chaves do tipo e trilha ANTES de devolver. */
@@ -141,6 +146,7 @@ export class ImpoundDocumentService {
     actor: ImpoundActorContext,
     validProcessId: string,
     document: ImpoundProcessDocument | undefined,
+    inYard: boolean,
   ): Promise<ImpoundProcessDocument> {
     if (!document) {
       throw new ImpoundDocumentError(404, "IMPOUND_DOCUMENT_NOT_FOUND", "document_not_found", "Document was not found for this process.");
@@ -152,8 +158,8 @@ export class ImpoundDocumentService {
         await this.repository.runInTransaction(actor.tenantId, (tx) => this.logDocumentPersonalAccess(tx, actor, partyId));
       }
     }
-    if (document.documentType === "AUCTION_COMMITMENT_TERM") {
-      this.assertCommitmentTermCapability(actor); // 403 antes de qualquer gravação
+    if (isAuctionTermType(document.documentType)) {
+      this.assertAuctionTermAccess(actor, inYard);
       await this.repository.runInTransaction(actor.tenantId, async (tx) => {
         await this.writeCommitmentTermAccessTrail(tx, actor, validProcessId, document.documentId, document.payload, "read");
       });
@@ -162,12 +168,12 @@ export class ImpoundDocumentService {
   }
 
   async listDocumentVersions(actor: ImpoundActorContext, processId: string, documentId: string): Promise<readonly ImpoundProcessDocument[]> {
-    const validProcessId = await this.requireProcess(actor, processId);
+    const { processId: validProcessId, inYard } = await this.requireScopedProcess(actor, processId, "process");
     const validDocumentId = parseRequiredUuid(documentId, "documentId");
     const versions = await this.repository.listVersionsByDocumentId(actor.tenantId, validProcessId, validDocumentId);
     const head = versions[0];
-    if (head?.documentType === "AUCTION_COMMITMENT_TERM") {
-      this.assertCommitmentTermCapability(actor); // 403 antes de qualquer gravação
+    if (head && isAuctionTermType(head.documentType)) {
+      this.assertAuctionTermAccess(actor, inYard);
       await this.repository.runInTransaction(actor.tenantId, async (tx) => {
         for (const version of versions) {
           await this.writeCommitmentTermAccessTrail(tx, actor, validProcessId, version.documentId, version.payload, "read");
@@ -178,11 +184,18 @@ export class ImpoundDocumentService {
   }
 
   async createDocument(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundProcessDocument> {
-    const validProcessId = await this.requireProcess(actor, processId);
+    const { processId: validProcessId, inYard } = await this.requireScopedProcess(actor, processId, "process");
     const documentType = parseDocumentType(body.documentType);
     // B-LEG-M06-06 — nas escritas, o predicado vale ANTES do primeiro efeito: 403 não deriva payload nem grava.
     const commitment = documentType === "AUCTION_COMMITMENT_TERM";
-    if (commitment) this.assertCommitmentTermCapability(actor);
+    // As duas chaves valem para os DOIS termos do leilão (D-DONO-2712-TERMOS-LEILAO): 403 antes de qualquer
+    // outra resposta, inclusive da recusa estrutural do POST genérico para a liberação.
+    if (isAuctionTermType(documentType)) this.assertAuctionTermAccess(actor, inYard);
+    // O termo de liberação nasce ao registrar a retirada.
+    if (documentType === "AUCTION_RELEASE_TERM") {
+      throw new ImpoundDocumentError(400, "IMPOUND_DOCUMENT_INVALID", "pickup_act_required",
+        "O termo de liberação do leilão é gerado ao registrar a retirada.");
+    }
     const title = assertNonEmptyString(body.title, "title", 200);
     // V1 — o servidor é a autoridade do dado do ato formal: o payload é DERIVADO do estado do processo
     // (liberação COMPLETED / rodada SOLD efetiva), nunca do corpo do cliente.
@@ -197,16 +210,20 @@ export class ImpoundDocumentService {
       issuedBy: actor.userId,
     };
     if (!commitment) return this.repository.createDocument(input);
-    // Compromisso: documento + trilha auditada na MESMA transação; falha de trilha não cria nem entrega.
+    // Compromisso: documento + retrato + trilha auditada na MESMA transação; falha de trilha não cria nem entrega.
+    // G4 (dinheiro) — leitura ÚNICA DENTRO da transação (dados do dia sob o mesmo lock/RLS): rodada,
+    // arrematante, valor e assinante saem juntos; venda mudou desde a prévia → 409, nada é gravado.
     return this.repository.runInTransaction(actor.tenantId, async (tx) => {
-      const document = await tx.createVersionedDocument(input);
-      await this.writeCommitmentTermAccessTrail(tx, actor, validProcessId, document.documentId, payload, "create");
+      const fullPayload = this.commitmentPayloadFromIssuance(payload,
+        await tx.resolveAuctionCommitmentIssuance(actor.tenantId, validProcessId, new Date()));
+      const document = await tx.createVersionedDocument({ ...input, payload: fullPayload });
+      await this.writeCommitmentTermAccessTrail(tx, actor, validProcessId, document.documentId, fullPayload, "create");
       return document;
     });
   }
 
   async createDocumentVersion(actor: ImpoundActorContext, processId: string, documentId: string, body: RawRecord): Promise<ImpoundProcessDocument> {
-    const validProcessId = await this.requireProcess(actor, processId);
+    const { processId: validProcessId, inYard } = await this.requireScopedProcess(actor, processId, "process");
     const validDocumentId = parseRequiredUuid(documentId, "documentId");
 
     const head = await this.repository.findLatestByDocumentId(actor.tenantId, validProcessId, validDocumentId);
@@ -214,13 +231,14 @@ export class ImpoundDocumentService {
       throw new ImpoundDocumentError(404, "IMPOUND_DOCUMENT_NOT_FOUND", "document_not_found", "Document was not found for this process.");
     }
 
-    // B-LEG-M06-06 — nova versão do compromisso exige as duas chaves ANTES do primeiro efeito (zero versão na recusa).
+    // B-LEG-M06-06 — nova versão dos termos do leilão exige as duas chaves ANTES do primeiro efeito (zero versão na recusa).
     const commitment = head.documentType === "AUCTION_COMMITMENT_TERM";
-    if (commitment) this.assertCommitmentTermCapability(actor);
+    const release = head.documentType === "AUCTION_RELEASE_TERM";
+    if (isAuctionTermType(head.documentType)) this.assertAuctionTermAccess(actor, inYard);
     // Imutabilidade na prática: nunca UPDATE — correção é uma NOVA versão com motivo escrito obrigatório.
     const reason = assertNonEmptyString(body.reason, "reason", 500);
-    // V1 — a correção também é um retrato DERIVADO do estado atual do processo; o cliente nunca injeta valor.
-    const payload = await this.resolveDocumentPayload(actor, validProcessId, head.documentType);
+    if (release) this.assertPickupSnapshot(head);
+    const payload = release ? head.payload : await this.resolveDocumentPayload(actor, validProcessId, head.documentType);
 
     const input = {
       tenantId: actor.tenantId,
@@ -232,10 +250,14 @@ export class ImpoundDocumentService {
       reason,
       issuedBy: actor.userId,
     };
-    if (!commitment) return this.repository.createDocumentVersion(input, head.version + 1);
+    if (!commitment && !release) return this.repository.createDocumentVersion(input, head.version + 1);
+    // A reemissão da liberação mantém o retrato do ato. Para o compromisso, a nova assinatura tem seu próprio
+    // retrato — G4: leitura ÚNICA na transação; venda mudou desde a prévia → 409, nenhuma versão nova.
     return this.repository.runInTransaction(actor.tenantId, async (tx) => {
-      const document = await tx.createDocumentVersion(input, head.version + 1);
-      await this.writeCommitmentTermAccessTrail(tx, actor, validProcessId, document.documentId, payload, "version");
+      const fullPayload = release ? payload : this.commitmentPayloadFromIssuance(payload,
+        await tx.resolveAuctionCommitmentIssuance(actor.tenantId, validProcessId, new Date()));
+      const document = await tx.createDocumentVersion({ ...input, payload: fullPayload }, head.version + 1);
+      await this.writeCommitmentTermAccessTrail(tx, actor, validProcessId, document.documentId, fullPayload, "version");
       return document;
     });
   }
@@ -250,15 +272,35 @@ export class ImpoundDocumentService {
     documentType: ImpoundDocumentType,
     selectors: DocumentSourceSelectors,
   ): Promise<IssuedDocumentPrint> {
-    const validProcessId = await this.requireProcess(actor, processId);
+    const { processId: validProcessId, inYard } = await this.requireScopedProcess(actor, processId, "process");
     this.assertRestrictedDocumentAccess(actor, documentType);
     const expectedPresentationId = documentType === "REPAIR_PRESENTATION_TERM" && selectors.presentationId !== undefined
       ? parseRequiredUuid(selectors.presentationId, "presentation_id").toLowerCase()
       : undefined;
-    // B-LEG-M06-06 — emissão/reimpressão do compromisso exige as duas chaves ANTES do primeiro efeito:
-    // recusa não cria documento, não imprime e não grava trilha.
+    // B-LEG-M06-06 — emissão/reimpressão dos termos do leilão exige as duas chaves ANTES do primeiro efeito:
+    // recusa não cria documento, não imprime e não grava trilha (D-DONO-2712-TERMOS-LEILAO vale para os dois).
     const commitment = documentType === "AUCTION_COMMITMENT_TERM";
-    if (commitment) this.assertCommitmentTermCapability(actor);
+    const release = documentType === "AUCTION_RELEASE_TERM";
+    if (isAuctionTermType(documentType)) this.assertAuctionTermAccess(actor, inYard);
+    if (release) {
+      const act = await this.repository.findAuctionReleaseAct(actor.tenantId, validProcessId);
+      if (!act) {
+        throw new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", "pickup_not_recorded",
+          "O termo de liberação do leilão exige o registro da retirada física.");
+      }
+      const frozen = selectors.documentId === undefined
+        ? (await this.repository.listDocumentsForProcess(actor.tenantId, validProcessId))
+            .find((document) => document.documentType === "AUCTION_RELEASE_TERM")
+        : await this.repository.findLatestByDocumentId(actor.tenantId, validProcessId, parseRequiredUuid(selectors.documentId, "documentId"));
+      if (selectors.documentId !== undefined && frozen?.documentType !== documentType) {
+        throw new ImpoundDocumentError(404, "IMPOUND_DOCUMENT_NOT_FOUND", "document_not_found", "Document was not found for this process.");
+      }
+      this.assertPickupSnapshot(frozen);
+      return this.repository.runInTransaction(actor.tenantId, async (tx) => {
+        await this.writeCommitmentTermAccessTrail(tx, actor, validProcessId, frozen.documentId, frozen.payload, "reprint");
+        return this.registerPrint(tx, actor, validProcessId, documentType, frozen, act.collectorPartyId, true);
+      });
+    }
 
     if (selectors.documentId !== undefined) {
       const validDocumentId = parseRequiredUuid(selectors.documentId, "documentId");
@@ -345,6 +387,11 @@ export class ImpoundDocumentService {
         if (!legacyPayload) throw new Error("missing document payload");
         payload = legacyPayload;
       }
+      if (commitment) {
+        // G4 (dinheiro) — leitura ÚNICA na transação; venda mudou desde a prévia → 409, zero documento/impressão.
+        payload = this.commitmentPayloadFromIssuance(payload,
+          await tx.resolveAuctionCommitmentIssuance(actor.tenantId, validProcessId, new Date()));
+      }
       const document = await tx.createVersionedDocument({
         tenantId: actor.tenantId,
         processId: validProcessId,
@@ -373,7 +420,7 @@ export class ImpoundDocumentService {
 
   // ── Etiqueta QR assinada e opaca ───────────────────────────────────────────────────────────────────────────
   async issueQrCode(actor: ImpoundActorContext, processId: string): Promise<string> {
-    const validProcessId = await this.requireScopedProcess(actor, processId, "process");
+    const { processId: validProcessId } = await this.requireScopedProcess(actor, processId, "process");
     return signImpoundQrCode(deriveImpoundQrKey(env.PORTAL_LOG_SECRET), validProcessId);
   }
 
@@ -382,7 +429,7 @@ export class ImpoundDocumentService {
     if (!processId) {
       throw new ImpoundDocumentError(404, "IMPOUND_QR_INVALID", "qr_invalid", "QR code is invalid or was not issued by this server.");
     }
-    return this.requireScopedProcess(actor, processId, "qr");
+    return (await this.requireScopedProcess(actor, processId, "qr")).processId;
   }
 
   // V1 — retrato autoritativo por tipo de ato. 409 quando o processo não está no estado que o ato formal exige
@@ -431,6 +478,7 @@ export class ImpoundDocumentService {
       case "TRANSPORT_AUTHORIZATION":
       case "ENTRY_INSPECTION_TERM":
       case "EXIT_INSPECTION_TERM":
+      case "AUCTION_RELEASE_TERM":
         throw new ImpoundDocumentError(400, "IMPOUND_DOCUMENT_INVALID", "issue_and_print_required", "Use issue-and-print for this document type.");
       case "JUDICIAL_RELEASE_TERM": {
         const judicial = await this.repository.findJudicialReleaseSubject(tenantId, processId);
@@ -440,6 +488,28 @@ export class ImpoundDocumentService {
         return assertSafeDocumentPayload(buildJudicialReleaseTermPayload(judicial));
       }
     }
+  }
+
+  // G4 (dinheiro, achado da junta 28/12) — o termo de compromisso não pode misturar leituras: rodada,
+  // arrematante, valor e assinante vêm de UMA leitura única DENTRO da transação que grava o documento (Prisma:
+  // sob a trava do lote/processo). A prévia (leitura fora da transação) é só a expectativa de quem emite; se a
+  // venda efetiva mudou no meio, recusa com conflito (409) e nada é gravado — nunca papel com a rodada/valor de
+  // uma venda e o assinante de outra. O payload gravado sai da leitura da transação, não da prévia.
+  private commitmentPayloadFromIssuance(preview: DocumentPayload, issued: AuctionCommitmentIssuance): DocumentPayload {
+    const sale = issued.sale;
+    if (preview.winnerRef !== sale.winnerRef || preview.soldAmount !== sale.soldAmount ||
+        preview.roundNumber !== sale.roundNumber || (preview.saleNoteReference ?? null) !== (sale.saleNoteReference ?? null)) {
+      throw new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", "sale_changed",
+        "A venda efetiva mudou durante a emissão do termo do leilão; nada foi gravado. Confira a rodada vigente e emita novamente.");
+    }
+    return assertSafeDocumentPayload({
+      ...preview,
+      winnerRef: sale.winnerRef,
+      soldAmount: sale.soldAmount,
+      roundNumber: sale.roundNumber,
+      ...(sale.saleNoteReference !== undefined ? { saleNoteReference: sale.saleNoteReference } : {}),
+      snapshot: issued.snapshot,
+    });
   }
 
   // Fonte da pessoa no recibo legado; o transportador é resolvido na transação, junto com seu retrato.
@@ -522,11 +592,21 @@ export class ImpoundDocumentService {
     }
   }
 
-  // B-LEG-M06-06 — portão das duas chaves do compromisso (D-DONO-2712-TERMOS-LEILAO). O 403 não grava nada.
-  private assertCommitmentTermCapability(actor: ImpoundActorContext): void {
-    if (!canReadAuctionCommitmentTerm(actor)) {
+  // B-LEG-M06-06 — portão das duas chaves dos termos do leilão, compromisso E liberação
+  // (D-DONO-2712-TERMOS-LEILAO). O 403 não grava nada. Reason estável do contrato vigente.
+  private assertAuctionTermAccess(actor: ImpoundActorContext, inYard: boolean): void {
+    if (!inYard) throw processNotFound();
+    if (!actor.permissions.includes("impound:read") || !canReadAuctionCommitmentTerm(actor)) {
       throw new ImpoundDocumentError(403, "FORBIDDEN", "commitment_term_permission_required",
-        "O termo de compromisso do arrematante exige permissão de dados pessoais e do valor da venda.");
+        "Os termos do leilão exigem permissão de leitura do processo, dos dados pessoais e do valor da venda.");
+    }
+  }
+
+  private assertPickupSnapshot(document: ImpoundProcessDocument | undefined): asserts document is ImpoundProcessDocument {
+    const snapshot = document?.payload.snapshot;
+    if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) {
+      throw new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", "pickup_term_snapshot_missing",
+        "A retirada foi registrada sem o retrato do termo. Não é possível imprimir ou reemitir esse termo.");
     }
   }
 
@@ -570,15 +650,11 @@ export class ImpoundDocumentService {
 
   // B-SEG-RECORTE-PATIO (F06) — portão das rotas de documento: organização + pátio/autoridade do ator. Fora do recorte
   // responde o mesmo 404 do processo inexistente, antes de consulta, escrita, impressão ou registro de acesso.
-  private async requireProcess(actor: ImpoundActorContext, processId: string): Promise<string> {
-    return this.requireScopedProcess(actor, processId, "process");
-  }
-
   private async requireScopedProcess(
     actor: ImpoundActorContext,
     processId: string,
     notFoundKind: "process" | "qr",
-  ): Promise<string> {
+  ): Promise<{ processId: string; inYard: boolean }> {
     // Sem leitor de escopo o serviço não sabe o recorte do ator: falha fechada, nunca organização inteira.
     if (!this.accessScopes) {
       throw new ImpoundDocumentError(503, "SCOPE_READER_UNAVAILABLE", "scope_reader_unavailable", "Access scope reader is unavailable.");
@@ -591,14 +667,23 @@ export class ImpoundDocumentService {
       if (notFoundKind === "qr") {
         throw new ImpoundDocumentError(404, "IMPOUND_QR_NOT_FOUND", "qr_process_not_found", "QR code does not match any custody process in this organization.");
       }
-      throw new ImpoundDocumentError(404, "IMPOUND_NOT_FOUND", "process_not_found", "Custody process was not found.");
+      throw processNotFound();
     }
-    return process.id;
+    return { processId: process.id, inYard: canAccessRequiredYard(scope, process.yardId) };
   }
+}
+
+function processNotFound(): ImpoundDocumentError {
+  return new ImpoundDocumentError(404, "IMPOUND_NOT_FOUND", "process_not_found", "Custody process was not found.");
 }
 
 function presentationChanged(): ImpoundDocumentError {
   return new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", "presentation_changed", "The repair presentation changed. Reload before printing.");
+}
+
+// B-LEG-M06-06 (06b · retrato) — os dois termos do leilão compartilham predicado, trilha e metadados seguros.
+export function isAuctionTermType(documentType: ImpoundDocumentType): documentType is import("./impound.document.types.js").AuctionTermDocumentType {
+  return documentType === "AUCTION_COMMITMENT_TERM" || documentType === "AUCTION_RELEASE_TERM";
 }
 
 function repairTermPayload(presentation: RepairPresentationDocumentSubject): DocumentPayload {

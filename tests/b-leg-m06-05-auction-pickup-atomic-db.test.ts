@@ -1,6 +1,7 @@
 import "dotenv/config";
 
 import assert from "node:assert/strict";
+import { seedAuctionReleaseTermData } from "./helpers/auction-release-term-fixture.js";
 import { randomUUID } from "node:crypto";
 import test, { after, afterEach } from "node:test";
 
@@ -155,6 +156,7 @@ if (!connectionString) {
       await tx.$executeRaw`
         INSERT INTO process_charges (tenant_id, process_id, kind, quantity, unit_amount, total_amount, settled_at)
         VALUES (${tenantId}::uuid, ${process.id}::uuid, 'REMOVAL', 1, 150.00, 150.00, now())`;
+      if (options.sold !== false) await seedAuctionReleaseTermData(tx, tenantId, process.id, userId);
       return { processId: process.id, yardId: yard.id, spotId: spot.id, frozenAt };
     });
   }
@@ -391,6 +393,11 @@ if (!connectionString) {
     });
     assert.deepEqual(result.map((r) => r.created).sort(), [false, true], "201 + 200");
     assert.equal(result[0].pickup.id, result[1].pickup.id, "mesmo ID");
+    const terms = await admin.impoundProcessDocument.findMany({
+      where: { tenant_id: ctx.tenantId, process_id: ctx.processId, document_type: "AUCTION_RELEASE_TERM" },
+      select: { version: true },
+    });
+    assert.deepEqual(terms, [{ version: 1 }], "uma única versão do termo acompanha a retirada");
     assert.equal(await count("auction_pickups", ctx.tenantId), 1, "um registro");
     assert.equal(await count("process_exits", ctx.tenantId), 1, "uma saída");
     assert.equal((await admin.custodyEvent.count({ where: { tenant_id: ctx.tenantId } })), 2, "um evento de transição");

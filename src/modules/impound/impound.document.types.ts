@@ -5,8 +5,14 @@
 
 // B-LEG-M01-01b — JUDICIAL_RELEASE_TERM: termo de liberação judicial (status 18 do velho), emitido na saída
 // judicial dedicada. Aditivo ao enum validado na APP (M01-07): não mexe na tabela nem nos tipos existentes.
-export const DOCUMENT_TYPES = ["RELEASE_RECEIPT", "AUCTION_COMMITMENT_TERM", "REPAIR_PRESENTATION_TERM", "JUDICIAL_RELEASE_TERM", "DRIVER_TERM", "REPAIR_SHOP_TERM", "TRANSPORT_AUTHORIZATION", "ENTRY_INSPECTION_TERM", "EXIT_INSPECTION_TERM"] as const;
+// B-LEG-M06-06 (06b · retrato) — AUCTION_RELEASE_TERM: termo de liberação de veículo leiloado, o segundo termo do
+// leilão. Aditivo ao enum validado na APP; no banco, só o CHECK de process_document_prints exige a migração de
+// acréscimo (20270110077000). Mesmo recorte e mesmas chaves do compromisso (D-DONO-2712-TERMOS-LEILAO).
+export const DOCUMENT_TYPES = ["RELEASE_RECEIPT", "AUCTION_COMMITMENT_TERM", "REPAIR_PRESENTATION_TERM", "JUDICIAL_RELEASE_TERM", "DRIVER_TERM", "REPAIR_SHOP_TERM", "TRANSPORT_AUTHORIZATION", "ENTRY_INSPECTION_TERM", "EXIT_INSPECTION_TERM", "AUCTION_RELEASE_TERM"] as const;
 export type ImpoundDocumentType = (typeof DOCUMENT_TYPES)[number];
+export type AuctionTermDocumentType = "AUCTION_COMMITMENT_TERM" | "AUCTION_RELEASE_TERM";
+
+export const AUCTION_RELEASE_TERM_TITLE = "Termo de liberação de veículo leiloado";
 
 // §2.8/allowlist — o payload congelado é um JSONB-objeto e NUNCA carrega chave de segredo/infraestrutura
 // (token/path/bucket/storage key/base64/tenant_id), em nenhum nível. Mesma lista do CHECK da migração
@@ -54,6 +60,65 @@ export type AuctionDocumentSubject = {
   readonly soldAmount: string;
   readonly roundNumber: number;
   readonly saleNoteReference?: string;
+};
+
+// B-LEG-M06-06 (G4 · dinheiro) — leitura ÚNICA do retrato do compromisso dentro da transação de emissão: a
+// venda efetiva (rodada, arrematante, valor) e o assinante da MESMA rodada saem de uma só leitura sob a trava
+// do lote/processo. O serviço compara com a prévia e recusa com conflito (409) se a venda mudou no meio:
+// nunca papel misturando rodada/valor de uma leitura com assinante de outra.
+export type AuctionCommitmentIssuance = {
+  readonly sale: AuctionDocumentSubject;
+  readonly snapshot: DocumentPayload;
+};
+
+// B-LEG-M06-06 (06b · retrato) — dados do DIA do ato dos dois termos do leilão, resolvidos DENTRO da transação de
+// emissão (nunca do corpo do cliente). `null` = ausência legítima gravada como null (a folha deixa a célula vazia);
+// campo OBRIGATÓRIO do molde antigo ausente → o builder recusa com a lista do que falta, nunca branco.
+export type AuctionTermIssuerDayData = {
+  readonly legalName: string | null;
+  readonly matrixDocument: string | null;
+  readonly address: string | null;
+  readonly phone: string | null;
+  readonly email: string | null;
+  readonly logo: { readonly branchId: string; readonly attachmentId: string } | null;
+  readonly timeZone: string | null;
+};
+
+export type AuctionCommitmentDayData = {
+  readonly issuer: AuctionTermIssuerDayData;
+  readonly byProxy: boolean;
+  readonly signer: {
+    readonly name: string | null; readonly document: string | null;
+    readonly street: string | null; readonly number: string | null; readonly complement: string | null;
+    readonly district: string | null; readonly city: string | null; readonly state: string | null;
+  };
+  readonly vehicle: { readonly brand: string | null; readonly model: string | null; readonly plate: string | null };
+  readonly yard: { readonly city: string | null; readonly state: string | null };
+};
+
+export type AuctionReleaseDayData = {
+  readonly issuer: AuctionTermIssuerDayData;
+  readonly auctioneerName: string | null;
+  readonly retriever: { readonly name: string | null; readonly document: string | null; readonly foreign: boolean; readonly phone: string | null };
+  readonly transport: { readonly modality: string | null; readonly plate: string | null; readonly carrierName: string | null };
+  readonly vehicle: {
+    readonly enteredAt: Date | null; readonly origin: string | null; readonly drv: string | null; readonly type: string | null;
+    readonly plate: string | null; readonly brand: string | null; readonly model: string | null; readonly color: string | null;
+    readonly chassis: string | null; readonly renavam: string | null; readonly ownerName: string | null; readonly ownerDocument: string | null;
+  };
+  readonly yard: {
+    readonly street: string | null; readonly number: string | null; readonly complement: string | null;
+    readonly district: string | null; readonly city: string | null; readonly state: string | null;
+  };
+};
+
+// O ato de entrega ao arrematante (retirada física gravada pela fatia 05) que ancora o termo de liberação.
+export type AuctionReleaseAct = {
+  readonly pickupId: string;
+  readonly authorizationId: string;
+  readonly collectorPartyId: string;
+  readonly roundNumber: number;
+  readonly pickedUpAt: Date;
 };
 
 export type RepairPresentationDocumentSubject = {
@@ -199,6 +264,12 @@ export interface ImpoundDocumentTransaction {
   // vínculo a pessoa (fonte (b)). Falha de qualquer gravação aborta a transação: o conteúdo não sai.
   findCommitmentWinnerParty(tenantId: string, processId: string, soldRound: number): Promise<string | undefined>;
   createActAuditLog(input: CreateDocumentActAuditInput): Promise<void>;
+  // O compromisso registra o retrato na transação de emissão. A liberação o registra na transação da retirada.
+  resolveAuctionTermSnapshot(tenantId: string, processId: string, issuedAt: Date): Promise<DocumentPayload>;
+  // G4 (dinheiro) — a emissão/reemissão/issue-and-print do compromisso lê rodada, arrematante, valor E
+  // assinante numa leitura ÚNICA nesta transação (Prisma: sob FOR UPDATE do processo, a mesma trava dos atos
+  // de venda/retirada). O serviço compara com a prévia e recusa com conflito se a venda efetiva mudou.
+  resolveAuctionCommitmentIssuance(tenantId: string, processId: string, issuedAt: Date): Promise<AuctionCommitmentIssuance>;
 }
 
 export class ImpoundDocumentError extends Error {

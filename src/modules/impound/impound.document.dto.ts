@@ -1,8 +1,9 @@
-import type {
-  ImpoundDocumentType,
-  ImpoundProcessDocument,
-  IssuedDocumentPrint,
-  ProcessDocumentPrintRecord,
+import {
+  AUCTION_RELEASE_TERM_TITLE,
+  type ImpoundDocumentType,
+  type ImpoundProcessDocument,
+  type IssuedDocumentPrint,
+  type ProcessDocumentPrintRecord,
 } from "./impound.document.types.js";
 
 // B-LEG-M01-07 — §allowlist: tenant_id NUNCA é exposto. issued_by é id interno do ator (já visível ao operador),
@@ -18,6 +19,7 @@ export const DOCUMENT_TYPE_LABELS: Record<ImpoundDocumentType, string> = {
   REPAIR_SHOP_TERM: "Termo da oficina",
   ENTRY_INSPECTION_TERM: "Termo de vistoria de entrada",
   EXIT_INSPECTION_TERM: "Termo de vistoria de saída",
+  AUCTION_RELEASE_TERM: AUCTION_RELEASE_TERM_TITLE,
 };
 
 // Débito (recebido, em aberto) e dinheiro da venda têm quem os vê decidido em separado (B-OPERADOR-VE-DEBITOS-LIBERACAO).
@@ -73,9 +75,10 @@ function toListItem(document: ImpoundProcessDocument, money: DocumentMoneyVisibi
   if (document.documentType === "ENTRY_INSPECTION_TERM" || document.documentType === "EXIT_INSPECTION_TERM") {
     return { ...dto, payload: null };
   }
-  // B-LEG-M06-06 (E-03) — coleção mista: o compromisso sem as duas chaves sai só com metadados seguros
-  // (id/tipo/título/versão/data), mesmo contrato da vistoria; os outros fluxos preservam a própria política.
-  if (document.documentType === "AUCTION_COMMITMENT_TERM" && !money.commitmentTermRead) return { ...dto, payload: null }; // compromisso:METADADOS-SEGUROS
+  // B-LEG-M06-06 (E-03) — coleção mista: os termos do leilão (compromisso e liberação) sem as duas chaves saem só
+  // com metadados seguros (id/tipo/título/versão/data), mesmo contrato da vistoria; os outros fluxos preservam a
+  // própria política. O predicado é o compartilhado (canReadAuctionCommitmentTerm, D-DONO-2712-TERMOS-LEILAO).
+  if ((document.documentType === "AUCTION_COMMITMENT_TERM" || document.documentType === "AUCTION_RELEASE_TERM") && !money.commitmentTermRead) return { ...dto, payload: null }; // compromisso:METADADOS-SEGUROS
   return dto;
 }
 
