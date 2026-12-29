@@ -109,11 +109,14 @@ test("T-REAT-02 · consulta filtrada devolve a mesma falta de conta para outra o
 for (const { key: roleKey, kind } of LEGACY_FIXED_ACCESS_PROFILES) {
   if (kind !== "principal") continue;
   test(`T-REAT-03 · ${roleKey} + PAGAR · revisão nominal`, async () => {
-  const nominal = LEGACY_PROFILE_CATEGORY_PERMISSIONS.PAGAR;
-  for (let mask = 1; mask < 2 ** nominal.length; mask++) {
-    const selected = nominal.filter((_, index) => mask & (1 << index));
-      const consultation = LEGACY_ACCESS_ROLE_PERMISSIONS[roleKey];
-
+    const nominal = LEGACY_PROFILE_CATEGORY_PERMISSIONS.PAGAR;
+    const consultation = LEGACY_ACCESS_ROLE_PERMISSIONS[roleKey];
+    const selections: string[][] = [];
+    for (let mask = 1; mask < 2 ** nominal.length; mask++) {
+      const subset = nominal.filter((_, index) => mask & (1 << index));
+      selections.push(subset, [...subset, consultation[0]]);
+    }
+    for (const selected of selections) {
       const extraRolePermission = "authority_units:read";
       const yardId = randomUUID();
       const approvalId = randomUUID();
@@ -214,7 +217,7 @@ for (const { key: roleKey, kind } of LEGACY_FIXED_ACCESS_PROFILES) {
       assert.deepEqual(grants, Object.fromEntries([
         ...sheet.permissions.filter((key) => !selected.some((item) => item === key)).map((key) => [key, "deny"]),
         [extraRolePermission, "deny"],
-        ...selected.map((key) => [key, "allow"]),
+        ...selected.filter((key) => key !== consultation[0]).map((key) => [key, "allow"]),
       ]));
     }
   });
