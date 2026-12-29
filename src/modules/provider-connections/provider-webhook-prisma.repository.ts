@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { env } from "../../config/env.js";
 import { withTenantRls } from "../../database/rls.js";
 import { createLogger } from "../../infra/logging/logger.js";
@@ -14,25 +14,40 @@ export function hashProviderWebhookKey(key: string): string {
   return createHash("sha256").update(key, "utf8").digest("hex");
 }
 
+type WebhookRoute = { tenant_id: string; connection_id: string };
+
+function findLiveConnection(tx: Prisma.TransactionClient, route: WebhookRoute, key: string) {
+  return tx.providerWebhookRoute.findFirst({
+    where: {
+      tenant_id: route.tenant_id,
+      connection_id: route.connection_id,
+      webhook_key_hash: hashProviderWebhookKey(key),
+      revoked_at: null,
+      connection: { tenant: { status: "active" } },
+    },
+    select: { connection: { select: { provider: true, environment: true } } },
+  });
+}
+
 export function createProviderWebhookRepository(
   client: PrismaClient,
   keys: VaultKeyProvider = new EnvVaultKeyProvider(env),
 ) {
   return {
     async findRoute(key: string) {
-      return client.providerWebhookRoute.findFirst({
+      const route = await client.providerWebhookRoute.findFirst({
         where: { webhook_key_hash: hashProviderWebhookKey(key), revoked_at: null },
-        select: { webhook_key_hash: true, tenant_id: true, connection_id: true },
+        select: { tenant_id: true, connection_id: true },
       });
+      if (!route) return null;
+      const live = await withTenantRls(client, route.tenant_id, (tx) => findLiveConnection(tx, route, key));
+      return live ? route : null;
     },
 
-    async record(route: { webhook_key_hash: string; tenant_id: string; connection_id: string }, raw: Buffer, signature?: string) {
+    async record(route: WebhookRoute, routeKey: string, raw: Buffer, signature?: string) {
       const { tenant_id: tenantId, connection_id: connectionId } = route;
       return withTenantRls(client, tenantId, async (tx) => {
-        const live = await tx.providerWebhookRoute.findFirst({
-          where: { ...route, revoked_at: null },
-          select: { connection: { select: { provider: true, environment: true } } },
-        });
+        const live = await findLiveConnection(tx, route, routeKey);
         const connection = live?.connection;
         if (connection?.provider !== "stripe" ||
             (connection.environment !== "sandbox" && connection.environment !== "production")) return 404;
@@ -57,24 +72,24 @@ export function createProviderWebhookRepository(
         const intentId = uuidReference.exec(event.externalReference ?? "")?.[1];
         const ref = intentId ? await tx.impoundPaymentRef.findUnique({
           where: { intent_id: intentId },
-          select: { tenant_id: true, intent_id: true, payment_connection_id: true, provider: true },
+          select: { tenant_id: true, payment_connection_id: true },
         }) : null;
         if (ref && ref.tenant_id !== tenantId) logger.warn("provider_webhook_foreign_reference");
         const matchingRef = ref?.tenant_id === tenantId ? ref : undefined;
         const matchingIntent = matchingRef ? await tx.impoundPaymentIntent.findFirst({
-          where: { tenant_id: tenantId, id: matchingRef.intent_id },
-          select: { id: true },
+          where: { tenant_id: tenantId, id: intentId },
+          select: { id: true, provider: true, payment_connection_id: true },
         }) : null;
-        const intent = matchingIntent ? matchingRef : undefined;
+        const intent = matchingIntent ?? undefined;
         const crossConnection = intent !== undefined &&
-          (intent.payment_connection_id !== connectionId || intent.provider !== "stripe");
+          (matchingRef?.payment_connection_id !== connectionId || intent.payment_connection_id !== connectionId || intent.provider !== "stripe");
 
         const inserted = await tx.providerWebhookEvent.createMany({
           data: {
             tenant_id: tenantId,
             connection_id: connectionId,
             provider_event_id: event.eventId,
-            intent_id: intent?.intent_id,
+            intent_id: intent?.id,
             outcome: crossConnection ? "rejected" : intent ? "accepted" : "unmatched",
             reject_reason: crossConnection ? "cross_connection_event" : null,
           },

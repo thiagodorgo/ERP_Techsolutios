@@ -1,0 +1,111 @@
+import assert from "node:assert/strict";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import test from "node:test";
+import type { PrismaClient } from "@prisma/client";
+import { sealProviderCredential } from "../src/modules/provider-connections/provider-connections.vault.js";
+import { createProviderWebhookRepository, hashProviderWebhookKey } from "../src/modules/provider-connections/provider-webhook-prisma.repository.js";
+
+test("F4c projeções globais fechadas e vínculos de T-F4C-04, T-F4C-05 e T-F4C-14", async (t) => {
+  const tenantId = randomUUID();
+  const foreignTenant = randomUUID();
+  const connectionId = randomUUID();
+  const otherConnection = randomUUID();
+  const route = { tenant_id: tenantId, connection_id: connectionId };
+  const routeKey = randomBytes(32).toString("hex");
+  const hash = hashProviderWebhookKey(routeKey);
+  const secret = randomBytes(32).toString("hex");
+  const key = { key: randomBytes(32), version: 1 };
+  const id = randomUUID();
+  const credential = sealProviderCredential(secret, key, {
+    tenantId, connectionId, kind: "webhook_secret", rowId: id,
+  });
+  const intentId = randomUUID();
+  const ref = { tenant_id: tenantId, payment_connection_id: otherConnection };
+  const events: unknown[] = [];
+  const audits: unknown[] = [];
+  let intentReads = 0;
+  const tx = {
+    $executeRaw: async () => 1,
+    providerWebhookRoute: {
+      findFirst: async ({ where }: { where: object }) => {
+        assert.deepEqual(where, {
+          ...route, webhook_key_hash: hash, revoked_at: null, connection: { tenant: { status: "active" } },
+        });
+        return { connection: { provider: "stripe", environment: "sandbox" } };
+      },
+    },
+    providerConnectionCredential: {
+      findFirst: async () => ({
+        id, ciphertext: credential.ciphertext, iv: credential.iv,
+        auth_tag: credential.authTag, key_version: credential.keyVersion,
+      }),
+    },
+    impoundPaymentRef: {
+      findUnique: async ({ where, select }: { where: object; select: object }) => {
+        assert.deepEqual(where, { intent_id: intentId });
+        assert.deepEqual(select, { tenant_id: true, payment_connection_id: true });
+        return ref;
+      },
+    },
+    impoundPaymentIntent: {
+      findFirst: async ({ where }: { where: object }) => {
+        intentReads++;
+        assert.deepEqual(where, { tenant_id: tenantId, id: intentId });
+        return { id: intentId, provider: "stripe", payment_connection_id: ref.payment_connection_id };
+      },
+    },
+    providerWebhookEvent: {
+      createMany: async ({ data }: { data: object }) => { events.push(data); return { count: 1 }; },
+    },
+    auditLog: { create: async ({ data }: { data: object }) => { audits.push(data); } },
+  };
+  const client = {
+    providerWebhookRoute: {
+      findFirst: async ({ where, select }: { where: object; select: object }) => {
+        assert.deepEqual(where, { webhook_key_hash: hash, revoked_at: null });
+        assert.deepEqual(select, { tenant_id: true, connection_id: true });
+        return route;
+      },
+    },
+    $transaction: async (work: (transaction: typeof tx) => Promise<unknown>) => work(tx),
+  };
+  const store = createProviderWebhookRepository(client as unknown as PrismaClient, { current: () => key, previous: () => null });
+  const found = await store.findRoute(routeKey);
+  assert.deepEqual(found, route);
+
+  async function send(eventId: string) {
+    const raw = Buffer.from(JSON.stringify({
+      id: eventId, livemode: false, tenant_id: foreignTenant,
+      data: { object: { metadata: { external_reference: `patio:${intentId}` } } },
+    }));
+    const now = Math.floor(Date.now() / 1000);
+    const digest = createHmac("sha256", secret).update(`${now}.`).update(raw).digest("hex");
+    assert.equal(await store.record(found, routeKey, raw, `t=${now},v1=${digest}`), 200);
+  }
+
+  await t.test("T-F4C-04 outra conexão local é rejeitada", async () => {
+    await send("evtCross");
+    assert.deepEqual(events[0], {
+      ...route, provider_event_id: "evtCross", outcome: "rejected", intent_id: intentId,
+      reject_reason: "cross_connection_event",
+    });
+    assert.equal(audits.length, 1);
+  });
+  await t.test("T-F4C-05 o tenant informado no corpo é ignorado", async () => {
+    ref.payment_connection_id = connectionId;
+    await send("evtLocal");
+    assert.deepEqual(events[1], {
+      ...route, provider_event_id: "evtLocal", outcome: "accepted", intent_id: intentId, reject_reason: null,
+    });
+  });
+  await t.test("T-F4C-05/14 referência alheia não chega à leitura de intenção", async () => {
+    ref.tenant_id = foreignTenant;
+    const reads = intentReads;
+    await send("evtForeign");
+    assert.equal(intentReads, reads);
+    assert.deepEqual(events[2], {
+      ...route, provider_event_id: "evtForeign", outcome: "unmatched", intent_id: undefined, reject_reason: null,
+    });
+    assert.equal(audits.length, 1);
+  });
+});
