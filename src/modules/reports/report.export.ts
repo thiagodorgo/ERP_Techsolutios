@@ -3,18 +3,22 @@ import type { FinancialReportColumnKey, FinancialReportRow, FinancialReportSpec,
 const queriedFinancialSpecs = new WeakSet<object>();
 export function registerQueriedFinancialSpec(spec: FinancialReportSpec): void { queriedFinancialSpecs.add(spec); }
 
-export function buildReportExport(format: ReportExportFormat, spec: FinancialReportSpec, rows: readonly FinancialReportRow[]): ReportExportFile {
+export function buildReportExport(format: ReportExportFormat, spec: FinancialReportSpec, rows: readonly FinancialReportRow[], pendingReviewCount = 0): ReportExportFile {
   if (!queriedFinancialSpecs.has(spec)) throw new Error("financial_report_spec_not_queried");
   const headers = spec.profile.columns.map((column) => column.label);
   const values = rows.map((row) => spec.profile.columns.map((column) => financialCell(row, column.key)));
   const total = moneyTotal(rows, spec.profile.totalField);
   const totals = spec.profile.columns.map((column, index) => index === 0 ? "TOTAL" : column.key === spec.profile.totalField ? total : "");
+  const notice = pendingReviewCount > 0
+    ? [headers.map((_, index) => index === 0 ? `Pendentes de conferência: ${pendingReviewCount}` : "")]
+    : [];
+  const body = [...values, ...notice, totals];
   const suffix = `${spec.view}-${isoDate(spec.generatedAt)}`;
   if (format === "csv") {
-    const csv = [headers, ...values, totals].map((line) => line.map(csvCell).join(";")).join("\r\n");
+    const csv = [headers, ...body].map((line) => line.map(csvCell).join(";")).join("\r\n");
     return { body: Buffer.from(`\ufeff${csv}`, "utf8"), contentType: "text/csv; charset=utf-8", fileName: `${suffix}.csv`, rowCount: rows.length };
   }
-  return { body: buildXlsx(headers, [...values, totals]), contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName: `${suffix}.xlsx`, rowCount: rows.length };
+  return { body: buildXlsx(headers, body), contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName: `${suffix}.xlsx`, rowCount: rows.length };
 }
 
 export function moneyFromDecimalStrings(values: readonly string[]): string {

@@ -277,16 +277,27 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
       const page = await list(view);
       const target = publishedMaps.find(({ source_key }) => source_key === key);
       assert.ok(target);
-      assert.deepEqual(page.items.map(({ id }) => id), [target.target_id]);
-      assert.equal(page.total, 1);
-      assert.equal(page.pendingReviewCount, 0);
       const paid = M04_FINANCIAL_REPORT_CONTRACT.views[view].paid;
-      assert.equal(m04ReportDecimalToCents(paid ? page.totalPaidAmount : page.totalAmount), cents);
-      const exported = await reporting.requestExport(viewer, filtersFor(view), "csv");
-      assert.equal(exported.status, 200);
-      assert.ok(exported.status === 200);
-      assert.equal(exported.file.rowCount, page.total);
-      assert.ok(exported.file.body.toString("utf8").split("\r\n").at(-1)?.split(";").includes(amount));
+      const title = await admin.financialTitle.findUniqueOrThrow({
+        where: { tenant_id_id: { ...where, id: target.target_id } },
+        select: { amount: true, paid_amount: true },
+      });
+      assert.equal(m04ReportDecimalToCents((paid ? title.paid_amount : title.amount).toFixed(2)), cents);
+      assert.deepEqual(page.items, []);
+      assert.equal(page.total, 0);
+      assert.equal(page.pendingReviewCount, 1);
+      assert.equal(paid ? page.totalPaidAmount : page.totalAmount, "0.00");
+      for (const format of ["csv", "xlsx"] as const) {
+        const exported = await reporting.requestExport(viewer, filtersFor(view), format);
+        assert.ok(exported.status === 200);
+        assert.equal(exported.file.rowCount, page.total);
+        const content = exported.file.body.toString("utf8");
+        assert.match(content, /Pendentes de conferência: 1/);
+        assert.ok(!content.includes(amount));
+        if (format === "csv") {
+          assert.ok(content.split("\r\n").at(-1)?.split(";").includes("0.00"));
+        }
+      }
     }
 
     const scopeSpec = { tenantId, ...filtersFor("receivable_open"), generatedAt: new Date(),
@@ -330,7 +341,9 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
     } finally {
       await admin.legacyRecordMap.update({ where: nominalKey, data: { relation_type: "1:1" } });
     }
-    assert.equal((await list("receivable_open")).totalAmount, "450.17");
+    const operationallyDone = await list("receivable_open");
+    assert.equal(operationallyDone.totalAmount, "0.00");
+    assert.equal(operationallyDone.pendingReviewCount, 1);
 
     const failedReadClient = role.client.$extends({ query: { $queryRaw() {
       throw new Error("synthetic_m04_report_read_failure");

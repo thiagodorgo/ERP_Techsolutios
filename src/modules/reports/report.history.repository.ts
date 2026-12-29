@@ -36,6 +36,8 @@ export async function readUnconfirmedM04TitleIds(tx: Prisma.TransactionClient, t
       SELECT effect.*
       FROM effect_maps effect
       WHERE effect.finished
+        -- A reconciliação financeira G ainda não publica confirmação por lote.
+        AND FALSE
         AND EXISTS (
           SELECT 1 FROM evidence e
           WHERE e.tenant_id = effect.tenant_id AND e.source_system = effect.source_system
