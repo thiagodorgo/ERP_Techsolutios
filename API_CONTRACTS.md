@@ -2221,6 +2221,12 @@ A repetição da PRÓPRIA gravação (resposta perdida reenviada) responde 200 s
 
 F2 — validade do reboque comparada por DIA LIDO: `PATCH /provider-vehicles/:vehicleId` aceita `expected_authorized_until` (`AAAA-MM-DD`, o texto do DTO `AAAA-MM-DDT23:59:59.999-03:00` ou `null` = "sem data"; qualquer outro horário → `400 invalid_date`). A comparação é por DIA no fuso America/Sao_Paulo (o último dia vale inteiro): `dayKey(autorizado_atual) !== dayKey(esperado)` → `409 PROVIDER_VEHICLE_CONFLICT` `authorization_changed` (na conferência e, de novo, quando o UPDATE não casou — corrida entre a leitura e a gravação responde 409, nunca 404). `expected_authorized_until` junto de `renewAuthorization` → `400 PROVIDER_VEHICLE_INVALID` `renewal_conflicting_fields` (a renovação já tem a própria comparação no UPDATE).
 
+#### Modelo do termo de liberação
+
+`POST /branches`, `PATCH /branches/:id`, `POST /yards` e `PATCH /yards/:id` aceitam `termTemplate` ou `term_template`, com os valores `DEFAULT` (termo comum) e `PRF` (termo da Polícia Rodoviária Federal). A criação usa `DEFAULT` se o campo for omitido. Na edição, a omissão conserva o valor atual. Valores fora da lista retornam 422 `invalid_term_template`. A resposta usa `termTemplate` na lista e no detalhe das filiais, no detalhe dos pátios e nas respostas de criação e edição.
+
+`GET /impound-processes/:id/release/term` devolve o modelo em `data.titleVariant`. A filial do pátio determina o título. Em dados históricos de antes da filiação obrigatória, um pátio sem filial usa seu próprio modelo.
+
 ### 3.13 Telemetria
 
 Fonte: `telemetry/telemetry.routes.ts`. Ingestão entra pela rota mobile (§3.15); o console é read-only.

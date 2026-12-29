@@ -27,6 +27,12 @@ A carga real do banco antigo continua proibida até a virada (`D-MIG-BANCO-SO-NA
 
 Dentro de cada tabela, a ordem é a do arquivo extraído e a chave de origem é explícita. O checkpoint avança somente na mesma transação que grava toda a tabela. Repetir o mesmo lote preserva cardinalidade e hashes.
 
+### B-LEG-IMPRESSOS-F2d — modelo do termo de liberação
+
+No executor, a projeção do modelo ocorre depois da projeção das filiais e antes da projeção dos pátios. Ela usa o de-para aprovado para aplicar `PRF` à filial que recebe exclusivamente a empresa de código `2`. A escrita só promove de `DEFAULT` para `PRF`, de forma idempotente.
+
+Se a empresa de código `2` não tiver destino, o passo registra `term_template_company_unmapped`. Se ela compartilhar a filial com outra empresa, o passo registra `term_template_branch_shared` e a escolha do modelo fica a cargo do cadastro da filial. O fallback de pátio sem filial só se aplica a registros mapeados no prefixo anterior à filiação obrigatória.
+
 ## Travas antes da carga real
 
 - **Diárias (`B-GRV-VARREDURA-DIARIA-500`, condição de operação):** a carga da virada NÃO roda com a tarefa de diárias ligada (`charging.accrue-daily`, sob `JOBS_WORKER_ENABLED=true`) antes de o filtro do `B-LEG-M03-CONFERENCIA-PERIODO` (F1) estar na `main` e no ar. A tarefa visita todos os veículos do pátio; sem o filtro ela lançaria diárias desde a entrada nos veículos do sistema antigo, inclusive de dias já pagos lá. O filtro entra em `accrualCandidateWhere` (`src/modules/charging/charge-prisma.repository.ts`), único lugar que decide quem a volta visita.
