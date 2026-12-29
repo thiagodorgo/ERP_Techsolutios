@@ -13,6 +13,7 @@ model Tenant {
   legacy_inspection_confirmations LegacyInspectionConfirmation[]
   provider_connections ProviderConnection[]
   yard_provider_assignments YardProviderAssignment[]
+  provider_change_requests ProviderChangeRequest[]
   auction_same_person_exceptions AuctionSamePersonException[]
   id                                        String                                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   legal_party_id                            String?                               @db.Uuid
@@ -583,6 +584,8 @@ model User {
   late_entry_grants_approved       ImpoundLateEntryGrant[] @relation("ImpoundLateEntryApprover")
   impound_process_documents_issued ImpoundProcessDocument[] @relation("ImpoundProcessDocumentIssuer")
   role_assignments                 UserRoleAssignment[]
+  provider_changes_proposed        ProviderChangeRequest[]    @relation("ProviderChangeProposer")
+  provider_changes_decided         ProviderChangeRequest[]    @relation("ProviderChangeDecider")
   permission_grants                UserPermissionGrant[]      @relation("UserPermissionGrantSubject")
   permission_grants_created        UserPermissionGrant[]      @relation("UserPermissionGrantCreatedBy")
   permission_grants_updated        UserPermissionGrant[]      @relation("UserPermissionGrantUpdatedBy")
@@ -9942,6 +9945,7 @@ model ProviderConnection {
   updated_at DateTime @default(now()) @db.Timestamptz(6)
   credentials ProviderConnectionCredential[]
   yard_assignments YardProviderAssignment[]
+  change_requests ProviderChangeRequest[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, id, kind])
@@ -9969,6 +9973,46 @@ model YardProviderAssignment {
   @@map("yard_provider_assignments")
 }
 
+model ProviderChangeRequest {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id String @db.Uuid
+  tenant Tenant @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  operation String
+  kind String
+  environment String
+  connection_id String? @db.Uuid
+  connection ProviderConnection? @relation(fields: [tenant_id, connection_id, kind, environment], references: [tenant_id, id, kind, environment], onDelete: Restrict, onUpdate: NoAction, map: "provider_change_requests_connection_fkey")
+  yard_ids String[] @default([]) @db.Uuid
+  credential_kind String?
+  pending_ciphertext Bytes?
+  pending_iv Bytes?
+  pending_auth_tag Bytes?
+  pending_key_version Int?
+  value_mac Bytes?
+  value_mac_key_version Int?
+  expected_state Json
+  state_hash String
+  request_digest String
+  client_action_id String @db.Uuid
+  reason String
+  proposed_by String @db.Uuid
+  proposer User @relation("ProviderChangeProposer", fields: [tenant_id, proposed_by], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "provider_change_requests_proposer_fkey")
+  proposed_at DateTime @default(now()) @db.Timestamptz(6)
+  expires_at DateTime @db.Timestamptz(6)
+  status String @default("pending")
+  approval_basis String?
+  decided_by String? @db.Uuid
+  decider User? @relation("ProviderChangeDecider", fields: [tenant_id, decided_by], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "provider_change_requests_decider_fkey")
+  decided_at DateTime? @db.Timestamptz(6)
+  decision_reason String?
+  updated_at DateTime @default(now()) @db.Timestamptz(6)
+
+  // Um pendente por alvo: a unicidade parcial é mantida pela migração SQL.
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, proposed_by, client_action_id], map: "provider_change_requests_action_key")
+  @@index([tenant_id, status, expires_at], map: "provider_change_requests_tenant_status_expiry_idx")
+  @@map("provider_change_requests")
+}
 model ProviderConnectionCredential {
   id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id String @db.Uuid

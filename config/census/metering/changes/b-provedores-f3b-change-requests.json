@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "provider-change-requests",
+  "reason": "Pedidos de mudança da conta de pagamento de produção, com organização obrigatória e RLS forçada.",
+  "decisionRef": "prisma/migrations/20270110135000_provider_change_requests/migration.sql",
+  "operations": [
+    { "kind": "include", "table": "provider_change_requests" }
+  ]
+}
