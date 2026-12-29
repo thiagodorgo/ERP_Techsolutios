@@ -291,8 +291,11 @@ if (!connectionString) {
     const eventos = await admin.$queryRaw`SELECT payload FROM custody_events WHERE process_id = ${ctx.processId}::uuid`;
     const outbox = await admin.impoundOutboxEvent.findMany({ where: { process_id: ctx.processId } });
     assert.ok(outbox.length > 0);
+    // UUID e resumo SHA-256 são aleatórios e podem conter "91234" por acaso; saem do texto antes da busca.
+    const registro = JSON.stringify([auditoria, eventos, outbox])
+      .replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|\b[0-9a-f]{64}\b/gi, "<id>");
     for (const sentinela of [PLACA, telefone, "91234", rua, "2026-01-02", "Quem Retira"]) {
-      assert.equal(JSON.stringify([auditoria, eventos, outbox]).includes(sentinela), false, sentinela);
+      assert.equal(registro.includes(sentinela), false, sentinela);
     }
   });
 
