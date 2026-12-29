@@ -96,14 +96,22 @@ test("T-10B-EST-DB: caller transaction reads its evidence, scopes it to its tena
         });
         assert.equal(report.version, reportVersion);
         await saveLegacyReconciliationTx(tx, tenantId, null, report);
+        const combined = await prismaCutoverStateRepository.readCombinedReconciliation!(tx, tenantId, identity, batchId);
+        assert.deepEqual(combined?.identity, identity);
+        if (index === 0) {
+          assert.equal(combined?.content, null);
+        } else {
+          assert.equal(combined?.content?.primary.counts.tables[0]?.sourceCount, 1);
+          assert.equal(combined?.content?.m06.counts.tables[0]?.sourceCount, 2);
+        }
         const dry = await runPrismaCutoverDryRun(request);
         assert.equal(dry.status, "blocked");
         assert.equal(dry.reason, "write_lock_missing");
         assert.equal(dry.report.status, "blocked");
-        assert.equal(dry.report.gates.gate_05.passed, index === 1);
+        assert.equal(dry.report.gates.gate_05.passed, false);
         assert.equal(dry.report.gates.gate_03.passed, false);
         assert.equal(dry.report.gates.gate_04.passed, false);
-        assert.equal(dry.report.summary?.source_count, index === 1 ? "1" : undefined);
+        assert.equal(dry.report.summary?.source_count, undefined);
       }
       assert.equal((await prismaCutoverStateRepository.readUnderLock(tx, tenantId))?.phase?.content, "BEFORE_OPEN");
 
