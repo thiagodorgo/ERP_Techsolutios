@@ -14,8 +14,9 @@ import { canExportProcessReport, periodRange } from "../process-reports/process-
 import type { ReportActionState, ReportPeriod } from "../process-reports/process-reports.types";
 import { FilterSelect, shortMoney, useNarrowScreen } from "../stock-custody/pages/StockCustodyPage";
 import { BILLING_REPORT_NAVIGATION, isReportNavigationVisible, type ReportNavigationOutletContext } from "../navigation/report-navigation.access";
-import { businessToday, defaultPeriod, filtersFromSearch, monthPeriod, searchForServices, searchFromFilters } from "./billing-report.service";
+import { businessToday, defaultPeriod, filtersFromSearch, monthPeriod, searchForDailies, searchForServices, searchFromFilters } from "./billing-report.service";
 import type { BillingDateBasis, BillingFilters, BillingGroup, BillingItem, BillingLine, BillingReport, BillingScopes, BillingSituation, BillingStatus } from "./billing-report.types";
+import { BillingDailiesPage } from "./BillingDailies";
 import { BillingServicesPage, BillingViewTabs, type BillingView } from "./BillingServices";
 import { useBillingReport } from "./useBillingReport";
 
@@ -28,6 +29,7 @@ export function BillingReportPage() {
   if (!isReportNavigationVisible(navigation?.reportSession, BILLING_REPORT_NAVIGATION)) {
     return <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode consultar o faturamento." />;
   }
+  if (params.get("visao") === "diarias") return <BillingDailiesPage />;
   return params.get("visao") === "servicos" ? <BillingServicesPage /> : <BillingVehiclesPage />;
 }
 
@@ -45,7 +47,10 @@ function BillingVehiclesPage() {
     <BillingReportContent
       {...model} permissions={permissions} filters={filters} today={today} filtersOpen={filtersOpen} expandedKey={expandedKey} compact={compact}
       onFilters={(change) => go({ ...filters, ...change, offset: 0 })} onPage={(offset) => go({ ...filters, offset })} onToggleFilters={() => setFiltersOpen((open) => !open)}
-      onView={(view) => { if (view === "services") setParams(searchForServices(filters, today), { replace: true }); }}
+      onView={(view) => {
+        if (view === "services") setParams(searchForServices(filters, today), { replace: true });
+        if (view === "dailies") setParams(searchForDailies({ ...filters, competence: today.slice(0, 7), offset: 0 }, today), { replace: true });
+      }}
       onService={(serviceId) => setParams(searchForServices({ ...filters, serviceId, offset: 0 }, today), { replace: true })}
       onExpand={(key) => setExpandedKey((current) => (current === key ? null : key))} onRetry={() => void model.refresh()} onExport={(format) => void model.runExport(format)}
     />
@@ -155,14 +160,14 @@ function BillingIndicators({ filters, summary, onFilters }: BillingReportContent
   );
 }
 
-export function BillingMonths({ filters, chart, today, onFilters }: Pick<BillingReportContentProps, "filters" | "today" | "onFilters"> & { readonly chart: BillingReport }) {
+export function BillingMonths({ filters, chart, today, onFilters, caption }: Pick<BillingReportContentProps, "filters" | "today" | "onFilters"> & { readonly chart: BillingReport; readonly caption?: string }) {
   const selected = chart.months.find(({ competence }) => { const period = monthPeriod(competence, today); return period.from === filters.from && period.to === filters.to; })?.competence ?? null;
   // Em tela estreita o gráfico rola: abre no mês mais recente.
   const scroller = useRef<HTMLDivElement>(null);
   useEffect(() => { if (scroller.current) scroller.current.scrollLeft = scroller.current.scrollWidth; }, []);
   return (
     <article className="pat-an-card" data-grafico-meses="">
-      <div className="pat-an-card__title"><span>Faturado por mês</span><small>pela {DATE_TYPE_LABELS[filters.orderBy]?.toLowerCase()} · clique num mês para filtrar</small></div>
+      <div className="pat-an-card__title"><span>Faturado por mês</span><small>{caption ?? `pela ${DATE_TYPE_LABELS[filters.orderBy]?.toLowerCase()} · clique num mês para filtrar`}</small></div>
       <div ref={scroller} style={{ overflowX: "auto" }}>
         <div style={{ minWidth: 640 }}>
           <ColumnBars

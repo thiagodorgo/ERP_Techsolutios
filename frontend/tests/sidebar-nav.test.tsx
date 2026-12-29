@@ -473,6 +473,10 @@ const API_LITERALS_ALLOWED: readonly { readonly file: string; readonly line: str
   { file: "src/modules/billing-report/billing-report.service.ts", line: 'export const BILLING_API_PATH = "/reports/billing";' },
   { file: "src/modules/notification-edict/notificationEdict.service.ts", line: 'const EDICT_API_PATH = "/reports/notification-edicts/monthly";' },
   { file: "src/modules/finance/projected-cash-flow/projected-cash-flow.service.ts", line: 'export const PROJECTION_API_PATH = "/reports/cash-flow-projection";' },
+  // Relatórios de contas e prestação mensal: caminhos do servidor; as telas respondem em /relatorios/.
+  { file: "src/modules/financial-reports/financial-reports.service.ts", line: 'export const FINANCIAL_REPORT_PATH = "/reports/financial-titles";' },
+  { file: "src/modules/financial-reports/financial-reports.service.ts", line: 'export const FINANCIAL_EXPORT_JOBS_PATH = "/reports/exports";' },
+  { file: "src/modules/monthly-authority/monthly-authority.service.ts", line: 'export const MONTHLY_PATH = "/reports/monthly-authority-information";' },
 ];
 
 test("[06a·C3] nenhum literal de caminho para as duas telas em frontend/src", () => {

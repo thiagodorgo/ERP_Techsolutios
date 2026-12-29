@@ -383,7 +383,7 @@ test("A12 aviso dos registros antigos fora do total, tela estreita e nada técni
   await press(button(page.root, /^Filtrar$/), "filtros");
   assert.match(plain(page.root), /Todos os seus pátiosPátio Norte/, "o filtro de pátio usa o nome que o servidor manda");
   assert.equal(/[a-z]+_[a-z_]+|undefined|NaN|tenant|screen:|reports:|legacy|settled|[0-9a-f]{8}-/.test(plain(page.root)), false, "termo técnico na tela");
-  assert.equal(/Diárias do mês/.test(plain(page.root)), false, "visão que ainda não existe não aparece");
+  assert.ok(elements(page.root, (el) => el.getAttribute("role") === "tab" && plain(el) === "Diárias do mês").length === 1, "a visão das diárias é uma aba própria");
   await page.close();
 });
 

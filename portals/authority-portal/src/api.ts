@@ -584,3 +584,103 @@ export async function confirmRemovalArrival(session: string, callId: string): Pr
     clearTimeout(timer);
   }
 }
+
+// B-LEG-M13-05 — prestação mensal do órgão: o recorte, os quatro totais e a grade vêm do servidor; a tela só mostra.
+export type MonthlyMode = "entry" | "exit" | "both";
+export type MonthlyQuery = { readonly month: string; readonly dateMode: MonthlyMode; readonly previousAgreement?: boolean };
+export type MonthlyRow = Readonly<Record<string, string | null>>;
+export type MonthlyPage = {
+  readonly items: readonly MonthlyRow[];
+  readonly total: number;
+  readonly limit: number;
+  readonly offset: number;
+  readonly totals: { readonly collected: number; readonly released: number; readonly inYard: number; readonly receivedAmount: string };
+  readonly partial: boolean;
+};
+
+const MONTHLY_PATH = "/portal/v1/authority/reports/monthly-information";
+
+function monthlyParams(query: MonthlyQuery): URLSearchParams {
+  const params = new URLSearchParams({ month: query.month, dateMode: query.dateMode });
+  if (query.previousAgreement !== undefined) params.set("transferredFromPreviousAgreement", String(query.previousAgreement));
+  return params;
+}
+
+function parseMonthly(raw: unknown): MonthlyPage | null {
+  if (!isObject(raw) || !Array.isArray(raw.items) || !isObject(raw.totals)) return null;
+  const items = parseList<MonthlyRow>(raw.items, (item) => isObject(item)
+    ? Object.fromEntries(Object.entries(item).map(([key, value]) => [key, typeof value === "string" && value !== "" ? value : null]))
+    : null);
+  const total = count(raw.total);
+  const limit = count(raw.limit);
+  const offset = count(raw.offset);
+  const collected = count(raw.totals.collected);
+  const released = count(raw.totals.released);
+  const inYard = count(raw.totals.inYard);
+  const receivedAmount = str(raw.totals.receivedAmount);
+  if (items === null || total === undefined || limit === undefined || offset === undefined) return null;
+  if (collected === undefined || released === undefined || inYard === undefined || receivedAmount === undefined) return null;
+  const coverage = isObject(raw.coverage) ? raw.coverage : {};
+  return {
+    items, total, limit, offset, totals: { collected, released, inYard, receivedAmount },
+    partial: coverage.custodyPartial === true || coverage.receiptsPartial === true,
+  };
+}
+
+export async function getMonthly(session: string, query: MonthlyQuery, page: PageRequest): Promise<ReadOutcome<MonthlyPage>> {
+  const params = monthlyParams(query);
+  params.set("limit", String(page.limit));
+  params.set("offset", String(page.offset));
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), READ_TIMEOUT_MS);
+  try {
+    const response = await fetch(`${MONTHLY_PATH}?${params.toString()}`, { headers: { authorization: `Bearer ${session}` }, signal: controller.signal });
+    if (response.status === 200) {
+      const body: unknown = await response.json();
+      const value = parseMonthly(isObject(body) ? body.data : undefined);
+      return value === null ? { kind: "error" } : { kind: "ok", value };
+    }
+    return await monthlyRefusal(response);
+  } catch {
+    return { kind: "error" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function monthlyRefusal<T>(response: Response): Promise<ReadOutcome<T>> {
+  if (response.status === 401) return { kind: "session_expired" };
+  if (response.status === 429) return { kind: "rate_limited" };
+  if (response.status === 403) {
+    const body: unknown = await response.json().catch(() => null);
+    if (isObject(body) && isObject(body.error) && body.error.code === "LOCATION_NOTICE_REQUIRED") return { kind: "notice_required" };
+  }
+  return { kind: "error" };
+}
+
+const EXPORT_WAIT_MS = 3000;
+const EXPORT_ATTEMPTS = 20;
+
+/** 200 traz a planilha; 202 põe na fila e a tela consulta a cada 3 s, no máximo 20 vezes. */
+export async function downloadMonthly(
+  session: string,
+  query: MonthlyQuery,
+  wait: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+): Promise<ReadOutcome<Blob>> {
+  const headers = { authorization: `Bearer ${session}` };
+  try {
+    let response = await fetch(`${MONTHLY_PATH}/export?${monthlyParams(query).toString()}`, { headers });
+    for (let attempt = 0; attempt <= EXPORT_ATTEMPTS; attempt += 1) {
+      if (response.status === 200) return { kind: "ok", value: await response.blob() };
+      if (response.status !== 202) return await monthlyRefusal(response);
+      const body: unknown = await response.json();
+      const jobId = isObject(body) && isObject(body.data) ? str(body.data.export_job_id) : undefined;
+      if (!jobId || attempt === EXPORT_ATTEMPTS) break;
+      await wait(EXPORT_WAIT_MS);
+      response = await fetch(`${MONTHLY_PATH}/exports/${encodeURIComponent(jobId)}`, { headers });
+    }
+    return { kind: "error" };
+  } catch {
+    return { kind: "error" };
+  }
+}

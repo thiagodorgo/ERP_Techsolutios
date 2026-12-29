@@ -1,0 +1,304 @@
+import { ArrowDownCircle, ArrowUpCircle, CircleCheck, CircleDollarSign, RefreshCw, type LucideIcon } from "lucide-react";
+import React, { useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+
+import { DenseTable, type DenseColumn } from "../../components/dense-list";
+import { DetailProp, formatClockTime, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, TablePager } from "../../components/patterns";
+import { Skeleton } from "../../components/ui";
+import { usePermissions } from "../../providers/PermissionProvider";
+import { formatMoney } from "../billing-report/BillingReportPage";
+import { formatDay } from "../process-reports/components/ProcessReportPrint";
+import { ActionAlerts, ActiveFilterChips, ExportButton, FiltersButton, ProcessReportStyles } from "../process-reports/pages/ProcessMovementsPage";
+import { canExportProcessReport } from "../process-reports/process-reports.service";
+import type { ReportActionState } from "../process-reports/process-reports.types";
+import { useOnline } from "../report-common/useOnline";
+import { FilterSelect, useNarrowScreen } from "../stock-custody/pages/StockCustodyPage";
+import {
+  financialFiltersFromSearch, isPaidView, searchFromFinancialFilters, VIEWS,
+  type FinancialFilters, type FinancialReport, type FinancialRow, type FinancialView, type IdFilterKey, type OpenDateBasis,
+} from "./financial-reports.service";
+import { guaranteedCurrency, NO_OPTIONS, useFinancialReport, type FinancialOptions, type FinancialStatus, type ViewSummary } from "./useFinancialReport";
+
+export const FINANCIAL_REPORT_ROUTE = "/relatorios/financeiro";
+const REQUIRED = ["reports:read", "reports:money:read"] as const;
+export function canReadFinancialReport(permissions: readonly string[]): boolean {
+  return REQUIRED.every((permission) => permissions.includes(permission));
+}
+
+type FilterPatch = Partial<Omit<FinancialFilters, "limit" | "offset">>;
+
+export function FinancialReportPage() {
+  const { permissions } = usePermissions();
+  if (!canReadFinancialReport(permissions)) return <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode consultar as contas." />;
+  return <FinancialReportScreen />;
+}
+
+function FinancialReportScreen() {
+  const { permissions } = usePermissions();
+  const [params, setParams] = useSearchParams();
+  const filters = useMemo(() => financialFiltersFromSearch(params), [params]);
+  const online = useOnline();
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [expandedKey, setExpandedKey] = useState<string | null>(null);
+  const compact = useNarrowScreen();
+  const model = useFinancialReport(filters, online);
+  const go = (next: FinancialFilters) => { setExpandedKey(null); setParams(searchFromFinancialFilters(next), { replace: true }); };
+  return (
+    <FinancialReportContent
+      {...model} permissions={permissions} filters={filters} online={online} filtersOpen={filtersOpen} expandedKey={expandedKey} compact={compact}
+      onFilters={(change) => go({ ...filters, ...change, offset: 0 })} onPage={(offset) => go({ ...filters, offset })}
+      onToggleFilters={() => setFiltersOpen((open) => !open)} onExpand={(key) => setExpandedKey((current) => (current === key ? null : key))}
+      onRetry={() => void model.refresh()} onExport={(format) => void model.runExport(format)}
+    />
+  );
+}
+
+export type FinancialReportContentProps = {
+  readonly status: FinancialStatus;
+  readonly list: FinancialReport | null;
+  /** Contagem e total de cada visão, sempre do servidor; `null` enquanto carrega. */
+  readonly summaries: Partial<Record<FinancialView, ViewSummary>> | null;
+  readonly stale: boolean;
+  readonly online: boolean;
+  readonly updatedAt: string | null;
+  readonly errorDetail: string | null;
+  readonly permissions: readonly string[];
+  readonly filters: FinancialFilters;
+  readonly options?: FinancialOptions;
+  readonly filtersOpen: boolean;
+  readonly expandedKey: string | null;
+  readonly exportState: ReportActionState;
+  readonly compact?: boolean;
+  readonly onFilters: (change: FilterPatch) => void;
+  readonly onPage: (offset: number) => void;
+  readonly onToggleFilters: () => void;
+  readonly onExpand: (key: string) => void;
+  readonly onRetry: () => void;
+  readonly onExport: (format: "csv" | "xlsx") => void;
+};
+
+export function FinancialReportContent(props: FinancialReportContentProps) {
+  const { status, list, filters } = props;
+  const forbidden = status === "forbidden";
+  const actions = (
+    <div className="process-report-actions">
+      <FiltersButton open={props.filtersOpen} onToggle={props.onToggleFilters} />
+      {canExportProcessReport(props.permissions) && props.online ? <ExportButton total={list?.total ?? 0} status={status === "forbidden" ? "forbidden" : status} state={props.exportState} onExport={props.onExport} /> : null}
+    </div>
+  );
+  return (
+    <section className="page-stack process-reports-page" data-screen="financial-report" style={{ gridTemplateColumns: "minmax(0, 1fr)" }}>
+      <ProcessReportStyles />
+      <PageHeader kicker="RELATÓRIOS" title="Contas a receber e a pagar" subtitle="Contas em aberto e quitadas, com os totais calculados no servidor." actions={forbidden ? undefined : actions} />
+      {forbidden ? (
+        <StatePanel tone="forbidden" title="Acesso não permitido" detail={props.errorDetail ?? "Seu perfil não pode consultar as contas."} />
+      ) : (
+        <>
+          {!props.online ? <div role="status" className="pat-banner pat-banner--warning" data-sem-conexao=""><span>Sem conexão com a internet. Os valores voltam a atualizar quando ela retornar.</span></div> : null}
+          {props.filtersOpen ? <FinancialFilterCard {...props} /> : null}
+          <ActionAlerts exportState={props.exportState} />
+          {props.stale ? <StaleDataBanner lastUpdatedAt={props.updatedAt} onRetry={props.onRetry} /> : <UpdatedLine at={list ? props.updatedAt : null} onRefresh={props.onRetry} />}
+          <ViewBlocks {...props} />
+          {list && list.pendingReviewCount > 0 ? (
+            <div role="status" className="pat-banner pat-banner--warning" data-pendencias="">
+              <span><b>{records(list.pendingReviewCount)}</b> do acervo em revisão {list.pendingReviewCount === 1 ? "fica" : "ficam"} fora desta lista e dos totais até a conferência.</span>
+            </div>
+          ) : null}
+          <ActiveFilterChips chips={activeChips(props)} />
+          <FinancialList {...props} />
+        </>
+      )}
+    </section>
+  );
+}
+
+function UpdatedLine({ at, onRefresh }: { readonly at: string | null; readonly onRefresh: () => void }) {
+  const time = formatClockTime(at);
+  if (!time) return null;
+  return (
+    <p style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, margin: 0, fontSize: 12, color: "var(--text-secondary)" }}>
+      <span>Atualizado às {time}</span>
+      <button type="button" className="pat-link" onClick={onRefresh}><RefreshCw size={12} aria-hidden="true" /> Atualizar</button>
+    </p>
+  );
+}
+
+const BLOCK_ICONS: Readonly<Record<FinancialView, LucideIcon>> = {
+  receivable_open: ArrowDownCircle, receivable_paid: CircleCheck, payable_open: ArrowUpCircle, payable_paid: CircleDollarSign,
+};
+
+function ViewBlocks({ filters, summaries, onFilters }: FinancialReportContentProps) {
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "var(--space-12)" }}>
+      {VIEWS.map((view) => {
+        const summary = summaries?.[view.id];
+        const on = filters.view === view.id;
+        return (
+          <KpiStatCard
+            key={view.id} icon={BLOCK_ICONS[view.id]} iconColor="var(--color-core-primary)" iconBg="var(--surface-subtle)"
+            value={summary ? formatMoney(summary.amount, summary.currency) : "—"} label={view.short}
+            hint={summary ? `${integer(summary.total)} ${summary.total === 1 ? "título" : "títulos"}` : undefined}
+            ariaLabel={`${view.label}: ver a lista`} pressed={on} border={on ? "var(--color-status-info)" : undefined}
+            onClick={() => onFilters({ view: view.id })}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+const ID_FILTERS: readonly { readonly key: IdFilterKey; readonly id: string; readonly label: string; readonly all: string; readonly options: keyof FinancialOptions }[] = [
+  { key: "branchId", id: "con-filial", label: "Filial", all: "Todas as filiais", options: "branches" },
+  { key: "yardId", id: "con-patio", label: "Pátio", all: "Todos os seus pátios", options: "yards" },
+  { key: "uopId", id: "con-uop", label: "Unidade operacional", all: "Todas as unidades", options: "uops" },
+  { key: "authorityId", id: "con-delegacia", label: "Delegacia", all: "Todas as delegacias", options: "authorities" },
+  { key: "accountId", id: "con-conta", label: "Conta ou caixa", all: "Todas as contas", options: "accounts" },
+  { key: "historyCategoryId", id: "con-historico", label: "Histórico", all: "Todos os históricos", options: "histories" },
+  { key: "costCenterId", id: "con-centro", label: "Centro de custo", all: "Todos os centros", options: "costCenters" },
+  { key: "originCategoryId", id: "con-origem", label: "Origem", all: "Todas as origens", options: "origins" },
+];
+
+function FinancialFilterCard({ filters, options = NO_OPTIONS, onFilters }: FinancialReportContentProps) {
+  const [from, setFrom] = useState(filters.from ?? "");
+  const [to, setTo] = useState(filters.to ?? "");
+  const [search, setSearch] = useState(filters.search ?? "");
+  const paid = isPaidView(filters.view);
+  const apply = (nextFrom: string, nextTo: string) => {
+    setFrom(nextFrom);
+    setTo(nextTo);
+    if (nextFrom && nextTo && nextFrom <= nextTo) onFilters({ from: nextFrom, to: nextTo });
+    else if (!nextFrom && !nextTo) onFilters({ from: undefined, to: undefined });
+  };
+  return (
+    <form className="pat-filter-card" role="search" aria-label="Filtros das contas" onSubmit={(event) => { event.preventDefault(); onFilters({ search: search.trim() || undefined }); }}>
+      <div className="pat-filter-grid">
+        <div className="pat-filter-field">
+          <label htmlFor="con-data">Data considerada</label>
+          <select id="con-data" disabled={paid} value={paid ? "payment" : filters.basis} onChange={(event) => onFilters({ basis: event.target.value as OpenDateBasis })}>
+            {paid ? <option value="payment">Data do pagamento</option> : <><option value="due">Data de vencimento</option><option value="issue">Data de emissão</option></>}
+          </select>
+        </div>
+        <div className="pat-filter-field"><label htmlFor="con-de">De</label><input id="con-de" type="date" value={from} onChange={(event) => apply(event.target.value, to)} /></div>
+        <div className="pat-filter-field"><label htmlFor="con-ate">Até</label><input id="con-ate" type="date" value={to} min={from || undefined} onChange={(event) => apply(from, event.target.value)} /></div>
+        <div className="pat-filter-field"><label htmlFor="con-busca">Buscar</label><input id="con-busca" type="search" maxLength={120} placeholder="Nome, documento ou descrição" value={search} onChange={(event) => setSearch(event.target.value)} /></div>
+        {ID_FILTERS.map((filter) => {
+          const list = options[filter.options];
+          return list.length > 0 ? <FilterSelect key={filter.key} id={filter.id} label={filter.label} all={filter.all} value={filters[filter.key]} options={list} onChange={(value) => onFilters({ [filter.key]: value })} /> : null;
+        })}
+        <button type="submit" className="pat-btn" style={{ justifySelf: "start", alignSelf: "end" }}>Buscar</button>
+        <button type="button" className="pat-btn" style={{ justifySelf: "start", alignSelf: "end" }} onClick={() => {
+          setFrom(""); setTo(""); setSearch("");
+          onFilters({ from: undefined, to: undefined, search: undefined, basis: "due", ...Object.fromEntries(ID_FILTERS.map((filter) => [filter.key, undefined])) });
+        }}>Limpar filtros</button>
+      </div>
+    </form>
+  );
+}
+
+function activeChips({ filters, options = NO_OPTIONS, onFilters }: FinancialReportContentProps) {
+  const chip = (key: string, label: string | null, clear: FilterPatch) => (label === null ? [] : [{ key, label, clear: () => onFilters(clear) }]);
+  return [
+    ...chip("periodo", filters.from && filters.to ? `${formatDay(filters.from)} a ${formatDay(filters.to)}` : null, { from: undefined, to: undefined }),
+    ...chip("busca", filters.search ? `Busca: ${filters.search}` : null, { search: undefined }),
+    ...ID_FILTERS.flatMap((filter) => chip(filter.key, filters[filter.key] ? `${filter.label}: ${options[filter.options].find((item) => item.id === filters[filter.key])?.name ?? "selecionado"}` : null, { [filter.key]: undefined })),
+  ];
+}
+
+function FinancialList(props: FinancialReportContentProps) {
+  const { list, status, filters } = props;
+  const view = VIEWS.find((item) => item.id === filters.view)!;
+  return (
+    <section className="ui-card" aria-label={view.label}>
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10, marginBottom: 10 }}>
+        <div className="pat-os-tabs" role="tablist" aria-label="Visão das contas">
+          {VIEWS.map((tab) => (
+            <button key={tab.id} type="button" role="tab" aria-selected={filters.view === tab.id} className={filters.view === tab.id ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"} onClick={() => props.onFilters({ view: tab.id })}>{tab.label}</button>
+          ))}
+        </div>
+        {list ? <span className="pat-os-count" data-totais=""><b>{integer(list.total)}</b> {list.total === 1 ? "título" : "títulos"} · {view.paid ? "valor pago" : "valor"} <b>{formatMoney(view.paid ? list.totalPaidAmount : list.totalAmount, guaranteedCurrency(list))}</b></span> : null}
+      </div>
+      {status === "loading" ? <div className="pat-skel" data-state="loading"><Skeleton lines={8} /></div> : null}
+      {status === "error" ? <StatePanel embedded tone="error" title={props.online ? "Não foi possível carregar as contas" : "Sem conexão"} detail={props.errorDetail ?? (props.online ? "Tente novamente para consultar os dados do servidor." : "Conecte-se à internet para consultar as contas.")} actions={props.online ? <StatePanelAction label="Tentar novamente" onClick={props.onRetry} /> : undefined} /> : null}
+      {status === "empty" ? <StatePanel embedded tone="empty" title="Nenhum título com estes filtros" detail="Mude o período ou os filtros para consultar outros títulos." /> : null}
+      {status === "ready" && list ? (
+        <>
+          <DenseTable
+            rows={list.items} keyForRow={(row) => row.id} sort={null} onSort={() => undefined} expandedKey={props.expandedKey} onRowClick={(row) => props.onExpand(row.id)}
+            columns={financialColumns(filters.view).filter((column) => !props.compact || COMPACT_KEYS.has(column.key))}
+            cellTitle={(row, key) => cellText(row, key, filters.view)}
+            renderDetail={(row) => <FinancialDetail row={row} view={filters.view} />}
+          />
+          <TablePager pageSize={list.limit} pageSizeOptions={[list.limit]} onPageSize={() => undefined} rangeLabel={`${integer(list.offset + 1)}–${integer(list.offset + list.items.length)} de ${integer(list.total)}`} canPrev={list.offset > 0} canNext={list.offset + list.items.length < list.total} onPrev={() => props.onPage(Math.max(0, list.offset - list.limit))} onNext={() => props.onPage(list.offset + list.limit)} />
+        </>
+      ) : null}
+    </section>
+  );
+}
+
+const COMPACT_KEYS: ReadonlySet<string> = new Set(["document", "date", "party", "amount"]);
+
+/** Colunas na ordem dos relatórios antigos. */
+function financialColumns(view: FinancialView): DenseColumn<FinancialRow>[] {
+  const receivable = view.startsWith("receivable");
+  const paid = isPaidView(view);
+  const text = (key: string) => (row: FinancialRow) => cellText(row, key, view);
+  return [
+    { key: "document", header: "Documento", width: "110px", render: (row) => <span className="pat-mono">{cellText(row, "document", view)}</span> },
+    { key: "installment", header: "Parcela", width: "70px", render: text("installment") },
+    { key: "date", header: paid ? "Pagamento" : "Vencimento", width: "104px", tabular: true, render: text("date") },
+    { key: "party", header: receivable ? "Cliente/Parceiro" : "Fornecedor", render: text("party") },
+    ...(receivable ? [] : [{ key: "description", header: paid ? "Descrição" : "Descrição da despesa", render: text("description") }]),
+    { key: "amount", header: paid ? "Valor pago" : "Valor", width: "124px", align: "right", tabular: true, render: (row) => <b>{cellText(row, "amount", view)}</b> },
+    { key: "documentType", header: "Tipo", width: "12%", render: text("documentType") },
+    { key: "history", header: "Histórico", width: "14%", render: text("history") },
+  ];
+}
+
+function cellText(row: FinancialRow, key: string, view: FinancialView): string {
+  const paid = isPaidView(view);
+  switch (key) {
+    case "document": return row.document ?? "—";
+    case "installment": return row.installment || "—";
+    case "date": { const day = paid ? row.paymentDate : row.dueDate; return day ? formatDay(day.slice(0, 10)) : "—"; }
+    case "party": return row.partyName ?? "—";
+    case "description": return row.description ?? "—";
+    case "documentType": return row.documentType ?? "—";
+    case "history": return row.history ?? "—";
+    default: return formatMoney(paid ? row.paidAmount : row.amount, row.currency);
+  }
+}
+
+function FinancialDetail({ row, view }: { readonly row: FinancialRow; readonly view: FinancialView }) {
+  const receivable = view.startsWith("receivable");
+  const day = (value: string | null) => (value ? formatDay(value.slice(0, 10)) : "—");
+  return (
+    <div className="pat-ab-detail-content" data-financial-detail-expanded="">
+      <div className="pat-ab-detail-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))" }}>
+        <div className="pat-ab-detail-col">
+          <DetailProp label={receivable ? "Cliente/Parceiro" : "Fornecedor"}>{row.partyName ?? "—"}</DetailProp>
+          <DetailProp label="Documento">{[row.document, row.installment ? `parcela ${row.installment}` : null].filter(Boolean).join(" · ") || "—"}</DetailProp>
+          <DetailProp label="Tipo de documento">{row.documentType ?? "—"}</DetailProp>
+        </div>
+        <div className="pat-ab-detail-col">
+          <DetailProp label="Emissão">{day(row.issueDate)}</DetailProp>
+          <DetailProp label="Vencimento">{day(row.dueDate)}</DetailProp>
+          <DetailProp label="Pagamento">{day(row.paymentDate)}</DetailProp>
+        </div>
+        <div className="pat-ab-detail-col">
+          <DetailProp label="Valor"><b>{formatMoney(row.amount, row.currency)}</b></DetailProp>
+          <DetailProp label="Valor pago">{row.paidAmount === null ? "—" : formatMoney(row.paidAmount, row.currency)}</DetailProp>
+          <DetailProp label="Conta ou caixa">{row.account ?? "—"}</DetailProp>
+        </div>
+        <div className="pat-ab-detail-col">
+          <DetailProp label="Histórico">{row.history ?? "—"}</DetailProp>
+          <DetailProp label="Centro de custo">{row.costCenter ?? "—"}</DetailProp>
+          <DetailProp label="Origem">{row.origin ?? "—"}</DetailProp>
+        </div>
+      </div>
+      <DetailProp label="Descrição">{row.description ?? row.category ?? "—"}</DetailProp>
+    </div>
+  );
+}
+
+function integer(value: number): string { return value.toLocaleString("pt-BR"); }
+function records(value: number): string { return `${integer(value)} ${value === 1 ? "título" : "títulos"}`; }

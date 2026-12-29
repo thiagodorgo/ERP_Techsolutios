@@ -17,6 +17,8 @@ export type BillingFilters = {
   readonly branchId?: string;
   /** Visão "Serviços por veículo": o serviço escolhido. O servidor aí só aceita período, pátio e filial. */
   readonly serviceId?: string;
+  /** Visão "Diárias do mês": `AAAA-MM`. O servidor aí só aceita competência, pátio e filial. */
+  readonly competence?: string;
   readonly limit: number;
   readonly offset: number;
 };
@@ -52,6 +54,7 @@ export type BillingItem = {
   readonly adjusted: boolean;
   readonly fiscalNumbers: readonly string[];
   readonly processCount: number;
+  readonly days?: number;
   readonly amount: string;
   readonly lines: readonly BillingLine[];
 };
@@ -62,6 +65,7 @@ export type BillingTotals = {
   readonly processCount: number;
   readonly adjustedProcessCount: number;
   readonly yardCount: number;
+  readonly days?: number;
 };
 
 /** `currency` nula: mês sem movimento, ou moeda que o servidor não informou. */

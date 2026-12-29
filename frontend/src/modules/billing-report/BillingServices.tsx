@@ -13,12 +13,12 @@ import { ActionAlerts, ActiveFilterChips, ExportButton, FiltersButton, PeriodSel
 import { canExportProcessReport } from "../process-reports/process-reports.service";
 import { FilterSelect, useNarrowScreen } from "../stock-custody/pages/StockCustodyPage";
 import { BillingDetail, BillingMonths, formatInstantDay, formatMoney, integer, nameOf, periodOf, UpdatedLine, vehicleName, vehicles, yardsLabel } from "./BillingReportPage";
-import { businessToday, defaultPeriod, fetchBillingScopes, searchForServices, searchFromFilters, serviceFiltersFromSearch, type BillingServiceOption } from "./billing-report.service";
+import { businessToday, defaultPeriod, fetchBillingScopes, searchForDailies, searchForServices, searchFromFilters, serviceFiltersFromSearch, type BillingServiceOption } from "./billing-report.service";
 import type { BillingFilters, BillingItem, BillingReport, BillingScopes } from "./billing-report.types";
 import { useBillingReport } from "./useBillingReport";
 import { useBillingServices } from "./useBillingServices";
 
-export type BillingView = "revenue" | "services";
+export type BillingView = "revenue" | "services" | "dailies";
 
 // Em tela estreita o nome do serviço ganha a linha inteira, e barra e valor vão embaixo; nada sai do cartão.
 const NARROW_CSS = `@media (max-width: 640px) {
@@ -32,7 +32,7 @@ const NARROW_CSS = `@media (max-width: 640px) {
 [data-screen="billing-services"] .ui-proportion-bars__label { width: 100%; }
 }`;
 
-const VIEWS: readonly { readonly key: BillingView; readonly label: string }[] = [{ key: "revenue", label: "Faturamento" }, { key: "services", label: "Serviços por veículo" }];
+const VIEWS: readonly { readonly key: BillingView; readonly label: string }[] = [{ key: "revenue", label: "Faturamento" }, { key: "services", label: "Serviços por veículo" }, { key: "dailies", label: "Diárias do mês" }];
 
 export function BillingViewTabs({ view, onView }: { readonly view: BillingView; readonly onView: (view: BillingView) => void }) {
   return (
@@ -66,6 +66,7 @@ export function BillingServicesPage() {
     onToggleFilters: () => setFiltersOpen((open) => !open),
     onOpenFilters: () => setFiltersOpen(true),
     onRevenue: (groupBy) => setParams(searchFromFilters({ ...filters, serviceId: undefined, groupBy, offset: 0 }, today), { replace: true }),
+    onDailies: () => setParams(searchForDailies({ ...filters, serviceId: undefined, competence: today.slice(0, 7), offset: 0 }, today), { replace: true }),
   };
   return filters.serviceId ? <ServiceResult key={filters.serviceId} {...shell} serviceId={filters.serviceId} /> : <ServiceChoice {...shell} />;
 }
@@ -81,9 +82,10 @@ type ShellProps = {
   readonly onToggleFilters: () => void;
   readonly onOpenFilters: () => void;
   readonly onRevenue: (groupBy: "vehicle" | "item") => void;
+  readonly onDailies: () => void;
 };
 
-function Shell({ filters, today, filtersOpen, onFilters, onToggleFilters, onRevenue, forbidden, actions, children }: ShellProps & { readonly forbidden: boolean; readonly actions?: React.ReactNode; readonly children: React.ReactNode }) {
+function Shell({ filters, today, filtersOpen, onFilters, onToggleFilters, onRevenue, onDailies, forbidden, actions, children }: ShellProps & { readonly forbidden: boolean; readonly actions?: React.ReactNode; readonly children: React.ReactNode }) {
   return (
     <section className="page-stack process-reports-page" data-screen="billing-services" style={{ gridTemplateColumns: "minmax(0, 1fr)" }}>
       <ProcessReportStyles />
@@ -100,7 +102,7 @@ function Shell({ filters, today, filtersOpen, onFilters, onToggleFilters, onReve
       />
       {forbidden ? <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode consultar o faturamento." /> : (
         <>
-          <BillingViewTabs view="services" onView={(view) => { if (view === "revenue") onRevenue("vehicle"); }} />
+          <BillingViewTabs view="services" onView={(view) => { if (view === "revenue") onRevenue("vehicle"); else if (view === "dailies") onDailies(); }} />
           {children}
         </>
       )}
@@ -157,6 +159,11 @@ function ServiceResult(props: ShellProps & { readonly serviceId: string }) {
       {model.stale ? <StaleDataBanner lastUpdatedAt={model.updatedAt} onRetry={retry} /> : <UpdatedLine at={list ? model.updatedAt : null} filters={filters} onRefresh={retry} />}
       <ServiceIndicators {...props} summary={model.summary} />
       {model.chart ? <BillingMonths filters={filters} today={today} onFilters={props.onFilters} chart={model.chart} /> : null}
+      {list && list.pendingReviewCount > 0 ? (
+        <div role="status" className="pat-banner pat-banner--warning" data-pendencias="">
+          <span><b>{integer(list.pendingReviewCount)}</b> {list.pendingReviewCount === 1 ? "item do acervo em revisão fica" : "itens do acervo em revisão ficam"} fora do caixa e do valor faturado.</span>
+        </div>
+      ) : null}
       <ActiveFilterChips chips={[{ key: "servico", label: name === UNNAMED ? name : `Serviço: ${name}`, clear: () => props.onFilters({ serviceId: undefined }) }, ...chips(props)]} />
       <section className="ui-card" aria-label="Veículos que receberam o serviço">
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "end", gap: 10, marginBottom: 10 }}>
