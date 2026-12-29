@@ -215,7 +215,9 @@ async function applySlice(
           where: { tenant_id: tenantId, id: targetIds[0] },
           select: { id: true, branch_id: true, yard_id: true },
         });
-        if (resolved) process = { id: resolved.id, branchId: resolved.branch_id, yardId: resolved.yard_id };
+        if (resolved && (!input.requireProvenYard || resolved.yard_id)) {
+          process = { id: resolved.id, branchId: resolved.branch_id, yardId: resolved.yard_id };
+        }
       }
       if (process === null) {
         extraIssues.push({

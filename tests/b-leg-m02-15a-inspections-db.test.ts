@@ -73,6 +73,28 @@ if (!connectionString) {
 
   // ── T-A12 — acervo íntegro + mapa para toda linha; 2026 → undetermined com run ──
 
+  test("M02-M14 DB: vistoria sem patio comprovado fica no acervo e na espera no replay", async () => {
+    const ctx = await prepare("m14-sem-patio");
+    const processId = await seedProcess(ctx);
+    await seedVehicleMap(ctx, "100", processId);
+    const row = fullRow("vistoriacarro", "999");
+    const input = {
+      sourceSystem: SOURCE_SYSTEM, importBatchId: ctx.seedBatchId, snapshotDate: SNAPSHOT_DATE,
+      requireProvenYard: true as const, tables: [{ name: "vistoriacarro", rows: [row] }],
+    };
+    for (const pass of [1, 2]) {
+      const counts = await ctx.repo.projectM02Inspections(ctx.tenantId, input);
+      assert.deepEqual(counts, { total: 1, projected: 0, held: 1, excluded: 0 }, `passada ${pass}`);
+      const where = { tenant_id: ctx.tenantId, source_table: "vistoriacarro", source_key: "999" };
+      assert.equal(await ctx.admin.historicalRecord.count({ where }), 1);
+      assert.equal(await ctx.admin.legacyInspectionMap.count({ where: { ...where, run_id: null } }), 1);
+      assert.equal(await ctx.admin.impoundProcessChecklistLink.count({ where: { tenant_id: ctx.tenantId, process_id: processId } }), 0);
+      assert.equal(await ctx.admin.legacyImportIssue.count({
+        where: { tenant_id: ctx.tenantId, source_table: "vistoriacarro", issue_code: "ORPHAN_PARENT" },
+      }), 1);
+    }
+  });
+
   test("B-LEG-M02-15a T-A12: toda linha das 6 tabelas vira 1 acervo com todas as colunas + 1 mapa; linha de 2026 fica undetermined com run", async () => {
     const ctx = await prepare("ta12");
     const processId = await seedProcess(ctx);

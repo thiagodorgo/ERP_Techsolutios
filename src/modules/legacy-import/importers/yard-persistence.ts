@@ -8,6 +8,7 @@ import { PrismaLegacyImportRepository, type GuardLegacyImportBatchCreation } fro
 import type { ProjectLegacyYardsInput } from "../legacy-import.types.js";
 import { projectYardCreation, type LegacyYardCreationDecision } from "./yard-creation.js";
 import { persistYardHold } from "./yard-hold.js";
+import { applyLegacyM02Media } from "./m02-media.import.js";
 
 export type LegacyYardPersistenceInput = {
   readonly tenantId: string;
@@ -122,7 +123,7 @@ export function createPrismaLegacyImportRepositoryWithYards(
   guardBatchCreation?: GuardLegacyImportBatchCreation,
 ): PrismaLegacyImportRepository {
   return new PrismaLegacyImportRepository(
-    client, undefined, undefined, undefined, undefined, persistLegacyYards, undefined, guardBatchCreation,
+    client, undefined, undefined, undefined, undefined, persistLegacyYards, undefined, guardBatchCreation, applyLegacyM02Media,
   );
 }
 

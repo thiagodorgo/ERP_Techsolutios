@@ -8,6 +8,9 @@ import type { LegacyM01LinkPlan } from "../src/modules/legacy-import/legacy-impo
 import type { HistoricalRecord, LegacyImportBatch, LegacyRecordMap } from "@prisma/client";
 
 import { env } from "../src/config/env.js";
+import { loadLegacySnapshot } from "../scripts/legacy-import/load.mjs";
+import { LEGACY_M02_TABLE_SPECS } from "../src/modules/legacy-import/importers/m02.js";
+import type { ApplyLegacyM02MediaInput } from "../src/modules/legacy-import/importers/m02-media.import.js";
 import { LegacyImportBatchRunner } from "../src/modules/legacy-import/import-batch.runner.js";
 import { compileLegacyColumnPlan, type LegacyColumnInventoryRow } from "../src/modules/legacy-import/legacy-column-plan.js";
 import { LegacyImportService } from "../src/modules/legacy-import/legacy-import.service.js";
@@ -17,6 +20,7 @@ import type {
   LegacyImportRepository,
   ProjectLegacyM01ProcessesInput,
   PutLegacyRecordMapInput,
+  ProjectLegacyM02InspectionsInput,
   ResumeLegacyImportBatchInput,
 } from "../src/modules/legacy-import/legacy-import.types.js";
 
@@ -84,6 +88,84 @@ test("M02 D9: lote de vistorias com repositório sem projetor não fecha nem gra
   }), /legacy_m02_projector_unavailable/);
   assert.equal(repository.batch, undefined);
   assert.deepEqual(repository.commits, []);
+});
+
+test("M02-M14: carga autenticada encaminha seis tabelas e a copia privada; replay mantem a particao", async () => {
+  const base = syntheticInput();
+  const specs = new Map(LEGACY_M02_TABLE_SPECS.map((spec) => [spec.name, spec]));
+  const tables = base.tables.map((table) => {
+    const spec = specs.get(table.name);
+    return spec ? { ...table, rows: [{ [spec.keyColumn]: "125" }] } : table;
+  });
+  const input = { ...base, tables, manifest: syntheticManifest(tables) };
+  const actor = { tenantId, userId: randomUUID(), roles: ["tenant_admin"], permissions: ["legacy_import:run"] } as never;
+  const snapshots: ProjectLegacyM02InspectionsInput[] = [];
+  const mediaInputs: ApplyLegacyM02MediaInput[] = [];
+  const pieces: ApplyLegacyM02MediaInput["pieces"] = [{
+    sourceRef: "piece-1", sourceTable: "veiculos_fotos", sourceKey: "125", sourceColumn: "vef_foto",
+    kind: "photo", stage: "ENTRY", position: "FRONT", custody: { kind: "unresolved" },
+    eventAt: "2026-01-01T12:00:00.000Z",
+    episode: { sourceKey: "passagem-1", vehicleSourceKey: "125", enteredAt: null, exitedAt: null },
+  }];
+  const copy = { async readPiece() { throw new Error("arquivo privado indisponivel"); } };
+  const objects = { async storeVerified(): Promise<never> { throw new Error("sem escrita"); } };
+  const media = { pieces, copy, objects };
+  const repository = Object.assign(new MemoryRepository(), {
+    async projectM02Inspections(tenant: string, projection: ProjectLegacyM02InspectionsInput) {
+      assert.equal(tenant, tenantId);
+      snapshots.push(projection);
+      return { total: 6, held: 6, projected: 0, excluded: 0 };
+    },
+    async projectM02Media(tenant: string, projection: ApplyLegacyM02MediaInput) {
+      assert.equal(tenant, tenantId);
+      mediaInputs.push(projection);
+      return { total: 1, held: 1, stored: 0, absent: 0 };
+    },
+  });
+  const service = new LegacyImportService(new LegacyImportBatchRunner(repository));
+  const m02 = { tenantId, sourceSnapshot: input.sourceSnapshot, snapshotDate: "2026-11-18", media };
+  await assert.rejects(loadLegacySnapshot(service, actor, input), /legacy_m02_cutover_source_required/);
+  await assert.rejects(
+    loadLegacySnapshot(service, actor, input, undefined, { m02: { ...m02, sourceSnapshot: "other-snapshot" } }),
+    /legacy_m02_cutover_source_mismatch/,
+  );
+  await assert.rejects(
+    loadLegacySnapshot(service, actor, input, undefined, { m02: { ...m02, media: undefined } }),
+    /legacy_m02_private_media_manifest_required/,
+  );
+  const missing = tables.filter(({ name }) => name !== "vistoriamoto");
+  await assert.rejects(
+    loadLegacySnapshot(service, actor, { ...input, tables: missing, manifest: syntheticManifest(missing) }, undefined, { m02 }),
+    /legacy_m02_manifest_table_required:vistoriamoto/,
+  );
+  assert.equal(repository.batch, undefined);
+  const first = await loadLegacySnapshot(service, actor, input, undefined, { m02 });
+  const rows = Object.values(input.manifest).reduce((sum, count) => sum + BigInt(count), 0n);
+  assert.equal(first.rows_read, rows);
+  assert.equal(first.rows_held, 6n);
+  assert.equal(repository.commits.some((name) => specs.has(name)), false);
+  assert.ok(repository.commits.includes("veiculos_fotos"));
+  assert.deepEqual(snapshots[0]?.tables, LEGACY_M02_TABLE_SPECS.map(({ name }) => tables.find((table) => table.name === name)));
+  assert.equal(snapshots[0]?.requireProvenYard, true);
+  assert.equal(snapshots[0]?.snapshotDate, m02.snapshotDate);
+  assert.equal(mediaInputs[0]?.importBatchId, first.id);
+  assert.equal(mediaInputs[0]?.requireProvenYard, true);
+  assert.deepEqual(mediaInputs[0]?.pieces, pieces);
+  assert.deepEqual(first.checkpoint.m02Media, { total: 1, held: 1, stored: 0, absent: 0 });
+  await assert.rejects(mediaInputs[0]!.copy.readPiece({ sourceRef: "piece-1" }), { message: "legacy_m02_private_copy_unavailable" });
+
+  const resumed = { ...input, existingBatchId: first.id };
+  await assert.rejects(
+    loadLegacySnapshot(service, actor, resumed, undefined, { m02: { ...m02, snapshotDate: "2026-11-19" } }),
+    /legacy_import_checkpoint_identity_mismatch:m02_snapshot_date/,
+  );
+  const replay = await loadLegacySnapshot(service, actor, resumed, undefined, { m02 });
+  assert.equal(replay.id, first.id);
+  assert.equal(replay.rows_read, first.rows_read);
+  assert.equal(replay.rows_held, first.rows_held);
+  assert.deepEqual(replay.checkpoint, first.checkpoint);
+  assert.equal(snapshots.length, 2);
+  assert.equal(mediaInputs.length, 2);
 });
 
 test("F10a: retomada recusa trocar o pátio ou reaproveitar checkpoint sem seleção comprovada", async () => {

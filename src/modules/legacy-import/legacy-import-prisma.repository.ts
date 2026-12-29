@@ -79,6 +79,7 @@ import { persistLegacyGeographicProjection } from "./importers/geographic.import
 import type { LegacyGeographyCounters } from "./importers/geographic.js";
 import { AUTHORIZATION_GRANT_MODEL_PREFIX, applyLegacyM09Foundation, type M09ProjectionTarget } from "./importers/m09.import.js";
 import { applyLegacyM02Inspections } from "./importers/m02.import.js";
+import type { applyLegacyM02Media } from "./importers/m02-media.import.js";
 import { applyLegacyM01Projection, type LegacySaleWriter } from "./importers/m01-projection.import.js";
 import { applyLegacySaleTx } from "./importers/m06-legacy-sale.js";
 import {
@@ -514,6 +515,7 @@ export type GuardLegacyImportBatchCreation = (
 
 export class PrismaLegacyImportRepository implements LegacyImportRepository {
   readonly projectYards?: LegacyImportRepository["projectYards"];
+  readonly projectM02Media?: LegacyImportRepository["projectM02Media"];
 
   constructor(
     private readonly client: PrismaClient,
@@ -524,7 +526,11 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     yardWriter?: LegacyYardWriter,
     readonly m04ProveSource?: M04ProveSource,
     private readonly guardBatchCreation?: GuardLegacyImportBatchCreation,
+    m02MediaWriter?: typeof applyLegacyM02Media,
   ) {
+    if (m02MediaWriter) {
+      this.projectM02Media = (tenantId, input, lease) => m02MediaWriter(this.m02Client(tenantId, lease), tenantId, input);
+    }
     if (yardWriter) {
       this.projectYards = (tenantId, input, lease) => this.writeYards(tenantId, input, lease, yardWriter);
     }
@@ -545,6 +551,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           target_yard_legacy_id: input.targetYardLegacyId ?? null,
           ...(input.yardSelection && { checkpoint: { yardSelection: input.yardSelection } }),
           ...(input.m04Checkpoint && { checkpoint: { m04: input.m04Checkpoint } }),
+          ...(input.m02SnapshotDate && { checkpoint: { m02SnapshotDate: input.m02SnapshotDate } }),
           operator_id: input.operatorId ?? null,
           created_by: input.actorUserId ?? null,
           updated_by: input.actorUserId ?? null,
@@ -572,6 +579,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           target_yard_legacy_id: input.targetYardLegacyId ?? null,
           ...(input.yardSelection && { checkpoint: { yardSelection: input.yardSelection } }),
           ...(input.m04Checkpoint && { checkpoint: { m04: input.m04Checkpoint } }),
+          ...(input.m02SnapshotDate && { checkpoint: { m02SnapshotDate: input.m02SnapshotDate } }),
           operator_id: input.operatorId ?? null,
           created_by: input.actorUserId ?? null,
           updated_by: input.actorUserId ?? null,
@@ -3166,9 +3174,11 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     input: ProjectLegacyM02InspectionsInput,
     lease?: LegacyImportLeaseIdentity,
   ): Promise<LegacyM02InspectionCounters> {
-    if (!lease) {
-      return applyLegacyM02Inspections(this.client as PrismaClient, tenantId, input);
-    }
+    return applyLegacyM02Inspections(this.m02Client(tenantId, lease), tenantId, input);
+  }
+
+  private m02Client(tenantId: string, lease?: LegacyImportLeaseIdentity): PrismaClient {
+    if (!lease) return this.client as PrismaClient;
     // Fachada M02: `applyLegacyM02Inspections` abre `withTenantRls` (que chama `client.$transaction`),
     // então interceptar `$transaction` reinsere o fence da lease DENTRO da mesma transação.
     const fencedClient = {
@@ -3179,7 +3189,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           return work(tx);
         }),
     };
-    return applyLegacyM02Inspections(fencedClient as unknown as PrismaClient, tenantId, input);
+    return fencedClient as unknown as PrismaClient;
   }
 
   readTenantModules(tenantId: string): Promise<readonly string[]> {
@@ -3722,7 +3732,7 @@ async function requireLockedLegacyImportBatch(tx: Prisma.TransactionClient, tena
 export function checkpointAfterTable(checkpoint: Prisma.JsonValue, nextTableIndex: number, lastTable: string, m05PresentationDigest?: string): Prisma.JsonObject {
   const previous = checkpoint && typeof checkpoint === "object" && !Array.isArray(checkpoint) ? checkpoint : {};
   return {
-    ...(previous.m03 || previous.m05PresentationDigest || previous.m08 || previous.yardSelection ? previous : {}),
+    ...(previous.m03 || previous.m05PresentationDigest || previous.m08 || previous.yardSelection || previous.m02SnapshotDate ? previous : {}),
     ...(m05PresentationDigest ? { m05PresentationDigest } : {}),
     nextTableIndex,
     lastTable,
