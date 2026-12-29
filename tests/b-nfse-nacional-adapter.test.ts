@@ -13,6 +13,8 @@ import {
   NATIONAL_MAX_REQUEST_BODY_BYTES,
 } from "../src/modules/fiscal/providers/national/national-nfse.contract.js";
 import { renderNationalDanfseFiscalForDrawing } from "../src/modules/fiscal/providers/national/national-danfse.renderer.js";
+import { NfseDispatchClosedError } from "../src/modules/fiscal/nfse-issuer.port.js";
+import { NationalNfseIssuer } from "../src/modules/fiscal/providers/national/national-nfse.issuer.js";
 import { NationalNfseHttpClient } from "../src/modules/fiscal/providers/national/national-nfse.http-client.js";
 import type { NationalQueryIssuer } from "../src/modules/fiscal/providers/national/national-nfse.query-envelope.js";
 import {
@@ -194,6 +196,31 @@ test("T-NAC-03 | consulta confirma a NFS-e v1.02 e devolve os dados do XML fisca
   assert.deepEqual(await query(Response.json(consultaEnvelope())), {
     kind: "confirmed", accessKey: consultaKey, number: "42", xml: consultaXml,
   });
+});
+
+test("T-J1-NAC-5 · consulta não busca evento se o canal fechar durante o GET da nota", async () => {
+  const paths: string[] = [];
+  let available = true;
+  const client = new NationalNfseHttpClient(async ({ url }) => {
+    paths.push(new URL(url).pathname);
+    available = false;
+    return Response.json(consultaEnvelope());
+  });
+  const issuer = new NationalNfseIssuer({
+    resolveDps: async () => undefined,
+    resolveAction: async () => ({
+      ...originalIssuer, environment: "2", applicationVersion: "fixture", client,
+      signCancellation: async () => { throw new Error("assinatura inesperada"); },
+    }),
+  });
+
+  await assert.rejects(issuer.queryStatus({
+    tenantId: "org-fake", document: originalIssuer.documentKey,
+    municipalityCode: "3550308", credentialSecretRef: "fake-ref",
+  }, { externalId: consultaKey }, async () => {
+    if (!available) throw new NfseDispatchClosedError();
+  }), NfseDispatchClosedError);
+  assert.deepEqual(paths, [`/v2/nfse/${consultaKey}`]);
 });
 
 test("T-NAC-03 | consulta recusa outra nota válida devolvida pelo emissor", async () => {

@@ -139,9 +139,9 @@ test("T-NAC-05 · ON agenda um tick e alterna recuperação e despacho sob um li
   assert.deepEqual(calls.slice(0, 2), ["availability", "availability"]);
   assert.equal(calls.at(-1), "availability");
   const work = calls.slice(2, -1);
-  assert.deepEqual(work.slice(0, 3), ["list", "recover:org-empty", "dispatch:org-empty"]);
-  assert.deepEqual(work.slice(3), Array.from({ length: cycleLimit / 2 }, () => [
-    "recover:org-ready", "dispatch:org-ready",
+  assert.deepEqual(work.slice(0, 5), ["list", "availability", "recover:org-empty", "availability", "dispatch:org-empty"]);
+  assert.deepEqual(work.slice(5), Array.from({ length: cycleLimit / 2 }, () => [
+    "availability", "recover:org-ready", "availability", "dispatch:org-ready",
   ]).flat());
   assert.deepEqual(redis.commands, ["SET", "RPUSH", "SET", "ZADD"]);
   const next = redis.jobs[1]!;
@@ -166,7 +166,7 @@ test("T-NAC-05 · uma fila vazia deixa a outra drenar até o primeiro idle", asy
   const initial = redis.jobs[0]!;
   await handler(initial.payload, initial);
 
-  assert.deepEqual(calls.slice(2), ["list", "recover:org-ready", "dispatch:org-ready", "recover:org-ready", "availability"]);
+  assert.deepEqual(calls.slice(2), ["list", "availability", "recover:org-ready", "availability", "dispatch:org-ready", "availability", "recover:org-ready", "availability"]);
   assert.equal(redis.jobs.length, 2);
 });
 
@@ -182,7 +182,7 @@ test("T-NAC-05 · falha unitária preserva a outra fila e agenda o próximo tick
   const initial = redis.jobs[0]!;
   await assert.rejects(async () => handler(initial.payload, initial), /nfse_dispatch_cycle_failed/);
 
-  assert.deepEqual(calls.slice(2), ["list", "recover:org-ready", "dispatch:org-ready", "availability"]);
+  assert.deepEqual(calls.slice(2), ["list", "availability", "recover:org-ready", "availability", "dispatch:org-ready", "availability"]);
   assert.deepEqual(redis.commands, ["SET", "RPUSH", "SET", "ZADD"]);
   assert.equal(redis.jobs[0]!.maxAttempts, 1, "o worker não deve criar uma segunda cadeia ao repetir o tick falho");
   assert.equal(Date.parse(redis.jobs[1]!.runAfter) - Date.parse(redis.jobs[1]!.createdAt), intervalMs);

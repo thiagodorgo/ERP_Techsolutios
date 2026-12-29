@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 
+import { NfseDispatchClosedError, type AssertNfseChannelOpen } from "../../nfse-issuer.port.js";
+
 import {
   NATIONAL_ERROR_CODE_UNKNOWN,
   NATIONAL_MAX_REQUEST_BODY_BYTES,
@@ -21,6 +23,7 @@ export type NationalNfseTransportRequest = {
   readonly body?: string;
   readonly redirect: RequestRedirect;
   readonly signal: AbortSignal;
+  readonly assertChannelOpen?: AssertNfseChannelOpen;
 };
 
 /** A porta faz uma única tentativa, respeita redirect/signal e entrega o corpo como fluxo. */
@@ -92,26 +95,26 @@ export class NationalNfseHttpClient {
     this.#log = options.log;
   }
 
-  async issue(body: string): Promise<NationalNfseHttpResult> {
+  async issue(body: string, assertChannelOpen?: AssertNfseChannelOpen): Promise<NationalNfseHttpResult> {
     assertPayloadWithinLimit(body);
-    return this.#send("issue", "POST", "/nfse", body);
+    return this.#send("issue", "POST", "/nfse", body, assertChannelOpen);
   }
 
-  async lookup(dpsId: string, method: "GET" | "HEAD" = "GET"): Promise<NationalNfseHttpResult> {
+  async lookup(dpsId: string, method: "GET" | "HEAD" = "GET", assertChannelOpen?: AssertNfseChannelOpen): Promise<NationalNfseHttpResult> {
     // O parser de URL normaliza segmentos de ponto, inclusive quando codificados.
     if (!dpsId || dpsId === "." || dpsId === "..") {
       throw new NationalContractError("malformed_dps_identifier", "Emissor nacional: segmento DPS inválido");
     }
-    return this.#send("lookup", method, "/dps/" + encodeURIComponent(dpsId));
+    return this.#send("lookup", method, "/dps/" + encodeURIComponent(dpsId), undefined, assertChannelOpen);
   }
 
-  async headDps(dpsId: string): Promise<NationalNfseHttpResult> {
-    return this.lookup(dpsId, "HEAD");
+  async headDps(dpsId: string, assertChannelOpen?: AssertNfseChannelOpen): Promise<NationalNfseHttpResult> {
+    return this.lookup(dpsId, "HEAD", assertChannelOpen);
   }
 
-  async lookupByAccessKey(key: string): Promise<NationalNfseHttpResult> {
+  async lookupByAccessKey(key: string, assertChannelOpen?: AssertNfseChannelOpen): Promise<NationalNfseHttpResult> {
     assertValidAccessKey(key);
-    return this.#send("lookup_nfse", "GET", "/nfse/" + key);
+    return this.#send("lookup_nfse", "GET", "/nfse/" + key, undefined, assertChannelOpen);
   }
 
   async lookupEventsByAccessKey(key: string): Promise<NationalNfseHttpResult> {
@@ -119,10 +122,10 @@ export class NationalNfseHttpClient {
     return this.#send("lookup_events", "GET", "/nfse/" + key + "/eventos");
   }
 
-  async lookupCancellationEvent(key: string): Promise<NationalNfseHttpResult> {
+  async lookupCancellationEvent(key: string, assertChannelOpen?: AssertNfseChannelOpen): Promise<NationalNfseHttpResult> {
     assertValidAccessKey(key);
     return this.#send("lookup_events", "GET",
-      "/nfse/" + key + "/eventos/" + CANCELLATION_EVENT_TYPE + "/" + Number(CANCELLATION_EVENT_SEQUENCE));
+      "/nfse/" + key + "/eventos/" + CANCELLATION_EVENT_TYPE + "/" + Number(CANCELLATION_EVENT_SEQUENCE), undefined, assertChannelOpen);
   }
 
   async cancel(key: string, body: string): Promise<NationalNfseHttpResult> {
@@ -136,6 +139,7 @@ export class NationalNfseHttpClient {
     method: NationalNfseTransportRequest["method"],
     path: string,
     body?: string,
+    assertChannelOpen?: AssertNfseChannelOpen,
   ): Promise<NationalNfseHttpResult> {
     const requestId = randomUUID();
     const start = performance.now();
@@ -150,6 +154,7 @@ export class NationalNfseHttpClient {
     const exchange = async (): Promise<NationalNfseHttpResult> => {
       const response = await this.#transport({
         method, url: BASE_URL + path, body, redirect: "manual", signal,
+        ...(assertChannelOpen && { assertChannelOpen }),
       });
       const { status: received } = response;
       status = received;
@@ -163,7 +168,8 @@ export class NationalNfseHttpClient {
 
     try {
       return await Promise.race([deadline, exchange()]);
-    } catch {
+    } catch (error) {
+      if (error instanceof NfseDispatchClosedError) throw error;
       return UNKNOWN;
     } finally {
       clearTimeout(timer);

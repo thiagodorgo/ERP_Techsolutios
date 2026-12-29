@@ -1,6 +1,6 @@
 import type { FiscalDocumentActionRepository } from "./fiscal-document-action.repository.js";
 import { fiscalStatusTarget } from "./fiscal-document.types.js";
-import { NfseDispatchClosedError, type NfseCancelOutcome, type NfseIssuerPort } from "./nfse-issuer.port.js";
+import { NfseDispatchClosedError, type AssertNfseChannelOpen, type NfseCancelOutcome, type NfseIssuerPort } from "./nfse-issuer.port.js";
 import type { FiscalService } from "./fiscal.service.js";
 
 export type FiscalCancelJobResult = {
@@ -12,6 +12,7 @@ export type FiscalCancelJobOptions = {
   readonly now?: Date;
   readonly leaseMs?: number;
   readonly providerCode?: "NATIONAL";
+  readonly assertChannelOpen?: AssertNfseChannelOpen;
 };
 
 export async function resolveStalledNfseCancel(
@@ -39,8 +40,9 @@ export async function resolveStalledNfseCancel(
     const context = await dependencies.fiscal.resolveDocumentIssuer(tenantId, document.issuerSettingId);
     if (!dependencies.issuer.lookupCancel) throw new NfseDispatchClosedError();
     const target = fiscalStatusTarget(document);
+    if (options.assertChannelOpen) await options.assertChannelOpen();
     const lookup = national
-      ? await dependencies.issuer.lookupCancel({ ...context, tenantId }, action.stableKey!, target)
+      ? await dependencies.issuer.lookupCancel({ ...context, tenantId }, action.stableKey!, target, options.assertChannelOpen)
       : await dependencies.issuer.lookupCancel(context, action.stableKey!);
     if (lookup.found) return finish(lookup.outcome === "accepted"
       ? { kind: "accepted", providerEventId: lookup.providerEventId } : { kind: "rejected", code: lookup.code ?? "cancel_refused" });

@@ -77,15 +77,17 @@ export type NfsePdfRequest = {
 
 export type NfsePdfResult = { readonly bytes: Uint8Array };
 
+export type AssertNfseChannelOpen = () => Promise<void>;
+
 export interface NfseIssuerPort {
   readonly cancelIdempotent?: boolean;
-  issue(request: NfseIssueRequest, nationalDocument?: FiscalDocument): Promise<NfseIssueOutcome>;
+  issue(request: NfseIssueRequest, nationalDocument?: FiscalDocument, assertChannelOpen?: AssertNfseChannelOpen): Promise<NfseIssueOutcome>;
   lookup(stableKey: string): Promise<NfseLookupResult>;
   // Só not_found confirma a ausência da DPS consultada e permite reenvio nacional.
-  lookupNationalDps?(dpsId: string, document?: FiscalDocument): Promise<NfseNationalLookupResult>;
-  queryStatus?(context: NfseIssuerContext, target: NfseStatusTarget): Promise<NfseStatusResult>;
+  lookupNationalDps?(dpsId: string, document?: FiscalDocument, assertChannelOpen?: AssertNfseChannelOpen): Promise<NfseNationalLookupResult>;
+  queryStatus?(context: NfseIssuerContext, target: NfseStatusTarget, assertChannelOpen?: AssertNfseChannelOpen): Promise<NfseStatusResult>;
   cancel?(request: NfseCancelRequest): Promise<NfseCancelOutcome>;
-  lookupCancel?(context: NfseIssuerContext, stableKey: string, target?: NfseStatusTarget): Promise<NfseCancelLookupResult>;
+  lookupCancel?(context: NfseIssuerContext, stableKey: string, target?: NfseStatusTarget, assertChannelOpen?: AssertNfseChannelOpen): Promise<NfseCancelLookupResult>;
   fetchPdf(request: NfsePdfRequest): Promise<NfsePdfResult>;
 }
 

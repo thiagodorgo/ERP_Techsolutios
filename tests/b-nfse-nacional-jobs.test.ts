@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 
 import { env } from "../src/config/env.js";
+import { NfseDispatchClosedError } from "../src/modules/fiscal/nfse-issuer.port.js";
+
 import {
   startJobWorkerIfEnabled,
   type JobWorkerModules,
@@ -100,6 +102,145 @@ function setup() {
   };
 }
 
+test("T-NAC-05 · runtime nacional aplica o recorte nos quatro caminhos e fecha sem canal", async () => {
+  const { options, starts, redis } = setup();
+  const calls: string[] = [];
+  let available = false;
+  const jobOptions = {
+    ...options,
+    nationalNfseRefresh: undefined,
+    nationalNfseRuntime: {
+      channelEnabled: () => available,
+      listActiveOrganizations: async () => ["org-fake"],
+      fiscalDocuments: {
+        refreshNextDue: operation("consulta"),
+        dispatchNextPending: operation("despacho"),
+        resolveStalledDispatch: operation("recuperação"),
+        resolveStalledCancel: operation("cancelamento"),
+      },
+    },
+  };
+
+  function operation(label: string) {
+    return async (tenantId: string, selection?: { providerCode?: "NATIONAL"; assertChannelOpen?: () => Promise<void> }) => {
+      assert.equal(tenantId, "org-fake");
+      assert.equal(typeof selection?.assertChannelOpen, "function");
+      assert.deepEqual(selection, { providerCode: "NATIONAL", assertChannelOpen: selection?.assertChannelOpen });
+      calls.push(label);
+      return { outcome: "idle" as const };
+    };
+  }
+
+  await startJobWorkerIfEnabled(jobOptions);
+  assert.deepEqual(redis.jobs, []);
+  available = true;
+  await startJobWorkerIfEnabled({ ...jobOptions, nationalNfseEnabled: false });
+  assert.deepEqual(redis.jobs, []);
+  await startJobWorkerIfEnabled(jobOptions);
+  const ticks = [...redis.jobs];
+  assert.deepEqual(ticks.map(({ name }) => name).sort(), [
+    "fiscal.nfse-cancel", "fiscal.nfse-dispatch", "fiscal.nfse-refresh",
+  ]);
+  for (const tick of ticks) {
+    const handler = starts.at(-1)?.registry?.get(tick.name);
+    assert.ok(handler);
+    await handler(tick.payload, tick);
+  }
+  assert.deepEqual(calls.sort(), ["cancelamento", "consulta", "despacho", "recuperação"]);
+});
+
+for (const routine of ["despacho", "recuperação", "reconciliação"] as const) {
+  test(`T-J1-NAC-5 · ${routine} para quando o canal fecha durante o tick`, async () => {
+    const { options, starts, redis } = setup();
+    const providerCalls: string[] = [];
+    let available = true;
+    const close = () => { available = false; };
+    const record = (operation: string) => providerCalls.push(`${operation}:${available ? "ON" : "OFF"}`);
+
+    await startJobWorkerIfEnabled({
+      ...options,
+      nationalNfseRefresh: undefined,
+      nationalNfseRuntime: {
+        channelEnabled: async () => available,
+        listActiveOrganizations: async () => ["org-fake"],
+        fiscalDocuments: {
+          refreshNextDue: async () => ({ outcome: "idle" }),
+          dispatchNextPending: async () => {
+            record("despacho");
+            if (routine === "recuperação") close();
+            return { outcome: "idle" };
+          },
+          resolveStalledDispatch: async () => {
+            record("recuperação");
+            if (routine === "despacho") close();
+            return { outcome: available ? "resolved-by-lookup" : "idle" };
+          },
+          resolveStalledCancel: async () => {
+            record("reconciliação");
+            if (!available) return { outcome: "idle" };
+            close();
+            return { outcome: "pending" };
+          },
+        },
+      },
+    });
+
+    const name = routine === "reconciliação" ? NATIONAL_NFSE_CANCEL_JOB_NAME : "fiscal.nfse-dispatch";
+    const initialTicks = [...redis.jobs];
+    const tick = initialTicks.find((job) => job.name === name);
+    const handler = starts[0]?.registry?.get(name);
+    assert.ok(tick);
+    assert.ok(handler);
+    await handler(tick.payload, tick);
+    const expectedCalls = {
+      despacho: ["recuperação:ON"],
+      recuperação: ["recuperação:ON", "despacho:ON"],
+      reconciliação: ["reconciliação:ON"],
+    };
+    assert.deepEqual(providerCalls, expectedCalls[routine]);
+    assert.deepEqual(redis.jobs, initialTicks);
+  });
+}
+
+test("T-J1-NAC-5 · falha ao consultar o canal fecha a autorização de envio", async () => {
+  const { options, starts, redis } = setup();
+  const calls: string[] = [];
+  let available = true;
+  let failed = false;
+  await startJobWorkerIfEnabled({
+    ...options,
+    nationalNfseRefresh: undefined,
+    nationalNfseRuntime: {
+      channelEnabled: async () => {
+        if (failed) throw new Error("capacidade indisponível");
+        return available;
+      },
+      listActiveOrganizations: async () => ["org-fake"],
+      fiscalDocuments: {
+        refreshNextDue: async () => ({ outcome: "idle" }),
+        resolveStalledDispatch: async () => ({ outcome: "idle" }),
+        resolveStalledCancel: async () => ({ outcome: "idle" }),
+        dispatchNextPending: async (_tenantId, selection) => {
+          assert.ok(selection?.assertChannelOpen);
+          failed = true;
+          await assert.rejects(selection.assertChannelOpen(), NfseDispatchClosedError);
+          calls.push("sem envio");
+          available = false;
+          return { outcome: "closed" };
+        },
+      },
+    },
+  });
+  const ticks = [...redis.jobs];
+  const tick = ticks.find((job) => job.name === "fiscal.nfse-dispatch");
+  const handler = starts[0]?.registry?.get("fiscal.nfse-dispatch");
+  assert.ok(tick);
+  assert.ok(handler);
+  await assert.doesNotReject(handler(tick.payload, tick));
+  assert.deepEqual(calls, ["sem envio"]);
+  assert.deepEqual(redis.jobs, ticks);
+});
+
 test.afterEach(resetWorkerHealthSourceForTests);
 
 for (const { name, overrides, started } of [
@@ -155,7 +296,7 @@ test("T-NAC-05 · ON registra no worker, enfileira o primeiro tick e executa o c
 
   await handler(firstTick.payload, firstTick);
 
-  assert.deepEqual(calls, ["availability", "availability", "list", "org-fake"]);
+  assert.deepEqual(calls, ["availability", "availability", "list", "availability", "availability", "org-fake", "availability"]);
   assert.deepEqual(redis.commands, ["SET", "RPUSH", "SET", "ZADD"]);
   const nextTick = redis.jobs[1]!;
   assert.equal(nextTick.name, name);
@@ -163,7 +304,7 @@ test("T-NAC-05 · ON registra no worker, enfileira o primeiro tick e executa o c
 
   closeChannel();
   await handler(nextTick.payload, nextTick);
-  assert.deepEqual(calls, ["availability", "availability", "list", "org-fake", "availability"]);
+  assert.deepEqual(calls, ["availability", "availability", "list", "availability", "availability", "org-fake", "availability", "availability"]);
   assert.equal(redis.jobs.length, 2);
 });
 
@@ -268,7 +409,7 @@ for (const scenario of ["sucesso", "falha de enumeração", "controle sem regist
     }
 
     const cycleCalls = ["availability", "availability", "list"];
-    if (scenario === "sucesso") cycleCalls.push("org-fake");
+    if (scenario === "sucesso") cycleCalls.push("availability", "org-fake");
     assert.deepEqual(calls, [...cycleCalls, "availability"], "o primeiro tick deve chegar ao handler");
     const nextTick = redis.jobs.find((job) => job.id !== firstTick.id);
     assert.ok(nextTick);
