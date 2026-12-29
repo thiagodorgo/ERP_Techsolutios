@@ -2,7 +2,7 @@ import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 
 import type { PrismaClient } from "@prisma/client";
 
@@ -111,7 +111,7 @@ async function seedCompletedExit(db: PrismaClient) {
   return { tenantId, actor, processId: process.id, releaseId: release.id, partyId: party.id, runId: run.id, spotId: spot.id };
 }
 
-test("T-22 corrigir só o telefone preserva a assinatura e a ciência no consume", async (t) => {
+async function startExitFixture(t: TestContext) {
   const url = process.env.DATABASE_URL;
   assert.ok(url, "Defina DATABASE_URL para o PostgreSQL descartável.");
   process.env.NODE_ENV = "test";
@@ -232,15 +232,7 @@ test("T-22 corrigir só o telefone preserva a assinatura e a ciência no consume
     readProof(),
   ]);
 
-  await t.test("T-17 consume recusa saída final sem ciência e preserva o estado", async () => {
-    const expectedVersion = await readReleaseVersion(false);
-    const beforeConsume = await snapshot();
-    const rejected = await request("/consume", { expected_version: expectedVersion });
-    assert.equal(rejected.status, 409, JSON.stringify(rejected.body));
-    assert.equal(rejected.body.error?.reason, "yard_exit_acknowledgement_pending");
-    assert.deepEqual(await snapshot(), beforeConsume);
-  });
-  await admin.checklistAcknowledgement.create({
+  const acknowledge = () => admin.checklistAcknowledgement.create({
     data: {
       tenant_id: ctx.tenantId,
       run_id: ctx.runId,
@@ -249,6 +241,53 @@ test("T-22 corrigir só o telefone preserva a assinatura e a ciência no consume
       metadata: { recipientPartyId: ctx.partyId, recipientVersion: 0 },
     },
   });
+
+  return {
+    admin, ctx, request, readRecipientVersion, countRecipientChanges,
+    readRecipient, readProof, readReleaseVersion, snapshot, acknowledge,
+  };
+}
+
+test("T-17/T-22 troca de nome pela rota invalida a prova anterior e o consume não grava", async (t) => {
+  const { request, readRecipient, readProof, readReleaseVersion, readRecipientVersion, snapshot, acknowledge } =
+    await startExitFixture(t);
+  await acknowledge();
+  const proofBeforeChange = await readProof();
+  const versionBeforeChange = await readRecipientVersion();
+  const changed = await request("/recipient", {
+    expected_version: await readReleaseVersion(),
+    recipient_name: "Outro retirante",
+  });
+  assert.equal(changed.status, 200, JSON.stringify(changed.body));
+  const recipient = await readRecipient();
+  assert.equal(recipient.recipient_name, "Outro retirante");
+  assert.equal(recipient.recipient_party_id, null);
+  assert.ok(await readRecipientVersion() > versionBeforeChange);
+  assert.deepEqual(await readProof(), proofBeforeChange);
+
+  const expectedVersion = await readReleaseVersion(false);
+  const beforeConsume = await snapshot();
+  const rejected = await request("/consume", { expected_version: expectedVersion });
+  assert.equal(rejected.status, 409, JSON.stringify(rejected.body));
+  assert.equal(rejected.body.error?.reason, "yard_exit_signature_recipient_changed");
+  assert.deepEqual(await snapshot(), beforeConsume);
+});
+
+test("T-22 corrigir só o telefone preserva a assinatura e a ciência no consume", async (t) => {
+  const {
+    admin, ctx, request, readRecipientVersion, countRecipientChanges,
+    readRecipient, readProof, readReleaseVersion, snapshot, acknowledge,
+  } = await startExitFixture(t);
+
+  await t.test("T-17 consume recusa saída final sem ciência e preserva o estado", async () => {
+    const expectedVersion = await readReleaseVersion(false);
+    const beforeConsume = await snapshot();
+    const rejected = await request("/consume", { expected_version: expectedVersion });
+    assert.equal(rejected.status, 409, JSON.stringify(rejected.body));
+    assert.equal(rejected.body.error?.reason, "yard_exit_acknowledgement_pending");
+    assert.deepEqual(await snapshot(), beforeConsume);
+  });
+  await acknowledge();
 
   const before = await readRecipient();
   assert.equal(before.recipient_party_id, ctx.partyId);
@@ -260,8 +299,6 @@ test("T-22 corrigir só o telefone preserva a assinatura e a ciência no consume
   const proof = await readProof();
   assert.equal(proof.signature.length, 1);
   assert.equal(proof.acknowledgement.length, 1);
-
-
   await t.test("T-17 consume recusa vistoria anterior à liberação sem deixar efeito", async () => {
     const where = { tenant_id_id: { tenant_id: ctx.tenantId, id: ctx.runId } };
     const run = await admin.checklistRun.findUniqueOrThrow({ where, select: { started_at: true } });
