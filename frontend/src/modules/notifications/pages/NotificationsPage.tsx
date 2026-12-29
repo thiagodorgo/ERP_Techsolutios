@@ -34,6 +34,7 @@ import {
   formatNotifyAt,
   getScheduledStatusLabel,
   getScheduledStatusTone,
+  SCHEDULED_PILL,
   getVisibilityLabel,
   interpretCancelError,
 } from "../scheduled-notification.adapter";
@@ -73,12 +74,6 @@ function isRefusal(error: unknown): boolean {
 function matchesCard(item: NotificationItem, filter: CardFilter): boolean {
   return filter === "unread" ? item.status === "unread" : item.severity === filter;
 }
-
-const SCHEDULED_PILL: Readonly<Record<ReturnType<typeof getScheduledStatusTone>, readonly [string, string]>> = {
-  warning: ["var(--tela-aviso-fundo)", "var(--tela-aviso)"],
-  success: ["var(--tela-ok-fundo)", "var(--tela-ok)"],
-  default: ["var(--tela-neutro-fundo)", "var(--ps-texto-mudo)"],
-};
 
 const scheduledColumns: DenseColumn<ScheduledNotificationView>[] = [
   { key: "title", header: "Título", width: "46%", render: (item) => <strong>{item.title}</strong> },
