@@ -39,7 +39,8 @@ export type CreateLedgerInput = Readonly<{
   managerAmountCents: number;
   yardRecipientRef: string;
   managerRecipientRef: string;
-  platformRecipientRef: string;
+  /** A margem de conta única só admite o destino contábil interno. */
+  platformRecipientRef?: string;
   tariff: ProviderTariff;
   chargeBusinessAt: Date;
   createdBy: string | null;
@@ -86,6 +87,11 @@ export function buildLedgerSnapshot(input: CreateLedgerInput): ImpoundPaymentLed
   }
 
   const platformMarginCents = calculatePlatformMarginCents(input.serviceDueCents, input.platformMarginPercentage);
+  if (platformMarginCents > 0 && input.platformRecipientRef !== undefined &&
+      input.platformRecipientRef !== "PLATFORM_MARGIN") {
+    throw new ImpoundPaymentLedgerError(422, "platform_margin_external_destination",
+      "Platform margin can only be recorded in the ERP.");
+  }
   const gross = calculateStripeGrossUp({
     serviceDueCents: input.serviceDueCents,
     platformMarginCents,
@@ -100,7 +106,7 @@ export function buildLedgerSnapshot(input: CreateLedgerInput): ImpoundPaymentLed
     parts.push({ kind: "MANAGER", amountCents: managerAmountCents, recipientRef: requiredServerRef(input.managerRecipientRef) });
   }
   if (platformMarginCents > 0) {
-    parts.push({ kind: "PLATFORM_MARGIN", amountCents: platformMarginCents, recipientRef: requiredServerRef(input.platformRecipientRef) });
+    parts.push({ kind: "PLATFORM_MARGIN", amountCents: platformMarginCents, recipientRef: "PLATFORM_MARGIN" });
   }
   const splitDestinations: readonly SplitDestination[] = parts.map((part) => ({ role: part.kind, recipientRef: part.recipientRef, amountCents: part.amountCents }));
   assertValidSplitChargeInput({

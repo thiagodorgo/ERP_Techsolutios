@@ -75,7 +75,7 @@ async function fixture(t: TestContext) {
       tenantId, yardId: yard.id, intentId: randomUUID(), operation: "charge:pix",
       serviceDueCents: 10_000, platformMarginPercentage: "2.5",
       yardAmountCents: 8_000, managerAmountCents: 2_000,
-      yardRecipientRef: "yard-ref", managerRecipientRef: "manager-ref", platformRecipientRef: "platform-ref",
+      yardRecipientRef: "yard-ref", managerRecipientRef: "manager-ref", platformRecipientRef: "PLATFORM_MARGIN",
       chargeBusinessAt: queuedAt, createdBy: actor.id,
       tariff: {
         id: tariff.id, provider: "stripe", currency: "BRL", paymentMethod: "pix", cardRegion: "not_applicable",

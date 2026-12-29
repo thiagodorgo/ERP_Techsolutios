@@ -15,13 +15,20 @@ export type PayoutDestinationCandidate = {
   readonly accountConfirmed: boolean;
 };
 
+export function isEligiblePayoutDestination(candidate: PayoutDestinationCandidate): boolean {
+  if (candidate.status !== "ACTIVE") return false;
+  if (candidate.kind === "PLATFORM") {
+    return candidate.paymentAccountRef === null && candidate.accountConfirmed === false;
+  }
+  return Boolean(candidate.paymentAccountRef?.trim()) && candidate.accountConfirmed === true;
+}
+
 export function hasEligiblePayoutDestinations(
   candidates: readonly PayoutDestinationCandidate[],
   platformMarginCents: PayoutPlan["platformMarginCents"],
 ): boolean {
   const eligible = (kind: PayoutDestinationCandidate["kind"]) => candidates.some((candidate) =>
-    candidate.kind === kind && candidate.status === "ACTIVE" &&
-    Boolean(candidate.paymentAccountRef?.trim()) && candidate.accountConfirmed === true,
+    candidate.kind === kind && isEligiblePayoutDestination(candidate),
   );
   return eligible("ORGANIZATION") && (platformMarginCents <= 0n || eligible("PLATFORM"));
 }

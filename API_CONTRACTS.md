@@ -2628,6 +2628,9 @@ contratado, a permissão do ato e a permissão `screen:*`; ausência de qualquer
   com `intentId` da cobrança anterior e `clientActionId` obrigatório. Retorna 202 com a intenção ou 409
   `cancellation_unconfirmed` se faltar confirmação do cancelamento Stripe, ou 409 `held_funds_pending` se houver retido.
   A reemissão exige escolher um meio, Pix ou crédito. O mesmo ator e a mesma chave devolvem a intenção já criada no processo.
+  Após um 409 por resposta incerta do Stripe, a intenção anterior pode estar em `cancel_requested`. Repita o mesmo POST
+  com a mesma chave para consultar o Checkout e concluir a substituição. Enquanto a baixa aguarda confirmação,
+  nenhuma intenção substituta segue para despacho. A varredura pode concluir a baixa da intenção anterior e sua reserva.
   O runtime usa a sessão do Stripe Checkout vinculada à intenção. A disponibilidade segue os portões da emissão.
 - `POST /api/v1/impound-processes/:id/online-payments/:intentId/apply-held` (E8) exige `charging:settle` e
   `screen:impound_settlement`. Corpo `{ client_action_id, note? }`, com chave obrigatória e nota de até 1000 caracteres.
@@ -2712,7 +2715,7 @@ contratado, a permissão do ato e a permissão `screen:*`; ausência de qualquer
     422 `ONLINE_PAYMENT_UNAVAILABLE` com `reason` na lista fechada `ledger_inputs_unset`, `ledger_yard_unset`,
     `provider_tariff_not_configured`, `provider_tariff_invalid`, `provider_tariff_overflow`,
     `provider_tariff_dimensions_unresolved`, `provider_not_found`, `ledger_amount_mismatch`,
-    `recipient_resolution_failed`, `platform_margin_invalid`, `split_amount_mismatch`, `split_destination_invalid`;
+    `recipient_resolution_failed`, `platform_margin_invalid`, `platform_margin_external_destination`, `split_amount_mismatch`, `split_destination_invalid`;
     409 `ONLINE_PAYMENT_CONFLICT` (`ledger_replay_conflict`); falha de banco → 500 `unknown_error`, sem o texto do
     erro nem nome de tabela no corpo. Sem a porta de entradas configurada, a composição de produção recusa com
     `ledger_inputs_unset`.
