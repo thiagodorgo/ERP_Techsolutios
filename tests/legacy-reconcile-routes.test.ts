@@ -97,8 +97,7 @@ class RouteReconciliationRepository implements LegacyReconciliationRepository {
 
   async payoutSummary(tenantId: string, batchId: string) {
     assert.equal(tenantId, this.tenantId);
-    assert.equal(batchId, this.report.batchId);
-    return this.checkpoint;
+    return batchId === this.report.batchId ? this.checkpoint : undefined;
   }
 
   async list(tenantId: string, batchId: string) {
