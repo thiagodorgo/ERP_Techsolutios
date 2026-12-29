@@ -63,6 +63,31 @@ test("conta compartilhada não expõe saldo, mas mantém previsões do pátio pe
   assert.deepEqual(result.overdueOpen, { receivable: "0.00", payable: "5.00", count: 1 });
 });
 
+test("T-05 separa lançamento confirmado de título previsto", async () => {
+  const repo = new InMemoryReportRepository();
+  repo.setProjectionData(tenant, {
+    yards: [{ id: yardA, branchId: branch }],
+    accounts: [{ id: "account", currency: "BRL", openingBalance: "0.00", yardIds: [yardA] }],
+    entries: [{
+      id: "payment", accountId: "account", yardId: yardA,
+      occurredAt: new Date("2026-12-27T02:00:00Z"), direction: "in", amount: "4.00", currency: "BRL",
+    }],
+    titles: [{
+      id: "partially-paid-title", yardId: yardA, dueDate: "2026-12-27",
+      direction: "receivable", amount: "10.00", paidAmount: "4.00", currency: "BRL", status: "partially_paid",
+    }],
+  });
+
+  const projection = await new ReportService(repo).listCashFlowProjection(
+    actor, { from: "2026-12-26", to: "2026-12-27", currency: "BRL" }, now,
+  );
+  assert.deepEqual(projection.days.map(({ date, confirmedIn, forecastIn }) => ({ date, confirmedIn, forecastIn })), [
+    { date: "2026-12-26", confirmedIn: "4.00", forecastIn: "0.00" },
+    { date: "2026-12-27", confirmedIn: "0.00", forecastIn: "6.00" },
+  ]);
+});
+
+
 test("T-06 futuro não contém realizado e títulos pagos não são previstos", async () => {
   const result = await new ReportService(mk()).listCashFlowProjection(actor, { from: "2026-12-26", to: "2026-12-28", currency: "BRL" }, now);
   assert.equal(result.days[2]?.confirmedIn, "0.00");

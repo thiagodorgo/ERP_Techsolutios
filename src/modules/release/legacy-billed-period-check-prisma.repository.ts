@@ -528,18 +528,31 @@ async function readQueueTx(tx: Prisma.TransactionClient, actor: ChargeActorConte
     (${filter.status ?? null}::text IS NULL OR q.conference = ${filter.status ?? null}::text)
     AND (${filter.yardId ?? null}::uuid IS NULL OR q.yard_id = ${filter.yardId ?? null}::uuid)
     AND (${term}::text IS NULL OR q.vehicle_plate ILIKE ${term}::text OR q.vehicle ILIKE ${term}::text)`;
-  // Contagens da organização inteira: os cartões e as barras não mudam quando a lista é filtrada.
-  const groups = await tx.$queryRaw<Array<{ conference: LegacyCheckQueueStatus; yard_id: string | null; yard_name: string | null; n: number }>>`
-    SELECT q.conference, q.yard_id, q.yard_name, count(*)::int AS n FROM (${base}) q GROUP BY 1, 2, 3
-  `;
-  const totals = await tx.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM (${base}) q WHERE ${where}`;
-  const rows = await tx.$queryRaw<QueueSqlRow[]>`
-    WITH page AS MATERIALIZED (
-      SELECT * FROM (${base}) q WHERE ${where} ORDER BY q.entered_at ASC NULLS FIRST, q.id LIMIT ${filter.limit} OFFSET ${filter.offset}
+  type QueueGroup = { conference: LegacyCheckQueueStatus; yard_id: string | null; yard_name: string | null; n: number };
+  type QueueResult = (QueueSqlRow | { id: null }) & { total: number; summary: QueueGroup[] };
+
+  // A mesma base alimenta cartões sem filtros, total filtrado e página. Uma única instrução mantém as três
+  // leituras no mesmo retrato. O LEFT JOIN preserva os metadados até quando a página pedida está vazia.
+  const result = await tx.$queryRaw<QueueResult[]>`
+    WITH queue_rows AS MATERIALIZED (${base}),
+    matching AS MATERIALIZED (SELECT * FROM queue_rows q WHERE ${where}),
+    page AS MATERIALIZED (
+      SELECT * FROM matching ORDER BY entered_at ASC NULLS FIRST, id LIMIT ${filter.limit} OFFSET ${filter.offset}
     )
-    SELECT page.*, paid.paid_on FROM page LEFT JOIN (${legacyPaidOnOfPageSql()}) paid ON paid.process_id = page.id
+    SELECT page.*, paid.paid_on, totals.total, summaries.summary
+    FROM (SELECT count(*)::int AS total FROM matching) totals
+    CROSS JOIN (
+      SELECT COALESCE(jsonb_agg(by_yard), '[]'::jsonb) AS summary
+      FROM (
+        SELECT conference, yard_id, yard_name, count(*)::int AS n FROM queue_rows GROUP BY 1, 2, 3
+      ) by_yard
+    ) summaries
+    LEFT JOIN page ON true
+    LEFT JOIN (${legacyPaidOnOfPageSql()}) paid ON paid.process_id = page.id
     ORDER BY page.entered_at ASC NULLS FIRST, page.id
   `;
+  const groups = result[0]?.summary ?? [];
+  const rows = result.filter((row): row is QueueSqlRow & Pick<QueueResult, "total" | "summary"> => row.id !== null);
   const counts: Record<LegacyCheckQueueStatus, number> = { pending: 0, divergent: 0, confirmed: 0, promoted: 0 };
   for (const group of groups) counts[group.conference] += group.n;
   return {
@@ -555,7 +568,7 @@ async function readQueueTx(tx: Prisma.TransactionClient, actor: ChargeActorConte
       checkedAt: row.checked_at,
       legacyPaidOn: checkLegacyPaidOn(row.paid_on, localDateStr(row.checked_at ?? now, row.timezone)).day,
     })),
-    total: totals[0]?.n ?? 0,
+    total: result[0]?.total ?? 0,
     counts,
     pendingByYard: groups
       .filter((group) => group.conference === "pending")
