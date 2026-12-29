@@ -51,6 +51,7 @@ import { ChecklistReopenDialog, isAwaitingCorrection, VistoriasCorrecoesPanel } 
 import { ChecklistRunsPanel } from "./ChecklistRunsPanel";
 import { CustodyHistoryPanel } from "./CustodyHistoryPanel";
 import { DossiePrintDocument } from "./DossiePrintDocument";
+import { EvaluationSheet } from "./EvaluationSheet";
 import { buildInspectionVersionChain, InspectionCorrectionDialog, InspectionSection, type CorrectionSubmitResult } from "./InspectionSection";
 import { InspectionPhotosPanel } from "./InspectionPhotosPanel";
 import { YardExitComparisonPanel } from "./YardExitComparisonPanel";
@@ -493,6 +494,10 @@ function DossieContent({
               now={correction.now}
             />
           </div>
+        ) : null}
+
+        {(effectiveTab === "inspection" || effectiveTab === "vistorias") && !unreadable ? (
+          <EvaluationSheet key={`ficha-${process.id}`} processId={process.id} view={inspection} context={context} onChanged={onReload} />
         ) : null}
 
         {effectiveTab === "inspection" || effectiveTab === "vistorias" ? <LinkedYardExitComparison key={process.id} processId={process.id} context={context} runs={checklistRuns} /> : null}
