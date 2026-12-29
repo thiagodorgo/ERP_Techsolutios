@@ -140,7 +140,7 @@ export class InMemoryAuthorityUnitRepository implements AuthorityUnitRepository 
       unitId: id,
       defaultYardId: unit.defaultYardId,
       items: items.map(({ id: yardId, name, active }) => ({
-        id: yardId, name, active, selected: yardId === unit.defaultYardId || (this.selectedYards.get(unit)?.has(yardId) ?? false),
+        id: yardId, name, active, selected: this.selectedYards.get(unit)?.has(yardId) ?? false,
       })).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
     };
   }
@@ -182,6 +182,7 @@ export class InMemoryAuthorityUnitRepository implements AuthorityUnitRepository 
       updatedAt: now,
     };
     this.rows.push(row);
+    this.selectedYards.set(row, new Set(row.defaultYardId ? [row.defaultYardId] : []));
     return toEntity(row);
   }
 
@@ -202,7 +203,10 @@ export class InMemoryAuthorityUnitRepository implements AuthorityUnitRepository 
     if (patch.kind !== undefined) row.kind = patch.kind;
     if (patch.name !== undefined) row.name = patch.name;
     if (patch.parentUnitId !== undefined) row.parentUnitId = patch.parentUnitId;
-    if (patch.defaultYardId !== undefined) row.defaultYardId = patch.defaultYardId;
+    if (patch.defaultYardId !== undefined) {
+      row.defaultYardId = patch.defaultYardId;
+      if (patch.defaultYardId) this.selectedYards.get(row)?.add(patch.defaultYardId);
+    }
     if (patch.isActive !== undefined) row.isActive = patch.isActive;
     if (patch.updatedBy !== undefined) row.updatedBy = patch.updatedBy;
     row.updatedAt = new Date();
