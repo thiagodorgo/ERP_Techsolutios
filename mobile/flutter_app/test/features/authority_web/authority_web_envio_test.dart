@@ -327,6 +327,45 @@ void main() {
     expect(tab.state.local, isEmpty);
   });
 
+  test('POST em voo pertence à sessão que o iniciou', () async {
+    final tab = AuthorityWebTestTab();
+    await tab.authenticate('antiga');
+    final oldStarted = Completer<void>();
+    final newStarted = Completer<void>();
+    final oldResponse = Completer<Map<String, Object?>>();
+    final newResponse = Completer<Map<String, Object?>>();
+    tab.respond = (request) {
+      if (request.method == 'GET') return {'items': []};
+      if (request.headers[kAuthoritySessionHeader] == 'antiga') {
+        oldStarted.complete();
+        return oldResponse.future;
+      }
+      if (!newStarted.isCompleted) {
+        newStarted.complete();
+        return newResponse.future;
+      }
+      return received;
+    };
+
+    final oldSubmission = tab.controller.submit(draft);
+    await oldStarted.future;
+    await tab.authenticate('nova');
+    final newSubmission = tab.controller.submit(draft);
+    await Future.any<void>([
+      newStarted.future,
+      newSubmission.then<void>((_) {}),
+    ]);
+
+    oldResponse.complete(received);
+    expect(await oldSubmission, isNull);
+    expect(newStarted.isCompleted, isTrue);
+    expect(await tab.controller.submit(draft), isNull);
+    expect(tab.keys, hasLength(2));
+    expect(tab.keys.first, isNot(tab.keys.last));
+    newResponse.complete(received);
+    expect(await newSubmission, tab.keys.last);
+  });
+
   for (final method in ['GET', 'POST']) {
     test('401 no $method descarta a sessão e a lista', () async {
       final tab = AuthorityWebTestTab();

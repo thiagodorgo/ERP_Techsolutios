@@ -17,7 +17,7 @@ class AuthorityWebRemovalsController extends AuthorityRemovalsController {
   AuthoritySession? _session;
   int _generation = 0;
   int _lastRead = 0;
-  bool _submitting = false;
+  int? _submittingGeneration;
   AuthorityRemovalDraft? _lastDraft;
   String? _lastId;
 
@@ -87,7 +87,7 @@ class AuthorityWebRemovalsController extends AuthorityRemovalsController {
     final generation = _generation;
     if (session == null ||
         !session.allows('request_removal') ||
-        _submitting ||
+        _submittingGeneration == generation ||
         !_current(generation)) {
       return null;
     }
@@ -95,7 +95,7 @@ class AuthorityWebRemovalsController extends AuthorityRemovalsController {
     final id = _sameDraft(draft) ? _lastId! : _uuid.v4();
     _lastDraft = draft;
     _lastId = id;
-    _submitting = true;
+    _submittingGeneration = generation;
     try {
       final repository = ref.read(authorityRepositoryProvider);
       final submission =
@@ -132,7 +132,7 @@ class AuthorityWebRemovalsController extends AuthorityRemovalsController {
       if (!_current(generation)) return null;
       state = state.copyWith(failure: AuthoritySendFailure.transient);
     } finally {
-      _submitting = false;
+      if (_submittingGeneration == generation) _submittingGeneration = null;
     }
     return null; // sem confirmação
   }
