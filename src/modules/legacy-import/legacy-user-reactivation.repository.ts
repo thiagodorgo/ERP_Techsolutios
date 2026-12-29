@@ -12,6 +12,7 @@ import {
 import { CoreSaasError } from "../core-saas/types/core-saas.types.js";
 import { LEGACY_ARCHIVE_SOURCE_SYSTEM } from "../legacy-archive/legacy-archive.types.js";
 import { positiveLegacyId } from "./legacy-import-yard-selection.js";
+import { LEGACY_FIXED_ACCESS_PROFILES } from "../core-saas/permissions/legacy-access.catalog.js";
 import { isLegacyAuthorityUser } from "./legacy-permission-mapping.js";
 
 const approvedAction = "legacy_import.user_reactivation_approved";
@@ -248,12 +249,13 @@ export class LegacyUserReactivationRepository {
         approved.some((key) => !matchedRolePermissions.has(key) && ORG_ROLE_SOURCE_ONLY_PERMISSIONS.has(key))) {
         throw conflict("legacy_user_permission_review_ineligible");
       }
-      // O ERP exige um papel para a sessão. Na ficha CONS + PAGAR, Consulta sustenta
-      // a sessão e suas permissões rejeitadas são negadas individualmente abaixo.
-      const roles = matchedRoles.length > 0 ? matchedRoles :
-        sheet.rolePermissions.filter(({ key }) => key === "legacy_consultation");
-      if (roles.length === 0) throw conflict("legacy_user_permission_review_ineligible");
-      const roleGranted = matchedRoles.length > 0 ? matchedRolePermissions : new Set(roles.flatMap((role) => role.permissions));
+      // A sessão exige um papel. Sem correspondência, use um principal da própria
+      // ficha e negue inclusive as permissões instaladas fora da seleção.
+      const roles = matchedRoles.length ? matchedRoles : sheet.rolePermissions.filter((role) =>
+        LEGACY_FIXED_ACCESS_PROFILES.some(({ key, kind }) => kind === "principal" && key === role.key),
+      ).slice(0, 1);
+      if (!roles.length) throw conflict("legacy_user_permission_review_ineligible");
+      const roleGranted = new Set(roles.flatMap((role) => role.permissions));
       const individualKeys = approved.filter((key) => !roleGranted.has(key));
       // Negações individuais prevalecem sobre categoria, complementos e telas derivadas.
       const deniedKeys = [...new Set([...sheet.permissions, ...roleGranted])].filter((key) => !approvedKeys.has(key));
