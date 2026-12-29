@@ -97,7 +97,7 @@ function AuthorityCredentialsView() {
   if (!canManage) return <section className="page-stack work-orders-page"><PageHeader kicker="Administração" title="Credenciais da autoridade" subtitle="Acesso das autoridades aos serviços do pátio." /><StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode administrar credenciais da autoridade. Peça ao administrador da organização." /></section>;
 
   return <section className="page-stack work-orders-page">
-    <PageHeader kicker="Administração" title="Credenciais da autoridade" subtitle="Cadastre e administre o acesso de agentes e órgãos." actions={<><SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar agente, órgão ou unidade…" /><button type="button" className="pat-btn pat-btn--primary" onClick={() => { setNotice(null); setModalOpen(true); }}><Plus size={15} aria-hidden /> Nova credencial</button></>} />
+    <PageHeader kicker="Administração" title="Credenciais da autoridade" subtitle="Cadastre e administre o acesso de agentes e órgãos." actions={<><SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar agente ou órgão…" /><button type="button" className="pat-btn pat-btn--primary" onClick={() => { setNotice(null); setModalOpen(true); }}><Plus size={15} aria-hidden /> Nova credencial</button></>} />
     {error && stale ? <div aria-label="Dados desatualizados"><StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} /></div> : null}
     {actionError ? <div role="alert" ref={feedbackRef}><Alert title="Ação não concluída" tone="danger">{actionError}</Alert></div> : null}
     {notice ? <div role="status" ref={feedbackRef}><Alert title={notice.title}>{notice.detail}</Alert></div> : null}

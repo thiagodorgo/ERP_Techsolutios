@@ -252,3 +252,10 @@ function readList(raw: unknown): unknown[] {
   }
   return [];
 }
+
+// Cores do selo de situação (tokens), iguais em Notificações e na Central.
+export const SCHEDULED_PILL: Readonly<Record<ReturnType<typeof getScheduledStatusTone>, readonly [string, string]>> = {
+  warning: ["var(--tela-aviso-fundo)", "var(--tela-aviso)"],
+  success: ["var(--tela-ok-fundo)", "var(--tela-ok)"],
+  default: ["var(--tela-neutro-fundo)", "var(--ps-texto-mudo)"],
+};

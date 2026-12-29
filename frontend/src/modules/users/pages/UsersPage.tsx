@@ -18,6 +18,7 @@ import { useAccessHistory } from "../../sessions/useAccessHistory";
 import { useSessions } from "../../sessions/useSessions";
 import { AccessGrantDialog } from "../components/AccessGrantDialog";
 import { PermissoesExtrasDialog } from "../components/PermissoesExtrasDialog";
+import { UserScreenAccessDialog } from "../components/UserScreenAccessDialog";
 import { WorkOrderCreateGrantDialog } from "../components/WorkOrderCreateGrantDialog";
 import { LateEntryGrantDialog } from "../components/LateEntryGrantDialog";
 import { InvitationResultDialog } from "../components/InvitationResultDialog";
@@ -291,6 +292,10 @@ export function UsersPage() {
   const [extrasTarget, setExtrasTarget] = useState<{ id: string; tenantId: string } | null>(null);
   const extrasUser = isTenantAdmin && extrasTarget && extrasTarget.tenantId === activeContext?.tenantId
     ? items.find((user) => user.id === extrasTarget.id && user.manageable === true)
+    : undefined;
+  const [screenTarget, setScreenTarget] = useState<{ id: string; tenantId: string } | null>(null);
+  const screenUser = isTenantAdmin && screenTarget && screenTarget.tenantId === activeContext?.tenantId
+    ? items.find((user) => user.id === screenTarget.id)
     : undefined;
   const [workOrderTargetId, setWorkOrderTargetId] = useState<{ id: string; tenantId: string } | null>(null);
   const workOrderTarget = workOrderTargetId && workOrderTargetId.tenantId === activeContext?.tenantId ? items.find((user) => user.id === workOrderTargetId.id) ?? null : null;
@@ -586,6 +591,9 @@ export function UsersPage() {
               </div>
             ) : null}
             <div className="pat-ab-detail-actions users-detail-actions">
+              {isTenantAdmin && activeContext?.tenantId ? (
+                <button type="button" className="pat-btn" onClick={() => setScreenTarget({ id: user.id, tenantId: activeContext.tenantId })}>Acessos por tela</button>
+              ) : null}
               {isTenantAdmin && activeContext?.tenantId && user.manageable === true ? (
                 <button type="button" className="pat-btn" onClick={() => setExtrasTarget({ id: user.id, tenantId: activeContext.tenantId })}>
                   Permissões extras
@@ -933,6 +941,7 @@ export function UsersPage() {
 
       {revealed ? <TemporaryPasswordDialog key={revealed.opening} userName={revealed.userName} temporaryPassword={revealed.temporaryPassword} onClose={() => setRevealed(null)} /> : null}
 
+      {screenUser ? <UserScreenAccessDialog user={screenUser} context={context} canAdjust={screenUser.manageable === true} onClose={() => setScreenTarget(null)} /> : null}
       {extrasUser && activeContext ? (
         <PermissoesExtrasDialog key={`${activeContext.tenantId}:${extrasUser.id}`} user={extrasUser} context={context}
           onClose={() => setExtrasTarget(null)} />

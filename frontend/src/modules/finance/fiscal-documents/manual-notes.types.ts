@@ -1,5 +1,5 @@
 // Nota fiscal lançada à mão (B-LEG-M07-05, fatia 05c). Contrato do servidor: `/impound-processes/:processId/manual-fiscal-documents`.
-// O servidor não devolve valor, chave de acesso, observação nem justificativa: a tela não os mostra e não os inventa.
+// O servidor não devolve valor, chave de acesso nem observação. A justificativa vem só na LISTA, para quem pode ler as notas.
 
 export const MANUAL_NOTE_TYPES = ["NFSE", "CTE"] as const;
 export type ManualNoteType = (typeof MANUAL_NOTE_TYPES)[number];
@@ -18,6 +18,8 @@ export type ManualNote = {
   readonly status: ManualNoteStatus;
   readonly voidedAt: string | null;
   readonly createdAt: string;
+  /** `null` quando a resposta não a traz (lançamento e anulação). */
+  readonly justification: string | null;
 };
 
 export type ManualNoteFile = {

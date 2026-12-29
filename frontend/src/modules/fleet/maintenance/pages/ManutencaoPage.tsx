@@ -606,32 +606,31 @@ export function ManutencaoPage() {
                 </button>
               ))}
             </div>
-            <div className="pat-os-tabs" role="tablist" aria-label="Filtrar manutenções por registro ativo ou inativo">
-              {STATUS_TABS.map((tab) => (
-                <button
-                  key={tab.value}
-                  type="button"
-                  role="tab"
-                  aria-selected={dense.status === tab.value}
-                  className={dense.status === tab.value ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"}
-                  onClick={() => {
-                    setExpandedId(null);
-                    dense.setStatus(tab.value);
-                  }}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
           </div>
-          <Select label="Viatura" value={vehicleFilter} onChange={(event) => setVehicleParam(event.target.value)}>
-            <option value="">Todas as viaturas</option>
-            {vehicles.map((vehicle) => (
-              <option key={vehicle.id} value={vehicle.id}>
-                {vehicle.plate} {vehicle.model}
-              </option>
-            ))}
-          </Select>
+          <div style={filterGroupStyle}>
+            <Select
+              label="Registro"
+              value={dense.status}
+              onChange={(event) => {
+                setExpandedId(null);
+                dense.setStatus(event.target.value as MaintenanceStatusFilter);
+              }}
+            >
+              {STATUS_TABS.map((tab) => (
+                <option key={tab.value} value={tab.value}>
+                  {tab.label}
+                </option>
+              ))}
+            </Select>
+            <Select label="Viatura" value={vehicleFilter} onChange={(event) => setVehicleParam(event.target.value)}>
+              <option value="">Todas as viaturas</option>
+              {vehicles.map((vehicle) => (
+                <option key={vehicle.id} value={vehicle.id}>
+                  {vehicle.plate} {vehicle.model}
+                </option>
+              ))}
+            </Select>
+          </div>
         </div>
 
         {loading && items.length === 0 ? <Skeleton lines={5} /> : null}

@@ -1,6 +1,6 @@
 import { AlertTriangle, Car, ChevronRight, Clock, FileText, Gavel, History, Info, Lock, PencilLine, Plus, Warehouse, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
@@ -10,7 +10,7 @@ import { DenseListPagination, DenseTable } from "../../../../../components/dense
 import type { DenseColumn } from "../../../../../components/dense-list";
 import { KpiStatCard, StaleDataBanner, StatePanel } from "../../../../../components/patterns";
 import type { KpiStatTag } from "../../../../../components/patterns";
-import { Chip } from "../../../../../components/ui";
+import { Alert, Chip } from "../../../../../components/ui";
 import { AUCTION_FUNNEL_STAGES } from "../../auction.adapter";
 import {
   auctionClassificationTone,
@@ -19,6 +19,7 @@ import {
   computeAuctionSituation,
 } from "../../auction.adapter";
 import type { AuctionClassification, AuctionEventListItem, AuctionFunnelProcessRow, AuctionLotRow, AuctionReleasedRow } from "../../auction.types";
+import { EventLotActions, type EventLotAccess } from "../../components/EventLotActions";
 import { RetiradosPanel } from "../../components/RetiradosPanel";
 import { EnvioLeiloeiro } from "./EnvioLeiloeiro";
 import type { LeiloesTab, LeiloesViewModel } from "./leiloes.view-model";
@@ -363,7 +364,7 @@ export function EventDetail({ model, item }: { readonly model: LeiloesViewModel;
           <EventHistory detail={detail} />
         </div>
       </div>
-      <EventLotTable detail={detail} lotCount={item.lotCount} onMore={model.onMoreLots} />
+      <EventLotTable key={item.id} eventId={item.id} access={item.status === "CANCELLED" ? undefined : model.lotAccess} detail={detail} lotCount={item.lotCount} onMore={model.onMoreLots} />
       <EnvioLeiloeiro model={model} item={item} vehicleCount={vehicleCount} />
       <EventActions model={model} item={item} situation={situation} />
     </div>
@@ -391,7 +392,10 @@ function EventHistory({ detail }: { readonly detail: LeiloesViewModel["detail"] 
 
 type EventLotTableProps = { readonly detail: LeiloesViewModel["detail"]; readonly lotCount: number | null; readonly onMore: () => void };
 
-function EventLotTable({ detail, lotCount, onMore }: EventLotTableProps) {
+function EventLotTable({ eventId, access, detail, lotCount, onMore }: EventLotTableProps & { readonly eventId: string; readonly access?: EventLotAccess }) {
+  const [openLotId, setOpenLotId] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const canAct = Boolean(access && (access.canRecordResult || access.canWithdraw));
   if (detail && !detail.loading && detail.lotsTotal === 0 && !lotCount) {
     return (
       <div className="leiloes-lote">
@@ -421,6 +425,8 @@ function EventLotTable({ detail, lotCount, onMore }: EventLotTableProps) {
           <span>{activeCount} no lote{withdrawnCount > 0 ? ` · ${withdrawnCount} retirado${withdrawnCount === 1 ? "" : "s"}` : ""}</span>
         )}
       </div>
+      {done ? <div role="status"><Alert title="Feito">{done}</Alert></div> : null}
+      {canAct ? <p className="rnota">Clique num veículo para registrar o resultado ou retirar do leilão.</p> : null}
       <table className="leiloes-lote__table">
         <thead>
           <tr>
@@ -433,9 +439,23 @@ function EventLotTable({ detail, lotCount, onMore }: EventLotTableProps) {
           </tr>
         </thead>
         <tbody>
-          {detail.lots.map((lot) => (
-            <LotRow key={lot.id} lot={lot} />
-          ))}
+          {detail.lots.map((lot) => {
+            const openable = canAct && !lot.withdrawnAt && !lot.processRestricted;
+            const open = openable && openLotId === lot.id;
+            const toggle = () => { setDone(null); setOpenLotId(open ? null : lot.id); };
+            return (
+              <Fragment key={lot.id}>
+                <LotRow lot={lot} expanded={openable ? open : undefined} onToggle={openable ? toggle : undefined} />
+                {open && access ? (
+                  <tr>
+                    <td colSpan={6}>
+                      <EventLotActions eventId={eventId} lot={lot} access={access} onDone={(message) => { setOpenLotId(null); setDone(message); }} />
+                    </td>
+                  </tr>
+                ) : null}
+              </Fragment>
+            );
+          })}
         </tbody>
       </table>
       {partial ? (
@@ -450,13 +470,13 @@ function EventLotTable({ detail, lotCount, onMore }: EventLotTableProps) {
   );
 }
 
-function LotRow({ lot }: { readonly lot: AuctionLotRow }) {
+function LotRow({ lot, expanded, onToggle }: { readonly lot: AuctionLotRow; readonly expanded?: boolean; readonly onToggle?: () => void }) {
   if (lot.processRestricted) {
     return (
       <tr>
         <td colSpan={6}>
           <span style={{ color: NEUTRAL_FG }}>
-            <Lock size={12} aria-hidden="true" /> Fora do seu recorte
+            <Lock size={12} aria-hidden="true" /> Veículo de outro pátio
           </span>
         </td>
       </tr>
@@ -466,7 +486,13 @@ function LotRow({ lot }: { readonly lot: AuctionLotRow }) {
     ? (lot.withdrawReason === "owner_settled_before_auction" ? `Retirado do leilão: débitos quitados em ${formatDateBr(lot.withdrawnAt)}` : `Retirado do leilão em ${formatDateBr(lot.withdrawnAt)}`)
     : null;
   return (
-    <tr>
+    <tr
+      tabIndex={onToggle ? 0 : undefined}
+      aria-expanded={expanded}
+      onClick={onToggle}
+      onKeyDown={onToggle ? (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onToggle(); } } : undefined}
+      style={onToggle ? { cursor: "pointer" } : undefined}
+    >
       <td>
         <strong className="pat-mono">{lot.plate ?? "—"}</strong>
       </td>

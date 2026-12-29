@@ -423,3 +423,58 @@ test("multas: cada ação de antes, no detalhe; cancelar só para administrador"
   assert.deepEqual(admin.server.writes, ['PATCH fi-1 {"status":"cancelada"}']);
   await admin.fechar();
 });
+
+test("manutenção: uma fileira de abas só; o registro ativo ou inativo vira filtro", async () => {
+  const tela = await montar("maintenance");
+  assert.equal(tela.all((el) => el.getAttribute("role") === "tablist").length, 1);
+  const registro = tela.all((el) => el.localName === "select").find((el) => el.textContent.startsWith("Todos"));
+  confere(registro, "o filtro Registro existe");
+  await act(async () => { (propsOf(registro).onChange as (e: unknown) => void)({ target: { value: "inactive" } }); });
+  for (let i = 0; i < 20; i += 1) await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  assert.deepEqual(tela.rowKeys(), ["mo-3"]);
+  await tela.fechar();
+});
+
+test("manutenção: o item não tem botão na linha; a linha abre Editar e Excluir", async () => {
+  const React = (await import("react")).default;
+  const { createRoot } = await import("react-dom/client");
+  const { MaintenanceItemsSection } = await import("../src/modules/fleet/maintenance/components/MaintenanceItemsSection");
+  const container = doc.createElement("div");
+  doc.body.appendChild(container);
+  const root = createRoot(container as unknown as Element);
+  const edited: string[] = [];
+  await act(async () => {
+    root.render(
+      <MaintenanceItemsSection
+        items={[{ id: "it-1", itemType: "service", description: "Troca", unitValue: 10, quantity: 1, lineTotal: 10, notes: null }]}
+        totals={{ totalServices: 10, totalProducts: 0, total: 10, itemCount: 1 }}
+        canEdit
+        onAdd={() => {}}
+        onEditItem={(item) => edited.push(item.id)}
+        onRemoveItem={() => {}}
+        onPrint={() => {}}
+      />,
+    );
+  });
+  const linha = elements(container, (el) => el.getAttribute("data-row-key") === "it-1")[0]!;
+  const editar = () => elements(container, (el) => el.getAttribute("aria-label") === "Editar item Troca")[0];
+  assert.equal(elements(linha, (el) => el.localName === "button").length, 0);
+  confere(!editar());
+  await act(async () => { linha.click(); });
+  confere(editar(), "Editar aparece no detalhe");
+  await act(async () => { editar()!.click(); });
+  assert.deepEqual(edited, ["it-1"]);
+  await act(async () => { root.unmount(); });
+  doc.body.removeChild(container);
+});
+
+test("multas: uma fileira de abas só; o registro ativo ou inativo vira filtro", async () => {
+  const tela = await montar("fines");
+  assert.equal(tela.all((el) => el.getAttribute("role") === "tablist").length, 1);
+  const registro = tela.all((el) => el.localName === "select").find((el) => el.textContent.startsWith("Todos"));
+  confere(registro, "o filtro Registro existe");
+  await act(async () => { (propsOf(registro).onChange as (e: unknown) => void)({ target: { value: "inactive" } }); });
+  for (let i = 0; i < 20; i += 1) await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  assert.deepEqual(tela.rowKeys(), ["fi-2"]);
+  await tela.fechar();
+});
