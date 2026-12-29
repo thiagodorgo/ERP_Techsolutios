@@ -462,6 +462,15 @@ export function UsersPage() {
         <span className="users-row-name">
           <InitialsAvatar name={row.user.name} size={26} />
           <span className="pat-cell-main">{row.user.name}</span>
+          {(() => {
+            const pending = personal.pending.get(row.user.id);
+            const remaining = pending ? remainingLabel(pending, now) : null;
+            return pending && remaining ? (
+              <span className="users-signal" style={{ background: "var(--ps-aviso-fundo)", color: "var(--ps-aviso)" }} title={`Dados pessoais: faltam ${missingLabel(pending)}`}>
+                {remaining}
+              </span>
+            ) : null;
+          })()}
           {row.user.email ? <span className="pat-cell-sub">{row.user.email}</span> : null}
         </span>
       </td>
@@ -474,15 +483,6 @@ export function UsersPage() {
     const situation = (
       <td key="situacao">
         <StatusPill label={getUserStatusLabel(userSituation(row.user))} bg={tone.bg} fg={tone.fg} dot={tone.dot} sm />
-        {(() => {
-          const pending = personal.pending.get(row.user.id);
-          const remaining = pending ? remainingLabel(pending, now) : null;
-          return pending && remaining ? (
-            <span className="users-signal" style={{ marginLeft: "var(--space-6)", background: "var(--ps-aviso-fundo)", color: "var(--ps-aviso)" }} title={`Dados pessoais: faltam ${missingLabel(pending)}`}>
-              {remaining}
-            </span>
-          ) : null;
-        })()}
       </td>
     );
     const last = (
