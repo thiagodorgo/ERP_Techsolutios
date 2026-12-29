@@ -141,7 +141,7 @@ test("blocos: os quatro números vêm do servidor, e o total do dia não é a so
   const other = await mountPage({ day: ok(day({ totals: { ...TOTALS, received: "0.07" } })), review: ok(history({ toReview: { count: 2, short: "10.00", over: "3.50" } })) });
   assert.match(cards(other.container)[1]!, /R\$ 0,07/);
   assert.match(cards(other.container)[3]!, /2.*Faltou R\$ 10,00, sobrou R\$ 3,50/s);
-  assert.equal(elements(other.container, (el) => hasClass(el, "pat-kpi"))[3]!.localName, "div", "Diferenças só informa: não é botão");
+  assert.equal(elements(other.container, (el) => hasClass(el, "pat-kpi"))[3]!.localName, "button", "Diferenças leva ao histórico filtrado");
   await other.unmount();
 });
 
@@ -338,4 +338,30 @@ test("contrato: forma ou valor desconhecido é recusado, nunca vira zero", () =>
   for (const bad of [{ method: "cheque" }, { amount: "300" }, { kind: "x" }, { at: "ontem" }]) assert.throws(() => adaptCashDay({ data: day({ items: [movement(bad)] }) }));
   assert.throws(() => adaptCashDay({ data: day({ totals: { received: "1.00", byMethod: {} } }) }));
   for (const bad of [undefined, "ontem"]) assert.throws(() => adaptCashDay({ data: day({ day: bad }) }), "sem a data do dado, a tela não sabe de que dia ele é");
+});
+
+test("CA-06: Situação leva a Pátio por pátio e Diferenças abre os caixas anteriores já filtrados; outro clique tira", async () => {
+  const yards = [line(), line({ yardId: "yard-2", yardName: "Pátio Sul", current: null })];
+  const view = await mountPage({ board: ok(yards), review: ok(history({ toReview: { count: 2, short: "10.00", over: "0.00" } })) });
+  const lastHistory = () => calls.filter((call) => call.path.endsWith("/history")).at(-1)!.query;
+  const card = (index: number) => elements(view.container, (el) => hasClass(el, "pat-kpi"))[index]!;
+  const tabNamed = (name: RegExp) => button(view.container, name);
+
+  assert.equal(card(0).getAttribute("aria-pressed"), "false");
+  await press(card(0), "Situação");
+  assert.equal(card(0).getAttribute("aria-pressed"), "true");
+  assert.ok(find(view.container, "section", (el) => el.getAttribute("aria-label") === "Pátio por pátio"), "a aba Pátio por pátio");
+  await press(card(0), "Situação de novo");
+  assert.equal(find(view.container, "section", (el) => el.getAttribute("aria-label") === "Pátio por pátio"), undefined);
+
+  assert.equal(card(3).getAttribute("aria-pressed"), "false");
+  await press(card(3), "Diferenças");
+  assert.equal(lastHistory().get("only"), "to_review");
+  assert.equal(card(3).getAttribute("aria-pressed"), "true");
+  assert.equal(tabNamed(/Só com diferença a conferir/)?.getAttribute("aria-pressed"), "true", "o filtro aparece acima da lista");
+  await press(card(3), "Diferenças de novo");
+  assert.equal(card(3).getAttribute("aria-pressed"), "false");
+  assert.equal(tabNamed(/Só com diferença a conferir/)?.getAttribute("aria-pressed"), "false");
+  assert.equal(lastHistory().has("only"), false);
+  await view.unmount();
 });

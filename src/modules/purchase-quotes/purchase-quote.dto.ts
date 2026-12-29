@@ -1,4 +1,4 @@
-import type { ListPurchaseQuotesResult, PurchaseQuote } from "./purchase-quote.types.js";
+import type { ListPurchaseQuotesResult, PurchaseQuote, PurchaseQuoteDetail } from "./purchase-quote.types.js";
 import { computeQuoteTotal } from "./purchase-quote.validators.js";
 
 // Dinheiro e quantidade saem SEMPRE como string decimal canônica (nunca `number`). Sem `tenant_id` na resposta (§2.8).
@@ -35,6 +35,13 @@ export function toPurchaseQuoteDto(quote: PurchaseQuote, costsVisible: boolean) 
       unitValue: money(item.unit_value),
       frozenUnitPrice: money(item.frozen_unit_price),
     })),
+  };
+}
+
+export function toPurchaseQuoteDetailDto(quote: PurchaseQuoteDetail, costsVisible: boolean) {
+  return {
+    ...toPurchaseQuoteDto(quote, costsVisible),
+    ...(quote.shareLink !== undefined ? { shareLink: quote.shareLink } : {}),
   };
 }
 

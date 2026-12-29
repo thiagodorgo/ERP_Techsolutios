@@ -7,6 +7,7 @@ datasource db {
 }
 
 model Tenant {
+  payout_obligation_receipts PayoutObligationReceipt[]
   reception_document_confirmations ReceptionDocumentConfirmation[]
   financial_title_classification_actions FinancialTitleClassificationAction[]
   legacy_inspection_confirmations LegacyInspectionConfirmation[]
@@ -74,6 +75,7 @@ model Tenant {
   payout_recipients             PayoutRecipient[]
   payout_rules                  PayoutRule[]
   payout_platform_margin_rules  PayoutPlatformMarginRule[]
+  platform_payout_share_rates   PlatformPayoutShareRate[]
   impound_payment_ledgers       ImpoundPaymentLedger[]
   yard_payout_profiles         YardPayoutProfile[]
   yard_payout_profile_shares    YardPayoutProfileShare[]
@@ -285,6 +287,8 @@ model Tenant {
     fiscal_manual_documents FiscalManualDocument[]
   fiscal_document_actions        FiscalDocumentAction[]
   fiscal_document_events         FiscalDocumentEvent[]
+  payout_settings                TenantPayoutSetting[]
+  payout_charges                 PayoutCharge[]
 @@map("tenants")
   legacyImportBranchBinding LegacyImportTenantBranchBinding?
 }
@@ -324,6 +328,7 @@ model Branch {
   district             String?
   city                 String?
   letterhead_geometry  String?
+  term_template        String               @default("DEFAULT")
   city_ibge            String?
   state                String?
   contact_name         String?
@@ -581,6 +586,8 @@ model User {
   permission_grants                UserPermissionGrant[]      @relation("UserPermissionGrantSubject")
   permission_grants_created        UserPermissionGrant[]      @relation("UserPermissionGrantCreatedBy")
   permission_grants_updated        UserPermissionGrant[]      @relation("UserPermissionGrantUpdatedBy")
+  permission_grants_plat_created   UserPermissionGrant[]      @relation("UserPermissionGrantCreatedByPlatform")
+  permission_grants_plat_updated   UserPermissionGrant[]      @relation("UserPermissionGrantUpdatedByPlatform")
   fiscal_document_actions          FiscalDocumentAction[]
   fiscal_document_events           FiscalDocumentEvent[]
   access_scopes                    UserAccessScope[]           @relation("UserAccessScopeSubject")
@@ -956,25 +963,32 @@ model UserRoleAssignment {
 // B-LEG-M11-03 — ajuste individual tenant-first. A categoria e os complementos continuam em
 // Role/UserRoleAssignment; esta tabela só contém o delta explícito. `deny` sempre prevalece na
 // resolução. Revogação é lógica para preservar a trilha de quem concedeu, alterou ou retirou.
+// F2b/Y5 (CA-19) — a autoria é um par exclusivo por lado: ou o autor é da organização (created_by/updated_by,
+// FK composta tenant-first) ou é da plataforma (created_by_platform/updated_by_platform, FK simples users(id),
+// pois o admin de plataforma não pertence à organização da concessão). CHECK de exatamente um autor por par.
 model UserPermissionGrant {
-  id            String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  tenant_id     String     @db.Uuid
-  user_id       String     @db.Uuid
-  permission_id String     @db.Uuid
-  effect        String
-  starts_at     DateTime   @default(now()) @db.Timestamptz(6)
-  expires_at    DateTime?  @db.Timestamptz(6)
-  revoked_at    DateTime?  @db.Timestamptz(6)
-  reason        String
-  created_by    String     @db.Uuid
-  updated_by    String     @db.Uuid
-  created_at    DateTime   @default(now()) @db.Timestamptz(6)
-  updated_at    DateTime   @default(now()) @updatedAt @db.Timestamptz(6)
-  tenant        Tenant     @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
-  user          User       @relation("UserPermissionGrantSubject", fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Restrict, map: "user_permission_grants_tenant_user_fkey")
-  permission    Permission @relation(fields: [permission_id], references: [id], onDelete: Restrict)
-  creator       User       @relation("UserPermissionGrantCreatedBy", fields: [tenant_id, created_by], references: [tenant_id, id], onDelete: Restrict, map: "user_permission_grants_tenant_created_by_fkey")
-  updater       User       @relation("UserPermissionGrantUpdatedBy", fields: [tenant_id, updated_by], references: [tenant_id, id], onDelete: Restrict, map: "user_permission_grants_tenant_updated_by_fkey")
+  id                  String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id           String     @db.Uuid
+  user_id             String     @db.Uuid
+  permission_id       String     @db.Uuid
+  effect              String
+  starts_at           DateTime   @default(now()) @db.Timestamptz(6)
+  expires_at          DateTime?  @db.Timestamptz(6)
+  revoked_at          DateTime?  @db.Timestamptz(6)
+  reason              String
+  created_by          String?    @db.Uuid
+  updated_by          String?    @db.Uuid
+  created_by_platform String?    @db.Uuid
+  updated_by_platform String?    @db.Uuid
+  created_at          DateTime   @default(now()) @db.Timestamptz(6)
+  updated_at          DateTime   @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant              Tenant     @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  user                User       @relation("UserPermissionGrantSubject", fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Restrict, map: "user_permission_grants_tenant_user_fkey")
+  permission          Permission @relation(fields: [permission_id], references: [id], onDelete: Restrict)
+  creator             User?      @relation("UserPermissionGrantCreatedBy", fields: [tenant_id, created_by], references: [tenant_id, id], onDelete: Restrict, map: "user_permission_grants_tenant_created_by_fkey")
+  updater             User?      @relation("UserPermissionGrantUpdatedBy", fields: [tenant_id, updated_by], references: [tenant_id, id], onDelete: Restrict, map: "user_permission_grants_tenant_updated_by_fkey")
+  platform_creator    User?      @relation("UserPermissionGrantCreatedByPlatform", fields: [created_by_platform], references: [id], onDelete: Restrict, map: "user_permission_grants_created_by_platform_fkey")
+  platform_updater    User?      @relation("UserPermissionGrantUpdatedByPlatform", fields: [updated_by_platform], references: [id], onDelete: Restrict, map: "user_permission_grants_updated_by_platform_fkey")
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, user_id, permission_id, effect], map: "user_permission_grants_tenant_user_permission_effect_key")
@@ -3853,6 +3867,7 @@ model TenantFiscalSetting {
   economic_group           EconomicGroup?        @relation(fields: [economic_group_id], references: [id], onDelete: Restrict, map: "tenant_fiscal_settings_group_id_fkey")
   superseded_setting       TenantFiscalSetting?  @relation("TenantFiscalSettingHistory", fields: [tenant_id, supersedes_setting_id], references: [tenant_id, id], onDelete: Restrict, map: "tenant_fiscal_settings_tenant_supersedes_fkey")
   replacement_settings     TenantFiscalSetting[] @relation("TenantFiscalSettingHistory")
+  cte_profiles             FiscalCteProfile[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, scope_type, status, effective_from], map: "tenant_fiscal_settings_tenant_scope_status_effective_idx")
@@ -3860,6 +3875,28 @@ model TenantFiscalSetting {
     fiscal_documents         FiscalDocument[]
 
   @@map("tenant_fiscal_settings")
+}
+
+// B-LEG-M07-03 Y3 — cadastro estadual versionado; nesta fase toda versão é DRAFT.
+model FiscalCteProfile {
+  id                String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id         String              @db.Uuid
+  issuer_setting_id String              @db.Uuid
+  version           Int
+  status            String              @default("DRAFT")
+  model             Int
+  uf                String
+  cfop              String
+  nature            String
+  series            String
+  environment       String
+  source_ref        String
+  created_by        String              @db.Uuid
+  created_at        DateTime            @default(now()) @db.Timestamptz(6)
+  issuer_setting    TenantFiscalSetting @relation(fields: [tenant_id, issuer_setting_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "fiscal_cte_profiles_issuer_fkey")
+
+  @@unique([tenant_id, version], map: "fiscal_cte_profiles_tenant_version_key")
+  @@map("fiscal_cte_profiles")
 }
 
 model FiscalDpsSequence {
@@ -4920,6 +4957,7 @@ model MobileEvidence {
 // `capacity_hint` é advisory — a capacidade REAL é COUNT(spots). Enums validados na APP (sem CHECK de enum
 // no banco). tenant_id 1º em todo índice; RLS ENABLE+FORCE+policy na migração.
 model Yard {
+  payout_obligation_receipts PayoutObligationReceipt[]
   provider_assignments YardProviderAssignment[]
   legacy_inspection_confirmations LegacyInspectionConfirmation[]
   fiscal_charge_service_links FiscalChargeServiceLink[]
@@ -4959,6 +4997,7 @@ model Yard {
   bank_account_type    String?
   latitude             Decimal?          @db.Decimal(10, 7)
   longitude            Decimal?          @db.Decimal(10, 7)
+  term_template        String            @default("DEFAULT")
   capacity_hint        Int?
   timezone             String            @default("America/Sao_Paulo")
   active               Boolean           @default(true)
@@ -5007,6 +5046,8 @@ model Yard {
   provider_vehicles    ProviderVehicle[]
   checklist_applicability_rules ChecklistApplicabilityRule[]
   service_quotes       ServiceQuote[]
+  payout_tax_settings YardPayoutTaxSetting[]
+  payout_charges PayoutCharge[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id])
@@ -5086,12 +5127,141 @@ model YardPriceSheetItem {
   @@map("yard_price_sheet_items")
 }
 
+enum PayoutAllocationStatus {
+  CALCULATED
+  SENT
+  SETTLED
+  CANCELLED
+  REVERSED
+}
+
+// B-LEG-M05-02a — memória imutável da cobrança. Os valores são reais no banco e centavos no domínio.
+model PayoutCharge {
+  id                        String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                 String                 @db.Uuid
+  intent_id                 String                 @db.Uuid
+  process_id                String                 @db.Uuid
+  yard_id                   String                 @db.Uuid
+  profile_id                String?                @db.Uuid
+  rule_id                   String?                @db.Uuid
+  rule_business_at          DateTime               @db.Timestamptz(3)
+  rule_snapshot              Json?
+  rule_accounts             Json                   @default("{}")
+  status                    PayoutAllocationStatus @default(CALCULATED)
+  service_due_amount        Decimal                @db.Decimal(12, 2)
+  platform_margin_amount    Decimal                @db.Decimal(12, 2)
+  gross_amount              Decimal                @db.Decimal(12, 2)
+  gateway_fee_amount        Decimal                @db.Decimal(12, 2)
+  tax_invoice_amount        Decimal                @db.Decimal(12, 2)
+  tax_municipal_amount      Decimal                @db.Decimal(12, 2)
+  distributable_base_amount Decimal                @db.Decimal(12, 2)
+  yard_active               Boolean
+  created_at                DateTime               @default(now()) @db.Timestamptz(6)
+  updated_at                DateTime               @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant                    Tenant                 @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "payout_charges_tenant_id_fkey")
+  yard                      Yard                   @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "payout_charges_tenant_yard_fkey")
+  profile                   YardPayoutProfile?     @relation(fields: [tenant_id, profile_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "payout_charges_tenant_profile_fkey")
+  rule                      PayoutRule?            @relation(fields: [tenant_id, rule_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "payout_charges_tenant_rule_fkey")
+  intent                    ImpoundPaymentIntent   @relation(fields: [tenant_id, intent_id, process_id], references: [tenant_id, id, process_id], onDelete: Restrict, onUpdate: NoAction, map: "payout_charges_intent_process_fkey")
+  allocations               PayoutAllocation[]
+  holds                     PayoutHold[]
+
+  @@unique([tenant_id, id], map: "payout_charges_tenant_id_id_key")
+  @@unique([tenant_id, id, intent_id, process_id], map: "payout_charges_tenant_charge_intent_process_key")
+  @@unique([tenant_id, intent_id], map: "payout_charges_tenant_intent_key")
+  @@index([tenant_id, process_id], map: "payout_charges_tenant_process_idx")
+  @@map("payout_charges")
+}
+
+model PayoutAllocation {
+  id                  String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id           String                 @db.Uuid
+  charge_id           String                 @db.Uuid
+  intent_id           String                 @db.Uuid
+  process_id          String                 @db.Uuid
+  kind                String
+  recipient_id        String                 @db.Uuid
+  /// Calculado pelo PostgreSQL na migração do livro de repasse.
+  recipient_kind      String                 @default(dbgenerated("\nCASE kind\n    WHEN 'RULE'::text THEN 'YARD'::text\n    WHEN 'RESIDUAL'::text THEN 'ORGANIZATION'::text\n    ELSE 'PLATFORM'::text\nEND"))
+  rule_id             String?                @db.Uuid
+  rule_version        Int?
+  profile_id          String?                @db.Uuid
+  profile_version     Int?
+  rate                Decimal?               @db.Decimal(9, 6)
+  payment_account_ref String?
+  basis_reason        String                 @default("")
+  amount              Decimal                @db.Decimal(12, 2)
+  status              PayoutAllocationStatus @default(CALCULATED)
+  created_at          DateTime               @default(now()) @db.Timestamptz(6)
+  charge              PayoutCharge           @relation(fields: [tenant_id, charge_id, intent_id, process_id], references: [tenant_id, id, intent_id, process_id], onDelete: Restrict, onUpdate: NoAction, map: "payout_allocations_tenant_charge_fkey")
+  recipient           PayoutRecipient        @relation(fields: [tenant_id, recipient_id, recipient_kind], references: [tenant_id, id, kind], onDelete: Restrict, onUpdate: Restrict, map: "payout_allocations_tenant_recipient_fkey")
+  rule                PayoutRule?            @relation(fields: [tenant_id, rule_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "payout_allocations_tenant_rule_fkey")
+  profile             YardPayoutProfile?     @relation(fields: [tenant_id, profile_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "payout_allocations_tenant_profile_fkey")
+
+  @@unique([tenant_id, id], map: "payout_allocations_tenant_id_id_key")
+  @@index([tenant_id, charge_id], map: "payout_allocations_tenant_charge_idx")
+  @@map("payout_allocations")
+}
+
+model PayoutHold {
+  id               String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id        String          @db.Uuid
+  charge_id        String          @db.Uuid
+  intent_id        String          @db.Uuid
+  process_id       String          @db.Uuid
+  due_recipient_id String?         @db.Uuid
+  reason           String
+  basis_reason     String          @default("")
+  status           String          @default("DUE")
+  amount           Decimal         @db.Decimal(12, 2)
+  remaining_amount Decimal         @db.Decimal(12, 2)
+  created_at       DateTime        @default(now()) @db.Timestamptz(6)
+  charge           PayoutCharge    @relation(fields: [tenant_id, charge_id, intent_id, process_id], references: [tenant_id, id, intent_id, process_id], onDelete: Restrict, onUpdate: NoAction, map: "payout_holds_tenant_charge_fkey")
+  due_recipient    PayoutRecipient? @relation(fields: [tenant_id, due_recipient_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "payout_holds_tenant_recipient_fkey")
+
+  @@unique([tenant_id, id], map: "payout_holds_tenant_id_id_key")
+  @@unique([tenant_id, charge_id, due_recipient_id], map: "payout_holds_tenant_charge_due_recipient_key")
+  @@index([tenant_id, charge_id], map: "payout_holds_tenant_charge_idx")
+  @@map("payout_holds")
+}
+
+model TenantPayoutSetting {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id          String    @db.Uuid
+  invoice_tax_rate   Decimal   @db.Decimal(9, 6)
+  municipal_tax_rate Decimal   @db.Decimal(9, 6)
+  valid_from         DateTime  @db.Timestamptz(6)
+  valid_to           DateTime? @db.Timestamptz(6)
+  created_at         DateTime  @default(now()) @db.Timestamptz(6)
+  tenant             Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "tenant_payout_settings_tenant_id_fkey")
+
+  @@unique([tenant_id, id], map: "tenant_payout_settings_tenant_id_id_key")
+  @@index([tenant_id, valid_from], map: "tenant_payout_settings_tenant_valid_from_idx")
+  @@map("tenant_payout_settings")
+}
+
+model YardPayoutTaxSetting {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id          String    @db.Uuid
+  yard_id            String    @db.Uuid
+  municipal_tax_rate Decimal   @db.Decimal(9, 6)
+  valid_from         DateTime  @db.Timestamptz(6)
+  valid_to           DateTime? @db.Timestamptz(6)
+  created_at         DateTime  @default(now()) @db.Timestamptz(6)
+  yard               Yard      @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "yard_payout_tax_settings_tenant_yard_fkey")
+
+  @@unique([tenant_id, id], map: "yard_payout_tax_settings_tenant_id_id_key")
+  @@index([tenant_id, yard_id, valid_from], map: "yard_payout_tax_settings_tenant_yard_valid_from_idx")
+  @@map("yard_payout_tax_settings")
+}
+
 // B-LEG-M05-01a — recebedor de repasse do pátio. A referência de conta é opaca e interna;
 // PENDING_ACCOUNT pode existir sem conta, mas ACTIVE exige conta confirmada pelo CHECK do banco.
 model PayoutRecipient {
   id                   String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id            String   @db.Uuid
-  yard_id              String   @db.Uuid
+  yard_id              String?  @db.Uuid
+  kind                 String   @default("YARD")
   display_name         String
   effective_from       DateTime? @db.Timestamptz(6)
   status               String   @default("PENDING_ACCOUNT")
@@ -5102,10 +5272,13 @@ model PayoutRecipient {
   created_at           DateTime @default(now()) @db.Timestamptz(6)
   updated_at           DateTime @default(now()) @updatedAt @db.Timestamptz(6)
   tenant               Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict, map: "payout_recipients_tenant_id_fkey")
-  yard                 Yard     @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict, map: "payout_recipients_tenant_yard_fkey")
+  yard                 Yard?    @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict, map: "payout_recipients_tenant_yard_fkey")
   payout_rules         PayoutRule[]
   yard_payout_profile_shares YardPayoutProfileShare[]
+  payout_allocations PayoutAllocation[]
+  payout_holds PayoutHold[]
 
+  @@unique([tenant_id, id, kind], map: "payout_recipients_tenant_id_kind_key")
   @@unique([tenant_id, id], map: "payout_recipients_tenant_id_id_key")
   @@unique([tenant_id, yard_id, id], map: "payout_recipients_tenant_yard_id_key")
   @@index([tenant_id, yard_id, status], map: "payout_recipients_tenant_yard_status_idx")
@@ -5145,6 +5318,8 @@ model PayoutRule {
   price_sheet_item    YardPriceSheetItem? @relation(fields: [tenant_id, yard_price_sheet_id, price_sheet_item_id], references: [tenant_id, yard_price_sheet_id, id], onDelete: Restrict, map: "payout_rules_tenant_sheet_item_fkey")
   superseded_rule     PayoutRule?         @relation("PayoutRuleHistory", fields: [tenant_id, supersedes_rule_id], references: [tenant_id, id], onDelete: Restrict, map: "payout_rules_tenant_supersedes_fkey")
   replacement_rules   PayoutRule[]        @relation("PayoutRuleHistory")
+  payout_allocations PayoutAllocation[]
+  payout_charges      PayoutCharge[]
 
   @@unique([tenant_id, id], map: "payout_rules_tenant_id_id_key")
   @@index([tenant_id, yard_id, scope, status], map: "payout_rules_tenant_yard_scope_status_idx")
@@ -5178,6 +5353,93 @@ model PayoutPlatformMarginRule {
   @@map("payout_platform_margin_rules")
 }
 
+// B-LEG-M05-01 F2 — fatia comercial versionada por organização.
+model PlatformPayoutShareRate {
+  id                   String                             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id            String                             @db.Uuid
+  rate_percent         Decimal                            @db.Decimal(9, 6)
+  status               String                             @default("DRAFT")
+  version              Int
+  supersedes_rate_id   String?                            @db.Uuid
+  reason               String
+  contract_approved_at DateTime?                          @db.Timestamptz(6)
+  contract_approved_by String?                            @db.Uuid
+  effective_from       DateTime?                          @db.Timestamptz(6)
+  effective_to         DateTime?                          @db.Timestamptz(6)
+  created_by           String                             @db.Uuid
+  updated_by           String                             @db.Uuid
+  created_at           DateTime                           @default(now()) @db.Timestamptz(6)
+  updated_at           DateTime                           @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant               Tenant                             @relation(fields: [tenant_id], references: [id], onDelete: Restrict, map: "platform_payout_share_rates_tenant_id_fkey")
+  supersedes_rate      PlatformPayoutShareRate?           @relation("PlatformPayoutShareHistory", fields: [tenant_id, supersedes_rate_id], references: [tenant_id, id], onDelete: Restrict, map: "platform_payout_share_rates_tenant_supersedes_fkey")
+  replacement_rates    PlatformPayoutShareRate[]          @relation("PlatformPayoutShareHistory")
+  action_receipts      PlatformPayoutShareActionReceipt[]
+
+  @@unique([tenant_id, id], map: "platform_payout_share_rates_tenant_id_id_key")
+  @@index([tenant_id, status, effective_from], map: "platform_payout_share_rates_tenant_status_effective_idx")
+  @@map("platform_payout_share_rates")
+}
+
+model PayoutObligationReceipt {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id         String   @db.Uuid
+  yard_id           String   @db.Uuid
+  process_id        String   @db.Uuid
+  obligation_key    String
+  channel           String
+  payment_ref       String
+  kind              String
+  payout            String
+  expected_cents    BigInt
+  accumulated_cents BigInt
+  currency          String
+  confirmed_at      String
+  evidence_ref      String
+  recipient_credits Json
+  created_at        DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant      Tenant                      @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "payout_receipt_tenant_fk")
+  yard        Yard                        @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "payout_receipt_yard_fk")
+  process     ImpoundProcess              @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "payout_receipt_process_fk")
+  refund_case DuplicatePaymentRefundCase?
+
+  @@unique([tenant_id, id], map: "payout_receipt_tenant_id_key")
+  @@unique([tenant_id, channel, payment_ref], map: "payout_receipt_idempotency_key")
+  @@map("payout_obligation_receipts")
+}
+
+model DuplicatePaymentRefundCase {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id  String   @db.Uuid
+  receipt_id String   @db.Uuid
+  status     String
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+
+  receipt PayoutObligationReceipt @relation(fields: [tenant_id, receipt_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "duplicate_payment_case_receipt_fk")
+
+  @@unique([tenant_id, receipt_id], map: "duplicate_payment_case_receipt_key")
+  @@map("duplicate_payment_refund_cases")
+}
+
+model PlatformPayoutShareActionReceipt {
+  id                     String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id              String                  @db.Uuid
+  actor_user_id          String                  @db.Uuid
+  action_kind            String
+  client_action_id       String
+  request_fingerprint    String
+  result_rate_id         String                  @db.Uuid
+  result_version         Int
+  result_http_status     Int
+  result_public_snapshot Json
+  created_at             DateTime                @default(now()) @db.Timestamptz(6)
+  result_rate            PlatformPayoutShareRate @relation(fields: [tenant_id, result_rate_id], references: [tenant_id, id], onDelete: Restrict, map: "platform_payout_share_action_receipts_tenant_rate_fkey")
+
+  @@unique([tenant_id, id], map: "platform_payout_share_action_receipts_tenant_id_id_key")
+  @@unique([tenant_id, actor_user_id, action_kind, client_action_id], map: "platform_payout_share_action_receipts_idempotency_key")
+  @@map("platform_payout_share_action_receipts")
+}
+
 // B-LEG-M05-05 F2 — Perfil de repasse do pátio: a versão publicada (ACTIVE) é imutável e a soma das
 // partes é conferida no COMMIT (gatilho de restrição deferido). PLATFORM_ACCOUNT exige soma exata de
 // 100.000000; CARD_MACHINE_MANUAL exige zero partes. `version` começa em 0 no DRAFT e só ACTIVE
@@ -5197,6 +5459,8 @@ model YardPayoutProfile {
   yard         Yard                      @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict, map: "yard_payout_profiles_tenant_yard_fkey")
   shares       YardPayoutProfileShare[]
   rules        PayoutRule[]
+  payout_charges PayoutCharge[]
+  payout_allocations PayoutAllocation[]
 
   @@unique([tenant_id, id], map: "yard_payout_profiles_tenant_id_id_key")
   @@unique([tenant_id, yard_id, id], map: "yard_payout_profiles_tenant_yard_id_key")
@@ -5806,6 +6070,7 @@ model FiscalCteTransportConfirmation {
 }
 
 model ImpoundProcess {
+  payout_obligation_receipts PayoutObligationReceipt[]
   fiscal_cte_transport_confirmations FiscalCteTransportConfirmation[]
   reception_document_confirmation ReceptionDocumentConfirmation?
   legacy_inspection_confirmation LegacyInspectionConfirmation?
@@ -7049,7 +7314,9 @@ model ImpoundPaymentIntent {
 
   online_payment_receipts ImpoundPaymentReceipt[]
   online_settlement_acts ImpoundManualSettlement[]
+  payout_charges PayoutCharge[]
 
+  @@unique([tenant_id, id, process_id], map: "impound_payment_intents_tenant_id_process_key")
   @@unique([tenant_id, id])
   @@index([tenant_id, process_id])
   @@index([tenant_id, status])
@@ -8686,6 +8953,7 @@ model BillingWebhookEvent {
   received_at           DateTime @default(now()) @db.Timestamptz(6)
   body_digest           String // SHA-256 hex; o corpo NUNCA é guardado
   signature_ok          Boolean
+  provenance            String   @default("webhook") // webhook | stripe_api (CHECK)
   external_resource_id  String?
   external_reference    String?
   status                String   @default("received") // received | processed | ignored | rejected | stale (CHECK)

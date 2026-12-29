@@ -55,6 +55,13 @@ export function createYardCashSessionRouter(
     ...COUNTER_GATE,
     handleAsyncRoute(async (request, response) => sendResult(response, await controller.close(request))),
   );
+  router.post(
+    "/yard-cash-sessions/:cashSessionId/review",
+    ...COUNTER_GATE,
+    requirePermission("screen:patios.cash"), // CASH_PAGE_ROUTE_KEY
+    requirePermission("charging:reverse_settlement"),
+    handleAsyncRoute(async (request, response) => sendResult(response, await controller.review(request))),
+  );
   return router;
 }
 

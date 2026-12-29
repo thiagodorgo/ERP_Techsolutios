@@ -171,11 +171,21 @@ const choose = async (root: MiniDomElement, id: string) => {
   await settle();
 };
 
+/** O Retirar mora no detalhe da linha: abre a linha do lançamento para vê-lo. */
+const openEntry = async (root: MiniDomElement, entry: string) => {
+  const row = byTag(root, "tr").filter((el) => el.getAttribute("aria-expanded") === "false" && seen(el).includes(entry));
+  assert.equal(row.length, 1, `linha ${entry} fechada na lista`);
+  await act(async () => row[0]!.click());
+  await settle();
+};
+
 test("T-04 trocar o profissional não deixa lançamento nem ajuste do anterior", async (t) => {
   await t.test("com o novo carregando, o lançamento e o Retirar do anterior já sumiram", async () => {
     answer = statement;
     await withApp(`/fleet/statement/${A}`, async (page) => {
       await until(page, "LANÇAMENTO DE ANA");
+      await openEntry(page, "LANÇAMENTO DE ANA");
+      assert.equal(buttons(page, /Retirar/).length, 1, "o do anterior estava à vista antes da troca");
       hold(B);
       await choose(page, B);
       assert.equal(location, `/fleet/statement/${B}`);
@@ -185,6 +195,7 @@ test("T-04 trocar o profissional não deixa lançamento nem ajuste do anterior",
       assert.doesNotMatch(seen(page), /LANÇAMENTO DE ANA/);
       await release(B);
       await until(page, "LANÇAMENTO DE BRUNO");
+      await openEntry(page, "LANÇAMENTO DE BRUNO");
       assert.equal(buttons(page, /Retirar/).length, 1, "o do novo pode ser retirado");
     });
   });

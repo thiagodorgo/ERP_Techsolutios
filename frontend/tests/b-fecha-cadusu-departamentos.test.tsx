@@ -249,7 +249,7 @@ test("T-04 · CA-04: criar departamento e filtrar pelo bloco", async () => {
     await press(bloco, "bloco Departamentos");
     assert.deepEqual(rowNames(page.container), ["d-cobranca", "novo-1"], "a lista fica só com departamentos");
     assert.match(text(page.container), /Filtro: departamentos/, "o filtro aparece acima da lista");
-    await press(byAriaPrefix(page.container, "Tirar o filtro de departamentos"), "tirar o filtro");
+    await press(byAriaPrefix(page.container, "Limpar filtro"), "tirar o filtro");
     assert.deepEqual(rowNames(page.container), ["d-cobranca", "novo-1", "t-guincho", "t-ronda"], "um clique devolve a lista inteira");
     assert.doesNotMatch(text(page.container), /Filtro: departamentos/);
   } finally {

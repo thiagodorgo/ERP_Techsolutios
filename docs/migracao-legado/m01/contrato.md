@@ -90,6 +90,20 @@ Ordem fixa, primeira regra que casa vence:
    código tem dependência ou não tem estado).
 5. A organização é **sempre a do ator autenticado** (`actorTenantId`); nada da linha de origem decide organização.
 
+### Dados aprovados para carga e inclusão no pátio
+
+A referência imutável da fonte aprovada vincula o retrato e o manifesto aos metadados `m01Projection`.
+O produtor inclui as versões efetivas de `M01_LOAD_CONTRACT_VERSION` e `M01_STATUS_MAP_VERSION`, a data da
+virada, os de-paras do M01 e o conjunto completo `testYardKeys` da régua E-061. Uma lista vazia aprovada é
+representada por um conjunto vazio. A ausência da lista impede a inclusão.
+
+Para uma chave de origem examinada e deixada em espera por falta de correspondência, o produtor declara a chave
+em `unmappedYardKeys` ou `unmappedBranchKeys`. A inclusão exige essa declaração ou uma correspondência aprovada
+para as chaves da ficha. O conjunto de pátios de teste também comprova que a chave de pátio foi examinada.
+
+A inclusão consulta a aprovação da organização da ficha e compara o retrato e as versões com o lote associado
+antes de recalcular a elegibilidade. O leitor consulta os metadados aprovados sem abrir as tabelas brutas da fonte.
+
 ### Motivos de espera e código controlado do M14
 
 | Motivo | `LegacyImportIssueCode` |

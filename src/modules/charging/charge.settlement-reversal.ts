@@ -24,8 +24,8 @@ import { moneyToCents, type SettlementReversalBody } from "./charge.validators.j
 // UMA transação por ato: o dinheiro sai do caixa (contra-lançamento), o título é CANCELADO (aberto, ele cobraria a
 // mesma dívida outra vez), as cobranças do ato voltam a ficar em aberto, o requisito de quitação da liberação volta a
 // pendente e o recibo ganha um registro de estorno (nunca é alterado). Falhou qualquer passo ⇒ nada fica gravado.
-// Ordem das travas: período(s) SHARED, em ordem crescente → processo → pátio/ator → título → lançamento. A mesma da
-// quitação e do estorno do Financeiro. A única escrita antes do dinheiro são os dias devidos que faltavam no livro.
+// Ordem das travas no balcão: virada SHARED → período(s) SHARED, em ordem crescente → vaga (quando há retorno) →
+// processo → pátio/ator → título → lançamento. O retorno à vaga e o lançamento de diárias podem preceder o dinheiro.
 
 // Lista do que PODE (nunca do que não pode): situação nova nasce recusada. Fora daqui o veículo já saiu,
 // foi arrematado ou o processo acabou. Em lote sem arremate, o gestor decide se permanece no leilão.
@@ -155,11 +155,14 @@ export async function runSettlementReversalInUnit(
   input: SettlementReversalUnitInput,
 ): Promise<SettlementReversalResult> {
   const { tenantId, userId } = input.actor;
-  // (1) Período PRIMEIRO, sem repetir e em ordem crescente: o mês do recebimento (o título cancelado é dele) e o de
-  // hoje (o contra-lançamento é dele). Fechado, qualquer um dos dois ⇒ 422 period_closed.
+  // (1) Após a porta da virada vêm os períodos do recebimento e do contra-lançamento, em ordem crescente e
+  // sem repetir. Fechado, qualquer um dos dois ⇒ 422 period_closed.
   const competencia = deriveCompetencia(input.now);
   // A origem imutável permite chegar à recusa on-line mesmo com o período fechado.
   if (input.origin !== "online") {
+    if (await unit.observeManualCutover()) {
+      throw new ChargeError(409, "CHARGE_CONFLICT", "cutover_in_progress", "Estorno da quitação suspenso durante a virada.");
+    }
     const months = [...new Set([deriveCompetencia(input.paidAt), competencia])].sort();
     for (const month of months) await assertTitlePaymentPeriodInUnit(unit.fin, month); // REVERSAL_BOTH_MONTHS
     if (input.parsed.vehicleLocation === "IN_YARD" && input.parsed.spotId) await unit.lockReturnSpot(tenantId, input.parsed.spotId);

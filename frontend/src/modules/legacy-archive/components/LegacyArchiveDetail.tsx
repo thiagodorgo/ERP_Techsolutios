@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 
 import { formatErpInstant, formatLegacyBusinessDate, legacyPeriodStateLabel, legacyRecordClassLabel, legacySourceLabel } from "../legacy-archive.labels";
-import type { LegacyArchiveRecord } from "../legacy-archive.types";
+import type { LegacyArchiveApiContext, LegacyArchiveRecord } from "../legacy-archive.types";
+import { hasMediaCounters, LegacyArchiveCounters } from "./LegacyArchiveCounters";
 import { LegacyPeopleDetail } from "./LegacyPeopleDetail";
 
 /** O valor que o servidor põe no lugar de toda credencial (`LEGACY_CREDENTIAL_REMOVED`); a tela nunca o mostra cru. */
@@ -32,15 +33,19 @@ function Field({ label, children }: { readonly label: string; readonly children:
 // B-LEG-M11-08b: a origem sai pelo rótulo da fonte ("Origem: <fonte> do sistema velho"), sem o nome cru da tabela nem a
 // versão do formato; usuário e perfil antigos abrem o detalhe próprio (`LegacyPeopleDetail`), sem nome cru de campo. Os
 // rótulos dos campos dos outros recortes ficam para `P-08B-ROTULOS-CAMPOS-OUTROS-RECORTES`.
-export function LegacyArchiveDetail({ record }: { readonly record: LegacyArchiveRecord }) {
+export function LegacyArchiveDetail({ record, context }: { readonly record: LegacyArchiveRecord; readonly context?: LegacyArchiveApiContext }) {
   if (record.sourceTable === "usuarios" || record.sourceTable === "perfil") return <LegacyPeopleDetail record={record} />;
   const entries = Object.entries(record.payload);
+  // B-GRV-CARGA-EXCLUIDOS F5 — o rótulo de excluído vem do SERVIDOR: `deletedInSource` do DTO
+  // (`legacy-archive.dto.ts`, sempre presente na resposta real). A leitura do payload só sobrevive como recurso de
+  // registros antigos de teste que não trazem o campo; com o campo presente, o fato do servidor é quem decide.
+  const excludedInSource = record.deletedInSource ?? (record.sourceTable === "veiculos" && record.payload.ve_apagado === "S");
   return (
     <div className="pat-ab-detail-content">
       <div className="pat-ab-detail-grid">
         <div className="pat-ab-detail-col">
           <Field label="Origem">{`${legacySourceLabel(record.sourceTable)} do sistema velho`}</Field>
-          <Field label="Situação do registro">{record.sourceTable === "veiculos" && record.payload.ve_apagado === "S" ? "Excluído no sistema antigo" : legacyRecordClassLabel(record.recordClass)}</Field>
+          <Field label="Situação do registro">{excludedInSource ? "Excluído no sistema antigo" : legacyRecordClassLabel(record.recordClass)}</Field>
           <Field label="Período">{legacyPeriodStateLabel(record.periodState)}</Field>
           <Field label="Data do fato">{formatLegacyBusinessDate(record.businessDate)}</Field>
         </div>
@@ -55,6 +60,7 @@ export function LegacyArchiveDetail({ record }: { readonly record: LegacyArchive
           </div>
         ))}
       </div>
+      {context && hasMediaCounters(record, context) ? <LegacyArchiveCounters record={record} context={context} /> : null}
       {entries.length > 12 ? <p className="pat-ab-detail-note">Mostrando os primeiros 12 campos. Abra o acervo verificado para o registro completo.</p> : null}
     </div>
   );

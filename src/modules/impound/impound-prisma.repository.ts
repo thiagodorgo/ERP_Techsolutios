@@ -15,6 +15,8 @@ import { CUSTODY_DOCUMENT_ENTITY_TYPE } from "../attachments/attachment.types.js
 import { RECEPTION_DOCUMENT_TYPES } from "./reception-documents.rules.js";
 
 import { endOfBusinessDay } from "../../config/business-time.js";
+import type { ActiveAuctionLot } from "./impound.types.js";
+import { releaseQueueTotals } from "./impound.release-queue-totals.js";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { canAccessRequiredYard, resolveActorAccessScope, resolveEffectiveActorAccessScope, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
@@ -125,6 +127,9 @@ import {
   type ServiceOrderLinkOptionsInput,
   type ServiceOrderLinkOptionsPage,
   type ServiceOrderLinkResult,
+  receptionPendingReason,
+  RECEPTION_PENDING_ACTION,
+  type RecordReceptionPendingInput,
   type ImpoundRepository,
   type InspectionPhotoReplayFacts,
   type SpotAccessScope,
@@ -164,6 +169,7 @@ import type {
   EntryChargeDraft,
   EntryPricingContext,
   ImpoundProcess,
+  ReceptionPending,
   ImpoundHold,
   HoldProcessInput,
   ReleaseHoldInput,
@@ -201,7 +207,7 @@ import type {
   VacateSpotAtomicInput,
 } from "./impound.types.js";
 import { IMPOUND_EXIT_DESTINATION_LABELS, ImpoundError, OPEN_PROCESS_STATUSES, OTHER_DESTINATION_EXIT_ORIGINS, REENTRY_ORIGIN_STATUSES, assertJudicialExitOrigin, assertOtherDestinationExitOrigin } from "./impound.types.js";
-import { assertHoldableOrigin } from "./impound.transitions.js";
+import { assertDistinctReceptionActor, assertHoldableOrigin } from "./impound.transitions.js";
 import { assertSafeDocumentPayload } from "./impound.document.types.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
@@ -598,23 +604,24 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     if (exitProcessIds !== undefined) conditions.push({ id: { in: exitProcessIds } });
     if (missingIds !== undefined) conditions.push({ id: { in: [...missingIds] } });
     if (input.withoutActiveAuctionLot === true) conditions.push({ auction_lots: { none: { tenant_id: input.tenantId, status: "PLANNED", withdrawn_at: null } } });
+    const activeRestriction = { tenant_id: input.tenantId, valid_from: { lte: new Date() }, valid_to: null };
+    const withRestriction = { legal_restrictions: { some: activeRestriction } };
     if (input.restrictionType === "ANY") {
-      conditions.push({ legal_restrictions: { some: {
-        tenant_id: input.tenantId, valid_from: { lte: new Date() }, valid_to: null,
-      } } });
+      conditions.push(withRestriction);
     } else if (input.restrictionType !== undefined) {
-      conditions.push({ legal_restrictions: { some: {
-        tenant_id: input.tenantId, type: input.restrictionType, valid_from: { lte: new Date() }, valid_to: null,
-      } } });
+      conditions.push({ legal_restrictions: { some: { ...activeRestriction, type: input.restrictionType } } });
     }
     const where: Prisma.ImpoundProcessWhereInput = { AND: conditions };
-    const [items, total] = await Promise.all([
+    const [items, summary] = await Promise.all([
       this.client.impoundProcess.findMany({ where, orderBy: buildOrderBy(input), take: input.limit, skip: input.offset, include: { financial_institution: { select: { id: true, name: true } }, service_order: { select: { status: true, completed_at: true, completed_by: true } } } }),
-      this.client.impoundProcess.count({ where }),
+      input.includeQueueTotals
+        ? this.aggregateReleaseQueue(where, withRestriction)
+        : this.client.impoundProcess.count({ where }).then((total) => ({ total })),
     ]);
+    const page = { ...summary, limit: input.limit, offset: input.offset };
     const processes = items.map(mapProcess);
     if (!input.includeListColumns || processes.length === 0) {
-      return { items: processes, total, limit: input.limit, offset: input.offset };
+      return { items: processes, ...page };
     }
     const processIds = processes.map((process) => process.id);
     const [releasedAtById, entryCountByIdentity, activeAuctionById, typeNamesById, exitSummariesById] = await Promise.all([
@@ -629,17 +636,33 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       const delivery = deliveryById.get(process.id);
       const releasedAt = releasedAtById.get(process.id);
       const exit = exitSummariesById.get(process.id);
+      const auctionLot = activeAuctionById.get(process.id);
       return {
         ...process,
         entryCount: process.identityId === undefined ? 1 : entryCountByIdentity.get(process.identityId) ?? 1,
         vehicleTypeName: process.vehicleTypeId ? typeNamesById.get(process.vehicleTypeId) ?? null : null,
-        activeAuctionEvent: activeAuctionById.get(process.id) ?? null,
+        activeAuctionEvent: auctionLot ? { id: auctionLot.id, name: auctionLot.name } : null,
         ...(delivery !== undefined ? { delivery } : {}),
         ...(releasedAt !== undefined ? { releasedAt } : {}),
         ...(exit !== undefined ? { exit, termIssued: exit.termIssued } : {}),
       };
     });
-    return { items: rows, total, limit: input.limit, offset: input.offset };
+    return { items: rows, ...page };
+  }
+
+  private async aggregateReleaseQueue(
+    where: Prisma.ImpoundProcessWhereInput,
+    withRestriction: Prisma.ImpoundProcessWhereInput,
+  ) {
+    const [groups, restricted] = await Promise.all([
+      this.client.impoundProcess.groupBy({ by: ["status", "yard_id", "origin_authority"], where, _count: { _all: true } }),
+      this.client.impoundProcess.groupBy({ by: ["status"], where: { AND: [where, withRestriction] }, _count: { _all: true } }),
+    ]);
+    const queueTotals = releaseQueueTotals(
+      groups.map((row) => ({ status: row.status, yardId: row.yard_id, originAuthority: row.origin_authority, count: row._count._all })),
+      new Map(restricted.map((row) => [row.status, row._count._all])),
+    );
+    return { total: queueTotals.reduce((sum, row) => sum + row.total, 0), queueTotals };
   }
 
   private async findMatchingExitProcessIds(input: ListImpoundProcessInput): Promise<string[]> {
@@ -747,14 +770,24 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     return groups.map((group) => ({ vehicleTypeId: group.vehicle_type_id, name: group.vehicle_type_id ? nameById.get(group.vehicle_type_id) ?? null : null, count: group._count._all }));
   }
 
-  private async activeAuctionEvents(tenantId: string, processIds: readonly string[]): Promise<Map<string, { id: string; name: string }>> {
-    const map = new Map<string, { id: string; name: string }>();
+  async findActiveAuctionLot(tenantId: string, processId: string): Promise<ActiveAuctionLot | null> {
+    return (await this.activeAuctionEvents(tenantId, [processId])).get(processId) ?? null;
+  }
+
+  private async activeAuctionEvents(tenantId: string, processIds: readonly string[]): Promise<Map<string, ActiveAuctionLot>> {
+    const map = new Map<string, ActiveAuctionLot>();
     if (processIds.length === 0) return map;
     const lots = await this.client.auctionLot.findMany({
-      where: { tenant_id: tenantId, process_id: { in: [...processIds] }, status: "PLANNED", withdrawn_at: null },
-      select: { process_id: true, event: { select: { id: true, name: true } } },
+      where: {
+        tenant_id: tenantId,
+        process_id: { in: [...processIds] },
+        status: "PLANNED",
+        withdrawn_at: null,
+        event: { tenant_id: tenantId, status: { not: "CANCELLED" } },
+      },
+      select: { id: true, process_id: true, event: { select: { id: true, name: true } } },
     });
-    for (const lot of lots) map.set(lot.process_id, { id: lot.event.id, name: lot.event.name });
+    for (const lot of lots) map.set(lot.process_id, { id: lot.event.id, name: lot.event.name, lotId: lot.id });
     return map;
   }
 
@@ -945,6 +978,45 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       await this.recordReceptionDocumentAudit(input, next);
     }
     return receptionDocumentsView(next, next.present);
+  }
+
+  async recordReceptionPending(input: RecordReceptionPendingInput): Promise<void> {
+    const process = await this.findProcessByIdForUpdate(input.tenantId, input.processId);
+    const reason = receptionPendingReason(process, input);
+    if (process?.serviceOrderId) {
+      const order = await this.client.workOrder.findFirst({
+        where: { tenant_id: input.tenantId, id: process.serviceOrderId, status: "completed" },
+        select: { completed_by: true },
+      });
+      assertDistinctReceptionActor(order?.completed_by ?? undefined, input.actorId);
+    }
+    await this.client.auditLog.create({
+      data: {
+        tenant_id: input.tenantId,
+        actor_user_id: input.actorId,
+        action: RECEPTION_PENDING_ACTION,
+        entity: "impound_process",
+        entity_id: input.processId,
+        metadata: { reason },
+        created_at: new Date(),
+      },
+    });
+  }
+
+  async listLatestReceptionPending(tenantId: string, processIds: readonly string[]): Promise<ReadonlyMap<string, ReceptionPending>> {
+    if (processIds.length === 0) return new Map();
+    const rows = await this.client.$queryRaw<Array<ReceptionPending & { processId: string }>>`
+      SELECT DISTINCT ON (audit.entity_id)
+             audit.entity_id AS "processId", audit.metadata->>'reason' AS reason,
+             actor.name AS "actorName", audit.created_at AS "recordedAt"
+      FROM audit_logs audit
+      LEFT JOIN users actor ON actor.tenant_id = audit.tenant_id AND actor.id = audit.actor_user_id
+      WHERE audit.tenant_id = ${tenantId}::uuid
+        AND audit.entity = 'impound_process' AND audit.action = ${RECEPTION_PENDING_ACTION}
+        AND audit.entity_id IN (${Prisma.join(processIds)})
+      ORDER BY audit.entity_id, audit.created_at DESC, audit.id DESC
+    `;
+    return new Map(rows.map(({ processId, ...pending }) => [processId, pending]));
   }
 
   async recordReceptionDocumentAudit(input: ReceptionDocumentScope, confirmation: ReceptionDocumentConfirmation): Promise<void> {
@@ -3204,6 +3276,16 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
     return withTenantRls(this.prismaClient, input.tenantId,
       (tx) => new PrismaImpoundRepository(tx).confirmReceptionDocuments(input));
   }
+  recordReceptionPending(input: RecordReceptionPendingInput): Promise<void> {
+    return withTenantRls(this.prismaClient, input.tenantId,
+      (tx) => new PrismaImpoundRepository(tx).recordReceptionPending(input));
+  }
+
+  listLatestReceptionPending(tenantId: string, processIds: readonly string[]): Promise<ReadonlyMap<string, ReceptionPending>> {
+    return withTenantRls(this.prismaClient, tenantId,
+      (tx) => new PrismaImpoundRepository(tx).listLatestReceptionPending(tenantId, processIds));
+  }
+
   private get client(): PrismaClient { return this.prismaClient; }
 
   findProcessByOpenAction(tenantId: string, openActionId: string): Promise<ImpoundProcess & { readonly openRequestHash: string } | undefined> {
@@ -3218,8 +3300,17 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).createProcess(input));
   }
 
+  findActiveAuctionLot(tenantId: string, processId: string): Promise<ActiveAuctionLot | null> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).findActiveAuctionLot(tenantId, processId));
+  }
+
   listProcesses(input: ListImpoundProcessInput): Promise<ListImpoundProcessResult> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).listProcesses(input));
+    return withTenantRls(
+      this.prismaClient,
+      input.tenantId,
+      (tx) => new PrismaImpoundRepository(tx).listProcesses(input),
+      input.includeQueueTotals ? { isolationLevel: "RepeatableRead" } : undefined,
+    );
   }
 
   aggregateExits(input: ImpoundExitAggregateQuery): Promise<ImpoundExitAggregates> {
@@ -3721,6 +3812,7 @@ function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereI
     AND: [
       {
         tenant_id: input.tenantId,
+        ...(input.processIds !== undefined ? { id: { in: [...input.processIds] } } : {}),
         ...(input.personGap !== undefined ? { party_roles: personGapWhere(input.personGap) } : {}),
         ...(input.delivered === true ? { service_order: { is: { status: "completed" } } } : {}),
         ...(input.statuses !== undefined ? { status: { in: [...input.statuses] } } : {}),

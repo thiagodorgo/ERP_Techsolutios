@@ -5,7 +5,7 @@ import { requireAnyPermission, requirePermission } from "../core-saas/middleware
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import type { Permission } from "../core-saas/permissions/catalog.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
-import { loadActorNoticeEdictPreview } from "../impound/impound.notification-edict.service.js";
+import { buildNoticeEdictPdf, loadActorNoticeEdictPreview, parseNoticeEdictConferenceMark } from "../impound/impound.notification-edict.service.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { parseNotificationEdictMonth } from "../impound/impound.notification-edict.validators.js";
 import { NotificationEdictController, type NotificationEdictServiceResolver } from "./notification-edict.controller.js";
@@ -33,7 +33,8 @@ export function createReportRouter(resolveService?: ReportServiceResolver, resol
     sendExport(response, await billingController.export(request));
   }));
   router.get("/reports/billing/exports/:exportJobId", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await billingController.getExport(request))));
-  router.get("/reports/scopes", requirePermission(REPORT_PERMISSIONS.read), handleAsyncRoute(async (request, response) => sendJson(response, await reportController.listScopes(request))));
+  // B-LEG-M10-05 (05f) — quem lê as remoções pela chave do sistema antigo recebe só os filtros delas (o serviço recorta).
+  router.get("/reports/scopes", requireAnyPermission([REPORT_PERMISSIONS.read, "reports:yard_removals"]), handleAsyncRoute(async (request, response) => sendJson(response, await reportController.listScopes(request))));
   router.get("/reports/cash-flow-projection", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), handleAsyncRoute(async (request, response) => sendJson(response, await reportController.cashFlowProjection(request))));
   // B-LEG-M04-06 (06a, corte dos itens) — detalhe paginado que explica a série: as DUAS chaves da série.
   router.get("/reports/cash-flow-projection/items", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), handleAsyncRoute(async (request, response) => sendJson(response, await reportController.cashFlowProjectionItems(request))));
@@ -52,15 +53,32 @@ export function createReportRouter(resolveService?: ReportServiceResolver, resol
   router.get("/reports/removals/export", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await controller.exportRemovals(request))));
   router.get("/reports/removals/exports/:exportJobId", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await controller.getRemovalsExport(request))));
   // B-LEG-M13-05a — edital mensal (leitura PURA, sem money): lista JSON (read) e documento de impressão
-  // (read + export). O /print é um documento HTML INERTE — CSP sandbox + private,no-store,nosniff.
+  // (read + export). As duas mostram nome de proprietário e exigem também impound:notice_edict. O /print é um documento HTML INERTE — CSP sandbox + private,no-store,nosniff.
   router.get("/reports/notification-edicts/monthly", requirePermission("impound:notice_edict"), handleAsyncRoute(async (request, response) => {
-    if (Object.keys(request.query).some((key) => key !== "month")) throw new ReportError(400, "REPORT_INVALID_REQUEST", "unexpected_filter", "Os filtros do relatório são inválidos.");
-    const { month } = parseNotificationEdictMonth(request.query.month);
-    sendJson(response, { data: await loadActorNoticeEdictPreview(requireTenantContext(request), month) });
+    sendJson(response, { data: await loadMonthlyEdict(request, true) });
   }));
-  router.get("/reports/notification-edicts", requirePermission(REPORT_PERMISSIONS.read), handleAsyncRoute(async (request, response) => sendJson(response, await edictController.listNotificationEdicts(request))));
-  router.get("/reports/notification-edicts/print", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendEdictPrint(response, await edictController.printNotificationEdicts(request))));
+  router.get("/reports/notification-edicts/monthly/pdf", requirePermission("impound:notice_edict"), handleAsyncRoute(async (request, response) => {
+    const mark = parseNoticeEdictConferenceMark(request.query.conference_mark);
+    if (!mark) throw new ReportError(400, "REPORT_INVALID_REQUEST", "conference_mark_required", "Confira a relação do mês antes de baixar o edital.");
+    const result = buildNoticeEdictPdf(await loadMonthlyEdict(request, false, ["month", "conference_mark"]), mark);
+    if (result.status !== 200) {
+      response.status(result.status).json(result.body);
+      return;
+    }
+    sendExport(response, result);
+  }));
+  router.get("/reports/notification-edicts", requirePermission(REPORT_PERMISSIONS.read), requirePermission("impound:notice_edict"), handleAsyncRoute(async (request, response) => {
+    setEdictResponseHeaders(response);
+    sendJson(response, await edictController.listNotificationEdicts(request));
+  }));
+  router.get("/reports/notification-edicts/print", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.export), requirePermission("impound:notice_edict"), handleAsyncRoute(async (request, response) => sendEdictPrint(response, await edictController.printNotificationEdicts(request))));
   return router;
+}
+
+function loadMonthlyEdict(request: Request, includePreviousMonth: boolean, accepted: readonly string[] = ["month"]) {
+  if (Object.keys(request.query).some((key) => !accepted.includes(key))) throw new ReportError(400, "REPORT_INVALID_REQUEST", "unexpected_filter", "Os filtros do relatório são inválidos.");
+  const { month } = parseNotificationEdictMonth(request.query.month);
+  return loadActorNoticeEdictPreview(requireTenantContext(request), month, includePreviousMonth);
 }
 
 function sendJson(response: Response, result: { data: unknown }): void { response.status(200).json({ data: result.data }); }
@@ -69,14 +87,18 @@ function sendExport(response: Response, result: { status: number; file?: ReportE
   response.status(result.status).setHeader("Content-Type", result.file.contentType); response.setHeader("Content-Disposition", `attachment; filename="${result.file.fileName}"`); response.setHeader("Cache-Control", "private, no-store"); response.setHeader("X-Content-Type-Options", "nosniff"); response.send(result.file.body);
 }
 
+function setEdictResponseHeaders(response: Response): void {
+  response.setHeader("Cache-Control", "private, no-store")
+    .setHeader("X-Content-Type-Options", "nosniff");
+}
+
 // Documento de impressão do edital: corpo HTML INERTE servido como anexo, com CSP `sandbox` desligando
 // script/form/link e os mesmos cabeçalhos anti-cache/anti-sniff das rotas de arquivo.
 function sendEdictPrint(response: Response, result: { status: number; file: ReportExportFile }): void {
+  setEdictResponseHeaders(response);
   response.status(result.status)
     .setHeader("Content-Type", result.file.contentType)
     .setHeader("Content-Disposition", `attachment; filename="${result.file.fileName}"`)
-    .setHeader("Cache-Control", "private, no-store")
-    .setHeader("X-Content-Type-Options", "nosniff")
     .setHeader("Content-Security-Policy", "sandbox")
     .send(result.file.body);
 }

@@ -1,70 +1,103 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { useAuth } from "../../providers/AuthProvider";
+import { useTenantContext } from "../../providers/TenantProvider";
 import { adaptBackendNavigationMenu } from "./navigation.adapter";
 import { getMockNavigationMenu } from "./navigation.mock";
 import { getNavigationMenu } from "./navigation.service";
-import type { NavigationItem, NavigationMenuState, NavigationScope } from "./navigation.types";
+import type { NavigationMenuState, NavigationScope } from "./navigation.types";
 
 type UseNavigationMenuOptions = {
   scope?: NavigationScope;
   enabled?: boolean;
 };
 
+type MenuSnapshot = Omit<NavigationMenuState, "refetch">;
+
+const emptyMenu: MenuSnapshot = {
+  items: [],
+  loading: false,
+  error: null,
+  isFallback: true,
+  governedPaths: [],
+  enabledModules: [],
+};
+
+const loadingMenu: MenuSnapshot = { ...emptyMenu, loading: true };
+
 export function useNavigationMenu(options: UseNavigationMenuOptions = {}): NavigationMenuState {
   const { scope, enabled = true } = options;
-  const fallbackItems = useMemo(() => adaptBackendNavigationMenu(getMockNavigationMenu(scope)), [scope]);
-  const [items, setItems] = useState<NavigationItem[]>(fallbackItems);
-  const [loading, setLoading] = useState(enabled);
-  const [error, setError] = useState<Error | null>(null);
-  const [isFallback, setIsFallback] = useState(true);
-  // Ω-ACESSO — vazio no fallback: sem menu real do backend, nada é escondido por provisionamento.
-  const [governedPaths, setGovernedPaths] = useState<string[]>([]);
+  const { session, isAuthenticated } = useAuth();
+  const { activeContext } = useTenantContext();
+  const tenantId = activeContext?.tenantId;
+  const sessionTenantId = session?.tenant?.id;
+  const userId = session?.user.id;
+  const sessionId = session?.sessionId;
+  const token = session?.accessToken;
+  const waitingForContext = !!sessionTenantId && sessionTenantId !== tenantId;
+  const request = useMemo(
+    () => ({ scope, enabled, tenantId, sessionTenantId, userId, sessionId, token, isAuthenticated }),
+    [scope, enabled, tenantId, sessionTenantId, userId, sessionId, token, isAuthenticated],
+  );
+  const fallback = useMemo<MenuSnapshot>(() => ({
+    ...emptyMenu,
+    // Sem menu do backend, nada é escondido por provisionamento.
+    items: adaptBackendNavigationMenu(getMockNavigationMenu(scope)),
+  }), [scope]);
+  const [result, setResult] = useState<{ request: typeof request; menu: MenuSnapshot }>();
+  const active = useRef<{ request: typeof request; controller?: AbortController } | null>(null);
+  const canFetch = enabled && isAuthenticated && !!tenantId && !waitingForContext;
+
+  useLayoutEffect(() => {
+    const current: NonNullable<typeof active.current> = { request };
+    active.current = current;
+    return () => {
+      active.current = null;
+      current.controller?.abort();
+    };
+  }, [request]);
 
   const refetch = useCallback(async () => {
-    if (!enabled) {
-      setItems(fallbackItems);
-      setLoading(false);
-      setError(null);
-      setIsFallback(true);
-      setGovernedPaths([]);
-      return;
-    }
+    const current = active.current;
+    if (!canFetch || !current || current.request !== request) return;
 
-    setLoading(true);
+    current.controller?.abort();
+    const controller = new AbortController();
+    current.controller = controller;
+    setResult({ request, menu: loadingMenu });
+
     try {
-      const response = await getNavigationMenu(scope);
-      const nextItems = adaptBackendNavigationMenu(response);
+      const response = await getNavigationMenu(request.scope, {
+        tenantId: request.tenantId,
+        token: request.token,
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
 
-      if (nextItems.length === 0 && fallbackItems.length > 0) {
-        setItems(fallbackItems);
-        setIsFallback(true);
-        setGovernedPaths([]);
-      } else {
-        setItems(nextItems);
-        setIsFallback(false);
-        setGovernedPaths(response.metadata?.governedPaths ?? []);
-      }
-      setError(null);
+      const items = adaptBackendNavigationMenu(response);
+      const menu = items.length === 0 && fallback.items.length > 0 ? fallback : {
+        ...emptyMenu,
+        items,
+        isFallback: false,
+        governedPaths: response.metadata?.governedPaths ?? [],
+        enabledModules: response.metadata?.enabledModules ?? [],
+      };
+      setResult({ request, menu });
     } catch (caughtError) {
-      setItems(fallbackItems);
-      setError(caughtError instanceof Error ? caughtError : new Error("Navigation menu unavailable."));
-      setIsFallback(true);
-      setGovernedPaths([]);
-    } finally {
-      setLoading(false);
+      if (controller.signal.aborted) return;
+
+      const error = caughtError instanceof Error ? caughtError : new Error("Navigation menu unavailable.");
+      setResult({ request, menu: { ...fallback, error } });
     }
-  }, [enabled, fallbackItems, scope]);
+  }, [canFetch, fallback, request]);
 
   useEffect(() => {
     void refetch();
   }, [refetch]);
 
-  return {
-    items,
-    loading,
-    error,
-    isFallback,
-    governedPaths,
-    refetch,
-  };
+  // No primeiro render da troca, o resultado anterior já não pertence a esta sessão.
+  if (!enabled) return { ...fallback, refetch };
+  if (!isAuthenticated) return { ...emptyMenu, refetch };
+  const menu = canFetch && result?.request === request ? result.menu : loadingMenu;
+  return { ...menu, refetch };
 }

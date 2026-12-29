@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import type { PrismaClient } from "@prisma/client";
 
+import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
 import { withTenantRls } from "../../database/rls.js";
 import type { Attachment, AttachmentStatus, CreateAttachmentInput } from "./attachment.types.js";
 import { findManualFiscalAttachmentTarget, lockProcess as lockManualFiscalProcess } from "../fiscal/fiscal-manual-document-prisma.repository.js";
@@ -9,6 +10,7 @@ import { AttachmentError } from "./attachment.types.js";
 import {
   CUSTODY_DOCUMENT_ENTITY_TYPE,
   FISCAL_MANUAL_DOCUMENT_ENTITY_TYPE,
+  USER_PROFILE_PHOTO_ENTITY_TYPE,
   isCustodyDocumentType,
   type CustodyDocumentType,
 } from "./attachment.types.js";
@@ -21,7 +23,9 @@ import {
   assertManualFiscalAttachmentCapacity,
   assertManualFiscalAttachmentStatus,
   attachmentSupportsRelease,
+  profilePhotoAttachmentInput,
   type AttachmentRepository,
+  type ProfilePhotoFile,
 } from "./attachment.repository.js";
 import {
   acceptedCustodyDocumentsWithName,
@@ -35,7 +39,7 @@ type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
 export class PrismaAttachmentRepository implements AttachmentRepository {
   constructor(
-    private readonly client: PrismaExecutor,
+    private readonly client: Prisma.TransactionClient,
     private readonly fiscalYards?: Pick<FiscalYardAuthorizer, "assertAccess">,
   ) {}
 
@@ -94,6 +98,24 @@ export class PrismaAttachmentRepository implements AttachmentRepository {
       }
       throw error;
     }
+  }
+
+  async mutateOwnProfilePhoto(tenantId: string, userId: string, replacement?: ProfilePhotoFile): Promise<readonly Attachment[]> {
+    // A leitura em READ COMMITTED, depois da trava, vê a foto confirmada por quem tinha a trava antes.
+    await acquireNamedLockExclusive(this.client, `account_profile_photo:${tenantId}:${userId}`);
+    const previous = await this.listAttachments(tenantId, USER_PROFILE_PHOTO_ENTITY_TYPE, userId);
+
+    if (replacement) {
+      const saved = await this.createAttachment(profilePhotoAttachmentInput(tenantId, userId, replacement));
+      if (!saved) throw new AttachmentError(404, "ATTACHMENT_ENTITY_NOT_FOUND", "entity_not_found", "The target entity was not found.");
+    }
+
+    const removed: Attachment[] = [];
+    for (const photo of previous) {
+      const discarded = await this.deleteAttachment(tenantId, photo.id);
+      if (discarded) removed.push(discarded);
+    }
+    return removed;
   }
 
   private async lockManualFiscalAttachmentTarget(input: CreateAttachmentInput): Promise<boolean> {
@@ -278,6 +300,11 @@ export class RlsPrismaAttachmentRepository implements AttachmentRepository {
   createAttachment(input: CreateAttachmentInput): Promise<Attachment | undefined> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) =>
       new PrismaAttachmentRepository(tx, this.fiscalYards).createAttachment(input));
+  }
+  mutateOwnProfilePhoto(tenantId: string, userId: string, replacement?: ProfilePhotoFile): Promise<readonly Attachment[]> {
+    return withTenantRls(this.prismaClient, tenantId,
+      (tx) => new PrismaAttachmentRepository(tx).mutateOwnProfilePhoto(tenantId, userId, replacement),
+      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
   }
   listAttachments(tenantId: string, entityType: string, entityId: string): Promise<Attachment[]> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaAttachmentRepository(tx).listAttachments(tenantId, entityType, entityId));

@@ -121,7 +121,16 @@ import type { PayoutServiceResolver } from "./modules/payouts/payout.controller.
 import type { BillingReportServiceResolver } from "./modules/reports/billing/billing.controller.js";
 import type { LegacyArchiveServiceResolver } from "./modules/legacy-archive/legacy-archive.controller.js";
 import type { LegacyArchivePromotionServiceResolver } from "./modules/legacy-archive/legacy-archive-promotion.controller.js";
-import { createLegacyImportIssuesRouter } from "./modules/legacy-import/index.js";
+import { createApprovedLegacyArchiveInclusionContext } from "./modules/legacy-archive/legacy-archive-approved-inclusion-context.js";
+import { createPrismaLegacyArchivePromotionService } from "./modules/legacy-archive/legacy-archive-promotion.service.js";
+import { createRuntimeApprovalService, type ApprovalService } from "./modules/work-orders/approval.service.js";
+import type { LegacyImportApprovedSource } from "./modules/legacy-import/legacy-import-approved-source.port.js";
+import {
+  createLegacyImportIssuesRouter,
+  createLegacyImportRunOperation,
+  createLegacyImportRunRouter,
+  type LegacyImportRunDependencies,
+} from "./modules/legacy-import/index.js";
 import type { LegacyImportIssuesServiceResolver } from "./modules/legacy-import/legacy-import-issues.controller.js";
 import type { PersistentAuthorizationResolver } from "./modules/core-saas/middleware/persistent-rbac-context.middleware.js";
 import { createLegacyMediaUploadRouter } from "./modules/legacy-import/index.js";
@@ -142,6 +151,8 @@ export type CreateAppOptions = {
   readonly resolveLegacyArchivePromotionService?: LegacyArchivePromotionServiceResolver;
   readonly resolveLegacyImportIssuesService?: LegacyImportIssuesServiceResolver;
   readonly resolveLegacyImportIssuesAuthorization?: PersistentAuthorizationResolver;
+  readonly legacyImportRun?: LegacyImportRunDependencies;
+  readonly resolveLegacyImportRunAuthorization?: PersistentAuthorizationResolver;
   readonly resolveLegacyMediaUploadService?: LegacyMediaUploadServiceResolver;
   readonly resolveLegacyReconciliationService?: LegacyReconciliationServiceResolver;
   readonly getAuthorityMobileAuthService?: (() => Promise<AuthorityMobileAuthService>) | undefined;
@@ -167,8 +178,33 @@ function redactPurchaseQuoteSharePath(request: Request, _response: Response, nex
   next();
 }
 
+function composeApprovedArchiveInclusion(
+  source: LegacyImportApprovedSource,
+  run: LegacyImportRunDependencies & { readCutoverDate: () => string | undefined },
+  override?: LegacyArchivePromotionServiceResolver,
+) {
+  const context = createApprovedLegacyArchiveInclusionContext(source, async (tenantId, batchId) => {
+    const { repository } = await run.resolveTarget();
+    return repository.findBatch(tenantId, batchId);
+  }, run.readCutoverDate);
+  let approvalService: Promise<ApprovalService> | undefined;
+  let promotionService: ReturnType<LegacyArchivePromotionServiceResolver> | undefined;
+  const resolvePromotionService: LegacyArchivePromotionServiceResolver = override ??
+    (() => promotionService ??= createPrismaLegacyArchivePromotionService(context, resolveApprovalService));
+  const resolveApprovalService = (): Promise<ApprovalService> => approvalService ??= createRuntimeApprovalService(async (actor, approval) =>
+    (await resolvePromotionService()).canSelfApproveInclusion(actor, approval));
+  return { resolvePromotionService, resolveApprovalService };
+}
+
 export function createApp(service: ICoreSaasService, options: CreateAppOptions = {}): Express {
   const app = express();
+  const importRun = options.legacyImportRun && {
+    ...options.legacyImportRun,
+    readCutoverDate: options.legacyImportRun.readCutoverDate ?? (() => env.LEGACY_M14_CUTOVER_DATE),
+  };
+  const archiveInclusion = importRun?.approvedSource
+    ? composeApprovedArchiveInclusion(importRun.approvedSource, importRun, options.resolveLegacyArchivePromotionService)
+    : undefined;
   app.use(redactPurchaseQuoteSharePath);
   // B-O6R-01 (§3.8) — sonda BEST-EFFORT do login sem organização: assíncrona, não aguardada,
   // captura total; jamais no caminho do arranque (src/server.ts fica INTOCADO — main().catch
@@ -274,14 +310,21 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   app.use("/api/v1", attachAuthenticatedActor(), createFieldLocationRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createGeoRoutingRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createVehicleOptionsRouter());
-  app.use("/api/v1", attachAuthenticatedActor(), createWorkOrderRouter(undefined, resolveUserName));
+  app.use("/api/v1", attachAuthenticatedActor(), createWorkOrderRouter(undefined, resolveUserName, archiveInclusion?.resolveApprovalService));
   // B-LEG-M14-03 — leitor tenant-scoped do arquivo do sistema antigo. O prefixo é NÚCLEO, mas
   // módulo+tela continuam obrigatórios no router; identidades de plataforma são recusadas no serviço.
-  app.use("/api/v1", attachAuthenticatedActor(), createLegacyArchiveRouter(options.resolveLegacyArchiveService, options.resolveLegacyArchivePromotionService));
+  app.use("/api/v1", attachAuthenticatedActor(), createLegacyArchiveRouter(
+    options.resolveLegacyArchiveService,
+    archiveInclusion?.resolvePromotionService ?? options.resolveLegacyArchivePromotionService,
+  ));
   app.use("/api/v1", attachAuthenticatedActor(), createReportRouter(undefined, undefined, undefined, options.resolveBillingReportService));
   app.use("/api/v1", attachAuthenticatedActor(), createLegacyImportIssuesRouter(
     options.resolveLegacyImportIssuesService,
     options.resolveLegacyImportIssuesAuthorization,
+  ));
+  app.use("/api/v1", attachAuthenticatedActor(), createLegacyImportRunRouter(
+    createLegacyImportRunOperation(importRun),
+    { resolveAuthorization: options.resolveLegacyImportRunAuthorization },
   ));
   // B-GRV-MIGRACAO-MIDIA — envio da virada por link temporário multipart; só tenant_admin (decisoes-dono.md:1742).
   app.use("/api/v1", attachAuthenticatedActor(), createLegacyMediaUploadRouter(options.resolveLegacyMediaUploadService));

@@ -330,9 +330,9 @@ test("C3-11 blocos e abas são os da biblioteca (bloco de 36 px com borda; abas 
   assert.match(css, /\.financeiro-bc__toolbar \.pat-os-tab \{[^}]*min-height: 30px;/);
   assert.match(css, /\.financeiro-b__account:focus-visible \{ outline: 2px solid #2563eb;/);
   const a = renderCheques(ChequesViewA, chequesModel());
-  assert.equal((a.match(/class="financeiro-bc__block"/g) ?? []).length, 5, "Cheques A: os 5 blocos de situação");
+  assert.equal((a.match(/class="financeiro-bc__block"/g) ?? []).length, 6, "Cheques A: os 5 blocos de situação e o filtro Sem bom-para");
   assert.match(a, /class="financeiro-bc__toolbar"/, "Cheques A: a barra das abas de direção");
-  assert.equal((renderCheques(ChequesViewC, chequesModel()).match(/class="financeiro-bc__block"/g) ?? []).length, 5, "Cheques C: os 5 blocos de prazo");
+  assert.equal((renderCheques(ChequesViewC, chequesModel()).match(/class="financeiro-bc__block"/g) ?? []).length, 6, "Cheques C: os 5 blocos de prazo e o filtro Sem bom-para");
   assert.match(renderCheques(ChequesViewB, chequesModel()), /<button[^>]*class="financeiro-b__account"/, "Cheques B: o botão de linha com o foco do sistema");
   for (const View of [FechamentoViewA, FechamentoViewB, FechamentoViewC]) {
     const html = renderFech(View, fechModel({ list: { rows: [closedSep] } }));

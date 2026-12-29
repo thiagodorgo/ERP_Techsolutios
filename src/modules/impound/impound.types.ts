@@ -698,6 +698,7 @@ export type ImpoundPeriodField = (typeof IMPOUND_PERIOD_FIELDS)[number];
 
 export type ListImpoundProcessInput = {
   readonly tenantId: string;
+  readonly processIds?: readonly string[];
   // Conjunto de estados expandido: vem do parâmetro `status` (1 estado) OU `queue` (conjunto de fila).
   readonly statuses?: readonly ImpoundStatus[];
   readonly yardId?: string;
@@ -708,6 +709,7 @@ export type ListImpoundProcessInput = {
   readonly financialInstitutionId?: string;
   readonly financed?: boolean;
   readonly restrictionType?: LegalRestrictionType | "ANY";
+  readonly includeQueueTotals?: boolean;
   readonly withoutActiveAuctionLot?: boolean;
   // B-LEG-M08-03b — lacuna de pessoa (Sem proprietário / Proprietário sem endereço).
   readonly personGap?: PersonGap;
@@ -742,11 +744,33 @@ export type ListImpoundProcessInput = {
   readonly offset: number;
 };
 
+// Situação fiscal da linha, declarada aqui para que os tipos do pátio não dependam do módulo fiscal: a carga do sistema
+// antigo os importa e não pode alcançá-lo, nem por tipo. Quem monta o valor é o serviço, na atribuição que o tsc confere.
+type ImpoundNfseSituation = "rejected" | "stuck" | "unknown" | "to_issue" | "processing" | "confirmed" | "cancelled";
+export type ImpoundProcessNfseRow = {
+  readonly worst: ImpoundNfseSituation | null;
+  readonly withNote: number;
+  readonly confirmed: number;
+  readonly withNoteAmount: string;
+  readonly stuckDays: number | null;
+  readonly noNoteReason: "no_eligible_charges" | "no_settled_charges" | null;
+  readonly rejectionReason: string | null;
+  readonly lines: ReadonlyArray<{
+    readonly chargeId: string;
+    readonly description: string | null;
+    readonly amount: string;
+    readonly situation: ImpoundNfseSituation | "none";
+    readonly number: string | null;
+    readonly daysInProcessing: number | null;
+  }>;
+};
+
 // Linha da lista: o processo + as colunas derivadas pedidas por includeListColumns. "Ent." conta os processos da
 // MESMA organização com a MESMA identidade de veículo (identity_id) — a mesma ligação do Histórico de Custódias do
 // dossiê, então a linha e o dossiê dizem o mesmo número. Sem identidade resolvida, a passagem é só a própria (1).
 export type ImpoundProcessListRow = ImpoundProcess & {
   readonly releasedAt?: Date;
+  readonly nfse?: ImpoundProcessNfseRow | null;
   readonly entryCount?: number;
   // B-LEG-M01-04a (A4) — motivos EM TEXTO das restrições ATIVAS do processo. Vetor vazio = nenhuma restrição
   // registrada; nunca significa "consultado e sem restrição" (T-03). case_number NUNCA entra aqui (A9).
@@ -757,6 +781,7 @@ export type ImpoundProcessListRow = ImpoundProcess & {
   readonly termIssued?: boolean;
   readonly vehicleTypeName?: string | null;
   readonly delivery?: ImpoundProcessDelivery;
+  readonly receptionPending?: ReceptionPending | null;
   readonly activeAuctionEvent?: { readonly id: string; readonly name: string } | null;
 };
 
@@ -767,15 +792,25 @@ export type ImpoundProcessDelivery = {
   readonly deliveredBy?: string;
 };
 
+export type ReceptionPending = {
+  readonly reason: string;
+  readonly recordedAt: Date;
+  readonly actorId?: string;
+  readonly actorName?: string | null;
+};
+
 // Alerta textual da lista: tipo + motivo. Sem número de processo judicial, sem tenant, sem autor.
 export type LegalRestrictionAlert = {
   readonly type: LegalRestrictionType;
   readonly reason: string;
 };
 
+export type ActiveAuctionLot = { readonly id: string; readonly name: string; readonly lotId: string };
+
 // Dossiê (GET /impound-processes/:processId): processo + restrições + perfil operacional (A5).
 export type ImpoundProcessDetail = {
   readonly process: ImpoundProcess;
+  readonly activeAuctionEvent: ActiveAuctionLot | null;
   readonly legalRestrictions: readonly ProcessLegalRestriction[];
   readonly operationalProfile?: ProcessOperationalProfile;
   /** Ausente = quem lê não registra saída (ou o veículo não está no pátio). */
@@ -874,8 +909,17 @@ export type ImpoundProcessSummary = {
   readonly createdAt: Date;
 };
 
+export type ReleaseQueueStatusTotal = {
+  readonly status: string;
+  readonly total: number;
+  readonly withRestriction: number;
+  readonly byYard: readonly { readonly yardId: string | null; readonly count: number }[];
+  readonly byAuthority: readonly { readonly originAuthority: string; readonly count: number }[];
+};
+
 export type ListImpoundProcessResult = {
   readonly items: readonly ImpoundProcessListRow[];
+  readonly queueTotals?: readonly ReleaseQueueStatusTotal[];
   readonly total: number;
   readonly limit: number;
   readonly offset: number;

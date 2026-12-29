@@ -124,7 +124,14 @@ class FieldLocationSyncService {
 
   Future<FieldLocationSyncResult> syncTenant(String tenantId) async {
     final consent = _consentSync;
-    if (consent != null && !await consent.readyToSendPositions(tenantId)) {
+    final session = consent?.captureSession(tenantId);
+    bool sessionStillLive() =>
+        consent == null ||
+        (session != null && consent.isSessionCurrent(session));
+
+    if (consent != null &&
+        (!sessionStillLive() ||
+            !await consent.readyToSendPositions(tenantId))) {
       // A organização ainda não conhece a decisão, ou ela não é "sim": nada
       // sai, e nada gasta tentativa.
       return FieldLocationSyncResult(
@@ -138,14 +145,19 @@ class FieldLocationSyncService {
     final failed = <FieldLocationEvent>[];
 
     for (final event in pending) {
+      if (!sessionStillLive()) break;
       // CR17R2-01 (1): antes de CADA envio, de novo e sem rede (uma revogação
       // pode ter chegado com o envio anterior em voo).
-      if (consent != null && !await consent.positionsStillAllowed(tenantId)) {
+      if (consent != null &&
+          session != null &&
+          !await consent.positionsStillAllowed(session)) {
         break;
       }
+      if (!sessionStillLive()) break;
       FieldLocationEvent updated;
       try {
         final response = await _api.send(event);
+        if (!sessionStillLive()) break;
         updated = event.copyWith(
           serverId: response.serverId,
           syncStatus: SyncStatus.synced,
@@ -155,13 +167,14 @@ class FieldLocationSyncService {
         synced.add(updated);
       } catch (error) {
         if (error is ApiReplayDeferredError) break;
-        if (consent != null && _refusedForConsent(error)) {
+        if (consent != null && session != null && _refusedForConsent(error)) {
           // P8: a organização recusou por falta de consentimento. O local
           // volta a "não decidiu", o não enviado com GPS é apagado e nada é
           // reenviado.
-          await consent.resetAfterServerRefusal(tenantId);
+          await consent.resetAfterServerRefusal(session);
           break;
         }
+        if (!sessionStillLive()) break;
         final mapped = _mapError(error);
         updated = event.copyWith(
           syncStatus: SyncStatus.failed,

@@ -279,7 +279,7 @@ test("T-06 · CA-06: página Filiais carrega por tipo e troca para Setores", asy
     assert.equal(propsOf(byAriaPrefix(page.container, "Setores:")!)["aria-pressed"], true, "Setores passa a ser o bloco ativo");
 
     // O filtro de tipo aparece acima da lista e sai com um clique.
-    await press(byAriaPrefix(page.container, "Limpar o filtro"), "chip do tipo");
+    await press(byAriaPrefix(page.container, "Limpar filtro"), "chip do tipo");
     assert.deepEqual(rows(page.container).map((row) => row.getAttribute("data-row-key")).sort(), ["fil-a", "fil-b", "fil-c"], "o chip devolve a lista de Filiais");
 
     // Linha de uma altura que abre o detalhe do setor.

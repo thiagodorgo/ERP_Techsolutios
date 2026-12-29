@@ -1,5 +1,5 @@
 import { isMockMode } from "../../../config/env";
-import { apiRequest } from "../../../services/api/client";
+import { apiRequest, type ApiReadOptions } from "../../../services/api/client";
 import { adaptReboqueResponse, adaptReboquesResponse } from "./reboques.adapter";
 import type {
   ReboqueAuthorizationFilter,
@@ -29,8 +29,7 @@ export async function listReboquesFromApi(context: ReboquesApiContext, params: P
   }
 
   try {
-    const response = await apiRequest<unknown>(`/provider-vehicles${buildQuery(params)}`, context);
-    return adaptReboquesResponse(response, "api");
+    return await readReboquesCatalog(context, params);
   } catch {
     return {
       items: [],
@@ -39,6 +38,11 @@ export async function listReboquesFromApi(context: ReboquesApiContext, params: P
       fallbackReason: "Não foi possível consultar os Reboques.",
     };
   }
+}
+
+export async function readReboquesCatalog(context: ReboquesApiContext, params: Partial<ReboquesFilters>, options?: ApiReadOptions): Promise<ReboquesData> {
+  const response = await apiRequest<unknown>(`/provider-vehicles${buildQuery(params)}`, { ...context, ...options });
+  return adaptReboquesResponse(response, "api");
 }
 
 export async function getReboque(context: ReboquesApiContext, id: string): Promise<ReboqueItem | null> {

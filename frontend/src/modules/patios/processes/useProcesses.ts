@@ -20,6 +20,8 @@ export function useProcesses(filters: ProcessesFilters) {
   const [stale, setStale] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
   const loadedOnce = useRef(false);
+  // Só a leitura mais nova entra: a resposta atrasada do filtro (ou da organização) anterior é descartada.
+  const request = useRef(0);
 
   const context = useMemo(
     () => ({
@@ -34,14 +36,17 @@ export function useProcesses(filters: ProcessesFilters) {
 
   const refresh = useCallback(async (background = false) => {
     if (!activeContext) return;
+    const id = ++request.current;
 
     if (background) setIsRefreshing(true);
     else setLoading(true);
     setError(null);
     const nextData = await listProcessesFromApi(context, filters);
+    if (id !== request.current) return;
     const failed = nextData.source === "fallback";
     const deniedNow = failed && (nextData.fallbackStatus === 401 || nextData.fallbackStatus === 403);
-    setDenied(deniedNow);
+    // A recusa vale até uma leitura boa: a queda em segundo plano que vier depois dela não vira "sem processos".
+    setDenied((previous) => deniedNow || (failed && background && previous));
     if (failed && background && !deniedNow && loadedOnce.current) {
       setStale(true);
     } else {

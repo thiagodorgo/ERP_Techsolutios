@@ -92,6 +92,15 @@ export type ProcessListItem = {
   readonly originProcessId?: string | null;
   // B-APP-PONTA-A-PONTA FP-5 — a entrega pelo guincho; null sem OS concluída. Só a lista traz.
   readonly delivery?: ProcessDelivery | null;
+  // FP-7 — a última pendência registrada no recebimento. Só a fila "Chegou, aguardando recebimento" traz.
+  readonly receptionPending?: ProcessReceptionPending | null;
+};
+
+/** Informativo: não bloqueia o recebimento, não é situação nova e não substitui documento. */
+export type ProcessReceptionPending = {
+  readonly reason: string;
+  readonly actorName: string | null;
+  readonly recordedAt: string;
 };
 
 /** Quando e quem entregou o veículo no pátio. NUNCA é a entrada (`enteredAt`) nem o início das diárias. */
@@ -254,6 +263,8 @@ export type ProcessDetail = ProcessListItem & {
   readonly exitAct?: ProcessExitAct;
   /** Só existe com uma troca de pátio aberta. */
   readonly yardTransfer?: YardTransferView;
+  /** Leilão a que o veículo está ligado, só no detalhe; `lotId` é o que a retirada usa. */
+  readonly activeAuctionEvent?: ProcessAuctionLink | null;
   readonly vehicleChassis: string | null;
   readonly vehicleRenavam: string | null;
   readonly vehicleBrand: string | null;
@@ -290,6 +301,8 @@ export type ProcessDetail = ProcessListItem & {
   readonly operationalProfile?: OperationalProfile | null;
   readonly regimeEntryCompositionRequired: boolean;
 };
+
+export type ProcessAuctionLink = { readonly id: string | null; readonly name: string | null; readonly lotId: string | null };
 
 // B-LEG-M01-04 — tipos de restrição legal (espelham LEGAL_RESTRICTION_TYPES do backend, impound.types.ts).
 export type LegalRestrictionType = "RENAJUD" | "FINANCING" | "THEFT" | "BLOCK" | "JUDICIAL_CASE";
@@ -495,6 +508,8 @@ export type ProcessesFilters = {
   readonly yardId: string;
   // B-LEG-M12-12b — filtro por setor/filial da entrada.
   readonly branchId?: string;
+  // B-LEG-M09-06 — UOP da entrada (vai ao servidor como uop_id).
+  readonly uopId?: string;
   readonly vehicleTypeId?: string;
   readonly financialInstitutionId?: string;
   readonly financed?: boolean;
@@ -770,6 +785,7 @@ export type ChecklistRunSummaryItem = {
   readonly reopenedFromRunId: string | null;    // de onde ESTA versão nasceu (salto para trás); null se nunca reaberta
   readonly supersededByRunId: string | null;    // quem substituiu ESTA versão (sucessor imediato); null = vigente
   readonly currentRunId: string | null;         // fim da cadeia (a que vale hoje); null na própria vigente
+  readonly historical?: boolean;                // veio do sistema antigo: só consulta, o servidor recusa reabrir
 };
 
 // Ω-VID PR-09 — item do Histórico de Custódias: uma passagem do MESMO veículo (identidade) pelo pátio. §allowlist:

@@ -108,6 +108,8 @@ export type InventoryItemsData = {
   readonly pagination: InventoryPagination;
   readonly source: InventorySource;
   readonly fallbackReason?: string;
+  /** O servidor recusou a consulta (401/403). */
+  readonly refused?: boolean;
   // B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 1) — sinal do topo da lista (a lista vazia guarda aqui).
   readonly costsVisible: boolean;
 };
@@ -117,6 +119,8 @@ export type StockMovementsData = {
   readonly pagination: InventoryPagination;
   readonly source: InventorySource;
   readonly fallbackReason?: string;
+  /** O servidor recusou a consulta (401/403). */
+  readonly refused?: boolean;
 };
 
 // Filtro de situação lógica (compatível com a dense-list: all/active/inactive → is_active).

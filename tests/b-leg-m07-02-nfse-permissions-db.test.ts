@@ -247,4 +247,189 @@ if (!connectionString) {
     assert.equal(denied.permissions.includes("screen:patios:processo:nfse"), false, "deny vigente prevalece");
     assert.deepEqual(denied.deniedPermissions, ["screen:patios:processo:nfse"]);
   });
+
+  test("A8/T-06-db GET NFS-e: alcances persistidos distinguem pátio ausente sem ler ou gravar nota", async (t) => {
+    const [
+      { default: express },
+      { attachAuthenticatedActor },
+      { signAccessToken },
+      { closeServer, createEphemeralRole, getBaseUrl },
+      { withTenantRls },
+      { PrismaFiscalDocumentRepository },
+      { FiscalDocumentService },
+      { PrismaFiscalOrgAuthorizer, PrismaFiscalYardAuthorizer, createDefaultFiscalService },
+      { RlsPrismaProcessPartyRoleRepository },
+      { createFiscalRouter },
+    ] = await Promise.all([
+      import("express"),
+      import("../src/modules/auth/middleware/authenticated-actor.middleware.js"),
+      import("../src/modules/auth/services/jwt.service.js"),
+      import("./helpers/auth-identity-fixture.js"),
+      import("../src/database/rls.js"),
+      import("../src/modules/fiscal/fiscal-document-prisma.repository.js"),
+      import("../src/modules/fiscal/fiscal-document.service.js"),
+      import("../src/modules/fiscal/fiscal.service.js"),
+      import("../src/modules/parties/process-party-prisma.repository.js"),
+      import("../src/modules/fiscal/fiscal.routes.js"),
+    ]);
+    const runtime = await createEphemeralRole(client, connectionString);
+    const prismaGlobal = globalThis as { prisma?: typeof runtime.client };
+    const previousPrisma = prismaGlobal.prisma;
+    prismaGlobal.prisma = runtime.client;
+    const tenantId = randomUUID();
+    const yardId = randomUUID();
+    const profileId = randomUUID();
+    const own = { processId: randomUUID(), chargeId: randomUUID(), yardId };
+    const noYard = { processId: randomUUID(), chargeId: randomUUID(), yardId: null };
+    const actors = ["YARD", "ORGANIZATION"].map((scope) => {
+      const userId = randomUUID();
+      return { scope, userId, sessionId: randomUUID(), email: `nfse-scope-${userId}@example.invalid` };
+    });
+    const classificationId = randomUUID();
+    const taxRuleId = randomUUID();
+    const issuerId = randomUUID();
+    const noteId = randomUUID();
+    const actorId = actors[0]!.userId;
+    const tenantFilter = { where: { tenant_id: tenantId } };
+    const inTenant = <T>(operation: (tx: import("@prisma/client").Prisma.TransactionClient) => Promise<T>) =>
+      withTenantRls(client, tenantId, operation);
+
+    let server: import("node:http").Server | undefined;
+    try {
+      await client.tenant.create({
+        data: { id: tenantId, name: "Escopo NFS-e", slug: `nfse-scope-${tenantId}`, modules: ["patios"] },
+      });
+      createdTenants.push(tenantId);
+      // O gatilho de abertura preenche o retrato de regime a partir do perfil. A linha sem pátio
+      // ainda está IN_REMOVAL, com identificação pendente e sem data de entrada.
+      await inTenant(async (tx) => {
+        await tx.yard.create({ data: { id: yardId, tenant_id: tenantId, name: "Pátio próprio", address: "Rua de teste, 1" } });
+        await tx.$executeRaw`INSERT INTO jurisdiction_profiles (id, tenant_id, name, scope)
+          VALUES (${profileId}::uuid, ${tenantId}::uuid, 'Perfil sintético', 'PUBLIC_AGREEMENT')`;
+        const finance = await tx.role.create({
+          data: { tenant_id: tenantId, key: "finance", name: "Financeiro de teste", scope: "tenant" },
+        });
+        const permission = await tx.permission.findUniqueOrThrow({ where: { key: "fiscal_documents:read" } });
+        for (const actor of actors) {
+          await tx.user.create({ data: {
+            id: actor.userId, tenant_id: tenantId, name: "Leitor fiscal", email: actor.email, status: "active",
+          } });
+          await tx.authSession.create({ data: {
+            id: actor.sessionId, tenant_id: tenantId, user_id: actor.userId,
+            refresh_token_hash: randomUUID(), expires_at: new Date(Date.now() + 3_600_000),
+          } });
+          await new UserRoleRepository(tx).assignRole({ tenant_id: tenantId, user_id: actor.userId, role_id: finance.id });
+          await new UserPermissionGrantRepository(tx).upsert({
+            tenant_id: tenantId, user_id: actor.userId, permission_id: permission.id, effect: "allow",
+            starts_at: new Date(Date.now() - 60_000), expires_at: new Date(Date.now() + 3_600_000),
+            reason: "Leitura fiscal para os dois alcances do ensaio", actor_user_id: actor.userId,
+          });
+          await tx.userAccessScope.create({ data: {
+            tenant_id: tenantId, user_id: actor.userId, scope_type: actor.scope,
+            yard_id: actor.scope === "YARD" ? yardId : null, created_by: actor.userId, updated_by: actor.userId,
+          } });
+        }
+
+        for (const item of [own, noYard]) {
+          const status = item.yardId ? "RELEASED" : "IN_REMOVAL";
+          const enteredAt = item.yardId ? new Date() : null;
+          await tx.$executeRaw`INSERT INTO impound_processes (
+            id, tenant_id, profile_id, origin_authority, vehicle_unidentified, unidentified_reason,
+            status, entered_at, yard_id, removal_document_number, custody_seq_head
+          ) VALUES (${item.processId}::uuid, ${tenantId}::uuid, ${profileId}::uuid,
+            'Autoridade', true, 'Aguardando identificação', ${status}, ${enteredAt}, ${item.yardId}::uuid, ${item.processId}, 0)`;
+          await tx.$executeRaw`INSERT INTO process_charges (
+            id, tenant_id, process_id, kind, description, quantity, unit_amount, total_amount, currency, settled_at
+          ) VALUES (${item.chargeId}::uuid, ${tenantId}::uuid, ${item.processId}::uuid,
+            'REMOVAL', 'Encargo sintético', 1, 100, 100, 'BRL', ${enteredAt})`;
+        }
+
+        await tx.$executeRaw`INSERT INTO fiscal_service_classifications (
+          id, tenant_id, service_code, description, is_withheld, is_cte, status, approved_by, approved_at, created_by, updated_by
+        ) VALUES (${classificationId}::uuid, ${tenantId}::uuid, '06.04', 'Serviço sintético', false, false,
+          'ACTIVE', ${actorId}::uuid, now(), ${actorId}::uuid, ${actorId}::uuid)`;
+        await tx.$executeRaw`INSERT INTO fiscal_tax_rules (
+          id, tenant_id, yard_id, scope_type, tax_level, tax_code, rate_percent, regime, status, approved_by, approved_at, created_by
+        ) VALUES (${taxRuleId}::uuid, ${tenantId}::uuid, ${yardId}::uuid, 'YARD', 'MUNICIPAL', 'ISS',
+          5, '1', 'ACTIVE', ${actorId}::uuid, now(), ${actorId}::uuid)`;
+        await tx.$executeRaw`INSERT INTO tenant_fiscal_settings (
+          id, tenant_id, scope_type, issuer_document, issuer_municipality_code, credential_secret_ref, status, approved_by, approved_at, created_by
+        ) VALUES (${issuerId}::uuid, ${tenantId}::uuid, 'TENANT', '12345678000190', '3550308',
+          'secret://synthetic', 'ACTIVE', ${actorId}::uuid, now(), ${actorId}::uuid)`;
+        await tx.$executeRaw`INSERT INTO fiscal_documents (
+          id, tenant_id, process_id, charge_id, yard_id, status, total_amount, recipient_role, recipient_snapshot,
+          classification_id, tax_rule_id, issuer_setting_id, service_snapshot, actor_id, client_action_id,
+          payload_digest, dispatch_state, external_id, issued_at, created_by, updated_by
+        ) VALUES (${noteId}::uuid, ${tenantId}::uuid, ${own.processId}::uuid, ${own.chargeId}::uuid,
+          ${yardId}::uuid, 'CONFIRMED', 100, 'OWNER', '{}'::jsonb, ${classificationId}::uuid, ${taxRuleId}::uuid,
+          ${issuerId}::uuid, '{}'::jsonb, ${actorId}::uuid, ${noteId}, repeat('d',64), 'DONE', ${noteId},
+          now(), ${actorId}::uuid, ${actorId}::uuid)`;
+      });
+
+      const notes = new PrismaFiscalDocumentRepository(runtime.client);
+      const fiscal = new FiscalDocumentService(
+        notes, await createDefaultFiscalService(), new RlsPrismaProcessPartyRoleRepository(runtime.client),
+        new PrismaFiscalYardAuthorizer(runtime.client), undefined, undefined, undefined,
+        new PrismaFiscalOrgAuthorizer(runtime.client),
+      );
+      const readNote = t.mock.method(notes, "findByCharge");
+      const app = express();
+      app.use("/api/v1", attachAuthenticatedActor(), createFiscalRouter(
+        undefined, async () => fiscal, createPersistentAuthorizationResolver(runtime.client),
+      ));
+      server = app.listen(0, "127.0.0.1");
+      const baseUrl = await getBaseUrl(server);
+      const [restricted, wholeOrg] = await Promise.all(actors.map((actor) => signAccessToken({
+        user_id: actor.userId, tenant_id: tenantId, email: actor.email, roles: ["finance"], session_id: actor.sessionId,
+      })));
+      const get = async (token: string, item: { processId: string; chargeId: string }) => {
+        const response = await fetch(`${baseUrl}/api/v1/impound-processes/${item.processId}/charges/${item.chargeId}/nfse`, {
+          headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15_000),
+        });
+        return { status: response.status, body: await response.json() };
+      };
+      const snapshot = () => inTenant(async (tx) => ({
+        documents: await tx.fiscalDocument.findMany({ ...tenantFilter, orderBy: { id: "asc" } }),
+        events: await tx.fiscalDocumentEvent.count(tenantFilter),
+        actions: await tx.fiscalDocumentAction.count(tenantFilter),
+      }));
+      const before = await snapshot();
+      assert.deepEqual(before.documents.map(({ id }) => id), [noteId]);
+
+      const missing = await get(restricted!, { ...noYard, processId: randomUUID() });
+      assert.deepEqual([missing.status, missing.body.error?.reason], [404, "process_not_found"]);
+      assert.deepEqual(await get(restricted!, noYard), missing);
+      const whole = await get(wholeOrg!, noYard);
+      assert.deepEqual([whole.status, whole.body.error?.reason], [422, "yard_required"]);
+      assert.equal(readNote.mock.callCount(), 0, "as recusas precedem o leitor fiscal Prisma");
+      assert.deepEqual(await snapshot(), before, "as recusas não alteram documentos, eventos nem ações fiscais");
+
+      const existing = await get(restricted!, own);
+      assert.equal(existing.status, 200, JSON.stringify(existing.body));
+      assert.equal(existing.body.data.id, noteId);
+      assert.deepEqual(readNote.mock.calls.map(({ arguments: args }) => args), [[tenantId, own.processId, own.chargeId]]);
+    } finally {
+      try {
+        if (server) await closeServer(server);
+        await inTenant(async (tx) => {
+          await tx.auditLog.deleteMany(tenantFilter);
+          await tx.fiscalDocument.deleteMany(tenantFilter);
+          await tx.fiscalServiceClassification.deleteMany(tenantFilter);
+          await tx.fiscalTaxRule.deleteMany(tenantFilter);
+          await tx.tenantFiscalSetting.deleteMany(tenantFilter);
+          await tx.processCharge.deleteMany(tenantFilter);
+          await tx.impoundProcess.deleteMany(tenantFilter);
+          await tx.userAccessScope.deleteMany(tenantFilter);
+          await tx.authSession.deleteMany(tenantFilter);
+          await tx.userRoleAssignment.deleteMany(tenantFilter);
+          await tx.role.deleteMany({ where: { tenant_id: tenantId } });
+          await tx.yard.deleteMany(tenantFilter);
+          await tx.jurisdictionProfile.deleteMany(tenantFilter);
+        });
+      } finally {
+        prismaGlobal.prisma = previousPrisma;
+        await runtime.drop();
+      }
+    }
+  });
 }

@@ -1,16 +1,18 @@
 import { Router, type RequestHandler } from "express";
 
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
-import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
+import { requirePermission, requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { AuthorityRemovalQueueController, type AuthorityRemovalQueueServiceResolver } from "./authority-removal-queue.controller.js";
 import { createDefaultAuthorityRemovalQueueService } from "./authority-removal-queue.service.js";
+import { triagePhotoReadHandler } from "./authority-removal-photo-read.js";
 import { AuthorityRemovalQueueError } from "./authority-removal-queue.types.js";
 
 export const AUTHORITY_REMOVAL_PERMISSIONS = {
   read: "authority_removals:read",
   receive: "authority_removals:receive",
+  claim: "work_orders:claim",
 } as const;
 
 type ControllerResult = { readonly body?: unknown; readonly data?: unknown };
@@ -29,11 +31,16 @@ export function createAuthorityRemovalQueueRouter(
   // Antes das rotas com id: "preferences" não é um pedido.
   router.get("/authority-removals/preferences", requirePermission(AUTHORITY_REMOVAL_PERMISSIONS.read), send((request) => controller.getPreference(request)));
   router.put("/authority-removals/preferences", requirePermission(AUTHORITY_REMOVAL_PERMISSIONS.read), send((request) => controller.savePreference(request)));
+  router.get("/authority-removals/claims", requirePermission(AUTHORITY_REMOVAL_PERMISSIONS.claim), send((request) => controller.listClaims(request)));
   router.get("/authority-removals/:callId", requirePermission(AUTHORITY_REMOVAL_PERMISSIONS.read), send((request) => controller.get(request)));
   router.get("/authority-removals/:callId/handoff", requirePermission(AUTHORITY_REMOVAL_PERMISSIONS.read), send((request) => controller.handoff(request)));
   router.get("/authority-removals/:callId/options", requirePermission(AUTHORITY_REMOVAL_PERMISSIONS.receive), send((request) => controller.options(request)));
+  const readPhoto = triagePhotoReadHandler(requireTenantContext);
+  router.get("/authority-removals/:callId/photos", requirePermission(AUTHORITY_REMOVAL_PERMISSIONS.receive), readPhoto);
+  router.get("/authority-removals/:callId/photos/:photoRef", requirePermission(AUTHORITY_REMOVAL_PERMISSIONS.receive), readPhoto);
   router.patch("/authority-removals/:callId/triage", requirePermission(AUTHORITY_REMOVAL_PERMISSIONS.receive), send((request) => controller.triage(request)));
   router.post("/authority-removals/:callId/receive", requirePermission(AUTHORITY_REMOVAL_PERMISSIONS.receive), send((request) => controller.receive(request)));
+  router.post("/authority-removals/:callId/claim", requirePermission(AUTHORITY_REMOVAL_PERMISSIONS.claim), send((request) => controller.claim(request)));
   router.post("/authority-removals/:callId/merge", requirePermission(AUTHORITY_REMOVAL_PERMISSIONS.receive), send((request) => controller.merge(request)));
 
   return router;

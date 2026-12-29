@@ -8,7 +8,12 @@ import test from "node:test";
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
 
+import express from "express";
+
 import { createApp } from "../src/app.js";
+import { attachAuthenticatedActor } from "../src/modules/auth/index.js";
+import { installFinalErrorHandler } from "../src/infra/http/final-error-handler.js";
+import { createReportRouter } from "../src/modules/reports/report.routes.js";
 import { createPortalApp } from "../src/portal-app.js";
 import { BUSINESS_TIMEZONE } from "../src/config/business-time.js";
 import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.service.js";
@@ -35,7 +40,7 @@ import { civilMonthRangeUtc } from "../src/modules/reports/report.validators.js"
 import { resetTenantSettingRuntimeForTests } from "../src/modules/tenant-settings/tenant-setting.service.js";
 
 // B-LEG-M13-05a — edital mensal e documento (fatia 05a, memória). Cobre o contrato de leitura PURA nos dois
-// braços (ERP com reports:read/export + portal com JWE+ACTIVE+unidade): permissões (T-ED-01), janela do mês
+// braços (ERP com reports:read/export e impound:notice_edict + portal com JWE+ACTIVE+unidade): permissões (T-ED-01), janela do mês
 // civil semiaberta (T-ED-02), tipo fixo COMPLEMENTARY_EDICT + quatro estados (T-ED-03), lista≡documento com
 // default DUE e credor (T-ED-04), documento inerte/escapado (T-ED-05), allowlist sem campos proibidos
 // (T-ED-06), autorização do portal (T-ED-07) e escopo unidade+descendentes (T-ED-08).
@@ -173,12 +178,12 @@ async function seedCredential(ctx: Pick<PortalCtx, "tenantId">, opts: { authorit
   return { session: await signAuthoritySession({ credentialId: created.id }, { secret: SESSION_SECRET }) };
 }
 
-async function portalGet(ctx: PortalCtx, path: string, session?: string): Promise<{ status: number; text: string; json: () => any }> {
+async function portalGet(ctx: PortalCtx, path: string, session?: string): Promise<{ status: number; headers: Headers; text: string; json: () => any }> {
   const response = await fetch(`${ctx.baseUrl}/portal/v1/authority${path}`, {
     headers: session ? { authorization: `Bearer ${session}` } : {},
   });
   const text = await response.text();
-  return { status: response.status, text, json: () => JSON.parse(text) as unknown };
+  return { status: response.status, headers: response.headers, text, json: () => JSON.parse(text) as unknown };
 }
 
 type EdictListPayload = { data: { items: Array<{ plate: string | null; creditorName: string | null; status: string; statusLabel: string; [key: string]: unknown }>; total: number } };
@@ -217,20 +222,20 @@ test("T-ED-DOC-01 contrato do portal diz que o histórico entra só pela unidade
   assert.doesNotMatch(line, /braço histórico é vazio/);
 });
 
-test("T-ED-01 console exige reports:read para lista e reports:export para documento", async (t) => {
+test("T-ED-01 console exige a permissão do edital, reports:read para lista e reports:export para documento", async (t) => {
   const { base, headers } = await erpApp(t);
   getMemoryNotificationEdictRepositoryForTests().setVivo(ERP_TENANT, [vivo()]);
 
-  const noRead = await fetch(`${base}/api/v1/reports/notification-edicts?month=${MONTH}`, { headers: { ...headers, "x-permissions": "reports:export" } });
+  const noRead = await fetch(`${base}/api/v1/reports/notification-edicts?month=${MONTH}`, { headers: { ...headers, "x-permissions": "reports:export,impound:notice_edict" } });
   assert.equal(noRead.status, 403);
 
-  const list = await fetch(`${base}/api/v1/reports/notification-edicts?month=${MONTH}`, { headers: { ...headers, "x-permissions": "reports:read" } });
+  const list = await fetch(`${base}/api/v1/reports/notification-edicts?month=${MONTH}`, { headers: { ...headers, "x-permissions": "reports:read,impound:notice_edict" } });
   assert.equal(list.status, 200);
 
-  const printNoExport = await fetch(`${base}/api/v1/reports/notification-edicts/print?month=${MONTH}`, { headers: { ...headers, "x-permissions": "reports:read" } });
+  const printNoExport = await fetch(`${base}/api/v1/reports/notification-edicts/print?month=${MONTH}`, { headers: { ...headers, "x-permissions": "reports:read,impound:notice_edict" } });
   assert.equal(printNoExport.status, 403);
 
-  const print = await fetch(`${base}/api/v1/reports/notification-edicts/print?month=${MONTH}`, { headers: { ...headers, "x-permissions": "reports:read,reports:export" } });
+  const print = await fetch(`${base}/api/v1/reports/notification-edicts/print?month=${MONTH}`, { headers: { ...headers, "x-permissions": "reports:read,reports:export,impound:notice_edict" } });
   assert.equal(print.status, 200);
 });
 
@@ -250,10 +255,14 @@ test("T-ED-02 mês civil usa intervalo semiaberto [from, toExclusive)", async ()
     vivo({ plate: "EDGE-OUT", dueAt: new Date("2026-12-01T03:00:00.000Z") }),
     vivo({ plate: "EDGE-IN", dueAt: new Date("2026-12-01T02:59:59.999Z") }),
     vivo({ plate: "EARLY-IN", dueAt: new Date("2026-11-01T03:00:00.000Z") }),
+    vivo({ plate: "MANAUS-START-OUT", timeZone: "America/Manaus", dueAt: new Date("2026-11-01T03:59:59.999Z") }),
+    vivo({ plate: "MANAUS-START-IN", timeZone: "America/Manaus", dueAt: new Date("2026-11-01T04:00:00.000Z") }),
+    vivo({ plate: "MANAUS-END-IN", timeZone: "America/Manaus", dueAt: new Date("2026-12-01T03:59:59.999Z") }),
+    vivo({ plate: "MANAUS-END-OUT", timeZone: "America/Manaus", dueAt: new Date("2026-12-01T04:00:00.000Z") }),
   ]);
   const result = await createMemoryNotificationEdictService().list(actor(), { month: "2026-11" }, { limit: 50, offset: 0 });
-  assert.deepEqual(new Set(result.items.map((item) => item.plate)), new Set(["EDGE-IN", "EARLY-IN"]));
-  assert.equal(result.total, 2);
+  assert.deepEqual(new Set(result.items.map((item) => item.plate)), new Set(["EDGE-IN", "EARLY-IN", "MANAUS-START-IN", "MANAUS-END-IN"]));
+  assert.equal(result.total, 4);
 });
 
 test("T-ED-03 somente edital complementar compõe relatório (tipo fixo) e quatro estados filtram", async (t) => {
@@ -273,7 +282,7 @@ test("T-ED-03 somente edital complementar compõe relatório (tipo fixo) e quatr
     ["FAILED", "ST-FAI"],
   ] as const;
   for (const [status, plate] of cases) {
-    const res = await fetch(`${base}/api/v1/reports/notification-edicts?month=${MONTH}&status=${status}`, { headers: { ...headers, "x-permissions": "reports:read" } });
+    const res = await fetch(`${base}/api/v1/reports/notification-edicts?month=${MONTH}&status=${status}`, { headers: { ...headers, "x-permissions": "reports:read,impound:notice_edict" } });
     assert.equal(res.status, 200);
     const payload = (await res.json()) as { data: { items: Array<{ plate: string | null }> } };
     assert.deepEqual(payload.data.items.map((item) => item.plate), [plate]);
@@ -281,7 +290,7 @@ test("T-ED-03 somente edital complementar compõe relatório (tipo fixo) e quatr
 
   assert.equal(repo.lastQuery?.kind, "COMPLEMENTARY_EDICT");
 
-  const bad = await fetch(`${base}/api/v1/reports/notification-edicts?month=${MONTH}&status=BOGUS`, { headers: { ...headers, "x-permissions": "reports:read" } });
+  const bad = await fetch(`${base}/api/v1/reports/notification-edicts?month=${MONTH}&status=BOGUS`, { headers: { ...headers, "x-permissions": "reports:read,impound:notice_edict" } });
   assert.equal(bad.status, 400);
 });
 
@@ -295,7 +304,7 @@ test("T-ED-04 documento e lista têm mesmas linhas (default DUE) e credor presen
   ]);
   repo.setHistorico(ERP_TENANT, [historico({ plate: "H-OLD-1" })]);
 
-  const listRes = await fetch(`${base}/api/v1/reports/notification-edicts?month=${MONTH}&status=DUE`, { headers: { ...headers, "x-permissions": "reports:read" } });
+  const listRes = await fetch(`${base}/api/v1/reports/notification-edicts?month=${MONTH}&status=DUE`, { headers: { ...headers, "x-permissions": "reports:read,impound:notice_edict" } });
   assert.equal(listRes.status, 200);
   const listPayload = (await listRes.json()) as EdictListPayload;
   assert.equal(listPayload.data.total, 3); // 2 vivo DUE + 1 histórico (substituto DUE); ISSUED fora
@@ -303,11 +312,17 @@ test("T-ED-04 documento e lista têm mesmas linhas (default DUE) e credor presen
   for (const item of listPayload.data.items) assert.equal(item.status, "DUE");
   assert.equal(listPayload.data.items.find((item) => item.plate === "P-DUE-1")?.creditorName, "Credor Alpha");
 
-  const printRes = await fetch(`${base}/api/v1/reports/notification-edicts/print?month=${MONTH}`, { headers: { ...headers, "x-permissions": "reports:read,reports:export" } });
+  const printRes = await fetch(`${base}/api/v1/reports/notification-edicts/print?month=${MONTH}`, { headers: { ...headers, "x-permissions": "reports:read,reports:export,impound:notice_edict" } });
   assert.equal(printRes.status, 200);
   const html = await printRes.text();
   for (const item of listPayload.data.items) assert.ok(html.includes(item.plate!), `documento deve conter placa ${item.plate}`);
   assert.ok(html.includes("Credor Alpha"));
+
+  const pageRes = await fetch(`${base}/api/v1/reports/notification-edicts?month=${MONTH}&status=DUE&limit=1&offset=2`, { headers: { ...headers, "x-permissions": "reports:read,impound:notice_edict" } });
+  assert.equal(pageRes.status, 200);
+  const page = (await pageRes.json()) as EdictListPayload;
+  assert.equal(page.data.total, listPayload.data.total);
+  assert.deepEqual(page.data.items.map((item) => item.plate), ["H-OLD-1"]);
   assert.ok(!html.includes("P-ISS"));
   assert.match(html, /\(3 registros\)/);
 });
@@ -318,7 +333,7 @@ test("T-ED-05 documento é inerte e escapado (CSP sandbox + no-store + nosniff)"
     vivo({ plate: "XSS-1", ownerName: `<script>alert("owned")</script>`, drv: `A&B "quoted"`, status: "DUE" }),
   ]);
 
-  const res = await fetch(`${base}/api/v1/reports/notification-edicts/print?month=${MONTH}`, { headers: { ...headers, "x-permissions": "reports:read,reports:export" } });
+  const res = await fetch(`${base}/api/v1/reports/notification-edicts/print?month=${MONTH}`, { headers: { ...headers, "x-permissions": "reports:read,reports:export,impound:notice_edict" } });
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("content-security-policy"), "sandbox");
   assert.equal(res.headers.get("cache-control"), "private, no-store");
@@ -329,6 +344,11 @@ test("T-ED-05 documento é inerte e escapado (CSP sandbox + no-store + nosniff)"
   assert.ok(!html.includes("<script>alert"));
   assert.ok(html.includes("&lt;script&gt;alert(&quot;owned&quot;)&lt;/script&gt;"));
   assert.ok(html.includes("A&amp;B &quot;quoted&quot;"));
+
+  const list = await fetch(`${base}/api/v1/reports/notification-edicts?month=${MONTH}`, { headers: { ...headers, "x-permissions": "reports:read,impound:notice_edict" } });
+  assert.equal(list.status, 200);
+  assert.equal(list.headers.get("cache-control"), "private, no-store");
+  assert.equal(list.headers.get("x-content-type-options"), "nosniff");
 });
 
 test("T-ED-06 allowlist omite tenant documento endereço conta storage", async (t) => {
@@ -336,7 +356,7 @@ test("T-ED-06 allowlist omite tenant documento endereço conta storage", async (
   const { base, headers } = await erpApp(t);
   getMemoryNotificationEdictRepositoryForTests().setVivo(ERP_TENANT, [vivo({ processId, status: "DUE" })]);
 
-  const listRes = await fetch(`${base}/api/v1/reports/notification-edicts?month=${MONTH}&status=DUE`, { headers: { ...headers, "x-permissions": "reports:read" } });
+  const listRes = await fetch(`${base}/api/v1/reports/notification-edicts?month=${MONTH}&status=DUE`, { headers: { ...headers, "x-permissions": "reports:read,impound:notice_edict" } });
   assert.equal(listRes.status, 200);
   const listText = await listRes.text();
   const listPayload = JSON.parse(listText) as { data: { items: Array<Record<string, unknown>> } };
@@ -348,7 +368,7 @@ test("T-ED-06 allowlist omite tenant documento endereço conta storage", async (
   assert.ok(!listText.includes(ERP_TENANT));
   assert.ok(!listText.includes(processId));
 
-  const printRes = await fetch(`${base}/api/v1/reports/notification-edicts/print?month=${MONTH}`, { headers: { ...headers, "x-permissions": "reports:read,reports:export" } });
+  const printRes = await fetch(`${base}/api/v1/reports/notification-edicts/print?month=${MONTH}`, { headers: { ...headers, "x-permissions": "reports:read,reports:export,impound:notice_edict" } });
   assert.equal(printRes.status, 200);
   const html = await printRes.text();
   assert.ok(!html.includes(ERP_TENANT));
@@ -373,6 +393,11 @@ test("T-ED-07 portal valida JWE ACTIVE e unidade (401 uniforme; sem unidade vazi
   const denied = await portalGet(ctx, "/reports/notification-edicts?month=2026-11", suspended.session);
   assert.equal(denied.status, 401);
   assert.equal(denied.text, noSession.text);
+  for (const session of [undefined, "not-a-jwe", suspended.session]) {
+    const deniedPrint = await portalGet(ctx, "/reports/notification-edicts/print?month=2026-11", session);
+    assert.equal(deniedPrint.status, 401);
+    assert.equal(deniedPrint.text, noSession.text);
+  }
 
   const noUnit = await seedCredential(ctx, { authorityUnitId: null });
   const empty = await portalGet(ctx, "/reports/notification-edicts?month=2026-11", noUnit.session);
@@ -380,6 +405,10 @@ test("T-ED-07 portal valida JWE ACTIVE e unidade (401 uniforme; sem unidade vazi
   const emptyPayload = empty.json() as { data: { items: unknown[]; total: number } };
   assert.equal(emptyPayload.data.total, 0);
   assert.deepEqual(emptyPayload.data.items, []);
+  const emptyPrint = await portalGet(ctx, "/reports/notification-edicts/print?month=2026-11", noUnit.session);
+  assert.equal(emptyPrint.status, 200);
+  assert.match(emptyPrint.text, /\(0 registros\)/);
+  assert.match(emptyPrint.text, /<tbody><\/tbody>/);
 
   const cred = await seedCredential(ctx, { authorityUnitId: unitX });
   const ok = await portalGet(ctx, "/reports/notification-edicts?month=2026-11", cred.session);
@@ -416,6 +445,55 @@ test("T-ED-08 descendente entra e irmã fica fora; filtro cliente não amplia", 
   assert.deepEqual(new Set(widenedPayload.data.items.map((item) => item.plate)), new Set(["PX-1", "PY-1"]));
 });
 
+test("T-ED-04/05/06 portal imprime as linhas autorizadas na ordem da lista e protege o documento e o JSON", async (t) => {
+  const ctx = await portalHarness(t);
+  const root = await seedUnit(ctx, "ORGAO", "Raiz");
+  const child = await seedUnit(ctx, "DELEGACIA", "Filha", root);
+  const sibling = await seedUnit(ctx, "ORGAO", "Irmã");
+  const { session } = await seedCredential(ctx, { authorityUnitId: root });
+  const repo = getMemoryNotificationEdictRepositoryForTests();
+  const live = vivo({ drv: "DRV-ROOT", ownerName: "<Proprietário & Filho>", unitId: root });
+  repo.setVivo(ctx.tenantId, [
+    live,
+    vivo({ drv: "DRV-ISSUED", status: "ISSUED", unitId: child }),
+    vivo({ drv: "DRV-SIBLING", unitId: sibling }),
+  ]);
+  repo.setHistorico(ctx.tenantId, [historico({ drv: "DRV-HISTORY", unitId: child })]);
+  repo.setVivo(ctx.otherTenantId, [vivo({ drv: "DRV-OTHER-TENANT", unitId: root })]);
+
+  for (const status of ["DUE", "ISSUED"] as const) {
+    const list = await portalGet(ctx, `/reports/notification-edicts?month=${MONTH}&status=${status}`, session);
+    const printStatus = status === "DUE" ? "" : `&status=${status}`;
+    const print = await portalGet(ctx, `/reports/notification-edicts/print?month=${MONTH}${printStatus}`, session);
+    assert.equal(list.status, 200);
+    assert.equal(print.status, 200);
+
+    const { data } = list.json() as EdictListPayload;
+    const expectedDrvs = status === "DUE" ? ["DRV-ROOT", "DRV-HISTORY"] : ["DRV-ISSUED"];
+    assert.deepEqual(data.items.map((item) => item.drv), expectedDrvs);
+    assert.deepEqual(Array.from(print.text.matchAll(/<tr><td>(DRV-[A-Z-]+)<\/td>/g), (row) => row[1]), expectedDrvs);
+    assert.equal(data.total, expectedDrvs.length);
+    assert.ok(print.text.includes(data.total === 1 ? "(1 registro)" : `(${data.total} registros)`));
+    if (status === "DUE") {
+      assert.ok(print.text.includes("&lt;Proprietário &amp; Filho&gt;"));
+      assert.ok(!print.text.includes(live.ownerName!));
+    }
+
+    for (const item of data.items) assert.deepEqual(Object.keys(item).sort(), [...ALLOWLIST_KEYS].sort());
+    for (const privateId of [ctx.tenantId, live.processId]) {
+      assert.ok(!list.text.includes(privateId));
+      assert.ok(!print.text.includes(privateId));
+    }
+    assert.match(print.text, /@page\s*\{\s*size:\s*A4 landscape/);
+    assert.doesNotMatch(print.text, /<(?:script|iframe|img|link|form|a)\b|\b(?:src|href)\s*=/i);
+    assert.equal(print.headers.get("content-security-policy"), "sandbox");
+    for (const response of [print, list]) {
+      assert.equal(response.headers.get("cache-control"), "private, no-store");
+      assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+    }
+  }
+});
+
 // ── B-GRV-TESTES-914 — o filtro de pátio e de filial do console vale para os dois braços ─────────────────────
 const T914_YARD_1 = "a1a1a1a1-0000-4000-8000-000000000001";
 const T914_YARD_2 = "a2a2a2a2-0000-4000-8000-000000000002";
@@ -443,7 +521,7 @@ function seedT914World(): { promotedProcessId: string } {
 }
 
 async function edictPlates(base: string, headers: Record<string, string>, filter: string): Promise<string[]> {
-  const res = await fetch(`${base}/api/v1/reports/notification-edicts?month=${MONTH}${filter}`, { headers: { ...headers, "x-permissions": "reports:read" } });
+  const res = await fetch(`${base}/api/v1/reports/notification-edicts?month=${MONTH}${filter}`, { headers: { ...headers, "x-permissions": "reports:read,impound:notice_edict" } });
   assert.equal(res.status, 200, `filtro ${filter} deveria responder 200`);
   const payload = (await res.json()) as EdictListPayload;
   return payload.data.items.map((item) => item.plate ?? "").sort();
@@ -462,7 +540,7 @@ test("T-914-01 filtro de pátio e de filial vale para os dois braços", async (t
     ["H-B2", "H-PROMO", "H-SEM", "H-Y1", "H-Y2", "V-B2", "V-Y1", "V-Y2"],
     "sem filtro, a organização inteira, como antes",
   );
-  const both = await fetch(`${base}/api/v1/reports/notification-edicts?month=${MONTH}&yard_id=${T914_YARD_1}&branch_id=${T914_BRANCH_1}`, { headers: { ...headers, "x-permissions": "reports:read" } });
+  const both = await fetch(`${base}/api/v1/reports/notification-edicts?month=${MONTH}&yard_id=${T914_YARD_1}&branch_id=${T914_BRANCH_1}`, { headers: { ...headers, "x-permissions": "reports:read,impound:notice_edict" } });
   assert.equal(both.status, 400, "os dois filtros juntos seguem recusados pelo contrato");
 });
 
@@ -488,7 +566,7 @@ test("T-914-02 lista e documento iguais no escopo de pátio sem campo do víncul
   const { base, headers } = await erpApp(t);
   const { promotedProcessId } = seedT914World();
 
-  const listRes = await fetch(`${base}/api/v1/reports/notification-edicts?month=${MONTH}&yard_id=${T914_YARD_1}&status=DUE`, { headers: { ...headers, "x-permissions": "reports:read" } });
+  const listRes = await fetch(`${base}/api/v1/reports/notification-edicts?month=${MONTH}&yard_id=${T914_YARD_1}&status=DUE`, { headers: { ...headers, "x-permissions": "reports:read,impound:notice_edict" } });
   assert.equal(listRes.status, 200);
   const listText = await listRes.text();
   const listPayload = JSON.parse(listText) as EdictListPayload;
@@ -497,7 +575,7 @@ test("T-914-02 lista e documento iguais no escopo de pátio sem campo do víncul
     for (const key of Object.keys(item)) assert.ok(ALLOWLIST_KEYS.includes(key), `chave proibida na superfície JSON: ${key}`);
   }
 
-  const printRes = await fetch(`${base}/api/v1/reports/notification-edicts/print?month=${MONTH}&yard_id=${T914_YARD_1}`, { headers: { ...headers, "x-permissions": "reports:read,reports:export" } });
+  const printRes = await fetch(`${base}/api/v1/reports/notification-edicts/print?month=${MONTH}&yard_id=${T914_YARD_1}`, { headers: { ...headers, "x-permissions": "reports:read,reports:export,impound:notice_edict" } });
   assert.equal(printRes.status, 200);
   const html = await printRes.text();
   for (const item of listPayload.data.items) assert.ok(html.includes(item.plate!), `documento deve conter placa ${item.plate}`);
@@ -507,5 +585,61 @@ test("T-914-02 lista e documento iguais no escopo de pátio sem campo do víncul
   for (const secret of [T914_YARD_1, T914_YARD_2, T914_BRANCH_1, T914_BRANCH_2, T914_UNIT, promotedProcessId, ERP_TENANT, "ve_patio", "ve_uop", "yardId", "unitId", "branchId"]) {
     assert.ok(!listText.includes(secret), `lista não pode expor ${secret}`);
     assert.ok(!html.includes(secret), `documento não pode expor ${secret}`);
+  }
+});
+
+const EDICT_PATHS = ["/reports/notification-edicts", "/reports/notification-edicts/print"] as const;
+
+test("T-ED-09 nome de proprietário só com a permissão do edital: Financeiro 403; gestor e administrador 200 sem outra organização", async (t) => {
+  const { base, headers } = await erpApp(t);
+  const repo = getMemoryNotificationEdictRepositoryForTests();
+  const otherTenant = randomUUID();
+  repo.setVivo(ERP_TENANT, [vivo({ plate: "MINHA-V", ownerName: "Pessoa da Casa" })]);
+  repo.setHistorico(ERP_TENANT, [historico({ plate: "MINHA-H" })]);
+  repo.setVivo(otherTenant, [vivo({ plate: "OUTRA-V", ownerName: "Pessoa de Fora" })]);
+  repo.setHistorico(otherTenant, [historico({ plate: "OUTRA-H", ownerName: "Antigo de Fora" })]);
+  const get = (path: string, extra: Record<string, string>) => fetch(`${base}/api/v1${path}?month=${MONTH}`, { headers: { ...headers, ...extra } });
+
+  for (const path of EDICT_PATHS) {
+    // Perfil do catálogo, sem lista de permissões no pedido: vale o que o papel tem de verdade.
+    const finance = await get(path, { "x-role": "finance" });
+    assert.equal(finance.status, 403, `finance em ${path}`);
+    const refusal = await finance.text();
+    assert.equal((JSON.parse(refusal) as { error: { reason: string } }).error.reason, "permission_required");
+    assert.ok(!refusal.includes("Pessoa da Casa"), "a recusa não traz nome");
+    const reportsOnly = await get(path, { "x-permissions": "reports:read,reports:export" });
+    assert.equal(reportsOnly.status, 403, `as permissões de relatório sozinhas não abrem ${path}`);
+
+    for (const role of ["manager", "tenant_admin"]) {
+      const allowed = await get(path, { "x-role": role });
+      assert.equal(allowed.status, 200, `${role} em ${path}`);
+      const text = await allowed.text();
+      for (const mine of ["MINHA-V", "MINHA-H", "Pessoa da Casa"]) assert.ok(text.includes(mine), `${role} vê ${mine} em ${path}`);
+      for (const foreign of ["OUTRA-V", "OUTRA-H", "Pessoa de Fora", "Antigo de Fora"]) assert.ok(!text.includes(foreign), `${role} não pode ver ${foreign} em ${path}`);
+    }
+  }
+});
+
+test("T-ED-10 gestor de um pátio só recebe, pelas rotas, as linhas do pátio dele", async (t) => {
+  resetNotificationEdictRuntimeForTests();
+  seedT914World();
+  const scopes = { async listByUserForTenant() { return [{ scope_type: "YARD", yard_id: T914_YARD_1 }]; } };
+  const service = new NotificationEdictService(getMemoryNotificationEdictRepositoryForTests(), scopes, async () => BUSINESS_TIMEZONE);
+  const app = express();
+  app.use("/api/v1", attachAuthenticatedActor(), createReportRouter(undefined, undefined, async () => service));
+  installFinalErrorHandler(app);
+  const server = app.listen(0);
+  t.after(() => void close(server));
+  const base = await listen(server);
+  const headers = { "x-tenant-id": ERP_TENANT, "x-user-id": ERP_USER, "x-role": "manager" };
+
+  for (const path of EDICT_PATHS) {
+    const mine = await fetch(`${base}/api/v1${path}?month=${MONTH}`, { headers });
+    assert.equal(mine.status, 200, path);
+    const text = await mine.text();
+    for (const plate of ["V-Y1", "H-Y1", "H-PROMO"]) assert.ok(text.includes(plate), `${path} deve conter ${plate}`);
+    for (const plate of ["V-Y2", "H-Y2", "V-B2", "H-B2", "H-SEM"]) assert.ok(!text.includes(plate), `${path} não pode conter ${plate}`);
+    const outside = await fetch(`${base}/api/v1${path}?month=${MONTH}&yard_id=${T914_YARD_2}`, { headers });
+    assert.equal(outside.status, 403, `outro pátio em ${path}`);
   }
 });

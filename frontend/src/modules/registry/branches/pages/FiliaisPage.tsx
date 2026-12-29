@@ -1,12 +1,13 @@
-import { AlertTriangle, Building2, FileImage, Layers, MapPin, Pencil, Plus, RefreshCw, Users, X } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
+import { AlertTriangle, Building2, FileImage, Layers, MapPin, Pencil, Plus, Users } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
-import { DetailProp, KpiStatCard } from "../../../../components/patterns";
-import { Alert, Button, Card, Chip, EmptyState, SearchBar, Skeleton } from "../../../../components/ui";
+import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
+import { Button, Card, Chip, SearchBar, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
+import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
@@ -76,28 +77,40 @@ const filterRowStyle = { display: "flex", alignItems: "center", gap: "var(--spac
 const filterLabelStyle = { fontSize: "var(--text-xs)", color: "var(--text-secondary)", fontWeight: 700, textTransform: "uppercase", letterSpacing: ".04em" } as const;
 const countStyle = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 } as const;
 const mutedStyle = { color: "var(--text-secondary)" } as const;
-// Lista + gráfico lado a lado; em tela estreita o gráfico desce para baixo (a lista nunca passa de ~620 px de largura mínima,
-// então "CNPJ" e "Situação" não são cortados a 924 px).
-const gridStyle = { display: "flex", flexWrap: "wrap", gap: 16, alignItems: "flex-start" } as const;
-const listPaneStyle = { flex: "3 1 620px", minWidth: 0 } as const;
-const sidePaneStyle = { flex: "1 1 260px", minWidth: 0 } as const;
 const sectionTitleStyle = { marginBottom: 6 } as const;
 
+// Trocar de organização (ou de filial) remonta a página: filtro, detalhe e janela da anterior não aparecem na nova.
 export function FiliaisPage() {
+  const { activeContext } = useTenantContext();
+  return <FiliaisContent key={`${activeContext?.tenantId ?? ""}:${activeContext?.branchId ?? ""}`} />;
+}
+
+function FiliaisContent() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
   const [kindView, setKindView] = useState<BranchKind>("FILIAL");
-  const canRead = can("branches:read");
+  const mayRead = can("branches:read");
   const canCreate = can("branches:create");
   const canUpdate = can("branches:update");
   // `enabled`: quem não lê filiais não dispara pedido nenhum (nem de lista nem de total).
-  const view = useBranches(FILTERS_BY_KIND[kindView], { enabled: canRead });
-  const { items, pagination, loading, error } = view;
+  const view = useBranches(FILTERS_BY_KIND[kindView], { enabled: mayRead });
+  const { loading } = view;
   // As filiais ativas alimentam a coluna "Filial" dos setores e o campo "Filial" do cadastro de setor; na visão de
   // Filiais a própria lista já as traz, então o segundo pedido só existe fora dela.
-  const parents = useBranches(FILIAL_FILTERS, { enabled: canRead && kindView !== "FILIAL" });
-  const kindTotals = useBranchKindTotals({ enabled: canRead });
+  const parents = useBranches(FILIAL_FILTERS, { enabled: mayRead && kindView !== "FILIAL" });
+  const kindTotals = useBranchKindTotals({ enabled: mayRead });
+  // Se uma atualização falha, a tela mantém a última leitura boa deste tipo (a falha devolve lista vazia).
+  const scope = `${activeContext?.tenantId ?? ""}|${activeContext?.branchId ?? ""}`;
+  const { rows: items, total, kept, unavailable } = useKeptList({
+    items: view.items,
+    total: view.pagination.total,
+    failed: view.source === "fallback",
+    scope: `${scope}|${kindView}`,
+  });
+  const keptParents = useKeptList({ items: parents.items, total: parents.pagination.total, failed: parents.source === "fallback", scope });
+  const refused = view.refused || parents.refused;
+  const canRead = mayRead && !refused;
   const refresh = useCallback(
     async (background = false) => {
       await Promise.all([view.refresh(background), parents.refresh(background), kindTotals.refresh()]);
@@ -105,13 +118,26 @@ export function FiliaisPage() {
     [view.refresh, parents.refresh, kindTotals.refresh],
   );
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
-  useAutoRefresh(refresh, { enabled: Boolean(activeContext) && canRead });
+  useAutoRefresh(refresh, { enabled: Boolean(activeContext) && mayRead });
 
   const [editing, setEditing] = useState<BranchItem | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [kpiFilter, setKpiFilter] = useState<KpiFilter | null>(null);
   const [ufFilter, setUfFilter] = useState<string | null>(null);
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
+
+  // O servidor recusou a leitura: nada do que estava na tela fica, nem reabre sozinho se o acesso voltar.
+  useEffect(() => {
+    if (!refused) return;
+    setExpandedKey(null);
+    setModalOpen(false);
+    setEditing(null);
+  }, [refused]);
+
+  // Sem dado (erro ou primeira carga) o cartão mostra "—", nunca um zero fingido.
+  const noData = unavailable || (loading && items.length === 0);
+  const windowPartial = total > items.length;
+  const windowNote = windowPartial ? `nos primeiros ${items.length} de ${total}` : null;
 
   const context = useMemo(
     () => ({
@@ -129,7 +155,7 @@ export function FiliaisPage() {
   const ufData = useMemo(() => countBranchesByUf(items), [items]);
 
   // Filiais disponíveis como mãe de setor: as ativas da janela carregada.
-  const filiais = kindView === "FILIAL" ? items : parents.items;
+  const filiais = kindView === "FILIAL" ? items : keptParents.rows;
   const filialById = useMemo(() => new Map(filiais.map((filial) => [filial.id, filial])), [filiais]);
   const activeFiliais = useMemo(() => filiais.filter((filial) => filial.status === "active"), [filiais]);
 
@@ -377,49 +403,44 @@ export function FiliaisPage() {
     );
   }
 
-  if (!canRead) {
-    return (
-      <section className="page-stack work-orders-page">
-        <header className="page-heading page-heading--row">
-          <div>
-            <span>Cadastros</span>
-            <h1>Filiais</h1>
-          </div>
-        </header>
-        <Alert title="Acesso não permitido" tone="warning">
-          Seu perfil não pode ver os dados das filiais. Quem cuida é a administração da organização.
-        </Alert>
-      </section>
-    );
-  }
-
   const activeChipLabel = kpiFilter ? KPI_FILTER_LABEL[kpiFilter] : ufFilter ? `UF: ${ufFilter}` : null;
   const kindChipLabel = kindView === "FILIAL" ? null : `Tipo: ${getBranchKindLabel(kindView, true)}`;
   const createLabel = kindView === "SETOR" ? "Novo setor" : "Nova filial";
 
+  const header = (
+    <PageHeader
+      kicker="Cadastros"
+      title="Filiais"
+      subtitle="Filiais, setores e UOPs da organização."
+      actions={
+        canRead ? (
+          <>
+            <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por nome, código ou CNPJ…" />
+            {canCreate && kindView !== "UOP" ? (
+              <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
+                <Plus size={15} aria-hidden /> {createLabel}
+              </button>
+            ) : null}
+          </>
+        ) : undefined
+      }
+    />
+  );
+
+  if (!canRead) {
+    return (
+      <section className="page-stack work-orders-page">
+        {header}
+        <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode ver os dados das filiais. Quem cuida é a administração da organização." />
+      </section>
+    );
+  }
+
   return (
     <section className="page-stack work-orders-page">
-      <header className="page-heading page-heading--row">
-        <div>
-          <span>Cadastros</span>
-          <h1>Filiais</h1>
-          <p>Filiais, setores e UOPs da organização.</p>
-        </div>
-        <div className="work-orders-actions">
-          <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por nome, código ou CNPJ…" />
-          {canCreate && kindView !== "UOP" ? (
-            <Button type="button" onClick={openCreate}>
-              <Plus size={16} aria-hidden /> {createLabel}
-            </Button>
-          ) : null}
-        </div>
-      </header>
+      {header}
 
-      {error ? (
-        <Alert title="Não foi possível carregar as filiais" tone="warning">
-          {error}
-        </Alert>
-      ) : null}
+      {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
 
       <div className="pat-kpi-row pat-kpi-row--3" aria-label="Tipos de cadastro">
         {BRANCH_KINDS.map((kind) => {
@@ -457,168 +478,55 @@ export function FiliaisPage() {
           <>
             <KpiStatCard
               icon={Building2}
-              iconColor="#15803D"
-              iconBg="#DCFCE7"
-              value={kpis.active}
+              iconColor="var(--ps-ok)"
+              iconBg="var(--ps-ok-fundo)"
+              value={noData ? "—" : kpis.active}
               label="Filiais ativas"
-              hint={`de ${kpis.total} cadastradas`}
+              hint={noData ? "sem dado agora" : windowPartial ? `nos primeiros ${items.length}` : `de ${kpis.total} cadastradas`}
               pressed={kpiFilter === "ativas"}
               onClick={() => toggleKpi("ativas")}
-              ariaLabel={`Filiais ativas: ${kpis.active} de ${kpis.total} — filtrar a lista`}
+              ariaLabel={`Filiais ativas: ${noData ? "sem dado" : `${kpis.active} de ${kpis.total}`} — filtrar a lista`}
             />
             <KpiStatCard
               icon={AlertTriangle}
-              iconColor="#DC2626"
-              iconBg="#FEF2F2"
-              value={kpis.incomplete}
+              iconColor="var(--ps-perigo)"
+              iconBg="var(--ps-perigo-fundo)"
+              value={noData ? "—" : kpis.incomplete}
               label="Cadastro incompleto"
-              hint="falta CNPJ, inscrição ou contador"
+              hint={noData ? "sem dado agora" : windowPartial ? `nos primeiros ${items.length}` : "falta CNPJ, inscrição ou contador"}
               pressed={kpiFilter === "incompleto"}
               onClick={() => toggleKpi("incompleto")}
-              ariaLabel={`Cadastro incompleto: ${kpis.incomplete} filiais — filtrar a lista`}
+              ariaLabel={`Cadastro incompleto: ${noData ? "sem dado" : `${kpis.incomplete} filiais`} — filtrar a lista`}
             />
             <KpiStatCard
               icon={FileImage}
-              iconColor="#B45309"
-              iconBg="#FFFBEB"
-              value={kpis.withoutLogo}
+              iconColor="var(--ps-aviso)"
+              iconBg="var(--ps-aviso-fundo)"
+              value={noData ? "—" : kpis.withoutLogo}
               label="Sem logo"
-              hint="documentos saem sem a marca"
+              hint={noData ? "sem dado agora" : windowPartial ? `nos primeiros ${items.length}` : "documentos saem sem a marca"}
               pressed={kpiFilter === "semlogo"}
               onClick={() => toggleKpi("semlogo")}
-              ariaLabel={`Sem logo: ${kpis.withoutLogo} filiais — filtrar a lista`}
+              ariaLabel={`Sem logo: ${noData ? "sem dado" : `${kpis.withoutLogo} filiais`} — filtrar a lista`}
             />
             <KpiStatCard
               icon={Users}
-              iconColor="#B45309"
-              iconBg="#FFFBEB"
-              value={kpis.withoutAccountant}
+              iconColor="var(--ps-aviso)"
+              iconBg="var(--ps-aviso-fundo)"
+              value={noData ? "—" : kpis.withoutAccountant}
               label="Sem contador"
-              hint="o contador recebe as notas"
+              hint={noData ? "sem dado agora" : windowPartial ? `nos primeiros ${items.length}` : "o contador recebe as notas"}
               pressed={kpiFilter === "semcontador"}
               onClick={() => toggleKpi("semcontador")}
-              ariaLabel={`Sem contador: ${kpis.withoutAccountant} filiais — filtrar a lista`}
+              ariaLabel={`Sem contador: ${noData ? "sem dado" : `${kpis.withoutAccountant} filiais`} — filtrar a lista`}
             />
           </>
         )}
       </div>
       ) : null}
 
-      <div style={gridStyle}>
-        <div style={listPaneStyle}>
-        <Card
-          title={getBranchKindLabel(kindView, true)}
-          action={
-            <span style={countStyle}>
-              {dense.total} registro(s)
-              {pagination.total > items.length ? ` · janela: primeiras ${items.length} de ${pagination.total}` : ""}
-            </span>
-          }
-        >
-          <div style={filterRowStyle}>
-            <span style={filterLabelStyle}>Situação</span>
-            {(kindView === "SETOR" ? ACTIVE_TABS_MASC : ACTIVE_TABS).map((tab) => (
-              <Button
-                key={tab.value}
-                type="button"
-                size="sm"
-                variant={dense.status === tab.value ? "primary" : "ghost"}
-                aria-pressed={dense.status === tab.value}
-                onClick={() => dense.setStatus(tab.value)}
-              >
-                {tab.label}
-              </Button>
-            ))}
-            {error ? (
-              <Button type="button" size="sm" variant="secondary" onClick={() => void refresh()}>
-                <RefreshCw size={14} aria-hidden /> Tentar novamente
-              </Button>
-            ) : null}
-          </div>
-
-          {kindChipLabel || activeChipLabel ? (
-            <div className="pat-filtro-chip-bar">
-              {kindChipLabel ? (
-                <span className="pat-filtro-chip">
-                  {kindChipLabel}
-                  <button type="button" aria-label={`Limpar o filtro ${kindChipLabel}`} onClick={() => selectKind("FILIAL")}>
-                    <X size={11} aria-hidden="true" />
-                  </button>
-                </span>
-              ) : null}
-              {activeChipLabel ? (
-                <span className="pat-filtro-chip">
-                  {activeChipLabel}
-                  <button
-                    type="button"
-                    aria-label={`Limpar o filtro ${activeChipLabel}`}
-                    onClick={() => {
-                      setKpiFilter(null);
-                      setUfFilter(null);
-                    }}
-                  >
-                    <X size={11} aria-hidden="true" />
-                  </button>
-                </span>
-              ) : null}
-            </div>
-          ) : null}
-
-          {loading && items.length === 0 ? <Skeleton lines={5} /> : null}
-
-          {!loading && !error && dense.total === 0 ? (
-            <EmptyState
-              title={kindView === "FILIAL" ? "Nenhuma filial cadastrada" : kindView === "SETOR" ? "Nenhum setor cadastrado" : "Nenhuma UOP cadastrada"}
-              detail={
-                dense.hasActiveFilters || kpiFilter || ufFilter
-                  ? "Ajuste a busca ou os filtros para encontrar cadastros."
-                  : kindView === "FILIAL"
-                    ? "Cadastre a matriz e as filiais do grupo com CNPJ, endereço e logo. Os documentos do pátio usam esses dados."
-                    : kindView === "SETOR"
-                      ? "Cadastre os setores de cada filial. Cada setor pertence a uma filial."
-                      : "As UOPs vêm do cadastro do sistema anterior e aparecem aqui quando existirem."
-              }
-            />
-          ) : null}
-
-          {!error && dense.total > 0 ? (
-            <>
-              <DenseTable
-                rows={dense.visibleItems}
-                keyForRow={(branch) => branch.id}
-                columns={columns}
-                sort={dense.sort}
-                onSort={dense.toggleSort}
-                onRowClick={(branch) => setExpandedKey((current) => (current === branch.id ? null : branch.id))}
-                expandedKey={expandedKey}
-                renderDetail={renderDetail}
-                cellTitle={(branch, key) => {
-                  if (key === "name") return branch.kind === "FILIAL" ? `${branch.tradeName || branch.name} — ${branch.name}` : branch.name;
-                  if (key === "parent") return parentName(branch);
-                  if (key === "cnpj") return formatCnpj(branch.cnpj) ?? undefined;
-                  if (key === "city") return [branch.city, branch.state].filter(Boolean).join(" · ") || undefined;
-                  return undefined;
-                }}
-              />
-              <DenseListPagination
-                page={dense.page}
-                pageSize={dense.pageSize}
-                pageSizeOptions={dense.pageSizeOptions}
-                total={dense.total}
-                totalPages={dense.totalPages}
-                pageStart={dense.pageStart}
-                pageEnd={dense.pageEnd}
-                onPageChange={dense.setPage}
-                onPageSizeChange={dense.setPageSize}
-              />
-            </>
-          ) : null}
-        </Card>
-        </div>
-
-        {kindView === "FILIAL" ? (
-        <div style={sidePaneStyle}>
-        <Card title="Filiais por estado">
+      {kindView === "FILIAL" && !unavailable && items.length > 0 ? (
+        <Card title="Filiais por estado" action={windowNote ? <span style={countStyle}>{windowNote}</span> : undefined}>
           {ufData.length === 0 ? (
             <p style={mutedStyle}>Nenhuma filial com UF cadastrada.</p>
           ) : (
@@ -632,7 +540,7 @@ export function FiliaisPage() {
                   label: entry.uf,
                   value: entry.count,
                   displayValue: String(entry.count),
-                  color: "#2563EB",
+                  color: "var(--color-status-info)",
                 }))}
               />
               <p style={{ ...mutedStyle, fontSize: "var(--text-xs)", marginTop: 10 }}>
@@ -641,9 +549,104 @@ export function FiliaisPage() {
             </>
           )}
         </Card>
+      ) : null}
+
+      <FilterChip label={kindChipLabel} onClear={() => selectKind("FILIAL")} />
+      <FilterChip
+        label={activeChipLabel}
+        onClear={() => {
+          setKpiFilter(null);
+          setUfFilter(null);
+        }}
+      />
+
+      <Card
+        title={getBranchKindLabel(kindView, true)}
+        action={
+          <span style={countStyle}>
+            {noData ? "—" : `${dense.total} registro(s)`}
+            {windowNote ? ` · ${windowNote}` : ""}
+          </span>
+        }
+      >
+        <div style={filterRowStyle}>
+          <span style={filterLabelStyle}>Situação</span>
+          {(kindView === "SETOR" ? ACTIVE_TABS_MASC : ACTIVE_TABS).map((tab) => (
+            <Button
+              key={tab.value}
+              type="button"
+              size="sm"
+              variant={dense.status === tab.value ? "primary" : "ghost"}
+              aria-pressed={dense.status === tab.value}
+              onClick={() => dense.setStatus(tab.value)}
+            >
+              {tab.label}
+            </Button>
+          ))}
         </div>
+
+        {loading && items.length === 0 ? <Skeleton lines={5} /> : null}
+
+        {!loading && unavailable ? (
+          <StatePanel
+            embedded
+            tone="error"
+            title="Não foi possível carregar as filiais"
+            detail="Verifique a conexão e tente de novo."
+            actions={<StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />}
+          />
         ) : null}
-      </div>
+
+        {!loading && !unavailable && dense.total === 0 ? (
+          <StatePanel
+            embedded
+            tone="empty"
+            title={kindView === "FILIAL" ? "Nenhuma filial cadastrada" : kindView === "SETOR" ? "Nenhum setor cadastrado" : "Nenhuma UOP cadastrada"}
+            detail={
+              dense.hasActiveFilters || kpiFilter || ufFilter
+                ? "Ajuste a busca ou os filtros para encontrar cadastros."
+                : kindView === "FILIAL"
+                  ? "Cadastre a matriz e as filiais do grupo com CNPJ, endereço e logo. Os documentos do pátio usam esses dados."
+                  : kindView === "SETOR"
+                    ? "Cadastre os setores de cada filial. Cada setor pertence a uma filial."
+                    : "As UOPs vêm do cadastro do sistema anterior e aparecem aqui quando existirem."
+            }
+          />
+        ) : null}
+
+        {!unavailable && dense.total > 0 ? (
+          <>
+            <DenseTable
+              rows={dense.visibleItems}
+              keyForRow={(branch) => branch.id}
+              columns={columns}
+              sort={dense.sort}
+              onSort={dense.toggleSort}
+              onRowClick={(branch) => setExpandedKey((current) => (current === branch.id ? null : branch.id))}
+              expandedKey={expandedKey}
+              renderDetail={renderDetail}
+              cellTitle={(branch, key) => {
+                if (key === "name") return branch.kind === "FILIAL" ? `${branch.tradeName || branch.name} — ${branch.name}` : branch.name;
+                if (key === "parent") return parentName(branch);
+                if (key === "cnpj") return formatCnpj(branch.cnpj) ?? undefined;
+                if (key === "city") return [branch.city, branch.state].filter(Boolean).join(" · ") || undefined;
+                return undefined;
+              }}
+            />
+            <DenseListPagination
+              page={dense.page}
+              pageSize={dense.pageSize}
+              pageSizeOptions={dense.pageSizeOptions}
+              total={dense.total}
+              totalPages={dense.totalPages}
+              pageStart={dense.pageStart}
+              pageEnd={dense.pageEnd}
+              onPageChange={dense.setPage}
+              onPageSizeChange={dense.setPageSize}
+            />
+          </>
+        ) : null}
+      </Card>
 
       {modalOpen ? (
         <BranchFormModal

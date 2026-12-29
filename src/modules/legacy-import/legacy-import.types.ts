@@ -5,7 +5,7 @@ import type { HistoricalRecord, LegacyImportBatch, LegacyRecordMap } from "@pris
 import type { PersistLegacyDictionaryEntry } from "./dictionaries/index.js";
 import type { LegacyImportIssueDraft } from "./legacy-import-issues.types.js";
 import type { M05ArchiveInput, M05ArchiveCounters } from "./importers/m05.import.js";
-import type { M04ArchiveInput, M04ArchiveCounters } from "./importers/m04.import.js";
+import type { M04ArchiveInput, M04ArchiveCheckpoint, M04ArchiveProjectionInput, M04ProveSource } from "./importers/m04.import.js";
 import type { LegacyM05PresentationCounters } from "./importers/m05.presentations.js";
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
 import type { M01ProjectionStep } from "./importers/m01-projection.js";
@@ -39,6 +39,12 @@ export type LegacyM04ProjectionInput = Omit<
 > & {
   /** Contagem do extrator por fonte M04, inclusive as fontes vazias. */
   readonly manifest: Readonly<Record<string, number>>;
+  /** Capacidade interna da fatia B. Lotes de acervo A não habilitam cadastro. */
+  readonly financialInstitutions?: true;
+  /** Habilita centro_custo, historico e origem_conta no executor cadastral M04. */
+  readonly financialClassifications?: true;
+  /** Habilita bancos, pessoas e auto_socorro com prova de origem no executor M04. */
+  readonly financialAccountsAndParties?: true;
 };
 
 export type LegacyImportBatchIdentity = {
@@ -57,10 +63,21 @@ export type LegacyImportLeaseIdentity = {
   readonly generation: bigint;
 };
 
+export type LegacyCutoverUserInput =
+  import("./legacy-user-reconciliation-prisma.repository.js").PersistLegacyUserDecisionInput & {
+    readonly yardIds: readonly string[];
+  };
+
+export type LegacyCutoverUserOutcome = {
+  readonly kind: "entered" | "held" | "archived";
+  readonly reason: string;
+};
+
 export type LegacyImportYardSelectionCheckpoint = {
   readonly sourceSystem: string;
   readonly organizationMapDigest: string;
   readonly tables: readonly string[];
+  readonly userProjectionDigest?: string;
 };
 
 export type CreateLegacyImportBatchInput = LegacyImportBatchIdentity & {
@@ -68,6 +85,7 @@ export type CreateLegacyImportBatchInput = LegacyImportBatchIdentity & {
   readonly targetYardLegacyId?: string | null;
   /** Ordem efetiva do recorte, gravada junto com a identidade antes de processar tabelas. */
   readonly yardSelection?: LegacyImportYardSelectionCheckpoint;
+  readonly m04Checkpoint?: M04ArchiveCheckpoint;
   readonly operatorId?: string | null;
   readonly actorUserId?: string | null;
   /** Versão aprovada do de-para empresa antiga → filial (D-M02-7). */
@@ -87,6 +105,7 @@ export type LegacyM08Checkpoint = {
   readonly held: number;
   readonly skipped: number;
   readonly links: number;
+  readonly buyerAuctionExited?: number;
 };
 
 export function readM08Checkpoint(checkpoint: unknown): LegacyM08Checkpoint | undefined {
@@ -110,6 +129,7 @@ export type ResumeLegacyImportBatchInput = LegacyImportBatchIdentity & {
   readonly checkpoint: Readonly<Record<string, unknown>>;
   readonly counters: LegacyImportCounters;
   readonly state: Extract<LegacyImportState, "running" | "paused" | "done" | "failed">;
+  readonly m08LinkPassRan?: boolean;
   readonly actorUserId?: string | null;
   readonly finishedAt?: Date | null;
 };
@@ -200,6 +220,14 @@ export type ProjectLegacyBranchesInput = {
   readonly actorUserId?: string | null;
   readonly sectorRows: readonly Readonly<Record<string, unknown>>[];
   readonly uopRows: readonly Readonly<Record<string, unknown>>[];
+};
+
+export type ProjectLegacyTermTemplatesInput = {
+  readonly sourceSystem: string;
+  readonly importBatchId: string;
+  readonly actorUserId?: string | null;
+  readonly sourceOrganizationMap: Readonly<Record<string, string>>;
+  readonly patioRows: readonly Readonly<Record<string, unknown>>[];
 };
 
 export type ProjectLegacyGeographicCatalogInput = {
@@ -295,6 +323,7 @@ export type ProjectLegacyM08PeopleInput = LegacyM08PeopleSource &
   };
 
 export type LegacyM01LinkPlan = {
+  readonly sourceSnapshot: string;
   readonly steps: readonly M01ProjectionStep[];
   readonly holds: ReadonlyMap<string, { readonly issueCode: LegacyImportIssueCode; readonly reason: string }>;
 };
@@ -342,9 +371,9 @@ export interface LegacyImportRepository {
     input: CreateLegacyImportBatchInput,
   ): Promise<{ readonly batch: LegacyImportBatch; readonly lease: LegacyImportLeaseIdentity }>;
   /** D2 — toma a lease de um lote existente: mesmo lote expirado gera geração+1; outro lote/lease viva recusa. */
-  acquireLeaseForBatch?(tenantId: string, batchId: string): Promise<LegacyImportLeaseIdentity>;
+  acquireLeaseForBatch?(tenantId: string, batchId: string, tariffIdentity?: string | null): Promise<LegacyImportLeaseIdentity>;
   findBatch(tenantId: string, batchId: string): Promise<LegacyImportBatch | null>;
-  resumeBatch(tenantId: string, batchId: string, input: ResumeLegacyImportBatchInput): Promise<LegacyImportBatch>;
+  resumeBatch(tenantId: string, batchId: string, input: ResumeLegacyImportBatchInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyImportBatch>;
   /** D3 — renova o prazo do dono vigente e não expirado; zero linhas = lease perdida. */
   heartbeatLegacyImportLease?(tenantId: string, lease: LegacyImportLeaseIdentity): Promise<void>;
   /** D4 — sucesso: grava `done` e apaga a lease condicionalmente ao dono, na mesma transação. */
@@ -372,7 +401,16 @@ export interface LegacyImportRepository {
     sourceTable: string,
     sourceKey: string,
   ): Promise<readonly LegacyRecordMap[]>;
-  countOpenBlockingIssues(tenantId: string, batchId: string): Promise<number>;
+  countOpenBlockingIssues(tenantId: string, batchId: string, sourceSnapshot?: string): Promise<number>;
+  /** Lê o acervo e as esperas confirmados para fechar um lote recortado, inclusive na retomada. */
+  readYardArchiveOutcomes?(
+    tenantId: string,
+    batchId: string,
+    sourceSystem: string,
+    selection: readonly import("./legacy-import-issues.service.js").LegacyImportSelectionByType[],
+  ): Promise<readonly import("./legacy-import-issues.service.js").LegacyImportRowOutcome[]>;
+  readBatchIssueSummary?(tenantId: string, batchId: string, buyerAuctionExited?: number):
+    Promise<ReturnType<typeof import("./legacy-import-issues.service.js").summarizeLegacyBatchIssues>>;
   commitTable(
     tenantId: string,
     input: CommitLegacyImportTableInput,
@@ -382,12 +420,20 @@ export interface LegacyImportRepository {
   projectDepartmentTeams?(tenantId: string, input: ProjectLegacyDepartmentTeamsInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyDepartmentProjectionCounters>;
   /** Projeta setor/UOP em Branch; dependências sem de-para permanecem no acervo/área de espera. */
   projectBranches?(tenantId: string, input: ProjectLegacyBranchesInput, lease?: LegacyImportLeaseIdentity): Promise<void>;
+  /** B-LEG-IMPRESSOS-F2d — modelo do termo da empresa antiga 2; só sobe do comum para o da PRF, nunca rebaixa. */
+  projectTermTemplates?(tenantId: string, input: ProjectLegacyTermTemplatesInput, lease?: LegacyImportLeaseIdentity): Promise<void>;
   /** Persiste pátios e esperas depois do acervo, devolvendo o destino (ou espera) por chave de origem. */
   projectYards?(
     tenantId: string,
     input: ProjectLegacyYardsInput,
     lease: LegacyImportLeaseIdentity,
   ): Promise<ReadonlyMap<string, string | null>>;
+  /** Aplica o desfecho F10d com a mesma lease da carga e devolve o que de fato foi persistido. */
+  persistCutoverUser?(
+    tenantId: string,
+    input: LegacyCutoverUserInput,
+    lease: LegacyImportLeaseIdentity,
+  ): Promise<LegacyCutoverUserOutcome>;
   /** B-LEG-M12-01b — catálogo, acervo, mapas e issues na mesma transação tenant-scoped. */
   projectGeographicCatalog?(
     tenantId: string,
@@ -398,13 +444,14 @@ export interface LegacyImportRepository {
   projectM09Foundation?(tenantId: string, input: ProjectLegacyM09FoundationInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyM09FoundationCounters>;
   /** Acervo histórico M06 adicional ao manifesto fechado M14. */
   projectM06Archive?(tenantId: string, input: M06ArchiveInput, lease?: LegacyImportLeaseIdentity): Promise<M06ArchiveCounters>;
-  readonly m06Reconciliation?: Pick<import("./reconciliation.service.js").LegacyReconciliationService, "generate">;
+  readonly m06Reconciliation?: Pick<import("./reconciliation.service.js").LegacyReconciliationService, "generate" | "confirmVersions">;
   /** Acervo M05 adicional ao manifesto fechado M14; nunca cria regra de pagamento. */
   projectM03Archive?(tenantId: string, input: M03ArchiveInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyImportBatch>;
   projectM03Work?(tenantId: string, input: M03WorkInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyImportBatch>;
   projectM05Archive?(tenantId: string, input: M05ArchiveInput, lease?: LegacyImportLeaseIdentity): Promise<M05ArchiveCounters>;
   /** B-LEG-M04-08 F1 — acervo financeiro privado `m04fin__*` + espera de linha sem referência mínima. Não grava dinheiro. */
-  projectM04Archive?(tenantId: string, input: M04ArchiveInput, lease?: LegacyImportLeaseIdentity): Promise<M04ArchiveCounters>;
+  readonly m04ProveSource?: M04ProveSource;
+  projectM04Archive?(tenantId: string, input: M04ArchiveProjectionInput, lease: LegacyImportLeaseIdentity): Promise<LegacyImportBatch>;
   /** B-LEG-M05-08b — apresentações antigas: obrigação, mapa 1:1, espera e reconciliação numa transação; replay idêntico grava zero. */
   projectM05Presentations?(tenantId: string, input: ProjectLegacyM05PresentationsInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyM05PresentationCounters>;
   /** Resumo financeiro F6, sempre sob a organização e o lote da execução. */

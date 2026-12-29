@@ -1,5 +1,6 @@
 import { AlertTriangle, Ban, Check, History, Layers, Lock, X } from "lucide-react";
 
+import { DenseExpandableRow } from "../../../components/dense-list";
 import { KpiStatCard } from "../../../components/patterns/KpiStatCard";
 import {
   activeRunsPhrase,
@@ -11,6 +12,7 @@ import {
 import type { ChecklistDraftDifference, ChecklistEditorComponent, ChecklistEditorLock } from "../checklist-editor.model";
 import { CHECKLIST_STATUS_TONE } from "../checklist-tiles";
 import type { TenantChecklist } from "../types";
+import { DetailProp } from "../../../components/patterns";
 
 // B-SAN3-22 — as variantes dos estados "campos travados" e "conflito ao salvar" nas aparências B (Analítica) e
 // C (Painel de impacto), recriadas da referência aprovada `screen-refs/checklist-editor-estados-3opcoes.reference.html`.
@@ -128,22 +130,13 @@ export function EditorLockKpis({
           <div className="pat-ab-detail-cell">
             <div className="pat-ab-detail-grid">
               <div className="pat-ab-detail-col">
-                <h4>Versão</h4>
-                <div className="pat-ab-detail-field">
-                  <span className="pat-ab-detail-val">v{checklist.version}</span>
-                </div>
+                <DetailProp label="Versão">v{checklist.version}</DetailProp>
               </div>
               <div className="pat-ab-detail-col">
-                <h4>Publicada em</h4>
-                <div className="pat-ab-detail-field">
-                  <span className="pat-ab-detail-val">{publishedOn || "—"}</span>
-                </div>
+                <DetailProp label="Publicada em">{publishedOn || "—"}</DetailProp>
               </div>
               <div className="pat-ab-detail-col">
-                <h4>Enquanto houver vistorias</h4>
-                <div className="pat-ab-detail-field">
-                  <span className="pat-ab-detail-val">os campos ficam travados; só os textos mudam</span>
-                </div>
+                <DetailProp label="Enquanto houver vistorias">os campos ficam travados; só os textos mudam</DetailProp>
               </div>
             </div>
           </div>
@@ -164,23 +157,38 @@ export function EditorLockKpis({
             <colgroup>
               <col />
               <col className="b22-col-agora" />
+              <col style={{ width: 1 }} />
             </colgroup>
             <thead>
               <tr>
                 <th>Item</th>
                 <th>Agora</th>
+                <th aria-hidden="true" />
               </tr>
             </thead>
             <tbody>
+              {/* Regra fixa de leitura: a linha do padrão, sem detalhe para abrir. */}
               {EDITOR_LOCK_RULES.map((rule) => (
-                <tr key={rule.item} className="pat-ab-row">
-                  <td title={rule.item}>{rule.item}</td>
-                  <td>
-                    <b style={{ color: rule.free ? "var(--color-status-success)" : "var(--color-status-warning)" }}>
-                      {rule.free ? "pode mudar" : "travado"}
-                    </b>
-                  </td>
-                </tr>
+                <DenseExpandableRow
+                  key={rule.item}
+                  rowKey={rule.item}
+                  expandable={false}
+                  expanded={false}
+                  colSpan={3}
+                  onToggle={() => {}}
+                  detail={null}
+                  cells={[
+                    { key: "item", title: rule.item, content: rule.item },
+                    {
+                      key: "agora",
+                      content: (
+                        <b style={{ color: rule.free ? "var(--color-status-success)" : "var(--color-status-warning)" }}>
+                          {rule.free ? "pode mudar" : "travado"}
+                        </b>
+                      ),
+                    },
+                  ]}
+                />
               ))}
             </tbody>
           </table>

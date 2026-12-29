@@ -8,11 +8,13 @@ import { StatePanel, StatePanelAction } from "../../../../components/patterns/St
 import { TitleDetail } from "../../entries/components/TitleDetail";
 import { getAccountKindLabel } from "../../accounts/financial-accounts.adapter";
 import type { FinancialAccount } from "../../accounts/financial-accounts.types";
+import { cashScope } from "../../dashboard/cash-scope";
 import { formatBRL, formatCompactBRL } from "../../titles/financial-titles.adapter";
 import { canOpenFinanceStatement } from "../financeiro.access";
 import { isOpenTitle, isTitleFocusTarget, monthName, sixMonthCompetencias, targetLabel, titleMatchesTarget } from "../financeiro.state";
 import { AGGREGATE_KEYS, EntriesTable, FilterChips, TitlesTable, entryMatchesSearch, titleMatchesSearch, type FilterChipItem, type FinanceiroViewModel } from "./FinanceiroViewA";
 import { AnalyticCard, ClassificationNotice, EntryPanel, FilterBlock, FinanceToolbar, PagedRows, PaymentMethodSettlementBlocks } from "./financeiro.shared";
+import { YardStampsEntryLink, useYardStampsEntry } from "../../yard-stamps/YardStampsAccess";
 
 // B-SAN3-12c — APARÊNCIA B "Conta em foco" (referência aprovada: `financeiro-baixa-conta-conciliacao-3opcoes.reference.html`,
 // `renderB`; tela-modelo imediata: FinanceiroViewA). Cabeçalho · trilho vertical de contas (total + cartões + Nova conta) ·
@@ -52,6 +54,7 @@ function BFrame({ header, children }: { readonly header: ReactNode; readonly chi
 }
 
 export function FinanceiroViewB(model: FinanceiroViewModel) {
+  const stampsEntry = useYardStampsEntry();
   const [openKey, setOpenKey] = useState<string | null>(() => model.payPanel?.titleId ?? null);
   const [search, setSearch] = useState("");
   const requestedAccountId = model.state.accountId;
@@ -63,10 +66,11 @@ export function FinanceiroViewB(model: FinanceiroViewModel) {
     model.onCloseReconcile?.();
     model.onState({ ...model.state, ...next });
   };
-  const header = <PageHeader kicker="FINANCEIRO · CONTAS" title="Contas e caixa" subtitle="Uma conta por vez: saldo, extrato, baixas e conciliação no mesmo lugar." actions={model.onExpenses || model.access.createEntry ? <>
+  const header = <><PageHeader kicker="FINANCEIRO · CONTAS" title="Contas e caixa" subtitle="Uma conta por vez: saldo, extrato, baixas e conciliação no mesmo lugar." actions={stampsEntry || model.onExpenses || model.access.createEntry ? <>
           {model.onExpenses ? <button type="button" className="pat-btn" onClick={model.onExpenses}>Despesas</button> : null}
+          <YardStampsEntryLink />
           {model.access.createEntry ? <button type="button" className="pat-btn pat-btn--primary" onClick={model.onNewEntry}><Plus size={15} aria-hidden="true" />Lançamento avulso</button> : null}
-        </> : undefined} />;
+        </> : undefined} />{model.shortcuts}</>;
 
   if (model.failed) {
     return (
@@ -153,8 +157,8 @@ export function FinanceiroViewB(model: FinanceiroViewModel) {
     <aside className="financeiro-b__rail" aria-label="Contas">
       <div className="financeiro-b__total">
         <span>Total em caixa</span>
-        {model.summaryLoading ? <i className="pat-skel" aria-hidden="true" /> : <b>{formatBRL(model.summary.cash.totalBalance)}</b>}
-        <small>{`${plural(model.summary.cash.accountCount, "conta ativa", "contas ativas")}${orgPending === null ? "" : ` · ${plural(orgPending, "lançamento", "lançamentos")} a conciliar`}`}</small>
+        {model.summaryLoading ? <i className="pat-skel" aria-hidden="true" /> : <b>{cashScope(model.summary.cash).value}</b>}
+        <small>{`${cashScope(model.summary.cash).hint}${orgPending === null ? "" : ` · ${plural(orgPending, "lançamento", "lançamentos")} a conciliar`}`}</small>
       </div>
       <nav className="financeiro-b__accounts" aria-label="Contas em foco">
         {model.accounts.items.map((account) => {

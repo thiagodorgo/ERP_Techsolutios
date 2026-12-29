@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto";
+
+import type { ActiveAuctionLot } from "./impound.types.js";
+import { releaseQueueTotals } from "./impound.release-queue-totals.js";
 import { resolveYardVehicleInspectionType } from "../checklists/yard-checklist.types.js";
 import {
   assertReceptionDocumentScope,
@@ -11,12 +14,14 @@ import {
 } from "./reception-documents.rules.js";
 import { CUSTODY_DOCUMENT_ENTITY_TYPE } from "../attachments/attachment.types.js";
 
+import { assertNonEmptyString } from "./impound.validators.js";
 import { endOfBusinessDay } from "../../config/business-time.js";
 import { centsToMoney } from "../charging/charge.validators.js";
 import { normalizeChassisKey, normalizePlateKey, normalizeRenavamKey } from "../portal-shared/portal-crypto.js";
 import type { ProcessCharge } from "../charging/charge.types.js";
 import { canAccessRequiredYard, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveCheckinReference } from "../work-orders/work-order.checkin.js";
+import type { WorkOrder } from "../work-orders/work-order.types.js";
 import type { YardRepository } from "../yard/yard.repository.js";
 import { tariffMatchesService } from "../tariffs/tariff.repository.js";
 import type { EntryCorrectionScope } from "./impound-entry-correction.js";
@@ -112,6 +117,7 @@ import type {
   ImpoundExitAggregates,
   ImpoundProcessDelivery,
   ImpoundProcessListRow,
+  ReceptionPending,
   JudicialExitInput,
   ProcessExit,
   ListImpoundProcessInput,
@@ -134,7 +140,7 @@ import type {
   VacateSpotAtomicInput,
 } from "./impound.types.js";
 import { assertJudicialExitOrigin, assertOtherDestinationExitOrigin, DUPLICATE_OPEN_WINDOW_MS, IMPOUND_EXIT_DESTINATION_LABELS, IMPOUND_STATUSES, ImpoundError, OPEN_PROCESS_STATUSES, OTHER_DESTINATION_EXIT_ORIGINS, REENTRY_ORIGIN_STATUSES } from "./impound.types.js";
-import { assertHoldableOrigin, IMPOUND_TRANSITIONS } from "./impound.transitions.js";
+import { assertDistinctReceptionActor, assertHoldableOrigin, IMPOUND_TRANSITIONS } from "./impound.transitions.js";
 
 // ── B-LEG-M02-10b — regras puras da correção da vistoria (compartilhadas pelos dois repositórios) ──────────
 export function inspectionAlreadyCompletedError(): ImpoundError {
@@ -538,7 +544,34 @@ export function pageServiceOrderLinkOptions(
   return { items: eligible.slice(input.offset, input.offset + input.limit), total: eligible.length };
 }
 
+export const RECEPTION_PENDING_ACTION = "impound.reception_pending";
+
+export type RecordReceptionPendingInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly scope: EffectiveUserAccessScope;
+  readonly actorId: string;
+  readonly reason: unknown;
+};
+
+export function receptionPendingReason(process: ImpoundProcess | undefined, input: RecordReceptionPendingInput): string {
+  if (!process || !canAccessRequiredYard(input.scope, process.yardId)) {
+    throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+  }
+  if (process.status !== "RECEPTION") {
+    throw new ImpoundError(409, "IMPOUND_CONFLICT", "reception_required", "O processo deve estar em recepção.");
+  }
+  return assertNonEmptyString(input.reason, "reason", 500);
+}
+
+function memoryDelivery(order: WorkOrder | undefined): ImpoundProcessDelivery | undefined {
+  if (order?.status !== "completed") return undefined;
+  return { deliveredAt: order.completedAt, deliveredBy: order.completedBy };
+}
+
 export interface ImpoundRepository {
+  recordReceptionPending(input: RecordReceptionPendingInput): Promise<void>;
+  listLatestReceptionPending(tenantId: string, processIds: readonly string[]): Promise<ReadonlyMap<string, ReceptionPending>>;
   readReceptionDocuments(input: ReceptionDocumentScope): Promise<ReceptionDocumentsView>;
   confirmReceptionDocuments(input: ConfirmReceptionDocuments): Promise<ReceptionDocumentsView>;
   linkServiceOrder(input: ServiceOrderLinkInput): Promise<ServiceOrderLinkResult>;
@@ -555,6 +588,7 @@ export interface ImpoundRepository {
   // B-LEG-M08-03b — resumo escopado (tenant + filial/pátio/perfil) para o insights; scope undefined = org inteira.
   listScopedProcesses(tenantId: string, scope?: { allowedYardIds: readonly string[]; allowedProfileIds: readonly string[]; allowedBranchIds: readonly string[] }): Promise<readonly ImpoundProcessSummary[]>;
   findExitSummary(tenantId: string, processId: string): Promise<ImpoundProcessExitSummary | undefined>;
+  findActiveAuctionLot(tenantId: string, processId: string): Promise<ActiveAuctionLot | null>;
   findProcessById(tenantId: string, processId: string): Promise<ImpoundProcess | undefined>;
   serviceOrderOf(input: { readonly tenantId: string; readonly processId: string }): Promise<string | null>;
   listLegalRestrictions(tenantId: string, processId: string): Promise<readonly ProcessLegalRestriction[]>;
@@ -691,6 +725,7 @@ type MemoryYardTransferHistory = {
 
 export class InMemoryImpoundRepository implements ImpoundRepository {
   private readonly processes = new Map<string, ImpoundProcess>();
+  private readonly receptionPendingByProcess = new Map<string, ReceptionPending[]>();
   private readonly receptionDocumentConfirmations = new Map<string, ReceptionDocumentConfirmation>();
   // B-GRV-PROCESSO-ENTRADA-REENVIO — chave do envio por processo; espelha o índice único parcial do banco.
   private readonly openActions = new Map<string, ImpoundOpenAction>();
@@ -726,11 +761,11 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
 
   // yardRepository OPCIONAL: habilita a alocação atômica cross-módulo (I1). Em memória a "atomicidade" é
   // single-thread; a corrida/rollback REAL (1 tx Postgres) roda no teste DB-gated.
-  private auctionEventLookup?: (tenantId: string, processId: string) => { id: string; name: string } | null;
+  private auctionEventLookup?: (tenantId: string, processId: string) => ActiveAuctionLot | null;
   private vehicleTypeNameLookup?: (tenantId: string, vehicleTypeId: string) => string | null | Promise<string | null>;
   constructor(private readonly yardRepository?: YardRepository) {}
 
-  setAuctionEventLookup(lookup: (tenantId: string, processId: string) => { id: string; name: string } | null): void {
+  setAuctionEventLookup(lookup: (tenantId: string, processId: string) => ActiveAuctionLot | null): void {
     this.auctionEventLookup = lookup;
   }
 
@@ -999,16 +1034,18 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   async listProcesses(input: ListImpoundProcessInput): Promise<ListImpoundProcessResult> {
     const search = input.search?.trim().toLowerCase();
     const authority = input.authority?.trim().toLowerCase();
+    const processIds = input.processIds === undefined ? undefined : new Set(input.processIds);
     // A4/T-25 — o filtro por restrição ATIVA é resolvido ANTES da paginação e do total, num único percurso,
     // sempre com o tenant do chamador no predicado (M20). Índice por tipo: `Map.get`, sem despacho por `type`.
-    const restrictionProcessIds = (() => {
-      if (input.restrictionType === undefined) return undefined;
-      if (input.restrictionType === "ANY") {
-        const byType = this.activeRestrictionProcessIdsByType(input.tenantId, new Date());
-        return new Set([...byType.values()].flatMap((ids) => [...ids]));
-      }
-      return this.activeRestrictionProcessIdsByType(input.tenantId, new Date()).get(input.restrictionType) ?? new Set<string>();
-    })();
+    const activeByType = input.restrictionType !== undefined || input.includeQueueTotals
+      ? this.activeRestrictionProcessIdsByType(input.tenantId, new Date())
+      : undefined;
+    const activeIds = input.restrictionType === "ANY" || input.includeQueueTotals
+      ? new Set([...activeByType!.values()].flatMap((ids) => [...ids]))
+      : undefined;
+    const restrictionProcessIds = input.restrictionType === undefined ? undefined
+      : input.restrictionType === "ANY" ? activeIds
+      : activeByType!.get(input.restrictionType) ?? new Set<string>();
     const deliveredIds = input.delivered === true ? await this.deliveredProcessIds(input.tenantId) : undefined;
     const photoGapIds = input.missingRequiredEntryPhotos === true
       ? new Set((await Promise.all([...this.processes.values()].filter((process) => process.tenantId === input.tenantId)
@@ -1017,6 +1054,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       : undefined;
     const filtered = [...this.processes.values()]
       .filter((process) => process.tenantId === input.tenantId)
+      .filter((process) => processIds === undefined || processIds.has(process.id))
       .filter((process) => input.statuses === undefined || (input.statuses as readonly string[]).includes(process.status))
       .filter((process) => input.yardId === undefined || process.yardId === input.yardId)
       .filter((process) => input.profileId === undefined || process.profileId === input.profileId)
@@ -1059,11 +1097,25 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     const sorted = sortProcesses(filtered, input);
     const page = sorted.slice(input.offset, input.offset + input.limit);
     const items = input.includeListColumns ? await Promise.all(page.map((process) => this.withListColumns(process))) : page;
+    const summary = input.includeQueueTotals ? this.aggregateReleaseQueue(filtered, activeIds!) : {};
     return {
       items,
+      ...summary,
       total: sorted.length,
       limit: input.limit,
       offset: input.offset,
+    };
+  }
+
+  private aggregateReleaseQueue(processes: readonly ImpoundProcess[], activeIds: ReadonlySet<string>) {
+    const restricted = new Map<string, number>();
+    for (const process of processes) {
+      if (activeIds.has(process.id)) restricted.set(process.status, (restricted.get(process.status) ?? 0) + 1);
+    }
+    return {
+      queueTotals: releaseQueueTotals(processes.map((process) => ({
+        status: process.status, yardId: process.yardId ?? null, originAuthority: process.originAuthority, count: 1,
+      })), restricted),
     };
   }
 
@@ -1125,9 +1177,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   private async deliveryOf(process: ImpoundProcess): Promise<ImpoundProcessDelivery | undefined> {
     if (!process.serviceOrderId) return undefined;
     const { getMemoryWorkOrderRepositoryForTests } = await import("../work-orders/work-order.service.js");
-    const order = getMemoryWorkOrderRepositoryForTests().liveWorkOrder(process.tenantId, process.serviceOrderId);
-    if (order?.status !== "completed") return undefined;
-    return { deliveredAt: order.completedAt, deliveredBy: order.completedBy };
+    return memoryDelivery(getMemoryWorkOrderRepositoryForTests().liveWorkOrder(process.tenantId, process.serviceOrderId));
   }
 
   // B-LEG-M08-03b — predicado de lacuna de pessoa, espelho do buildWhere (Prisma).
@@ -1179,7 +1229,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     const vehicleTypeName = process.vehicleTypeId !== undefined && this.vehicleTypeNameLookup
       ? await this.vehicleTypeNameLookup(process.tenantId, process.vehicleTypeId)
       : null;
-    const activeAuctionEvent = this.auctionEventLookup ? this.auctionEventLookup(process.tenantId, process.id) : null;
+    const lot = await this.findActiveAuctionLot(process.tenantId, process.id);
+    const activeAuctionEvent = lot ? { id: lot.id, name: lot.name } : null;
     const delivery = await this.deliveryOf(process);
     return { ...process, entryCount, vehicleTypeName, activeAuctionEvent, ...(delivery ? { delivery } : {}), ...(releasedAt !== undefined ? { releasedAt } : {}), ...(exitSummary ? { exit: exitSummary, termIssued: exitSummary.termIssued } : {}) };
   }
@@ -1214,6 +1265,31 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     return receptionDocumentsView(next, next.present);
   }
 
+  async recordReceptionPending(input: RecordReceptionPendingInput): Promise<void> {
+    const { getMemoryWorkOrderRepositoryForTests } = await import("../work-orders/work-order.service.js");
+    const candidate = this.processes.get(input.processId);
+    const process = candidate?.tenantId === input.tenantId ? candidate : undefined;
+    const reason = receptionPendingReason(process, input);
+    if (process?.serviceOrderId) {
+      const order = getMemoryWorkOrderRepositoryForTests().liveWorkOrder(input.tenantId, process.serviceOrderId);
+      const delivery = memoryDelivery(order);
+      assertDistinctReceptionActor(delivery?.deliveredBy, input.actorId);
+    }
+    const key = `${input.tenantId}:${input.processId}`;
+    const records = this.receptionPendingByProcess.get(key) ?? [];
+    records.push({ reason, actorId: input.actorId, recordedAt: new Date() });
+    this.receptionPendingByProcess.set(key, records);
+  }
+
+  async listLatestReceptionPending(tenantId: string, processIds: readonly string[]): Promise<ReadonlyMap<string, ReceptionPending>> {
+    const latest = new Map<string, ReceptionPending>();
+    for (const processId of processIds) {
+      const pending = this.receptionPendingByProcess.get(`${tenantId}:${processId}`)?.at(-1);
+      if (pending) latest.set(processId, pending);
+    }
+    return latest;
+  }
+
   private async listReceptionDocumentTypes(input: ReceptionDocumentScope): Promise<string[]> {
     const { getMemoryAttachmentRepositoryForTests } = await import("../attachments/attachment.service.js");
     const items = await getMemoryAttachmentRepositoryForTests().listAttachments(
@@ -1221,6 +1297,10 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     );
     return items.flatMap(({ status, metadata }) => status === "stored" && typeof metadata.documentType === "string"
       ? [metadata.documentType] : []);
+  }
+
+  async findActiveAuctionLot(tenantId: string, processId: string): Promise<ActiveAuctionLot | null> {
+    return this.auctionEventLookup?.(tenantId, processId) ?? null;
   }
 
   async findProcessById(tenantId: string, processId: string): Promise<ImpoundProcess | undefined> {
@@ -2916,6 +2996,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     this.entryCorrectionQueue.clear();
     this.processes.clear();
     this.receptionDocumentConfirmations.clear();
+    this.receptionPendingByProcess.clear();
     this.openActions.clear();
     this.events.length = 0;
     this.anchors.length = 0;

@@ -182,6 +182,10 @@
       "legacy_unit_manager",
       "legacy_yard_supervisor"
     ],
+    "POST /api/v1/yard-cash-sessions/:cashSessionId/review": [
+      "legacy_unit_manager",
+      "legacy_yard_supervisor"
+    ],
     "POST /api/v1/yard-cash-sessions/cash-ins/:cashInId/reverse": [
       "legacy_release_operator",
       "legacy_unit_manager",
@@ -224,6 +228,8 @@
     "GET /api/v1/reports/billing",
     "GET /api/v1/reports/billing/export",
     "GET /api/v1/reports/billing/exports/:exportJobId",
+    "GET /api/v1/reports/notification-edicts/monthly",
+    "GET /api/v1/reports/notification-edicts/monthly/pdf",
     "GET /api/v1/reports/stock",
     "GET /api/v1/service-catalog",
     "GET /api/v1/service-catalog/:serviceId",
@@ -274,6 +280,7 @@
     "POST /api/v1/yard-cash-sessions/:cashSessionId/cash-ins",
     "POST /api/v1/yard-cash-sessions/:cashSessionId/cash-outs",
     "POST /api/v1/yard-cash-sessions/:cashSessionId/close",
+    "POST /api/v1/yard-cash-sessions/:cashSessionId/review",
     "POST /api/v1/yard-cash-sessions/cash-ins/:cashInId/reverse",
     "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/approve",
     "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reject",
@@ -359,6 +366,8 @@
     "GET /api/v1/reports/billing",
     "GET /api/v1/reports/billing/export",
     "GET /api/v1/reports/billing/exports/:exportJobId",
+    "GET /api/v1/reports/notification-edicts/monthly",
+    "GET /api/v1/reports/notification-edicts/monthly/pdf",
     "GET /api/v1/reports/stock",
     "GET /api/v1/service-catalog",
     "GET /api/v1/service-catalog/:serviceId",
@@ -491,6 +500,7 @@
     "POST /api/v1/yard-cash-sessions/:cashSessionId/cash-ins",
     "POST /api/v1/yard-cash-sessions/:cashSessionId/cash-outs",
     "POST /api/v1/yard-cash-sessions/:cashSessionId/close",
+    "POST /api/v1/yard-cash-sessions/:cashSessionId/review",
     "POST /api/v1/yard-cash-sessions/cash-ins/:cashInId/reverse",
     "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/approve",
     "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reject",

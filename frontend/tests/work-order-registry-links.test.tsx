@@ -124,6 +124,9 @@ async function renderCreatePage(
     "work_orders:create",
     "customers:create",
     "vehicles:create",
+    // O "+ Novo" de viatura pede também a tela de Viaturas (as chaves da rota /cadastros/viaturas).
+    "vehicles:read",
+    "screen:registry.vehicles",
     "teams:create",
     "service_catalog:create",
   ],

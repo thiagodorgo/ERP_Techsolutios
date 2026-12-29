@@ -10,6 +10,7 @@ import { createLogger } from "../../infra/logging/logger.js";
 
 import { getDefaultJobQueue } from "../../infra/jobs/job.queue.js";
 import type { JobHandler } from "../../infra/jobs/job.registry.js";
+import type { JobPayload } from "../../infra/jobs/job.types.js";
 import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
 import { withTenantRlsBudget } from "../../database/rls.js";
 import { env } from "../../config/env.js";
@@ -418,7 +419,7 @@ type RecurringBillingJobName = "billing.dispatch-outbox" | "billing.poll-pending
 export type BillingChannelHandlerOptions = {
   readonly enabled?: () => boolean;
   readonly load?: () => Promise<LoadedBillingChannel>;
-  readonly enqueue?: (name: RecurringBillingJobName, delayMs: number) => Promise<unknown>;
+  readonly enqueue?: (name: RecurringBillingJobName, delayMs: number, payload?: JobPayload) => Promise<unknown>;
 };
 
 async function loadChannel(): Promise<LoadedBillingChannel> {
@@ -433,29 +434,35 @@ function channelEnabled(): boolean {
   return env.BILLING_PROVIDERS_ENABLED;
 }
 
-async function enqueueBillingTick(name: RecurringBillingJobName, delayMs: number): Promise<unknown> {
-  return getDefaultJobQueue().enqueue(name, {}, { delayMs });
+async function enqueueBillingTick(name: RecurringBillingJobName, delayMs: number, payload: JobPayload = {}): Promise<unknown> {
+  return getDefaultJobQueue().enqueue(name, payload, { delayMs });
+}
+
+function patioCursorPayload(cursor: unknown): JobPayload | undefined {
+  return typeof cursor === "string" && cursor ? { patioTenantCursor: cursor } : undefined;
 }
 
 /** Recorrente: isola a falha (só o código vai ao log) e re-enfileira UMA vez, mantendo a cadeia viva com o canal ligado. */
 function recurringBillingHandler(
   name: RecurringBillingJobName,
-  run: (channel: LoadedBillingChannel) => Promise<unknown>,
+  run: (channel: LoadedBillingChannel, payload: JobPayload) => Promise<JobPayload | void>,
   nextDelayMs: () => number,
   options: BillingChannelHandlerOptions,
 ): JobHandler {
   const enabled = options.enabled ?? channelEnabled;
   const load = options.load ?? loadChannel;
   const enqueue = options.enqueue ?? enqueueBillingTick;
-  return async () => {
+  return async (payload) => {
     if (!enabled()) return; // canal desligado: nada roda, e a cadeia não continua
+    let nextPayload = name === "billing.poll-pending" ? patioCursorPayload(payload.patioTenantCursor) : undefined;
     try {
-      await run(await load());
+      nextPayload = (await run(await load(), payload)) ?? nextPayload;
     } catch (error) {
       // Falha GERAL: registra e NÃO relança (a retentativa somada ao re-enfileiramento multiplicaria a cadeia — M-1).
       logger.error({ code: failureCode(error) }, `${name}: a rodada falhou; a próxima tenta de novo`);
     }
-    await enqueue(name, nextDelayMs());
+    if (nextPayload) await enqueue(name, nextDelayMs(), nextPayload);
+    else await enqueue(name, nextDelayMs());
   };
 }
 
@@ -478,17 +485,21 @@ export async function runBillingDispatchRound({ deps, jobs }: LoadedBillingChann
 }
 
 export function createBillingDispatchOutboxJobHandler(options: BillingChannelHandlerOptions = {}): JobHandler {
-  return recurringBillingHandler("billing.dispatch-outbox", runBillingDispatchRound, () => BILLING_DISPATCH_INTERVAL_MS, options);
+  return recurringBillingHandler("billing.dispatch-outbox", async channel => { await runBillingDispatchRound(channel); }, () => BILLING_DISPATCH_INTERVAL_MS, options);
 }
 
 export function createBillingPollPendingJobHandler(options: BillingChannelHandlerOptions = {}): JobHandler {
-  return recurringBillingHandler("billing.poll-pending", ({ deps, jobs }) => jobs.runBillingPollPending(deps), () => BILLING_POLL_PENDING_INTERVAL_MS, options);
+  return recurringBillingHandler("billing.poll-pending", async ({ deps, jobs }, payload) => {
+    const cursor = payload.patioTenantCursor;
+    const result = await jobs.runBillingPollPending(deps, typeof cursor === "string" ? cursor : undefined);
+    return patioCursorPayload(result.patioTenantCursor);
+  }, () => BILLING_POLL_PENDING_INTERVAL_MS, options);
 }
 
 export function createBillingPollSettledJobHandler(options: BillingChannelHandlerOptions = {}): JobHandler {
   return recurringBillingHandler(
     "billing.poll-settled",
-    ({ deps, jobs }) => jobs.runBillingPollSettled(deps),
+    async ({ deps, jobs }) => { await jobs.runBillingPollSettled(deps); },
     () => computeNextBillingPollSettledDelayMs(new Date()),
     options,
   );

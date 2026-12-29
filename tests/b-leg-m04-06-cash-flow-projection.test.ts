@@ -237,7 +237,7 @@ test("T-PROJ-ITENS-01 reconcilia o detalhe HTTP com a série em páginas curtas 
   assert.ok(address && typeof address !== "string");
   const baseUrl = `http://127.0.0.1:${address.port}/api/v1/reports/cash-flow-projection`;
   const query = `from=${today}&to=${today}&yard_id=${yardA}&tenant_id=22222222-2222-4222-8222-222222222222`;
-  const get = (path: string, pagination = "", permissions = "reports:read,reports:money:read") =>
+  const get = (path: string, pagination = "", permissions = "reports:read,reports:money:read,parties:read_personal") =>
     fetch(`${baseUrl}${path}?${query}${pagination}`, {
       headers: { "x-tenant-id": tenant, "x-user-id": actor.userId, "x-role": "manager", "x-permissions": permissions },
     });
@@ -254,6 +254,9 @@ test("T-PROJ-ITENS-01 reconcilia o detalhe HTTP com a série em páginas curtas 
     ],
     total: 3, totalAmount: "12.10", limit: 2, offset: 0,
   });
+  // Sem a permissão de dados pessoais, a rota devolve o nome mascarado e um texto genérico no lugar da descrição livre; o resto não muda.
+  const masked = await (await get("/items", "&limit=2", "reports:read,reports:money:read")).json();
+  assert.deepEqual(masked.data, { ...first, items: [{ ...first.items[0], description: "Recebimento" }, { ...first.items[1], partyName: "P.", description: "Título" }] });
   const short = await request("/items", "&limit=2&offset=2");
   assert.deepEqual(short, {
     items: [{ source: "title", sourceId: "b", date: today, direction: "out", kind: "forecast", amount: "0.10", currency: "BRL", description: null, partyName: null }],
@@ -268,4 +271,24 @@ test("T-PROJ-ITENS-01 reconcilia o detalhe HTTP com a série em páginas curtas 
   for (const invalid of ["&limit=0", "&limit=201", "&offset=-1", "&offset=1000001"]) {
     assert.equal((await get("/items", invalid)).status, 400);
   }
+});
+
+test("sem a permissão de dados pessoais, o detalhe da projeção mascara o nome e não devolve a descrição livre", async () => {
+  const repo = new InMemoryReportRepository();
+  const title = (id: string, partyName: string | null, description: string | null) => ({ id, yardId: yardA, dueDate: "2026-12-26", direction: "receivable", amount: "7.00", paidAmount: "0.00", currency: "BRL", status: "open", partyName: partyName ?? undefined, description: description ?? undefined });
+  const entry = (id: string, direction: string, description: string | null) => ({ id, accountId: "conta", yardId: yardA, occurredAt: now, direction, amount: "5.00", currency: "BRL", description });
+  // Grafias diferentes do cadastro (sem acento, outra ordem, só o apelido) e lançamento, que nunca traz a contraparte.
+  const titles = [title("a", "José Lima", "Parcela de Jose Lima"), title("b", "Maria (Lia) Souza", "Diárias da LIA, placa ABC1D23"), title("c", "Ana Prado", null), title("d", null, "Aluguel")];
+  const entries = [entry("e", "in", "Recebimento de Ana Maria Lima"), entry("f", "out", "Vale do Zé"), entry("g", "in", null)];
+  repo.setProjectionData(tenant, { yards: [{ id: yardA, branchId: branch }], accounts: [{ id: "conta", currency: "BRL", openingBalance: "0.00", yardIds: [yardA] }], entries, titles });
+  const query = { from: "2026-12-26", to: "2026-12-26", currency: "BRL" };
+  const read = async (permissions: string[]) => (await new ReportService(repo).listCashFlowProjectionItems({ ...actor, permissions }, query, { limit: 20, offset: 0 }, now)).items;
+  const seen = (items: Awaited<ReturnType<typeof read>>) => Object.fromEntries(items.map((item) => [item.sourceId, [item.partyName, item.description]]));
+  const masked = await read(actor.permissions as string[]);
+  assert.deepEqual(seen(masked), { a: ["J. L.", "Título"], b: ["M. (. S.", "Título"], c: ["A. P.", "Título"], d: [null, "Título"], e: [null, "Recebimento"], f: [null, "Pagamento"], g: [null, "Recebimento"] });
+  assert.doesNotMatch(JSON.stringify(masked), /Jos[eé]|Lima|Lia|Souza|Ana|Zé|ABC1D23/i);
+  assert.deepEqual(seen(await read([...actor.permissions, "parties:read_personal"])), {
+    a: ["José Lima", "Parcela de Jose Lima"], b: ["Maria (Lia) Souza", "Diárias da LIA, placa ABC1D23"], c: ["Ana Prado", null], d: [null, "Aluguel"],
+    e: [null, "Recebimento de Ana Maria Lima"], f: [null, "Vale do Zé"], g: [null, null],
+  });
 });

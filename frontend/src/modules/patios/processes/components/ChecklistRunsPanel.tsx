@@ -245,8 +245,11 @@ export function isAwaitingCorrection(item: ChecklistRunSummaryItem): boolean {
   return item.supersededByRunId === null && item.reopenedFromRunId !== null && item.status === "in_progress";
 }
 
+const NO_LEGACY_RUNS: ReadonlySet<string> = new Set();
+
 /** Só a vigente concluída reabre (a regra do servidor: concluída, concluída com avarias ou aguardando ciência). */
-export function isReopenableRun(item: ChecklistRunSummaryItem): boolean {
+export function isReopenableRun(item: ChecklistRunSummaryItem, legacyRunIds: ReadonlySet<string> = NO_LEGACY_RUNS): boolean {
+  if (item.historical || legacyRunIds.has(item.id)) return false; // vistoria do sistema antigo: o servidor recusa a reabertura
   return item.supersededByRunId === null && REOPENABLE_STATUSES.includes(item.status);
 }
 
@@ -503,6 +506,7 @@ export type ChecklistCorrectionPanelProps = {
   readonly denied: boolean;
   readonly loadedAt: string | null;
   readonly canReopen: boolean;
+  readonly legacyRunIds?: ReadonlySet<string>;
   readonly locked: boolean;
   readonly focusRunId?: string | null;
   readonly onRetry: () => void;
@@ -512,7 +516,7 @@ export type ChecklistCorrectionPanelProps = {
 
 type RunFilter = "todas" | "aguardando" | "anteriores";
 
-export function ChecklistCorrectionPanel({ runs, loading, error, denied, loadedAt, canReopen, locked, focusRunId = null, onRetry, onReopen, now = new Date() }: ChecklistCorrectionPanelProps) {
+export function ChecklistCorrectionPanel({ runs, loading, error, denied, loadedAt, canReopen, legacyRunIds = NO_LEGACY_RUNS, locked, focusRunId = null, onRetry, onReopen, now = new Date() }: ChecklistCorrectionPanelProps) {
   const [filter, setFilter] = useState<RunFilter | null>(null);
   const [expanded, setExpanded] = useState<string | null>(focusRunId);
 
@@ -558,7 +562,7 @@ export function ChecklistCorrectionPanel({ runs, loading, error, denied, loadedA
 
   const awaiting = runs.filter(isAwaitingCorrection);
   const superseded = runs.filter((run) => run.supersededByRunId !== null);
-  const reopenable = runs.filter(isReopenableRun);
+  const reopenable = runs.filter((run) => isReopenableRun(run, legacyRunIds));
   const firstAwaiting = awaiting[0] ?? null;
   const listed = runs.filter((run) => (filter === "aguardando" ? isAwaitingCorrection(run) : filter === "anteriores" ? run.supersededByRunId !== null : true));
   const byId = (id: string | null) => (id ? (runs.find((run) => run.id === id) ?? null) : null);
@@ -628,7 +632,7 @@ export function ChecklistCorrectionPanel({ runs, loading, error, denied, loadedA
               <ClipboardList size={14} aria-hidden /> {`Ver versão vigente (v${runChainVersion(vigente, runs)})`}
             </Button>
           ) : null}
-          {canReopen && isReopenableRun(run) ? (
+          {canReopen && isReopenableRun(run, legacyRunIds) ? (
             <Button type="button" size="sm" onClick={() => onReopen(run.id)} disabled={locked} title={locked ? LOCK_TITLE : undefined}>
               <RefreshCw size={14} aria-hidden /> Reabrir para correção
             </Button>
@@ -638,7 +642,8 @@ export function ChecklistCorrectionPanel({ runs, loading, error, denied, loadedA
     );
   };
 
-  const headerAction = canReopen ? (
+  // Dossiê só com vistoria antiga: não há gesto a oferecer.
+  const headerAction = canReopen && !runs.every((run) => run.historical || legacyRunIds.has(run.id)) ? (
     <Button
       type="button"
       size="sm"
@@ -728,13 +733,15 @@ export function ChecklistReopenDialog({
   initialRunId,
   onClose,
   onSubmit,
+  legacyRunIds = NO_LEGACY_RUNS,
 }: {
+  readonly legacyRunIds?: ReadonlySet<string>;
   readonly runs: readonly ChecklistRunSummaryItem[];
   readonly initialRunId: string | null;
   readonly onClose: () => void;
   readonly onSubmit: (runId: string, reason: string, clientActionId: string) => Promise<CorrectionSubmitResult>;
 }) {
-  const reopenable = runs.filter(isReopenableRun);
+  const reopenable = runs.filter((run) => isReopenableRun(run, legacyRunIds));
   const [runId, setRunId] = useState<string>(initialRunId ?? reopenable[0]?.id ?? "");
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -808,6 +815,7 @@ export type VistoriasCorrecoesPanelProps = {
   readonly denied: boolean;
   readonly loadedAt: string | null;
   readonly canReopen: boolean;
+  readonly legacyRunIds?: ReadonlySet<string>;
   readonly canCorrect: boolean;
   readonly locked: boolean;
   readonly focusKey?: string | null;
@@ -819,7 +827,7 @@ export type VistoriasCorrecoesPanelProps = {
 
 function rowActions(
   row: VistoriaRow,
-  { canReopen, canCorrect, locked, onReopen, onCorrect, onOpen }: { canReopen: boolean; canCorrect: boolean; locked: boolean; onReopen: (runId: string) => void; onCorrect: () => void; onOpen: (key: string) => void },
+  { canReopen, legacyRunIds, canCorrect, locked, onReopen, onCorrect, onOpen }: { legacyRunIds: ReadonlySet<string>; canReopen: boolean; canCorrect: boolean; locked: boolean; onReopen: (runId: string) => void; onCorrect: () => void; onOpen: (key: string) => void },
   rows: readonly VistoriaRow[],
 ): ReactNode {
   const previous = row.previousKey ? (rows.find((item) => item.key === row.previousKey) ?? null) : null;
@@ -831,7 +839,7 @@ function rowActions(
           {row.correction ? "Corrigir de novo" : "Corrigir vistoria"}
         </Button>
       ) : null}
-      {row.run && canReopen && isReopenableRun(row.run) ? (
+      {row.run && canReopen && isReopenableRun(row.run, legacyRunIds) ? (
         <Button type="button" size="sm" onClick={() => onReopen(row.run?.id ?? "")} disabled={locked} title={locked ? LOCK_TITLE : undefined}>
           <RefreshCw size={14} aria-hidden /> Reabrir para correção
         </Button>
@@ -1142,6 +1150,7 @@ export function VistoriasCorrecoesPanel({
   denied,
   loadedAt,
   canReopen,
+  legacyRunIds = NO_LEGACY_RUNS,
   canCorrect,
   locked,
   focusKey = null,
@@ -1171,7 +1180,7 @@ export function VistoriasCorrecoesPanel({
     setFilter(null);
     setExpanded(key);
   };
-  const actionsFor = (row: VistoriaRow) => rowActions(row, { canReopen, canCorrect, locked, onReopen, onCorrect, onOpen: open }, rows);
+  const actionsFor = (row: VistoriaRow) => rowActions(row, { canReopen, legacyRunIds, canCorrect, locked, onReopen, onCorrect, onOpen: open }, rows);
   const toggleFilter = (key: VistoriaFilter) => setFilter((current) => (current === key ? null : key));
 
   const wide = appearance === "B";

@@ -18,6 +18,7 @@ const SOURCE_SYSTEM = "legacy-synthetic";
 const SOURCE_COLUMN = "vi_assinatura";
 const PROOF = new Date("2026-10-01T12:00:00Z");
 const GATES = ["legacy_archive:read", "legacy_archive:read_yard", "legacy_archive:read_media", "legacy_archive:export"] as const;
+const CHECKLIST_GATES = ["impound:read", "checklist_runs:read"] as const;
 const NOT_FOUND = {
   error: { code: "LEGACY_ARCHIVE_NOT_FOUND", reason: "not_found", message: "Registro não encontrado." },
 };
@@ -56,6 +57,10 @@ let approverB: Session;
 let withoutMedia: Session;
 let withoutExport: Session;
 let withoutYard: Session;
+// T-15c-G1 — processo de custódia no pátio A1 com a vistoria HISTÓRICA importada do M02.
+let historicalProcessId: string;
+let historicalRunId: string;
+const HISTORICAL_RUN_AT = new Date("2023-04-10T17:30:00.000Z");
 const tenants: string[] = [];
 const storage = new Map<string, Buffer>();
 const storageReads: string[] = [];
@@ -166,8 +171,8 @@ before(async () => {
   b = await seedOrganization(admin, "b", false);
   assert.ok(a.secondYard);
 
-  const permissions = await Promise.all([...GATES, "work_orders:approve"].map((key) => ensurePermission(admin, key)));
-  async function session(tenantId: string, scope: Scope, key = "manager", grants: readonly string[] = GATES): Promise<Session> {
+  const permissions = await Promise.all([...GATES, ...CHECKLIST_GATES, "work_orders:approve"].map((key) => ensurePermission(admin, key)));
+  async function session(tenantId: string, scope: Scope, key = "manager", grants: readonly string[] = [...GATES, ...CHECKLIST_GATES]): Promise<Session> {
     return withTenantRls(admin, tenantId, async (tx) => {
       const user = await tx.user.create({
         data: { tenant_id: tenantId, name: "Ator sintético", email: `${randomUUID()}@example.test`, status: "active" },
@@ -211,6 +216,54 @@ before(async () => {
   withoutExport = await session(a.tenantId, yardA1, "finance", GATES.filter((key) => key !== "legacy_archive:export"));
   withoutYard = await session(a.tenantId, yardA1, "viewer", GATES.filter((key) => key !== "legacy_archive:read_yard"));
 
+  // T-15c-G1 (plano B-LEG-M02-15 :1261,:1327,:1453,:1467) — processo de custódia no pátio A1 com a
+  // vistoria HISTÓRICA importada do M02: run concluída com o instante do legado + vínculo AUTO + mapa do
+  // importador, a mesma tripla que o importador grava (src/modules/legacy-import/importers/m02.import.ts:285-330).
+  await withTenantRls(admin, a.tenantId, async (tx) => {
+    const tag = randomUUID().slice(0, 8);
+    const vehicleType = await tx.vehicleType.create({
+      data: { tenant_id: a.tenantId, name: `Caminhao sintetico ${tag}`, category: "TRUCK" },
+    });
+    const [profile] = (await tx.$queryRaw`INSERT INTO jurisdiction_profiles (tenant_id, name, scope) VALUES (${a.tenantId}::uuid, 'Orgao sintetico G1', 'PUBLIC_AGREEMENT') RETURNING id::text AS id`) as Array<{ id: string }>;
+    const [process] = (await tx.$queryRaw`
+      INSERT INTO impound_processes (tenant_id, profile_id, vehicle_type_id, yard_id, branch_id, vehicle_plate, origin_authority, status, entered_at)
+      VALUES (${a.tenantId}::uuid, ${profile!.id}::uuid, ${vehicleType.id}::uuid, ${a.firstYard.yardId}::uuid, ${a.firstYard.branchId}::uuid, ${`HRG${tag.slice(0, 5)}`}, 'Orgao de transito sintetico', 'ACTIVE_CUSTODY', now() - interval '2 days')
+      RETURNING id::text AS id
+    `) as Array<{ id: string }>;
+    historicalProcessId = process!.id;
+    const template = await tx.checklistTemplate.create({
+      data: {
+        tenant_id: a.tenantId, name: `Vistoria historica M02 ${tag}`, type: "custom", status: "published",
+        version: 1, schema: { vehicleInspectionType: "TRUCK" }, published_at: PROOF,
+      },
+    });
+    const run = await tx.checklistRun.create({
+      data: {
+        tenant_id: a.tenantId, template_id: template.id, template_version: template.version,
+        role: "custody_yard", status: "completed",
+        related_entity_type: "impound_process", related_entity_id: historicalProcessId,
+        started_at: HISTORICAL_RUN_AT, completed_at: HISTORICAL_RUN_AT,
+      },
+    });
+    historicalRunId = run.id;
+    await tx.impoundProcessChecklistLink.create({
+      data: { tenant_id: a.tenantId, process_id: historicalProcessId, checklist_run_id: run.id, link_source: "AUTO" },
+    });
+    const batch = await tx.legacyImportBatch.create({
+      data: {
+        tenant_id: a.tenantId, source_snapshot: "vistorias-antigas", extractor_version: "1",
+        transformer_version: "1", dictionary_version: "1", scope: "archive",
+      },
+    });
+    await tx.legacyInspectionMap.create({
+      data: {
+        tenant_id: a.tenantId, source_system: "m02", source_table: "vistoriacarro",
+        source_key: `g1-${tag}`, epoch: "y2023", vehicle_kind: "TRUCK", direction: "E",
+        run_id: run.id, import_batch_id: batch.id,
+      },
+    });
+  });
+
   const repository = new PrismaLegacyArchiveReadRepository(client);
   const archive = new LegacyArchiveService(repository, undefined, async (provider, key) => {
     storageReads.push(key);
@@ -236,6 +289,15 @@ after(async () => {
       await db.historicalAttachment.deleteMany({ where });
       await db.historicalLink.deleteMany({ where });
       await db.historicalRecord.deleteMany({ where });
+      // T-15c-G1 — na ordem das FKs: mapa → vínculo → run → modelo → lote → processo → perfil → tipo.
+      await db.legacyInspectionMap.deleteMany({ where });
+      await db.impoundProcessChecklistLink.deleteMany({ where });
+      await db.checklistRun.deleteMany({ where });
+      await db.checklistTemplate.deleteMany({ where });
+      await db.legacyImportBatch.deleteMany({ where });
+      await db.impoundProcess.deleteMany({ where });
+      await db.jurisdictionProfile.deleteMany({ where });
+      await db.vehicleType.deleteMany({ where });
       await db.authSession.deleteMany({ where });
       await db.userAccessScope.deleteMany({ where });
       await db.userRoleAssignment.deleteMany({ where });
@@ -422,4 +484,61 @@ test("T-15c-S1 as rotas preservam as concessões de pátio, mídia e exportaçã
     }
   }
   assert.equal(storageReads.length, readsBefore);
+});
+
+// T-15c-G1 (plano B-LEG-M02-15 :1261,:1327,:1453,:1467; mutação M50 :1482) — a listagem de vistorias
+// pela ROTA REAL GET /impound-processes/:processId/checklist-runs, com a run HISTÓRICA importada do M02:
+// o ator do pátio do processo (A1) recebe 200 com a run; outro pátio da mesma organização (A2), outra
+// organização (B) e id inexistente recebem o MESMO 404 `IMPOUND_NOT_FOUND`/`process_not_found` — a
+// recusa não revela existência, não vaza dado e não tem efeito. Os três atores usam o papel `manager`,
+// que tem a guarda dupla da rota (impound:read + checklist_runs:read, impound.routes.ts:750-752).
+// Vermelho-controle: M50 — apagar `await this.assertYardProcessIsReachable(actor, validProcessId);` de
+// `listChecklistRuns` faz A2 receber 200 com a run histórica (a sonda da crítica).
+test("T-15c-G1 checklist runs answer the same 404 outside the actor yard and organization", async () => {
+  const path = `/impound-processes/${historicalProcessId}/checklist-runs`;
+
+  // A1 × A1 → 200 com a run histórica importada.
+  const own = await expectStatus(await request(requesterA1, path), 200);
+  const ownBody = (await own.json()) as { items: Array<Record<string, unknown>> };
+  assert.equal(ownBody.items.length, 1, "o processo de A1 tem exatamente a run histórica");
+  const [item] = ownBody.items;
+  assert.equal(item!.id, historicalRunId);
+  assert.equal(item!.status, "completed");
+  assert.equal(item!.role, "custody_yard");
+  assert.equal(item!.completedAt, HISTORICAL_RUN_AT.toISOString());
+
+  // Recusas: id inexistente, outro pátio e outra organização → todas pelo mesmo corpo.
+  const refusals: ReadonlyArray<readonly [string, Response]> = [
+    ["id inexistente", await request(requesterA1, `/impound-processes/${randomUUID()}/checklist-runs`)],
+    ["outro pátio (A2 × processo de A1)", await request(requesterA2, path)],
+    ["outra organização (B × processo de A)", await request(requesterB, path)],
+  ];
+  const bodies: Array<{ label: string; body: { error?: { code?: string; reason?: string } } }> = [];
+  for (const [label, response] of refusals) {
+    assert.equal(response.status, 404, `${label}: 404`);
+    bodies.push({ label, body: (await response.json()) as { error?: { code?: string; reason?: string } } });
+  }
+  const [missing] = bodies;
+  assert.equal(missing!.body.error?.code, "IMPOUND_NOT_FOUND");
+  assert.equal(missing!.body.error?.reason, "process_not_found");
+  for (const { label, body } of bodies.slice(1)) {
+    assert.deepEqual(body, missing!.body, `${label}: 404 idêntico ao de id inexistente`);
+  }
+
+  // Sem vazamento: nenhuma recusa cita a run, o processo ou a organização.
+  for (const { label, body } of bodies) {
+    const text = JSON.stringify(body);
+    assert.equal(text.includes(historicalRunId), false, `${label}: não cita a run`);
+    assert.equal(text.includes(historicalProcessId), false, `${label}: não cita o processo`);
+    assert.equal(text.includes(a.tenantId), false, `${label}: não cita a organização`);
+  }
+
+  // Recusa sem efeito: o vínculo permanece único sob RLS e a listagem de A1 segue intacta.
+  assert.ok(db);
+  const links = await withTenantRls(db, a.tenantId, (tx) =>
+    tx.impoundProcessChecklistLink.count({ where: { tenant_id: a.tenantId, process_id: historicalProcessId } }));
+  assert.equal(links, 1, "as recusas não criaram nem removeram vínculo");
+  const again = await expectStatus(await request(requesterA1, path), 200);
+  const againBody = (await again.json()) as { items: Array<{ id: string }> };
+  assert.deepEqual(againBody.items.map((entry) => entry.id), [historicalRunId], "a listagem de A1 permanece a mesma");
 });

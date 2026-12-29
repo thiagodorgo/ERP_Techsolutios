@@ -11,6 +11,7 @@ import { canOpenFinanceStatement } from "../financeiro.access";
 import { StatePanel, StatePanelAction } from "../../../../components/patterns/StatePanel";
 import { AccountCard } from "../../accounts/components/AccountCard";
 import type { FinancialAccount, FinancialAccountBalance } from "../../accounts/financial-accounts.types";
+import { cashScope } from "../../dashboard/cash-scope";
 import type { FinancialSummary } from "../../dashboard/financial-summary.types";
 import { EntryDetail, reconciliationPill } from "../../entries/components/EntryDetail";
 import { TitleDetail } from "../../entries/components/TitleDetail";
@@ -21,6 +22,7 @@ import type { FinancialTitle } from "../../titles/financial-titles.types";
 import { daysUntil, isOpenTitle, isTitleFocusTarget, monthName, targetLabel, titleMatchesTarget, type FinanceState, type FinanceTab } from "../financeiro.state";
 import { ClassificationNotice } from "./financeiro.shared";
 import { PaymentMethodSettlementBlocks } from "./financeiro.shared";
+import { YardStampsEntryLink } from "../../yard-stamps/YardStampsAccess";
 
 // B-SAN3-12b — APARÊNCIA A "Abas do Financeiro" (referência aprovada pelo dono, "Aprovo as 3":
 // `docs/claude-code-handoff/screen-refs/financeiro-baixa-conta-conciliacao-3opcoes.reference.html`, opção A; padrão
@@ -53,6 +55,8 @@ export type FinanceiroEntryMessage = {
 };
 
 export type FinanceiroViewModel = {
+  /** B-J4 — faixa logo abaixo do cabeçalho, igual nas três visões: baixa agrupada e caixa do dia. */
+  readonly shortcuts?: ReactNode;
   /** B-LEG-M12-08bc — filtros de classificação (chips, aviso) e o bloco de classificar dentro do detalhe do título. */
   readonly classificationChips?: readonly FilterChipItem[];
   readonly classificationNotice?: string | null;
@@ -73,6 +77,8 @@ export type FinanceiroViewModel = {
   readonly access: {
     readonly readEntries: boolean;
     readonly readTitles: boolean;
+    readonly readReceivables?: boolean;
+    readonly readPayables?: boolean;
     readonly readAccounts: boolean;
     readonly pay: boolean;
     readonly createEntry: boolean;
@@ -229,6 +235,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
   const toggleRow = (key: string) => setOpenKey((current) => (current === key ? null : key));
 
   const header = (
+    <>
     <PageHeader
       kicker="FINANCEIRO"
       title="Baixas, contas e conciliação"
@@ -236,6 +243,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
       actions={
         <>
           {model.onExpenses ? <button type="button" className="pat-btn" onClick={model.onExpenses}>Despesas</button> : null}
+          <YardStampsEntryLink />
           {access.createEntry ? (
             <button type="button" className="pat-btn pat-btn--primary" onClick={model.onNewEntry}>
               <Plus size={15} aria-hidden="true" />
@@ -251,6 +259,8 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
         </>
       }
     />
+    {model.shortcuts}
+    </>
   );
 
   if (model.failed) {
@@ -274,6 +284,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
   const pendingAgg = model.aggregates[AGGREGATE_KEYS.pending];
   const competencia = summary.settledThisMonth.competencia;
   const mes = competencia ? monthName(competencia) : "o mês";
+  const cash = cashScope(summary.cash);
   const previous = summary.cashFlow.length >= 2 ? summary.cashFlow[summary.cashFlow.length - 2] : null;
   const isPressed = (tab: FinanceTab, target: string | null) => state.tab === tab && state.target === target && state.accountId === null;
 
@@ -293,13 +304,13 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
             icon={Wallet}
             iconColor="#2563EB"
             iconBg="#EFF6FF"
-            value={formatBRL(summary.cash.totalBalance)}
+            value={cash.value}
             label="Saldo em caixa"
-            hint={plural(summary.cash.accountCount, "conta ativa", "contas ativas")}
+            hint={cash.hint}
             tag={{ label: "agora", bg: "#F1F5F9", fg: "#475569" }}
             pressed={isPressed("ext", null)}
             onClick={() => go({ tab: "ext", target: null, accountId: null })}
-            ariaLabel={`Saldo em caixa: ${formatBRL(summary.cash.totalBalance)} — ver as contas e o extrato`}
+            ariaLabel={`Saldo em caixa: ${cash.value}${cash.partial ? `, ${cash.hint}` : ""} — ver as contas e o extrato`}
           />
           <KpiStatCard
             icon={ArrowUpRight}
@@ -483,7 +494,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
       : hasLocalFilter
         ? `${visible.length} resultados entre ${list.items.length} títulos carregados · ${list.total} títulos no servidor (sem este filtro)`
         : `${visible.length} resultados entre ${list.items.length} títulos carregados · ${list.total} títulos no servidor`;
-    if (!access.readTitles) {
+    if (!(receivable ? (access.readReceivables ?? access.readTitles) : (access.readPayables ?? access.readTitles))) {
       body = (
         <StatePanel
           tone="forbidden"
@@ -827,7 +838,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
       <div className="pat-table">
         <div className="pat-table__topbar">
           <div className="pat-os-tabs" role="tablist" aria-label="Seções do Financeiro">
-            {tabs.map((item) => (
+            {tabs.filter((item) => item.id === "rec" ? (access.readReceivables ?? access.readTitles) : item.id === "pag" ? (access.readPayables ?? access.readTitles) : true).map((item) => (
               <button
                 key={item.id}
                 type="button"

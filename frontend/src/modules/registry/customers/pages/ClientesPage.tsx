@@ -1,16 +1,18 @@
 import { Ban, CheckCircle2, FileText, Pencil, Phone, RotateCcw, UserPlus, UserX } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
-import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
+import { ActivePill, DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
 import { Alert, Button, Card, SearchBar, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
+import { PartyFinance } from "../../../finance/linked-records/PartyFinance";
 import { CustomerFormModal } from "../components/CustomerFormModal";
 import { filterCustomers, formatCustomerDate, formatCustomerLocation, getCustomerStatusLabel } from "../customers.adapter";
 import { getCustomer, updateCustomer } from "../customers.service";
@@ -146,7 +148,7 @@ function ClientesScreen() {
       width: "104px",
       sortable: true,
       sortValue: (customer) => getCustomerStatusLabel(customer.isActive),
-      render: (customer) => <StatusChip active={customer.isActive} />,
+      render: (customer) => <ActivePill active={customer.isActive} label={getCustomerStatusLabel(customer.isActive)} />,
     },
   ];
 
@@ -273,6 +275,7 @@ function ClientesScreen() {
                   customer={customer}
                   context={context}
                   canUpdate={canUpdate}
+                  canReadOrders={permissions.includes("work_orders:read")}
                   busy={busyId === customer.id}
                   onEdit={openEdit}
                   onToggle={() => void toggleActive(customer)}
@@ -311,19 +314,12 @@ function ClientesScreen() {
   );
 }
 
-function StatusChip({ active }: { readonly active: boolean }) {
-  return active ? (
-    <StatusPill sm label={getCustomerStatusLabel(true)} bg="var(--ps-ok-fundo)" fg="var(--ps-ok)" dot="var(--ps-ok)" />
-  ) : (
-    <StatusPill sm label={getCustomerStatusLabel(false)} bg="var(--ps-superficie-2)" fg="var(--ps-texto-mudo)" dot="var(--ps-texto-mudo)" />
-  );
-}
-
 // Endereço, CEP e observações não vêm na lista: o detalhe aberto lê o cadastro completo.
 function CustomerDetail({
   customer,
   context,
   canUpdate,
+  canReadOrders,
   busy,
   onEdit,
   onToggle,
@@ -331,6 +327,7 @@ function CustomerDetail({
   readonly customer: Customer;
   readonly context: CustomersApiContext;
   readonly canUpdate: boolean;
+  readonly canReadOrders: boolean;
   readonly busy: boolean;
   readonly onEdit: (customer: Customer) => void;
   readonly onToggle: () => void;
@@ -376,15 +373,25 @@ function CustomerDetail({
           <DetailProp label="Observações">{complete(record?.notes)}</DetailProp>
         </div>
       </div>
-      {canUpdate ? (
+      <PartyFinance party="customer" partyId={customer.id} />
+      {canUpdate || canReadOrders ? (
         <div className="pat-ab-detail-actions">
-          <Button type="button" size="sm" variant="secondary" aria-label={`Editar ${customer.name}`} onClick={() => onEdit(shown)}>
-            <Pencil size={14} aria-hidden /> Editar
-          </Button>
-          <Button type="button" size="sm" variant={customer.isActive ? "danger" : "secondary"} disabled={busy} aria-label={`${customer.isActive ? "Desativar" : "Reativar"} ${customer.name}`} onClick={onToggle}>
-            {customer.isActive ? <Ban size={14} aria-hidden /> : <RotateCcw size={14} aria-hidden />}
-            {customer.isActive ? "Desativar" : "Reativar"}
-          </Button>
+          {canUpdate ? (
+            <>
+              <Button type="button" size="sm" variant="secondary" aria-label={`Editar ${customer.name}`} onClick={() => onEdit(shown)}>
+                <Pencil size={14} aria-hidden /> Editar
+              </Button>
+              <Button type="button" size="sm" variant={customer.isActive ? "danger" : "secondary"} disabled={busy} aria-label={`${customer.isActive ? "Desativar" : "Reativar"} ${customer.name}`} onClick={onToggle}>
+                {customer.isActive ? <Ban size={14} aria-hidden /> : <RotateCcw size={14} aria-hidden />}
+                {customer.isActive ? "Desativar" : "Reativar"}
+              </Button>
+            </>
+          ) : null}
+          {canReadOrders ? (
+            <Link className="pat-btn" to={`/work-orders?q=${encodeURIComponent(customer.name)}`}>
+              Ver as OS
+            </Link>
+          ) : null}
         </div>
       ) : null}
     </div>

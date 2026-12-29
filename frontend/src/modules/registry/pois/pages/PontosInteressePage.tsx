@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
-import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
+import { ActivePill, DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
 import { Button, Card, SearchBar, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useKeptList } from "../../../../hooks/useKeptList";
@@ -144,7 +144,7 @@ export function PontosInteressePage() {
       width: "17%",
       sortable: true,
       sortValue: (poi) => getPoiStatusLabel(poi.isActive),
-      render: (poi) => <SituationPill active={poi.isActive} />,
+      render: (poi) => <ActivePill active={poi.isActive} label={getPoiStatusLabel(poi.isActive)} />,
     },
   ];
 
@@ -291,14 +291,6 @@ export function PontosInteressePage() {
   );
 }
 
-function SituationPill({ active }: { readonly active: boolean }) {
-  return active ? (
-    <StatusPill sm label={getPoiStatusLabel(true)} bg="var(--ps-ok-fundo)" fg="var(--ps-ok)" dot="var(--ps-ok)" />
-  ) : (
-    <StatusPill sm label={getPoiStatusLabel(false)} bg="var(--ps-superficie-2)" fg="var(--ps-texto-mudo)" dot="var(--ps-texto-mudo)" />
-  );
-}
-
 function PoiDetail({ poi, onEdit }: { readonly poi: PoiItem; readonly onEdit?: () => void }) {
   return (
     <div className="pat-ab-detail-content">
@@ -315,7 +307,7 @@ function PoiDetail({ poi, onEdit }: { readonly poi: PoiItem; readonly onEdit?: (
         <div className="pat-ab-detail-col">
           <DetailProp label="Endereço">{poi.address ?? "Sem endereço"}</DetailProp>
           <DetailProp label="Situação">
-            <SituationPill active={poi.isActive} />
+            <ActivePill active={poi.isActive} label={getPoiStatusLabel(poi.isActive)} />
           </DetailProp>
           <DetailProp label="Cadastrado em">{formatPoiDate(poi.createdAt)}</DetailProp>
         </div>

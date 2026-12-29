@@ -33,6 +33,7 @@ const blocked = (): KeySet =>
     "purchase_orders:approve",
     ...DAMAGE_DISCOUNT_APPROVAL_BORN_BLOCKED,
     ...AUCTION_PICKUP_REVOKE_INDIVIDUAL,
+    "work_orders:claim",
   ]);
 
 const withoutBlocked = (keys: readonly string[]): string[] =>
@@ -105,7 +106,7 @@ const CASH_SCREEN_TENANT_ONLY: readonly string[] = ["screen:patios.cash"];
 // B-LEG-M09-02 (decisoes-dono.md:1212) — a tela Órgãos e unidades: dos três administradores, só tenant_admin.
 const AUTHORITY_UNITS_SCREEN_TENANT_ONLY: readonly string[] = ["screen:registry.authorityUnits"];
 // B-LEG-M05-07 (decisoes-dono.md:2996) — o edital mensal: dos três administradores, só tenant_admin.
-const NOTICE_EDICT_TENANT_ONLY: readonly string[] = ["impound:notice_edict"];
+const NOTICE_EDICT_TENANT_ONLY: readonly string[] = ["impound:notice_edict", "screen:reports.noticeEdict"];
 // Triagem: as duas chaves são apenas do administrador da organização.
 const AUTHORITY_REMOVALS_TENANT_ONLY: readonly string[] = ["authority_removals:read", "authority_removals:receive"];
 // B-LEG-M05-01 (decisoes-dono.md:1186, RBAC_MATRIX.md) — repasse do pátio: dos três administradores, só tenant_admin.
@@ -151,7 +152,8 @@ const expectedTenantAdmin = withoutFleetScreens(
       !WORKSHOP_KEYS_BORN_BLOCKED.includes(key) &&
       !PURCHASE_QUOTE_KEYS_BORN_BLOCKED.includes(key) &&
       !PURCHASE_ORDER_TENANT_BLOCKED.includes(key) &&
-      !AUCTION_PICKUP_REVOKE_INDIVIDUAL.includes(key),
+      !AUCTION_PICKUP_REVOKE_INDIVIDUAL.includes(key) &&
+      key !== "work_orders:claim",
   ),
 );
 

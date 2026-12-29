@@ -41,7 +41,7 @@ test("T-P13: remoção de veículo do antigo só pela conferência, pelas duas r
     const tag = randomUUID();
     const tenant = await admin.tenant.create({ data: { name: "Conferência de remoção", slug: `p5-${tag}`, modules: ["patios"] } });
     const tenantId = tenant.id;
-    const permissions = ["charging:create", "screen:impound_charges"] as const;
+    const permissions = ["charging:create", "charging:read", "screen:impound_charges"] as const;
     const permissionRows = await Promise.all(permissions.map((key) => ensurePermission(admin, key)));
     const seeded = await withTenantRls(admin, tenantId, async (tx) => {
       const user = await tx.user.create({ data: { tenant_id: tenantId, name: "Operador", email: `p5-${tag}@example.com` } });
@@ -172,6 +172,28 @@ test("T-P13: remoção de veículo do antigo só pela conferência, pelas duas r
         assert.deepEqual(await ledger(processId), before);
       }
       assert.deepEqual(await ledger(settled), []);
+    });
+
+    await t.test("T-Y5-L14: a guia devolve o estado canônico sem alterar o ledger", async () => {
+      const common = await seed("common");
+      for (const [processId, expected] of [
+        [settled, "settled_in_legacy"],
+        [missing, "unconfirmed"],
+        [divergent, "unconfirmed"],
+        [contradictory, "needs_correction"],
+        [promoted, "unconfirmed"],
+        [posted, "already_charged"],
+        [common, "not_applicable"],
+      ] as const) {
+        const before = await ledger(processId);
+        const response = await fetch(`${base}/${processId}/charges/statement`, {
+          headers: { authorization: `Bearer ${token}` },
+        });
+        const body = await response.json();
+        assert.equal(response.status, 200, JSON.stringify(body));
+        assert.equal(body.legacyRemovalState, expected);
+        assert.deepEqual(await ledger(processId), before);
+      }
     });
 
     for (const direct of [true, false]) {

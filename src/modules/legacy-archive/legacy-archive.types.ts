@@ -530,8 +530,8 @@ export const LEGACY_ARCHIVE_PAYLOAD_SCHEMAS = {
     structureOnly: false,
   },
   "itens_planilha": {
-    version: "itens_planilha@2",
-    payloadFields: ["it_franquia", "it_cobranca_max", "it_descricao", "it_apagado", "it_id"],
+    version: "itens_planilha@3",
+    payloadFields: ["it_franquia", "it_cobranca_max", "it_descricao", "it_apagado", "it_id", "it_empresa"],
     attachmentFields: [],
     redactedFields: [],
     structureFields: [],
@@ -924,7 +924,9 @@ export function assertLegacyArchiveProjection<T extends LegacyArchiveSourceTable
 
   const schema = LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[table];
   const prior = table === "conta_corrente" && version === "conta_corrente@1" ? ["cc_plataforma"]
-    : table === "itens_planilha" && version === "itens_planilha@1" ? ["it_franquia", "it_cobranca_max"] : null;
+    : table === "itens_planilha" && version === "itens_planilha@1" ? ["it_franquia", "it_cobranca_max"]
+    : table === "itens_planilha" && version === "itens_planilha@2"
+      ? ["it_franquia", "it_cobranca_max", "it_descricao", "it_apagado", "it_id"] : null;
   if (!prior && version !== schema.version) throw new LegacyArchiveProjectionError("payload_schema_version_mismatch");
   const retainStructure = (M03_ARCHIVE_FINANCIAL_SOURCES as readonly string[]).includes(table);
   const allowed = new Set<string>(prior ?? [...schema.payloadFields, ...(retainStructure ? schema.structureFields : [])]);
@@ -988,3 +990,15 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   const prototype = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
 }
+
+// Moram aqui, e não nos validadores, para quem só lê a lista (a prova da tela) não carregar o cliente do banco.
+export const LEGACY_ARCHIVE_F08B_LINKED_SOURCES: ReadonlySet<LegacyArchiveSourceTable> = new Set([
+  "patios", "patio_split", "itens_planilha_setor_split",
+]);
+
+// B-LEG-M07-08 — o arquivo fiscal antigo é leitura financeira: exige `legacy_archive:read_financial`.
+export const FINANCIAL_LEGACY_SOURCES: readonly LegacyArchiveSourceTable[] = [
+  ...M03_ARCHIVE_FINANCIAL_SOURCES,
+  "conferencia_evidencia", "webhook", "itens_planilha_setor_antiga",
+  "documentos_fiscais", "tabela_servicos", "unid_fed", ...LEGACY_ARCHIVE_F08B_LINKED_SOURCES, "pessoas",
+];

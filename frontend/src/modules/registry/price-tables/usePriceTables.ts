@@ -33,7 +33,8 @@ export function usePriceTables(filters: PriceTablesFilters) {
     else setLoading(true);
     setError(null);
     const nextData = await listPriceTablesFromApi(context, filters);
-    setData(nextData);
+    // A recusa vale até uma leitura boa: a queda que vier depois dela não devolve a lista antiga à tela.
+    setData((previous) => (nextData.source === "fallback" && previous.refused ? { ...nextData, refused: true } : nextData));
     if (nextData.source === "fallback") setError(nextData.fallbackReason ?? "Fallback local ativo.");
     setLoading(false);
     setIsRefreshing(false);
@@ -47,6 +48,7 @@ export function usePriceTables(filters: PriceTablesFilters) {
     items: data.items,
     pagination: data.pagination,
     source: data.source,
+    refused: data.refused === true,
     loading,
     isRefreshing,
     error,

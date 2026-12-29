@@ -2,7 +2,6 @@ import { AlertTriangle, ClipboardList, MapPin, Send, UserRound } from "lucide-re
 import type { CSSProperties, ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 
-import { CH } from "../../../components/TablePage";
 import { InitialsAvatar, KpiStatCard, PageHeader, StatusPill, type KpiStatTag } from "../../../components/patterns";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
@@ -45,58 +44,65 @@ import { useDispatchConsole } from "../useDispatchConsole";
 const QUEUE_VISIBLE = 8;
 const TECHNICIANS_VISIBLE = 8;
 
+// Cor só por token (styles/tokens/tokens.css); par fundo/texto de cada tom.
+const INFO = { bg: "color-mix(in srgb, var(--color-status-info) 10%, var(--surface-panel))", fg: "var(--color-status-info)" };
+const OK = { bg: "var(--ps-ok-fundo)", fg: "var(--ps-ok)" };
+const WARN = { bg: "var(--ps-aviso-fundo)", fg: "var(--ps-aviso)" };
+const DANGER = { bg: "var(--ps-perigo-fundo)", fg: "var(--ps-perigo)" };
+const MUTED = { bg: "var(--ps-superficie-2)", fg: "var(--text-secondary)" };
+
 // Tons de situação e prioridade: os da tela-modelo (WorkOrdersPage, STATUS_TONE/PRIORITY_TONE); rótulos da fonte única.
 const STATUS_TONE: Record<WorkOrderStatus, { bg: string; fg: string }> = {
-  open: { bg: "#EFF6FF", fg: "#2563EB" },
-  assigned: { bg: "#EFF6FF", fg: "#2563EB" },
-  accepted: { bg: "#EFF6FF", fg: "#2563EB" },
-  on_route: { bg: "#DCFCE7", fg: "#15803D" },
-  on_site: { bg: "#DCFCE7", fg: "#15803D" },
-  in_progress: { bg: "#DCFCE7", fg: "#15803D" },
-  paused: { bg: "#FEF3C7", fg: "#B45309" },
-  completed: { bg: "#F1F5F9", fg: "#475569" },
-  cancelled: { bg: "#FEE2E2", fg: "#B91C1C" },
-  rejected: { bg: "#FEE2E2", fg: "#B91C1C" },
+  open: INFO,
+  assigned: INFO,
+  accepted: INFO,
+  on_route: OK,
+  on_site: OK,
+  in_progress: OK,
+  paused: WARN,
+  completed: MUTED,
+  cancelled: DANGER,
+  rejected: DANGER,
 };
 
 const PRIORITY_TONE: Record<WorkOrderPriority, { dot: string; fg: string }> = {
-  low: { dot: "#94A3B8", fg: "#64748B" },
-  medium: { dot: "#F59E0B", fg: "#B45309" },
-  high: { dot: "#DC2626", fg: "#B91C1C" },
-  urgent: { dot: "#DC2626", fg: "#B91C1C" },
+  low: { dot: "var(--text-muted)", fg: "var(--text-secondary)" },
+  medium: { dot: "var(--color-status-warning)", fg: "var(--ps-aviso)" },
+  high: { dot: "var(--color-status-danger)", fg: "var(--ps-perigo)" },
+  urgent: { dot: "var(--color-status-danger)", fg: "var(--ps-perigo)" },
 };
 
 // Cor do prazo pelo tom do Mapa (`incomingCallSlaTone`): vencido · vence em breve · futuro · sem prazo real.
 const SLA_COLOR: Record<IncomingCallSlaTone, string> = {
-  danger: "#DC2626",
-  warning: "#B45309",
-  info: "#2563EB",
-  neutral: "#64748B",
+  danger: "var(--color-status-danger)",
+  warning: "var(--ps-aviso)",
+  info: "var(--color-status-info)",
+  neutral: "var(--text-secondary)",
 };
 
-// Chip do técnico → paleta do TablePage (o mesmo mapeamento da tela Operadores de Campo).
+// Chip do técnico → os tons acima (o mesmo mapeamento da tela Operadores de Campo).
 const TECH_TONE: Record<FieldOperatorStatusTone, { bg: string; color: string }> = {
-  success: CH.ok,
-  info: CH.info,
-  warning: CH.warn,
-  danger: CH.err,
-  pending: CH.purple,
-  default: CH.gray,
+  success: { bg: OK.bg, color: OK.fg },
+  info: { bg: INFO.bg, color: INFO.fg },
+  warning: { bg: WARN.bg, color: WARN.fg },
+  danger: { bg: DANGER.bg, color: DANGER.fg },
+  pending: { bg: "color-mix(in srgb, var(--color-status-pending) 10%, var(--surface-panel))", color: "var(--color-status-pending)" },
+  default: { bg: MUTED.bg, color: MUTED.fg },
 };
 
-const TAG_FORBIDDEN: KpiStatTag = { label: "sem acesso", bg: "#F1F5F9", fg: "#475569" };
-const TAG_ERROR: KpiStatTag = { label: "indisponível", bg: "#FEE2E2", fg: "#B91C1C" };
-const TAG_EMPTY: KpiStatTag = { label: "sem registros", bg: "#F1F5F9", fg: "#475569" };
-const TAG_STALE: KpiStatTag = { label: "desatualizado", bg: "#FEF3C7", fg: "#B45309" };
-const TAG_ACT_NOW: KpiStatTag = { label: "agir agora", bg: "#FEE2E2", fg: "#B91C1C" };
-const TAG_UNDER_CONTROL: KpiStatTag = { label: "sob controle", bg: "#DCFCE7", fg: "#15803D" };
-const NEUTRAL = { iconColor: "#94A3B8", iconBg: "#F1F5F9" };
+const TAG_FORBIDDEN: KpiStatTag = { label: "sem acesso", ...MUTED };
+const TAG_ERROR: KpiStatTag = { label: "indisponível", ...DANGER };
+const TAG_EMPTY: KpiStatTag = { label: "sem registros", ...MUTED };
+const TAG_STALE: KpiStatTag = { label: "desatualizado", ...WARN };
+const TAG_ACT_NOW: KpiStatTag = { label: "agir agora", ...DANGER };
+const TAG_UNDER_CONTROL: KpiStatTag = { label: "sob controle", ...OK };
+const NEUTRAL = { iconColor: "var(--text-muted)", iconBg: MUTED.bg };
 
-const card: CSSProperties = { background: "#fff", border: "1px solid #E2E8F0", borderRadius: 14, overflow: "hidden", minWidth: 0 };
-const cardHead: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, padding: "14px 18px", borderBottom: "1px solid #F1F5F9" };
+const card: CSSProperties = { background: "var(--surface-panel)", border: "1px solid var(--border-subtle)", borderRadius: 14, overflow: "hidden", minWidth: 0 };
+const cardHead: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, padding: "14px 18px", borderBottom: "1px solid var(--border-subtle)" };
 const cardTitle: CSSProperties = { margin: 0, fontSize: 14, fontWeight: 800 };
-const cardSubtitle: CSSProperties = { fontSize: 11.5, color: "#94A3B8", marginTop: 2 };
-const colLabel: CSSProperties = { fontSize: 10.5, fontWeight: 700, color: "#94A3B8", letterSpacing: ".06em" };
+const cardSubtitle: CSSProperties = { fontSize: 11.5, color: "var(--text-secondary)", marginTop: 2 };
+const colLabel: CSSProperties = { fontSize: 10.5, fontWeight: 700, color: "var(--text-secondary)", letterSpacing: ".06em" };
 const smallBtn: CSSProperties = { padding: "5px 10px", fontSize: 11.5, borderRadius: 7 };
 const ellipsis: CSSProperties = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" };
 
@@ -178,7 +184,7 @@ export function DispatchConsoleView({ tenantName, summary, workOrders, locations
   const technicians = locations.data ? buildConsoleTechnicians(locations.data, now) : [];
 
   return (
-    <div style={{ color: "#0F172A" }}>
+    <div style={{ color: "var(--text-strong)" }}>
       <PageHeader kicker="OPERAÇÃO" title="Console Dispatcher" subtitle={subtitle} actions={actions} />
 
       <ConsoleKpis summary={summary} locations={locations} onRetry={onRetry} />
@@ -188,7 +194,7 @@ export function DispatchConsoleView({ tenantName, summary, workOrders, locations
           {slaAlert ? (
             <ConsoleAlert
               kind="sla"
-              tone={{ dot: "#DC2626", fg: "#B91C1C", bg: "#FEF2F2", border: "#FECACA" }}
+              tone={{ dot: "var(--color-status-danger)", fg: "var(--ps-perigo)", bg: DANGER.bg, border: "var(--ps-perigo-borda)" }}
               tag="SLA crítico"
               text={`${slaAlert.code}${slaAlert.customerName ? ` · ${slaAlert.customerName}` : ""} — ${slaAlert.dueLabel}${slaAlert.assigned ? "" : " sem técnico atribuído"}${slaAlert.more > 0 ? ` · mais ${slaAlert.more}` : ""}`}
               action={
@@ -201,7 +207,7 @@ export function DispatchConsoleView({ tenantName, summary, workOrders, locations
           {staleAlert ? (
             <ConsoleAlert
               kind="stale-technician"
-              tone={{ dot: "#D97706", fg: "#B45309", bg: "#FFFBEB", border: "#FDE68A" }}
+              tone={{ dot: "var(--color-status-warning)", fg: "var(--ps-aviso)", bg: WARN.bg, border: "var(--ps-aviso-borda)" }}
               tag="Técnico parado"
               text={`${staleAlert.technicianName} — localização não atualizada ${staleAlert.lastSeen}${staleAlert.more > 0 ? ` · mais ${staleAlert.more}` : ""}`}
               action={canMap ? { label: "Verificar", onClick: () => onNavigate("/operations/map") } : undefined}
@@ -212,8 +218,8 @@ export function DispatchConsoleView({ tenantName, summary, workOrders, locations
 
       {incoming}
 
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) 340px", gap: 14, alignItems: "start" }}>
-        <section aria-label="Fila de despacho" data-block="queue" data-state={blockState(workOrders)} style={card}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 14, alignItems: "flex-start" }}>
+        <section aria-label="Fila de despacho" data-block="queue" data-state={blockState(workOrders)} style={{ ...card, flex: "999 1 600px" }}>
           <div style={cardHead}>
             <div>
               <h2 style={cardTitle}>Fila de Despacho</h2>
@@ -236,7 +242,7 @@ export function DispatchConsoleView({ tenantName, summary, workOrders, locations
           />
         </section>
 
-        <section aria-label="Técnicos" data-block="technicians" data-state={blockState(locations)} style={{ ...card, display: "flex", flexDirection: "column" }}>
+        <section aria-label="Técnicos" data-block="technicians" data-state={blockState(locations)} style={{ ...card, flex: "1 1 340px", display: "flex", flexDirection: "column" }}>
           <div style={cardHead}>
             <div>
               <h2 style={cardTitle}>Técnicos</h2>
@@ -254,7 +260,7 @@ export function DispatchConsoleView({ tenantName, summary, workOrders, locations
             </div>
           ) : null}
           <TechniciansBody block={locations} rows={technicians} onRetry={onRetry} onAll={() => onNavigate("/field-operators")} />
-          <div style={{ marginTop: "auto", padding: "12px 16px", borderTop: "1px solid #F1F5F9" }}>
+          <div style={{ marginTop: "auto", padding: "12px 16px", borderTop: "1px solid var(--border-subtle)" }}>
             <button type="button" className="pat-btn" style={{ width: "100%", justifyContent: "center" }} onClick={() => toDispatches()}>
               Ver fila completa de despacho
             </button>
@@ -339,13 +345,13 @@ function ConsoleKpis({
           </button>
         </div>
       ) : null}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(4,minmax(0,1fr))", gap: 12, marginBottom: 14 }} aria-live="polite">
+      <div className="pat-kpi-row pat-kpi-row--4 pat-kpi-row--patios" aria-live="polite">
         {kpiCard(summary, {
           key: "kpi-queued",
           icon: ClipboardList,
           label: "Na fila",
           hint: "OS aguardando início",
-          tone: { iconColor: "#2563EB", iconBg: "#EFF6FF" },
+          tone: { iconColor: "var(--color-status-info)", iconBg: INFO.bg },
           value: counts?.queued ?? null,
         })}
         {/* Slot "SLA crítico" do design: o resumo não tem prazo de SLA → "Atrasadas" (precedente do PR-A). */}
@@ -354,17 +360,17 @@ function ConsoleKpis({
           icon: AlertTriangle,
           label: "Atrasadas",
           hint: "agenda vencida e sem conclusão",
-          tone: overdue > 0 ? { iconColor: "#DC2626", iconBg: "#FEF2F2" } : { iconColor: "#15803D", iconBg: "#F0FDF4" },
+          tone: overdue > 0 ? { iconColor: "var(--color-status-danger)", iconBg: DANGER.bg } : { iconColor: "var(--ps-ok)", iconBg: OK.bg },
           value: counts?.overdue ?? null,
           tag: overdue > 0 ? TAG_ACT_NOW : TAG_UNDER_CONTROL,
-          border: overdue > 0 ? "#FCA5A5" : undefined,
+          border: overdue > 0 ? "var(--ps-perigo-borda)" : undefined,
         })}
         {kpiCard(summary, {
           key: "kpi-in-field",
           icon: Send,
           label: "Em atendimento",
           hint: "OS com técnico em campo",
-          tone: { iconColor: "#D97706", iconBg: "#FFFBEB" },
+          tone: { iconColor: "var(--color-status-warning)", iconBg: WARN.bg },
           value: counts?.inField ?? null,
         })}
         {kpiCard(locations, {
@@ -372,7 +378,7 @@ function ConsoleKpis({
           icon: UserRound,
           label: "Disponíveis",
           hint: "técnicos com posição recebida",
-          tone: { iconColor: "#059669", iconBg: "#ECFDF5" },
+          tone: { iconColor: "var(--ps-ok)", iconBg: OK.bg },
           value: available,
         })}
       </div>
@@ -403,7 +409,7 @@ function ConsoleAlert({
       <span style={{ width: 8, height: 8, borderRadius: "50%", background: tone.dot, flexShrink: 0 }} aria-hidden="true" />
       <div style={{ flex: 1, minWidth: 0, fontSize: 12 }}>
         <span style={{ fontWeight: 700, color: tone.fg }}>{tag}</span>
-        <span style={{ color: "#475569", marginLeft: 6 }}>{text}</span>
+        <span style={{ color: "var(--text-secondary)", marginLeft: 6 }}>{text}</span>
       </div>
       {action ? (
         <button type="button" className="pat-btn" style={{ ...smallBtn, color: tone.fg, borderColor: tone.border, whiteSpace: "nowrap" }} onClick={action.onClick}>
@@ -447,7 +453,7 @@ function SkeletonRows({ count }: { readonly count: number }) {
   return (
     <>
       {Array.from({ length: count }).map((_, index) => (
-        <div key={index} style={{ display: "flex", gap: 10, padding: "14px 18px", borderBottom: "1px solid #F8FAFC" }} aria-hidden="true">
+        <div key={index} style={{ display: "flex", gap: 10, padding: "14px 18px", borderBottom: "1px solid var(--border-subtle)" }} aria-hidden="true">
           <div className="pat-skel" style={{ height: 12, flex: 1.2 }} />
           <div className="pat-skel" style={{ height: 12, flex: 1.4 }} />
           <div className="pat-skel" style={{ height: 12, flex: 0.7 }} />
@@ -504,7 +510,7 @@ function QueueBody({
   const visible = rows.slice(0, QUEUE_VISIBLE);
   return (
     <>
-      <div style={{ display: "flex", alignItems: "center", padding: "8px 18px", background: "#F8FAFC", borderBottom: "1px solid #F1F5F9", gap: 10 }} aria-hidden="true">
+      <div style={{ display: "flex", alignItems: "center", padding: "8px 18px", background: "var(--surface-panel-muted)", borderBottom: "1px solid var(--border-subtle)", gap: 10 }} aria-hidden="true">
         <span style={{ ...colLabel, flex: 1.3 }}>OS · CLIENTE</span>
         <span style={{ ...colLabel, flex: 1.3 }}>SERVIÇO</span>
         <span style={{ ...colLabel, flex: 0.7 }}>PRIOR.</span>
@@ -521,7 +527,7 @@ function QueueBody({
             key={row.id}
             data-row="queue"
             onClick={() => onOpen(row.id)}
-            style={{ display: "flex", alignItems: "center", padding: "11px 18px", borderBottom: "1px solid #F8FAFC", gap: 10, cursor: "pointer" }}
+            style={{ display: "flex", alignItems: "center", padding: "11px 18px", borderBottom: "1px solid var(--border-subtle)", gap: 10, cursor: "pointer" }}
           >
             <div style={{ flex: 1.3, minWidth: 0 }}>
               <button
@@ -536,15 +542,15 @@ function QueueBody({
               >
                 {row.code}
               </button>
-              <div style={{ fontSize: 11.5, color: "#64748B", ...ellipsis }}>{row.customerName ?? "Sem cliente vinculado"}</div>
+              <div style={{ fontSize: 11.5, color: "var(--text-secondary)", ...ellipsis }}>{row.customerName ?? "Sem cliente vinculado"}</div>
             </div>
-            <span style={{ flex: 1.3, minWidth: 0, fontSize: 12.5, color: "#475569", ...ellipsis }}>{row.service}</span>
+            <span style={{ flex: 1.3, minWidth: 0, fontSize: 12.5, color: "var(--text-secondary)", ...ellipsis }}>{row.service}</span>
             <span style={{ flex: 0.7, display: "flex", alignItems: "center", gap: 5, fontSize: 12, fontWeight: 700, color: pr.fg }}>
               <span style={{ width: 6, height: 6, borderRadius: "50%", background: pr.dot, flexShrink: 0 }} aria-hidden="true" />
               {WORK_ORDER_PRIORITY_LABEL[row.priority]}
             </span>
             <span style={{ flex: 1, fontSize: 12, fontWeight: 700, color: SLA_COLOR[row.slaTone], fontVariantNumeric: "tabular-nums" }}>{row.slaLabel}</span>
-            <span style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: row.assigned ? "#334155" : "#64748B", ...ellipsis }}>
+            <span style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: row.assigned ? "var(--text-primary)" : "var(--text-secondary)", ...ellipsis }}>
               {row.technicianName ?? (row.assigned ? "Atribuído" : "Sem técnico")}
             </span>
             <div style={{ flex: 0.9, display: "flex", justifyContent: "flex-end" }}>
@@ -565,7 +571,7 @@ function QueueBody({
                   Despachar
                 </button>
               ) : (
-                <span style={{ fontSize: 12, color: "#CBD5E1" }} aria-hidden="true">
+                <span style={{ fontSize: 12, color: "var(--border-strong)" }} aria-hidden="true">
                   —
                 </span>
               )}
@@ -573,7 +579,7 @@ function QueueBody({
           </div>
         );
       })}
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, padding: "10px 18px", fontSize: 11.5, color: "#64748B", flexWrap: "wrap" }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, padding: "10px 18px", fontSize: 11.5, color: "var(--text-secondary)", flexWrap: "wrap" }}>
         <span>
           {`Mostrando ${visible.length} de ${rows.length} OS em aberto`}
           {total > loaded ? ` · o servidor tem ${total} OS e o console lê as ${loaded} mais recentes` : ""}
@@ -627,18 +633,18 @@ function TechniciansBody({
       {visible.map((tech) => {
         const chip = TECH_TONE[tech.statusTone];
         return (
-          <div key={tech.id} data-row="technician" data-stale={tech.stale ? "true" : "false"} style={{ padding: "11px 16px", borderBottom: "1px solid #F8FAFC" }}>
+          <div key={tech.id} data-row="technician" data-stale={tech.stale ? "true" : "false"} style={{ padding: "11px 16px", borderBottom: "1px solid var(--border-subtle)" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
               <InitialsAvatar name={tech.name} size={32} bg={chip.bg} fg={chip.color} />
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontSize: 13, fontWeight: 700, ...ellipsis }}>{tech.name}</div>
-                <div style={{ fontSize: 11, color: "#94A3B8" }}>{tech.team}</div>
+                <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>{tech.team}</div>
               </div>
               <StatusPill label={tech.statusLabel} bg={chip.bg} fg={chip.color} />
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 6, paddingLeft: 42, fontSize: 11.5, color: "#64748B" }}>
-              <ClipboardList size={12} style={{ color: "#94A3B8" }} aria-hidden="true" />
-              <span style={{ fontWeight: 600, color: tech.currentOs === "—" ? "#64748B" : "#2563EB" }}>{tech.currentOs === "—" ? "Sem OS" : tech.currentOs}</span>
+            <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 6, paddingLeft: 42, fontSize: 11.5, color: "var(--text-secondary)" }}>
+              <ClipboardList size={12} style={{ color: "var(--text-muted)" }} aria-hidden="true" />
+              <span style={{ fontWeight: 600, color: tech.currentOs === "—" ? "var(--text-secondary)" : "var(--color-status-info)" }}>{tech.currentOs === "—" ? "Sem OS" : tech.currentOs}</span>
               <span aria-hidden="true">·</span>
               <span>posição {tech.lastSeen}</span>
             </div>

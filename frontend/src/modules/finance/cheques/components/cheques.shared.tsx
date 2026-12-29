@@ -18,7 +18,7 @@ import type { AccountPendingCounts, ChequeCounts, ChequeList, ChequeListFilter }
 // consulta, nenhuma regra de permissão e nenhuma soma de dinheiro nascem aqui (as ações vêm de `chequeActionsFor`, o
 // sentido do caixa de `cashImpactFor`, os valores do servidor).
 
-export type ChequeTitleInfo = { readonly document: string | null; readonly partyName: string; readonly amount: number; readonly paidAmount: number; readonly status: string };
+export type ChequeTitleInfo = { readonly document: string | null; readonly partyName: string; readonly amount: number; readonly paidAmount: number; readonly status: string; readonly openBalance?: number | null };
 
 export type ChequeDetailState = {
   readonly loading: boolean;
@@ -99,7 +99,7 @@ function dueTag(cheque: Cheque): { readonly text: string; readonly color: string
   return { text: `em ${days} d`, color: "#334155" };
 }
 
-// Cheque antigo pode não ter "bom para" nem a marca de à vista. O servidor não filtra nem conta esses: só a marca na linha.
+// Cheque antigo pode não ter "bom para" nem a marca de à vista: a linha leva a marca e a lista pode ser filtrada por eles.
 function MissingSettlement() {
   return <StatusPill sm label="Sem bom-para" bg="var(--ps-aviso-fundo)" fg="var(--ps-aviso)" />;
 }
@@ -318,7 +318,24 @@ export function filterLabel(filter: ChequeListFilter): string | null {
   else if (filter.status) parts.push(CHEQUE_STATUS_LABELS[filter.status].toLocaleLowerCase("pt-BR"));
   else if (filter.link === "linked") parts.push("vinculados a título");
   else if (filter.link === "unlinked") parts.push("sem título");
+  if (filter.missingSettlement) parts.push("sem bom-para");
   return parts.length > 0 ? parts.join(" · ") : null;
+}
+
+/** Liga e desliga o filtro "Sem bom-para" (no servidor), mantendo os demais; a tela volta à 1ª página. */
+export function MissingSettlementToggle({ model }: { readonly model: ChequesViewModel }) {
+  const on = model.filter.missingSettlement === true;
+  return (
+    <button
+      type="button"
+      className="financeiro-bc__block"
+      aria-pressed={on}
+      title={'Mostrar só os cheques sem data de "bom para" e sem a marca de à vista'}
+      onClick={() => model.onFilter({ ...model.filter, missingSettlement: !on })}
+    >
+      Sem bom-para
+    </button>
+  );
 }
 
 /** Um indicador em esqueleto (§7 "carregando"): nenhum número nem frase de fato enquanto o servidor não respondeu. */

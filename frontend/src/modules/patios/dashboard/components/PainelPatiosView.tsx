@@ -1,14 +1,15 @@
-import { AlertTriangle, CarFront, Coins, FileStack, Gavel, LogOut, RefreshCw, ShieldAlert, Siren, Unlock, Wallet, Warehouse, X } from "lucide-react";
+import { AlertTriangle, CarFront, Coins, FileStack, Gavel, LogOut, RefreshCw, ShieldAlert, Siren, Unlock, Wallet, Warehouse } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { CSSProperties } from "react";
-import { useMemo } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 
 import { ColumnBars, MonthSeriesChart } from "../../../../components/charts";
-import { ClickableKpiCard } from "../../../../components/kpi";
-import type { KpiDetail } from "../../../../components/kpi";
-import { KpiStatCard } from "../../../../components/patterns/KpiStatCard";
-import { Alert, Card, EmptyState, ErrorState, Input, Skeleton } from "../../../../components/ui";
+import { ProportionBars } from "../../../../components/charts/ProportionBars";
+import { DenseTable } from "../../../../components/dense-list";
+import type { DenseColumn } from "../../../../components/dense-list";
+import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
+import { Alert, Card, Input, Skeleton } from "../../../../components/ui";
 import {
   formatDateTime,
   formatMoney,
@@ -22,7 +23,7 @@ import {
   totalOccupiedSpots,
   totalSpots,
 } from "../dashboard.adapter";
-import type { PatiosDashboardSummary } from "../dashboard.types";
+import type { DeadlineAlert, PatiosDashboardSummary } from "../dashboard.types";
 import { buildStatisticsMonthPoints, currentMonthPeriod, formatStatisticPercent } from "../usePatiosStatistics";
 import type { PatiosDashboardEntriesMonth, PatiosStatistics, PatiosStatisticsPeriod, StatisticIndicator, StatisticIndicatorKey, StatisticsExportFormat } from "../usePatiosStatistics";
 import { StatisticsList } from "./StatisticsList";
@@ -48,6 +49,9 @@ export type PainelPatiosViewProps = {
   statistics?: PatiosStatistics | null;
   statisticsLoading?: boolean;
   statisticsError?: string | null;
+  statisticsDenied?: boolean;
+  statisticsStale?: boolean;
+  statisticsUpdatedAt?: Date | null;
   onStatisticsReload?: () => void;
   activeIndicator?: StatisticIndicatorKey | null;
   onIndicatorSelect?: (key: StatisticIndicatorKey) => void;
@@ -96,12 +100,9 @@ function indicatorAriaLabel(indicator: StatisticIndicator): string {
   return `${indicator.label}: ${indicator.count.toLocaleString("pt-BR")}${percent}.${hint} Filtrar a lista.`;
 }
 
-const kpiGridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: "var(--space-10)" };
-const tablesGridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(360px, 1fr))", gap: "var(--space-16)" };
-const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
-const tabularStyle: CSSProperties = { fontVariantNumeric: "tabular-nums" };
-const rowStyle: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", padding: "9px 0", borderTop: "1px solid var(--border-subtle, #F1F5F9)" };
-const cardActionLinkStyle: CSSProperties = { fontSize: "var(--text-sm)", fontWeight: 700, color: "var(--brand-primary, #2563EB)", textDecoration: "none" };
+const tablesGridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 440px), 1fr))", gap: "var(--space-16)" };
+const overdueStyle: CSSProperties = { color: "var(--color-status-danger)", fontWeight: 700 };
+const cardActionLinkStyle: CSSProperties = { fontSize: "var(--text-sm)", fontWeight: 700, color: "var(--color-status-info)", textDecoration: "none" };
 
 export function PainelPatiosView({
   summary,
@@ -118,6 +119,9 @@ export function PainelPatiosView({
   statistics = null,
   statisticsLoading = false,
   statisticsError = null,
+  statisticsDenied = false,
+  statisticsStale = false,
+  statisticsUpdatedAt = null,
   onStatisticsReload,
   activeIndicator = null,
   onIndicatorSelect,
@@ -130,6 +134,8 @@ export function PainelPatiosView({
   exportError = null,
 }: PainelPatiosViewProps) {
   const now = new Date();
+  const navigate = useNavigate();
+  const [openDeadline, setOpenDeadline] = useState<string | null>(null);
 
   const rate = summary ? occupancyRate(summary.occupancy) : null;
   const occupied = summary ? totalOccupiedSpots(summary.occupancy) : 0;
@@ -147,51 +153,143 @@ export function PainelPatiosView({
     return [...summary.deadlineAlerts].sort((a, b) => new Date(a.dueAt).getTime() - new Date(b.dueAt).getTime());
   }, [summary]);
 
-  const kpiDetails = useMemo(() => {
-    if (!summary) return null;
-    return buildKpiDetails(summary, rate, occupied, spots);
-  }, [summary, rate, occupied, spots]);
+  const summaryCards = summary ? buildSummaryCards(summary, rate, occupied, spots) : [];
 
   if (denied) {
     return (
       <section className="page-stack">
-        <header className="page-heading">
-          <span>Pátios</span>
-          <h1>Painel gerencial</h1>
-        </header>
-        <ErrorState title="Acesso não permitido" detail="Seu perfil não possui permissão para visualizar o painel gerencial dos pátios." />
+        <PageHeader kicker="Pátios" title="Painel gerencial" />
+        <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não possui permissão para visualizar o painel gerencial dos pátios." />
       </section>
     );
   }
 
   return (
     <section className="page-stack work-orders-page">
-      <header className="page-heading page-heading--row">
-        <div>
-          <span>Pátios</span>
-          <h1>Painel gerencial</h1>
-          <p>{`Ocupação, processos por fase, fila de liberação${summary && !summary.auctionRevenue ? " e prazos" : ", prazos e arrecadação de leilão"} — visão consolidada dos pátios de recolhimento.`}</p>
-        </div>
-      </header>
+      <PageHeader
+        kicker="Pátios"
+        title="Painel gerencial"
+        subtitle={`Ocupação, processos por fase, fila de liberação${summary && !summary.auctionRevenue ? " e prazos" : ", prazos e arrecadação de leilão"} — visão consolidada dos pátios de recolhimento.`}
+      />
 
-      {error ? (
-        <Alert title="Não foi possível carregar o painel" tone="warning">
-          {error}{" "}
-          <button
-            type="button"
-            className="ui-button ui-button--secondary ui-button--sm"
-            onClick={() => onReload()}
-            style={{ marginLeft: 8 }}
-          >
-            <RefreshCw size={14} aria-hidden style={{ verticalAlign: "-2px", marginRight: 4 }} /> Tentar novamente
-          </button>
-        </Alert>
+      {summary && (stale || error) ? <StaleDataBanner lastUpdatedAt={updatedAt ? updatedAt.toISOString() : null} onRetry={onReload} /> : null}
+
+      {error && !summary && !loading ? (
+        <StatePanel
+          tone="error"
+          title="Não foi possível carregar o painel"
+          detail={error}
+          actions={<StatePanelAction label="Tentar de novo" onClick={onReload} />}
+        />
       ) : null}
 
-      {stale && !error ? (
-        <Alert title="Dados podem estar desatualizados" tone="warning">
-          Exibindo os últimos indicadores carregados{updatedAt ? ` (atualizados às ${formatDateTime(updatedAt.toISOString())})` : ""}. Tentaremos novamente em segundo plano.
-        </Alert>
+      {loading && !summary ? (
+        <div className="pat-kpi-row pat-kpi-row--3" aria-hidden="true">
+          {Array.from({ length: 6 }).map((_, index) => (
+            <Card key={index}>
+              <Skeleton lines={2} />
+            </Card>
+          ))}
+        </div>
+      ) : null}
+
+      {!loading && !summary && !error ? (
+        <StatePanel tone="empty" title="Sem indicadores para exibir" detail="Não há dados suficientes para compor o painel gerencial dos pátios agora." />
+      ) : null}
+
+      {summary ? (
+        <>
+          <div className="pat-kpi-row pat-kpi-row--3" aria-live="polite">
+            {summaryCards.map((card) => (
+              <KpiStatCard
+                key={card.label}
+                icon={card.look.icon}
+                iconColor={card.look.color}
+                iconBg={card.look.bg}
+                value={card.value}
+                label={card.label}
+                hint={card.hint}
+                ariaLabel={`${card.label}: ${card.value}. ${card.action}.`}
+                onClick={() => navigate(card.to)}
+              />
+            ))}
+          </div>
+
+          <div style={tablesGridStyle}>
+            <Card title="Ocupação por pátio" action={<Link to="/patios/patios" style={cardActionLinkStyle}>Ver pátios</Link>}>
+              {summary.occupancy.length === 0 ? (
+                <StatePanel tone="empty" embedded title="Nenhum pátio cadastrado" detail="Cadastre pátios e vagas para acompanhar a ocupação aqui." />
+              ) : (
+                <ProportionBars
+                  ariaLabel="Ocupação por pátio"
+                  onSelect={(yardId) => navigate(`/patios/patios/${yardId}`)}
+                  items={summary.occupancy.map((yard) => {
+                    const displayValue = `${yard.occupiedSpots}/${yard.totalSpots} ocupadas${yard.blockedSpots > 0 ? ` · ${yard.blockedSpots} bloqueada(s)` : ""}`;
+                    return { key: yard.yardId, label: yard.yardName, value: yard.occupiedSpots, displayValue, color: COLOR_ENTRIES, ariaLabel: `${yard.yardName}: ${displayValue}. Abrir o pátio.` };
+                  })}
+                />
+              )}
+            </Card>
+
+            <Card title="Processos por fase" action={<Link to="/patios/processos" style={cardActionLinkStyle}>Ver processos</Link>}>
+              {summary.totalProcesses === 0 ? (
+                <StatePanel tone="empty" embedded title="Nenhum processo em custódia" detail="Ainda não há processos de custódia registrados nesta organização." />
+              ) : (
+                <ProportionBars
+                  kind="list"
+                  ariaLabel="Processos por fase"
+                  items={phaseRows.map((row) => ({ key: row.bucket, label: row.label, value: row.count, displayValue: row.count.toLocaleString("pt-BR"), color: COLOR_ENTRIES }))}
+                />
+              )}
+            </Card>
+
+            {summary.auctionRevenue ? (
+              <Card title="Arrecadação de leilão por beneficiário" action={<Link to="/patios/leiloes" style={cardActionLinkStyle}>Ver leilões</Link>}>
+                {beneficiaryRows.length === 0 ? (
+                  <StatePanel tone="empty" embedded title="Sem arrecadação registrada" detail="Nenhuma liquidação de leilão foi registrada ainda." />
+                ) : (
+                  <ProportionBars
+                    kind="list"
+                    ariaLabel="Arrecadação de leilão por beneficiário"
+                    items={beneficiaryRows.map((row) => ({ key: row.beneficiaryKind, label: getBeneficiaryLabel(row.beneficiaryKind), value: Number(row.totalAmount), displayValue: formatMoney(row.totalAmount), color: "var(--color-status-success)" }))}
+                  />
+                )}
+              </Card>
+            ) : null}
+          </div>
+
+          <Card title="Próximos prazos" action={<Link to="/patios/processos" style={cardActionLinkStyle}>Ver processos</Link>}>
+            {sortedAlerts.length === 0 ? (
+              <StatePanel tone="empty" embedded title="Nenhum prazo pendente" detail="Não há notificações ou editais com prazo em aberto no momento." />
+            ) : (
+              <DenseTable
+                rows={sortedAlerts.slice(0, 8)}
+                keyForRow={deadlineKey}
+                columns={deadlineColumns(now)}
+                sort={null}
+                onSort={noop}
+                onRowClick={(alert) => setOpenDeadline((current) => (current === deadlineKey(alert) ? null : deadlineKey(alert)))}
+                expandedKey={openDeadline}
+                renderDetail={(alert) => (
+                  <div className="pat-ab-detail-content">
+                    <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
+                      <div className="pat-ab-detail-col">
+                        <DetailProp label="Notificação ou edital">{getNotificationKindLabel(alert.kind)}</DetailProp>
+                      </div>
+                      <div className="pat-ab-detail-col">
+                        <DetailProp label="Prazo">{formatDateTime(alert.dueAt)}</DetailProp>
+                        <DetailProp label="Situação do prazo">{isDeadlineOverdue(alert, now) ? "Vencido" : "Em aberto"}</DetailProp>
+                      </div>
+                    </div>
+                    <div className="pat-ab-detail-actions">
+                      <Link to={`/patios/processos/${alert.processId}`} className="ui-button ui-button--secondary ui-button--sm">Abrir o processo</Link>
+                    </div>
+                  </div>
+                )}
+              />
+            )}
+          </Card>
+        </>
       ) : null}
 
       {period ? (
@@ -203,6 +301,9 @@ export function PainelPatiosView({
           statistics={statistics}
           statisticsLoading={statisticsLoading}
           statisticsError={statisticsError}
+          statisticsDenied={statisticsDenied}
+          statisticsStale={statisticsStale}
+          statisticsUpdatedAt={statisticsUpdatedAt}
           onStatisticsReload={onStatisticsReload ?? noop}
           activeIndicator={activeIndicator}
           onIndicatorSelect={onIndicatorSelect ?? noop}
@@ -215,151 +316,32 @@ export function PainelPatiosView({
           exportError={exportError}
         />
       ) : null}
-
-      {loading && !summary ? (
-        <div style={kpiGridStyle} aria-hidden="true">
-          {Array.from({ length: 6 }).map((_, index) => (
-            <Card key={index}>
-              <Skeleton lines={2} />
-            </Card>
-          ))}
-        </div>
-      ) : null}
-
-      {!loading && !summary && !error ? (
-        <EmptyState title="Sem indicadores para exibir" detail="Não há dados suficientes para compor o painel gerencial dos pátios agora." />
-      ) : null}
-
-      {summary && kpiDetails ? (
-        <div aria-live="polite" style={kpiGridStyle}>
-          <ClickableKpiCard detail={kpiDetails.occupancy}>
-            <div className="work-orders-kpi">
-              <span>
-                <Warehouse size={16} aria-hidden /> Ocupação
-              </span>
-              <strong style={tabularStyle}>{rate === null ? "—" : `${rate}%`}</strong>
-              <span style={mutedStyle}>{spots > 0 ? `${occupied} de ${spots} vagas` : "Sem vagas cadastradas"}</span>
-            </div>
-          </ClickableKpiCard>
-
-          <ClickableKpiCard detail={kpiDetails.processes}>
-            <div className="work-orders-kpi">
-              <span>
-                <FileStack size={16} aria-hidden /> Processos ativos
-              </span>
-              <strong style={tabularStyle}>{summary.totalProcesses.toLocaleString("pt-BR")}</strong>
-            </div>
-          </ClickableKpiCard>
-
-          <ClickableKpiCard detail={kpiDetails.releaseQueue}>
-            <div className="work-orders-kpi">
-              <span>
-                <Unlock size={16} aria-hidden /> Fila de liberação
-              </span>
-              <strong style={tabularStyle}>{summary.releaseQueueDepth.toLocaleString("pt-BR")}</strong>
-            </div>
-          </ClickableKpiCard>
-
-          <ClickableKpiCard detail={kpiDetails.overdue}>
-            <div className="work-orders-kpi">
-              <span>
-                <AlertTriangle size={16} aria-hidden /> Prazos vencidos
-              </span>
-              <strong style={tabularStyle}>{summary.overdueNotifications.toLocaleString("pt-BR")}</strong>
-            </div>
-          </ClickableKpiCard>
-
-          <ClickableKpiCard detail={kpiDetails.lots}>
-            <div className="work-orders-kpi">
-              <span>
-                <Gavel size={16} aria-hidden /> Lotes abertos
-              </span>
-              <strong style={tabularStyle}>{summary.openLots.toLocaleString("pt-BR")}</strong>
-            </div>
-          </ClickableKpiCard>
-
-          {summary.auctionRevenue && kpiDetails.revenue ? (
-            <ClickableKpiCard detail={kpiDetails.revenue}>
-              <div className="work-orders-kpi">
-                <span>
-                  <Coins size={16} aria-hidden /> Arrecadação do mês
-                </span>
-                <strong style={tabularStyle}>{formatMoney(summary.auctionRevenue.currentMonthTotal)}</strong>
-                <span style={mutedStyle}>Total acumulado: {formatMoney(summary.auctionRevenue.grandTotal)}</span>
-              </div>
-            </ClickableKpiCard>
-          ) : null}
-        </div>
-      ) : null}
-
-      {summary ? (
-        <div style={tablesGridStyle}>
-          <Card title="Ocupação por pátio" action={<Link to="/patios/patios" style={cardActionLinkStyle}>Ver pátios</Link>}>
-            {summary.occupancy.length === 0 ? (
-              <EmptyState title="Nenhum pátio cadastrado" detail="Cadastre pátios e vagas para acompanhar a ocupação aqui." />
-            ) : (
-              summary.occupancy.map((yard) => (
-                <div key={yard.yardId} style={rowStyle}>
-                  <span>{yard.yardName}</span>
-                  <span style={tabularStyle}>
-                    {yard.occupiedSpots}/{yard.totalSpots} ocupadas
-                    {yard.blockedSpots > 0 ? ` · ${yard.blockedSpots} bloqueada(s)` : ""}
-                  </span>
-                </div>
-              ))
-            )}
-          </Card>
-
-          <Card title="Processos por fase" action={<Link to="/patios/processos" style={cardActionLinkStyle}>Ver processos</Link>}>
-            {summary.totalProcesses === 0 ? (
-              <EmptyState title="Nenhum processo em custódia" detail="Ainda não há processos de custódia registrados nesta organização." />
-            ) : (
-              phaseRows.map((row) => (
-                <div key={row.bucket} style={rowStyle}>
-                  <span>{row.label}</span>
-                  <span style={tabularStyle}>{row.count.toLocaleString("pt-BR")}</span>
-                </div>
-              ))
-            )}
-          </Card>
-
-          {summary.auctionRevenue ? (
-            <Card title="Arrecadação de leilão por beneficiário" action={<Link to="/patios/leiloes" style={cardActionLinkStyle}>Ver leilões</Link>}>
-              {beneficiaryRows.length === 0 ? (
-                <EmptyState title="Sem arrecadação registrada" detail="Nenhuma liquidação de leilão foi registrada ainda." />
-              ) : (
-                beneficiaryRows.map((row) => (
-                  <div key={row.beneficiaryKind} style={rowStyle}>
-                    <span>{getBeneficiaryLabel(row.beneficiaryKind)}</span>
-                    <strong style={tabularStyle}>{formatMoney(row.totalAmount)}</strong>
-                  </div>
-                ))
-              )}
-            </Card>
-          ) : null}
-
-          <Card title="Próximos prazos" action={<Link to="/patios/processos" style={cardActionLinkStyle}>Ver processos</Link>}>
-            {sortedAlerts.length === 0 ? (
-              <EmptyState title="Nenhum prazo pendente" detail="Não há notificações ou editais com prazo em aberto no momento." />
-            ) : (
-              sortedAlerts.slice(0, 8).map((alert) => (
-                <div key={`${alert.processId}-${alert.kind}`} style={rowStyle}>
-                  <span>
-                    <Link to={`/patios/processos/${alert.processId}`}>{getNotificationKindLabel(alert.kind)}</Link>
-                    {isDeadlineOverdue(alert, now) ? <span style={{ color: "var(--color-danger, #DC2626)", fontWeight: 700 }}> · vencido</span> : null}
-                  </span>
-                  <span style={mutedStyle}>{formatDateTime(alert.dueAt)}</span>
-                </div>
-              ))
-            )}
-          </Card>
-        </div>
-      ) : null}
     </section>
   );
 }
 
 function noop(): void {}
+
+function deadlineKey(alert: DeadlineAlert): string {
+  return `${alert.processId}-${alert.kind}`;
+}
+
+function deadlineColumns(now: Date): readonly DenseColumn<DeadlineAlert>[] {
+  return [
+    {
+      key: "kind",
+      header: "Notificação ou edital",
+      width: "65%",
+      render: (alert) => (
+        <span>
+          {getNotificationKindLabel(alert.kind)}
+          {isDeadlineOverdue(alert, now) ? <span style={overdueStyle}> · vencido</span> : null}
+        </span>
+      ),
+    },
+    { key: "dueAt", header: "Prazo", tabular: true, render: (alert) => formatDateTime(alert.dueAt) },
+  ];
+}
 
 type StatisticsSectionProps = {
   readonly period: PatiosStatisticsPeriod;
@@ -369,6 +351,9 @@ type StatisticsSectionProps = {
   readonly statistics: PatiosStatistics | null;
   readonly statisticsLoading: boolean;
   readonly statisticsError: string | null;
+  readonly statisticsDenied: boolean;
+  readonly statisticsStale: boolean;
+  readonly statisticsUpdatedAt: Date | null;
   readonly onStatisticsReload: () => void;
   readonly activeIndicator: StatisticIndicatorKey | null;
   readonly onIndicatorSelect: (key: StatisticIndicatorKey) => void;
@@ -394,6 +379,9 @@ function StatisticsSection({
   statistics,
   statisticsLoading,
   statisticsError,
+  statisticsDenied,
+  statisticsStale,
+  statisticsUpdatedAt,
   onStatisticsReload,
   activeIndicator,
   onIndicatorSelect,
@@ -406,8 +394,24 @@ function StatisticsSection({
   exportError,
 }: StatisticsSectionProps) {
   const today = currentMonthPeriod().endDate;
-  const activeLabel = statistics?.indicators.find((indicator) => indicator.key === activeIndicator)?.label ?? null;
+  const indicatorLabel = statistics?.indicators.find((indicator) => indicator.key === activeIndicator)?.label ?? null;
+  const [month, setMonth] = useState<string | null>(null);
+  // O mês clicado no gráfico recorta a lista que já veio (pela data de entrada); período novo sem esse mês tira o filtro.
+  const activeMonth = month !== null && statistics?.monthlySeries.some((point) => point.month === month) ? month : null;
+  const rows = useMemo(
+    () => (statistics?.analyticalList ?? []).filter((row) => activeMonth === null || (row.entryDate ?? "").slice(0, 7) === activeMonth),
+    [statistics, activeMonth],
+  );
+  useEffect(() => {
+    if (month !== null && statistics && activeMonth === null) setMonth(null);
+  }, [activeMonth, month, statistics]);
   const monthPoints = statistics ? buildStatisticsMonthPoints(statistics.monthlySeries) : [];
+
+  const activeLabel = [indicatorLabel, activeMonth ? `Entradas de ${legacyMonthLabel(activeMonth)}` : null].filter(Boolean).join(" · ") || null;
+
+  if (statisticsDenied) {
+    return <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode ver as estatísticas do período." />;
+  }
 
   return (
     <section style={statsStackStyle} aria-labelledby="painel-patios-estatisticas">
@@ -444,13 +448,15 @@ function StatisticsSection({
         ) : null}
       </div>
 
-      {statisticsError ? (
-        <Alert title="Não foi possível carregar as estatísticas" tone="warning">
-          {statisticsError}{" "}
-          <button type="button" className="ui-button ui-button--secondary ui-button--sm" onClick={() => onStatisticsReload()} style={{ marginLeft: 8 }}>
-            <RefreshCw size={14} aria-hidden style={{ verticalAlign: "-2px", marginRight: 4 }} /> Tentar novamente
-          </button>
-        </Alert>
+      {statistics && statisticsStale ? (
+        <StaleDataBanner lastUpdatedAt={statisticsUpdatedAt ? statisticsUpdatedAt.toISOString() : null} onRetry={onStatisticsReload} />
+      ) : statisticsError && !statisticsLoading ? (
+        <StatePanel
+          tone="error"
+          title="Não foi possível carregar as estatísticas"
+          detail={statisticsError}
+          actions={<StatePanelAction label="Tentar de novo" onClick={onStatisticsReload} />}
+        />
       ) : null}
 
       {statisticsLoading && !statistics ? (
@@ -503,7 +509,7 @@ function StatisticsSection({
               <div className="pat-card__head">
                 <div>
                   <h2 className="pat-card__title">Entradas × liberações por mês</h2>
-                  <div className="pat-card__subtitle pat-card__subtitle--gap">Embaixo de cada mês, a taxa de liberação: liberações sobre entradas.</div>
+                  <div className="pat-card__subtitle pat-card__subtitle--gap">Embaixo de cada mês, a taxa de liberação: liberações sobre entradas. Clique num mês para ver só as entradas dele.</div>
                 </div>
                 <div className="pat-dash-legend" aria-hidden="true">
                   <span className="pat-dash-legend__item">
@@ -517,21 +523,18 @@ function StatisticsSection({
                 </div>
               </div>
               <div className="patios-statistics-chart">
-                <MonthSeriesChart mode="lines" points={monthPoints} scale="count" currency="" ariaLabel="Entradas e liberações de veículos por mês no período" />
+                <MonthSeriesChart mode="lines" points={monthPoints} scale="count" currency="" pressedKey={activeMonth} onSelect={(key) => setMonth((current) => (current === key ? null : key))} ariaLabel="Entradas e liberações de veículos por mês no período" />
               </div>
             </div>
           ) : null}
 
-          {activeLabel ? (
-            <div className="pat-filtro-chip-bar">
-              <span className="pat-filtro-chip">
-                {activeLabel}
-                <button type="button" aria-label={`Remover o filtro ${activeLabel}`} onClick={() => activeIndicator && onIndicatorSelect(activeIndicator)}>
-                  <X size={11} aria-hidden="true" />
-                </button>
-              </span>
-            </div>
-          ) : null}
+          <FilterChip
+            label={activeLabel}
+            onClear={() => {
+              setMonth(null);
+              if (activeIndicator) onIndicatorSelect(activeIndicator);
+            }}
+          />
 
           {exportError ? (
             <Alert title="Não foi possível exportar" tone="warning">
@@ -539,7 +542,7 @@ function StatisticsSection({
             </Alert>
           ) : null}
 
-          <StatisticsList rows={statistics.analyticalList} expandedProcessId={expandedProcessId} onRowSelect={onRowSelect} onExport={onExport} exporting={exporting} />
+          <StatisticsList rows={rows} expandedProcessId={expandedProcessId} onRowSelect={onRowSelect} onExport={onExport} exporting={exporting} />
         </>
       ) : null}
     </section>
@@ -627,53 +630,26 @@ function LegacyDashboardSection({
   );
 }
 
-export function buildKpiDetails(
-  summary: PatiosDashboardSummary,
-  rate: number | null,
-  occupied: number,
-  spots: number,
-): Record<"occupancy" | "processes" | "releaseQueue" | "overdue" | "lots", KpiDetail> & { readonly revenue: KpiDetail | null } {
-  return {
-    occupancy: {
-      title: "Ocupação",
-      value: rate === null ? "—" : `${rate}%`,
-      caption: spots > 0 ? `${occupied} de ${spots} vagas ocupadas` : "Sem vagas cadastradas",
-      body: { kind: "explain", text: "Percentual de vagas ocupadas sobre o total de vagas cadastradas em todos os pátios da organização." },
-      cta: { label: "Ver pátios", to: "/patios/patios" },
-    },
-    processes: {
-      title: "Processos ativos",
-      value: summary.totalProcesses.toLocaleString("pt-BR"),
-      body: { kind: "breakdown", parts: ORDERED_PHASE_BUCKETS.map((bucket) => ({ label: getPhaseBucketLabel(bucket), value: summary.processesByPhase[bucket].toLocaleString("pt-BR") })) },
-      cta: { label: "Ver processos", to: "/patios/processos" },
-    },
-    releaseQueue: {
-      title: "Fila de liberação",
-      value: summary.releaseQueueDepth.toLocaleString("pt-BR"),
-      body: { kind: "explain", text: "Processos com uma liberação (restituição ou saída para reparo) em andamento neste momento." },
-      cta: { label: "Ver liberações", to: "/patios/liberacoes" },
-    },
-    overdue: {
-      title: "Prazos vencidos",
-      value: summary.overdueNotifications.toLocaleString("pt-BR"),
-      body: { kind: "explain", text: "Notificações ao proprietário ou editais que já venceram o prazo devido e ainda não têm emissão nem dispensa registrada." },
-      cta: { label: "Ver processos", to: "/patios/processos" },
-    },
-    lots: {
-      title: "Lotes abertos",
-      value: summary.openLots.toLocaleString("pt-BR"),
-      body: { kind: "explain", text: "Processos já organizados em lote de leilão, aguardando o certame." },
-      cta: { label: "Ver leilões", to: "/patios/leiloes" },
-    },
-    revenue: summary.auctionRevenue ? {
-      title: "Arrecadação de leilão",
-      value: formatMoney(summary.auctionRevenue.currentMonthTotal),
-      caption: `Total acumulado: ${formatMoney(summary.auctionRevenue.grandTotal)}`,
-      body: {
-        kind: "breakdown",
-        parts: sortByBeneficiaryTotal(summary.auctionRevenue.byBeneficiary).map((row) => ({ label: getBeneficiaryLabel(row.beneficiaryKind), value: formatMoney(row.totalAmount) })),
-      },
-      cta: { label: "Ver leilões", to: "/patios/leiloes" },
-    } : null,
-  };
+type SummaryCard = {
+  readonly label: string;
+  readonly value: string;
+  readonly hint: string;
+  readonly look: ReturnType<typeof statusLook>;
+  /** O que o clique faz, para o leitor de tela. */
+  readonly action: string;
+  readonly to: string;
+};
+
+/** Os cartões de hoje: cada um leva à lista do assunto. Os números são os do servidor; a tela não soma. */
+function buildSummaryCards(summary: PatiosDashboardSummary, rate: number | null, occupied: number, spots: number): readonly SummaryCard[] {
+  return [
+    { label: "Ocupação", value: rate === null ? "—" : `${rate}%`, hint: spots > 0 ? `${occupied} de ${spots} vagas` : "Sem vagas cadastradas", look: statusLook(Warehouse, "--color-status-info"), action: "Ver pátios", to: "/patios/patios" },
+    { label: "Processos ativos", value: summary.totalProcesses.toLocaleString("pt-BR"), hint: "em todas as fases", look: statusLook(FileStack, "--color-status-info"), action: "Ver processos", to: "/patios/processos" },
+    { label: "Fila de liberação", value: summary.releaseQueueDepth.toLocaleString("pt-BR"), hint: "restituição ou saída para reparo", look: statusLook(Unlock, "--color-status-success"), action: "Ver liberações", to: "/patios/liberacoes" },
+    { label: "Prazos vencidos", value: summary.overdueNotifications.toLocaleString("pt-BR"), hint: "sem emissão nem dispensa", look: statusLook(AlertTriangle, "--color-status-danger"), action: "Ver processos", to: "/patios/processos" },
+    { label: "Lotes abertos", value: summary.openLots.toLocaleString("pt-BR"), hint: "aguardando o leilão", look: statusLook(Gavel, "--color-status-pending"), action: "Ver leilões", to: "/patios/leiloes" },
+    ...(summary.auctionRevenue
+      ? [{ label: "Arrecadação do mês", value: formatMoney(summary.auctionRevenue.currentMonthTotal), hint: `Total acumulado: ${formatMoney(summary.auctionRevenue.grandTotal)}`, look: statusLook(Coins, "--color-status-success"), action: "Ver leilões", to: "/patios/leiloes" }]
+      : []),
+  ];
 }

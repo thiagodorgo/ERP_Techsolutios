@@ -1,8 +1,9 @@
 import { deriveBusinessDate, parseBusinessDate } from "../../config/business-time.js";
+import { canReadNonDebtMoney } from "../core-saas/permissions/money-visibility.js";
 import { FinancialCashSessionError } from "./financial-cash-session.service.js";
 import type { CashSessionTransaction } from "./financial-cash-session.repository.js";
 import { mayReverseCashIn } from "./cash-in.service.js";
-import type { CashInDisplay, CashInMovement, FinancialCashSessionActor, YardCashMovementKind } from "./financial-cash-session.types.js";
+import type { CashDifferenceReview, CashInDisplay, CashInMovement, CashSessionFlows, FinancialCashSessionActor, YardCashMovementKind } from "./financial-cash-session.types.js";
 
 /**
  * B-PAGINA-DO-CAIXA F1 — leitura do pedido e montagem da resposta das duas rotas do dia (movimento e histórico).
@@ -107,6 +108,13 @@ export type YardCashMovementsResponse = {
   readonly totals: {
     readonly received: string;
     readonly byMethod: Record<string, string>;
+    /**
+     * B-PAGINA-DO-CAIXA f2 (P-CAIXA-GAVETAS-TOTAL) — o total que DEVE HAVER nas gavetas do recorte do
+     * ator, somado no servidor em decimal: Σ do esperado dos caixas ABERTOS (mesma regra da leitura de
+     * um pátio, `openDrawerCents`). `null` = o perfil não pode ver valores (`canReadNonDebtMoney`, o
+     * predicado único do servidor); a tela não soma dinheiro.
+     */
+    readonly drawer: string | null;
   };
   readonly total: number;
   readonly items: readonly YardCashMovementItem[];
@@ -139,7 +147,17 @@ export type YardCashHistoryResponse = {
   readonly items: readonly YardCashHistoryItem[];
 };
 
+export function reviewDto(review: CashDifferenceReview, names: ReadonlyMap<string, string>) {
+  return {
+    label: "Conferida",
+    by: names.get(review.by) ?? REMOVED_USER_LABEL,
+    at: review.at.toISOString(),
+    note: review.note,
+  };
+}
+
 export type YardCashHistoryItem = {
+  readonly review: ReturnType<typeof reviewDto> | null;
   readonly id: string;
   readonly yardId: string;
   readonly yardName: string;
@@ -192,9 +210,10 @@ export async function mountMovements(
     byMethod[key] = money(cents);
     receivedCents += cents;
   }
+  const drawer = await mountDrawerTotal(ctx, actor, yardIds);
   return {
     day,
-    totals: { received: money(receivedCents), byMethod },
+    totals: { received: money(receivedCents), byMethod, drawer },
     total: page.total,
     items: page.rows.map((row) => {
       const showVehicle = reaches(scope, row.processYardId); // VEHICLE_ONLY_IF_REACHED
@@ -247,7 +266,7 @@ export async function mountHistory(
   ]);
   const names = await ctx.findUserNames(
     actor.tenantId,
-    page.rows.flatMap((row) => [row.openedBy, row.closedBy ?? ""]),
+    page.rows.flatMap((row) => [row.openedBy, row.closedBy ?? "", row.review?.by ?? ""]),
   );
   return {
     total: page.total,
@@ -268,6 +287,7 @@ export async function mountHistory(
         counted: row.countedCents === null ? null : money(row.countedCents),
         difference: row.differenceCents === null ? null : money(row.differenceCents),
         differenceJustification: row.differenceJustification,
+        review: row.review ? reviewDto(row.review, names) : null,
         openedBy: names.get(row.openedBy) ?? REMOVED_USER_LABEL,
         openedAt: row.openedAt.toISOString(),
         closedBy: row.closedBy === null ? null : (names.get(row.closedBy) ?? REMOVED_USER_LABEL),
@@ -297,6 +317,53 @@ function historyRange(fromDay: string, toDay: string): { readonly from: Date; re
 /** Início do dia civil de negócio `days` dias atrás (30 dias = 29 de volta até hoje). */
 function startOfDayDaysAgo(days: number): Date {
   return parseBusinessDate(deriveBusinessDate(new Date(Date.now() - days * DAY_MS)));
+}
+
+/**
+ * O que DEVE HAVER na gaveta de um caixa aberto: troco inicial + entradas − saídas em dinheiro. É a
+ * MESMA regra da leitura de um pátio (o `expected` do detalhe e do cartão do quadro) — fonte única da
+ * fórmula, usada também pelo `openTotals` do board (yard-cash-session.service.ts).
+ */
+export function openDrawerCents(openingCents: bigint, flows: CashSessionFlows): bigint {
+  // DRAWER_RULE
+  return openingCents + flows.inflowCents - flows.outflowCents;
+}
+
+const DRAWER_NO_FLOWS: CashSessionFlows = {
+  inflowCents: 0n,
+  outflowCents: 0n,
+  otherInflowCents: 0n,
+  otherOutflowCents: 0n,
+  receiptTotal: 0,
+};
+
+/**
+ * B-PAGINA-DO-CAIXA f2 — `totals.drawer` da leitura consolidada: a soma no servidor (centavos bigint →
+ * decimal em texto) do esperado dos caixas ABERTOS no recorte (`yardIds` = o mesmo filtro do movimento;
+ * `null` = organização inteira). Reaproveita o quadro do balcão (`findBoardRows` + `sumSessionFlows`):
+ * nenhum acesso novo ao banco, e o valor bate ao centavo com o cartão "Na gaveta" de cada pátio —
+ * caixas abertos em conta que não é a do pátio (`otherOpenSessions`) ficam FORA, como no cartão.
+ * Quem não pode ver valores (`canReadNonDebtMoney`) recebe `null` e a consulta nem roda.
+ */
+async function mountDrawerTotal(
+  ctx: CashSessionTransaction,
+  actor: FinancialCashSessionActor,
+  yardIds: readonly string[] | null,
+): Promise<string | null> {
+  if (!canReadNonDebtMoney(actor.permissions)) return null; // DRAWER_MONEY_VISIBILITY
+  const rows = await ctx.findBoardRows(actor.tenantId, yardIds);
+  const openSessionIds = rows.flatMap((row) => (row.openSessionId === null ? [] : [row.openSessionId]));
+  if (openSessionIds.length === 0) return money(0n);
+  const flowsBySession = await ctx.sumSessionFlows(actor.tenantId, openSessionIds);
+  let drawerCents = 0n;
+  for (const row of rows) {
+    if (row.openSessionId === null) continue; // DRAWER_ONLY_OPEN
+    drawerCents += openDrawerCents(
+      row.openSessionOpeningCents ?? 0n,
+      flowsBySession.get(row.openSessionId) ?? DRAWER_NO_FLOWS,
+    );
+  }
+  return money(drawerCents);
 }
 
 function money(cents: bigint): string {

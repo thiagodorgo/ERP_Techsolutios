@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../core/auth/auth_notifier.dart';
+import '../core/auth/session_renewal.dart';
 import '../core/bootstrap/app_entry_provider.dart';
 import '../core/config/app_config.dart';
 import '../core/location/location_gate.dart';
@@ -12,6 +13,7 @@ import '../core/diagnostics/diagnostics_screen.dart';
 import '../features/auth/change_password_screen.dart';
 import '../features/auth/login_screen.dart';
 import '../features/auth/auth_models.dart';
+import '../features/auth/personal_data_screen.dart';
 import '../features/auth/second_factor_screen.dart';
 import '../features/auth/splash_screen.dart';
 import '../features/auth/ui/web_only_screen.dart';
@@ -131,6 +133,12 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         return authState.isAuthenticated ? '/' : '/login';
       }
 
+      final isPersonalData = loc == kPersonalDataRoutePath;
+      if (authState.isPersonalDataRestricted) {
+        return isPersonalData ? null : kPersonalDataRoutePath;
+      }
+      if (isPersonalData && !authState.isAuthenticated) return '/login';
+
       final isSplash = loc == '/splash';
       final isLoginRoute = loc == '/login';
 
@@ -190,10 +198,25 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => const ChangePasswordScreen(),
       ),
       GoRoute(
+        path: kPersonalDataRoutePath,
+        builder: (context, state) {
+          final session = ref.read(authStateProvider).asData?.value.session;
+          return PersonalDataScreen(
+            key: ValueKey(session == null ? null : sessionKeyOf(session)),
+          );
+        },
+      ),
+      GoRoute(
         path: '/location-gate',
         builder: (context, state) => const LocationGateScreen(),
       ),
-      GoRoute(path: '/', builder: (context, state) => const HomeScreen()),
+      // B-CADASTROS-COMPLETOS (F11): o Início hospeda o lembrete pós-login dos
+      // dados pessoais pendentes (abre uma vez por login, até completar).
+      GoRoute(
+        path: '/',
+        builder: (context, state) =>
+            const PersonalDataReminderHost(child: HomeScreen()),
+      ),
       GoRoute(
         path: '/web-only',
         builder: (context, state) => const WebOnlyScreen(),
@@ -375,6 +398,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           runId: state.uri.queryParameters['runId'] ?? '',
         ),
       ),
+      GoRoute(
+        path: '/yard-processes',
+        builder: (context, state) => const YardProcessesScreen(),
+      ),
       GoRoute(path: fieldVehicleQrRoutePath, builder: _fieldVehicleQr),
       GoRoute(
         path: '/field-map',
@@ -400,6 +427,10 @@ final appRouter = GoRouter(
     GoRoute(
       path: '/change-password',
       builder: (context, state) => const ChangePasswordScreen(),
+    ),
+    GoRoute(
+      path: kPersonalDataRoutePath,
+      builder: (context, state) => const PersonalDataScreen(),
     ),
     GoRoute(path: '/', builder: (context, state) => const HomeScreen()),
     GoRoute(

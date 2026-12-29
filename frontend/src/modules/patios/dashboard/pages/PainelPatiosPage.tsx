@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { ApiError } from "../../../../services/api/client";
@@ -48,7 +48,12 @@ export function PainelPatiosPage() {
     setActiveIndicator(toggleIndicatorFilter(activeIndicator, key));
   }
 
+  // Dois cliques no mesmo instante geram um arquivo só (o botão só desliga no desenho seguinte).
+  const exportBusy = useRef(false);
+
   async function exportList(format: StatisticsExportFormat) {
+    if (exportBusy.current) return;
+    exportBusy.current = true;
     setExporting(true);
     setExportError(null);
     try {
@@ -67,6 +72,7 @@ export function PainelPatiosPage() {
           : "Tente de novo em instantes. Nenhum arquivo foi gerado.",
       );
     } finally {
+      exportBusy.current = false;
       setExporting(false);
     }
   }
@@ -98,7 +104,10 @@ export function PainelPatiosPage() {
       onPeriodSubmit={applyPeriod}
       statistics={stats.statistics}
       statisticsLoading={stats.loading}
-      statisticsError={stats.denied ? "Acesso não permitido: seu perfil não pode ver as estatísticas do período." : stats.error}
+      statisticsError={stats.error}
+      statisticsDenied={stats.denied}
+      statisticsStale={stats.stale}
+      statisticsUpdatedAt={stats.updatedAt}
       onStatisticsReload={() => void stats.reload()}
       activeIndicator={activeIndicator}
       onIndicatorSelect={selectIndicator}

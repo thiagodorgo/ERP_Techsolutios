@@ -45,6 +45,7 @@ const { renderToString } = await import("react-dom/server");
 const adapter = await import("../src/modules/auth/auth.adapter");
 const service = await import("../src/modules/auth/auth.service");
 const authStorage = await import("../src/modules/auth/auth.storage");
+const { apiRequest, ApiError } = await import("../src/services/api/client");
 const { AuthProvider, useAuth } = await import("../src/providers/AuthProvider");
 const { mockSession } = await import("../src/mocks/auth/context");
 
@@ -177,9 +178,63 @@ test("[W1·iv] o refresh da web só troca os tokens e mantém o campo da sessão
   });
   const renewed = await service.refreshSession();
   assert.equal(renewed.accessToken, "tok-renovado");
+  assert.equal(authStorage.getStoredToken(), "tok-renovado");
+  assert.equal(authStorage.getStoredRefreshToken(), "ref-renovado");
   assert.equal(authStorage.getStoredAuthSession()?.mustChangePassword, true);
   store.clear();
 });
+
+for (const [entry, status] of [["serviço", 401], ["serviço", 200], ["cliente HTTP", 401], ["cliente HTTP", 200]] as const) {
+  test(`[G-08] ${entry}: refresh ${status} atrasado preserva os tokens do novo login`, async (t) => {
+    t.after(() => store.clear());
+    store.clear();
+    authStorage.setStoredAuthSession(restrictedStoredSession());
+
+    let finishRefresh!: (response: Response) => void;
+    const pendingResponse = new Promise<Response>((resolve) => { finishRefresh = resolve; });
+    let markRefreshStarted!: () => void;
+    const refreshStarted = new Promise<void>((resolve) => { markRefreshStarted = resolve; });
+    const calls = stubFetch({
+      "GET /tenant/checklists": () => json(401, { error: { code: "INVALID_TOKEN" } }),
+      "POST /auth/refresh": () => {
+        markRefreshStarted();
+        return pendingResponse;
+      },
+      "POST /auth/logout": () => new Response(null, { status: 204 }),
+      "POST /auth/login": () => json(200, loginPayload({ must_change_password: false })),
+    });
+
+    const request = entry === "serviço" ? service.refreshSession() : apiRequest("/tenant/checklists");
+    const refreshResult = request.then(() => null, (error: unknown) => error);
+    await refreshStarted;
+    await service.logout();
+    assert.equal(authStorage.getStoredAuthSession(), null);
+    const newSession = await service.login({ tenantId: "org-um", email: EMAIL, password: CURRENT });
+    assert.deepEqual(calls.find(({ path }) => path === "/auth/refresh")?.body, { refreshToken: "ref-restrito" });
+
+    finishRefresh(json(status, {
+      data: { access_token: "tok-antigo-renovado", refresh_token: "ref-antigo-renovado", token_type: "Bearer", expires_in: 900 },
+    }));
+    const error = await refreshResult;
+
+    const stored = authStorage.getStoredAuthSession();
+    assert.deepEqual(
+      [stored?.accessToken, stored?.refreshToken],
+      [newSession.accessToken, newSession.refreshToken],
+    );
+    const authPaths = ["/auth/refresh", "/auth/logout", "/auth/login"];
+    if (entry === "cliente HTTP") {
+      assert.ok(error instanceof ApiError);
+      assert.equal(error.status, 401);
+      assert.deepEqual(calls.map(({ path }) => path), ["/tenant/checklists", ...authPaths]);
+    } else {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /resposta de renovação obsoleta/i);
+      assert.deepEqual(calls.map(({ path }) => path), authPaths);
+    }
+  });
+}
+
 
 // =============================== W2 — mapa fixo de T.1 ===============================
 

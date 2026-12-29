@@ -8,7 +8,7 @@ import {
   desmontarSessaoReal, entrar, montarSessaoReal, novaOrganizacao, novoUsuario, portador,
 } from "./helpers/users-seg-desativado-sessao.js";
 
-test("T-26 · lista pelo alcance e completa os dados de funcionário sem login com auditoria", async () => {
+test("T-26-Y5 · lista pelo alcance com aptidão de edição e completa os dados de funcionário sem login com auditoria", async () => {
   const { DATABASE_URL } = process.env;
   assert.ok(DATABASE_URL, "DATABASE_URL é obrigatório");
   process.env.CORE_SAAS_PERSISTENCE = "prisma";
@@ -66,8 +66,8 @@ test("T-26 · lista pelo alcance e completa os dados de funcionário sem login c
     });
     const antes = await retrato();
 
-    const pendencia = (userId: string) => ({
-      userId, falta: ["cpf", "phone", "name", "email"], prazoEm: null, bloqueado: false,
+    const pendencia = (userId: string, editavelSemLogin: boolean) => ({
+      userId, falta: ["cpf", "phone", "name", "email"], editavelSemLogin, prazoEm: null, bloqueado: false,
     });
     const lerPendencias = async (authHeaders: Record<string, string>) => {
       const response = await listar(authHeaders);
@@ -75,9 +75,16 @@ test("T-26 · lista pelo alcance e completa os dados de funcionário sem login c
       const { data } = await response.json() as { data: ReturnType<typeof pendencia>[] };
       return [...data].sort((a, b) => a.userId.localeCompare(b.userId));
     };
-    const esperadosPatio = [semLogin.id, aguardandoA].sort().map(pendencia);
+    // T-26-Y5 · funcionário SEM credencial (semLogin, foraB) → aptidão verdadeira para quem tem alçada e
+    // alcance; usuário COM credencial ainda sem relógio (aguardandoA, prazoEm null) → falsa: a ausência da
+    // credencial nunca é substituída por prazo nulo (M-27-Y5 troca uma prova pela outra e morre aqui).
+    const esperadosPatio = [pendencia(semLogin.id, true), pendencia(aguardandoA, false)]
+      .sort((a, b) => a.userId.localeCompare(b.userId));
     assert.deepEqual(await lerPendencias(patioHeaders), esperadosPatio);
-    assert.deepEqual(await lerPendencias(empresaHeaders), [semLogin.id, aguardandoA, foraB.id].sort().map(pendencia));
+    assert.deepEqual(await lerPendencias(empresaHeaders),
+      [pendencia(semLogin.id, true), pendencia(aguardandoA, false), pendencia(foraB.id, true)]
+        .sort((a, b) => a.userId.localeCompare(b.userId)));
+    // A leitura da aptidão não inicia relógio, não grava nada e não audita.
     assert.deepEqual(await retrato(), antes);
 
     const dados = {
@@ -152,8 +159,9 @@ test("T-26 · lista pelo alcance e completa os dados de funcionário sem login c
         metadata: { completed },
       })));
 
-    assert.deepEqual(await lerPendencias(patioHeaders), [pendencia(aguardandoA)]);
-    assert.deepEqual(await lerPendencias(empresaHeaders), [aguardandoA, foraB.id].sort().map(pendencia));
+    assert.deepEqual(await lerPendencias(patioHeaders), [pendencia(aguardandoA, false)]);
+    assert.deepEqual(await lerPendencias(empresaHeaders),
+      [pendencia(aguardandoA, false), pendencia(foraB.id, true)].sort((a, b) => a.userId.localeCompare(b.userId)));
 
     const repetido = await completar(semLogin.id);
     assert.deepEqual([repetido.status, repetido.body.error?.reason], [409, "personal_data_not_pending"]);

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../theme/ps_cores.dart';
+import '../theme/ps_letra.dart';
 
 /// Biblioteca de componentes fiéis ao protótipo (screen-refs/mobile).
 ///
@@ -59,7 +60,7 @@ class MobilePill extends StatelessWidget {
       child: Text(
         label,
         style: TextStyle(
-          fontSize: 11,
+          fontSize: PsLetra.legenda,
           fontWeight: FontWeight.w700,
           color: fg,
           height: 1.2,
@@ -98,7 +99,7 @@ class MobileSectionLabel extends StatelessWidget {
       child: Text(
         text.toUpperCase(),
         style: TextStyle(
-          fontSize: 11,
+          fontSize: PsLetra.legenda,
           fontWeight: FontWeight.w800,
           letterSpacing: 0.6,
           color: context.psCores.textoMudo,
@@ -217,7 +218,7 @@ class MobileHeaderIconButton extends StatelessWidget {
                   child: Text(
                     '$badgeCount',
                     style: TextStyle(
-                      fontSize: 10,
+                      fontSize: PsLetra.legenda,
                       fontWeight: FontWeight.w800,
                       color: context.psCores.sobreContador,
                     ),
@@ -391,7 +392,7 @@ class MobileStatTile extends StatelessWidget {
             label,
             textAlign: TextAlign.center,
             style: TextStyle(
-              fontSize: 11,
+              fontSize: PsLetra.legenda,
               fontWeight: FontWeight.w600,
               color: c.textoMudo,
             ),
@@ -420,7 +421,7 @@ class MobileStatTile extends StatelessWidget {
             label,
             textAlign: TextAlign.center,
             style: TextStyle(
-              fontSize: 11.5,
+              fontSize: PsLetra.legenda,
               fontWeight: FontWeight.w600,
               color: c.textoMudo,
             ),
@@ -546,27 +547,40 @@ class MobileOsCard extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        children: [
-                          Text(
-                            code,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: context.psCores.textoMudo,
+                      // Sem largura para tudo, a situação desce para a linha
+                      // de baixo: o código da OS nunca é cortado.
+                      SizedBox(
+                        width: double.infinity,
+                        child: Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 8,
+                          runSpacing: 4,
+                          children: [
+                            Wrap(
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 8,
+                              runSpacing: 4,
+                              children: [
+                                Text(
+                                  code,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: context.psCores.textoMudo,
+                                  ),
+                                ),
+                                if (priorityLabel != null)
+                                  MobilePill(
+                                    label: priorityLabel!,
+                                    tone: priorityTone,
+                                  ),
+                              ],
                             ),
-                          ),
-                          if (priorityLabel != null) ...[
-                            const SizedBox(width: 8),
-                            MobilePill(
-                              label: priorityLabel!,
-                              tone: priorityTone,
-                            ),
+                            if (statusLabel != null)
+                              MobilePill(label: statusLabel!, tone: statusTone),
                           ],
-                          const Spacer(),
-                          if (statusLabel != null)
-                            MobilePill(label: statusLabel!, tone: statusTone),
-                        ],
+                        ),
                       ),
                       const SizedBox(height: 6),
                       Text(
@@ -801,7 +815,7 @@ class _NavCell extends StatelessWidget {
             item.label,
             maxLines: 1,
             style: TextStyle(
-              fontSize: 11,
+              fontSize: PsLetra.legenda,
               fontWeight: active ? FontWeight.w700 : FontWeight.w600,
               color: color,
             ),
@@ -1143,7 +1157,7 @@ class MobileStatusBlock extends StatelessWidget {
           Text(
             label.toUpperCase(),
             style: TextStyle(
-              fontSize: 10,
+              fontSize: PsLetra.legenda,
               fontWeight: FontWeight.w800,
               letterSpacing: 0.5,
               height: 1.4,
@@ -1519,7 +1533,7 @@ class MobilePhaseTimeline extends StatelessWidget {
                 child: Text(
                   title.toUpperCase(),
                   style: TextStyle(
-                    fontSize: 11,
+                    fontSize: PsLetra.legenda,
                     fontWeight: FontWeight.w800,
                     letterSpacing: 0.6,
                     color: context.psCores.textoMudo,
@@ -1787,7 +1801,7 @@ class MobilePhaseCard extends StatelessWidget {
                       TextSpan(
                         text: ' $valueSuffix',
                         style: TextStyle(
-                          fontSize: 11.5,
+                          fontSize: PsLetra.legenda,
                           fontWeight: FontWeight.w500,
                           color: context.psCores.textoMudo,
                         ),
@@ -2072,7 +2086,7 @@ class _PhaseCardHeader extends StatelessWidget {
   final double? maxWidth;
 
   static TextStyle _labelStyle(PsCores c) => TextStyle(
-    fontSize: 11,
+    fontSize: PsLetra.legenda,
     fontWeight: FontWeight.w800,
     letterSpacing: 0.6,
     color: c.textoMudo,
@@ -2124,7 +2138,10 @@ class _PhaseCardHeader extends StatelessWidget {
     final pillWidth =
         measure(
           statusLabel,
-          const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+          const TextStyle(
+            fontSize: PsLetra.legenda,
+            fontWeight: FontWeight.w700,
+          ),
         ) +
         18;
     final room = available - measure(upper, _labelStyle(context.psCores)) - gap;
@@ -2201,7 +2218,7 @@ class MobileShortSteps extends StatelessWidget {
                         : Text(
                             '${i + 1}',
                             style: TextStyle(
-                              fontSize: 10.5,
+                              fontSize: PsLetra.legenda,
                               fontWeight: FontWeight.w800,
                               color: i == current
                                   ? context.psCores.superficie
@@ -2215,7 +2232,7 @@ class MobileShortSteps extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 10.5,
+                      fontSize: PsLetra.legenda,
                       fontWeight: i == current
                           ? FontWeight.w800
                           : FontWeight.w600,

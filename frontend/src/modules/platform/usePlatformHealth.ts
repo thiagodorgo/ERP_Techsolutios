@@ -11,7 +11,7 @@ export function usePlatformHealth() {
   const refresh = useCallback(async (background = false) => {
     if (background) setIsRefreshing(true); else setLoading(true);
     const next = await getPlatformHealth();
-    setData((current) => background && next.source === "fallback" && current.source === "api" ? { ...current, stale: true } : next);
+    setData((current) => background && next.source === "fallback" && !next.forbidden && current.source === "api" ? { ...current, stale: true } : next);
     setLoading(false); setIsRefreshing(false);
   }, []);
   useEffect(() => { void refresh(); }, [refresh]);

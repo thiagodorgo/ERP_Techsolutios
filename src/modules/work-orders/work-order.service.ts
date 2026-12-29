@@ -1,4 +1,6 @@
 import { env } from "../../config/env.js";
+import { withTenantRls } from "../../database/rls.js";
+import { readFieldPhotoOrigins, selectStoredAuthorityRemovalPhotos } from "../authority/authority-removal-photo-read.js";
 import { publishDomainEvent } from "../../infra/events/domain-event.publisher.js";
 import {
   resolveActorAccessScope,
@@ -1348,6 +1350,15 @@ export class WorkOrderService {
     const scope = await this.resolveListActorScope(actor);
     if (!matchesAssignedToActor(workOrder, scope)) throw workOrderNotFoundError();
     return workOrder;
+  }
+
+  async readAssignedAuthorityRemovalPhotos(actor: WorkOrderActorContext, workOrderId: string, photoRef?: string) {
+    await this.getForAssignedRead(actor, workOrderId); // FOTO
+    const { prisma } = await import("../../database/prisma.js");
+    return withTenantRls(prisma, actor.tenantId, async (tx) => {
+      const originIds = await readFieldPhotoOrigins(tx, actor.tenantId, workOrderId);
+      return selectStoredAuthorityRemovalPhotos(tx, actor.tenantId, originIds, photoRef);
+    });
   }
 
   /**
@@ -2940,8 +2951,9 @@ export class WorkOrderService {
     actor: WorkOrderActorContext,
     workOrderId: string,
     snapshot: Record<string, unknown> | null,
+    repository: Pick<WorkOrderRepository, "freezeChecklistSnapshot"> = this.repository,
   ): Promise<WorkOrder> {
-    const updated = await this.repository.freezeChecklistSnapshot({
+    const updated = await repository.freezeChecklistSnapshot({
       tenantId: actor.tenantId,
       workOrderId: parseRequiredUuid(workOrderId, "workOrderId"),
       checklistSnapshot: snapshot,

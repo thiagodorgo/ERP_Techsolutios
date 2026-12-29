@@ -8,6 +8,28 @@ export const USER_ACCESS_SCOPE_TYPES = [
 
 export type UserAccessScopeType = (typeof USER_ACCESS_SCOPE_TYPES)[number];
 
+export type UserAccessScopeEntry = {
+  readonly scopeType: UserAccessScopeType;
+  readonly resourceId: string | null;
+};
+
+// Mora aqui, sem dependência, para a carga do legado gravar o alcance sem trazer o serviço (ambiente, cofre e grupo econômico).
+export function toPersistedScopeRow(entry: UserAccessScopeEntry): {
+  readonly scope_type: UserAccessScopeType;
+  readonly branch_id: string | null;
+  readonly yard_id: string | null;
+  readonly team_id: string | null;
+  readonly jurisdiction_profile_id: string | null;
+} {
+  return {
+    scope_type: entry.scopeType,
+    branch_id: entry.scopeType === "BRANCH" ? entry.resourceId : null,
+    yard_id: entry.scopeType === "YARD" ? entry.resourceId : null,
+    team_id: entry.scopeType === "TEAM" ? entry.resourceId : null,
+    jurisdiction_profile_id: entry.scopeType === "AUTHORITY" ? entry.resourceId : null,
+  };
+}
+
 export type UserAccessScope = {
   readonly type: UserAccessScopeType;
   readonly resourceId: string | null;

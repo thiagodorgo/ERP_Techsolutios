@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../providers/AuthProvider";
@@ -38,31 +38,41 @@ export function usePatiosDashboardSummary() {
     [activeContext, session?.accessToken],
   );
 
+  // O painel na tela é de UMA organização: na troca, o anterior sai antes de o novo chegar.
+  const loadedTenant = useRef<string | null>(null);
+
   const reload = useCallback(
     async (background = false) => {
       if (!activeContext || !canRead) return;
+      if (loadedTenant.current !== null && loadedTenant.current !== activeContext.tenantId) {
+        loadedTenant.current = null;
+        setSummary(null);
+        setDenied(false);
+        setStale(false);
+      }
       if (!background) setLoading(true);
       setError(null);
       try {
         const next = await getPatiosDashboardSummary(context);
         setSummary(next);
+        loadedTenant.current = activeContext.tenantId;
         setDenied(false);
         setStale(false);
         setUpdatedAt(new Date());
       } catch (err) {
         if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
           setDenied(true);
+          setSummary(null);
         } else {
           setError("Não foi possível carregar o painel gerencial dos pátios.");
           // Dados carregados anteriormente seguem em tela, marcados como desatualizados (§7).
-          if (summary) setStale(true);
+          setStale(loadedTenant.current === activeContext.tenantId);
         }
       } finally {
         setLoading(false);
         setLoaded(true);
       }
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [activeContext, canRead, context],
   );
 

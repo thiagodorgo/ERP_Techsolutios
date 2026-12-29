@@ -471,6 +471,8 @@ const API_LITERALS_ALLOWED: readonly { readonly file: string; readonly line: str
   { file: "src/modules/process-reports/process-reports.service.ts", line: 'export const PROCESS_REPORT_API = { movements: "/reports/process-movements", removals: "/reports/removals", scopes: "/reports/scopes" } as const;' },
   { file: "src/modules/stock-custody/stock-custody.service.ts", line: 'export const STOCK_API_PATH = "/reports/stock";' },
   { file: "src/modules/billing-report/billing-report.service.ts", line: 'export const BILLING_API_PATH = "/reports/billing";' },
+  { file: "src/modules/notification-edict/notificationEdict.service.ts", line: 'const EDICT_API_PATH = "/reports/notification-edicts/monthly";' },
+  { file: "src/modules/finance/projected-cash-flow/projected-cash-flow.service.ts", line: 'export const PROJECTION_API_PATH = "/reports/cash-flow-projection";' },
 ];
 
 test("[06a·C3] nenhum literal de caminho para as duas telas em frontend/src", () => {

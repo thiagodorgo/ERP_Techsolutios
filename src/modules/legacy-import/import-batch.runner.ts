@@ -5,16 +5,19 @@ import { compileLegacyM08ColumnPlan, LEGACY_M08_TABLES } from "./importers/m08.j
 import { partitionRowsByOrganization } from "./importers/m08.import.js";
 import { createHash } from "node:crypto";
 import {
-  composeM03Archive, composeM03CatalogWork, m03Cursor, m03SourceKey,
-  type M03ArchiveCheckpoint, type M03ArchiveSource, type M03CatalogCriteria, type M03WorkCheckpoint,
+  assertM03TariffSnapshot, composeM03Archive, composeM03CatalogWork, composeM03TariffWork, m03Cursor, m03SourceKey,
+  m03WorkCheckpointOf, type M03ArchiveCheckpoint, type M03ArchiveSource, type M03CatalogCriteria, type M03TariffCriteria,
 } from "./importers/m03.import.js";
 import { M03_ARCHIVE_FINANCIAL_SOURCES } from "./importers/m03.js";
-import { assertM04Manifest } from "./importers/m04.import.js";
+import { assertM04Manifest, m04CheckpointOf, prepareM04Archive } from "./importers/m04.import.js";
 import { LEGACY_M05_PRESENTATION_SOURCE_TABLE } from "./importers/m05.presentations.js";
 
 import type { LegacyColumnPlan } from "./legacy-column-plan.js";
 import { normalizeModuleKeys } from "../platform/platform-modules.service.js";
-import { reconcileLegacyImportCounters } from "./legacy-import-issues.service.js";
+import {
+  legacyIssueKeyRef, reconcileLegacyImportCounters, reconcileLegacyImportCountsByType,
+  type LegacyImportRowOutcome,
+} from "./legacy-import-issues.service.js";
 import { m08CounterDelta, readM08Checkpoint } from "./legacy-import.types.js";
 import type {
   CreateLegacyImportBatchInput,
@@ -27,6 +30,7 @@ import type {
   LegacyM08PeopleSource,
   LegacyM04ProjectionInput,
   LegacyImportRepository,
+  LegacyCutoverUserOutcome,
   LegacyM02InspectionCounters,
 } from "./legacy-import.types.js";
 import { LEGACY_IMPORT_HEARTBEAT_SECONDS, startLegacyImportLeaseHeartbeat } from "./legacy-import-lease.js";
@@ -39,14 +43,22 @@ import {
 } from "./importers/m10.import.js";
 import { reconcileLegacySnapshot } from "./reconciliation.engine.js";
 import { inspectM05PayoutSummary } from "./reconciliation.service.js";
-import type { LegacyReconciliationSnapshot } from "./reconciliation.types.js";
+import {
+  LEGACY_RECONCILIATION_M06_VERSION,
+  type LegacyReconciliationSnapshot,
+} from "./reconciliation.types.js";
 import { transformLegacyRow, type LegacySourceRow } from "./legacy-row.transformer.js";
 import type { LegacyGeographyCounters, LegacyGeographyProjection } from "./importers/geographic.js";
 import { assertM01ExcludedSignals } from "./importers/m01-projection.js";
+import { legacyImportBatchIdentityMismatch, requireApprovedM01Projection } from "./legacy-import-approved-source.js";
+import type { LegacyImportApprovedM01Projection } from "./legacy-import-approved-source.port.js";
 import { assertAndClaimLegacyImportBranch } from "./legacy-import-branch-binding.js";
-import type { LegacyYardCreationInput } from "./importers/yard-creation.js";
+import { projectYardCreationPreview, type LegacyYardCreationInput } from "./importers/yard-creation.js";
 import type { LegacyImportRunInput } from "./legacy-import-run-input.js";
 import { assertLegacyImportYardChannels, prepareLegacyImportYardWork } from "./legacy-import-yard-input.js";
+import { positiveLegacyId, selectLegacyImportYardTables, type LegacyUserYardScopeEvidence } from "./legacy-import-yard-selection.js";
+import { decideCutoverUser, reconcileLegacyUsers, type LegacyUserContext, type LegacyUserRow } from "./legacy-user-reconciliation.js";
+import { resolveLegacyPermissionMapping, type LegacyProfileMap } from "./legacy-permission-mapping.js";
 
 export type LegacyImportTableInput = {
   readonly name: string;
@@ -87,10 +99,18 @@ export type RunLegacyImportInput = LegacyImportBatchIdentity & Pick<CreateLegacy
     readonly sectorRows: readonly LegacySourceRow[];
     readonly uopRows: readonly LegacySourceRow[];
   };
+  /** B-LEG-IMPRESSOS-F2d — linhas de `patios` (`pa_id`, `pa_empresa`) para o modelo do termo; exige o de-para aprovado. */
+  readonly termTemplateProjection?: { readonly patioRows: readonly LegacySourceRow[] };
   /** B-LEG-M12-01b — projeção pura já planejada; nunca compartilha entrada com as tabelas genéricas. */
   readonly geographicProjection?: LegacyGeographyProjection;
   /** Critérios aprovados do snapshot. As linhas vêm da mesma lista de trabalho usada pelo acervo. */
   readonly yardProjection?: Pick<LegacyYardCreationInput, "criteriaByCompany">;
+  /** Evidência aprovada da virada, com as linhas de usuários no snapshot de origem. */
+  readonly userProjection?: Pick<LegacyUserYardScopeEvidence, "yardLegacyIdsBySector" | "chosenYardLegacyIdsByUser"> &
+    Pick<LegacyUserContext, "cutoverAt" | "businessTimeZone"> & {
+      readonly profileMap?: LegacyProfileMap;
+      readonly activityByUser: ReadonlyMap<string, NonNullable<LegacyUserContext["activityEvidence"]>>;
+    };
   /** B-LEG-M09-01 — fundação de remoção e prestadores; a carga real só roda na virada. */
   readonly m09Projection?: Omit<
     import("./legacy-import.types.js").ProjectLegacyM09FoundationInput,
@@ -116,10 +136,11 @@ export type RunLegacyImportInput = LegacyImportBatchIdentity & Pick<CreateLegacy
   readonly m03Projection?: M03ArchiveSource & {
     /** Critérios aprovados por chave física exata de itens_planilha. */
     readonly catalogCriteria?: ReadonlyMap<string, M03CatalogCriteria>;
+    readonly tariffCriteria?: M03TariffCriteria;
   };
   readonly m03ConferenceProjection?: Omit<import("./importers/m03-conference-evidence.import.js").M03ConferenceProjectionInput, "sourceSystem" | "importBatchId" | "actorUserId">;
   /** B-LEG-M14-PROJETOR-M01 — de-paras aprovados; a data de corte vem somente da configuração. */
-  readonly m01Projection?: import("./legacy-import.types.js").LegacyM01ProjectionSource;
+  readonly m01Projection?: import("./legacy-import.types.js").LegacyM01ProjectionSource | LegacyImportApprovedM01Projection;
   readonly m08People?: LegacyM08PeopleSource;
   /** B-LEG-M02-15a — projetor de vistorias históricas: entrada por tabela + data do original (E2.3-D2). */
   readonly m02Projection?: {
@@ -145,14 +166,33 @@ export class LegacyImportBatchRunner {
     private readonly readCutoverDate: () => string | undefined = () => undefined,
   ) {}
 
-  async run(
+  preview(input: RunLegacyImportInput, selection: Pick<LegacyImportRunInput, "tables"> = {}) {
+    return this.execute(input, undefined, selection, true);
+  }
+
+  run(
     input: RunLegacyImportInput,
     actor?: AuthenticatedActor,
     selection: Pick<LegacyImportRunInput, "tables"> = {},
   ): Promise<LegacyImportBatch> {
+    return this.execute(input, actor, selection, false);
+  }
+
+  private execute(
+    input: RunLegacyImportInput, actor: AuthenticatedActor | undefined,
+    selection: Pick<LegacyImportRunInput, "tables">, dryRun: true,
+  ): Promise<Awaited<ReturnType<typeof previewYardRun>>>;
+  private execute(
+    input: RunLegacyImportInput, actor: AuthenticatedActor | undefined,
+    selection: Pick<LegacyImportRunInput, "tables">, dryRun: false,
+  ): Promise<LegacyImportBatch>;
+  private async execute(
+    input: RunLegacyImportInput, actor: AuthenticatedActor | undefined,
+    selection: Pick<LegacyImportRunInput, "tables">, dryRun: boolean,
+  ) {
     assertAuthorizedTenant(input.tenantId);
     const targetYardLegacyId = input.targetYardLegacyId;
-    if (targetYardLegacyId == null && selection.tables !== undefined) {
+    if (targetYardLegacyId == null && (dryRun || selection.tables !== undefined)) {
       throw new Error("legacy_import_yard_target_required");
     }
     if (targetYardLegacyId != null) assertLegacyImportYardChannels(input);
@@ -181,7 +221,40 @@ export class LegacyImportBatchRunner {
     const work = targetYardLegacyId == null
       ? null
       : prepareLegacyImportYardWork(input, targetYardLegacyId, selection.tables, existing ?? null);
-    const safeInput = screenLegacyImportInput(work?.input ?? input, LEGACY_CARD_POLICY);
+    const userTable = work && input.userProjection && work.input.tables.some(({ name }) => name === "usuarios")
+      ? input.tables.find(({ name }) => name === "usuarios")
+      : undefined;
+    if (userTable && input.sourceSystem !== "patio_legacy") throw new Error("legacy_user_cutover_source_invalid");
+    if (!dryRun && userTable?.rows.length && !this.repository.persistCutoverUser) {
+      throw new Error("legacy_user_cutover_target_missing");
+    }
+    const workInput = work?.input ?? input;
+    const safeInput = screenLegacyImportInput({
+      ...workInput,
+      tables: workInput.tables.map((table) => userTable?.name === table.name ? userTable : table),
+    }, LEGACY_CARD_POLICY);
+    const userProjectionDigest = userTable ? cutoverUserProjectionDigest(safeInput.userProjection!, userTable) : undefined;
+    if (work && existing) {
+      const saved = checkpointFields(checkpointFields(existing.checkpoint).yardSelection).userProjectionDigest;
+      if (saved !== userProjectionDigest) throw new Error("legacy_import_checkpoint_identity_mismatch:user_projection");
+    }
+    const yardInput = getYardCreationInput(safeInput);
+    const users = userTable && prepareLegacyUserSelection(safeInput, input.tables);
+    const preparedArchive = work && prepareYardArchive(safeInput, userTable?.name);
+    const archivePlan = preparedArchive && preparedArchive.filter(({ sourceTable }) => sourceTable !== "patios" || !yardInput);
+    if (dryRun) {
+      await assertAndClaimLegacyImportBranch(this.repository, safeInput.tenantId, safeInput.sourceOrganizationMap);
+      return previewYardRun(this.repository, safeInput, yardInput, users, archivePlan!);
+    }
+    if (archivePlan?.some(({ rows }) => rows.length > 0) && !this.repository.readYardArchiveOutcomes) {
+      throw new Error("legacy_import_yard_archive_reader_missing");
+    }
+    const m04 = safeInput.m04Projection && prepareM04Archive(
+      safeInput.tenantId, safeInput.sourceSystem, safeInput, safeInput.m04Projection, this.repository.m04ProveSource!,
+    );
+    if (m04 && existing && m04CheckpointOf(existing.checkpoint)?.identity !== m04.initial.identity) {
+      throw new Error("legacy_m04_checkpoint_identity_mismatch");
+    }
     const presentationTables = safeInput.tables.filter(table => table.name === LEGACY_M05_PRESENTATION_SOURCE_TABLE);
     if (presentationTables.length > 1) throw new Error("legacy_m05_presentation_source_mismatch");
     if (!work && !safeInput.m04Projection) assertManifest(safeInput.columns, safeInput.tables, safeInput.manifest);
@@ -192,7 +265,11 @@ export class LegacyImportBatchRunner {
     assertGeographicProjectionChannel(safeInput);
     if (safeInput.m03Projection && !this.repository.projectM03Archive) throw new Error("legacy_m03_archive_target_missing");
     const m03 = prepareM03(safeInput);
-    if (m03?.workRows.length && !this.repository.projectM03Work) throw new Error("legacy_m03_work_target_missing");
+    const tariffIdentity = m03?.tariffIdentity ?? null;
+    assertM03TariffSnapshot(existing?.checkpoint, tariffIdentity);
+    if (m03 && (m03.workRows.length || m03.tariff.rows.length) && !this.repository.projectM03Work) {
+      throw new Error("legacy_m03_work_target_missing");
+    }
     if (safeInput.geographicProjection && !this.repository.projectGeographicCatalog) {
       throw new Error("legacy_geographic_projector_missing");
     }
@@ -201,9 +278,16 @@ export class LegacyImportBatchRunner {
     if (m06Projection && (!this.repository.projectM06Archive || !m06Reconciliation)) {
       throw new Error("legacy_m06_archive_target_missing");
     }
-    if (m06Projection && safeInput.m05PresentationsProjection && safeInput.m05PresentationsProjection.saveReconciliation !== false) {
-      // O escritor conserva um único relatório @1 imutável por lote.
-      throw new Error("legacy_m06_reconciliation_requires_separate_batch");
+    const combinedReports = Boolean(
+      m06Projection && safeInput.m05PresentationsProjection && safeInput.m05PresentationsProjection.saveReconciliation !== false,
+    );
+    const expectedReconciliationVersions = combinedReports
+      ? ["legacy_reconciliation@1", LEGACY_RECONCILIATION_M06_VERSION] as const
+      : undefined;
+    const m06SourceDigest = m06Projection && digestM06Source(safeInput, m06Projection);
+    assertM06ReportCheckpoint(existing?.checkpoint, m06SourceDigest, expectedReconciliationVersions);
+    if (combinedReports && existing?.state === "done" && !checkpointFields(existing.checkpoint).expectedReconciliationVersions) {
+      throw new Error("legacy_import_checkpoint_identity_mismatch:reconciliation_versions");
     }
     await assertAndClaimLegacyImportBranch(
       this.repository, safeInput.tenantId, safeInput.sourceOrganizationMap, safeInput.m01Projection?.branchMap);
@@ -212,12 +296,16 @@ export class LegacyImportBatchRunner {
     const createInput = {
       ...safeInput,
       ...(safeInput.m08People ? { operatorId: actor?.userId } : {}),
-      ...(work ? { yardSelection: work.checkpoint } : {}),
+      ...(work ? { yardSelection: {
+        ...work.checkpoint,
+        ...(userProjectionDigest && { userProjectionDigest }),
+      } } : {}),
+      ...(m04 ? { m04Checkpoint: m04.initial } : {}),
     };
     let batch: LegacyImportBatch;
     let lease: LegacyImportLeaseIdentity | undefined;
     if (safeInput.existingBatchId) {
-      lease = await this.acquireLeaseForBatch(safeInput.tenantId, safeInput.existingBatchId);
+      lease = await this.acquireLeaseForBatch(safeInput.tenantId, safeInput.existingBatchId, tariffIdentity);
       // Releia o checkpoint após a lease: outra execução pode ter avançado desde a conferência da identidade.
       batch = await this.requireBatch(safeInput.tenantId, safeInput.existingBatchId);
     } else if (this.repository.createBatchAndAcquireLease) {
@@ -238,7 +326,24 @@ export class LegacyImportBatchRunner {
 
     let finished: LegacyImportBatch;
     try {
+      if (m04 && safeInput.m04Projection) {
+        if (!lease) throw new Error("legacy_m04_archive_lease_required");
+        const projected = await this.repository.projectM04Archive!(safeInput.tenantId, {
+          ...safeInput,
+          ...safeInput.m04Projection,
+          importBatchId: batch.id,
+          prepared: m04,
+        }, lease);
+        const counters = countersFromBatch(projected);
+        reconcileLegacyImportCounters(counters);
+        await heartbeat?.stop();
+        return await this.finishBatch(safeInput.tenantId, projected.id, safeInput, {
+          ...checkpointFields(projected.checkpoint), nextTableIndex: 0, complete: true,
+        }, counters, lease);
+      }
+      assertM03TariffSnapshot(batch.checkpoint, tariffIdentity);
       const checkpoint = checkpointIndex(batch.checkpoint);
+      const m06ReconciliationSnapshot = assertM06ReportCheckpoint(batch.checkpoint, m06SourceDigest, expectedReconciliationVersions);
       const presentations = safeInput.tables.findIndex(table => table.name === LEGACY_M05_PRESENTATION_SOURCE_TABLE);
       const saved = checkpointFields(batch.checkpoint).m05PresentationDigest;
       const archived = presentations >= 0 && presentations < checkpoint;
@@ -250,28 +355,15 @@ export class LegacyImportBatchRunner {
       let counters = countersFromBatch(batch);
 
       for (let tableIndex = checkpoint; tableIndex < safeInput.tables.length; tableIndex += 1) {
-        const table = safeInput.tables[tableIndex]!;
+        const workTable = safeInput.tables[tableIndex]!;
+        // A porta F10d arquiva e decide cada usuário depois da projeção de pátios.
+        const table = userTable?.name === workTable.name ? { ...workTable, rows: [] } : workTable;
         requireOrganizationMap(safeInput, table);
         const columns = safeInput.columns.filter((column) => column.table === table.name);
         if (columns.length === 0) throw new Error(`legacy_table_plan_missing:${table.name}`);
-        const map = safeInput.sourceOrganizationMap ?? {};
         const sourceRows = m03 ? table.rows.filter((row) => !m03.includesCoreRow(table, row)) : table.rows;
-        const transformed = sourceRows.map((row) => {
-          const item = transformLegacyRow({
-            sourceSystem: safeInput.sourceSystem,
-            table: table.name,
-            keyColumns: table.keyColumns,
-            businessDateColumn: table.businessDateColumn,
-            cleanup: table.cleanup,
-            columns,
-          }, row);
-          // Em pátios da virada, a falta de de-para para uma linha vira espera após o acervo.
-          const branchId = table.name === "patios" && safeInput.yardProjection
-            && !Object.hasOwn(map, String(row.pa_empresa ?? "").trim())
-            ? null
-            : resolveBranchId(row, map);
-          return { ...item, record: { ...item.record, branchId } };
-        });
+        const transformed = preparedArchive?.find(({ sourceTable }) => sourceTable === table.name)?.transformed
+          ?? transformImportRows(safeInput, table, columns, sourceRows);
         // Partição exata (B-LEG-M14-06 aceite 6: lidas = escritas + em espera + structure_only).
         // Pendência informativa preserva a linha nos totais; review/bloqueante conta em `rows_held`.
         const held = BigInt(transformed.filter((item) => item.issues.some((issue) => issue.severity !== "info")).length);
@@ -325,7 +417,9 @@ export class LegacyImportBatchRunner {
         let work = m03WorkCheckpointOf(batch.checkpoint);
         if (work && work.identity !== m03.workIdentity) throw new Error("legacy_m03_work_snapshot_mismatch");
         const lastWork = work ? m03.workRows.findIndex(({ record }) => record.sourceKey === work?.lastKey) : -1;
-        if (work && lastWork < 0) throw new Error("legacy_m03_work_cursor_missing");
+        if (work && lastWork < 0 && !(work.complete && work.lastKey === "" && m03.workRows.length === 0)) {
+          throw new Error("legacy_m03_work_cursor_missing");
+        }
         for (let index = lastWork + 1; index < m03.workRows.length && !work?.complete; index++) {
           batch = await this.repository.projectM03Work!(safeInput.tenantId, {
             sourceSnapshot: safeInput.sourceSnapshot,
@@ -364,7 +458,38 @@ export class LegacyImportBatchRunner {
         };
       }
       await this.projectBranches(safeInput, batch.id, lease);
-      await this.projectYards(safeInput, safeInput.tables, batch.id, lease);
+      await this.projectTermTemplates(safeInput, batch.id, lease);
+      const projectedYards = await this.projectYards(safeInput, safeInput.tables, batch.id, lease);
+      const userOutcomes = userTable?.rows.length && users
+        ? await persistLegacyUserOutcomes(this.repository, safeInput, users, projectedYards, batch.id, lease)
+        : undefined;
+      if (m03) {
+        let work = m03WorkCheckpointOf(batch.checkpoint);
+        const tariff = work?.tariff;
+        const lastTariff = tariff ? m03.tariff.rows.findIndex(({ record }) => record.sourceKey === tariff.lastKey) : -1;
+        if (tariff && lastTariff < 0) throw new Error("legacy_m03_tariff_cursor_missing");
+        for (let index = lastTariff + 1; index < m03.tariff.rows.length && !work?.tariff?.complete; index++) {
+          batch = await this.repository.projectM03Work!(safeInput.tenantId, {
+            sourceSnapshot: safeInput.sourceSnapshot,
+            extractorVersion: safeInput.extractorVersion,
+            transformerVersion: safeInput.transformerVersion,
+            dictionaryVersion: safeInput.dictionaryVersion,
+            scope: safeInput.scope,
+            sourceSystem: safeInput.sourceSystem,
+            actorUserId: safeInput.actorUserId,
+            importBatchId: batch.id,
+            archiveIdentity: m03.identity,
+            identity: m03.tariffIdentity,
+            catalogIdentity: m03.workIdentity,
+            expected: work,
+            phase: "tariff",
+            row: m03.tariff.rows[index]!,
+            complete: index + 1 === m03.tariff.rows.length,
+          }, lease);
+          work = m03WorkCheckpointOf(batch.checkpoint);
+          if (!work?.tariff) throw new Error("legacy_m03_tariff_checkpoint_missing");
+        }
+      }
       const previousGeographic = geographicCheckpointOf(batch.checkpoint);
       const geographicResult = await this.projectGeographicCatalog(safeInput, batch.id, lease);
       if (geographicResult) {
@@ -379,7 +504,6 @@ export class LegacyImportBatchRunner {
       }
       await this.projectM09Foundation(safeInput, batch.id, lease);
       await this.projectM05Archive(safeInput, batch.id, lease);
-      await this.projectM04Archive(safeInput, batch.id, lease);
       let m06Snapshot: LegacyReconciliationSnapshot | undefined;
       if (m06Projection && this.repository.projectM06Archive) {
         const projected = await this.repository.projectM06Archive(safeInput.tenantId, {
@@ -389,7 +513,27 @@ export class LegacyImportBatchRunner {
           actorUserId: safeInput.actorUserId,
           sourceOrganizationMap: safeInput.sourceOrganizationMap,
         }, lease);
-        m06Snapshot = projected.reconciliation;
+        if (m06ReconciliationSnapshot !== undefined) {
+          m06Snapshot = m06ReconciliationSnapshot;
+        } else {
+          m06Snapshot = combinedReports
+            ? { ...projected.reconciliation, reportVersion: LEGACY_RECONCILIATION_M06_VERSION }
+            : projected.reconciliation;
+          // O M01 pode criar correspondências usadas na classificação do M06. Guarde a primeira
+          // classificação antes do M01 para que a retomada confirme o mesmo relatório imutável.
+          batch = await this.requireBatch(safeInput.tenantId, batch.id);
+          batch = await this.repository.resumeBatch(safeInput.tenantId, batch.id, {
+            ...safeInput,
+            checkpoint: {
+              ...checkpointFields(batch.checkpoint),
+              m06ReconciliationSnapshot: m06Snapshot,
+              m06ReconciliationSourceDigest: m06SourceDigest,
+              ...(expectedReconciliationVersions ? { expectedReconciliationVersions } : {}),
+            },
+            counters: countersFromBatch(batch),
+            state: "running",
+          }, lease);
+        }
       }
 
       const previousM01 = m01CheckpointOf(batch.checkpoint);
@@ -448,11 +592,23 @@ export class LegacyImportBatchRunner {
       }
 
       reconcileLegacyImportCounters(counters);
-      if (await this.repository.countOpenBlockingIssues(safeInput.tenantId, batch.id)) {
+      const countsByType = archivePlan && await reconcileYardRun(
+        this.repository, safeInput, batch.id, archivePlan, yardInput, projectedYards, users, userOutcomes,
+      );
+      const issueSummary = await this.repository.readBatchIssueSummary?.(
+        safeInput.tenantId, batch.id, readM08Checkpoint(batch.checkpoint)?.buyerAuctionExited,
+      );
+      const closingSnapshot = m01Result ? batch.source_snapshot : undefined;
+      const openBlocking = await this.repository.countOpenBlockingIssues(safeInput.tenantId, batch.id, closingSnapshot)
+        || issueSummary?.openBlocking;
+      if (openBlocking) {
         throw new Error("legacy_import_blocking_issues_open");
       }
       if (m06Snapshot && m06Reconciliation) {
         await m06Reconciliation.generate(safeInput.tenantId, safeInput.actorUserId ?? null, m06Snapshot);
+        if (expectedReconciliationVersions) {
+          await m06Reconciliation.confirmVersions(safeInput.tenantId, batch.id, expectedReconciliationVersions);
+        }
       }
       batch = await this.requireBatch(safeInput.tenantId, batch.id);
       const checkpointData = checkpointFields(batch.checkpoint);
@@ -468,12 +624,17 @@ export class LegacyImportBatchRunner {
         m10?: LegacyM10ProjectionCounters;
         geographic?: LegacyGeographyCounters;
         departments?: LegacyDepartmentProjectionCounters;
+        users?: Record<string, LegacyCutoverUserOutcome>;
+        issueSummary?: NonNullable<typeof issueSummary>;
       } = {
         ...checkpointData,
+        ...(countsByType && { countsByType }),
         nextTableIndex: safeInput.tables.length,
         complete: true,
       };
+      if (userOutcomes) nextCheckpoint.users = Object.fromEntries(userOutcomes);
       const m03Checkpoint = m03CheckpointOf(batch.checkpoint);
+      if (issueSummary?.reasons.length) nextCheckpoint.issueSummary = issueSummary;
       if (m03Checkpoint) nextCheckpoint.m03 = m03Checkpoint;
       if (departmentResult) nextCheckpoint.departments = departmentResult;
       else if (previousDepartments) nextCheckpoint.departments = previousDepartments;
@@ -537,14 +698,30 @@ export class LegacyImportBatchRunner {
     }, lease);
   }
 
+  private async projectTermTemplates(
+    input: RunLegacyImportInput,
+    importBatchId: string,
+    lease: LegacyImportLeaseIdentity | undefined,
+  ): Promise<void> {
+    if (!this.repository.projectTermTemplates) return;
+    if (!input.termTemplateProjection || !input.sourceOrganizationMap) return;
+    await this.repository.projectTermTemplates(input.tenantId, {
+      sourceSystem: input.sourceSystem,
+      importBatchId,
+      actorUserId: input.actorUserId,
+      sourceOrganizationMap: input.sourceOrganizationMap,
+      patioRows: input.termTemplateProjection.patioRows,
+    }, lease);
+  }
+
   private async projectYards(
     input: RunLegacyImportInput,
     workTables: readonly LegacyImportTableInput[],
     importBatchId: string,
     lease: LegacyImportLeaseIdentity | undefined,
   ): Promise<ReadonlyMap<string, string | null>> {
-    const patios = workTables.find((table) => table.name === "patios")?.rows;
-    if (!input.yardProjection || !patios?.length) return new Map();
+    const projection = getYardCreationInput({ ...input, tables: workTables });
+    if (!projection?.patios.length) return new Map();
     if (!this.repository.projectYards) throw new Error("legacy_yard_projector_missing");
     if (!lease) throw new Error("legacy_yard_lease_required");
 
@@ -552,9 +729,7 @@ export class LegacyImportBatchRunner {
       sourceSystem: input.sourceSystem,
       importBatchId,
       actorUserId: input.actorUserId,
-      patios,
-      validatedBranchByCompany: new Map(Object.entries(input.sourceOrganizationMap ?? {})),
-      criteriaByCompany: input.yardProjection.criteriaByCompany,
+      ...projection,
     }, lease);
   }
 
@@ -607,10 +782,14 @@ export class LegacyImportBatchRunner {
   }
 
   private assertM04Preflight(input: RunLegacyImportInput, existing: LegacyImportBatch | undefined): void {
-    if (!input.m04Projection) return;
+    if (!input.m04Projection) {
+      if (m04CheckpointOf(existing?.checkpoint)) throw new Error("legacy_m04_checkpoint_identity_mismatch");
+      return;
+    }
     const otherProjection = Object.entries(input).some(([name, value]) =>
       name !== "m04Projection" && name.endsWith("Projection") && value !== undefined);
-    if (input.columns.length || input.tables.length || Object.keys(input.manifest).length || otherProjection) {
+    if (input.columns.length || input.tables.length || Object.keys(input.manifest).length || otherProjection
+      || input.m08People || input.targetYardLegacyId != null) {
       throw new Error("legacy_m04_mixed_mode");
     }
     if (input.scope !== "finance") throw new Error("legacy_m04_scope_invalid");
@@ -623,24 +802,12 @@ export class LegacyImportBatchRunner {
     )) {
       throw new Error("legacy_m04_checkpoint_identity_mismatch");
     }
-    if (typeof this.repository.projectM04Archive !== "function") throw new Error("legacy_m04_archive_target_missing");
+    if (!this.repository.projectM04Archive || !this.repository.m04ProveSource
+      || (!this.repository.createBatchAndAcquireLease && !this.repository.acquireLeaseForBatch)
+      || (input.existingBatchId && !this.repository.acquireLeaseForBatch)) {
+      throw new Error("legacy_m04_archive_target_missing");
+    }
     assertM04Manifest(input.m04Projection);
-  }
-
-  private async projectM04Archive(
-    input: RunLegacyImportInput,
-    importBatchId: string,
-    lease: LegacyImportLeaseIdentity | undefined,
-  ): Promise<void> {
-    if (!input.m04Projection) return;
-    await this.repository.projectM04Archive!(input.tenantId, {
-      inventory: input.m04Projection.inventory,
-      rows: input.m04Projection.rows,
-      sourceSystem: input.sourceSystem,
-      importBatchId,
-      actorUserId: input.actorUserId,
-      sourceOrganizationMap: input.sourceOrganizationMap,
-    }, lease);
   }
 
   private async projectM05Presentations(
@@ -713,6 +880,7 @@ export class LegacyImportBatchRunner {
   private async assertM01Preconditions(input: RunLegacyImportInput): Promise<string | null> {
     if (!input.m01Projection) return null;
     const cutoverDate = requireLegacyM14CutoverDate(this.readCutoverDate());
+    if ("contractVersion" in input.m01Projection) requireApprovedM01Projection(input.m01Projection, cutoverDate);
     if (!this.repository.readTenantModules) throw new Error("legacy_m01_modules_reader_missing");
     const modules = normalizeModuleKeys(await this.repository.readTenantModules(input.tenantId));
     const required = ["patios"];
@@ -801,11 +969,12 @@ export class LegacyImportBatchRunner {
   private async acquireLeaseForBatch(
     tenantId: string,
     batchId: string,
+    tariffIdentity?: string | null,
   ): Promise<LegacyImportLeaseIdentity | undefined> {
     // Sem suporte a lease no repositório, a carga segue o caminho legado (sem fence). Isso preserva
     // os testes unitários com repositórios-mock e os cenários de replay idempotente pré-existentes.
     if (!this.repository.acquireLeaseForBatch) return undefined;
-    return this.repository.acquireLeaseForBatch(tenantId, batchId);
+    return this.repository.acquireLeaseForBatch(tenantId, batchId, tariffIdentity);
   }
 
   private async heartbeatLease(tenantId: string, lease: LegacyImportLeaseIdentity): Promise<void> {
@@ -832,6 +1001,7 @@ export class LegacyImportBatchRunner {
       checkpoint,
       counters,
       state: "done" as const,
+      m08LinkPassRan: input.m01Projection !== undefined,
       finishedAt: new Date(),
     };
     if (this.repository.finishBatchAndReleaseLease && lease) {
@@ -854,6 +1024,39 @@ export class LegacyImportBatchRunner {
   }
 }
 
+function assertM06ReportCheckpoint(
+  checkpoint: unknown,
+  sourceDigest: string | undefined,
+  expectedVersions: readonly string[] | undefined,
+): LegacyReconciliationSnapshot | undefined {
+  const saved = checkpointFields(checkpoint);
+  const snapshot = saved.m06ReconciliationSnapshot as LegacyReconciliationSnapshot | undefined;
+  if ((snapshot !== undefined || saved.expectedReconciliationVersions !== undefined) && (
+    saved.m06ReconciliationSourceDigest !== sourceDigest ||
+    JSON.stringify(saved.expectedReconciliationVersions) !== JSON.stringify(expectedVersions)
+  )) {
+    throw new Error("legacy_import_checkpoint_identity_mismatch:reconciliation_versions_or_m06_source");
+  }
+  return snapshot;
+}
+
+function digestM06Source(input: RunLegacyImportInput, projection: NonNullable<RunLegacyImportInput["m06Projection"]>): string {
+  const canonical = (value: unknown) => JSON.stringify(value, (_key, item: unknown) => {
+    if (typeof item === "bigint") return item.toString();
+    if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+    return Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : a === b ? 0 : 1));
+  });
+  const rows = Object.fromEntries(Object.entries(projection.rows).map(([table, records]) =>
+    [table, (records ?? []).map(canonical).sort()]));
+  return createHash("sha256").update(canonical({
+    sourceSystem: input.sourceSystem,
+    sourceOrganizationMap: input.sourceOrganizationMap ?? {},
+    inventory: projection.inventory.map(canonical).sort(),
+    rows,
+    vehicleItems: (projection.vehicleItems ?? []).map(canonical).sort(),
+  })).digest("hex");
+}
+
 // Ordenar mantém a multiplicidade e permite replay em outra ordem.
 function presentationDigest(records: readonly { sourceKey: string; integritySha256: string }[]): string {
   const identities = records.map(({ sourceKey, integritySha256 }) => JSON.stringify([sourceKey, integritySha256]));
@@ -867,18 +1070,8 @@ function checkpointIndex(value: unknown): number {
 }
 
 function assertResumeIdentity(batch: LegacyImportBatch, input: RunLegacyImportInput): void {
-  const fields = {
-    target_yard_legacy_id: input.targetYardLegacyId ?? null,
-    source_organization_map_version: input.sourceOrganizationMapVersion ?? null,
-    source_snapshot: input.sourceSnapshot,
-    extractor_version: input.extractorVersion,
-    transformer_version: input.transformerVersion,
-    dictionary_version: input.dictionaryVersion,
-    scope: input.scope,
-  } as const;
-  for (const field of Object.keys(fields) as (keyof typeof fields)[]) {
-    if (batch[field] !== fields[field]) throw new Error(`legacy_import_checkpoint_identity_mismatch:${field}`);
-  }
+  const field = legacyImportBatchIdentityMismatch(batch, input);
+  if (field) throw new Error(`legacy_import_checkpoint_identity_mismatch:${field}`);
 }
 
 function departmentCheckpointOf(value: unknown): LegacyDepartmentProjectionCounters | null {
@@ -1049,6 +1242,269 @@ function resolveBranchId(row: LegacySourceRow, map: Readonly<Record<string, stri
   return branchId;
 }
 
+function cutoverUserProjectionDigest(
+  projection: NonNullable<RunLegacyImportInput["userProjection"]>,
+  userTable: LegacyImportTableInput,
+): string {
+  const profiles = userTable.rows.map((row) => resolveLegacyPermissionMapping(
+    { ...row, us_id: String(row.us_id ?? "").trim() } as LegacyUserRow, projection.profileMap,
+  ));
+  return createHash("sha256").update(JSON.stringify({
+    cutoverAt: projection.cutoverAt.toISOString(),
+    businessTimeZone: projection.businessTimeZone,
+    profiles,
+    activityByUser: [...projection.activityByUser].sort(([a], [b]) => a.localeCompare(b)),
+    yardLegacyIdsBySector: [...projection.yardLegacyIdsBySector].sort(([a], [b]) => a.localeCompare(b)),
+    chosenYardLegacyIdsByUser: [...projection.chosenYardLegacyIdsByUser].sort(([a], [b]) => a.localeCompare(b)),
+  }, (_key, value: unknown) => typeof value === "bigint" ? String(value) : value)).digest("hex");
+}
+
+function prepareLegacyUserSelection(
+  input: RunLegacyImportInput,
+  snapshotTables: readonly LegacyImportTableInput[],
+) {
+  const projection = input.userProjection!;
+  const users = input.tables.find(({ name }) => name === "usuarios")!;
+  const sourceMap = input.sourceOrganizationMap ?? {};
+  const projectableYards = new Map<string, string>();
+  for (const row of snapshotTables.find(({ name }) => name === "patios")?.rows ?? []) {
+    const key = positiveLegacyId(row.pa_id);
+    if (key !== null && Object.hasOwn(sourceMap, String(row.pa_empresa ?? "").trim())) {
+      if (projectableYards.has(key)) throw new Error("legacy_import_yard_key_ambiguous:patios");
+      projectableYards.set(key, String(row.pa_id).trim());
+    }
+  }
+
+  const [selected] = selectLegacyImportYardTables({
+    targetYardLegacyId: input.targetYardLegacyId!,
+    tables: [users],
+    userYardScope: { ...projection, mappedYardLegacyIds: [...projectableYards.keys()] },
+  });
+  const scope = selected!.userYardScope!;
+  const rows = users.rows.map((row) => ({ ...row, us_id: String(row.us_id ?? "").trim() }) as LegacyUserRow);
+  const sourceKeys = rows.filter(({ us_id }) => {
+    const key = positiveLegacyId(us_id)!;
+    return scope.selected.has(key) || scope.pending.has(key);
+  }).map(({ us_id }) => String(us_id));
+  return { projectableYards, scope, rows, sourceKeys };
+}
+
+async function projectLegacyUserDecisions(
+  repository: LegacyImportRepository,
+  input: RunLegacyImportInput,
+  { projectableYards, scope, rows }: ReturnType<typeof prepareLegacyUserSelection>,
+  projectedYards: ReadonlyMap<string, string | null>,
+) {
+  const projection = input.userProjection!;
+  const sourceMap = input.sourceOrganizationMap ?? {};
+  const materialized = new Map<string, string | null>();
+  for (const [rawKey, id] of projectedYards) {
+    const key = positiveLegacyId(rawKey);
+    if (key !== null && projectableYards.has(key)) materialized.set(key, id);
+  }
+  for (const key of new Set([...scope.selected.values()].flatMap(({ yardLegacyIds }) => yardLegacyIds))) {
+    if (materialized.has(key)) continue;
+    const maps = await repository.listRecordMapsBySource(input.tenantId, input.sourceSystem, "patios", projectableYards.get(key)!);
+    const ids = new Set(maps.filter(({ target_model }) => target_model === "Yard").map(({ target_id }) => target_id));
+    materialized.set(key, ids.size === 1 ? [...ids][0]! : null);
+  }
+
+  const yardsByUser = new Map<string, readonly string[]>();
+  const decisions = reconcileLegacyUsers(rows, (row) => {
+    const key = positiveLegacyId(row.us_id)!;
+    const yardIds = (scope.selected.get(key)?.yardLegacyIds ?? []).map((id) => materialized.get(id));
+    if (yardIds.length && yardIds.every((id): id is string => id != null)) {
+      yardsByUser.set(key, [...new Set(yardIds)]);
+    }
+    const bothCompaniesResolved = [row.us_empresa, row.us_empresa_acesso].every((company) =>
+      Object.hasOwn(sourceMap, String(company ?? "").trim()));
+    return {
+      cutoverAt: projection.cutoverAt,
+      businessTimeZone: projection.businessTimeZone,
+      activityEvidence: projection.activityByUser.get(key),
+      organizationMapping: input.sourceOrganizationMapVersion
+        ? { version: input.sourceOrganizationMapVersion, approvedByRole: "group_admin", bothCompaniesResolved }
+        : undefined,
+      permissionMapping: resolveLegacyPermissionMapping(row, projection.profileMap),
+      operationalScopeResolved: yardsByUser.has(key),
+    };
+  });
+  return decisions.flatMap((decision) => {
+    const key = positiveLegacyId(decision.sourceKey)!;
+    if (!scope.selected.has(key) && !scope.pending.has(key)) return [];
+    const yardIds = decision.status === "awaiting_invitation" ? yardsByUser.get(key) ?? [] : [];
+    return [{ decision, yardIds }];
+  });
+}
+
+async function persistLegacyUserOutcomes(
+  repository: LegacyImportRepository,
+  input: RunLegacyImportInput,
+  users: ReturnType<typeof prepareLegacyUserSelection>,
+  projectedYards: ReadonlyMap<string, string | null>,
+  importBatchId: string,
+  lease: LegacyImportLeaseIdentity | undefined,
+): Promise<ReadonlyMap<string, LegacyCutoverUserOutcome>> {
+  if (!lease) throw new Error("legacy_user_cutover_lease_required");
+  const outcomes = new Map<string, LegacyCutoverUserOutcome>();
+  for (const { decision, yardIds } of await projectLegacyUserDecisions(repository, input, users, projectedYards)) {
+    outcomes.set(decision.sourceKey, await repository.persistCutoverUser!(input.tenantId, {
+      importBatchId,
+      actorUserId: input.actorUserId,
+      businessTimeZone: input.userProjection!.businessTimeZone,
+      decision,
+      yardIds,
+    }, lease));
+  }
+  return outcomes;
+}
+
+function getYardCreationInput(input: RunLegacyImportInput): LegacyYardCreationInput | undefined {
+  const patios = input.tables.find(({ name }) => name === "patios")?.rows;
+  if (!patios || !input.yardProjection) return;
+  return {
+    patios,
+    validatedBranchByCompany: new Map(Object.entries(input.sourceOrganizationMap ?? {})),
+    criteriaByCompany: input.yardProjection.criteriaByCompany,
+  };
+}
+
+function transformImportRows(
+  input: RunLegacyImportInput, table: LegacyImportTableInput,
+  columns: readonly LegacyColumnPlan[], rows: readonly LegacySourceRow[],
+) {
+  const map = input.sourceOrganizationMap ?? {};
+  return rows.map((row) => {
+    const item = transformLegacyRow({
+      sourceSystem: input.sourceSystem, table: table.name, keyColumns: table.keyColumns,
+      businessDateColumn: table.businessDateColumn, cleanup: table.cleanup, columns,
+    }, row);
+    // Em pátios da virada, a falta de de-para vira espera após o acervo.
+    const branchId = table.name === "patios" && input.yardProjection
+      && !Object.hasOwn(map, String(row.pa_empresa ?? "").trim())
+      ? null
+      : resolveBranchId(row, map);
+    return { ...item, record: { ...item.record, branchId } };
+  });
+}
+
+function prepareYardArchive(input: RunLegacyImportInput, projectedUsersTable: string | undefined) {
+  return input.tables
+    .filter(({ name }) => name !== projectedUsersTable)
+    .map((table) => {
+      const sourceTable = table.name;
+      const columns = input.columns.filter(({ table: name }) => name === sourceTable);
+      requireOrganizationMap(input, table);
+      const transformed = transformImportRows(input, table, columns, table.rows);
+      const rows = transformed.map(({ record, issues }) =>
+        ({ sourceKey: record.sourceKey, holds: issues.filter(({ severity }) => severity !== "info") }));
+      const sourceKeys = rows.map(({ sourceKey }) => sourceKey);
+      const [counts] = reconcileLegacyImportCountsByType(
+        [{ sourceTable, sourceKeys }],
+        rows.map(({ sourceKey, holds }) => ({ sourceTable, sourceKey, disposition: holds.length ? "held" : "entered" })),
+      );
+      return { sourceTable, sourceKeys, rows, counts: counts!, transformed };
+    });
+}
+
+async function previewYardRun(
+  repository: LegacyImportRepository,
+  input: RunLegacyImportInput,
+  yards: LegacyYardCreationInput | undefined,
+  users: ReturnType<typeof prepareLegacyUserSelection> | undefined,
+  archivePlan: ReturnType<typeof prepareYardArchive>,
+) {
+  const yardPreview = yards && projectYardCreationPreview(yards);
+  const projectedYards = new Map<string, string | null>();
+  if (yards && yardPreview && users) {
+    const held = new Set(yardPreview.holds.map(({ sourceKey }) => sourceKey));
+    for (const row of yards.patios) {
+      const sourceKey = String(row.pa_id).trim();
+      // A decisão de usuário só precisa saber se todos os pátios estarão disponíveis.
+      if (!held.has(sourceKey)) projectedYards.set(sourceKey, sourceKey);
+    }
+  }
+  const userPreview = users && await previewLegacyUsers(repository, input, users, projectedYards);
+  const archivePreview = new Map(archivePlan.map(({ sourceTable, rows, counts }) => [sourceTable, {
+    sourceTable, sourceCount: counts.sourceCount, wouldArchiveCount: counts.wouldCreateCount, holdCount: counts.holdCount,
+    holds: rows.flatMap(({ holds }) => holds.length ? [{
+      sourceKeyRef: holds[0]!.sourceKeyRef,
+      issueCodes: [...new Set(holds.map(({ issueCode }) => issueCode))],
+    }] : []),
+  }]));
+  return input.tables.map(({ name }) => {
+    if (name === "patios" && yardPreview) return yardPreview;
+    if (name === "usuarios" && userPreview) return userPreview;
+    return archivePreview.get(name)!;
+  });
+}
+
+async function previewLegacyUsers(
+  repository: LegacyImportRepository,
+  input: RunLegacyImportInput,
+  users: ReturnType<typeof prepareLegacyUserSelection>,
+  projectedYards: ReadonlyMap<string, string | null>,
+) {
+  const sourceTable = "usuarios";
+  const decisions = await projectLegacyUserDecisions(repository, input, users, projectedYards);
+  const projections = decisions.map(({ decision }) => ({
+    sourceKey: decision.sourceKey,
+    outcome: decideCutoverUser({
+      origin: decision, targetUserId: decision.sourceKey, existingUserId: null,
+      emailOwnerId: null, previousHoldReason: null,
+    }),
+  }));
+  const holds = projections.flatMap(({ sourceKey, outcome }) =>
+    outcome.kind === "hold" || outcome.kind === "authority_review"
+      ? [{ sourceKeyRef: legacyIssueKeyRef(input.sourceSystem, sourceTable, sourceKey), reason: outcome.reason }]
+      : []);
+  const wouldArchiveCount = projections.filter(({ outcome }) => outcome.kind === "archive").length;
+  const [counts] = reconcileLegacyImportCountsByType(
+    [{ sourceTable, sourceKeys: users.sourceKeys }],
+    projections.map(({ sourceKey, outcome }) => ({
+      sourceTable, sourceKey,
+      disposition: outcome.kind === "hold" || outcome.kind === "authority_review" ? "held" : "entered",
+    })),
+  );
+  return { ...counts!, wouldCreateCount: counts!.wouldCreateCount - wouldArchiveCount, wouldArchiveCount, holds };
+}
+
+async function reconcileYardRun(
+  repository: LegacyImportRepository,
+  input: RunLegacyImportInput,
+  batchId: string,
+  archivePlan: ReturnType<typeof prepareYardArchive>,
+  yards: LegacyYardCreationInput | undefined,
+  projectedYards: ReadonlyMap<string, string | null>,
+  users: ReturnType<typeof prepareLegacyUserSelection> | undefined,
+  userOutcomes: ReadonlyMap<string, LegacyCutoverUserOutcome> | undefined,
+) {
+  const archiveSelection = archivePlan.map(({ sourceTable, sourceKeys }) => ({ sourceTable, sourceKeys }));
+  const keysByTable = new Map(archiveSelection.map(({ sourceTable, sourceKeys }) => [sourceTable, sourceKeys]));
+  const results: LegacyImportRowOutcome[] = [];
+  if (archiveSelection.some(({ sourceKeys }) => sourceKeys.length > 0)) {
+    for (const outcome of await repository.readYardArchiveOutcomes!(input.tenantId, batchId, input.sourceSystem, archiveSelection)) {
+      results.push(outcome);
+    }
+  }
+  if (yards) {
+    keysByTable.set("patios", yards.patios.map((row) => String(row.pa_id).trim()));
+    for (const [sourceKey, target] of projectedYards) {
+      results.push({ sourceTable: "patios", sourceKey, disposition: target === null ? "held" : "entered" });
+    }
+  }
+  if (users) {
+    keysByTable.set("usuarios", users.sourceKeys);
+    for (const [sourceKey, { kind }] of userOutcomes ?? []) {
+      // O usuário histórico sem cadastro segue no acervo e não ocupa uma espera.
+      results.push({ sourceTable: "usuarios", sourceKey, disposition: kind === "held" ? "held" : "entered" });
+    }
+  }
+  const selection = input.tables.map(({ name }) => ({ sourceTable: name, sourceKeys: keysByTable.get(name)! }));
+  return reconcileLegacyImportCountsByType(selection, results).map(({ sourceTable, sourceCount, wouldCreateCount, holdCount }) =>
+    ({ sourceTable, sourceCount, enteredCount: wouldCreateCount, holdCount }));
+}
+
 function checkpointFields(checkpoint: unknown): Record<string, unknown> {
   return checkpoint && typeof checkpoint === "object" && !Array.isArray(checkpoint) ? checkpoint as Record<string, unknown> : {};
 }
@@ -1056,10 +1512,6 @@ function checkpointFields(checkpoint: unknown): Record<string, unknown> {
 function m03CheckpointOf(checkpoint: unknown): M03ArchiveCheckpoint | null {
   if (!checkpoint || typeof checkpoint !== "object" || !("m03" in checkpoint)) return null;
   return checkpoint.m03 as M03ArchiveCheckpoint;
-}
-
-function m03WorkCheckpointOf(checkpoint: unknown): M03WorkCheckpoint | null {
-  return (checkpointFields(checkpoint).m03Work ?? null) as M03WorkCheckpoint | null;
 }
 
 function prepareM03(input: RunLegacyImportInput) {
@@ -1106,5 +1558,13 @@ function prepareM03(input: RunLegacyImportInput) {
     archive: identity,
     criteria: workRows.map(({ sourceKey, criteria }) => [sourceKey, criteria]),
   }), "utf8").digest("hex");
-  return { rows, identity, includesCoreRow, workRows, workIdentity };
+  const yardSnapshot = projection.tariffCriteria?.yardSnapshot;
+  const patios = input.tables.find((table) => table.name === "patios")?.rows
+    ?? (yardSnapshot && yardSnapshot.declaredRows === yardSnapshot.rows.length ? yardSnapshot.rows : []);
+  const tariff = composeM03TariffWork(rows, patios, input.sourceOrganizationMap ?? {}, projection.tariffCriteria);
+  const tariffIdentity = createHash("sha256").update(JSON.stringify({
+    catalog: workIdentity,
+    ...tariff.snapshot,
+  }), "utf8").digest("hex");
+  return { rows, identity, includesCoreRow, workRows, workIdentity, tariff, tariffIdentity };
 }

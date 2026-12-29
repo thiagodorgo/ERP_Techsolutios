@@ -1,7 +1,7 @@
 import { isMockMode } from "../../../config/env";
 import { apiRequest } from "../../../services/api/client";
-import { adaptMySubscriptionResponse } from "./my-subscription.adapter";
-import type { MySubscriptionApiContext, MySubscriptionResult } from "./my-subscription.types";
+import { adaptAdditionalServicesResponse, adaptMySubscriptionResponse } from "./my-subscription.adapter";
+import type { AdditionalServicesResult, MySubscriptionApiContext, MySubscriptionResult } from "./my-subscription.types";
 
 // B-ASS-11 (F2, Emenda 1 §6.1) — UMA chamada: `GET /api/v1/billing/subscription`, a rota isolada do cliente (a
 // organização vem da sessão; nunca `tenantId` na consulta). A tela não chama a tendência nem nada de plataforma (T-L1,
@@ -24,4 +24,19 @@ export async function fetchMySubscription(context: MySubscriptionApiContext): Pr
   const parsed = adaptMySubscriptionResponse(response);
   if (parsed.kind === "invalid") return { kind: "failed", status: null };
   return parsed;
+}
+
+export const ADDITIONAL_SERVICES_ENDPOINT = "/billing/subscription/additional-services";
+
+/** O catálogo de serviços adicionais ativos (B-LEG-M13-08e). Modo simulado: lista vazia (D-007, nada fabricado). */
+export async function fetchAdditionalServices(context: MySubscriptionApiContext): Promise<AdditionalServicesResult> {
+  if (isMockMode()) return { kind: "ready", items: [] };
+  let response: unknown;
+  try {
+    response = await apiRequest<unknown>(ADDITIONAL_SERVICES_ENDPOINT, context);
+  } catch (error) {
+    return (error as { status?: unknown } | null)?.status === 403 ? { kind: "forbidden" } : { kind: "failed" };
+  }
+  const items = adaptAdditionalServicesResponse(response);
+  return items === null ? { kind: "failed" } : { kind: "ready", items };
 }

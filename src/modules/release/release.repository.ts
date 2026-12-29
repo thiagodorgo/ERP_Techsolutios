@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 
 import { isActiveRenajud } from "../impound/impound-renajud.js";
 import type { ImpoundRepository, InMemoryImpoundRepository } from "../impound/impound.repository.js";
+import type { ImpoundStatus } from "../impound/impound.types.js";
 import type { YardRepository } from "../yard/yard.repository.js";
 import {
   CUSTODY_DOCUMENT_TYPES,
@@ -73,11 +74,25 @@ export type ReleaseImpoundDep = Pick<ImpoundRepository, "findProcessById" | "app
 // Aditivo ao Pick — todo chamador passa o repo de pátios em memória completo (que implementa findYardById).
 export type ReleaseYardDep = Pick<YardRepository, "listSpotsByYard" | "vacate" | "findYardById">;
 
+export function activeAuctionLotError(eventName: string): ReleaseError {
+  return new ReleaseError(
+    409,
+    "RELEASE_GUARD_FAILED",
+    "release_active_auction_lot",
+    `O veículo está vinculado a um lote ativo do evento “${eventName}”. Retire o lote do evento antes de prosseguir.`,
+  );
+}
+
 export interface ReleaseRepository {
+  assertNoActiveAuctionLot(tenantId: string, processId: string): Promise<void>;
   // Requisitos do perfil (para o SNAPSHOT no start — I9). Prisma lê jurisdiction_profiles; InMemory injeta por teste.
   loadReleaseRequirements(tenantId: string, processId: string): Promise<readonly RequirementSnapshot[] | undefined>;
   // Liberação EM CURSO (IN_PROGRESS|AUTHORIZED) do processo + seus checks.
   getActiveReleaseView(tenantId: string, processId: string): Promise<ReleaseView | undefined>;
+  // SÓ CONSULTA (ficha e termo): a liberação em curso ou, com o processo FORA do pátio agora (RELEASED), a saída vigente:
+  // a última concluída, se não foi revogada. Processo que voltou à custódia não tem saída vigente, e uma revogada nunca
+  // cede o lugar à anterior. Escrita, autoridade, pagamento e documento de saída seguem em getActiveReleaseView.
+  getReleaseViewForReading(tenantId: string, processId: string, processStatus: ImpoundStatus): Promise<ReleaseView | undefined>;
   hasActiveRelease(tenantId: string, processId: string): Promise<boolean>;
   hasActiveRenajud(tenantId: string, processId: string): Promise<boolean>;
   findReleaseById(tenantId: string, releaseId: string): Promise<ImpoundRelease | undefined>;
@@ -249,6 +264,31 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     }) => Promise<ProcessPartyRole>,
   ) {}
 
+  async assertNoActiveAuctionLot(tenantId: string, processId: string): Promise<void> {
+    const { getMemoryAuctionEventRepositoryForTests } = await import("../auction/auction.service.js");
+    const events = getMemoryAuctionEventRepositoryForTests();
+    const lot = events.activeAuctionEventFor(tenantId, processId);
+    if (lot) throw activeAuctionLotError(lot.name);
+  }
+
+  private async registerRecipient(input: {
+    tenantId: string; processId: string; actorId?: string; recipientRegistration?: RecipientRegistration;
+  }): Promise<void> {
+    const registration = input.recipientRegistration;
+    if (!registration) return;
+    if (!this.registerRecipientForWrite) {
+      throw new ReleaseError(409, "RELEASE_PARTIES_UNAVAILABLE", "parties_unavailable", "Process people are not available in this runtime.");
+    }
+    await this.registerRecipientForWrite({
+      tenantId: input.tenantId,
+      processId: input.processId,
+      partyId: registration.partyId,
+      snapshot: registration.snapshot,
+      source: registration.source,
+      actorId: input.actorId,
+    });
+  }
+
   async loadReleaseRequirements(tenantId: string, processId: string): Promise<readonly RequirementSnapshot[] | undefined> {
     const process = await this.impound.findProcessById(tenantId, processId);
     if (!process) return undefined;
@@ -266,6 +306,16 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     );
     if (!release) return undefined;
     return { release, checks: this.checksFor(tenantId, release.id) };
+  }
+
+  async getReleaseViewForReading(tenantId: string, processId: string, processStatus: ImpoundStatus): Promise<ReleaseView | undefined> {
+    const active = await this.getActiveReleaseView(tenantId, processId);
+    if (active || processStatus !== "RELEASED") return active;
+    const completed = this.releases
+      .filter((item) => item.tenantId === tenantId && item.processId === processId && item.status === "COMPLETED")
+      .sort((left, right) => (right.releasedAt?.getTime() ?? 0) - (left.releasedAt?.getTime() ?? 0) || right.createdAt.getTime() - left.createdAt.getTime())[0];
+    const revoked = this.reversals.some((reversal) => reversal.tenantId === tenantId && reversal.releaseId === completed?.id);
+    return completed && !revoked ? { release: completed, checks: this.checksFor(tenantId, completed.id) } : undefined;
   }
 
   async hasActiveRelease(tenantId: string, processId: string): Promise<boolean> {
@@ -303,6 +353,8 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     }
     this.assertLegacyBilledPeriodConfirmedInMemory(input.tenantId, input.processId, "start");
     if (await this.hasActiveRenajud(input.tenantId, input.processId)) throw renajudActiveError();
+    await this.assertNoActiveAuctionLot(input.tenantId, input.processId);
+    await input.prepareChargeBasis?.();
     const now = new Date();
     const release: ImpoundRelease = {
       id: randomUUID(),
@@ -330,6 +382,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       createdAt: now,
       updatedAt: now,
     };
+    if (input.recipientRegistration) await this.registerRecipient(input);
     this.releases.push(release);
     for (const requirement of input.requirements) {
       this.checks.push({
@@ -405,19 +458,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     });
     if (!plan) return current;
     // Terceiro registrado NO PROCESSO na mesma "operação" (memória: single-thread), depois da conferência da versão.
-    if (input.recipientRegistration) {
-      if (!this.registerRecipientForWrite) {
-        throw new ReleaseError(409, "RELEASE_PARTIES_UNAVAILABLE", "parties_unavailable", "Process people are not available in this runtime.");
-      }
-      await this.registerRecipientForWrite({
-        tenantId: input.tenantId,
-        processId: input.processId,
-        partyId: input.recipientRegistration.partyId,
-        snapshot: input.recipientRegistration.snapshot,
-        source: input.recipientRegistration.source,
-        actorId: input.actorId,
-      });
-    }
+    if (input.recipientRegistration) await this.registerRecipient(input);
     const apply = (field: string | undefined, patchValue: string | undefined): string | undefined =>
       patchValue === undefined ? field : patchValue;
     // B-LEG-M02-04b-serv (E2.10, espelho do prisma): informar pessoa SEM terceiro desvincula o terceiro
@@ -723,6 +764,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "release_already_in_progress", "A release is already in progress for this process.");
     }
     if (await this.hasActiveRenajud(input.tenantId, input.processId)) throw renajudActiveError();
+    await this.assertNoActiveAuctionLot(input.tenantId, input.processId);
     const now = new Date();
     const release: ImpoundRelease = {
       id: randomUUID(),
@@ -747,6 +789,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       createdAt: now,
       updatedAt: now,
     };
+    if (input.recipientRegistration) await this.registerRecipient(input);
     this.releases.push(release);
     return { release, checks: [] };
   }
@@ -791,6 +834,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       const carrier = await this.findAuthorizedCarrier(input.tenantId, release.carrierPlate, input.occurredAt, yard?.timezone ?? "America/Sao_Paulo");
       assertCarrierAuthorized(carrier);
     }
+    await this.assertNoActiveAuctionLot(input.tenantId, input.processId);
     // Transição SEM congelamento (setFrozenAt=false). O dossiê permanece AUTHORIZED (ativo até o retorno).
     await this.impound.applyTransition({
       tenantId: input.tenantId,

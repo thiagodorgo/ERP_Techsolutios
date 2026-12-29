@@ -12,7 +12,7 @@ import {
   getMemoryImpoundRepositoryForTests,
   resetImpoundRuntimeForTests,
 } from "../src/modules/impound/impound.service.js";
-import type { ImpoundActorContext, ImpoundProcess, ImpoundStatus } from "../src/modules/impound/impound.types.js";
+import { ImpoundError, type ImpoundActorContext, type ImpoundProcess, type ImpoundStatus } from "../src/modules/impound/impound.types.js";
 import { getMemoryWorkOrderRepositoryForTests, resetWorkOrderRuntimeForTests } from "../src/modules/work-orders/work-order.service.js";
 
 // B-APP-PONTA-A-PONTA FP-5a — "Chegou, aguardando recebimento": a entrega é a conclusão da OS vinculada ao processo. O dublê
@@ -94,4 +94,45 @@ test("lista: a linha diz quando e quem entregou, com o nome, e não vira entrada
   const [row] = (await controller.list(request({ queue: "awaiting_receipt" }))).body.items;
   assert.deepEqual(row.delivery, { deliveredAt: completed!.completedAt!.toISOString(), deliveredBy: driver, deliveredByName: "Guincheiro Teste" });
   assert.equal(row.enteredAt, null, "a diária não começa na entrega");
+});
+
+test("T-7-2 memória · motivo obrigatório, normalizado e visível só na fila de recebimento", async () => {
+  const { service, impounds, orders } = setup();
+  const tenantId = randomUUID();
+  const operator = { ...actor(tenantId), permissions: ["impound:read", "impound:transition"] };
+  const orderId = await newOrder(orders, tenantId);
+  assert.ok(await deliver(orders, tenantId, orderId, randomUUID()));
+  const process = processOf(tenantId, "REC0001", "RECEPTION", orderId);
+  const removal = processOf(tenantId, "REC0002", "IN_REMOVAL");
+  const received = processOf(tenantId, "REC0003", "ACTIVE_CUSTODY");
+  for (const row of [process, removal, received]) impounds.seedProcessForTests(row);
+
+  const controller = new ImpoundController(async () => service, async () => "Operador Teste");
+  const list = (query: Record<string, unknown>) => controller.list(
+    { query, tenantContext: operator, method: "GET", path: "/api/v1/impound-processes" } as unknown as Request,
+  );
+  const queue = async () => (await list({ queue: "awaiting_receipt" })).body.items.find((row) => row.id === process.id);
+  const canOnlyRecordInReception = (error: unknown) =>
+    error instanceof ImpoundError && error.statusCode === 409 && error.reason === "reception_required";
+  const original = await impounds.findProcessById(tenantId, process.id);
+
+  assert.equal((await queue())?.receptionPending, null);
+  await assert.rejects(() => service.recordReceptionPending(operator, process.id, { reason: " \t " }),
+    (error: unknown) => error instanceof ImpoundError && error.statusCode === 400 && error.reason === "required_field");
+  assert.deepEqual(await impounds.findProcessById(tenantId, process.id), original);
+  assert.equal((await queue())?.receptionPending, null);
+
+  await assert.rejects(() => service.recordReceptionPending(operator, removal.id, { reason: "Ainda em trânsito" }), canOnlyRecordInReception);
+  await assert.rejects(() => service.recordReceptionPending(operator, received.id, { reason: "Já recebido" }), canOnlyRecordInReception);
+  await service.recordReceptionPending(operator, process.id, { reason: "  Aguardando responsável  " });
+  await service.recordReceptionPending(operator, process.id, { reason: "  Aguardando responsável do pátio  " });
+  const pending = (await queue())?.receptionPending;
+  assert.ok(pending);
+  assert.deepEqual(pending, {
+    reason: "Aguardando responsável do pátio",
+    actorName: "Operador Teste",
+    recordedAt: new Date(pending.recordedAt).toISOString(),
+  });
+  assert.equal((await list({})).body.items.find((row) => row.id === process.id)?.receptionPending, undefined);
+  assert.deepEqual(await impounds.findProcessById(tenantId, process.id), original);
 });

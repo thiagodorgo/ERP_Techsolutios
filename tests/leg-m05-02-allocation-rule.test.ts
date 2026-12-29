@@ -41,7 +41,6 @@ const calculation = {
   municipalRate: "2",
   platformMarginRate: "0",
   yardActive: true,
-  dueRecipientId: "recipient",
   profileShares: [],
 };
 
@@ -105,7 +104,7 @@ test("T-29 · sem regra eficaz o motor registra a base como devida ao pátio", (
   const plan = calculatePayoutPlan({ ...calculation, rule });
   assert.equal(plan.allocations.some((allocation) => allocation.kind === "RULE"), false);
   assert.deepEqual(plan.holds, [{
-    dueRecipientId: "recipient",
+    dueRecipientId: null,
     amountCents: 9200n,
     remainingCents: 9200n,
     reason: "NO_RULE",

@@ -1,13 +1,18 @@
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
 import type { LegacyImportBatchRunner, RunLegacyImportInput } from "./import-batch.runner.js";
+import type { LegacyImportRunInput } from "./legacy-import-run-input.js";
 
 export class LegacyImportService {
   constructor(private readonly runner: LegacyImportBatchRunner) {}
 
-  run(actor: AuthenticatedActor, input: Omit<RunLegacyImportInput, "tenantId"> & { readonly tenantId: string }) {
+  run(
+    actor: AuthenticatedActor,
+    input: RunLegacyImportInput,
+    selection?: Pick<LegacyImportRunInput, "tables">,
+  ) {
     if (input.m08People && actor.tenantId !== input.tenantId) throw new Error("legacy_m08_actor_tenant_mismatch");
     assertLegacyImportAuthorized(actor, input.tenantId);
-    return this.runner.run(input, actor);
+    return this.runner.run(input, actor, selection);
   }
 }
 

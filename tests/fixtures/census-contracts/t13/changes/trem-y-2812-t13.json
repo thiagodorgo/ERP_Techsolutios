@@ -1,0 +1,208 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-y-2812-t13",
+  "reason": "Acessos autorizados dos vagões do trem Y de 28/12.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-lot-handover.ts\t-.lockAcceptedDispatch\ttx\tRAW-SQL($queryRaw)\tauction_events\tPARAMETRO(tx)\t×1",
+      "reason": "LEILÃO: relê o aceite, a fila e os itens do lote pela organização e pela tentativa antes de passar ao leiloeiro. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-lot-handover.ts\t-.lockAcceptedDispatch\ttx\tRAW-SQL($queryRaw)\tauction_lot_dispatch_attempts\tPARAMETRO(tx)\t×1",
+      "reason": "LEILÃO: relê o aceite, a fila e os itens do lote pela organização e pela tentativa antes de passar ao leiloeiro. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-lot-handover.ts\t-.lockAcceptedDispatch\ttx\tRAW-SQL($queryRaw)\tauction_lot_dispatch_outboxes\tPARAMETRO(tx)\t×1",
+      "reason": "LEILÃO: relê o aceite, a fila e os itens do lote pela organização e pela tentativa antes de passar ao leiloeiro. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-lot-handover.ts\t-.lockAcceptedDispatch\ttx\tRAW-SQL($queryRaw)\tauction_lot_dispatches\tPARAMETRO(tx)\t×1",
+      "reason": "LEILÃO: relê o aceite, a fila e os itens do lote pela organização e pela tentativa antes de passar ao leiloeiro. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-lot-outbox.job.ts\tPrismaAuctionLotOutboxRepository.readPersistedOutcome\ttx\tRAW-SQL($queryRaw)\tauction_lot_dispatch_items\tPARAMETRO(tx)\t×1",
+      "reason": "LEILÃO: relê o aceite, a fila e os itens do lote pela organização e pela tentativa antes de passar ao leiloeiro. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-lot-outbox.job.ts\tPrismaAuctionLotOutboxRepository.readPersistedOutcome\ttx\tRAW-SQL($queryRaw)\tauction_lot_dispatch_outboxes\tPARAMETRO(tx)\t×1",
+      "reason": "LEILÃO: relê o aceite, a fila e os itens do lote pela organização e pela tentativa antes de passar ao leiloeiro. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-mobile-removal-photo.ts\t-.findOwnedRemoval\ttx\tRAW-SQL($queryRaw)\tauthority_credentials\tPARAMETRO(tx)\t×1",
+      "reason": "FOTO DO PEDIDO: autoridade só alcança pedido da própria credencial ativa, na sessão não revogada. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-mobile-removal-photo.ts\t-.findOwnedRemoval\ttx\tRAW-SQL($queryRaw)\tauthority_mobile_sessions\tPARAMETRO(tx)\t×1",
+      "reason": "FOTO DO PEDIDO: autoridade só alcança pedido da própria credencial ativa, na sessão não revogada. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-mobile-removal-photo.ts\t-.findOwnedRemoval\ttx\tRAW-SQL($queryRaw)\tauthority_removal_requests\tPARAMETRO(tx)\t×1",
+      "reason": "FOTO DO PEDIDO: autoridade só alcança pedido da própria credencial ativa, na sessão não revogada. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-mobile-removal-photo.ts\t-.lockRemovalForPhoto\ttx\tRAW-SQL($queryRaw)\tauthority_removal_requests\tPARAMETRO(tx)\t×1",
+      "reason": "FOTO DO PEDIDO: autoridade só alcança pedido da própria credencial ativa, na sessão não revogada. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-removal-photo-read.ts\t-.readAuthorPhotoOrigins\ttx.authorityRemovalRequest\tauthorityRemovalRequest.findFirst\tauthority_removal_requests\tPARAMETRO(tx)\t×1",
+      "reason": "FOTO DO PEDIDO: lê só as fotos das origens dentro do alcance por pátio de quem pede. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-removal-photo-read.ts\t-.readAuthorPhotoOrigins\ttx.authorityRemovalRequest\tauthorityRemovalRequest.findFirst.where.credential\tauthority_credentials\tPARAMETRO(tx)\t×1",
+      "reason": "FOTO DO PEDIDO: lê só as fotos das origens dentro do alcance por pátio de quem pede. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-removal-photo-read.ts\t-.readTriagePhotoOrigins\ttx\tRAW-SQL($queryRaw)\tauthority_removal_requests\tPARAMETRO(tx)\t×1",
+      "reason": "FOTO DO PEDIDO: lê só as fotos das origens dentro do alcance por pátio de quem pede. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-removal-photo-read.ts\t-.readTriagePhotoOrigins\ttx\tRAW-SQL($queryRaw)\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "FOTO DO PEDIDO: lê só as fotos das origens dentro do alcance por pátio de quem pede. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-removal-photo-read.ts\t-.selectStoredAuthorityRemovalPhotos\ttx.attachment\tattachment.findMany\tattachments\tPARAMETRO(tx)\t×1",
+      "reason": "FOTO DO PEDIDO: lê só as fotos das origens dentro do alcance por pátio de quem pede. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.createM03TariffTarget\ttx.branch\tbranch.findFirst\tbranches\tPARAMETRO(tx)\t×1",
+      "reason": "TARIFA ANTIGA: cria a tarifa e a sua pendência na transação da organização da carga. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.createM03TariffTarget\ttx.legacyRecordMap\tlegacyRecordMap.findFirst\tlegacy_record_maps\tPARAMETRO(tx)\t×2",
+      "reason": "TARIFA ANTIGA: cria a tarifa e a sua pendência na transação da organização da carga. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.createM03TariffTarget\ttx.legacyRecordMap\tlegacyRecordMap.findMany\tlegacy_record_maps\tPARAMETRO(tx)\t×4",
+      "reason": "TARIFA ANTIGA: cria a tarifa e a sua pendência na transação da organização da carga. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.createM03TariffTarget\ttx.priceTable\tpriceTable.findFirst\tprice_tables\tPARAMETRO(tx)\t×1",
+      "reason": "TARIFA ANTIGA: cria a tarifa e a sua pendência na transação da organização da carga. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.createM03TariffTarget\ttx.serviceCatalog\tserviceCatalog.findFirst\tservice_catalog\tPARAMETRO(tx)\t×1",
+      "reason": "TARIFA ANTIGA: cria a tarifa e a sua pendência na transação da organização da carga. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.createM03TariffTarget\ttx.tariff\ttariff.findFirst\ttariffs\tPARAMETRO(tx)\t×1",
+      "reason": "TARIFA ANTIGA: cria a tarifa e a sua pendência na transação da organização da carga. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.createM03TariffTarget\ttx.tariff\ttariff.findFirst.where.price_table\tprice_tables\tPARAMETRO(tx)\t×1",
+      "reason": "TARIFA ANTIGA: cria a tarifa e a sua pendência na transação da organização da carga. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.createM03TariffTarget\ttx.tariff\ttariff.findMany\ttariffs\tPARAMETRO(tx)\t×1",
+      "reason": "TARIFA ANTIGA: cria a tarifa e a sua pendência na transação da organização da carga. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.createM03TariffTarget\ttx.yard\tyard.findMany\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "TARIFA ANTIGA: cria a tarifa e a sua pendência na transação da organização da carga. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.hold\ttx.legacyImportIssue\tlegacyImportIssue.findFirst\tlegacy_import_issues\tPARAMETRO(tx)\t×1",
+      "reason": "TARIFA ANTIGA: cria a tarifa e a sua pendência na transação da organização da carga. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.hold\ttx.legacyImportIssue\tlegacyImportIssue.findFirst.where.import_batch\tlegacy_import_batches\tPARAMETRO(tx)\t×1",
+      "reason": "TARIFA ANTIGA: cria a tarifa e a sua pendência na transação da organização da carga. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.mapM03TariffTarget\ttx.legacyRecordMap\tlegacyRecordMap.create\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "TARIFA ANTIGA: cria a tarifa e a sua pendência na transação da organização da carga. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/charging/charge-prisma.repository.ts\tnew PrismaYardRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/charging/charge-locked-reader.ts:new PrismaChargeRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "ENCARGO: mesma leitura do pátio, na transação já aberta pela organização. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tnew PrismaPriceTableRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "TARIFA ANTIGA: cria a tarifa e a sua pendência na transação da organização da carga. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tnew PrismaTariffRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "TARIFA ANTIGA: cria a tarifa e a sua pendência na transação da organização da carga. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/parties/process-document.service.ts\tnew PrismaProcessPartyRoleRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "TRANSPORTE: confere o transportador do processo na mesma transação. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew PrismaImpoundRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×2",
+      "reason": "TRANSPORTE: confere o transportador do processo na mesma transação. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/subscription-billing/outbox/channel.runtime.ts\tnew PrismaStatementRefRepository(client)\tPARAMETRO(client)\t×1",
+      "reason": "RECONSULTA: leitura do pagamento e do evento pela organização da fila. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/subscription-billing/outbox/channel.runtime.ts\tnew PrismaWebhookEventRepository(client)\tPARAMETRO(client)\t×1",
+      "reason": "RECONSULTA: leitura do pagamento e do evento pela organização da fila. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/subscription-billing/outbox/channel.runtime.ts\tnew RlsPrismaImpoundPaymentRepository(client)\tPARAMETRO(client)\t×1",
+      "reason": "RECONSULTA: leitura do pagamento e do evento pela organização da fila. Autorizado em 28/12."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/fiscal/cte-transport-route.repository.ts\tPrismaCteTransportRouteRepository.findLatest\tthis.tx.fiscalCteTransportConfirmation\tfiscalCteTransportConfirmation.findFirst\tfiscal_cte_transport_confirmations\tINJETADO\t×1",
+      "reason": "Substituída: a transação do chamador passou a ser reconhecida. Conferido em 28/12."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/fiscal/cte-transport-route.repository.ts\tPrismaCteTransportRouteRepository.insert\tthis.tx.fiscalCteTransportConfirmation\tfiscalCteTransportConfirmation.create\tfiscal_cte_transport_confirmations\tINJETADO\t×1",
+      "reason": "Substituída: a transação do chamador passou a ser reconhecida. Conferido em 28/12."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/fiscal/cte-transport-route.repository.ts\tPrismaCteTransportRouteRepository.lockProcess\tthis.tx\tRAW-SQL($queryRaw)\timpound_processes\tINJETADO\t×1",
+      "reason": "Substituída: a transação do chamador passou a ser reconhecida. Conferido em 28/12."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/charging/charge-prisma.repository.ts\tnew PrismaYardRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/charging/charge.accrual.service.ts:new PrismaChargeRepository(client) PARAMETRO(client))\t×1",
+      "reason": "Substituída: a transação do chamador passou a ser reconhecida. Conferido em 28/12."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew PrismaImpoundRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "Substituída: a transação do chamador passou a ser reconhecida. Conferido em 28/12."
+    }
+  ]
+}

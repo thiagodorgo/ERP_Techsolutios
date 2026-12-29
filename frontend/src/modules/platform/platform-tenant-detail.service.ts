@@ -25,8 +25,8 @@ export async function getPlatformTenantDetail(
     return { detail, source: "api", forbidden: false, notFound: false };
   } catch (err) {
     if (err instanceof ApiError) {
-      // 403 = gate RBAC `platform:tenants:read` → "acesso não permitido" (não é falha de sistema).
-      if (err.status === 403) return { ...emptyTenantDetail("fallback"), forbidden: true };
+      // 401/403 = recusa do servidor (sessão ou gate `platform:tenants:read`) → "acesso não permitido" (não é falha de sistema).
+      if (err.status === 401 || err.status === 403) return { ...emptyTenantDetail("fallback"), forbidden: true };
       // 404 = organização inexistente → estado honesto "não encontrada" (não é falha de sistema).
       if (err.status === 404) return { ...emptyTenantDetail("api"), notFound: true };
     }

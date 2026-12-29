@@ -1,12 +1,15 @@
-import { Pencil, Plus, RefreshCw, Search } from "lucide-react";
+import { CheckCircle2, CircleOff, Pencil, Plus, Search, Truck } from "lucide-react";
 import type { CSSProperties } from "react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+
+import { ProportionBars } from "../../../../components/charts/ProportionBars";
 
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
-import { PageHeader } from "../../../../components/patterns";
-import { Alert, Button, Card, Chip, EmptyState, Skeleton } from "../../../../components/ui";
+import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
+import { Card, Chip, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
+import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
@@ -37,17 +40,37 @@ const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--te
 const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
 const descriptionCellStyle: CSSProperties = { maxWidth: 320, display: "inline-block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", verticalAlign: "bottom" };
 
+// Trocar de organização (ou de filial) remonta a página: filtro, detalhe e janela da anterior não aparecem na nova.
 export function VehicleTypesPage() {
+  const { activeContext } = useTenantContext();
+  return <VehicleTypesContent key={`${activeContext?.tenantId ?? ""}:${activeContext?.branchId ?? ""}`} />;
+}
+
+function VehicleTypesContent() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
-  const { items, pagination, loading, error, refresh } = useVehicleTypes(STABLE_FILTERS);
+  const { items: fetched, pagination, source, refused, loading, refresh } = useVehicleTypes(STABLE_FILTERS);
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
+  // Se uma atualização falha, a tela mantém a última leitura boa (a falha devolve lista vazia).
+  const scope = `${activeContext?.tenantId ?? ""}:${activeContext?.branchId ?? ""}`;
+  const { rows: items, total, kept, unavailable } = useKeptList({ items: fetched, total: pagination.total, failed: source === "fallback", scope });
 
   const [editing, setEditing] = useState<VehicleTypeItem | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
+
+  // O servidor recusou a leitura: nada do que estava na tela fica, nem reabre sozinho se o acesso voltar.
+  useEffect(() => {
+    if (!refused) return;
+    setExpandedId(null);
+    setModalOpen(false);
+    setEditing(null);
+  }, [refused]);
+
+  const canRead = can("vehicle_types:read") && !refused;
 
   // B-LEG-M12-06 — permissão própria: vehicle_types:manage cobre criar e editar.
   const canManage = can("vehicle_types:manage");
@@ -73,6 +96,15 @@ export function VehicleTypesPage() {
     }
     return { all: items.length, active, inactive };
   }, [items]);
+  // Sem dado (erro ou primeira carga) o cartão mostra "—", nunca um zero fingido.
+  const noData = unavailable || (loading && items.length === 0);
+  const windowNote = total > items.length ? `nos primeiros ${items.length} de ${total}` : null;
+  const byCategory = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const vehicleType of items) counts.set(vehicleType.category, (counts.get(vehicleType.category) ?? 0) + 1);
+    return [...counts].map(([category, value]) => ({ category, label: getVehicleCategoryLabel(category as VehicleTypeItem["category"]), value })).sort((a, b) => b.value - a.value);
+  }, [items]);
+  const listed = useMemo(() => (categoryFilter ? items.filter((item) => item.category === categoryFilter) : items), [items, categoryFilter]);
 
   function openCreate() {
     setEditing(null);
@@ -127,10 +159,21 @@ export function VehicleTypesPage() {
     },
   ];
 
-  const dense = useDenseList<VehicleTypeItem>({ items, columns, filter: filterVehicleTypes, defaultSort: { key: "name", dir: "asc" } });
+  const dense = useDenseList<VehicleTypeItem>({ items: listed, columns, filter: filterVehicleTypes, defaultSort: { key: "name", dir: "asc" } });
 
   function toggleRow(vehicleType: VehicleTypeItem) {
     setExpandedId((current) => (current === vehicleType.id ? null : vehicleType.id));
+  }
+
+  function toggleStatus(status: "active" | "inactive") {
+    setExpandedId(null);
+    dense.setStatus(dense.status === status ? "all" : status);
+  }
+
+  function toggleCategory(category: string) {
+    setCategoryFilter((current) => (current === category ? null : category));
+    setExpandedId(null);
+    dense.setPage(1);
   }
 
   function renderDetail(vehicleType: VehicleTypeItem) {
@@ -138,24 +181,12 @@ export function VehicleTypesPage() {
       <div className="pat-ab-detail-content">
         <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
           <div className="pat-ab-detail-col">
-            <span className="pat-ab-detail-field">
-              <span className="pat-ab-detail-label">Categoria</span>
-              <span className="pat-ab-detail-val">
-                <Chip tone="info">{getVehicleCategoryLabel(vehicleType.category)}</Chip>
-              </span>
-            </span>
-            <span className="pat-ab-detail-field">
-              <span className="pat-ab-detail-label">Situação</span>
-              <span className="pat-ab-detail-val">
-                <Chip tone={getVehicleTypeStatusTone(vehicleType.isActive)}>{getVehicleTypeStatusLabel(vehicleType.isActive)}</Chip>
-              </span>
-            </span>
+            <DetailProp label="Nome"><strong>{vehicleType.name}</strong></DetailProp>
+            <DetailProp label="Categoria"><Chip tone="info">{getVehicleCategoryLabel(vehicleType.category)}</Chip></DetailProp>
+            <DetailProp label="Situação"><Chip tone={getVehicleTypeStatusTone(vehicleType.isActive)}>{getVehicleTypeStatusLabel(vehicleType.isActive)}</Chip></DetailProp>
           </div>
           <div className="pat-ab-detail-col">
-            <span className="pat-ab-detail-field">
-              <span className="pat-ab-detail-label">Descrição</span>
-              <span className="pat-ab-detail-val">{vehicleType.description ?? "—"}</span>
-            </span>
+            <DetailProp label="Descrição">{vehicleType.description ?? "—"}</DetailProp>
           </div>
         </div>
         {canManage ? (
@@ -169,37 +200,84 @@ export function VehicleTypesPage() {
     );
   }
 
+  const header = (
+    <PageHeader
+      kicker="Cadastros"
+      title="Tipos de Veículo"
+      subtitle="Tipos de veículo da organização — nome, categoria fixa e situação."
+      actions={
+        canRead ? (
+        <>
+          <div className="pat-header-search">
+            <Search size={15} aria-hidden="true" style={{ flexShrink: 0 }} />
+            <input
+              value={dense.search}
+              onChange={(event) => dense.setSearch(event.target.value)}
+              placeholder="Buscar por nome, categoria ou descrição…"
+              aria-label="Buscar tipos de veículo"
+            />
+          </div>
+          {canManage ? (
+            <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
+              <Plus size={15} aria-hidden="true" /> Novo tipo
+            </button>
+          ) : null}
+        </>
+        ) : undefined
+      }
+    />
+  );
+
+  if (!canRead) {
+    return (
+      <section className="page-stack work-orders-page">
+        {header}
+        <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem acesso aos tipos de veículo. Peça ao administrador da organização." />
+      </section>
+    );
+  }
+
+  const cards = [
+    { label: "Total de tipos", value: statusCounts.all, icon: Truck, bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)", pressed: dense.status === "all" && !categoryFilter, onClick: () => { dense.setStatus("all"); setCategoryFilter(null); setExpandedId(null); } },
+    { label: "Tipos ativos", value: statusCounts.active, icon: CheckCircle2, bg: "var(--ps-ok-fundo)", fg: "var(--ps-ok)", pressed: dense.status === "active", onClick: () => toggleStatus("active") },
+    { label: "Tipos inativos", value: statusCounts.inactive, icon: CircleOff, bg: "var(--ps-aviso-fundo)", fg: "var(--ps-aviso)", pressed: dense.status === "inactive", onClick: () => toggleStatus("inactive") },
+  ];
+
   return (
     <section className="page-stack work-orders-page">
-      <PageHeader
-        kicker="Cadastros"
-        title="Tipos de Veículo"
-        subtitle="Tipos de veículo da organização — nome, categoria fixa e situação."
-        actions={
-          <>
-            <div className="pat-header-search">
-              <Search size={15} aria-hidden="true" style={{ flexShrink: 0 }} />
-              <input
-                value={dense.search}
-                onChange={(event) => dense.setSearch(event.target.value)}
-                placeholder="Buscar por nome, categoria ou descrição…"
-                aria-label="Buscar tipos de veículo"
-              />
-            </div>
-            {canManage ? (
-              <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
-                <Plus size={15} aria-hidden="true" /> Novo tipo
-              </button>
-            ) : null}
-          </>
-        }
-      />
+      {header}
 
-      {error ? (
-        <Alert title="Não foi possível carregar os tipos de veículo" tone="warning">
-          {error}
-        </Alert>
+      {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
+
+      <div className="pat-kpi-row pat-kpi-row--3" aria-busy={loading || undefined}>
+        {cards.map((card) => (
+          <KpiStatCard
+            key={card.label}
+            icon={card.icon}
+            iconBg={card.bg}
+            iconColor={card.fg}
+            value={noData ? "—" : card.value}
+            label={card.label}
+            hint={noData ? "sem dado agora" : windowNote ? `nos primeiros ${items.length}` : undefined}
+            pressed={card.pressed}
+            onClick={card.onClick}
+          />
+        ))}
+      </div>
+
+      {byCategory.length > 0 ? (
+        <Card title="Tipos por categoria" action={windowNote ? <span style={countStyle}>{windowNote}</span> : undefined}>
+          <ProportionBars
+            ariaLabel="Tipos por categoria"
+            pressedKey={categoryFilter}
+            onSelect={toggleCategory}
+            items={byCategory.map((entry) => ({ key: entry.category, label: entry.label, value: entry.value, displayValue: String(entry.value), color: "var(--color-status-info)" }))}
+          />
+        </Card>
       ) : null}
+
+      <FilterChip label={dense.status === "all" ? null : dense.status === "active" ? "Tipos ativos" : "Tipos inativos"} onClear={() => dense.setStatus("all")} />
+      <FilterChip label={categoryFilter ? `categoria ${getVehicleCategoryLabel(categoryFilter as VehicleTypeItem["category"])}` : null} onClear={() => toggleCategory(categoryFilter!)} />
 
       <div className="pat-os-tabs" role="group" aria-label="Situação" style={{ flexWrap: "wrap" }}>
         {ACTIVE_TABS.map((tab) => {
@@ -213,36 +291,43 @@ export function VehicleTypesPage() {
               onClick={() => dense.setStatus(tab.value)}
             >
               {tab.label}
-              <b style={{ marginLeft: 6 }}>{count}</b>
+              <b style={{ marginLeft: 6 }}>{noData ? "—" : count}</b>
             </button>
           );
         })}
-        {error ? (
-          <Button type="button" size="sm" variant="secondary" onClick={() => void refresh()}>
-            <RefreshCw size={14} aria-hidden /> Tentar novamente
-          </Button>
-        ) : null}
       </div>
 
       <Card
         title="Tipos de veículo cadastrados"
         action={
           <span style={countStyle}>
-            {dense.total} registro(s)
-            {pagination.total > items.length ? ` · janela: primeiras ${items.length} de ${pagination.total}` : ""}
+            {noData ? "—" : `${dense.total} registro(s)`}
+            {windowNote ? ` · ${windowNote}` : ""}
           </span>
         }
       >
         {loading && items.length === 0 ? <Skeleton lines={5} /> : null}
 
-        {!loading && !error && dense.total === 0 ? (
-          <EmptyState
+        {!loading && unavailable ? (
+          <StatePanel
+            embedded
+            tone="error"
+            title="Não foi possível carregar os tipos de veículo"
+            detail="Verifique a conexão e tente de novo."
+            actions={<StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />}
+          />
+        ) : null}
+
+        {!loading && !unavailable && dense.total === 0 ? (
+          <StatePanel
+            embedded
+            tone="empty"
             title="Nenhum tipo de veículo cadastrado"
             detail={dense.hasActiveFilters ? "Ajuste a busca ou a situação para encontrar tipos de veículo." : "Cadastre o primeiro tipo de veículo da organização."}
           />
         ) : null}
 
-        {!error && dense.total > 0 ? (
+        {!unavailable && dense.total > 0 ? (
           <>
             <div className="ui-table-wrap">
               <DenseTable

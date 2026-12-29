@@ -1,6 +1,7 @@
 import { platformNavigation } from "../../navigation/platformNavigation";
 import { tenantNavigation } from "../../navigation/tenantNavigation";
 import type { NavigationItem, NavigationScope } from "../../navigation/types";
+import { reportNavigationItem } from "./report-navigation.access";
 import { resolveNavigationIcon } from "./navigation.adapter";
 import type { BackendNavigationMenuResponse } from "./navigation.types";
 
@@ -28,11 +29,16 @@ export function getMockNavigationMenu(scope?: NavigationScope): BackendNavigatio
     })),
   }));
 
+  const reports = items.flatMap(({ path }) => reportNavigationItem(path) ?? []);
   return {
     data: items,
     metadata: {
       ...(scope ? { scope } : {}),
       groups: [...new Set(items.map((item) => item.group))],
+      ...(reports.length > 0 && {
+        governedPaths: reports.map((item) => item.path),
+        enabledModules: [...new Set(reports.map((item) => item.module))],
+      }),
     },
   };
 }

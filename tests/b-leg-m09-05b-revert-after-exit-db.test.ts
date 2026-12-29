@@ -386,6 +386,32 @@ if (!connectionString) {
     assert.equal((await passage(id)).status, "RELEASED");
   });
 
+  test("T-23 depois da saída a ficha e o comprovante seguem legíveis; revogada, não; escrita e outro alcance recusam", { timeout: TIMEOUT }, async () => {
+    const id = await released();
+    const release = await admin.impoundRelease.findFirstOrThrow({ where: { process_id: id } });
+    const exit = release.released_at!.toISOString();
+    const [view, printed] = [await ok(request(boss, "GET", `${id}/release`)), await ok(request(boss, "GET", `${id}/release/term`))];
+    assert.deepEqual([view.id, view.status, view.releasedAt], [release.id, "COMPLETED", exit]);
+    assert.deepEqual([printed.amount.releasedAt, printed.recipient.name], [exit, recipientForStart.recipient_name]);
+
+    const foreigner = await actorOf(other);
+    const elsewhere = await actorOf(own, { scope_type: "YARD", yard_id: own.yards[1]! });
+    for (const actor of [foreigner, elsewhere]) {
+      for (const path of ["release", "release/term"]) refused(await request(actor, "GET", `${id}/${path}`), 404, "process_not_found");
+    }
+
+    const before = await rows(ACT);
+    refused(await consume(id), 404, "release_not_found");
+    refused(await request(boss, "POST", `${id}/release/recipient`, { ...recipientForStart }), 404, "release_not_found");
+    refused(await request(boss, "POST", `${id}/release/transport`, { transport_mode: "CONVENIADO" }), 409, "release_completed");
+    refused(await request(boss, "POST", `${id}/release/approve`, { authority_reference: "OF-2", document_id: randomUUID() }), 404, "release_not_found");
+    refused(await request(boss, "POST", `${id}/release/checks`, { code: "OWNER_ID", satisfied: true }), 404, "release_not_found");
+    assert.deepEqual(await rows(ACT), before, "nenhuma escrita aceita a liberação concluída");
+
+    await ok(revert(id));
+    for (const path of ["release", "release/term"]) refused(await request(boss, "GET", `${id}/${path}`), 404, "release_not_found");
+  });
+
   test("T-22 diária nova em aberto barra a saída sem escrever; quitada, sai", { timeout: TIMEOUT }, async () => {
     const id = await inYard();
     await openRelease(id);

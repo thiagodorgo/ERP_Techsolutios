@@ -53,6 +53,8 @@ function adaptAccount(input: unknown): FinancialAccount | null {
     currency: readString(item, ["currency"]) ?? "BRL",
     openingBalance: readNumber(item, ["openingBalance", "opening_balance"]) ?? 0,
     bankName: readString(item, ["bankName", "bank_name"]) ?? null,
+    agency: readString(item, ["agency"]) ?? null,
+    accountNumber: readString(item, ["accountNumber", "account_number"]) ?? null,
     active: typeof isActive === "boolean" ? isActive : readString(item, ["status"]) !== "inactive",
     createdAt: readString(item, ["createdAt", "created_at"]) ?? "",
   };

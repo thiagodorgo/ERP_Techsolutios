@@ -11,6 +11,7 @@ import { createAuthorityPortalRouter } from '../src/modules/authority/authority-
 import { AuthorityPortalService } from '../src/modules/authority/authority-portal.service.js';
 import { PrismaAuthorityUnitRepository } from '../src/modules/authority/authority-unit.repository.js';
 import { AuthorityReportService } from '../src/modules/authority/authority-report.service.js';
+import { renderNoticeEdictPdf } from '../src/modules/impound/impound.notification-edict.pdf.js';
 import { PrismaNoticeEdictRepository } from '../src/modules/impound/impound.notification-edict.repository.js';
 import {
   AntiAbuse,
@@ -26,7 +27,7 @@ import { createEphemeralRole } from './helpers/auth-identity-fixture.js';
 const databaseUrl = process.env.DATABASE_URL;
 const month = '2026-11';
 
-test('T-09 HTTP: prévia mensal inclui raiz e filha, exclui irmã e outra organização', {
+test('T-07 T-09 HTTP: PDF e prévia da autoridade têm o mesmo conjunto autorizado', {
   skip: !databaseUrl && 'PostgreSQL integration',
 }, async (t) => {
   assert.ok(databaseUrl);
@@ -126,38 +127,46 @@ test('T-09 HTTP: prévia mensal inclui raiz e filha, exclui irmã e outra organi
     const router = createAuthorityPortalRouter(
       async () => portalService, undefined, undefined, undefined, undefined, undefined, async () => reports,
     );
-    const credential = await credentials.create({
-      tenantId,
-      authorityUnitId: root.id,
-      username: 'credencial.raiz',
-      authorityName: 'Autoridade de teste',
-      passwordHash: 'fixture-nao-usada',
-      createdBy: null,
-    });
-    const token = await signAuthoritySession({ credentialId: credential.id }, { secret: shared.sessionSecret });
-    const headers = { authorization: `Bearer ${token}` };
-
     const server = createPortalApp({ authorityRouter: router }).listen(0, '127.0.0.1');
     try {
       await once(server, 'listening');
       const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/portal/v1/authority`;
-      const accept = await fetch(`${base}/location-notice/accept`, {
-        method: 'POST',
-        headers: { ...headers, 'content-type': 'application/json' },
-        body: JSON.stringify({ version: AUTHORITY_LOCATION_NOTICE_VERSION }),
-      });
-      assert.equal(accept.status, 204, await accept.text());
+      for (const { unitId, username, occurrences } of [
+        { unitId: root.id, username: 'credencial.raiz', occurrences: ['DRV-FILHA', 'DRV-RAIZ'] },
+        { unitId: child.id, username: 'credencial.filha', occurrences: ['DRV-FILHA'] },
+      ]) {
+        const credential = await credentials.create({
+          tenantId,
+          authorityUnitId: unitId,
+          username,
+          authorityName: 'Autoridade de teste',
+          passwordHash: 'fixture-nao-usada',
+          createdBy: null,
+        });
+        const token = await signAuthoritySession({ credentialId: credential.id }, { secret: shared.sessionSecret });
+        const headers = { authorization: `Bearer ${token}` };
+        const accept = await fetch(`${base}/location-notice/accept`, {
+          method: 'POST',
+          headers: { ...headers, 'content-type': 'application/json' },
+          body: JSON.stringify({ version: AUTHORITY_LOCATION_NOTICE_VERSION }),
+        });
+        assert.equal(accept.status, 204, await accept.text());
 
-      const response = await fetch(`${base}/notification-edicts?month=${month}`, { headers });
-      const body = await response.text();
-      assert.equal(response.status, 200, body);
-      const { data } = JSON.parse(body) as {
-        data: { month: string; items: Array<{ occurrenceNumber: string }>; totalRecords: number };
-      };
-      assert.equal(data.month, month);
-      assert.deepEqual(data.items.map((item) => item.occurrenceNumber).sort(), ['DRV-FILHA', 'DRV-RAIZ']);
-      assert.equal(data.totalRecords, 2);
-      assert.equal(Object.hasOwn(data, 'previousMonthTotal'), false);
+        const response = await fetch(`${base}/notification-edicts?month=${month}`, { headers });
+        const body = await response.text();
+        assert.equal(response.status, 200, body);
+        const { data } = JSON.parse(body) as { data: Parameters<typeof renderNoticeEdictPdf>[0] & { conferenceMark: string } };
+        assert.equal(data.month, month);
+        assert.deepEqual(data.items.map((item) => item.occurrenceNumber).sort(), occurrences);
+        assert.equal(data.totalRecords, occurrences.length);
+        assert.ok(data.items.every((item) => item.creditor === 'não se aplica'));
+        assert.equal(Object.hasOwn(data, 'previousMonthTotal'), false);
+
+        const pdf = await fetch(`${base}/notification-edicts/pdf?month=${month}&conference_mark=${data.conferenceMark}`, { headers });
+        assert.equal(pdf.status, 200);
+        assert.equal(pdf.headers.get('content-type'), 'application/pdf');
+        assert.deepEqual(Buffer.from(await pdf.arrayBuffer()), renderNoticeEdictPdf(data));
+      }
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

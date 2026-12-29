@@ -218,6 +218,7 @@ export function toImpoundProcessListDto(result: ListImpoundProcessResult, option
       enteredAt: process.enteredAt ? process.enteredAt.toISOString() : null,
       declaredEnteredAt: process.declaredEnteredAt ? process.declaredEnteredAt.toISOString() : null,
       releasedAt: process.releasedAt ? process.releasedAt.toISOString() : null,
+      ...(process.nfse === undefined ? {} : { nfse: process.nfse }),
       // FP-5a — entrega no pátio (conclusão da OS vinculada); null = sem OS concluída. Não é a entrada nem início de diária.
       delivery: process.delivery
         ? {
@@ -226,6 +227,14 @@ export function toImpoundProcessListDto(result: ListImpoundProcessResult, option
             deliveredByName: process.delivery.deliveredBy ? options.userNames?.get(process.delivery.deliveredBy) ?? null : null,
           }
         : null,
+      ...(process.receptionPending === undefined ? {} : {
+        receptionPending: process.receptionPending ? {
+          reason: process.receptionPending.reason,
+          actorName: process.receptionPending.actorName
+            ?? options.userNames?.get(process.receptionPending.actorId ?? "") ?? null,
+          recordedAt: process.receptionPending.recordedAt.toISOString(),
+        } : null,
+      }),
       entryCount: process.entryCount ?? null,
       frozenAt: process.frozenAt ? process.frozenAt.toISOString() : null,
       originAuthority: process.originAuthority,
@@ -242,6 +251,7 @@ export function toImpoundProcessListDto(result: ListImpoundProcessResult, option
       offset: result.offset,
       total: result.total,
     },
+    ...(result.queueTotals === undefined ? {} : { queueTotals: result.queueTotals }),
   };
 }
 
@@ -502,6 +512,7 @@ export function toImpoundProcessDetailDto(detail: ImpoundProcessDetail, options:
     ...toExitViewDto(detail, options),
     ...(detail.yardTransfer ? { yardTransfer: toYardTransferViewDto(detail.yardTransfer) } : {}),
     ...toImpoundProcessDto(detail.process),
+    activeAuctionEvent: detail.activeAuctionEvent,
     legalRestrictions: detail.legalRestrictions.map(toLegalRestrictionDto),
     operationalProfile: toOperationalProfileDto(detail.operationalProfile, options),
     regimeEntryCompositionRequired: detail.process.regime?.entryCompositionRequired === true, // M03-03e-b F-4

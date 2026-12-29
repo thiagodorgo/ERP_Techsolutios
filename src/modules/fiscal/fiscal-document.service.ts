@@ -4,7 +4,7 @@
 // resposta do dono (plano §11): estrangeiro ⇒ 422 revisão fiscal; nenhum grant novo (rota fail-closed pela
 // permissão). O vínculo explícito do encargo determina a classificação. O emissor de produção permanece FECHADO.
 import { env } from "../../config/env.js";
-import { buildNfseProcessRead } from "./nfse-read.service.js";
+import { buildNfseProcessRead, buildNfseSummary } from "./nfse-read.service.js";
 import { sniffMimeType } from "../evidence/content-sniff.js";
 import type { VerifiedFileToSend } from "../evidence/serve-verified-file.js";
 import type { ProcessPartyRoleRepository } from "../parties/process-party.repository.js";
@@ -40,10 +40,13 @@ import { refreshNextFiscalDocument, type FiscalStatusJobResult } from "./fiscal-
 import { resolveStalledNfseCancel, type FiscalCancelJobOptions, type FiscalCancelJobResult } from "./fiscal-cancel.jobs.js";
 import { ClosedNfseIssuer, NfseDispatchClosedError, type NfseIssueRequest, type NfseIssuerPort, type NfseStatusResult, type NfseStatusTarget } from "./nfse-issuer.port.js";
 import { renderNationalDanfsePdf } from "./providers/national/national-danfse.renderer.js";
+import { isNationalCancellationEventId } from "./providers/national/national-nfse.cancel-evidence.js";
+import { isNationalCancellationReason } from "./providers/national/national-nfse.cancel-envelope.js";
 import { applyFiscalCancellationStatus } from "./providers/national/national-nfse.contract.js";
 import {
   FISCAL_DOCUMENT_STATUSES,
   FiscalDocumentError,
+  fiscalStatusTarget,
   PRINTABLE_FISCAL_DOCUMENT_STATUSES,
   readMunicipalServiceCode,
   stableNfseDispatchKey,
@@ -261,6 +264,11 @@ export class FiscalDocumentService {
   async cancel(actor: FiscalActor, documentId: string, body: unknown): Promise<{ document: FiscalDocument; replayed: boolean }> {
     const document = await this.loadDocumentInScope(actor, documentId, "action");
     const parsed = parseFiscalCancelBody(body);
+    const national = document.providerCode === "NATIONAL";
+    if (national && !isNationalCancellationReason(parsed.reason)) {
+      throw new FiscalDocumentError(422, "INVALID_FISCAL_ACTION", "national_cancel_reason_invalid",
+        "National NFS-e requires a cancellation reason of 15 to 255 characters on one line.");
+    }
     if (!hasExternalDispatch(document)) {
       throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_NOT_EXTERNAL", "fiscal_document_not_external", "This fiscal document has no external dispatch.");
     }
@@ -273,12 +281,13 @@ export class FiscalDocumentService {
       const context = await this.fiscal.resolveDocumentIssuer(actor.tenantId, intent.document.issuerSettingId);
       if (!this.issuer.cancel) throw new NfseDispatchClosedError();
       externalContacted = true;
-      const outcome = await this.issuer.cancel({ issuer: context,
-        target: intent.document.externalId ? { externalId: intent.document.externalId } : { stableKey: stableNfseDispatchKey(documentId) },
+      const outcome = await this.issuer.cancel({ issuer: national ? { ...context, tenantId: actor.tenantId } : context,
+        target: fiscalStatusTarget(intent.document),
         stableKey: intent.action.stableKey!, reason: intent.action.reason! });
       const updated = await this.actions.completeAction({ tenantId: actor.tenantId, actionId: intent.action.id,
         generation: intent.action.generation, outcome: outcome.kind,
-        code: outcome.kind === "rejected" ? outcome.code : undefined, now: new Date() });
+        code: outcome.kind === "rejected" ? outcome.code : undefined,
+        providerEventId: outcome.kind === "accepted" ? outcome.providerEventId : undefined, now: new Date() });
       return { document: updated ?? (await this.documents.findById(actor.tenantId, documentId)) ?? intent.document, replayed: false };
     } catch (error) {
       if (error instanceof NfseDispatchClosedError) {
@@ -336,15 +345,19 @@ export class FiscalDocumentService {
     const generation = claimed.refreshGeneration!;
     try {
       const context = await this.fiscal.resolveDocumentIssuer(tenantId, claimed.issuerSettingId);
-      const target: NfseStatusTarget = claimed.externalId ? { externalId: claimed.externalId } : { stableKey: stableNfseDispatchKey(claimed.id) };
+      const national = claimed.providerCode === "NATIONAL";
+      const target: NfseStatusTarget = fiscalStatusTarget(claimed);
       if (!this.issuer.queryStatus) throw new NfseDispatchClosedError();
-      const providerStatus = await this.issuer.queryStatus(context, target);
+      const providerStatus = await this.issuer.queryStatus(national ? { ...context, tenantId } : context, target);
       const now = new Date();
       const next = this.applyIssuerStatus(claimed, providerStatus, now);
       const changed = next.status !== claimed.status || next.failureCode !== claimed.failureCode || next.cancelFailureCode !== claimed.cancelFailureCode;
       const stored = await this.documents.finishRefresh(tenantId, claimed.id, generation, next, changed ? {
         action: "refresh", actorId, fromStatus: claimed.status, toStatus: next.status,
-        reasonCode: providerStatus.kind, providerReference: claimed.externalId ?? null, occurredAt: now,
+        reasonCode: providerStatus.kind,
+        providerReference: providerStatus.kind === "cancelled" && national
+          ? providerStatus.providerEventId ?? null : claimed.externalId ?? null,
+        occurredAt: now,
       } : null);
       if (!stored) throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "refresh_superseded", "Fiscal document refresh was superseded.");
       return stored;
@@ -358,6 +371,18 @@ export class FiscalDocumentService {
   }
 
   private applyIssuerStatus(document: FiscalDocument, providerStatus: NfseStatusResult, now: Date): FiscalDocument {
+    if (document.providerCode === "NATIONAL") {
+      if (providerStatus.kind === "cancelled" &&
+          isNationalCancellationEventId(document.accessKey, providerStatus.providerEventId)) {
+        if (document.status === "CONFIRMED") return { ...document, status: "CANCELLED", cancelledAt: now, updatedAt: now };
+        return applyFiscalCancellationStatus(document, providerStatus, now);
+      }
+      if (providerStatus.kind === "cancel_refused") {
+        return applyFiscalCancellationStatus(document, providerStatus, now);
+      }
+      // A consulta da nota sozinha não conclui o cancelamento, nem substitui a confirmação atômica da DPS.
+      return document;
+    }
     if (document.status === "CONFIRMED" && providerStatus.kind !== "cancelled") {
       throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_INVALID_STATE", "refresh_invalid_state", "A confirmed fiscal document can only be refreshed to cancelled.");
     }
@@ -636,6 +661,24 @@ export class FiscalDocumentService {
     });
     if (!source) throw processNotFound();
     return buildNfseProcessRead(source, now);
+  }
+
+  async readNfseSummary(actor: FiscalActor, requestedYard: unknown) {
+    if (requestedYard !== undefined && (typeof requestedYard !== "string" || !UUID.test(requestedYard))) {
+      throw new FiscalDocumentError(400, "FISCAL_DOCUMENT_INVALID", "invalid_yard_id", "yard_id must be a UUID.");
+    }
+    const yardId = requestedYard?.toLowerCase();
+    const scope = await this.yardAuthorizer.resolveAccessScope(actor);
+    const now = new Date();
+    const source = await this.documents.readNfseSummary({ actor, scope, yardId, now });
+    return buildNfseSummary(source, now);
+  }
+
+  async readNfseForImpoundList(actor: FiscalActor, yardId: string | undefined, now: Date, processIds?: readonly string[]) {
+    if (processIds?.length === 0) return [];
+    const scope = await this.yardAuthorizer.resolveAccessScope(actor);
+    const { processes } = await this.documents.readNfseSummary({ actor, scope, yardId, now, list: { processIds } });
+    return processes;
   }
 }
 

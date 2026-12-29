@@ -123,6 +123,12 @@ export function formatStatementDate(value: string | null | undefined): string {
   return new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric" }).format(date);
 }
 
+// Competência "AAAA-MM" → "MM/AAAA".
+export function formatCompetencia(value: string | null | undefined): string {
+  const match = /^(\d{4})-(\d{2})/.exec(value ?? "");
+  return match ? `${match[2]}/${match[1]}` : "—";
+}
+
 const EMPTY_SUMMARY: ProfessionalStatementSummary = { currentBalance: 0, totalDebits: 0, totalCredits: 0, count: 0 };
 const EMPTY_PAGINATION = { limit: 20, offset: 0, total: 0 } as const;
 

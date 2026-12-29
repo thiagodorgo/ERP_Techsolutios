@@ -6,7 +6,7 @@ import { emptyAccesses, emptySessions } from "./sessions.types";
 
 // Ω4C PR-11 — services frontend do admin de sessões. Gates backend: GET /sessions (sessions:read),
 // GET /sessions/access-history (audit.read), POST /sessions/:id/revoke (sessions:revoke). D-007: modo mock
-// → lista VAZIA honesta; 403 → estado "acesso não permitido"; erro real (5xx/rede) → fallback vazio. O front
+// → lista VAZIA honesta; 401/403 → estado "acesso não permitido"; erro real (5xx/rede) → fallback vazio. O front
 // nunca inventa sessão nem acesso.
 
 // Sessões ativas (revoked_at IS NULL AND expires_at > now, tenant-scoped no backend).
@@ -17,7 +17,7 @@ export async function getActiveSessions(context: SessionsApiContext): Promise<Se
     const payload = await apiRequest<{ data: unknown }>("/sessions", context);
     return { sessions: adaptSessions(payload.data), source: "api" };
   } catch (error) {
-    if (error instanceof ApiError && error.status === 403) {
+    if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
       return emptySessions("forbidden");
     }
     return emptySessions("fallback");
@@ -32,7 +32,7 @@ export async function getAccessHistory(context: SessionsApiContext): Promise<Acc
     const payload = await apiRequest<{ data: unknown }>("/sessions/access-history", context);
     return { accesses: adaptAccesses(payload.data), source: "api" };
   } catch (error) {
-    if (error instanceof ApiError && error.status === 403) {
+    if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
       return emptyAccesses("forbidden");
     }
     return emptyAccesses("fallback");

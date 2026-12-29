@@ -79,6 +79,47 @@ export type CashDayReport = {
 
 export type CashToReview = { readonly count: number; readonly short: string; readonly over: string };
 
+/** A marca da conferência (F4): o servidor devolve a etiqueta, o autor, a data e a nota do que foi apurado. */
+export type CashReview = { readonly label: string; readonly by: string; readonly at: string; readonly note: string };
+
+export type CashHistoryFilters = {
+  readonly period: "30" | "7" | "custom";
+  readonly from?: string;
+  readonly to?: string;
+  readonly personId?: string;
+  readonly onlyToReview: boolean;
+  readonly limit: number;
+  readonly offset: number;
+};
+
+export type CashHistoryItem = {
+  readonly id: string;
+  readonly yardName: string;
+  readonly accountName: string | null;
+  readonly openedBy: string;
+  readonly openedAt: string;
+  readonly closedBy: string | null;
+  readonly closedAt: string | null;
+  readonly opening: string;
+  readonly expected: string | null;
+  readonly counted: string | null;
+  readonly difference: string | null;
+  readonly differenceJustification: string | null;
+  /** Quem conferiu a diferença, quando e o que apurou; null enquanto ninguém marcou (F4). */
+  readonly review: CashReview | null;
+  readonly received: string;
+  readonly otherInflow: string;
+  readonly otherOutflow: string;
+  readonly previousCounted: string | null;
+};
+
+export type CashHistory = {
+  readonly total: number;
+  readonly people: readonly { readonly id: string; readonly name: string }[];
+  readonly toReview: CashToReview;
+  readonly items: readonly CashHistoryItem[];
+};
+
 export type CashFilters = {
   readonly yardId?: string;
   readonly method?: CashMethod;

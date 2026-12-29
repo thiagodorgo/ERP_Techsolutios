@@ -99,7 +99,7 @@ async function lotted(ctx: Ctx, who: AuctionActorContext): Promise<void> {
   await auction.lotForAuction(who, ctx.processId, { round_number: 1 });
 }
 
-const sale = (round = 1) => ({ round_number: round, auction_on: localDateStr(new Date(), "America/Sao_Paulo"), sold_amount: "1.00", winner_ref: "ARREMATANTE-1", sale_note_reference: "NOTA-1" });
+const sale = (round = 1) => ({ round_number: round, auction_on: localDateStr(new Date(), "America/Sao_Paulo"), sold_amount: "100.00", winner_ref: "ARREMATANTE-1", sale_note_reference: "NOTA-1" });
 const confirm = (round = 1) => ({ round_number: round, payment_confirmed: true });
 
 async function auctioned(who: AuctionActorContext): Promise<Ctx> {
@@ -163,7 +163,7 @@ test("segregacao: a venda falsa de uma pessoa so para no encerramento", async (t
   const auctionPath = `/impound-processes/${ctx.processId}/auction`;
   await withApp(async (baseUrl) => {
     const post = (path: string, body: unknown, user = who) => call(baseUrl, user, "manager", "POST", path, body);
-    // Uma pessoa só: edital, avaliação de R$ 1, preparo, lote e lance de R$ 1.
+    // Uma pessoa só: edital, avaliação de R$ 1, preparo, lote e lance de R$ 100.
     assert.equal((await post(`${auctionPath}/edicts`, { round_number: 1, classification: "CONSERVED", edict_reference: "EDITAL-1", published_at: new Date().toISOString(), business_days: 15 })).status, 201);
     assert.equal((await post(`${auctionPath}/appraisal`, { round_number: 1, appraisal_amount: "1.00", min_bid_amount: "1.00" })).status, 200);
     assert.equal((await post(`${auctionPath}/prep`, { round_number: 1 })).status, 200);
@@ -213,7 +213,7 @@ test("segregacao: arremate importado tem como autor quem importou; repetir a ven
   const eventId = await newEvent(importer);
   await addToLot(importer, eventId, ctx.processId);
   const auction = createMemoryAuctionService();
-  const csv = `outcome,round_number,sold_amount,winner_ref,sale_note_reference,process_id\nSOLD,1,1.00,ARREMATANTE-1,NOTA-1,${ctx.processId}\n`;
+  const csv = `outcome,round_number,sold_amount,winner_ref,sale_note_reference,process_id\nSOLD,1,100.00,ARREMATANTE-1,NOTA-1,${ctx.processId}\n`;
   assert.equal((await auction.importResults(importer, eventId, { content: csv })).appliedCount, 1);
   const replay = await auction.recordSale(second, ctx.processId, sale());
   assert.equal(replay.created, false);
@@ -346,9 +346,9 @@ test("segregacao: arquivo e par trocado seguem a mesma regra", async () => {
   const header = "outcome,round_number,sold_amount,winner_ref,sale_note_reference,process_id,lot_id";
   const refusedFile = await auction.importResults(who, eventId, { content: [
     header,
-    `SOLD,1,1.00,W,NF,${loose.processId},`,
-    `SOLD,1,1.00,W,NF,${second.processId},${firstLot}`,
-    `SOLD,1,1.00,W,NF,,${randomUUID()}`,
+    `SOLD,1,100.00,W,NF,${loose.processId},`,
+    `SOLD,1,100.00,W,NF,${second.processId},${firstLot}`,
+    `SOLD,1,100.00,W,NF,,${randomUUID()}`,
   ].join("\n") });
   const codes = ["LOT_NOT_IN_EVENT", "LOT_PROCESS_MISMATCH", "LOT_NOT_FOUND"];
   assert.deepEqual(refusedFile.rows.map((row) => (row as Row).code), codes);
@@ -359,7 +359,7 @@ test("segregacao: arquivo e par trocado seguem a mesma regra", async () => {
 
   // Só pelo lote e com o par certo, entra.
   const applied = await auction.importResults(who, eventId, { content: [
-    header, `SOLD,1,1.00,W,NF,,${firstLot}`, `SOLD,1,1.00,W,NF,${second.processId.toUpperCase()},`,
+    header, `SOLD,1,100.00,W,NF,,${firstLot}`, `SOLD,1,100.00,W,NF,${second.processId.toUpperCase()},`,
   ].join("\n") });
   assert.deepEqual([applied.appliedCount, applied.rejectedCount], [2, 0], JSON.stringify(applied.rows));
 });

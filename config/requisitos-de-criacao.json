@@ -132,6 +132,21 @@
     "timezone": "Fuso horário"
   },
   "cadastros": {
+    "platformPayoutShareRate": {
+      "classe": "CADASTRO",
+      "exige": [
+        "rate_percent",
+        "reason"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/platform/platform-payout-share.controller.ts",
+        "funcao": "parsePlatformPayoutShareVersionCreateBody"
+      },
+      "tela": null,
+      "teste": "tests/leg-m05-01-platform-share-input.test.ts",
+      "rotas": [],
+      "falta": null
+    },
     "providerConnection": {
       "classe": "CADASTRO",
       "exige": ["kind", "provider", "environment", "label"],
@@ -1392,6 +1407,89 @@
     }
   },
   "internos": {
+    "platformPayoutShareActionReceipt": {
+      "classe": "INTERNO",
+      "exige": [
+        "tenant_id",
+        "actor_user_id",
+        "client_action_id"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/platform/platform-payout-share.service.ts",
+        "funcao": "createPlatformPayoutShareVersion"
+      },
+      "tela": null,
+      "teste": "tests/leg-m05-01-platform-share-create.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Recibo gravado pelo servidor na mesma transação da versão da taxa, para o reenvio da mesma ação devolver o mesmo resultado. Ninguém o cadastra."
+    },
+    "payoutObligationReceipt": {
+      "classe": "INTERNO",
+      "exige": [
+        "tenant_id",
+        "yard_id",
+        "process_id",
+        "obligation_key",
+        "payment_ref"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/payouts/payout-obligation-prisma.repository.ts",
+        "funcao": "save"
+      },
+      "tela": null,
+      "teste": "tests/leg-m05-03-settlement-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Registro gravado pelo servidor quando um pagamento confirmado chega a uma obrigação de repasse que já existe. Ninguém o cadastra."
+    },
+    "duplicatePaymentRefundCase": {
+      "classe": "INTERNO",
+      "exige": [
+        "tenant_id",
+        "receipt_id"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/payouts/payout-obligation-prisma.repository.ts",
+        "funcao": "save"
+      },
+      "tela": null,
+      "teste": "tests/leg-m05-03-settlement-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Caso de devolução aberto pelo servidor junto do recibo de um pagamento em duplicidade, sempre ligado a esse recibo. Ninguém o cadastra."
+    },
+    "legacyImportRun": {
+      "classe": "INTERNO",
+      "exige": [
+        "targetYardLegacyId",
+        "dryRun"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/legacy-import/legacy-import-run-input.ts",
+        "funcao": "parseLegacyImportRunInput"
+      },
+      "tela": null,
+      "teste": "tests/b-cad-virada-run-app.test.ts",
+      "rotas": [
+        "POST /api/v1/legacy-import/run"
+      ],
+      "falta": null,
+      "motivo": "Executa a carga de um pátio a partir da fonte aprovada. O pátio criado por ela segue os critérios do cadastro de pátio; sem eles, fica em espera."
+    },
+    "fiscalCteProfile": {
+      "classe": "INTERNO",
+      "exige": ["issuerSettingId", "model", "uf", "cfop", "nature", "series", "environment", "sourceRef", "createdBy"],
+      "conferidoEm": {
+        "arquivo": "src/modules/fiscal/cte-profile.ts",
+        "funcao": "createCteProfileDraftInTx"
+      },
+      "tela": null,
+      "teste": "tests/b-leg-m07-03-cte-profile-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Guarda cada versão do rascunho do perfil de CT-e da matriz; sem identidade fiscal vigente e aprovada nada é gravado, e o emissor vem dela."
+    },
     "fiscalCteTransportConfirmation": {
       "classe": "INTERNO",
       "exige": ["processId", "confirmedByUserId", "confirmedAt", "origin", "destination"],
@@ -1417,6 +1515,32 @@
       "rotas": ["POST /api/v1/impound-processes/:processId/reception-documents/confirm"],
       "falta": null,
       "motivo": "Confere documentos de um processo existente em recepção, sob o alcance do ator e com a versão esperada da conferência."
+    },
+    "impoundPaymentRequery": {
+      "classe": "INTERNO",
+      "exige": ["processId"],
+      "conferidoEm": {
+        "arquivo": "src/modules/impound-payments/impound-payment.service.ts",
+        "funcao": "requery"
+      },
+      "tela": null,
+      "teste": "tests/b-leg-m03-06c-requery-db.test.ts",
+      "rotas": ["POST /api/v1/impound-processes/:processId/online-payment/requery"],
+      "falta": null,
+      "motivo": "Consulta de novo um pagamento já criado, sob o alcance do ator; não cria cadastro nem cobrança."
+    },
+    "receptionPendingReason": {
+      "classe": "INTERNO",
+      "exige": ["processId", "reason"],
+      "conferidoEm": {
+        "arquivo": "src/modules/impound/impound.repository.ts",
+        "funcao": "receptionPendingReason"
+      },
+      "tela": null,
+      "teste": "tests/b-app-ponta-f7-receber-travas-db.test.ts",
+      "rotas": ["POST /api/v1/impound-processes/:processId/reception-pending"],
+      "falta": null,
+      "motivo": "Registra na trilha o motivo de um processo existente seguir em recepção, sob o alcance do ator; não cria cadastro."
     },
     "fieldVehicleQrRead": {
       "classe": "INTERNO",
@@ -1855,6 +1979,21 @@
       ],
       "falta": null,
       "motivo": "junção e aceite de um pedido do órgão que já existe; a OS do aceite só nasce com proprietário, placa, modelo, cor, pátio e serviço (422 triage_incomplete, provado em tests/b-triagem-aceite-db.test.ts)"
+    },
+    "authorityRemovalClaim": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/authority/authority-removal-queue.service.ts",
+        "funcao": "claim"
+      },
+      "tela": null,
+      "teste": "tests/leg-m09-04c-claim-service.test.ts",
+      "rotas": [
+        "POST /api/v1/authority-removals/:callId/claim"
+      ],
+      "falta": null,
+      "motivo": "tomada de um chamado que já existe e já tem OS, não cadastro: exige motorista ativo vinculado à pessoa e chamado no alcance dele, sem despacho ativo; as estimativas de distância e tempo são opcionais"
     },
     "auctionSamePersonException": {
       "classe": "INTERNO",
@@ -2596,6 +2735,90 @@
       ],
       "falta": null,
       "motivo": "linha de pedido da troca administrada de e-mail, não cadastro: só nasce pelo fluxo administrado (pedido sob users.manage, cancelamento e confirmação pelo portão único da redefinição de senha), nunca por cadastro direto; guarda só resumo do token, destino e e-mail anterior do aviso"
+    },
+    "cashSessionDifferenceReview": {
+      "classe": "INTERNO",
+      "exige": [
+        "note"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/financial-cash-sessions/yard-cash-session.service.ts",
+        "funcao": "review"
+      },
+      "tela": null,
+      "teste": "tests/b-pagina-do-caixa-conferencia.test.ts",
+      "rotas": [
+        "POST /api/v1/yard-cash-sessions/:cashSessionId/review"
+      ],
+      "falta": null,
+      "motivo": "marca a conferência da diferença de um caixa já fechado, não cadastro: exige a nota, recusa caixa aberto, sem diferença ou já conferido, e recusa quem fechou o próprio caixa"
+    },
+    "additionalServiceCatalogItem": {
+      "classe": "INTERNO",
+      "exige": [
+        "code",
+        "label",
+        "description",
+        "active",
+        "unitPrice"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/subscription-billing/additional-services/additional-service.service.ts",
+        "funcao": "create"
+      },
+      "tela": null,
+      "teste": "tests/b-leg-m13-08e-additional-services.test.ts",
+      "rotas": [
+        "POST /api/v1/platform/billing/additional-services"
+      ],
+      "falta": null,
+      "motivo": "catálogo de preços da própria plataforma, não cadastro da organização: só quem administra a cobrança da plataforma escreve, e o servidor recusa item sem código, nome, descrição, situação ou preço"
+    },
+    "yard_provider_assignments": {
+      "classe": "INTERNO",
+      "exige": [
+        "yard_id",
+        "kind",
+        "environment",
+        "connection_id"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/provider-connections/provider-assignments-prisma.repository.ts",
+        "funcao": "insertLive"
+      },
+      "tela": null,
+      "teste": "tests/provider-assignments.repository.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "vínculo entre um pátio e uma conexão de provedor que já existem, não cadastro: só a rota de atribuição o grava, e o repositório confere alcance, pátio ativo e conexão antes"
+    },
+    "yardProviderAssignmentStart": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["kind", "connectionId", "yardIds", "reason"],
+      "conferidoEm": {
+        "arquivo": "src/modules/provider-connections/provider-connections.validators.ts",
+        "funcao": "parseAssignYards"
+      },
+      "tela": null,
+      "teste": "tests/b-prov-f3-assignments.test.ts",
+      "rotas": ["POST /api/v1/provider-assignments"],
+      "falta": null,
+      "motivo": "Liga pátios existentes a uma conexão de provedor existente, com motivo obrigatório; quem não gere conexões ou não alcança o pátio é recusado."
+    },
+    "yardProviderAssignmentEnd": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["kind", "environment", "yardIds", "reason"],
+      "conferidoEm": {
+        "arquivo": "src/modules/provider-connections/provider-connections.validators.ts",
+        "funcao": "parseEndAssignments"
+      },
+      "tela": null,
+      "teste": "tests/b-prov-f3-assignments.test.ts",
+      "rotas": ["POST /api/v1/provider-assignments/end"],
+      "falta": null,
+      "motivo": "Encerra o vínculo vigente entre pátios e conexão de provedor, com motivo obrigatório; não cria cadastro nenhum."
     }
   },
   "semCriterio": [

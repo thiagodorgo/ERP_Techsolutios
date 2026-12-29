@@ -5,6 +5,7 @@ import { resolveEffectiveActorAccessScope } from "../core-saas/access-scope/user
 import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
 import type { ProfileScope } from "../jurisdiction/jurisdiction.types.js";
 import { buildImpoundAccessScopeSql, type ImpoundAccessScopeFilter } from "./impound-prisma.repository.js";
+import { ENTRY_YARD_ID_SQL } from "./impound-yard-transfer.js";
 import { appendNotificationEventTx, isUniqueViolation, lockProcessTx, type LockedProcessRow } from "./impound.notification-chain-tx.js";
 import { buildDispatchEventPayload, type DeliveryCounts } from "./impound.notification-dispatch.js";
 import { PrismaNotificationDispatchRepository } from "./impound.notification-dispatch-prisma.repository.js";
@@ -495,9 +496,22 @@ export class PrismaNotificationRepository implements NotificationRepository {
     const conditions: Prisma.Sql[] = [
       Prisma.sql`pn.tenant_id = ${input.tenantId}::uuid`,
       Prisma.sql`pn.kind = ${input.kind}`,
-      Prisma.sql`pn.due_at >= ${input.from}`,
-      Prisma.sql`pn.due_at < ${input.toExclusive}`,
     ];
+    const fallbackWindow = Prisma.sql`pn.due_at >= ${input.from} AND pn.due_at < ${input.toExclusive}`;
+    let processZoneJoin = Prisma.empty;
+    if (input.processMonth) {
+      const start = `${input.processMonth}-01`;
+      processZoneJoin = Prisma.sql`
+        LEFT JOIN yards entry_y ON entry_y.tenant_id = ip.tenant_id AND entry_y.id = ${ENTRY_YARD_ID_SQL}
+        LEFT JOIN pg_timezone_names entry_zone ON lower(entry_zone.name) = lower(entry_y.timezone)`;
+      const localDue = Prisma.sql`(pn.due_at AT TIME ZONE entry_zone.name)`;
+      conditions.push(Prisma.sql`COALESCE(
+        ${localDue} >= ${start}::timestamp AND ${localDue} < (${start}::timestamp + interval '1 month'),
+        ${fallbackWindow}
+      )`);
+    } else {
+      conditions.push(fallbackWindow);
+    }
     if (input.status) conditions.push(Prisma.sql`pn.status = ${input.status}`);
     if (input.allowedBranchIds || input.allowedYardIds) {
       const branchIds = [...(input.allowedBranchIds ?? [])];
@@ -523,6 +537,7 @@ export class PrismaNotificationRepository implements NotificationRepository {
       LEFT JOIN financial_institutions fi ON fi.tenant_id = ip.tenant_id AND fi.id = ip.financial_institution_id
       LEFT JOIN yards y ON y.tenant_id = ip.tenant_id AND y.id = ip.yard_id
       ${unitJoin}
+      ${processZoneJoin}
       WHERE ${Prisma.join(conditions, " AND ")}
       ${NOTIFICATION_STABLE_ORDER}
     `;
@@ -866,6 +881,7 @@ export type EdictNotificationQuery = {
   readonly kind: string; // sempre 'COMPLEMENTARY_EDICT' (fixo no contrato 05a)
   readonly from: Date;
   readonly toExclusive: Date;
+  readonly processMonth?: string;
   readonly status?: string;
   readonly allowedBranchIds?: readonly string[];
   readonly allowedYardIds?: readonly string[];

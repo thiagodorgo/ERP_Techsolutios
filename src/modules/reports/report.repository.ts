@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { memoryProcessReportRepository, readRemovalScopeOptions } from "./report.process.repository.js";
 import { queryCashFlowProjection, queryCashFlowProjectionItems } from "./report.cash-flow.repository.js";
 import { projectionFromMemory, projectionItemsFromMemory } from "./report.cash-flow.js";
 import type { CashFlowProjectionItemsQuery, CashFlowProjectionItemsResult, CashFlowProjectionQuery, CashFlowProjectionRepositoryResult, ProjectionData } from "./report.types.js";
@@ -185,13 +186,15 @@ export class PrismaReportRepository implements ReportRepository {
 
   listScopes(tenantId: string, scope: { organizationWide: boolean; branchIds: readonly string[]; yardIds: readonly string[]; authorityIds: readonly string[] }): Promise<ReportScopeOptions> {
     return withTenantRls(this.client, tenantId, async (tx) => {
-      const [branches, yards, authorities] = await Promise.all([
+      const [branches, yards, authorities, removalOptions] = await Promise.all([
         tx.branch.findMany({ where: { tenant_id: tenantId, ...(scope.organizationWide ? {} : { id: { in: [...scope.branchIds] } }) }, select: { id: true, name: true, kind: true }, orderBy: [{ kind: "asc" }, { name: "asc" }] }),
         tx.yard.findMany({ where: { tenant_id: tenantId, ...(scope.organizationWide ? {} : { id: { in: [...scope.yardIds] } }) }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
         tx.jurisdictionProfile.findMany({ where: { tenant_id: tenantId, ...(scope.organizationWide ? {} : { id: { in: [...scope.authorityIds] } }) }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
+        readRemovalScopeOptions(tx, tenantId, scope.organizationWide ? undefined : scope.yardIds),
       ]);
       return {
         organizationWide: scope.organizationWide,
+        ...removalOptions,
         branches: branches.map((row): ReportScopeOption => ({ id: row.id, label: row.name, kind: row.kind })),
         yards: yards.map((row): ReportScopeOption => ({ id: row.id, label: row.name, kind: "PATIO" })),
         authorities: authorities.map((row): ReportScopeOption => ({ id: row.id, label: row.name, kind: "AUTORIDADE" })),
@@ -283,7 +286,12 @@ export class InMemoryReportRepository implements ReportRepository {
     }
     return { processes, chargesByProcess, capDaysSetting: this.stockCapDays.get(input.tenantId) ?? null, currency: currency ?? "BRL", queryCount };
   }
-  async listScopes(_tenantId: string, scope: { organizationWide: boolean }): Promise<ReportScopeOptions> { return { organizationWide: scope.organizationWide, branches: [], yards: [], authorities: [] }; }
+  async listScopes(tenantId: string, scope: { organizationWide: boolean; yardIds: readonly string[] }): Promise<ReportScopeOptions> {
+    return {
+      organizationWide: scope.organizationWide, branches: [], yards: [], authorities: [],
+      ...memoryProcessReportRepository.listRemovalScopeOptions(tenantId, scope.organizationWide ? undefined : scope.yardIds),
+    };
+  }
   async recordExport(tenantId: string, actorUserId: string, metadata: Prisma.InputJsonObject): Promise<void> { this.audits.push({ tenantId, actorUserId, metadata }); }
   reset(): void { this.projectionData.clear(); this.lastProjectionQuery = undefined; this.lastProjectionItemsQuery = undefined; this.rows = []; this.audits.length = 0; this.lastQuery = undefined; this.financialQueries.length = 0; this.stockProcesses = []; this.stockCharges.clear(); this.stockCapDays.clear(); this.lastStockQuery = undefined; }
 }

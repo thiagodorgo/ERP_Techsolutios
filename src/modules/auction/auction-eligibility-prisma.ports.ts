@@ -1,11 +1,9 @@
-import { withTenantRls } from "../../database/rls.js";
 import { LEGAL_RESTRICTION_TYPE_LABELS } from "../impound/impound.dto.js";
 import { isNotificationTrailComplete } from "../impound/impound.notifications.js";
 import { ChargeError } from "../charging/charge.types.js";
 import { auctionLotVehicleLabel } from "./auction.repository.js";
 import { AuctionError, type AuctionDebtsSettledPort } from "./auction.types.js";
-import { PrismaAuctionSettledWithdrawal } from "./auction-settled-withdrawal-prisma.js";
-import { hasRegisteredOwnerNotice } from "./auction.eligibility.js";
+import { AUCTION_LISTABLE_STATUSES, hasRegisteredOwnerNotice, isOwnerInitialSatisfied } from "./auction.eligibility.js";
 import type {
   AuctionEligibilityCandidatesPort,
   AuctionEligibilityCandidateData,
@@ -21,14 +19,13 @@ export async function createPrismaAuctionEligibilityPorts(): Promise<{
   readonly balance: AuctionEventBalanceSnapshotPort;
   readonly debtsSettled: AuctionDebtsSettledPort;
 }> {
-  const [{ createPrismaAuctionPorts }, { createPrismaImpoundRepository }, { createPrismaYardRepository }, { createDefaultChargeService }, { createDefaultNotificationService }, { prisma }] =
+  const [{ createPrismaAuctionPorts }, { createPrismaImpoundRepository }, { createPrismaYardRepository }, { createDefaultChargeService }, { createDefaultNotificationService }] =
     await Promise.all([
       import("./auction-prisma.repository.js"),
       import("../impound/impound-prisma.repository.js"),
       import("../yard/yard-prisma.repository.js"),
       import("../charging/charge.service.js"),
       import("../impound/impound.notifications.service.js"),
-      import("../../database/prisma.js"),
     ]);
   const [ports, impound, yards, charge, notificationService] = await Promise.all([
     createPrismaAuctionPorts(),
@@ -44,7 +41,7 @@ export async function createPrismaAuctionEligibilityPorts(): Promise<{
     // apto não sai do leilão só por ter avançado da custódia.
     const result = await impound.listProcesses({
       tenantId,
-      statuses: ["ACTIVE_CUSTODY", "AUCTION_ELIGIBLE", "AUCTION_PREP"],
+      statuses: AUCTION_LISTABLE_STATUSES,
       limit: 100_000,
       offset: 0,
       allowedYardIds: scope && !scope.organizationWide ? [...scope.yardIds] : undefined,
@@ -73,6 +70,10 @@ export async function createPrismaAuctionEligibilityPorts(): Promise<{
       );
       candidatesData.push({
         processId: item.id,
+        status: item.status,
+        scopeNotPublic: profile?.scope !== "PUBLIC_AGREEMENT",
+        ownerInitialSatisfied: isOwnerInitialSatisfied(notifications),
+        custodyGap: await ports.custodyGap(tenantId, item.id, item.yardId),
         yardId: item.yardId ?? null,
         authorityId: item.profileId,
         enteredAt: item.enteredAt ?? null,
@@ -103,6 +104,7 @@ export async function createPrismaAuctionEligibilityPorts(): Promise<{
         asOf: stmt.asOf,
         asOfSource: stmt.asOfSource,
         blocked: stmt.projection.blocked,
+        blockedBy: stmt.projection.blockedBy,
       };
     } catch (error) {
       if (error instanceof ChargeError && error.reason === "as_of_in_past") {
@@ -112,8 +114,5 @@ export async function createPrismaAuctionEligibilityPorts(): Promise<{
     }
   };
 
-  const debtsSettled: AuctionDebtsSettledPort = (tenantId, processId) =>
-    withTenantRls(prisma, tenantId, (tx) => new PrismaAuctionSettledWithdrawal(tx).areDebtsSettled(tenantId, processId));
-
-  return { candidates, balance, debtsSettled };
+  return { candidates, balance, debtsSettled: ports.debtsSettled };
 }

@@ -75,6 +75,12 @@ export function usePlatformOrganizationDetail(organizationId: string | undefined
           setState(next);
           return next;
         }
+        // Recusa do servidor não é "desatualizado": tira o dado da tela e mostra acesso não permitido.
+        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+          next = { organization: null, data: { ...emptyTenantDetail("fallback"), forbidden: true }, loading: false, stale: false };
+          setState(next);
+          return next;
+        }
         setState((current) => {
           next = background && current.data.detail ? { ...current, loading: false, stale: true } : { organization: null, data: emptyTenantDetail("fallback"), loading: false, stale: false };
           return next;

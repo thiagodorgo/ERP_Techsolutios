@@ -95,6 +95,44 @@ export function validateServiceItem(input: ServiceItemCreatePayload): ServiceIte
   return errors;
 }
 
+const MISSING_FIELD_LABELS: Partial<Record<ServiceItemFieldError["field"], string>> = {
+  category: "categoria",
+  serviceType: "tipo de serviço",
+  pricingMode: "forma de preço",
+  basePrice: "preço base",
+  isVehicleService: "se é de veículo",
+};
+
+// O que falta no cadastro, pela mesma conferência do formulário. Lista vazia = cadastro completo.
+export function getMissingServiceFields(service: ServiceItem): string[] {
+  const errors = validateServiceItem({
+    name: service.name,
+    category: service.category ?? undefined,
+    serviceType: service.serviceType ?? undefined,
+    pricingMode: service.pricingMode ?? undefined,
+    basePrice: service.basePrice,
+    isVehicleService: service.isVehicleService ?? undefined,
+  });
+  return errors.flatMap((error) => MISSING_FIELD_LABELS[error.field] ?? []);
+}
+
+const SERVICE_TYPE_LABELS: Record<string, string> = {
+  reboque: "Reboque",
+  socorro: "Socorro mecânico",
+  residencial: "Reparo residencial",
+  outro: "Outro",
+};
+
+export function getServiceTypeLabel(value: string | null): string {
+  return value ? (SERVICE_TYPE_LABELS[value] ?? value) : "—";
+}
+
+export function getPricingModeLabel(value: ServiceItem["pricingMode"]): string {
+  if (value === "fixed") return "Preço fixo";
+  if (value === "on_estimate") return "Sob orçamento";
+  return "—";
+}
+
 // Situação de cadastro do serviço (masculino: "Ativo"/"Inativo") — distinta do status operacional.
 export function getServiceStatusLabel(isActive: boolean): string {
   return isActive ? "Ativo" : "Inativo";

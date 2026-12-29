@@ -1,5 +1,5 @@
 import { Bell, CalendarDays, CircleDollarSign, PlusCircle, Receipt, Scale, Truck, Wallet, X } from "lucide-react";
-import { useState, type CSSProperties } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 
 import { DenseTable } from "../../../../components/dense-list";
 import type { DenseColumn } from "../../../../components/dense-list/types";
@@ -18,6 +18,9 @@ import {
   getDailyWindowLabel,
   getLinePrimaryLabel,
 } from "../charges.adapter";
+import { useCanCheckLegacyBilling } from "../../legacy-billing/ConferenciaPeriodoAba";
+import { ConferenciaPeriodoModal } from "../../legacy-billing/ConferenciaPeriodoModal";
+import { useLegacyBillingContext } from "../../legacy-billing/useLegacyBilling";
 import type { ChargeCommentView, ChargeKind, ChargeLine, ChargeStatementView, ChargeSubtotal, DailyModel } from "../charges.types";
 
 // (5) Guia de débitos — memória de cálculo do processo (RN-DIA-06). B-LEG-M03-03e-a: refeita no padrão do sistema
@@ -62,7 +65,14 @@ export function matchesFilter(line: ChargeLine, filter: GuiaFilter | null): bool
   return line.kind === filter;
 }
 
+type ConferenceVehicle = {
+  readonly label: string;
+  readonly enteredAt: string | null;
+};
+
 export function GuiaDebitos({
+  conferenceVehicle,
+  fiscalAction,
   statement,
   loading,
   error,
@@ -79,7 +89,10 @@ export function GuiaDebitos({
   canComment = false,
   commentSaving = false,
   onComment,
+  printing = false,
 }: {
+  readonly conferenceVehicle?: ConferenceVehicle;
+  readonly fiscalAction?: ReactNode;
   readonly statement: ChargeStatementView | null;
   readonly loading: boolean;
   readonly error: string | null;
@@ -97,6 +110,8 @@ export function GuiaDebitos({
   readonly canComment?: boolean;
   readonly commentSaving?: boolean;
   readonly onComment?: (body: string, alert: boolean, chargeId: string) => Promise<boolean>;
+  /** Documento impresso: a lista sai inteira, sem paginação (o papel não tem "Próxima"). */
+  readonly printing?: boolean;
 }) {
   const [filter, setFilter] = useState<GuiaFilter | null>(null);
   const [offset, setOffset] = useState(0);
@@ -118,7 +133,15 @@ export function GuiaDebitos({
 
   return (
     <div className="m03-guia-debitos">
-      <Card title="Guia de débitos" action={launchAction}>
+      <Card
+        title="Guia de débitos"
+        action={fiscalAction ? (
+          <div className="work-orders-actions">
+            {fiscalAction}
+            {launchAction}
+          </div>
+        ) : launchAction}
+      >
         {denied ? (
           <StatePanel tone="forbidden" title="Sem acesso à guia de débitos" detail="Você não tem permissão para consultar os encargos deste processo de custódia." embedded />
         ) : loading && !statement ? (
@@ -135,12 +158,14 @@ export function GuiaDebitos({
           <EmptyGuide />
         ) : (
           <GuideBody
+            conferenceVehicle={conferenceVehicle}
             statement={statement}
             filter={filter}
             onFilter={applyFilter}
             offset={offset}
             onOffset={setOffset}
-            pageSize={pageSize}
+            pageSize={printing && statement.lines.length > 0 ? statement.lines.length : pageSize}
+            printing={printing}
             onPageSize={(size) => {
               setPageSize(size);
               setOffset(0);
@@ -178,12 +203,14 @@ function EmptyGuide() {
 }
 
 function GuideBody({
+  conferenceVehicle,
   statement,
   filter,
   onFilter,
   offset,
   onOffset,
   pageSize,
+  printing,
   onPageSize,
   expandedId,
   onToggle,
@@ -200,12 +227,14 @@ function GuideBody({
   commentSaving,
   onComment,
 }: {
+  readonly conferenceVehicle?: ConferenceVehicle;
   readonly statement: ChargeStatementView;
   readonly filter: GuiaFilter | null;
   readonly onFilter: (next: GuiaFilter | null) => void;
   readonly offset: number;
   readonly onOffset: (next: number) => void;
   readonly pageSize: number;
+  readonly printing: boolean;
   readonly onPageSize: (size: number) => void;
   readonly expandedId: string | null;
   readonly onToggle: (id: string) => void;
@@ -284,6 +313,19 @@ function GuideBody({
 
       <GuideKpis statement={statement} totalLabel={totalLabel} filter={filter} onFilter={onFilter} />
 
+      {statement.legacyRemovalState === "settled_in_legacy" ? (
+        <Alert tone="info" title="Remoção">Reboque: recebido no sistema antigo</Alert>
+      ) : null}
+      {statement.legacyRemovalState === "unconfirmed" || statement.legacyRemovalState === "needs_correction" ? (
+        <Alert tone="warning" title={statement.legacyRemovalState === "needs_correction"
+          ? "Corrija a conferência do reboque no sistema antigo"
+          : "Falta conferir o reboque no sistema antigo"}>
+          {conferenceVehicle && !stale ? (
+            <LegacyRemovalConference key={statement.processId} processId={statement.processId} vehicle={conferenceVehicle} onDone={onRetry} />
+          ) : null}
+        </Alert>
+      ) : null}
+
       {filter ? (
         <div className="pat-filtro-chip-bar">
           <span className="pat-filtro-chip" data-filtro-ativo="">
@@ -325,16 +367,18 @@ function GuideBody({
               )}
             />
           </div>
-          <TablePager
-            pageSize={pageSize}
-            onPageSize={onPageSize}
-            pageSizeOptions={PAGE_SIZES}
-            rangeLabel={rangeLabel}
-            onPrev={() => onOffset(offset - pageSize < 0 ? 0 : offset - pageSize)}
-            onNext={() => onOffset(offset + pageSize)}
-            canPrev={offset > 0}
-            canNext={pageEnd < filtered.length}
-          />
+          {printing ? null : (
+            <TablePager
+              pageSize={pageSize}
+              onPageSize={onPageSize}
+              pageSizeOptions={PAGE_SIZES}
+              rangeLabel={rangeLabel}
+              onPrev={() => onOffset(offset - pageSize < 0 ? 0 : offset - pageSize)}
+              onNext={() => onOffset(offset + pageSize)}
+              canPrev={offset > 0}
+              canNext={pageEnd < filtered.length}
+            />
+          )}
         </>
       )}
 
@@ -435,6 +479,36 @@ function GuideKpis({
       {kindCard("REMOVAL", "Remoção", Truck)}
       {kindCard("ADDITIONAL", "Adicionais", CircleDollarSign)}
     </div>
+  );
+}
+
+function LegacyRemovalConference({ processId, vehicle, onDone }: {
+  readonly processId: string;
+  readonly vehicle: ConferenceVehicle;
+  readonly onDone: () => void;
+}) {
+  const canCheck = useCanCheckLegacyBilling();
+  const context = useLegacyBillingContext();
+  const [open, setOpen] = useState(false);
+  if (!canCheck) return null;
+
+  return (
+    <>
+      <Button type="button" size="sm" onClick={() => setOpen(true)}>Conferir período</Button>
+      {open ? (
+        <ConferenciaPeriodoModal
+          processId={processId}
+          vehicleLabel={vehicle.label}
+          enteredAt={vehicle.enteredAt}
+          context={context}
+          onClose={() => setOpen(false)}
+          onSaved={() => {
+            setOpen(false);
+            onDone();
+          }}
+        />
+      ) : null}
+    </>
   );
 }
 

@@ -1,15 +1,18 @@
-import { Ban, ClipboardCheck, Eye, Pencil, Plus, Share2 } from "lucide-react";
+import { Ban, CheckCircle2, ClipboardCheck, Eye, FilePen, FileText, Pencil, Plus, Share2, XCircle } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
-import { DetailProp } from "../../../../components/patterns/DetailProp";
-import { Alert, Button, Card, Chip, EmptyState, SearchBar, Skeleton } from "../../../../components/ui";
+import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
+import { Alert, Button, Card, Chip, SearchBar, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
+import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
+import { useNarrowScreen } from "../../price-tables/useNarrowScreen";
 import { ServiceQuoteApproveDialog } from "../components/ServiceQuoteApproveDialog";
 import { ServiceQuoteFormModal } from "../components/ServiceQuoteFormModal";
 import {
@@ -33,16 +36,15 @@ const STABLE_FILTERS: ServiceQuotesFilters = { search: "", isActive: "all", limi
 
 type QuoteStatusFilter = "all" | ServiceQuoteStatus;
 
-const STATUS_TABS: readonly { value: QuoteStatusFilter; label: string }[] = [
-  { value: "all", label: "Todos" },
-  { value: "draft", label: "Rascunho" },
-  { value: "approved", label: "Aprovado" },
-  { value: "rejected", label: "Recusado" },
-  { value: "void", label: "Anulado" },
-];
+// Situação: os cartões filtram por ela.
+const STATUS_FILTER_LABEL: Record<ServiceQuoteStatus, string> = { draft: "Rascunho", approved: "Aprovados", rejected: "Recusados", void: "Anulados" };
+// Na tela estreita a lista fica com serviço, cliente, total e situação; o resto está no detalhe.
+const SECONDARY_COLUMNS = new Set(["workOrderId", "vehiclePlate"]);
+const MAX_SERVICE_BARS = 6;
+// O cartão ligado fica marcado à vista (a biblioteca só publica `aria-pressed`).
+const PRESSED_BORDER = "var(--color-status-info)";
+const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" };
 
-const filterRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap" };
-const filterLabelStyle: CSSProperties = { fontSize: "var(--text-xs)", color: "var(--text-secondary)", fontWeight: 700, textTransform: "uppercase", letterSpacing: ".04em" };
 const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
 // A linha da lista tem altura de linha de 40 px; o selo precisa da dele.
@@ -91,10 +93,18 @@ export function OrcamentosPage() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { permissions } = usePermissions();
-  const { items, pagination, loading, error, refresh } = useServiceQuotes(STABLE_FILTERS);
+  const { items: fetched, pagination, source, refused, loading, error, refresh } = useServiceQuotes(STABLE_FILTERS);
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
   const references = useServiceQuoteReferences();
+  const narrow = useNarrowScreen();
+  // Se uma atualização falha, a tela mantém a última leitura boa DESTA organização.
+  const scopeKey = `${activeContext?.tenantId ?? ""}|${activeContext?.branchId ?? ""}`;
+  const { rows: items, total, kept, unavailable } = useKeptList({ items: fetched, total: pagination.total, failed: source === "fallback", scope: scopeKey });
+  // Sem dado (erro ou primeira carga) o cartão mostra "—", nunca um zero fingido.
+  const noData = unavailable || (loading && items.length === 0);
+  const truncated = total > items.length;
+  const [serviceFilter, setServiceFilter] = useState<string | null>(null);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [statusFilter, setStatusFilter] = useState<QuoteStatusFilter>("all");
@@ -106,6 +116,17 @@ export function OrcamentosPage() {
   // O aviso pode levar o link da OS criada (B-SAN3-08); os outros avisos são só texto.
   const setActionNotice = (text: string | null, workOrderId: string | null = null) =>
     setActionNoticeState(text ? { text, workOrderId } : null);
+
+  // O servidor recusou a leitura: nada do que estava na tela fica, nem janelas nem avisos.
+  useEffect(() => {
+    if (!refused) return;
+    setExpandedId(null);
+    setModalOpen(false);
+    setApproving(null);
+    setCompleting(null);
+    setActionError(null);
+    setActionNoticeState(null);
+  }, [refused]);
 
   // Cada ato pede a permissão EXATA da rota do servidor, sem o atalho de plataforma de `can`.
   const canCreate = permissions.includes("service_quotes:create");
@@ -126,8 +147,11 @@ export function OrcamentosPage() {
   const { ask: askWorkOrderCodes, codeOf } = useWorkOrderCodes(context);
 
   const visibleItems = useMemo(
-    () => (statusFilter === "all" ? items : items.filter((quote) => quote.status === statusFilter)),
-    [items, statusFilter],
+    () =>
+      items.filter(
+        (quote) => (statusFilter === "all" || quote.status === statusFilter) && (serviceFilter === null || quote.serviceCatalogId === serviceFilter),
+      ),
+    [items, statusFilter, serviceFilter],
   );
 
   async function voidQuote(quote: ServiceQuoteRow) {
@@ -191,7 +215,7 @@ export function OrcamentosPage() {
       key: "workOrderId",
       header: "OS",
       sortable: true,
-      width: "12%",
+      width: 100,
       sortValue: (quote) => workOrderCode(quote) ?? "",
       render: (quote) =>
         quote.workOrderId ? (
@@ -227,7 +251,7 @@ export function OrcamentosPage() {
       key: "vehiclePlate",
       header: "Placa",
       sortable: true,
-      width: "12%",
+      width: 90,
       sortValue: (quote) => quote.vehiclePlate ?? "",
       render: (quote) => quote.vehiclePlate ?? <span style={mutedStyle}>Sem placa</span>,
     },
@@ -235,7 +259,8 @@ export function OrcamentosPage() {
       key: "frozenTotal",
       header: "Total",
       sortable: true,
-      width: "15%",
+      width: 140,
+      align: "right",
       tabular: true,
       sortValue: (quote) => quote.frozenTotal,
       render: (quote) => <span style={moneyStyle}>{formatMoney(quote.frozenTotal, quote.frozenCurrency)}</span>,
@@ -244,7 +269,7 @@ export function OrcamentosPage() {
       key: "status",
       header: "Situação",
       sortable: true,
-      width: "24%",
+      width: 220,
       sortValue: (quote) => getServiceQuoteStatusLabel(quote.status),
       render: (quote) => (
         <span style={chipsStyle}>
@@ -279,6 +304,37 @@ export function OrcamentosPage() {
 
   const dense = useDenseList<ServiceQuoteRow>({ items: visibleItems, columns, filter: filterWithLabels, defaultSort: { key: "frozenTotal", dir: "desc" } });
 
+  const visibleColumns = narrow ? columns.filter((column) => !SECONDARY_COLUMNS.has(column.key)) : columns;
+
+  // Cartões e barras contam o mesmo recorte da busca: o número é o de linhas que aparecem ao clicar.
+  const counted = useMemo(() => filterWithLabels(items, { search: dense.search, isActive: "all" }), [filterWithLabels, items, dense.search]);
+  const countBy = (status: ServiceQuoteStatus) => counted.filter((quote) => quote.status === status).length;
+  const serviceLabel = (id: string) => references.serviceLabelById.get(id) ?? shortRef(id);
+  const byService = useMemo(() => {
+    const groups = new Map<string, number>();
+    for (const quote of counted) groups.set(quote.serviceCatalogId, (groups.get(quote.serviceCatalogId) ?? 0) + 1);
+    return [...groups.entries()].sort((a, b) => b[1] - a[1]);
+  }, [counted]);
+
+  // Um filtro por vez (cartão ou barra); a busca continua valendo.
+  function applyFilter(next: { readonly status?: ServiceQuoteStatus; readonly service?: string }) {
+    setStatusFilter(next.status ?? "all");
+    setServiceFilter(next.service ?? null);
+    setExpandedId(null);
+    dense.setPage(1);
+  }
+
+  const filterLabel = serviceFilter !== null ? `Serviço ${serviceLabel(serviceFilter)}` : statusFilter !== "all" ? STATUS_FILTER_LABEL[statusFilter] : null;
+  const noFilter = statusFilter === "all" && serviceFilter === null;
+
+  const kpiCards = [
+    { key: "all" as const, label: "Total de orçamentos", hint: "todas as situações", value: counted.length, icon: FileText },
+    { key: "draft" as const, label: STATUS_FILTER_LABEL.draft, hint: "aguardando decisão", value: countBy("draft"), icon: FilePen },
+    { key: "approved" as const, label: STATUS_FILTER_LABEL.approved, hint: "viraram ordem de serviço", value: countBy("approved"), icon: CheckCircle2 },
+    { key: "rejected" as const, label: STATUS_FILTER_LABEL.rejected, hint: "não aceitos", value: countBy("rejected"), icon: XCircle },
+    { key: "void" as const, label: STATUS_FILTER_LABEL.void, hint: "sem efeito", value: countBy("void"), icon: Ban },
+  ];
+
   // Só as linhas à vista, e só o que a lista de OS não trouxe.
   const { workOrderLabelById, loading: referencesLoading } = references;
   useEffect(() => {
@@ -286,29 +342,40 @@ export function OrcamentosPage() {
     askWorkOrderCodes(dense.visibleItems.flatMap((quote) => (quote.workOrderId && !workOrderLabelById.has(quote.workOrderId) ? [quote.workOrderId] : [])));
   }, [askWorkOrderCodes, dense.visibleItems, referencesLoading, workOrderLabelById]);
 
+  const header = (
+    <PageHeader
+      kicker="Operação"
+      title="Orçamentos"
+      subtitle="Preço congelado a partir da Tarifa vigente — OS, serviço, valor, quantidade, total e situação."
+      actions={
+        refused ? undefined : (
+          <>
+            <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por OS, serviço, cliente, placa ou situação…" />
+            {canCreate ? (
+              <Button type="button" onClick={() => setModalOpen(true)}>
+                <Plus size={16} aria-hidden /> Novo orçamento
+              </Button>
+            ) : null}
+          </>
+        )
+      }
+    />
+  );
+
+  if (refused) {
+    return (
+      <section className="page-stack work-orders-page">
+        {header}
+        <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem acesso aos orçamentos. Peça ao administrador da organização." />
+      </section>
+    );
+  }
+
   return (
     <section className="page-stack work-orders-page">
-      <header className="page-heading page-heading--row">
-        <div>
-          <span>Operação</span>
-          <h1>Orçamentos</h1>
-          <p>Preço congelado a partir da Tarifa vigente — OS, serviço, valor, quantidade, total e situação.</p>
-        </div>
-        <div className="work-orders-actions">
-          <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por OS, serviço, cliente, placa ou situação…" />
-          {canCreate ? (
-            <Button type="button" onClick={() => setModalOpen(true)}>
-              <Plus size={16} aria-hidden /> Novo orçamento
-            </Button>
-          ) : null}
-        </div>
-      </header>
+      {header}
 
-      {error ? (
-        <Alert title="Não foi possível carregar os orçamentos" tone="warning">
-          {error}
-        </Alert>
-      ) : null}
+      {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
 
       {actionError ? (
         <Alert title="Não foi possível concluir a ação" tone="danger">
@@ -322,68 +389,114 @@ export function OrcamentosPage() {
         </Alert>
       ) : null}
 
-      <div style={filterRowStyle}>
-        <span style={filterLabelStyle}>Situação</span>
-        {STATUS_TABS.map((tab) => (
-          <Button
-            key={tab.value}
-            type="button"
-            size="sm"
-            variant={statusFilter === tab.value ? "primary" : "ghost"}
-            aria-pressed={statusFilter === tab.value}
-            onClick={() => setStatusFilter(tab.value)}
-          >
-            {tab.label}
-          </Button>
-        ))}
+      <div className="pat-kpi-row pat-kpi-row--5" aria-busy={loading || undefined}>
+        {kpiCards.map((card) => {
+          const pressed = card.key === "all" ? noFilter : statusFilter === card.key;
+          const marked = pressed && card.key !== "all";
+          return (
+            <KpiStatCard
+              key={card.key}
+              icon={card.icon}
+              iconBg="var(--surface-panel-muted)"
+              iconColor="var(--color-status-info)"
+              value={noData ? "—" : card.value.toLocaleString("pt-BR")}
+              label={card.label}
+              hint={noData ? "sem dado agora" : truncated ? `nos primeiros ${items.length}` : card.hint}
+              pressed={pressed}
+              border={marked ? PRESSED_BORDER : undefined}
+              tag={marked ? PRESSED_TAG : undefined}
+              onClick={() => applyFilter(card.key === "all" || pressed ? {} : { status: card.key })}
+            />
+          );
+        })}
       </div>
+
+      {byService.length > 0 ? (
+        <Card
+          title="Orçamentos por serviço"
+          action={
+            <span style={countStyle}>
+              {byService.length > MAX_SERVICE_BARS ? `os ${MAX_SERVICE_BARS} com mais orçamentos` : null}
+              {truncated ? ` nos primeiros ${items.length} de ${total}` : null}
+            </span>
+          }
+        >
+          <ProportionBars
+            ariaLabel="Orçamentos por serviço"
+            pressedKey={serviceFilter}
+            onSelect={(key) => applyFilter(serviceFilter === key ? {} : { service: key })}
+            items={byService.slice(0, MAX_SERVICE_BARS).map(([id, count]) => ({
+              key: id,
+              label: serviceLabel(id),
+              value: count,
+              displayValue: count.toLocaleString("pt-BR"),
+              color: "var(--color-status-info)",
+            }))}
+          />
+        </Card>
+      ) : null}
 
       <Card
         title="Orçamentos"
         action={
           <span style={countStyle}>
             {dense.total} registro(s)
-            {pagination.total > items.length ? ` · janela: primeiros ${items.length} de ${pagination.total}` : ""}
+            {truncated ? ` · janela: primeiros ${items.length} de ${total}` : ""}
           </span>
         }
       >
+        <FilterChip label={filterLabel} onClear={() => applyFilter({})} />
+
         {loading && items.length === 0 ? <Skeleton lines={5} /> : null}
 
-        {!loading && !error && dense.total === 0 ? (
-          <EmptyState
+        {!loading && unavailable ? (
+          <StatePanel
+            tone="error"
+            embedded
+            title="Não foi possível carregar os orçamentos"
+            detail={error ?? "Verifique a conexão e tente de novo."}
+            actions={<StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />}
+          />
+        ) : null}
+
+        {!loading && !unavailable && dense.total === 0 ? (
+          <StatePanel
+            tone="empty"
+            embedded
             title="Nenhum orçamento encontrado"
             detail={
-              dense.hasActiveFilters || statusFilter !== "all"
+              dense.hasActiveFilters || !noFilter
                 ? "Ajuste a busca ou a situação para encontrar orçamentos."
                 : "Crie o primeiro orçamento para congelar o preço de um serviço."
             }
           />
         ) : null}
 
-        {!error && dense.total > 0 ? (
+        {dense.total > 0 ? (
           <>
-            <div className="reboques-table-scroll">
-              <DenseTable
-                rows={dense.visibleItems}
-                keyForRow={(quote) => quote.id}
-                columns={columns}
-                sort={dense.sort}
-                onSort={dense.toggleSort}
-                onRowClick={(quote) => setExpandedId((current) => (current === quote.id ? null : quote.id))}
-                expandedKey={expandedId}
-                cellTitle={cellTitle}
-                renderDetail={(quote) => (
-                  <QuoteDetail
-                    quote={quote}
-                    canApprove={canApprove}
-                    canUpdate={canUpdate}
-                    onOpen={(gesture) => openQuote(quote, gesture)}
-                    onShare={() => void shareQuote(quote)}
-                    onVoid={() => void voidQuote(quote)}
-                  />
-                )}
-              />
-            </div>
+            <DenseTable
+              rows={dense.visibleItems}
+              keyForRow={(quote) => quote.id}
+              columns={visibleColumns}
+              sort={dense.sort}
+              onSort={dense.toggleSort}
+              onRowClick={(quote) => setExpandedId((current) => (current === quote.id ? null : quote.id))}
+              expandedKey={expandedId}
+              cellTitle={cellTitle}
+              renderDetail={(quote) => (
+                <QuoteDetail
+                  quote={quote}
+                  workOrder={quote.workOrderId ? workOrderCode(quote) ?? (codeOf(quote.workOrderId) === null ? "Indisponível" : "…") : "Avulso"}
+                  service={serviceName(quote) ?? shortRef(quote.serviceCatalogId)}
+                  customer={quote.customerId ? customerName(quote) ?? shortRef(quote.customerId) : "Sem cliente"}
+                  canApprove={canApprove}
+                  canUpdate={canUpdate}
+                  onOpen={(gesture) => openQuote(quote, gesture)}
+                  onShare={() => void shareQuote(quote)}
+                  onVoid={() => void voidQuote(quote)}
+                />
+              )}
+            />
             <DenseListPagination
               page={dense.page}
               pageSize={dense.pageSize}
@@ -455,6 +568,9 @@ const isIncomplete = (quote: ServiceQuoteRow) => quote.status === "draft" && quo
 // O detalhe aberto abaixo da linha: as propriedades e TODAS as ações (a linha não tem botão).
 function QuoteDetail({
   quote,
+  workOrder,
+  service,
+  customer,
   canApprove,
   canUpdate,
   onOpen,
@@ -462,6 +578,9 @@ function QuoteDetail({
   onVoid,
 }: {
   readonly quote: ServiceQuoteRow;
+  readonly workOrder: string;
+  readonly service: string;
+  readonly customer: string;
   readonly canApprove: boolean;
   readonly canUpdate: boolean;
   readonly onOpen: (gesture: "decide" | "complete") => void;
@@ -474,6 +593,10 @@ function QuoteDetail({
       <div className="pat-ab-detail-grid" style={detailGridStyle}>
         <div className="pat-ab-detail-col">
           <DetailProp label="Número">{quote.number ?? "Orçamento sem número"}</DetailProp>
+          <DetailProp label="Ordem de serviço">{workOrder}</DetailProp>
+          <DetailProp label="Serviço">{service}</DetailProp>
+          <DetailProp label="Cliente">{customer}</DetailProp>
+          <DetailProp label="Placa">{quote.vehiclePlate ?? "Sem placa"}</DetailProp>
           <DetailProp label="Modelo">{quote.vehicleModel ?? "Não informado"}</DetailProp>
           <DetailProp label="Cor">{quote.vehicleColor ?? "Não informada"}</DetailProp>
           <DetailProp label="Proprietário">{quote.ownerName ?? "Não informado"}</DetailProp>
@@ -486,6 +609,8 @@ function QuoteDetail({
         <div className="pat-ab-detail-col">
           <DetailProp label="Valor unitário">{formatMoney(quote.frozenUnitPrice, quote.frozenCurrency)}</DetailProp>
           <DetailProp label="Quantidade">{formatQuantity(quote.quantity)}</DetailProp>
+          <DetailProp label="Total">{formatMoney(quote.frozenTotal, quote.frozenCurrency)}</DetailProp>
+          <DetailProp label="Situação">{getServiceQuoteStatusLabel(quote.status)}</DetailProp>
           <DetailProp label="Origem do preço">{getServiceQuotePriceSourceLabel(quote.priceSource)}</DetailProp>
         </div>
       </div>

@@ -73,7 +73,7 @@ test("T-03 cancel NFS-e — motivo e intento duráveis antes da porta", async ()
   const replay = await cancel(actor, documentId, { client_action_id: id, reason: "Pedido do titular" });
   assert.equal(replay.replayed, true);
   assert.equal(calls, 1);
-  await assert.rejects(cancel(actor, documentId, { client_action_id: id, reason: "Outro motivo" }),
+  await assert.rejects(cancel(actor, documentId, { client_action_id: id, reason: "Outro motivo de cancelamento" }),
     (error: unknown) => typeof error === "object" && error !== null && "statusCode" in error &&
       error.statusCode === 409 && "reason" in error && error.reason === "idempotency_conflict");
   assert.equal(calls, 1);
@@ -99,14 +99,14 @@ test("T-16 cancelamento exige despacho externo real e admite nota externa", asyn
   } as NfseIssuerPort;
   const pending = await fixture(issuer, true);
   await assert.rejects(pending.service.cancel(pending.actor, pending.documentId, {
-    client_action_id: randomUUID(), reason: "Pedido válido",
+    client_action_id: randomUUID(), reason: "Pedido válido do titular",
   }), (error: unknown) => typeof error === "object" && error !== null && "statusCode" in error &&
     error.statusCode === 422 && "reason" in error && error.reason === "fiscal_document_not_external");
   assert.equal(calls, 0);
   assert.equal((await pending.repository.findById(pending.actor.tenantId, pending.documentId))?.dispatchState, "PENDING");
   const external = await fixture(issuer);
   const result = await external.service.cancel(external.actor, external.documentId, {
-    client_action_id: randomUUID(), reason: "Pedido válido",
+    client_action_id: randomUUID(), reason: "Pedido válido do titular",
   });
   assert.equal(result.document.status, "CANCELLING");
   assert.equal(calls, 1);

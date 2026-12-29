@@ -194,9 +194,15 @@ export function adaptStatement(response: unknown): ChargeStatementView | null {
   const projectedTotal = readMoney(record, ["projectedTotal"]);
   const projectedBalance = readMoney(record, ["projectedBalance"]);
   if (projected && (projectedTotal === undefined || projectedBalance === undefined)) return null;
+  const removalState = record.legacyRemovalState;
+  const legacyRemovalState = removalState === "settled_in_legacy" || removalState === "unconfirmed" ||
+    removalState === "needs_correction" || removalState === "already_charged" || removalState === "not_applicable"
+    ? removalState
+    : undefined;
   return {
     processId,
     currency,
+    ...(legacyRemovalState === undefined ? {} : { legacyRemovalState }),
     lines: lines as ChargeLine[],
     subtotals: subtotals as ChargeSubtotal[],
     total: readMoney(record, ["total"]) ?? null,

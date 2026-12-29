@@ -188,6 +188,38 @@ test("recibo pago depois da correcao avisa que a entrada mudou e o valor nao", a
   assert.equal(entryCorrectedNotice({ enteredAt: ENTRY, billingEntryLockedAt: FROZEN, billingEnteredAt: ENTRY }), undefined);
 });
 
+test("comprovante da saida vigente mostra a data corrigida e conserva os valores da liberacao", async () => {
+  const { createMemoryReleaseService, getMemoryReleaseRepositoryForTests } = await import("../src/modules/release/release.service.js");
+  const passage = await custody("ACTIVE_CUSTODY", { paid: true });
+  const { id: processId, tenantId } = await passage.current();
+  const repo = getMemoryReleaseRepositoryForTests();
+  const chargeBasis = { expectedDailyCount: 7, enteredAt: ENTRY, frozenAt: FROZEN };
+  const { release } = await repo.startReleaseAtomic({
+    tenantId, processId, expectedFrom: "ACTIVE_CUSTODY", kind: "STANDARD", requirements: [],
+    recipientName: "Pessoa que retira", recipientPhone: "11987654321", recipientStreet: "Rua Um",
+    chargeBasis, occurredAt: FROZEN,
+  });
+  await repo.approve({ tenantId, releaseId: release.id, authorityReference: "AUT-TESTE" });
+  await repo.consumeReleaseAtomic({
+    tenantId, processId, releaseId: release.id, expectedFrom: "RELEASE_IN_PROGRESS",
+    settledTotal: "550.00", overAccruedDailyIds: [], eventPayload: {}, chargeBasis, occurredAt: FROZEN,
+  });
+
+  const service = createMemoryReleaseService();
+  const actor = { tenantId, userId: passage.who.userId!, permissions: ["release:process"] };
+  const before = await service.getTerm(actor, processId);
+  assert.equal(before.vehicle.enteredDate, "14/06/2026");
+  assert.equal(before.charges.observation, "");
+  assert.equal(before.amount.receivedTotal, "550.00");
+  assert.equal(before.charges.total, "550.00");
+
+  await passage.correct("2026-06-13T15:00");
+  const corrected = await service.getTerm(actor, processId);
+  assert.equal(corrected.vehicle.enteredDate, "13/06/2026");
+  assert.deepEqual(corrected.amount, before.amount);
+  assert.deepEqual(corrected.charges, { ...before.charges, observation: ENTRY_CORRECTED_NOTICE });
+});
+
 // ── Toda via que REABRE a passagem encerrada tem de soltar a data presa no mesmo ato ─────────────────────────────────────
 // Medido no código: UMA via reabre, e solta a data presa: o estorno da quitação de saída indevida (RELEASED → ACTIVE_CUSTODY
 // com a vaga), que esvazia frozen_at, billing_entry_locked_at e billing_entered_at na mesma escrita e em seguida lança as
@@ -200,7 +232,7 @@ const REOPENING_WRITES: Readonly<Record<string, number>> = {
   "src/modules/auction/auction-prisma.repository.ts → AUCTION_ELIGIBLE": 1, // ACTIVE_CUSTODY
   "src/modules/auction/auction-prisma.repository.ts → AUCTION_PREP": 1, // AUCTION_ELIGIBLE
   "src/modules/auction/auction-prisma.repository.ts → DIRECT_RECYCLING": 2, // AUCTION_ELIGIBLE; ACTIVE_CUSTODY
-  "src/modules/auction/auction-prisma.repository.ts → LOTTED": 2, // AUCTION_PREP; AUCTIONED (inadimplência)
+  "src/modules/auction/auction-prisma.repository.ts → LOTTED": 3, // lote e inadimplência; entrega L5 sob trava a partir de custódia aberta
   "src/modules/auction/auction-prisma.repository.ts → decision.to": 1, // AUCTION_CLOSED → TRANSFERRED_OUT (retirada)
   "src/modules/auction/auction-settled-withdrawal-prisma.ts → ACTIVE_CUSTODY": 1, // ELIGIBLE/PREP (quitado)
   "src/modules/charging/charge-prisma.repository.ts → ACTIVE_CUSTODY": 1, // RELEASED (estorno de saída indevida; solta a data presa)

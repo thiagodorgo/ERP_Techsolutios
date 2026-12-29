@@ -30,7 +30,10 @@ export type WorkOrderWriteScope = { readonly kind: "prisma"; readonly tx: Prisma
 // transação do despacho: ou ficam os três, ou nenhum. `assignFromDispatch` chama `this.client.$transaction`
 // (work-order-prisma.repository.ts); num `tx`, isso vira um SAVEPOINT dentro da mãe (adapter-pg; C4E-05): o erro
 // atravessa até a mãe, que volta inteira. Único chamador: `PrismaFieldDispatchRepository.txScope` (guarda (vii)).
-export type WorkOrderAssignRepository = Pick<WorkOrderRepository, "findById" | "assignFromDispatch">;
+export type WorkOrderAssignRepository = Pick<
+  WorkOrderRepository,
+  "findById" | "assignFromDispatch" | "freezeChecklistSnapshot" | "freezeChecklistLinkSnapshots"
+>;
 
 export function workOrderAssignRepositoryForTx(tx: Prisma.TransactionClient): WorkOrderAssignRepository {
   return new PrismaWorkOrderRepository(tx);

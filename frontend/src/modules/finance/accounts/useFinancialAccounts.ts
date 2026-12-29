@@ -27,8 +27,12 @@ export function useFinanceApiContext(): { readonly context: FinancialAccountsApi
   return { context, ready: Boolean(activeContext) };
 }
 
-export function useFinancialAccounts({ enabled, focusAccountId }: { readonly enabled: boolean; readonly focusAccountId?: string | null }) {
-  const { context, ready } = useFinanceApiContext();
+export function useFinancialAccounts({ enabled, focusAccountId, onForbidden }: { readonly enabled: boolean; readonly focusAccountId?: string | null; readonly onForbidden?: () => void }) {
+  const { context: financeContext, ready } = useFinanceApiContext();
+  const context = useMemo(
+    () => (onForbidden ? { ...financeContext, onForbidden } : financeContext),
+    [financeContext, onForbidden],
+  );
   const [data, setData] = useState<FinancialAccountsData>(INITIAL);
   const [balances, setBalances] = useState<Readonly<Record<string, FinancialAccountBalance | null>>>({});
   const [loading, setLoading] = useState(true);

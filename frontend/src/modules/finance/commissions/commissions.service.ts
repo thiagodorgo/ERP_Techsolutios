@@ -19,6 +19,8 @@ import type {
   SettleCommissionsResult,
 } from "./commissions.types";
 
+const isRefusal = (error: unknown): boolean => error instanceof ApiError && (error.status === 401 || error.status === 403);
+
 const EMPTY_PAGINATION = { limit: 20, offset: 0, total: 0 } as const;
 
 function emptySummary(filters: CommissionSummaryFilters, source: CommissionSummaryData["source"], fallbackReason?: string): CommissionSummaryData {
@@ -48,8 +50,8 @@ export async function fetchCommissionSummary(
   try {
     const response = await apiRequest<unknown>(`${path}${query}`, context);
     return adaptCommissionSummaryResponse(response, "api");
-  } catch {
-    return emptySummary(filters, "fallback", "Não foi possível consultar as remunerações.");
+  } catch (error) {
+    return { ...emptySummary(filters, "fallback", "Não foi possível consultar as remunerações."), refused: isRefusal(error) };
   }
 }
 
@@ -70,8 +72,8 @@ export async function fetchCommissionCalculations(
   try {
     const response = await apiRequest<unknown>(buildCalculationsPath("all", filters), context);
     return adaptCommissionCalculationsResponse(response, "api");
-  } catch {
-    return emptyCalculations("fallback", CALCULATIONS_FALLBACK);
+  } catch (error) {
+    return { ...emptyCalculations("fallback", CALCULATIONS_FALLBACK), refused: isRefusal(error) };
   }
 }
 
@@ -88,8 +90,8 @@ export async function fetchMyCommissionCalculations(
   try {
     const response = await apiRequest<unknown>(buildCalculationsPath("own", filters), context);
     return adaptCommissionCalculationsResponse(response, "api");
-  } catch {
-    return emptyCalculations("fallback", CALCULATIONS_FALLBACK);
+  } catch (error) {
+    return { ...emptyCalculations("fallback", CALCULATIONS_FALLBACK), refused: isRefusal(error) };
   }
 }
 

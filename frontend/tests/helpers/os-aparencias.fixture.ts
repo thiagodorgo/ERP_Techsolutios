@@ -142,6 +142,8 @@ export function buildOsModel(overrides: Partial<WorkOrdersViewModel> = {}, permi
     onState: (next) => void calls.state.push(next),
     onToggleRow: (id) => void calls.toggle.push(id),
     onOpenDetail: (id) => void calls.open.push(id),
+    billing: null,
+    onOpenFinance: () => undefined,
     onLink: (id) => void calls.link.push(id),
     onAssign: (id) => void calls.assign.push(id),
     onAdvance: (order) => void calls.advance.push(order.id),

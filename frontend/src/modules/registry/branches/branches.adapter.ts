@@ -7,6 +7,7 @@ import type {
   BranchesData,
   BranchesFilters,
   BranchesPagination,
+  TermTemplate,
 } from "./branches.types";
 
 /** Mensagem do campo "Filial" do setor — vale para a checagem da tela e para o 422 do servidor. */
@@ -218,6 +219,19 @@ export function formatBranchDate(value: string | null | undefined): string {
   }).format(date);
 }
 
+/** As opções do cadastro da filial e do pátio, com o rótulo que a pessoa lê. */
+export const TERM_TEMPLATE_OPTIONS = [
+  { value: "DEFAULT", label: "Termo comum" },
+  { value: "PRF", label: "Termo da Polícia Rodoviária Federal" },
+] as const;
+export const TERM_TEMPLATE_REFUSED_MESSAGE = "Escolha um modelo do termo de liberação da lista.";
+
+/** Modelo do termo lido do servidor; valor desconhecido fica ausente, nunca vira o termo comum. */
+export function readTermTemplate(item: Record<string, unknown>): TermTemplate | undefined {
+  const value = readString(item, ["termTemplate", "term_template"]);
+  return value === "DEFAULT" || value === "PRF" ? value : undefined;
+}
+
 function adaptBranch(input: unknown): BranchItem | null {
   const item = readRecord(input);
   if (!item) return null;
@@ -257,6 +271,7 @@ function adaptBranch(input: unknown): BranchItem | null {
     accountantEmail: readNullableString(item, ["accountantEmail", "accountant_email"]),
     accountantPhone: readNullableString(item, ["accountantPhone", "accountant_phone"]),
     logoAttachmentId: readNullableString(item, ["logoAttachmentId", "logo_attachment_id"]),
+    termTemplate: readTermTemplate(item),
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
     updatedAt: readString(item, ["updatedAt", "updated_at"]) ?? readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
   };

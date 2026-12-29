@@ -81,9 +81,10 @@ function safeMessageFor(status: number, reason?: string, custodyLink?: ApiErrorC
  * SEM vazar corpo cru: a `safeMessage` exibível continua genérica por status. Corpo não-JSON/ausente → sem
  * code/reason (comportamento idêntico ao anterior). Consome o body só no caminho de erro (já vamos lançar).
  */
-async function buildApiError(response: Response, call: { readonly method: string; readonly path: string; readonly page: string }): Promise<ApiError> {
+async function buildApiError(response: Response, call: { readonly method: string; readonly path: string; readonly page: string; readonly suppressScreenRefusal?: boolean }, signal?: AbortSignal): Promise<ApiError> {
   const { code, reason, field, details, sharedAccount, processes, custodyLink, releaseConflict, mixedCharge, canManageSelectedYard, dailyProfiles, otherDailyProfiles } = await readErrorEnvelope(response);
-  if (response.status === 403 && reason === SCREEN_REFUSED) {
+  signal?.throwIfAborted();
+  if (response.status === 403 && reason === SCREEN_REFUSED && !call.suppressScreenRefusal) {
     reportScreenRefusal(call);
   }
   if (response.status === 403 && code === "personal_data_restricted") {
@@ -257,7 +258,16 @@ async function readErrorEnvelope(response: Response): Promise<{
   return {};
 }
 
-type RequestOptions = {
+export type ApiReadOptions = {
+  /** Cancela a leitura em voo (atualização periódica que perdeu a vez ou troca de organização). */
+  signal?: AbortSignal;
+  /** Única resposta aceita; qualquer outra vira erro (confirma a disponibilidade de uma parte da tela ou a gravação). */
+  expectedStatus?: number;
+  /** A tela trata a recusa dessa leitura localmente. */
+  suppressScreenRefusal?: boolean;
+};
+
+type RequestOptions = ApiReadOptions & {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
   token?: string;
@@ -267,12 +277,15 @@ type RequestOptions = {
   permissions?: string[];
   /** `false`: o 401 é a resposta da própria ação (senha ou código errados), sem renovar a sessão nem repetir o pedido. */
   retryOnUnauthorized?: boolean;
-  /** Cancela a leitura em voo (atualização periódica que perdeu a vez ou troca de organização). */
-  signal?: AbortSignal;
+  /** Notifica o chamador do 403 antes que o serviço possa convertê-lo em fallback. */
+  onForbidden?: () => void;
+  /** Hora do servidor na resposta aceita (cabeçalho `Date`); nulo quando ela não chega ao navegador. */
+  onServerTime?: (serverNow: string | null) => void;
 };
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const call = { method: options.method ?? "GET", path, page: currentPage() };
+  const method = options.method ?? "GET";
+  const call = { method, path, page: currentPage(), suppressScreenRefusal: method === "GET" && options.suppressScreenRefusal };
   const response = await fetchWithAuthRetry(path, options, (forceStoredToken) => ({
     method: options.method ?? "GET",
     headers: {
@@ -283,10 +296,17 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     signal: options.signal,
   }));
 
-  if (!response.ok) throw await buildApiError(response, call);
+  if (!response.ok) throw await buildApiError(response, call, options.signal);
 
+  if (options.expectedStatus !== undefined && response.status !== options.expectedStatus) throw new ApiError(502, "Resposta inesperada do servidor.", undefined, "unexpected_status");
+  options.onServerTime?.(readServerTime(response));
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
+}
+
+function readServerTime(response: Response): string | null {
+  const time = Date.parse(response.headers.get("date") ?? "");
+  return Number.isNaN(time) ? null : new Date(time).toISOString();
 }
 
 /** Como apiRequest, mas desembrulha o envelope `{ data }` do backend. */
@@ -333,12 +353,15 @@ async function fetchWithAuthRetry(
   // A organização é a do INÍCIO do pedido. A repetição depois do 401 leva a mesma: se a pessoa trocou nesse meio tempo, a
   // sessão já é outra e o servidor recusa, em vez de gravar na nova o que foi pedido na tela da anterior.
   const organization = isMockMode() ? null : (options.tenantId ?? screenOrganization());
-  const send = (forceStoredToken: boolean) => {
+  const send = async (forceStoredToken: boolean) => {
     const init = buildInit(forceStoredToken);
     if (organization) init.headers = { ...(init.headers as Record<string, string>), "X-Screen-Organization": organization };
-    return fetch(`${apiBaseUrl()}${path}`, init);
+    const response = await fetch(`${apiBaseUrl()}${path}`, init);
+    if (response.status === 403) options.onForbidden?.();
+    return response;
   };
   const response = await send(false);
+  options.signal?.throwIfAborted();
 
   if (response.status !== 401 || options.retryOnUnauthorized === false || !shouldAttemptRefresh(path, options)) {
     handleUnauthorized(response, path);
@@ -348,11 +371,14 @@ async function fetchWithAuthRetry(
   try {
     await refreshSession();
   } catch {
-    clearStoredAuthSession();
+    options.signal?.throwIfAborted();
+    // A renovação decide se deve limpar a sessão que iniciou o pedido.
     return response;
   }
 
+  options.signal?.throwIfAborted();
   const retryResponse = await send(true);
+  options.signal?.throwIfAborted();
   handleUnauthorized(retryResponse, path);
 
   return retryResponse;

@@ -37,7 +37,7 @@ function focusableWithin(root: HTMLElement | null): HTMLElement[] {
 }
 
 /**
- * Modal da pré-visualização. Dialog completo (a mesma régua do `KpiDetailModal`): `role="dialog"` +
+ * Modal da pré-visualização. Dialog completo (a mesma régua dos diálogos do sistema): `role="dialog"` +
  * `aria-modal` + `aria-labelledby`, foco preso, Esc fecha, clique fora fecha e o foco VOLTA para o
  * botão que abriu.
  */

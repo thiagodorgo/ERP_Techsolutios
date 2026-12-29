@@ -11,6 +11,7 @@ import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { PLATFORM_ROLES } from "../core-saas/permissions/catalog.js";
 import { handleAsyncRoute, sendRouteError } from "../core-saas/routes/http.js";
+import { createDefaultAdditionalServiceService } from "./additional-services/additional-service.service.js";
 import { createDefaultStatementRuntime } from "./statements/statement.factory.js";
 import { StatementError } from "./statements/statement.types.js";
 import { buildTenantSubscriptionView } from "./statements/subscription-view.js";
@@ -49,7 +50,9 @@ function tenantIdOf(request: Request): string {
   return request.tenantContext?.tenantId ?? "";
 }
 
-export function createSubscriptionBillingTenantRouter(): Router {
+export function createSubscriptionBillingTenantRouter(
+  resolveAdditionalServices = createDefaultAdditionalServiceService,
+): Router {
   const router = Router();
 
   router.use(BASE, tenantContextMiddleware);
@@ -63,6 +66,14 @@ export function createSubscriptionBillingTenantRouter(): Router {
     handleAsyncRoute(async (request, response) => {
       const runtime = await createDefaultStatementRuntime();
       response.status(200).json({ data: await buildTenantSubscriptionView(runtime, tenantIdOf(request), new Date()) });
+    }),
+  );
+
+  router.get(
+    "/billing/subscription/additional-services",
+    handleAsyncRoute(async (_request, response) => {
+      const service = await resolveAdditionalServices();
+      response.status(200).json({ data: await service.listForTenant() });
     }),
   );
 

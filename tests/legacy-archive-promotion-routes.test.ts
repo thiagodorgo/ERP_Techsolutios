@@ -45,7 +45,9 @@ test("B-LEG-M14-03P R1: gate quádruplo, pedido Pátios, execução idempotente 
   read.records = [promotableRecord({ tenant_id: tenant.id })];
   const promotion = new FakeLegacyArchivePromotionRepository();
   const approvals = memoryApprovalService();
-  const promotionService = new LegacyArchivePromotionService(read, promotion, async () => approvals);
+  const promotionService = new LegacyArchivePromotionService(read, promotion, async () => approvals, {
+    listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }],
+  });
   const archiveService = new LegacyArchiveService(read, async () => approvals);
 
   // O resolvedor só é chamado DENTRO do controller: contar as chamadas é o que distingue "o GATE da

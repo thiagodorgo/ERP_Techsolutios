@@ -25,9 +25,9 @@ export async function getProfessionalStatement(
     const response = await apiRequest<unknown>(`/professional-statements${buildQuery(operatorProfileId, params)}`, context);
     return adaptStatementLedger(response, operatorProfileId, "api");
   } catch (error) {
-    // §7 — 403 é o estado "acesso não permitido" (a UI molda; o backend é a autoridade). Distinto do
+    // §7 — a recusa do servidor (401/403) é o estado "acesso não permitido" (a UI molda; o backend é a autoridade). Distinto do
     // fallback genérico para não mascarar revogação de permissão / dado desatualizado.
-    if (error instanceof ApiError && error.status === 403) {
+    if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
       return emptyLedger(operatorProfileId, "forbidden");
     }
     return emptyLedger(operatorProfileId, "fallback", "Não foi possível consultar o extrato do profissional.");

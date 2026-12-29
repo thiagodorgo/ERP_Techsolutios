@@ -3,9 +3,14 @@ import 'dart:io';
 import 'package:drift/drift.dart' hide isNull;
 import 'package:drift/native.dart';
 import 'package:erp_techsolutions_mobile/core/local_db/app_database.dart';
+import 'package:erp_techsolutions_mobile/core/local_db/database_provider.dart';
 import 'package:erp_techsolutions_mobile/core/local_db/drift_work_order_local_store.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
+import 'package:erp_techsolutions_mobile/features/authority/data/authority_removal_store.dart';
+import 'package:erp_techsolutions_mobile/features/authority/state/authority_auth_notifier.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 // ===========================================================================
@@ -166,6 +171,200 @@ Future<String> _seedLegacyDb(
 }
 
 void main() {
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+
+  for (final version in [19, 23]) {
+    test(
+      'T-Y5-AUT-B$version: fila da autoridade sobrevive ao upgrade e à reabertura',
+      () async {
+        final dir = await Directory.systemTemp.createTemp('authority-upgrade-');
+        addTearDown(() => dir.delete(recursive: true));
+        const channel = MethodChannel('plugins.flutter.io/path_provider');
+        final messenger = binding.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(channel, (_) async => dir.path);
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+        final path = await _seedLegacyDb(
+          dir,
+          version: version,
+          ddl: [
+            '''CREATE TABLE expense_items (
+          local_id TEXT NOT NULL PRIMARY KEY, tenant_id TEXT NOT NULL,
+          report_local_id TEXT NOT NULL, category_id TEXT NOT NULL,
+          amount REAL NOT NULL, date INTEGER NOT NULL, city TEXT,
+          vendor_name TEXT, server_id TEXT
+          ${version == 23 ? ', vehicle_id TEXT, fuel_liters TEXT, odometer_km TEXT, damage_description TEXT' : ''}
+        )''',
+            "INSERT INTO expense_items (local_id, tenant_id, report_local_id, category_id, amount, date) VALUES ('old', 'tenant', 'report', 'fuel', 25, 0)",
+            '''CREATE TABLE telemetry_events (
+          local_id TEXT NOT NULL PRIMARY KEY, tenant_id TEXT NOT NULL,
+          client_action_id TEXT NOT NULL, event_type TEXT NOT NULL,
+          captured_at INTEGER NOT NULL, latitude REAL, longitude REAL,
+          accuracy_meters REAL, speed_kmh REAL, signal_type TEXT,
+          app_version TEXT, work_order_id TEXT, refusal_reason TEXT,
+          sync_status TEXT NOT NULL, retry_count INTEGER NOT NULL DEFAULT 0,
+          last_error_code TEXT, last_safe_error TEXT, created_at INTEGER NOT NULL,
+          synced_at INTEGER ${version == 23 ? ', user_id TEXT' : ''}
+        )''',
+            "INSERT INTO telemetry_events (local_id, tenant_id, client_action_id, event_type, captured_at, sync_status, created_at) VALUES ('old', 'tenant', 'event', 'heartbeat', 0, 'pending', 0)",
+          ],
+        );
+        final createdAt = DateTime.utc(2026, 12, 25);
+        final processedAt = DateTime.utc(2026, 12, 26);
+        final actions = [
+          SyncAction(
+            clientActionId: 'parent',
+            tenantId: 'a',
+            userId: 'a',
+            type: kAuthorityRemovalActionType,
+            payload: const {'plate': 'ABC1D23', 'client_action_id': 'parent'},
+            status: SyncStatus.pending,
+            createdAt: createdAt,
+            retryCount: 2,
+            lastErrorCode: 'offline',
+            lastSafeError: 'Sem rede',
+          ),
+          SyncAction(
+            clientActionId: 'photo-pending',
+            tenantId: 'a',
+            userId: 'a',
+            type: kAuthorityRemovalPhotoActionType,
+            payload: const {
+              'parent_action_id': 'parent',
+              'blob_ref': 'evidence-blob:pending-photo',
+              'file_name': 'photo.jpg',
+              'content_type': 'image/jpeg',
+            },
+            status: SyncStatus.pending,
+            createdAt: createdAt,
+          ),
+          SyncAction(
+            clientActionId: 'photo-stored',
+            tenantId: 'a',
+            userId: 'a',
+            type: kAuthorityRemovalPhotoActionType,
+            payload: const {
+              'parent_action_id': 'parent',
+              'blob_ref': 'evidence-blob:confirmed-photo',
+              'photo_target_ref': 'receipt',
+              'file_name': 'confirmed.jpg',
+              'content_type': 'image/jpeg',
+            },
+            status: SyncStatus.synced,
+            createdAt: createdAt,
+            processedAt: processedAt,
+          ),
+          SyncAction(
+            clientActionId: 'other-owner',
+            tenantId: 'b',
+            userId: 'b',
+            type: kAuthorityRemovalActionType,
+            payload: const {'plate': 'DEF4G56'},
+            status: SyncStatus.pending,
+            createdAt: createdAt,
+          ),
+        ];
+        final legacy = FileAuthorityRemovalStore(directory: () async => dir);
+        await legacy.saveQueue(actions);
+        final file = File(
+          '${dir.path}/${FileAuthorityRemovalStore.queueFileName}',
+        );
+        final original = await file.readAsBytes();
+
+        ProviderContainer open(AppDatabase db) => ProviderContainer.test(
+          overrides: [appDatabaseProvider.overrideWithValue(db)],
+        );
+
+        final first = AppDatabase(NativeDatabase(File(path)));
+        try {
+          // A versão anterior não tem a tabela e continuaria lendo o JSON.
+          if ((await _columns(first, 'authority_queue_actions')).isNotEmpty) {
+            await first.customStatement('''CREATE TRIGGER reject_second_action
+            BEFORE INSERT ON authority_queue_actions WHEN NEW.position = 1
+            BEGIN SELECT RAISE(ABORT, 'falha de gravação simulada'); END''');
+          }
+          await expectLater(
+            open(first).read(authorityRemovalStoreProvider).loadQueue(),
+            throwsA(
+              predicate<Object>(
+                (error) =>
+                    error.toString().contains('falha de gravação simulada'),
+              ),
+            ),
+          );
+          expect(
+            await first
+                .customSelect('SELECT * FROM authority_queue_actions')
+                .get(),
+            isEmpty,
+          );
+          expect(await file.readAsBytes(), original);
+          await first.customStatement('DROP TRIGGER reject_second_action');
+        } finally {
+          await first.close();
+        }
+
+        final reopened = AppDatabase(NativeDatabase(File(path)));
+        try {
+          final app = open(reopened);
+          final store = app.read(authorityRemovalStoreProvider);
+          expect(await _userVersion(reopened), 24);
+          expect(await store.loadQueue(), actions);
+          final queue = app.read(authorityRemovalQueueProvider);
+          expect(await queue.actionsOf('a'), [actions[0]]);
+          expect(await queue.actionsOf('b'), [actions[3]]);
+          expect(await file.readAsBytes(), original);
+          if (version == 19) {
+            expect(
+              await _columns(reopened, 'work_order_yard_options_cache'),
+              contains('yards_json'),
+            );
+            expect(
+              await _columns(reopened, 'notices_cache'),
+              contains('notices_json'),
+            );
+          }
+          expect(
+            await _columns(reopened, 'expense_items'),
+            contains('damage_description'),
+          );
+          expect(
+            (await reopened
+                    .customSelect('SELECT amount FROM expense_items')
+                    .getSingle())
+                .read<double>('amount'),
+            25,
+          );
+          expect(
+            (await reopened
+                    .customSelect(
+                      'SELECT user_id, sync_status FROM telemetry_events',
+                    )
+                    .getSingle())
+                .data,
+            {'user_id': null, 'sync_status': 'pending'},
+          );
+          await store.saveQueue(actions.skip(1).toList());
+        } finally {
+          await reopened.close();
+        }
+
+        final restarted = AppDatabase(NativeDatabase(File(path)));
+        try {
+          final store = open(restarted).read(authorityRemovalStoreProvider);
+          expect(await store.loadQueue(), actions.skip(1).toList());
+          expect(await file.readAsBytes(), original);
+          const unreadable = '{incompleto';
+          await file.writeAsString(unreadable);
+          expect(await store.loadQueue(), actions.skip(1).toList());
+          expect(await file.readAsString(), unreadable);
+        } finally {
+          await restarted.close();
+        }
+      },
+    );
+  }
+
   test(
     'schema 2 → 13: onUpgrade não crasha; colunas da checklist_attachments presentes',
     () async {
@@ -219,7 +418,7 @@ void main() {
       // checklist_runs.kind (ALTER do schema 8) presente.
       expect(await _columns(db, 'checklist_runs'), contains('kind'));
 
-      expect(await _userVersion(db), 22);
+      expect(await _userVersion(db), 24);
     },
   );
 
@@ -267,7 +466,7 @@ void main() {
         ]),
       );
       expect(await _columns(db, 'checklist_runs'), contains('kind'));
-      expect(await _userVersion(db), 22);
+      expect(await _userVersion(db), 24);
     },
   );
 
@@ -304,7 +503,7 @@ void main() {
         final orders = await DriftWorkOrderLocalStore(db).loadWorkOrders();
         expect(orders.single.checkinMode, CheckinMode.unknown);
         expect(orders.single.checkinPlateTail, isNull);
-        expect(await _userVersion(db), 22);
+        expect(await _userVersion(db), 24);
       },
     );
 
@@ -333,7 +532,7 @@ void main() {
           await _columns(db, 'work_orders'),
           containsAll(<String>['checkin_mode', 'checkin_plate_tail']),
         );
-        expect(await _userVersion(db), 22);
+        expect(await _userVersion(db), 24);
       },
     );
 

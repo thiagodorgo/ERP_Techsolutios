@@ -3,11 +3,13 @@ import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
+import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
-import { ClickableKpiCard } from "../../../../components/kpi";
-import { Alert, Button, Card, Chip, EmptyState, SearchBar, Select, Skeleton } from "../../../../components/ui";
+import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
+import { Alert, Button, Card, Chip, SearchBar, Select, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
+import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
@@ -16,7 +18,7 @@ import type { OperatorProfileItem } from "../../../registry/operator-profiles/op
 import { listTenantUsers } from "../../../registry/teams/teams.service";
 import type { TenantUser } from "../../../registry/teams/teams.types";
 import { useVehicles } from "../../../registry/vehicles/useVehicles";
-import type { VehiclesFilters } from "../../../registry/vehicles/vehicles.types";
+import type { Vehicle, VehiclesFilters } from "../../../registry/vehicles/vehicles.types";
 import { FineFormModal } from "../components/FineFormModal";
 import {
   computeFinesTotals,
@@ -33,13 +35,14 @@ import {
   interpretFineSubmitError,
   isFineStatus,
   resolveFineDisposition,
+  DUE_SOON_DAYS,
   FINE_STATUS_OPTIONS,
 } from "../fines.adapter";
 import type { FineTransition } from "../fines.adapter";
 import { updateFine } from "../fines.service";
-import { buildFinesKpiDetails } from "../fines-kpi-detail";
 import type { Fine, FinesFilters, FinesStatusFilter } from "../fines.types";
 import { useFines } from "../useFines";
+import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen";
 
 // F3 Multas — lista densa ligada ao endpoint real /api/v1/fines.
 // Janela carregada uma vez (limit); situação/viatura/"A vencer"/busca/ordenação/paginação são client-side.
@@ -55,15 +58,23 @@ const STATUS_TABS: readonly { value: FinesStatusFilter; label: string }[] = [
   { value: "inactive", label: "Inativos" },
 ];
 
-const chipRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-6)", flexWrap: "wrap" };
-const statusRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap" };
-const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap", justifyContent: "space-between" };
-const filterFieldStyle: CSSProperties = { minWidth: 200 };
+const DUE_SOON_LABEL = `A vencer (≤${DUE_SOON_DAYS} dias)`;
+const NO_AGENCY = "sem-orgao";
+const MAX_BARS = 8;
+// O cartão ligado fica marcado à vista: borda e selo (a biblioteca só publica `aria-pressed`).
+const PRESSED_BORDER = "var(--color-status-info)";
+const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" };
+
+const chartRowStyle: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-16)", alignItems: "flex-start" };
+const chartStyle: CSSProperties = { flex: "1 1 300px", minWidth: 0 };
+const tabsRowStyle: CSSProperties = { marginBottom: "var(--space-10)" };
+const wrapTabsStyle: CSSProperties = { flexWrap: "wrap" };
+const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap", justifyContent: "space-between", marginBottom: "var(--space-10)" };
 const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
+const descriptionStyle: CSSProperties = { whiteSpace: "pre-wrap", overflowWrap: "anywhere" };
 const mutedStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
 const tabularStyle: CSSProperties = { fontVariantNumeric: "tabular-nums" };
 const deadlineWrapStyle: CSSProperties = { display: "flex", flexDirection: "column", gap: "var(--space-2)" };
-const totalsGridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "var(--space-10)" };
 const menuWrapStyle: CSSProperties = { position: "relative", display: "inline-block" };
 const menuOverlayStyle: CSSProperties = { position: "fixed", inset: 0, zIndex: 40, background: "transparent", border: "none", cursor: "default" };
 const menuPanelStyle: CSSProperties = {
@@ -92,11 +103,28 @@ const menuItemStyle: CSSProperties = {
   cursor: "pointer",
 };
 
+// O mesmo órgão digitado com caixa ou espaço diferentes é um grupo só.
+function agencyKey(fine: Fine): string {
+  return fine.orgao.trim().toLocaleLowerCase("pt-BR") || NO_AGENCY;
+}
+
+// O prazo mais próximo entre recurso e pagamento: é o que a lista mostra; os dois estão no detalhe.
+function firstDeadline(fine: Fine): string | null {
+  const dates = [fine.prazoRecurso, fine.prazoPagamento].filter((iso): iso is string => iso !== null && !Number.isNaN(Date.parse(iso)));
+  return dates.sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null;
+}
+
+// Tela estreita (mesmo corte do Caixa): a data da infração fica só no detalhe, para o nº do auto caber na linha.
+const NARROW = "(max-width: 1180px)";
+
 export function MultasPage() {
+  const narrow = useNarrowScreen(NARROW);
+  // CA-I: abaixo de 800 px, Viatura e Valor ficam só no detalhe.
+  const tight = useNarrowScreen("(max-width: 800px)");
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can, roles } = usePermissions();
-  const { items, pagination, source, loading, error, refresh } = useFines(STABLE_FILTERS);
+  const { items: fetched, pagination, source, refused, loading, error, refresh } = useFines(STABLE_FILTERS);
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
   const { items: vehicles } = useVehicles(STABLE_VEHICLE_FILTERS);
@@ -109,6 +137,26 @@ export function MultasPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+
+  // Se uma atualização falha, a tela mantém a última leitura boa DESTA organização (a falha devolve lista vazia).
+  const scope = `${activeContext?.tenantId ?? ""}|${activeContext?.branchId ?? ""}`;
+  const { rows: items, total, kept, unavailable, applySaved } = useKeptList({ items: fetched, total: pagination.total, failed: source === "fallback", scope });
+  // Sem dado (erro ou primeira carga) o cartão mostra "—", nunca um zero fingido.
+  const noData = unavailable || (loading && items.length === 0);
+  const truncated = total > items.length;
+  const windowNote = truncated ? `nos primeiros ${items.length} de ${total}` : null;
+
+  // O servidor recusou a leitura: nada do que estava na tela fica, nem reabre sozinho se o acesso voltar.
+  useEffect(() => {
+    if (!refused) return;
+    setExpandedId(null);
+    setModalOpen(false);
+    setEditing(null);
+    setActionError(null);
+  }, [refused]);
+
+  const canRead = can("fines:read") && !refused;
   const canCreate = can("fines:create");
   const canUpdate = can("fines:update");
   const isAdmin = useMemo(() => roles.some((role) => (ADMIN_ROLES as readonly string[]).includes(role)), [roles]);
@@ -116,21 +164,29 @@ export function MultasPage() {
   // "Agora" estável por montagem — coloração de prazo determinística durante a sessão da tela.
   const now = useMemo(() => new Date(), []);
 
-  // Filtros específicos de F3 (situação/viatura/"A vencer") persistidos na URL, preservando os params da dense-list.
-  const statusFilter = isFineStatus(searchParams.get("situacao")) ? (searchParams.get("situacao") as Fine["status"]) : undefined;
+  // Filtros da tela guardados no endereço, preservando os parâmetros da lista.
+  const situacaoParam = searchParams.get("situacao");
+  const statusFilter = isFineStatus(situacaoParam) ? situacaoParam : undefined;
   const vehicleFilter = searchParams.get("vehicle") ?? "";
   const dueSoonActive = searchParams.get("prazo") === "7d";
+  const withValueActive = searchParams.get("valor") === "com";
+  const agencyFilter = searchParams.get("orgao") ?? "";
 
-  const setExtraParam = useCallback(
-    (key: "situacao" | "vehicle" | "prazo", value: string) => {
-      const next = new URLSearchParams(searchParams);
+  function setParams(values: Readonly<Record<string, string>>) {
+    const next = new URLSearchParams(searchParams);
+    for (const [key, value] of Object.entries(values)) {
       if (value) next.set(key, value);
       else next.delete(key);
-      next.delete("page"); // troca de filtro volta para a primeira página
-      setSearchParams(next, { replace: true });
-    },
-    [searchParams, setSearchParams],
-  );
+    }
+    next.delete("page"); // troca de filtro volta para a primeira página
+    setSearchParams(next, { replace: true });
+    setExpandedId(null);
+  }
+
+  // Cartão, barra e aba de situação ligam um filtro por vez; a busca, a viatura e Ativos/Inativos continuam valendo.
+  function applyFilter(next: { readonly situacao?: Fine["status"]; readonly prazo?: "7d"; readonly valor?: "com"; readonly orgao?: string }) {
+    setParams({ situacao: next.situacao ?? "", prazo: next.prazo ?? "", valor: next.valor ?? "", orgao: next.orgao ?? "" });
+  }
 
   const context = useMemo(
     () => ({
@@ -203,7 +259,7 @@ export function MultasPage() {
     setBusyId(fine.id);
     setActionError(null);
     try {
-      await updateFine(context, fine.id, { status: transition.to });
+      applySaved((await updateFine(context, fine.id, { status: transition.to })) ?? undefined);
       await refresh();
     } catch (submitError) {
       const feedback = interpretFineSubmitError(submitError, "transition");
@@ -217,7 +273,7 @@ export function MultasPage() {
     setBusyId(fine.id);
     setActionError(null);
     try {
-      await updateFine(context, fine.id, { isActive: !fine.isActive });
+      applySaved((await updateFine(context, fine.id, { isActive: !fine.isActive })) ?? undefined);
       await refresh();
     } catch {
       setActionError(`Não foi possível ${fine.isActive ? "desativar" : "reativar"} a multa. Tente novamente.`);
@@ -231,6 +287,7 @@ export function MultasPage() {
       key: "status",
       header: "Situação",
       sortable: true,
+      width: 112,
       sortValue: (fine) => getFineStatusLabel(fine.status),
       render: (fine) => <Chip tone={getFineStatusTone(fine.status)}>{getFineStatusLabel(fine.status)}</Chip>,
     },
@@ -245,77 +302,33 @@ export function MultasPage() {
       key: "vehicle",
       header: "Viatura",
       sortable: true,
+      width: 88,
       sortValue: (fine) => vehicleById.get(fine.vehicleId)?.plate ?? "",
-      render: (fine) => {
-        const vehicle = vehicleById.get(fine.vehicleId);
-        if (!vehicle) return <span style={mutedStyle}>—</span>;
-        return (
-          <div>
-            <Link to="/cadastros/viaturas" aria-label={`Ver viatura ${vehicle.plate} em Cadastros`}>
-              <strong>{vehicle.plate}</strong>
-            </Link>
-            {vehicle.model ? <div style={mutedStyle}>{vehicle.model}</div> : null}
-          </div>
-        );
-      },
-    },
-    {
-      key: "driver",
-      header: "Condutor",
-      sortable: true,
-      sortValue: (fine) => (fine.driverId ? driverById.get(fine.driverId) ?? "" : ""),
-      render: (fine) => {
-        if (!fine.driverId) return <span style={mutedStyle}>—</span>;
-        const name = driverById.get(fine.driverId);
-        return (
-          <Link to="/users" aria-label={`Ver perfil de ${name ?? "condutor"} em Usuários`}>
-            {name ?? "Condutor"}
-          </Link>
-        );
-      },
-    },
-    {
-      key: "responsible",
-      header: "Responsável",
-      sortable: true,
-      sortValue: (fine) => (fine.responsibleOperatorProfileId ? responsibleById.get(fine.responsibleOperatorProfileId) ?? "" : ""),
-      render: (fine) => {
-        if (!fine.responsibleOperatorProfileId) return <span style={mutedStyle}>—</span>;
-        const name = responsibleById.get(fine.responsibleOperatorProfileId);
-        return (
-          <Link to="/cadastros/profissionais" aria-label={`Ver profissional ${name ?? "responsável"} em Cadastros`}>
-            {name ?? "Profissional"}
-          </Link>
-        );
-      },
-    },
-    {
-      key: "disposition",
-      header: "Disposição",
-      sortable: true,
-      sortValue: (fine) => fine.disposition,
-      // A lista só carrega a disposição do EXTRATO (statement/none); o estado "empresa paga" (contas a pagar)
-      // é derivado por multa no modal (evita N+1 na dense-list — D-007). "—" = sem responsável.
-      render: (fine) => {
-        const view = resolveFineDisposition(fine.disposition, false);
-        if (view === "none") return <span style={mutedStyle}>—</span>;
-        return <Chip tone={getFineDispositionTone(view)}>{getFineDispositionLabel(view)}</Chip>;
-      },
-    },
-    {
-      key: "orgao",
-      header: "Órgão",
-      sortable: true,
-      sortValue: (fine) => fine.orgao,
-      render: (fine) => (fine.orgao ? fine.orgao : <span style={mutedStyle}>—</span>),
+      render: (fine) => vehicleById.get(fine.vehicleId)?.plate ?? "—",
     },
     {
       key: "dataInfracao",
-      header: "Data infração",
+      header: "Infração",
       sortable: true,
       tabular: true,
+      width: 100,
       sortValue: (fine) => (fine.dataInfracao ? Date.parse(fine.dataInfracao) : null),
       render: (fine) => formatFineDate(fine.dataInfracao),
+    },
+    {
+      key: "deadline",
+      header: "Prazo",
+      sortable: true,
+      tabular: true,
+      width: 136,
+      sortValue: (fine) => {
+        const deadline = firstDeadline(fine);
+        return deadline ? Date.parse(deadline) : null;
+      },
+      render: (fine) => {
+        const info = formatDeadline(firstDeadline(fine), fine.status, now);
+        return info.tone === "default" ? info.date : <Chip tone={info.tone}>{info.label.replace("dia(s)", "d")}</Chip>;
+      },
     },
     {
       key: "valor",
@@ -323,119 +336,133 @@ export function MultasPage() {
       sortable: true,
       align: "right",
       tabular: true,
+      width: 104,
       sortValue: (fine) => fine.valor,
       render: (fine) => formatValor(fine.valor),
     },
-    {
-      key: "pontos",
-      header: "Pontos",
-      sortable: true,
-      align: "right",
-      tabular: true,
-      sortValue: (fine) => fine.pontos,
-      render: (fine) => formatPontos(fine.pontos),
-    },
-    {
-      key: "prazoRecurso",
-      header: "Prazo recurso",
-      sortable: true,
-      tabular: true,
-      sortValue: (fine) => (fine.prazoRecurso ? Date.parse(fine.prazoRecurso) : null),
-      render: (fine) => <DeadlineCell iso={fine.prazoRecurso} status={fine.status} now={now} />,
-    },
-    {
-      key: "prazoPagamento",
-      header: "Prazo pagamento",
-      sortable: true,
-      tabular: true,
-      sortValue: (fine) => (fine.prazoPagamento ? Date.parse(fine.prazoPagamento) : null),
-      render: (fine) => <DeadlineCell iso={fine.prazoPagamento} status={fine.status} now={now} />,
-    },
-    {
-      key: "actions",
-      header: "Ações",
-      render: (fine) => {
-        if (!canUpdate) return <span style={countStyle}>—</span>;
-        const vehicle = vehicleById.get(fine.vehicleId);
-        const ref = vehicle ? `${vehicle.plate} · ${fine.numeroAuto}` : fine.numeroAuto;
-        return (
-          <div className="work-orders-row-actions">
-            <Button type="button" size="sm" variant="secondary" aria-label={`Editar multa ${ref}`} onClick={() => openEdit(fine)}>
-              <Pencil size={14} aria-hidden /> Editar
-            </Button>
-            <StatusTransitionMenu
-              fine={fine}
-              includeCancel={isAdmin}
-              disabled={busyId === fine.id}
-              onPick={(transition) => void applyTransition(fine, transition)}
-            />
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              disabled={busyId === fine.id}
-              aria-label={`${fine.isActive ? "Desativar" : "Reativar"} multa ${ref}`}
-              onClick={() => void toggleActive(fine)}
-            >
-              {fine.isActive ? <Ban size={14} aria-hidden /> : <RotateCcw size={14} aria-hidden />}
-              {fine.isActive ? "Desativar" : "Reativar"}
-            </Button>
-          </div>
-        );
-      },
-    },
   ];
+
+  // Texto inteiro ao passar o mouse na célula que corta; no prazo, as duas datas.
+  function cellTitle(fine: Fine, key: string): string | undefined {
+    if (key === "numeroAuto") return fine.numeroAuto;
+    if (key === "vehicle") return resolveVehicleName(fine.vehicleId);
+    if (key === "deadline") return `Recurso: ${formatFineDate(fine.prazoRecurso)} · Pagamento: ${formatFineDate(fine.prazoPagamento)}`;
+    return undefined;
+  }
+
+  // O recorte da busca, da viatura e de Ativos/Inativos: é sobre ele que os cartões e os gráficos somam, então o número
+  // do cartão é o das linhas que aparecem ao clicar nele.
+  const scopedFilter = useCallback(
+    (rows: readonly Fine[], base: { search: string; isActive: FinesStatusFilter }) =>
+      filterFines(rows, { ...base, vehicleId: vehicleFilter || undefined, now, resolveVehicleName, resolveDriverName }),
+    [vehicleFilter, now, resolveVehicleName, resolveDriverName],
+  );
 
   const denseFilter = useCallback(
     (rows: readonly Fine[], base: { search: string; isActive: FinesStatusFilter }) =>
-      filterFines(rows, {
-        ...base,
-        status: statusFilter,
-        vehicleId: vehicleFilter || undefined,
-        dueSoon: dueSoonActive,
-        now,
-        resolveVehicleName,
-        resolveDriverName,
-      }),
-    [statusFilter, vehicleFilter, dueSoonActive, now, resolveVehicleName, resolveDriverName],
+      filterFines(scopedFilter(rows, base), { search: "", isActive: "all", status: statusFilter, dueSoon: dueSoonActive, now }).filter(
+        (fine) => (!withValueActive || fine.valor > 0) && (!agencyFilter || agencyKey(fine) === agencyFilter),
+      ),
+    [scopedFilter, statusFilter, dueSoonActive, withValueActive, agencyFilter, now],
   );
 
   const dense = useDenseList<Fine>({ items, columns, filter: denseFilter, defaultSort: { key: "dataInfracao", dir: "desc" } });
 
-  // Totais/agregados da janela filtrada (o mesmo conjunto que a tabela pagina) — renderiza mesmo vazio.
-  const totalsBase = useMemo(
-    () => denseFilter(items, { search: dense.search, isActive: dense.status }),
-    [denseFilter, items, dense.search, dense.status],
-  );
-  const totals = useMemo(() => computeFinesTotals(totalsBase, now), [totalsBase, now]);
-  // WS-CARDS-CHARTS-F2 — pop-ups dos indicadores, montados só de dado já carregado (D-007); source vem vivo do hook.
-  const kpiDetails = useMemo(() => buildFinesKpiDetails(totals, source), [totals, source]);
+  const scoped = useMemo(() => scopedFilter(items, { search: dense.search, isActive: dense.status }), [scopedFilter, items, dense.search, dense.status]);
+  const totals = useMemo(() => computeFinesTotals(scoped, now), [scoped, now]);
 
-  const hasExtraFilters = Boolean(statusFilter) || Boolean(vehicleFilter) || dueSoonActive;
+  const byStatus = FINE_STATUS_OPTIONS.map((option) => ({ ...option, count: scoped.filter((fine) => fine.status === option.value).length })).filter(
+    (option) => option.count > 0,
+  );
+  // A mesma soma do cartão "Valor total", aplicada a cada órgão.
+  const byAgency = useMemo(() => {
+    const groups = new Map<string, Fine[]>();
+    for (const fine of scoped) groups.set(agencyKey(fine), [...(groups.get(agencyKey(fine)) ?? []), fine]);
+    return [...groups]
+      .map(([key, fines]) => ({ key, label: fines[0].orgao.trim() || "Órgão não informado", value: computeFinesTotals(fines, now).totalValor }))
+      .sort((a, b) => b.value - a.value);
+  }, [scoped, now]);
+
+  const anyFilter = Boolean(statusFilter) || dueSoonActive || withValueActive || Boolean(agencyFilter);
+  const narrowed = anyFilter || Boolean(vehicleFilter) || dense.hasActiveFilters;
+
+  const filterLabel =
+    [
+      statusFilter ? getFineStatusLabel(statusFilter) : null,
+      dueSoonActive ? DUE_SOON_LABEL : null,
+      withValueActive ? "Com valor na soma" : null,
+      agencyFilter ? byAgency.find((agency) => agency.key === agencyFilter)?.label ?? agencyFilter : null,
+    ]
+      .filter(Boolean)
+      .join(" · ") || null;
+
+  const kpiCards = [
+    {
+      label: "Total de multas",
+      hint: "todas as situações",
+      value: totals.count.toLocaleString("pt-BR"),
+      icon: ListChecks,
+      iconBg: "var(--surface-panel-muted)",
+      iconColor: "var(--color-status-info)",
+      pressed: !anyFilter,
+      onClick: () => applyFilter({}),
+    },
+    {
+      label: "Valor total",
+      hint: "soma das multas listadas",
+      value: formatValor(totals.totalValor),
+      icon: Receipt,
+      iconBg: "var(--ps-ok-fundo)",
+      iconColor: "var(--ps-ok)",
+      pressed: withValueActive,
+      onClick: () => applyFilter(withValueActive ? {} : { valor: "com" }),
+    },
+    {
+      label: DUE_SOON_LABEL,
+      hint: "recurso ou pagamento, já vencidos incluídos",
+      value: totals.dueSoonCount.toLocaleString("pt-BR"),
+      icon: AlarmClock,
+      iconBg: "var(--ps-aviso-fundo)",
+      iconColor: "var(--ps-aviso)",
+      pressed: dueSoonActive,
+      onClick: () => applyFilter(dueSoonActive ? {} : { prazo: "7d" }),
+    },
+  ] as const;
+
+  const header = (
+    <PageHeader
+      kicker="Frota"
+      title="Multas"
+      subtitle="Multas de trânsito por viatura e condutor, com situação, valor, pontos e prazos de recurso e pagamento."
+      actions={
+        canRead ? (
+          <>
+            <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por nº do auto, órgão, viatura ou condutor…" />
+            {canCreate ? (
+              <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
+                <Plus size={15} aria-hidden /> Nova multa
+              </button>
+            ) : null}
+          </>
+        ) : undefined
+      }
+    />
+  );
+
+  if (!canRead) {
+    return (
+      <section className="page-stack work-orders-page">
+        {header}
+        <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem acesso às multas da frota. Peça ao administrador da organização." />
+      </section>
+    );
+  }
 
   return (
     <section className="page-stack work-orders-page">
-      <header className="page-heading page-heading--row">
-        <div>
-          <span>Frota</span>
-          <h1>Multas</h1>
-          <p>Multas de trânsito por viatura e condutor, com situação, valor, pontos e prazos de recurso e pagamento.</p>
-        </div>
-        <div className="work-orders-actions">
-          <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por nº do auto, órgão, viatura ou condutor…" />
-          {canCreate ? (
-            <Button type="button" onClick={openCreate}>
-              <Plus size={16} aria-hidden /> Nova multa
-            </Button>
-          ) : null}
-        </div>
-      </header>
+      {header}
 
-      {error ? (
-        <Alert title="Não foi possível carregar as multas" tone="warning">
-          {error}
-        </Alert>
-      ) : null}
+      {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
 
       {actionError ? (
         <Alert title="Ação não concluída" tone="danger">
@@ -443,84 +470,108 @@ export function MultasPage() {
         </Alert>
       ) : null}
 
-      <div style={totalsGridStyle}>
-        <ClickableKpiCard detail={kpiDetails.total}>
-          <div className="work-orders-kpi">
-            <span>
-              <ListChecks size={16} aria-hidden /> Total de multas
-            </span>
-            <strong style={tabularStyle}>{totals.count.toLocaleString("pt-BR")}</strong>
-          </div>
-        </ClickableKpiCard>
-        <ClickableKpiCard detail={kpiDetails.valor}>
-          <div className="work-orders-kpi">
-            <span>
-              <Receipt size={16} aria-hidden /> Valor total
-            </span>
-            <strong style={tabularStyle}>{formatValor(totals.totalValor)}</strong>
-          </div>
-        </ClickableKpiCard>
-        <ClickableKpiCard detail={kpiDetails.dueSoon}>
-          <div className="work-orders-kpi">
-            <span>
-              <AlarmClock size={16} aria-hidden /> A vencer (≤7 dias)
-            </span>
-            <strong style={tabularStyle}>{totals.dueSoonCount.toLocaleString("pt-BR")}</strong>
-            <small style={mutedStyle}>Prazos de recurso ou pagamento próximos.</small>
-          </div>
-        </ClickableKpiCard>
+      <div className="pat-kpi-row pat-kpi-row--3" aria-busy={loading || undefined}>
+        {kpiCards.map((card, index) => {
+          // "Total" ligado é a tela sem filtro: publica o estado, sem o selo.
+          const marked = card.pressed && index > 0;
+          return (
+            <KpiStatCard
+              key={card.label}
+              icon={card.icon}
+              iconBg={card.iconBg}
+              iconColor={card.iconColor}
+              value={noData ? "—" : card.value}
+              label={card.label}
+              hint={noData ? "sem dado agora" : truncated ? `nos primeiros ${items.length}` : card.hint}
+              pressed={card.pressed}
+              border={marked ? PRESSED_BORDER : undefined}
+              tag={marked ? PRESSED_TAG : undefined}
+              onClick={card.onClick}
+            />
+          );
+        })}
       </div>
 
-      <div style={chipRowStyle} role="group" aria-label="Filtrar multas por situação">
-        <Button
-          type="button"
-          size="sm"
-          variant={!statusFilter ? "primary" : "ghost"}
-          aria-pressed={!statusFilter}
-          onClick={() => setExtraParam("situacao", "")}
-        >
-          Todas
-        </Button>
-        {FINE_STATUS_OPTIONS.map((option) => (
-          <Button
-            key={option.value}
-            type="button"
-            size="sm"
-            variant={statusFilter === option.value ? "primary" : "ghost"}
-            aria-pressed={statusFilter === option.value}
-            onClick={() => setExtraParam("situacao", option.value)}
-          >
-            {option.label}
-          </Button>
-        ))}
-        <Button
-          type="button"
-          size="sm"
-          variant={dueSoonActive ? "primary" : "secondary"}
-          aria-pressed={dueSoonActive}
-          onClick={() => setExtraParam("prazo", dueSoonActive ? "" : "7d")}
-        >
-          <AlarmClock size={14} aria-hidden /> A vencer
-        </Button>
-      </div>
-
-      <div style={filterRowStyle}>
-        <div style={statusRowStyle}>
-          {STATUS_TABS.map((tab) => (
-            <Button
-              key={tab.value}
-              type="button"
-              size="sm"
-              variant={dense.status === tab.value ? "primary" : "ghost"}
-              aria-pressed={dense.status === tab.value}
-              onClick={() => dense.setStatus(tab.value)}
+      {scoped.length > 0 ? (
+        <div style={chartRowStyle}>
+          <div style={chartStyle}>
+            <Card title="Multas por situação" action={windowNote ? <span style={countStyle}>{windowNote}</span> : undefined}>
+              <ProportionBars
+                ariaLabel="Multas por situação"
+                pressedKey={statusFilter ?? null}
+                onSelect={(key) => applyFilter(statusFilter === key || !isFineStatus(key) ? {} : { situacao: key })}
+                items={byStatus.map((option) => ({
+                  key: option.value,
+                  label: option.label,
+                  value: option.count,
+                  displayValue: option.count.toLocaleString("pt-BR"),
+                  color: "var(--color-status-info)",
+                }))}
+              />
+            </Card>
+          </div>
+          <div style={chartStyle}>
+            <Card
+              title="Valor por órgão autuador"
+              action={<span style={countStyle}>{[byAgency.length > MAX_BARS ? `${MAX_BARS} de ${byAgency.length}` : null, windowNote].filter(Boolean).join(" · ")}</span>}
             >
-              {tab.label}
-            </Button>
-          ))}
+              <ProportionBars
+                ariaLabel="Valor por órgão autuador"
+                pressedKey={agencyFilter || null}
+                onSelect={(key) => applyFilter(agencyFilter === key ? {} : { orgao: key })}
+                items={byAgency.slice(0, MAX_BARS).map((agency) => ({ ...agency, displayValue: formatValor(agency.value), color: "var(--color-status-info)" }))}
+              />
+            </Card>
+          </div>
         </div>
-        <div style={filterFieldStyle}>
-          <Select label="Viatura" value={vehicleFilter} onChange={(event) => setExtraParam("vehicle", event.target.value)}>
+      ) : null}
+
+      <FilterChip label={filterLabel} onClear={() => applyFilter({})} />
+
+      <Card
+        title="Multas"
+        action={
+          <span style={countStyle}>
+            {dense.total} registro(s)
+            {windowNote ? ` · ${windowNote}` : ""}
+          </span>
+        }
+      >
+        <div style={tabsRowStyle}>
+          <div className="pat-os-tabs" role="tablist" aria-label="Filtrar multas por situação" style={wrapTabsStyle}>
+            {[{ value: undefined, label: "Todas" }, ...FINE_STATUS_OPTIONS].map((option) => (
+              <button
+                key={option.label}
+                type="button"
+                role="tab"
+                aria-selected={statusFilter === option.value}
+                className={statusFilter === option.value ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"}
+                onClick={() => applyFilter({ situacao: option.value })}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div style={filterRowStyle}>
+          <div className="pat-os-tabs" role="tablist" aria-label="Filtrar multas por registro ativo ou inativo">
+            {STATUS_TABS.map((tab) => (
+              <button
+                key={tab.value}
+                type="button"
+                role="tab"
+                aria-selected={dense.status === tab.value}
+                className={dense.status === tab.value ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"}
+                onClick={() => {
+                  setExpandedId(null);
+                  dense.setStatus(tab.value);
+                }}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+          <Select label="Viatura" value={vehicleFilter} onChange={(event) => setParams({ vehicle: event.target.value })}>
             <option value="">Todas as viaturas</option>
             {vehicles.map((vehicle) => (
               <option key={vehicle.id} value={vehicle.id}>
@@ -530,33 +581,60 @@ export function MultasPage() {
             ))}
           </Select>
         </div>
-      </div>
 
-      <Card
-        title="Multas"
-        action={
-          <span style={countStyle}>
-            {dense.total} registro(s)
-            {pagination.total > items.length ? ` · janela: primeiros ${items.length} de ${pagination.total}` : ""}
-          </span>
-        }
-      >
         {loading && items.length === 0 ? <Skeleton lines={5} /> : null}
 
-        {!loading && !error && dense.total === 0 ? (
-          <EmptyState
-            title="Nenhuma multa encontrada"
+        {!loading && unavailable ? (
+          <StatePanel
+            tone="error"
+            embedded
+            title="Não foi possível carregar as multas"
+            detail={error ?? "Verifique a conexão e tente de novo."}
+            actions={<StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />}
+          />
+        ) : null}
+
+        {!loading && !unavailable && dense.total === 0 ? (
+          <StatePanel
+            tone="empty"
+            embedded
+            title={narrowed ? "Nenhuma multa neste filtro" : "Nenhuma multa encontrada"}
             detail={
-              dense.hasActiveFilters || hasExtraFilters
+              narrowed
                 ? "Ajuste a busca, a situação, a viatura ou o prazo para encontrar multas."
                 : "Registre a primeira multa para acompanhar prazos, valores e pontos da frota."
             }
           />
         ) : null}
 
-        {!error && dense.total > 0 ? (
+        {dense.total > 0 ? (
           <>
-            <DenseTable rows={dense.visibleItems} keyForRow={(fine) => fine.id} columns={columns} sort={dense.sort} onSort={dense.toggleSort} />
+            <DenseTable
+              rows={dense.visibleItems}
+              keyForRow={(fine) => fine.id}
+              columns={columns.filter((column) => !(narrow && column.key === "dataInfracao") && !(tight && (column.key === "vehicle" || column.key === "valor")))}
+              detailColumnWidth={36}
+              sort={dense.sort}
+              onSort={dense.toggleSort}
+              cellTitle={cellTitle}
+              onRowClick={(fine) => setExpandedId((current) => (current === fine.id ? null : fine.id))}
+              expandedKey={expandedId}
+              renderDetail={(fine) => (
+                <FineDetail
+                  fine={fine}
+                  vehicle={vehicleById.get(fine.vehicleId)}
+                  driverName={fine.driverId ? driverById.get(fine.driverId) ?? "Condutor" : null}
+                  responsibleName={fine.responsibleOperatorProfileId ? responsibleById.get(fine.responsibleOperatorProfileId) ?? "Profissional" : null}
+                  now={now}
+                  canUpdate={canUpdate}
+                  canCancel={isAdmin}
+                  busy={busyId === fine.id}
+                  onEdit={() => openEdit(fine)}
+                  onTransition={(transition) => void applyTransition(fine, transition)}
+                  onToggleActive={() => void toggleActive(fine)}
+                />
+              )}
+            />
             <DenseListPagination
               page={dense.page}
               pageSize={dense.pageSize}
@@ -583,13 +661,123 @@ export function MultasPage() {
           canLaunchPayable={can("financial_titles:create")}
           canRemovePayable={can("financial_titles:update")}
           onClose={closeModal}
-          onSaved={() => {
+          onSaved={(saved) => {
+            applySaved(saved);
             closeModal();
             void refresh();
           }}
         />
       ) : null}
     </section>
+  );
+}
+
+function FineDetail({
+  fine,
+  vehicle,
+  driverName,
+  responsibleName,
+  now,
+  canUpdate,
+  canCancel,
+  busy,
+  onEdit,
+  onTransition,
+  onToggleActive,
+}: {
+  readonly fine: Fine;
+  readonly vehicle: Vehicle | undefined;
+  readonly driverName: string | null;
+  readonly responsibleName: string | null;
+  readonly now: Date;
+  readonly canUpdate: boolean;
+  readonly canCancel: boolean;
+  readonly busy: boolean;
+  readonly onEdit: () => void;
+  readonly onTransition: (transition: FineTransition) => void;
+  readonly onToggleActive: () => void;
+}) {
+  // Referência humana (placa · nº do auto) para o leitor de tela.
+  const ref = vehicle ? `${vehicle.plate} · ${fine.numeroAuto}` : fine.numeroAuto;
+  // A lista só traz a disposição do extrato; "empresa paga" (contas a pagar) aparece na janela da multa. "—" = sem responsável.
+  const disposition = resolveFineDisposition(fine.disposition, false);
+  return (
+    <div className="pat-ab-detail-content">
+      <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
+        <div className="pat-ab-detail-col">
+          <DetailProp label="Situação">
+            <Chip tone={getFineStatusTone(fine.status)}>{getFineStatusLabel(fine.status)}</Chip>
+          </DetailProp>
+          <DetailProp label="Nº do auto">{fine.numeroAuto}</DetailProp>
+          <DetailProp label="Órgão">{fine.orgao || "—"}</DetailProp>
+          <DetailProp label="Viatura">
+            {vehicle ? (
+              <Link to="/cadastros/viaturas" aria-label={`Ver viatura ${vehicle.plate} em Cadastros`}>
+                <strong>{vehicle.plate}</strong> {vehicle.model}
+              </Link>
+            ) : (
+              "—"
+            )}
+          </DetailProp>
+          <DetailProp label="Condutor">
+            {driverName ? (
+              <Link to="/users" aria-label={`Ver perfil de ${driverName} em Usuários`}>
+                {driverName}
+              </Link>
+            ) : (
+              "—"
+            )}
+          </DetailProp>
+          <DetailProp label="Responsável">
+            {responsibleName ? (
+              <Link to="/cadastros/profissionais" aria-label={`Ver profissional ${responsibleName} em Cadastros`}>
+                {responsibleName}
+              </Link>
+            ) : (
+              "—"
+            )}
+          </DetailProp>
+          <DetailProp label="Disposição">
+            {disposition === "none" ? "—" : <Chip tone={getFineDispositionTone(disposition)}>{getFineDispositionLabel(disposition)}</Chip>}
+          </DetailProp>
+        </div>
+        <div className="pat-ab-detail-col">
+          <DetailProp label="Valor">{formatValor(fine.valor)}</DetailProp>
+          <DetailProp label="Pontos">{formatPontos(fine.pontos)}</DetailProp>
+          <DetailProp label="Data da infração">{formatFineDate(fine.dataInfracao)}</DetailProp>
+          <DetailProp label="Prazo de recurso">
+            <DeadlineCell iso={fine.prazoRecurso} status={fine.status} now={now} />
+          </DetailProp>
+          <DetailProp label="Prazo de pagamento">
+            <DeadlineCell iso={fine.prazoPagamento} status={fine.status} now={now} />
+          </DetailProp>
+          <DetailProp label="Registro">{fine.isActive ? "Ativo" : "Inativo"}</DetailProp>
+          <DetailProp label="Registrada em">{formatFineDate(fine.createdAt)}</DetailProp>
+        </div>
+      </div>
+      <DetailProp label="Descrição">
+        <span style={descriptionStyle}>{fine.descricao || "—"}</span>
+      </DetailProp>
+      {canUpdate ? (
+        <div className="pat-ab-detail-actions">
+          <Button type="button" size="sm" variant="secondary" aria-label={`Editar multa ${ref}`} onClick={onEdit}>
+            <Pencil size={14} aria-hidden /> Editar
+          </Button>
+          <StatusTransitionMenu fine={fine} includeCancel={canCancel} disabled={busy} onPick={onTransition} />
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            disabled={busy}
+            aria-label={`${fine.isActive ? "Desativar" : "Reativar"} multa ${ref}`}
+            onClick={onToggleActive}
+          >
+            {fine.isActive ? <Ban size={14} aria-hidden /> : <RotateCcw size={14} aria-hidden />}
+            {fine.isActive ? "Desativar" : "Reativar"}
+          </Button>
+        </div>
+      ) : null}
+    </div>
   );
 }
 

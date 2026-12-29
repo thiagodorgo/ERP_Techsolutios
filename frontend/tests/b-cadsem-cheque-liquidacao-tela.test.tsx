@@ -262,3 +262,28 @@ test("o cheque à vista aparece como 'À vista' na linha e no detalhe", async ()
   assert.match(text(elements(container, (el) => el.getAttribute("data-detalhe-de") === "chq-vista")[0]!), /À vista/);
   await unmount();
 });
+
+test("escolher o título não troca o valor digitado: avisa o saldo e só troca no clique", async () => {
+  const at = "2026-11-01T12:00:00.000Z";
+  const openTitle = (id: string, openBalanceCents: number) => ({ id, direction: "receivable", partyType: "customer", partyName: `Cliente ${id}`, amount: 900, paidAmount: 0, abatementAmount: 0, openBalanceCents, currency: "BRL", dueDate: "2026-11-20T00:00:00.000Z", status: "open", createdAt: at, updatedAt: at });
+  const titles: Override = (call) => (call.method === "GET" && call.url.startsWith("/financial-titles?") ? json(200, { items: [openTitle("t1", 34550), openTitle("t2", 1000)], pagination: { limit: 100, offset: 0, total: 2 } }) : null);
+  const { container, unmount } = await openRegister(titles);
+  const amount = () => propsOf(named(container, "amount")!).value;
+  const notice = /O valor digitado foi mantido\. O saldo em aberto deste título é R\$\s345,50/;
+  await change(named(container, "title_id"), "t1");
+  assert.equal(amount(), "10,00", "o valor digitado fica");
+  assert.match(text(dialog(container)!), notice);
+  const use = () => elements(dialog(container)!, (el) => el.localName === "button" && /^Usar R\$\s345,50$/.test(text(el).trim()))[0];
+  await press(use());
+  assert.equal(amount(), "345,50");
+  assert.doesNotMatch(text(dialog(container)!), notice);
+  await change(named(container, "title_id"), "t2");
+  assert.equal(amount(), "10,00", "valor aceito da tela, não digitado: acompanha o título");
+  await change(named(container, "amount"), "10,00");
+  await change(named(container, "title_id"), "t2");
+  assert.equal(use(), undefined, "valor digitado igual ao saldo não avisa");
+  await change(named(container, "amount"), "");
+  await change(named(container, "title_id"), "t1");
+  assert.equal(amount(), "345,50", "sem valor digitado, a sugestão entra");
+  await unmount();
+});

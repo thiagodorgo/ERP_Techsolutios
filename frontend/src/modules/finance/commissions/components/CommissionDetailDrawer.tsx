@@ -1,10 +1,11 @@
-import { ExternalLink, RefreshCw } from "lucide-react";
+import { ExternalLink } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { DENSE_LIST_FETCH_LIMIT } from "../../../../components/dense-list";
-import { Alert, Button, Chip, Drawer, EmptyState, Skeleton } from "../../../../components/ui";
+import { StatePanel, StatePanelAction } from "../../../../components/patterns";
+import { Button, Chip, Drawer, Skeleton } from "../../../../components/ui";
 import {
   describeCommissionOrigin,
   formatBRL,
@@ -28,6 +29,7 @@ type DrillState = {
   readonly total: number;
   readonly loading: boolean;
   readonly error: string | null;
+  readonly refused?: boolean;
 };
 
 // F8 — detalhamento por origem: lista os cálculos individuais (origem · valor · situação) de
@@ -67,7 +69,7 @@ export function CommissionDetailDrawer({
             limit: DENSE_LIST_FETCH_LIMIT,
           });
     if (data.source === "fallback") {
-      setState({ items: [], total: 0, loading: false, error: data.fallbackReason ?? "Não foi possível carregar o detalhamento." });
+      setState({ items: [], total: 0, loading: false, error: data.fallbackReason ?? "Não foi possível carregar o detalhamento.", refused: data.refused });
       return;
     }
     setState({ items: data.items, total: data.pagination.total, loading: false, error: null });
@@ -90,17 +92,22 @@ export function CommissionDetailDrawer({
 
       {/* estado: erro (com retry) */}
       {!state.loading && state.error ? (
-        <Alert title="Não foi possível carregar o detalhamento" tone="warning">
-          {state.error}{" "}
-          <Button type="button" size="sm" variant="secondary" onClick={() => void load()}>
-            <RefreshCw size={14} aria-hidden /> Tentar novamente
-          </Button>
-        </Alert>
+        state.refused ? (
+          <StatePanel tone="forbidden" embedded title="Acesso não permitido" detail="Seu perfil não pode ver este detalhamento. Peça ao administrador da organização." />
+        ) : (
+          <StatePanel
+            tone="error"
+            embedded
+            title="Não foi possível carregar o detalhamento"
+            detail={state.error}
+            actions={<StatePanelAction label="Tentar de novo" onClick={() => void load()} />}
+          />
+        )
       ) : null}
 
       {/* estado: vazio */}
       {!state.loading && !state.error && state.items.length === 0 ? (
-        <EmptyState title="Sem comissões no período" detail="Nenhuma comissão foi calculada para este operador no período selecionado." />
+        <StatePanel tone="empty" embedded title="Sem comissões no período" detail="Nenhuma comissão foi calculada para este operador no período selecionado." />
       ) : null}
 
       {/* estado: populado */}

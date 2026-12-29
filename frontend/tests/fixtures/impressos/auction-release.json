@@ -1,0 +1,574 @@
+{
+  "source": "pagInicial_Patio.php:21120-21440 (imprLiberacaoLeilao, jsPDF A4 em pt), acervo fora do repositório. Dados fictícios.",
+  "corrections": [
+    [
+      "Renavan:",
+      "Renavam:"
+    ],
+    [
+      "apresentado através de fichas e/ou imagens do sítio",
+      "apresentado por meio de fichas e/ou imagens no sítio"
+    ],
+    [
+      "das informações ou ter examinado",
+      "das informações, ou ter examinado"
+    ],
+    [
+      "no local onde encontra-se",
+      "no local onde se encontra"
+    ],
+    [
+      "28 de Dezembro",
+      "28 de dezembro"
+    ]
+  ],
+  "snapshot": {
+    "legalName": "Matriz Exemplo Guarda de Veículos Ltda.",
+    "matrixDocument": "11222333000181",
+    "address": "Avenida Matriz, 1000 - Centro - Cidade Exemplo - PR",
+    "phone": "(41) 3000-0000",
+    "email": "contato@example.invalid",
+    "logo": null,
+    "timeZone": "America/Sao_Paulo",
+    "releasedAt": "2026-12-29T02:40:00.000Z",
+    "auctioneerName": "Exemplo Leilões",
+    "retriever": {
+      "name": "Retirante Exemplo",
+      "document": "00011122233",
+      "foreign": false,
+      "phone": "41900000000"
+    },
+    "transport": {
+      "modality": "TOWED",
+      "plate": "GUI0A00",
+      "carrierName": "Transportes Exemplo"
+    },
+    "vehicle": {
+      "enteredAt": "2026-10-01T01:30:00.000Z",
+      "origin": "Autoridade Exemplo",
+      "drv": "DRV-0001",
+      "type": "Automóvel",
+      "plate": "ABC1D23",
+      "brand": "MARCA X",
+      "model": "MODELO Y 1.0",
+      "color": "PRATA",
+      "chassis": "9BWZZZ000XX000000",
+      "renavam": "00000000000",
+      "ownerName": "Proprietário Exemplo",
+      "ownerDocument": "44555666000177"
+    },
+    "yard": {
+      "street": "Rodovia do Pátio",
+      "number": "500",
+      "complement": "Galpão 3",
+      "district": "Distrito Industrial",
+      "city": "Cidade do Pátio",
+      "state": "PR"
+    }
+  },
+  "order": [
+    "razao_social",
+    "cnpj",
+    "endereco",
+    "telefone",
+    "email",
+    "titulo",
+    "secao_veiculo",
+    "entrada_rotulo",
+    "entrada",
+    "hora_rotulo",
+    "hora",
+    "origem_rotulo",
+    "origem",
+    "drv_rotulo",
+    "drv",
+    "tipo_rotulo",
+    "tipo",
+    "placa_rotulo",
+    "placa",
+    "marca_rotulo",
+    "marca",
+    "modelo_rotulo",
+    "modelo",
+    "cor_rotulo",
+    "cor",
+    "chassi_rotulo",
+    "chassi",
+    "renavam_rotulo",
+    "renavam",
+    "proprietario_rotulo",
+    "proprietario",
+    "proprietario_documento_rotulo",
+    "proprietario_documento",
+    "secao_retirada",
+    "retirante_nome_rotulo",
+    "retirante_nome",
+    "retirante_documento_rotulo",
+    "retirante_documento",
+    "retirante_fone_rotulo",
+    "retirante_fone",
+    "secao_patio",
+    "patio_endereco_rotulo",
+    "patio_endereco",
+    "patio_bairro_rotulo",
+    "patio_bairro",
+    "patio_cidade_rotulo",
+    "patio_cidade",
+    "data_liberacao",
+    "declaracao",
+    "local_data",
+    "assinatura_retirada",
+    "assinatura_entrega",
+    "assinatura_retirada_rotulo",
+    "assinatura_entrega_rotulo"
+  ],
+  "rules": {
+    "x1": 20,
+    "x2": 580,
+    "y": [
+      150,
+      230,
+      280,
+      350
+    ]
+  },
+  "texts": [
+    {
+      "campo": "razao_social",
+      "x": 130,
+      "y": 42,
+      "size": 16,
+      "bold": true,
+      "text": "Matriz Exemplo Guarda de Veículos Ltda."
+    },
+    {
+      "campo": "cnpj",
+      "x": 130,
+      "y": 53,
+      "size": 8,
+      "bold": false,
+      "text": "CNPJ: 11.222.333/0001-81"
+    },
+    {
+      "campo": "endereco",
+      "x": 130,
+      "y": 61,
+      "size": 8,
+      "bold": false,
+      "text": "Avenida Matriz, 1000 - Centro - Cidade Exemplo - PR"
+    },
+    {
+      "campo": "telefone",
+      "x": 130,
+      "y": 69,
+      "size": 8,
+      "bold": false,
+      "text": "(41) 3000-0000"
+    },
+    {
+      "campo": "email",
+      "x": 130,
+      "y": 77,
+      "size": 8,
+      "bold": false,
+      "text": "contato@example.invalid"
+    },
+    {
+      "campo": "titulo",
+      "x": 100,
+      "y": 120,
+      "size": 16,
+      "bold": true,
+      "text": "TERMO DE LIBERAÇÃO DE VEÍCULO LEILOADO"
+    },
+    {
+      "campo": "secao_veiculo",
+      "x": 30,
+      "y": 165,
+      "size": 12,
+      "bold": true,
+      "text": "Dados do Veículo"
+    },
+    {
+      "campo": "entrada_rotulo",
+      "x": 36,
+      "y": 180,
+      "size": 8,
+      "bold": false,
+      "text": "Entrada:"
+    },
+    {
+      "campo": "entrada",
+      "x": 70,
+      "y": 180,
+      "size": 8,
+      "bold": true,
+      "text": "30/09/2026"
+    },
+    {
+      "campo": "hora_rotulo",
+      "x": 170,
+      "y": 180,
+      "size": 8,
+      "bold": false,
+      "text": "Hora:"
+    },
+    {
+      "campo": "hora",
+      "x": 195,
+      "y": 180,
+      "size": 8,
+      "bold": true,
+      "text": "22:30"
+    },
+    {
+      "campo": "origem_rotulo",
+      "x": 37,
+      "y": 190,
+      "size": 8,
+      "bold": false,
+      "text": "Origem:"
+    },
+    {
+      "campo": "origem",
+      "x": 70,
+      "y": 190,
+      "size": 8,
+      "bold": true,
+      "text": "Autoridade Exemplo"
+    },
+    {
+      "campo": "drv_rotulo",
+      "x": 170,
+      "y": 190,
+      "size": 8,
+      "bold": false,
+      "text": "DRV:"
+    },
+    {
+      "campo": "drv",
+      "x": 195,
+      "y": 190,
+      "size": 8,
+      "bold": true,
+      "text": "DRV-0001"
+    },
+    {
+      "campo": "tipo_rotulo",
+      "x": 325,
+      "y": 190,
+      "size": 8,
+      "bold": false,
+      "text": "Tipo:"
+    },
+    {
+      "campo": "tipo",
+      "x": 350,
+      "y": 190,
+      "size": 8,
+      "bold": true,
+      "text": "Automóvel"
+    },
+    {
+      "campo": "placa_rotulo",
+      "x": 43,
+      "y": 200,
+      "size": 8,
+      "bold": false,
+      "text": "Placa:"
+    },
+    {
+      "campo": "placa",
+      "x": 70,
+      "y": 200,
+      "size": 8,
+      "bold": true,
+      "text": "ABC1D23"
+    },
+    {
+      "campo": "marca_rotulo",
+      "x": 165,
+      "y": 200,
+      "size": 8,
+      "bold": false,
+      "text": "Marca:"
+    },
+    {
+      "campo": "marca",
+      "x": 195,
+      "y": 200,
+      "size": 8,
+      "bold": true,
+      "text": "MARCA X"
+    },
+    {
+      "campo": "modelo_rotulo",
+      "x": 315,
+      "y": 200,
+      "size": 8,
+      "bold": false,
+      "text": "Modelo:"
+    },
+    {
+      "campo": "modelo",
+      "x": 350,
+      "y": 200,
+      "size": 8,
+      "bold": true,
+      "text": "MODELO Y 1.0"
+    },
+    {
+      "campo": "cor_rotulo",
+      "x": 50,
+      "y": 210,
+      "size": 8,
+      "bold": false,
+      "text": "Cor:"
+    },
+    {
+      "campo": "cor",
+      "x": 70,
+      "y": 210,
+      "size": 8,
+      "bold": true,
+      "text": "PRATA"
+    },
+    {
+      "campo": "chassi_rotulo",
+      "x": 163,
+      "y": 210,
+      "size": 8,
+      "bold": false,
+      "text": "Chassi:"
+    },
+    {
+      "campo": "chassi",
+      "x": 195,
+      "y": 210,
+      "size": 8,
+      "bold": true,
+      "text": "9BWZZZ000XX000000"
+    },
+    {
+      "campo": "renavam_rotulo",
+      "x": 309,
+      "y": 210,
+      "size": 8,
+      "bold": false,
+      "text": "Renavam:"
+    },
+    {
+      "campo": "renavam",
+      "x": 350,
+      "y": 210,
+      "size": 8,
+      "bold": true,
+      "text": "00000000000"
+    },
+    {
+      "campo": "proprietario_rotulo",
+      "x": 21,
+      "y": 220,
+      "size": 8,
+      "bold": false,
+      "text": "Proprietário:"
+    },
+    {
+      "campo": "proprietario",
+      "x": 70,
+      "y": 220,
+      "size": 8,
+      "bold": true,
+      "text": "Proprietário Exemplo"
+    },
+    {
+      "campo": "proprietario_documento_rotulo",
+      "x": 302,
+      "y": 220,
+      "size": 8,
+      "bold": false,
+      "text": "CPF/CNPJ:"
+    },
+    {
+      "campo": "proprietario_documento",
+      "x": 350,
+      "y": 220,
+      "size": 8,
+      "bold": true,
+      "text": "44.555.666/0001-77"
+    },
+    {
+      "campo": "secao_retirada",
+      "x": 30,
+      "y": 245,
+      "size": 12,
+      "bold": true,
+      "text": "Responsável pela Retirada do Veículo"
+    },
+    {
+      "campo": "retirante_nome_rotulo",
+      "x": 40,
+      "y": 260,
+      "size": 8,
+      "bold": false,
+      "text": "Nome:"
+    },
+    {
+      "campo": "retirante_nome",
+      "x": 70,
+      "y": 260,
+      "size": 8,
+      "bold": true,
+      "text": "Retirante Exemplo"
+    },
+    {
+      "campo": "retirante_documento_rotulo",
+      "x": 302,
+      "y": 260,
+      "size": 8,
+      "bold": false,
+      "text": "CPF/CNPJ:"
+    },
+    {
+      "campo": "retirante_documento",
+      "x": 350,
+      "y": 260,
+      "size": 8,
+      "bold": true,
+      "text": "000.111.222-33"
+    },
+    {
+      "campo": "retirante_fone_rotulo",
+      "x": 43,
+      "y": 270,
+      "size": 8,
+      "bold": false,
+      "text": "Fone:"
+    },
+    {
+      "campo": "retirante_fone",
+      "x": 70,
+      "y": 270,
+      "size": 8,
+      "bold": true,
+      "text": "(41) 90000-0000"
+    },
+    {
+      "campo": "secao_patio",
+      "x": 30,
+      "y": 295,
+      "size": 12,
+      "bold": true,
+      "text": "Dados do Pátio"
+    },
+    {
+      "campo": "patio_endereco_rotulo",
+      "x": 30,
+      "y": 310,
+      "size": 8,
+      "bold": false,
+      "text": "Endereço:"
+    },
+    {
+      "campo": "patio_endereco",
+      "x": 70,
+      "y": 310,
+      "size": 8,
+      "bold": true,
+      "text": "Rodovia do Pátio, 500 - Galpão 3"
+    },
+    {
+      "campo": "patio_bairro_rotulo",
+      "x": 43,
+      "y": 320,
+      "size": 8,
+      "bold": false,
+      "text": "Bairro:"
+    },
+    {
+      "campo": "patio_bairro",
+      "x": 70,
+      "y": 320,
+      "size": 8,
+      "bold": true,
+      "text": "Distrito Industrial"
+    },
+    {
+      "campo": "patio_cidade_rotulo",
+      "x": 39,
+      "y": 330,
+      "size": 8,
+      "bold": false,
+      "text": "Cidade:"
+    },
+    {
+      "campo": "patio_cidade",
+      "x": 70,
+      "y": 330,
+      "size": 8,
+      "bold": true,
+      "text": "Cidade do Pátio - PR"
+    },
+    {
+      "campo": "data_liberacao",
+      "x": 30,
+      "y": 370,
+      "size": 10,
+      "bold": true,
+      "text": "Data da Liberação 28/12/2026"
+    },
+    {
+      "campo": "local_data",
+      "x": 350,
+      "y": 505,
+      "size": 10,
+      "bold": false,
+      "text": "Cidade do Pátio, 28 de dezembro de 2026"
+    },
+    {
+      "campo": "assinatura_retirada",
+      "x": 30,
+      "y": 555,
+      "size": 10,
+      "bold": false,
+      "text": "______________________________________"
+    },
+    {
+      "campo": "assinatura_entrega",
+      "x": 350,
+      "y": 555,
+      "size": 10,
+      "bold": false,
+      "text": "______________________________________"
+    },
+    {
+      "campo": "assinatura_retirada_rotulo",
+      "x": 70,
+      "y": 567,
+      "size": 10,
+      "bold": false,
+      "text": "Responsável pela Retirada"
+    },
+    {
+      "campo": "assinatura_entrega_rotulo",
+      "x": 390,
+      "y": 567,
+      "size": 10,
+      "bold": false,
+      "text": "Responsável pela Entrega"
+    }
+  ],
+  "paragraphs": {
+    "x": 30,
+    "size": 10,
+    "width": 545,
+    "items": [
+      {
+        "campo": "declaracao",
+        "y": 420,
+        "text": "Para os devidos fins, DECLARO ter recebido o bem arrematado no estado de conservação descrito e apresentado por meio de fichas e/ou imagens no sítio eletrônico da leiloeira Exemplo Leilões, atestando a integridade das informações, ou ter examinado e vistoriado o bem arrematado no local onde se encontra recolhido e guardado, atestando que o estado do bem entregue é o mesmo de quando foi vistoriado presencialmente, não tendo nada a declarar sobre o veículo recebido."
+      }
+    ]
+  },
+  "anchored": []
+}

@@ -1,6 +1,7 @@
 import type { CSSProperties, FormEvent } from "react";
 import { useCallback, useEffect, useState } from "react";
 
+import type { PrintReading } from "../../../../components/patterns";
 import { Alert, Button, Chip, Input, Modal, Select, Tabs } from "../../../../components/ui";
 import { EntityAttachmentsTab } from "../../../attachments";
 import { PayableToggle } from "../../../finance/payable-source";
@@ -156,6 +157,9 @@ export function MaintenanceFormModal({
   const [totals, setTotals] = useState<MaintenanceOrderTotals>(EMPTY_TOTALS);
   const [itemsLoading, setItemsLoading] = useState(false);
   const [itemsError, setItemsError] = useState<string | null>(null);
+  // B-LEG-IMPRESSOS-CONF (G2) — de qual organização, filial e ordem é o detalhe na tela: sem leitura boa, não há papel.
+  const detailKey = `${context.tenantId ?? ""}/${context.branchId ?? ""}/${order?.id ?? ""}`;
+  const [detailReadFor, setDetailReadFor] = useState<string | null>(null);
   const [itemModalOpen, setItemModalOpen] = useState(false);
   const [itemModalKey, setItemModalKey] = useState(0);
   const [editingItem, setEditingItem] = useState<MaintenanceOrderItem | null>(null);
@@ -179,12 +183,18 @@ export function MaintenanceFormModal({
         setItems([]);
         setTotals(EMPTY_TOTALS);
       }
+      setDetailReadFor(detailKey);
     } catch {
       setItemsError("Não foi possível carregar os itens desta manutenção.");
     } finally {
       setItemsLoading(false);
     }
-  }, [context, order]);
+  }, [context, detailKey, order]);
+
+  const printReading: PrintReading =
+    detailReadFor === detailKey && !itemsLoading && !itemsError
+      ? { state: "read" }
+      : { state: itemsError ? "failed" : "reading", missing: "os itens e o total da ordem", onRetry: () => void reloadDetail() };
 
   // Modo edição: carrega itens + totais ao abrir.
   useEffect(() => {
@@ -583,6 +593,7 @@ export function MaintenanceFormModal({
             totals={totals}
             loading={itemsLoading}
             error={itemsError}
+            printReading={printReading}
             canEdit={canEditItems}
             busyItemId={busyItemId}
             onAdd={openAddItem}
@@ -633,6 +644,7 @@ export function MaintenanceFormModal({
           items={items}
           totals={totals}
           vehicleLabel={vehicleLabel}
+          reading={printReading}
           onClose={() => setPrintOpen(false)}
         />
       ) : null}

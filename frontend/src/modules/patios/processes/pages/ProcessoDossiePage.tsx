@@ -40,6 +40,7 @@ import { ProcessFinancialInstitutionCard } from "../components/ProcessFinancialI
 import { ProcessPeopleCard } from "../components/ProcessPeopleCard";
 import { ProcessStatusChip } from "../components/ProcessStatusChip";
 import { ProcessTimeline } from "../components/ProcessTimeline";
+import { QrLabelPrintAction } from "../qr-label/QrLabelPrintAction";
 import { ProcessExitDetail } from "../components/ProcessExitDetail";
 import { InspectionReadingProvider, InspectionUnreadable, RecepcaoDialog, RecepcaoPanel, useInspectionReading, type ReceptionTarget } from "../components/RecepcaoPanel";
 import { SpotPickerModal } from "../components/SpotPickerModal";
@@ -73,6 +74,8 @@ const backLinkStyle: CSSProperties = { display: "inline-flex", alignItems: "cent
 const RECEIPT_ANCHOR = "receber-veiculo";
 
 type ReceptionWindow = { readonly target: ReceptionTarget; readonly processId: string; readonly status: ImpoundStatus; readonly label: string; readonly detail: string };
+const SPOT_LOCKED = "Não foi possível conferir a vaga agora. Mover e liberar voltam quando a leitura voltar.";
+const EVENTS_LOCKED = "Não foi possível ler o histórico do processo. A saída volta quando a leitura voltar.";
 type MoveState = { readonly kind: "allocate" } | { readonly kind: "move"; readonly fromSpotId: string } | { readonly kind: "vacate"; readonly spotId: string; readonly spotCode: string } | null;
 
 export function ProcessoDossiePage() {
@@ -120,7 +123,7 @@ function ProcessoDossiePageContent() {
 
   // Ω-VID PR-07 — mesma lógica de fetch agora no hook COMPARTILHADO useProcessDossie (reusado pelo VehicleDossieModal).
   // Comportamento da página inalterado (mesmas chamadas/ordem/auto-refresh); a página segue como deep-link/fallback.
-  const { process, events, verify, inspection: dossieInspection, yardName, currentSpot, loading, error, notFound, denied, stale, lastUpdatedAt, reload, context } = useProcessDossie(processId);
+  const { process, events, eventsUnread, verify, inspection: dossieInspection, yardName, currentSpot, spotUnread, loading, error, notFound, denied, stale, lastUpdatedAt, reload, context } = useProcessDossie(processId);
   // B-SAIDA-SEM-AUTORIZACAO: outro destino é de quem autoriza saídas; a ordem judicial segue de quem pode liberar veículos
   // (o servidor decide de novo, numa transação só).
   // Com o veículo a caminho de outro pátio, só se confirma a chegada ou se cancela a troca: a saída e a vaga esperam.
@@ -175,8 +178,8 @@ function ProcessoDossiePageContent() {
       if (section) globalThis.document?.getElementById?.(section === "custodia" ? RECEIPT_ANCHOR : "vistoria-fotos")?.scrollIntoView?.({ block: "start" });
     }
     if (action === "corrigir" && canUpdate && process.status !== "IN_REMOVAL") setEditModalOpen(true);
-    if (action === "mover-vaga" && canTouchSpot) setMoveState(currentSpot ? { kind: "move", fromSpotId: currentSpot.id } : { kind: "allocate" });
-  }, [process, loading, searchParams, canUpdate, canTouchSpot, currentSpot]);
+    if (action === "mover-vaga" && canTouchSpot && !spotUnread) setMoveState(currentSpot ? { kind: "move", fromSpotId: currentSpot.id } : { kind: "allocate" });
+  }, [process, loading, searchParams, canUpdate, canTouchSpot, currentSpot, spotUnread]);
 
   // Guia de débitos (PR-08b) — hook próprio (auto-refresh; o motor de diárias acumula por job). D-007: mock → vazio.
   const {
@@ -245,6 +248,7 @@ function ProcessoDossiePageContent() {
         }
         actions={
           <div className="work-orders-actions" data-acoes="ficha">
+            <QrLabelPrintAction processId={process.id} plate={process.vehiclePlate} appearance="header" />
             {canLinkServiceOrder && awaitsServiceOrder(process) ? (
               <Button type="button" variant="secondary" onClick={() => { setLinkedNote(null); setLinkingId(process.id); }}>
                 <Link2 size={15} aria-hidden /> Vincular OS
@@ -258,21 +262,21 @@ function ProcessoDossiePageContent() {
             {canTouchSpot ? (
               currentSpot ? (
                 <>
-                  <Button type="button" variant="secondary" onClick={() => setMoveState({ kind: "move", fromSpotId: currentSpot.id })}>
+                  <Button type="button" variant="secondary" disabled={spotUnread} title={spotUnread ? SPOT_LOCKED : undefined} onClick={() => setMoveState({ kind: "move", fromSpotId: currentSpot.id })}>
                     <PackageOpen size={15} aria-hidden /> Mover vaga
                   </Button>
-                  <Button type="button" variant="ghost" onClick={() => setMoveState({ kind: "vacate", spotId: currentSpot.id, spotCode: currentSpot.code })}>
+                  <Button type="button" variant="ghost" disabled={spotUnread} title={spotUnread ? SPOT_LOCKED : undefined} onClick={() => setMoveState({ kind: "vacate", spotId: currentSpot.id, spotCode: currentSpot.code })}>
                     Liberar vaga
                   </Button>
                 </>
-              ) : (
+              ) : spotUnread ? null : (
                 <Button type="button" onClick={() => setMoveState({ kind: "allocate" })}>
                   <Plus size={15} aria-hidden /> Alocar vaga
                 </Button>
               )
             ) : null}
             {exitGestures.register ? (
-              <Button type="button" variant="secondary" onClick={() => setExitModalOpen(true)} data-acao="abrir-saida">
+              <Button type="button" variant="secondary" disabled={eventsUnread} title={eventsUnread ? EVENTS_LOCKED : undefined} onClick={() => setExitModalOpen(true)} data-acao="abrir-saida">
                 <LogOut size={15} aria-hidden /> Registrar saída
               </Button>
             ) : null}
@@ -325,7 +329,7 @@ function ProcessoDossiePageContent() {
           {canExternalLookup ? (
             <VehicleLookupPanel appearance={appearance} process={process} context={context} onFichaChanged={() => void reload()} />
           ) : null}
-          <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} vehicleTypeName={vehicleType?.name ?? null} canOpenServiceOrder={canOpenServiceOrder} />
+          <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} spotUnread={spotUnread} vehicleTypeName={vehicleType?.name ?? null} canOpenServiceOrder={canOpenServiceOrder} />
           <ProcessFinancialInstitutionCard process={process} context={context} onChanged={() => void reload()} />
           <ProcessPeopleCard processId={process.id} context={context} canUpdate={canUpdate} onChanged={() => void reload()} appearance={appearance} financialInstitutionName={process.financialInstitutionName} enteredAt={process.enteredAt} />
         </>
@@ -337,7 +341,7 @@ function ProcessoDossiePageContent() {
       ),
       timeline: (
         <Card title="Linha do tempo da custódia">
-          <ProcessTimeline events={events} />
+          <ProcessTimeline events={events} unread={eventsUnread} onRetry={() => void reload(true)} />
         </Card>
       ),
       // P-DOSSIE-PAGE-TABS — Histórico de Custódias (PR-09): as passagens do mesmo veículo. impound:read.
@@ -395,6 +399,8 @@ function ProcessoDossiePageContent() {
               inspectionComplete={inspection?.complete ?? false}
               canTransition={canTransition}
               holdActive={activeHold !== null}
+              eventsUnread={eventsUnread}
+              onRetry={() => void reload(true)}
               context={context}
               onDone={() => {
                 void reload();
@@ -409,6 +415,8 @@ function ProcessoDossiePageContent() {
             activeHold={activeHold}
             hasCharge={(statement?.lines.length ?? 0) > 0}
             returnProcessId={deriveReturnProcess(events, process.id)}
+            eventsUnread={eventsUnread}
+            onRetry={() => void reload(true)}
             context={context}
             onDone={() => {
               void reload();
@@ -423,6 +431,17 @@ function ProcessoDossiePageContent() {
             <EntryCompositionPanel entry={entryComposition} required={process.regimeEntryCompositionRequired} />
           ) : null}
           <GuiaDebitos
+            conferenceVehicle={{ label: process.vehiclePlate ?? "Veículo sem placa", enteredAt: process.enteredAt ?? null }}
+            fiscalAction={
+              can("fiscal_documents:read") && !notFound && process.id === processId ? (
+                <Link
+                  to={`/finance/documentos-fiscais?processId=${encodeURIComponent(process.id)}`}
+                  className="ui-button ui-button--secondary ui-button--sm"
+                >
+                  Documentos fiscais do processo
+                </Link>
+              ) : null
+            }
             statement={statement}
             loading={statementLoading}
             error={statementError}
@@ -566,6 +585,8 @@ function ProcessoDossiePageContent() {
           debtBalance={statement?.balance ?? null}
           currency={statement?.currency ?? "BRL"}
           appearance={appearance}
+          eventsUnread={eventsUnread}
+          onRetry={() => void reload(true)}
           onClose={() => setExitModalOpen(false)}
           onTransferStarted={async () => {
             setExitModalOpen(false);
@@ -645,7 +666,7 @@ function ProcessoDossiePageContent() {
         />
       ) : null}
 
-      {moveState && process && moveState.kind !== "vacate" ? (
+      {moveState && process && !spotUnread && moveState.kind !== "vacate" ? (
         <SpotPickerModal
           key={[process.id, moveState.kind, moveState.kind === "move" ? moveState.fromSpotId : ""].join(":")}
           processId={process.id}
@@ -661,7 +682,7 @@ function ProcessoDossiePageContent() {
         />
       ) : null}
 
-      {moveState && process && moveState.kind === "vacate" ? (
+      {moveState && process && !spotUnread && moveState.kind === "vacate" ? (
         <VacateSpotModal
           key={[process.id, moveState.spotId].join(":")}
           processId={process.id}

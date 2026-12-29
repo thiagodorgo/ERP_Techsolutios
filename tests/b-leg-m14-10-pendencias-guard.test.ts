@@ -3,23 +3,27 @@ import test from "node:test";
 
 import { persistLegacyGeographicProjection } from "../src/modules/legacy-import/importers/geographic.import.js";
 import { planLegacyGeography } from "../src/modules/legacy-import/importers/geographic.js";
+import { summarizeLegacyBatchIssues } from "../src/modules/legacy-import/legacy-import-issues.service.js";
 
 test("T-46 ordem: classes dos motivos de cada origem", async () => {
-  const { issueSeverity } = await import("../src/modules/legacy-import/contracts/legacy-issue-policy.js");
+  const { LEGACY_ISSUE_POLICY, issueSeverity } = await import("../src/modules/legacy-import/contracts/legacy-issue-policy.js");
   const cases = [
     ["m08", "COMPRADOR_LEILAO_COM_SAIDA", "comprador_em_branco_leilao_com_saida_no_legado", "info"],
     ["m08", "NO_EXIT_DATE", "comprador_em_branco_leilao_sem_saida_no_legado", "review"],
     ["m08", "ORPHAN_PARENT", "ficha_adicional_sem_veiculo_no_legado", "review"],
+    ["m08", "ORPHAN_PARENT", "sem_veiculo", "info"],
     ["m08", "PESSOA_SEM_NOME", "sem_proprietario_no_antigo", "review"],
     ["m08", "DOCUMENTO_INVALIDO", "documento_vazio_no_legado", "review"],
     ["m08", "DOCUMENTO_INVALIDO", "documento_invalido_no_legado", "review"],
     ["m08", "DOCUMENTO_COM_FORMATO_DE_OUTRO_CAMPO", "documento_com_formato_de_outro_campo", "review"],
     ["m08", "PESSOA_SEM_NOME", "pessoa_sem_nome_no_legado", "review"],
+    ["m08", "UNKNOWN_CODE", "papel_pessoa_nao_classificado_no_legado", "review"],
     ["m08", "PROCURADOR_SEM_DADOS", "procurador_sem_dados_no_legado", "review"],
     ["m08", "PESSOA_SEM_NOME", "papel_em_branco_no_legado", "review"],
     ["m08", "CONTA_BANCARIA_A_CONFIRMAR", "conta_bancaria_legado_a_confirmar", "blocking"],
-    ["m08", "MEDICAO_MISTURADA", "legacy_proc_cidade_suspeita", "reject"],
+    ["m08", "MEDICAO_MISTURADA", "cidade_suspeita_no_legado", "review"],
     ["m08", "ORPHAN_PARENT", "organizacao_sem_depara_aprovado", "reject"],
+    ["m08", "ORPHAN_PARENT", "organizacao_sem_depara_informado", "review"],
     ["m08", "ORPHAN_PARENT", "organizacao_codigo_zero", "review"],
     ["m08", "FONE_COM_TEXTO", "fone_com_texto_no_legado", "review"],
     ["m08", "EMAIL_INVALIDO", "email_invalido_no_legado", "review"],
@@ -77,12 +81,27 @@ test("T-46 ordem: classes dos motivos de cada origem", async () => {
     ["comum", "TEST_ROW", "Linha de teste preservada e excluída dos totais.", "info"],
     ["comum", "DATE_IMPOSSIBLE", "Data inválida preservada para decisão humana.", "review"],
     ["comum", "AMBIGUOUS_OPEN_STATE", "Situação de abertura ambígua preservada para revisão.", "review"],
+    ["cidades", "GEOGRAPHIC_EMPTY_CODE", "cid_cod vazio sem nome+UF exatos no catálogo IBGE; original preservado para decisão.", "review"],
+    ["cidades", "GEOGRAPHIC_NAME_MISMATCH", "grafia divergente com código de origem; a sugestão nunca vira escrita.", "review"],
     ["uf_atendida", "GEOGRAPHIC_EXTRA_UF", "UF atendida sem canônica no catálogo IBGE.", "review"],
   ] as const;
 
   for (const [origin, code, reason, expected] of cases) {
     assert.equal(issueSeverity(origin, code, reason), expected, [origin, code, reason].join(" / "));
+    if (expected === "reject") continue;
+    const summary = code === "COMPRADOR_LEILAO_COM_SAIDA" ? summarizeLegacyBatchIssues([], 1)
+      : summarizeLegacyBatchIssues([{
+        issue_code: code, source_table: origin, reason, severity: expected, state: "open",
+      }]);
+    assert.deepEqual(summary.reasons, [{ code, reason, severity: expected, count: 1 }]);
+    assert.equal(summary.openBlocking, expected === "blocking" ? 1 : 0);
   }
+  const registered = Object.entries(LEGACY_ISSUE_POLICY).flatMap(([origin, reasons]) =>
+    Object.entries(reasons).flatMap(([reason, codes]) =>
+      Object.keys(codes).map((code) => JSON.stringify([origin, code, reason])),
+    ),
+  );
+  assert.deepEqual(registered.sort(), cases.map(([origin, code, reason]) => JSON.stringify([origin, code, reason])).sort());
 });
 
 test("T-48 ordem: lista de pendencias fechada", async () => {

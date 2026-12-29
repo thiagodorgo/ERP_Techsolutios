@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { conferInitialAccessAreas, type AreaConferenceInput, type ConferenceGrant } from "../src/modules/core-saas/access-scope/initial-access-areas.js";
 import { LOCATION_SCREEN_KEYS, PLATFORM_ONLY_SCREEN_KEYS } from "../src/modules/core-saas/permissions/fleet-grant-authority.js";
-import type { YardArea } from "../src/modules/navigation/yard-areas.js";
+import { YARD_AREAS, type YardArea } from "../src/modules/navigation/yard-areas.js";
 
 const now = new Date("2026-12-27T12:00:00Z");
 const area = (kind: YardArea["class"], reach: string[], name: string): YardArea => ({ method: "GET", pattern: "/", area: name, class: kind, owner: "bloco", reach, evidence: null });
@@ -21,6 +22,18 @@ test("T-29 áreas abertas barram, fechadas avisam e alcance integral não acusa"
   input.people = [{ id: "p1", active: true, wholeOrganization: true, permissions: ["read"] }];
   input.areas = [area("ABERTA", ["*"], "aberta")];
   assert.deepEqual(conferInitialAccessAreas(input).open, []);
+});
+
+test("T-29 anexos genéricos exigem as permissões do tipo na conferência", () => {
+  const input = base();
+  input.areas = YARD_AREAS.filter((entry) => entry.area === "anexos");
+  const person = input.people![0]!;
+  for (const permissions of [["financial_entries:read"], ["damages:read"], ["screen:fleet.damages"]]) {
+    input.people = [{ ...person, permissions }];
+    assert.deepEqual(conferInitialAccessAreas(input).open, []);
+  }
+  input.people = [{ ...person, permissions: ["damages:read", "screen:fleet.damages"] }];
+  assert.deepEqual(conferInitialAccessAreas(input).open.map((finding) => finding.area), ["anexos"]);
 });
 
 test("T-30 pessoa ativa fora da lista barra", () => {
@@ -54,4 +67,51 @@ test("leitura indisponível prevalece com código 2", () => {
   for (const change of [{ approvedIds: null }, { people: null }, { areas: null }, { telemetryEnabled: null }, { inheritedLocationKeys: null }, { grants: null }, { people: [{ id: "p1", active: true, wholeOrganization: false, permissions: null }] }]) {
     assert.equal(conferInitialAccessAreas({ ...base(), ...change }).code, 2);
   }
+});
+
+test("T-31 conferência da ferramenta barra somente a organização com telemetria e chave herdada", async () => {
+  const { conferInitialAccess } = await import("../scripts/acessos-iniciais.js");
+  const organizations = [
+    { id: "org-a", slug: "org-a", status: "active" },
+    { id: "org-b", slug: "org-b", status: "active" },
+  ];
+  let modules: string[] = ["telemetry"];
+  let keys: readonly string[] = LOCATION_SCREEN_KEYS;
+  const tx = {
+    $queryRaw: async () => [{ banco: "teste" }],
+    $executeRaw: async () => 0,
+    tenant: {
+      findFirst: async () => organizations[0],
+      findMany: async () => organizations,
+      findUnique: async ({ where }: { where: { id: string } }) =>
+        ({ modules: where.id === "org-b" ? modules : [] }),
+    },
+    user: { findMany: async () => [] },
+    userAccessScope: { findMany: async () => [] },
+    userRoleAssignment: { findMany: async () => [] },
+    rolePermission: {
+      findMany: async ({ where }: { where: Prisma.RolePermissionWhereInput }) => {
+        assert.deepEqual(where, {
+          role: { OR: [{ tenant_id: "org-b" }, { tenant_id: null }] },
+          permission: { key: { in: [...LOCATION_SCREEN_KEYS] } },
+        });
+        return keys.map((key) => ({ permission: { key } }));
+      },
+    },
+    userPermissionGrant: { findMany: async () => [] },
+  };
+  const db = { $transaction: async (read: (client: typeof tx) => Promise<unknown>) => read(tx) };
+  const confer = () => conferInitialAccess(db as unknown as PrismaClient,
+    { banco: "teste", organizacaoEsperada: "org-a" }, []);
+
+  for (const inherited of [LOCATION_SCREEN_KEYS, [LOCATION_SCREEN_KEYS[0]], [LOCATION_SCREEN_KEYS[1]], []]) {
+    keys = inherited;
+    const result = await confer();
+    assert.equal(result.code, inherited.length ? 1 : 0);
+    assert.deepEqual(result.telemetryBlockedOrganizations, inherited.length ? ["org-b"] : []);
+    assert.equal(result.telemetryWarning, inherited.length ? "a localização abriria sem liberação" : undefined);
+  }
+  modules = [];
+  keys = LOCATION_SCREEN_KEYS;
+  assert.equal((await confer()).code, 0);
 });

@@ -9,7 +9,7 @@ process.env.CORE_SAAS_PERSISTENCE = "prisma";
 process.env.LOG_LEVEL = "silent";
 process.env.JWT_SECRET = process.env.JWT_SECRET || "dev-only-change-me";
 
-test("T-12b T-12c: rota mensal mantém a linha incompleta e retrata a fonte", { timeout: 120_000 }, async () => {
+test("T-12 T-12b T-12c: prévia retrata a fonte e PDF recusa a linha incompleta", { timeout: 120_000 }, async () => {
   assert.ok(process.env.DATABASE_URL, "DATABASE_URL é obrigatório");
   const h = await montarSessaoReal(process.env.DATABASE_URL);
   try {
@@ -52,7 +52,9 @@ test("T-12b T-12c: rota mensal mantém a linha incompleta e retrata a fonte", { 
     ]);
     const response = await requestJson(h.baseUrl, "/api/v1/reports/notification-edicts/monthly?month=2026-11", { headers: manager.headers });
     assert.equal(response.status, 200, JSON.stringify(response.body));
-    assert.deepEqual(response.body.data, {
+    const { conferenceMark, ...data } = response.body.data as { conferenceMark: string };
+    assert.match(conferenceMark, /^[0-9a-f]{64}$/);
+    assert.deepEqual(data, {
       month: "2026-11", totalRecords: 2, incompleteRows: 1, hasIncompleteRequiredFields: true,
       previousMonthTotal: 0,
       items: source.map((row) => ({
@@ -60,6 +62,18 @@ test("T-12b T-12c: rota mensal mantém a linha incompleta e retrata a fonte", { 
         plate: row.plate, chassis: row.chassis, brand: row.brand, model: row.model, color: row.color,
         missingFields: row.chassis === null ? ["chassi"] : [],
       })),
+    });
+    const pdf = await fetch(`${h.baseUrl}/api/v1/reports/notification-edicts/monthly/pdf?month=2026-11&conference_mark=${conferenceMark}`, { headers: manager.headers });
+    assert.equal(pdf.status, 422);
+    assert.match(pdf.headers.get("content-type") ?? "", /^application\/json\b/);
+    assert.equal(pdf.headers.get("content-disposition"), null);
+    const body = await pdf.text();
+    assert.doesNotMatch(body, /%PDF-|AAA000[12]|DRV-[12]00|Proprietário/);
+    assert.deepEqual(JSON.parse(body), {
+      error: {
+        code: "NOTICE_EDICT_INCOMPLETE", reason: "incomplete_rows",
+        message: "Complete os campos obrigatórios antes de baixar o edital.", incompleteRows: 1,
+      },
     });
     assert.deepEqual(await snapshot(), source);
   } finally {

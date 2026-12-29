@@ -1,6 +1,6 @@
-import { AlertTriangle, Ban, CheckCircle2, ChevronDown, ChevronUp, Eye, Mail, Monitor, Pencil, Plus, RotateCcw, ScrollText, Search } from "lucide-react";
-import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { AlertTriangle, Ban, CheckCircle2, ChevronDown, ChevronUp, Eye, Mail, Monitor, Pencil, Plus, RotateCcw, ScrollText, Search, Truck } from "lucide-react";
+import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 
 import { DENSE_LIST_FETCH_LIMIT } from "../../../components/dense-list";
 import { InitialsAvatar, PageHeader, StatusPill, TablePager } from "../../../components/patterns";
@@ -10,16 +10,22 @@ import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { useScreenAppearance } from "../../appearance/useScreenAppearance";
+import { useNavigationMenu } from "../../navigation/useNavigationMenu";
+import { readWholeCompanyAccess } from "../../fleet/guincheiros/guincheiros.service";
 import { StaleDataBanner } from "../../../components/patterns/StaleDataBanner";
 import { isAdministrativeTeam } from "../../registry/teams/teams.adapter";
 import { useAccessHistory } from "../../sessions/useAccessHistory";
 import { useSessions } from "../../sessions/useSessions";
 import { AccessGrantDialog } from "../components/AccessGrantDialog";
+import { PermissoesExtrasDialog } from "../components/PermissoesExtrasDialog";
 import { WorkOrderCreateGrantDialog } from "../components/WorkOrderCreateGrantDialog";
+import { LateEntryGrantDialog } from "../components/LateEntryGrantDialog";
 import { InvitationResultDialog } from "../components/InvitationResultDialog";
 import { OrganizationViewBadge, OrganizationViewControl } from "../components/OrganizationViewControl";
 import { ResendInvitationFlow } from "../components/ResendInvitationFlow";
 import { TemporaryPasswordDialog } from "../components/TemporaryPasswordDialog";
+import { UserAsTowDriverDialog } from "../components/UserAsTowDriverDialog";
+import { hasTowDriverRequestPermissions, readTowDriverPatiosModule, USER_AS_TOW_DRIVER_REQUESTS, useTowDriverRead } from "../user-as-tow-driver-access";
 import { UserFormModal } from "../components/UserFormModal";
 import {
   type ActiveFilterChip,
@@ -223,10 +229,12 @@ export function initialUsersSearch(search: string): string {
   return new URLSearchParams(search).get("q")?.trim() ?? "";
 }
 
+const requiredTowDriverRequests = Object.values(USER_AS_TOW_DRIVER_REQUESTS).filter((request) => request.required);
+
 export function UsersPage() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  const { can } = usePermissions();
+  const { can, permissions } = usePermissions();
   const { items: loadedItems, pagination, loading, error, forbidden, stale, lastUpdatedAt, refresh, viewer } = useUsers(STABLE_FILTERS);
   // B-USERS-CONCESSAO-PAINEL — a resposta do servidor à concessão atualiza a linha na hora; a próxima carga substitui a
   // correção local (o servidor é a verdade).
@@ -238,10 +246,15 @@ export function UsersPage() {
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
 
   const canManage = can("users.manage");
-  const canManageWorkOrderGrant = session?.user.backendRoles?.includes("tenant_admin") === true;
+  const isTenantAdmin = session?.user.backendRoles?.includes("tenant_admin") === true;
   // B-USERS-CONCESSAO-PAINEL — dar ou tirar SÓ a "Visão da organização". Quem tem esta permissão e não cuida de usuários (o
   // gestor) vê só este controle, nunca o formulário. A tela esconde; quem decide é o servidor.
   const canGrantView = can("users:grant_organization_view");
+  // B-LEG-M09-06d — liberar o lançamento fora do prazo é permissão própria; a tela esconde, o servidor decide.
+  // A rota exige também o módulo Pátios: sem a confirmação do servidor de que está ligado, a ação não aparece.
+  const mayGrantLateEntry = can("late_entry:grant");
+  const moduleMenu = useNavigationMenu({ enabled: mayGrantLateEntry });
+  const canGrantLateEntry = mayGrantLateEntry && moduleMenu.enabledModules.includes("patios");
   const canSeeAudit = can("audit.read") || can("audit:read");
   const canSeeSessions = can("sessions:read");
   const canSeeRoles = can("roles.manage");
@@ -275,8 +288,14 @@ export function UsersPage() {
   const [viewTargetId, setViewTargetId] = useState<string | null>(null);
   // F5 — "Reenviar convite" direto do detalhe; vale só na organização em que foi aberto.
   const [resendTarget, setResendTarget] = useState<{ readonly tenantId?: string; readonly user: User } | null>(null);
+  const [extrasTarget, setExtrasTarget] = useState<{ id: string; tenantId: string } | null>(null);
+  const extrasUser = isTenantAdmin && extrasTarget && extrasTarget.tenantId === activeContext?.tenantId
+    ? items.find((user) => user.id === extrasTarget.id && user.manageable === true)
+    : undefined;
   const [workOrderTargetId, setWorkOrderTargetId] = useState<{ id: string; tenantId: string } | null>(null);
   const workOrderTarget = workOrderTargetId && workOrderTargetId.tenantId === activeContext?.tenantId ? items.find((user) => user.id === workOrderTargetId.id) ?? null : null;
+  const [lateEntryTargetId, setLateEntryTargetId] = useState<{ id: string; tenantId: string } | null>(null);
+  const lateEntryTarget = lateEntryTargetId && lateEntryTargetId.tenantId === activeContext?.tenantId ? items.find((user) => user.id === lateEntryTargetId.id) ?? null : null;
   const viewTarget = viewTargetId ? items.find((user) => user.id === viewTargetId) ?? null : null;
 
   const context = useMemo(
@@ -289,6 +308,31 @@ export function UsersPage() {
     }),
     [activeContext, session?.accessToken],
   );
+
+  // B-LEG-M09-06d — "Usar como guincheiro": a rota exige criar guincheiro e só grava para quem vê a empresa inteira
+  // (mesma régua da tela Guincheiros). A resposta de outra organização nunca vale; quem decide é o servidor.
+  const navigate = useNavigate();
+  const backendRoles = session?.user.backendRoles;
+  const canCheckTowDriverAccess = Boolean(activeContext) && requiredTowDriverRequests.every((request) =>
+    hasTowDriverRequestPermissions(request, permissions, backendRoles),
+  );
+  const towDriverScope = useTowDriverRead(context, canCheckTowDriverAccess, readWholeCompanyAccess);
+  const towDriverPatios = useTowDriverRead(context, canCheckTowDriverAccess, readTowDriverPatiosModule);
+  const [deniedTowDriverContext, setDeniedTowDriverContext] = useState<typeof context | null>(null);
+  const [towTargetId, setTowTargetId] = useState<{ id: string; context: typeof context } | null>(null);
+  const denyTowDriverCatalogs = useCallback(() => {
+    setDeniedTowDriverContext(context);
+    setTowTargetId(null);
+  }, [context]);
+  const towDriverDenied = deniedTowDriverContext === context || [towDriverScope, towDriverPatios].some(
+    (read) => read.status === "denied" || (read.status === "ready" && !read.data),
+  );
+  const canUseAsTowDriver = !towDriverDenied && towDriverScope.status === "ready" && towDriverPatios.status === "ready";
+  const towDriverUnavailable = !towDriverDenied && [towDriverScope, towDriverPatios].some((read) => read.status === "unavailable");
+  const mayRequestTowDriverEquipment = hasTowDriverRequestPermissions(
+    USER_AS_TOW_DRIVER_REQUESTS["GET /provider-vehicles"], permissions, backendRoles,
+  );
+  const towTarget = towTargetId?.context === context ? items.find((user) => user.id === towTargetId.id) ?? null : null;
 
   function openCreate() {
     setNotice(null);
@@ -542,7 +586,12 @@ export function UsersPage() {
               </div>
             ) : null}
             <div className="pat-ab-detail-actions users-detail-actions">
-              {canManageWorkOrderGrant && activeContext && user.manageable !== false && rolesData.source === "api" ? (
+              {isTenantAdmin && activeContext?.tenantId && user.manageable === true ? (
+                <button type="button" className="pat-btn" onClick={() => setExtrasTarget({ id: user.id, tenantId: activeContext.tenantId })}>
+                  Permissões extras
+                </button>
+              ) : null}
+              {isTenantAdmin && activeContext && user.manageable !== false && rolesData.source === "api" ? (
                 <button type="button" className="pat-btn" onClick={() => setWorkOrderTargetId({ id: user.id, tenantId: activeContext.tenantId })}>Inserir chamado</button>
               ) : null}
               {canManage && user.manageable !== false ? (
@@ -563,6 +612,27 @@ export function UsersPage() {
                   {user.status === "active" ? "Desativar acesso" : "Reativar acesso"}
                 </button>
               ) : null}
+              {canGrantLateEntry && activeContext && user.manageable !== false && session?.user.id.toLowerCase() !== user.id.toLowerCase() ? (
+                <button type="button" className="pat-btn" onClick={() => { setNotice(null); setLateEntryTargetId({ id: user.id, tenantId: activeContext.tenantId }); }}>Liberar lançamento</button>
+              ) : null}
+              {canUseAsTowDriver && activeContext ? (
+                <>
+                  <button type="button" className="pat-btn" disabled={user.status !== "active"} onClick={() => setTowTargetId({ id: user.id, context })}>
+                    <Truck size={14} aria-hidden="true" />
+                    Usar como guincheiro
+                  </button>
+                  {user.status !== "active" ? <span className="pat-ab-detail-note">Só um usuário ativo pode ser guincheiro.</span> : null}
+                </>
+              ) : null}
+              {towDriverUnavailable ? (
+                <>
+                  <span className="pat-ab-detail-note" role="status">Usar como guincheiro indisponível.</span>
+                  <Button type="button" variant="ghost" onClick={() => {
+                    if (towDriverScope.status === "unavailable") towDriverScope.retry();
+                    if (towDriverPatios.status === "unavailable") towDriverPatios.retry();
+                  }}>Tentar de novo</Button>
+                </>
+              ) : null}
               {canGrantView ? (
                 <button type="button" className="pat-btn" aria-label={`Visão da organização de ${user.name}`} onClick={() => setViewTargetId(user.id)}>
                   <Eye size={14} aria-hidden="true" />
@@ -575,7 +645,7 @@ export function UsersPage() {
                   Ver auditoria deste usuário
                 </Link>
               ) : null}
-              {!canManage && !canGrantView && !canSeeAudit ? <span className="pat-ab-detail-note">Seu perfil só consulta os usuários.</span> : null}
+              {!canManage && !canGrantView && !canSeeAudit && !canGrantLateEntry && !canUseAsTowDriver && !towDriverUnavailable ? <span className="pat-ab-detail-note">Seu perfil só consulta os usuários.</span> : null}
             </div>
           </div>
         </td>
@@ -863,10 +933,25 @@ export function UsersPage() {
 
       {revealed ? <TemporaryPasswordDialog key={revealed.opening} userName={revealed.userName} temporaryPassword={revealed.temporaryPassword} onClose={() => setRevealed(null)} /> : null}
 
-      {workOrderTarget && activeContext && canManageWorkOrderGrant && rolesData.source === "api" ? (
+      {extrasUser && activeContext ? (
+        <PermissoesExtrasDialog key={`${activeContext.tenantId}:${extrasUser.id}`} user={extrasUser} context={context}
+          onClose={() => setExtrasTarget(null)} />
+      ) : null}
+      {workOrderTarget && activeContext && isTenantAdmin && rolesData.source === "api" ? (
         <WorkOrderCreateGrantDialog key={`${activeContext.tenantId}:${workOrderTarget.id}`} user={workOrderTarget} context={context}
           baseAllowed={rolesData.roles.some((definition) => workOrderTarget.roles.includes(definition.role) && definition.permissions.includes("work_orders:create"))}
           onClose={() => setWorkOrderTargetId(null)} />
+      ) : null}
+
+      {lateEntryTarget && activeContext && canGrantLateEntry ? (
+        <LateEntryGrantDialog key={`${activeContext.tenantId}:${lateEntryTarget.id}`} user={lateEntryTarget} context={context}
+          onClose={() => setLateEntryTargetId(null)}
+          onGranted={() => { setLateEntryTargetId(null); setNotice(`Lançamento liberado para ${lateEntryTarget.name}. Vale somente hoje.`); }} />
+      ) : null}
+
+      {towTarget && activeContext && canUseAsTowDriver ? (
+        <UserAsTowDriverDialog key={`${activeContext.tenantId}:${towTarget.id}`} user={towTarget} context={context} mayRequestVehicles={mayRequestTowDriverEquipment} onCatalogDenied={denyTowDriverCatalogs}
+          onClose={() => setTowTargetId(null)} onLinked={() => { setTowTargetId(null); if (can("tow_drivers:read")) navigate("/cadastros/guincheiros"); else setNotice("Guincheiro registrado com sucesso."); }} />
       ) : null}
 
       {viewTarget ? (

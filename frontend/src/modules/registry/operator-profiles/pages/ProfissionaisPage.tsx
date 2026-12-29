@@ -1,6 +1,7 @@
 import { AlertTriangle, CheckCircle2, IdCard, MapPinOff, Pencil, Plus } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
 
@@ -282,7 +283,7 @@ export function ProfissionaisPage() {
 
       {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
 
-      <div className="pat-kpi-row pat-kpi-row--4" aria-busy={loading || undefined}>
+      <div className="pat-kpi-row pat-kpi-row--4 pat-kpi-row--patios" aria-busy={loading || undefined}>
         {kpiCards.map((card) => {
           const pressed = listFilter?.kind === card.kind;
           return (
@@ -401,7 +402,7 @@ export function ProfissionaisPage() {
               onSort={dense.toggleSort}
               onRowClick={(profile) => setExpandedId((current) => (current === profile.id ? null : profile.id))}
               expandedKey={expandedId}
-              renderDetail={(profile) => <ProfileDetail profile={profile} today={todayAsDate} canUpdate={canUpdate} onEdit={() => void openEdit(profile)} />}
+              renderDetail={(profile) => <ProfileDetail profile={profile} today={todayAsDate} canUpdate={canUpdate} canOpenStatement={can("professional_statements:read") && can("screen:fleet.statementDetail")} onEdit={() => void openEdit(profile)} />}
             />
             <DenseListPagination
               page={dense.page}
@@ -438,11 +439,13 @@ function ProfileDetail({
   profile,
   today,
   canUpdate,
+  canOpenStatement,
   onEdit,
 }: {
   readonly profile: OperatorProfileItem;
   readonly today: Date;
   readonly canUpdate: boolean;
+  readonly canOpenStatement: boolean;
   readonly onEdit: () => void;
 }) {
   const cnh = formatCnhStatus(profile.hasCnh, profile.cnhExpiresAt, today);
@@ -469,11 +472,18 @@ function ProfileDetail({
           <DetailProp label="Observações"><span style={profile.notes ? undefined : mutedStyle}>{profile.notes ?? "—"}</span></DetailProp>
         </div>
       </div>
-      {canUpdate ? (
+      {canUpdate || canOpenStatement ? (
         <div className="pat-ab-detail-actions">
-          <Button type="button" size="sm" variant="secondary" aria-label={`Editar profissional ${profile.fullName ?? profile.userId}`} onClick={onEdit}>
-            <Pencil size={14} aria-hidden /> Editar
-          </Button>
+          {canUpdate ? (
+            <Button type="button" size="sm" variant="secondary" aria-label={`Editar profissional ${profile.fullName ?? profile.userId}`} onClick={onEdit}>
+              <Pencil size={14} aria-hidden /> Editar
+            </Button>
+          ) : null}
+          {canOpenStatement ? (
+            <Link className="pat-btn" to={`/fleet/statement/${encodeURIComponent(profile.id)}`}>
+              Ver extrato financeiro
+            </Link>
+          ) : null}
         </div>
       ) : null}
     </div>

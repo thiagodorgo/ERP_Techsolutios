@@ -1,5 +1,5 @@
 import { isMockMode } from "../../config/env";
-import { apiRequest } from "../../services/api/client";
+import { ApiError, apiRequest } from "../../services/api/client";
 import { adaptTenantSettingResponse, adaptTenantSettingsResponse } from "./tenant-settings.adapter";
 import type {
   TenantSettingItem,
@@ -18,8 +18,10 @@ export async function listTenantSettingsFromApi(context: TenantSettingsApiContex
   try {
     const response = await apiRequest<unknown>("/tenant-settings", context);
     return adaptTenantSettingsResponse(response, "api");
-  } catch {
+  } catch (error) {
+    const refused = error instanceof ApiError && (error.status === 401 || error.status === 403);
     return {
+      ...(refused ? { forbidden: true } : {}),
       items: [],
       source: "fallback",
       fallbackReason: "Não foi possível consultar os parâmetros da organização.",

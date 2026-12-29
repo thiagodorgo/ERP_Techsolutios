@@ -41,8 +41,10 @@ const LEGACY_INPUT_ROW_CARRIERS = {
   targetYardLegacyId: "metadata",
   columns: "metadata",
   yardProjection: "metadata",
+  userProjection: "metadata",
   departmentProjection: "rows",
   branchProjection: "rows",
+  termTemplateProjection: "rows",
   geographicProjection: "rows",
   m09Projection: "rows",
   m06Projection: "rows",
@@ -108,7 +110,7 @@ type RowCarrierKey = { [K in keyof typeof LEGACY_INPUT_ROW_CARRIERS]: typeof LEG
 
 export function screenLegacyImportInput(input: RunLegacyImportInput, policy: LegacyCardPolicy): RunLegacyImportInput {
   const {
-    departmentProjection, branchProjection, geographicProjection, m09Projection, m06Projection, m05Projection, m04Projection,
+    departmentProjection, branchProjection, termTemplateProjection, geographicProjection, m09Projection, m06Projection, m05Projection, m04Projection,
     m03Projection, m03ConferenceProjection, m08People, m02Projection, m10Projection,
   } = input;
   const screenOptional = (rows: readonly LegacySourceRow[] | undefined, table: string) => rows && screenRows(rows, table, policy);
@@ -124,6 +126,10 @@ export function screenLegacyImportInput(input: RunLegacyImportInput, policy: Leg
       ...branchProjection,
       sectorRows: screenRows(branchProjection.sectorRows, "setores", policy, ["st_id"]),
       uopRows: screenRows(branchProjection.uopRows, "uop", policy, ["uop_id"]),
+    },
+    termTemplateProjection: termTemplateProjection && {
+      ...termTemplateProjection,
+      patioRows: screenRows(termTemplateProjection.patioRows, "patios", policy, ["pa_id"]),
     },
     geographicProjection: geographicProjection && {
       ...geographicProjection,

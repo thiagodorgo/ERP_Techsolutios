@@ -302,7 +302,12 @@ if (connectionString) {
       const summary = await yardScoped.summary(actor, { screen: "yard" });
       assert.equal(summary.sources.find((source) => source.key === "bloqueios")?.total, 2);
       for (const source of seeded.organizationOnlySources) {
-        assert.equal(summary.sources.some((item) => item.key === source), false, `${source} não aparece no resumo restrito`);
+        const entry = summary.sources.find((item) => item.key === source);
+        if (source === "patios" || source === "patio_split" || source === "itens_planilha_setor_split") {
+          assert.equal(entry?.total, 0, `${source} sem vínculo comprovado não entra na contagem restrita`);
+        } else {
+          assert.equal(entry, undefined, `${source} não aparece no resumo restrito`);
+        }
         const filters = { screen: "yard" as const, sourceTable: source };
         assert.equal((await yardScoped.list(actor, { ...filters, limit: 50 })).total, 0);
         const record = seeded.organizationOnlyRecords.find((item) => item.source_table === source)!;

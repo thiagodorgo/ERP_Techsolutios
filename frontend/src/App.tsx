@@ -15,6 +15,7 @@ import { ChecklistRuntimePage } from "./modules/checklists/pages/ChecklistRuntim
 import { ChecklistRunsPage } from "./modules/checklists/pages/ChecklistRunsPage";
 import { TenantChecklistsPage } from "./modules/checklists/pages/TenantChecklistsPage";
 import { NotificationsPage } from "./modules/notifications/pages/NotificationsPage";
+import { QrLabelResolvePage } from "./modules/patios/processes/qr-label/QrLabelResolvePage";
 import { TenantSettingsPage } from "./modules/settings/pages/TenantSettingsPage";
 import { AccountLinkPage } from "./pages/AccountLinkPage";
 import { ChangePasswordPage } from "./pages/ChangePasswordPage";
@@ -82,6 +83,7 @@ const TagsPage = lazy(() => import("./modules/registry/tags/pages/TagsPage").the
 const FinancialClassificationsPage = lazy(() => import("./modules/registry/financial-classifications/pages/FinancialClassificationsPage").then((m) => ({ default: m.FinancialClassificationsPage })));
 const ProcessMovementsPage = lazy(() => import("./modules/process-reports/pages/ProcessMovementsPage").then((m) => ({ default: m.ProcessMovementsPage })));
 const StockCustodyPage = lazy(() => import("./modules/stock-custody/pages/StockCustodyPage").then((m) => ({ default: m.StockCustodyPage })));
+const NotificationEdictPage = lazy(() => import("./modules/notification-edict/pages/NotificationEdictPage").then((m) => ({ default: m.NotificationEdictPage })));
 const BillingReportPage = lazy(() => import("./modules/billing-report/BillingReportPage").then((m) => ({ default: m.BillingReportPage })));
 const RemovalsPage = lazy(() => import("./modules/process-reports/pages/RemovalsPage").then((m) => ({ default: m.RemovalsPage })));
 const VehicleTypesPage = lazy(() => import("./modules/registry/vehicle-types/pages/VehicleTypesPage").then((m) => ({ default: m.VehicleTypesPage })));
@@ -569,27 +571,15 @@ export function App() {
             />
             <Route
               path="/relatorios/estoque"
-              element={
-                <PermissionGuard permissions={["reports:read"]}>
-                  <PermissionGuard permissions={["reports:money:read"]}>
-                    <PermissionGuard permissions={["screen:reports.stock"]}>
-                      <StockCustodyPage />
-                    </PermissionGuard>
-                  </PermissionGuard>
-                </PermissionGuard>
-              }
+              element={<StockCustodyPage />}
             />
             <Route
               path="/relatorios/faturamento"
-              element={
-                <PermissionGuard permissions={["reports:read"]}>
-                  <PermissionGuard permissions={["reports:money:read"]}>
-                    <PermissionGuard permissions={["screen:reports.billing"]}>
-                      <BillingReportPage />
-                    </PermissionGuard>
-                  </PermissionGuard>
-                </PermissionGuard>
-              }
+              element={<BillingReportPage />}
+            />
+            <Route
+              path="/relatorios/edital-notificacao"
+              element={<NotificationEdictPage />}
             />
             <Route
               path="/cadastros/orgaos-unidades"
@@ -666,6 +656,14 @@ export function App() {
               element={
                 <PermissionGuard permissions={["impound:read"]}>
                   <ConferenciaVistoriasPage />
+                </PermissionGuard>
+              }
+            />
+            <Route
+              path="/patios/processos/qr/:code"
+              element={
+                <PermissionGuard permissions={["impound:read"]}>
+                  <QrLabelResolvePage />
                 </PermissionGuard>
               }
             />

@@ -4,6 +4,8 @@ import { useRef, useState } from "react";
 import { CepField, useCepFill } from "../../../../components/patterns/CepField";
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
+import { TERM_TEMPLATE_OPTIONS } from "../../../registry/branches/branches.adapter";
+import type { TermTemplate } from "../../../registry/branches/branches.types";
 import {
   accountChangeNotice,
   buildYardUpdatePatch,
@@ -25,6 +27,7 @@ const grupoObrigatorio = true;
 
 const FIELD_ID: Record<string, string> = {
   branchId: "yard-field-branch",
+  termTemplate: "yard-field-term-template",
   yardGroupId: "yard-field-group",
   name: "yard-field-name",
   address: "yard-field-address",
@@ -89,6 +92,9 @@ export function YardFormModal({
   const isEdit = Boolean(yard);
   // B-PATIO-FILIAL-OBRIGATORIA — todo pátio tem filial: campo obrigatório, só filiais ativas do tipo Filial.
   const [branchId, setBranchId] = useState(textOrEmpty(yard?.branchId));
+  // O modelo do termo é do cadastro da filial. O pátio só escolhe o seu enquanto não tem filial.
+  const showYardTermTemplate = !branchId.trim();
+  const [termTemplate, setTermTemplate] = useState<TermTemplate | "">(yard ? yard.termTemplate ?? "" : "DEFAULT");
   const [yardGroupId, setYardGroupId] = useState(textOrEmpty(yard?.yardGroupId));
   const [name, setName] = useState(yard?.name ?? "");
   const [address, setAddress] = useState(yard?.address ?? "");
@@ -148,6 +154,7 @@ export function YardFormModal({
     return {
       branchId: branchId.trim(),
       yardGroupId: yardGroupId.trim(),
+      ...(showYardTermTemplate && termTemplate ? { termTemplate } : {}),
       name: name.trim(),
       address: address.trim(),
       timezone: timezone.trim() || DEFAULT_TIMEZONE,
@@ -248,6 +255,7 @@ export function YardFormModal({
           financialAccountId,
           branchId,
           yardGroupId,
+          ...(showYardTermTemplate ? { termTemplate } : {}),
         };
         const updated = await updateYard(context, yard.id, { ...buildYardUpdatePatch(yard, draft), ...confirmation });
         onSaved(updated ?? undefined);
@@ -315,6 +323,32 @@ export function YardFormModal({
             currentGroupId={yard?.yardGroupId ?? null}
             error={fieldErrors.yardGroupId}
           />
+          {showYardTermTemplate ? (
+            <div style={fullWidth}>
+              <Select
+                id={FIELD_ID.termTemplate}
+                label="Modelo do termo de liberação"
+                value={termTemplate}
+                aria-invalid={fieldErrors.termTemplate ? true : undefined}
+                aria-describedby={fieldErrors.termTemplate ? `${FIELD_ID.termTemplate}-error` : undefined}
+                onChange={(event) => setTermTemplate(event.target.value as TermTemplate)}
+              >
+                {isEdit && !yard?.termTemplate ? <option value="">Não carregado</option> : null}
+                {TERM_TEMPLATE_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </Select>
+              {fieldErrors.termTemplate ? (
+                <small className="form-error" id={`${FIELD_ID.termTemplate}-error`}>
+                  {fieldErrors.termTemplate}
+                </small>
+              ) : null}
+            </div>
+          ) : (
+            <small style={{ ...helperStyle, ...fullWidth }}>O modelo do termo vem da filial deste pátio.</small>
+          )}
           <div style={fullWidth}>
             <Field id={FIELD_ID.address} label="Endereço" required value={address} onChange={setAddress} error={fieldErrors.address} maxLength={240} autoComplete="off" helper="Ex.: Av. das Indústrias, 1000" />
           </div>

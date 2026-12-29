@@ -17,6 +17,17 @@ import { JPEG_BYTES } from "./helpers/upload-fixtures.js";
 
 const connectionString = process.env.DATABASE_URL;
 const permission = "impound:record_entry_inspection";
+const readPermission = "impound:read";
+
+type Receipt = {
+  id: string;
+  yard_id: string;
+  confirmed_by: string;
+  confirmed_by_name: string | null;
+  confirmed_at: string;
+  available_photo_count: number;
+  opened_photo_count: number;
+};
 
 async function seedTenant(db: PrismaClient) {
   const tag = randomUUID();
@@ -121,9 +132,10 @@ test("T-E15 · vistoria: antiga vale so confirmada", {
     const missingFile = await seedPhoto(admin, org.tenant_id, empty.id, directory, true);
 
     const permissionRow = await ensurePermission(admin, permission);
+    const readPermissionRow = await ensurePermission(admin, readPermission);
     const role = await admin.role.create({ data: { tenant_id: org.tenant_id, key: "operator", name: "Operador", scope: "tenant" } });
     roles.set(org.tenant_id, role.id);
-    async function actor(yardId: string, allowed: boolean) {
+    async function actor(yardId: string, allowed: boolean, read = false) {
       const tenant_id = org.tenant_id;
       const user = await admin.user.create({ data: { tenant_id, name: "Pessoa sintética", email: `${randomUUID()}@lv.test`, status: "active" } });
       await admin.userRoleAssignment.create({ data: { tenant_id, user_id: user.id, role_id: role.id } });
@@ -133,11 +145,17 @@ test("T-E15 · vistoria: antiga vale so confirmada", {
         ...authored, permission_id: permissionRow.id, effect: "allow", starts_at: new Date(0),
         expires_at: new Date(Date.now() + 3_600_000), reason: "Conferência de vistoria do teste",
       } });
-      return { id: user.id, token: await signAccessToken({ user_id: user.id, tenant_id, email: user.email, roles: ["operator"] }) };
+      if (read) await admin.userPermissionGrant.create({ data: {
+        ...authored, permission_id: readPermissionRow.id, effect: "allow", starts_at: new Date(0),
+        expires_at: new Date(Date.now() + 3_600_000), reason: "Leitura do recibo da vistoria antiga do teste",
+      } });
+      return { id: user.id, name: user.name, token: await signAccessToken({ user_id: user.id, tenant_id, email: user.email, roles: ["operator"] }) };
     }
     const origin = await actor(org.yard.id, true);
     const destination = await actor(org.otherYard.id, true);
     const denied = await actor(org.yard.id, false);
+    const originReader = await actor(org.yard.id, false, true);
+    const destinationReader = await actor(org.otherYard.id, false, true);
 
     async function confirm(token: string, processId: string, openedPhotoIds: readonly string[]) {
       const response = await fetch(`${baseUrl}/api/v1/impound-processes/${processId}/legacy-inspection-confirmation`, {
@@ -145,7 +163,17 @@ test("T-E15 · vistoria: antiga vale so confirmada", {
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
         body: JSON.stringify({ opened_photo_ids: openedPhotoIds }),
       });
-      const body = await response.json() as { error?: { reason: string }; data?: { id: string; yard_id: string } };
+      const body = await response.json() as { error?: { reason: string }; data?: Receipt | null };
+      return { status: response.status, reason: body.error?.reason, data: body.data };
+    }
+
+    // CA-Y5-LV — GET do recibo vigente na mesma família do POST; guarda de leitura do dossiê.
+    async function readConfirmation(token: string, processId: string) {
+      const response = await fetch(`${baseUrl}/api/v1/impound-processes/${processId}/legacy-inspection-confirmation`, {
+        method: "GET",
+        headers: { authorization: `Bearer ${token}` },
+      });
+      const body = await response.json() as { error?: { reason: string }; data?: Receipt | null };
       return { status: response.status, reason: body.error?.reason, data: body.data };
     }
 
@@ -176,6 +204,13 @@ test("T-E15 · vistoria: antiga vale so confirmada", {
       status: 409, reason: "legacy_inspection_missing", data: undefined,
     });
 
+    // CA-Y5-LV — leitura antes de qualquer confirmação: ausência (200 + data nulo), 404 de
+    // inexistente/outra organização e 403 sem a guarda de leitura do dossiê.
+    assert.deepEqual(await readConfirmation(originReader.token, randomUUID()), nonexistent);
+    assert.deepEqual(await readConfirmation(originReader.token, foreignProcess.id), nonexistent);
+    assert.deepEqual(await readConfirmation(originReader.token, process.id), { status: 200, reason: undefined, data: null });
+    assert.equal((await readConfirmation(denied.token, process.id)).status, 403);
+
     const [first, second] = await Promise.all([
       confirm(origin.token, process.id, [photo.id]),
       confirm(origin.token, process.id, [photo.id]),
@@ -183,6 +218,11 @@ test("T-E15 · vistoria: antiga vale so confirmada", {
     assert.ok(first.data, JSON.stringify(first));
     assert.equal(first.status, 200);
     assert.deepEqual(second, first);
+    assert.equal(first.data.confirmed_by, origin.id);
+    assert.equal(first.data.confirmed_by_name, origin.name);
+    assert.equal(new Date(first.data.confirmed_at).toISOString(), first.data.confirmed_at);
+    // CA-Y5-LV — o GET devolve o recibo vigente com o mesmo contrato do POST (autor, horário e contagens).
+    assert.deepEqual(await readConfirmation(originReader.token, process.id), { status: 200, reason: undefined, data: first.data });
     const where = { tenant_id: org.tenant_id, process_id: process.id };
     assert.equal(await admin.legacyInspectionConfirmation.count({ where }), 1);
     const audit = await admin.auditLog.findMany({
@@ -199,9 +239,14 @@ test("T-E15 · vistoria: antiga vale so confirmada", {
     await admin.impoundProcess.update({ where: { id: process.id }, data: { yard_id: org.otherYard.id } });
     assert.equal(await inspectionComplete(org.tenant_id, process.id), false);
     assert.deepEqual(await confirm(origin.token, process.id, [photo.id]), nonexistent);
+    // CA-Y5-LV — pátio trocado: leitor da origem perde o alcance (404) e o leitor do destino vê AUSÊNCIA,
+    // nunca o recibo da passagem anterior (M-Y5-LV-1 no repositório Prisma).
+    assert.deepEqual(await readConfirmation(originReader.token, process.id), nonexistent);
+    assert.deepEqual(await readConfirmation(destinationReader.token, process.id), { status: 200, reason: undefined, data: null });
     const reconfirmed = await confirm(destination.token, process.id, [photo.id]);
     assert.equal(reconfirmed.status, 200);
     assert.equal(reconfirmed.data?.yard_id, org.otherYard.id);
+    assert.deepEqual(await readConfirmation(destinationReader.token, process.id), { status: 200, reason: undefined, data: reconfirmed.data });
     assert.equal(await admin.legacyInspectionConfirmation.count({ where }), 1);
     assert.equal(await inspectionComplete(org.tenant_id, process.id), true);
   } finally {

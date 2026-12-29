@@ -46,6 +46,7 @@ export type LegacySaleWriter = (
 ) => Promise<string>;
 
 type ArchivedM01Vehicle = LegacyM01ProjectionRecord & { readonly recordId: string };
+type M01Hold = { readonly issueCode: LegacyImportIssueCode; readonly reason: string };
 
 let legacyM01ProjectionFailpoint: ((sourceKey: string) => Promise<void> | void) | null = null;
 
@@ -87,30 +88,36 @@ export async function applyLegacyM01Projection(
   onLinkPlan?: (plan: LegacyM01LinkPlan) => void,
 ): Promise<LegacyM01ProjectionCounters> {
   assertM01ExcludedSignals(input.excludedSignals);
-  const archived = await withTenantRls(client, tenantId, (tx) =>
-    tx.historicalRecord.findMany({
-      where: {
-        tenant_id: tenantId,
-        import_batch_id: input.importBatchId,
-        source_table: "veiculos",
-        payload_schema_version: "veiculos@2",
-      },
+  const { archived, additional, sourceSnapshot } = await withTenantRls(client, tenantId, async (tx) => {
+    const batch = await tx.legacyImportBatch.findFirst({
+      where: { tenant_id: tenantId, id: input.importBatchId },
+      select: { source_snapshot: true },
+    });
+    if (!batch) throw new Error("legacy_import_batch_not_found");
+    // O acervo conserva o primeiro lote que gravou cada ficha do snapshot.
+    const snapshot = {
+      tenant_id: tenantId,
+      source_system: input.sourceSystem,
+      import_batch: { is: { tenant_id: tenantId, source_snapshot: batch.source_snapshot } },
+    };
+    const archived = await tx.historicalRecord.findMany({
+      where: { ...snapshot, source_table: "veiculos", payload_schema_version: "veiculos@2" },
       select: { id: true, source_key: true, payload: true },
       orderBy: { source_key: "asc" },
-    }),
-  );
+    });
+    if (archived.length === 0) throw new Error("legacy_m01_source_empty");
+    const additional = await tx.historicalRecord.findMany({
+      where: { ...snapshot, source_table: "veiculos_adicional" },
+      select: { payload: true },
+    });
+    if (additional.length === 0) throw new Error("legacy_m01_restrictions_source_missing");
+    return { archived, additional, sourceSnapshot: batch.source_snapshot };
+  });
   const records: ArchivedM01Vehicle[] = archived.map((row) => ({
     ...jsonObject(row.payload),
     sourceKey: row.source_key,
     recordId: row.id,
   }));
-  // Lote novo com os mesmos veículos também cai aqui: o arquivo guarda cada um no lote de origem.
-  if (records.length === 0) throw new Error("legacy_m01_source_empty");
-  const additional = await withTenantRls(client, tenantId, (tx) => tx.historicalRecord.findMany({
-    where: { tenant_id: tenantId, import_batch_id: input.importBatchId, source_table: "veiculos_adicional" },
-    select: { payload: true },
-  }));
-  if (additional.length === 0) throw new Error("legacy_m01_restrictions_source_missing");
   const restrictionsByVehicle = planM01Restrictions(additional.map((row) => jsonObject(row.payload)), records);
   const steps = planM01Projection(records, {
     actorTenantId: tenantId,
@@ -129,7 +136,7 @@ export async function applyLegacyM01Projection(
   }
 
   const totals = emptyCounters();
-  const holds = new Map<string, { issueCode: LegacyImportIssueCode; reason: string }>();
+  const holds = new Map<string, M01Hold>();
   for (let start = 0; start < records.length; start += LEGACY_M01_SLICE_SIZE) {
     const slice = records.slice(start, start + LEGACY_M01_SLICE_SIZE).map((record, index) => ({
       record,
@@ -148,15 +155,73 @@ export async function applyLegacyM01Projection(
       });
       const yardsById = new Map(yards.map((yard) => [yard.id.toLowerCase(), yard]));
       return applySlice(
-        tx, tenantId, input, lease, slice, new Set(promoted.map((link) => link.historical_record_id)), yardsById, restrictionsByVehicle, saleWriter, onLinkPlan ? holds : undefined);
+        tx, tenantId, input, lease, slice, new Set(promoted.map((link) => link.historical_record_id)), yardsById, restrictionsByVehicle, saleWriter, holds);
     });
     for (const field of ["total", "projected", "held", "alreadyLoaded", "excluded"] as const) totals[field] += current[field];
     for (const field of ["pendingByReason", "excludedByReason", "noticesByReason"] as const) {
       for (const [reason, count] of Object.entries(current[field])) addReason(totals[field], reason, count);
     }
   }
-  onLinkPlan?.({ steps, holds });
+  const excluded = new Set(steps.filter(({ kind }) => kind === "excluded").map(({ sourceKey }) => sourceKey));
+  const eligibleKeys = archived.map(({ source_key }) => source_key).filter((key) => !excluded.has(key));
+  await assertPersistedM01VehicleCoverage(client, tenantId, input, lease, sourceSnapshot, eligibleKeys, holds);
+  onLinkPlan?.({ sourceSnapshot, steps, holds });
   return totals;
+}
+
+function m01ProcessMapWhere(tenantId: string, sourceSystem: string, sourceKeys: string[]): Prisma.LegacyRecordMapWhereInput {
+  return {
+    tenant_id: tenantId,
+    source_system: sourceSystem,
+    source_table: "veiculos",
+    target_model: "ImpoundProcess",
+    source_key: { in: sourceKeys },
+  };
+}
+
+async function assertPersistedM01VehicleCoverage(
+  client: PrismaClient,
+  tenantId: string,
+  input: ProjectLegacyM01ProcessesInput,
+  lease: LegacyImportLeaseIdentity,
+  sourceSnapshot: string,
+  eligibleKeys: readonly string[],
+  holds: ReadonlyMap<string, M01Hold>,
+): Promise<void> {
+  const importBatch = { is: { tenant_id: tenantId, source_snapshot: sourceSnapshot } };
+  for (let start = 0; start < eligibleKeys.length; start += LEGACY_M01_SLICE_SIZE) {
+    const keys = eligibleKeys.slice(start, start + LEGACY_M01_SLICE_SIZE);
+    await withTenantRls(client, tenantId, async (tx) => {
+      await lockAndAssertLegacyImportLease(tx, tenantId, lease);
+      const maps = await tx.legacyRecordMap.findMany({
+        where: { ...m01ProcessMapWhere(tenantId, input.sourceSystem, keys), import_batch: importBatch },
+        select: { source_key: true, target_id: true },
+      });
+      const processes = await tx.impoundProcess.findMany({
+        where: { tenant_id: tenantId, id: { in: maps.map(({ target_id }) => target_id) } },
+        select: { id: true },
+      });
+      const processIds = new Set(processes.map(({ id }) => id));
+      const mapped = new Set(maps.filter(({ target_id }) => processIds.has(target_id)).map(({ source_key }) => source_key));
+      const expectedIssues = keys.filter((key) => !mapped.has(key)).map((key) => {
+        const hold = holds.get(key);
+        if (!hold) throw new Error("legacy_m01_vehicle_coverage_missing");
+        return { ref: legacyIssueKeyRef(input.sourceSystem, "veiculos", key), ...hold };
+      });
+      if (expectedIssues.length === 0) return;
+      const persisted = await tx.legacyImportIssue.findMany({
+        where: {
+          tenant_id: tenantId, import_batch: importBatch, source_table: "veiculos", state: "open",
+          OR: expectedIssues.map(({ ref, issueCode }) => ({ source_key_ref: ref, issue_code: issueCode })),
+        },
+        select: { source_key_ref: true, issue_code: true, reason: true },
+      });
+      if (expectedIssues.some(({ ref, issueCode, reason }) => !persisted.some((issue) =>
+        issue.source_key_ref === ref && issue.issue_code === issueCode && issue.reason.split(";").includes(reason)))) {
+        throw new Error("legacy_m01_vehicle_coverage_missing");
+      }
+    });
+  }
 }
 
 type MutableM01Counters = {
@@ -190,18 +255,12 @@ async function applySlice(
   yardsById: ReadonlyMap<string, { readonly branch_id: string | null; readonly timezone: string }>,
   restrictionsByVehicle: ReturnType<typeof planM01Restrictions>,
   saleWriter: LegacySaleWriter | undefined,
-  holds?: Map<string, { issueCode: LegacyImportIssueCode; reason: string }>,
+  holds: Map<string, M01Hold>,
 ): Promise<LegacyM01ProjectionCounters> {
   await lockAndAssertLegacyImportLease(tx, tenantId, lease);
   const sliceKeys = slice.map(({ record }) => record.sourceKey);
   const maps = await tx.legacyRecordMap.findMany({
-    where: {
-      tenant_id: tenantId,
-      source_system: input.sourceSystem,
-      source_table: "veiculos",
-      target_model: "ImpoundProcess",
-      source_key: { in: sliceKeys },
-    },
+    where: m01ProcessMapWhere(tenantId, input.sourceSystem, sliceKeys),
     select: { source_key: true, target_id: true, import_batch_id: true },
   });
   const existingBySourceKey = new Map<string, { readonly targetId: string; readonly importBatchId: string | null }[]>();
@@ -241,7 +300,7 @@ async function applySlice(
   };
   const hold = async (sourceKey: string, issueCode: LegacyImportIssueCode, reason: string) => {
     await recordIssue(sourceKey, issueCode, "review", reason);
-    holds?.set(sourceKey, { issueCode, reason });
+    holds.set(sourceKey, { issueCode, reason });
     counters.held += 1;
     addReason(counters.pendingByReason, reason);
   };

@@ -1,11 +1,14 @@
-import { ArrowDownRight, ArrowUpRight, Plus, RefreshCw, Trash2, UserRound, Wallet } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, ListChecks, Plus, Trash2, Wallet } from "lucide-react";
 import type { CSSProperties } from "react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 
+import { CategoryDonut } from "../../../../components/charts/CategoryDonut";
+import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
-import { Alert, Button, Card, Chip, EmptyState, ErrorState, Select, Skeleton } from "../../../../components/ui";
+import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
+import { Alert, Button, Card, Chip, Select, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
@@ -18,11 +21,13 @@ import {
   describeBalance,
   formatBalance,
   formatBRL,
+  formatCompetencia,
   formatInstallment,
   formatSignedAmount,
   formatStatementDate,
   getAmountTone,
   getBalanceTone,
+  getDirectionLabel,
   getEntryTypeLabel,
   getEntryTypeTone,
   getStatusLabel,
@@ -32,6 +37,7 @@ import {
 import { removeStatementGroup } from "../statement.service";
 import type { ProfessionalStatementEntry, StatementQuery } from "../statement.types";
 import { useStatement } from "../useStatement";
+import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen";
 
 // Janela carregada uma vez (limit); busca/ordenação/paginação são client-side sobre ela.
 const STABLE_QUERY: StatementQuery = { limit: DENSE_LIST_FETCH_LIMIT };
@@ -41,15 +47,55 @@ const TONE_COLOR: Record<string, string> = {
   success: "var(--color-status-success)",
   danger: "var(--color-status-danger)",
   warning: "var(--color-status-warning)",
-  default: "var(--text-primary, #0F172A)",
+  default: "var(--text-primary)",
 };
 
 const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 const mutedStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap" };
 const filterFieldStyle: CSSProperties = { minWidth: 260 };
-const balanceGridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: "var(--space-10)" };
 const amountCellStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 4, fontVariantNumeric: "tabular-nums", fontWeight: 700 };
+// Quatro cartões por linha enquanto o valor em dinheiro couber inteiro; no painel estreito, dois.
+const kpiRowStyle: CSSProperties = { gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))" };
+const chartRowStyle: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-16)", alignItems: "flex-start" };
+const chartStyle: CSSProperties = { flex: "1 1 300px", minWidth: 0 };
+// Painel estreito: só a tabela rola para o lado, sem apagar a coluna de texto (mesmo padrão de Processos e Reboques).
+const tableScrollStyle: CSSProperties = { overflowX: "auto", contain: "inline-size" };
+const tableWidthStyle: CSSProperties = { minWidth: 900 };
+const descriptionStyle: CSSProperties = { whiteSpace: "pre-wrap", overflowWrap: "anywhere" };
+
+// Filtro ligado por um cartão, por uma fatia ou por uma barra: um de cada vez, com o mesmo chip.
+type ListFilter =
+  | { readonly kind: "balance" | "credit" | "debit" }
+  | { readonly kind: "status"; readonly key: string }
+  | { readonly kind: "type"; readonly key: string };
+
+// O cartão ligado fica marcado à vista: borda e selo (a biblioteca só publica `aria-pressed`).
+const PRESSED_BORDER = "var(--color-status-info)";
+const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" };
+
+const STATUS_PILL: Record<string, { bg: string; fg: string }> = {
+  settled: { bg: "var(--ps-ok-fundo)", fg: "var(--ps-ok)" },
+  cancelled: { bg: "var(--ps-superficie-2)", fg: "var(--ps-texto-mudo)" },
+  pending: { bg: "var(--ps-aviso-fundo)", fg: "var(--ps-aviso)" },
+};
+
+const STATUS_FILTER_LABEL: Record<string, string> = { pending: "Pendentes", settled: "Liquidados", cancelled: "Cancelados" };
+
+// Lançamento cancelado não entra no saldo nem nos totais do servidor: os cartões de dinheiro filtram o mesmo conjunto.
+function matchesFilter(entry: ProfessionalStatementEntry, filter: ListFilter | null): boolean {
+  if (!filter) return true;
+  if (filter.kind === "status") return entry.status === filter.key;
+  if (filter.kind === "type") return entry.entryType === filter.key;
+  if (entry.status === "cancelled") return false;
+  return filter.kind === "balance" || entry.direction === filter.kind;
+}
+
+function filterText(filter: ListFilter): string {
+  if (filter.kind === "status") return STATUS_FILTER_LABEL[filter.key] ?? getStatusLabel(filter.key);
+  if (filter.kind === "type") return `Tipo ${getEntryTypeLabel(filter.key)}`;
+  if (filter.kind === "balance") return "Contam no saldo";
+  return filter.kind === "credit" ? "Créditos" : "Débitos";
+}
 
 // Ω4C PR-03 — Extrato do Profissional (razão financeiro por profissional). Lista densa ligada ao endpoint
 // real /api/v1/professional-statements. Comportamento AutEM (linha = parcela, saldo corrente, badge
@@ -66,7 +112,7 @@ export function ExtratoProfissionalPage() {
   const selectedId = paramId ?? "";
 
   const { items: profiles } = useOperatorProfiles(STABLE_PROFILE_FILTERS);
-  const { ledger, items, summary, pagination, source, forbidden, loading, isRefreshing, error, refresh } = useStatement(
+  const { ledger, items, summary, pagination, forbidden, unavailable, staleSince, loading, error, refresh, discardPrevious } = useStatement(
     selectedId || null,
     STABLE_QUERY,
   );
@@ -77,6 +123,22 @@ export function ExtratoProfissionalPage() {
   const [busyGroupId, setBusyGroupId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [listFilter, setListFilter] = useState<ListFilter | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+
+  const refused = forbidden || !can("professional_statements:read");
+  // Sem dado (erro ou primeira carga) o cartão mostra "—", nunca um zero fingido.
+  const noData = unavailable || (loading && items.length === 0);
+  const truncated = pagination.total > items.length;
+
+  // O servidor recusou a leitura: nada do que estava na tela fica, nem reabre sozinho se o acesso voltar.
+  useEffect(() => {
+    if (!refused) return;
+    setModalOpen(false);
+    setExpandedId(null);
+    setActionError(null);
+    setActionNotice(null);
+  }, [refused]);
 
   // Fora do alcance de quem consulta, o servidor recusa lançar e retirar: a tela avisa antes e não oferece.
   const manageable = ledger.manageable;
@@ -135,6 +197,8 @@ export function ExtratoProfissionalPage() {
       try {
         await removeStatementGroup(context, entry.groupId);
         setActionNotice("Lançamento retirado do extrato.");
+        setExpandedId(null);
+        discardPrevious();
         await refresh();
       } catch (removeError) {
         // RN-EXT-01 — 409 statement_entry_locked → mensagem do AutEM (trava de integridade).
@@ -145,12 +209,13 @@ export function ExtratoProfissionalPage() {
         setBusyGroupId(null);
       }
     },
-    [context, refresh],
+    [context, refresh, discardPrevious],
   );
 
   const columns: DenseColumn<ProfessionalStatementEntry>[] = [
     {
       key: "dueDate",
+      width: 100,
       header: "Data",
       sortable: true,
       tabular: true,
@@ -159,6 +224,7 @@ export function ExtratoProfissionalPage() {
     },
     {
       key: "entryType",
+      width: 122,
       header: "Tipo",
       sortable: true,
       sortValue: (entry) => getEntryTypeLabel(entry.entryType),
@@ -169,10 +235,11 @@ export function ExtratoProfissionalPage() {
       header: "Descrição",
       sortable: true,
       sortValue: (entry) => entry.description ?? "",
-      render: (entry) => (entry.description ? entry.description : <span style={mutedStyle}>—</span>),
+      render: (entry) => entry.description ?? "—",
     },
     {
       key: "installment",
+      width: 82,
       header: "Parcela",
       align: "right",
       tabular: true,
@@ -182,67 +249,39 @@ export function ExtratoProfissionalPage() {
     },
     {
       key: "amount",
+      width: 130,
       header: "Valor",
       align: "right",
       tabular: true,
       sortable: true,
       // Ordena pelo valor COM SINAL (crédito soma, débito subtrai) — coerente com a coluna.
       sortValue: (entry) => (entry.direction === "credit" ? entry.amount : -entry.amount),
-      render: (entry) => {
-        const tone = getAmountTone(entry.direction);
-        const isCredit = entry.direction === "credit";
-        return (
-          <span style={{ ...amountCellStyle, color: TONE_COLOR[tone] }}>
-            {isCredit ? <ArrowUpRight size={14} aria-hidden /> : <ArrowDownRight size={14} aria-hidden />}
-            {formatSignedAmount(entry.amount, entry.direction)}
-          </span>
-        );
-      },
+      render: (entry) => <EntryAmount entry={entry} />,
     },
     {
       key: "runningBalance",
+      width: 130,
       header: "Saldo",
       align: "right",
       tabular: true,
       sortable: true,
       sortValue: (entry) => entry.runningBalance,
-      render: (entry) => (
-        <strong style={{ color: TONE_COLOR[getBalanceTone(entry.runningBalance)], fontVariantNumeric: "tabular-nums" }}>
-          {formatBalance(entry.runningBalance)}
-        </strong>
-      ),
+      render: (entry) => <EntryBalance entry={entry} />,
     },
     {
       key: "status",
       header: "Situação",
       sortable: true,
+      width: 112,
       sortValue: (entry) => getStatusLabel(entry.status),
-      render: (entry) => <Chip tone={getStatusTone(entry.status)}>{getStatusLabel(entry.status)}</Chip>,
-    },
-    {
-      key: "actions",
-      header: "Ações",
       render: (entry) => {
-        // DELETE ("retirar do extrato") corre sob :update. A trava RN-EXT-01 (parcela liquidada) é do backend.
-        if (!canUpdate) return <span style={countStyle}>—</span>;
-        const ref = `${getEntryTypeLabel(entry.entryType)} · ${formatStatementDate(entry.dueDate)}`;
-        return (
-          <div className="work-orders-row-actions" onClick={(event) => event.stopPropagation()}>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              disabled={busyGroupId === entry.groupId}
-              aria-label={`Retirar do extrato o lançamento ${ref}`}
-              onClick={() => void removeGroup(entry)}
-            >
-              <Trash2 size={14} aria-hidden /> Retirar
-            </Button>
-          </div>
-        );
+        const pill = STATUS_PILL[entry.status] ?? STATUS_PILL.pending;
+        return <StatusPill sm label={getStatusLabel(entry.status)} {...pill} dot={pill.fg} />;
       },
     },
   ];
+
+  const baseItems = useMemo(() => items.filter((entry) => matchesFilter(entry, listFilter)), [items, listFilter]);
 
   const denseFilter = useCallback((rows: readonly ProfessionalStatementEntry[], base: { search: string }) => {
     const search = base.search.trim().toLowerCase();
@@ -255,42 +294,119 @@ export function ExtratoProfissionalPage() {
   }, []);
 
   // Saldo corrente é lido em ordem asc por vencimento (a progressão do runningBalance server-side).
-  const dense = useDenseList<ProfessionalStatementEntry>({ items, columns, filter: denseFilter, defaultSort: { key: "dueDate", dir: "asc" } });
+  const narrow = useNarrowScreen();
+  // CA-I: na janela estreita, a coluna que também está no detalhe sai da linha.
+  const tight = useNarrowScreen("(max-width: 800px)");
+  const dense = useDenseList<ProfessionalStatementEntry>({ items: baseItems, columns, filter: denseFilter, defaultSort: { key: "dueDate", dir: "asc" } });
+
+  function applyFilter(next: ListFilter | null) {
+    setListFilter(next);
+    setExpandedId(null);
+    dense.setPage(1);
+  }
+
+  function toggleKind(kind: "balance" | "credit" | "debit") {
+    applyFilter(listFilter?.kind === kind ? null : { kind });
+  }
+
+  function toggleKey(kind: "status" | "type", key: string) {
+    applyFilter(listFilter?.kind === kind && listFilter.key === key ? null : { kind, key });
+  }
+
+  const byType = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const entry of items) counts.set(entry.entryType, (counts.get(entry.entryType) ?? 0) + 1);
+    return [...counts].sort((a, b) => b[1] - a[1]);
+  }, [items]);
+  const countByStatus = (status: string) => items.filter((entry) => entry.status === status).length;
+
+  // Saldo, totais e quantidade são os do servidor, sobre o extrato inteiro; o clique filtra os lançamentos carregados.
+  const kpiCards = [
+    {
+      label: "Saldo corrente",
+      hint: describeBalance(summary.currentBalance),
+      value: formatBalance(summary.currentBalance),
+      color: TONE_COLOR[getBalanceTone(summary.currentBalance)],
+      icon: Wallet,
+      iconBg: "var(--surface-panel-muted)",
+      iconColor: "var(--color-status-info)",
+      pressed: listFilter?.kind === "balance",
+      onClick: () => toggleKind("balance"),
+    },
+    {
+      label: "Total de créditos",
+      hint: "Proventos ao profissional",
+      value: formatBRL(summary.totalCredits),
+      color: TONE_COLOR.success,
+      icon: ArrowUpRight,
+      iconBg: "var(--ps-ok-fundo)",
+      iconColor: "var(--ps-ok)",
+      pressed: listFilter?.kind === "credit",
+      onClick: () => toggleKind("credit"),
+    },
+    {
+      label: "Total de débitos",
+      hint: "Descontos do profissional",
+      value: formatBRL(summary.totalDebits),
+      color: TONE_COLOR.danger,
+      icon: ArrowDownRight,
+      iconBg: "var(--ps-perigo-fundo)",
+      iconColor: "var(--ps-perigo)",
+      pressed: listFilter?.kind === "debit",
+      onClick: () => toggleKind("debit"),
+    },
+    {
+      label: "Lançamentos",
+      hint: "Parcelas no extrato",
+      value: summary.count.toLocaleString("pt-BR"),
+      color: undefined,
+      icon: ListChecks,
+      iconBg: "var(--surface-panel-muted)",
+      iconColor: "var(--text-secondary)",
+      pressed: !listFilter,
+      onClick: () => applyFilter(null),
+    },
+  ];
+
+  const narrowed = Boolean(listFilter) || dense.hasActiveFilters;
+  const windowNote = truncated ? `nos primeiros ${items.length} de ${pagination.total}` : null;
 
   return (
     <section className="page-stack work-orders-page">
-      <header className="page-heading page-heading--row">
-        <div>
-          <span>Frota</span>
-          <h1>Extrato do Profissional</h1>
-          <p>Razão financeiro por profissional — lançamentos datados, parcelas e saldo corrente da folha.</p>
-        </div>
-        <div className="work-orders-actions">
-          <div style={filterFieldStyle}>
-            <Select
-              label="Profissional"
-              value={selectedId}
-              autoFocus={veioDoSeletor}
-              aria-label="Selecionar profissional"
-              onChange={(event) => changeProfessional(event.target.value)}
-            >
-              <option value="">Selecione um profissional…</option>
-              {professionalOptions.map((option) => (
-                <option key={option.id} value={option.id}>
-                  {option.label}
-                </option>
-              ))}
-            </Select>
-          </div>
-          {canCreate ? (
-            <Button type="button" onClick={openCreate} disabled={!selectedId}>
-              <Plus size={16} aria-hidden /> Novo ajuste
-            </Button>
-          ) : null}
-        </div>
-      </header>
+      <PageHeader
+        kicker="Frota"
+        title="Extrato do Profissional"
+        subtitle="Razão financeiro por profissional — lançamentos datados, parcelas e saldo corrente da folha."
+        actions={
+          <>
+            <div style={filterFieldStyle}>
+              <Select
+                label="Profissional"
+                value={selectedId}
+                autoFocus={veioDoSeletor}
+                aria-label="Selecionar profissional"
+                onChange={(event) => changeProfessional(event.target.value)}
+              >
+                <option value="">Selecione um profissional…</option>
+                {professionalOptions.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.label}
+                  </option>
+                ))}
+              </Select>
+            </div>
+            {canCreate && !refused ? (
+              <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate} disabled={!selectedId}>
+                <Plus size={15} aria-hidden /> Novo ajuste
+              </button>
+            ) : null}
+          </>
+        }
+      />
 
-      {selectedId && !forbidden && !manageable ? (
+      {selectedId && !refused && staleSince ? <StaleDataBanner lastUpdatedAt={staleSince} onRetry={() => void refresh()} /> : null}
+
+      {selectedId && !refused && !manageable ? (
         <Alert title="Somente consulta" tone="warning">
           Você pode ver este extrato, mas não pode lançar nem retirar: essa pessoa está fora do seu alcance.
         </Alert>
@@ -308,91 +424,126 @@ export function ExtratoProfissionalPage() {
         </Alert>
       ) : null}
 
-      {error ? (
-        <Alert title="Não foi possível carregar o extrato" tone="warning">
-          {error}
-        </Alert>
-      ) : null}
-
-      {!selectedId ? (
-        <Card>
-          <EmptyState
-            title="Selecione um profissional"
-            detail="Escolha um profissional acima para ver o extrato financeiro, com lançamentos, parcelas e saldo corrente."
-          />
-        </Card>
-      ) : forbidden ? (
-        <ErrorState
-          title="Acesso não permitido"
-          detail="Seu usuário não tem permissão para ver o extrato deste profissional."
+      {refused ? (
+        <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu usuário não tem permissão para ver o extrato deste profissional." />
+      ) : !selectedId ? (
+        <StatePanel
+          tone="empty"
+          title="Selecione um profissional"
+          detail="Escolha um profissional acima para ver o extrato financeiro, com lançamentos, parcelas e saldo corrente."
         />
       ) : (
         <>
-          <div style={balanceGridStyle}>
-            <Card>
-              <div className="work-orders-kpi">
-                <span>
-                  <Wallet size={16} aria-hidden /> Saldo corrente
-                </span>
-                <strong style={{ color: TONE_COLOR[getBalanceTone(summary.currentBalance)] }}>{formatBalance(summary.currentBalance)}</strong>
-                <small style={mutedStyle}>{describeBalance(summary.currentBalance)}</small>
-              </div>
-            </Card>
-            <Card>
-              <div className="work-orders-kpi">
-                <span>
-                  <ArrowUpRight size={16} aria-hidden /> Total de créditos
-                </span>
-                <strong style={{ color: TONE_COLOR.success }}>{formatBRL(summary.totalCredits)}</strong>
-                <small style={mutedStyle}>Proventos ao profissional</small>
-              </div>
-            </Card>
-            <Card>
-              <div className="work-orders-kpi">
-                <span>
-                  <ArrowDownRight size={16} aria-hidden /> Total de débitos
-                </span>
-                <strong style={{ color: TONE_COLOR.danger }}>{formatBRL(summary.totalDebits)}</strong>
-                <small style={mutedStyle}>Descontos do profissional</small>
-              </div>
-            </Card>
-            <Card>
-              <div className="work-orders-kpi">
-                <span>
-                  <UserRound size={16} aria-hidden /> Lançamentos
-                </span>
-                <strong>{summary.count.toLocaleString("pt-BR")}</strong>
-                <small style={mutedStyle}>{isRefreshing ? "Atualizando…" : "Parcelas no extrato"}</small>
-              </div>
-            </Card>
+          <div className="pat-kpi-row pat-kpi-row--4" style={kpiRowStyle} aria-busy={loading || undefined}>
+            {kpiCards.map((card, index) => {
+              // "Lançamentos" ligado é a tela sem filtro: publica o estado, sem o selo.
+              const marked = card.pressed && index < kpiCards.length - 1;
+              return (
+                <KpiStatCard
+                  key={card.label}
+                  icon={card.icon}
+                  iconBg={card.iconBg}
+                  iconColor={card.iconColor}
+                  value={noData ? "—" : card.color ? <span style={{ color: card.color }}>{card.value}</span> : card.value}
+                  label={card.label}
+                  hint={noData ? "sem dado agora" : card.hint}
+                  pressed={card.pressed}
+                  border={marked ? PRESSED_BORDER : undefined}
+                  tag={marked ? PRESSED_TAG : undefined}
+                  onClick={card.onClick}
+                />
+              );
+            })}
           </div>
+
+          {items.length > 0 ? (
+            <div style={chartRowStyle}>
+              <div style={chartStyle}>
+                <Card title="Lançamentos por situação" action={windowNote ? <span style={countStyle}>{windowNote}</span> : undefined}>
+                  <CategoryDonut
+                    ariaLabel="Lançamentos por situação"
+                    centerValue={items.length}
+                    centerLabel="parcelas"
+                    pressedKey={listFilter?.kind === "status" ? listFilter.key : null}
+                    onSelect={(key) => toggleKey("status", key)}
+                    segments={[
+                      { key: "pending", label: STATUS_FILTER_LABEL.pending, count: countByStatus("pending"), color: "var(--color-status-warning)" },
+                      { key: "settled", label: STATUS_FILTER_LABEL.settled, count: countByStatus("settled"), color: "var(--color-status-success)" },
+                      { key: "cancelled", label: STATUS_FILTER_LABEL.cancelled, count: countByStatus("cancelled"), color: "var(--text-muted)" },
+                    ]}
+                  />
+                </Card>
+              </div>
+              <div style={chartStyle}>
+                <Card title="Lançamentos por tipo" action={windowNote ? <span style={countStyle}>{windowNote}</span> : undefined}>
+                  <ProportionBars
+                    ariaLabel="Lançamentos por tipo"
+                    pressedKey={listFilter?.kind === "type" ? listFilter.key : null}
+                    onSelect={(key) => toggleKey("type", key)}
+                    items={byType.map(([key, count]) => ({
+                      key,
+                      label: getEntryTypeLabel(key),
+                      value: count,
+                      displayValue: count.toLocaleString("pt-BR"),
+                      color: "var(--color-status-info)",
+                    }))}
+                  />
+                </Card>
+              </div>
+            </div>
+          ) : null}
+
+          <FilterChip label={listFilter ? filterText(listFilter) : null} onClear={() => applyFilter(null)} />
 
           <Card
             title="Lançamentos do extrato"
             action={
               <span style={countStyle}>
                 {dense.total} lançamento(s)
-                {pagination.total > items.length ? ` · janela: primeiros ${items.length} de ${pagination.total}` : ""}
-                {source === "fallback" ? " · dados podem estar desatualizados" : ""}
+                {windowNote ? ` · ${windowNote}` : ""}
               </span>
             }
           >
             {loading && items.length === 0 ? <Skeleton lines={5} /> : null}
 
-            {!loading && !error && dense.total === 0 ? (
-              <EmptyState
-                title="Sem lançamentos"
-                detail={
-                  dense.hasActiveFilters
-                    ? "Ajuste a busca para encontrar lançamentos no extrato."
-                    : "Este profissional ainda não possui lançamentos no extrato."
-                }
+            {!loading && unavailable ? (
+              <StatePanel
+                tone="error"
+                embedded
+                title="Não foi possível carregar o extrato"
+                detail={error ?? "Verifique a conexão e tente de novo."}
+                actions={<StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />}
               />
             ) : null}
 
-            {!error && dense.total > 0 ? (
+            {!loading && !unavailable && dense.total === 0 ? (
+              <StatePanel
+                tone="empty"
+                embedded
+                title={narrowed ? "Nenhum lançamento neste filtro" : "Sem lançamentos"}
+                detail={narrowed ? "Tire o filtro ou ajuste a busca para ver outros lançamentos." : "Este profissional ainda não possui lançamentos no extrato."}
+              />
+            ) : null}
+
+            {dense.total > 0 ? (
               <>
-                <DenseTable rows={dense.visibleItems} keyForRow={(entry) => entry.id} columns={columns} sort={dense.sort} onSort={dense.toggleSort} />
+                <div style={tableScrollStyle}>
+                  <div style={narrow ? undefined : tableWidthStyle}>
+                    <DenseTable
+                      rows={dense.visibleItems}
+                      keyForRow={(entry) => entry.id}
+                      columns={columns.filter((column) => !(narrow && (column.key === "entryType" || column.key === "installment")) && !(tight && (column.key === "status" || column.key === "runningBalance")))}
+                      sort={dense.sort}
+                      onSort={dense.toggleSort}
+                      cellTitle={(entry, key) => (key === "description" ? (entry.description ?? undefined) : undefined)}
+                      onRowClick={(entry) => setExpandedId((current) => (current === entry.id ? null : entry.id))}
+                      expandedKey={expandedId}
+                      renderDetail={(entry) => (
+                        <EntryDetail entry={entry} canUpdate={canUpdate} busy={busyGroupId === entry.groupId} onRemove={() => void removeGroup(entry)} />
+                      )}
+                    />
+                  </div>
+                </div>
                 <DenseListPagination
                   page={dense.page}
                   pageSize={dense.pageSize}
@@ -406,20 +557,13 @@ export function ExtratoProfissionalPage() {
                 />
               </>
             ) : null}
-
-            {error ? (
-              <div style={{ marginTop: "var(--space-10)" }}>
-                <Button type="button" size="sm" variant="secondary" onClick={() => void refresh()}>
-                  <RefreshCw size={14} aria-hidden /> Tentar novamente
-                </Button>
-              </div>
-            ) : null}
           </Card>
         </>
       )}
 
-      {modalOpen && selectedId ? (
+      {modalOpen && selectedId && !refused ? (
         <StatementAdjustmentModal
+          key={selectedId}
           operatorProfileId={selectedId}
           professionalName={selectedProfileName}
           context={context}
@@ -427,12 +571,80 @@ export function ExtratoProfissionalPage() {
           onSaved={() => {
             setModalOpen(false);
             setActionNotice("Ajuste registrado no extrato.");
+            discardPrevious();
             void refresh();
           }}
           onReload={() => void refresh(true)}
         />
       ) : null}
     </section>
+  );
+}
+
+function EntryAmount({ entry }: { readonly entry: ProfessionalStatementEntry }) {
+  return (
+    <span style={{ ...amountCellStyle, color: TONE_COLOR[getAmountTone(entry.direction)] }}>
+      {entry.direction === "credit" ? <ArrowUpRight size={14} aria-hidden /> : <ArrowDownRight size={14} aria-hidden />}
+      {formatSignedAmount(entry.amount, entry.direction)}
+    </span>
+  );
+}
+
+function EntryBalance({ entry }: { readonly entry: ProfessionalStatementEntry }) {
+  return (
+    <strong style={{ color: TONE_COLOR[getBalanceTone(entry.runningBalance)], fontVariantNumeric: "tabular-nums" }}>{formatBalance(entry.runningBalance)}</strong>
+  );
+}
+
+function EntryDetail({
+  entry,
+  canUpdate,
+  busy,
+  onRemove,
+}: {
+  readonly entry: ProfessionalStatementEntry;
+  readonly canUpdate: boolean;
+  readonly busy: boolean;
+  readonly onRemove: () => void;
+}) {
+  return (
+    <div className="pat-ab-detail-content">
+      <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
+        <div className="pat-ab-detail-col">
+          <DetailProp label="Tipo"><Chip tone={getEntryTypeTone(entry.entryType)}>{getEntryTypeLabel(entry.entryType)}</Chip></DetailProp>
+          <DetailProp label="Direção">{getDirectionLabel(entry.direction)}</DetailProp>
+          <DetailProp label="Valor"><EntryAmount entry={entry} /></DetailProp>
+          <DetailProp label="Saldo após o lançamento"><EntryBalance entry={entry} /></DetailProp>
+          <DetailProp label="Parcela">{formatInstallment(entry.installmentNumber, entry.installmentTotal)}</DetailProp>
+        </div>
+        <div className="pat-ab-detail-col">
+          <DetailProp label="Situação"><Chip tone={getStatusTone(entry.status)}>{getStatusLabel(entry.status)}</Chip></DetailProp>
+          <DetailProp label="Data">{formatStatementDate(entry.dueDate)}</DetailProp>
+          <DetailProp label="Competência">{formatCompetencia(entry.competencia)}</DetailProp>
+          <DetailProp label="Liquidado em">{formatStatementDate(entry.settledAt)}</DetailProp>
+          <DetailProp label="Lançado em">{formatStatementDate(entry.createdAt)}</DetailProp>
+        </div>
+      </div>
+      <DetailProp label="Descrição">
+        <span style={descriptionStyle}>{entry.description ?? "—"}</span>
+      </DetailProp>
+      {/* Retirar corre sob :update. A trava da parcela liquidada (RN-EXT-01) é do servidor. */}
+      {canUpdate ? (
+        <div className="pat-ab-detail-actions">
+          <Button
+            type="button"
+            size="sm"
+            variant="danger"
+            disabled={busy}
+            aria-label={`Retirar do extrato o lançamento ${getEntryTypeLabel(entry.entryType)} · ${formatStatementDate(entry.dueDate)}`}
+            onClick={onRemove}
+          >
+            <Trash2 size={14} aria-hidden /> Retirar
+          </Button>
+          {entry.installmentTotal > 1 ? <span style={mutedStyle}>Retira o lançamento inteiro, com as {entry.installmentTotal} parcelas.</span> : null}
+        </div>
+      ) : null}
+    </div>
   );
 }
 

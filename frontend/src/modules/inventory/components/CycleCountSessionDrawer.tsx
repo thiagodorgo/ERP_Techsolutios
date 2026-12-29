@@ -214,7 +214,7 @@ export function CycleCountSessionDrawer({
                     const item = itemById.get(line.itemId);
                     return (
                       <div key={line.entryId} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "4px 0", fontSize: 13 }}>
-                        <span>{item ? `${item.sku} — ${item.name}` : line.itemId}</span>
+                        <span>{item ? `${item.sku} — ${item.name}` : "Item fora desta lista"}</span>
                         <strong style={{ color: line.variance >= 0 ? POSITIVE_QTY_COLOR : NEGATIVE_QTY_COLOR, fontVariantNumeric: "tabular-nums" }}>
                           {formatSignedQuantity(line.variance, item?.unit)}
                         </strong>
@@ -245,7 +245,7 @@ export function CycleCountSessionDrawer({
                 return (
                   <div key={entry.id} style={entryRowStyle}>
                     <div style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>
-                      {item?.name ?? entry.itemId}
+                      {item?.name ?? "Item fora desta lista"}
                       {item ? <span style={{ ...mutedStyle, fontFamily: mono, marginLeft: 6 }}>{item.sku}</span> : null}
                     </div>
                     <div style={entryGridStyle}>
@@ -265,7 +265,7 @@ export function CycleCountSessionDrawer({
                             inputMode="decimal"
                             maxLength={16}
                             defaultValue={drafts[entry.id] ?? ""}
-                            aria-label={`Quantidade contada de ${item?.sku ?? entry.itemId}`}
+                            aria-label={`Quantidade contada de ${item?.sku ?? "item fora desta lista"}`}
                             disabled={busyEntryId === entry.id}
                             onChange={(event) => setDrafts((prev) => ({ ...prev, [entry.id]: event.target.value }))}
                             onBlur={() => void commitEntry(entry)}

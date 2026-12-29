@@ -9,6 +9,8 @@ import { CoreSaasError } from "../core-saas/types/core-saas.types.js";
 import { handleAsyncRoute, readRouteParam, sendRouteError } from "../core-saas/routes/http.js";
 import type { ICoreSaasService } from "../core-saas/services/core-saas-service.interface.js";
 import { requirePlatformPermission, resolvePlatformWriteContext } from "./platform-permissions.js";
+import { createDefaultPlatformFleetAccessService, type PlatformFleetAccessServiceResolver } from "./platform-fleet-access.service.js";
+import { parsePlatformFleetAccessDto } from "./platform-fleet-access.validator.js";
 import { createCloudCostAllocationPlatformRouter } from "../cloud-cost-allocation/cloud-cost-allocation.routes.js";
 import { createSubscriptionBillingPlatformRouter } from "../subscription-billing/subscription-billing.platform.routes.js";
 import { createCloudCostsPlatformRouter } from "../cloud-costs/aws-cur.routes.js";
@@ -50,6 +52,7 @@ export function createPlatformRouter(
   resolveTenantDetailService: PlatformTenantDetailServiceResolver = () =>
     createDefaultPlatformTenantDetailService(coreSaasService),
   resolveAccountSecurityService: () => Promise<AccountSecurityService> = getAccountSecurityService,
+  resolveFleetAccessService: PlatformFleetAccessServiceResolver = createDefaultPlatformFleetAccessService,
 ): Router {
   const router = Router();
 
@@ -214,6 +217,49 @@ export function createPlatformRouter(
         data: modules,
       });
     }),
+  );
+
+  router.get(
+    "/tenants/:tenantId/fleet-access",
+    resolvePlatformWriteContext,
+    requirePlatformPermission("platform:tenants:read"),
+    handleAsyncRoute(async (request, response) => {
+      const service = await resolveFleetAccessService();
+      const people = await service.list(readRouteParam(request.params.tenantId));
+      response.setHeader("Cache-Control", "no-store");
+      response.status(200).json({ data: people });
+    }),
+  );
+
+  function changeFleetAccess(operation: "grant" | "revoke") {
+    return handleAsyncRoute(async (request, response) => {
+      if (!request.actor) {
+        throw new CoreSaasError(403, "FORBIDDEN", "fleet_access_session_required", "Authenticated platform actor is required.");
+      }
+      const input = parsePlatformFleetAccessDto(request.body);
+      const service = await resolveFleetAccessService();
+      await service[operation](
+        readRouteParam(request.params.tenantId),
+        readRouteParam(request.params.userId),
+        request.actor.userId,
+        input,
+      );
+      response.status(204).end();
+    });
+  }
+
+  router.put(
+    "/tenants/:tenantId/fleet-access/:userId",
+    resolvePlatformWriteContext,
+    requirePlatformPermission("platform:modules:manage"), // FLEET_ACCESS_GRANT
+    changeFleetAccess("grant"),
+  );
+
+  router.delete(
+    "/tenants/:tenantId/fleet-access/:userId",
+    resolvePlatformWriteContext,
+    requirePlatformPermission("platform:modules:manage"),
+    changeFleetAccess("revoke"),
   );
 
   router.post(

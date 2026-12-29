@@ -1,10 +1,11 @@
 import { isMockMode } from "../../../config/env";
-import { apiRequest } from "../../../services/api/client";
-import { adaptFinancialTitleResponse, adaptFinancialTitlesResponse } from "./financial-titles.adapter";
+import { ApiError, apiRequest } from "../../../services/api/client";
+import { adaptFinancialTitleHistory, adaptFinancialTitleResponse, adaptFinancialTitlesResponse } from "./financial-titles.adapter";
 import type {
   ClassificationSuggestion,
   ClassifyFinancialTitlePayload,
   FinancialTitle,
+  FinancialTitleHistoryItem,
   FinancialTitlesApiContext,
   FinancialTitlesData,
   FinancialTitlesFilters,
@@ -28,8 +29,9 @@ export async function listFinancialTitlesFromApi(
   try {
     const response = await apiRequest<unknown>(`/financial-titles${buildQuery(filters)}`, context);
     return adaptFinancialTitlesResponse(response, "api");
-  } catch {
+  } catch (error) {
     return {
+      directionForbidden: error instanceof ApiError && error.status === 403 && error.reason === "direction_forbidden",
       items: [],
       pagination: { ...EMPTY_PAGINATION },
       source: "fallback",
@@ -47,6 +49,11 @@ export async function getFinancialTitle(context: FinancialTitlesApiContext, titl
   const title = adaptFinancialTitleResponse(await apiRequest<unknown>(`/financial-titles/${encodeURIComponent(titleId)}`, context));
   if (!title) throw new Error("invalid_financial_title_response");
   return title;
+}
+
+// B-LEG-M04-07 — o histórico do título, do mais novo para o mais antigo. O erro propaga: a tela diz que não conseguiu ler.
+export async function getFinancialTitleHistory(context: FinancialTitlesApiContext, titleId: string): Promise<FinancialTitleHistoryItem[]> {
+  return adaptFinancialTitleHistory(await apiRequest<unknown>(`/financial-titles/${encodeURIComponent(titleId)}/history`, context));
 }
 
 // B-SAN3-12b — a BAIXA (F1): POST /financial-titles/:id/pay. O ERRO do backend NÃO é engolido: a razão (422/409/400)

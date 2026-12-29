@@ -1,5 +1,5 @@
 import { isMockMode } from "../../../config/env";
-import { apiRequest } from "../../../services/api/client";
+import { ApiError, apiRequest } from "../../../services/api/client";
 import {
   adaptMaintenanceOrderDetail,
   adaptMaintenanceOrderItemResponse,
@@ -18,6 +18,7 @@ import type {
   MaintenanceOrdersData,
   MaintenanceOrdersFilters,
   OdometerSuggestion,
+  WorkshopTransitionTarget,
 } from "./maintenance-orders.types";
 
 const EMPTY_PAGINATION = { limit: 20, offset: 0, total: 0 } as const;
@@ -34,12 +35,13 @@ export async function listMaintenanceOrdersFromApi(
   try {
     const response = await apiRequest<unknown>(`/maintenance-orders${buildQuery(params)}`, context);
     return adaptMaintenanceOrdersResponse(response, "api");
-  } catch {
+  } catch (error) {
     return {
       items: [],
       pagination: { ...EMPTY_PAGINATION },
       source: "fallback",
       fallbackReason: "Não foi possível consultar as manutenções.",
+      ...(error instanceof ApiError && (error.status === 401 || error.status === 403) ? { refused: true } : {}),
     };
   }
 }
@@ -57,7 +59,9 @@ export async function getMaintenanceOrderDetail(
 ): Promise<MaintenanceOrderDetail | null> {
   if (isMockMode()) return null;
   const response = await apiRequest<unknown>(`/maintenance-orders/${id}`, context);
-  return adaptMaintenanceOrderDetail(response);
+  const detail = adaptMaintenanceOrderDetail(response);
+  if (!detail) throw new Error("Contrato do detalhe da manutenção indisponível");
+  return detail;
 }
 
 // POST /maintenance-orders/:id/items — adiciona 1 item. Erros (422 unit/qty, 404 posse) propagam (ApiError).
@@ -148,6 +152,24 @@ export async function updateMaintenanceOrder(
     ...context,
     method: "PATCH",
     body: patch,
+  });
+  return adaptMaintenanceOrderResponse(response);
+}
+
+// B-FROTA-COMPRAS (d) — POST /maintenance-orders/:id/workshop: o gesto DISTINCTO de confirmar/avançar a
+// partir do agendamento SALVO (o salvar em si é o PATCH do formulário existente). Corpo { status } conforme
+// API_CONTRACTS.md:3212–3214; a resposta { data: ordem } traz workshopStatus/vehicleStoppedAt/
+// vehicleRestoredAt. Erros (403 autoria/alçada, 404 posse, 409 conflito, 422 etapa/dados) propagam como
+// ApiError com o reason estável — nada de resposta otimista no cliente.
+export async function transitionMaintenanceWorkshop(
+  context: MaintenanceOrdersApiContext,
+  id: string,
+  status: WorkshopTransitionTarget,
+): Promise<MaintenanceOrder | null> {
+  const response = await apiRequest<unknown>(`/maintenance-orders/${id}/workshop`, {
+    ...context,
+    method: "POST",
+    body: { status },
   });
   return adaptMaintenanceOrderResponse(response);
 }

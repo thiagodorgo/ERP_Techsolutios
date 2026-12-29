@@ -1,9 +1,10 @@
 import { AlertTriangle, ArrowRight } from "lucide-react";
-import type { CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
 
 import type { DenseColumn, DenseListSort } from "../../../components/dense-list";
 import { DenseTable } from "../../../components/dense-list";
+import { DetailProp } from "../../../components/patterns";
 import { ProcessStatusChip } from "../processes/components/ProcessStatusChip";
 import { formatDate, getVehicleLabel } from "../processes/processes.adapter";
 import type { ProcessListItem } from "../processes/processes.types";
@@ -25,30 +26,28 @@ export function buildReleaseQueueColumns(yardNameById: ReadonlyMap<string, strin
   const columns: ReleaseQueueColumn[] = [
     {
       key: "vehicle",
+      width: "150px",
       header: "Identificação",
       sortable: true,
       sortValue: (process) => getVehicleLabel(process),
       render: (process) => (
-        <Link
-          to={`/patios/processos/${process.id}`}
-          style={identificationStyle}
-          title={getVehicleLabel(process)}
-          aria-label={`Abrir o dossiê do processo ${getVehicleLabel(process)}`}
-        >
+        <span style={identificationStyle}>
           <strong>{getVehicleLabel(process)}</strong>
           {(process.restrictionAlerts ?? []).length > 0 ? (
             <AlertTriangle size={13} color="var(--color-status-escalated)" aria-label="Restrição ativa registrada" />
           ) : null}
-        </Link>
+        </span>
       ),
     },
     {
       key: "seal",
+      width: "110px",
       header: "Lacre",
       render: (process) => process.sealNumber ? <span className="pat-mono">{process.sealNumber}</span> : <span style={mutedStyle}>Sem lacre</span>,
     },
     {
       key: "brand",
+      width: "120px",
       header: "Fabricante",
       sortable: true,
       sortValue: (process) => process.vehicleBrand ?? "",
@@ -56,6 +55,7 @@ export function buildReleaseQueueColumns(yardNameById: ReadonlyMap<string, strin
     },
     {
       key: "model",
+      width: "120px",
       header: "Modelo",
       sortable: true,
       sortValue: (process) => process.vehicleModel ?? "",
@@ -63,6 +63,7 @@ export function buildReleaseQueueColumns(yardNameById: ReadonlyMap<string, strin
     },
     {
       key: "color",
+      width: "90px",
       header: "Cor",
       sortable: true,
       sortValue: (process) => process.vehicleColor ?? "",
@@ -71,6 +72,7 @@ export function buildReleaseQueueColumns(yardNameById: ReadonlyMap<string, strin
     {
       id: "release-owner-display-name",
       key: "owner",
+      width: "140px",
       header: "Proprietário",
       sortable: true,
       sortValue: (process) => process.ownerDisplayName ?? "",
@@ -78,11 +80,13 @@ export function buildReleaseQueueColumns(yardNameById: ReadonlyMap<string, strin
     },
     {
       key: "removalDocument",
+      width: "180px",
       header: "Documento de remoção",
       render: (process) => process.removalDocumentNumber || <span style={mutedStyle}>—</span>,
     },
     {
       key: "status",
+      width: "190px",
       header: "Situação",
       sortable: true,
       sortValue: (process) => process.statusLabel,
@@ -90,6 +94,7 @@ export function buildReleaseQueueColumns(yardNameById: ReadonlyMap<string, strin
     },
     {
       key: "enteredAt",
+      width: "110px",
       header: "Entrada",
       sortable: true,
       tabular: true,
@@ -98,30 +103,17 @@ export function buildReleaseQueueColumns(yardNameById: ReadonlyMap<string, strin
     },
     {
       key: "yard",
+      width: "130px",
       header: "Pátio",
       render: (process) => process.yardId ? yardNameById.get(process.yardId) ?? "Pátio" : <span style={mutedStyle}>Sem pátio</span>,
     },
     {
       key: "authority",
+      width: "190px",
       header: "Autoridade solicitante",
       sortable: true,
       sortValue: (process) => process.originAuthority,
       render: (process) => process.originAuthority || <span style={mutedStyle}>—</span>,
-    },
-    {
-      key: "actions",
-      header: "Ações",
-      render: (process) => (
-        <div className="work-orders-row-actions" onClick={(event) => event.stopPropagation()}>
-          <Link
-            to={`/patios/processos/${process.id}`}
-            className="ui-button ui-button--secondary ui-button--sm"
-            aria-label={`Abrir o dossiê do processo ${getVehicleLabel(process)}`}
-          >
-            <ArrowRight size={14} aria-hidden /> Abrir dossiê
-          </Link>
-        </div>
-      ),
     },
   ];
   return columns;
@@ -187,7 +179,61 @@ export function ReleaseQueueMobileList({
   );
 }
 
-// Tabela (desktop) + cartões (celular) sobre as MESMAS linhas visíveis; o CSS escolhe qual aparece.
+/** O texto inteiro da célula, para o passar do mouse quando ela corta. */
+function cellText(process: ProcessListItem, key: string, yardNameById: ReadonlyMap<string, string>): string | undefined {
+  const values: Record<string, string | null | undefined> = {
+    vehicle: getVehicleLabel(process),
+    seal: process.sealNumber,
+    brand: process.vehicleBrand,
+    model: process.vehicleModel,
+    color: process.vehicleColor,
+    owner: process.ownerDisplayName,
+    removalDocument: process.removalDocumentNumber,
+    status: process.statusLabel,
+    yard: process.yardId ? yardNameById.get(process.yardId) : undefined,
+    authority: process.originAuthority,
+  };
+  return values[key] ?? undefined;
+}
+
+// A tabela rola dentro do `.ui-table-wrap`; o detalhe acompanha a parte visível.
+const tableScrollStyle: CSSProperties = { containerType: "inline-size" };
+const detailStyle: CSSProperties = { position: "sticky", left: 20, width: "calc(100cqw - 40px)", boxSizing: "border-box" };
+
+// O detalhe da linha: tudo o que a fila sabe do processo e o caminho para o dossiê, onde a liberação é conduzida.
+export function ReleaseQueueDetail({ process, yardNameById }: { readonly process: ProcessListItem; readonly yardNameById: ReadonlyMap<string, string> }) {
+  const alerts = process.restrictionAlerts ?? [];
+  return (
+    <div className="pat-ab-detail-content" style={detailStyle}>
+      <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
+        <div className="pat-ab-detail-col">
+          <DetailProp label="Identificação">{getVehicleLabel(process)}</DetailProp>
+          <DetailProp label="Veículo">{vehicleDescription(process)}</DetailProp>
+          <DetailProp label="Lacre">{process.sealNumber || "Sem lacre"}</DetailProp>
+          <DetailProp label="Proprietário">{process.ownerDisplayName || "—"}</DetailProp>
+          <DetailProp label="Documento de remoção">{process.removalDocumentNumber || "—"}</DetailProp>
+        </div>
+        <div className="pat-ab-detail-col">
+          <DetailProp label="Situação">
+            <ProcessStatusChip status={process.status} label={process.statusLabel} />
+          </DetailProp>
+          <DetailProp label="Entrada">{process.enteredAt ? formatDate(process.enteredAt) : "—"}</DetailProp>
+          <DetailProp label="Pátio">{process.yardId ? yardNameById.get(process.yardId) ?? "Pátio" : "Sem pátio"}</DetailProp>
+          <DetailProp label="Autoridade solicitante">{process.originAuthority || "—"}</DetailProp>
+          <DetailProp label="Restrições ativas">{alerts.length > 0 ? alerts.map((alert) => alert.typeLabel).join(", ") : "Nenhuma"}</DetailProp>
+        </div>
+      </div>
+      <div className="pat-ab-detail-actions">
+        <Link to={`/patios/processos/${process.id}`} className="ui-button ui-button--secondary ui-button--sm" aria-label={`Abrir o dossiê do processo ${getVehicleLabel(process)}`}>
+          <ArrowRight size={14} aria-hidden /> Abrir dossiê
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+// Tabela (desktop) + cartões (celular) sobre as MESMAS linhas visíveis; o CSS escolhe qual aparece. As colunas têm largura
+// fixa: abaixo da soma delas, a tabela rola na horizontal dentro do `.ui-table-wrap`.
 export function ReleaseQueueRows({
   rows,
   columns,
@@ -201,9 +247,22 @@ export function ReleaseQueueRows({
   readonly sort: DenseListSort | null;
   readonly onSort: (key: string) => void;
 }) {
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   return (
     <>
-      <DenseTable rows={rows} keyForRow={(process) => process.id} columns={columns} sort={sort} onSort={onSort} />
+      <div className="ui-table-wrap" style={tableScrollStyle}>
+        <DenseTable
+          rows={rows}
+          keyForRow={(process) => process.id}
+          columns={columns}
+          cellTitle={(process, key) => cellText(process, key, yardNameById)}
+          sort={sort}
+          onSort={onSort}
+          onRowClick={(process) => setExpandedId((current) => (current === process.id ? null : process.id))}
+          expandedKey={expandedId}
+          renderDetail={(process) => <ReleaseQueueDetail process={process} yardNameById={yardNameById} />}
+        />
+      </div>
       <ReleaseQueueMobileList rows={rows} yardNameById={yardNameById} />
     </>
   );

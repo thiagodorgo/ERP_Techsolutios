@@ -5,7 +5,7 @@ import { useSearchParams } from "react-router-dom";
 
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
-import { KpiStatCard, PageHeader } from "../../../../components/patterns";
+import { KpiStatCard, PageHeader, DetailProp, FilterChip } from "../../../../components/patterns";
 import { StaleDataBanner } from "../../../../components/patterns/StaleDataBanner";
 import { StatePanel, StatePanelAction } from "../../../../components/patterns/StatePanel";
 import { Button, Card, Chip, SearchBar, Select, Skeleton } from "../../../../components/ui";
@@ -45,6 +45,7 @@ import type { DamageTransition } from "../damages.adapter";
 import { getDamage, updateDamage } from "../damages.service";
 import type { Damage, DamageDiscountFilter, DamageFilters, DamageStatus, DamageStatusFilter } from "../damages.types";
 import { useDamages } from "../useDamages";
+import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen";
 
 // B-FROTA-DANO-APROVACAO F2 — Frota · Danos refeita pela opção A da referência aprovada
 // `docs/claude-code-handoff/screen-refs/frota-danos-3opcoes.reference.html` ("Operacional fiel"), no padrão do sistema
@@ -138,6 +139,7 @@ export function DanosPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [operatorProfiles, setOperatorProfiles] = useState<OperatorProfileItem[]>([]);
   const [editing, setEditing] = useState<Damage | null>(null);
+  const [editingRead, setEditingRead] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [openingEditId, setOpeningEditId] = useState<string | null>(null);
   const [photos, setPhotos] = useState<Damage | null>(null);
@@ -231,8 +233,10 @@ export function DanosPage() {
     try {
       const fresh = await getDamage(context, damage.id);
       setEditing(fresh ?? damage);
+      setEditingRead(fresh !== null);
     } catch {
       setEditing(damage);
+      setEditingRead(false);
     } finally {
       setOpeningEditId(null);
       setFormOpen(true);
@@ -377,6 +381,8 @@ export function DanosPage() {
     [baseFilter, statusFilter, discountFilter],
   );
 
+  // CA-I: na janela estreita, a coluna que também está no detalhe sai da linha.
+  const tight = useNarrowScreen("(max-width: 800px)");
   const dense = useDenseList<Damage>({ items, columns, filter: denseFilter, defaultSort: { key: "data", dir: "desc" } });
   const kpiBase = useMemo(() => baseFilter(items, { search: dense.search, isActive: dense.status }), [baseFilter, items, dense.search, dense.status]);
   const listed = useMemo(() => denseFilter(items, { search: dense.search, isActive: dense.status }), [denseFilter, items, dense.search, dense.status]);
@@ -550,16 +556,7 @@ export function DanosPage() {
           </span>
         }
       >
-        {activeFilterLabel ? (
-          <div className="pat-filtro-chip-bar">
-            <span className="pat-filtro-chip">
-              {`Filtro: ${activeFilterLabel}`}
-              <button type="button" onClick={() => setParams({ situacao: "", desconto: "" })} aria-label="Limpar o filtro da lista">
-                ✕
-              </button>
-            </span>
-          </div>
-        ) : null}
+        <FilterChip label={activeFilterLabel} clearLabel="Limpar o filtro da lista" onClear={() => setParams({ situacao: "", desconto: "" })} />
 
         {loading && items.length === 0 ? <Skeleton lines={5} /> : null}
 
@@ -591,7 +588,7 @@ export function DanosPage() {
             <DenseTable
               rows={dense.visibleItems}
               keyForRow={(damage) => damage.id}
-              columns={columns}
+              columns={tight ? columns.filter((column) => !["vehicle", "workOrder", "driver", "data", "custoEstimado"].includes(column.key)) : columns}
               sort={dense.sort}
               onSort={dense.toggleSort}
               expandedKey={openKey}
@@ -640,6 +637,7 @@ export function DanosPage() {
           vehicles={vehicles}
           workOrders={workOrders}
           operatorProfiles={operatorProfiles}
+          detailRead={editingRead}
           context={context}
           onClose={closeForm}
           onSaved={() => {
@@ -742,10 +740,9 @@ function DamageRowDetail({
       <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
         <div className="pat-ab-detail-col">
           {fields.map(([label, value]) => (
-            <div key={label} className="pat-ab-detail-field">
-              <span className="pat-ab-detail-label">{label}</span>
-              <span className="pat-ab-detail-val">{value}</span>
-            </div>
+            <DetailProp key={label} label={label}>
+              {value}
+            </DetailProp>
           ))}
         </div>
         <div className="pat-ab-detail-col">

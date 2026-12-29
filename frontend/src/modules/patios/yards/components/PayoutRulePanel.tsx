@@ -1,17 +1,17 @@
-import { Percent, Plus, ShieldAlert, Users } from "lucide-react";
+import { History, Percent, Plus, ShieldAlert, Users } from "lucide-react";
 import { useState } from "react";
 
 import { DenseTable, type DenseColumn } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, StatePanel, StatePanelAction } from "../../../../components/patterns";
 import { Alert, Button, Card, Chip, Skeleton } from "../../../../components/ui";
 import { formatPayoutDay, formatPayoutPercentage } from "../payout-rules.service";
-import type { PayoutRecipient, PayoutRule } from "../payout-rules.types";
+import type { PayoutRecipient, PayoutRule, PendingPayoutRule } from "../payout-rules.types";
 import { usePayoutRules } from "../usePayoutRules";
 import type { YardsApiContext } from "../yards.types";
-import { PayoutAccountModal, PayoutRecipientModal, PayoutRuleModal } from "./PayoutRuleModal";
+import { PayoutAccountModal, PayoutPendingRuleModal, PayoutRecipientModal, PayoutRuleModal } from "./PayoutRuleModal";
 
-// B-LEG-M05-10 (F3, parte 1) — "Repasse do pátio": quem recebe, se a conta está conferida e o percentual em vigor.
-// Trocar regra em vigor, confirmar rascunho importado, regra por item e histórico ficam para a parte 2.
+// B-LEG-M05-10 (F3) — "Repasse do pátio": quem recebe, se a conta está conferida, o percentual em vigor, a troca dele e a
+// confirmação da regra trazida do sistema antigo. As versões anteriores dependem de leitura que o servidor ainda não dá.
 
 const STATUS_LABEL = { PENDING_ACCOUNT: "Aguardando a conta", ACTIVE: "Ativo", INACTIVE: "Inativo" } as const;
 const STATUS_TONE = { PENDING_ACCOUNT: "warning", ACTIVE: "success", INACTIVE: "default" } as const;
@@ -19,7 +19,9 @@ const STATUS_TONE = { PENDING_ACCOUNT: "warning", ACTIVE: "success", INACTIVE: "
 const needsAccountCheck = (recipient: PayoutRecipient) => !recipient.accountConfirmed && recipient.status !== "INACTIVE";
 const canReceive = (recipient: PayoutRecipient) => recipient.accountConfirmed && recipient.status === "ACTIVE";
 
-type OpenWindow = { readonly kind: "recipient" } | { readonly kind: "rule" } | { readonly kind: "account"; readonly recipient: PayoutRecipient } | null;
+type OpenWindow = { readonly kind: "recipient" } | { readonly kind: "rule"; readonly current: PayoutRule | null } | { readonly kind: "account"; readonly recipient: PayoutRecipient } | { readonly kind: "pending"; readonly pendingRule: PendingPayoutRule; readonly percentage: string; readonly recipientName: string } | null;
+type View = "all" | "accounts" | "legacy";
+const FILTER_LABEL: Readonly<Record<View, string | null>> = { all: null, accounts: "Contas a conferir", legacy: "Regras do sistema antigo" };
 
 export function PayoutRulePanel({ yardId, timezone, context, canReadRules, canManageRules }: {
   readonly yardId: string;
@@ -29,7 +31,7 @@ export function PayoutRulePanel({ yardId, timezone, context, canReadRules, canMa
   readonly canManageRules: boolean;
 }) {
   const { data, failure, reload } = usePayoutRules(context, yardId, canReadRules);
-  const [onlyPending, setOnlyPending] = useState(false);
+  const [chosen, setChosen] = useState<View>("all");
   const [expanded, setExpanded] = useState<string | null>(null);
   const [open, setOpen] = useState<OpenWindow>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -50,17 +52,20 @@ export function PayoutRulePanel({ yardId, timezone, context, canReadRules, canMa
     );
   }
 
-  const { recipients, rule } = data;
+  const { recipients, rule, pendingRules } = data;
   const pending = recipients.filter(needsAccountCheck);
   const eligible = recipients.filter(canReceive);
-  const rows = onlyPending ? pending : recipients;
+  const waiting = pendingRules.filter((item) => !item.obsolete);
+  // A última regra antiga foi confirmada: o cartão some e a lista volta aos recebedores.
+  const view: View = chosen === "legacy" && pendingRules.length === 0 ? "all" : chosen;
+  const rows = view === "accounts" ? pending : recipients;
 
   function openWindow(next: OpenWindow) {
     setNotice(null);
     setOpen(next);
   }
-  function filter(pendingOnly: boolean) {
-    setOnlyPending(pendingOnly);
+  function filter(next: View) {
+    setChosen(next);
     setExpanded(null);
   }
   const windowProps = {
@@ -82,6 +87,13 @@ export function PayoutRulePanel({ yardId, timezone, context, canReadRules, canMa
     { key: "vigency", header: "Desde", width: "16%", tabular: true, render: (recipient) => formatPayoutDay(recipient.effectiveFrom, timezone) },
   ];
 
+  const legacyColumns: DenseColumn<PendingPayoutRule>[] = [
+    { key: "recipient", header: "Recebedor", render: (item) => <strong>{recipientOf(item, recipients)}</strong> },
+    { key: "percentage", header: "Percentual", width: "17%", tabular: true, render: (item) => (item.share.kind === "single" ? formatPayoutPercentage(item.share.percentage) : "Dividido") },
+    { key: "reach", header: "Vale para", width: "22%", render: (item) => (item.forItem ? "Um item" : "O pátio todo") },
+    { key: "status", header: "Situação", width: "24%", render: (item) => <Chip tone={item.obsolete ? "default" : "warning"}>{item.obsolete ? "Obsoleta" : "A confirmar"}</Chip> },
+  ];
+
   return (
     <Card
       title="Repasse do pátio"
@@ -91,8 +103,13 @@ export function PayoutRulePanel({ yardId, timezone, context, canReadRules, canMa
             <Plus size={14} aria-hidden /> Novo recebedor
           </Button>
           {rule === null && eligible.length > 0 ? (
-            <Button type="button" size="sm" onClick={() => openWindow({ kind: "rule" })}>
+            <Button type="button" size="sm" onClick={() => openWindow({ kind: "rule", current: null })}>
               Definir a regra do pátio
+            </Button>
+          ) : null}
+          {rule !== null && eligible.length > 0 ? (
+            <Button type="button" size="sm" onClick={() => openWindow({ kind: "rule", current: rule })}>
+              Trocar a regra
             </Button>
           ) : null}
         </div>
@@ -111,21 +128,46 @@ export function PayoutRulePanel({ yardId, timezone, context, canReadRules, canMa
         ) : null}
         {notice ? <p role="status" className="rp-aviso">{notice}</p> : null}
 
-        <div className="rp-cartoes">
+        <div className={pendingRules.length > 0 ? "rp-cartoes rp-cartoes--4" : "rp-cartoes"}>
           <KpiStatCard icon={Percent} iconColor="var(--color-status-info)" iconBg="var(--color-neutral-50)" label="Regra em vigor" {...ruleCard(rule, recipients, timezone)} />
-          <KpiStatCard icon={Users} iconColor="var(--color-status-info)" iconBg="var(--color-neutral-50)" value={recipients.length} label="Recebedores" hint="Ver todos" pressed={!onlyPending} onClick={() => filter(false)} />
-          <KpiStatCard icon={ShieldAlert} iconColor={pending.length > 0 ? "var(--color-status-warning)" : "var(--color-status-success)"} iconBg="var(--color-neutral-50)" value={pending.length} label="Contas a conferir" hint={pending.length > 0 ? "Ver só estas" : "Nenhuma pendente"} pressed={onlyPending} onClick={() => filter(!onlyPending)} />
+          <KpiStatCard icon={Users} iconColor="var(--color-status-info)" iconBg="var(--color-neutral-50)" value={recipients.length} label="Recebedores" hint="Ver todos" pressed={view === "all"} onClick={() => filter("all")} />
+          <KpiStatCard icon={ShieldAlert} iconColor={pending.length > 0 ? "var(--color-status-warning)" : "var(--color-status-success)"} iconBg="var(--color-neutral-50)" value={pending.length} label="Contas a conferir" hint={pending.length > 0 ? "Ver só estas" : "Nenhuma pendente"} pressed={view === "accounts"} onClick={() => filter(view === "accounts" ? "all" : "accounts")} />
+          {pendingRules.length > 0 ? (
+            <KpiStatCard icon={History} iconColor={waiting.length > 0 ? "var(--color-status-warning)" : "var(--color-status-info)"} iconBg="var(--color-neutral-50)" value={waiting.length} label="Regras antigas a confirmar" hint={waiting.length > 0 ? "Ver estas regras" : "Ver as obsoletas"} pressed={view === "legacy"} onClick={() => filter(view === "legacy" ? "all" : "legacy")} />
+          ) : null}
         </div>
 
         {rule === null ? (
           <p className="rp-nota">
             <strong>Este pátio ainda não tem regra de repasse.</strong>{" "}
             {eligible.length === 0 ? "Para definir a regra, é preciso ter um recebedor com a conta conferida." : "Sem ela, o valor a repassar fica retido."}
+            {waiting.length > 0 ? " Há regra do sistema antigo a confirmar: veja antes de definir outra, porque a nova torna a antiga obsoleta." : null}
           </p>
         ) : null}
 
-        <FilterChip label={onlyPending ? "Contas a conferir" : null} onClear={() => filter(false)} />
-        {rows.length > 0 ? (
+        <FilterChip label={FILTER_LABEL[view]} onClear={() => filter("all")} />
+        {view === "legacy" ? (
+          <div className="rp-lista">
+            <DenseTable
+              rows={pendingRules}
+              keyForRow={(item) => item.id}
+              columns={legacyColumns}
+              sort={null}
+              onSort={() => undefined}
+              expandedKey={expanded}
+              onRowClick={(item) => setExpanded((current) => (current === item.id ? null : item.id))}
+              cellTitle={(item, column) => (column === "recipient" ? recipientOf(item, recipients) : undefined)}
+              renderDetail={(item) => (
+                <PendingRuleDetail
+                  pendingRule={item}
+                  recipients={recipients}
+                  canManageRules={canManageRules}
+                  onConfirm={(percentage, recipientName) => openWindow({ kind: "pending", pendingRule: item, percentage, recipientName })}
+                />
+              )}
+            />
+          </div>
+        ) : rows.length > 0 ? (
           <div className="rp-lista">
             <DenseTable
               rows={rows}
@@ -161,14 +203,60 @@ export function PayoutRulePanel({ yardId, timezone, context, canReadRules, canMa
             />
           </div>
         ) : (
-          <StatePanel tone="empty" embedded title={onlyPending ? "Nenhuma conta a conferir" : "Nenhum recebedor cadastrado"} detail={onlyPending ? "Todas as contas deste pátio já foram conferidas." : "Cadastre quem recebe o repasse deste pátio."} />
+          <StatePanel tone="empty" embedded title={view === "accounts" ? "Nenhuma conta a conferir" : "Nenhum recebedor cadastrado"} detail={view === "accounts" ? "Todas as contas deste pátio já foram conferidas." : "Cadastre quem recebe o repasse deste pátio."} />
         )}
       </div>
 
       {open?.kind === "recipient" ? <PayoutRecipientModal {...windowProps} /> : null}
       {open?.kind === "account" ? <PayoutAccountModal key={open.recipient.id} {...windowProps} recipient={open.recipient} /> : null}
-      {open?.kind === "rule" ? <PayoutRuleModal {...windowProps} recipients={eligible} everyone={recipients} onStale={() => void reload()} /> : null}
+      {open?.kind === "rule" ? <PayoutRuleModal key={open.current?.id ?? "nova"} {...windowProps} current={open.current} recipients={eligible} everyone={recipients} onStale={() => void reload()} /> : null}
+      {open?.kind === "pending" ? <PayoutPendingRuleModal key={open.pendingRule.id} {...windowProps} pendingRule={open.pendingRule} percentage={open.percentage} recipientName={open.recipientName} onStale={() => void reload()} /> : null}
     </Card>
+  );
+}
+
+function recipientOf({ share }: PayoutRule, recipients: readonly PayoutRecipient[]): string {
+  if (share.kind === "shared") return "Dividida entre recebedores";
+  return recipients.find((recipient) => recipient.id === share.recipientId)?.displayName ?? "Recebedor fora da lista";
+}
+
+/** O que falta para a regra antiga valer. O botão só aparece quando a pessoa vê tudo o que vai confirmar. */
+function PendingRuleDetail({ pendingRule, recipients, canManageRules, onConfirm }: {
+  readonly pendingRule: PendingPayoutRule;
+  readonly recipients: readonly PayoutRecipient[];
+  readonly canManageRules: boolean;
+  readonly onConfirm: (percentage: string, recipientName: string) => void;
+}) {
+  const { share, forItem, obsolete } = pendingRule;
+  const name = recipientOf(pendingRule, recipients);
+  const ready = share.kind === "single" && !forItem && recipients.some((recipient) => recipient.id === share.recipientId && canReceive(recipient));
+  const next = obsolete
+    ? "Já há outra regra em vigor no lugar dela. Esta não pode mais ser confirmada."
+    : share.kind === "shared"
+      ? "A parte de cada recebedor ainda não aparece aqui, por isso esta divisão não pode ser confirmada por esta tela."
+      : forItem ? "O nome do item da tabela de preço ainda não aparece aqui, por isso esta regra não pode ser confirmada por esta tela."
+      : ready ? "Confira o recebedor e o percentual e confirme a regra." : "Falta conferir a conta do recebedor.";
+  return (
+    <div className="pat-ab-detail-content">
+      <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
+        <div className="pat-ab-detail-col">
+          <DetailProp label="Recebedor">{name}</DetailProp>
+          <DetailProp label="Percentual">{share.kind === "single" ? formatPayoutPercentage(share.percentage) : "Dividido"}</DetailProp>
+        </div>
+        <div className="pat-ab-detail-col">
+          <DetailProp label="Vale para">{forItem ? "Um item da tabela de preço" : "O pátio todo"}</DetailProp>
+          <DetailProp label="Origem">Sistema antigo, sem vigência</DetailProp>
+        </div>
+      </div>
+      <p className="rp-nota">{next}</p>
+      {canManageRules && !obsolete && ready && share.kind === "single" ? (
+        <div className="pat-ab-detail-actions">
+          <Button type="button" size="sm" onClick={() => onConfirm(share.percentage, name)}>
+            Confirmar a regra
+          </Button>
+        </div>
+      ) : null}
+    </div>
   );
 }
 

@@ -64,5 +64,21 @@ export type MySubscriptionApiContext = {
   readonly permissions?: string[];
 };
 
+/**
+ * Item ativo do catálogo de serviços adicionais (B-LEG-M13-08e), configurado pela plataforma. `unitPrice` é o ÚNICO campo
+ * de preço da pasta: texto decimal do servidor (`"120.00"`), só formatado para leitura, nunca somado nem calculado.
+ */
+export type AdditionalService = {
+  readonly code: string;
+  readonly label: string;
+  readonly description: string;
+  readonly unitPrice: string;
+};
+
+export type AdditionalServicesResult =
+  | { readonly kind: "ready"; readonly items: readonly AdditionalService[] }
+  | { readonly kind: "forbidden" }
+  | { readonly kind: "failed" };
+
 /** Os blocos clicáveis da tela (um aberto por vez). */
 export type MySubscriptionBlock = "plano" | "usuarios" | "espaco" | "situacao" | "pagar";

@@ -4,6 +4,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme/ps_cores.dart';
+import '../theme/ps_letra.dart';
 
 List<(Color, Color)> _avatarColors(PsCores c) => <(Color, Color)>[
   (c.superficie2, c.texto),
@@ -49,7 +50,7 @@ class OrganizationAvatar extends StatelessWidget {
           style: TextStyle(
             color: fg,
             fontWeight: FontWeight.w800,
-            fontSize: size > 32 ? 13 : 11,
+            fontSize: size > 32 ? 13 : PsLetra.legenda,
           ),
         ),
       ),

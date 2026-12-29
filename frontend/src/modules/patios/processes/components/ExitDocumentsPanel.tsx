@@ -18,9 +18,11 @@ import { ExitDocumentPrint } from "./documents/ExitDocumentPrint";
 // altura, sem botão, clique/Enter/Espaço abrem o detalhe logo abaixo, um aberto por vez.
 
 export function ExitDocumentsPanel({ processId, context }: { readonly processId: string; readonly context: ExitDocumentsApiContext | undefined }) {
-  const { can } = usePermissions();
+  const { permissions } = usePermissions();
   const { session } = useAuth();
-  const canIssue = can("release:process");
+  const canIssue = permissions.includes("release:process");
+  const canVersionTransport =
+    canIssue && permissions.includes("impound:read") && permissions.includes("screen:patios:termos:imprimir");
   const [open, setOpen] = useState(false);
   const [printing, setPrinting] = useState<ExitDocumentType | null>(null);
   const [openPrintId, setOpenPrintId] = useState<string | null>(null);
@@ -138,10 +140,12 @@ export function ExitDocumentsPanel({ processId, context }: { readonly processId:
         </div>
       )}
 
-      {printing ? (
+      {printing && canIssue ? (
         <ExitDocumentPrint
+          key={`${printing}:${printing === "TRANSPORT_AUTHORIZATION" && canVersionTransport}`}
           processId={processId}
           documentType={printing}
+          canVersionTransport={canVersionTransport}
           context={context}
           onClose={() => setPrinting(null)}
           onPrinted={() => reload()}

@@ -240,6 +240,9 @@ test("T-1-db F1a · B usa ato vigente, alocação e ch_ do recibo, inclusive ap�
           actor, intent, clientActionId: randomUUID(), confirmedAt: registeredAt,
         });
       }
+      const scan = await repo.claimNext(f.tenantId);
+      assert.equal(scan?.kind, "A");
+      assert.ok(await repo.finish(scan, { kind: "handoff", completed: { from: paidAt, through: registeredAt } }));
       const repair = await repo.claimNext(f.tenantId);
       assert.equal(repair?.kind, "B");
       assert.equal(repair.providerChargeId, f.input.chargeId);

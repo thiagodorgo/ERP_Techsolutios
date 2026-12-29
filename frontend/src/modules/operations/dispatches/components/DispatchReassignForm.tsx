@@ -22,6 +22,8 @@ export function DispatchReassignForm({
       await onSubmit({ operatorUserId, observation, reason });
       setOperatorUserId("");
       setReason("");
+    } catch {
+      // A página mostra o motivo; o que foi digitado fica para a nova tentativa.
     } finally {
       setSaving(false);
     }
@@ -30,7 +32,7 @@ export function DispatchReassignForm({
   return (
     <div className="work-order-action-form">
       <Input label="Operador atual" value={currentOperatorUserId} disabled />
-      <Input label="Novo operador" value={operatorUserId} onChange={(event) => setOperatorUserId(event.target.value)} disabled={disabled} placeholder="UUID ou user ID" />
+      <Input label="Novo operador" value={operatorUserId} onChange={(event) => setOperatorUserId(event.target.value)} disabled={disabled} placeholder="Identificador do operador" />
       <label className="ui-field">
         <span>Observação</span>
         <textarea value={observation} onChange={(event) => setObservation(event.target.value)} disabled={disabled} />

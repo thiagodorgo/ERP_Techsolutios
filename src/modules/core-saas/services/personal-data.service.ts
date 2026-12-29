@@ -2,6 +2,7 @@ import { env } from "../../../config/env.js";
 import { withTenantRls } from "../../../database/rls.js";
 import { AccountError } from "../../account/account-preferences.js";
 import { patchManagedPersonalData } from "../../account/personal-data.service.js";
+import { listUsersWithLoginCredential } from "../../account/personal-data.store.js";
 import { isValidCpf } from "../../parties/party.validators.js";
 import { canManageUserTarget, canReadUserTarget, isSamePerson } from "../access-scope/user-access-scope.js";
 import { resolveUsersReach } from "../access-scope/user-target-reach.js";
@@ -10,6 +11,19 @@ import { personalDataDeadline } from "./personal-data.js";
 import { targetNotManageableError } from "./tenant-admin-guard.js";
 
 const USER_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** CA-F11-6-Y5 · Aptidão de completar por funcionário SEM login: o booleano do GET é o MESMO predicado da
+ * escrita do PATCH, sem regra nova — alçada real de escrita (rota: `users.manage` + sessão JWT irrestrita),
+ * alvo gerenciável (`canManageUserTarget`, o predicado do `assertManages`) e ausência de credencial pelo
+ * leitor canônico (`listUsersWithLoginCredential`). Não provou TODAS as três: falso. Prazo nulo ou convite
+ * pendente NÃO são substitutos da ausência de credencial (emenda B-REQUISITOS-CADASTROS-F11-2812). */
+export function canEditPersonalDataWithoutLogin(proof: {
+  readonly writeAuthority: boolean;
+  readonly manageable: boolean;
+  readonly hasLoginCredential: boolean;
+}): boolean {
+  return proof.writeAuthority && proof.manageable && !proof.hasLoginCredential;
+}
 
 export async function completePersonalDataWithinReach(
   actor: { tenantId: string; userId: string },
@@ -38,7 +52,11 @@ export async function completePersonalDataWithinReach(
   }
 }
 
-export async function personalDataStatusWithinReach(actor: { tenantId: string; userId: string }) {
+export async function personalDataStatusWithinReach(
+  actor: { tenantId: string; userId: string },
+  // CA-F11-6-Y5 · alçada real de escrita provada pela rota (as pré-condições do PATCH). Não provada → falso.
+  writeAuthority = false,
+) {
   // A marca de pendência do legado é persistida apenas no Prisma.
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") return [];
 
@@ -68,6 +86,12 @@ export async function personalDataStatusWithinReach(actor: { tenantId: string; u
       orderBy: [{ created_at: "asc" }, { id: "asc" }],
     });
 
+    // CA-F11-6-Y5 · a ausência de credencial vem do leitor canônico do PATCH, na MESMA transação e no mesmo
+    // escopo da linha; sem alçada de escrita nem se consulta (nada a provar, aptidão falsa em toda a lista).
+    const withCredential = writeAuthority
+      ? await listUsersWithLoginCredential(tx, tenantId, visibleIds)
+      : new Set<string>();
+
     const now = new Date();
     return rows.map((row) => {
       const cpf = row.document_key?.replace(/[. -]/g, "") ?? "";
@@ -77,8 +101,14 @@ export async function personalDataStatusWithinReach(actor: { tenantId: string; u
       if (!row.personal_data_name_confirmed_at) falta.push("name");
       if (!row.personal_data_email_confirmed_at) falta.push("email");
 
+      const editavelSemLogin = canEditPersonalDataWithoutLogin({
+        writeAuthority,
+        manageable: canManageUserTarget(reach.actorScope, reach.scopeOf(row.id), isSamePerson(row.id, actorUserId)),
+        hasLoginCredential: withCredential.has(row.id),
+      });
+
       // Sem login, o início permanece nulo e a pendência aparece sem prazo.
-      return { userId: row.id, falta, ...personalDataDeadline(row.personal_data_clock_started_at, now) };
+      return { userId: row.id, falta, editavelSemLogin, ...personalDataDeadline(row.personal_data_clock_started_at, now) };
     });
   }, { isolationLevel: "RepeatableRead" });
 }

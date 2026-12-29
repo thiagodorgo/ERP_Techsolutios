@@ -6,6 +6,8 @@ import {
   type LegacyImportIssueState,
 } from "./legacy-import-issues.types.js";
 
+import { legacyUserPermissionReview } from "./legacy-user-reconciliation.js";
+
 export function parseLegacyImportIssueFilters(query: Record<string, unknown>) {
   return {
     batchId: optionalUuid(query.batch_id, "batch_id_invalid"),
@@ -20,7 +22,13 @@ export function parseLegacyImportIssueResolution(body: unknown) {
   if (typeof value.resolution_note !== "string" || !value.resolution_note.trim() || value.resolution_note.length > 1000) {
     throw new LegacyImportIssueValidationError("resolution_note_required");
   }
-  return { state, resolutionNote: value.resolution_note.trim() };
+  const resolution = { state, resolutionNote: value.resolution_note.trim() };
+  if (value.permission_review === undefined) return resolution;
+  const review = legacyUserPermissionReview.safeParse(value.permission_review);
+  if (state !== "resolved" || !review.success) {
+    throw new LegacyImportIssueValidationError("permission_review_invalid");
+  }
+  return { ...resolution, permissionReview: review.data };
 }
 
 export function parseLegacyImportYardCompletion(body: unknown): LegacyImportYardCompletionAnswers {

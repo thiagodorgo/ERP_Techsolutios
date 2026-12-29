@@ -500,6 +500,9 @@ type MemoryPaidStop = { readonly stoppedAt: Date; readonly recordedAt: Date };
 // impound repo de MEMÓRIA para (a) ler o processo (t0/frozen/yard/profile) e (b) ENCADEAR o CustodyEvent na cadeia
 // existente (reusa impound.appendEvent — NÃO duplica a lógica probatória). Perfis/timezone são injetados por teste.
 export class InMemoryChargeRepository implements ChargeRepository {
+  async observeManualCutover(_tenantId: string): Promise<boolean> {
+    return false; // Não há produtor de estado em memória.
+  }
   private readonly charges: ProcessCharge[] = [];
   private readonly runs: MemoryAccrualRun[] = [];
   private readonly profiles = new Map<string, StoredProfile>();
@@ -1628,6 +1631,7 @@ export function createMemorySettlementUnitRunner(
           return { yardFinancialAccountId: yard?.financialAccountId ?? null };
         }
         const execute = () => work({
+          observeManualCutover: () => charges.observeManualCutover(tenantId),
           fin,
           onlineMoney,
           onlinePayments,

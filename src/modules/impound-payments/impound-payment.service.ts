@@ -3,13 +3,14 @@ import type { PrismaClient } from "@prisma/client";
 import { env } from "../../config/env.js";
 import { assertRowsBelongToTenant } from "../../database/rls.js";
 import { ChargeService, getMemoryChargeRepositoryForTests } from "../charging/charge.service.js";
-import { resolveEffectiveActorAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
+import { canAccessRequiredYard, resolveEffectiveActorAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../financial-accounts/financial-account.service.js";
 import { ImpoundService, getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
 import { createMemorySettlementUnitRunner } from "../charging/charge.repository.js";
 import type { SettlementUnitRunner } from "../charging/charge.types.js";
 import { applyHeldPayment, readOnlineIntentFacts } from "./impound-payment.online-apply.js";
+import { requeryUnavailable, type ImpoundPaymentRequery } from "./impound-payment.requery.js";
 import { ImpoundError, type ImpoundActorContext } from "../impound/impound.types.js";
 import { getMemoryReleaseRepositoryForTests } from "../release/release.service.js";
 import type { TariffResolver } from "../tariffs/tariff-resolution.js";
@@ -108,6 +109,7 @@ export class ImpoundPaymentService {
     // recusa como hoje (`channel_disabled`) e a memória guarda a linha como hoje. A composição Prisma liga a que RECUSA.
     private readonly ledgerInputs?: ImpoundLedgerInputsPort,
     private readonly settlementUnit?: SettlementUnitRunner,
+    private readonly requeryPayment?: ImpoundPaymentRequery,
   ) {}
 
   // POST /impound-processes/:id/online-payment — v3 §5.2, em ordem. (a) e (b) fora da trava; (c) a (g) sob a trava do
@@ -264,6 +266,30 @@ export class ImpoundPaymentService {
     return live.at(-1) ?? null;
   }
 
+  async requery(actor: ImpoundPaymentActorContext, processId: string, body: unknown) {
+    const id = parseRequiredUuid(processId, "processId").toLowerCase();
+    const processes = this.requireScope();
+    const revalidateScope = async () => {
+      const process = await this.assertProcessInScope(processes, actor, id);
+      const scope = await resolveEffectiveActorAccessScope(this.scopeReader!, actor);
+      const assertYard = (yardId?: string | null) => {
+        if (!canAccessRequiredYard(scope, yardId)) throw notFound();
+      };
+      const yardId = process && typeof process === "object" && "yardId" in process ? process.yardId : undefined;
+      assertYard(typeof yardId === "string" ? yardId : undefined);
+      return assertYard;
+    };
+    await revalidateScope();
+    if (body !== undefined && (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length)) {
+      throw new ImpoundPaymentError(400, "ONLINE_PAYMENT_INVALID", "invalid_body", "Payment requery requires an empty body.");
+    }
+    const intents = await this.readIntents(actor.tenantId, id);
+    const intent = intents.filter(row => (LIVE_INTENT_STATUSES as readonly string[]).includes(row.status)).at(-1) ?? intents.at(-1);
+    if (!intent || intent.processId !== id) throw notFound();
+    if (!this.requeryPayment) throw requeryUnavailable();
+    return this.requeryPayment(intent, revalidateScope);
+  }
+
   // GET /impound-processes/:id/online-payments — o histórico. Coleção SUBORDINADA ao processo: processo fora do recorte, de
   // outra organização ou inexistente → 404 uniforme; processo visível → a lista, inclusive vazia.
   async list(actor: ImpoundPaymentActorContext, processId: string): Promise<readonly ImpoundPaymentIntent[]> {
@@ -398,12 +424,12 @@ export class ImpoundPaymentService {
   }
 
   // O alcance vem do ATOR autenticado (organização e usuário). Sem usuário não há recorte a resolver: 404 (falha fechada).
-  private async assertProcessInScope(processes: ImpoundProcessScopePort, actor: ImpoundPaymentActorContext, processId: string): Promise<void> {
+  private async assertProcessInScope(processes: ImpoundProcessScopePort, actor: ImpoundPaymentActorContext, processId: string): Promise<unknown> {
     if (!actor.userId) {
       throw notFound();
     }
     try {
-      await processes.get(actor, processId); // segrecorte:F01 predicate
+      return await processes.get(actor, processId); // segrecorte:F01 predicate
     } catch (error) {
       if (error instanceof ImpoundError && error.statusCode === 404) {
         throw notFound();
@@ -445,6 +471,7 @@ export type ImpoundPaymentPorts = {
   readonly gate?: OnlinePaymentChannelGate;
   readonly clock?: () => Date;
   readonly ledgerInputs?: ImpoundLedgerInputsPort;
+  readonly requery?: ImpoundPaymentRequery;
 };
 
 function memorySources(): MemoryImpoundPaymentSources {
@@ -483,7 +510,7 @@ export function createMemoryImpoundPaymentService(ports: ImpoundPaymentPorts = {
     (tenantId, processId, now, actorId) => charges.accrueProcess(tenantId, processId, now, actorId),
     undefined, getMemoryYardRepositoryForTests(),
   );
-  return new ImpoundPaymentService(memoryRepository, ports.connections, ports.gate, ports.clock, scopeReader, processes, ports.ledgerInputs, runner);
+  return new ImpoundPaymentService(memoryRepository, ports.connections, ports.gate, ports.clock, scopeReader, processes, ports.ledgerInputs, runner, ports.requery);
 }
 
 export function getMemoryImpoundPaymentRepositoryForTests(): InMemoryImpoundPaymentRepository {
@@ -507,7 +534,12 @@ export async function createDefaultImpoundPaymentService(): Promise<ImpoundPayme
 
 async function createPrismaImpoundPaymentService(): Promise<ImpoundPaymentService> {
   const { prisma } = await import("../../database/prisma.js");
-  return buildPrismaImpoundPaymentService(prisma);
+  return buildPrismaImpoundPaymentService(prisma, {
+    async requery(intent, revalidateScope) {
+      const { createRuntimePatioRequery } = await import("../subscription-billing/outbox/channel.runtime.js");
+      return createRuntimePatioRequery(prisma, intent, revalidateScope);
+    },
+  });
 }
 
 // B-SEG-RECORTE-PATIO F01 (R2.3, E3-a/E3-b) — a ÚNICA composição Prisma do serviço: o default de produção a chama com o
@@ -532,5 +564,6 @@ export async function buildPrismaImpoundPaymentService(client: PrismaClient, por
     processes,
     ports.ledgerInputs ?? REFUSING_LEDGER_INPUTS_PORT,
     new PrismaSettlementUnitRunner(client),
+    ports.requery,
   );
 }

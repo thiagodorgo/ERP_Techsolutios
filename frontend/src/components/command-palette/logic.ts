@@ -1,4 +1,5 @@
-import { buildSidebarNav, YARD_CASH_PATH, YARD_CASH_PERMISSIONS } from "../../layouts/appSidebarNav";
+import { buildSidebarNav, computeHiddenNavPaths, YARD_CASH_PATH, YARD_CASH_PERMISSIONS } from "../../layouts/appSidebarNav";
+import { reportNavigationItem, type ReportNavigationSession } from "../../modules/navigation/report-navigation.access";
 import { tenantNavigation } from "../../navigation/tenantNavigation";
 
 // Destino navegável da paleta (Ctrl+K): rótulo PT-BR + rota real + grupo (seção) PT-BR.
@@ -15,26 +16,30 @@ const PATH_ALL_PERMISSIONS: ReadonlyMap<string, readonly string[]> = new Map(
   tenantNavigation.flatMap((item) => (item.requiredAllPermissions ? [[item.path, item.requiredAllPermissions] as const] : [])),
 );
 
-// Destinos visíveis para o papel = mesmos itens da sidebar (buildSidebarNav já molda
-// por papel + allowlist MVP) filtrados AINDA pela permissão real (can). Assim a paleta
-// mostra exatamente o que o usuário pode ver — igual à sidebar — sem duplicar regra.
+// Os relatórios governados chegam filtrados pela sessão e pelo menu do servidor.
+// Os demais destinos conservam os filtros de permissão da paleta.
 export function buildCommandDestinations(
   roles: readonly string[],
   can: (permission: string) => boolean,
+  reportSession?: ReportNavigationSession,
 ): CommandDestination[] {
   const seen = new Set<string>();
   const destinations: CommandDestination[] = [];
 
-  for (const group of buildSidebarNav(roles)) {
+  // A mesma regra de módulo do menu lateral: o que o servidor governa e não devolve no menu, a paleta não oferece.
+  const hidden = reportSession
+    ? computeHiddenNavPaths(reportSession.menu.items, reportSession.menu.governedPaths, reportSession.permissions, reportSession.backendRoles)
+    : new Set<string>();
+
+  for (const group of buildSidebarNav(roles, hidden, null, [], reportSession)) {
     for (const item of group.items) {
       if (seen.has(item.path)) continue;
-      const required = PATH_PERMISSIONS.get(item.path);
-      // Com mapa de permissão: exige ao menos uma concedida (backend é autoridade).
-      // Sem mapa: já foi filtrado por papel pela sidebar, então mantém.
-      if (required && required.length > 0 && !required.some((permission) => can(permission))) continue;
-      if (!(PATH_ALL_PERMISSIONS.get(item.path) ?? []).every((permission) => can(permission))) continue;
-      // Caixa exige todas as chaves, como o menu e a página.
-      if (item.path === YARD_CASH_PATH && !YARD_CASH_PERMISSIONS.every((permission) => can(permission))) continue;
+      if (!reportNavigationItem(item.path)) {
+        const required = PATH_PERMISSIONS.get(item.path);
+        if (required?.length && !required.some((permission) => can(permission))) continue;
+        if (!(PATH_ALL_PERMISSIONS.get(item.path) ?? []).every((permission) => can(permission))) continue;
+        if (item.path === YARD_CASH_PATH && !YARD_CASH_PERMISSIONS.every((permission) => can(permission))) continue;
+      }
       seen.add(item.path);
       destinations.push({ label: item.label, path: item.path, group: group.label });
     }

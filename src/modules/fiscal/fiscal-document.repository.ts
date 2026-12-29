@@ -1,11 +1,15 @@
+import { projectNfseReleasePending } from "./nfse-release-pending.js";
 // B-LEG-M07-02a — repositório do documento fiscal: reserva atômica (valida ledger + grava documento + intenção
 // durável de despacho numa transação só), idempotência (tenant_id, actor_id, client_action_id) com digest privado
 // e exclusividade (tenant_id, charge_id, document_type). A chamada externa NUNCA acontece aqui.
 import { createHash, randomUUID } from "node:crypto";
 import { getMemoryReleaseRepositoryForTests } from "../release/release.service.js";
-import { resolveNfseReadContext, type NfseReadInput, type NfseReadDocument } from "./nfse-read.repository.js";
+import { canAccessRequiredYard } from "../core-saas/access-scope/user-access-scope.js";
+import { assertNfseSummaryYard, resolveNfseChargeClassifications, resolveNfseReadContext, type NfseReadInput, type NfseReadDocument, type NfseSummaryInput, type NfseSummarySource } from "./nfse-read.repository.js";
+import type { NfseHistoryEvent } from "./nfse-read-history.js";
 
 import type { HistoricalCharge } from "./fiscal-charge-link.js";
+import type { CTeTransportRouteReader } from "./cte-transport-route.js";
 import { findIssueReplay, resolveIssueClassification, resolveNewIssue, type ScopedNfseIssue } from "./fiscal-nfse-issue.js";
 import { calculateIssCents, getMemoryFiscalLinkStore } from "./fiscal.service.js";
 import { CONTRACT_VERSION, formatNationalDpsIdentifier, NationalContractError } from "./providers/national/national-nfse.contract.js";
@@ -89,6 +93,7 @@ export interface FiscalDocumentRepository {
   releaseLease(tenantId: string, documentId: string, expectedGeneration: number, knownNoSend?: boolean): Promise<void>;
   reset?(): void;
   readNfseForProcess(input: NfseReadInput): Promise<Awaited<ReturnType<typeof resolveNfseReadContext>> | undefined>;
+  readNfseSummary(input: NfseSummaryInput): Promise<NfseSummarySource>;
 }
 
 export type FiscalDocumentTransitionEvent = {
@@ -525,7 +530,10 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
   private readonly rows: FiscalDocument[] = [];
   private readonly events: Array<FiscalDocumentTransitionEvent & { tenantId: string; documentId: string }> = [];
 
-  constructor(private readonly ledger: FiscalDocumentLedger = new MemoryFiscalDocumentLedger()) {}
+  constructor(
+    private readonly ledger: FiscalDocumentLedger = new MemoryFiscalDocumentLedger(),
+    private readonly routes: CTeTransportRouteReader = { findLatest: async () => null },
+  ) {}
 
   countStuckNfse(tenantId: string, yardId: string, now: Date): number {
     return this.rows.filter((row) =>
@@ -568,7 +576,8 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
   }
 
   claimStalledCancelAtomically(tenantId: string, now: Date, leaseMs: number, providerCode?: string): FiscalDocument | undefined {
-    const current = this.rows.find((row) => row.tenantId === tenantId && row.status === "CONFIRMED" &&
+    const current = this.rows.find((row) => row.tenantId === tenantId &&
+      (row.status === "CONFIRMED" || (row.providerCode === "NATIONAL" && row.status === "CANCELLING")) &&
       (providerCode === undefined || row.providerCode === providerCode) &&
       ["SENT", "UNKNOWN"].includes(row.cancelDispatchState ?? "NONE") && row.cancelActionId &&
       row.cancelLeaseUntil && row.cancelLeaseUntil <= now && !row.refreshLeaseUntil);
@@ -684,7 +693,8 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
       if (!yard) throw new FiscalDocumentError(404, "NOT_FOUND", "process_not_found", "Impound process was not found.");
       const context = { process, charge, yardCityIbgeCode: yard.cityIbgeCode };
       assertLedgerEligibility(context);
-      const resolved = await resolveNewIssue(input, yard, session, charge.fiscalOrigin, write);
+      const transport = { repository: this.routes, scope: { tenantId, processId: input.processId } };
+      const resolved = await resolveNewIssue(input, yard, session, charge.fiscalOrigin, write, transport);
       if (!write || !resolved) return undefined;
       const [currentProcess, currentCharge, currentYard] = await Promise.all([
         this.ledger.loadProcess(tenantId, input.processId),
@@ -696,7 +706,7 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
       }
       const current = { process: currentProcess, charge: currentCharge, yardCityIbgeCode: currentYard.cityIbgeCode };
       assertLedgerEligibility(current);
-      const classification = await resolveIssueClassification(session, currentYard, currentCharge.fiscalOrigin, true);
+      const classification = await resolveIssueClassification(session, currentYard, currentCharge.fiscalOrigin, true, { transport });
       assertChargeAcceptsNewDocument(
         this.rows.filter((row) => row.tenantId === tenantId && row.chargeId === input.chargeId && row.documentType === FISCAL_DOCUMENT_TYPE),
         resolved.reissue === true,
@@ -921,6 +931,85 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
         status: process.status, releasedAt: completed?.releasedAt ?? null, settledTotal: completed?.settledTotal ?? null,
         charges, documents,
       }, session);
+    });
+  }
+
+  async readNfseSummary(input: NfseSummaryInput): Promise<NfseSummarySource> {
+    const { actor, scope, yardId, now, list } = input;
+    const { tenantId } = actor;
+    return getMemoryFiscalLinkStore().run(actor, async (session) => {
+      const yards = (await session.yards())
+        .filter((yard) => canAccessRequiredYard(scope, yard.id) && (yardId === undefined || yard.id === yardId))
+        .sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id));
+      if (!list) assertNfseSummaryYard(input, yards);
+      const impound = getMemoryImpoundRepositoryForTests();
+      const charges = getMemoryChargeRepositoryForTests();
+      const releases = getMemoryReleaseRepositoryForTests();
+      const classify = resolveNfseChargeClassifications(session, now);
+      const processesByYard = await Promise.all(yards.map(async (yard) => ({
+        yard,
+        processes: (await impound.listProcesses({
+          tenantId, yardId: yard.id, statuses: ["RELEASED"], processIds: list?.processIds,
+          limit: Number.MAX_SAFE_INTEGER, offset: 0,
+        })).items,
+      })));
+      const processIds = new Set(processesByYard.flatMap(({ processes }) => processes.map(({ id }) => id)));
+      const documentsByProcess = new Map<string, FiscalDocument[]>();
+      const eventsByDocument = new Map<string, NfseHistoryEvent[]>();
+      for (const document of this.rows) {
+        if (document.tenantId !== tenantId || document.documentType !== FISCAL_DOCUMENT_TYPE || !processIds.has(document.processId)) continue;
+        const documents = documentsByProcess.get(document.processId) ?? [];
+        documents.push(document);
+        documentsByProcess.set(document.processId, documents);
+        if (!list) eventsByDocument.set(document.id, []);
+      }
+      if (!list) this.events.forEach((event, index) => {
+        if (event.tenantId !== tenantId) return;
+        eventsByDocument.get(event.documentId)?.push({
+          id: String(index).padStart(16, "0"), action: event.action, occurredAt: event.occurredAt,
+          fromStatus: event.fromStatus, toStatus: event.toStatus,
+        });
+      });
+      const processes = await Promise.all(processesByYard.flatMap(({ yard, processes }) => processes.map(async ({ id }) => {
+        const [ledger, release, events] = await Promise.all([
+          charges.listCharges({ tenantId, processId: id }),
+          releases.findLatestReleaseByProcess(tenantId, id),
+          impound.listEvents(tenantId, id),
+        ]);
+        const rows = ledger.map(toFiscalLedgerCharge);
+        const classifications = await classify(yard, rows);
+        const event = events.filter((item) => item.type === "RELEASE").at(-1);
+        const documented = new Set(documentsByProcess.get(id)?.map((doc) => doc.chargeId));
+        const { pending } = projectNfseReleasePending([{
+          processId: id, yardId: yard.id, status: "RELEASED",
+          release: release ? { ...release, releasedAt: release.releasedAt ?? null } : null,
+          releaseEvent: event ? { releaseId: event.payload && typeof event.payload === "object" && "releaseId" in event.payload
+            ? event.payload.releaseId : undefined } : null,
+          charges: rows.filter((row) => !documented.has(row.id)).map((row) => ({
+            id: row.id, kind: row.kind as import("../charging/charge.types.js").ChargeKind, amountCents: parseCanonicalAmountCents(row.totalAmount),
+            settled: row.settledAt !== null,
+          })),
+        }], now);
+        return {
+          pending,
+          processId: id,
+          yardId: yard.id,
+          releasedAt: release?.status === "COMPLETED" ? release.releasedAt ?? null : null,
+          charges: rows.map((charge, index) => ({ charge, isCte: classifications[index]!.isCte })).filter(({ charge }) => documented.has(charge.id) || pending.some((line) => line.chargeId === charge.id)),
+          documents: (documentsByProcess.get(id) ?? []).map((document) => ({
+            id: document.id, chargeId: document.chargeId, status: document.status, dispatchState: document.dispatchState,
+            createdAt: document.createdAt, issuedAt: document.issuedAt ?? null, archivedAt: document.archivedAt ?? null,
+            confirmedAt: document.confirmedAt ?? null, events: eventsByDocument.get(document.id) ?? null,
+            ...(list ? { number: document.number, rejectionMessage: document.rejectionMessage } : {}),
+          })),
+        };
+      })));
+      return {
+        yards: yards.map(({ id, name }) => ({ yardId: id, yardName: name })),
+        processes,
+        pending: processes.flatMap((process) => process.pending),
+        lockedYards: list ? 0 : yards.filter(({ id }) => this.countStuckNfse(tenantId, id, now) > 0).length,
+      };
     });
   }
 }

@@ -193,6 +193,14 @@ export class PrismaImpoundDocumentRepository implements ImpoundDocumentRepositor
     return row ? mapDocument(row) : undefined;
   }
 
+  // B-LEG-M06-06 (06b) — a versão exata, com a organização primeiro; versão que não existe é ausência, nunca a última.
+  async findByDocumentIdAndVersion(tenantId: string, processId: string, documentId: string, version: number): Promise<ImpoundProcessDocument | undefined> {
+    const row = await this.client.impoundProcessDocument.findFirst({
+      where: { tenant_id: tenantId, process_id: processId, document_id: documentId, version },
+    });
+    return row ? mapDocument(row) : undefined;
+  }
+
   async listVersionsByDocumentId(tenantId: string, processId: string, documentId: string): Promise<readonly ImpoundProcessDocument[]> {
     const rows = await this.client.impoundProcessDocument.findMany({
       where: { tenant_id: tenantId, process_id: processId, document_id: documentId },
@@ -319,6 +327,10 @@ export class RlsPrismaImpoundDocumentRepository implements ImpoundDocumentReposi
 
   findLatestByDocumentId(tenantId: string, processId: string, documentId: string): Promise<ImpoundProcessDocument | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundDocumentRepository(tx).findLatestByDocumentId(tenantId, processId, documentId));
+  }
+
+  findByDocumentIdAndVersion(tenantId: string, processId: string, documentId: string, version: number): Promise<ImpoundProcessDocument | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundDocumentRepository(tx).findByDocumentIdAndVersion(tenantId, processId, documentId, version));
   }
 
   listVersionsByDocumentId(tenantId: string, processId: string, documentId: string): Promise<readonly ImpoundProcessDocument[]> {

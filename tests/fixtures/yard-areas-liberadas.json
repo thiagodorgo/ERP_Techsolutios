@@ -79,6 +79,7 @@
   "GET /authority-units",
   "GET /authority-units/:unitId",
   "GET /billing/subscription",
+  "GET /billing/subscription/additional-services",
   "GET /branches",
   "GET /branches/:branchId",
   "GET /branches/:branchId/logo",

@@ -103,6 +103,9 @@ final class PersonalDataValidationError implements Exception {
   final PersonalDataFailure failure;
 }
 
+/// O caminho da complementação: o único que sai com a sessão restrita.
+const kPersonalDataCompletionPath = '/api/v1/users/me/personal-data';
+
 /// Recebe o Dio de `sessionHttpClient` fornecido pelo chamador autenticado.
 /// A troca de sessão fica a cargo do coordenador que recebe o resultado.
 final class PersonalDataCompletionClient {
@@ -110,7 +113,7 @@ final class PersonalDataCompletionClient {
 
   final Dio _client;
 
-  static const _path = '/api/v1/users/me/personal-data';
+  static const _path = kPersonalDataCompletionPath;
 
   Future<PersonalDataSaveResult> save({
     String? cpf,

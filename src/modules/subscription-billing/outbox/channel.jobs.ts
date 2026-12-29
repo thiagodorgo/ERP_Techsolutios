@@ -6,6 +6,7 @@
 // nota no reconcile, a nota `pending` sem retorno no poll-pending e a `cancel_pending` no poll-settled.
 
 import type { PatioChargeDispatchDeps } from "../../impound-payments/patio-charge.dispatch.js";
+import { runPatioRecoveryTick, type PatioRecoveryTickDeps } from "../../impound-payments/impound-payment.recovery-tick.js";
 import { createLogger } from "../../../infra/logging/logger.js";
 import type { InvoiceProviderPort } from "../providers/invoice/invoice-provider.port.js";
 import type { PaymentProviderPort } from "../providers/payment/payment-provider.port.js";
@@ -62,6 +63,7 @@ export type ChannelDeps = {
   readonly impoundPayments?: ImpoundSettlementPort;
   readonly resolveImpoundPaymentReference?: (ref: string) => Promise<ResolvedImpoundPayment | null>;
   readonly expireImpoundPayments?: (tenantId: string, now: Date) => Promise<void>;
+  readonly patioRecovery?: Omit<PatioRecoveryTickDeps, "now" | "reconcile">;
   /** B-ASS-08c2 (plano §4.5, §4.6): as organizações da plataforma (sem a de sistema), para a varredura da nota e o poll da
    * nota por organização. OBRIGATÓRIO: no caminho de produção a varredura sempre roda quando há perna de nota. */
   readonly listTenantIds: () => Promise<readonly string[]>;
@@ -193,7 +195,10 @@ async function invoicePollTenants(deps: ChannelDeps, failures: Array<{ readonly 
 /** `billing.poll-pending`: (a) evento `received` órfão há > 30 min (o job dele se perdeu — R-WH-8) é reconciliado; (b)
  * cobrança ainda `pending` num demonstrativo `closed`, sem evento há > 30 min, é reconsultada (webhook perdido); (c) nota
  * `pending` emitida há > 30 min sem retorno é reconsultada (webhook perdido; cobre a janela de 6 h do PlugNotas). */
-export async function runBillingPollPending(deps: ChannelDeps): Promise<PollResult> {
+export async function runBillingPollPending(
+  deps: ChannelDeps,
+  patioTenantCursor?: string,
+): Promise<PollResult & { readonly patioTenantCursor?: string }> {
   const now = (deps.now ?? (() => new Date()))();
   const outcomes: Partial<Record<ReconcileOutcome, number>> = {};
   const count = (outcome: ReconcileOutcome) => (outcomes[outcome] = (outcomes[outcome] ?? 0) + 1);
@@ -217,8 +222,13 @@ export async function runBillingPollPending(deps: ChannelDeps): Promise<PollResu
   const reconcile = reconcileDepsOf(deps);
   for (const event of await deps.events.listStale(POLL_PENDING_STALE_MS, now)) {
     if (!paymentPortForEvent(reconcile, event) && !deps.invoicePorts?.[event.provider]) continue; // provedor desligado: o evento espera o canal religar
-    count(await reconcileWebhookEvent(reconcile, { provider: event.provider, externalEventId: event.externalEventId }));
-    events += 1;
+    try {
+      count(await reconcileWebhookEvent(reconcile, { provider: event.provider, externalEventId: event.externalEventId }));
+      events += 1;
+    } catch (error) {
+      if (!event.externalReference?.startsWith("patio:")) throw error;
+      failures.push({ tenantId: event.resolvedTenantId, code: pollFailureCode(error) });
+    }
   }
 
   let charges = 0;
@@ -233,7 +243,28 @@ export async function runBillingPollPending(deps: ChannelDeps): Promise<PollResu
     }
   }
   const invoices = await pollInvoicesByTenant(deps, await invoicePollTenants(deps, failures), "pending", staleCutoff, count, failures); // [POLL-NOTA-ORGS]
-  return { events, charges, invoices, outcomes, failures };
+  if (deps.patioRecovery) {
+    try {
+      const tenants = await deps.listTenantIds();
+      const recovery = await runPatioRecoveryTick({
+        ...deps.patioRecovery,
+        now: deps.now ?? (() => new Date()),
+        reconcile: async input => {
+          const outcome = await reconcileWebhookEvent(reconcile, input);
+          count(outcome);
+          events += 1;
+          return outcome;
+        },
+      }, tenants, patioTenantCursor);
+      patioTenantCursor = recovery.tenantCursor;
+      for (const failure of recovery.failures) {
+        failures.push({ tenantId: failure.tenantId, code: pollFailureCode(failure.error) });
+      }
+    } catch (error) {
+      failures.push({ tenantId: null, code: pollFailureCode(error) });
+    }
+  }
+  return { events, charges, invoices, outcomes, failures, ...(patioTenantCursor ? { patioTenantCursor } : {}) };
 }
 
 /** Estados de cobrança que ainda podem virar chargeback/estorno tardio (G9). */

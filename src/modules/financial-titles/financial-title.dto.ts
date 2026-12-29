@@ -38,6 +38,7 @@ export function toFinancialTitleDto(title: FinancialTitle) {
     dueDate: title.dueDate.toISOString(),
     paidAmount: title.paidAmount,
     abatementAmount: title.abatementAmount,
+    openBalanceCents: titleOpenBalanceCents(title), // o mesmo saldo da lista: a tela mostra, não calcula
     status: title.status,
     competencia: title.competencia,
     accountId: title.accountId ?? null,
@@ -64,6 +65,13 @@ export function toFinancialTitleDto(title: FinancialTitle) {
   };
 }
 
+const toCents = (value: number) => Math.round(value * 100);
+
+/** Saldo em aberto da linha, em centavos, pela MESMA conta do `balanceCents` do recorte: valor − pago − abatimento. */
+export function titleOpenBalanceCents(title: Pick<FinancialTitle, "amount" | "paidAmount" | "abatementAmount">): number {
+  return toCents(title.amount) - toCents(title.paidAmount) - toCents(title.abatementAmount);
+}
+
 export function toFinancialTitleListDto(result: ListFinancialTitleResult) {
   return {
     items: result.items.map((title) => ({
@@ -80,6 +88,7 @@ export function toFinancialTitleListDto(result: ListFinancialTitleResult) {
       dueDate: title.dueDate.toISOString(),
       paidAmount: title.paidAmount,
       abatementAmount: title.abatementAmount,
+      openBalanceCents: titleOpenBalanceCents(title),
       status: title.status,
       competencia: title.competencia,
       accountId: title.accountId ?? null,

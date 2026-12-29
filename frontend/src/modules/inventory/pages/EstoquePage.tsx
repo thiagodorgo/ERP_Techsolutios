@@ -5,8 +5,10 @@ import { useSearchParams } from "react-router-dom";
 
 import type { DenseColumn } from "../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../components/dense-list";
-import { Alert, Button, Card, Chip, EmptyState, Modal, Select, Skeleton } from "../../../components/ui";
+import { DetailProp, StaleDataBanner, StatePanel, StatePanelAction } from "../../../components/patterns";
+import { Button, Card, Chip, Modal, Select, Skeleton } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
+import { useKeptList } from "../../../hooks/useKeptList";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
@@ -26,7 +28,6 @@ import {
 } from "../cycle-counts.adapter";
 import type { CycleCount, CycleCountClassFilter, CycleCountStatusFilter, CycleCountsFilters } from "../cycle-counts.types";
 import { computeInventoryTotals, formatAbcRecalcSummary, formatMovementDateTime } from "../inventory.adapter";
-import { buildInventoryKpiDetails } from "../inventory-kpi-detail";
 import { listConsumptionRankingFromApi, recalculateAbc, updateInventoryItem } from "../inventory.service";
 import type {
   ConsumptionRankingItem,
@@ -41,7 +42,8 @@ import { useStockMovements } from "../useStockMovements";
 import { EstoqueViewA } from "./views/EstoqueViewA";
 import { EstoqueViewB } from "./views/EstoqueViewB";
 import { EstoqueViewC } from "./views/EstoqueViewC";
-import type { EstoqueAba, EstoqueMovementRow, EstoqueViewModel } from "./views/estoque.shared";
+import { chipFiltroRanking, EstoqueCabecalho, rotularMovimento } from "./views/estoque.shared";
+import type { EstoqueAba, EstoqueFiltroCartao, EstoqueMovementRow, EstoqueViewModel } from "./views/estoque.shared";
 
 // F7a Estoque core + F7b Estoque avançado — "Estoque" (sc_estoque), ligado aos
 // endpoints reais /api/v1/inventory-items, /stock-movements e /cycle-counts.
@@ -82,8 +84,6 @@ const chipRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap
 const filterGroupStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap" };
 const filterFieldStyle: CSSProperties = { minWidth: 200 };
 const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
-const mutedStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const alertSectionStyle: CSSProperties = { marginBottom: 14 };
 
 export function EstoquePage() {
   const { activeContext } = useTenantContext();
@@ -116,15 +116,21 @@ function EstoquePageForContext() {
     [belowMinOnly, needsReorderOnly],
   );
 
-  const { items, pagination, source: itemsSource, costsVisible, loading, error, refresh } = useInventoryItems(itemsFilters);
+  const { items: fetchedItems, pagination, source: itemsSource, refused: itemsRefused, costsVisible, loading, error, refresh } = useInventoryItems(itemsFilters);
   const {
-    items: movements,
+    items: fetchedMovements,
     pagination: movementsPagination,
     source: movementsSource,
+    refused: movementsRefused,
     loading: movementsLoading,
     error: movementsError,
     refresh: refreshMovements,
   } = useStockMovements(STABLE_MOVEMENTS_FILTERS);
+  // A falha devolve lista vazia: a tela segue com a última leitura boa (a do mesmo filtro do servidor), com o aviso.
+  const itemsKept = useKeptList({ items: fetchedItems, total: pagination.total, failed: itemsSource === "fallback", scope: `${belowMinOnly}|${needsReorderOnly}` });
+  const movementsKept = useKeptList({ items: fetchedMovements, total: movementsPagination.total, failed: movementsSource === "fallback", scope: "" });
+  const items = itemsKept.rows;
+  const movements = movementsKept.rows;
   const { items: workOrders } = useWorkOrders(STABLE_WORK_ORDER_FILTERS);
   const { items: vehicles } = useVehicles(STABLE_VEHICLE_FILTERS);
 
@@ -152,7 +158,9 @@ function EstoquePageForContext() {
   const [ranking, setRanking] = useState<ConsumptionRankingItem[] | null>(null);
   const [rankingCarregando, setRankingCarregando] = useState(true);
   const [rankingNegado, setRankingNegado] = useState(false);
-  const [ultimaAtualizacao, setUltimaAtualizacao] = useState<string | null>(null);
+  // Cartão ligado e item aberto: só desta tela, não vão ao endereço nem à consulta.
+  const [filtroCartao, setFiltroCartao] = useState<EstoqueFiltroCartao | null>(null);
+  const [itemAberto, setItemAberto] = useState<string | null>(null);
 
   const context = useMemo(
     () => ({
@@ -185,12 +193,18 @@ function EstoquePageForContext() {
     void loadRanking();
   }, [activeContext, loadRanking]);
 
-  // Carimbo da última atualização real (fonte api) — alimenta a faixa de dados desatualizados.
+  // A recusa do servidor (401/403) fecha as janelas junto com os dados.
   useEffect(() => {
-    if (itemsSource === "api") setUltimaAtualizacao(new Date().toISOString());
-  }, [itemsSource, items]);
+    if (!itemsRefused) return;
+    setItemFormOpen(false);
+    setEditingItem(null);
+    setMovementFormOpen(false);
+    setAbcConfirmOpen(false);
+    setItemAberto(null);
+  }, [itemsRefused]);
 
   const itemById = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
+  const vehicleById = useMemo(() => new Map(vehicles.map((vehicle) => [vehicle.id, vehicle])), [vehicles]);
   const workOrderById = useMemo(() => new Map(workOrders.map((workOrder) => [workOrder.id, workOrder])), [workOrders]);
 
   // Escreve um parâmetro extra preservando os demais; troca de filtro volta à primeira página.
@@ -210,7 +224,9 @@ function EstoquePageForContext() {
     (next: TabKey) => {
       if (next === tab) return;
       const params = new URLSearchParams();
-      if (next === "movimentacoes") params.set("tab", "movimentacoes");
+      if (next !== "itens") params.set("tab", next);
+      setFiltroCartao(null);
+      setItemAberto(null);
       setSearchParams(params, { replace: true });
     },
     [tab, setSearchParams],
@@ -270,36 +286,11 @@ function EstoquePageForContext() {
 
   // Totais reais das janelas carregadas — renderizam mesmo vazio.
   const totals = useMemo(() => computeInventoryTotals(items, movements), [items, movements]);
-  // WS-CARDS-CHARTS-F2 — pop-ups dos indicadores, montados só de dado já carregado (D-007). itemsSource/
-  // movementsSource vêm vivos dos hooks; "Precisam repor" não tem mais cta para Pedidos (saiu em B-SAN3-06a).
-  const kpiDetails = useMemo(
-    () => buildInventoryKpiDetails(totals, items.length, movementsPagination.total, itemsSource, movementsSource),
-    [totals, items.length, movementsPagination.total, itemsSource, movementsSource],
-  );
-
   // B-LEG-M13-08 (fatia 08b) — linhas de movimentação já rotuladas para as views puras (SKU · nome,
   // código da OS); as views não conhecem mapas nem hooks de dados.
   const movimentoRows = useMemo<readonly EstoqueMovementRow[]>(
-    () =>
-      movements.map((movement) => {
-        const item = itemById.get(movement.itemId);
-        return {
-          id: movement.id,
-          createdAt: movement.createdAt,
-          type: movement.type,
-          itemLabel: item ? `${item.sku} · ${item.name}` : "Abrir item",
-          quantidadeSinalizada: movement.quantidadeSinalizada,
-          unitCost: movement.unitCost,
-          workOrderLabel: movement.workOrderId
-            ? workOrderById.get(movement.workOrderId)?.code ?? movement.workOrderId
-            : null,
-          reason: movement.reason,
-          itemId: movement.itemId,
-          workOrderId: movement.workOrderId ?? undefined,
-          unit: item?.unit ?? null,
-        };
-      }),
-    [movements, itemById, workOrderById],
+    () => movements.map((movement) => rotularMovimento(movement, itemById.get(movement.itemId), workOrderById, vehicleById)),
+    [movements, itemById, workOrderById, vehicleById],
   );
 
   const handleSearch = useCallback(
@@ -320,12 +311,32 @@ function EstoquePageForContext() {
       const atual = (searchParams.get("q") ?? "").trim().toLowerCase();
       const next = new URLSearchParams();
       if (atual !== sku.trim().toLowerCase()) next.set("q", sku);
+      setFiltroCartao(null);
+      setItemAberto(null);
       setSearchParams(next, { replace: true });
     },
     [searchParams, setSearchParams],
   );
 
+  // Cartão de itens: abre a aba Itens com o recorte dele. Um filtro por vez: o do ranking (busca pelo SKU) sai.
+  const aplicarFiltroCartao = useCallback(
+    (filtro: EstoqueFiltroCartao | null) => {
+      const next = new URLSearchParams(searchParams);
+      if (tab !== "itens") for (const key of [...next.keys()]) next.delete(key);
+      if (filtro && chipFiltroRanking(ranking, next.get("q") ?? "")) next.delete("q");
+      next.delete("page");
+      setFiltroCartao(filtro);
+      setItemAberto(null);
+      setSearchParams(next, { replace: true });
+    },
+    [ranking, searchParams, setSearchParams, tab],
+  );
+
   const aba: EstoqueAba = tab === "contagem" ? "contagens" : tab;
+
+  // O aviso de desatualizado vale enquanto há leitura boa na tela; sem ela, a lista mostra o erro.
+  const itensVelhos = itemsKept.kept;
+  const movimentosVelhos = movementsRefused ? null : movementsKept.kept;
 
   const model: EstoqueViewModel = {
     aba,
@@ -337,9 +348,9 @@ function EstoquePageForContext() {
     podeRecalcularAbc: canUpdateItem && costsVisible,
     podeContar: canReadCycleCount,
     carregando: loading,
-    erro: tab === "itens" ? error : tab === "movimentacoes" ? movementsError : null,
-    desatualizado: itemsSource === "fallback" || movementsSource === "fallback",
-    ultimaAtualizacao,
+    erro: tab === "itens" && itemsKept.unavailable ? error : tab === "movimentacoes" && movementsKept.unavailable ? movementsError : null,
+    desatualizado: Boolean(itensVelhos || movimentosVelhos),
+    ultimaAtualizacao: itensVelhos?.at ?? movimentosVelhos?.at ?? null,
     kpis: {
       ativos: totals.activeItems,
       abaixoMin: totals.belowMinItems,
@@ -347,10 +358,11 @@ function EstoquePageForContext() {
       movimentosPeriodo: totals.movementsCount,
     },
     itens: items.map((item) => costsVisible && item.costsVisible ? item : { ...item, avgCost: null, purchasePrice: null, salePrice: null }),
-    movimentos: costsVisible ? movimentoRows : movimentoRows.map((movement) => ({ ...movement, unitCost: null })),
+    movimentos: movementsRefused ? [] : costsVisible ? movimentoRows : movimentoRows.map((movement) => ({ ...movement, unitCost: null })),
     ranking: costsVisible ? ranking : null,
-    rankingCarregando,
-    rankingNegado: !costsVisible || rankingNegado,
+    rankingCarregando: rankingCarregando || (loading && items.length === 0),
+    // Sem a leitura dos itens não se sabe se o custo é negado: aí o ranking fica indisponível, não "não permitido".
+    rankingNegado: rankingNegado || (!costsVisible && itemsSource !== "fallback"),
     contagensNode: canReadCycleCount ? (
       <CycleCountsTab context={context} itemById={itemById} canCreate={canCreateCycleCount && costsVisible} canManage={canCreateCycleCount && costsVisible} />
     ) : null,
@@ -379,14 +391,30 @@ function EstoquePageForContext() {
     onToggleNeedsReorder: () => setExtraParam("needs_reorder", needsReorderOnly ? "" : "true"),
     onFiltrarRanking: filtrarRanking,
     movimentosCarregando: movementsLoading,
-    itensTotal: pagination.total,
-    movimentosTotal: movementsPagination.total,
+    itensTotal: itemsKept.total,
+    movimentosTotal: movementsRefused ? 0 : movementsKept.total,
+    itensSemDado: itemsKept.unavailable || (loading && items.length === 0),
+    movimentosSemDado: movementsRefused || movementsKept.unavailable || (movementsLoading && movements.length === 0),
+    movimentosRecusados: movementsRefused,
+    filtroCartao,
+    onFiltroCartao: aplicarFiltroCartao,
+    itemAberto,
+    onAbrirItem: setItemAberto,
     sucesso: abcFeedback,
     onDispensarSucesso: () => setAbcFeedback(null),
     acaoErro: actionError,
     abcErro: abcError,
-    kpiDetails,
   };
+
+  // O servidor recusou a lista: nada do que já veio fica na tela.
+  if (itemsRefused) {
+    return (
+      <section className="page-stack work-orders-page">
+        <EstoqueCabecalho />
+        <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem permissão para consultar o estoque desta organização. Fale com um administrador se precisar deste acesso." />
+      </section>
+    );
+  }
 
   return (
     <>
@@ -435,7 +463,7 @@ function EstoquePageForContext() {
       {/* F7b — confirmação do recálculo ABC (reescreve todas as classes) */}
       {abcConfirmOpen ? (
         <Modal title="Recalcular classes ABC" open onClose={() => (abcBusy ? undefined : setAbcConfirmOpen(false))}>
-          <p style={{ fontSize: 13.5, color: "#334155", lineHeight: 1.5 }}>
+          <p style={{ fontSize: 13.5, color: "var(--text-secondary)", lineHeight: 1.5 }}>
             O recálculo reordena os itens por <strong>valor de consumo dos últimos 12 meses</strong> (curva de Pareto) e{" "}
             <strong>reescreve a classe ABC de todos os itens</strong> desta organização. Esta ação substitui as classes atuais.
           </p>
@@ -484,10 +512,20 @@ function CycleCountsTab({
     () => ({ status: ccStatus, abcClass: ccClass, limit: DENSE_LIST_FETCH_LIMIT }),
     [ccStatus, ccClass],
   );
-  const { items: cycleCounts, pagination, loading, error, refresh } = useCycleCounts(filters);
+  const { items: fetched, pagination, source, refused, loading, error, refresh } = useCycleCounts(filters);
+  const { rows: cycleCounts, total, kept, unavailable } = useKeptList({ items: fetched, total: pagination.total, failed: source === "fallback", scope: `${ccStatus}|${ccClass}` });
 
   const [modalOpen, setModalOpen] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+
+  // A recusa do servidor fecha as janelas junto com os dados.
+  useEffect(() => {
+    if (!refused) return;
+    setModalOpen(false);
+    setSessionId(null);
+    setExpandedId(null);
+  }, [refused]);
 
   const setFilterParam = useCallback(
     (key: "cc_status" | "cc_class", value: string) => {
@@ -532,17 +570,6 @@ function CycleCountsTab({
       sortValue: (session) => session.countedCount,
       render: (session) => `${session.countedCount.toLocaleString("pt-BR")} / ${session.totalCount.toLocaleString("pt-BR")}`,
     },
-    {
-      key: "actions",
-      header: "Ações",
-      render: (session) => (
-        <div className="work-orders-row-actions">
-          <Button type="button" size="sm" variant="secondary" aria-label={`Abrir contagem de ${formatMovementDateTime(session.createdAt)}`} onClick={() => setSessionId(session.id)}>
-            <ClipboardList size={14} aria-hidden /> Abrir
-          </Button>
-        </div>
-      ),
-    },
   ];
 
   const denseFilter = useCallback((rows: readonly CycleCount[], base: { search: string; isActive: InventoryStatusFilter }) => {
@@ -558,8 +585,14 @@ function CycleCountsTab({
 
   const hasExtraFilters = ccStatus !== "all" || ccClass !== "all";
 
+  if (refused) {
+    return <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem permissão para consultar as contagens cíclicas desta organização." />;
+  }
+
   return (
     <>
+      {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
+
       <div style={chipRowStyle}>
         <div style={filterGroupStyle}>
           <div style={filterFieldStyle}>
@@ -588,30 +621,31 @@ function CycleCountsTab({
         ) : null}
       </div>
 
-      {error ? (
-        <div style={alertSectionStyle}>
-          <Alert title="Não foi possível carregar as contagens" tone="warning">
-            {error}{" "}
-            <Button type="button" size="sm" variant="secondary" onClick={() => void refresh()}>
-              Tentar novamente
-            </Button>
-          </Alert>
-        </div>
-      ) : null}
-
       <Card
         title="Contagens cíclicas"
         action={
           <span style={countStyle}>
             {dense.total} contagem(ns)
-            {pagination.total > cycleCounts.length ? ` · janela: primeiras ${cycleCounts.length} de ${pagination.total}` : ""}
+            {total > cycleCounts.length ? ` · nas primeiras ${cycleCounts.length} de ${total}` : ""}
           </span>
         }
       >
         {loading && cycleCounts.length === 0 ? <Skeleton lines={5} /> : null}
 
-        {!loading && !error && dense.total === 0 ? (
-          <EmptyState
+        {!loading && unavailable ? (
+          <StatePanel
+            tone="error"
+            embedded
+            title="Não foi possível carregar as contagens"
+            detail={error ?? "Verifique a conexão e tente de novo."}
+            actions={<StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />}
+          />
+        ) : null}
+
+        {!loading && !unavailable && dense.total === 0 ? (
+          <StatePanel
+            tone="empty"
+            embedded
             title="Nenhuma contagem encontrada"
             detail={
               dense.hasActiveFilters || hasExtraFilters
@@ -621,9 +655,33 @@ function CycleCountsTab({
           />
         ) : null}
 
-        {!error && dense.total > 0 ? (
+        {dense.total > 0 ? (
           <>
-            <DenseTable rows={dense.visibleItems} keyForRow={(session) => session.id} columns={columns} sort={dense.sort} onSort={dense.toggleSort} />
+            <DenseTable
+              rows={dense.visibleItems}
+              keyForRow={(session) => session.id}
+              columns={columns}
+              sort={dense.sort}
+              onSort={dense.toggleSort}
+              onRowClick={(session) => setExpandedId((current) => (current === session.id ? null : session.id))}
+              expandedKey={expandedId}
+              renderDetail={(session) => (
+                <div className="pat-ab-detail-content">
+                  <div className="pat-ab-detail-col">
+                    <DetailProp label="Aberta em">{formatMovementDateTime(session.createdAt)}</DetailProp>
+                    <DetailProp label="Classe">{getCycleCountClassLabel(session.abcClass)}</DetailProp>
+                    <DetailProp label="Situação">{getCycleCountStatusLabel(session.status)}</DetailProp>
+                    <DetailProp label="Itens contados">{`${session.countedCount.toLocaleString("pt-BR")} de ${session.totalCount.toLocaleString("pt-BR")}`}</DetailProp>
+                    <DetailProp label="Observação">{session.notes ?? "—"}</DetailProp>
+                  </div>
+                  <div className="pat-ab-detail-actions">
+                    <Button type="button" size="sm" variant="secondary" aria-label={`Abrir contagem de ${formatMovementDateTime(session.createdAt)}`} onClick={() => setSessionId(session.id)}>
+                      <ClipboardList size={14} aria-hidden /> Abrir
+                    </Button>
+                  </div>
+                </div>
+              )}
+            />
             <DenseListPagination
               page={dense.page}
               pageSize={dense.pageSize}

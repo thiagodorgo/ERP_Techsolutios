@@ -1,4 +1,4 @@
-import { AlertTriangle, Landmark, PackageCheck, Plus, Truck, UserRoundX, X } from "lucide-react";
+import { AlertTriangle, Landmark, PackageCheck, Plus, Printer, Truck, UserRoundX, X } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -17,9 +17,10 @@ import type { DenseColumn, DenseListSort } from "../../../../components/dense-li
 import { KpiStatCard, StatusPill } from "../../../../components/patterns";
 import { Alert, Button, Card, Input, SearchBar, Select } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
-import { canAccessExitQueue } from "../../../../layouts/appSidebarNav";
+import { canAccessExitQueue, canAccessProcessReport } from "../../../../layouts/appSidebarNav";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
+import { QrLabelPrintAction } from "../qr-label/QrLabelPrintAction";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { useScreenAppearance } from "../../../appearance";
 import { useNavigationMenu } from "../../../navigation/useNavigationMenu";
@@ -100,6 +101,7 @@ export function ProcessosPage() {
   const [restrictionFilter, setRestrictionFilter] = useState<ProcessRestrictionFilter>(initial.restriction);
   const [yardFilter, setYardFilter] = useState(initial.yardId);
   const [sectorFilter, setSectorFilter] = useState(initial.sectorId);
+  const [uopFilter, setUopFilter] = useState(initial.uopId);
   const [vehicleTypeFilter, setVehicleTypeFilter] = useState(initial.vehicleTypeId);
   const [financialInstitutionFilter, setFinancialInstitutionFilter] = useState(initial.financialInstitutionId);
   const [financedOnly, setFinancedOnly] = useState(initial.financed);
@@ -121,7 +123,7 @@ export function ProcessosPage() {
 
   // Filtro, foco ou ordenação trocados → volta para a primeira página (o servidor é a fonte da página). Na montagem
   // nada foi trocado: a página que veio do endereço fica.
-  const querySignature = JSON.stringify([serverSearch, queueFilter, statusFilter, restrictionFilter, yardFilter, sectorFilter, vehicleTypeFilter, financialInstitutionFilter, financedOnly, authorityFilter, periodStart, periodEnd, missingRequiredEntryPhotos, personGap, sort, focus]);
+  const querySignature = JSON.stringify([serverSearch, queueFilter, statusFilter, restrictionFilter, yardFilter, sectorFilter, uopFilter, vehicleTypeFilter, financialInstitutionFilter, financedOnly, authorityFilter, periodStart, periodEnd, missingRequiredEntryPhotos, personGap, sort, focus]);
   const lastSignature = useRef(querySignature);
   useEffect(() => {
     if (lastSignature.current === querySignature) return;
@@ -130,7 +132,7 @@ export function ProcessosPage() {
   }, [querySignature]);
 
   const urlState: ProcessListUrlState = {
-    search: serverSearch, queue: queueFilter, status: statusFilter, restriction: restrictionFilter, yardId: yardFilter, sectorId: sectorFilter,
+    search: serverSearch, queue: queueFilter, status: statusFilter, restriction: restrictionFilter, yardId: yardFilter, sectorId: sectorFilter, uopId: uopFilter,
     vehicleTypeId: vehicleTypeFilter, financialInstitutionId: financialInstitutionFilter, financed: financedOnly, authority: authorityFilter,
     periodStart, periodEnd, missingPhotos: missingRequiredEntryPhotos, personGap, sort, page, pageSize,
   };
@@ -151,6 +153,7 @@ export function ProcessosPage() {
           restrictionType: restrictionFilter,
           yardId: yardFilter,
           branchId: sectorFilter,
+          uopId: uopFilter,
           vehicleTypeId: vehicleTypeFilter,
           financialInstitutionId: financialInstitutionFilter || undefined,
           financed: financedOnly ? true : undefined,
@@ -166,7 +169,7 @@ export function ProcessosPage() {
         }),
         focus?.filters ?? null,
       ),
-    [statusFilter, restrictionFilter, yardFilter, sectorFilter, vehicleTypeFilter, financialInstitutionFilter, financedOnly, queueFilter, serverSearch, authorityFilter, periodStart, periodEnd, missingRequiredEntryPhotos, personGap, sort, page, pageSize, focus],
+    [statusFilter, restrictionFilter, yardFilter, sectorFilter, uopFilter, vehicleTypeFilter, financialInstitutionFilter, financedOnly, queueFilter, serverSearch, authorityFilter, periodStart, periodEnd, missingRequiredEntryPhotos, personGap, sort, page, pageSize, focus],
   );
   const { items, pagination, loading, error, denied, stale, lastUpdatedAt, refresh } = useProcesses(filters);
   // Os números dos cartões são relidos junto com a lista (chegada registrada, transferência, atualização sozinha).
@@ -245,6 +248,19 @@ export function ProcessosPage() {
       active = false;
     };
   }, [activeContext, context]);
+
+  // As UOPs são as do pátio escolhido; a resposta de um pátio que já mudou é descartada.
+  const [uops, setUops] = useState<{ readonly yardId: string; readonly items: readonly ProcessBranchOption[]; readonly failed: boolean }>({ yardId: "", items: [], failed: false });
+  useEffect(() => {
+    if (!activeContext || !yardFilter) return undefined;
+    let active = true;
+    void listProcessBranchOptions(context, yardFilter).then(
+      (data) => { if (active) setUops({ yardId: yardFilter, items: data.uops, failed: false }); },
+      () => { if (active) setUops({ yardId: yardFilter, items: [], failed: true }); },
+    );
+    return () => { active = false; };
+  }, [activeContext, context, yardFilter]);
+  const yardUops = uops.yardId === yardFilter ? uops : null;
 
   const yardNameById = useMemo(() => new Map(yards.map((yard) => [yard.id, yard.name])), [yards]);
   const vehicleTypeNameById = useMemo(() => new Map(vehicleTypes.map((item) => [item.id, item.name])), [vehicleTypes]);
@@ -423,7 +439,7 @@ export function ProcessosPage() {
   const pageStart = pagination.total === 0 ? 0 : (page - 1) * pageSize + 1;
   const pageEnd = Math.min(page * pageSize, pagination.total);
 
-  const hasAnyFilter = Boolean(focus) || Boolean(personGap) || serverSearch.trim().length > 0 || queueFilter !== "all" || statusFilter !== "all" || restrictionFilter !== "" || yardFilter.length > 0 || sectorFilter.length > 0 || vehicleTypeFilter.length > 0 || financialInstitutionFilter.length > 0 || financedOnly || authorityFilter.trim().length > 0 || periodStart.length > 0 || periodEnd.length > 0 || missingRequiredEntryPhotos;
+  const hasAnyFilter = Boolean(focus) || Boolean(personGap) || serverSearch.trim().length > 0 || queueFilter !== "all" || statusFilter !== "all" || restrictionFilter !== "" || yardFilter.length > 0 || sectorFilter.length > 0 || uopFilter.length > 0 || vehicleTypeFilter.length > 0 || financialInstitutionFilter.length > 0 || financedOnly || authorityFilter.trim().length > 0 || periodStart.length > 0 || periodEnd.length > 0 || missingRequiredEntryPhotos;
 
   const renderDetail = (process: ProcessListItem, extra?: ReactNode) => (
     <ProcessRowDetail
@@ -447,6 +463,11 @@ export function ProcessosPage() {
   const headerActions = (
     <>
       <SearchBar value={serverSearch} onChange={setServerSearch} placeholder="Buscar por placa, chassi, RENAVAM, documento, fabricante, modelo ou cor…" />
+      {canAccessProcessReport(permissions, "movements") ? (
+        <Link className="pat-btn" to={`/relatorios/entradas-saidas${listQuery ? `?${listQuery}` : ""}`} title="Abre Entradas e saídas com o pátio, o setor, a UOP, o tipo, a situação e o período desta lista. Sem período, mostra os últimos 30 dias.">
+          <Printer size={16} aria-hidden /> Imprimir ou exportar
+        </Link>
+      ) : null}
       {canPreentry ? (
         <Button type="button" variant="secondary" onClick={() => setPreentryOpen(true)}>
           <Truck size={16} aria-hidden /> Pré-entrada
@@ -482,7 +503,7 @@ export function ProcessosPage() {
           </option>
         ))}
       </Select>
-      <Select label="Pátio" value={yardFilter} onChange={(event) => setYardFilter(event.target.value)}>
+      <Select label="Pátio" value={yardFilter} onChange={(event) => { setYardFilter(event.target.value); setUopFilter(""); }}>
         <option value="">Todos os pátios</option>
         {yards.map((yard) => (
           <option key={yard.id} value={yard.id}>
@@ -495,6 +516,11 @@ export function ProcessosPage() {
         {sectors.map((sector) => (
           <option key={sector.id} value={sector.id}>{sector.name}</option>
         ))}
+      </Select>
+      <Select label="UOP" value={uopFilter} disabled={!yardFilter || !yardUops} title={yardFilter ? undefined : "Escolha o pátio para ver as UOPs dele."} onChange={(event) => setUopFilter(event.target.value)}>
+        <option value="">{!yardFilter ? "Escolha o pátio" : !yardUops ? "Carregando…" : yardUops.failed ? "Lista indisponível" : "Todas as UOPs"}</option>
+        {uopFilter && !yardUops?.items.some((uop) => uop.id === uopFilter) ? <option value={uopFilter}>UOP escolhida</option> : null}
+        {(yardUops?.items ?? []).map((uop) => <option key={uop.id} value={uop.id}>{uop.name}</option>)}
       </Select>
       <Select label="Tipo de veículo" value={vehicleTypeFilter} onChange={(event) => setVehicleTypeFilter(event.target.value)}>
         <option value="">Todos os tipos</option>
@@ -794,6 +820,13 @@ function ProcessRowDetail({
               {field("Entregue por", process.delivery.deliveredByName ?? DELIVERED_BY_UNKNOWN)}
             </>
           ) : null}
+          {process.receptionPending ? (
+            <>
+              {field("Pendência", process.receptionPending.reason)}
+              {process.receptionPending.actorName ? field("Registrada por", process.receptionPending.actorName) : null}
+              {field("Registrada em", formatDateTime(process.receptionPending.recordedAt))}
+            </>
+          ) : null}
           {field("Entrada", process.enteredAt ? formatDate(process.enteredAt) : "Não informada")}
           {field("Autoridade", process.originAuthority || "Não informada")}
           {field("Lacre", process.sealNumber || "Sem lacre")}
@@ -837,6 +870,7 @@ function ProcessRowDetail({
             Corrigir dados
           </Link>
         ) : null}
+        <QrLabelPrintAction processId={process.id} plate={process.vehiclePlate} />
         <span className="pat-ab-detail-note">Ações conforme o seu perfil</span>
       </div>
     </div>

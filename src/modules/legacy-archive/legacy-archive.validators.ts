@@ -1,7 +1,9 @@
-import { M03_ARCHIVE_FINANCIAL_SOURCES } from "../legacy-import/importers/m03.js";
+import { hasM03YardCarrier, M03_ARCHIVE_FINANCIAL_SOURCES } from "../legacy-import/importers/m03.js";
 import { BUSINESS_TIMEZONE } from "../../config/business-time.js";
 import {
+  FINANCIAL_LEGACY_SOURCES,
   isLegacyArchiveSourceTable,
+  LEGACY_ARCHIVE_F08B_LINKED_SOURCES,
   LEGACY_PERIOD_STATES,
   LEGACY_RECORD_CLASSES,
   type LegacyArchiveSourceTable,
@@ -13,6 +15,8 @@ import {
   type LegacyPeopleFilter,
 } from "./legacy-archive-people.js";
 import { resolveLegacyWallClock } from "../legacy-import/legacy-wall-clock.js";
+
+export { FINANCIAL_LEGACY_SOURCES, LEGACY_ARCHIVE_F08B_LINKED_SOURCES };
 
 export const LEGACY_ARCHIVE_SCREENS = ["yard", "people", "access_log", "media"] as const;
 export type LegacyArchiveScreen = (typeof LEGACY_ARCHIVE_SCREENS)[number];
@@ -51,8 +55,12 @@ export function isLegacyM02InspectionSource(source: LegacyArchiveSourceTable): b
   return m02InspectionSources.has(source);
 }
 
+export function isScopedFinancialArchiveSource(source: LegacyArchiveSourceTable): boolean {
+  return hasM03YardCarrier(source) || LEGACY_ARCHIVE_F08B_LINKED_SOURCES.has(source);
+}
+
 export const LEGACY_ARCHIVE_SCOPED_SOURCES: ReadonlySet<LegacyArchiveSourceTable> = new Set([
-  ...LEGACY_M02_INSPECTION_SOURCES, ...M03_ARCHIVE_FINANCIAL_SOURCES,
+  ...LEGACY_M02_INSPECTION_SOURCES, ...M03_ARCHIVE_FINANCIAL_SOURCES, ...LEGACY_ARCHIVE_F08B_LINKED_SOURCES,
 ]);
 
 export const SCREEN_SOURCES: Readonly<Record<LegacyArchiveScreen, readonly LegacyArchiveSourceTable[]>> = {
@@ -64,18 +72,11 @@ export const SCREEN_SOURCES: Readonly<Record<LegacyArchiveScreen, readonly Legac
     "itens_planilha", "itens_planilha_setor_antiga", "marcas_fipe", "mensagens", "modelos_fipe", "notificacao",
     "origem_veiculos_uf", "ramos", "situacoes", "status_notificacao", "status_veiculos", "teste",
     "tipo_veiculo_empresa", "tipo_veiculo_fipe", "token", "veiculos_renajud", "webhook",
-    "documentos_fiscais", "tabela_servicos", "unid_fed", "patios", "patio_split", "itens_planilha_setor_split",
+    "documentos_fiscais", "tabela_servicos", "unid_fed", ...LEGACY_ARCHIVE_F08B_LINKED_SOURCES,
     ...M03_ARCHIVE_FINANCIAL_SOURCES.filter((source) => source !== "conta_corrente" && source !== "itens_planilha"),
     ...LEGACY_M02_INSPECTION_SOURCES,
   ],
 };
-
-// B-LEG-M07-08 — o arquivo fiscal antigo é leitura financeira: exige `legacy_archive:read_financial`.
-export const FINANCIAL_LEGACY_SOURCES: readonly LegacyArchiveSourceTable[] = [
-  ...M03_ARCHIVE_FINANCIAL_SOURCES,
-  "conferencia_evidencia", "webhook", "itens_planilha_setor_antiga",
-  "documentos_fiscais", "tabela_servicos", "unid_fed", "patios", "patio_split", "itens_planilha_setor_split", "pessoas",
-];
 
 export function parseLegacyArchiveFilters(query: Record<string, unknown>, timeZone: string = BUSINESS_TIMEZONE): LegacyArchiveFilters {
   const screen = requireEnum(query.screen, LEGACY_ARCHIVE_SCREENS, "screen_invalid");

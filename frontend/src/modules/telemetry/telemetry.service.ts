@@ -36,11 +36,11 @@ export function buildTelemetryQuery(query: TelemetryQuery): string {
   return params.size ? `?${params.toString()}` : "";
 }
 
-// 403 → forbidden (acesso não permitido); 422 → invalid_window (janela grande/inválida — professionalId já é
+// 401/403 → forbidden (acesso não permitido); 422 → invalid_window (janela grande/inválida — professionalId já é
 // garantido pelo chamador, então o único 422 alcançável aqui é de janela); demais → fallback.
 function mapTelemetryError<T>(error: unknown): TelemetryData<T> {
   if (error instanceof ApiError) {
-    if (error.status === 403) return emptyTelemetry<T>("forbidden");
+    if (error.status === 401 || error.status === 403) return emptyTelemetry<T>("forbidden");
     if (error.status === 422) return emptyTelemetry<T>("invalid_window");
   }
   return emptyTelemetry<T>("fallback");

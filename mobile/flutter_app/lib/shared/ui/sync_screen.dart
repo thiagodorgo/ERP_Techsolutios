@@ -20,6 +20,7 @@ import '../../features/work_orders/data/work_order_repository.dart';
 import '../../features/work_orders/data/work_order_yard_options.dart';
 import '../../features/work_orders/ui/work_order_detail_screen.dart';
 import '../theme/ps_cores.dart';
+import '../theme/ps_letra.dart';
 import 'erp_components.dart';
 import 'erp_scaffold.dart';
 import 'mobile_kit.dart';
@@ -762,7 +763,10 @@ class _UnsentPhotos extends ConsumerWidget {
                   'Foto da OS não enviada',
                   style: TextStyle(fontSize: 13),
                 ),
-                subtitle: Text(text, style: const TextStyle(fontSize: 11)),
+                subtitle: Text(
+                  text,
+                  style: const TextStyle(fontSize: PsLetra.legenda),
+                ),
                 trailing: onTap == null
                     ? null
                     : TextButton(onPressed: onTap, child: Text(label)),
@@ -1008,7 +1012,7 @@ class _KpiChip extends StatelessWidget {
             Text(
               label,
               style: TextStyle(
-                fontSize: 10,
+                fontSize: PsLetra.legenda,
                 color: value > 0 ? color : context.psCores.textoMudo,
               ),
               textAlign: TextAlign.center,
@@ -1115,42 +1119,58 @@ class _DomainGroup extends StatelessWidget {
       children: [
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 8),
-          child: Row(
-            children: [
-              Icon(
-                _domainIcon(domain),
-                size: 16,
-                color: context.psCores.textoMudo,
-              ),
-              const SizedBox(width: 6),
-              Text(
-                domain,
-                style: const TextStyle(
-                  fontWeight: FontWeight.w700,
-                  fontSize: 13,
+          // Sem largura para tudo, as contagens descem para a linha de baixo.
+          child: SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      _domainIcon(domain),
+                      size: 16,
+                      color: context.psCores.textoMudo,
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        domain,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-              const Spacer(),
-              if (pending > 0)
-                _StatusPill(
-                  label: '$pending pendente(s)',
-                  color: context.psCores.atencao,
-                ),
-              if (failed > 0) ...[
-                const SizedBox(width: 4),
-                _StatusPill(
-                  label: '$failed erro(s)',
-                  color: context.psCores.erro,
+                Wrap(
+                  spacing: 4,
+                  runSpacing: 4,
+                  children: [
+                    if (pending > 0)
+                      _StatusPill(
+                        label: '$pending pendente(s)',
+                        color: context.psCores.atencao,
+                      ),
+                    if (failed > 0)
+                      _StatusPill(
+                        label: '$failed erro(s)',
+                        color: context.psCores.erro,
+                      ),
+                    if (conflicts > 0)
+                      _StatusPill(
+                        label: '$conflicts conflito(s)',
+                        color: context.psCores.erro,
+                      ),
+                  ],
                 ),
               ],
-              if (conflicts > 0) ...[
-                const SizedBox(width: 4),
-                _StatusPill(
-                  label: '$conflicts conflito(s)',
-                  color: context.psCores.erro,
-                ),
-              ],
-            ],
+            ),
           ),
         ),
         for (final action in actions)
@@ -1179,7 +1199,7 @@ class _StatusPill extends StatelessWidget {
       child: Text(
         label,
         style: TextStyle(
-          fontSize: 10,
+          fontSize: PsLetra.legenda,
           color: context.psCores.textoSobreFundoDe(color),
           fontWeight: FontWeight.w600,
         ),
@@ -1225,13 +1245,13 @@ class _ActionRow extends StatelessWidget {
           children: [
             Text(
               _formatDate(action.createdAt),
-              style: const TextStyle(fontSize: 11),
+              style: const TextStyle(fontSize: PsLetra.legenda),
             ),
             if (_pendingPhotoReason(action) case final String motivo)
               Text(
                 motivo,
                 style: TextStyle(
-                  fontSize: 11,
+                  fontSize: PsLetra.legenda,
                   color: context.psCores.textoMudo,
                 ),
               ),
@@ -1246,7 +1266,7 @@ class _ActionRow extends StatelessWidget {
                           : _kCreationNotConfirmed)
                     : action.lastSafeError!,
                 style: TextStyle(
-                  fontSize: 11,
+                  fontSize: PsLetra.legenda,
                   color: hasError
                       ? context.psCores.textoSobreEstado(context.psCores.erro)
                       : (discarded
@@ -1262,7 +1282,7 @@ class _ActionRow extends StatelessWidget {
               Text(
                 'Tentativa ${action.retryCount}',
                 style: TextStyle(
-                  fontSize: 11,
+                  fontSize: PsLetra.legenda,
                   color: hasError
                       ? context.psCores.textoSobreEstado(context.psCores.erro)
                       : context.psCores.textoMudo,

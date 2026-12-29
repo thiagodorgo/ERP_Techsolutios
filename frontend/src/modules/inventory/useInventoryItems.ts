@@ -33,7 +33,8 @@ export function useInventoryItems(filters: InventoryItemsFilters) {
     else setLoading(true);
     setError(null);
     const nextData = await listInventoryItemsFromApi(context, filters);
-    setData(nextData);
+    // Depois de uma recusa, uma queda não traz os dados de volta: só uma leitura boa.
+    setData((previous) => (nextData.source === "fallback" && previous.refused ? { ...nextData, refused: true } : nextData));
     if (nextData.source === "fallback") setError(nextData.fallbackReason ?? "Fallback local ativo.");
     setLoading(false);
     setIsRefreshing(false);
@@ -47,6 +48,7 @@ export function useInventoryItems(filters: InventoryItemsFilters) {
     items: data.items,
     pagination: data.pagination,
     source: data.source,
+    refused: data.refused === true,
     costsVisible: data.costsVisible && !loading && !isRefreshing && !error,
     loading,
     isRefreshing,

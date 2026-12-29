@@ -29,6 +29,11 @@ import type {
   StockTransferPayload,
 } from "./inventory.types";
 
+// 401/403: o servidor recusou. A tela tira o que mostrava; numa queda, mantém.
+export function refusedMark(error: unknown): { readonly refused?: true } {
+  return error instanceof ApiError && (error.status === 401 || error.status === 403) ? { refused: true } : {};
+}
+
 const EMPTY_PAGINATION = { limit: 20, offset: 0, total: 0 } as const;
 
 // D-007: nunca fabricar linhas. Modo mock → dataset vazio; erro real → fallback vazio.
@@ -40,12 +45,13 @@ export async function listInventoryItemsFromApi(context: InventoryApiContext, pa
   try {
     const response = await apiRequest<unknown>(`/inventory-items${buildItemsQuery(params)}`, context);
     return adaptInventoryItemsResponse(response, "api");
-  } catch {
+  } catch (error) {
     return {
       items: [],
       pagination: { ...EMPTY_PAGINATION },
       source: "fallback",
       fallbackReason: "Não foi possível consultar os itens de estoque.",
+      ...refusedMark(error),
       costsVisible: false,
     };
   }
@@ -100,7 +106,7 @@ export async function listConsumptionRankingFromApi(context: InventoryApiContext
     const response = await apiRequest<unknown>("/inventory-items/consumption-ranking", context);
     return adaptConsumptionRankingResponse(response);
   } catch (error) {
-    if (error instanceof ApiError && error.status === 403) return "negado";
+    if (refusedMark(error).refused) return "negado";
     return null;
   }
 }
@@ -140,12 +146,13 @@ export async function listStockMovementsFromApi(context: InventoryApiContext, pa
   try {
     const response = await apiRequest<unknown>(`/stock-movements${buildMovementsQuery(params)}`, context);
     return adaptStockMovementsResponse(response, "api");
-  } catch {
+  } catch (error) {
     return {
       items: [],
       pagination: { ...EMPTY_PAGINATION },
       source: "fallback",
       fallbackReason: "Não foi possível consultar as movimentações de estoque.",
+      ...refusedMark(error),
     };
   }
 }

@@ -1,0 +1,598 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-y2-2812-t13",
+  "reason": "Acessos autorizados da segunda montagem do trem Y de 28/12.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/account/personal-data.store.ts\t-.listUsersWithLoginCredential\ttx.localAuthCredential\tlocalAuthCredential.findMany\tlocal_auth_credentials\tPARAMETRO(tx)\t×1",
+      "reason": "Acesso filtrado pela organização dentro da transação do chamador. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-removal-photo-read.ts\t-.readFieldPhotoOrigins\ttx\tRAW-SQL($queryRaw)\tauthority_removal_requests\tPARAMETRO(tx)\t×1",
+      "reason": "Fila de remoções da autoridade: filtrada pela organização e pelo alcance da unidade. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-removal-queue-scope.ts\t-.readRemovalClaimDriverInTx\ttx.towDriver\ttowDriver.findMany\ttow_drivers\tPARAMETRO(tx)\t×1",
+      "reason": "Fila de remoções da autoridade: filtrada pela organização e pelo alcance da unidade. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-removal-queue-scope.ts\t-.readRemovalClaimDriverInTx\ttx.towDriver\ttowDriver.findMany.select.supplier\tsuppliers\tPARAMETRO(tx)\t×1",
+      "reason": "Fila de remoções da autoridade: filtrada pela organização e pelo alcance da unidade. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-removal-queue-scope.ts\t-.readRemovalClaimDriverInTx\ttx.towDriver\ttowDriver.findMany.select.supplier.select.access_scopes\tsupplier_access_scopes\tPARAMETRO(tx)\t×1",
+      "reason": "Fila de remoções da autoridade: filtrada pela organização e pelo alcance da unidade. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-removal-queue-scope.ts\t-.readRemovalClaimDriverInTx\ttx.towDriver\ttowDriver.findMany.select.usual_vehicle\tprovider_vehicles\tPARAMETRO(tx)\t×1",
+      "reason": "Fila de remoções da autoridade: filtrada pela organização e pelo alcance da unidade. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-removal-queue-scope.ts\t-.readRemovalClaimDriverInTx\ttx.yard\tyard.findMany\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "Fila de remoções da autoridade: filtrada pela organização e pelo alcance da unidade. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-removal-queue.repository.ts\t-.listRemovalClaimsInTx\ttx.authorityRemovalRequest\tauthorityRemovalRequest.count\tauthority_removal_requests\tPARAMETRO(tx)\t×1",
+      "reason": "Fila de remoções da autoridade: filtrada pela organização e pelo alcance da unidade. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-removal-queue.repository.ts\t-.listRemovalClaimsInTx\ttx.authorityRemovalRequest\tauthorityRemovalRequest.findMany\tauthority_removal_requests\tPARAMETRO(tx)\t×1",
+      "reason": "Fila de remoções da autoridade: filtrada pela organização e pelo alcance da unidade. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-removal-queue.repository.ts\t-.readRemovalClaimInTx\ttx.authorityRemovalRequest\tauthorityRemovalRequest.findFirst\tauthority_removal_requests\tPARAMETRO(tx)\t×1",
+      "reason": "Fila de remoções da autoridade: filtrada pela organização e pelo alcance da unidade. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-removal-queue.repository.ts\t-.readRemovalClaimInTx\ttx.authorityRemovalRequest\tauthorityRemovalRequest.findFirst.select.work_order\twork_orders\tPARAMETRO(tx)\t×1",
+      "reason": "Fila de remoções da autoridade: filtrada pela organização e pelo alcance da unidade. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-removal-queue.repository.ts\t-.readRemovalClaimInTx\ttx.authorityRemovalRequest\tauthorityRemovalRequest.findFirst.select.work_order.select.field_dispatches\tfield_dispatches\tPARAMETRO(tx)\t×1",
+      "reason": "Fila de remoções da autoridade: filtrada pela organização e pelo alcance da unidade. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-removal-queue.repository.ts\t-.readRemovalClaimInTx\ttx.authorityRemovalRequest\tauthorityRemovalRequest.findFirst.select.work_order.select.field_dispatches.select.operator_user\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "Fila de remoções da autoridade: filtrada pela organização e pelo alcance da unidade. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m08-prisma.target.ts\t-.assertPersistedM08RoleCoverage\ttx.historicalRecord\thistoricalRecord.findMany\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m08-prisma.target.ts\t-.assertPersistedM08RoleCoverage\ttx.impoundProcess\timpoundProcess.findMany\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m08-prisma.target.ts\t-.assertPersistedM08RoleCoverage\ttx.legacyRecordMap\tlegacyRecordMap.findMany\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m08-prisma.target.ts\t-.readOpenIssueReasons\ttx.legacyImportIssue\tlegacyImportIssue.findMany\tlegacy_import_issues\tPARAMETRO(tx)\t×1",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.commitM04AccountParty\ttx.customer\tcustomer.create\tcustomers\tPARAMETRO(tx)\t×1",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.commitM04AccountParty\ttx.customer\tcustomer.findFirst\tcustomers\tPARAMETRO(tx)\t×2",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.commitM04AccountParty\ttx.financialAccount\tfinancialAccount.create\tfinancial_accounts\tPARAMETRO(tx)\t×1",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.commitM04AccountParty\ttx.financialAccount\tfinancialAccount.findFirst\tfinancial_accounts\tPARAMETRO(tx)\t×1",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.commitM04AccountParty\ttx.financialInstitution\tfinancialInstitution.findFirst\tfinancial_institutions\tPARAMETRO(tx)\t×1",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.commitM04AccountParty\ttx.legacyRecordMap\tlegacyRecordMap.create\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.commitM04AccountParty\ttx.legacyRecordMap\tlegacyRecordMap.findMany\tlegacy_record_maps\tPARAMETRO(tx)\t×2",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.commitM04AccountParty\ttx.supplier\tsupplier.create\tsuppliers\tPARAMETRO(tx)\t×1",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.commitM04AccountParty\ttx.supplier\tsupplier.findFirst\tsuppliers\tPARAMETRO(tx)\t×2",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.commitM04CatalogRow\ttx.costCenter\tcostCenter.findFirst\tcost_centers\tPARAMETRO(tx)\t×1",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.commitM04CatalogRow\ttx.costCenter\tcostCenter.findMany\tcost_centers\tPARAMETRO(tx)\t×1",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.commitM04CatalogRow\ttx.financialCategory\tfinancialCategory.findFirst\tfinancial_categories\tPARAMETRO(tx)\t×1",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.commitM04CatalogRow\ttx.financialCategory\tfinancialCategory.findMany\tfinancial_categories\tPARAMETRO(tx)\t×2",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.commitM04CatalogRow\ttx.legacyRecordMap\tlegacyRecordMap.create\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.commitM04CatalogRow\ttx.legacyRecordMap\tlegacyRecordMap.findFirst\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.commitM04CatalogRow\ttx.legacyRecordMap\tlegacyRecordMap.findMany\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.findRevision\ttx.historicalRecord\thistoricalRecord.findUnique\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.findRevision\ttx.historicalRecord\thistoricalRecord.findUnique.include.links\thistorical_links\tPARAMETRO(tx)\t×1",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.hasMap\ttx.legacyRecordMap\tlegacyRecordMap.findUnique\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.persistM04ArchiveUnit\ttx.historicalLink\thistoricalLink.create\thistorical_links\tPARAMETRO(tx)\t×1",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.persistM04ArchiveUnit\ttx.historicalRecord\thistoricalRecord.create\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.persistM04ArchiveUnit\ttx.legacyImportIssue\tlegacyImportIssue.findFirst\tlegacy_import_issues\tPARAMETRO(tx)\t×1",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.persistM04ArchiveUnit\ttx.legacyRecordMap\tlegacyRecordMap.create\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.persistM04ArchiveUnit\ttx.legacyRecordMap\tlegacyRecordMap.findMany\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.persistM04Institution\ttx.financialInstitution\tfinancialInstitution.findFirst\tfinancial_institutions\tPARAMETRO(tx)\t×2",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.persistM04Institution\ttx.legacyRecordMap\tlegacyRecordMap.create\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.persistM04Institution\ttx.legacyRecordMap\tlegacyRecordMap.findMany\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.projectM04Archive\ttx.legacyImportBatch\tlegacyImportBatch.update\tlegacy_import_batches\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.resolveM04ArchiveYard\ttx.legacyRecordMap\tlegacyRecordMap.findMany\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.resolveM04ArchiveYard\ttx.yard\tyard.findFirst\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-run-prisma.ts\t-.findYardBatch\ttx.legacyImportBatch\tlegacyImportBatch.findMany\tlegacy_import_batches\tPARAMETRO(tx)\t×1",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-run-prisma.ts\t-.guardNewYardBatch\ttx\tRAW-SQL($executeRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts\t-.closeCutoverHolds\ttx.legacyImportIssue\tlegacyImportIssue.updateMany\tlegacy_import_issues\tPARAMETRO(tx)\t×1",
+      "reason": "Reconciliação de pessoas da carga: tudo filtrado pela organização da carga. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts\t-.createLegacyUser\ttx.user\tuser.upsert\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "Reconciliação de pessoas da carga: tudo filtrado pela organização da carga. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts\t-.ensureAuthorityIssue\ttx.legacyImportIssue\tlegacyImportIssue.findFirst\tlegacy_import_issues\tPARAMETRO(tx)\t×1",
+      "reason": "Reconciliação de pessoas da carga: tudo filtrado pela organização da carga. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts\t-.ensureAuthorityIssue\ttx.legacyImportIssue\tlegacyImportIssue.updateMany\tlegacy_import_issues\tPARAMETRO(tx)\t×1",
+      "reason": "Reconciliação de pessoas da carga: tudo filtrado pela organização da carga. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts\t-.findEmailOwner\ttx.user\tuser.findFirst\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "Reconciliação de pessoas da carga: tudo filtrado pela organização da carga. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts\t-.isCutoverBatch\ttx.legacyImportBatch\tlegacyImportBatch.findUnique\tlegacy_import_batches\tPARAMETRO(tx)\t×1",
+      "reason": "Reconciliação de pessoas da carga: tudo filtrado pela organização da carga. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts\t-.persistCutoverUser\ttx.auditLog\tauditLog.create\taudit_logs\tPARAMETRO(tx)\t×1",
+      "reason": "Reconciliação de pessoas da carga: tudo filtrado pela organização da carga. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts\t-.persistCutoverUser\ttx.auditLog\tauditLog.findFirst\taudit_logs\tPARAMETRO(tx)\t×1",
+      "reason": "Reconciliação de pessoas da carga: tudo filtrado pela organização da carga. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts\t-.persistCutoverUser\ttx.legacyImportIssue\tlegacyImportIssue.findFirst\tlegacy_import_issues\tPARAMETRO(tx)\t×1",
+      "reason": "Reconciliação de pessoas da carga: tudo filtrado pela organização da carga. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts\t-.persistCutoverUser\ttx.legacyRecordMap\tlegacyRecordMap.findFirst\tlegacy_record_maps\tPARAMETRO(tx)\t×2",
+      "reason": "Reconciliação de pessoas da carga: tudo filtrado pela organização da carga. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts\t-.persistCutoverUser\ttx.user\tuser.findUnique\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "Reconciliação de pessoas da carga: tudo filtrado pela organização da carga. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts\t-.preserveHistoricalUser\ttx.historicalRecord\thistoricalRecord.upsert\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "Reconciliação de pessoas da carga: tudo filtrado pela organização da carga. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts\t-.reconcileUserReview\ttx\tRAW-SQL($queryRaw)\taudit_logs\tPARAMETRO(tx)\t×1",
+      "reason": "Reconciliação de pessoas da carga: tudo filtrado pela organização da carga. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts\t-.reconcileUserReview\ttx\tRAW-SQL($queryRaw)\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "Reconciliação de pessoas da carga: tudo filtrado pela organização da carga. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts\t-.reconcileUserReview\ttx\tRAW-SQL($queryRaw)\tlegacy_import_issues\tPARAMETRO(tx)\t×1",
+      "reason": "Reconciliação de pessoas da carga: tudo filtrado pela organização da carga. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts\t-.reconcileUserReview\ttx\tRAW-SQL($queryRaw)\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "Reconciliação de pessoas da carga: tudo filtrado pela organização da carga. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts\t-.reconcileUserReview\ttx\tRAW-SQL($queryRaw)\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "Reconciliação de pessoas da carga: tudo filtrado pela organização da carga. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts\t-.reconcileUserReview\ttx.legacyImportIssue\tlegacyImportIssue.updateMany\tlegacy_import_issues\tPARAMETRO(tx)\t×2",
+      "reason": "Reconciliação de pessoas da carga: tudo filtrado pela organização da carga. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/payouts/payout-obligation-prisma.repository.ts\tPrismaPayoutObligationRepository.find\tthis.tx\tRAW-SQL($queryRaw)\tduplicate_payment_refund_cases\tINJETADO\t×1",
+      "reason": "Repasse: filtrado pela organização titular; gestão pela plataforma só com permissão própria. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/payouts/payout-obligation-prisma.repository.ts\tPrismaPayoutObligationRepository.find\tthis.tx\tRAW-SQL($queryRaw)\tpayout_obligation_receipts\tINJETADO\t×2",
+      "reason": "Repasse: filtrado pela organização titular; gestão pela plataforma só com permissão própria. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/payouts/payout-obligation-prisma.repository.ts\tPrismaPayoutObligationRepository.save\tthis.tx\tRAW-SQL($executeRaw)\tduplicate_payment_refund_cases\tINJETADO\t×1",
+      "reason": "Repasse: filtrado pela organização titular; gestão pela plataforma só com permissão própria. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/payouts/payout-obligation-prisma.repository.ts\tPrismaPayoutObligationRepository.save\tthis.tx\tRAW-SQL($queryRaw)\tpayout_obligation_receipts\tINJETADO\t×1",
+      "reason": "Repasse: filtrado pela organização titular; gestão pela plataforma só com permissão própria. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/platform/platform-payout-share-prisma.repository.ts\t-.findLatestVersionNumber\ttx.platformPayoutShareRate\tplatformPayoutShareRate.findFirst\tplatform_payout_share_rates\tPARAMETRO(tx)\t×1",
+      "reason": "Repasse: filtrado pela organização titular; gestão pela plataforma só com permissão própria. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/platform/platform-payout-share-prisma.repository.ts\t-.findReceipt\ttx.platformPayoutShareActionReceipt\tplatformPayoutShareActionReceipt.findUnique\tplatform_payout_share_action_receipts\tPARAMETRO(tx)\t×1",
+      "reason": "Repasse: filtrado pela organização titular; gestão pela plataforma só com permissão própria. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/platform/platform-payout-share-prisma.repository.ts\t-.insertAudit\ttx.auditLog\tauditLog.create\taudit_logs\tPARAMETRO(tx)\t×1",
+      "reason": "Repasse: filtrado pela organização titular; gestão pela plataforma só com permissão própria. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/platform/platform-payout-share-prisma.repository.ts\t-.insertDraft\ttx.platformPayoutShareRate\tplatformPayoutShareRate.create\tplatform_payout_share_rates\tPARAMETRO(tx)\t×1",
+      "reason": "Repasse: filtrado pela organização titular; gestão pela plataforma só com permissão própria. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/platform/platform-payout-share-prisma.repository.ts\t-.insertReceipt\ttx.platformPayoutShareActionReceipt\tplatformPayoutShareActionReceipt.create\tplatform_payout_share_action_receipts\tPARAMETRO(tx)\t×1",
+      "reason": "Repasse: filtrado pela organização titular; gestão pela plataforma só com permissão própria. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-assignments-prisma.repository.ts\t-.appendAudit\ttx.auditLog\tauditLog.create\taudit_logs\tPARAMETRO(tx)\t×1",
+      "reason": "Fornecedor por pátio: leitura, troca e trilha filtradas pela organização do ator, com alcance de pátio relido na transação. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-assignments-prisma.repository.ts\t-.endLive\ttx.yardProviderAssignment\tyardProviderAssignment.updateMany\tyard_provider_assignments\tPARAMETRO(tx)\t×1",
+      "reason": "Fornecedor por pátio: leitura, troca e trilha filtradas pela organização do ator, com alcance de pátio relido na transação. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-assignments-prisma.repository.ts\t-.insertLive\ttx\tRAW-SQL($queryRaw)\tyard_provider_assignments\tPARAMETRO(tx)\t×1",
+      "reason": "Fornecedor por pátio: leitura, troca e trilha filtradas pela organização do ator, com alcance de pátio relido na transação. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-assignments-prisma.repository.ts\t-.listLive\ttx.yardProviderAssignment\tyardProviderAssignment.findMany\tyard_provider_assignments\tPARAMETRO(tx)\t×1",
+      "reason": "Fornecedor por pátio: leitura, troca e trilha filtradas pela organização do ator, com alcance de pátio relido na transação. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-assignments-prisma.repository.ts\t-.listLive\ttx.yardProviderAssignment\tyardProviderAssignment.findMany.select.yard\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "Fornecedor por pátio: leitura, troca e trilha filtradas pela organização do ator, com alcance de pátio relido na transação. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-assignments-prisma.repository.ts\t-.readActorYardScope\ttx\tRAW-SQL($queryRaw)\tuser_access_scopes\tPARAMETRO(tx)\t×1",
+      "reason": "Fornecedor por pátio: leitura, troca e trilha filtradas pela organização do ator, com alcance de pátio relido na transação. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-assignments-prisma.repository.ts\t-.readConnection\ttx\tRAW-SQL($queryRaw)\tprovider_connections\tPARAMETRO(tx)\t×1",
+      "reason": "Fornecedor por pátio: leitura, troca e trilha filtradas pela organização do ator, com alcance de pátio relido na transação. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-assignments-prisma.repository.ts\t-.readLive\ttx.yardProviderAssignment\tyardProviderAssignment.findMany\tyard_provider_assignments\tPARAMETRO(tx)\t×1",
+      "reason": "Fornecedor por pátio: leitura, troca e trilha filtradas pela organização do ator, com alcance de pátio relido na transação. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-assignments-prisma.repository.ts\t-.readYards\ttx\tRAW-SQL($queryRaw)\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "Fornecedor por pátio: leitura, troca e trilha filtradas pela organização do ator, com alcance de pátio relido na transação. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.history.ts\t-.readMonthlyAuthorityHistory\ttx\tRAW-SQL($queryRaw)\tauthority_units\tPARAMETRO(tx)\t×1",
+      "reason": "Relatório mensal: todas as tabelas unidas pela organização e limitadas aos pátios permitidos do ator. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.history.ts\t-.readMonthlyAuthorityHistory\ttx\tRAW-SQL($queryRaw)\thistorical_links\tPARAMETRO(tx)\t×1",
+      "reason": "Relatório mensal: todas as tabelas unidas pela organização e limitadas aos pátios permitidos do ator. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.history.ts\t-.readMonthlyAuthorityHistory\ttx\tRAW-SQL($queryRaw)\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "Relatório mensal: todas as tabelas unidas pela organização e limitadas aos pátios permitidos do ator. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.history.ts\t-.readMonthlyAuthorityHistory\ttx\tRAW-SQL($queryRaw)\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "Relatório mensal: todas as tabelas unidas pela organização e limitadas aos pátios permitidos do ator. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.history.ts\t-.readMonthlyAuthorityHistory\ttx\tRAW-SQL($queryRaw)\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "Relatório mensal: todas as tabelas unidas pela organização e limitadas aos pátios permitidos do ator. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.history.ts\t-.readMonthlyAuthorityHistory\ttx\tRAW-SQL($queryRaw)\tvehicle_types\tPARAMETRO(tx)\t×1",
+      "reason": "Relatório mensal: todas as tabelas unidas pela organização e limitadas aos pátios permitidos do ator. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.history.ts\t-.readMonthlyAuthorityHistory\ttx\tRAW-SQL($queryRaw)\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "Relatório mensal: todas as tabelas unidas pela organização e limitadas aos pátios permitidos do ator. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.repository.ts\tPrismaMonthlyAuthorityRepository.readInSnapshot\ttx.impoundProcess\timpoundProcess.findMany\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "Relatório mensal: leitura limitada à organização e aos pátios do ator. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.repository.ts\tPrismaMonthlyAuthorityRepository.readInSnapshot\ttx.impoundProcess\timpoundProcess.findMany.select.events\tcustody_events\tPARAMETRO(tx)\t×1",
+      "reason": "Relatório mensal: leitura limitada à organização e aos pátios do ator. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.repository.ts\tPrismaMonthlyAuthorityRepository.readInSnapshot\ttx.impoundProcess\timpoundProcess.findMany.select.process_exits\tprocess_exits\tPARAMETRO(tx)\t×1",
+      "reason": "Relatório mensal: leitura limitada à organização e aos pátios do ator. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.repository.ts\tPrismaMonthlyAuthorityRepository.readInSnapshot\ttx.impoundProcess\timpoundProcess.findMany.select.void_actions\timpound_void_actions\tPARAMETRO(tx)\t×1",
+      "reason": "Relatório mensal: leitura limitada à organização e aos pátios do ator. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.repository.ts\tPrismaMonthlyAuthorityRepository.readInSnapshot\ttx.impoundProcess\timpoundProcess.findMany.select.yard_transfers\tyard_transfers\tPARAMETRO(tx)\t×1",
+      "reason": "Relatório mensal: leitura limitada à organização e aos pátios do ator. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.repository.ts\tPrismaMonthlyAuthorityRepository.readInSnapshot\ttx.impoundProcess\timpoundProcess.findMany.where.service_order\twork_orders\tPARAMETRO(tx)\t×1",
+      "reason": "Relatório mensal: leitura limitada à organização e aos pátios do ator. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/monthly-authority.repository.ts\tPrismaMonthlyAuthorityRepository.readInSnapshot\ttx.yard\tyard.findMany\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "Relatório mensal: leitura limitada à organização e aos pátios do ator. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/checklists/checklist-prisma.repository.ts\tnew PrismaChecklistApplicabilityRepository(this.clientasunknownasPrismaTypes.Transa)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaChecklistRepository(executor) PARAMETRO(executor))\t×1",
+      "reason": "Acesso filtrado pela organização dentro da transação do chamador. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/field-dispatch/field-dispatch-prisma.repository.ts\tnew PrismaFieldDispatchRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "Acesso filtrado pela organização dentro da transação do chamador. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaImpoundChecklistLinkRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaImpoundRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "Acesso filtrado pela organização dentro da transação do chamador. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaVehicleIdentityRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaImpoundRepository(tx) PARAMETRO(tx))\t×2",
+      "reason": "Acesso filtrado pela organização dentro da transação do chamador. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaYardRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaImpoundRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "Acesso filtrado pela organização dentro da transação do chamador. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound.presentation-prisma.repository.ts\tnew PrismaImpoundRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaImpoundDocumentRepository(executor) PARAMETRO(executor))\t×3",
+      "reason": "Acesso filtrado pela organização dentro da transação do chamador. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tnew PrismaCostCenterRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tnew PrismaFinancialCategoryRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tnew PrismaFinancialInstitutionRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "Carga do legado: mapas, cadastros e recibos filtrados pela organização da carga; catálogo comum do sistema só em leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts\tnew RoleRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "Reconciliação de pessoas da carga: tudo filtrado pela organização da carga. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts\tnew UserPermissionGrantRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "Reconciliação de pessoas da carga: tudo filtrado pela organização da carga. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts\tnew UserRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "Reconciliação de pessoas da carga: tudo filtrado pela organização da carga. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts\tnew UserRoleRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "Reconciliação de pessoas da carga: tudo filtrado pela organização da carga. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/payouts/payout-obligation-prisma.repository.ts\tnew PrismaImpoundPaymentRepository(this.tx)\tINJETADO-TRANSITIVO:SEM-INSTANCIACAO-EM-SRC\t×1",
+      "reason": "Repasse: filtrado pela organização titular; gestão pela plataforma só com permissão própria. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/checklists/checklist-prisma.repository.ts\tnew PrismaChecklistApplicabilityRepository(this.clientasunknownasPrismaTypes.Transa)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "Substituída: a cadeia da transação do chamador mudou de forma. Conferido em 28/12."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaImpoundChecklistLinkRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.presentation-prisma.repository.ts:new PrismaImpoundRepository(this.client) INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx)))\t×1",
+      "reason": "Substituída: a cadeia da transação do chamador mudou de forma. Conferido em 28/12."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaVehicleIdentityRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.presentation-prisma.repository.ts:new PrismaImpoundRepository(this.client) INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx)))\t×2",
+      "reason": "Substituída: a cadeia da transação do chamador mudou de forma. Conferido em 28/12."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaYardRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.presentation-prisma.repository.ts:new PrismaImpoundRepository(this.client) INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx)))\t×1",
+      "reason": "Substituída: a cadeia da transação do chamador mudou de forma. Conferido em 28/12."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/impound/impound.presentation-prisma.repository.ts\tnew PrismaImpoundRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×3",
+      "reason": "Substituída: a cadeia da transação do chamador mudou de forma. Conferido em 28/12."
+    }
+  ]
+}

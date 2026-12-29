@@ -31,6 +31,8 @@ export interface ImpoundDocumentRepository {
   findProcessScope(tenantId: string, processId: string): Promise<ImpoundDocumentProcessScope | undefined>;
   listDocumentsForProcess(tenantId: string, processId: string): Promise<readonly ImpoundProcessDocument[]>;
   findLatestByDocumentId(tenantId: string, processId: string, documentId: string): Promise<ImpoundProcessDocument | undefined>;
+  // B-LEG-M06-06 (06b) — a versão EXATA presa a um ato; nunca a última.
+  findByDocumentIdAndVersion(tenantId: string, processId: string, documentId: string, version: number): Promise<ImpoundProcessDocument | undefined>;
   listVersionsByDocumentId(tenantId: string, processId: string, documentId: string): Promise<readonly ImpoundProcessDocument[]>;
   createDocument(input: CreateImpoundDocumentInput): Promise<ImpoundProcessDocument>;
   createDocumentVersion(input: CreateImpoundDocumentVersionInput, nextVersion: number): Promise<ImpoundProcessDocument>;
@@ -148,6 +150,11 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
   async findLatestByDocumentId(tenantId: string, processId: string, documentId: string): Promise<ImpoundProcessDocument | undefined> {
     const versions = await this.listVersionsByDocumentId(tenantId, processId, documentId);
     return versions[0];
+  }
+
+  async findByDocumentIdAndVersion(tenantId: string, processId: string, documentId: string, version: number): Promise<ImpoundProcessDocument | undefined> {
+    const versions = await this.listVersionsByDocumentId(tenantId, processId, documentId);
+    return versions.find((row) => row.version === version);
   }
 
   async listVersionsByDocumentId(tenantId: string, processId: string, documentId: string): Promise<readonly ImpoundProcessDocument[]> {

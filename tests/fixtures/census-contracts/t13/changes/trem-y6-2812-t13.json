@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-y6-2812-t13",
+  "reason": "Duas leituras de destino e duas baixas de trava autorizadas na montagem do Trem Y.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-archive/legacy-archive-promotion.repository.ts\t-.readInclusionProfile\ttx.jurisdictionProfile\tjurisdictionProfile.findFirst\tjurisdiction_profiles\tPARAMETRO(tx)\t×1",
+      "reason": "Leitura do perfil ou catálogo de destino dentro de withTenantRls, com filtro tenant_id e id e relação de catálogo por tenant_id e id. Autorização Trem Y de 28/12 às 23:52."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-archive/legacy-archive-promotion.repository.ts\t-.readInclusionProfile\ttx.jurisdictionProfile\tjurisdictionProfile.findFirst.include.daily_service_catalog\tservice_catalog\tPARAMETRO(tx)\t×1",
+      "reason": "Leitura do perfil ou catálogo de destino dentro de withTenantRls, com filtro tenant_id e id e relação de catálogo por tenant_id e id. Autorização Trem Y de 28/12 às 23:52."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/financial-entries/financial-settlement-batch-prisma.repository.ts\tPrismaFinancialSettlementBatchUow.own\ttx\tRAW-SQL($executeRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "A trava consultiva passou a acquireScopedTransactionLock com a mesma transação e organização, sem consulta a tabela. Autorização Trem Y de 28/12 às 23:52."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-run-prisma.ts\t-.guardNewYardBatch\ttx\tRAW-SQL($executeRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "A trava consultiva passou a acquireScopedTransactionLock com a mesma transação e organização, sem consulta a tabela. Autorização Trem Y de 28/12 às 23:52."
+    }
+  ]
+}

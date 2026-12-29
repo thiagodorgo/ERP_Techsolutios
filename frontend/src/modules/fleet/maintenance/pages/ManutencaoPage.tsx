@@ -1,19 +1,24 @@
-import { Ban, ChevronDown, Pencil, Plus, RefreshCw, RotateCcw } from "lucide-react";
+import { AlarmClock, Ban, CalendarClock, CheckCircle2, ChevronDown, Pencil, Plus, RotateCcw, Wrench } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
+import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
-import { Alert, Button, Card, Chip, EmptyState, SearchBar, Select, Skeleton } from "../../../../components/ui";
+import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
+import type { KpiStatCardProps } from "../../../../components/patterns";
+import { Alert, Button, Card, Chip, SearchBar, Select, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
+import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { useVehicles } from "../../../registry/vehicles/useVehicles";
-import type { VehiclesFilters } from "../../../registry/vehicles/vehicles.types";
+import type { Vehicle, VehiclesFilters } from "../../../registry/vehicles/vehicles.types";
 import { MaintenanceCompletionModal } from "../components/MaintenanceCompletionModal";
 import { MaintenanceFormModal } from "../components/MaintenanceFormModal";
+import { WorkshopScheduleModal } from "../components/WorkshopScheduleModal";
 import {
   filterMaintenanceOrders,
   formatCost,
@@ -24,11 +29,13 @@ import {
   getMaintenanceTypeTone,
   getValidTransitions,
   interpretMaintenanceSubmitError,
+  isVehicleStoppedByServer,
 } from "../maintenance-orders.adapter";
 import type { MaintenanceTransition } from "../maintenance-orders.adapter";
 import { updateMaintenanceOrder } from "../maintenance-orders.service";
-import type { MaintenanceOrder, MaintenanceOrdersFilters, MaintenanceStatusFilter, MaintenanceTab } from "../maintenance-orders.types";
+import type { MaintenanceOrder, MaintenanceOrdersFilters, MaintenanceStatus, MaintenanceStatusFilter, MaintenanceTab } from "../maintenance-orders.types";
 import { useMaintenanceOrders } from "../useMaintenanceOrders";
+import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen";
 
 // F2 Manutenção — lista densa ligada ao endpoint real /api/v1/maintenance-orders.
 // Janela carregada uma vez (limit); abas/busca/ordenação/paginação são client-side sobre ela.
@@ -51,11 +58,40 @@ function isTab(value: string | null): value is MaintenanceTab {
   return value === "preventivas" || value === "corretivas" || value === "historico";
 }
 
-const tabRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-6)", flexWrap: "wrap" };
-const statusRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap" };
-const filterRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap", justifyContent: "space-between" };
+// Filtro ligado por um cartão ou por uma barra de gráfico: um de cada vez, com o mesmo chip. Só recorta o que já veio.
+type ListFilter =
+  | { readonly kind: "status"; readonly key: MaintenanceStatus }
+  | { readonly kind: "late" }
+  | { readonly kind: "vehicle" | "month"; readonly key: string };
+
+type KpiCard = Pick<KpiStatCardProps, "icon" | "iconBg" | "iconColor" | "label" | "hint"> & {
+  readonly value: number;
+  readonly pressed: boolean;
+  readonly onClick: () => void;
+};
+
+const UNKNOWN_VEHICLE = "nao-identificada";
+const NO_MONTH = "sem-data";
+const MAX_BARS = 8;
+// O cartão ligado fica marcado à vista: borda e selo (a biblioteca só publica `aria-pressed`).
+const PRESSED_BORDER = "var(--color-status-info)";
+const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" };
+
+const STATUS_FILTER_LABEL: Record<MaintenanceStatus, string> = {
+  agendada: "Agendadas",
+  em_execucao: "Em execução",
+  concluida: "Concluídas",
+  cancelada: "Canceladas",
+};
+const LATE_LABEL = "Agendadas em atraso";
+
+const chartRowStyle: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-16)", alignItems: "flex-start" };
+const chartStyle: CSSProperties = { flex: "1 1 300px", minWidth: 0 };
+const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap", justifyContent: "space-between", marginBottom: "var(--space-10)" };
+const filterGroupStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap" };
 const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
-const mutedStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
+const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
+const descriptionStyle: CSSProperties = { whiteSpace: "pre-wrap", overflowWrap: "anywhere" };
 const menuWrapStyle: CSSProperties = { position: "relative", display: "inline-block" };
 const menuOverlayStyle: CSSProperties = { position: "fixed", inset: 0, zIndex: 40, background: "transparent", border: "none", cursor: "default" };
 const menuPanelStyle: CSSProperties = {
@@ -84,11 +120,35 @@ const menuItemStyle: CSSProperties = {
   cursor: "pointer",
 };
 
+// Mês da agenda no fuso de quem usa, o mesmo da data mostrada na lista.
+function scheduledMonth(order: MaintenanceOrder): string {
+  const date = order.scheduledFor ? new Date(order.scheduledFor) : null;
+  if (!date || Number.isNaN(date.getTime())) return NO_MONTH;
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function monthLabel(key: string): string {
+  if (key === NO_MONTH) return "Sem data marcada";
+  const [year, month] = key.split("-");
+  return `${month}/${year}`;
+}
+
+// Ainda não começou e o dia marcado já passou.
+function isLate(order: MaintenanceOrder, today: number): boolean {
+  return order.status === "agendada" && order.scheduledFor !== null && Date.parse(order.scheduledFor) < today;
+}
+
+function countBy(orders: readonly MaintenanceOrder[], keyOf: (order: MaintenanceOrder) => string) {
+  const counts = new Map<string, number>();
+  for (const order of orders) counts.set(keyOf(order), (counts.get(keyOf(order)) ?? 0) + 1);
+  return [...counts].map(([key, count]) => ({ key, count }));
+}
+
 export function ManutencaoPage() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
-  const { items, pagination, loading, error, refresh } = useMaintenanceOrders(STABLE_FILTERS);
+  const { items: fetched, pagination, source, refused, loading, error, refresh } = useMaintenanceOrders(STABLE_FILTERS);
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
   const { items: vehicles } = useVehicles(STABLE_VEHICLE_FILTERS);
@@ -97,9 +157,40 @@ export function ManutencaoPage() {
   const [editing, setEditing] = useState<MaintenanceOrder | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [completing, setCompleting] = useState<MaintenanceOrder | null>(null);
+  // B-FROTA-COMPRAS (d) — ordem com o modal de agendamento da oficina aberto.
+  const [scheduling, setScheduling] = useState<MaintenanceOrder | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
+  const [listFilter, setListFilter] = useState<ListFilter | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+
+  // Se uma atualização falha, a tela mantém a última leitura boa DESTA organização (a falha devolve lista vazia).
+  const scope = `${activeContext?.tenantId ?? ""}|${activeContext?.branchId ?? ""}`;
+  const { rows: items, total, kept, unavailable, applySaved } = useKeptList({ items: fetched, total: pagination.total, failed: source === "fallback", scope });
+  // Sem dado (erro ou primeira carga) o cartão mostra "—", nunca um zero fingido.
+  const noData = unavailable || (loading && items.length === 0);
+  const truncated = total > items.length;
+  const windowNote = truncated ? `nos primeiros ${items.length} de ${total}` : null;
+
+  // O servidor recusou a leitura: nada do que estava na tela fica, nem reabre sozinho se o acesso voltar.
+  useEffect(() => {
+    if (!refused) return;
+    setExpandedId(null);
+    setModalOpen(false);
+    setEditing(null);
+    setCompleting(null);
+    setActionError(null);
+  }, [refused]);
+
+  // A resposta de uma gravação não traz a contagem nem o total dos itens: esses ficam os da lista até ela recarregar.
+  function keepSaved(saved: MaintenanceOrder | null | undefined) {
+    if (!saved) return;
+    const known = items.find((order) => order.id === saved.id);
+    applySaved(known ? { ...saved, itemCount: known.itemCount, itemsTotal: known.itemsTotal } : saved);
+  }
+
+  const canRead = can("maintenance_orders:read") && !refused;
   const canCreate = can("maintenance_orders:create");
   const canUpdate = can("maintenance_orders:update");
 
@@ -113,6 +204,7 @@ export function ManutencaoPage() {
       if (value) next.set("vehicle", value);
       else next.delete("vehicle");
       next.delete("page"); // troca de filtro volta para a primeira página
+      setExpandedId(null);
       setSearchParams(next, { replace: true });
     },
     [searchParams, setSearchParams],
@@ -124,6 +216,8 @@ export function ManutencaoPage() {
       if (tab === "preventivas") next.delete("tab");
       else next.set("tab", tab);
       next.delete("page"); // troca de aba volta para a primeira página
+      setListFilter(null); // os cartões e as barras são os da aba
+      setExpandedId(null);
       setSearchParams(next, { replace: true });
     },
     [searchParams, setSearchParams],
@@ -164,6 +258,13 @@ export function ManutencaoPage() {
     setEditing(null);
   }
 
+  // B-FROTA-COMPRAS (d) — abrir o agendamento da oficina; "Salvar oficina e data" reabre o formulário
+  // existente (o salvar é o gesto do PATCH update; o confirmar é gesto distinto, pela rota workshop).
+  function openSchedule(order: MaintenanceOrder) {
+    setActionError(null);
+    setScheduling(order);
+  }
+
   // Iniciar/Cancelar: transição direta (PATCH status). Concluir abre o modal de custo+data.
   async function applyTransition(order: MaintenanceOrder, transition: MaintenanceTransition) {
     if (transition.kind === "complete") {
@@ -174,7 +275,7 @@ export function ManutencaoPage() {
     setBusyId(order.id);
     setActionError(null);
     try {
-      await updateMaintenanceOrder(context, order.id, { status: transition.to });
+      keepSaved(await updateMaintenanceOrder(context, order.id, { status: transition.to }));
       await refresh();
     } catch (submitError) {
       const feedback = interpretMaintenanceSubmitError(submitError, "transition");
@@ -188,7 +289,7 @@ export function ManutencaoPage() {
     setBusyId(order.id);
     setActionError(null);
     try {
-      await updateMaintenanceOrder(context, order.id, { isActive: !order.isActive });
+      keepSaved(await updateMaintenanceOrder(context, order.id, { isActive: !order.isActive }));
       await refresh();
     } catch {
       setActionError(`Não foi possível ${order.isActive ? "desativar" : "reativar"} a manutenção. Tente novamente.`);
@@ -197,161 +298,221 @@ export function ManutencaoPage() {
     }
   }
 
+  const history = activeTab === "historico";
   const columns: DenseColumn<MaintenanceOrder>[] = [
     {
       key: "status",
       header: "Situação",
       sortable: true,
+      width: items.some(isVehicleStoppedByServer) ? 236 : 112,
       sortValue: (order) => getMaintenanceStatusLabel(order.status),
-      render: (order) => <Chip tone={getMaintenanceStatusTone(order.status)}>{getMaintenanceStatusLabel(order.status)}</Chip>,
-    },
-    {
-      key: "type",
-      header: "Tipo",
-      sortable: true,
-      sortValue: (order) => getMaintenanceTypeLabel(order.type),
-      render: (order) => <Chip tone={getMaintenanceTypeTone(order.type)}>{getMaintenanceTypeLabel(order.type)}</Chip>,
+      render: (order) => (
+        <div style={{ display: "flex", alignItems: "center", gap: "var(--space-2)", whiteSpace: "nowrap" }}>
+          <Chip tone={getMaintenanceStatusTone(order.status)}>{getMaintenanceStatusLabel(order.status)}</Chip>
+          {/* B-FROTA-COMPRAS (d) — selo SÓ com o estado devolvido pelo servidor (DTO lista :69–71). */}
+          {isVehicleStoppedByServer(order) ? <Chip tone="danger">Veículo parado</Chip> : null}
+        </div>
+      ),
     },
     {
       key: "vehicle",
       header: "Viatura",
       sortable: true,
+      width: 92,
       sortValue: (order) => vehicleById.get(order.vehicleId)?.plate ?? "",
-      render: (order) => {
-        const vehicle = vehicleById.get(order.vehicleId);
-        if (!vehicle) return <span style={mutedStyle}>—</span>;
-        return (
-          <div>
-            <Link to="/cadastros/viaturas" aria-label={`Ver viatura ${vehicle.plate} em Cadastros`}>
-              <strong>{vehicle.plate}</strong>
-            </Link>
-            {vehicle.model ? <div style={mutedStyle}>{vehicle.model}</div> : null}
-          </div>
-        );
-      },
+      render: (order) => <strong>{vehicleById.get(order.vehicleId)?.plate ?? "—"}</strong>,
     },
     {
       key: "description",
       header: "Descrição",
       sortable: true,
       sortValue: (order) => order.description,
-      render: (order) => (order.description ? order.description : <span style={mutedStyle}>—</span>),
+      render: (order) => order.description || "—",
     },
     {
       key: "scheduledFor",
-      header: "Agendada para",
+      header: "Agendada",
       sortable: true,
       tabular: true,
+      width: 112,
       sortValue: (order) => order.scheduledFor,
       render: (order) => formatMaintenanceDate(order.scheduledFor),
     },
-    {
-      key: "completedAt",
-      header: "Concluída em",
-      sortable: true,
-      tabular: true,
-      sortValue: (order) => order.completedAt,
-      render: (order) => formatMaintenanceDate(order.completedAt),
-    },
-    {
-      key: "cost",
-      header: "Custo",
-      sortable: true,
-      align: "right",
-      tabular: true,
-      sortValue: (order) => order.cost,
-      render: (order) => formatCost(order.cost),
-    },
-    {
-      // Ω4C PR-06 — Σ itens DERIVADO server-side (itemCount). "—" honesto quando não há item.
-      key: "itemCount",
-      header: "Itens",
-      sortable: true,
-      align: "right",
-      tabular: true,
-      sortValue: (order) => order.itemCount,
-      render: (order) => (order.itemCount > 0 ? order.itemCount : <span style={mutedStyle}>—</span>),
-    },
-    {
-      // Ω4C PR-06 — total dos itens DERIVADO server-side (itemsTotal). "—" honesto quando não há item.
-      key: "itemsTotal",
-      header: "Valor Total",
-      sortable: true,
-      align: "right",
-      tabular: true,
-      sortValue: (order) => order.itemsTotal,
-      render: (order) => (order.itemsTotal > 0 ? formatCost(order.itemsTotal) : <span style={mutedStyle}>—</span>),
-    },
-    {
-      // Ω4C PR-06 — próxima manutenção (nextDueAt, por tempo). "—" honesto quando ausente.
-      key: "nextDueAt",
-      header: "Próxima",
-      sortable: true,
-      tabular: true,
-      sortValue: (order) => order.nextDueAt,
-      render: (order) => formatMaintenanceDate(order.nextDueAt),
-    },
-    {
-      key: "actions",
-      header: "Ações",
-      render: (order) => {
-        if (!canUpdate) return <span style={countStyle}>—</span>;
-        const vehicle = vehicleById.get(order.vehicleId);
-        const ref = vehicle ? `${vehicle.plate} · ${getMaintenanceTypeLabel(order.type)}` : getMaintenanceTypeLabel(order.type);
-        return (
-          <div className="work-orders-row-actions">
-            <Button type="button" size="sm" variant="secondary" aria-label={`Editar manutenção ${ref}`} onClick={() => openEdit(order)}>
-              <Pencil size={14} aria-hidden /> Editar
-            </Button>
-            <StatusTransitionMenu order={order} disabled={busyId === order.id} onPick={(transition) => void applyTransition(order, transition)} />
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              disabled={busyId === order.id}
-              aria-label={`${order.isActive ? "Desativar" : "Reativar"} manutenção ${ref}`}
-              onClick={() => void toggleActive(order)}
-            >
-              {order.isActive ? <Ban size={14} aria-hidden /> : <RotateCcw size={14} aria-hidden />}
-              {order.isActive ? "Desativar" : "Reativar"}
-            </Button>
-          </div>
-        );
-      },
-    },
+    // No histórico importa quando terminou e quanto custou; nas abertas, o valor dos itens já lançados.
+    ...(history
+      ? ([
+          {
+            key: "completedAt",
+            header: "Concluída",
+            sortable: true,
+            tabular: true,
+            width: 112,
+            sortValue: (order) => order.completedAt,
+            render: (order) => formatMaintenanceDate(order.completedAt),
+          },
+          {
+            key: "cost",
+            header: "Custo",
+            sortable: true,
+            align: "right",
+            tabular: true,
+            width: 112,
+            sortValue: (order) => order.cost,
+            render: (order) => formatCost(order.cost),
+          },
+        ] satisfies DenseColumn<MaintenanceOrder>[])
+      : ([
+          {
+            // Ω4C PR-06 — total dos itens DERIVADO server-side (itemsTotal). "—" honesto quando não há item.
+            key: "itemsTotal",
+            header: "Valor total",
+            sortable: true,
+            align: "right",
+            tabular: true,
+            width: 118,
+            sortValue: (order) => order.itemsTotal,
+            render: (order) => (order.itemsTotal > 0 ? formatCost(order.itemsTotal) : "—"),
+          },
+        ] satisfies DenseColumn<MaintenanceOrder>[])),
   ];
 
-  const denseFilter = useCallback(
+  // Texto inteiro ao passar o mouse na célula que corta.
+  function cellTitle(order: MaintenanceOrder, key: string): string | undefined {
+    if (key === "description") return order.description || undefined;
+    if (key === "vehicle") return resolveVehicleName(order.vehicleId);
+    return undefined;
+  }
+
+  const today = useMemo(() => new Date().setHours(0, 0, 0, 0), []);
+  const vehicleKey = useCallback((order: MaintenanceOrder) => (vehicleById.has(order.vehicleId) ? order.vehicleId : UNKNOWN_VEHICLE), [vehicleById]);
+
+  // O recorte da aba, da busca, da viatura e de Ativos/Inativos: é sobre ele que os cartões e os gráficos contam, então
+  // o número do cartão é o de linhas que aparecem ao clicar nele.
+  const scopedFilter = useCallback(
     (rows: readonly MaintenanceOrder[], base: { search: string; isActive: MaintenanceStatusFilter }) =>
       filterMaintenanceOrders(rows, { ...base, tab: activeTab, vehicleId: vehicleFilter || undefined, resolveVehicleName }),
     [activeTab, vehicleFilter, resolveVehicleName],
   );
 
+  const denseFilter = useCallback(
+    (rows: readonly MaintenanceOrder[], base: { search: string; isActive: MaintenanceStatusFilter }) =>
+      scopedFilter(rows, base).filter((order) => {
+        if (!listFilter) return true;
+        if (listFilter.kind === "status") return order.status === listFilter.key;
+        if (listFilter.kind === "late") return isLate(order, today);
+        return (listFilter.kind === "vehicle" ? vehicleKey(order) : scheduledMonth(order)) === listFilter.key;
+      }),
+    [scopedFilter, listFilter, today, vehicleKey],
+  );
+
+  // CA-I: na janela estreita, a coluna que também está no detalhe sai da linha.
+  const tight = useNarrowScreen("(max-width: 800px)");
   const dense = useDenseList<MaintenanceOrder>({ items, columns, filter: denseFilter, defaultSort: { key: "scheduledFor", dir: "desc" } });
+
+  const scoped = useMemo(() => scopedFilter(items, { search: dense.search, isActive: dense.status }), [scopedFilter, items, dense.search, dense.status]);
+  const byVehicle = countBy(scoped, vehicleKey).sort((a, b) => b.count - a.count);
+  const byMonth = countBy(scoped, scheduledMonth).sort((a, b) => (a.key === NO_MONTH ? 1 : b.key === NO_MONTH ? -1 : b.key.localeCompare(a.key)));
+
+  function vehicleLabel(key: string): string {
+    return vehicleById.get(key)?.plate ?? "Viatura não identificada";
+  }
+
+  function applyFilter(next: ListFilter | null) {
+    setListFilter(next);
+    setExpandedId(null);
+    dense.setPage(1);
+  }
+
+  function toggleGroup(kind: "vehicle" | "month", key: string) {
+    applyFilter(listFilter?.kind === kind && listFilter.key === key ? null : { kind, key });
+  }
+
+  function filterText(filter: ListFilter): string {
+    if (filter.kind === "status") return STATUS_FILTER_LABEL[filter.key];
+    if (filter.kind === "late") return LATE_LABEL;
+    return filter.kind === "vehicle" ? vehicleLabel(filter.key) : monthLabel(filter.key);
+  }
+
+  function statusCard(status: MaintenanceStatus, look: Pick<KpiCard, "hint" | "icon" | "iconBg" | "iconColor">): KpiCard {
+    const pressed = listFilter?.kind === "status" && listFilter.key === status;
+    return {
+      ...look,
+      label: STATUS_FILTER_LABEL[status],
+      value: scoped.filter((order) => order.status === status).length,
+      pressed,
+      onClick: () => applyFilter(pressed ? null : { kind: "status", key: status }),
+    };
+  }
+
+  const kpiCards: readonly KpiCard[] = [
+    {
+      label: "Manutenções na aba",
+      hint: WORKFLOW_TABS.find((tab) => tab.value === activeTab)?.label ?? "",
+      value: scoped.length,
+      icon: Wrench,
+      iconBg: "var(--surface-panel-muted)",
+      iconColor: "var(--color-status-info)",
+      pressed: listFilter === null,
+      onClick: () => applyFilter(null),
+    },
+    ...(history
+      ? [
+          statusCard("concluida", { hint: "serviço terminado", icon: CheckCircle2, iconBg: "var(--ps-ok-fundo)", iconColor: "var(--ps-ok)" }),
+          statusCard("cancelada", { hint: "não foram feitas", icon: Ban, iconBg: "var(--ps-superficie-2)", iconColor: "var(--ps-texto-mudo)" }),
+        ]
+      : [
+          statusCard("agendada", { hint: "ainda não começaram", icon: CalendarClock, iconBg: "var(--surface-panel-muted)", iconColor: "var(--color-status-info)" }),
+          statusCard("em_execucao", { hint: "viatura em serviço", icon: Wrench, iconBg: "var(--ps-aviso-fundo)", iconColor: "var(--ps-aviso)" }),
+          {
+            label: LATE_LABEL,
+            hint: "o dia marcado já passou",
+            value: scoped.filter((order) => isLate(order, today)).length,
+            icon: AlarmClock,
+            iconBg: "var(--ps-perigo-fundo)",
+            iconColor: "var(--ps-perigo)",
+            pressed: listFilter?.kind === "late",
+            onClick: () => applyFilter(listFilter?.kind === "late" ? null : { kind: "late" }),
+          },
+        ]),
+  ];
+
+  const header = (
+    <PageHeader
+      kicker="Frota"
+      title="Manutenção"
+      subtitle="Ordens de manutenção preventivas e corretivas por viatura, com situação, custo e histórico de conclusão."
+      actions={
+        canRead ? (
+          <>
+            <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por viatura, descrição ou fornecedor…" />
+            {canCreate ? (
+              <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
+                <Plus size={15} aria-hidden /> Nova manutenção
+              </button>
+            ) : null}
+          </>
+        ) : undefined
+      }
+    />
+  );
+
+  if (!canRead) {
+    return (
+      <section className="page-stack work-orders-page">
+        {header}
+        <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem acesso às manutenções da frota. Peça ao administrador da organização." />
+      </section>
+    );
+  }
+
+  const narrowed = Boolean(listFilter || vehicleFilter || dense.hasActiveFilters);
+  const chartNote = (groups: number) => [groups > MAX_BARS ? `${MAX_BARS} de ${groups}` : null, windowNote].filter(Boolean).join(" · ");
 
   return (
     <section className="page-stack work-orders-page">
-      <header className="page-heading page-heading--row">
-        <div>
-          <span>Frota</span>
-          <h1>Manutenção</h1>
-          <p>Ordens de manutenção preventivas e corretivas por viatura, com situação, custo e histórico de conclusão.</p>
-        </div>
-        <div className="work-orders-actions">
-          <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por viatura, descrição ou fornecedor…" />
-          {canCreate ? (
-            <Button type="button" onClick={openCreate}>
-              <Plus size={16} aria-hidden /> Nova manutenção
-            </Button>
-          ) : null}
-        </div>
-      </header>
+      {header}
 
-      {error ? (
-        <Alert title="Não foi possível carregar as manutenções" tone="warning">
-          {error}
-        </Alert>
-      ) : null}
+      {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
 
       {actionError ? (
         <Alert title="Ação não concluída" tone="danger">
@@ -359,77 +520,171 @@ export function ManutencaoPage() {
         </Alert>
       ) : null}
 
-      <div style={tabRowStyle} role="group" aria-label="Filtrar manutenções por fluxo">
-        {WORKFLOW_TABS.map((tab) => (
-          <Button
-            key={tab.value}
-            type="button"
-            variant={activeTab === tab.value ? "primary" : "ghost"}
-            aria-pressed={activeTab === tab.value}
-            onClick={() => setTab(tab.value)}
-          >
-            {tab.label}
-          </Button>
-        ))}
+      <div className={history ? "pat-kpi-row pat-kpi-row--3" : "pat-kpi-row pat-kpi-row--4 pat-kpi-row--patios"} aria-busy={loading || undefined}>
+        {kpiCards.map((card, index) => {
+          // O primeiro cartão ligado é a aba sem filtro: publica o estado, sem o selo.
+          const marked = card.pressed && index > 0;
+          return (
+            <KpiStatCard
+              key={card.label}
+              icon={card.icon}
+              iconBg={card.iconBg}
+              iconColor={card.iconColor}
+              value={noData ? "—" : card.value.toLocaleString("pt-BR")}
+              label={card.label}
+              hint={noData ? "sem dado agora" : truncated ? `nos primeiros ${items.length}` : card.hint}
+              pressed={card.pressed}
+              border={marked ? PRESSED_BORDER : undefined}
+              tag={marked ? PRESSED_TAG : undefined}
+              onClick={card.onClick}
+            />
+          );
+        })}
       </div>
 
-      <div style={filterRowStyle}>
-        <div style={statusRowStyle}>
-          {STATUS_TABS.map((tab) => (
-            <Button
-              key={tab.value}
-              type="button"
-              size="sm"
-              variant={dense.status === tab.value ? "primary" : "ghost"}
-              aria-pressed={dense.status === tab.value}
-              onClick={() => dense.setStatus(tab.value)}
-            >
-              {tab.label}
-            </Button>
-          ))}
+      {scoped.length > 0 ? (
+        <div style={chartRowStyle}>
+          <div style={chartStyle}>
+            <Card title="Manutenções por viatura" action={<span style={countStyle}>{chartNote(byVehicle.length)}</span>}>
+              <ProportionBars
+                ariaLabel="Manutenções por viatura"
+                pressedKey={listFilter?.kind === "vehicle" ? listFilter.key : null}
+                onSelect={(key) => toggleGroup("vehicle", key)}
+                items={byVehicle.slice(0, MAX_BARS).map(({ key, count }) => ({
+                  key,
+                  label: vehicleLabel(key),
+                  value: count,
+                  displayValue: count.toLocaleString("pt-BR"),
+                  color: "var(--color-status-info)",
+                }))}
+              />
+            </Card>
+          </div>
+          <div style={chartStyle}>
+            <Card title="Manutenções por mês agendado" action={<span style={countStyle}>{chartNote(byMonth.length)}</span>}>
+              <ProportionBars
+                ariaLabel="Manutenções por mês agendado"
+                pressedKey={listFilter?.kind === "month" ? listFilter.key : null}
+                onSelect={(key) => toggleGroup("month", key)}
+                items={byMonth.slice(0, MAX_BARS).map(({ key, count }) => ({
+                  key,
+                  label: monthLabel(key),
+                  value: count,
+                  displayValue: count.toLocaleString("pt-BR"),
+                  color: "var(--color-status-info)",
+                }))}
+              />
+            </Card>
+          </div>
         </div>
-        <Select label="Viatura" value={vehicleFilter} onChange={(event) => setVehicleParam(event.target.value)}>
-          <option value="">Todas as viaturas</option>
-          {vehicles.map((vehicle) => (
-            <option key={vehicle.id} value={vehicle.id}>
-              {vehicle.plate} {vehicle.model}
-            </option>
-          ))}
-        </Select>
-        {error ? (
-          <Button type="button" size="sm" variant="secondary" onClick={() => void refresh()}>
-            <RefreshCw size={14} aria-hidden /> Tentar novamente
-          </Button>
-        ) : null}
-      </div>
+      ) : null}
+
+      <FilterChip label={listFilter ? filterText(listFilter) : null} onClear={() => applyFilter(null)} />
 
       <Card
         title="Manutenções"
         action={
           <span style={countStyle}>
             {dense.total} registro(s)
-            {pagination.total > items.length ? ` · janela: primeiros ${items.length} de ${pagination.total}` : ""}
+            {windowNote ? ` · ${windowNote}` : ""}
           </span>
         }
       >
+        <div style={filterRowStyle}>
+          <div style={filterGroupStyle}>
+            <div className="pat-os-tabs" role="tablist" aria-label="Filtrar manutenções por fluxo">
+              {WORKFLOW_TABS.map((tab) => (
+                <button
+                  key={tab.value}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === tab.value}
+                  className={activeTab === tab.value ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"}
+                  onClick={() => setTab(tab.value)}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+            <div className="pat-os-tabs" role="tablist" aria-label="Filtrar manutenções por registro ativo ou inativo">
+              {STATUS_TABS.map((tab) => (
+                <button
+                  key={tab.value}
+                  type="button"
+                  role="tab"
+                  aria-selected={dense.status === tab.value}
+                  className={dense.status === tab.value ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"}
+                  onClick={() => {
+                    setExpandedId(null);
+                    dense.setStatus(tab.value);
+                  }}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <Select label="Viatura" value={vehicleFilter} onChange={(event) => setVehicleParam(event.target.value)}>
+            <option value="">Todas as viaturas</option>
+            {vehicles.map((vehicle) => (
+              <option key={vehicle.id} value={vehicle.id}>
+                {vehicle.plate} {vehicle.model}
+              </option>
+            ))}
+          </Select>
+        </div>
+
         {loading && items.length === 0 ? <Skeleton lines={5} /> : null}
 
-        {!loading && !error && dense.total === 0 ? (
-          <EmptyState
-            title="Nenhuma manutenção nesta aba"
+        {!loading && unavailable ? (
+          <StatePanel
+            tone="error"
+            embedded
+            title="Não foi possível carregar as manutenções"
+            detail={error ?? "Verifique a conexão e tente de novo."}
+            actions={<StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />}
+          />
+        ) : null}
+
+        {!loading && !unavailable && dense.total === 0 ? (
+          <StatePanel
+            tone="empty"
+            embedded
+            title={narrowed ? "Nenhuma manutenção neste filtro" : "Nenhuma manutenção nesta aba"}
             detail={
-              dense.hasActiveFilters
-                ? "Ajuste a busca ou a situação para encontrar ordens de manutenção."
-                : activeTab === "historico"
+              narrowed
+                ? "Ajuste a busca, a viatura ou a situação para encontrar ordens de manutenção."
+                : history
                   ? "Ordens concluídas ou canceladas aparecerão aqui."
                   : "Registre a primeira manutenção para acompanhar a frota."
             }
           />
         ) : null}
 
-        {!error && dense.total > 0 ? (
+        {dense.total > 0 ? (
           <>
-            <DenseTable rows={dense.visibleItems} keyForRow={(order) => order.id} columns={columns} sort={dense.sort} onSort={dense.toggleSort} />
+            <DenseTable
+              rows={dense.visibleItems}
+              keyForRow={(order) => order.id}
+              columns={tight ? columns.filter((column) => column.key !== "itemsTotal") : columns}
+              sort={dense.sort}
+              onSort={dense.toggleSort}
+              cellTitle={cellTitle}
+              onRowClick={(order) => setExpandedId((current) => (current === order.id ? null : order.id))}
+              expandedKey={expandedId}
+              renderDetail={(order) => (
+                <MaintenanceDetail
+                  order={order}
+                  vehicle={vehicleById.get(order.vehicleId)}
+                  canUpdate={canUpdate}
+                  busy={busyId === order.id}
+                  onEdit={() => openEdit(order)}
+                  onSchedule={() => openSchedule(order)}
+                  onTransition={(transition) => void applyTransition(order, transition)}
+                  onToggleActive={() => void toggleActive(order)}
+                />
+              )}
+            />
             <DenseListPagination
               page={dense.page}
               pageSize={dense.pageSize}
@@ -457,7 +712,8 @@ export function ManutencaoPage() {
           canRemovePayable={can("financial_titles:update")}
           canLinkSupplier={can("suppliers:read")}
           onClose={closeModal}
-          onSaved={() => {
+          onSaved={(saved) => {
+            keepSaved(saved);
             closeModal();
             void refresh();
           }}
@@ -470,14 +726,126 @@ export function ManutencaoPage() {
           order={completing}
           context={context}
           onClose={() => setCompleting(null)}
-          onCompleted={() => {
+          onCompleted={(saved) => {
+            keepSaved(saved);
             setCompleting(null);
+            void refresh();
+          }}
+        />
+      ) : null}
+
+      {scheduling ? (
+        <WorkshopScheduleModal
+          key={scheduling.id}
+          order={scheduling}
+          context={context}
+          currentUserId={session?.user.id ?? null}
+          // MESMO predicado da rota POST /maintenance-orders/:id/workshop (update + workshop + tela).
+          canUpdate={canUpdate}
+          canWorkshop={can("maintenance_orders:workshop")}
+          canScreen={can("screen:fleet.maintenance")}
+          onClose={() => setScheduling(null)}
+          onEditSchedule={() => {
+            // salvar oficina e data/hora = gesto do formulário existente (PATCH update).
+            const target = scheduling;
+            setScheduling(null);
+            openEdit(target);
+          }}
+          onTransitioned={() => {
             void refresh();
           }}
         />
       ) : null}
     </section>
   );
+}
+
+function MaintenanceDetail({
+  order,
+  vehicle,
+  canUpdate,
+  busy,
+  onEdit,
+  onSchedule,
+  onTransition,
+  onToggleActive,
+}: {
+  readonly order: MaintenanceOrder;
+  readonly vehicle: Vehicle | undefined;
+  readonly canUpdate: boolean;
+  readonly busy: boolean;
+  readonly onEdit: () => void;
+  readonly onSchedule: () => void;
+  readonly onTransition: (transition: MaintenanceTransition) => void;
+  readonly onToggleActive: () => void;
+}) {
+  // Referência humana (placa · tipo) para o leitor de tela.
+  const ref = vehicle ? `${vehicle.plate} · ${getMaintenanceTypeLabel(order.type)}` : getMaintenanceTypeLabel(order.type);
+  return (
+    <div className="pat-ab-detail-content">
+      <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
+        <div className="pat-ab-detail-col">
+          <DetailProp label="Situação">
+            <Chip tone={getMaintenanceStatusTone(order.status)}>{getMaintenanceStatusLabel(order.status)}</Chip>
+          </DetailProp>
+          <DetailProp label="Tipo">
+            <Chip tone={getMaintenanceTypeTone(order.type)}>{getMaintenanceTypeLabel(order.type)}</Chip>
+          </DetailProp>
+          <DetailProp label="Viatura">
+            {vehicle ? (
+              <Link to="/cadastros/viaturas" aria-label={`Ver viatura ${vehicle.plate} em Cadastros`}>
+                <strong>{vehicle.plate}</strong> {vehicle.model}
+              </Link>
+            ) : (
+              "—"
+            )}
+          </DetailProp>
+          <DetailProp label="Fornecedor">{order.supplier ?? "—"}</DetailProp>
+          <DetailProp label="Odômetro">{formatKm(order.odometer)}</DetailProp>
+          <DetailProp label="Custo">{formatCost(order.cost)}</DetailProp>
+          <DetailProp label="Itens">{order.itemCount > 0 ? order.itemCount : "—"}</DetailProp>
+          <DetailProp label="Valor total">{order.itemsTotal > 0 ? formatCost(order.itemsTotal) : "—"}</DetailProp>
+        </div>
+        <div className="pat-ab-detail-col">
+          <DetailProp label="Agendada para">{formatMaintenanceDate(order.scheduledFor)}</DetailProp>
+          <DetailProp label="Concluída em">{formatMaintenanceDate(order.completedAt)}</DetailProp>
+          <DetailProp label="Próxima manutenção">{formatMaintenanceDate(order.nextDueAt)}</DetailProp>
+          <DetailProp label="Próximo odômetro">{formatKm(order.nextDueOdometer)}</DetailProp>
+          <DetailProp label="Registro">{order.isActive ? "Ativo" : "Inativo"}</DetailProp>
+          <DetailProp label="Registrada em">{formatMaintenanceDate(order.createdAt)}</DetailProp>
+        </div>
+      </div>
+      <DetailProp label="Descrição">
+        <span style={descriptionStyle}>{order.description || "—"}</span>
+      </DetailProp>
+      {canUpdate ? (
+        <div className="pat-ab-detail-actions">
+          <Button type="button" size="sm" variant="secondary" aria-label={`Editar manutenção ${ref}`} onClick={onEdit}>
+            <Pencil size={14} aria-hidden /> Editar
+          </Button>
+          <Button type="button" size="sm" variant="secondary" aria-label={`Agendar oficina da manutenção ${ref}`} onClick={onSchedule}>
+            <CalendarClock size={14} aria-hidden /> Agendar oficina
+          </Button>
+          <StatusTransitionMenu order={order} disabled={busy} onPick={onTransition} />
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            disabled={busy}
+            aria-label={`${order.isActive ? "Desativar" : "Reativar"} manutenção ${ref}`}
+            onClick={onToggleActive}
+          >
+            {order.isActive ? <Ban size={14} aria-hidden /> : <RotateCcw size={14} aria-hidden />}
+            {order.isActive ? "Desativar" : "Reativar"}
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function formatKm(value: number | null): string {
+  return value === null ? "—" : `${value.toLocaleString("pt-BR")} km`;
 }
 
 // Menu de transição: só oferece as próximas situações válidas a partir da atual.

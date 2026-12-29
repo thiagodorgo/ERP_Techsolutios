@@ -224,6 +224,9 @@ Modo demonstração: selo "Dados demonstrativos" (`StatusPill`).
   entrada no mesmo PR). O censo de cores é por VALOR normalizado (`#FFF` conta como `#ffffff`), então trocar um hex por
   outro mantendo a contagem é acusado. Piso anti-vacuidade: `rotasTotal` e `arquivosTotal` atuais não podem ficar
   abaixo do congelado.
+  Na lista, só com `desatualizado`: `/patios/processos/qr/:code`. Ela localiza o processo pela etiqueta e redireciona ao
+  dossiê, sem nunca mostrar dado guardado, então a faixa de dados desatualizados não se aplica. A guarda não tem outro
+  meio de declarar isso; cabeçalho, vazio, erro, sem acesso e carregando seguem cobrados.
 - O que a catraca CONGELA sem julgar: a API da biblioteca que ainda recebe hex (`KpiStatCard` `iconColor/iconBg`,
   `StatusPill` `bg/fg`, `KpiStatTag`), o hex inline do `StatePanel` (23 ocorrências em 10 valores) e `styles/app.css`.
   Migram em bloco próprio; até lá a contagem só pode cair. A catraca é triagem TEXTUAL (sinal no fecho da tela), não prova

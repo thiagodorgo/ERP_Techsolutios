@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/theme/ps_cores.dart';
+import '../../../shared/theme/ps_letra.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
 import '../data/checklist_repository.dart';
@@ -164,8 +165,12 @@ class _VehicleViewSelector extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+      // Quebra a linha em vez de cortar: com a letra do aparelho aumentada, as
+      // quatro vistas não cabem lado a lado.
+      child: Wrap(
+        alignment: WrapAlignment.spaceEvenly,
+        spacing: 4,
+        runSpacing: 8,
         children: VehicleAssetHelper.views.map((view) {
           final selected = activeView == view;
           return GestureDetector(
@@ -203,7 +208,7 @@ class _VehicleViewSelector extends StatelessWidget {
                   Text(
                     VehicleAssetHelper.viewLabels[view] ?? view,
                     style: TextStyle(
-                      fontSize: 9,
+                      fontSize: PsLetra.legenda,
                       color: selected
                           ? Theme.of(context).colorScheme.primary
                           : context.psCores.textoMudo,

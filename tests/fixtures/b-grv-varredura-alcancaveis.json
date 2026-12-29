@@ -21,6 +21,8 @@
     "GET /api/v1/authority-removals/:callId",
     "GET /api/v1/authority-removals/:callId/handoff",
     "GET /api/v1/authority-removals/:callId/options",
+    "GET /api/v1/authority-removals/:callId/photos",
+    "GET /api/v1/authority-removals/:callId/photos/:photoRef",
     "GET /api/v1/authority-removals/preferences",
     "GET /api/v1/authority-units",
     "GET /api/v1/authority-units/:unitId",
@@ -55,6 +57,7 @@
     "GET /api/v1/impound-processes/:processId/documents",
     "GET /api/v1/impound-processes/:processId/documents/:documentId",
     "GET /api/v1/impound-processes/:processId/documents/:documentId/versions",
+    "GET /api/v1/impound-processes/:processId/documents/:documentId/versions/:version",
     "GET /api/v1/impound-processes/:processId/entry-charge-options",
     "GET /api/v1/impound-processes/:processId/entry-charges",
     "GET /api/v1/impound-processes/:processId/events",
@@ -68,6 +71,7 @@
     "GET /api/v1/impound-processes/:processId/inspection/suggestion",
     "GET /api/v1/impound-processes/:processId/inspection/versions",
     "GET /api/v1/impound-processes/:processId/issuing-letterhead",
+    "GET /api/v1/impound-processes/:processId/legacy-inspection-confirmation",
     "GET /api/v1/impound-processes/:processId/legacy-photos",
     "GET /api/v1/impound-processes/:processId/legacy-photos/:photoId/file",
     "GET /api/v1/impound-processes/:processId/legal-restrictions",
@@ -141,6 +145,7 @@
     "GET /api/v1/price-tables/yard-sheets",
     "GET /api/v1/price-tables/yard-sheets/:sheetId",
     "GET /api/v1/price-tables/yard-sheets/:sheetId/items",
+    "GET /api/v1/provider-assignments",
     "GET /api/v1/provider-connections",
     "GET /api/v1/provider-vehicles",
     "GET /api/v1/provider-vehicles/:vehicleId",
@@ -149,6 +154,7 @@
     "GET /api/v1/reference-documents/:documentId",
     "GET /api/v1/reports/process-movements",
     "GET /api/v1/reports/removals",
+    "GET /api/v1/reports/scopes",
     "GET /api/v1/suppliers",
     "GET /api/v1/suppliers/:supplierId",
     "GET /api/v1/teams",
@@ -163,6 +169,8 @@
     "GET /api/v1/vehicle-identities/:identityId",
     "GET /api/v1/vehicles",
     "GET /api/v1/vehicles/:vehicleId",
+    "GET /api/v1/work-orders/:workOrderId/authority-removal-photos",
+    "GET /api/v1/work-orders/:workOrderId/authority-removal-photos/:photoRef",
     "GET /api/v1/yard-areas/:areaId",
     "GET /api/v1/yard-areas/:areaId/spots",
     "GET /api/v1/yard-groups",
@@ -240,6 +248,7 @@
     "POST /api/v1/impound-processes/:processId/parties",
     "POST /api/v1/impound-processes/:processId/parties/:roleId/end",
     "POST /api/v1/impound-processes/:processId/reception-documents/confirm",
+    "POST /api/v1/impound-processes/:processId/reception-pending",
     "POST /api/v1/impound-processes/:processId/reentry",
     "POST /api/v1/impound-processes/:processId/release/checks",
     "POST /api/v1/impound-processes/:processId/release/consume",
@@ -272,6 +281,8 @@
     "POST /api/v1/parties",
     "POST /api/v1/parties/registry/search",
     "POST /api/v1/parties/similar",
+    "POST /api/v1/provider-assignments",
+    "POST /api/v1/provider-assignments/end",
     "POST /api/v1/provider-connections",
     "POST /api/v1/provider-connections/:connectionId/activate",
     "POST /api/v1/provider-connections/:connectionId/default",
@@ -403,6 +414,13 @@
       "rota": "GET /api/v1/impound-processes/:processId/documents/:documentId/versions",
       "chaves": [
         "versions[].payload.settledTotal"
+      ],
+      "motivo": "Documentos do processo: valor recebido no termo e débito em aberto na saída judicial. O valor do arremate continua vazio."
+    },
+    {
+      "rota": "GET /api/v1/impound-processes/:processId/documents/:documentId/versions/:version",
+      "chaves": [
+        "data.payload.settledTotal"
       ],
       "motivo": "Documentos do processo: valor recebido no termo e débito em aberto na saída judicial. O valor do arremate continua vazio."
     },

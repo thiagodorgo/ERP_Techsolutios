@@ -263,6 +263,12 @@ export class AuthorityPortalService {
     return this.isLocationNoticeRequired(credential) ? "notice_required" : "pass";
   }
 
+  async authenticatePhotoAuthor(authorization: string | undefined) {
+    const credential = await this.activeCredentialFor(authorization);
+    if (!credential) return undefined;
+    return { tenantId: this.deps.tenantId, credentialId: credential.id };
+  }
+
   // B-GRAVE-LOC-GATE-AUTORIDADE — aceite vigente ⇔ versão igual à vigente E timestamp presente.
   private isLocationNoticeRequired(credential: AuthorityCredential): boolean {
     return (

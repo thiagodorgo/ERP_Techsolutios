@@ -9,6 +9,8 @@ import {
 import type { LegacyReconciliationReport } from "./reconciliation.types.js";
 import type { LegacyGeographyProjection } from "./importers/geographic.js";
 import { compareLegacyGeographicProjection, type PersistedGeographicState } from "./importers/geographic.import.js";
+import { readLegacyBatchIssueSummary } from "./legacy-import-issues.service.js";
+import { readM08Checkpoint } from "./legacy-import.types.js";
 
 /**
  * B-LEG-M05-08b — único corpo que persiste resultados de reconciliação (extraído do save para ser chamado dentro
@@ -67,6 +69,19 @@ export async function saveLegacyReconciliationTx(
 
 export class PrismaLegacyReconciliationRepository implements LegacyReconciliationRepository {
   constructor(private readonly client: PrismaClient) {}
+
+  batchIssueReport(tenantId: string, batchId: string) {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const batch = await tx.legacyImportBatch.findFirst({
+        where: { tenant_id: tenantId, id: batchId },
+        select: { checkpoint: true, state: true, updated_at: true },
+      });
+      if (!batch) return undefined;
+      const summary = await readLegacyBatchIssueSummary(tx, tenantId, batchId, readM08Checkpoint(batch.checkpoint)?.buyerAuctionExited);
+      return summary.reasons.length > 0
+        ? { complete: batch.state === "done", updatedAt: batch.updated_at, summary } : undefined;
+    }, { isolationLevel: "RepeatableRead" });
+  }
 
   payoutSummary(tenantId: string, batchId: string): Promise<unknown> {
     return withTenantRls(this.client, tenantId, async (tx) => {

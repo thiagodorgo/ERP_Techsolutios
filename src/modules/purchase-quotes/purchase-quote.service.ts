@@ -12,8 +12,9 @@ import { resolveCostsVisibleForActor } from "../inventory/inventory.service.js";
 import type { ApprovalService } from "../work-orders/approval.service.js";
 import type { ApprovalActorContext, ApprovalAuditContext } from "../work-orders/approval.types.js";
 import { keepHiddenUnitValues, type HiddenValueRefusals } from "../purchase-orders/purchase-hidden-value.js";
-import { InMemoryPurchaseQuoteRepository, type PurchaseQuoteRepository, type PurchaseQuoteStore } from "./purchase-quote.repository.js";
+import { InMemoryPurchaseQuoteRepository, type PurchaseQuoteRepository, type PurchaseQuoteShareMarkers, type PurchaseQuoteStore } from "./purchase-quote.repository.js";
 import {
+  PURCHASE_QUOTE_PERMISSIONS,
   PURCHASE_QUOTE_VOIDABLE_FROM,
   PurchaseQuoteError,
   purchaseQuoteNotFound,
@@ -21,6 +22,8 @@ import {
   type ListPurchaseQuotesResult,
   type PurchaseQuote,
   type PurchaseQuoteActorContext,
+  type PurchaseQuoteDetail,
+  type PurchaseQuoteShareLink,
   type PurchaseQuoteStatus,
   type UpdatePurchaseQuoteDraftInput,
 } from "./purchase-quote.types.js";
@@ -120,10 +123,16 @@ export class PurchaseQuoteService {
     );
   }
 
-  async get(actor: PurchaseQuoteActorContext, quoteId: string): Promise<PurchaseQuote> {
+  async get(actor: PurchaseQuoteActorContext, quoteId: string): Promise<PurchaseQuoteDetail> {
     const id = parseRequiredUuid(quoteId, "quoteId");
     const scope = await this.scopeOf(actor);
-    return this.repository.withTenant(actor.tenantId, async (store) => syncDecision(store, await findScoped(store, actor, scope, id)));
+    return this.repository.withTenant(actor.tenantId, async (store) => {
+      const quote = await syncDecision(store, await findScoped(store, actor, scope, id));
+      if (!actor.permissions.includes(PURCHASE_QUOTE_PERMISSIONS.share)) return quote;
+
+      const markers = await store.readShareMarkers(actor.tenantId, id, quote.yard_id);
+      return { ...quote, shareLink: markers ? projectShareLink(markers, new Date()) : null };
+    });
   }
 
   async share(actor: PurchaseQuoteActorContext, quoteId: string): Promise<{ token: string; expiresAt: string }> {
@@ -273,6 +282,15 @@ export class PurchaseQuoteService {
   private scopeOf(actor: PurchaseQuoteActorContext): Promise<EffectiveUserAccessScope> {
     return resolveActorAccessScope(this.deps.accessScopes, actor);
   }
+}
+
+function projectShareLink(markers: PurchaseQuoteShareMarkers, at: Date): PurchaseQuoteShareLink {
+  const expiresAt = markers.expiresAt.toISOString();
+  // A ordem dos marcadores acompanha o consumo: uso, revogação/anulação e prazo.
+  if (markers.usedAt) return { status: "used", expiresAt };
+  if (markers.revokedAt || markers.quoteStatus === "void") return { status: "revoked", expiresAt };
+  if (markers.expiresAt.getTime() <= at.getTime()) return { status: "expired", expiresAt };
+  return { status: "active", expiresAt };
 }
 
 /** Organização pela RLS/tenant-first do repositório; pátio pelo alcance do ator. Fora do alcance = 404 uniforme. */

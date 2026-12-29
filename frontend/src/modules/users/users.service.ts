@@ -17,22 +17,46 @@ import type {
   UsersApiContext,
   UsersData,
   UsersFilters,
+  UserPermissionGrant,
   WorkOrderCreateGrant,
 } from "./users.types";
 
-export async function listWorkOrderCreateGrants(context: UsersApiContext, userId: string): Promise<WorkOrderCreateGrant[]> {
+const pickupCorrectionPermission = "auction:pickup_authorization_revoke";
+
+async function listPermissionGrants(context: UsersApiContext, userId: string, permission: string): Promise<UserPermissionGrant[]> {
   const data = await apiData<unknown>(`/users/${encodeURIComponent(userId)}/permission-grants`, context);
   if (!Array.isArray(data)) throw new Error("Invalid permission grants response");
-  return data.filter((value): value is WorkOrderCreateGrant => {
+  return data.filter((value): value is UserPermissionGrant => {
     if (!value || typeof value !== "object") throw new Error("Invalid permission grant");
     const grant = value as Record<string, unknown>;
-    if (grant.permission !== "work_orders:create") return false;
+    if (grant.permission !== permission) return false;
     if (typeof grant.id !== "string" || (grant.effect !== "allow" && grant.effect !== "deny") ||
       typeof grant.startsAt !== "string" || Number.isNaN(Date.parse(grant.startsAt)) ||
       !(grant.expiresAt === null || (typeof grant.expiresAt === "string" && !Number.isNaN(Date.parse(grant.expiresAt)))) ||
       !(grant.revokedAt === null || typeof grant.revokedAt === "string")) throw new Error("Invalid permission grant");
     return true;
   });
+}
+
+export function listWorkOrderCreateGrants(context: UsersApiContext, userId: string) {
+  return listPermissionGrants(context, userId, "work_orders:create");
+}
+
+export async function readPickupCorrectionGrant(context: UsersApiContext, userId: string) {
+  const grants = await listPermissionGrants(context, userId, pickupCorrectionPermission);
+  const now = Date.now();
+  const active = grants.filter((grant) => !grant.revokedAt && Date.parse(grant.startsAt) <= now &&
+    (!grant.expiresAt || Date.parse(grant.expiresAt) > now));
+  return active.find((grant) => grant.effect === "deny") ?? active.find((grant) => grant.effect === "allow") ?? null;
+}
+
+export async function grantPickupCorrection(context: UsersApiContext, userId: string, reason: string, expiresAt: string | null) {
+  await apiRequest(`/users/${encodeURIComponent(userId)}/permission-grants`, {
+    ...context,
+    method: "POST",
+    body: { permission: pickupCorrectionPermission, effect: "allow", reason, expiresAt },
+  });
+  return readPickupCorrectionGrant(context, userId);
 }
 
 export async function setWorkOrderCreateGrant(context: UsersApiContext, userId: string, effect: "allow" | "deny", reason: string,
@@ -43,6 +67,12 @@ export async function setWorkOrderCreateGrant(context: UsersApiContext, userId: 
   if (oppositeId) await apiRequest(`${path}/${encodeURIComponent(oppositeId)}`, { ...context, method: "DELETE", body: { reason } });
   if (!stillCurrent()) throw new Error("Context changed");
   return listWorkOrderCreateGrants(context, userId);
+}
+
+// B-LEG-M09-06d — POST /impound-late-entry-grants (perm late_entry:grant). Só a pessoa e o motivo: o dia é do servidor,
+// e quem autoriza é o ator autenticado.
+export async function grantLateEntry(context: UsersApiContext, requesterUserId: string, reason: string): Promise<void> {
+  await apiRequest<unknown>("/impound-late-entry-grants", { ...context, method: "POST", body: { requesterUserId, reason } });
 }
 
 const EMPTY_PAGINATION = { limit: 20, offset: 0, total: 0 } as const;

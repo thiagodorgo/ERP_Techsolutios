@@ -6,6 +6,7 @@ import {
   type EffectiveUserAccessScope,
   type UserAccessScopeReader,
 } from "../core-saas/access-scope/user-access-scope.js";
+import { TERM_TEMPLATES, type TermTemplate } from "../branches/branch.types.js";
 import { assertYardAccountOnUpdate, InMemoryYardRepository, type YardRepository } from "./yard.repository.js";
 import type {
   ListYardResult,
@@ -111,6 +112,7 @@ export class YardService {
       capacityHint: parseOptionalCapacityHint(body.capacity_hint ?? body.capacityHint) ?? undefined,
       timezone: parseTimezone(body.timezone),
       active: readOptionalBoolean(body.active) ?? true,
+      termTemplate: parseYardTermTemplate(body.term_template !== undefined ? body.term_template : body.termTemplate) ?? "DEFAULT",
       policeStationId: parseOptionalUuid(body.police_station_id ?? body.policeStationId, "policeStationId"),
       financialAccountId,
       accountLink: accountLinkOf(actor, body, financialAccountId),
@@ -204,6 +206,7 @@ export class YardService {
       capacityHint: parseOptionalCapacityHint(body.capacity_hint ?? body.capacityHint),
       timezone: parseOptionalTimezone(body.timezone),
       active,
+      termTemplate: parseYardTermTemplate(body.term_template !== undefined ? body.term_template : body.termTemplate),
       policeStationId: parseNullableUuid(body.police_station_id ?? body.policeStationId, "policeStationId"),
       financialAccountId,
       accountLink: accountLinkOf(actor, body, financialAccountId),
@@ -603,4 +606,10 @@ async function createPrismaYardService(): Promise<YardService> {
 async function createPrismaOccupancyService(): Promise<OccupancyService> {
   const { createPrismaYardRepository } = await import("./yard-prisma.repository.js");
   return new OccupancyService(await createPrismaYardRepository());
+}
+
+// B-LEG-IMPRESSOS-F2d — ausente não muda (na criação, vale o termo comum); fora da lista → 422 e nada é gravado.
+function parseYardTermTemplate(value: unknown): TermTemplate | undefined {
+  if (value === undefined || TERM_TEMPLATES.includes(value as TermTemplate)) return value as TermTemplate | undefined;
+  throw new YardError(422, "YARD_INVALID", "invalid_term_template", "Escolha um modelo do termo de liberação da lista.");
 }

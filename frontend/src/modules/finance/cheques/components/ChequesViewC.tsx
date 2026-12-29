@@ -3,7 +3,7 @@ import { useState, type ReactNode } from "react";
 import { formatMoney } from "../cheque-cash-impact";
 import type { Cheque } from "../cheques.types";
 import { EMPTY_FILTER, type ChequeListFilter } from "../useCheques";
-import { ChequeDetail, ChequesTable, CountSkeleton, daysUntilDue, filterLabel, ListStates, ServerPager, type ChequesViewModel } from "./cheques.shared";
+import { ChequeDetail, ChequesTable, CountSkeleton, daysUntilDue, filterLabel, ListStates, MissingSettlementToggle, ServerPager, type ChequesViewModel } from "./cheques.shared";
 import { AccountSelect, ChequesBlocking, ChequesHeader, ChequesStates, FilterChipBar } from "./ChequesViewA";
 
 // B-SAN3-24 (24a) — APARÊNCIA C "Agenda do bom para" (referência aprovada `screen-refs/cheques-3opcoes.reference.html`,
@@ -176,7 +176,7 @@ export function ChequesViewC(model: ChequesViewModel) {
     model.onFilter({ ...EMPTY_FILTER, accountId: model.filter.accountId, ...next });
   };
   const summaryPressed = (next: Partial<ChequeListFilter>) =>
-    bucket === null && model.filter.status === (next.status ?? null) && model.filter.direction === (next.direction ?? null) && model.filter.link === (next.link ?? null);
+    bucket === null && !model.filter.missingSettlement && model.filter.status === (next.status ?? null) && model.filter.direction === (next.direction ?? null) && model.filter.link === (next.link ?? null);
   const unlinkedPending = summary ? summary.pendingReceivedCount + summary.pendingIssuedCount - summary.linkedPendingCount : null;
   const card = { background: "#fff", border: "1px solid #E2E8F0", borderRadius: 14, padding: 16 } as const;
   const panelNode = (children: ReactNode) => (
@@ -184,6 +184,7 @@ export function ChequesViewC(model: ChequesViewModel) {
       <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "14px 18px 10px", flexWrap: "wrap" }}>
         <b style={{ fontSize: 14 }}>Cheques por prazo</b>
         <AccountSelect model={model} />
+        <MissingSettlementToggle model={model} />
         <span className="pat-os-count" style={{ marginLeft: "auto" }}>
           {model.list.loading ? <CountSkeleton width={64} /> : `${model.list.total ?? listItems.length} cheques`}
         </span>
@@ -205,11 +206,11 @@ export function ChequesViewC(model: ChequesViewModel) {
       ) : (
         <>
           <div className="financeiro-bc__blocks" role="group" aria-label="Prazo e situação" style={{ ...card, padding: "12px 16px", marginBottom: 16 }}>
-            <Block label="A depositar ou apresentar" count={model.counts.registered} loading={model.countsLoading} pressed={model.filter.status === "registered" && bucket === null} onClick={() => setStatusFilter(model.filter.status === "registered" && bucket === null ? null : "registered")} />
+            <Block label="A depositar ou apresentar" count={model.counts.registered} loading={model.countsLoading} pressed={model.filter.status === "registered" && bucket === null && !model.filter.missingSettlement} onClick={() => setStatusFilter(model.filter.status === "registered" && bucket === null && !model.filter.missingSettlement ? null : "registered")} />
             <Block label="Bom para já passou" count={pendingLoading ? null : bucketCount("passed")} loading={pendingLoading} pressed={bucket === "passed"} onClick={() => chooseBucket("passed")} />
             <Block label="Bom para hoje" count={pendingLoading ? null : bucketCount("today")} loading={pendingLoading} pressed={bucket === "today"} onClick={() => chooseBucket("today")} />
             <Block label="Próximos 7 dias" count={pendingLoading ? null : bucketCount("week")} loading={pendingLoading} pressed={bucket === "week"} onClick={() => chooseBucket("week")} />
-            <Block label="Depositados aguardando o banco" count={model.counts.deposited} loading={model.countsLoading} pressed={model.filter.status === "deposited"} onClick={() => setStatusFilter(model.filter.status === "deposited" ? null : "deposited")} />
+            <Block label="Depositados aguardando o banco" count={model.counts.deposited} loading={model.countsLoading} pressed={model.filter.status === "deposited" && !model.filter.missingSettlement} onClick={() => setStatusFilter(model.filter.status === "deposited" && !model.filter.missingSettlement ? null : "deposited")} />
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.25fr) minmax(0, 1fr)", gap: 16, marginBottom: 16 }}>
             <article style={card}>

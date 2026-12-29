@@ -71,6 +71,7 @@ export type JobEnvelope<TPayload extends JobPayload = JobPayload> = {
 };
 
 export type EnqueueJobOptions = {
+  readonly id?: string;
   readonly tenantId?: string;
   readonly userId?: string;
   readonly correlationId?: string;

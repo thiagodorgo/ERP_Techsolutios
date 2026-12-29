@@ -1,9 +1,11 @@
 import '../../../core/network/api_contracts.dart';
 import '../../../core/network/api_error.dart';
+import '../../../core/sync/sync_interrupted_reclaim.dart';
 import '../../../core/sync/sync_models.dart';
 import '../../../core/sync/sync_queue_repository.dart';
 import '../../../core/sync/sync_session_changed.dart';
 import '../../../core/sync/sync_session_expired.dart';
+import '../../../core/sync/sync_user_scope.dart';
 import '../domain/entry_charge_models.dart';
 import 'entry_charge_remote_api.dart';
 
@@ -15,12 +17,38 @@ class EntryChargeSyncReplayService {
   EntryChargeSyncReplayService({
     required SyncQueueRepository queue,
     required EntryChargeRemoteApi api,
+    this.beginSession,
+    this.recoveryQueue,
   }) : _queue = queue,
        _api = api;
 
   final SyncQueueRepository _queue;
   final EntryChargeRemoteApi _api;
+  final bool Function() Function()? beginSession;
+  final SyncQueueRepository? recoveryQueue;
   bool _running = false;
+
+  // A fila com escopo já perdeu o dono depois de Sair.
+  Future<EntryChargeReplayOutcome?> _interrupt(SyncAction action) async {
+    final queue = recoveryQueue;
+    if (queue == null) return null;
+    final actions = await queue.actionsForTenant(action.tenantId);
+    for (final current in actions) {
+      if (current.clientActionId != action.clientActionId ||
+          current.userId != action.userId ||
+          current.type != action.type) {
+        continue;
+      }
+      if (current.status == SyncStatus.syncing ||
+          (current.status == SyncStatus.conflict &&
+              current.lastErrorCode == syncInterruptedErrorCode)) {
+        await queue.update(action.copyWith(status: SyncStatus.pending));
+      }
+      break;
+    }
+
+    return null;
+  }
 
   Future<List<EntryChargeReplayOutcome>> replayTenant(String tenantId) async {
     if (_running || tenantId.trim().isEmpty) {
@@ -28,6 +56,8 @@ class EntryChargeSyncReplayService {
     }
     _running = true;
     try {
+      final alive = beginSession?.call() ?? () => true;
+      if (!alive()) return const <EntryChargeReplayOutcome>[];
       final outcomes = <EntryChargeReplayOutcome>[];
       final pending = await _queue.pendingForTenant(tenantId);
       for (final action in pending.where(
@@ -37,7 +67,14 @@ class EntryChargeSyncReplayService {
                 value.status == SyncStatus.failed),
       )) {
         try {
-          outcomes.add(await _replay(action));
+          if (!alive()) break;
+          final outcome = await _replay(action, alive);
+          if (outcome == null || !alive()) break;
+          outcomes.add(outcome);
+        } on SyncOwnershipError {
+          if (alive()) rethrow;
+          await _interrupt(action);
+          break;
         } on ApiPersonalDataRestrictedError {
           break;
         }
@@ -48,7 +85,10 @@ class EntryChargeSyncReplayService {
     }
   }
 
-  Future<EntryChargeReplayOutcome> _replay(SyncAction action) async {
+  Future<EntryChargeReplayOutcome?> _replay(
+    SyncAction action,
+    bool Function() alive,
+  ) async {
     final processId = _text(action.payload['process_id']);
     final items = _items(action.payload['items']);
     if (processId == null || items.isEmpty) {
@@ -70,6 +110,7 @@ class EntryChargeSyncReplayService {
     );
     await _queue.update(syncing);
     try {
+      if (!alive()) return await _interrupt(action);
       final replayIdentity = <String, Object?>{
         'client_action_id': action.clientActionId,
       };
@@ -78,6 +119,7 @@ class EntryChargeSyncReplayService {
         clientActionId: replayIdentity['client_action_id']! as String,
         items: items,
       );
+      if (!alive()) return await _interrupt(action);
       final synced = action.copyWith(
         status: SyncStatus.synced,
         processedAt: DateTime.now().toUtc(),
@@ -87,23 +129,33 @@ class EntryChargeSyncReplayService {
       await _queue.update(synced);
       return EntryChargeReplayOutcome(action: synced, receipt: result.receipt);
     } on ApiPersonalDataRestrictedError {
+      if (!alive()) {
+        await _interrupt(action);
+        rethrow;
+      }
       await _queue.update(action.copyWith(status: SyncStatus.pending));
       rethrow;
       // dart format off
     } on ApiSessionExpiredError { // sessão morta: itens de cobrança
       // dart format on
       final pending = backToPendingSessionExpired(action);
+      if (!alive()) return await _interrupt(action);
       await _queue.update(pending);
       return EntryChargeReplayOutcome(action: pending);
       // dart format off
     } on ApiReplayDeferredError { // sessão trocou: itens de cobrança
       // dart format on
       final pending = backToPendingSessionChanged(action);
+      if (!alive()) return await _interrupt(action);
       await _queue.update(pending);
       return EntryChargeReplayOutcome(action: pending);
     } on EntryChargeApiException catch (error) {
-      return _handleApiError(action, processId, error);
+      if (!alive()) return await _interrupt(action);
+      return _handleApiError(action, processId, error, alive);
+    } on SyncOwnershipError {
+      rethrow;
     } catch (_) {
+      if (!alive()) return await _interrupt(action);
       final retry = action.copyWith(
         status: SyncStatus.pending,
         retryCount: action.retryCount + 1,
@@ -116,10 +168,11 @@ class EntryChargeSyncReplayService {
     }
   }
 
-  Future<EntryChargeReplayOutcome> _handleApiError(
+  Future<EntryChargeReplayOutcome?> _handleApiError(
     SyncAction action,
     String processId,
     EntryChargeApiException error,
+    bool Function() alive,
   ) async {
     switch (error.reason) {
       case 'entry_composition_already_registered':
@@ -129,13 +182,14 @@ class EntryChargeSyncReplayService {
           lastErrorCode: error.reason,
           lastSafeError: error.safeMessage,
         );
-        await _queue.update(conflict);
         EntryChargeReceipt? receipt;
         try {
           receipt = await _api.fetchReceipt(processId);
         } catch (_) {
           // O GET é só leitura: falhar nunca transforma o 409 em sucesso.
         }
+        if (!alive()) return await _interrupt(action);
+        await _queue.update(conflict);
         return EntryChargeReplayOutcome(action: conflict, receipt: receipt);
       case 'idempotency_key_reused':
         final conflict = action.copyWith(

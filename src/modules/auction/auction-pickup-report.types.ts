@@ -36,6 +36,7 @@ export type AuctionPickupReportRow = {
   readonly chassis: string | null;
   readonly processStatus: string | null;
   readonly ownerName: string | null;
+  readonly ownerPartyId?: string | null;
   readonly uopName: string | null;
   readonly yardId: string | null;
   readonly yardName: string | null;

@@ -10,6 +10,7 @@ import test, { after } from "node:test";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { assertYardFixturePhase, historicalYardFixture, runHistoricalYardFixture } from "./helpers/yard-branch-f10-drill.js";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -19,7 +20,7 @@ if (!connectionString) {
   type Json = Record<string, any>;
   type Reply = { readonly status: number; readonly body: Json };
   type User = "yardA" | "yardNoBranch" | "branchX" | "branchEmpty" | "legacyX" | "org" | "none";
-  type Driver = "xA1" | "yA1" | "gA1" | "yB1" | "nb1" | "nul1" | "other" | "w1";
+  type Driver = "xA1" | "yA1" | "gA1" | "yB1" | "nul1" | "other" | "w1";
 
   const admin = createPrismaClient(connectionString);
   let role: EphemeralRole | undefined;
@@ -47,7 +48,11 @@ if (!connectionString) {
     const yard = (name: string, branchId: string | null) => id("INSERT INTO yards (tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,$3,'Rua F10b')", seed.tenant, branchId, name);
     seed.yardA = await yard("Pátio A", seed.branchX);
     seed.yardB = await yard("Pátio B", seed.branchY);
-    seed.yardNoBranch = await yard("Pátio sem filial", null);
+    if (historicalYardFixture) {
+      seed.yardNoBranch = await yard("Pátio sem filial", null);
+      assert.deepEqual(await q("SELECT branch_id FROM yards WHERE id = $1::uuid", seed.yardNoBranch),
+        [{ branch_id: null }], "a semente histórica grava pátio realmente sem filial");
+    }
 
     // `legacyX` e `none` sem user_role_assignment (a herança de filial e o vazio, não a organização inteira — regra F6).
     const user = async (name: User | "linked", branchId: string | null = null) => {
@@ -61,12 +66,11 @@ if (!connectionString) {
     const grant = (userId: string, type: string, branchId: string | null, yardId: string | null) =>
       q("INSERT INTO user_access_scopes (tenant_id,user_id,scope_type,branch_id,yard_id,created_by,updated_by) VALUES ($1::uuid,$2::uuid,$3,$4::uuid,$5::uuid,$2::uuid,$2::uuid)", seed.tenant, userId, type, branchId, yardId);
     const yardAUser = await user("yardA");
-    const yardNoBranchUser = await user("yardNoBranch");
     const branchXUser = await user("branchX");
     const branchEmptyUser = await user("branchEmpty");
     const orgUser = await user("org");
     await grant(yardAUser, "YARD", null, seed.yardA);
-    await grant(yardNoBranchUser, "YARD", null, seed.yardNoBranch);
+    if (historicalYardFixture) await grant(await user("yardNoBranch"), "YARD", null, seed.yardNoBranch);
     await grant(branchXUser, "BRANCH", seed.branchX, null);
     await grant(branchEmptyUser, "BRANCH", branchEmpty, null);
     await grant(orgUser, "ORGANIZATION", null, null);
@@ -77,7 +81,9 @@ if (!connectionString) {
     seed.supplier = await id("INSERT INTO suppliers (tenant_id,name) VALUES ($1::uuid,$2)", seed.tenant, "Prestador dos pátios");
     // A filial W (sem pátio) também enxerga o prestador: é o único ator cujo filtro de pátio fica VAZIO com a filial
     // legível não vazia — isola o filtro impossível de pátio para a mutação M-F10b-EMPTY-OR.
-    for (const [type, br, yd] of [["BRANCH", seed.branchX, null], ["BRANCH", branchEmpty, null], ["YARD", null, seed.yardA], ["YARD", null, seed.yardNoBranch]] as const) {
+    const supplierScopes: Array<[string, string | null, string | null]> = [["BRANCH", seed.branchX, null], ["BRANCH", branchEmpty, null], ["YARD", null, seed.yardA]];
+    if (historicalYardFixture) supplierScopes.push(["YARD", null, seed.yardNoBranch]);
+    for (const [type, br, yd] of supplierScopes) {
       await q("INSERT INTO supplier_access_scopes (tenant_id,supplier_id,scope_type,branch_id,yard_id,created_by,updated_by) VALUES ($1::uuid,$2::uuid,$3,$4::uuid,$5::uuid,$6::uuid,$6::uuid)", seed.tenant, seed.supplier, type, br, yd, orgUser);
     }
     seed.otherSupplier = await id("INSERT INTO suppliers (tenant_id,name) VALUES ($1::uuid,$2)", seed.other, "Prestador alheio");
@@ -90,7 +96,7 @@ if (!connectionString) {
     seed.drivers.yA1 = await driver("Condutor YA", seed.branchY, seed.yardA, seed.supplier);
     seed.drivers.gA1 = await driver("Condutor GA", null, seed.yardA, seed.supplier);
     seed.drivers.yB1 = await driver("Condutor YB", seed.branchY, seed.yardB, seed.supplier);
-    seed.drivers.nb1 = await driver("Condutor NB", null, seed.yardNoBranch, seed.supplier);
+    if (historicalYardFixture) await driver("Condutor NB", null, seed.yardNoBranch, seed.supplier);
     seed.drivers.nul1 = await driver("Condutor NULL", null, null, seed.supplier);
     seed.drivers.w1 = await driver("Condutor W", branchEmpty, null, seed.supplier);
     seed.drivers.other = await driver("Condutor de outra", null, null, seed.otherSupplier, seed.other);
@@ -142,6 +148,7 @@ if (!connectionString) {
   const VISIBLE_TO_X = ["Condutor GA", "Condutor XA"]; // filial X (XA) + geral (GA); YA fica fora pela filial Y
 
   test("T-F10b-WIRE-DB setup: app real, fábrica default e papel sem bypass", async () => {
+    await assertYardFixturePhase(admin);
     role = await createEphemeralRole(admin, connectionString, (url) => createPrismaClient(url));
     const [posture] = await role.client.$queryRawUnsafe<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>("SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user");
     assert.deepEqual(posture, { rolsuper: false, rolbypassrls: false });
@@ -160,99 +167,113 @@ if (!connectionString) {
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   });
 
-  test("T-F10b-DB/default: a fábrica de produção responde 200 a quem alcança", async () => {
-    assert.equal((await call("yardA", "GET", "/tow-drivers")).status, 200);
-    assert.equal((await call("yardA", "GET", `/tow-drivers/${seed.drivers.xA1}`)).status, 200);
-  });
+  if (historicalYardFixture) {
+    test("T-F10b-DB/historical: a lista da organização inclui o condutor do pátio sem filial", async () => {
+      assert.deepEqual(await list("org"), { names: ["Condutor GA", "Condutor NB", "Condutor NULL", "Condutor W", "Condutor XA", "Condutor YA", "Condutor YB"], total: 7 });
+    });
+    test("T-F10b-DB/historical: lista as gerais pelo pátio sem filial", async () => {
+      assert.deepEqual(await list("yardNoBranch"), { names: ["Condutor NB"], total: 1 }, "pátio sem filial lê a geral do próprio pátio");
+    });
+    test("T-F10b-DB/historical: detalhe fora do alcance mantém 404 uniforme", async () => {
+      await assertUniformNotFound("yardNoBranch", "GET", seed.drivers.xA1);
+    });
+  } else {
+    test("T-F10b-DB: PostgreSQL no prefixo anterior ao fechamento F3", async (t) => {
+      t.diagnostic(await runHistoricalYardFixture(connectionString, import.meta.url));
+    });
 
-  test("T-F10b-DB/list: pátio A e filial X veem a filial X e as gerais; YA (pátio A, filial Y) some só pela filial", async () => {
-    assert.deepEqual(await list("yardA"), { names: VISIBLE_TO_X, total: 2 });
-    assert.deepEqual(await list("branchX"), { names: VISIBLE_TO_X, total: 2 });
-    assert.deepEqual(await list("legacyX"), { names: VISIBLE_TO_X, total: 2 }, "filial legada do usuário vale como concessão");
-    assert.deepEqual(await list("org"), { names: ["Condutor GA", "Condutor NB", "Condutor NULL", "Condutor W", "Condutor XA", "Condutor YA", "Condutor YB"], total: 7 });
-    assert.deepEqual(await list("none"), { names: [], total: 0 });
-    assert.deepEqual(await list("yardNoBranch"), { names: ["Condutor NB"], total: 1 }, "pátio sem filial lê a geral do próprio pátio");
-    assert.deepEqual(await list("branchEmpty"), { names: [], total: 0 }, "filial W sem pátio e com prestador visível fecha pelo pátio vazio");
-  });
+    test("T-F10b-DB/default: a fábrica de produção responde 200 a quem alcança", async () => {
+      assert.equal((await call("yardA", "GET", "/tow-drivers")).status, 200);
+      assert.equal((await call("yardA", "GET", `/tow-drivers/${seed.drivers.xA1}`)).status, 200);
+    });
 
-  test("T-F10b-DB/get: filial Y (mesmo pátio A), outra organização e id desconhecido dão o mesmo 404", async () => {
-    for (const user of ["yardA", "branchX", "legacyX"] as const) {
-      assert.equal((await call(user, "GET", `/tow-drivers/${seed.drivers.xA1}`)).status, 200, `${user} vê XA`);
-      assert.equal((await call(user, "GET", `/tow-drivers/${seed.drivers.gA1}`)).status, 200, `${user} vê a geral`);
-      await assertUniformNotFound(user, "GET", seed.drivers.yA1);
-      await assertUniformNotFound(user, "GET", seed.drivers.other);
-    }
-    assert.equal((await call("org", "GET", `/tow-drivers/${seed.drivers.yA1}`)).status, 200);
-    await assertUniformNotFound("org", "GET", seed.drivers.other);
-    await assertUniformNotFound("yardNoBranch", "GET", seed.drivers.xA1);
-  });
+    test("T-F10b-DB/list: pátio A e filial X veem a filial X e as gerais; YA (pátio A, filial Y) some só pela filial", async () => {
+      assert.deepEqual(await list("yardA"), { names: VISIBLE_TO_X, total: 2 });
+      assert.deepEqual(await list("branchX"), { names: VISIBLE_TO_X, total: 2 });
+      assert.deepEqual(await list("legacyX"), { names: VISIBLE_TO_X, total: 2 }, "filial legada do usuário vale como concessão");
+      assert.deepEqual(await list("org"), { names: ["Condutor GA", "Condutor NULL", "Condutor W", "Condutor XA", "Condutor YA", "Condutor YB"], total: 6 });
+      assert.deepEqual(await list("none"), { names: [], total: 0 });
+      assert.deepEqual(await list("branchEmpty"), { names: [], total: 0 }, "filial W sem pátio e com prestador visível fecha pelo pátio vazio");
+    });
 
-  test("T-F10b-DB/no-grant: sem concessão a lista é vazia e o detalhe/escrita são 404 uniformes", async () => {
-    for (const query of ["", "?search=Condutor", `?search=${encodeURIComponent("YA")}`, "?is_active=true", "?limit=1"]) {
-      assert.deepEqual(await list("none", query), { names: [], total: 0 }, `consulta "${query}"`);
-    }
-    await assertUniformNotFound("none", "GET", seed.drivers.xA1);
-    await assertUniformNotFound("none", "PATCH", seed.drivers.xA1, { fullName: "Sem concessão" });
-  });
+    test("T-F10b-DB/get: filial Y (mesmo pátio A), outra organização e id desconhecido dão o mesmo 404", async () => {
+      for (const user of ["yardA", "branchX", "legacyX"] as const) {
+        assert.equal((await call(user, "GET", `/tow-drivers/${seed.drivers.xA1}`)).status, 200, `${user} vê XA`);
+        assert.equal((await call(user, "GET", `/tow-drivers/${seed.drivers.gA1}`)).status, 200, `${user} vê a geral`);
+        await assertUniformNotFound(user, "GET", seed.drivers.yA1);
+        await assertUniformNotFound(user, "GET", seed.drivers.other);
+      }
+      assert.equal((await call("org", "GET", `/tow-drivers/${seed.drivers.yA1}`)).status, 200);
+      await assertUniformNotFound("org", "GET", seed.drivers.other);
+    });
 
-  test("T-F10b-DB/filter-search: a busca corre dentro do recorte, em itens e total", async () => {
-    assert.deepEqual(await list("yardA", "?search=Condutor"), { names: VISIBLE_TO_X, total: 2 });
-    assert.deepEqual(await list("yardA", `?search=${encodeURIComponent("YA")}`), { names: [], total: 0 }, "YA existe mas está fora do recorte");
-    assert.deepEqual(await list("org", `?search=${encodeURIComponent("Condutor Y")}`), { names: ["Condutor YA", "Condutor YB"], total: 2 });
-  });
+    test("T-F10b-DB/no-grant: sem concessão a lista é vazia e o detalhe/escrita são 404 uniformes", async () => {
+      for (const query of ["", "?search=Condutor", `?search=${encodeURIComponent("YA")}`, "?is_active=true", "?limit=1"]) {
+        assert.deepEqual(await list("none", query), { names: [], total: 0 }, `consulta "${query}"`);
+      }
+      await assertUniformNotFound("none", "GET", seed.drivers.xA1);
+      await assertUniformNotFound("none", "PATCH", seed.drivers.xA1, { fullName: "Sem concessão" });
+    });
 
-  test("T-F10b-DB/create: pátio A não cria; filial X cria na própria filial; filial X não cria geral; organização cria", async () => {
-    await assertForbiddenWithoutWrite("yardA", "POST", "/tow-drivers", newDriver(seed.yardA, seed.branchX), "pátio A cria na filial X");
-    await assertForbiddenWithoutWrite("yardA", "POST", "/tow-drivers", newDriver(seed.yardA), "pátio A cria sem filial");
-    await assertForbiddenWithoutWrite("branchX", "POST", "/tow-drivers", newDriver(seed.yardA), "filial X cria geral");
-    const own = await call("branchX", "POST", "/tow-drivers", newDriver(seed.yardA, seed.branchX));
-    assert.equal(own.status, 201, JSON.stringify(own.body));
-    assert.equal(own.body.data.branchId, seed.branchX);
-    const byOrg = await call("org", "POST", "/tow-drivers", newDriver(seed.yardB, seed.branchY));
-    assert.equal(byOrg.status, 201, JSON.stringify(byOrg.body));
-    assert.equal(byOrg.body.data.branchId, seed.branchY);
-  });
+    test("T-F10b-DB/filter-search: a busca corre dentro do recorte, em itens e total", async () => {
+      assert.deepEqual(await list("yardA", "?search=Condutor"), { names: VISIBLE_TO_X, total: 2 });
+      assert.deepEqual(await list("yardA", `?search=${encodeURIComponent("YA")}`), { names: [], total: 0 }, "YA existe mas está fora do recorte");
+      assert.deepEqual(await list("org", `?search=${encodeURIComponent("Condutor Y")}`), { names: ["Condutor YA", "Condutor YB"], total: 2 });
+    });
 
-  test("T-F10b-DB/global-403: filial X e pátio A não editam guincheiro geral (sem filial)", async () => {
-    await assertForbiddenWithoutWrite("branchX", "PATCH", `/tow-drivers/${seed.drivers.gA1}`, { fullName: "Tomada" }, "filial X edita geral");
-    await assertForbiddenWithoutWrite("yardA", "PATCH", `/tow-drivers/${seed.drivers.gA1}`, { fullName: "Tomada" }, "pátio A edita geral");
-  });
+    test("T-F10b-DB/create: pátio A não cria; filial X cria na própria filial; filial X não cria geral; organização cria", async () => {
+      await assertForbiddenWithoutWrite("yardA", "POST", "/tow-drivers", newDriver(seed.yardA, seed.branchX), "pátio A cria na filial X");
+      await assertForbiddenWithoutWrite("yardA", "POST", "/tow-drivers", newDriver(seed.yardA), "pátio A cria sem filial");
+      await assertForbiddenWithoutWrite("branchX", "POST", "/tow-drivers", newDriver(seed.yardA), "filial X cria geral");
+      const own = await call("branchX", "POST", "/tow-drivers", newDriver(seed.yardA, seed.branchX));
+      assert.equal(own.status, 201, JSON.stringify(own.body));
+      assert.equal(own.body.data.branchId, seed.branchX);
+      const byOrg = await call("org", "POST", "/tow-drivers", newDriver(seed.yardB, seed.branchY));
+      assert.equal(byOrg.status, 201, JSON.stringify(byOrg.body));
+      assert.equal(byOrg.body.data.branchId, seed.branchY);
+    });
 
-  test("T-F10b-DB/update: visível sem poder editar = 403; invisível = 404; filial X edita a sua; organização edita Y", async () => {
-    await assertForbiddenWithoutWrite("yardA", "PATCH", `/tow-drivers/${seed.drivers.xA1}`, { fullName: "Outro" }, "pátio A edita o da filial X");
-    await assertUniformNotFound("yardA", "PATCH", seed.drivers.yA1, { fullName: "Alheia" });
-    const ownBranch = await call("branchX", "PATCH", `/tow-drivers/${seed.drivers.xA1}`, { fullName: "Da filial X" });
-    assert.equal(ownBranch.status, 200, JSON.stringify(ownBranch.body));
-    const ownOrg = await call("org", "PATCH", `/tow-drivers/${seed.drivers.yB1}`, { fullName: "Da organização" });
-    assert.equal(ownOrg.status, 200, JSON.stringify(ownOrg.body));
-  });
+    test("T-F10b-DB/global-403: filial X e pátio A não editam guincheiro geral (sem filial)", async () => {
+      await assertForbiddenWithoutWrite("branchX", "PATCH", `/tow-drivers/${seed.drivers.gA1}`, { fullName: "Tomada" }, "filial X edita geral");
+      await assertForbiddenWithoutWrite("yardA", "PATCH", `/tow-drivers/${seed.drivers.gA1}`, { fullName: "Tomada" }, "pátio A edita geral");
+    });
 
-  test("T-F10b-DB/from-user: só ORGANIZATION cria por esta rota; a linha nasce sem filial", async () => {
-    const body = { userId: seed.linkedUser, fullName: "Vinculado", supplierId: seed.supplier, yardId: seed.yardA };
-    await assertForbiddenWithoutWrite("yardA", "POST", "/tow-drivers/from-user", body, "pátio A vincula usuário");
-    await assertForbiddenWithoutWrite("branchX", "POST", "/tow-drivers/from-user", body, "filial X vincula usuário");
-    const byOrg = await call("org", "POST", "/tow-drivers/from-user", body);
-    assert.equal(byOrg.status, 201, JSON.stringify(byOrg.body));
-    assert.equal(byOrg.body.data.branchId, null, "from-user nasce sem filial");
-    assert.equal(byOrg.body.data.userId, seed.linkedUser);
-  });
+    test("T-F10b-DB/update: visível sem poder editar = 403; invisível = 404; filial X edita a sua; organização edita Y", async () => {
+      await assertForbiddenWithoutWrite("yardA", "PATCH", `/tow-drivers/${seed.drivers.xA1}`, { fullName: "Outro" }, "pátio A edita o da filial X");
+      await assertUniformNotFound("yardA", "PATCH", seed.drivers.yA1, { fullName: "Alheia" });
+      const ownBranch = await call("branchX", "PATCH", `/tow-drivers/${seed.drivers.xA1}`, { fullName: "Da filial X" });
+      assert.equal(ownBranch.status, 200, JSON.stringify(ownBranch.body));
+      const ownOrg = await call("org", "PATCH", `/tow-drivers/${seed.drivers.yB1}`, { fullName: "Da organização" });
+      assert.equal(ownOrg.status, 200, JSON.stringify(ownOrg.body));
+    });
 
-  test("T-F10b-NO-READER-DB: sem leitor de escopo as 5 portas respondem 503 e nada muda, nem para a organização", async () => {
-    const [{ TowDriverService }, { RlsPrismaTowDriverRepository }] = await Promise.all([
-      import("../src/modules/tow-drivers/tow-driver.service.js"),
-      import("../src/modules/tow-drivers/tow-driver-prisma.repository.js"),
-    ]);
-    const service = new TowDriverService(new RlsPrismaTowDriverRepository(role!.client));
-    const actor = { tenantId: seed.tenant, userId: seed.users.org, roles: ["tenant_admin" as const], permissions: [] };
-    const unavailable = (error: unknown) => (error as { statusCode?: number }).statusCode === 503 && (error as { reason?: string }).reason === "scope_reader_unavailable";
-    const before = await snapshot();
-    await assert.rejects(service.list(actor, {}), unavailable);
-    await assert.rejects(service.get(actor, seed.drivers.xA1), unavailable);
-    await assert.rejects(service.create(actor, newDriver(seed.yardA, seed.branchX)), unavailable);
-    await assert.rejects(service.update(actor, seed.drivers.xA1, { fullName: "Sem leitor" }), unavailable);
-    await assert.rejects(service.linkUserToDriver(actor, { userId: seed.linkedUser, fullName: "Vinculado", supplierId: seed.supplier, yardId: seed.yardA }), unavailable);
-    assert.deepEqual(await snapshot(), before);
-  });
+    test("T-F10b-DB/from-user: só ORGANIZATION cria por esta rota; a linha nasce sem filial", async () => {
+      const body = { userId: seed.linkedUser, fullName: "Vinculado", supplierId: seed.supplier, yardId: seed.yardA };
+      await assertForbiddenWithoutWrite("yardA", "POST", "/tow-drivers/from-user", body, "pátio A vincula usuário");
+      await assertForbiddenWithoutWrite("branchX", "POST", "/tow-drivers/from-user", body, "filial X vincula usuário");
+      const byOrg = await call("org", "POST", "/tow-drivers/from-user", body);
+      assert.equal(byOrg.status, 201, JSON.stringify(byOrg.body));
+      assert.equal(byOrg.body.data.branchId, null, "from-user nasce sem filial");
+      assert.equal(byOrg.body.data.userId, seed.linkedUser);
+    });
+
+    test("T-F10b-NO-READER-DB: sem leitor de escopo as 5 portas respondem 503 e nada muda, nem para a organização", async () => {
+      const [{ TowDriverService }, { RlsPrismaTowDriverRepository }] = await Promise.all([
+        import("../src/modules/tow-drivers/tow-driver.service.js"),
+        import("../src/modules/tow-drivers/tow-driver-prisma.repository.js"),
+      ]);
+      const service = new TowDriverService(new RlsPrismaTowDriverRepository(role!.client));
+      const actor = { tenantId: seed.tenant, userId: seed.users.org, roles: ["tenant_admin" as const], permissions: [] };
+      const unavailable = (error: unknown) => (error as { statusCode?: number }).statusCode === 503 && (error as { reason?: string }).reason === "scope_reader_unavailable";
+      const before = await snapshot();
+      await assert.rejects(service.list(actor, {}), unavailable);
+      await assert.rejects(service.get(actor, seed.drivers.xA1), unavailable);
+      await assert.rejects(service.create(actor, newDriver(seed.yardA, seed.branchX)), unavailable);
+      await assert.rejects(service.update(actor, seed.drivers.xA1, { fullName: "Sem leitor" }), unavailable);
+      await assert.rejects(service.linkUserToDriver(actor, { userId: seed.linkedUser, fullName: "Vinculado", supplierId: seed.supplier, yardId: seed.yardA }), unavailable);
+      assert.deepEqual(await snapshot(), before);
+    });
+  }
 
   after(async () => {
     if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));

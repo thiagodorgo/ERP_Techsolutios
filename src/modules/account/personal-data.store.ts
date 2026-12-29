@@ -23,6 +23,23 @@ export function hasLegacyPersonalDataPending(origin: string | null, completedAt:
   return origin === "legacy" && completedAt === null;
 }
 
+/** CA-F11-6-Y5 · Leitor canônico do predicado de escrita: contas do lote com credencial de login configurada.
+ * É a MESMA prova pela qual o PATCH do gestor recusa `personal_data_login_already_configured` (existência de
+ * `local_auth_credentials` por organização + pessoa); a aptidão do GET a reutiliza na mesma transação da leitura,
+ * sob o mesmo RLS. Lote vazio não consulta. */
+export async function listUsersWithLoginCredential(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  userIds: readonly string[],
+): Promise<Set<string>> {
+  if (userIds.length === 0) return new Set();
+  const rows = await tx.localAuthCredential.findMany({
+    where: { tenant_id: tenantId, user_id: { in: [...userIds] } },
+    select: { user_id: true },
+  });
+  return new Set(rows.map((row) => row.user_id));
+}
+
 // O e-mail de entrada não muda por esta porta: o que chega só confirma o atual.
 function assertMayPatch(current: { origin: string | null; completedAt: Date | null; email: string }, patch: PersonalPatch): void {
   if (!hasLegacyPersonalDataPending(current.origin, current.completedAt)) throw new Error("personal_data_not_pending");
@@ -81,11 +98,9 @@ export class PrismaPersonalDataStore implements PersonalDataStore {
       if (!row) return null;
       if (manager) {
         await manager.assertManages(tx, row.id);
-        const credential = await tx.localAuthCredential.findFirst({
-          where: { tenant_id: scope.tenantId, user_id: row.id },
-          select: { id: true },
-        });
-        if (credential) throw new Error("personal_data_login_already_configured");
+        // Extração mínima CA-F11-6-Y5: o mesmo leitor canônico que a aptidão do GET reutiliza.
+        const withCredential = await listUsersWithLoginCredential(tx, scope.tenantId, [row.id]);
+        if (withCredential.has(row.id)) throw new Error("personal_data_login_already_configured");
       }
       assertMayPatch({ origin: row.personal_data_origin, completedAt: row.personal_data_completed_at, email: row.email }, patch);
       if (patch.cpf) {

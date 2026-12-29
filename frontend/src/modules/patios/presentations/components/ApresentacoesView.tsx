@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { DenseTable } from "../../../../components/dense-list/DenseTable";
 import type { DenseColumn } from "../../../../components/dense-list/types";
 import { KpiStatCard, PageHeader, StatePanel, StatePanelAction, StaleDataBanner, StatusPill, TablePager } from "../../../../components/patterns";
-import { formatInstantDate, presentationDueLabel, presentationNotificationLabel, presentationVehicleLabel, presentationStateTone, STATE_LABELS, TARGET_LABELS } from "../presentations.adapter";
+import { formatInstantDate, presentationDueLabel, presentationNotificationLabel, presentationVehicleLabel, presentationState, presentationStateTone, STATE_LABELS, TARGET_LABELS } from "../presentations.adapter";
 import type { LoadStatus, PresentationCounts, PresentationItem, PresentationList, PresentationTarget } from "../presentations.types";
 
 export type ApresentacoesViewModel = {
@@ -21,13 +21,13 @@ const BLOCKS: readonly { readonly target: PresentationTarget; readonly label: st
   { target: "anuladas", label: "Anuladas", hint: "com motivo na trilha", icon: XCircle, color: "var(--color-status-pending)" },
 ];
 
-const columns = (): readonly DenseColumn<PresentationItem>[] => [
+const columns = (serverNow: string | null | undefined): readonly DenseColumn<PresentationItem>[] => [
   { key: "placa", header: "PLACA", width: "16%", render: (item) => <strong>{item.vehicle.plate ?? "sem placa"}</strong> },
   { key: "veiculo", header: "VEÍCULO", width: "20%", render: (item) => presentationVehicleLabel(item.vehicle) },
-  { key: "prazo", header: "PRAZO", width: "24%", tabular: true, render: (item) => `${formatInstantDate(item.dueAt)} · ${presentationDueLabel(item, new Date())}` },
+  { key: "prazo", header: "PRAZO", width: "24%", tabular: true, render: (item) => `${formatInstantDate(item.dueAt)} · ${presentationDueLabel(item, serverNow)}` },
   { key: "situacao", header: "SITUAÇÃO", width: "16%", render: (item) => {
-    const tone = presentationStateTone(item);
-    return <StatusPill sm label={STATE_LABELS[item.state]} bg={tone.bg} fg={tone.fg} dot={tone.fg} />;
+    const tone = presentationStateTone(item, serverNow);
+    return <StatusPill sm label={STATE_LABELS[presentationState(item, serverNow)]} bg={tone.bg} fg={tone.fg} dot={tone.fg} />;
   } },
   { key: "notificacao", header: "NOTIFICAÇÃO", width: "18%", render: (item) => presentationNotificationLabel(item.notification) },
 ];
@@ -37,7 +37,7 @@ function body(model: ApresentacoesViewModel) {
   if (model.status === "error") return <StatePanel tone="error" title="Não foi possível carregar os veículos a apresentar" detail="A conexão com o servidor falhou." actions={<StatePanelAction label="Tentar de novo" onClick={model.onRetry} />} />;
   if (model.status === "loading") return <div aria-busy="true">{Array.from({ length: 7 }, (_, index) => <div className="pat-skel" key={index} />)}</div>;
   if (model.list.total === 0) return <StatePanel tone="empty" embedded title={model.target ? "Nada neste filtro" : "Nenhum veículo a apresentar"} detail={model.target ? "Tire o filtro para ver todos." : "Entram aqui os veículos liberados para reparo com prazo de voltar ao pátio. A obrigação nasce no dossiê, a partir do termo de liberação para reparo."} />;
-  return <DenseTable columns={columns()} rows={model.list.items} keyForRow={(item) => item.id} sort={null} onSort={() => undefined} onRowClick={(item) => model.onToggle(item.id)} expandedKey={model.openKey} renderDetail={model.renderDetail} cellTitle={(item, key) => key === "veiculo" ? presentationVehicleLabel(item.vehicle) : key === "prazo" ? `${formatInstantDate(item.dueAt)} · ${presentationDueLabel(item, new Date())}` : key === "notificacao" ? presentationNotificationLabel(item.notification) : undefined} />;
+  return <DenseTable columns={columns(model.list.serverNow)} rows={model.list.items} keyForRow={(item) => item.id} sort={null} onSort={() => undefined} onRowClick={(item) => model.onToggle(item.id)} expandedKey={model.openKey} renderDetail={model.renderDetail} cellTitle={(item, key) => key === "veiculo" ? presentationVehicleLabel(item.vehicle) : key === "prazo" ? `${formatInstantDate(item.dueAt)} · ${presentationDueLabel(item, model.list.serverNow)}` : key === "notificacao" ? presentationNotificationLabel(item.notification) : undefined} />;
 }
 
 export function ApresentacoesView({ model }: { readonly model: ApresentacoesViewModel }) {

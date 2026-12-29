@@ -1364,8 +1364,10 @@ test("smoke renderiza /login, W02A, W03, runtime e Platform Console", async () =
   // OperationsDispatchActionsPanel foi REMOVIDO; o mapa não pode ressuscitar essas ações.
   assert.doesNotMatch(protectedHtml, /Acoes do despacho/);
   // Fidelidade §11: o título da tela de despachos passou de "Despachos Operacionais" para "Despachos" + selo AO VIVO.
-  assert.match(protectedHtml, /Despachos/);
-  assert.match(protectedHtml, /AO VIVO/);
+  // O selo só aparece com dado carregado (`known && !stale`): no HTML do servidor, sem dado, há o título no cabeçalho e
+  // nenhum selo. O caso com dado está em cltelaconsoledesp.smoke.test.tsx ("despachos: cabeçalho, quatro números…").
+  assert.match(protectedHtml, /<h1 class="pat-page-header__title"><span[^>]*>Despachos(<!-- -->)?<\/span><\/h1>/);
+  assert.doesNotMatch(protectedHtml, /AO VIVO/);
   assert.match(protectedHtml, /Notificações/);
   assert.match(runtimeHtml, /Executar checklist|Runtime operacional/);
   assert.match(workOrderDetailHtml, /OS-000101|Timeline|Alterar status/);

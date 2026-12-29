@@ -254,8 +254,15 @@ test("T-F01-COMPOSE: app → router → default → builder(prisma) → leitor c
   const prismaFn = functionNamed(service, "createPrismaImpoundPaymentService");
   const builds = callsTo(prismaFn, "buildPrismaImpoundPaymentService");
   assert.equal(builds.length, 1, "a composição Prisma não chama a builder");
-  assert.equal(builds[0]!.arguments.length, 1);
+  assert.equal(builds[0]!.arguments.length, 2);
   assert.ok(isIdentifier(builds[0]!.arguments[0], "prisma"), "a builder não recebe o Prisma global");
+  const ports = builds[0]!.arguments[1]!;
+  assert.ok(ts.isObjectLiteralExpression(ports));
+  const requery = ports.properties.find((property) => ts.isMethodDeclaration(property) && isIdentifier(property.name, "requery"));
+  assert.ok(requery && ts.isMethodDeclaration(requery));
+  const queries = callsTo(requery, "createRuntimePatioRequery");
+  assert.equal(queries.length, 1);
+  assert.deepEqual(queries[0]!.arguments.map((arg) => arg.getText(service)), ["prisma", "intent", "revalidateScope"]);
   const prismaImport = descendants(prismaFn).some(
     (node) =>
       ts.isCallExpression(node) &&
@@ -290,6 +297,8 @@ test("T-F01-COMPOSE: app → router → default → builder(prisma) → leitor c
   assert.ok(isNewWithClient(args[0], "RlsPrismaImpoundPaymentRepository", clientName), "o repositório não usa o mesmo client");
   assert.ok(isIdentifier(args[4], "scopeReader"), "o serviço não recebe o leitor");
   assert.ok(isIdentifier(args[5], "processes"), "o serviço não recebe o portão");
+
+  assert.equal(args[8]?.getText(service), "ports.requery");
 
   // memória: leitor ORGANIZATION explícito, o mesmo no serviço e no portão
   const memory = functionNamed(service, "createMemoryImpoundPaymentService");

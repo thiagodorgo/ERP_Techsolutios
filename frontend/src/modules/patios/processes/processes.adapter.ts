@@ -9,6 +9,7 @@ import type {
   ProcessExitKind,
   ProcessExitSummary,
   ProcessDelivery,
+  ProcessReceptionPending,
   ChecklistRunStatus,
   ChecklistRunSummaryItem,
   ApprovalUndoEntry,
@@ -38,6 +39,7 @@ import type {
   ProcessCreateResult,
   ProcessCreateWarning,
   ProcessCreatePayload,
+  ProcessAuctionLink,
   ProcessDetail,
   ProcessOwnerAddress,
   ProcessesData,
@@ -68,6 +70,7 @@ import type {
   ReceptionDocumentType,
 } from "./processes.types";
 import { getVehicleClassLabel } from "../yards/yards.adapter";
+import type { EventPayloadEntry } from "./custody-event-payload";
 
 type ChipTone = "default" | "success" | "warning" | "danger" | "info" | "pending" | "audit";
 
@@ -197,80 +200,8 @@ export function truncateHash(hash: string | null | undefined): string {
   return `${value.slice(0, 10)}…${value.slice(-6)}`;
 }
 
-// Rótulo PT-BR das chaves de payload de evento (nunca expõe tenant_id — §allowlist). Chaves desconhecidas caem
-// no próprio nome legível.
-const PAYLOAD_KEY_LABELS: Record<string, string> = {
-  from: "De",
-  to: "Para",
-  reason: "Fundamento",
-  spotId: "Vaga",
-  fromSpotId: "Vaga de origem",
-  toSpotId: "Vaga de destino",
-  fromYardId: "Pátio de origem",
-  toYardId: "Pátio de destino",
-  set: "Conjunto",
-  periodSeq: "Diária",
-  refDate: "Referência",
-  amount: "Valor",
-  channel: "Canal",
-  kind: "Registro",
-  source: "Origem",
-};
-
-export type EventPayloadEntry = { readonly label: string; readonly value: string };
-
-// §allowlist/§2.8 — formato UUID (vaga/anexo/vistoria): NUNCA renderizar cru no DOM. Detecção por FORMATO (não
-// por nome de chave), para pegar qualquer valor cru (from/to de SPOT_MOVED/YARD_TRANSFER, spotId, etc.).
-const UUID_VALUE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-// Códigos-motivo INTERNOS conhecidos → PT-BR (o `reason` de TEXTO LIVRE — ex.: fundamento de JUDICIAL_HOLD que o
-// operador digita — é preservado; só os códigos técnicos do sistema são traduzidos/omitidos).
-const REASON_CODE_LABELS: Record<string, string> = {
-  process_opened: "Processo aberto",
-  simple_preentry_created: "Pré-entrada registrada",
-  service_order_linked: "OS vinculada",
-  RECEPTION_WEB: "Recepção",
-  removal_reconciled: "Remoção reconciliada",
-  reentry: "Retorno do veículo",
-  ERROR_CORRECTION: "Correção de erro",
-  CUSTODY_EXTENSION: "Prorrogação da custódia",
-  NEW_REMOVAL: "Nova remoção",
-};
-
-const STATUS_VALUE_SET = new Set<string>(STATUSES);
-
-// Traduz/filtra UM valor de payload para exibição PT-BR e segura. Retorna null quando o par deve ser SUPRIMIDO.
-function describeEventValue(raw: unknown): string | null {
-  if (typeof raw === "number" || typeof raw === "boolean") return String(raw);
-  if (typeof raw !== "string") return null; // §2.8: não serializa objeto cru (poderia vazar UUID/tenant aninhado)
-  const value = raw.trim();
-  if (!value) return null;
-  if (UUID_VALUE_RE.test(value)) return null; // §allowlist: nunca UUID cru (o typeLabel já carrega o sentido)
-  if (STATUS_VALUE_SET.has(value)) return getStatusLabel(value as ImpoundStatus); // enum de estado → PT-BR (§11.3)
-  if (REASON_CODE_LABELS[value]) return REASON_CODE_LABELS[value]; // código-motivo interno → PT-BR
-  return value; // texto livre preservado (ex.: fundamento do bloqueio judicial)
-}
-
-// Descreve o payload de forma amigável (pares rótulo→valor), traduzindo enums/códigos internos para PT-BR e
-// SUPRIMINDO valores técnicos crus (UUID de vaga/anexo, tenant_id). Determinístico e sem PII nesta fatia.
-export function describeEventPayload(payload: Record<string, unknown> | null | undefined): EventPayloadEntry[] {
-  if (!payload || typeof payload !== "object") return [];
-  const entries: EventPayloadEntry[] = [];
-  for (const [key, raw] of Object.entries(payload)) {
-    if (/tenant/i.test(key)) continue; // §allowlist: nunca tenant_id
-    const value = describeEventValue(raw);
-    if (value === null || !value.trim()) continue;
-    entries.push({ label: PAYLOAD_KEY_LABELS[key] ?? humanizeKey(key), value });
-  }
-  return entries;
-}
-
-function humanizeKey(key: string): string {
-  return key
-    .replace(/([a-z])([A-Z])/g, "$1 $2")
-    .replace(/_/g, " ")
-    .replace(/^\w/, (c) => c.toUpperCase());
-}
+export { describeEventPayload } from "./custody-event-payload";
+export type { EventPayloadEntry } from "./custody-event-payload";
 
 export function adaptProcessesResponse(response: unknown, source: ProcessesData["source"] = "api", fallbackReason?: string): ProcessesData {
   const payload = readRecord(response);
@@ -812,7 +743,16 @@ function adaptListItem(input: unknown): ProcessListItem | null {
     termIssued: readBoolean(item, ["termIssued", "term_issued"]) ?? false,
     originProcessId: readString(item, ["originProcessId", "origin_process_id"]) ?? null,
     delivery: adaptDelivery(readRecord(item.delivery)),
+    receptionPending: adaptReceptionPending(readRecord(item.receptionPending)),
   };
+}
+
+/** Sem motivo ou sem data não há pendência a mostrar. Como na entrega, só o nome de quem registrou desce. */
+function adaptReceptionPending(input: Record<string, unknown> | undefined): ProcessReceptionPending | null {
+  const reason = readString(input, ["reason"])?.trim();
+  const recordedAt = readString(input, ["recordedAt", "recorded_at"]);
+  if (!reason || !recordedAt) return null;
+  return { reason, actorName: readString(input, ["actorName", "actor_name"])?.trim() || null, recordedAt };
 }
 
 /** A entrega pelo guincho. O identificador de quem entregou não desce para a tela: só o nome. */
@@ -1025,6 +965,12 @@ export function adaptYardTransferStarted(response: unknown): YardTransferStarted
   return id && processId && readString(data, ["status"]) === "IN_TRANSIT" ? { id, processId } : null;
 }
 
+// Vínculo presente é vínculo, mesmo incompleto: a proteção não depende de nome nem de lote legíveis.
+function adaptAuctionLink(event: Record<string, unknown> | undefined): ProcessAuctionLink | null {
+  if (!event) return null;
+  return { id: readString(event, ["id"]) ?? null, name: readString(event, ["name"]) ?? null, lotId: readString(event, ["lotId"]) ?? null };
+}
+
 function adaptDetail(input: unknown): ProcessDetail | null {
   const base = adaptListItem(input);
   const item = readRecord(input);
@@ -1034,6 +980,7 @@ function adaptDetail(input: unknown): ProcessDetail | null {
     ...base,
     ...adaptExitView(item, base.id),
     ...(yardTransfer ? { yardTransfer } : {}),
+    activeAuctionEvent: adaptAuctionLink(readRecord(item.activeAuctionEvent)),
     vehicleChassis: readString(item, ["vehicleChassis", "vehicle_chassis"]) ?? null,
     vehicleRenavam: readString(item, ["vehicleRenavam", "vehicle_renavam"]) ?? null,
     vehicleBrand: readString(item, ["vehicleBrand", "vehicle_brand"]) ?? null,
@@ -1447,6 +1394,7 @@ function adaptChecklistRun(input: unknown): ChecklistRunSummaryItem | null {
     reopenedFromRunId: readVersionRef(record, ["reopenedFromRunId", "reopened_from_run_id"]),
     supersededByRunId: readVersionRef(record, ["supersededByRunId", "superseded_by_run_id"]),
     currentRunId: readVersionRef(record, ["currentRunId", "current_run_id"]),
+    historical: record["historical"] === true,
   };
 }
 

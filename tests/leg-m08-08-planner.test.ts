@@ -229,7 +229,7 @@ test("T-P12 condutor e destinatario tem provas separadas", () => {
   assert.ok(!ambRoles.includes("RECIPIENT"));
 });
 
-test("T-P13 cidade medida misturada nao e carregada", () => {
+test("T-P13 observacao de entrada nao gera espera nem contamina a cidade do procurador", () => {
   assert.equal(LEGACY_VE_PROC_CIDADE_REMEDIADA, false);
   const mixed = planLegacyEntryParties([
     entryRow({
@@ -238,14 +238,20 @@ test("T-P13 cidade medida misturada nao e carregada", () => {
       ve_obs_entrada: "observação que desloca o leitor",
     }),
   ]);
-  assert.ok(mixed.holds.some((h) => h.code === "MEDICAO_MISTURADA"));
-  const procAddress = mixed.parties.flatMap((p) => p.contacts).find((c) => c.kind === "ADDRESS" && c.normalizedKey === addressKey("01001000", "5"));
+  assert.ok(!mixed.holds.some((h) => h.code === "MEDICAO_MISTURADA"));
+  const attorney = mixed.parties.find((party) => party.roles.some((role) => role.role === "ATTORNEY"));
+  assert.ok(attorney);
+  assert.equal(attorney.document.documentKey, CPF_VALID_2);
+  assert.equal(attorney.contacts.find((c) => c.kind === "ADDRESS"), undefined);
+  const procAddress = attorney.snapshots[0]?.contacts.find((c) => c.kind === "ADDRESS");
   assert.ok(procAddress);
-  assert.equal(procAddress!.city, null);
+  assert.equal(procAddress.city, undefined);
+  assert.equal(procAddress.postalCode, "01001000");
+  assert.equal(procAddress.number, "5");
   const clean = planLegacyEntryParties([
     entryRow({
       ve_tem_procurador: "S", ve_proc_nome: "Procurador", ve_proc_cpfcnpj: CPF_VALID_2,
-      ve_proc_cidade: "Cidade Boa", ve_proc_cep: "01001000", ve_proc_end_num: "5", ve_obs_entrada: "",
+      ve_proc_cidade: "Cidade Boa", ve_proc_end: "Rua Sintética", ve_proc_cep: "01001000", ve_proc_end_num: "5", ve_obs_entrada: "",
     }),
   ]);
   assert.ok(!clean.holds.some((h) => h.code === "MEDICAO_MISTURADA"));
@@ -378,4 +384,37 @@ test("T-46-COMPRADOR-PLANO tres destinos do comprador em branco e vinculo entre 
   assert.deepEqual(plan.reports.map((report) => [report.sourceKey, report.reason]), [["12", LEGACY_M08_BUYER_AUCTION_EXITED_REPORT]]);
   // Comprador em branco nunca cria pessoa; dado sem nome também não.
   assert.equal(plan.parties.length, 0);
+});
+
+test("J1-G6 documento contaminado preserva o original e não funde fichas", () => {
+  for (const valid of [CPF_VALID, CNPJ_VALID]) {
+    const masked = valid === CPF_VALID ? "529.982.247-25" : "11.222.333/0001-81";
+    assert.equal(legacyDocument(" " + masked + " ", "N", "").documentKey, valid);
+    for (const extra of ["X", "１", " ", "..", "--", "//"]) {
+      for (const position of [0, 3, valid.length]) {
+        if (extra === " " && position !== 3) continue;
+        const raw = valid.slice(0, position) + extra + valid.slice(position);
+        const plan = planLegacyEntryParties([entryRow({ ve_prop_cpfcnpj: valid }),
+          entryRow({ ve_id: "2", ve_prop_cpfcnpj: raw })]);
+        assert.equal(plan.parties.length, 2, raw);
+        const invalid = plan.parties.find(party => party.document.rawValue === raw);
+        assert.equal(invalid?.document.documentKey, null);
+        assert.equal(invalid?.document.confidence, "PROVISIONAL");
+        assert.ok(plan.holds.some(h => h.code === "DOCUMENTO_INVALIDO" &&
+          h.column === "ve_prop_cpfcnpj" && h.sourceKey === "2"), raw);
+      }
+    }
+  }
+});
+
+test("J1-G6 separador isolado em posição arbitrária não cria identidade", () => {
+  for (const valid of [CPF_VALID, CNPJ_VALID]) {
+    for (const separator of [".", "-", "/"]) {
+      const raw = valid.slice(0, 1) + separator + valid.slice(1);
+      const doc = legacyDocument(raw, "N", "");
+      assert.equal(doc.documentKey, null, raw);
+      assert.equal(doc.hold, "DOCUMENTO_INVALIDO");
+      assert.equal(doc.rawValue, raw);
+    }
+  }
 });

@@ -10,6 +10,8 @@ export type GuincheiroItem = {
   readonly supplierId: string | null;
   /** Presente no DTO único; ausente no DTO de lista. */
   readonly yardId?: string | null;
+  /** Equipamento usual, só no DTO único: ausente quando a pessoa não tem. */
+  readonly usualVehicleId?: string | null;
   readonly isActive: boolean;
   readonly createdAt: string;
 };
@@ -49,7 +51,17 @@ export type GuincheiroCreatePayload = {
   readonly supplierId: string;
   readonly yardId: string;
   readonly isActive: boolean;
+  readonly usualVehicleId?: string;
 };
 
 // Edição: só vão os campos que a pessoa mudou.
 export type GuincheiroUpdatePayload = Partial<GuincheiroCreatePayload>;
+
+// "Usar como guincheiro" (POST /tow-drivers/from-user): o guincheiro nasce ligado a um usuário. Nada é inferido.
+export type GuincheiroFromUserPayload = {
+  readonly userId: string;
+  readonly fullName: string;
+  readonly supplierId: string;
+  readonly yardId: string;
+  readonly usualVehicleId?: string;
+};

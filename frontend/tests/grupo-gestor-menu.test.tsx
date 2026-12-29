@@ -221,7 +221,8 @@ test("GM-MENU-7 a fiação no AppShell.tsx: 1 hook, 1 buildSidebarNav com o 3º 
   const shell = readFileSync(path.join(FRONTEND_DIR, "src/layouts/AppShell.tsx"), "utf8").replace(/\r/g, "");
   assert.equal(shell.split("useGroupPanelMenuScope(").length - 1, 1, "exatamente 1 chamada do hook");
   assert.equal(shell.split("buildSidebarNav(").length - 1, 1, "exatamente 1 buildSidebarNav(");
-  assert.match(shell, /buildSidebarNav\(session\?\.user\?\.roles \?\? \[\], hidden, groupPanelOrganizations\)/, "o buildSidebarNav recebe o 3º argumento");
+  assert.match(shell, /const menu = useNavigationMenu\(\);/, "o shell usa o hook que relê o menu na troca de organização");
+  assert.match(shell, /buildSidebarNav\(session\?\.user\?\.roles \?\? \[\], hidden, groupPanelOrganizations, \[\], reportSession\)/, "o buildSidebarNav recebe o escopo do grupo e a sessão do menu");
   assert.match(shell, /const groupPanelOrganizations = useGroupPanelMenuScope\(groupPanelContext\);/);
   assert.match(
     shell,
@@ -230,7 +231,7 @@ test("GM-MENU-7 a fiação no AppShell.tsx: 1 hook, 1 buildSidebarNav com o 3º 
   );
   assert.match(
     shell,
-    /\}, \[session\?\.user\?\.roles, menu\.items, menu\.governedPaths, permissions, groupPanelOrganizations\]\);/,
+    /\}, \[session\?\.user\?\.roles, session\?\.user\?\.backendRoles, menu\.items, menu\.governedPaths, permissions, groupPanelOrganizations, reportSession\]\);/,
     "o useMemo do menu depende das permissões e do número de pátios",
   );
 });

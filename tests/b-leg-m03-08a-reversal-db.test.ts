@@ -1276,6 +1276,9 @@ if (!connectionString) {
     assert.equal(process.frozen_at, null);
     assert.equal(process.billing_entry_locked_at, null);
     assert.equal(process.billing_entered_at, null);
+    // A liberação antiga continua concluída, mas o veículo está no pátio: não há saída para consultar.
+    assert.deepEqual(await rows(`SELECT status FROM impound_releases WHERE process_id = $1::uuid`, r.processId), [{ status: "COMPLETED" }]);
+    await assert.rejects(() => release.get(releaseActor(w), r.processId), (error: any) => error?.reason === "release_not_found");
     const [occupied] = await rows(`SELECT status, current_process_id FROM yard_spots WHERE id = $1::uuid`, spot);
     assert.deepEqual(occupied, { status: "OCCUPIED", current_process_id: r.processId });
     const charges = await rows(`SELECT settled_at FROM process_charges WHERE tenant_id = $1::uuid AND process_id = $2::uuid AND id = ANY($3::uuid[])`, w.tenantId, r.processId, r.act.chargeIds);

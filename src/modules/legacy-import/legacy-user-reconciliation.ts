@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
+import { z } from "zod";
 
+import { LEGACY_ACCESS_ROLE_PERMISSIONS } from "../core-saas/permissions/legacy-access.catalog.js";
 import type { LegacyArchiveJsonValue } from "../legacy-archive/legacy-archive.types.js";
 import {
   isIssuedLegacyPermissionMapping,
@@ -52,8 +54,82 @@ export type LegacyUserDecision = {
   readonly withheldCapabilities: LegacyPermissionMapping["withheldCapabilities"];
   readonly mappedRoleKeys: LegacyPermissionMapping["roleKeys"];
   readonly mappedPermissionKeys: LegacyPermissionMapping["permissionKeys"];
+  readonly isAuthority: boolean;
   readonly historicalPayload: Readonly<Record<string, LegacyArchiveJsonValue>>;
 };
+
+export const legacyUserPermissionReview = z.object({
+  sheet_version: z.string().regex(/^[a-f0-9]{64}$/),
+  permissions: z.array(z.object({
+    key: z.string().min(1),
+    decision: z.enum(["approved", "denied"]),
+  })),
+}).refine(({ permissions }) => new Set(permissions.map(({ key }) => key)).size === permissions.length);
+
+export type LegacyUserPermissionReview = z.infer<typeof legacyUserPermissionReview>;
+
+const recordedPermissionReview = z.object({
+  source_key_ref: z.string(),
+  decided_at: z.string().datetime(),
+  actor_user_id: z.string().min(1),
+  review: legacyUserPermissionReview,
+});
+
+export function legacyUserReviewState(input: {
+  readonly sheet: {
+    readonly version: string;
+    readonly permissions: readonly string[];
+    readonly complete: boolean;
+    readonly meetsCriteria: boolean;
+  } | null;
+  readonly sourceRef: string;
+  readonly decisions: readonly unknown[];
+  readonly requiresReview: boolean;
+  readonly issueState: string | null;
+  readonly linked: boolean;
+}) {
+  const { sheet, sourceRef, decisions, requiresReview, issueState, linked } = input;
+  const permissions = new Set(sheet?.permissions);
+  const recorded = sheet?.complete ? decisions.map((item) => recordedPermissionReview.safeParse(item))
+    .find((item) => item.success && item.data.source_key_ref === sourceRef &&
+      item.data.review.sheet_version === sheet.version &&
+      item.data.review.permissions.length === permissions.size &&
+      item.data.review.permissions.every(({ key }) => permissions.has(key))) : undefined;
+  const decision = recorded?.success ? recorded.data : undefined;
+
+  if (requiresReview && !decision) {
+    return { state: "waiting", queue: issueState === null ? "create" : issueState === "open" ? "keep" : "reopen" } as const;
+  }
+  return {
+    state: linked ? "active" : sheet?.complete && sheet.meetsCriteria ? "eligible" : "waiting",
+    queue: decision && issueState === "open" ? "close" : "none",
+    decision,
+  } as const;
+}
+
+export function legacyUserPermissionSheet(origin: LegacyUserDecision) {
+  const permissions = [...new Set([
+    ...origin.mappedRoleKeys.flatMap((role) => LEGACY_ACCESS_ROLE_PERMISSIONS[role]),
+    ...origin.mappedPermissionKeys,
+  ])].sort();
+  const permissionSheet = {
+    sourceKey: origin.sourceKey,
+    email: origin.normalizedEmail,
+    organization: origin.organizationMappingVersion,
+    profile: origin.legacyProfileKey,
+    mapping: origin.permissionMappingVersion,
+    mappingIssue: origin.permissionMappingIssue,
+    roles: [...origin.mappedRoleKeys].sort(),
+    permissions,
+    withheld: [...origin.withheldCapabilities].sort(),
+  };
+  return { version: createHash("sha256").update(JSON.stringify(permissionSheet)).digest("hex"), permissions };
+}
+
+export function isLegacyUserAuthorityReviewReason(reason: string): boolean {
+  return reason.split(";").some((part) =>
+    part === "authority_without_recent_proof" || part === "authority_requires_individual_review");
+}
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const REDACTED = new Set<LegacyUserColumn>(["us_senha", "us_key", "us_recuperar_senha"]);
@@ -110,6 +186,7 @@ export function reconcileLegacyUser(row: LegacyUserRow, context: LegacyUserConte
     withheldCapabilities: ownMapping?.withheldCapabilities ?? [],
     mappedRoleKeys: accepted ? mapping.roleKeys : [],
     mappedPermissionKeys: accepted ? mapping.permissionKeys : [],
+    isAuthority: authority,
     historicalPayload: toHistoricalPayload(row),
   } as const;
 
@@ -143,6 +220,59 @@ export function reconcileLegacyUser(row: LegacyUserRow, context: LegacyUserConte
     return decision(base, "blocked_historical", "outside_activity_window", "request_reactivation_review");
   }
   return decision(base, "awaiting_invitation", "eligible_recent_activity", "invite_in_m11_05");
+}
+
+type CutoverUserDecision =
+  | { readonly kind: "existing_user" | "create_user"; readonly userId: string }
+  | { readonly kind: "authority_review"; readonly reason: string; readonly writeHold: boolean }
+  | { readonly kind: "hold"; readonly reason: string }
+  | { readonly kind: "archive" | "replay" };
+
+const AUTHORITY_WITHOUT_PROOF = "authority_without_recent_proof";
+const AUTHORITY_REQUIRES_REVIEW = "authority_requires_individual_review";
+
+export function decideCutoverUser(input: {
+  readonly origin: LegacyUserDecision;
+  readonly targetUserId: string;
+  readonly existingUserId: string | null;
+  readonly emailOwnerId: string | null;
+  readonly previousHoldReason: string | null;
+  readonly hasIndividualReview?: boolean;
+}): CutoverUserDecision {
+  const { origin, targetUserId, existingUserId, emailOwnerId, previousHoldReason } = input;
+  if (!LEGACY_USER_RECONCILIATION_STATUSES.includes(origin.status)) {
+    return { kind: "hold", reason: "legacy_user_status_unrecognized" };
+  }
+
+  const previousAuthorityHold = previousHoldReason === AUTHORITY_WITHOUT_PROOF
+    || previousHoldReason === AUTHORITY_REQUIRES_REVIEW ? previousHoldReason : null;
+  if (origin.status === "authority_review" || (origin.isAuthority && !input.hasIndividualReview)) {
+    const reason = origin.status === "authority_review" ? origin.reason : AUTHORITY_REQUIRES_REVIEW;
+    return { kind: "authority_review", reason: previousAuthorityHold ?? reason, writeHold: previousAuthorityHold === null };
+  }
+
+  const linkedUserId = existingUserId ?? (emailOwnerId === targetUserId ? targetUserId : null);
+  if (linkedUserId) return { kind: "existing_user", userId: linkedUserId };
+
+  if (previousAuthorityHold !== null) {
+    return { kind: "authority_review", reason: previousAuthorityHold, writeHold: false };
+  }
+  if (previousHoldReason !== null) {
+    return { kind: "replay" };
+  }
+
+  switch (origin.status) {
+    case "identity_pending":
+    case "scope_pending":
+    case "permission_pending":
+      return { kind: "hold", reason: origin.reason };
+    case "awaiting_invitation":
+      if (emailOwnerId) return { kind: "hold", reason: "email_conflicts_with_current_user" };
+      if (origin.mappedRoleKeys.length === 0) return { kind: "hold", reason: "permission_mapping_unresolved" };
+      return { kind: "create_user", userId: targetUserId };
+    case "blocked_historical":
+      return { kind: "archive" };
+  }
 }
 
 function permissionMappingAccepted(row: LegacyUserRow, sourceKey: string, mapping: unknown): boolean {

@@ -450,19 +450,6 @@ Future<_H> _abre(
   return h;
 }
 
-/// A tela Sincronização dá, neste arnês, um aviso de quadro que NÃO é desta
-/// fatia (`sync_screen.dart` sem diff no bloco; registrado no diário da F5
-/// como achado para o orquestrador): o transbordo de uma linha com a ação de
-/// OS pendente. Só esse texto passa; qualquer outro erro falha o teste.
-void _soOsAvisosPreExistentesDaSincronizacao(WidgetTester tester) {
-  final erro = tester.takeException();
-  if (erro == null) return;
-  expect(
-    erro.toString(),
-    anyOf(contains('A RenderFlex overflowed by 37 pixels on the right.')),
-  );
-}
-
 Future<void> _vai(WidgetTester tester, _H h, String path) async {
   h.router.go(path);
   await tester.pumpAndSettle();
@@ -537,7 +524,7 @@ void main() {
     expect(find.byKey(const ValueKey('pc-a1')), findsOneWidget);
     expect(find.byKey(const ValueKey('pc-b1')), findsNothing);
     await _vai(tester, h, '/sync');
-    _soOsAvisosPreExistentesDaSincronizacao(tester);
+    expect(tester.takeException(), isNull);
     expect(find.text(syncActionLabel(_tipoDeA)), findsWidgets);
 
     // A troca, pela seção (o bloco de B → aviso de pendências → "assim mesmo").
@@ -575,7 +562,7 @@ void main() {
     expect(find.textContaining('Viagem Guincho Norte'), findsNothing);
     // Sincronização.
     await _vai(tester, h, '/sync');
-    _soOsAvisosPreExistentesDaSincronizacao(tester);
+    expect(tester.takeException(), isNull);
     expect(find.text(syncActionLabel(_tipoDeA)), findsNothing);
     expect(find.text(syncActionLabel(_tipoDeB)), findsWidgets);
     // E nada de A foi apagado do aparelho (Q2).

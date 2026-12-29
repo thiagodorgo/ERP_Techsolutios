@@ -21,7 +21,7 @@ import { useTenantContext } from "../../../providers/TenantProvider";
 import { useScreenAppearance } from "../../appearance";
 import { LegacyArchiveDetail } from "../components/LegacyArchiveDetail";
 import { formatLegacyBusinessDate, legacyMonthShort, legacyPeriodStateLabel, legacyRecordClassLabel, legacySourceLabel } from "../legacy-archive.labels";
-import type { LegacyArchiveData, LegacyArchiveRecord, LegacyArchiveScreen } from "../legacy-archive.types";
+import type { LegacyArchiveApiContext, LegacyArchiveData, LegacyArchiveRecord, LegacyArchiveScreen } from "../legacy-archive.types";
 import { LEGACY_ARCHIVE_PAGE_SIZES, useLegacyArchive } from "../useLegacyArchive";
 import { useLegacyArchiveSummary } from "../useLegacyArchiveSummary";
 import { LEGACY_ARCHIVE_TITLE, USER_COLUMN_OPTIONS, USER_DEFAULT_COLUMNS } from "./views/legacy-archive.shared";
@@ -80,6 +80,7 @@ type OtherScreenProps = {
   readonly onNext: () => void;
   readonly onPageSize: (size: number) => void;
   readonly onRetry: () => void;
+  readonly context: LegacyArchiveApiContext;
 };
 
 /** Os recortes que não são de pessoas: a lista do acervo de hoje, sem nome cru de tabela e sem fonte financeira. */
@@ -159,7 +160,7 @@ function OtherScreenList(props: OtherScreenProps) {
             onSort={() => {}}
             onRowClick={(record) => setExpandedId((current) => (current === record.id ? null : record.id))}
             expandedKey={expandedId}
-            renderDetail={(record) => <LegacyArchiveDetail record={record} />}
+            renderDetail={(record) => <LegacyArchiveDetail record={record} context={props.context} />}
             cellTitle={(record, columnKey) => (columnKey === "source" || columnKey === "businessDate" ? recordTitle(record) : undefined)}
           />
           <TablePager
@@ -395,6 +396,7 @@ export function LegacyArchivePage({ fixedScreen }: { readonly fixedScreen?: Lega
         onNext={list.next}
         onPageSize={list.setPageSize}
         onRetry={() => void refresh()}
+        context={list.context}
       />
     ),
     onScreen,

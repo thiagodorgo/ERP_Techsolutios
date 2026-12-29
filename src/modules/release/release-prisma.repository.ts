@@ -4,6 +4,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
 import { moneyToCents } from "../charging/charge.validators.js";
 import { closeDailiesInReleaseTransaction, reconcileRemovalToExitInReleaseTransaction } from "../charging/charge.accrual.service.js";
+import { createLockedChargeReader } from "../charging/charge-locked-reader.js";
 import { evaluateYardExitProof, proofInputFromRunDetails, type YardExitProofStatus } from "../checklists/yard-exit-proof.js";
 import { assertPhysicalExitAllowedTx, hasActiveRenajudTx } from "../impound/impound-renajud.js";
 import { PrismaImpoundRepository } from "../impound/impound-prisma.repository.js";
@@ -16,7 +17,7 @@ import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user
 import { acceptedCustodyDocuments, custodyDocumentProofSelect, legacyCheckByWhere, storedCustodyDocumentWhere, type StoredCustodyDocument } from "./custody-document-proof.js";
 import { approvalProcessNotFound as processNotFound, documentRequired, releaseDocumentTypeFor, secondPersonRequired } from "./release-approval.js";
 import { syncCustodyDocumentReleaseRequirements } from "./release-document-requirements.prisma.js";
-import { assertCarrierAuthorized, onlineReversalPendingError, resolveCarrierFromRows, type ReleaseRepository } from "./release.repository.js";
+import { activeAuctionLotError, assertCarrierAuthorized, onlineReversalPendingError, resolveCarrierFromRows, type ReleaseRepository } from "./release.repository.js";
 import { PrismaProcessPartyRoleRepository } from "../parties/process-party-prisma.repository.js";
 import { ALL_CONTENT, RECIPIENT_GROUP, TRANSPORT_GROUP, assertReleaseFresh, planContentWrite, releaseReplacedError } from "./release-version.js";
 import type { FieldVersionStamp, FieldVersions } from "./release.types.js";
@@ -43,6 +44,7 @@ import {
   type ConsumeReleaseInput,
   type ExitForRepairInput,
   type ImpoundRelease,
+  type RecipientRegistration,
   type RecipientRelationship,
   type ReleaseApprovalDocument,
   type ReleaseApprovalQuery,
@@ -107,6 +109,27 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     this.fiscalRito = new FiscalReversalGuard(client);
   }
 
+  async assertNoActiveAuctionLot(tenantId: string, processId: string): Promise<void> {
+    const lot = await new PrismaImpoundRepository(this.client).findActiveAuctionLot(tenantId, processId);
+    if (lot) throw activeAuctionLotError(lot.name);
+  }
+
+  private async registerRecipient(input: {
+    tenantId: string; processId: string; actorId?: string; recipientRegistration?: RecipientRegistration;
+  }): Promise<void> {
+    const registration = input.recipientRegistration;
+    if (!registration) return;
+    await new PrismaProcessPartyRoleRepository(this.client).create({
+      tenantId: input.tenantId,
+      processId: input.processId,
+      partyId: registration.partyId,
+      role: "RECIPIENT",
+      snapshot: registration.snapshot,
+      source: registration.source,
+      actorId: input.actorId,
+    });
+  }
+
   async loadReleaseRequirements(tenantId: string, processId: string): Promise<readonly RequirementSnapshot[] | undefined> {
     const rows = await this.client.$queryRaw<Array<{ release_requirements: unknown }>>`
       SELECT ip.regime_release_requirements AS release_requirements
@@ -128,6 +151,17 @@ export class PrismaReleaseRepository implements ReleaseRepository {
       orderBy: [{ code: "asc" }],
     });
     return { release: mapRelease(row), checks: checks.map(mapCheck) };
+  }
+
+  async getReleaseViewForReading(tenantId: string, processId: string, processStatus: ImpoundStatus): Promise<ReleaseView | undefined> {
+    const active = await this.getActiveReleaseView(tenantId, processId);
+    if (active || processStatus !== "RELEASED") return active;
+    const completed = await this.client.impoundRelease.findFirst({
+      where: { tenant_id: tenantId, process_id: processId, status: "COMPLETED" },
+      orderBy: [{ released_at: { sort: "desc", nulls: "last" } }, { created_at: "desc" }],
+      select: { id: true, authority_reversals: { select: { id: true }, take: 1 } },
+    });
+    return completed && completed.authority_reversals.length === 0 ? this.releaseViewById(tenantId, completed.id) : undefined;
   }
 
   async hasActiveRelease(tenantId: string, processId: string): Promise<boolean> {
@@ -174,8 +208,16 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     if (locked.status !== input.expectedFrom) {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
+    // A inclusão em lote trava esta mesma linha do processo.
+    await this.assertNoActiveAuctionLot(input.tenantId, input.processId);
+    const chargeBasis = input.prepareChargeBasis
+      ? await input.prepareChargeBasis({
+        closeDailies: () => closeDailiesInReleaseTransaction(input, this.client),
+        readState: () => createLockedChargeReader(this.client).getReleaseChargeState(input.tenantId, input.processId, input.occurredAt),
+      })
+      : input.chargeBasis;
     const startEffectiveFrozenAt = locked.frozen_at ?? input.occurredAt;
-    if (!sameChargeBasis(locked, startEffectiveFrozenAt, input.chargeBasis)) {
+    if (!sameChargeBasis(locked, startEffectiveFrozenAt, chargeBasis)) {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
     const startDailyCountRows = await this.client.$queryRaw<Array<{ n: number }>>`
@@ -186,9 +228,11 @@ export class PrismaReleaseRepository implements ReleaseRepository {
         AND kind = 'DAILY'
     `;
     const startDailyCount = startDailyCountRows[0]?.n ?? 0;
-    if (startDailyCount < input.chargeBasis.expectedDailyCount) {
+    if (startDailyCount < chargeBasis.expectedDailyCount) {
       throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_daily_charges_missing", "Required daily charges are still missing from the ledger.");
     }
+    // As diárias podem ter avançado a cabeça da cadeia dentro desta mesma transação.
+    const startHead = input.prepareChargeBasis ? (await this.lockProcess(input.tenantId, input.processId))! : locked;
     let releaseRow;
     try {
       releaseRow = await this.client.impoundRelease.create({
@@ -233,6 +277,7 @@ export class PrismaReleaseRepository implements ReleaseRepository {
         },
       });
     }
+    await this.registerRecipient(input);
     // Documento anexado ANTES da abertura conta no snapshot recém-criado. O lock do processo serializa
     // este nascimento com upload/remoção de custody_document no repositório de anexos.
     await syncCustodyDocumentReleaseRequirements(this.client, {
@@ -248,7 +293,7 @@ export class PrismaReleaseRepository implements ReleaseRepository {
         ...(locked.frozen_at ? {} : { frozen_at: input.occurredAt }),
       },
     });
-    await this.appendEventTx(input.tenantId, input.processId, locked, {
+    await this.appendEventTx(input.tenantId, input.processId, startHead, {
       type: "STATUS_CHANGE",
       payload: { from: input.expectedFrom, to: "RELEASE_IN_PROGRESS", reason: "release_started" },
       occurredAt: input.occurredAt,
@@ -306,17 +351,7 @@ export class PrismaReleaseRepository implements ReleaseRepository {
       return { ...current, recipientVersion: await this.readRecipientVersion(input.tenantId, input.processId, input.releaseId) };
     }
     // Terceiro registrado NO PROCESSO dentro da MESMA transação, depois da conferência da versão.
-    if (input.recipientRegistration) {
-      await new PrismaProcessPartyRoleRepository(this.client).create({
-        tenantId: input.tenantId,
-        processId: input.processId,
-        partyId: input.recipientRegistration.partyId,
-        role: "RECIPIENT",
-        snapshot: input.recipientRegistration.snapshot,
-        source: input.recipientRegistration.source,
-        actorId: input.actorId,
-      });
-    }
+    await this.registerRecipient(input);
     // B-LEG-M02-04b-serv (E2.10): informar pessoa SEM terceiro desvincula o terceiro anterior (o retrato de
     // texto nunca herda o vínculo de quem foi trocado); fora do grupo de pessoa, o vínculo não se toca.
     const informsPerson = input.recipientPartyId !== undefined || input.recipientName !== undefined || input.recipientDocument !== undefined;
@@ -1145,6 +1180,7 @@ export class PrismaReleaseRepository implements ReleaseRepository {
       throw new ReleaseError(409, "RELEASE_TRANSITION_INVALID", "invalid_transition", `Cannot start a repair release from status ${locked.status}.`);
     }
     await assertNoActiveRenajudTx(this.client, input.tenantId, input.processId, "repair_dossier");
+    await this.assertNoActiveAuctionLot(input.tenantId, input.processId);
     let releaseRow;
     try {
       releaseRow = await this.client.impoundRelease.create({
@@ -1180,6 +1216,7 @@ export class PrismaReleaseRepository implements ReleaseRepository {
       }
       throw error;
     }
+    await this.registerRecipient(input);
     return { release: mapRelease(releaseRow), checks: [] };
   }
 
@@ -1240,6 +1277,7 @@ export class PrismaReleaseRepository implements ReleaseRepository {
       const carrier = await this.findAuthorizedCarrier(input.tenantId, release.carrier_plate, input.occurredAt, zone);
       assertCarrierAuthorized(carrier);
     }
+    await this.assertNoActiveAuctionLot(input.tenantId, input.processId);
     await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: "ACTIVE_CUSTODY" }, to: { status: "RELEASED_FOR_REPAIR" } }, new YardTransferReader(this.client)); // renajud repair prisma
     // status=RELEASED_FOR_REPAIR SEM tocar frozen_at (custódia jurídica ativa; T_stop só no RELEASED final).
     await this.client.impoundProcess.update({ where: { id: input.processId }, data: { status: "RELEASED_FOR_REPAIR" } });
@@ -1405,6 +1443,10 @@ export class RlsPrismaReleaseRepository implements ReleaseRepository {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaReleaseRepository(tx).getActiveReleaseView(tenantId, processId));
   }
 
+  getReleaseViewForReading(tenantId: string, processId: string, processStatus: ImpoundStatus): Promise<ReleaseView | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaReleaseRepository(tx).getReleaseViewForReading(tenantId, processId, processStatus));
+  }
+
   hasActiveRelease(tenantId: string, processId: string): Promise<boolean> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaReleaseRepository(tx).hasActiveRelease(tenantId, processId));
   }
@@ -1423,6 +1465,10 @@ export class RlsPrismaReleaseRepository implements ReleaseRepository {
 
   findReversalByClientAction(tenantId: string, actorUserId: string, clientActionId: string): Promise<ReleaseAuthorityReversal | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaReleaseRepository(tx).findReversalByClientAction(tenantId, actorUserId, clientActionId));
+  }
+
+  assertNoActiveAuctionLot(tenantId: string, processId: string): Promise<void> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaReleaseRepository(tx).assertNoActiveAuctionLot(tenantId, processId));
   }
 
   startReleaseAtomic(input: StartReleaseInput): Promise<ReleaseView> {

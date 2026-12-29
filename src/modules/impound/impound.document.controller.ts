@@ -28,6 +28,17 @@ export class ImpoundDocumentController {
     return { data: toImpoundDocumentDto(document, this.moneyVisibility(actor)) };
   }
 
+  async getDocumentVersion(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const document = await service.getDocumentVersion(
+      actor,
+      readRouteParam(request.params.processId),
+      readRouteParam(request.params.documentId),
+      readRouteParam(request.params.version),
+    );
+    return { data: toImpoundDocumentDto(document, this.moneyVisibility(actor)) };
+  }
+
   async listDocumentVersions(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const versions = await service.listDocumentVersions(actor, readRouteParam(request.params.processId), readRouteParam(request.params.documentId));

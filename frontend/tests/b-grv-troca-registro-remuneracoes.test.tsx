@@ -179,6 +179,8 @@ function screenOf(root: MiniDomElement) {
       await change(find("select", () => true, "seletor de profissional", modal), who.profileId);
       await click(button("Confirmar", modal));
     },
+    /** O detalhamento fica no detalhe da linha: abre a única linha da lista. */
+    openRow: async () => click(find("tr", (el) => el.getAttribute("data-row-key") !== null, "linha da lista")),
     selectAll: async () => {
       const box = field("Selecionar todas as remunerações");
       await act(async () => {
@@ -331,6 +333,7 @@ test("liquidar paga só o que o título e o período mostram, mesmo com a respos
     await onScreen(
       async (screen) => {
         await screen.click(screen.button("Voltar", screen.dialog("Conferir remunerações")));
+        await screen.openRow();
         await screen.click(screen.button("Ver detalhamento por OS de"));
         assert.ok(late.held(), "o detalhamento de novembro está preso");
         await screen.change(screen.pageField("Fim do período"), DECEMBER.to);

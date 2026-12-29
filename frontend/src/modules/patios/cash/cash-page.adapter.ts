@@ -1,5 +1,6 @@
+import { formatMoney } from "../charges/charges.adapter";
 import { YardCashContractError } from "../release/cash/yard-cash-session.adapter";
-import { CASH_METHODS, type CashDayReport, type CashInDetail, type CashMethod, type CashMovement, type CashMovementKind, type CashOutAnswer, type CashOutKind, type CashOutStatus, type CashToReview, type PendingCashOuts } from "./cash-page.types";
+import { CASH_METHODS, type CashDayReport, type CashHistory, type CashHistoryItem, type CashInDetail, type CashMethod, type CashMovement, type CashMovementKind, type CashOutAnswer, type CashOutKind, type CashOutStatus, type CashReview, type CashToReview, type PendingCashOuts } from "./cash-page.types";
 
 // Resposta fora do contrato nunca vira zero nem lista vazia: a tela diz que não sabe.
 
@@ -44,6 +45,13 @@ function oneOf<T extends string>(value: unknown, options: readonly T[]): T {
 
 /** O servidor diz quem registrou pelo nome, não pelo código da pessoa; é com ele que a tela compara. */
 export const isSamePerson = (name: string | null, userName: string | undefined): boolean => name !== null && name.trim() === userName?.trim();
+
+/** A diferença do fechamento em frase: "Bateu", "Faltou R$ x" ou "Sobrou R$ x". */
+export function differenceLabel(value: string | null): string {
+  if (value === null) return "—";
+  if (value === "0.00") return "Bateu";
+  return value.startsWith("-") ? `Faltou ${formatMoney(value.slice(1))}` : `Sobrou ${formatMoney(value)}`;
+}
 
 const businessDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" });
 /** O dia de agora no fuso dos pátios, no mesmo formato do servidor. */
@@ -114,8 +122,55 @@ function adaptMovement(value: unknown): CashMovement {
   };
 }
 
-export function adaptCashToReview(payload: unknown): CashToReview {
-  const review = record(record(record(payload).data).toReview);
+export function adaptCashHistory(payload: unknown): CashHistory {
+  const data = record(record(payload).data);
+  if (!Array.isArray(data.items) || !Array.isArray(data.people)) throw new YardCashContractError();
+  return {
+    total: count(data.total),
+    people: data.people.map((value) => {
+      const person = record(value);
+      return { id: text(person.id), name: text(person.name) };
+    }),
+    toReview: adaptCashToReview(data.toReview),
+    items: data.items.map(adaptClosedCash),
+  };
+}
+
+function adaptClosedCash(value: unknown): CashHistoryItem {
+  const item = record(value);
+  return {
+    id: text(item.id),
+    yardName: text(item.yardName),
+    accountName: nullable(item.accountName, text),
+    openedBy: text(item.openedBy),
+    openedAt: instant(item.openedAt),
+    closedBy: nullable(item.closedBy, text),
+    closedAt: nullable(item.closedAt, instant),
+    opening: money(item.opening),
+    expected: nullable(item.expected, money),
+    counted: nullable(item.counted, money),
+    difference: nullable(item.difference, money),
+    differenceJustification: nullable(item.differenceJustification, text),
+    review: nullable(item.review, adaptReview),
+    received: money(item.received),
+    otherInflow: money(item.otherInflow),
+    otherOutflow: money(item.otherOutflow),
+    previousCounted: nullable(item.previousCounted, money),
+  };
+}
+
+function adaptReview(value: unknown): CashReview {
+  const review = record(value);
+  return { label: text(review.label), by: text(review.by), at: instant(review.at), note: text(review.note) };
+}
+
+/** A marca gravada pela conferência (F4): o POST devolve o mesmo objeto que o histórico traz na linha. */
+export function adaptCashReview(payload: unknown): CashReview {
+  return adaptReview(record(record(payload).data));
+}
+
+function adaptCashToReview(value: unknown): CashToReview {
+  const review = record(value);
   return { count: count(review.count), short: money(review.short), over: money(review.over) };
 }
 

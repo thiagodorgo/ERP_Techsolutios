@@ -4,12 +4,14 @@ import type { Party } from "../parties/party.types.js";
 import type { PartyRoleSnapshot, ProcessPartyRole } from "../parties/process-party.types.js";
 import type { UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import type { YardRepository } from "../yard/yard.repository.js";
+import type { TermTemplate } from "../branches/branch.types.js";
 import type { BranchRepository } from "../branches/branch.repository.js";
 import type { VehicleTypeRepository } from "../vehicle-types/vehicle-types.repository.js";
 import type { ProcessPartyRoleRepository } from "../parties/process-party.repository.js";
 import type { PartyRepository } from "../parties/party.repository.js";
 import type { ImpoundRepository } from "../impound/impound.repository.js";
 import type { ChargeTermItems, ChargeTermItemsReader } from "../charging/charge.term-items.js";
+import type { ReleaseChargeState } from "../charging/charge.types.js";
 import type { CustodyDocumentType } from "../attachments/attachment.types.js";
 
 export type ReleaseActorContext = {
@@ -209,6 +211,7 @@ export type ReleaseTermReaders = {
 
 export type ReleaseTerm = {
   readonly kind: ReleaseKind;
+  readonly titleVariant: TermTemplate;
   readonly issuer: { readonly legalName: string; readonly document: string; readonly configured: boolean };
   readonly letterhead: { readonly source: "BRANCH" | "YARD"; readonly branchId: string | null; readonly hasLogo: boolean; readonly address: string; readonly phone: string; readonly email: string };
   readonly vehicle: { readonly enteredDate: string; readonly enteredTime: string; readonly origin: string; readonly removalDocumentNumber: string; readonly typeName: string; readonly plate: string; readonly brand: string; readonly model: string; readonly color: string; readonly chassis: string; readonly renavam: string; readonly ownerName: string; readonly ownerDocument: string };
@@ -233,8 +236,14 @@ export type ReleaseChargeBasis = {
   readonly frozenAt: Date | null;
 };
 
+type StartReleaseChargeOperations = {
+  closeDailies(): Promise<{ readonly errors: number }>;
+  readState(): Promise<ReleaseChargeState | undefined>;
+};
+
 // ── Inputs de repositório ─────────────────────────────────────────────────────────────────────────────────────
 export type StartReleaseInput = RecipientContactFields & {
+  readonly recipientRegistration?: RecipientRegistration;
   readonly tenantId: string;
   readonly processId: string;
   readonly expectedFrom: ImpoundStatus; // ACTIVE_CUSTODY (guarda de corrida sob lock)
@@ -247,12 +256,19 @@ export type StartReleaseInput = RecipientContactFields & {
   readonly invoiceRecipientRole?: InvoiceRecipientRole;
   readonly actorId?: string;
   readonly occurredAt: Date;
-  readonly chargeBasis: ReleaseChargeBasis;
-};
+} & (
+  | { readonly chargeBasis: ReleaseChargeBasis; readonly prepareChargeBasis?: never }
+  | {
+    readonly chargeBasis?: never;
+    // Executado depois da barreira do lote. No Prisma, as duas operações usam a transação da abertura.
+    readonly prepareChargeBasis: (operations?: StartReleaseChargeOperations) => Promise<ReleaseChargeBasis>;
+  }
+);
 
 // Ω5P PR-10b — cria o dossiê FOR_REPAIR (IN_PROGRESS) SEM transicionar o processo (montar). Sem checklist (o
 // FOR_REPAIR não exige requisitos — art. 271 §2º ≠ §1º). O partial-unique barra 2 liberações em curso.
 export type StartForRepairInput = RecipientContactFields & {
+  readonly recipientRegistration?: RecipientRegistration;
   readonly tenantId: string;
   readonly processId: string;
   readonly expectedStatus: ImpoundStatus; // ACTIVE_CUSTODY (defensivo, evita dossiê órfão)

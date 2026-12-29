@@ -59,6 +59,7 @@ export type ProcessListState = {
   readonly yardId: string;
   // B-LEG-M12-12b — filtro por setor/filial da entrada (vai ao servidor como branch_id).
   readonly branchId?: string;
+  readonly uopId?: string;
   readonly vehicleTypeId: string;
   readonly financialInstitutionId?: string;
   readonly financed?: boolean;
@@ -81,6 +82,7 @@ export function buildProcessListFilters(state: ProcessListState): ProcessesFilte
     status: state.status,
     yardId: state.yardId,
     branchId: state.branchId ?? "",
+    ...(state.uopId ? { uopId: state.uopId } : {}),
     vehicleTypeId: state.vehicleTypeId,
     financialInstitutionId: state.financialInstitutionId,
     financed: state.financed,

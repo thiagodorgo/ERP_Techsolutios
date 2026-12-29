@@ -53,6 +53,9 @@ export type BranchKind = "FILIAL" | "SETOR" | "UOP";
 
 export const BRANCH_KINDS: readonly BranchKind[] = ["FILIAL", "SETOR", "UOP"];
 
+/** Modelo do termo de liberação impresso pela filial (e pelo pátio que ainda não tem filial). */
+export type TermTemplate = "DEFAULT" | "PRF";
+
 export type BranchItem = {
   readonly id: string;
   readonly name: string;
@@ -63,6 +66,8 @@ export type BranchItem = {
   readonly status: BranchStatus;
   /** B-LEG-M12-11b — id do anexo com o logo (gerenciado pelas rotas de logo; nunca editável no form). */
   readonly logoAttachmentId: string | null;
+  /** Ausente = o servidor não informou; a tela não afirma o termo comum no lugar dele. */
+  readonly termTemplate?: TermTemplate;
   readonly createdAt: string;
   readonly updatedAt: string;
 } & BranchCompanyFields;
@@ -76,6 +81,8 @@ export type BranchesPagination = {
 export type BranchesSource = "api" | "mock" | "fallback";
 
 export type BranchesData = {
+  /** O servidor recusou a leitura (401/403). */
+  readonly refused?: boolean;
   readonly items: BranchItem[];
   readonly pagination: BranchesPagination;
   readonly source: BranchesSource;
@@ -110,6 +117,7 @@ export type BranchCreatePayload = {
   /** F3 — só `SETOR` é cadastrado pela tela (UOP pede setor e pátio e fica para o fluxo de UOP). */
   readonly kind?: BranchKind;
   readonly parentBranchId?: string;
+  readonly termTemplate?: TermTemplate;
 } & Partial<BranchCompanyFields>;
 
 // Atualização — `code` é IMUTÁVEL (fica fora do payload na edição; input desabilitado com
@@ -117,6 +125,7 @@ export type BranchCreatePayload = {
 export type BranchUpdatePayload = {
   readonly name?: string;
   readonly status?: BranchStatus;
+  readonly termTemplate?: TermTemplate;
 } & Partial<BranchCompanyFields>;
 
 export type BranchField = keyof BranchCreatePayload;

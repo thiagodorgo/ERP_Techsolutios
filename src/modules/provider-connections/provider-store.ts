@@ -12,8 +12,12 @@ import { prepareCredential, rejectWrite } from "./credential-write.js";
 import type { ProviderConnection } from "./provider-connections.repository.js";
 import { ProviderConnectionService } from "./provider-connections.service.js";
 import { containsLikelyProviderKey } from "./provider-key-text.js";
+import { assignmentTransaction, withProviderAssignmentsTransaction } from "./provider-assignments-prisma.repository.js";
+import { createProviderAssignmentsRepository } from "./provider-assignments.repository.js";
+import { ProviderAssignmentsService } from "./provider-assignments.service.js";
 
 type Actor = { tenantId: string; userId: string; roles: readonly string[]; permissions: readonly string[] };
+type ProviderPermission = "provider_connections:read" | "provider_connections:manage";
 type Tx = Prisma.TransactionClient;
 type Live = { id: string; kind: string; last4: string | null; createdAt: Date };
 type LockedConnection = ProviderConnection & { isDefault: boolean };
@@ -45,37 +49,54 @@ async function manager(tx: Tx, actor: Actor) {
 export class ProviderStore {
   constructor(private readonly client: PrismaClient, private readonly actor: Actor, private readonly keys = new EnvVaultKeyProvider(env)) {}
 
-  private run<T>(permission: "provider_connections:read" | "provider_connections:manage", work: (tx: Tx) => Promise<T>) {
+  private async authorize(tx: Tx, permission: ProviderPermission): Promise<"organization" | "delegated"> {
+    const actor = this.actor;
+    const user = await tx.user.findFirst({
+      where: { id: actor.userId, tenant_id: actor.tenantId, status: "active" },
+      select: { id: true },
+    });
+    if (!user) rejectWrite("forbidden", 403);
+    if (await manager(tx, actor)) return "organization";
+
+    const eligiblePermissions = (permission === "provider_connections:read"
+      ? [permission, "provider_connections:manage"] : [permission]).filter(key => actor.permissions.includes(key));
+    if (!eligiblePermissions.length) rejectWrite("forbidden", 403);
+    const auditor = permission === "provider_connections:read"
+      && actor.roles.includes("auditor") && actor.permissions.includes(permission);
+    if (actor.roles.includes("tenant_admin") || auditor) return "organization";
+    if (!actor.roles.some(isTenantAssignableRole)) rejectWrite("forbidden", 403);
+
+    const now = new Date();
+    const grant = await tx.userPermissionGrant.findFirst({ where: {
+      tenant_id: actor.tenantId, user_id: actor.userId, permission: { key: { in: eligiblePermissions } },
+      effect: "allow", revoked_at: null, starts_at: { lte: now },
+      OR: [{ expires_at: null }, { expires_at: { gt: now } }],
+    } });
+    if (!grant) rejectWrite("forbidden", 403);
+    return "delegated";
+  }
+
+  private run<T>(permission: ProviderPermission, work: (tx: Tx) => Promise<T>) {
     const actor = this.actor;
     return withTenantRls(this.client, actor.tenantId, async tx => {
-
-      const user = await tx.user.findFirst({
-        where: { id: actor.userId, tenant_id: actor.tenantId, status: "active" },
-        select: { id: true },
-      });
-      if (!user) rejectWrite("forbidden", 403);
-      if (!await manager(tx, actor)) {
-        const admin = actor.roles.includes("tenant_admin");
-        const auditor = permission === "provider_connections:read" && actor.roles.includes("auditor") && actor.permissions.includes(permission);
-        const eligiblePermissions = (permission === "provider_connections:read"
-          ? [permission, "provider_connections:manage"] : [permission]).filter(key => actor.permissions.includes(key));
-        if (!eligiblePermissions.length) rejectWrite("forbidden", 403);
-        if (!admin && !auditor) {
-          const now = new Date();
-          const grant = await tx.userPermissionGrant.findFirst({ where: {
-            tenant_id: actor.tenantId, user_id: actor.userId, permission: { key: { in: eligiblePermissions } },
-            effect: "allow", revoked_at: null, starts_at: { lte: now },
-            OR: [{ expires_at: null }, { expires_at: { gt: now } }],
-          } });
-          const scope = await tx.userAccessScope.findFirst({ where: {
-            tenant_id: actor.tenantId, user_id: actor.userId, scope_type: "ORGANIZATION",
-          } });
-          if (!grant || !scope || !actor.roles.some(isTenantAssignableRole)) {
-            rejectWrite("forbidden", 403);
-          }
-        }
+      if (await this.authorize(tx, permission) === "delegated") {
+        const scope = await tx.userAccessScope.findFirst({ where: {
+          tenant_id: actor.tenantId, user_id: actor.userId, scope_type: "ORGANIZATION",
+        } });
+        if (!scope) rejectWrite("forbidden", 403);
       }
       return work(tx);
+    });
+  }
+
+  withAssignments<T>(permission: ProviderPermission, work: (service: ProviderAssignmentsService) => Promise<T>) {
+    const actor = this.actor;
+    return withProviderAssignmentsTransaction(this.client, actor.tenantId, async tx => {
+      const authority = await this.authorize(tx, permission);
+      const repository = createProviderAssignmentsRepository((_, run) => run(assignmentTransaction(tx, actor)));
+      const service = new ProviderAssignmentsService(repository, actor, async reader =>
+        authority === "organization" ? { type: "organization" } : reader.readActorYardScope());
+      return work(service);
     });
   }
 

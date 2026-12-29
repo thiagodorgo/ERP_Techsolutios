@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
 import {
+  LEGACY_RECONCILIATION_M06_VERSION,
   LEGACY_RECONCILIATION_MONEY_FIELDS,
   type LegacyMoneyAmounts,
   type LegacyMoneyExplanation,
@@ -20,6 +21,11 @@ export class LegacyReconciliationError extends Error {
 
 export function reconcileLegacySnapshot(snapshot: LegacyReconciliationSnapshot): LegacyReconciliationReport {
   assertUuid(snapshot.batchId, "batch_id");
+  const { reportVersion } = snapshot;
+  if (reportVersion !== undefined) {
+    if (reportVersion !== LEGACY_RECONCILIATION_M06_VERSION) invalid("report_version");
+    if (snapshot.geography !== undefined || snapshot.geographicProjection !== undefined) invalid("m06_geography");
+  }
   const blockers: LegacyReconciliationBlocker[] = [];
   const counts = reconcileCounts(snapshot.tables, blockers);
   const money = reconcileMoney(snapshot.money, snapshot.moneyExplanations ?? [], blockers);
@@ -43,11 +49,11 @@ export function reconcileLegacySnapshot(snapshot: LegacyReconciliationSnapshot):
       blockers.push({ code: "GEOGRAPHY_FIELD_MISMATCH", dimension, differenceCount, sourceRef });
     }
   }
-  const unsigned = {
-    version: geography ? "legacy_reconciliation@2" as const : "legacy_reconciliation@1" as const,
+  const unsigned: Omit<LegacyReconciliationReport, "integritySha256"> = {
+    version: reportVersion ?? (geography ? "legacy_reconciliation@2" : "legacy_reconciliation@1"),
     ...(geography ? { geography } : {}),
     batchId: snapshot.batchId,
-    status: blockers.length === 0 ? "ready" as const : "blocked" as const,
+    status: blockers.length === 0 ? "ready" : "blocked",
     counts,
     money,
     fiscal,

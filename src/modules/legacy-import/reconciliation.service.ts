@@ -1,10 +1,13 @@
 import type { LegacyReconciliationResult } from "@prisma/client";
+import { createHash } from "node:crypto";
 
 import { canAccessScopedResource, resolveActorAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
 import { reconcileLegacySnapshot } from "./reconciliation.engine.js";
 import { getLegacyReconciliationDimensions, type LegacyReconciliationRepository } from "./reconciliation.repository.js";
-import { provesM10Comparison, M10_PARITY_REPORT_VERSION, type LegacyReconciliationSnapshot } from "./reconciliation.types.js";
+import { provesM10Comparison, M10_PARITY_REPORT_VERSION, type LegacyReconciliationSnapshot, type LegacyReconciliationVersion } from "./reconciliation.types.js";
+
+const LEGACY_BATCH_ISSUE_REPORT_VERSION = "legacy_import_issues@1";
 
 function dimensionsForVersion(version: string): readonly string[] | undefined {
   return version === M10_PARITY_REPORT_VERSION
@@ -19,12 +22,21 @@ export class LegacyReconciliationService {
   ) {}
 
   async generate(tenantId: string, actorUserId: string | null, snapshot: LegacyReconciliationSnapshot) {
-    const geography = snapshot.geographicProjection
+    const geography = snapshot.reportVersion === undefined && snapshot.geographicProjection
       ? await this.repository.geographicComparisons?.(tenantId, snapshot.batchId, snapshot.geographicProjection)
       : snapshot.geography;
     const report = reconcileLegacySnapshot(geography === undefined ? snapshot : { ...snapshot, geography });
     await this.repository.save(tenantId, actorUserId, report);
     return report;
+  }
+
+  async confirmVersions(tenantId: string, batchId: string, expected: readonly LegacyReconciliationVersion[]): Promise<void> {
+    const rows = await this.repository.list(tenantId, batchId);
+    for (const version of expected) {
+      const group = rows.filter(row => row.report_version === version);
+      if (!group.length) throw new Error("legacy_import_reconciliation_incomplete");
+      readReport(group);
+    }
   }
 
   async get(actor: AuthenticatedActor, batchId: string, requestedVersion?: unknown) {
@@ -34,7 +46,8 @@ export class LegacyReconciliationService {
     if (!this.accessScopes) throw new LegacyReconciliationHttpError(503, "scope_reader_unavailable");
     const scope = await resolveActorAccessScope(this.accessScopes, actor);
     if (!canAccessScopedResource(scope, {})) throw new LegacyReconciliationHttpError(404, "reconciliation_not_found");
-    if (requestedVersion !== undefined &&
+    const issueReportOnly = requestedVersion === LEGACY_BATCH_ISSUE_REPORT_VERSION;
+    if (requestedVersion !== undefined && !issueReportOnly &&
         (typeof requestedVersion !== "string" || !dimensionsForVersion(requestedVersion))) {
       throw new LegacyReconciliationHttpError(400, "invalid_report_version");
     }
@@ -49,16 +62,35 @@ export class LegacyReconciliationService {
 
     const reports = [...groups.keys()].sort().map((version) => readReport(groups.get(version)!));
     const primary = reports[0];
-    if (!primary) throw new LegacyReconciliationHttpError(404, "reconciliation_not_found");
+    if (!primary && requestedVersion !== undefined && !issueReportOnly) {
+      throw new LegacyReconciliationHttpError(404, "reconciliation_not_found");
+    }
+    const issueReport = await this.repository.batchIssueReport?.(actor.tenantId, batchId);
     const { summary: m05PayoutSummary, blocked: m05Blocked } = inspectM05PayoutSummary(
       await this.repository.payoutSummary?.(actor.tenantId, batchId),
     );
+    if (!primary) {
+      if (!issueReport) throw new LegacyReconciliationHttpError(404, "reconciliation_not_found");
+      const { complete, updatedAt, summary } = issueReport;
+      const status = complete && !m05Blocked && !summary.openBlocking ? "ready" : "blocked";
+      return {
+        batchId,
+        version: LEGACY_BATCH_ISSUE_REPORT_VERSION,
+        status,
+        integritySha256: createHash("sha256").update(JSON.stringify([batchId, status, summary])).digest("hex"),
+        generatedAt: updatedAt.toISOString(),
+        dimensions: {},
+        issueSummary: summary,
+        ...(m05PayoutSummary ? { m05PayoutSummary } : {}),
+      };
+    }
     const status = reports.length === 1 ? primary.status : reports.every(({ status }) => status === "ready" || status === "ok") ? "ready" : "blocked";
     // O formato de um relatório segue disponível para a consulta por versão e para lotes com uma só versão.
     return {
       batchId,
       ...primary,
-      status: m05Blocked ? "blocked" : status,
+      status: m05Blocked || issueReport?.summary.openBlocking ? "blocked" : status,
+      ...(issueReport ? { issueSummary: issueReport.summary } : {}),
       ...(reports.length > 1 ? { reports } : {}),
       ...(m05PayoutSummary ? { m05PayoutSummary } : {}),
     };

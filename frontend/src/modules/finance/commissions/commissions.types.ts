@@ -27,6 +27,8 @@ export type CommissionSummaryData = {
   readonly summary: CommissionSummary;
   readonly source: CommissionsSource;
   readonly fallbackReason?: string;
+  /** O servidor recusou a leitura (401/403): a tela mostra acesso não permitido, nunca a lista antiga. */
+  readonly refused?: boolean;
 };
 
 // Cálculo individual (detalhamento por origem). A comissão nasce de um evento-base: a origem
@@ -62,6 +64,8 @@ export type CommissionCalculationsData = {
   readonly pagination: CommissionCalculationsPagination;
   readonly source: CommissionsSource;
   readonly fallbackReason?: string;
+  /** O servidor recusou a leitura (401/403): a tela mostra acesso não permitido, nunca a lista antiga. */
+  readonly refused?: boolean;
 };
 
 export type CommissionsApiContext = {

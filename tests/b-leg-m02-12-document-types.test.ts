@@ -450,6 +450,99 @@ test("T-12B-05: transporte exige transportador autorizado antes de gravar", asyn
   assert.equal(f.repo.countPrintsForTests(), 0);
 });
 
+for (const [scenario, count, endSecond, reason] of [
+  ["zero ativos", 0, false, "transporter_not_authorized"],
+  ["um ativo", 1, false, null],
+  ["dois ativos", 2, false, "transporter_choice_required"],
+  ["um ativo e um encerrado", 2, true, null],
+] as const) {
+  test(`T-12D-01 serviço: ${scenario}`, async () => {
+    const f = await fixture();
+    const { getMemoryPartyRepositoryForTests } = await import("../src/modules/parties/party.service.js");
+    const { getMemoryProcessPartyRoleRepositoryForTests } = await import("../src/modules/parties/process-party.service.js");
+    const parties = getMemoryPartyRepositoryForTests();
+    const roles = getMemoryProcessPartyRoleRepositoryForTests();
+    const actor = { ...f.actor, permissions: ["impound:read", "release:process", "screen:patios:termos:imprimir"] };
+
+    const { getMemoryProviderVehicleRepositoryForTests } = await import("../src/modules/provider-vehicles/provider-vehicle.service.js");
+    const { getMemorySupplierRepositoryForTests } = await import("../src/modules/suppliers/supplier.service.js");
+    getMemorySupplierRepositoryForTests().accessDirectory.grant(f.tenantId, f.actor.userId, { type: "ORGANIZATION", resourceId: null });
+    const vehicles = getMemoryProviderVehicleRepositoryForTests();
+    let authorizationCount = 0;
+
+    async function registerTransporter(processId: string, displayName: string, isActive = true) {
+      const party = await parties.create({
+        tenantId: f.tenantId, kind: "PERSON", displayName, documentType: "NONE",
+        identityConfidence: "CONFIRMED", isActive, documents: [], contacts: [],
+        kinds: ["AUTHORIZED_TRANSPORTER"],
+      });
+      const role = await roles.create({
+        tenantId: f.tenantId, processId, partyId: party.id, role: "TRANSPORTER", source: "MANUAL",
+        snapshot: { displayName, documentType: "NONE", documents: [], contacts: [], recordedAt: new Date().toISOString() },
+      });
+      vehicles.seedLegacyForTests({
+        tenantId: f.tenantId, yardId: f.source.yardId, plate: `SYN3A0${++authorizationCount}`, kind: "RAMPA",
+        transporterPartyId: party.id, authorizedUntil: new Date(Date.now() + 7 * 86_400_000),
+      });
+      return { party, role };
+    }
+
+    await registerTransporter(randomUUID(), "Transportador fora do processo");
+    await registerTransporter(f.id, "Transportador inativo", false);
+    const first = count >= 1 ? await registerTransporter(f.id, "Transportador Um") : undefined;
+    const second = count === 2 ? await registerTransporter(f.id, "Transportador Dois") : undefined;
+    if (endSecond && second) await roles.end(f.tenantId, second.role.id);
+
+    const issue = () => f.service.issueAndRegisterDocumentPrint(actor, f.id, "TRANSPORT_AUTHORIZATION", {});
+    if (reason) {
+      await assert.rejects(issue, (error: { statusCode?: number; reason?: string; message?: string }) => {
+        assert.equal(error.statusCode, 422);
+        assert.equal(error.reason, reason);
+        assert.doesNotMatch(error.message ?? "", /Transportador (Um|Dois)/);
+        return true;
+      });
+      assert.equal(f.repo.countDocumentVersionsForTests(), 0);
+      assert.equal(f.repo.countPrintsForTests(), 0);
+      if (second) {
+        const explicit = await f.service.issueAndRegisterDocumentPrint(actor, f.id, "TRANSPORT_AUTHORIZATION", {
+          partyId: second.party.id,
+        });
+        assert.equal(explicit.print.partyId, second.party.id);
+      }
+      return;
+    }
+
+    assert.ok(first);
+    const { document, print } = await issue();
+    assert.equal(print.partyId, first.party.id);
+    assert.equal(print.versionedDocumentId, document.id);
+    assert.equal(f.repo.countDocumentVersionsForTests(), 1);
+    assert.equal(f.repo.countPrintsForTests(), 1);
+    assert.equal(f.repo.countDataAccessLogsForTests(), 0);
+
+    const { toImpoundDocumentDto, toImpoundDocumentListDto, toIssuedDocumentPrintDto } = await import("../src/modules/impound/impound.document.dto.js");
+    const { items } = toImpoundDocumentListDto(await f.service.listDocuments(actor, f.id));
+    assert.deepEqual(items, [{
+      documentId: document.documentId, processId: f.id, documentType: "TRANSPORT_AUTHORIZATION",
+      documentTypeLabel: "Autorização de Transporte", title: document.title, version: 1,
+      issuedAt: document.issuedAt.toISOString(), payload: null,
+    }]);
+
+    getMemoryImpoundRepositoryForTests().seedProcessForTests({ ...f.source, vehiclePlate: "SYN1B02" });
+    await roles.end(f.tenantId, first.role.id);
+    const [listed] = items;
+    assert.ok(listed);
+    const reprint = await f.service.issueAndRegisterDocumentPrint(actor, f.id, "TRANSPORT_AUTHORIZATION", {
+      documentId: listed.documentId,
+    });
+    assert.deepEqual(reprint.document.payload, document.payload);
+    assert.deepEqual(toIssuedDocumentPrintDto(reprint).document, toImpoundDocumentDto(document));
+    assert.equal(reprint.print.partyId, first.party.id);
+    assert.equal(f.repo.countDocumentVersionsForTests(), 1);
+    assert.equal(f.repo.countPrintsForTests(), 2);
+  });
+}
+
 test("T-12B-10: transporte reimprime retrato original e audita cada leitura pessoal", async () => {
   const f = await fixture();
   const { getMemoryPartyRepositoryForTests } = await import("../src/modules/parties/party.service.js");

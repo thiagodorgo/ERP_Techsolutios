@@ -6,7 +6,7 @@ import { renderToString } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 
 import { DenseTable } from "../src/components/dense-list";
-import { buildReleaseQueueColumns, ReleaseQueueRows } from "../src/modules/patios/release/release-queue.columns";
+import { buildReleaseQueueColumns, ReleaseQueueDetail, ReleaseQueueRows } from "../src/modules/patios/release/release-queue.columns";
 import { filterReleaseQueueRows } from "../src/modules/patios/release/pages/LiberacoesPage";
 import type { ProcessListItem } from "../src/modules/patios/processes/processes.types";
 
@@ -97,13 +97,13 @@ async function renderLiberacoes(permissions: readonly string[]): Promise<string>
   process.env.VITE_USE_MOCKS = "true";
   browser.clear();
   const { mockSessionForEmail } = await import("../src/mocks/auth/context");
-  const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
+  const { setStoredSessionPermissions } = await import("./helpers/session-permissions");
   const { AuthProvider } = await import("../src/providers/AuthProvider");
   const { TenantProvider } = await import("../src/providers/TenantProvider");
   const { PermissionProvider } = await import("../src/providers/PermissionProvider");
   const { LiberacoesPage } = await import("../src/modules/patios/release/pages/LiberacoesPage");
 
-  setStoredAuthSession(mockSessionForEmail("gestor.web@techsolutions.example"));
+  setStoredSessionPermissions(mockSessionForEmail("gestor.web@techsolutions.example"), permissions);
   seedContext(permissions);
 
   return renderToString(
@@ -143,15 +143,16 @@ test("liberações: white-label — nunca 'tenant' nem 'polícia'; §allowlist n
 });
 
 test("liberações: colunas operacionais do legado mostram os dados da linha na ordem definida", () => {
-  const columns = buildReleaseQueueColumns(new Map([["yard-01", "Pátio Centro"]]));
+  const yards = new Map([["yard-01", "Pátio Centro"]]);
+  const columns = buildReleaseQueueColumns(yards);
   const html = renderToString(
     <MemoryRouter>
-      <DenseTable rows={[RELEASE_ROW]} keyForRow={(row) => row.id} columns={columns} sort={null} onSort={() => undefined} />
+      <DenseTable rows={[RELEASE_ROW]} keyForRow={(row) => row.id} columns={columns} sort={null} onSort={() => undefined} expandedKey={RELEASE_ROW.id} renderDetail={(row) => <ReleaseQueueDetail process={row} yardNameById={yards} />} />
     </MemoryRouter>,
   );
   const headers = [
     "Identificação", "Lacre", "Fabricante", "Modelo", "Cor", "Proprietário", "Documento de remoção",
-    "Situação", "Entrada", "Pátio", "Autoridade solicitante", "Ações",
+    "Situação", "Entrada", "Pátio", "Autoridade solicitante",
   ];
   let cursor = -1;
   for (const header of headers) {
@@ -170,10 +171,11 @@ test("liberações: busca usa os campos operacionais e preserva alerta e abrir d
     assert.deepEqual(filterReleaseQueueRows([RELEASE_ROW], search).map((row) => row.id), [RELEASE_ROW.id], search);
   }
   assert.equal(filterReleaseQueueRows([RELEASE_ROW], "não existe").length, 0);
-  const columns = buildReleaseQueueColumns(new Map([["yard-01", "Pátio Centro"]]));
+  const yards = new Map([["yard-01", "Pátio Centro"]]);
+  const columns = buildReleaseQueueColumns(yards);
   const html = renderToString(
     <MemoryRouter>
-      <DenseTable rows={filterReleaseQueueRows([RELEASE_ROW], "rem-0042")} keyForRow={(row) => row.id} columns={columns} sort={null} onSort={() => undefined} />
+      <DenseTable rows={filterReleaseQueueRows([RELEASE_ROW], "rem-0042")} keyForRow={(row) => row.id} columns={columns} sort={null} onSort={() => undefined} expandedKey={RELEASE_ROW.id} renderDetail={(row) => <ReleaseQueueDetail process={row} yardNameById={yards} />} />
     </MemoryRouter>,
   );
   assert.match(html, /Restrição ativa registrada/);

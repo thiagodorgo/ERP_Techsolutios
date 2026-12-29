@@ -787,7 +787,7 @@ class _NextOsCard extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 10),
           if (letraGrande)
             Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,

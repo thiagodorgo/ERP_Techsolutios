@@ -72,13 +72,23 @@ export class LegacyInspectionService {
     private readonly scopes: UserAccessScopeReader,
   ) {}
 
-  async confirm(actor: Actor, processId: string, openedPhotoIds: unknown): Promise<LegacyInspectionConfirmation> {
-    const { tenantId, userId } = actor;
-    const normalizedId = processId.toLowerCase();
-    const process = UUID.test(normalizedId) ? await this.repository.findCurrent(tenantId, normalizedId) : null;
+  private async findAccessibleProcess(actor: Actor, normalizedId: string): Promise<LegacyInspectionSnapshot> {
+    const process = UUID.test(normalizedId) ? await this.repository.findCurrent(actor.tenantId, normalizedId) : null;
     if (!process) throw processNotFound();
     const scope = await resolveActorAccessScope(this.scopes, actor);
     if (!canAccessScopedResource(scope, { yardId: process.yardId })) throw processNotFound();
+    return process;
+  }
+
+  async current(actor: Actor, processId: string): Promise<LegacyInspectionConfirmation | null> {
+    const process = await this.findAccessibleProcess(actor, processId.toLowerCase());
+    return process.confirmation;
+  }
+
+  async confirm(actor: Actor, processId: string, openedPhotoIds: unknown): Promise<LegacyInspectionConfirmation> {
+    const { tenantId, userId } = actor;
+    const normalizedId = processId.toLowerCase();
+    const process = await this.findAccessibleProcess(actor, normalizedId);
     if (process.confirmation) return process.confirmation;
 
     // A lista da FA1 filtra as fotos de entrada. A abertura confirma arquivo, integridade e tipo pelos bytes.

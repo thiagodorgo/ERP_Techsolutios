@@ -13,6 +13,9 @@ export type FinancialAccount = {
   readonly currency: string;
   readonly openingBalance: number;
   readonly bankName: string | null;
+  /** Só vêm na leitura de UMA conta; na lista ficam ausentes. */
+  readonly agency?: string | null;
+  readonly accountNumber?: string | null;
   readonly active: boolean;
   readonly createdAt: string;
 };
@@ -35,6 +38,17 @@ export type FinancialAccountsData = {
 };
 
 export type FinancialAccountsApiContext = FinancialTitlesApiContext;
+
+/** Edição: só os campos que mudaram. */
+export type UpdateFinancialAccountPayload = Partial<CreateFinancialAccountPayload>;
+
+export type FinancialAccountsQuery = {
+  readonly search?: string;
+  readonly kind?: FinancialAccountKind;
+  readonly includeInactive?: boolean;
+  readonly limit: number;
+  readonly offset: number;
+};
 
 export type CreateFinancialAccountPayload = {
   readonly name: string;

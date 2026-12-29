@@ -50,7 +50,9 @@ test("T-G2 my-subscription.types.ts não declara campo de dinheiro", () => {
   const source = readFileSync(path.join(FOLDER, "my-subscription.types.ts"), "utf8").replace(/\/\/.*$/gm, "");
   const fields = [...source.matchAll(/(?:readonly\s+)?([A-Za-z_$][\w$]*)\??\s*:/g)].map((match) => match[1]);
   assert.ok(fields.length >= 15, `campos lidos: ${fields.length}`);
-  assert.deepEqual(fields.filter((field) => /(price|amount|cost|total|margin|value|cents)/i.test(field)), []);
+  // B-LEG-M13-08e (D-MIG-M13-RECOMENDACAO, decisão 3): o catálogo de serviços adicionais mostra o preço configurado pela
+  // plataforma. `unitPrice` é a ÚNICA exceção, pelo nome inteiro; o resto da regra segue (a assinatura não tem dinheiro).
+  assert.deepEqual(fields.filter((field) => /(price|amount|cost|total|margin|value|cents)/i.test(field) && field !== "unitPrice"), []);
 });
 
 /**

@@ -34,7 +34,8 @@ function rotasDe(router: Router): Rota[] {
 const DO_FINANCEIRO = ["POST /yard-cash-sessions/cash-outs/:cashOutId/finance-reverse"];
 const TODAS = [...rotasDe(createYardCashSessionRouter(naoUsado)), ...rotasDe(createCashOutRouter(naoUsado))];
 const ROTAS = TODAS.filter((rota) => !DO_FINANCEIRO.includes(rota.operacao));
-const SO_DO_CAIXA = ["GET /yard-cash-sessions/movements", "GET /yard-cash-sessions/history"];
+const CONFERENCIA = "POST /yard-cash-sessions/:cashSessionId/review";
+const SO_DO_CAIXA = ["GET /yard-cash-sessions/movements", "GET /yard-cash-sessions/history", CONFERENCIA];
 const DIVIDIDAS = [
   "GET /yard-cash-sessions",
   "GET /yard-cash-sessions/:cashSessionId",
@@ -115,7 +116,9 @@ test("tela desligada no caixa: a lista cobre toda rota do caixa e os três perfi
 test("(a) só Liberações desligada: a página do Caixa inteira segue funcionando", async () => {
   for (const perfil of PERFIS) {
     const antes = await abertas(sem(perfil, [])[0]!);
-    for (const operacao of [...SO_DO_CAIXA, ...DIVIDIDAS.slice(0, 4)]) assert.ok(antes.includes(operacao), `${perfil.key} ${operacao}`);
+    for (const operacao of [...SO_DO_CAIXA, ...DIVIDIDAS.slice(0, 4)]) {
+      assert.equal(antes.includes(operacao), operacao !== CONFERENCIA || perfil.key !== "legacy_release_operator", `${perfil.key} ${operacao}`);
+    }
     for (const quem of sem(perfil, [LIBERACOES])) {
       assert.deepEqual(await abertas(quem), antes, `${perfil.key} negadas=${quem.negadas.join()}`);
     }

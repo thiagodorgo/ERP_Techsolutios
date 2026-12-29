@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { MonthSeriesPoint } from "../../../components/charts";
 import { isMockMode } from "../../../config/env";
+import { createLatestRequestGate } from "../../../hooks/latestRequestGate";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
@@ -342,7 +343,15 @@ export function usePatiosStatistics(period: PatiosStatisticsPeriod | null, indic
   const startDate = period?.startDate ?? null;
   const endDate = period?.endDate ?? null;
 
+  // O que está na tela é de UM pedido (organização, período e indicador): se o pedido novo falha, o resultado do antigo
+  // não fica à vista como se fosse dele. Só a resposta do pedido mais novo vale.
+  const gate = useMemo(() => createLatestRequestGate(), []);
+  const loadedFor = useRef<string | null>(null);
+
   const reload = useCallback(async () => {
+    const ticket = gate.begin();
+    const requested = [activeContext?.tenantId, startDate, endDate, indicator].join("|");
+    if (loadedFor.current !== null && loadedFor.current.split("|")[0] !== String(activeContext?.tenantId ?? "")) setStatistics(null);
     if (!activeContext || !canRead || !startDate || !endDate) {
       setStatistics(null);
       return;
@@ -351,25 +360,34 @@ export function usePatiosStatistics(period: PatiosStatisticsPeriod | null, indic
     setError(null);
     try {
       const next = await getPatiosStatistics(context, { startDate, endDate }, indicator);
+      if (!gate.isLatest(ticket)) return;
+      loadedFor.current = requested;
       setStatistics(next);
       setDenied(false);
       setStale(false);
       setUpdatedAt(new Date());
     } catch (err) {
+      if (!gate.isLatest(ticket)) return;
+      const sameRequest = loadedFor.current === requested;
+      if (!sameRequest) setStatistics(null);
+      setStale(false);
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        loadedFor.current = null;
+        setStatistics(null);
         setDenied(true);
       } else if (err instanceof ApiError && err.status === 400) {
         setError(PERIOD_RULE_MESSAGE);
       } else {
         setError("Não foi possível carregar as estatísticas do período.");
-        setStale((previous) => previous || statistics !== null);
+        setStale(sameRequest);
       }
     } finally {
-      setLoading(false);
-      setLoaded(true);
+      if (gate.isLatest(ticket)) {
+        setLoading(false);
+        setLoaded(true);
+      }
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeContext, canRead, context, startDate, endDate, indicator]);
+  }, [activeContext, canRead, context, startDate, endDate, gate, indicator]);
 
   useEffect(() => {
     void reload();

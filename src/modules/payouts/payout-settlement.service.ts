@@ -2,6 +2,7 @@ import type { ChargeLookup } from "../subscription-billing/providers/payment/pay
 import type { LegacyObligationConfirmationPort } from "./payout-legacy-confirmation.port.js";
 import type {
   LegacyChargePosition,
+  PayoutObligationScope,
   PayoutObligationPaymentConfirmation,
   PayoutObligationPaymentEvidence,
   PayoutObligationReceiptDecision,
@@ -13,6 +14,35 @@ export function parsePaidCentsPreserveAbsent(
   result: Pick<ChargeLookup, "paidCents">,
 ): number | undefined {
   return result.paidCents;
+}
+
+export interface PayoutObligationReceiptStore extends PayoutObligationReceiptReader {
+  lockObligation(scope: PayoutObligationScope): Promise<boolean>;
+  save(decision: Extract<PayoutObligationReceiptDecision, { status: "NEW_RECEIPT" }>): Promise<void>;
+}
+
+/** Call inside the producer transaction. Review and replay do not write. */
+export async function persistPayoutObligationReceipt(
+  input: Parameters<typeof decidePayoutObligationReceipt>[0],
+  context: { receipts: PayoutObligationReceiptStore; legacyConfirmation: LegacyObligationConfirmationPort },
+): Promise<PayoutObligationReceiptDecision> {
+  const { obligationKey, tenantId, yardId } = input.payment;
+  if (!isCanonicalObligationKey(obligationKey)) {
+    return { status: "REVIEW", reason: "INVALID_OBLIGATION_KEY" };
+  }
+  if (!hasReference(tenantId) || !hasReference(yardId)) {
+    return { status: "REVIEW", reason: "UNVERIFIED_PAYMENT" };
+  }
+  if (!(await context.receipts.lockObligation({ tenantId, yardId, obligationKey }))) {
+    return { status: "REVIEW", reason: "CONFLICTING_EVIDENCE" };
+  }
+  const decision = await decidePayoutObligationReceipt(input, context);
+  if (decision.status === "NEW_RECEIPT") await context.receipts.save(decision);
+  return decision;
+}
+
+function isCanonicalObligationKey(key: unknown): key is string {
+  return hasReference(key) && key === key.trim() && !key.startsWith("stripe05b:");
 }
 
 /** Decide o recibo unitário. O chamador deve manter a trava até registrar a decisão. */
@@ -28,11 +58,7 @@ export async function decidePayoutObligationReceipt(
 ): Promise<PayoutObligationReceiptDecision> {
   const { payment, legacyChargePosition } = input;
   const { tenantId, yardId, obligationKey, channel, paymentRef, expectedCents } = payment;
-  if (
-    !hasReference(obligationKey) ||
-    obligationKey !== obligationKey.trim() ||
-    obligationKey.startsWith("stripe05b:")
-  ) {
+  if (!isCanonicalObligationKey(obligationKey)) {
     return { status: "REVIEW", reason: "INVALID_OBLIGATION_KEY" };
   }
   if (
@@ -147,7 +173,7 @@ function isVerifiedPaid(
       hasReliableTimestamp(credit.creditedAt));
 }
 
-function newPayoutDisposition(
+export function newPayoutDisposition(
   obligationKey: string,
   position: LegacyChargePosition | undefined,
 ): "HELD" | "RELEASABLE" {

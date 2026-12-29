@@ -6,6 +6,7 @@ import { dateBR, dateShort, GRACE_DAYS, joinList, type MySubscriptionScreen } fr
 import type { MySubscriptionBlock } from "../my-subscription.types";
 import {
   AccessDenied,
+  AdditionalServices,
   BlockDetail,
   BlockMore,
   LoadErrorA,
@@ -220,6 +221,7 @@ export function MySubscriptionViewA(model: MySubscriptionViewModel) {
           <BlockDetail model={model} letter="A" blocks={CARDS} />
         </>
       ) : null}
+      {model.state === "ready" || model.state === "none" ? <AdditionalServices model={model} /> : null}
     </section>
   );
 }

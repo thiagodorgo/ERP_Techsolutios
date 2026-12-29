@@ -379,7 +379,7 @@ test("B-LEG-M12-11b: página — coluna CNPJ, linha que abre o detalhe (t3-10), 
     await press(byAriaPrefix(page.container, "Sem logo:"), "bloco KPI 'Sem logo'");
     assert.equal(rows(page.container).length, 1, "só a filial sem logo permanece");
     assert.match(text(rows(page.container)[0]), /Belo Horizonte/, "a filial filtrada é a B");
-    await press(byAriaPrefix(page.container, "Limpar o filtro"), "chip que limpa o filtro");
+    await press(byAriaPrefix(page.container, "Limpar filtro"), "chip que limpa o filtro");
     assert.equal(rows(page.container).length, 3, "três linhas de volta após limpar");
 
     // t3-11 — clicar na UF do gráfico filtra a lista.
@@ -387,7 +387,7 @@ test("B-LEG-M12-11b: página — coluna CNPJ, linha que abre o detalhe (t3-10), 
     await press(ufMg, "barra de MG no gráfico");
     assert.equal(rows(page.container).length, 1, "MG filtra a lista");
     assert.match(text(rows(page.container)[0]), /Belo Horizonte/, "a filial filtrada é a B");
-    await press(byAriaPrefix(page.container, "Limpar o filtro"), "chip que limpa o filtro de UF");
+    await press(byAriaPrefix(page.container, "Limpar filtro"), "chip que limpa o filtro de UF");
 
     // t3-01 — busca por CNPJ (dígitos) na barra de busca.
     const search = all(page.container, (el) => el.localName === "input" && (el.getAttribute("placeholder") ?? "").startsWith("Buscar"))[0];

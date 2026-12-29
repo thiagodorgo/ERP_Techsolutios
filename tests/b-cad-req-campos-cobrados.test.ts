@@ -31,6 +31,7 @@ const NAO_MEDIDOS: Record<string, string> = {
   jurisdiction_profile_yards: "vínculo criado dentro da transação do perfil, sem rota própria; medido no teste de convênio com banco",
   checklistTemplateComponent: "não há rota que crie o componente isolado; ele nasce dentro do POST do modelo de checklist",
   providerConnection: "a rota grava direto no Postgres, sem versão em memória; cada campo ausente é medido em tests/b-prov-f1-service.test.ts",
+  platformPayoutShareRate: "a rota ainda não está montada; cada campo ausente é medido em tests/leg-m05-01-platform-share-input.test.ts",
   vehicleTrackingBinding: "não há POST na API; o vínculo é gravado por script de operação",
   yardTransfer: "não há rota que crie a troca isolada; ela nasce dentro da saída para outro pátio, medida em tests/b-troca-patio.test.ts",
 };

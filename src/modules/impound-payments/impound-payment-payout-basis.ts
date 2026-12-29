@@ -15,6 +15,8 @@ export type Stripe05bObligation = Readonly<{
   intentId: string;
   ledgerId: string;
   settlementId: string;
+  providerIntentId: string;
+  providerChargeId: string;
   obligationKey: string;
   currency: string;
   parts: readonly LedgerPart[];
@@ -29,10 +31,10 @@ export function frozenParts(ledger: Ledger): readonly LedgerPart[] | undefined {
       ![providerFeeCents, platformMarginCents, serviceDueCents, amountCents].every(n => Number.isSafeInteger(n) && n >= 0) ||
       serviceDueCents <= 0 || amountCents !== serviceDueCents + platformMarginCents + providerFeeCents) return;
   const byKind = new Map(parts.map(part => [part.kind, part.amountCents]));
-  if (byKind.size !== parts.length || parts.length !== (platformMarginCents ? 3 : 2) ||
-      parts.some(part => !part.recipientRef.trim() || !Number.isSafeInteger(part.amountCents) || part.amountCents <= 0) ||
+  if (byKind.size !== parts.length || parts.some(part => part.kind !== "YARD" && part.kind !== "MANAGER" && part.kind !== "PLATFORM_MARGIN") ||
+      parts.some(part => typeof part.recipientRef !== "string" || !part.recipientRef.trim() || !Number.isSafeInteger(part.amountCents) || part.amountCents <= 0) ||
       (byKind.get("YARD") ?? 0) + (byKind.get("MANAGER") ?? 0) !== serviceDueCents ||
-      !byKind.has("YARD") || !byKind.has("MANAGER") || (byKind.get("PLATFORM_MARGIN") ?? 0) !== platformMarginCents) return;
+      (byKind.get("PLATFORM_MARGIN") ?? 0) !== platformMarginCents) return;
   return parts.map(part => ({ ...part }));
 }
 
@@ -40,11 +42,11 @@ export function frozenParts(ledger: Ledger): readonly LedgerPart[] | undefined {
 export async function readStripe05bObligation(scope: Stripe05bScope, settlementId: string): Promise<Stripe05bObligation | undefined> {
   const basis = await readStripe05bBasis(scope, settlementId);
   if (!basis) return;
-  const { tenantId, yardId, intentId, ledger, facts } = basis;
+  const { tenantId, yardId, intentId, ledger, facts, providerIntentId, providerChargeId } = basis;
   const parts = frozenParts(ledger);
   if (!parts) return;
   return {
-    tenantId, yardId, intentId, ledgerId: ledger.id, settlementId,
+    tenantId, yardId, intentId, ledgerId: ledger.id, settlementId, providerIntentId, providerChargeId,
     obligationKey: `stripe05b:v1:${tenantId}:${ledger.id}:${settlementId}`,
     currency: ledger.currency, parts,
     allocatedFactKeys: facts.filter(fact => fact.allocatedCents > 0).map(fact => fact.factKey),

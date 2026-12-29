@@ -130,9 +130,19 @@ async function refreshStoredSession(): Promise<AuthSession> {
     throw new Error("Sessão expirada. Faça login novamente.");
   }
 
+  const result = await refreshWithJwt(refreshToken).then(
+    (tokens) => ({ tokens }),
+    (error: unknown) => ({ error }),
+  );
+  if (getStoredRefreshToken() !== refreshToken) {
+    throw new Error("Resposta de renovação obsoleta.");
+  }
+
   try {
-    const tokens = await refreshWithJwt(refreshToken);
-    const session = updateStoredAuthTokens(tokens);
+    if ("error" in result) {
+      throw result.error;
+    }
+    const session = updateStoredAuthTokens(result.tokens);
 
     if (!session) {
       throw new Error("Sessão local ausente.");

@@ -37,6 +37,7 @@ import {
   parseNullableUuid,
   parseOptionalKind,
   parseLetterheadGeometry,
+  parseTermTemplate,
   parseOptionalSearch,
   parseOptionalStatus,
   parseOptionalUuid,
@@ -104,6 +105,7 @@ export class BranchService {
       kind,
       status: parseOptionalStatus(body.status) ?? "active",
       letterheadGeometry: parseLetterheadGeometry(body.letterhead_geometry ?? body.letterheadGeometry) ?? "letterhead_70x70_120x70",
+      termTemplate: parseTermTemplate(body.term_template !== undefined ? body.term_template : body.termTemplate) ?? "DEFAULT",
       cnpj: company.cnpj ?? null,
       tradeName: company.tradeName ?? null,
       stateRegistration: company.stateRegistration ?? null,
@@ -171,6 +173,7 @@ export class BranchService {
       // Soft-delete = status "inactive" (o model Branch não tem is_active).
       status: parseOptionalStatus(body.status),
       letterheadGeometry: parseLetterheadGeometry(body.letterhead_geometry ?? body.letterheadGeometry),
+      termTemplate: parseTermTemplate(body.term_template !== undefined ? body.term_template : body.termTemplate),
       ...company,
     };
     const updated = await this.repository.update(input);

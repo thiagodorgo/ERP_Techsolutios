@@ -1,0 +1,236 @@
+{
+  "regra": "Exceção individual de par exige motivo comprovado (decisão do dono ou desenho registrado no produto, com arquivo:linha). Exceção não usada falha o teste; motivo em branco falha o teste.",
+  "excecoes": [
+    {
+      "screenId": "finance.dashboard",
+      "method": "GET",
+      "routeTemplate": "/api/v1/legacy-archive/records",
+      "sourceFile": "frontend/src/modules/finance/financial-archive/financial-archive.service.ts",
+      "reason": "B-LEG-M04-07 07g: FinanceiroPage.tsx condiciona a aba Financeiro antigo às permissões próprias do acervo. A operação mantém o vínculo com tenant.legacyArchive (navigation.registry.ts:127)."
+    },
+    {
+      "screenId": "fleet.damages",
+      "method": "GET",
+      "routeTemplate": "/api/v1/operator-profiles/:profileId",
+      "sourceFile": "frontend/src/modules/registry/operator-profiles/operator-profiles.service.ts",
+      "reason": "DamageFormModal.tsx:136-157 consulta o cadastro do responsável somente para resolver seu nome quando ele não está na lista carregada. Mantém o vínculo e a permissão de Profissionais (navigation.registry.ts:1258)."
+    },
+    {
+      "screenId": "registry.customers",
+      "method": "GET",
+      "routeTemplate": "/api/v1/financial-titles",
+      "sourceFile": "frontend/src/modules/finance/linked-records/party-finance.service.ts",
+      "reason": "B-LEG-M04-07 07e: ClientesPage.tsx:376 hospeda PartyFinance. PartyFinance.tsx:26-34 só consulta títulos quando há permissão financeira de leitura. A rota mantém as telas financeiras (navigation.registry.ts:1689,1708)."
+    },
+    {
+      "screenId": "registry.suppliers",
+      "method": "GET",
+      "routeTemplate": "/api/v1/financial-titles",
+      "sourceFile": "frontend/src/modules/finance/linked-records/party-finance.service.ts",
+      "reason": "B-LEG-M04-07 07e: FornecedoresPage.tsx:425 hospeda PartyFinance. PartyFinance.tsx:26-34 só consulta títulos quando há permissão financeira de leitura. A rota mantém as telas financeiras (navigation.registry.ts:1689,1708)."
+    },
+    {
+      "screenId": "registry.guincheiros",
+      "method": "GET",
+      "routeTemplate": "/api/v1/provider-vehicles",
+      "sourceFile": "frontend/src/modules/fleet/reboques/reboques.service.ts",
+      "reason": "GuincheirosPage.tsx:117-118 exige provider_vehicles:read para carregar opções de equipamento. A rota mantém o vínculo com a tela de Reboques (navigation.registry.ts:1190)."
+    },
+    {
+      "screenId": "patios.processDetail",
+      "method": "GET",
+      "routeTemplate": "/api/v1/impound-processes/:processId/release",
+      "sourceFile": "frontend/src/modules/patios/release/release.service.ts",
+      "reason": "D-DONO-2612-TELA-DESLIGADA (screen-access.registry.ts:172-174): GET /api/v1/impound-processes/:processId/release pertence SÓ à tela Liberações (patios.releases), mesmo com o painel hospedado no Detalhe do processo: ProcessoDossiePage.tsx:470 (import :22) renderiza LiberacaoPanel, que chama a operação em release.service.ts. Sem patios.releases ligada, o servidor recusa (F1, rbac.middleware.ts: tela conferida depois da permissão) e a F3 mostra o motivo na página; desligar o detalhe tira só aquela tela, e sem Liberações ninguém opera."
+    },
+    {
+      "screenId": "patios.processDetail",
+      "method": "GET",
+      "routeTemplate": "/api/v1/impound-processes/:processId/release/term",
+      "sourceFile": "frontend/src/modules/patios/release/release.service.ts",
+      "reason": "D-DONO-2612-TELA-DESLIGADA (screen-access.registry.ts:172-174): GET /api/v1/impound-processes/:processId/release/term pertence SÓ à tela Liberações (patios.releases), mesmo com o painel hospedado no Detalhe do processo: ProcessoDossiePage.tsx:470 (import :22) renderiza LiberacaoPanel, que chama a operação em release.service.ts. Sem patios.releases ligada, o servidor recusa (F1, rbac.middleware.ts: tela conferida depois da permissão) e a F3 mostra o motivo na página; desligar o detalhe tira só aquela tela, e sem Liberações ninguém opera."
+    },
+    {
+      "screenId": "patios.processDetail",
+      "method": "POST",
+      "routeTemplate": "/api/v1/impound-processes/:processId/charges/settle",
+      "sourceFile": "frontend/src/modules/patios/release/release.service.ts",
+      "reason": "D-DONO-2612-TELA-DESLIGADA (screen-access.registry.ts:172-174): POST /api/v1/impound-processes/:processId/charges/settle pertence SÓ à tela Liberações (patios.releases), mesmo com o painel hospedado no Detalhe do processo: ProcessoDossiePage.tsx:470 (import :22) renderiza LiberacaoPanel, que chama a operação em release.service.ts. Chamada da quitação: release.service.ts:308. Sem patios.releases ligada, o servidor recusa (F1, rbac.middleware.ts: tela conferida depois da permissão) e a F3 mostra o motivo na página; desligar o detalhe tira só aquela tela, e sem Liberações ninguém opera."
+    },
+    {
+      "screenId": "patios.processDetail",
+      "method": "POST",
+      "routeTemplate": "/api/v1/impound-processes/:processId/release/approve",
+      "sourceFile": "frontend/src/modules/patios/release/release.service.ts",
+      "reason": "D-DONO-2612-TELA-DESLIGADA (screen-access.registry.ts:172-174): POST /api/v1/impound-processes/:processId/release/approve pertence SÓ à tela Liberações (patios.releases), mesmo com o painel hospedado no Detalhe do processo: ProcessoDossiePage.tsx:470 (import :22) renderiza LiberacaoPanel, que chama a operação em release.service.ts. Chamada da aprovação: LiberacaoPanel.tsx:445 → release.service.ts:204. Sem patios.releases ligada, o servidor recusa (F1, rbac.middleware.ts: tela conferida depois da permissão) e a F3 mostra o motivo na página; desligar o detalhe tira só aquela tela, e sem Liberações ninguém opera."
+    },
+    {
+      "screenId": "patios.processDetail",
+      "method": "POST",
+      "routeTemplate": "/api/v1/impound-processes/:processId/release/approve/undo",
+      "sourceFile": "frontend/src/modules/patios/release/release.service.ts",
+      "reason": "D-DONO-2612-TELA-DESLIGADA (screen-access.registry.ts:172-174): POST /api/v1/impound-processes/:processId/release/approve/undo pertence SÓ à tela Liberações (patios.releases), mesmo com o painel hospedado no Detalhe do processo: ProcessoDossiePage.tsx:470 (import :22) renderiza LiberacaoPanel, que chama a operação em release.service.ts. Sem patios.releases ligada, o servidor recusa (F1, rbac.middleware.ts: tela conferida depois da permissão) e a F3 mostra o motivo na página; desligar o detalhe tira só aquela tela, e sem Liberações ninguém opera."
+    },
+    {
+      "screenId": "patios.processDetail",
+      "method": "POST",
+      "routeTemplate": "/api/v1/impound-processes/:processId/release/checks",
+      "sourceFile": "frontend/src/modules/patios/release/release.service.ts",
+      "reason": "D-DONO-2612-TELA-DESLIGADA (screen-access.registry.ts:172-174): POST /api/v1/impound-processes/:processId/release/checks pertence SÓ à tela Liberações (patios.releases), mesmo com o painel hospedado no Detalhe do processo: ProcessoDossiePage.tsx:470 (import :22) renderiza LiberacaoPanel, que chama a operação em release.service.ts. Sem patios.releases ligada, o servidor recusa (F1, rbac.middleware.ts: tela conferida depois da permissão) e a F3 mostra o motivo na página; desligar o detalhe tira só aquela tela, e sem Liberações ninguém opera."
+    },
+    {
+      "screenId": "patios.processDetail",
+      "method": "POST",
+      "routeTemplate": "/api/v1/impound-processes/:processId/release/consume",
+      "sourceFile": "frontend/src/modules/patios/release/release.service.ts",
+      "reason": "D-DONO-2612-TELA-DESLIGADA (screen-access.registry.ts:172-174): POST /api/v1/impound-processes/:processId/release/consume pertence SÓ à tela Liberações (patios.releases), mesmo com o painel hospedado no Detalhe do processo: ProcessoDossiePage.tsx:470 (import :22) renderiza LiberacaoPanel, que chama a operação em release.service.ts. Sem patios.releases ligada, o servidor recusa (F1, rbac.middleware.ts: tela conferida depois da permissão) e a F3 mostra o motivo na página; desligar o detalhe tira só aquela tela, e sem Liberações ninguém opera."
+    },
+    {
+      "screenId": "patios.processDetail",
+      "method": "POST",
+      "routeTemplate": "/api/v1/impound-processes/:processId/release/for-repair/return",
+      "sourceFile": "frontend/src/modules/patios/release/release.service.ts",
+      "reason": "D-DONO-2612-TELA-DESLIGADA (screen-access.registry.ts:172-174): POST /api/v1/impound-processes/:processId/release/for-repair/return pertence SÓ à tela Liberações (patios.releases), mesmo com o painel hospedado no Detalhe do processo: ProcessoDossiePage.tsx:470 (import :22) renderiza LiberacaoPanel, que chama a operação em release.service.ts. Sem patios.releases ligada, o servidor recusa (F1, rbac.middleware.ts: tela conferida depois da permissão) e a F3 mostra o motivo na página; desligar o detalhe tira só aquela tela, e sem Liberações ninguém opera."
+    },
+    {
+      "screenId": "patios.processDetail",
+      "method": "POST",
+      "routeTemplate": "/api/v1/impound-processes/:processId/release/for-repair/start",
+      "sourceFile": "frontend/src/modules/patios/release/release.service.ts",
+      "reason": "D-DONO-2612-TELA-DESLIGADA (screen-access.registry.ts:172-174): POST /api/v1/impound-processes/:processId/release/for-repair/start pertence SÓ à tela Liberações (patios.releases), mesmo com o painel hospedado no Detalhe do processo: ProcessoDossiePage.tsx:470 (import :22) renderiza LiberacaoPanel, que chama a operação em release.service.ts. Sem patios.releases ligada, o servidor recusa (F1, rbac.middleware.ts: tela conferida depois da permissão) e a F3 mostra o motivo na página; desligar o detalhe tira só aquela tela, e sem Liberações ninguém opera."
+    },
+    {
+      "screenId": "patios.processDetail",
+      "method": "POST",
+      "routeTemplate": "/api/v1/impound-processes/:processId/release/recipient",
+      "sourceFile": "frontend/src/modules/patios/release/release.service.ts",
+      "reason": "D-DONO-2612-TELA-DESLIGADA (screen-access.registry.ts:172-174): POST /api/v1/impound-processes/:processId/release/recipient pertence SÓ à tela Liberações (patios.releases), mesmo com o painel hospedado no Detalhe do processo: ProcessoDossiePage.tsx:470 (import :22) renderiza LiberacaoPanel, que chama a operação em release.service.ts. Sem patios.releases ligada, o servidor recusa (F1, rbac.middleware.ts: tela conferida depois da permissão) e a F3 mostra o motivo na página; desligar o detalhe tira só aquela tela, e sem Liberações ninguém opera."
+    },
+    {
+      "screenId": "patios.processDetail",
+      "method": "POST",
+      "routeTemplate": "/api/v1/impound-processes/:processId/release/start",
+      "sourceFile": "frontend/src/modules/patios/release/release.service.ts",
+      "reason": "D-DONO-2612-TELA-DESLIGADA (screen-access.registry.ts:172-174): POST /api/v1/impound-processes/:processId/release/start pertence SÓ à tela Liberações (patios.releases), mesmo com o painel hospedado no Detalhe do processo: ProcessoDossiePage.tsx:470 (import :22) renderiza LiberacaoPanel, que chama a operação em release.service.ts. Sem patios.releases ligada, o servidor recusa (F1, rbac.middleware.ts: tela conferida depois da permissão) e a F3 mostra o motivo na página; desligar o detalhe tira só aquela tela, e sem Liberações ninguém opera."
+    },
+    {
+      "screenId": "patios.yardDetail",
+      "method": "GET",
+      "routeTemplate": "/api/v1/impound-processes/:processId/release",
+      "sourceFile": "frontend/src/modules/patios/release/release.service.ts",
+      "reason": "D-DONO-2612-TELA-DESLIGADA (screen-access.registry.ts:172-174): GET /api/v1/impound-processes/:processId/release pertence SÓ à tela Liberações (patios.releases), mesmo com o painel hospedado no Detalhe do pátio: PatioDetailPage.tsx:555 (import :16) renderiza VehicleDossieModal, que em :570 (import :23) renderiza LiberacaoPanel, chamando a operação em release.service.ts. Sem patios.releases ligada, o servidor recusa (F1, rbac.middleware.ts: tela conferida depois da permissão) e a F3 mostra o motivo na página; desligar o detalhe tira só aquela tela, e sem Liberações ninguém opera."
+    },
+    {
+      "screenId": "patios.yardDetail",
+      "method": "GET",
+      "routeTemplate": "/api/v1/impound-processes/:processId/release/term",
+      "sourceFile": "frontend/src/modules/patios/release/release.service.ts",
+      "reason": "D-DONO-2612-TELA-DESLIGADA (screen-access.registry.ts:172-174): GET /api/v1/impound-processes/:processId/release/term pertence SÓ à tela Liberações (patios.releases), mesmo com o painel hospedado no Detalhe do pátio: PatioDetailPage.tsx:555 (import :16) renderiza VehicleDossieModal, que em :570 (import :23) renderiza LiberacaoPanel, chamando a operação em release.service.ts. Sem patios.releases ligada, o servidor recusa (F1, rbac.middleware.ts: tela conferida depois da permissão) e a F3 mostra o motivo na página; desligar o detalhe tira só aquela tela, e sem Liberações ninguém opera."
+    },
+    {
+      "screenId": "patios.yardDetail",
+      "method": "POST",
+      "routeTemplate": "/api/v1/impound-processes/:processId/charges/settle",
+      "sourceFile": "frontend/src/modules/patios/release/release.service.ts",
+      "reason": "D-DONO-2612-TELA-DESLIGADA (screen-access.registry.ts:172-174): POST /api/v1/impound-processes/:processId/charges/settle pertence SÓ à tela Liberações (patios.releases), mesmo com o painel hospedado no Detalhe do pátio: PatioDetailPage.tsx:555 (import :16) renderiza VehicleDossieModal, que em :570 (import :23) renderiza LiberacaoPanel, chamando a operação em release.service.ts. Chamada da quitação: release.service.ts:308. Sem patios.releases ligada, o servidor recusa (F1, rbac.middleware.ts: tela conferida depois da permissão) e a F3 mostra o motivo na página; desligar o detalhe tira só aquela tela, e sem Liberações ninguém opera."
+    },
+    {
+      "screenId": "patios.yardDetail",
+      "method": "POST",
+      "routeTemplate": "/api/v1/impound-processes/:processId/release/approve",
+      "sourceFile": "frontend/src/modules/patios/release/release.service.ts",
+      "reason": "D-DONO-2612-TELA-DESLIGADA (screen-access.registry.ts:172-174): POST /api/v1/impound-processes/:processId/release/approve pertence SÓ à tela Liberações (patios.releases), mesmo com o painel hospedado no Detalhe do pátio: PatioDetailPage.tsx:555 (import :16) renderiza VehicleDossieModal, que em :570 (import :23) renderiza LiberacaoPanel, chamando a operação em release.service.ts. Chamada da aprovação: LiberacaoPanel.tsx:445 → release.service.ts:204. Sem patios.releases ligada, o servidor recusa (F1, rbac.middleware.ts: tela conferida depois da permissão) e a F3 mostra o motivo na página; desligar o detalhe tira só aquela tela, e sem Liberações ninguém opera."
+    },
+    {
+      "screenId": "patios.yardDetail",
+      "method": "POST",
+      "routeTemplate": "/api/v1/impound-processes/:processId/release/approve/undo",
+      "sourceFile": "frontend/src/modules/patios/release/release.service.ts",
+      "reason": "D-DONO-2612-TELA-DESLIGADA (screen-access.registry.ts:172-174): POST /api/v1/impound-processes/:processId/release/approve/undo pertence SÓ à tela Liberações (patios.releases), mesmo com o painel hospedado no Detalhe do pátio: PatioDetailPage.tsx:555 (import :16) renderiza VehicleDossieModal, que em :570 (import :23) renderiza LiberacaoPanel, chamando a operação em release.service.ts. Sem patios.releases ligada, o servidor recusa (F1, rbac.middleware.ts: tela conferida depois da permissão) e a F3 mostra o motivo na página; desligar o detalhe tira só aquela tela, e sem Liberações ninguém opera."
+    },
+    {
+      "screenId": "patios.yardDetail",
+      "method": "POST",
+      "routeTemplate": "/api/v1/impound-processes/:processId/release/checks",
+      "sourceFile": "frontend/src/modules/patios/release/release.service.ts",
+      "reason": "D-DONO-2612-TELA-DESLIGADA (screen-access.registry.ts:172-174): POST /api/v1/impound-processes/:processId/release/checks pertence SÓ à tela Liberações (patios.releases), mesmo com o painel hospedado no Detalhe do pátio: PatioDetailPage.tsx:555 (import :16) renderiza VehicleDossieModal, que em :570 (import :23) renderiza LiberacaoPanel, chamando a operação em release.service.ts. Sem patios.releases ligada, o servidor recusa (F1, rbac.middleware.ts: tela conferida depois da permissão) e a F3 mostra o motivo na página; desligar o detalhe tira só aquela tela, e sem Liberações ninguém opera."
+    },
+    {
+      "screenId": "patios.yardDetail",
+      "method": "POST",
+      "routeTemplate": "/api/v1/impound-processes/:processId/release/consume",
+      "sourceFile": "frontend/src/modules/patios/release/release.service.ts",
+      "reason": "D-DONO-2612-TELA-DESLIGADA (screen-access.registry.ts:172-174): POST /api/v1/impound-processes/:processId/release/consume pertence SÓ à tela Liberações (patios.releases), mesmo com o painel hospedado no Detalhe do pátio: PatioDetailPage.tsx:555 (import :16) renderiza VehicleDossieModal, que em :570 (import :23) renderiza LiberacaoPanel, chamando a operação em release.service.ts. Sem patios.releases ligada, o servidor recusa (F1, rbac.middleware.ts: tela conferida depois da permissão) e a F3 mostra o motivo na página; desligar o detalhe tira só aquela tela, e sem Liberações ninguém opera."
+    },
+    {
+      "screenId": "patios.yardDetail",
+      "method": "POST",
+      "routeTemplate": "/api/v1/impound-processes/:processId/release/for-repair/return",
+      "sourceFile": "frontend/src/modules/patios/release/release.service.ts",
+      "reason": "D-DONO-2612-TELA-DESLIGADA (screen-access.registry.ts:172-174): POST /api/v1/impound-processes/:processId/release/for-repair/return pertence SÓ à tela Liberações (patios.releases), mesmo com o painel hospedado no Detalhe do pátio: PatioDetailPage.tsx:555 (import :16) renderiza VehicleDossieModal, que em :570 (import :23) renderiza LiberacaoPanel, chamando a operação em release.service.ts. Sem patios.releases ligada, o servidor recusa (F1, rbac.middleware.ts: tela conferida depois da permissão) e a F3 mostra o motivo na página; desligar o detalhe tira só aquela tela, e sem Liberações ninguém opera."
+    },
+    {
+      "screenId": "patios.yardDetail",
+      "method": "POST",
+      "routeTemplate": "/api/v1/impound-processes/:processId/release/for-repair/start",
+      "sourceFile": "frontend/src/modules/patios/release/release.service.ts",
+      "reason": "D-DONO-2612-TELA-DESLIGADA (screen-access.registry.ts:172-174): POST /api/v1/impound-processes/:processId/release/for-repair/start pertence SÓ à tela Liberações (patios.releases), mesmo com o painel hospedado no Detalhe do pátio: PatioDetailPage.tsx:555 (import :16) renderiza VehicleDossieModal, que em :570 (import :23) renderiza LiberacaoPanel, chamando a operação em release.service.ts. Sem patios.releases ligada, o servidor recusa (F1, rbac.middleware.ts: tela conferida depois da permissão) e a F3 mostra o motivo na página; desligar o detalhe tira só aquela tela, e sem Liberações ninguém opera."
+    },
+    {
+      "screenId": "patios.yardDetail",
+      "method": "POST",
+      "routeTemplate": "/api/v1/impound-processes/:processId/release/recipient",
+      "sourceFile": "frontend/src/modules/patios/release/release.service.ts",
+      "reason": "D-DONO-2612-TELA-DESLIGADA (screen-access.registry.ts:172-174): POST /api/v1/impound-processes/:processId/release/recipient pertence SÓ à tela Liberações (patios.releases), mesmo com o painel hospedado no Detalhe do pátio: PatioDetailPage.tsx:555 (import :16) renderiza VehicleDossieModal, que em :570 (import :23) renderiza LiberacaoPanel, chamando a operação em release.service.ts. Sem patios.releases ligada, o servidor recusa (F1, rbac.middleware.ts: tela conferida depois da permissão) e a F3 mostra o motivo na página; desligar o detalhe tira só aquela tela, e sem Liberações ninguém opera."
+    },
+    {
+      "screenId": "patios.yardDetail",
+      "method": "POST",
+      "routeTemplate": "/api/v1/impound-processes/:processId/release/start",
+      "sourceFile": "frontend/src/modules/patios/release/release.service.ts",
+      "reason": "D-DONO-2612-TELA-DESLIGADA (screen-access.registry.ts:172-174): POST /api/v1/impound-processes/:processId/release/start pertence SÓ à tela Liberações (patios.releases), mesmo com o painel hospedado no Detalhe do pátio: PatioDetailPage.tsx:555 (import :16) renderiza VehicleDossieModal, que em :570 (import :23) renderiza LiberacaoPanel, chamando a operação em release.service.ts. Sem patios.releases ligada, o servidor recusa (F1, rbac.middleware.ts: tela conferida depois da permissão) e a F3 mostra o motivo na página; desligar o detalhe tira só aquela tela, e sem Liberações ninguém opera."
+    },
+    {
+      "screenId": "rota:/patios/processos/qr/:code",
+      "method": "GET",
+      "routeTemplate": "/api/v1/approvals/pending",
+      "sourceFile": "frontend/src/modules/work-orders/approval.service.ts",
+      "reason": "Chamada da casca comum (AppShell: contador de aprovações), não da página. /patios/processos/qr/:code (App.tsx, PermissionGuard impound:read) só resolve a etiqueta e redireciona ao dossiê (QrLabelResolvePage.tsx, navigate com replace); não tem tela no catálogo e o servidor confere a permissão da própria operação."
+    },
+    {
+      "screenId": "rota:/patios/processos/qr/:code",
+      "method": "GET",
+      "routeTemplate": "/api/v1/group-panel/scope",
+      "sourceFile": "frontend/src/modules/group-panel/group-panel.service.ts",
+      "reason": "Chamada da casca comum (AppShell: alcance do painel do grupo), não da página. /patios/processos/qr/:code (App.tsx, PermissionGuard impound:read) só resolve a etiqueta e redireciona ao dossiê (QrLabelResolvePage.tsx, navigate com replace); não tem tela no catálogo e o servidor confere a permissão da própria operação."
+    },
+    {
+      "screenId": "rota:/patios/processos/qr/:code",
+      "method": "GET",
+      "routeTemplate": "/api/v1/notifications/unread-count",
+      "sourceFile": "frontend/src/modules/notifications/notification.adapter.ts",
+      "reason": "Chamada da casca comum (AppShell: contador de notificações), não da página. /patios/processos/qr/:code (App.tsx, PermissionGuard impound:read) só resolve a etiqueta e redireciona ao dossiê (QrLabelResolvePage.tsx, navigate com replace); não tem tela no catálogo e o servidor confere a permissão da própria operação."
+    },
+    {
+      "screenId": "reports.noticeEdict",
+      "method": "GET",
+      "routeTemplate": "/api/v1/approvals/pending",
+      "sourceFile": "frontend/src/modules/work-orders/approval.service.ts",
+      "reason": "A chamada é da moldura comum das telas, não do Edital de notificação: AppShell.tsx:104-116 lê as pendências para o número do item Aprovações do menu e, sem permissão, mostra zero. A tela só chama as rotas do edital, já ligadas a ela no registro."
+    },
+    {
+      "screenId": "reports.noticeEdict",
+      "method": "GET",
+      "routeTemplate": "/api/v1/group-panel/scope",
+      "sourceFile": "frontend/src/modules/group-panel/group-panel.service.ts",
+      "reason": "A chamada é da moldura comum das telas, não do Edital de notificação: AppShell.tsx:54 (import :11) lê os pátios para decidir se o item Painel do grupo entra no menu. A tela só chama as rotas do edital, já ligadas a ela no registro."
+    },
+    {
+      "screenId": "reports.noticeEdict",
+      "method": "GET",
+      "routeTemplate": "/api/v1/notifications/unread-count",
+      "sourceFile": "frontend/src/modules/notifications/notification.adapter.ts",
+      "reason": "A chamada é da moldura comum das telas, não do Edital de notificação: AppShell.tsx:91-102 lê as não lidas para o sino e, sem permissão, mostra zero. A tela só chama as rotas do edital, já ligadas a ela no registro."
+    }
+  ]
+}

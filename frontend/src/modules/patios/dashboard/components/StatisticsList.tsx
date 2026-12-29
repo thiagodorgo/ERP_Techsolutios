@@ -1,11 +1,10 @@
 import { Download } from "lucide-react";
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { useEffect, useState } from "react";
 
 import { DenseTable } from "../../../../components/dense-list/DenseTable";
 import type { DenseColumn } from "../../../../components/dense-list/types";
-import { TablePager } from "../../../../components/patterns/TablePager";
-import { EmptyState } from "../../../../components/ui";
+import { DetailProp, StatePanel, TablePager } from "../../../../components/patterns";
 import { getStatusLabel } from "../../processes/processes.adapter";
 import { formatMoney } from "../dashboard.adapter";
 import { formatStatisticDate } from "../usePatiosStatistics";
@@ -66,37 +65,33 @@ export const STATISTICS_COLUMNS: readonly DenseColumn<StatisticRow>[] = [
   { key: "reason", header: "Motivo da Remoção", render: (row) => cellText(row, "reason") },
 ];
 
-function Prop({ label, children }: { readonly label: string; readonly children: ReactNode }) {
-  return (
-    <div className="pat-ab-detail-field">
-      <span className="pat-ab-detail-label">{label}</span>
-      <span className="pat-ab-detail-val">{children}</span>
-    </div>
-  );
-}
+// Abaixo da largura mínima a tabela rola na horizontal; o detalhe acompanha a parte visível.
+const tableScrollStyle: CSSProperties = { overflowX: "auto", containerType: "inline-size" };
+const tableWidthStyle: CSSProperties = { minWidth: 1060 };
+const detailStyle: CSSProperties = { position: "sticky", left: 20, width: "calc(100cqw - 40px)", boxSizing: "border-box" };
 
 /** O resumo do processo, sem dado pessoal, endereço nem número do processo (§2.8). */
 export function renderStatisticsDetail(row: StatisticRow): ReactNode {
   return (
-    <div className="pat-ab-detail-content" data-detalhe-de={row.processId}>
+    <div className="pat-ab-detail-content" style={detailStyle} data-detalhe-de={row.processId}>
       <div className="pat-ab-detail-grid">
         <div className="pat-ab-detail-col">
-          <Prop label="Placa">{cellText(row, "plate")}</Prop>
-          <Prop label="Tipo de veículo">{cellText(row, "vehicle")}</Prop>
-          <Prop label="Situação">{cellText(row, "status")}</Prop>
-          <Prop label="Motivo da remoção">{cellText(row, "reason")}</Prop>
+          <DetailProp label="Placa">{cellText(row, "plate")}</DetailProp>
+          <DetailProp label="Tipo de veículo">{cellText(row, "vehicle")}</DetailProp>
+          <DetailProp label="Situação">{cellText(row, "status")}</DetailProp>
+          <DetailProp label="Motivo da remoção">{cellText(row, "reason")}</DetailProp>
         </div>
         <div className="pat-ab-detail-col">
-          <Prop label="Entrada">{cellText(row, "entry")}</Prop>
-          <Prop label="Saída">{row.exitDate ? cellText(row, "exit") : "ainda no pátio"}</Prop>
-          <Prop label="Débitos em aberto">{cellText(row, "debts")}</Prop>
-          <Prop label="Quantidade de autos">{cellText(row, "autos")}</Prop>
+          <DetailProp label="Entrada">{cellText(row, "entry")}</DetailProp>
+          <DetailProp label="Saída">{row.exitDate ? cellText(row, "exit") : "ainda no pátio"}</DetailProp>
+          <DetailProp label="Débitos em aberto">{cellText(row, "debts")}</DetailProp>
+          <DetailProp label="Quantidade de autos">{cellText(row, "autos")}</DetailProp>
         </div>
         <div className="pat-ab-detail-col">
-          <Prop label="Renajud">{yesNo(row.renajudFlag)}</Prop>
-          <Prop label="Furto/Roubo">{yesNo(row.theftFlag)}</Prop>
-          <Prop label="Financiamento ou gravame">{yesNo(row.financingFlag)}</Prop>
-          <Prop label="Bloqueio">{cellText(row, "block")}</Prop>
+          <DetailProp label="Renajud">{yesNo(row.renajudFlag)}</DetailProp>
+          <DetailProp label="Furto/Roubo">{yesNo(row.theftFlag)}</DetailProp>
+          <DetailProp label="Financiamento ou gravame">{yesNo(row.financingFlag)}</DetailProp>
+          <DetailProp label="Bloqueio">{cellText(row, "block")}</DetailProp>
         </div>
       </div>
     </div>
@@ -146,9 +141,10 @@ export function StatisticsList({ rows, expandedProcessId, onRowSelect, onExport,
         ) : null}
       </div>
       {total === 0 ? (
-        <EmptyState title="Nenhum veículo no período" detail="Nenhum veículo entrou neste período. Ajuste o período ou o indicador." />
+        <StatePanel tone="empty" embedded title="Nenhum veículo no período" detail="Nenhum veículo entrou neste período. Ajuste o período ou o indicador." />
       ) : (
         <>
+          <div style={tableScrollStyle}><div style={tableWidthStyle}>
           <DenseTable
             columns={STATISTICS_COLUMNS}
             rows={pageRows}
@@ -160,6 +156,7 @@ export function StatisticsList({ rows, expandedProcessId, onRowSelect, onExport,
             renderDetail={renderStatisticsDetail}
             cellTitle={(row, key) => cellText(row, key)}
           />
+          </div></div>
           {total > PAGE_SIZES[0] ? (
             <TablePager
               pageSize={pageSize}

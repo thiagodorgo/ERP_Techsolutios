@@ -74,6 +74,12 @@ export type LegacyArchiveRecord = {
   readonly payload: Readonly<Record<string, unknown>>;
   readonly importedAt: string;
   readonly legacyContext?: LegacyPeopleContext;
+  /**
+   * B-GRV-CARGA-EXCLUIDOS F5 — o FATO de exclusão calculado no servidor (`toLegacyArchiveRecordDto`,
+   * `legacy-archive.dto.ts`): o rótulo "Excluído no sistema antigo" vem daqui, nunca de interpretação do payload
+   * na tela. Opcional só porque registros de fixtures anteriores não o trazem; o servidor sempre envia.
+   */
+  readonly deletedInSource?: boolean;
 };
 
 export type LegacyArchiveSource = "api" | "mock" | "fallback" | "forbidden";
@@ -163,6 +169,12 @@ export type LegacyArchiveFilters = {
 
 export type LegacyImportIssue = {
   readonly id: string;
+  /**
+   * B-GRV-CARGA-EXCLUIDOS F5 — ID OPACO do registro no arquivo (`LegacyImportIssueDto.archiveRecordId`), calculado no
+   * servidor; `null` quando o fato está indisponível (nenhum registro único corresponde). É o único identificador que
+   * a tela usa para "Abrir no arquivo" — a chave antiga nunca aparece e nenhuma associação por placa é feita aqui.
+   */
+  readonly archiveRecordId: string | null;
   readonly importBatchId: string;
   readonly sourceTable: string;
   readonly issueCode: string;
@@ -175,13 +187,56 @@ export type LegacyImportIssue = {
   readonly createdAt: string;
 };
 
+/**
+ * B-GRV-CARGA-EXCLUIDOS F5 — resumo da área de espera, espelho de `LegacyImportIssueSummary` do servidor
+ * (`legacy-import-issues.repository.ts`). Todo número dos cartões sai daqui (D-007); o servidor só o envia para ator
+ * de alcance organizacional — sem a chave `summary` na resposta, nenhum total é desenhado nem somado na tela.
+ * `lastLoad` nulo = números da última carga INDISPONÍVEIS (nunca zero, nunca inventado).
+ */
+export type LegacyImportIssueSummaryByCode = {
+  readonly issueCode: string;
+  readonly count: number;
+};
+
+export type LegacyImportIssueLastLoad = {
+  readonly batchId: string;
+  readonly processes: number;
+  readonly waiting: number;
+  readonly excluded: number;
+};
+
+export type LegacyImportIssueSummary = {
+  readonly total: number;
+  readonly byCode: readonly LegacyImportIssueSummaryByCode[];
+  readonly unidentifiedVehicles: number;
+  readonly lastLoad: LegacyImportIssueLastLoad | null;
+};
+
+/** O filtro de servidor que a lista aceita (F5: o cartão de motivo liga `issue_code`; nada é filtrado na tela). */
+export type LegacyHoldsFilter = {
+  readonly issueCode?: string;
+};
+
 export type LegacyHoldsSource = "api" | "mock" | "fallback" | "forbidden";
 
 export type LegacyHoldsData = {
   readonly issues: readonly LegacyImportIssue[];
+  readonly summary: LegacyImportIssueSummary | null;
   readonly source: LegacyHoldsSource;
 };
 
 export function emptyLegacyHoldsData(source: LegacyHoldsSource): LegacyHoldsData {
-  return { issues: [], source };
+  return { issues: [], summary: null, source };
+}
+
+/**
+ * B-GRV-CARGA-EXCLUIDOS F5 — a tela (recorte) do arquivo a que uma tabela de origem pertence, pela mesma partição
+ * que o servidor usa (`LEGACY_SCREEN_SOURCES`); `null` quando a origem não pertence a nenhuma tela — sem tela não há
+ * leitura autorizada do registro e o vínculo "Abrir no arquivo" não aparece.
+ */
+export function legacyScreenOfSource(sourceTable: string): LegacyArchiveScreen | null {
+  for (const screen of LEGACY_ARCHIVE_SCREENS) {
+    if (LEGACY_SCREEN_SOURCES[screen].includes(sourceTable)) return screen;
+  }
+  return null;
 }

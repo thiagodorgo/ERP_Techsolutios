@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../../core/sync/sync_action_store.dart';
@@ -28,6 +29,10 @@ abstract interface class AuthorityRemovalStore {
   Future<void> writeSnapshot(String owner, AuthoritySnapshot snapshot);
   Future<void> clearSnapshot(String owner);
 }
+
+// A entrada web injeta seu store em memória. Este é o fallback vigente.
+AuthorityRemovalStore createAuthorityRemovalStore(Ref ref) =>
+    FileAuthorityRemovalStore();
 
 class InMemoryAuthorityRemovalStore implements AuthorityRemovalStore {
   final InMemorySyncActionStore _queue = InMemorySyncActionStore();
@@ -91,11 +96,24 @@ class FileAuthorityRemovalStore implements AuthorityRemovalStore {
   Future<List<SyncAction>> loadQueue() async {
     final decoded = await _read(queueFileName);
     if (decoded is! List) return const <SyncAction>[];
-    return [
-      for (final item in decoded)
-        SyncActionCodec.fromJson(item as Map<String, dynamic>),
-    ];
+    return _decodeQueue(decoded);
   }
+
+  // Durante o import, leitura ou decodificação inválida deve falhar sem
+  // mover o arquivo e sem declarar a fila já importada.
+  Future<List<SyncAction>> readQueueForImport() async {
+    final file = await _file(queueFileName);
+    try {
+      return _decodeQueue(jsonDecode(await file.readAsString()) as List);
+    } on PathNotFoundException {
+      return const <SyncAction>[];
+    }
+  }
+
+  List<SyncAction> _decodeQueue(List<dynamic> decoded) => [
+    for (final item in decoded)
+      SyncActionCodec.fromJson(item as Map<String, dynamic>),
+  ];
 
   @override
   Future<void> saveQueue(List<SyncAction> actions) => _write(queueFileName, [

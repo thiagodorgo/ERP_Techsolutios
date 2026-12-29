@@ -32,6 +32,7 @@ export const NOTIFICATION_METADATA_ALLOWLIST = {
   "authority.removal_requested": [],
   "authority.removal_new_info": [],
   "impound_exit.same_person": ["processId", "exitId"],
+  "impound.payment_review": [],
   "impound.repair_overdue": ["processId", "presentationId"],
   "release.same_person_approval": ["processId", "releaseId"],
   "release.approval_undone": ["processId", "releaseId"],

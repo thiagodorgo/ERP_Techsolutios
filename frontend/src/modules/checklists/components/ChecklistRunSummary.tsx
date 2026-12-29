@@ -1,6 +1,7 @@
 import { ClipboardCheck, Paperclip, ShieldCheck } from "lucide-react";
 
 import { Card } from "../../../components/ui";
+import { checklistTypeLabel } from "../checklist.constants";
 import type { ChecklistRuntimeProgress } from "../checklist-runtime.validation";
 import type { ChecklistAttachment, ChecklistMarker, ChecklistRenderSchema, ChecklistRun, ChecklistRunAnswer, ChecklistRunComparison } from "../types";
 import { ChecklistRunStatusBadge } from "./ChecklistRunStatusBadge";
@@ -30,7 +31,7 @@ export function ChecklistRunSummary({
           <div>
             <strong>{schema.name}</strong>
             <span>
-              {schema.type} · versão {schema.version}
+              {checklistTypeLabel[schema.type] ?? "Checklist"} · versão {schema.version}
             </span>
           </div>
         </article>

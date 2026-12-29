@@ -476,18 +476,21 @@ export function pendingGateCount(preconditions: readonly ReleaseGatePrecondition
 
 // ── Fila /patios/liberacoes ──────────────────────────────────────────────────────────────────────────────────
 // Liberações EM ANDAMENTO = RELEASE_IN_PROGRESS + RELEASED_FOR_REPAIR. Com "incluir elegíveis" soma ACTIVE_CUSTODY
-// (candidatos a iniciar liberação). SEM endpoint novo: GET /impound-processes já traz o status; o filtro é
-// client-side (mesmo padrão dos cadastros irmãos). RELEASED/leilão/encerrado NUNCA entram (não são liberáveis).
+// (candidatos a iniciar liberação). SEM endpoint novo: a fila pede GET /impound-processes uma vez por situação
+// (`useReleaseQueue`), com o total do servidor. RELEASED/leilão/encerrado NUNCA entram (não são liberáveis).
 export const RELEASE_IN_PROGRESS_STATUSES: readonly ImpoundStatus[] = ["RELEASE_IN_PROGRESS", "RELEASED_FOR_REPAIR"];
 export const RELEASE_ELIGIBLE_STATUS: ImpoundStatus = "ACTIVE_CUSTODY";
+
+/** As situações que a fila pede ao servidor, uma leitura por situação. */
+export function releaseQueueStatuses(includeEligible: boolean): readonly ImpoundStatus[] {
+  return includeEligible ? [...RELEASE_IN_PROGRESS_STATUSES, RELEASE_ELIGIBLE_STATUS] : RELEASE_IN_PROGRESS_STATUSES;
+}
 
 export function filterReleasableProcesses(
   items: readonly ProcessListItem[],
   includeEligible = false,
 ): ProcessListItem[] {
-  const allowed = new Set<ImpoundStatus>(
-    includeEligible ? [...RELEASE_IN_PROGRESS_STATUSES, RELEASE_ELIGIBLE_STATUS] : RELEASE_IN_PROGRESS_STATUSES,
-  );
+  const allowed = new Set<ImpoundStatus>(releaseQueueStatuses(includeEligible));
   return items.filter((item) => allowed.has(item.status));
 }
 
@@ -503,7 +506,8 @@ export type ReleaseStage =
 export function resolveReleaseStage(status: ImpoundStatus, release: ReleaseDto | null): ReleaseStage {
   if (status === "RELEASED") return "completed";
   if (status === "RELEASED_FOR_REPAIR") return "for_repair_out";
-  if (status === "RELEASE_IN_PROGRESS") return "standard";
+  // A liberação já lida como concluída vale mais que a ficha ainda não relida: nunca oferece concluir de novo.
+  if (status === "RELEASE_IN_PROGRESS") return release?.status === "COMPLETED" ? "completed" : "standard";
   if (status === "ACTIVE_CUSTODY") return release && release.kind === "FOR_REPAIR" ? "for_repair_prep" : "start";
   return "unavailable";
 }

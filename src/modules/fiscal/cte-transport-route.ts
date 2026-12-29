@@ -85,12 +85,25 @@ export async function confirmCteTransportRoute(
   return result;
 }
 
+export type CTeTransportRouteReader = Pick<CTeTransportRouteRepository, "findLatest">;
+
+// A escrita já detém a trava do processo. A prévia apenas consulta a versão vigente.
+export async function resolveLatestCteTransportRoute(
+  repository: CTeTransportRouteReader,
+  scope: CTeTransportRouteScope,
+  expectedVersion?: string,
+) {
+  const latest = await repository.findLatest(scope);
+  const route = latest && toConfirmedRoute(latest);
+  const confirmationVersion = expectedVersion ?? route?.confirmationVersion ?? "";
+  return resolveConfirmedCteTransportRoute({ ...scope, confirmationVersion }, route);
+}
+
 // Use na unidade de escrita do ato. A trava permanece até o término da transação do chamador.
 export async function resolveCteTransportRouteForUse(
   repository: CTeTransportRouteRepository,
   expected: CTeTransportRouteIdentity,
 ) {
   await repository.lockProcess(expected);
-  const latest = await repository.findLatest(expected);
-  return resolveConfirmedCteTransportRoute(expected, latest && toConfirmedRoute(latest));
+  return resolveLatestCteTransportRoute(repository, expected, expected.confirmationVersion ?? "");
 }

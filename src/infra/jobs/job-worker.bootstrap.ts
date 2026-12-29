@@ -47,6 +47,7 @@ export type JobWorkerModules = {
   /** B-COMISSAO-MOTOR (F3) — 1º tick da varredura do motor de comissão (`commissions.reconcile`, 60 s). */
   readonly enqueueInitialCommissionsReconcileScan: () => Promise<unknown>;
   readonly enqueueInitialAuctionLotOutboxScan?: () => Promise<unknown>;
+  readonly createAuctionLotOutboxWorkerJobs?: typeof import("../../modules/auction/auction-lot-outbox.job.js").createAuctionLotOutboxWorkerJobs;
 };
 
 export type JobWorkerBootstrapOptions = {
@@ -94,7 +95,7 @@ async function loadJobWorkerModules(): Promise<JobWorkerModules> {
     { enqueueInitialSubscriptionMeasureDaily, enqueueInitialSubscriptionCloseStatements, enqueueInitialBillingChannelJobs },
     { enqueueInitialCloudAllocationImportCatchUp },
     { enqueueInitialCommissionsReconcileScan },
-    { enqueueInitialAuctionLotOutboxScan },
+    { createAuctionLotOutboxWorkerJobs },
   ] = await Promise.all([
     import("./job.worker.js"),
     import("../../modules/notifications/scheduled-notification.jobs.js"),
@@ -118,7 +119,7 @@ async function loadJobWorkerModules(): Promise<JobWorkerModules> {
     enqueueInitialBillingChannelJobs,
     enqueueInitialCloudAllocationImportCatchUp: () => enqueueInitialCloudAllocationImportCatchUp(),
     enqueueInitialCommissionsReconcileScan,
-    enqueueInitialAuctionLotOutboxScan,
+    createAuctionLotOutboxWorkerJobs,
   };
 }
 
@@ -184,6 +185,22 @@ async function prepareNationalNfseJobs(
   };
 }
 
+async function prepareAuctionLotOutbox(
+  createJobs: NonNullable<JobWorkerModules["createAuctionLotOutboxWorkerJobs"]>,
+  workerOptions: JobWorkerOptions | undefined,
+  injectedQueue: JobQueue | undefined,
+) {
+  const [{ createDefaultJobRegistry }, { getDefaultJobQueue }] = await Promise.all([
+    import("./job.registry.js"),
+    import("./job.queue.js"),
+  ]);
+  const queue = workerOptions?.queue ?? injectedQueue ?? getDefaultJobQueue();
+  const registry = workerOptions?.registry ?? createDefaultJobRegistry();
+  const outbox = createJobs(queue);
+  registry.register(outbox.name, outbox.handler);
+  return { ...outbox, workerOptions: { ...workerOptions, queue, registry } };
+}
+
 export async function startJobWorkerIfEnabled(
   options: JobWorkerBootstrapOptions = {},
 ): Promise<JobWorkerBootstrapResult> {
@@ -222,7 +239,18 @@ export async function startJobWorkerIfEnabled(
   const nationalNfse = readyRefresh || readyDispatch || readyCancel
     ? await prepareNationalNfseJobs(readyRefresh, readyDispatch, readyCancel, options.queue)
     : undefined;
-  const worker = modules.startWorker(nationalNfse?.workerOptions);
+  const workerOptions = nationalNfse?.workerOptions;
+  const auctionOutbox = modules.createAuctionLotOutboxWorkerJobs
+    ? await prepareAuctionLotOutbox(modules.createAuctionLotOutboxWorkerJobs, workerOptions, options.queue)
+    : undefined;
+  const worker = modules.startWorker(auctionOutbox?.workerOptions ?? workerOptions);
+  if (auctionOutbox) {
+    const stopWorker = worker.stop.bind(worker);
+    worker.stop = () => {
+      auctionOutbox.stop();
+      stopWorker();
+    };
+  }
 
   publishWorkerHealthSource({
     expected: "local",
@@ -264,7 +292,13 @@ export async function startJobWorkerIfEnabled(
   await modules.enqueueInitialCloudAllocationImportCatchUp();
   // B-COMISSAO-MOTOR (F3) — 1º tick da varredura do motor de comissão (auto-reenfileirante 60 s).
   await modules.enqueueInitialCommissionsReconcileScan();
-  await modules.enqueueInitialAuctionLotOutboxScan?.();
+  if (auctionOutbox) {
+    await auctionOutbox.schedule().catch(() => {
+      logger.warn({}, "Falha ao agendar a primeira varredura da outbox de leilão.");
+    });
+  } else {
+    await modules.enqueueInitialAuctionLotOutboxScan?.();
+  }
   await nationalNfse?.enqueueInitialTicks();
   logger.info({ pollIntervalMs: 1000 }, "In-process job worker started (JOBS_WORKER_ENABLED).");
 

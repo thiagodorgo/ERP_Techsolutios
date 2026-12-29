@@ -40,10 +40,26 @@ relê a tarifa vigente.
 
 ## Reconciliação
 
-Tarifa efetiva ausente ou diferente abre uma única `BillingProviderReconciliation` por ledger, sem liquidar, recobrar
-ou alterar pagador, total ou partes. `platform:billing:read` consulta; `platform:billing:settle` registra uma decisão
-filha imutável e fecha OPEN→CLOSED sem efeito monetário automático. A fila de reconciliação é global e sem RLS,
-como `billing_statement_refs`; somente as rotas do Console da Plataforma a expõem.
+A conferência da tarifa usa uma única `BillingProviderReconciliation` por ledger. A tarifa esperada fica no snapshot.
+Se a evidência da tarifa efetiva estiver ausente ou incompleta, a conferência fica pendente, com tarifa efetiva e
+diferença sem valor imputado. Quando a tarifa efetiva conhecida diverge da esperada, o relatório registra a diferença
+com sinal. Tanto o acréscimo quanto a redução ficam integralmente com a plataforma. A parte do pátio é preservada
+integralmente e a divergência, por si só, não trava o repasse.
+
+A projeção da conferência roda depois da baixa confirmada. Se a projeção falhar, a baixa permanece gravada. A reconsulta
+localiza o ato existente e pode reparar a conferência sem nova baixa. O fluxo está em
+[`subscription-billing/outbox/channel.runtime.ts:289–305`](../src/modules/subscription-billing/outbox/channel.runtime.ts#L289-L305)
+e [`:330`](../src/modules/subscription-billing/outbox/channel.runtime.ts#L330). Os casos de captura com evidência parcial,
+replay e fechamento preservado, e de falha pós-commit com reparação sem nova baixa, estão em
+[`tests/n9-tarifa-plataforma-db.test.ts:169`](../tests/n9-tarifa-plataforma-db.test.ts#L169)
+e [`:204`](../tests/n9-tarifa-plataforma-db.test.ts#L204).
+
+`platform:billing:read` consulta a fila global de reconciliação. `platform:billing:settle` registra uma decisão filha
+imutável e fecha OPEN→CLOSED sem efeito monetário automático. A fila é sem RLS, como `billing_statement_refs`, e fica
+exposta somente pelas rotas do Console da Plataforma.
+
+A confirmação da homologação do ERP deve ser obtida por ambiente operacional autorizado. O TAP registra os resultados
+dos testes automatizados. O Pix realizado diretamente no provedor é evidência externa parcial.
 
 ## Travas do adaptador antes de ligar o Stripe
 

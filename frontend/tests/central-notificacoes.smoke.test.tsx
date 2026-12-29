@@ -76,7 +76,7 @@ function renderView(overrides: Partial<CentralNotificacoesViewProps> = {}): stri
 }
 
 test("render: cabeçalho + colunas da lista densa com rótulos PT-BR (Origem/Situação/Tipo)", () => {
-  const html = renderView({ items: [PENDING_MINE, FIRED_OTHER] });
+  const html = renderView({ items: [PENDING_MINE, FIRED_OTHER], initialExpandedId: PENDING_MINE.id });
 
   assert.match(html, /Central de Notificações/);
   // Colunas da dense-list.
@@ -176,15 +176,16 @@ test("§2.8: adaptCentral descarta campos sensíveis e nada vaza no DOM (defesa 
 });
 
 test("Excluir: só em PENDENTE (fired/cancelada não exibem a ação; RN-NOTIFCEN-04)", () => {
-  const pendingHtml = renderView({ items: [PENDING_MINE] });
+  // A ação vive no detalhe da linha: a linha nasce aberta nos três casos.
+  const pendingHtml = renderView({ items: [PENDING_MINE], initialExpandedId: PENDING_MINE.id });
   assert.match(pendingHtml, /Excluir/);
   // Rótulo acessível na ação de ícone (a11y).
   assert.match(pendingHtml, /Excluir notificação: Revisão dos 10\.000 km/);
 
-  const firedHtml = renderView({ items: [FIRED_OTHER] });
+  const firedHtml = renderView({ items: [FIRED_OTHER], initialExpandedId: FIRED_OTHER.id });
   assert.doesNotMatch(firedHtml, /Excluir/);
 
-  const cancelledHtml = renderView({ items: [CANCELLED_OTHER] });
+  const cancelledHtml = renderView({ items: [CANCELLED_OTHER], initialExpandedId: CANCELLED_OTHER.id });
   assert.doesNotMatch(cancelledHtml, /Excluir/);
 });
 

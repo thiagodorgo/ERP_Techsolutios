@@ -15,6 +15,10 @@ const actor: AuthenticatedActor = {
   permissions: ["impound:read", "screen:patios.auctions"], explicitPermissions: true,
 };
 
+const personalActor: AuthenticatedActor = {
+  ...actor, permissions: [...actor.permissions, "parties:read_personal"],
+};
+
 function setup(count = 1) {
   const rows: AuctionPickupReportRow[] = Array.from({ length: count }, (_, index) => ({
     id: String(index), processId: null, eventId: null, lotNumber: null,
@@ -26,8 +30,10 @@ function setup(count = 1) {
   const pages: number[] = [];
   const summary = { exactTotal: null };
   const repo: AuctionPickupReportRepository = {
-    async list(_tenantId, _scope, { limit, offset }) {
-      return { items: rows.slice(offset, offset + limit), total: rows.length, summary };
+    async list(_tenantId, _scope, { limit, offset, releasedFrom, releasedToExclusive }) {
+      const selected = rows.filter((row) =>
+        (!releasedFrom || row.releasedAt >= releasedFrom) && (!releasedToExclusive || row.releasedAt < releasedToExclusive));
+      return { items: selected.slice(offset, offset + limit), total: selected.length, summary };
     },
     async withExportPages(tenantId, scope, filters, read) {
       assert.equal(tenantId, actor.tenantId);
@@ -52,7 +58,7 @@ function setup(count = 1) {
   }, store, { schedule(task) { scheduled.push(task); } });
 
   return {
-    jobs, pages, events, scheduled, store,
+    jobs, pages, events, scheduled, store, rows,
     setGrant(value: typeof grant) { grant = value; },
     setScopes(value: typeof scopes) { scopes = value; },
     setRecorder(value: typeof record) { record = value; },
@@ -89,6 +95,115 @@ test("T-EXP-JOB01 — exporta do início ao fim acima de 10 mil linhas e libera 
   assert.equal(ctx.events.length, 1);
   assert.equal(ctx.events[0].rowCount, count);
   assert.equal(ctx.events[0].moneyRestricted, true);
+});
+
+function pdfText(value: string): string {
+  return "<" + Buffer.from(value, "latin1").toString("hex") + "> Tj";
+}
+
+test("T-0606-PDFJOB — usa todas as páginas filtradas, a projeção autorizada e a coluna efetiva", async () => {
+  const ctx = setup(1_003);
+  ctx.rows[0] = { ...ctx.rows[0], releasedAt: new Date("2026-07-14T15:00:00Z") };
+  for (const index of [1, 1_001]) {
+    ctx.rows[index] = { ...ctx.rows[index], ownerName: "Dona Exemplo", ownerPartyId: "party-a" };
+  }
+  ctx.rows[1_002] = { ...ctx.rows[1_002], ownerName: "Pessoa Final", ownerPartyId: "party-b" };
+  ctx.rows[2] = { ...ctx.rows[2], ownerName: "  ", ownerPartyId: "party-unprinted" };
+
+  const query = { released_from: "2026-07-15", released_to_exclusive: "2026-07-16", limit: "1", offset: "80" };
+  for (const variant of ["default", "chassis", "restricted", "empty"] as const) {
+    const authorized = variant !== "restricted";
+    const caller = authorized ? personalActor : actor;
+    const empty = variant === "empty";
+    const nominative = variant === "default";
+    ctx.setGrant({ actor: caller, key: "decisao-1" });
+    ctx.pages.length = 0;
+    const { jobId } = await ctx.jobs.requestExport(caller,
+      empty ? { ...query, released_from: "2026-07-16", released_to_exclusive: "2026-07-17" } : query,
+      "pdf", { showChassis: variant === "chassis" });
+    await ctx.run();
+    const result = await ctx.jobs.getExport(caller, jobId);
+    assert.ok(result?.status === "ready");
+    assert.equal(result.file.rowCount, empty ? 0 : 1_002);
+    assert.equal(result.file.contentType, "application/pdf");
+    assert.equal(result.file.fileName, "retirados-leilao.pdf");
+    const pdf = result.file.body.toString("latin1");
+    assert.match(pdf, /^%PDF-/);
+    assert.equal(pdf.includes(pdfText("Proprietário")), variant !== "chassis");
+    assert.equal(pdf.includes(pdfText("N.Chassi")), variant === "chassis");
+    assert.equal(pdf.includes(pdfText("Dona Exemplo")), nominative);
+    assert.equal(pdf.includes(pdfText("Pessoa Final")), nominative);
+    assert.equal(pdf.includes(pdfText("512.34")), false);
+    assert.equal(pdf.includes(pdfText("P000000")), false);
+    assert.deepEqual(ctx.pages, empty ? [0] : [0, 1_000]);
+    if (!empty) {
+      const first = pdf.indexOf(pdfText("P000001"));
+      const last = pdf.indexOf(pdfText("P001002"));
+      assert.ok(first >= 0 && last > first);
+      assert.ok((pdf.match(/\/Type \/Page\b/g) ?? []).length > 1);
+      assert.ok(pdf.includes(pdfText("1002")));
+    }
+    const event = ctx.events.at(-1);
+    assert.equal(event?.rowCount, result.file.rowCount);
+    assert.equal(event?.personalData, nominative);
+    assert.deepEqual(event?.personalPartyIds, nominative ? ["party-a", "party-b"] : []);
+    assert.equal(event?.filters.releasedToExclusive?.toISOString(),
+      empty ? "2026-07-17T03:00:00.000Z" : "2026-07-16T03:00:00.000Z");
+    assert.doesNotMatch(JSON.stringify(event), /Dona Exemplo|Pessoa Final/);
+  }
+});
+
+test("T-0606-PDFJOB — revogação e falha de trilha mantêm o PDF nominativo indisponível", async () => {
+  const ctx = setup();
+  ctx.rows[0] = { ...ctx.rows[0], ownerName: "Dona Exemplo", ownerPartyId: "party-a" };
+  const grant = { actor: personalActor, key: "decisao-1" };
+  ctx.setGrant(grant);
+  const revoked = await ctx.jobs.requestExport(personalActor, {}, "pdf");
+  ctx.setGrant({ ...grant, actor });
+  await ctx.run();
+  assert.deepEqual(ctx.pages, []);
+  assert.equal(await ctx.jobs.getExport(personalActor, revoked.jobId), null);
+  ctx.setGrant(grant);
+  assert.deepEqual(await ctx.jobs.getExport(personalActor, revoked.jobId), { status: "failed" });
+
+  const failed = await ctx.jobs.requestExport(personalActor, {}, "pdf");
+  let attempts = 0;
+  ctx.setRecorder(async (event) => {
+    attempts++;
+    assert.deepEqual(event.personalPartyIds, ["party-a"]);
+    assert.deepEqual(await ctx.jobs.getExport(personalActor, failed.jobId), { status: "queued" });
+    assert.equal(ctx.store.get(failed.jobId, personalActor, "auction_pickups")?.file, undefined);
+    throw new Error("trilha indisponível");
+  });
+  await ctx.run();
+  assert.equal(attempts, 1);
+  assert.deepEqual(await ctx.jobs.getExport(personalActor, failed.jobId), { status: "failed" });
+  assert.deepEqual(ctx.events, []);
+
+  const during = await ctx.jobs.requestExport(personalActor, {}, "pdf");
+  ctx.setRecorder(async () => { ctx.setGrant({ ...grant, actor }); });
+  await ctx.run();
+  assert.equal(await ctx.jobs.getExport(personalActor, during.jobId), null);
+  ctx.setGrant(grant);
+  assert.deepEqual(await ctx.jobs.getExport(personalActor, during.jobId), { status: "failed" });
+  assert.equal(ctx.store.get(during.jobId, personalActor, "auction_pickups")?.file, undefined);
+
+  ctx.setRecorder(async () => {});
+  const ready = await ctx.jobs.requestExport(personalActor, {}, "pdf");
+  await ctx.run();
+  assert.equal((await ctx.jobs.getExport(personalActor, ready.jobId))?.status, "ready");
+  ctx.setGrant({ ...grant, actor });
+  assert.equal(await ctx.jobs.getExport(personalActor, ready.jobId), null);
+});
+
+test("T-ADB09b — proprietário sem referência rastreável impede disponibilizar PDF", async () => {
+  const ctx = setup();
+  ctx.rows[0] = { ...ctx.rows[0], ownerName: "Proprietário sem vínculo" };
+  ctx.setGrant({ actor: personalActor, key: "decisao-1" });
+  const { jobId } = await ctx.jobs.requestExport(personalActor, {}, "pdf");
+  await ctx.run();
+  assert.deepEqual(await ctx.jobs.getExport(personalActor, jobId), { status: "failed" });
+  assert.deepEqual(ctx.events, []);
 });
 
 test("T-EXP-JOB02 — acompanha somente com dono, organização, alcance e autorização atuais", async () => {

@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "travaescritoresvirada-t13",
+  "reason": "Virada M14-10 F10b: leitura autorizada em 28/12 para a quitação de balcão.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/cutover-write-gate.ts\t-.observeCutover\ttx.legacyCutoverState\tlegacyCutoverState.findFirst\tlegacy_cutover_states\tPARAMETRO(tx)\t×1",
+      "reason": "T13 28/12: a unidade de quitação lê fase e T0 da organização do ator sob RLS após a trava compartilhada."
+    }
+  ]
+}

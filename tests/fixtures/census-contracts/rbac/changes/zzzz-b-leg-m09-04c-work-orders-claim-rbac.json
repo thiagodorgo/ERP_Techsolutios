@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "zzzz-b-leg-m09-04c-work-orders-claim-rbac",
+  "reason": "Tomada de chamado pelo motorista (B-LEG-M09-04c): a chave work_orders:claim vai só ao field_technician, na mesma concessão da migração 20270110134300; os administradores e os papéis de gestão atribuem, não pegam, e ficam sem a chave.",
+  "decisionRef": "plano B-LEG-M09-04 §4.2 e T-26",
+  "operations": [
+    { "kind": "catalog-only", "key": "work_orders:claim", "after": "authority_removals:receive" },
+    { "kind": "grant", "role": "field_technician", "permission": "work_orders:claim", "after": null }
+  ]
+}

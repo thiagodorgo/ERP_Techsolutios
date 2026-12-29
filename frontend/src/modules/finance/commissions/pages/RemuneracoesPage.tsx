@@ -1,13 +1,13 @@
-import { ClipboardCheck, Coins, Receipt, RefreshCw, Users } from "lucide-react";
+import { ClipboardCheck, Coins, Plus, Receipt, Users } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
+import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
-import { ClickableKpiCard } from "../../../../components/kpi";
-import type { KpiSourceTag } from "../../../../components/kpi";
-import { Alert, Button, Card, EmptyState, ErrorState, Input, SearchBar, Select, Skeleton } from "../../../../components/ui";
+import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
+import { Alert, Button, Card, Input, SearchBar, Select, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
@@ -21,7 +21,6 @@ import {
   formatCommissionCount,
   formatPeriodLabel,
 } from "../commissions.adapter";
-import { buildCommissionsKpiDetails } from "../commissions-kpi-detail";
 import type { CommissionSummaryItem, CommissionSummaryScope, ConferenceProfessional } from "../commissions.types";
 import { CommissionDetailDrawer } from "../components/CommissionDetailDrawer";
 import { PolicyFormModal } from "../components/PolicyFormModal";
@@ -34,17 +33,29 @@ import { useCommissionsSummary } from "../useCommissionsSummary";
 //   commissions:read      → extrato de todos os operadores (tabela densa + filtro por operador)
 //   commissions:read_own  → apenas o próprio extrato (card focado), sem a tabela de operadores.
 
-const totalsGridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "var(--space-10)" };
 const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap", justifyContent: "space-between" };
 const filterFieldStyle: CSSProperties = { minWidth: 220 };
 const periodRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-6)", flexWrap: "wrap" };
 const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 const mutedStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const tabularStyle: CSSProperties = { fontVariantNumeric: "tabular-nums" };
 const ownCardBodyStyle: CSSProperties = { display: "flex", flexDirection: "column", gap: "var(--space-12)" };
 const ownMetricsStyle: CSSProperties = { display: "flex", gap: "var(--space-16)", flexWrap: "wrap" };
 const ownMetricStyle: CSSProperties = { display: "flex", flexDirection: "column", gap: "var(--space-2)" };
 const ownMetricValueStyle: CSSProperties = { fontSize: "var(--text-2xl, 22px)", fontWeight: 800, fontVariantNumeric: "tabular-nums" };
+
+// O cartão ligado fica marcado à vista: borda e selo (a biblioteca só publica `aria-pressed`).
+const PRESSED_BORDER = "var(--color-status-info)";
+const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" };
+const CHART_LIMIT = 10;
+
+// Filtro ligado por um cartão ou por uma barra: um de cada vez, com o mesmo chip. Só recorta o que já veio.
+type ListFilter = { readonly kind: "value" | "count" } | { readonly kind: "payee"; readonly key: string };
+
+function matches(item: CommissionSummaryItem, filter: ListFilter | null): boolean {
+  if (!filter) return true;
+  if (filter.kind === "payee") return item.payeeId === filter.key;
+  return filter.kind === "value" ? item.total > 0 : item.count > 0;
+}
 
 type SelectedPayee = { readonly id?: string; readonly name: string };
 
@@ -86,7 +97,7 @@ export function RemuneracoesPage() {
   const [policyOpen, setPolicyOpen] = useState(false);
   const [createdPolicy, setCreatedPolicy] = useState<string | null>(null);
 
-  const { summary, source, loading, error, refresh } = useCommissionsSummary(scope, from, to, canReadAll ? payeeId : "");
+  const { summary, loading, error, refused, stale, updatedAt, refresh } = useCommissionsSummary(scope, from, to, canReadAll ? payeeId : "");
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) && Boolean(scope) });
 
@@ -100,6 +111,16 @@ export function RemuneracoesPage() {
     }),
     [activeContext, session?.accessToken],
   );
+
+  // 401/403 numa recarga fecha tudo o que estava aberto: quem perdeu o acesso não volta para a janela de antes.
+  useEffect(() => {
+    if (!refused) return;
+    setSelected(null);
+    setConferenceProfile(null);
+    setFilterOpen(false);
+    setPolicyOpen(false);
+    setCreatedPolicy(null);
+  }, [refused]);
 
   // Carrega os usuários da organização uma vez para resolver nomes e popular o seletor.
   // D-007: em mock/erro retorna vazio (degrada para "Operador" sem fabricar identidades).
@@ -142,17 +163,11 @@ export function RemuneracoesPage() {
   );
 
   // ── Sem permissão: estado obrigatório "acesso não permitido" ──────────────────────────
-  if (!scope) {
+  if (!scope || refused) {
     return (
       <section className="page-stack">
-        <header className="page-heading">
-          <span>Financeiro</span>
-          <h1>Remunerações</h1>
-        </header>
-        <ErrorState
-          title="Acesso não permitido"
-          detail="Seu perfil não possui permissão para visualizar remunerações."
-        />
+        <PageHeader kicker="Financeiro" title="Remunerações" />
+        <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não possui permissão para visualizar remunerações." />
       </section>
     );
   }
@@ -168,13 +183,17 @@ export function RemuneracoesPage() {
     </div>
   );
 
-  const errorBlock = error ? (
-    <Alert title="Não foi possível carregar as remunerações" tone="warning">
-      {error}{" "}
-      <Button type="button" size="sm" variant="secondary" onClick={() => void refresh()}>
-        <RefreshCw size={14} aria-hidden /> Tentar novamente
-      </Button>
-    </Alert>
+  // Sem nenhuma leitura boa deste filtro: erro com "tentar de novo", e nenhum número na tela.
+  const unavailable = Boolean(error) && !stale && !loading;
+  const staleBlock = stale ? <StaleDataBanner lastUpdatedAt={updatedAt} onRetry={() => void refresh()} /> : null;
+  const errorPanel = unavailable ? (
+    <StatePanel
+      tone="error"
+      embedded
+      title="Não foi possível carregar as remunerações"
+      detail={error}
+      actions={<StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />}
+    />
   ) : null;
 
   // ── Escopo próprio (operador): apenas o próprio extrato ───────────────────────────────
@@ -185,20 +204,15 @@ export function RemuneracoesPage() {
 
     return (
       <section className="page-stack">
-        <header className="page-heading page-heading--row">
-          <div>
-            <span>Financeiro</span>
-            <h1>Remunerações</h1>
-            <p>Seu extrato de comissões por período, com detalhamento por OS.</p>
-          </div>
-          <div className="work-orders-actions">{periodControls}</div>
-        </header>
+        <PageHeader kicker="Financeiro" title="Remunerações" subtitle="Seu extrato de comissões por período, com detalhamento por OS." actions={periodControls} />
 
-        {errorBlock}
+        {staleBlock}
 
         <Card title="Seu extrato de comissões">
           {loading ? (
             <Skeleton lines={3} />
+          ) : unavailable ? (
+            errorPanel
           ) : (
             <div style={ownCardBodyStyle}>
               <span style={mutedStyle}>{formatPeriodLabel(summary.from || from, summary.to || to)}</span>
@@ -218,7 +232,9 @@ export function RemuneracoesPage() {
                 </Button>
               </div>
               {ownCount === 0 ? (
-                <EmptyState
+                <StatePanel
+                  tone="empty"
+                  embedded
                   title="Sem comissões no período"
                   detail="Nenhuma comissão foi calculada para você no período selecionado. Ajuste as datas para consultar outro intervalo."
                 />
@@ -273,16 +289,7 @@ export function RemuneracoesPage() {
 
       {conferenceProfile ? (
         <section className="page-stack">
-          <header className="page-heading page-heading--row">
-            <div>
-              <span>Financeiro</span>
-              <h1>Remunerações</h1>
-              <p>Conferência e liquidação em lote das remunerações do profissional.</p>
-            </div>
-            <div className="work-orders-actions">{periodControls}</div>
-          </header>
-
-          {errorBlock}
+          <PageHeader kicker="Financeiro" title="Remunerações" subtitle="Conferência e liquidação em lote das remunerações do profissional." actions={periodControls} />
 
           {/* Mudou o profissional ou o período, a conferência recomeça: lista, seleção e janela "Liquidar" são de um filtro só. */}
           <ConferenciaRemuneracoesView
@@ -299,9 +306,10 @@ export function RemuneracoesPage() {
       ) : (
         <RemuneracoesAllView
           summary={summary}
-          source={source}
           loading={loading}
-          errorBlock={errorBlock}
+          unavailable={unavailable}
+          staleBlock={staleBlock}
+          errorPanel={errorPanel}
           resolveName={resolveName}
           users={users}
           payeeId={payeeId}
@@ -346,9 +354,10 @@ export function RemuneracoesPage() {
 
 function RemuneracoesAllView({
   summary,
-  source,
   loading,
-  errorBlock,
+  unavailable,
+  staleBlock,
+  errorPanel,
   resolveName,
   users,
   payeeId,
@@ -360,9 +369,10 @@ function RemuneracoesAllView({
   children,
 }: {
   readonly summary: { items: CommissionSummaryItem[]; total: number; from: string; to: string };
-  readonly source: KpiSourceTag;
   readonly loading: boolean;
-  readonly errorBlock: ReactNode;
+  readonly unavailable: boolean;
+  readonly staleBlock: ReactNode;
+  readonly errorPanel: ReactNode;
   readonly resolveName: (id: string) => string | undefined;
   readonly users: TenantUser[];
   readonly payeeId: string;
@@ -382,15 +392,7 @@ function RemuneracoesAllView({
         header: "Operador",
         sortable: true,
         sortValue: (item) => displayName(item.payeeId),
-        render: (item) => (
-          <Link
-            to="/users"
-            aria-label={`Ver perfil de ${displayName(item.payeeId)} em Usuários`}
-            onClick={(event) => event.stopPropagation()}
-          >
-            {displayName(item.payeeId)}
-          </Link>
-        ),
+        render: (item) => displayName(item.payeeId),
       },
       {
         key: "comissoes",
@@ -410,31 +412,17 @@ function RemuneracoesAllView({
         sortValue: (item) => item.total,
         render: (item) => <strong>{formatBRL(item.total)}</strong>,
       },
-      {
-        key: "actions",
-        header: "Ações",
-        render: (item) => (
-          <Button
-            type="button"
-            size="sm"
-            variant="secondary"
-            aria-label={`Ver detalhamento por OS de ${displayName(item.payeeId)}`}
-            onClick={(event) => {
-              event.stopPropagation();
-              onOpenDetail({ id: item.payeeId, name: displayName(item.payeeId) });
-            }}
-          >
-            <Receipt size={14} aria-hidden /> Detalhar
-          </Button>
-        ),
-      },
     ],
-    [displayName, onOpenDetail],
+    [displayName],
   );
+
+  const [listFilter, setListFilter] = useState<ListFilter | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const listItems = useMemo(() => summary.items.filter((item) => matches(item, listFilter)), [summary.items, listFilter]);
 
   const summaryFilter = useMemo(() => makeSummaryFilter(resolveName), [resolveName]);
   const dense = useDenseList<CommissionSummaryItem>({
-    items: summary.items,
+    items: listItems,
     columns,
     filter: summaryFilter,
     defaultSort: { key: "total", dir: "desc" },
@@ -444,62 +432,80 @@ function RemuneracoesAllView({
   const operatorCount = summary.items.length;
   const commissionCount = useMemo(() => summary.items.reduce((sum, item) => sum + item.count, 0), [summary.items]);
 
-  // WS-CARDS-CHARTS-F2 — pop-ups dos 3 cards, montados só de dado já carregado (D-007). REUTILIZA
-  // operatorCount/commissionCount já computados acima — o pop-up nunca recalcula nem soma de novo.
-  const kpiDetails = useMemo(
-    () => buildCommissionsKpiDetails(summary, operatorCount, commissionCount, source),
-    [summary, operatorCount, commissionCount, source],
-  );
+  const noData = unavailable || (loading && summary.items.length === 0);
+  const ranked = [...summary.items].sort((a, b) => b.total - a.total);
+
+  function applyFilter(next: ListFilter | null) {
+    setListFilter(next);
+    setExpandedId(null);
+    dense.setPage(1);
+  }
+
+  const filterText = listFilter === null ? null : listFilter.kind === "payee" ? displayName(listFilter.key) : listFilter.kind === "value" ? "Com valor no total" : "Com comissões";
+  const kpiCards = [
+    { kind: "value", label: "Total geral", value: formatBRL(summary.total), hint: "soma do período", icon: Coins, iconBg: "var(--ps-ok-fundo)", iconColor: "var(--ps-ok)" },
+    { kind: null, label: "Operadores", value: operatorCount.toLocaleString("pt-BR"), hint: "no período", icon: Users, iconBg: "var(--surface-panel-muted)", iconColor: "var(--color-status-info)" },
+    { kind: "count", label: "Comissões", value: formatCommissionCount(commissionCount), hint: "calculadas no período", icon: Receipt, iconBg: "var(--surface-panel-muted)", iconColor: "var(--color-status-info)" },
+  ] as const;
 
   return (
     <section className="page-stack">
-      <header className="page-heading page-heading--row">
-        <div>
-          <span>Financeiro</span>
-          <h1>Remunerações</h1>
-          <p>Comissões por operador e período, com detalhamento por OS. Período: {formatPeriodLabel(summary.from, summary.to)}.</p>
-        </div>
-        <div className="work-orders-actions">
-          {periodControls}
-          {onNewPolicy ? (
-            <Button type="button" onClick={onNewPolicy}>
-              Nova política de comissão
-            </Button>
-          ) : null}
-          <Button type="button" variant="secondary" onClick={onOpenConference}>
-            <ClipboardCheck size={16} aria-hidden /> Conferir remunerações
-          </Button>
-        </div>
-      </header>
+      <PageHeader
+        kicker="Financeiro"
+        title="Remunerações"
+        subtitle={`Comissões por operador e período, com detalhamento por OS. Período: ${formatPeriodLabel(summary.from, summary.to)}.`}
+        actions={
+          <>
+            <button type="button" className="pat-btn" onClick={onOpenConference}>
+              <ClipboardCheck size={15} aria-hidden /> Conferir remunerações
+            </button>
+            {onNewPolicy ? (
+              <button type="button" className="pat-btn pat-btn--primary" onClick={onNewPolicy}>
+                <Plus size={15} aria-hidden /> Nova política de comissão
+              </button>
+            ) : null}
+          </>
+        }
+      />
 
-      {errorBlock}
+      {periodControls}
 
-      <div style={totalsGridStyle}>
-        <ClickableKpiCard detail={kpiDetails.total}>
-          <div className="work-orders-kpi">
-            <span>
-              <Coins size={16} aria-hidden /> Total geral
-            </span>
-            <strong style={tabularStyle}>{formatBRL(summary.total)}</strong>
-          </div>
-        </ClickableKpiCard>
-        <ClickableKpiCard detail={kpiDetails.operators}>
-          <div className="work-orders-kpi">
-            <span>
-              <Users size={16} aria-hidden /> Operadores
-            </span>
-            <strong style={tabularStyle}>{operatorCount.toLocaleString("pt-BR")}</strong>
-          </div>
-        </ClickableKpiCard>
-        <ClickableKpiCard detail={kpiDetails.commissions}>
-          <div className="work-orders-kpi">
-            <span>
-              <Receipt size={16} aria-hidden /> Comissões
-            </span>
-            <strong style={tabularStyle}>{formatCommissionCount(commissionCount)}</strong>
-          </div>
-        </ClickableKpiCard>
+      {staleBlock}
+
+      <div className="pat-kpi-row pat-kpi-row--3" aria-busy={loading || undefined}>
+        {kpiCards.map((card) => {
+          const pressed = card.kind === null ? listFilter === null : listFilter?.kind === card.kind;
+          const marked = pressed && card.kind !== null;
+          return (
+            <KpiStatCard
+              key={card.label}
+              icon={card.icon}
+              iconBg={card.iconBg}
+              iconColor={card.iconColor}
+              value={noData ? "—" : card.value}
+              label={card.label}
+              hint={noData ? "sem dado agora" : card.hint}
+              pressed={pressed}
+              border={marked ? PRESSED_BORDER : undefined}
+              tag={marked ? PRESSED_TAG : undefined}
+              onClick={() => applyFilter(card.kind === null || listFilter?.kind === card.kind ? null : { kind: card.kind })}
+            />
+          );
+        })}
       </div>
+
+      {ranked.length > 0 ? (
+        <Card title={ranked.length > CHART_LIMIT ? `Total por operador · ${CHART_LIMIT} maiores` : "Total por operador"}>
+          <ProportionBars
+            ariaLabel="Total por operador"
+            pressedKey={listFilter?.kind === "payee" ? listFilter.key : null}
+            onSelect={(key) => applyFilter(listFilter?.kind === "payee" && listFilter.key === key ? null : { kind: "payee", key })}
+            items={ranked.slice(0, CHART_LIMIT).map((item) => ({ key: item.payeeId, label: displayName(item.payeeId), value: item.total, displayValue: formatBRL(item.total), color: "var(--color-status-info)" }))}
+          />
+        </Card>
+      ) : null}
+
+      <FilterChip label={filterText} onClear={() => applyFilter(null)} />
 
       <div style={filterRowStyle}>
         <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar operador…" />
@@ -520,17 +526,20 @@ function RemuneracoesAllView({
         action={
           <span style={countStyle}>
             {dense.total} operador(es)
-            {summary.items.length > DENSE_LIST_FETCH_LIMIT ? ` · janela: primeiros ${DENSE_LIST_FETCH_LIMIT}` : ""}
           </span>
         }
       >
         {loading && summary.items.length === 0 ? <Skeleton lines={5} /> : null}
 
-        {!loading && dense.total === 0 ? (
-          <EmptyState
+        {errorPanel}
+
+        {!loading && !unavailable && dense.total === 0 ? (
+          <StatePanel
+            tone="empty"
+            embedded
             title="Nenhuma comissão no período"
             detail={
-              dense.hasActiveFilters || payeeId
+              dense.hasActiveFilters || payeeId || listFilter
                 ? "Ajuste a busca, o operador ou o período para encontrar comissões."
                 : "Nenhuma comissão foi calculada no período selecionado. Ajuste as datas para consultar outro intervalo."
             }
@@ -545,7 +554,38 @@ function RemuneracoesAllView({
               columns={columns}
               sort={dense.sort}
               onSort={dense.toggleSort}
-              onRowClick={(item) => onOpenDetail({ id: item.payeeId, name: displayName(item.payeeId) })}
+              onRowClick={(item) => setExpandedId((current) => (current === item.payeeId ? null : item.payeeId))}
+              expandedKey={expandedId}
+              cellTitle={(item, key) => (key === "operador" ? displayName(item.payeeId) : undefined)}
+              renderDetail={(item) => (
+                <div className="pat-ab-detail-content">
+                  <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
+                    <div className="pat-ab-detail-col">
+                      <DetailProp label="Operador">
+                        <Link to="/users" aria-label={`Ver perfil de ${displayName(item.payeeId)} em Usuários`}>
+                          {displayName(item.payeeId)}
+                        </Link>
+                      </DetailProp>
+                      <DetailProp label="Período">{formatPeriodLabel(summary.from, summary.to)}</DetailProp>
+                    </div>
+                    <div className="pat-ab-detail-col">
+                      <DetailProp label="Comissões">{formatCommissionCount(item.count)}</DetailProp>
+                      <DetailProp label="Total">{formatBRL(item.total)}</DetailProp>
+                    </div>
+                  </div>
+                  <div className="pat-ab-detail-actions">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      aria-label={`Ver detalhamento por OS de ${displayName(item.payeeId)}`}
+                      onClick={() => onOpenDetail({ id: item.payeeId, name: displayName(item.payeeId) })}
+                    >
+                      <Receipt size={14} aria-hidden /> Detalhar
+                    </Button>
+                  </div>
+                </div>
+              )}
             />
             <DenseListPagination
               page={dense.page}

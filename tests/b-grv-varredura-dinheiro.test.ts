@@ -108,6 +108,7 @@ const ROTAS_DE_DINHEIRO = [
   "PATCH /api/v1/impound-processes/:processId/operational-profile",
   "GET /api/v1/impound-processes/:processId/events",
   "GET /api/v1/impound-processes/:processId/documents",
+  "GET /api/v1/impound-processes/:processId/documents/:documentId/versions/:version",
   "GET /api/v1/impound-processes/:processId/documents/:documentId",
   "GET /api/v1/impound-processes/:processId/documents/:documentId/versions",
   "GET /api/v1/impound-processes/:processId/release",
@@ -341,6 +342,7 @@ test("T-VAR-01/02 · censo + varredura de dinheiro em toda rota alcançável por
     });
     const documentService = comFallback({
       listDocuments: async () => documents, getDocument: async () => documents[0],
+      getDocumentVersion: async () => documents[0],
       listDocumentVersions: async () => [documents[0]], createDocument: async () => documents[0],
       createDocumentVersion: async () => documents[0],
       issueQrCode: async () => "codigo-opaco", resolveQrCode: async () => processId,

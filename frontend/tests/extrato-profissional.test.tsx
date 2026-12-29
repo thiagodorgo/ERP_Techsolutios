@@ -398,6 +398,8 @@ test("T-06 a tela manda e repete a chave, explica o conflito e a incerteza, e re
     // Exclusão que falha: a mensagem é em português e a lista é relida.
     nextWrite = () => { throw new TypeError("Failed to fetch"); };
     let before = ledgerReads();
+    // "Retirar" fica no detalhe da linha.
+    await act(async () => elements(container, (el) => el.getAttribute("data-row-key") === installment.id)[0]!.click());
     await click("Retirar");
     assert.ok(screen().includes("Não deu para confirmar se o lançamento foi retirado."), "sem rede: não afirma o que não sabe");
     assert.doesNotMatch(screen(), /Failed to fetch/);

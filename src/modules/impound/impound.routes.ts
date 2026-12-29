@@ -358,6 +358,14 @@ export function createImpoundRouter(
       sendResult(response, await controller.confirmReceptionDocuments(request));
     }),
   );
+  router.post(
+    "/impound-processes/:processId/reception-pending",
+    requirePermission(IMPOUND_PERMISSIONS.transition),
+    handleAsyncRoute(async (request, response) => {
+      await controller.recordReceptionPending(request);
+      response.status(204).end();
+    }),
+  );
   router.patch(
     "/impound-processes/:processId",
     requirePermission(IMPOUND_PERMISSIONS.update),
@@ -527,6 +535,13 @@ export function createImpoundRouter(
     requireAnyPermission([IMPOUND_PERMISSIONS.inspect, IMPOUND_PERMISSIONS.recordEntryInspection]),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.saveInspection(request));
+    }),
+  );
+  router.get(
+    "/impound-processes/:processId/legacy-inspection-confirmation",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.getLegacyInspection(request));
     }),
   );
   router.post(
@@ -804,6 +819,14 @@ export function createImpoundRouter(
         response,
         await documentController.listDocumentVersions(request),
       );
+    }),
+  );
+  // B-LEG-M06-06 (06b) — a versão exata presa ao ato, para reimprimir o retrato e não a última correção.
+  router.get(
+    "/impound-processes/:processId/documents/:documentId/versions/:version",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await documentController.getDocumentVersion(request));
     }),
   );
   router.post(

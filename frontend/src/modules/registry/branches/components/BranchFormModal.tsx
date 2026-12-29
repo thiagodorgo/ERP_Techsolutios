@@ -4,9 +4,9 @@ import { useRef, useState } from "react";
 import { CepAddressFields } from "../../../../components/patterns";
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
-import { SECTOR_PARENT_MESSAGE, getBranchKindLabel, branchMissingFields, isBranchActive, maskCnpjInput, validateBranch } from "../branches.adapter";
+import { SECTOR_PARENT_MESSAGE, TERM_TEMPLATE_OPTIONS, TERM_TEMPLATE_REFUSED_MESSAGE, getBranchKindLabel, branchMissingFields, isBranchActive, maskCnpjInput, validateBranch } from "../branches.adapter";
 import { createBranch, removeBranchLogo, updateBranch, uploadBranchLogo } from "../branches.service";
-import type { BranchCreatePayload, BranchField, BranchItem, BranchKind, BranchesApiContext } from "../branches.types";
+import type { BranchCreatePayload, BranchField, BranchItem, BranchKind, BranchesApiContext, TermTemplate } from "../branches.types";
 import { BranchLogoPreview } from "./BranchLogoPreview";
 
 const FIELD_ID: Record<string, string> = {
@@ -16,6 +16,7 @@ const FIELD_ID: Record<string, string> = {
   cnpj: "branch-field-cnpj",
   companyEmail: "branch-field-company-email",
   parentBranchId: "branch-field-parent",
+  termTemplate: "branch-field-term-template",
 };
 
 // F3 — o cadastro cria Filial ou Setor; UOP pede setor e pátio e fica para o passo do fluxo de UOP.
@@ -115,6 +116,7 @@ export function BranchFormModal({
   const [accountantName, setAccountantName] = useState(branch?.accountantName ?? "");
   const [accountantEmail, setAccountantEmail] = useState(branch?.accountantEmail ?? "");
   const [accountantPhone, setAccountantPhone] = useState(branch?.accountantPhone ?? "");
+  const [termTemplate, setTermTemplate] = useState<TermTemplate | "">(branch ? branch.termTemplate ?? "" : "DEFAULT");
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<BranchField, string>>>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -147,6 +149,11 @@ export function BranchFormModal({
     };
   }
 
+  // O modelo do termo só viaja quando muda; o que o servidor não informou não é regravado.
+  function changedTermTemplate(): { termTemplate?: TermTemplate } {
+    return !isSector && termTemplate && termTemplate !== (branch?.termTemplate ?? (isEdit ? undefined : "DEFAULT")) ? { termTemplate } : {};
+  }
+
   function buildPayload(): BranchCreatePayload {
     return {
       name: name.trim(),
@@ -155,6 +162,7 @@ export function BranchFormModal({
       parentBranchId: kind === "SETOR" ? parentBranchId : undefined,
       // Setor não é empresa: nenhum dado cadastral viaja com ele.
       ...(isSector ? {} : companyFields()),
+      ...changedTermTemplate(),
     };
   }
 
@@ -225,6 +233,7 @@ export function BranchFormModal({
           name: payload.name,
           status: isActive ? "active" : "inactive",
           ...(isSector ? {} : companyFields()),
+          ...changedTermTemplate(),
         });
         onSaved(updated ?? undefined);
       } else {
@@ -235,6 +244,9 @@ export function BranchFormModal({
       if (error instanceof ApiError && error.status === 422 && SECTOR_PARENT_REASONS.has(error.reason ?? "")) {
         setFieldErrors({ parentBranchId: SECTOR_PARENT_MESSAGE });
         focusField("parentBranchId");
+      } else if (error instanceof ApiError && error.reason === "invalid_term_template") {
+        setFieldErrors({ termTemplate: TERM_TEMPLATE_REFUSED_MESSAGE });
+        focusField("termTemplate");
       } else if (error instanceof ApiError && error.status === 409) {
         setServerError("Já existe uma filial com este código nesta organização. Informe outro código.");
       } else {
@@ -364,6 +376,29 @@ export function BranchFormModal({
             autoComplete="off"
             placeholder="financeiro@empresa.com.br"
           />
+
+          <div>
+            <Select
+              id={FIELD_ID.termTemplate}
+              label="Modelo do termo de liberação"
+              value={termTemplate}
+              aria-invalid={fieldErrors.termTemplate ? true : undefined}
+              aria-describedby={fieldErrors.termTemplate ? `${FIELD_ID.termTemplate}-error` : undefined}
+              onChange={(event) => setTermTemplate(event.target.value as TermTemplate)}
+            >
+              {isEdit && !branch?.termTemplate ? <option value="">Não carregado</option> : null}
+              {TERM_TEMPLATE_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </Select>
+            {fieldErrors.termTemplate ? (
+              <small className="form-error" id={`${FIELD_ID.termTemplate}-error`}>
+                {fieldErrors.termTemplate}
+              </small>
+            ) : null}
+          </div>
 
           <span style={sectionStyle}>Endereço</span>
           <div style={fullWidth}>

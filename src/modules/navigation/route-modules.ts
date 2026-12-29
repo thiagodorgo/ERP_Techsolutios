@@ -39,6 +39,7 @@ export const PLATAFORMA_API: readonly string[] = ["platform"];
 // o 404 padrão).
 export const NUCLEO_API: readonly string[] = [
   "provider-connections",
+  "provider-assignments",
   "health",
   "auth",
   "me",
@@ -127,6 +128,7 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "yard-cash-sessions": ["patios"],
   "jurisdiction-profiles": ["patios"],
   "jurisdiction-defaults": ["patios"],
+  "impound-nfse": ["patios"],
   "impound-processes": ["patios"],
   "auction-events": ["patios"],
   "auction-pickups": ["patios"],

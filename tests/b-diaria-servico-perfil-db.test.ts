@@ -350,12 +350,13 @@ test("varredura e liberação juntas lançam cada dia uma vez", { timeout: 30_00
   assert.equal(process.regime_daily_service_catalog_id, original);
   await h.admin.jurisdictionProfile.update({ where: { id: profile.id }, data: { daily_service_catalog_id: replacement } });
   const resolve = await createPrismaResolveTariff();
-  const barrier = deferred<void>();
-  let arrived = 0;
+  const scanPricing = deferred<void>();
+  const resumeScan = deferred<void>();
   const charge = new ChargeService(new RlsPrismaChargeRepository(h.client), async (input) => {
-    arrived += 1;
-    if (arrived === 2) barrier.resolve();
-    await barrier.promise;
+    // A varredura já decidiu quais períodos lançar. A liberação fecha os mesmos períodos
+    // com o seu próprio resolvedor dentro da transação e só então liberamos a varredura.
+    scanPricing.resolve();
+    await resumeScan.promise;
     return resolve(input);
   });
   const release = new ReleaseService(
@@ -367,16 +368,19 @@ test("varredura e liberação juntas lançam cada dia uma vez", { timeout: 30_00
   );
   const actor = await h.admin.user.create({ data: { tenant_id: tenantId, name: "Operador", email: `${randomUUID()}@example.com` } });
   const scan = charge.accrueTenantScan(tenantId, now);
-  const start = release.start({ tenantId, userId: actor.id }, process.id, { ...recipientForStart });
   try {
-    const [result, started] = await Promise.all([scan, start]);
-    assert.equal(result.processed, 1);
-    assert.equal(result.errors, 0);
+    await Promise.race([
+      scanPricing.promise,
+      scan.then(() => assert.fail("A varredura terminou sem consultar a tarifa")),
+    ]);
+    const started = await release.start({ tenantId, userId: actor.id }, process.id, { ...recipientForStart });
     assert.ok(started.release.id);
   } finally {
-    barrier.resolve();
-    await Promise.allSettled([scan, start]);
+    resumeScan.resolve();
+    await Promise.allSettled([scan]);
   }
+  const result = await scan;
+  assert.deepEqual([result.processed, result.errors, result.accrued], [1, 0, 0]);
   const lines = await h.admin.processCharge.findMany({
     where: { tenant_id: tenantId, process_id: process.id, kind: "DAILY" }, orderBy: { period_seq: "asc" },
   });

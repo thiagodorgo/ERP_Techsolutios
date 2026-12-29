@@ -238,10 +238,12 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
       ).mine.isNotEmpty;
     } catch (_) {}
     if (!pending && positions && ref.mounted) {
+      final userId = ref.read(currentSyncUserIdProvider);
+      if (userId == null) return;
       try {
         final stored = await ref
             .read(telemetryLocalStoreProvider)
-            .pendingForTenant(tenantId, limit: 1);
+            .pendingForTenant(tenantId, userId: userId, limit: 1);
         pending = stored.isNotEmpty;
       } catch (_) {}
     }

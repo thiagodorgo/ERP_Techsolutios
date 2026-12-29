@@ -686,7 +686,7 @@ export class ChargeService {
     await this.assertProcessInScope(actor, normalizedId); // recorte-patio-03r statement
     // B-LEG-M03-03r — contexto e ledger lidos numa unidade com processo, pátio e ator travados e o recorte decidido
     // nela: revogado ou movido entre o portão e a consulta = 404, sem dinheiro na resposta.
-    const { ctx, lines, requested, asOf, balanceCents, params, projectedDailies } = await this.withActorReadUnit(actor, normalizedId, processNotFoundError, async (scope) => {
+    const { ctx, lines, requested, asOf, balanceCents, params, projectedDailies, legacyRemovalState } = await this.withActorReadUnit(actor, normalizedId, processNotFoundError, async (scope) => {
       await scope.assertActorInScope(); // recorte-patio-03r read-statement
       const ctx = await scope.charges.loadAccrualContext(actor.tenantId, normalizedId);
       if (!ctx) {
@@ -716,7 +716,8 @@ export class ChargeService {
           options?.withdrawalProjection ? () => scope.countStuckNfse(now) : undefined,
         )
         : undefined;
-      return { ctx, lines, requested, asOf, balanceCents, params, projectedDailies };
+      const legacyRemovalState = await scope.readLegacyRemovalState?.() ?? "not_applicable";
+      return { ctx, lines, requested, asOf, balanceCents, params, projectedDailies, legacyRemovalState };
     });
     const currency = lines[0]?.currency ?? "BRL";
 
@@ -755,6 +756,7 @@ export class ChargeService {
         : { lines: [], total: "0.00", balance: centsToMoneyString(balanceCents) };
     }
     return {
+      legacyRemovalState,
       ...(ctx.legacyHold ? { underReview: true as const } : {}), // LEGACY_HOLD_STATEMENT
       processId: normalizedId,
       currency,
@@ -2016,7 +2018,10 @@ async function runManualSettlementInUnit(
   input: ManualSettlementUnitInput,
 ): Promise<{ result: ManualSettlementResult; lotIds: readonly string[] }> {
   const { tenantId, actorUserId, processId, parsed, fingerprint, account, competencia } = input;
-  // (1) Período PRIMEIRO: advisory SHARED antes de qualquer row lock (regra do lar único, DIN-008). O settle
+  if (await unit.observeManualCutover()) {
+    throw new ChargeError(409, "CHARGE_CONFLICT", "cutover_in_progress", "Quitação suspensa durante a virada.");
+  }
+  // (1) Período após a trava da virada: advisory SHARED antes de qualquer row lock (regra do lar único, DIN-008). O settle
   // não tem fast-fail próprio de período — a autoridade é o guard compartilhado com o payTitle.
   await assertTitlePaymentPeriodInUnit(unit.fin, competencia);
   // (2) FOR UPDATE do processo: serializa quitação × reajuste × leilão no mesmo processo; cross-tenant ⇒ 404.

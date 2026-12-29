@@ -11,6 +11,7 @@
 // fica vermelho. Na dúvida, ABERTA com dono; SEPARA exige o teste, com sessão real, em que o recurso de outro pátio
 // responde como o inexistente. Quem separa uma área muda a linha dela no mesmo PR.
 
+import { createDefaultAttachmentEntityResolver } from "../attachments/attachment-entity-resolver.js";
 import { CEP_LOOKUP_PERMISSIONS } from "../registry/geo/cep.permissions.js";
 import { normalizeRoutePath } from "./route-modules.js";
 
@@ -25,6 +26,7 @@ export type YardArea = {
   readonly owner: string | null;
   // Permissões que levam à área: basta uma. `*` = qualquer sessão da organização.
   readonly reach: readonly string[];
+  readonly reachAlternatives?: readonly (readonly string[])[];
   readonly evidence: string | null;
 };
 
@@ -39,6 +41,24 @@ function area(shared: Omit<YardArea, "method" | "pattern">, routes: readonly str
     const [method = "", pattern = ""] = route.split(" ");
     return { method, pattern, ...shared };
   });
+}
+
+function attachmentArea(
+  verb: "GET" | "POST" | "DELETE",
+  pattern: string,
+): YardArea {
+  const resolver = createDefaultAttachmentEntityResolver();
+  const reachAlternatives = resolver.entityTypes().flatMap((type) => {
+    const descriptor = resolver.descriptorFor(type);
+    if (!descriptor) return [];
+    if (verb === "GET") return [[descriptor.permRead, ...(descriptor.additionalReadPermissions ?? [])]];
+    const action = verb === "POST" ? descriptor.permCreate : descriptor.permUpdate;
+    return [[action, ...(descriptor.additionalWritePermissions ?? [])]];
+  });
+  return {
+    method: verb, pattern, area: "anexos", class: "ABERTA", owner: "B-SEG-RECORTE-PATIO F11",
+    reach: [...new Set(reachAlternatives.flat())], reachAlternatives, evidence: null,
+  };
 }
 
 export const YARD_AREAS: readonly YardArea[] = [
@@ -99,6 +119,11 @@ export const YARD_AREAS: readonly YardArea[] = [
     owner: null, reach: ["work_orders:create", "service_quotes:approve", "service_quotes:create", "service_quotes:update"], evidence: "tests/b-requisitos-os-patio-opcoes-db.test.ts" },
   { method: "POST", pattern: "/work-orders/field-vehicle/resolve-qr", area: "ordens-de-servico", class: "SEPARA",
     owner: null, reach: ["work_orders:read", "mobile:tow:access"], evidence: "tests/b-patio-etiqueta-qr-field-db.test.ts" },
+  // Fotos do pedido da autoridade para o guincheiro: só a OS atribuída a quem lê.
+  { method: "GET", pattern: "/work-orders/:workOrderId/authority-removal-photos", area: "ordens-de-servico", class: "SEPARA",
+    owner: null, reach: ["work_orders:read", "mobile:tow:access"], evidence: "tests/b-app-autoridade-b2-photo-field-read-db.test.ts" },
+  { method: "GET", pattern: "/work-orders/:workOrderId/authority-removal-photos/:photoRef", area: "ordens-de-servico", class: "SEPARA",
+    owner: null, reach: ["work_orders:read", "mobile:tow:access"], evidence: "tests/b-app-autoridade-b2-photo-field-read-db.test.ts" },
   // Completar ou trocar o pátio da OS: o atual e o novo são conferidos sob trava; OS sem pátio, só a empresa inteira.
   { method: "PATCH", pattern: "/work-orders/:workOrderId/yard", area: "patios-da-os", class: "SEPARA",
     owner: null, reach: ["work_orders:update"], evidence: "tests/b-os-completar-patio-db.test.ts" },
@@ -129,6 +154,9 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /yard-cash-sessions/movements",
     "GET /yard-cash-sessions/history",
   ]),
+  { method: "POST", pattern: "/yard-cash-sessions/:cashSessionId/review", area: "caixa-do-patio", class: "SEPARA",
+    owner: null, reach: ["charging:settle", "screen:impound_settlement", "screen:patios.cash", "charging:reverse_settlement"],
+    evidence: "tests/b-pagina-do-caixa-conferencia-db.test.ts" },
 
   ...area({
     area: "caixa-do-patio", class: "SEPARA", owner: null,
@@ -301,9 +329,19 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /authority-removals/:callId",
     "GET /authority-removals/:callId/handoff",
     "GET /authority-removals/:callId/options",
+    "GET /authority-removals/:callId/photos",
+    "GET /authority-removals/:callId/photos/:photoRef",
     "PATCH /authority-removals/:callId/triage",
     "POST /authority-removals/:callId/receive",
     "POST /authority-removals/:callId/merge",
+  ]),
+  ...area({
+    area: "pedidos-de-remocao", class: "SEPARA", owner: null,
+    reach: ["work_orders:claim"],
+    evidence: "tests/leg-m09-04c-claim-race-db.test.ts",
+  }, [
+    "GET /authority-removals/claims",
+    "POST /authority-removals/:callId/claim",
   ]),
   ...area({
     area: "alcance-e-convite", class: "SEPARA", owner: null,
@@ -398,6 +436,8 @@ export const YARD_AREAS: readonly YardArea[] = [
     owner: null, reach: ["impound:read"], evidence: "tests/b-app-ponta-f6-documentos-recepcao-db.test.ts" },
   { method: "POST", pattern: "/impound-processes/:processId/reception-documents/confirm", area: "processos", class: "SEPARA",
     owner: null, reach: ["impound:transition"], evidence: "tests/b-app-ponta-f6-documentos-recepcao-db.test.ts" },
+  { method: "POST", pattern: "/impound-processes/:processId/reception-pending", area: "processos", class: "SEPARA",
+    owner: null, reach: ["impound:transition"], evidence: "tests/b-app-ponta-f7-receber-travas-db.test.ts" },
   ...area({
     area: "processos", class: "SEPARA", owner: null,
     reach: ["impound:update"],
@@ -463,6 +503,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /impound-processes/:processId/documents",
     "GET /impound-processes/:processId/documents/:documentId",
     "GET /impound-processes/:processId/documents/:documentId/versions",
+    "GET /impound-processes/:processId/documents/:documentId/versions/:version",
     "POST /impound-processes/:processId/documents/:documentId/versions",
     "GET /impound-processes/:processId/qr-label",
     "GET /impound-qr/:code",
@@ -542,6 +583,13 @@ export const YARD_AREAS: readonly YardArea[] = [
   }, [
     "POST /impound-processes/:processId/legacy-inspection-confirmation",
   ]),
+  ...area({
+    area: "vistoria-do-processo", class: "SEPARA", owner: null,
+    reach: ["impound:read"],
+    evidence: "tests/leilao-vistoria-antiga-db.test.ts",
+  }, [
+    "GET /impound-processes/:processId/legacy-inspection-confirmation",
+  ]),
   // As fotos do sistema antigo no processo (B-LEILAO-ENVIO-E-RETORNO FA1): o recorte é o do processo.
   ...area({
     area: "fotos-antigas-do-processo", class: "SEPARA", owner: null,
@@ -559,6 +607,13 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /impound-processes/:processId/online-payment",
     "POST /impound-processes/:processId/online-payment",
     "GET /impound-processes/:processId/online-payments",
+  ]),
+  ...area({
+    area: "cobranca-e-quitacao", class: "SEPARA", owner: null,
+    reach: ["impound_payments:requery", "screen:impound_online_payment"],
+    evidence: "tests/b-leg-m03-06c-requery-db.test.ts",
+  }, [
+    "POST /impound-processes/:processId/online-payment/requery",
   ]),
   ...area({
     area: "cobranca-e-quitacao", class: "SEPARA", owner: null,
@@ -724,6 +779,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /impound-processes/:processId/charges/:chargeId/nfse/pdf",
     "GET /impound-processes/:processId/fiscal-documents",
     "GET /fiscal/process-summaries",
+    "GET /impound-nfse/summary",
     "GET /fiscal/documents",
     "GET /fiscal/documents/:documentId",
     "POST /fiscal/documents/:documentId/refresh",
@@ -867,7 +923,7 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
   ...area({
     area: "relatorios-do-patio", class: "SEPARA", owner: null,
-    reach: ["reports:export", "reports:read"],
+    reach: ["impound:notice_edict", "reports:export", "reports:read"],
     evidence: "tests/leg-m13-05-edicts-db.test.ts",
   }, [
     "GET /reports/notification-edicts",
@@ -879,6 +935,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     evidence: "tests/b-deploy-trava-area-db.test.ts",
   }, [
     "GET /reports/notification-edicts/monthly",
+    "GET /reports/notification-edicts/monthly/pdf",
   ]),
   ...area({
     area: "acervo-antigo", class: "SEPARA", owner: null,
@@ -1234,6 +1291,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /legacy-import/issues",
     "POST /legacy-import/issues/:issueId/resolve",
     "POST /legacy-import/holds/:issueId/complete",
+    "POST /legacy-import/run",
     "GET /legacy-import/batches/:batchId/reconciliation",
     "POST /legacy-import/batches/:batchId/reconciliation/m10",
     "POST /legacy-import/media-uploads",
@@ -1268,6 +1326,18 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /provider-connections/:connectionId/activate",
     "POST /provider-connections/:connectionId/default",
     "POST /provider-connections/:connectionId/retire",
+  ]),
+  ...area({
+    area: "provedores-de-pagamento-e-nota", class: "SEPARA", owner: null,
+    reach: ["provider_connections:read", "provider_connections:manage"],
+    evidence: "tests/b-prov-f3-assignments-db.test.ts",
+  }, ["GET /provider-assignments"]),
+  ...area({
+    area: "provedores-de-pagamento-e-nota", class: "SEPARA", owner: null,
+    reach: ["provider_connections:manage"], evidence: "tests/b-prov-f3-assignments-db.test.ts",
+  }, [
+    "POST /provider-assignments",
+    "POST /provider-assignments/end",
   ]),
   ...area({
     area: "criar-e-anular-apresentacao", class: "SEPARA", owner: null,
@@ -1384,6 +1454,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /tenant-settings/:key",
     "PUT /tenant-settings/:key",
     "GET /billing/subscription",
+    "GET /billing/subscription/additional-services",
     "GET /reports/scopes",
     "GET /tenant/checklist-components",
     "GET /tenant/checklists",
@@ -1690,16 +1761,10 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /mobile/checklists/:checklistId/render",
     "POST /mobile/sync/checklist-actions",
   ]),
-  ...area({
-    area: "anexos", class: "ABERTA", owner: "B-SEG-RECORTE-PATIO F11",
-    reach: ANY_SIGNED_IN,
-    evidence: null,
-  }, [
-    "GET /attachments",
-    "POST /attachments",
-    "DELETE /attachments/:attachmentId",
-    "GET /attachments/:attachmentId/download",
-  ]),
+  attachmentArea("GET", "/attachments"),
+  attachmentArea("POST", "/attachments"),
+  attachmentArea("DELETE", "/attachments/:attachmentId"),
+  attachmentArea("GET", "/attachments/:attachmentId/download"),
   ...area({
     area: "reboques-e-guincheiros", class: "ABERTA", owner: "B-SEG-RECORTE-PATIO F10a/F10b",
     reach: ["provider_vehicles:read", "tow_drivers:read"],

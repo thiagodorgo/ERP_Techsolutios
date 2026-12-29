@@ -5,7 +5,7 @@ import ts from "typescript";
 const HTTP_HELPERS = new Set(["apiRequest", "apiData", "apiFormDataRequest", "apiBlobRequest"]);
 const DYNAMIC = "\u0001";
 
-type Entry = { readonly file: string; readonly exportName?: string };
+type Entry = { readonly file: string; readonly exportName?: string; readonly routePath?: string };
 type Location = { readonly file: string; readonly line: number };
 type Call = Location & { readonly method: string; readonly path: string };
 type Unresolved = Location & {
@@ -86,13 +86,13 @@ function operationPath(value: string) {
 }
 
 /** Collect the HTTP calls reachable from one page and, when supplied, its shared top bar. */
-export function collectWebCalls({ files, page, topBar, httpClient = "src/services/api/client.ts" }: {
+export function collectWebCalls({ files, page, topBar, httpClient = "src/services/api/client.ts", program: providedProgram }: {
   readonly files: Readonly<Record<string, string>>;
   readonly page: Entry;
   readonly topBar?: Entry;
   readonly httpClient?: string;
 }): { calls: Call[]; unresolved: Unresolved[] } {
-  const program = createProgram(files);
+  const program = providedProgram ?? createProgram(files);
   const checker = program.getTypeChecker();
   const displayNames = new Map(Object.keys(files).map((name) => [virtualName(name), name.replaceAll("\\", "/")]));
   const clientName = virtualName(httpClient);
@@ -302,7 +302,19 @@ export function collectWebCalls({ files, page, topBar, httpClient = "src/service
 
   for (const entry of topBar ? [page, topBar] : [page]) {
     const source = program.getSourceFile(virtualName(entry.file));
-    const root = source && (entry.exportName ? exportedDeclaration(source, entry.exportName) : source);
+    let root: ts.Node | undefined = source && (entry.exportName ? exportedDeclaration(source, entry.exportName) : source);
+    if (source && entry.routePath) {
+      root = undefined;
+      function findRoute(node: ts.Node): void {
+        if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(source) === "Route") {
+          const path = node.attributes.properties.find((p): p is ts.JsxAttribute => ts.isJsxAttribute(p) && p.name.getText(source) === "path");
+          const element = node.attributes.properties.find((p): p is ts.JsxAttribute => ts.isJsxAttribute(p) && p.name.getText(source) === "element");
+          if (path?.initializer && ts.isStringLiteral(path.initializer) && path.initializer.text === entry.routePath && element?.initializer) root = element.initializer;
+        }
+        ts.forEachChild(node, findRoute);
+      }
+      findRoute(source);
+    }
     if (!root) throw new Error("Entrada do coletor ausente: " + entry.file + (entry.exportName ? "#" + entry.exportName : ""));
     visit(root, EMPTY_BINDINGS);
   }
@@ -314,4 +326,15 @@ export function collectWebCalls({ files, page, topBar, httpClient = "src/service
     unresolved: [...unresolved.values()].sort((a, b) => byLocation(a, b) || a.callee.localeCompare(b.callee)
       || a.expression.localeCompare(b.expression) || a.reason.localeCompare(b.reason)),
   };
+}
+
+/** Reuse the same immutable source program when collecting multiple real routes. */
+export function collectWebCallsForEntries(
+  files: Readonly<Record<string, string>>,
+  entries: readonly Entry[],
+  httpClient = "src/services/api/client.ts",
+  topBarForEntry?: (entry: Entry) => Entry | undefined,
+) {
+  const program = createProgram(files);
+  return entries.map((page) => ({ page, ...collectWebCalls({ files, page, topBar: topBarForEntry?.(page), httpClient, program }) }));
 }

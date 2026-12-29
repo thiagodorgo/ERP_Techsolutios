@@ -343,13 +343,7 @@ export class FieldDispatchService {
 
     await this.assertWorkshopVehicleAvailable(actor, towVehicleId);
 
-    // Ω3-c (E1/E3) — congela o snapshot ANTES de criar o despacho (freeze→create; falha após o freeze deixa a
-    // OS com snapshot órfão, inócuo — nunca despacho sem checklist). Idempotente: re-despacho re-congela com o
-    // template vigente daquele momento.
-    //
-    // CHECKLIST P1 PR-04c (§7.1/§7.2) — congela TODAS as vistorias vivas da ordem, não só a que vira execução.
-    // "Todas" é literal e verificável: o porto é obrigatório e as duas raízes ligam a leitura crua da junção,
-    // então uma ordem com coleta + entrega sai deste bloco com as DUAS linhas carimbadas.
+    // Resolve os modelos antes de abrir a transação. O gancho congela a OS e as vistorias depois do INSERT.
     const lines = await this.loadDispatchChecklistLines(actor, workOrder);
     const frozen = await Promise.all(
       lines.map(async (line) => ({
@@ -358,49 +352,104 @@ export class FieldDispatchService {
       })),
     );
 
-    // O espelho da ordem (`work_orders.checklist_snapshot`) recebe o snapshot da linha PRIMÁRIA — e essa mesma
-    // escrita congela a linha primária da junção. Numa ordem de uma vistoria só (todas as de hoje) isto é
-    // literalmente o comportamento anterior.
-    //
-    // BLOQUEANTE 1 (ciclo 2 da revisão) — O RE-DESPACHO NÃO APAGA MAIS O FORMULÁRIO CONGELADO.
-    //
-    // `resolveChecklistSnapshot` devolve `null` quando o modelo saiu de circulação (arquivado/inativado — fluxo
-    // NORMAL do editor), e nada impede um segundo despacho da mesma ordem: não há unique em
-    // `field_dispatches(work_order_id)` e o comentário acima diz literalmente "re-despacho re-congela". O que o
-    // código fazia com esse `null` era ESCREVER POR CIMA do congelamento do despacho anterior — no espelho da
-    // ordem, na linha primária da junção (que desde o PR-04c-A é gravada na MESMA escrita) e em cada linha
-    // secundária. O formulário que o técnico recebeu deixava de existir, sem cópia em lugar nenhum: perda de
-    // PROVA irrecuperável, a garantia Ω3-c (E1/E3) prometida no docblock do porto virando mentira e a invariante
-    // do §7.4.2 ("nenhuma linha viva de OS despachada tem snapshot NULL") quebrada em silêncio.
-    //
-    // O freeze passa a ser MONOTÔNICO: grava quando há formulário publicado para gravar, PRESERVA quando não há.
-    // Nunca zera. Congelar é acumular prova; nenhum caminho de despacho tem motivo para apagá-la.
     const primary = frozen[0];
     const secondary = frozen.slice(1);
-    await this.workOrderService.freezeChecklistSnapshot(
-      actor,
-      workOrder.id,
-      primary?.snapshot ?? primary?.line.frozenSnapshot ?? null,
-    );
-
-    // Idem para as secundárias: a linha que já foi congelada por um despacho anterior fica como está. Passar
-    // `snapshot: null` aqui zeraria a coluna `checklist_snapshot` daquela linha (é o contrato de
-    // `freezeChecklistLinkSnapshots`: ele grava o que recebe, inclusive nulo).
     const freezable = secondary.filter(({ snapshot }) => snapshot !== null);
-    if (freezable.length > 0) {
-      await this.workOrderChecklistSet.freeze({
-        tenantId: actor.tenantId,
-        actorUserId: actor.userId,
-        workOrderId: workOrder.id,
-        entries: freezable.map(({ line, snapshot }) => ({
-          checklistId: line.checklistId,
-          role: line.role,
-          snapshot,
-        })),
-      });
+
+    // Um conflito do INSERT recusa o despacho antes de atribuir a OS ou congelar as vistorias.
+    // No Prisma, o gancho e a atualização do chamado fazem parte da mesma transação.
+    // P3, a corrida: outro pedido com a mesma chave está com a transação aberta → este INSERT espera no índice único.
+    // Se aquele faz commit, este recebe a chave tomada e devolve o vencedor (a captura fica FORA da transação, que já
+    // voltou). Se aquele volta, este segue e cria o seu — nunca vê um despacho que foi desfeito.
+    // Emenda 4 (P6) — o perfil de campo do técnico é lido ANTES da mãe: dentro dela, nada usa outra conexão.
+    const createOperatorId = status === "draft" ? undefined : await this.workOrderService.resolveDispatchOperatorId(actor, operatorUserId);
+    let dispatch: FieldDispatch;
+    try {
+      ({ dispatch } = await this.repository.createWithEvent(
+        {
+          dispatch: {
+            tenantId: actor.tenantId,
+            workOrderId,
+            operatorUserId,
+            towVehicleId,
+            status,
+            observation: optionalString(body.observation),
+            reason: optionalString(body.reason),
+            createdBy: actor.userId,
+            updatedBy: actor.userId,
+            metadata: {},
+          },
+          event: {
+            eventType: "field_dispatch_created",
+            toStatus: status,
+            actorUserId: actor.userId,
+            message: "Despacho operacional criado.",
+            metadata: {
+              operatorUserId,
+              towVehicleId,
+            },
+          },
+          idempotencyKey,
+        },
+        {
+          beforeCommit: async (created, scope) => {
+            if (status !== "draft") {
+              await this.assignWorkOrderForDispatch(
+                actor,
+                {
+                  workOrderId: created.workOrderId,
+                  operatorUserId: created.operatorUserId,
+                  dispatchId: created.id,
+                  source: "field_dispatch",
+                  operatorId: createOperatorId,
+                },
+                scope,
+              );
+            }
+
+            // Preserva o formulário congelado quando o modelo deixou de estar publicado.
+            await this.workOrderService.freezeChecklistSnapshot(
+              actor,
+              workOrder.id,
+              primary?.snapshot ?? primary?.line.frozenSnapshot ?? null,
+              scope.workOrders,
+            );
+            if (freezable.length > 0) {
+              const input = {
+                tenantId: actor.tenantId,
+                actorUserId: actor.userId,
+                workOrderId: workOrder.id,
+                entries: freezable.map(({ line, snapshot }) => ({
+                  checklistId: line.checklistId,
+                  role: line.role,
+                  snapshot,
+                })),
+              };
+              if (scope.workOrders) {
+                await scope.workOrders.freezeChecklistLinkSnapshots(input);
+              } else {
+                await this.workOrderChecklistSet.freeze(input);
+              }
+            }
+          },
+        },
+      ));
+    } catch (error) {
+      if (idempotencyKey !== undefined) {
+        const request = { workOrderId, operatorUserId, towVehicleId, status };
+        if (error instanceof FieldDispatchIdempotencyKeyTakenError) {
+          return await this.replayCreate(actor, idempotencyKey, request);
+        }
+        // Se os dois índices puderem colidir, o Postgres pode reportar o da OS primeiro.
+        if (error instanceof FieldDispatchError && error.reason === "active_dispatch_exists") {
+          const replay = await this.findReplay(actor, idempotencyKey, request);
+          if (replay) return replay;
+        }
+      }
+      throw error;
     }
 
-    // D-CHK-DISPATCH-CREATE — EFEITO DE DOMÍNIO NÃO-AMPLIFICADOR: logo após o freeze, provisiona a execução da
+    // D-CHK-DISPATCH-CREATE — EFEITO DE DOMÍNIO NÃO-AMPLIFICADOR: depois de confirmar o despacho, provisiona a execução da
     // vistoria ligada à OS, SÓ quando há modelo publicado (mesma condição do freeze: linha viva E
     // `snapshot != null`). A autoridade é `field_dispatch:create` (já exigida na rota) — este efeito NÃO
     // re-checa `checklist_runs:create` do despachante (o provisioner chama o serviço de domínio, que não faz
@@ -517,79 +566,6 @@ export class FieldDispatchService {
       if (!alreadyInField) {
         unpublishedLines.push(line);
       }
-    }
-
-    // B-O6R-07c-b1 (`D1-07c` = (c)) — DESPACHAR É ATRIBUIR. B-O6R-09 (P1/P4 do plano v2) — o despacho e o evento
-    // `field_dispatch_created` são gravados numa transação só, que fica aberta enquanto a OS é atribuída (o
-    // `beforeCommit`). Se a OS recusa, a transação volta inteira e a recusa atravessa: nada ficou visível, então não
-    // há compensação (o antigo `deleteById` saiu). O rascunho não atribui. O que já foi feito antes (snapshot
-    // congelado, execução da vistoria provisionada) segue a regra que já valia para falha depois do freeze: inócuo, e
-    // idempotente no próximo despacho.
-    //
-    // P3, a corrida: outro pedido com a mesma chave está com a transação aberta → este INSERT espera no índice único.
-    // Se aquele faz commit, este recebe a chave tomada e devolve o vencedor (a captura fica FORA da transação, que já
-    // voltou). Se aquele volta, este segue e cria o seu — nunca vê um despacho que foi desfeito.
-    // Emenda 4 (P6) — o perfil de campo do técnico é lido ANTES da mãe: dentro dela, nada usa outra conexão.
-    const createOperatorId = status === "draft" ? undefined : await this.workOrderService.resolveDispatchOperatorId(actor, operatorUserId);
-    let dispatch: FieldDispatch;
-    try {
-      ({ dispatch } = await this.repository.createWithEvent(
-        {
-          dispatch: {
-            tenantId: actor.tenantId,
-            workOrderId,
-            operatorUserId,
-            towVehicleId,
-            status,
-            observation: optionalString(body.observation),
-            reason: optionalString(body.reason),
-            createdBy: actor.userId,
-            updatedBy: actor.userId,
-            metadata: {},
-          },
-          event: {
-            eventType: "field_dispatch_created",
-            toStatus: status,
-            actorUserId: actor.userId,
-            message: "Despacho operacional criado.",
-            metadata: {
-              operatorUserId,
-              towVehicleId,
-            },
-          },
-          idempotencyKey,
-        },
-        {
-          beforeCommit:
-            status === "draft"
-              ? undefined
-              : (created, scope) =>
-                  this.assignWorkOrderForDispatch(
-                    actor,
-                    {
-                      workOrderId: created.workOrderId,
-                      operatorUserId: created.operatorUserId,
-                      dispatchId: created.id,
-                      source: "field_dispatch",
-                      operatorId: createOperatorId,
-                    },
-                    scope,
-                  ),
-        },
-      ));
-    } catch (error) {
-      if (idempotencyKey !== undefined) {
-        const request = { workOrderId, operatorUserId, towVehicleId, status };
-        if (error instanceof FieldDispatchIdempotencyKeyTakenError) {
-          return await this.replayCreate(actor, idempotencyKey, request);
-        }
-        // Se os dois índices puderem colidir, o Postgres pode reportar o da OS primeiro.
-        if (error instanceof FieldDispatchError && error.reason === "active_dispatch_exists") {
-          const replay = await this.findReplay(actor, idempotencyKey, request);
-          if (replay) return replay;
-        }
-      }
-      throw error;
     }
 
     // D-CHK-DISPATCH-CREATE — auditoria FAIL-OPEN: se a provisão da execução falhou acima, registra a falha na

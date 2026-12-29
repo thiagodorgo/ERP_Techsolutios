@@ -3,9 +3,19 @@ import {
   NATIONAL_ERROR_CODE_UNKNOWN,
   assertSupportedContractDocument,
   assertValidAccessKey,
+  isValidAccessKey,
 } from "./national-nfse.contract.js";
 import type { NationalNfseHttpClient, NationalNfseHttpResult } from "./national-nfse.http-client.js";
+import { asRecord, parseUniqueJson, nationalNfseIssueEnvelope } from "./national-nfse.issue-envelope.js";
 import { decodeNationalNfseQuery, type NationalQueryIssuer } from "./national-nfse.query-envelope.js";
+
+import type { NfseCancelOutcome, NfseNationalLookupResult } from "../../nfse-issuer.port.js";
+import { readNationalDpsXmlIdentity } from "./national-nfse.fiscal-xml.js";
+import {
+  decodeNationalCancellation,
+  encodeNationalCancellation,
+  type NationalCancellationIssuer,
+} from "./national-nfse.cancel-envelope.js";
 
 export type PreparedNationalDps = {
   readonly dpsId: string;
@@ -23,18 +33,23 @@ export type NationalNfseQueryResult =
   | Confirmation
   | { readonly kind: "unknown"; readonly code: typeof NATIONAL_ERROR_CODE_UNKNOWN };
 
+type IssueConfirmation = Confirmation & { readonly dpsId?: string };
+type IssueUnknown =
+  | { readonly kind: "unknown"; readonly reason?: undefined; readonly ruleCode?: never }
+  | { readonly kind: "unknown"; readonly reason: "reconciliation_required"; readonly ruleCode?: string };
+
 export type NationalNfseIssueResult =
   | Confirmation
   | { readonly kind: "rejected"; readonly code: typeof NATIONAL_ERROR_CODE_REJECTED }
-  | { readonly kind: "unknown"; readonly code: typeof NATIONAL_ERROR_CODE_UNKNOWN };
+  | (IssueUnknown & { readonly code: typeof NATIONAL_ERROR_CODE_UNKNOWN });
 
 export interface NationalNfseIssueEnvelope {
   encode(dps: PreparedNationalDps): string;
   // Só uma rejeição definitiva do emissor pode ser classificada como rejected.
-  decode(response: Extract<NationalNfseHttpResult, { kind: "response" }>):
-    Confirmation | { readonly kind: "rejected" } | { readonly kind: "unknown" };
+  decode(response: Extract<NationalNfseHttpResult, { kind: "response" }>, dps: PreparedNationalDps):
+    IssueConfirmation | { readonly kind: "rejected" } | IssueUnknown;
   // A F0 verifica a abertura da raiz. O verificador confere o documento inteiro e o vínculo com a DPS.
-  verifyConfirmation(dps: PreparedNationalDps, confirmation: Confirmation): boolean;
+  verifyConfirmation(dps: PreparedNationalDps, confirmation: IssueConfirmation): boolean;
 }
 
 const UNKNOWN = Object.freeze({ kind: "unknown", code: NATIONAL_ERROR_CODE_UNKNOWN });
@@ -43,8 +58,8 @@ const REJECTED = Object.freeze({ kind: "rejected", code: NATIONAL_ERROR_CODE_REJ
 export class NationalNfseAdapter {
   constructor(
     private readonly client: Pick<NationalNfseHttpClient, "issue"> &
-      Partial<Pick<NationalNfseHttpClient, "lookupByAccessKey">>,
-    private readonly envelope: NationalNfseIssueEnvelope,
+      Partial<Pick<NationalNfseHttpClient, "lookup" | "headDps" | "lookupByAccessKey" | "cancel" | "lookupCancellationEvent">>,
+    private readonly envelope: NationalNfseIssueEnvelope = nationalNfseIssueEnvelope,
   ) {}
 
   async issue(dps: PreparedNationalDps): Promise<NationalNfseIssueResult> {
@@ -53,9 +68,10 @@ export class NationalNfseAdapter {
       const response = await this.client.issue(this.envelope.encode(dps));
       if (response.kind === "unknown" || !response.body.trim()) return UNKNOWN;
 
-      const result = this.envelope.decode(response);
+      const result = this.envelope.decode(response, dps);
+      if (result.kind === "unknown") return { ...result, code: NATIONAL_ERROR_CODE_UNKNOWN };
       if (result.kind === "rejected") return REJECTED;
-      if (result.kind !== "confirmed" || response.status < 200 || response.status >= 300) return UNKNOWN;
+      if (response.status < 200 || response.status >= 300) return UNKNOWN;
 
       const { accessKey, number, xml } = result;
       assertValidAccessKey(accessKey);
@@ -63,10 +79,74 @@ export class NationalNfseAdapter {
       assertSupportedContractDocument(xml);
 
       const confirmation: Confirmation = { kind: "confirmed", accessKey, number, xml };
-      return this.envelope.verifyConfirmation(dps, confirmation) === true ? confirmation : UNKNOWN;
+      return this.envelope.verifyConfirmation(dps, result) === true ? confirmation : UNKNOWN;
     } catch {
       // A emissão pode ter ocorrido. O chamador deve reconciliar a DPS antes de qualquer reenvio.
       return UNKNOWN;
+    }
+  }
+
+  /** GET /dps devolve a chave; a confirmação sempre vem do XML fiscal da nota. */
+  async lookupDps(dps: PreparedNationalDps): Promise<NfseNationalLookupResult> {
+    const unknown = { found: false } as const;
+    try {
+      const { id, environment } = readNationalDpsXmlIdentity(dps.xml);
+      if (id !== dps.dpsId) return unknown;
+      const lookup = await this.client.lookup?.(id);
+      if (lookup?.kind !== "response") return unknown;
+
+      const body = asRecord(parseUniqueJson(lookup.body));
+      if (!body || body.tipoAmbiente !== Number(environment) ||
+          typeof body.versaoAplicativo !== "string" || !body.versaoAplicativo.trim() ||
+          typeof body.dataHoraProcessamento !== "string" ||
+          !Number.isFinite(Date.parse(body.dataHoraProcessamento))) return unknown;
+
+      // O Swagger v1.02 distingue ausência (404 ResponseErro) de DPS inválida (400).
+      if (lookup.status === 404) {
+        const error = asRecord(body.erro);
+        if (typeof error?.codigo !== "string" || !/^E[0-9]{4}$/.test(error.codigo) ||
+            "idDps" in body || "chaveAcesso" in body) return unknown;
+        // O HEAD confirma ausência sem depender do acesso do ator à chave da nota.
+        const existence = await this.client.headDps?.(id);
+        return existence?.kind === "response" && existence.status === 404
+          ? { kind: "not_found", dpsId: id }
+          : unknown;
+      }
+      if (lookup.status !== 200 || body.idDps !== id || !isValidAccessKey(body.chaveAcesso)) return unknown;
+
+      const note = await this.client.lookupByAccessKey?.(body.chaveAcesso);
+      if (note?.kind !== "response" || note.status !== 200) return unknown;
+      const result = decodeNationalNfseQuery(note.body, {
+        dpsId: id, environment, dpsXml: dps.xml,
+      });
+      if (!result || result.accessKey !== body.chaveAcesso) return unknown;
+      return { ...result, dpsId: id };
+    } catch {
+      return unknown;
+    }
+  }
+
+  async cancel(
+    accessKey: string,
+    issuer: NationalCancellationIssuer,
+    reason: string,
+    signedXml: string,
+  ): Promise<NfseCancelOutcome> {
+    try {
+      const body = encodeNationalCancellation(accessKey, issuer, reason, signedXml);
+      const result = await this.client.cancel?.(accessKey, body);
+      return decodeNationalCancellation(result, 201, accessKey, issuer, reason);
+    } catch {
+      return { kind: "unknown" };
+    }
+  }
+
+  async queryCancellation(accessKey: string, issuer: NationalCancellationIssuer): Promise<NfseCancelOutcome> {
+    try {
+      const result = await this.client.lookupCancellationEvent?.(accessKey);
+      return decodeNationalCancellation(result, 200, accessKey, issuer);
+    } catch {
+      return { kind: "unknown" };
     }
   }
 

@@ -62,11 +62,17 @@ function measuredRto(measurement: CutoverRehearsalMeasurement): number | undefin
   return Number.isSafeInteger(total) ? total : undefined;
 }
 
+type ReturnRequirements = {
+  readonly status: "ready";
+  readonly reason?: never;
+  readonly state: Omit<Required<CutoverStateObservation>, "rehearsal">;
+};
+
 /** Resolve as evidências na unidade recebida. O chamador mantém a unidade aberta para os efeitos do rollback. */
-export async function readCutoverState<UnitOfWork>(
+async function readEvidence<UnitOfWork>(
   source: CutoverStatePort<UnitOfWork>,
   input: CutoverStateInput<UnitOfWork>,
-): Promise<StateBlock | MeasuredState> {
+): Promise<StateBlock | (ReturnRequirements & Pick<CutoverStateObservation, "rehearsal">)> {
   const { unitOfWork, tenantId, identity, expectedPhase } = input;
   let observed: CutoverStateObservation | undefined;
   try {
@@ -94,14 +100,37 @@ export async function readCutoverState<UnitOfWork>(
   if ("reason" in writeLock) return writeLock;
   if (writeLock.origin.content.held !== true) return { status: "blocked", reason: "write_lock_not_held" };
 
-  const rehearsal = checkOrigin(observed?.rehearsal, identity, "rehearsal_measurement");
+  return {
+    status: "ready",
+    state: { phase: phase.origin, t0: t0.origin, writeLock: writeLock.origin },
+    rehearsal: observed?.rehearsal,
+  };
+}
+
+/** Somente evidências de retorno. A abertura continua exigindo o ensaio medido. */
+export async function readReturnRequirements<UnitOfWork>(
+  source: CutoverStatePort<UnitOfWork>,
+  input: CutoverStateInput<UnitOfWork>,
+): Promise<StateBlock | ReturnRequirements> {
+  const result = await readEvidence(source, input);
+  if (result.status === "blocked") return result;
+  return { status: "ready", state: result.state };
+}
+
+export async function readCutoverState<UnitOfWork>(
+  source: CutoverStatePort<UnitOfWork>,
+  input: CutoverStateInput<UnitOfWork>,
+): Promise<StateBlock | MeasuredState> {
+  const result = await readEvidence(source, input);
+  if (result.status === "blocked") return result;
+  const rehearsal = checkOrigin(result.rehearsal, input.identity, "rehearsal_measurement");
   if ("reason" in rehearsal) return rehearsal;
   const rtoMs = measuredRto(rehearsal.origin.content);
   if (rtoMs === undefined) return { status: "blocked", reason: "rehearsal_measurement_invalid" };
 
   return {
     status: "measured",
-    state: { phase: phase.origin, t0: t0.origin, writeLock: writeLock.origin, rehearsal: rehearsal.origin },
+    state: { ...result.state, rehearsal: rehearsal.origin },
     rtoMs,
   };
 }

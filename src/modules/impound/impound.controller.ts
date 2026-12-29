@@ -40,7 +40,7 @@ import type { IntakeInspectionVersion } from "./impound.intake.types.js";
 import { toInspectionReviewDto } from "./impound.inspection-review.dto.js";
 import type { YardTransfer } from "./impound-yard-transfer.js";
 import type { ImpoundService } from "./impound.service.js";
-import { createDefaultLegacyInspectionService } from "./impound.legacy-inspection.service.js";
+import { createDefaultLegacyInspectionService, type LegacyInspectionConfirmation } from "./impound.legacy-inspection.service.js";
 import { ImpoundError } from "./impound.types.js";
 import type { ReceptionDocumentsView } from "./reception-documents.rules.js";
 
@@ -56,7 +56,18 @@ export class ImpoundController {
     const actor = requireTenantContext(request);
     const service = await createDefaultLegacyInspectionService();
     const confirmation = await service.confirm(actor, readRouteParam(request.params.processId), request.body?.opened_photo_ids);
-    const names = await resolveUserNames(this.resolveUserName, actor.tenantId, [confirmation.userId]);
+    return this.legacyInspectionReceipt(actor.tenantId, confirmation);
+  }
+
+  async getLegacyInspection(request: Request) {
+    const actor = requireTenantContext(request);
+    const service = await createDefaultLegacyInspectionService();
+    const confirmation = await service.current(actor, readRouteParam(request.params.processId));
+    return confirmation ? this.legacyInspectionReceipt(actor.tenantId, confirmation) : { data: null };
+  }
+
+  private async legacyInspectionReceipt(tenantId: string, confirmation: LegacyInspectionConfirmation) {
+    const names = await resolveUserNames(this.resolveUserName, tenantId, [confirmation.userId]);
     return { data: {
       id: confirmation.id,
       yard_id: confirmation.yardId,
@@ -71,14 +82,14 @@ export class ImpoundController {
   async list(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const result = await service.list(actor, request.query as Record<string, unknown>);
-    const deliverers = result.items.flatMap((item) => (item.delivery?.deliveredBy ? [item.delivery.deliveredBy] : []));
+    const userIds = result.items.flatMap((item) => [item.delivery?.deliveredBy, item.receptionPending?.actorId]);
     // B-LEG-M01-01b (A-10/A-11) — o número da ordem na fila O/R só desce para quem tem a chave de operação
     // judicial; a chave de tela NÃO basta (o middleware da rota já barrou o GET sem ela; aqui é o DTO).
     return {
       body: toImpoundProcessListDto(result, {
         canReadJudicial: actor.permissions.includes("impound:read_judicial_removals"),
         personalDataRead: actor.permissions.includes("parties:read_personal"),
-        userNames: await resolveUserNames(this.resolveUserName, actor.tenantId, deliverers),
+        userNames: await resolveUserNames(this.resolveUserName, actor.tenantId, userIds),
       }),
     };
   }
@@ -192,6 +203,11 @@ export class ImpoundController {
       actor, readRouteParam(request.params.processId), (request.body ?? {}) as Record<string, unknown>,
     );
     return { data: await this.receptionDocumentsDto(actor.tenantId, view) };
+  }
+
+  async recordReceptionPending(request: Request): Promise<void> {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    await service.recordReceptionPending(actor, readRouteParam(request.params.processId), request.body ?? {});
   }
 
   private async receptionDocumentsDto(tenantId: string, { checkedById, ...view }: ReceptionDocumentsView) {

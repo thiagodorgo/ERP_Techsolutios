@@ -39,14 +39,20 @@ export type CaixaBlocosProps = {
   /** Ausente quando a janela não pode abrir agora (sem conexão, por exemplo). */
   readonly onOpenCash?: () => void;
   readonly onMethod: (method: CashMethod | undefined) => void;
+  /** Com vários pátios e nenhum escolhido, "Situação" leva à aba "Pátio por pátio". */
+  readonly onShowYards?: () => void;
+  readonly yardsShown?: boolean;
+  /** "Diferenças" leva aos caixas anteriores filtrados; outro clique tira o filtro. */
+  readonly onShowReview?: () => void;
+  readonly reviewShown?: boolean;
 };
 
-export function CaixaBlocos({ lines, line, totals, review, method, now, boardAt, onOpenCash, onMethod }: CaixaBlocosProps) {
+export function CaixaBlocos({ lines, line, totals, review, method, now, boardAt, onOpenCash, onMethod, onShowYards, yardsShown, onShowReview, reviewShown }: CaixaBlocosProps) {
   const received = receivedLabel(totals, now);
   const cashOnly = method === "cash";
   return (
     <div className="cx-blocos">
-      <Situacao lines={lines} line={line} now={now} onOpenCash={onOpenCash} />
+      <Situacao lines={lines} line={line} now={now} onOpenCash={onOpenCash} onShowYards={onShowYards} yardsShown={yardsShown} />
       {totals ? (
         <KpiStatCard
           icon={ArrowDownLeft}
@@ -82,12 +88,16 @@ export function CaixaBlocos({ lines, line, totals, review, method, now, boardAt,
         value={review ? review.count : "—"}
         label="Diferenças a conferir"
         hint={review ? reviewHint(review) : undefined}
+        ariaLabel={`Diferenças a conferir${review ? `: ${review.count}. ${reviewShown ? "Tirar o filtro" : "Ver os caixas anteriores"}` : ""}`}
+        pressed={reviewShown ?? false}
+        border={ring(reviewShown ?? false)}
+        onClick={onShowReview}
       />
     </div>
   );
 }
 
-function Situacao({ lines, line, now, onOpenCash }: Pick<CaixaBlocosProps, "lines" | "line" | "now" | "onOpenCash">) {
+function Situacao({ lines, line, now, onOpenCash, onShowYards, yardsShown }: Pick<CaixaBlocosProps, "lines" | "line" | "now" | "onOpenCash" | "onShowYards" | "yardsShown">) {
   const open = { icon: Wallet, iconColor: "var(--color-status-success)", iconBg: tint("--color-status-success") };
   const idle = { icon: Wallet, iconColor: "var(--color-status-draft)", iconBg: tint("--color-status-draft") };
   if (lines === null) return <KpiStatCard {...idle} value="—" label="Situação do caixa" />;
@@ -95,7 +105,10 @@ function Situacao({ lines, line, now, onOpenCash }: Pick<CaixaBlocosProps, "line
     const opened = lines.filter((item) => item.current !== null);
     const old = opened.filter((item) => isOtherDay(item.current!.openedAt, now));
     const hint = old.length === 0 ? "Escolha um pátio para abrir ou fechar" : old.length === 1 ? `1 aberto desde ${cashDay(old[0]!.current!.openedAt)}` : `${old.length} abertos de outro dia`;
-    return <KpiStatCard {...(opened.length > 0 ? open : idle)} value={`${opened.length} de ${lines.length}`} label="Caixas abertos" hint={hint} tag={old.length > 0 ? OTHER_DAY_TAG : undefined} />;
+    return (
+      <KpiStatCard {...(opened.length > 0 ? open : idle)} value={`${opened.length} de ${lines.length}`} label="Caixas abertos" hint={hint} tag={old.length > 0 ? OTHER_DAY_TAG : undefined}
+        ariaLabel={`Caixas abertos: ${opened.length} de ${lines.length}. Ver pátio por pátio`} pressed={yardsShown ?? false} border={ring(yardsShown ?? false)} onClick={onShowYards} />
+    );
   }
   if (line.current) {
     const { openedAt, openedBy } = line.current;

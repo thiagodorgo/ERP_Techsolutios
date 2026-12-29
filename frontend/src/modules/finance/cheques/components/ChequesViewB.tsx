@@ -60,7 +60,7 @@ export function ChequesViewB(model: ChequesViewModel) {
   const blocking = model.list.forbidden || (model.list.failed && !model.list.stale);
   const go = (next: Partial<ChequeListFilter>) => model.onFilter({ ...EMPTY_FILTER, accountId: filter.accountId, ...next });
   const isPressed = (next: Partial<ChequeListFilter>) =>
-    filter.status === (next.status ?? null) && filter.direction === (next.direction ?? null) && filter.link === (next.link ?? null) && filter.accountId === (next.accountId ?? filter.accountId);
+    !filter.missingSettlement && filter.status === (next.status ?? null) && filter.direction === (next.direction ?? null) && filter.link === (next.link ?? null) && filter.accountId === (next.accountId ?? filter.accountId);
   const knownCounts = CHEQUE_STATUSES.map((status) => counts[status]).filter((value): value is number => value !== null);
   const maxCount = Math.max(1, ...knownCounts);
   const maxReceived = summary ? Math.max(summary.pendingReceivedAmount, summary.pendingIssuedAmount, 1) : 1;
@@ -142,7 +142,7 @@ export function ChequesViewB(model: ChequesViewModel) {
                     return (
                       <RowButton
                         key={account.id}
-                        pressed={filter.status === "pending" && filter.accountId === account.id && filter.direction === null && filter.link === null}
+                        pressed={!filter.missingSettlement && filter.status === "pending" && filter.accountId === account.id && filter.direction === null && filter.link === null}
                         label={`${account.name}: ${pair?.registered ?? "—"} registrados e ${pair?.deposited ?? "—"} depositados — filtrar a lista`}
                         onClick={() => model.onFilter({ ...EMPTY_FILTER, status: "pending", accountId: account.id })}
                       >

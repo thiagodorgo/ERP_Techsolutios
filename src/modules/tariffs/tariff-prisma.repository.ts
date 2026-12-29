@@ -25,7 +25,7 @@ import { invalidPriceTableReference, pickApplicableTariff, tariffOverlap } from 
 export class PrismaTariffRepository implements TariffRepository {
   constructor(private readonly client: Prisma.TransactionClient) {}
 
-  async create(input: CreateTariffInput): Promise<Tariff> {
+  async create(input: Omit<CreateTariffInput, "unitPrice"> & { readonly unitPrice: number | string }): Promise<Tariff> {
     try {
       await acquirePricingLock(this.client, input.tenantId, "exclusive");
       const tariff = await this.client.tariff.create({

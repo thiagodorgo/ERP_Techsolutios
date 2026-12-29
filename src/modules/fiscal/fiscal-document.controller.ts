@@ -108,6 +108,11 @@ export class FiscalDocumentController {
     return { status: 200, data: await service.readNfseForProcess(actor, String(request.params.processId)) };
   }
 
+  async readNfseSummary(request: Request) {
+    const [service, actor] = await this.context(request);
+    return { status: 200, data: await service.readNfseSummary(actor, request.query.yard_id) };
+  }
+
   private actionData(permissions: readonly string[], document: import("./fiscal-document.types.js").FiscalDocument) {
     return permissions.includes("fiscal_documents:read")
       ? toFiscalDocumentReadDto(document)

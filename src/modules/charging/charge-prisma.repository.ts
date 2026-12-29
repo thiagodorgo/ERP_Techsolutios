@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { observeCutover } from "../legacy-import/cutover-write-gate.js";
 import { Prisma, type ImpoundSettlementReversal, type PrismaClient } from "@prisma/client";
 
 import { PrismaOnlinePaymentStore } from "../impound-payments/impound-payment.online-store.prisma.js";
@@ -1328,6 +1329,7 @@ export class RlsPrismaChargeRepository implements ChargeRepository {
           charges,
           yard: { id: locked.yard_id, spots: new PrismaYardRepository(tx) },
           settlements: new PrismaManualSettlementStore(tx),
+          readLegacyRemovalState: () => readLegacyRemovalStateTx(tx, actor.tenantId, processId),
           assertActorInScope: async () => {
             await assertChargeProcessInScopeInTx(tx, actor, locked, notFound);
           },
@@ -1828,6 +1830,7 @@ export class PrismaSettlementUnitRunner implements SettlementUnitRunner {
     return runLedgerWrite(() => withTenantRls(this.prismaClient, tenantId, async (tx) => {
       const charges = new PrismaChargeRepository(tx);
       return work({
+        observeManualCutover: () => observeCutover(tx, tenantId),
         fin: createFinancialUowContextForTx(tx, tenantId),
         charges,
         reversals: new PrismaSettlementReversalStore(tx),

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 
+import { PrintHoldBanner, type PrintReading } from "../../../../components/patterns";
 import { Alert, Button, Card, Chip, EmptyState, Modal, Skeleton, Tabs } from "../../../../components/ui";
 import { VehicleDrawingProvider, vehicleDrawingType } from "../../../../components/vehicle-drawing";
 import { usePermissions } from "../../../../providers/PermissionProvider";
@@ -39,6 +40,7 @@ import type {
 } from "../processes.types";
 import { useCustodyHistory } from "../useCustodyHistory";
 import { useVehicleType } from "../useVehicleType";
+import { useLegacyInspections } from "../useLegacyInspections";
 import { useInspectionVersions, useProcessChecklistRuns } from "../useProcessChecklistRuns";
 import { useProcessDossie } from "../useProcessDossie";
 import { isIssuingLetterheadSettled, useIssuingLetterhead, type IssuingLetterheadState } from "../useIssuingLetterhead";
@@ -118,6 +120,18 @@ export function isDossiePrintReady(input: {
   );
 }
 
+/** Junta as leituras que o papel usa: uma falha trava e pede nova tentativa; uma em curso faz esperar. */
+export function dossiePrintReading(
+  parts: readonly { readonly label: string; readonly read: boolean; readonly failed: boolean }[],
+  onRetry: () => void,
+): PrintReading {
+  const missing = parts.filter((part) => !part.read);
+  if (missing.length === 0) return { state: "read" };
+  const failed = missing.filter((part) => part.failed);
+  const labels = (failed.length > 0 ? failed : missing).map((part) => part.label);
+  return { state: failed.length > 0 ? "failed" : "reading", missing: new Intl.ListFormat("pt-BR").format(labels), onRetry };
+}
+
 /**
  * A aparência pessoal da correção de vistoria. Sem os provedores de sessão e de organização (render isolado da View nos
  * testes de SSR), `useScreenAppearance` lança; aqui isso vira o padrão da tela (A) — o mesmo molde de
@@ -140,6 +154,8 @@ export type DossieCorrectionProps = {
   readonly versionsDenied: boolean;
   readonly versionsLoadedAt: string | null;
   readonly checklistLoadedAt: string | null;
+  /** Execuções que guardam vistoria do sistema antigo: nunca oferecem "Reabrir". */
+  readonly legacyRunIds?: ReadonlySet<string>;
   /** `checklist_runs:reopen` — a gestão reabre o checklist do guincho. */
   readonly canReopen: boolean;
   /** `impound:inspect` — quem vistoria corrige a vistoria de recepção. */
@@ -211,10 +227,12 @@ export type VehicleDossieViewProps = {
   readonly notFound: boolean;
   readonly process: ProcessDetail | null;
   readonly events: readonly CustodyEventItem[];
+  readonly eventsUnread?: boolean;
   readonly verify: VerifyResult | null;
   readonly inspection: InspectionView;
   readonly yardName: string | null;
   readonly currentSpot: { readonly code: string } | null;
+  readonly spotUnread?: boolean;
   readonly statement: ChargeStatementView | null;
   readonly statementLoading: boolean;
   readonly statementError: string | null;
@@ -240,6 +258,8 @@ export type VehicleDossieViewProps = {
   readonly onLaunchCharge: () => void;
   readonly onPrint: () => void;
   readonly printReady: boolean;
+  /** O que falta ler (ou falhou) para o dossiê ir para o papel; ausente, vale só `printReady`. */
+  readonly printReading?: PrintReading;
   readonly notificationsSection?: ReactNode;
   /** B-LEG-M07-05 (05c) — as notas lançadas à mão, na aba Liberação (o mesmo lugar delas na página do processo). */
   readonly manualNotesSection?: ReactNode;
@@ -286,10 +306,12 @@ function DossieContent({
   notFound,
   process,
   events,
+  eventsUnread,
   verify,
   inspection,
   yardName,
   currentSpot,
+  spotUnread,
   statement,
   statementLoading,
   statementError,
@@ -315,6 +337,7 @@ function DossieContent({
   onLaunchCharge,
   onPrint,
   printReady,
+  printReading,
   notificationsSection,
   manualNotesSection,
   correction,
@@ -388,6 +411,8 @@ function DossieContent({
           </div>
         </div>
 
+        {printReading ? <PrintHoldBanner reading={printReading} /> : null}
+
         <div style={tabsRow}>
           <Tabs tabs={[...tabs]} active={effectiveTab} onChange={(id) => onTabChange(id as DossieTabId)} />
         </div>
@@ -396,7 +421,7 @@ function DossieContent({
       <div role="tabpanel" aria-label={tabs.find((item) => item.id === effectiveTab)?.label} style={panelStack}>
         {effectiveTab === "overview" ? (
           <>
-            <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} />
+            <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} spotUnread={spotUnread} />
             {notificationsSection}
             {/* Ω-VID PR-07 (junta, MÉDIA) — como a vaga do mapa deixou de navegar para a página e passou a abrir ESTE
                 modal, a transição da FSM de custódia (impound:transition) precisa viver aqui também, senão o operador
@@ -407,6 +432,8 @@ function DossieContent({
               status={process.status}
               inspectionComplete={inspection?.complete ?? false}
               canTransition={canTransition}
+              eventsUnread={eventsUnread}
+              onRetry={onReloadAll}
               context={context}
               onDone={onReloadAll}
             />
@@ -470,7 +497,7 @@ function DossieContent({
                 error={correction.versionsError ?? (canReadChecklist ? checklistError : null)}
                 denied={correction.versionsDenied}
                 loadedAt={correction.versionsLoadedAt ?? correction.checklistLoadedAt}
-                canReopen={correction.canReopen && canReadChecklist}
+                canReopen={correction.canReopen && canReadChecklist} legacyRunIds={correction.legacyRunIds}
                 canCorrect={correction.canCorrect}
                 locked={correctionLocked}
                 focusKey={correction.focusKey}
@@ -490,7 +517,7 @@ function DossieContent({
                 error={correction.versionsError ?? (canReadChecklist ? checklistError : null)}
                 denied={correction.versionsDenied}
                 loadedAt={correction.versionsLoadedAt ?? correction.checklistLoadedAt}
-                canReopen={correction.canReopen && canReadChecklist}
+                canReopen={correction.canReopen && canReadChecklist} legacyRunIds={correction.legacyRunIds}
                 canCorrect={correction.canCorrect}
                 locked={correctionLocked}
                 focusKey={correction.focusKey}
@@ -526,7 +553,7 @@ function DossieContent({
               error={checklistError}
               denied={checklistDenied}
               loadedAt={correction.checklistLoadedAt}
-              canReopen={correction.canReopen}
+              canReopen={correction.canReopen} legacyRunIds={correction.legacyRunIds}
               locked={correctionLocked}
               focusRunId={correction.focusKey?.startsWith("checklist-") ? correction.focusKey.slice("checklist-".length) : null}
               onRetry={onReloadChecklist}
@@ -542,7 +569,7 @@ function DossieContent({
               <IntegritySeal verify={verify} loading={loading} />
             </Card>
             <Card title="Linha do tempo da custódia">
-              <ProcessTimeline events={events} />
+              <ProcessTimeline events={events} unread={eventsUnread} />
             </Card>
           </>
         ) : null}
@@ -555,6 +582,7 @@ function DossieContent({
 
         {effectiveTab === "charges" ? (
           <GuiaDebitos
+            conferenceVehicle={{ label: process.vehiclePlate ?? "Veículo sem placa", enteredAt: process.enteredAt ?? null }}
             statement={statement}
             loading={statementLoading}
             error={statementError}
@@ -614,7 +642,7 @@ export function VehicleDossieModal({
   const [chargeModalOpen, setChargeModalOpen] = useState(false);
   const [manualNoteWindowOpen, setManualNoteWindowOpen] = useState(false);
 
-  const { process, events, verify, inspection: dossieInspection, yardName, currentSpot, loading, error, notFound, reload, context } = useProcessDossie(processId, canRead);
+  const { process, events, eventsUnread, verify, inspection: dossieInspection, read: processRead, unreadParts, yardName, currentSpot, spotUnread, loading, error, notFound, reload, context } = useProcessDossie(processId, canRead);
   const inspectionReading = useInspectionReading(context, process?.id, dossieInspection, Boolean(process) && !loading);
   const inspection = inspectionReading.view;
 
@@ -624,6 +652,7 @@ export function VehicleDossieModal({
     error: statementError,
     denied: statementDenied,
     loaded: statementLoaded,
+    read: statementRead,
     reload: reloadStatement,
   } = useStatement(canRead ? processId : undefined);
 
@@ -635,9 +664,16 @@ export function VehicleDossieModal({
     error: checklistError,
     denied: checklistDenied,
     loaded: checklistLoaded,
+    read: checklistRead,
     loadedAt: checklistLoadedAt,
     reload: reloadChecklist,
   } = useProcessChecklistRuns(processId, canRead);
+  // B-LEG-M02-15 (T-15cb-U3) — vistoria do sistema antigo não reabre. Enquanto a lista carrega, nenhuma é oferecida; se ela
+  // falha ou o perfil não a lê, o servidor continua recusando a reabertura.
+  const legacy = useLegacyInspections(processId, context, canReopenChecklist && canReadChecklist).state;
+  const legacyRunIds: ReadonlySet<string> = new Set(
+    legacy.status === "loading" ? checklistRuns.map((run) => run.id) : legacy.status === "ready" ? legacy.inspections.flatMap((item) => item.runId ?? []) : [],
+  );
 
   // B-LEG-M02-10 fatia 10d — versões da vistoria de recepção (impound:read, a mesma guarda do dossiê) e os dois atos de
   // correção: reabrir o checklist do guincho (gestão) e corrigir a vistoria de recepção (quem vistoria).
@@ -653,6 +689,7 @@ export function VehicleDossieModal({
     loading: historyLoading,
     error: historyError,
     loaded: historyLoaded,
+    read: historyRead,
     reload: reloadHistory,
   } = useCustodyHistory(processId, canRead);
 
@@ -723,7 +760,26 @@ export function VehicleDossieModal({
   const vehicleType = useVehicleType(context, canRead ? process?.vehicleTypeId : null);
   const issuingLetterhead = useIssuingLetterhead(canRead && process ? context : undefined, process?.id);
   const printLogo = useIssuingLogo(canRead && process ? context : undefined, process?.yardId);
-  const printReady = isDossiePrintReady({
+  // B-LEG-IMPRESSOS-CONF (G1) — "terminou" não basta: falha de leitura deixa a seção vazia e o papel afirmaria "nenhum
+  // encargo". Só sai com cada parte LIDA da organização e da filial atuais; falta de acesso é dita no papel, não trava.
+  const printReading = dossiePrintReading(
+    [
+      { label: "o processo", read: processRead, failed: Boolean(error) },
+      ...unreadParts.map((label) => ({ label, read: loading, failed: true })),
+      { label: "a vistoria", read: inspectionReading.state === "read" || inspectionReading.refused, failed: inspectionReading.state === "failed" },
+      { label: "a guia de débitos", read: !canReadCharging || statementDenied || statementRead, failed: Boolean(statementError) },
+      { label: "o checklist do guincho", read: !canReadChecklist || checklistDenied || checklistRead, failed: Boolean(checklistError) },
+      { label: "o histórico de custódias", read: historyRead, failed: Boolean(historyError) },
+    ],
+    () => {
+      void reload(true);
+      void reloadStatement();
+      void reloadChecklist();
+      void reloadHistory();
+      inspectionReading.retry();
+    },
+  );
+  const printReady = printReading.state === "read" && isDossiePrintReady({
     hasProcess: Boolean(process),
     loading,
     historyLoaded,
@@ -758,6 +814,7 @@ export function VehicleDossieModal({
     };
   }, [issuedAt]);
   const handlePrint = () => {
+    if (!printReady) return;
     printPendingRef.current = true;
     setIssuedAt(new Date().toISOString());
   };
@@ -773,10 +830,12 @@ export function VehicleDossieModal({
         notFound={notFound}
         process={process}
         events={events}
+        eventsUnread={eventsUnread}
         verify={verify}
         inspection={inspection}
         yardName={yardName}
         currentSpot={currentSpot}
+        spotUnread={spotUnread}
         statement={statement}
         statementLoading={statementLoading}
         statementError={statementError}
@@ -802,6 +861,7 @@ export function VehicleDossieModal({
         onLaunchCharge={() => setChargeModalOpen(true)}
         onPrint={handlePrint}
         printReady={printReady}
+        printReading={process ? printReading : undefined}
         notificationsSection={process ? <NotificationsDossierSection processId={process.id} vehiclePlate={process.vehiclePlate} context={context} /> : null}
         manualNotesSection={process ? <ManualNotesPanel key={process.id} processId={process.id} onWindowChange={setManualNoteWindowOpen} /> : null}
         canInspect={canCorrectInspection}
@@ -819,6 +879,7 @@ export function VehicleDossieModal({
           versionsLoadedAt: versions.loadedAt,
           checklistLoadedAt,
           canReopen: canReopenChecklist,
+          legacyRunIds,
           canCorrect: canCorrectInspection,
           focusKey,
           notice,
@@ -836,7 +897,7 @@ export function VehicleDossieModal({
       />
 
       {dialog?.kind === "reopen" && canReopenChecklist ? (
-        <ChecklistReopenDialog key={[processId, dialog.runId ?? ""].join(":")} runs={checklistRuns} initialRunId={dialog.runId} onClose={() => setDialog(null)} onSubmit={submitReopen} />
+        <ChecklistReopenDialog key={[processId, dialog.runId ?? ""].join(":")} legacyRunIds={legacyRunIds} runs={checklistRuns} initialRunId={dialog.runId} onClose={() => setDialog(null)} onSubmit={submitReopen} />
       ) : null}
 
       {dialog?.kind === "correct" && canCorrectInspection && currentInspectionVersion ? (
@@ -902,10 +963,14 @@ export function VehicleDossieModal({
                 printLogo={printLogo}
                 yardName={yardName}
                 currentSpot={currentSpot}
+                spotUnread={spotUnread}
                 inspection={inspection}
                 verify={verify}
                 events={events}
+                eventsUnread={eventsUnread}
                 statement={statement}
+                chargesDenied={statementDenied}
+                checklistDenied={checklistDenied}
                 canReadChecklist={canReadChecklist}
                 checklistRuns={checklistRuns}
                 historyItems={historyItems}

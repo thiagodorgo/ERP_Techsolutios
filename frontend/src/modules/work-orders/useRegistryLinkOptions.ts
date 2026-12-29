@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { createLatestRequestGate } from "../../hooks/latestRequestGate";
 import { useAuth } from "../../providers/AuthProvider";
 import { useTenantContext } from "../../providers/TenantProvider";
 import { listCustomersFromApi } from "../registry/customers/customers.service";
@@ -8,8 +9,8 @@ import { listServiceCatalogFromApi } from "../registry/service-catalog/service-c
 import type { ServiceItem } from "../registry/service-catalog/service-catalog.types";
 import { listTeamsFromApi, listTenantUsers } from "../registry/teams/teams.service";
 import type { Team, TenantUser } from "../registry/teams/teams.types";
-import { listVehiclesFromApi } from "../registry/vehicles/vehicles.service";
 import type { Vehicle } from "../registry/vehicles/vehicles.types";
+import { listVehicleOptionsFromApi, type VehicleOption, type VehicleOptionsData } from "./vehicle-options.service";
 
 // B1 (OS integrada): carrega, uma vez, os cadastros mesclados (A1-A4) para popular os
 // seletores de vínculo do formulário de OS. D-007: nunca fabrica linhas — se uma lista
@@ -35,7 +36,11 @@ export type RegistryLinkEntity = Customer | Vehicle | Team | ServiceItem;
 
 export type RegistryLinkOptions = {
   readonly customers: Customer[];
-  readonly vehicles: Vehicle[];
+  readonly vehicles: VehicleOption[];
+  /** Quantas viaturas o servidor tem para a busca atual; maior que `vehicles.length` pede a busca pela placa. */
+  readonly vehiclesTotal: number;
+  readonly vehiclesStatus: "loading" | "ready" | "error" | "denied";
+  readonly searchVehicles: (term: string) => Promise<void>;
   readonly teams: Team[];
   readonly services: ServiceItem[];
   readonly users: TenantUser[];
@@ -54,7 +59,11 @@ export function useRegistryLinkOptions(): RegistryLinkOptions {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const [customers, setCustomers] = useState<Customer[]>([]);
-  const [vehicles, setVehicles] = useState<Vehicle[]>([]);
+  const [vehicles, setVehicles] = useState<VehicleOption[]>([]);
+  const [vehiclesTotal, setVehiclesTotal] = useState(0);
+  const [vehiclesStatus, setVehiclesStatus] = useState<RegistryLinkOptions["vehiclesStatus"]>("loading");
+  // Só a busca mais nova vale: resposta atrasada (outra placa, outra organização) é descartada.
+  const vehiclesGate = useRef(createLatestRequestGate()).current;
   const [teams, setTeams] = useState<Team[]>([]);
   const [services, setServices] = useState<ServiceItem[]>([]);
   const [users, setUsers] = useState<TenantUser[]>([]);
@@ -71,16 +80,35 @@ export function useRegistryLinkOptions(): RegistryLinkOptions {
     [activeContext, session?.accessToken],
   );
 
+  const applyVehicles = useCallback((data: VehicleOptionsData) => {
+    setVehicles(data.items);
+    setVehiclesTotal(data.total);
+    setVehiclesStatus(data.denied ? "denied" : data.failed ? "error" : "ready");
+  }, []);
+
+  const searchVehicles = useCallback(
+    async (term: string) => {
+      const ticket = vehiclesGate.begin();
+      setVehiclesStatus("loading");
+      const data = await listVehicleOptionsFromApi(context, term);
+      if (vehiclesGate.isLatest(ticket)) applyVehicles(data);
+    },
+    [applyVehicles, context, vehiclesGate],
+  );
+
   useEffect(() => {
     if (!activeContext) return;
+    // Lista própria, fora do `Promise.all`: a falha dela tem aviso e nova tentativa.
+    setVehicles([]);
+    setVehiclesTotal(0);
+    void searchVehicles("");
 
     let cancelled = false;
     setLoading(true);
 
     void (async () => {
-      const [customersData, vehiclesData, teamsData, servicesData, usersData] = await Promise.all([
+      const [customersData, teamsData, servicesData, usersData] = await Promise.all([
         listCustomersFromApi(context, { search: "", isActive: "active" }),
-        listVehiclesFromApi(context),
         listTeamsFromApi(context),
         listServiceCatalogFromApi(context),
         // Usuários alimentam o seletor de líder no cadastro rápido de Equipe; degrada para [].
@@ -90,7 +118,6 @@ export function useRegistryLinkOptions(): RegistryLinkOptions {
       if (cancelled) return;
       // Cliente: apenas cadastros ativos podem ser vinculados a uma nova OS.
       setCustomers(customersData.items.filter((item) => item.isActive));
-      setVehicles(vehiclesData.items);
       setTeams(teamsData.items);
       setServices(servicesData.items);
       setUsers(usersData);
@@ -99,8 +126,9 @@ export function useRegistryLinkOptions(): RegistryLinkOptions {
 
     return () => {
       cancelled = true;
+      vehiclesGate.invalidate();
     };
-  }, [activeContext, context]);
+  }, [activeContext, context, searchVehicles, vehiclesGate]);
 
   // Injeta um cadastro recém-criado (via modal de cadastro rápido) no topo do seletor,
   // deixando-o imediatamente selecionável sem recarregar as listas.
@@ -110,7 +138,10 @@ export function useRegistryLinkOptions(): RegistryLinkOptions {
         setCustomers((prev) => prependRegistryOption(prev, entity as Customer));
         break;
       case "vehicle":
-        setVehicles((prev) => prependRegistryOption(prev, entity as Vehicle));
+        {
+          const { id, plate, model, type } = entity as Vehicle;
+          setVehicles((prev) => prependRegistryOption(prev, { id, plate, model, type }));
+        }
         break;
       case "team":
         setTeams((prev) => prependRegistryOption(prev, entity as Team));
@@ -121,5 +152,5 @@ export function useRegistryLinkOptions(): RegistryLinkOptions {
     }
   }, []);
 
-  return { customers, vehicles, teams, services, users, loading, context, addOption };
+  return { customers, vehicles, vehiclesTotal, vehiclesStatus, searchVehicles, teams, services, users, loading, context, addOption };
 }

@@ -99,6 +99,7 @@ void main() {
     deviceLocationProvider: provider,
     consentStore: consent,
     signalSource: const FixedTelemetrySignalSource(null),
+    currentUserId: () => 'operator',
     hasLocationSendPermission: () => canSend,
   );
 

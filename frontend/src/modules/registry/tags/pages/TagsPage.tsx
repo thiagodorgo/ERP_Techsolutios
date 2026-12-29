@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
-import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
+import { ActivePill, DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
 import { Button, Card, SearchBar, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useKeptList } from "../../../../hooks/useKeptList";
@@ -141,7 +141,7 @@ export function TagsPage() {
       width: "16%",
       sortable: true,
       sortValue: (tag) => getTagStatusLabel(tag.isActive),
-      render: (tag) => <SituationPill active={tag.isActive} />,
+      render: (tag) => <ActivePill active={tag.isActive} label={getTagStatusLabel(tag.isActive)} />,
     },
   ];
 
@@ -270,14 +270,6 @@ export function TagsPage() {
   );
 }
 
-function SituationPill({ active }: { readonly active: boolean }) {
-  return active ? (
-    <StatusPill sm label={getTagStatusLabel(true)} bg="var(--ps-ok-fundo)" fg="var(--ps-ok)" dot="var(--ps-ok)" />
-  ) : (
-    <StatusPill sm label={getTagStatusLabel(false)} bg="var(--ps-superficie-2)" fg="var(--ps-texto-mudo)" dot="var(--ps-texto-mudo)" />
-  );
-}
-
 function TagDetail({ tag, onEdit }: { readonly tag: TagItem; readonly onEdit?: () => void }) {
   return (
     <div className="pat-ab-detail-content">
@@ -300,7 +292,7 @@ function TagDetail({ tag, onEdit }: { readonly tag: TagItem; readonly onEdit?: (
         </div>
         <div className="pat-ab-detail-col">
           <DetailProp label="Situação">
-            <SituationPill active={tag.isActive} />
+            <ActivePill active={tag.isActive} label={getTagStatusLabel(tag.isActive)} />
           </DetailProp>
           <DetailProp label="Criada em">{formatTagDate(tag.createdAt)}</DetailProp>
         </div>

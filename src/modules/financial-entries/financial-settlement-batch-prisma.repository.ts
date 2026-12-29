@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
+import { acquireScopedTransactionLock } from "../../database/financial-period-lock.js";
 import { withTenantRlsBudget, type TenantRlsBudget } from "../../database/rls.js";
 import { chequeNumberInUseTx } from "../cheques/cheque-prisma.repository.js";
 import { canAccessRequiredYard, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
@@ -42,9 +43,10 @@ export class PrismaFinancialSettlementBatchUow implements FinancialSettlementBat
       },
       findReplay: async (tenantId, actorUserId, clientActionId) => {
         const row = await tx.financialSettlementBatch.findFirst({
-          where: { tenant_id: tenantId, actor_user_id: actorUserId, client_action_id: clientActionId },
+          where: { tenant_id: tenantId, client_action_id: clientActionId },
         });
         if (!row) return undefined;
+        if (row.actor_user_id !== actorUserId) throw clientActionCollisionError();
         const where = { tenant_id: tenantId, settlement_batch_id: row.id };
         const entries = await tx.financialEntry.findMany({ where, select: { id: true, title_id: true } });
         const cheques = await tx.cheque.findMany({ where, select: { id: true, title_id: true } });
@@ -116,6 +118,13 @@ export class PrismaFinancialSettlementBatchUow implements FinancialSettlementBat
         return detail;
       },
       createBatch: async (input) => {
+        // Títulos distintos não compartilham trava e o índice inclui o ator.
+        const action = { tenant_id: input.tenantId, client_action_id: input.clientActionId };
+        const key = `settlement:${input.tenantId}:${input.clientActionId}`;
+        await acquireScopedTransactionLock(tx, key, "exclusive");
+        const existing = await tx.financialSettlementBatch.findFirst({ where: action, select: { id: true } });
+        if (existing) throw clientActionCollisionError();
+
         try {
           return await tx.financialSettlementBatch.create({
             data: {
@@ -132,7 +141,7 @@ export class PrismaFinancialSettlementBatchUow implements FinancialSettlementBat
             select: { id: true },
           });
         } catch (error) {
-          // Mesma chave com OUTROS títulos: os dois envios não se encontraram em trava nenhuma, e o índice único decide.
+          // O índice continua protegendo a chave do mesmo ator.
           if (codesOf(error).includes("P2002")) throw clientActionCollisionError();
           throw error;
         }

@@ -9,7 +9,7 @@ const isReplaced = (error: any) => error.statusCode === 409 && error.reason === 
 test("versão enviada sem dossiê ativo não monta outro", async () => {
   const tenantId = randomUUID(), processId = randomUUID();
   let writes = 0;
-  const repo = { getActiveReleaseView: async () => undefined, hasActiveRenajud: async () => false, startForRepairDossier: async () => { writes++; } };
+  const repo = { getActiveReleaseView: async () => undefined, hasActiveRenajud: async () => false, assertNoActiveAuctionLot: async () => {}, startForRepairDossier: async () => { writes++; } };
   const service = new ReleaseService(repo as never, { findProcessById: async () => ({ status: "ACTIVE_CUSTODY" }) } as never, {} as never, {} as never);
   (service as any).requireScope = async () => ({});
   (service as any).assertScopedToProcess = () => {};

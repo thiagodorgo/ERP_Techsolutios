@@ -1,3 +1,4 @@
+import { BILLING_REPORT_NAVIGATION, NOTICE_EDICT_NAVIGATION, STOCK_CUSTODY_NAVIGATION, isReportNavigationVisible, reportNavigationItem, type ReportNavigationSession } from "../modules/navigation/report-navigation.access";
 import {
   KeyRound,
   AlertTriangle,
@@ -112,8 +113,9 @@ const TAGS: NavItem = { label: "Tags", path: "/cadastros/tags", icon: Tag };
 const CLASSIFICACOES_FINANCEIRAS: NavItem = { label: "Classificações do financeiro", path: "/cadastros/classificacoes-financeiras", icon: Tags };
 const ENTRADAS_SAIDAS: NavItem = { label: "Entradas e saídas", path: "/relatorios/entradas-saidas", icon: ClipboardList };
 const REMOCOES_GUARDA: NavItem = { label: "Remoções e guarda", path: "/relatorios/remocoes", icon: Truck };
-const ESTOQUE_CUSTODIA: NavItem = { label: "Estoque em custódia", path: "/relatorios/estoque", icon: CarFront };
-const FATURAMENTO: NavItem = { label: "Faturamento", path: "/relatorios/faturamento", icon: ReceiptText };
+const ESTOQUE_CUSTODIA: NavItem = { label: "Estoque em custódia", path: STOCK_CUSTODY_NAVIGATION.path, icon: CarFront };
+const FATURAMENTO: NavItem = { label: "Faturamento", path: BILLING_REPORT_NAVIGATION.path, icon: ReceiptText };
+const EDITAL_NOTIFICACAO: NavItem = { label: "Edital de notificação", path: NOTICE_EDICT_NAVIGATION.path, icon: ScrollText };
 const TIPOS_VEICULO: NavItem = { label: "Tipos de Veículo", path: "/cadastros/tipos-veiculo", icon: Car };
 const PONTOS_INTERESSE: NavItem = { label: "Pontos de Interesse", path: "/cadastros/pontos-interesse", icon: MapPin };
 const CIDADES: NavItem = { label: "Cidades", path: "/cadastros/cidades", icon: MapPin };
@@ -229,7 +231,7 @@ const G_TELEMETRIA: NavGroup = {
 // Ω5P PR-04 — grupo PÁTIOS (admin/gestor completo; dispatcher/campo tem os 3 reads → vê a leitura; ações
 // Novo/Editar são gated por :create/:update na tela). finance/support não têm as permissões → o esconde-fino oculta.
 const G_PATIOS: NavGroup = { label: "PÁTIOS", items: [PAINEL_PATIOS, PATIOS, PEDIDOS_AUTORIDADES, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, CAIXA_PATIO, OUTROS_DESTINOS, ORDENS_JUDICIAIS, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, ORGAOS_UNIDADES, TABELA_VALORES_PATIO] };
-const G_RELATORIOS: NavGroup = { label: "RELATÓRIOS", items: [ENTRADAS_SAIDAS, REMOCOES_GUARDA, ESTOQUE_CUSTODIA, FATURAMENTO] };
+const G_RELATORIOS: NavGroup = { label: "RELATÓRIOS", items: [ENTRADAS_SAIDAS, REMOCOES_GUARDA, ESTOQUE_CUSTODIA, FATURAMENTO, EDITAL_NOTIFICACAO] };
 
 // B-USERS-ACESSO-POR-MODULO (V4) — mapa módulo → itens do menu. Os módulos são os grupos do §2.1 do plano;
 // um módulo concedido a um usuário insere os itens correspondentes na sidebar (via buildSidebarNav).
@@ -243,9 +245,9 @@ export const MODULE_NAV: Readonly<Record<string, readonly NavItem[]>> = {
   frota: [VIATURAS, REBOQUES, GUINCHEIROS, ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS],
   cadastros: [CLIENTES, PESSOAS, FILIAIS, FORNECEDORES, EQUIPES, PROFISSIONAIS, SERVICOS, TABELAS_VALORES, TARIFAS, TAGS, CLASSIFICACOES_FINANCEIRAS, TIPOS_VEICULO, PONTOS_INTERESSE, CIDADES],
   estoque: [ESTOQUE],
-  financeiro: [FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, ESTOQUE_CUSTODIA, FATURAMENTO],
+  financeiro: [FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, ESTOQUE_CUSTODIA],
   remuneracoes: [REMUNERACOES, EXTRATO_PROFISSIONAL],
-  patios: [PAINEL_PATIOS, PATIOS, PEDIDOS_AUTORIDADES, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, CAIXA_PATIO, OUTROS_DESTINOS, ORDENS_JUDICIAIS, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, ORGAOS_UNIDADES, TABELA_VALORES_PATIO, ENTRADAS_SAIDAS, REMOCOES_GUARDA],
+  patios: [PAINEL_PATIOS, PATIOS, PEDIDOS_AUTORIDADES, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, CAIXA_PATIO, OUTROS_DESTINOS, ORDENS_JUDICIAIS, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, ORGAOS_UNIDADES, TABELA_VALORES_PATIO, ENTRADAS_SAIDAS, REMOCOES_GUARDA, EDITAL_NOTIFICACAO],
   telemetria: [TELE_QUILOMETRAGEM, TELE_ACESSOS, TELE_RECUSAS, TELE_DISPOSITIVOS, TELE_RASTREAMENTO],
 };
 
@@ -345,6 +347,7 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/relatorios/remocoes",
   "/relatorios/estoque",
   "/relatorios/faturamento",
+  "/relatorios/edital-notificacao",
   "/cadastros/tipos-veiculo",
   "/cadastros/pontos-interesse",
   "/cadastros/cidades",
@@ -427,13 +430,22 @@ export function buildSidebarNav(
   plannedPaths: ReadonlySet<string> = new Set<string>(),
   groupPanelOrganizations: number | null = null,
   grantedModules: readonly string[] = [],
+  reportSession?: ReportNavigationSession,
 ): NavGroup[] {
   const hidden = groupPanelNavVisible(groupPanelOrganizations) ? plannedPaths : new Set([...plannedPaths, GROUP_PANEL_PATH]);
-  const baseGroups = NAV_BY_ROLE[roleKindFor(roles)]
-    .map((group) => ({
-      ...group,
-      items: group.items.filter((item) => MVP_NAV_PATHS.has(item.path) && !hidden.has(item.path)),
-    }))
+  const roleGroups = NAV_BY_ROLE[roleKindFor(roles)];
+  // O papel de apresentação escolhe o grupo dos relatórios. A sessão decide o acesso.
+  const reportPathsInRole = new Set(roleGroups.flatMap((group) => group.items.map((item) => item.path)));
+  const otherReports = [ESTOQUE_CUSTODIA, FATURAMENTO, EDITAL_NOTIFICACAO].filter((item) => !reportPathsInRole.has(item.path));
+  const groups = [...roleGroups, { label: G_RELATORIOS.label, items: otherReports }];
+  const isVisible = (item: NavItem) => {
+    const report = reportNavigationItem(item.path);
+    return MVP_NAV_PATHS.has(item.path) && (report
+      ? isReportNavigationVisible(reportSession, report)
+      : !hidden.has(item.path));
+  };
+  const baseGroups = groups
+    .map((group) => ({ ...group, items: group.items.filter(isVisible) }))
     .filter((group) => group.items.length > 0);
 
   if (grantedModules.length === 0) return baseGroups;
@@ -448,7 +460,7 @@ export function buildSidebarNav(
     if (!Object.hasOwn(MODULE_NAV, moduleKey)) continue;
     const items = MODULE_NAV[moduleKey];
     for (const item of items) {
-      if (!existingPaths.has(item.path) && MVP_NAV_PATHS.has(item.path) && !hidden.has(item.path)) {
+      if (!existingPaths.has(item.path) && isVisible(item)) {
         extraItems.push(item);
         existingPaths.add(item.path);
       }
@@ -501,18 +513,6 @@ export function canAccessFiscalConfiguration(permissions: readonly string[]): bo
 export function canAccessFinancialClassifications(permissions: readonly string[]): boolean {
   const hasRead = permissions.includes("cost_centers:read") || permissions.includes("financial_categories:read");
   return hasRead && permissions.includes("screen:registry.financialClassifications");
-}
-
-/** B-LEG-M13-03 F2 — leitura de relatório E de valores E chave nominal da tela (dinheiro: as três, nunca "qualquer uma"). */
-export function canAccessStockCustody(permissions: readonly string[]): boolean {
-  const hasRead = permissions.includes("reports:read");
-  const hasMoney = permissions.includes("reports:money:read");
-  return hasRead && hasMoney && permissions.includes("screen:reports.stock");
-}
-
-/** B-LEG-M13-04 04c — Faturamento: a mesma régua do Estoque em custódia (as três chaves), com a chave própria da tela. */
-export function canAccessBillingReport(permissions: readonly string[]): boolean {
-  return ["reports:read", "reports:money:read", "screen:reports.billing"].every((permission) => permissions.includes(permission));
 }
 
 export type ProcessReportKey = "movements" | "removals";
@@ -595,12 +595,6 @@ export function computeHiddenNavPaths(
   }
   if (permissions && !canAccessFinancialClassifications(permissions)) {
     hidden.add(CLASSIFICACOES_FINANCEIRAS.path);
-  }
-  if (permissions && !canAccessStockCustody(permissions)) {
-    hidden.add(ESTOQUE_CUSTODIA.path);
-  }
-  if (permissions && !canAccessBillingReport(permissions)) {
-    hidden.add(FATURAMENTO.path);
   }
   if (permissions && !canAccessYardCash(permissions)) {
     hidden.add(YARD_CASH_PATH);

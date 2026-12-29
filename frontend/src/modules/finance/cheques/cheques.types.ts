@@ -17,6 +17,9 @@ export type Cheque = {
   readonly accountId: string;
   /** Título vinculado (o cheque baixa o título ao compensar); null = sem título. */
   readonly titleId: string | null;
+  readonly yardId?: string | null;
+  /** Ausente em respostas anteriores à consulta de vínculos da baixa agrupada. */
+  readonly settlementBatchId?: string | null;
   readonly direction: ChequeDirection;
   readonly chequeNumber: string;
   readonly bank: string;
@@ -55,6 +58,8 @@ export type ChequeFilters = {
   readonly direction?: ChequeDirection;
   readonly accountId?: string;
   readonly titleId?: string;
+  /** Só os cheques sem "bom para" e sem a marca de à vista; o servidor filtra antes de paginar e contar. */
+  readonly missingSettlement?: boolean;
   readonly limit?: number;
   readonly offset?: number;
 };

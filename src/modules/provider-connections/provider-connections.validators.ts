@@ -39,3 +39,10 @@ export function parseEndAssignments(input: unknown): EndAssignmentsInput {
   if (raw.environment !== "sandbox" && raw.environment !== "production") return invalid("invalid_environment");
   return { ...batch, environment: raw.environment };
 }
+
+export function parseAssignmentContext(query: Record<string, unknown>): { kind: Kind; environment: Environment } {
+  const { kind, environment } = query;
+  if (kind !== "payment" && kind !== "invoice") return invalid("invalid_kind");
+  if (environment !== "sandbox" && environment !== "production") return invalid("invalid_environment");
+  return { kind, environment };
+}

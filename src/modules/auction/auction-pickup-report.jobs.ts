@@ -1,16 +1,19 @@
 import type { PrismaClient } from "@prisma/client";
 
-import { withTenantRls } from "../../database/rls.js";
+import { setTenantRlsContext } from "../../database/rls.js";
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
+import { PrismaPartyRepository } from "../parties/party-prisma.repository.js";
 import { ExportJobStore, ImmediateExportExecutor, type ExportExecutor } from "../reports/report.export-jobs.js";
 import type { ReportExportFile } from "../reports/report.types.js";
 import { buildAuctionPickupExport } from "./auction-pickup-report.export.js";
+import { pickupPdfOwnerColumn, type PickupPrintOptions } from "./auction-pickup-report.pdf.js";
 import { canReadAuctionPickupReport, type AuctionPickupReportService } from "./auction-pickup-report.service.js";
 import type { AuctionPickupReportFilters } from "./auction-pickup-report.types.js";
 import { parseAuctionPickupReportFilters } from "./auction-pickup-report.validators.js";
 import { AuctionError } from "./auction.types.js";
 
-type ExportFormat = "csv" | "xlsx";
+type ExportFormat = "csv" | "xlsx" | "pdf";
+type ExportPrint = Pick<PickupPrintOptions, "showChassis">;
 type Requester = Pick<AuthenticatedActor, "tenantId" | "userId">;
 type PickupAccess = Awaited<ReturnType<AuctionPickupReportService["resolveAccess"]>>;
 type ExportSelection = Omit<AuctionPickupReportFilters, "limit" | "offset">;
@@ -31,6 +34,8 @@ type ExportEvent = {
   readonly filters: ExportSelection;
   readonly rowCount: number;
   readonly moneyRestricted: boolean;
+  readonly personalData: boolean;
+  readonly personalPartyIds: readonly string[];
 };
 
 type RecordExport = (event: ExportEvent) => Promise<void>;
@@ -49,13 +54,18 @@ export class AuctionPickupExportJobs {
     }
   }
 
-  async requestExport(actor: AuthenticatedActor, query: Record<string, unknown>, format: ExportFormat): Promise<{ jobId: string }> {
+  async requestExport(
+    actor: AuthenticatedActor,
+    query: Record<string, unknown>,
+    format: ExportFormat,
+    { showChassis }: ExportPrint = {},
+  ): Promise<{ jobId: string }> {
     const requester = { tenantId: actor.tenantId, userId: actor.userId };
     const authorized = await this.resolve(requester);
     if (!authorized) {
       throw new AuctionError(403, "FORBIDDEN", "permission_required", "Permissão insuficiente para exportar retiradas.");
     }
-    if (format !== "csv" && format !== "xlsx") {
+    if (format !== "csv" && format !== "xlsx" && format !== "pdf") {
       throw new AuctionError(400, "BAD_REQUEST", "invalid_format", "Formato inválido para exportar retiradas.");
     }
 
@@ -63,7 +73,7 @@ export class AuctionPickupExportJobs {
     const { key } = authorized;
     const jobId = this.jobs.enqueue(requester.tenantId, requester.userId, JOB_KIND, key);
     try {
-      this.executor.schedule(() => this.finish(jobId, requester, filters, format, key));
+      this.executor.schedule(() => this.finish(jobId, requester, filters, format, key, { showChassis }));
     } catch {
       this.jobs.markFailed(jobId);
     }
@@ -97,17 +107,29 @@ export class AuctionPickupExportJobs {
     return { access, key };
   }
 
-  private async finish(jobId: string, requester: Requester, filters: AuctionPickupReportFilters, format: ExportFormat, key: string): Promise<void> {
+  private async finish(jobId: string, requester: Requester, filters: AuctionPickupReportFilters, format: ExportFormat, key: string, print: ExportPrint): Promise<void> {
     if (this.jobs.get(jobId, requester, JOB_KIND)?.status !== "queued") return;
     try {
       const current = await this.resolve(requester);
       if (current?.key !== key) throw new Error("auction_pickup_export_authorization_changed");
 
-      const projection = await this.report.readExportProjection(requester.tenantId, current.access, filters);
-      const file = buildAuctionPickupExport(format, projection);
+      const ownerColumn = format === "pdf" ? pickupPdfOwnerColumn(print) : undefined;
+      const projection = await this.report.readExportProjection(requester.tenantId, current.access, filters, ownerColumn !== undefined);
+      const personalPartyIds = new Set<string>();
+      if (ownerColumn) {
+        for (const item of projection.items) {
+          if (!ownerColumn.value(item)?.trim()) continue;
+          if (!item.owner_party_id) throw new Error("auction_pickup_export_owner_reference_required");
+          personalPartyIds.add(item.owner_party_id);
+        }
+      }
+
+      const file = buildAuctionPickupExport(format, { ...projection, print });
       const { limit: _limit, offset: _offset, ...selection } = filters;
       await this.recordExport({
         requester, jobId, format, filters: selection, rowCount: file.rowCount, moneyRestricted: projection.money_restricted,
+        personalData: personalPartyIds.size > 0,
+        personalPartyIds: [...personalPartyIds],
       });
       if ((await this.resolve(requester))?.key !== key) throw new Error("auction_pickup_export_authorization_changed");
       this.jobs.markReady(jobId, file);
@@ -118,8 +140,9 @@ export class AuctionPickupExportJobs {
 }
 
 export function recordPrismaAuctionPickupExport(client: PrismaClient, event: ExportEvent): Promise<void> {
-  const { requester, jobId, filters, format, rowCount, moneyRestricted } = event;
-  return withTenantRls(client, requester.tenantId, async (tx) => {
+  const { requester, jobId, filters, format, rowCount, moneyRestricted, personalData, personalPartyIds } = event;
+  return client.$transaction(async (tx) => {
+    await setTenantRlsContext(tx, requester.tenantId);
     await tx.auditLog.create({
       data: {
         tenant_id: requester.tenantId,
@@ -132,7 +155,7 @@ export function recordPrismaAuctionPickupExport(client: PrismaClient, event: Exp
           format,
           record_count: rowCount,
           money_restricted: moneyRestricted,
-          personal_data: false,
+          personal_data: personalData,
           yard_id: filters.yardId ?? null,
           branch_id: filters.branchId ?? null,
           released_from: filters.releasedFrom?.toISOString() ?? null,
@@ -145,5 +168,12 @@ export function recordPrismaAuctionPickupExport(client: PrismaClient, event: Exp
         },
       },
     });
-  });
+    const parties = new PrismaPartyRepository(tx);
+    for (const partyId of personalPartyIds) {
+      await parties.logAccess({
+        tenantId: requester.tenantId, partyId, actorId: requester.userId,
+        fieldClass: "PERSONAL_DATA", purpose: AUCTION_PICKUP_EXPORT_EVENT,
+      });
+    }
+  }, { timeout: 60_000 });
 }

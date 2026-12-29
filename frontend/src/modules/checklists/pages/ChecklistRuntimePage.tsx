@@ -1,9 +1,10 @@
 import { CheckCircle2, RotateCcw } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
 import { StickyActionBar } from "../../../components/erp";
-import { Alert, Button, ErrorState, Skeleton } from "../../../components/ui";
+import { PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../components/patterns";
+import { Alert, Button, Skeleton } from "../../../components/ui";
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { describeChecklistRunLock } from "../checklist-run-lock";
@@ -34,7 +35,7 @@ import type {
   ChecklistRunComparison,
   CreateChecklistMarkerInput,
 } from "../types";
-import { buildChecklistContext } from "./ChecklistRunsPage";
+import { buildChecklistContext, isChecklistRefusal } from "./ChecklistRunsPage";
 
 export function ChecklistRuntimePage() {
   const navigate = useNavigate();
@@ -55,6 +56,39 @@ export function ChecklistRuntimePage() {
   const [completing, setCompleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [refused, setRefused] = useState(false);
+  const [stale, setStale] = useState<"load" | "comparison" | null>(null);
+  const [loadedAt, setLoadedAt] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  // Organização, filial e modelo do que está na tela: trocar qualquer um recomeça, sem resíduo do anterior.
+  const scope = `${activeContext?.tenantId ?? ""}|${activeContext?.branchId ?? ""}|${checklistId ?? ""}`;
+  const shownScope = useRef(scope);
+
+  useEffect(() => {
+    if (shownScope.current === scope) return;
+    shownScope.current = scope;
+    clearScreen();
+    setRefused(false);
+  }, [scope]);
+
+  function clearScreen() {
+    setSchema(null);
+    setRun(null);
+    setAnswers({});
+    setAttachments([]);
+    setMarkers([]);
+    setComparison(null);
+    setValidationErrors([]);
+    setStale(null);
+    setMessage(null);
+  }
+
+  /** O servidor recusou a leitura: nada do que estava na tela fica. */
+  function refuse() {
+    clearScreen();
+    setError(null);
+    setRefused(true);
+  }
 
   useEffect(() => {
     let active = true;
@@ -77,12 +111,20 @@ export function ChecklistRuntimePage() {
         setRun(createdRun);
         setAttachments(createdRun.attachments ?? []);
         setMarkers(createdRun.markers ?? []);
+        setRefused(false);
+        setStale(null);
+        setLoadedAt(new Date().toISOString());
 
         if (hasComparisonComponent(rendered)) {
           void refreshComparison(createdRun.id, active);
         }
-      } catch {
-        if (active) setError("Não foi possível iniciar a execução do checklist.");
+      } catch (cause) {
+        if (!active) return;
+        if (isChecklistRefusal(cause)) refuse();
+        else {
+          setError("Não foi possível iniciar a execução do checklist.");
+          setStale("load");
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -93,14 +135,14 @@ export function ChecklistRuntimePage() {
     return () => {
       active = false;
     };
-  }, [checklistId, context]);
+  }, [checklistId, context, attempt]);
 
   if (!context) {
-    return <ErrorState title="Contexto operacional indisponível" detail="Selecione uma organização antes de executar checklists." />;
+    return <StatePanel tone="error" title="Contexto operacional indisponível" detail="Selecione uma organização antes de executar checklists." />;
   }
 
   if (!checklistId) {
-    return <ErrorState title="Checklist inválido" detail="Informe um checklist publicado para iniciar execução." />;
+    return <StatePanel tone="empty" title="Checklist inválido" detail="Informe um checklist publicado para iniciar execução." />;
   }
 
   // CHECKLIST P1 PR-03 (D-CHK-P1-RUN-LIFECYCLE) — vistoria concluída/cancelada é somente leitura. A tela
@@ -221,9 +263,16 @@ export function ChecklistRuntimePage() {
     setComparisonLoading(true);
     try {
       const nextComparison = await getRunComparison(context, runId);
-      if (active) setComparison(nextComparison);
-    } catch {
-      if (active) setComparison(null);
+      if (active) {
+        setComparison(nextComparison);
+        setStale(null);
+        setLoadedAt(new Date().toISOString());
+      }
+    } catch (cause) {
+      if (!active) return;
+      if (isChecklistRefusal(cause)) refuse();
+      // Queda de rede ou erro 5xx: a comparação já lida fica, com o aviso de desatualizada.
+      else setStale("comparison");
     } finally {
       if (active) setComparisonLoading(false);
     }
@@ -234,22 +283,41 @@ export function ChecklistRuntimePage() {
     setValidationErrors((current) => current.filter((item) => item.componentId !== componentId));
   }
 
-  return (
-    <div className="page-stack">
-      <header className="page-heading page-heading--row">
-        <div>
-          <span>Runtime operacional</span>
-          <h1>{schema?.name ?? "Executar checklist"}</h1>
-          <p>Execução web de checklists publicados da organização.</p>
-        </div>
+  const header = (
+    <PageHeader
+      kicker="Operação"
+      title={schema?.name ?? "Executar checklist"}
+      subtitle="Execução web de checklists publicados da organização."
+      actions={
         <Button type="button" variant="secondary" onClick={() => navigate("/operations/checklists")}>
           <RotateCcw size={16} />
           Voltar
         </Button>
-      </header>
+      }
+    />
+  );
 
-      {loading ? <Skeleton lines={5} /> : null}
-      {error ? (
+  if (refused) {
+    return (
+      <div className="page-stack">
+        {header}
+        <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem acesso a esta execução de checklist. Peça ao administrador da organização." />
+      </div>
+    );
+  }
+
+  return (
+    <div className="page-stack">
+      {header}
+      {schema && stale ? (
+        <StaleDataBanner
+          lastUpdatedAt={loadedAt}
+          onRetry={() => (stale === "comparison" && run ? void refreshComparison(run.id) : setAttempt((current) => current + 1))}
+        />
+      ) : null}
+
+      {loading && !schema ? <Skeleton lines={5} /> : null}
+      {error && (schema || !stale) ? (
         <Alert title="Atenção operacional" tone="danger">
           {error}
         </Alert>
@@ -283,8 +351,16 @@ export function ChecklistRuntimePage() {
         </section>
       ) : null}
 
-      {!loading && !schema ? (
-        <ErrorState title="Schema indisponível" detail="O checklist publicado não retornou schema para execução." />
+      {!loading && !schema && stale ? (
+        <StatePanel
+          tone="error"
+          title="Não foi possível abrir o checklist"
+          detail="Verifique a conexão e tente de novo."
+          actions={<StatePanelAction label="Tentar de novo" onClick={() => setAttempt((current) => current + 1)} />}
+        />
+      ) : null}
+      {!loading && !schema && !stale ? (
+        <StatePanel tone="empty" title="Checklist indisponível" detail="O checklist publicado não retornou itens para execução." />
       ) : null}
 
       {schema ? (

@@ -3,6 +3,7 @@ import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/p
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute, readRouteParam } from "../core-saas/routes/http.js";
+import { registerProviderAssignmentRoutes } from "./provider-assignments.routes.js";
 import { ProviderStore } from "./provider-store.js";
 
 async function execute(request: Request, response: Response, status: number, work: (store: ProviderStore) => Promise<unknown>) {
@@ -28,6 +29,8 @@ async function execute(request: Request, response: Response, status: number, wor
 export function createProviderRouter() {
   const router = Router();
   router.use("/provider-connections", (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); }, tenantContextMiddleware, createPersistentRbacContextMiddleware());
+  router.use("/provider-assignments", tenantContextMiddleware, createPersistentRbacContextMiddleware());
+  registerProviderAssignmentRoutes(router, execute);
   router.get("/provider-connections", handleAsyncRoute(async (req, res) => {
     await execute(req, res, 200, store => store.list());
   }));
