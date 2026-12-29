@@ -366,6 +366,7 @@ export function ChecklistRuntimePage() {
       {schema ? (
         <div className="checklist-runtime-layout">
           <ChecklistRuntimeRenderer
+            key={`${schema.id}:${schema.version}:${run?.id ?? ""}`}
             context={context}
             schema={schema}
             run={run}

@@ -197,6 +197,7 @@ export function ItemMovimentacaoTab({
 
       {subModal === "link" || subModal === "unlink" ? (
         <StockTransferModal
+          key={`${item.id}:${subModal}`}
           mode={subModal}
           item={item}
           operatorOptions={operatorOptions}

@@ -249,6 +249,7 @@ export function WorkOrdersPage() {
 
       {revoke ? (
         <RevokeDispatchPrompt
+          key={`${revoke.workOrder.id}:${revoke.dispatchId}`}
           workOrderCode={revoke.workOrder.code}
           submitting={revokeBusy}
           errorMessage={revokeError}

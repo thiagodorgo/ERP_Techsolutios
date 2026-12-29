@@ -437,7 +437,7 @@ export function BranchFormModal({
           <span style={sectionStyle}>Marca</span>
           <div style={logoBoxStyle}>
             {branch && logoAttachmentId ? (
-              <BranchLogoPreview context={context} branchId={branch.id} logoAttachmentId={logoAttachmentId} width={84} height={40} alt={`Logo de ${branch.name}`} style={{ flexShrink: 0 }} />
+              <BranchLogoPreview key={`${branch.id}:${logoAttachmentId}`} context={context} branchId={branch.id} logoAttachmentId={logoAttachmentId} width={84} height={40} alt={`Logo de ${branch.name}`} style={{ flexShrink: 0 }} />
             ) : (
               <div style={logoPlaceholderStyle} aria-hidden="true">
                 sem logo
@@ -477,7 +477,7 @@ export function BranchFormModal({
                 <div key={doc} style={docCardStyle}>
                   <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4 }}>
                     {branch && logoAttachmentId ? (
-                      <BranchLogoPreview context={context} branchId={branch.id} logoAttachmentId={logoAttachmentId} width={56} height={26} alt="" />
+                      <BranchLogoPreview key={`${branch.id}:${logoAttachmentId}`} context={context} branchId={branch.id} logoAttachmentId={logoAttachmentId} width={56} height={26} alt="" />
                     ) : (
                       <span style={docLogoPlaceholderStyle}>sem logo</span>
                     )}

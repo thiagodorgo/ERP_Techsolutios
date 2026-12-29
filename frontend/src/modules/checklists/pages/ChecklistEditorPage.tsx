@@ -1251,6 +1251,7 @@ export function ChecklistEditorPage({
 
       {showPreviewModal ? (
         <ChecklistPreviewModal
+          key={`${checklistId}:${draft.type}`}
           draft={draft}
           organizationName={organizationName}
           blockers={publishBlockers}
