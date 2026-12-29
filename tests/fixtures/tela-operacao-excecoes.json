@@ -2,6 +2,13 @@
   "regra": "Exceção individual de par exige motivo comprovado (decisão do dono ou desenho registrado no produto, com arquivo:linha). Exceção não usada falha o teste; motivo em branco falha o teste.",
   "excecoes": [
     {
+      "screenId": "operations.dispatches",
+      "method": "GET",
+      "routeTemplate": "/api/v1/field-locations/latest",
+      "sourceFile": "frontend/src/modules/operations/map/operations-map.service.ts",
+      "reason": "OperationsDispatchesPage.tsx:264 e RemovalCallsPanel.tsx:126-132 consultam a posição apenas para escolher técnico e só com field_location:read. A rota mantém o vínculo com as telas de Mapa Operacional e Monitoramento."
+    },
+    {
       "screenId": "finance.dashboard",
       "method": "GET",
       "routeTemplate": "/api/v1/legacy-archive/records",

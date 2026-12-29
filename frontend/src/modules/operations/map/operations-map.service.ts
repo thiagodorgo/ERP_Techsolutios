@@ -35,20 +35,17 @@ const FLEET_BADGE_FETCH_LIMIT = 200;
 // (source "mock"); erro real de API → dataset VAZIO + razão (source "fallback").
 // Lista vazia vinda da API é estado vazio LEGÍTIMO (source "api"), não fallback.
 export async function getLatestFieldLocations(context: OperationsMapApiContext): Promise<OperationsMapData> {
+  const data = await getLatestTechnicianLocations(context);
+  if (data.locations.length === 0) return data;
+  return enrichOperationsMapData(context, data);
+}
+
+export async function getLatestTechnicianLocations(context: OperationsMapApiContext): Promise<OperationsMapData> {
   if (isMockMode()) return { locations: [], source: "mock" };
 
   try {
     const response = await apiRequest<unknown>("/field-locations/latest", context);
-    const locations = adaptFieldLocationsResponse(response);
-
-    if (locations.length === 0) {
-      return { locations, source: "api" };
-    }
-
-    return enrichOperationsMapData(context, {
-      locations,
-      source: "api",
-    });
+    return { locations: adaptFieldLocationsResponse(response), source: "api" };
   } catch {
     return {
       locations: [],
