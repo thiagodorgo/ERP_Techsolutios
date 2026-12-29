@@ -417,6 +417,36 @@ export function composePatioRecovery(deps: {
   };
 }
 
+/** A reemissão só opera sobre a sessão do Checkout emitida para a intenção persistida. */
+export async function resolvePatioReissueCancellation(
+  intent: Pick<ImpoundPaymentIntent, "id" | "provider" | "externalChargeId">,
+) {
+  const sessionId = intent.externalChargeId;
+  if (intent.provider !== PATIO_CHARGE_PROVIDER || !sessionId?.startsWith("cs_")) return undefined;
+  const vault = await createDefaultVaultRuntime();
+  const stripe = (await enabledPatioPaymentPorts(vault))[PATIO_CHARGE_PROVIDER];
+  if (!stripe) return undefined;
+
+  function assertSession(id: string) {
+    if (id !== sessionId) throw new Error("patio_reissue_session_mismatch");
+  }
+
+  return {
+    async getCharge(id: string) {
+      assertSession(id);
+      const charge = await stripe.getCharge(id);
+      if (charge.raw.id !== sessionId || charge.raw.externalReference !== "patio:" + intent.id) {
+        throw new Error("patio_reissue_reference_mismatch");
+      }
+      return charge;
+    },
+    async cancelCharge(id: string) {
+      assertSession(id);
+      return stripe.cancelCharge(id);
+    },
+  };
+}
+
 export function composePatioRequery(
   deps: Omit<Parameters<typeof createImpoundPaymentRequery>[0], "composeSettlement"> & PatioSettlementDeps,
 ): ImpoundPaymentRequery {
