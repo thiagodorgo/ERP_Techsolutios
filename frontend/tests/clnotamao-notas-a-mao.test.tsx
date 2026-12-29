@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
 import { elements, installMiniDom, propsOf, serialize, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
+import { abrirTodas } from "./helpers/abrir-todas";
 
 // B-LEG-M07-05 (05c) — a nota lançada à mão, no painel REAL, contra um "servidor" que guarda a nota por chave de tentativa.
 // O que se prova pela porta da interface: a justificativa e a identificação são exigidas; o corpo é o do contrato; repetir
@@ -107,6 +108,7 @@ async function mount(permissions: readonly string[] = WRITE, props: Record<strin
   const root = createRoot(container as unknown as Element);
   await act(async () => root.render(h(MemoryRouter, { initialEntries: ["/patios/processos/proc-1"] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, screen ?? h(ManualNotesPanel, { processId: "proc-1", ...props })))))));
   await settle();
+  if (await abrirTodas(container, act)) await settle();
   return {
     container,
     unmount: async () => {

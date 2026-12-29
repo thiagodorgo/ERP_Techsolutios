@@ -31,7 +31,7 @@ function respond(data: unknown, status = 200) {
   return Response.json(data, { status });
 }
 
-async function mount(t: TestContext, entry: string, appearance = "A", grants = permissions) {
+async function mount(t: TestContext, entry: string, appearance = "C", grants = permissions) {
   const requests: URL[] = [];
   const missing = new Set<string>();
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
@@ -100,17 +100,13 @@ async function mount(t: TestContext, entry: string, appearance = "A", grants = p
   return { container, requests, missing, address: () => address };
 }
 
-async function openGuide(t: TestContext, appearance = "A", grants = permissions) {
+async function openGuide(t: TestContext, appearance = "C", grants = permissions) {
   const page = await mount(t, dossier, appearance, grants);
   const { container } = page;
   assert.ok(elements(container, el => el.getAttribute("data-aparencia") === appearance).length, text(container));
-  if (appearance !== "A") {
-    const opener = elements(container, el => appearance === "B"
-      ? el.getAttribute("role") === "tab" && text(el).includes("Débitos e liberação")
-      : el.getAttribute("data-row-key") === "liberacao")[0];
-    assert.ok(opener);
-    await act(() => opener.click());
-  }
+  const opener = elements(container, el => el.getAttribute("data-row-key") === "liberacao")[0];
+  assert.ok(opener);
+  await act(() => opener.click());
   const guide = elements(container, el => hasClass(el, "m03-guia-debitos"))[0];
   assert.ok(guide, "Guia de débitos aberta");
   const links = elements(guide, el => el.localName === "a" && el.getAttribute("href")?.startsWith(fiscalPath) === true);
@@ -133,7 +129,7 @@ test("T-F3-01 · a guia abre o destino fiscal com apenas o processo do dossiê",
 });
 
 test("T-F3-02 · sem leitura fiscal, a guia mantém o lançamento e oculta o atalho", async t => {
-  const { guide, links } = await openGuide(t, "A", [...guidePermissions, "charging:create"]);
+  const { guide, links } = await openGuide(t, "C", [...guidePermissions, "charging:create"]);
   assert.match(text(guide), /Lançar encargo/);
   assert.equal(links.length, 0);
   assert.doesNotMatch(text(guide), /Documentos fiscais do processo/);
@@ -149,8 +145,8 @@ test("T-F3-03 · processo indisponível em 404 não produz atalho nem expõe o i
   assert.equal(requests.length, 0);
 });
 
-test("T-F3-04 · A, B e C abrem o mesmo destino a partir da guia", async t => {
-  for (const appearance of ["A", "B", "C"]) {
+test("T-F3-04 · o desenho único abre o destino a partir da guia", async t => {
+  for (const appearance of ["C"]) {
     await t.test(appearance, async sub => {
       const page = await openGuide(sub, appearance, [...permissions, "charging:create"]);
       assert.match(text(page.guide), /Lançar encargo/);
@@ -189,7 +185,7 @@ test("T-F3-06 · recarregar o endereço do link mantém a primeira página filtr
 });
 
 test("com a leitura fiscal e sem a tela, a guia oculta o destino fiscal", async t => {
-  const { guide, links } = await openGuide(t, "A", [...guidePermissions, "charging:create", "fiscal_documents:read"]);
+  const { guide, links } = await openGuide(t, "C", [...guidePermissions, "charging:create", "fiscal_documents:read"]);
   assert.match(text(guide), /Lançar encargo/);
   assert.equal(links.length, 0);
   assert.doesNotMatch(text(guide), /Documentos fiscais do processo/);

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
 import { elements, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
+import { abrirTodas } from "./helpers/abrir-todas";
 
 process.env.VITE_USE_MOCKS = "false";
 
@@ -20,7 +21,6 @@ const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, Route, Routes, useLocation } = await import("react-router-dom");
 const { ProcessoDossiePage } = await import("../src/modules/patios/processes/pages/ProcessoDossiePage");
-const { AppearanceChoices } = await import("./helpers/appearance-choices");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
@@ -159,7 +159,7 @@ function PathProbe() {
   return null;
 }
 
-async function mount(options: { readonly appearance?: "A" | "B" | "C" } = {}) {
+async function mount(_options: { readonly appearance?: "C" } = {}) {
   installFetch();
   dom.intervals.length = 0;
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
@@ -170,16 +170,14 @@ async function mount(options: { readonly appearance?: "A" | "B" | "C" } = {}) {
         h(AuthProvider, null,
           h(TenantProvider, null,
             h(PermissionProvider, null,
-              h("div", { "data-menu": "" }, h(AppearanceChoices, { onChosen: () => undefined })),
               h(PathProbe),
               h(Routes, null, h(Route, { path: "/patios/processos/:processId", element: h(ProcessoDossiePage) })))))),
     );
   });
   await settle();
-  // A aparência é guardada em memória entre montagens: escolhe sempre, inclusive a A.
-  await choose(container, options.appearance ?? "A");
-  if (options.appearance === "B") await press(elements(container, (el) => el.getAttribute("role") === "tab" && text(el).includes("Custódia e vaga"))[0]);
-  if (options.appearance === "C") await press(elements(container, (el) => el.localName === "tr" && el.getAttribute("data-row-key") === "custodia")[0]);
+  // A ficha tem um desenho só (C), com uma seção aberta por vez: abre todas para ler a tela inteira.
+  assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "C");
+  if (await abrirTodas(container, act)) await settle();
   return {
     container,
     unmount: async () => {
@@ -189,7 +187,6 @@ async function mount(options: { readonly appearance?: "A" | "B" | "C" } = {}) {
   };
 }
 
-const LABELS = { A: "A · Página padrão, seções empilhadas", B: "B · Indicadores no topo e abas", C: "C · Resumo em blocos e seções que abrem" } as const;
 const pageRoot = (container: MiniDomNode) => elements(container, (el) => el.hasAttribute("data-aparencia"))[0];
 const byAria = (root: MiniDomNode, label: string) => elements(root, (el) => el.localName === "button" && el.getAttribute("aria-label") === label)[0];
 const byId = (root: MiniDomNode, id: string) => elements(root, (el) => el.getAttribute("id") === id)[0];
@@ -210,14 +207,6 @@ async function typeInto(el: MiniDomElement | undefined, value: string) {
   await act(async () => {
     (propsOf(el).onChange as (event: unknown) => void)({ target: { value }, currentTarget: { value } });
   });
-}
-
-async function choose(container: MiniDomNode, letter: "A" | "B" | "C") {
-  const item = elements(container, (el) => el.getAttribute("role") === "group" && el.getAttribute("aria-labelledby") === "aparencia-processo-dossie")
-    .flatMap((group) => elements(group, (el) => el.getAttribute("role") === "menuitemradio" && text(el).includes(LABELS[letter])))[0];
-  assert.ok(item, `opção ${LABELS[letter]} no menu de aparência`);
-  await press(item);
-  assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), letter);
 }
 
 function resetNet(over: Partial<Net> = {}) {
@@ -244,7 +233,7 @@ test("B-LEG-M01-05c: processo anulado aparece Anulado, tom audit, sem ação da 
   assert.equal(list.items[0]?.statusLabel, "Anulado", "sem rótulo do servidor, o rótulo de reserva é Anulado");
 
   for (const serverLabel of ["Anulado", null] as const) {
-    for (const appearance of ["A", "B", "C"] as const) {
+    for (const appearance of ["C"] as const) {
       seed(["impound:read", "impound:transition", "impound:update"]);
       resetNet({ status: "CANCELLED", statusLabel: serverLabel });
       const view = await mount({ appearance });

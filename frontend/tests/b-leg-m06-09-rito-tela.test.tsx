@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
 import { elements, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
+import { abrirTodas } from "./helpers/abrir-todas";
 
 // Toda afirmação "ok" leva mensagem e nenhuma compara elemento: sem isso, a falha tenta imprimir a árvore e trava o arquivo.
 process.env.VITE_USE_MOCKS = "false";
@@ -189,6 +190,7 @@ async function mount(entry: "ficha" | "janela") {
     root.render(h(MemoryRouter, { initialEntries: [`/patios/processos/${PROCESS_ID}`] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, screen)))));
   });
   await settle();
+  if (await abrirTodas(container, act)) await settle();
   if (entry === "janela") await press(elements(container, (el) => el.getAttribute("role") === "tab" && text(el).trim() === "Liberação")[0]);
   return {
     container,

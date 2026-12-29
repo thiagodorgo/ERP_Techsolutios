@@ -111,6 +111,8 @@ test("T-06: no dossiê real, perfil sem impound:update não recebe a ação de p
   const h = React.createElement;
   await React.act(async () => root.render(h(MemoryRouter, { initialEntries: ["/patios/processos/process-1"] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(Routes, null, h(Route, { path: "/patios/processos/:processId", element: h(ProcessoDossiePage) }))))))));
   await settle();
+  const { abrirTodas } = await import("./helpers/abrir-todas");
+  if (await abrirTodas(host, React.act)) await settle();
   assert.match(text(host), /Pessoas do processo/);
   assert.equal(elements(host, (element) => element.localName === "button").some((element) => text(element).includes("Registrar pessoa")), false, elements(host, (element) => element.localName === "button").map(text).filter((label) => label.includes("Registrar pessoa")).join("|"));
   await React.act(async () => root.unmount());

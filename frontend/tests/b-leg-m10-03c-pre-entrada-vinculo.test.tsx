@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
 import { elements, installMiniDom, propsOf, text, type MiniDomElement } from "./helpers/mini-dom";
+import { abrirTodas } from "./helpers/abrir-todas";
 
 // B-LEG-M10-03 (03c) — pré-entrada simples e vínculo posterior com a OS, com as telas MONTADAS e um servidor de mentira que
 // responde pelo contrato. O corpo da criação passa pelo normalizador real do servidor. Dados sintéticos.
@@ -122,6 +123,7 @@ async function mountPage(path: string, permissions: readonly string[], backendRo
     ),
   );
   await settle();
+  if (await abrirTodas(container, act)) await settle();
   return { container, unmount: () => act(async () => root.unmount()) };
 }
 
