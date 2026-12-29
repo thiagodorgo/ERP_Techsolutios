@@ -21,6 +21,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../capturas/captura_helper.dart';
+
 const _tenant = 'tenant-b117';
 
 const _session = BootstrapSession(
@@ -258,14 +260,22 @@ void main() {
     });
 
     testWidgets('MB-4g: assinatura usa três temas e alvos de 48 dp', (t) async {
-      for (final theme in [
-        ErpMobileTheme.light(),
-        ErpMobileTheme.dark(),
-        ErpMobileTheme.highContrast(),
-      ]) {
+      fixarTela(t, const Size(360, 640));
+      if (capturasDir != null) {
+        await t.runAsync(() async {
+          await loadRoboto();
+          await loadMaterialIcons();
+        });
+      }
+      for (final mode in AppThemeMode.values) {
         for (final scale in [1.0, 1.3, 2.0]) {
           await t.pumpWidget(const SizedBox.shrink());
-          await t.pumpWidget(_wrapRun(_store(), theme: theme, scale: scale));
+          await t.pumpWidget(
+            RepaintBoundary(
+              key: capturaKey,
+              child: _wrapRun(_store(), theme: temaDe(mode), scale: scale),
+            ),
+          );
           await t.pumpAndSettle();
           await t.tap(find.byKey(const Key('signature-open')));
           await t.pumpAndSettle();
@@ -291,6 +301,11 @@ void main() {
             expect(size.width, greaterThanOrEqualTo(48));
           }
           expect(t.takeException(), isNull);
+          if (scale == 1 && capturasDir != null) {
+            await t.drag(find.byType(SignaturePad), const Offset(36, 44));
+            await t.pumpAndSettle();
+            await capturar(t, 'assinatura-${mode.name}', pixelRatio: 1);
+          }
         }
       }
     });
