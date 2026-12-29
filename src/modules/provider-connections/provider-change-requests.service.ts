@@ -81,7 +81,7 @@ export class ProviderChangeRequestsService {
     const publicChange = { change, reason };
     const digest = requestDigest(publicChange);
     const existing = await tx.findByAction(actor.userId, clientActionId);
-    if (existing) return this.replay(existing, digest, clientActionId, value);
+    if (existing) return this.replay(reach, existing, digest, clientActionId, value);
 
     // O reconhecimento sai do banco, nesta transação. Campo, papel ou cabeçalho do cliente não contam.
     const appliesOnCreation = await this.gate.recognizeGroupManager(); // create
@@ -102,7 +102,7 @@ export class ProviderChangeRequestsService {
     if (!request) {
       const winner = await tx.findByAction(actor.userId, clientActionId);
       if (!winner) throw changeRequestError(409, "change_conflict");
-      return this.replay(winner, digest, clientActionId, value);
+      return this.replay(reach, winner, digest, clientActionId, value);
     }
 
     if (!appliesOnCreation) await this.recordRequested(tx, request);
@@ -168,7 +168,8 @@ export class ProviderChangeRequestsService {
   }
 
   /** Mesma ação do cliente: devolve o pedido original, ou recusa se o conteúdo ou o segredo mudou. */
-  private replay(existing: ProviderChangeRequest, digest: string, clientActionId: string, value: unknown) {
+  private replay(reach: ProviderAssignmentReach, existing: ProviderChangeRequest, digest: string, clientActionId: string, value: unknown) {
+    if (!reachesProviderChange(reach, existing)) throw changeRequestError(404, "change_request_not_found");
     if (existing.requestDigest !== digest) throw changeRequestError(409, "idempotency_conflict");
     if (existing.operation === "rotate_credential") {
       const macKey = keyForVersion(this.keys, existing.valueMacKeyVersion!);
