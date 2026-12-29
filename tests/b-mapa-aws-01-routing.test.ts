@@ -307,6 +307,29 @@ test("T-R06 pedido = Car + DepartNow + Simple + Summary", async () => {
   assert.equal(JSON.stringify(sent).includes(WO), false);
 });
 
+test("P-MAPA-DESTINO-IGUALDADE-EXATA — destino com diferença mínima é aceito; destino errado é recusado", async () => {
+  const build = (lastPoint: readonly [number, number]) => new AmazonLocationClient({
+    region: "sa-east-1",
+    serverKey: "test-only-key",
+    fetchImpl: async () => Response.json({
+      Routes: [{
+        Summary: { Distance: 10_000, Duration: 600 },
+        Legs: [{ Geometry: { LineString: [[0, 0], lastPoint] } }],
+      }],
+    }),
+  });
+
+  // Diferença mínima (~5 m na latitude): aceita a rota em vez de cair na linha reta.
+  const snapped = await build([1, 1.00005]).calculateRoute({ origin: [0, 0], destination: [1, 1], includeTolls: false });
+  assert.equal(snapped.distanceMeters, 10_000);
+  assert.deepEqual(snapped.geometry, [[0, 0], [1, 1.00005]]);
+
+  // Destino realmente errado (~55 km): continua recusado — a tolerância não afrouxa a guarda.
+  const wrong = await build([1, 0.5]).calculateRoute({ origin: [0, 0], destination: [1, 1], includeTolls: false })
+    .then(() => null, (error: unknown) => error);
+  assert.ok(wrong instanceof AmazonLocationError && wrong.reason === "upstream_error");
+});
+
 test("T-R07 2ª chamada igual → 1 fetch", async () => {
   const harness = makeService();
   await harness.service.batch(actor(), [{ workOrderId: WO }]);
