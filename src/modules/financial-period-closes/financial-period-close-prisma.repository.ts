@@ -110,7 +110,7 @@ export class PrismaFinancialPeriodCloseStore implements FinancialPeriodCloseStor
     const [titleRows, entryRows] = await Promise.all([
       tx.financialTitle.findMany({
         where: { tenant_id: tenantId, competencia: period, deleted_at: null },
-        select: { id: true, direction: true, amount: true, paid_amount: true, status: true },
+        select: { id: true, direction: true, amount: true, paid_amount: true, abatement_amount: true, status: true },
       }),
       tx.financialEntry.findMany({
         where: { tenant_id: tenantId, competencia: period, deleted_at: null },
@@ -122,6 +122,7 @@ export class PrismaFinancialPeriodCloseStore implements FinancialPeriodCloseStor
       direction: row.direction,
       amount: Number(row.amount),
       paidAmount: Number(row.paid_amount),
+      abatementAmount: Number(row.abatement_amount),
       status: row.status,
     }));
     const entries: PeriodEntryRow[] = entryRows.map((row) => ({ direction: row.direction, amount: Number(row.amount), reconciled: row.reconciled }));

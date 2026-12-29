@@ -129,6 +129,42 @@ test("[pós-análise M-1] balance.receivableOpen/payableOpen EXCLUEM títulos ca
   assert.equal(snap.titles.byStatus.cancelled, 2);
 });
 
+// G1 P-SNAPSHOT-FECHAMENTO-ABATIMENTO-2112 — sumOpen tem de descontar abatement_amount: título quitado
+// com abatimento (paid + abated == amount) NÃO pode aparecer como saldo em aberto no fechamento.
+test("[abatement] balance.*Open desconta abatement_amount (título quitado com abatimento não fica em aberto)", () => {
+  const ctx = { period: "2026-07", computedAt: "2026-07-31T00:00:00.000Z", closedBy: null, forced: false, forcedReason: null };
+  const titles = [
+    // quitado: 500 pagos + 500 abatidos → aberto 0 (antes do conserto: 500)
+    { id: "t1", direction: "receivable", amount: 1000, paidAmount: 500, abatementAmount: 500, status: "paid" },
+    // parcial com abatimento: 800 − 200 − 100 → 500
+    { id: "t2", direction: "receivable", amount: 800, paidAmount: 200, abatementAmount: 100, status: "partially_paid" },
+    // parcial sem abatimento: 600 − 100 → 500
+    { id: "t3", direction: "payable", amount: 600, paidAmount: 100, abatementAmount: 0, status: "partially_paid" },
+  ] as never;
+  const snap = computeSnapshotBody(titles, [] as never, ctx);
+  assert.equal(snap.balance.receivableOpen, 500); // 0 + 500
+  assert.equal(snap.balance.payableOpen, 500); // 500
+});
+
+// G1 — o caminho real do fechamento (memória) carrega abatement_amount e o subtrai do saldo em aberto.
+test("[abatement] fechamento pelo serviço desconta abatimento do saldo em aberto", async () => {
+  const { periods, titles, accounts, titleRepo } = setup();
+  const ctx = actor();
+  const account = await accounts.create(ctx, { name: `Caixa ${randomUUID()}` });
+  const title = await titles.create(ctx, receivable({ account_id: account.id, amount: 1000 }));
+  await titleRepo.applyPaymentGuarded({
+    tenantId: ctx.tenantId,
+    financialTitleId: title.id,
+    amount: 500,
+    abatementAmount: 500,
+    updatedBy: ctx.userId,
+  });
+  const { record } = await periods.close(ctx, "2026-07", {});
+  const snap = record.snapshot!.latest;
+  assert.equal(snap.titles.byStatus.paid, 1);
+  assert.equal(snap.balance.receivableOpen, 0); // 1000 − 500 − 500
+});
+
 // 4 — reconcile em período FECHADO PASSA (exento do chokepoint) e NÃO altera o snapshot congelado (M1).
 test("reconcile em período FECHADO passa e não altera o snapshot congelado", async () => {
   const { periods, entries, accounts, entryRepo, closeRepo } = setup();
