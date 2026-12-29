@@ -61,12 +61,12 @@ test("T-04/T-05: a rota da volta antes da abertura é atômica e não cruza orga
       for (const [eventType, metadata] of APPROVAL_SEQUENCE) {
         const client_action_id = `${rollbackId}:seed:${eventType}`;
         const integrity_sha256 = computeRollbackEventIntegrity({
-          eventType, eventRef: `${rollbackId}:${eventType}`, clientActionId: client_action_id,
+          eventType, eventRef: `${rollbackId}_${eventType}`, clientActionId: client_action_id,
           sourceOccurredAt: now.toISOString(), actorUserId: randomUUID(),
           reasonCode: "legacy_rollback_requested", reasonNote: "fixture", metadata, previousHash,
         });
         await appendRollbackEvent(tx, scope, {
-          phase: "BEFORE_OPEN", event_type: eventType, event_ref: `${rollbackId}:${eventType}`,
+          phase: "BEFORE_OPEN", event_type: eventType, event_ref: `${rollbackId}_${eventType}`,
           client_action_id, source_occurred_at: now, actor_user_id: randomUUID(),
           reason_code: "legacy_rollback_requested", reason_note: "fixture", metadata, integrity_sha256,
         });

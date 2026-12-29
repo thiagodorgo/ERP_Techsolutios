@@ -542,31 +542,33 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
       return result;
     });
 
-    // Os dois lados entram pelo executor real do par (runPair). A trava de origem do projectM04Batch
-    // serializa o par entre runners: quem chega depois bloqueia nela e, ao adquiri-la, relê os destinos
-    // do vencedor — replay, sem segundo título nem segunda entrada.
+    // A concessão por organização serializa runners completos. B concorre no executor financeiro real
+    // com a mesma chave, e volta pelo runner normal depois do conflito para reler os mapas de A.
     const firstRun = runPair(clientA, operator.id, accountRows);
     const first = captureSettled(firstRun);
-    let contender: Promise<Awaited<ReturnType<typeof runPair>>> | undefined;
+    let contender: Promise<Awaited<ReturnType<typeof applyLegacyM04Finance>>> | undefined;
     try {
       await Promise.race([claimed, first.then((outcome) => {
         expectAllFulfilled([outcome], "A antes da barreira");
         assert.fail("A terminou sem reivindicar o lançamento antes do commit");
       })]);
-      contender = runPair(clientB, replayOperator.id, accountRows);
+      contender = withTenantRls(clientB, tenantId, async (tx) => {
+        const [backend] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+        assert.equal(backend?.pid, pidB);
+        return applyLegacyM04Finance(createFinancialUowContextForTx(tx, tenantId), competingMoney, undefined);
+      }, { isolationLevel: "ReadCommitted", timeout: 15_000 });
       const blocked = await waitForOwnBlockedOrSettled(admin, {
         applicationName: applicationB, loserPid: pidB, blockedBy: pidA,
-        queryFragment: "pg_advisory_xact_lock", loser: captureSettled(contender),
-        label: "T-25: B aguarda a trava de origem do par segurada por A", timeoutMs: 8_000,
+        queryFragment: "INSERT INTO financial_title_launches", loser: contender,
+        label: "T-25: B aguarda o INSERT da chave reivindicada por A", timeoutMs: 8_000,
       });
-      assert.match(blocked, /^bloqueado: /);
+      assert.match(blocked, /^bloqueado: INSERT INTO financial_title_launches/i);
     } finally {
       releaseClaim();
       await Promise.allSettled(contender ? [firstRun, contender] : [firstRun]);
     }
-    const contenderBatch = await contender!;
-    assert.notEqual(contenderBatch.id, (await firstRun).id);
-    assert.equal(m04CheckpointOf(contenderBatch.checkpoint)?.replayed, 1);
+    assert.ok(contender);
+    assert.ok(expectRejected(await captureSettled(contender), "claim concorrente de B") instanceof M04OriginClaimConflict);
     const firstBatch = await firstRun;
     const after = await countsBefore();
     assert.equal(after[0], before[0]! + 1);
@@ -599,8 +601,9 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
     assert.equal(launch.client_action_id, actionId);
     assert.equal(launch.request_fingerprint, claimCalls[0]?.requestFingerprint);
     assert.equal(entry.client_action_id, legacyM04OriginActionId(origin, "settlement"));
-    assert.deepEqual(claimedIds, [launch.id]);
-    assert.equal(claimCalls.length, 1);
+    assert.deepEqual(claimedIds, [launch.id, undefined]);
+    assert.equal(claimCalls.length, 2);
+    assert.deepEqual(claimCalls[0], claimCalls[1], "A e B disputam o mesmo trio e fingerprint");
 
     const committed = await snapshot();
     const replayBatch = await runPair(clientB, replayOperator.id, [...accountRows].reverse());
@@ -614,7 +617,7 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
     assert.equal(replayBatch.rows_held, 0n);
     assert.deepEqual(reads, [
       { key: [tenantId, launch.created_by, actionId], id: undefined },
-      { key: [tenantId, launch.created_by, actionId], id: launch.id },
+      { key: [tenantId, launch.created_by, actionId], id: undefined },
       { key: [tenantId, launch.created_by, actionId], id: launch.id },
     ]);
     assert.deepEqual(await countsBefore(), after);
@@ -645,7 +648,7 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
       { key: [tenantId, launch.created_by, actionId], id: launch.id },
     ]);
     assert.deepEqual(divergent, { kind: "hold", motive: "ajuste_sem_predecessor" });
-    assert.equal(claimCalls.length, 1);
+    assert.equal(claimCalls.length, 2);
     assert.deepEqual(await persistedUnit(), beforeDivergence);
 
     const indexes = await admin.$queryRaw<Array<{ indexname: string; indexdef: string }>>`

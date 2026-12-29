@@ -346,7 +346,7 @@ async function criarVistoria(
   const created = await requestJson(baseUrl, "/api/v1/mobile/checklist-runs", {
     method: "POST",
     headers,
-    body: { checklistId },
+    body: { checklistId, collectionJustification: "Não foi possível concluir no local." },
   });
   assert.equal(created.status, 201, `criação da vistoria falhou: ${JSON.stringify(created.body)}`);
   return { id: created.body.data.id as string };

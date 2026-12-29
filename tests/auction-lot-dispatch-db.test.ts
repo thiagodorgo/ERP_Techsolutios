@@ -912,7 +912,10 @@ test("F7 ponta a ponta DB+HTTP: create -> prepare (foto EXIF6 >1600 + PNG) -> se
     assert.equal(listed[0]?.status, "CONFIRMED");
     assert.ok(listed[0]?.downloadedAt instanceof Date);
     assert.ok(listed[0]?.confirmedAt instanceof Date);
-    assert.equal(listed[0]?.confirmedIpPrefix, "127.0.0.0/24");
+    const [confirmed] = await withTenantRls(role.client, org.tenantId, (tx) => tx.$queryRawUnsafe<Array<{ confirmed_ip_prefix: string | null }>>(
+      `SELECT confirmed_ip_prefix FROM auction_lot_dispatches WHERE id=$1::uuid`, created.id,
+    ));
+    assert.equal(confirmed?.confirmed_ip_prefix, "127.0.0.0/24");
   } finally {
     if (portalServer) await new Promise<void>((resolve) => portalServer!.close(() => resolve()));
     if (storageTenantDir) await rm(storageTenantDir, { recursive: true, force: true });

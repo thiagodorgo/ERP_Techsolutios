@@ -227,6 +227,9 @@ if (!connectionString) {
         return row!;
       };
       assert.deepEqual(await objects(), { t: 1, c: 1, f: 1, i: 1 });
+      // O alcance por grupo (20270111010000_user_scope_yard_group) nasceu depois e referencia yard_groups: a volta desta
+      // migração exige desfazer antes a dependente. Aqui sai só a chave estrangeira dela, na base própria do drill.
+      await db.$executeRawUnsafe(`ALTER TABLE "user_access_scopes" DROP CONSTRAINT "user_access_scopes_yard_group_fkey"`);
       for (const statement of downStatements()) await db.$executeRawUnsafe(statement);
       assert.deepEqual(await objects(), { t: 0, c: 0, f: 0, i: 0 });
       for (const statement of upStatements()) await db.$executeRawUnsafe(statement);
