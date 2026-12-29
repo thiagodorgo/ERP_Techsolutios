@@ -1,5 +1,5 @@
 import { isMockMode } from "../../../config/env";
-import { apiRequest } from "../../../services/api/client";
+import { ApiError, apiRequest } from "../../../services/api/client";
 import { adaptCitiesResponse, adaptCityResponse } from "./cities.adapter";
 import type {
   CitiesApiContext,
@@ -23,9 +23,10 @@ export async function listCitiesFromApi(context: CitiesApiContext, params: Parti
   try {
     const response = await apiRequest<unknown>(`/geographic-codes${buildQuery(params)}`, context);
     return adaptCitiesResponse(response, "api");
-  } catch {
+  } catch (error) {
     return {
       items: [],
+      forbidden: error instanceof ApiError && error.status === 403,
       pagination: { ...EMPTY_PAGINATION },
       source: "fallback",
       fallbackReason: "Não foi possível consultar as Cidades.",

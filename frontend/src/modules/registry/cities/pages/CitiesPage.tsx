@@ -1,6 +1,6 @@
-import { CheckCircle2, Map as MapIcon, MapPin, Pencil, Plus } from "lucide-react";
+import { CheckCircle2, Map as MapIcon, MapPin, Pencil, Plus, WifiOff } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../../components/dense-list";
@@ -41,13 +41,39 @@ function filterCitiesForList(items: readonly CityItem[], filters: { search: stri
   return filterCities(items, { search: filters.search, kind: "all" });
 }
 
+// Trocar de organização, filial ou pessoa remonta a tela: nada do contexto anterior (lista, filtro, janela) sobra.
 export function CitiesPage() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
+  return <CitiesView key={`${activeContext?.tenantId ?? ""}|${activeContext?.branchId ?? ""}|${session?.user.id ?? ""}`} />;
+}
+
+function useOnline(onBack: () => void): boolean {
+  const [online, setOnline] = useState(() => typeof navigator === "undefined" || navigator.onLine !== false);
+  useEffect(() => {
+    const up = () => {
+      setOnline(true);
+      onBack();
+    };
+    const down = () => setOnline(false);
+    window.addEventListener?.("online", up);
+    window.addEventListener?.("offline", down);
+    return () => {
+      window.removeEventListener?.("online", up);
+      window.removeEventListener?.("offline", down);
+    };
+  }, [onBack]);
+  return online;
+}
+
+function CitiesView() {
+  const { session } = useAuth();
+  const { activeContext } = useTenantContext();
   const { can } = usePermissions();
-  const { items, pagination, source, loading, error, refresh } = useCities(STABLE_FILTERS);
+  const { items, pagination, source, forbidden, loading, error, refresh } = useCities(STABLE_FILTERS);
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
+  const online = useOnline(refresh);
 
   const [editing, setEditing] = useState<CityItem | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
@@ -165,7 +191,7 @@ export function CitiesPage() {
     <PageHeader kicker="Cadastros" title="Cidades" subtitle="Cidades atendidas da organização — municípios e UFs com código IBGE." actions={actions} />
   );
 
-  if (!canRead) {
+  if (!canRead || forbidden) {
     return (
       <section className="page-stack work-orders-page">
         {header()}
@@ -175,6 +201,7 @@ export function CitiesPage() {
   }
 
   const filtered = Boolean(filter) || dense.hasActiveFilters;
+  const searching = dense.search.trim();
   const filterLabel = !filter ? null : filter.startsWith("uf:") ? (filter === `uf:${NO_UF}` ? NO_UF : `UF ${filter.slice(3)}`) : CARD_FILTERS[filter as CardFilter].label;
 
   return (
@@ -190,12 +217,19 @@ export function CitiesPage() {
         </>,
       )}
 
-      {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
+      {!online && rows.length > 0 ? (
+        <div role="status" data-state="offline" className="pat-banner pat-banner--warning">
+          <WifiOff size={14} aria-hidden="true" />
+          <span>Sem conexão — a lista mostrada é a última carregada.</span>
+        </div>
+      ) : kept ? (
+        <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} />
+      ) : null}
 
       <div className="pat-kpi-row pat-kpi-row--3" aria-busy={loading || undefined}>
         <KpiStatCard icon={MapPin} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={count("cities")} label="Cidades" hint={windowNote} pressed={filter === "cities"} onClick={() => toggleFilter("cities")} />
         <KpiStatCard icon={MapIcon} iconBg="var(--ps-superficie-2)" iconColor="var(--text-secondary)" value={count("states")} label="Estados" hint={windowNote} pressed={filter === "states"} onClick={() => toggleFilter("states")} />
-        <KpiStatCard icon={CheckCircle2} iconBg="var(--ps-ok-fundo)" iconColor="var(--ps-ok)" value={count("attended")} label="Atendidas" hint={windowNote} pressed={filter === "attended"} onClick={() => toggleFilter("attended")} />
+        <KpiStatCard icon={CheckCircle2} iconBg="var(--ps-ok-fundo)" iconColor="var(--ps-ok)" value={count("attended") === "—" ? "—" : total} label="Atendidas" pressed={filter === "attended"} onClick={() => toggleFilter("attended")} />
       </div>
 
       {rows.length > 0 ? (
@@ -210,8 +244,11 @@ export function CitiesPage() {
       ) : null}
 
       <FilterChip label={filterLabel} onClear={() => setFilter(null)} />
+      <FilterChip label={searching ? `Busca: ${searching}` : null} onClear={() => dense.setSearch("")} />
 
-      {unavailable && !loading ? (
+      {!online && rows.length === 0 ? (
+        <StatePanel tone="error" title="Sem conexão" detail="Verifique a internet. A lista volta sozinha quando a conexão voltar." actions={<StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />} />
+      ) : unavailable && !loading ? (
         <StatePanel tone="error" title="Não foi possível carregar as cidades" detail={error ?? "Tente de novo em instantes."} actions={<StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />} />
       ) : (
         <Card title="Cidades atendidas" action={<span style={mutedStyle}>{dense.total} registro(s){windowNote ? ` · ${windowNote} de ${total}` : ""}</span>}>

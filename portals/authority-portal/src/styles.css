@@ -854,3 +854,8 @@ body {
     min-width: 180px;
   }
 }
+
+/* B-J5 F3 — acompanhar o guincho dentro do detalhe do chamado. */
+.call-tracking {
+  margin: 0 0 8px;
+}
