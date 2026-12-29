@@ -129,6 +129,8 @@ export const PERMISSION_CATALOG = [
   "financial_institutions:manage",
   "provider_connections:read",
   "provider_connections:manage",
+  // Chave da tela Integrações: só quem lê as conexões. Fica fora da lista dos perfis do sistema antigo.
+  "screen:tenant.integrations",
   "price_tables:read",
   "branches:read",
   "suppliers:read",
@@ -1110,6 +1112,7 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "impound:receive", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1579" },
   { permission: "provider_connections:read", roles: ALL_ADMIN_ROLES, decisionRef: "B-PROVEDORES-POR-PATIO-P3" },
   { permission: "provider_connections:manage", roles: ALL_ADMIN_ROLES, decisionRef: "B-PROVEDORES-POR-PATIO-P3" },
+  { permission: "screen:tenant.integrations", roles: ALL_ADMIN_ROLES, decisionRef: "B-PROVEDORES-POR-PATIO-P3" },
   { permission: "charging:entry_items", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2277-2281" },
   { permission: "payouts:read", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
   { permission: "payouts:manage_rules", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
@@ -2043,6 +2046,7 @@ const BASE_ROLE_PERMISSIONS = {
   ],
   auditor: [
     "provider_connections:read",
+    "screen:tenant.integrations",
     "faq:read",
     "authority_removals:read",
     "screen:ajuda:duvidas",

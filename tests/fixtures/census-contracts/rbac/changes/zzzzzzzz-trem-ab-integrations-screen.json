@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "id": "zzzzzzzz-trem-ab-integrations-screen",
+  "reason": "Tela Integrações (B-PROVEDORES-POR-PATIO F5): a chave da tela nasce só para os quatro perfis que já leem as conexões; gravar segue exigindo provider_connections:manage.",
+  "decisionRef": "B-PROVEDORES-POR-PATIO-P3",
+  "operations": [
+    {
+      "kind": "grant",
+      "role": "super_admin",
+      "permission": "screen:tenant.integrations",
+      "after": "provider_connections:manage"
+    },
+    {
+      "kind": "grant",
+      "role": "platform_admin",
+      "permission": "screen:tenant.integrations",
+      "after": "provider_connections:manage"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "screen:tenant.integrations",
+      "after": "provider_connections:manage"
+    },
+    {
+      "kind": "grant",
+      "role": "auditor",
+      "permission": "screen:tenant.integrations",
+      "after": "provider_connections:read"
+    }
+  ]
+}
