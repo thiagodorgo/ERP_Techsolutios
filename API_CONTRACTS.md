@@ -2737,6 +2737,18 @@ A fonte financeira `conferencia_evidencia@1`, na tela `yard`, entrega `signals`,
   `data.media_counters`, com itens `{counter_column, declared, found, difference}`. Aplica a permissão de
   leitura de pátio e o alcance do detalhe. A chave aparece apenas com resultado elegível e não vazio.
   Com parâmetro ausente ou falso, o detalhe conserva a projeção padrão.
+- **Inclusão no pátio.** Envie `screen: "yard"`, `mode: "include_in_yard"`, `motivo`, `entry_date` (data civil
+  no fuso do pátio) e `target` com `yard_id`, `profile_id`, `origin_authority` e ao menos um de `vehicle_plate`,
+  `vehicle_chassis` ou `vehicle_renavam`. As duas rotas exigem `legacy_archive:read`, `legacy_archive:read_yard`,
+  `legacy_archive:promote` e `impound:create`, além do alcance do registro e do destino.
+  `POST /api/v1/approvals/legacy-archive-promotions` recebe também `record_id` e devolve `201` com
+  `data: { approval, historical_record_id }`. O fluxo de aprovações exige decisão em até 24 horas por outro
+  administrador da organização, com a exceção do único administrador ativo e elegível para inclusão, com justificativa.
+  `POST /api/v1/legacy-archive/records/:recordId/promotions` recebe o mesmo pedido e `approval_id`. Devolve `201`
+  na inclusão ou `200` na repetição, com `data: { process_id, historical_record_id, effective_from, reused }`.
+  O processo nasce em recepção. Se já houver processo aberto para a identidade, devolve `409`
+  `open_process_same_identity`; `error.existing_process` (ID, pátio, situação e entrada) aparece apenas quando
+  esse processo estiver ao alcance do ator. Sem fonte de carga aprovada e compatível, a inclusão fica indisponível (`503`).
 - Filtros de pessoas na lista: `situation` (`ativo`, `inativo`, `apagado`, `oculto`, `inativo_ou_apagado`; 400
   `situation_invalid`), `profile_company` + `profile_level` juntos (400 `profile_invalid`), `q` de 2 a 80
   caracteres em nome, e-mail ou código (usuários) e descrição ou código (perfis) (400 `q_invalid`), `destination`

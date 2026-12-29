@@ -179,6 +179,29 @@ test("ensaio não alcança efeito externo", async (t) => {
   assert.equal(externalPort.mock.callCount(), 0, "porta externa fictícia foi chamada");
 });
 
+test("M09 encaminha o operador autenticado da organização em cada lote", async (t) => {
+  const fixture = JSON.parse(readFileSync(path.join(ROOT, "tests/fixtures/leg-m09-07-rehearsal.json"), "utf8"));
+  const repository = new RecordingRepository([]);
+  const project = t.mock.method(repository, "projectM09Foundation");
+  const service = new LegacyImportService(new LegacyImportBatchRunner(repository));
+  const operator = randomUUID();
+  const actor = { tenantId, userId: operator, roles: ["tenant_admin"], permissions: ["legacy_import:run"] } as never;
+  const input = { ...syntheticInput(), m09Projection: { ...fixture, inventory: [] } };
+
+  const original = await service.run(actor, input);
+  const reload = await service.run(actor, { ...input, sourceSnapshot: "synthetic-m09-reload" });
+
+  assert.notEqual(reload.id, original.id);
+  assert.deepEqual(project.mock.calls.map(({ arguments: [organizationId, request] }) => ({
+    organizationId,
+    batch: request.importBatchId,
+    operator: request.actorUserId,
+  })), [
+    { organizationId: tenantId, batch: original.id, operator },
+    { organizationId: tenantId, batch: reload.id, operator },
+  ]);
+});
+
 class RecordingRepository implements LegacyImportRepository {
   private batch?: LegacyImportBatch;
   constructor(private readonly calls: string[]) {}

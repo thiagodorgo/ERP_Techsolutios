@@ -34,3 +34,13 @@ export type CutoverStateInput<UnitOfWork> = {
 export type CutoverDryRunInput<UnitOfWork> = CutoverStateInput<UnitOfWork> & {
   readonly stage: CutoverStage;
 };
+
+/** Lê as evidências privadas da etapa na unidade que já observou a trava de corte. */
+export type CutoverDryRunOriginsPort<UnitOfWork> = {
+  readOrigins(
+    unitOfWork: UnitOfWork,
+    tenantId: string,
+    identity: CutoverIdentity,
+    stage: CutoverStage,
+  ): Promise<Omit<CutoverOrigins, "rehearsalTimings"> | undefined>;
+};

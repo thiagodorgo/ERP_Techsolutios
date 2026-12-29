@@ -524,7 +524,7 @@ export class LegacyImportBatchRunner {
             BigInt(geographicResult.structureOnly - (previousGeographic?.structureOnly ?? 0)),
         };
       }
-      await this.projectM09Foundation(safeInput, batch.id, lease);
+      await this.projectM09Foundation(safeInput, batch.id, lease, actor);
       await this.projectM05Archive(safeInput, batch.id, lease);
       let m06Snapshot: LegacyReconciliationSnapshot | undefined;
       if (m06Projection && this.repository.projectM06Archive) {
@@ -759,14 +759,16 @@ export class LegacyImportBatchRunner {
     input: RunLegacyImportInput,
     importBatchId: string,
     lease: LegacyImportLeaseIdentity | undefined,
+    actor: AuthenticatedActor | undefined,
   ): Promise<void> {
     if (!this.repository.projectM09Foundation) return;
     if (!input.m09Projection) return;
+    const authenticatedOperatorId = actor?.tenantId === input.tenantId ? actor.userId : undefined;
     await this.repository.projectM09Foundation(input.tenantId, {
       ...input.m09Projection,
       sourceSystem: input.sourceSystem,
       importBatchId,
-      actorUserId: input.actorUserId,
+      actorUserId: input.actorUserId ?? authenticatedOperatorId,
       sourceOrganizationMap: input.sourceOrganizationMap,
     }, lease);
   }

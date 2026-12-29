@@ -48,6 +48,9 @@ class MemoryTarget implements M09ProjectionTarget {
     this.issues.set(`${issue.sourceTable}|${issue.sourceKeyRef}|${issue.issueCode}`, issue);
     return Promise.resolve();
   }
+  resolveCallYardHold(): Promise<void> {
+    return Promise.resolve();
+  }
   resolveSupplierId(sourceKey: string): Promise<string | null> {
     return this.resolveMap("auto_socorro", sourceKey, "Supplier");
   }
@@ -106,7 +109,7 @@ class MemoryTarget implements M09ProjectionTarget {
   resolveUnitYard(): Promise<{ id: string; active: boolean } | null> {
     return Promise.resolve(null);
   }
-  async ensureRemovalCall(): Promise<{ workOrderId: string; dispatchEventId: string | null }> {
+  async ensureRemovalCall(): Promise<never> {
     throw new Error("não usado nesta suíte");
   }
   resolveVeiculoWorkOrderId(): Promise<string | null> {

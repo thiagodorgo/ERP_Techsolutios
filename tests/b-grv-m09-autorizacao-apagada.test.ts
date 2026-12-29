@@ -53,6 +53,7 @@ class Carga {
         if (!this.issues.has(issueKey)) this.issues.set(issueKey, issue);
         return Promise.resolve();
       },
+      resolveCallYardHold: () => Promise.resolve(),
       resolveSupplierId: () => Promise.resolve("prestador"),
       resolveBranchId: (code) => Promise.resolve(filiaisDaOrganizacao.includes(dePara[code] ?? "") ? dePara[code]! : null),
       ensureProviderVehicle: async (vehicle) => {
