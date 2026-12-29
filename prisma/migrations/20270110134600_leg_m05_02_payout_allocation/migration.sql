@@ -419,7 +419,6 @@ CREATE FUNCTION "payout_capture_part_basis"() RETURNS trigger LANGUAGE plpgsql A
 DECLARE
   charge_row "payout_charges"%ROWTYPE;
   direct_recipient_id uuid;
-  destination record;
 BEGIN
   SELECT * INTO charge_row FROM "payout_charges"
     WHERE "tenant_id" = NEW."tenant_id" AND "id" = NEW."charge_id";
@@ -432,31 +431,6 @@ BEGIN
     FOR SHARE OF i;
     IF NOT FOUND THEN
       RAISE EXCEPTION 'payout_intent_not_reservable' USING ERRCODE = '23514';
-    END IF;
-
-    IF NEW."kind" IN ('RESIDUAL', 'PLATFORM_MARGIN') THEN
-      -- The composite FK handles missing recipients and mismatched kinds.
-      SELECT r."status", r."payment_account_ref", r."account_confirmed_at" INTO destination
-      FROM "payout_recipients" r
-      WHERE r."tenant_id" = NEW."tenant_id" AND r."id" = NEW."recipient_id"
-        AND r."kind" = CASE NEW."kind" WHEN 'RESIDUAL' THEN 'ORGANIZATION' ELSE 'PLATFORM' END
-      FOR SHARE OF r;
-
-      IF FOUND THEN
-        IF NEW."kind" = 'RESIDUAL' AND (
-          destination."status" <> 'ACTIVE' OR destination."account_confirmed_at" IS NULL
-          OR NULLIF(btrim(destination."payment_account_ref"), '') IS NULL
-          OR NEW."payment_account_ref" IS DISTINCT FROM destination."payment_account_ref"
-        ) THEN
-          RAISE EXCEPTION 'payout_residual_destination_ineligible' USING ERRCODE = '23514';
-        END IF;
-        IF NEW."kind" = 'PLATFORM_MARGIN' AND (
-          destination."status" <> 'ACTIVE' OR destination."payment_account_ref" IS NOT NULL
-          OR destination."account_confirmed_at" IS NOT NULL OR NEW."payment_account_ref" IS NOT NULL
-        ) THEN
-          RAISE EXCEPTION 'payout_platform_destination_ineligible' USING ERRCODE = '23514';
-        END IF;
-      END IF;
     END IF;
   END IF;
   IF TG_TABLE_NAME = 'payout_holds' THEN
