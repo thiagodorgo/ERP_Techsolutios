@@ -46,6 +46,7 @@ export type RunOverview = {
   readonly total: number;
   readonly damages: number | null;
   readonly signature: "done" | "missing" | "not_required";
+  readonly signatureRefused?: boolean;
   readonly photos: readonly OverviewPhoto[];
   readonly canOpen: boolean;
   readonly workOrderId: string | null;

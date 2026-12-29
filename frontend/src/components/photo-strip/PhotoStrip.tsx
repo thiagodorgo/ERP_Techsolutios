@@ -165,7 +165,7 @@ export function PhotoStrip({ items, label, title }: { readonly items: readonly P
             <img src={open.src ?? undefined} alt={open.caption} />
             <div className="ui-photo-strip__nav">
               <button type="button" className="pat-btn" disabled={openIndex === 0} onClick={() => go(-1)}>Anterior</button>
-              <span>{`${openIndex + 1} de ${photos.length}`}</span>
+              <span>{`Foto ${openIndex + 1} de ${photos.length}`}</span>
               <button type="button" className="pat-btn" onClick={() => setOpenId(null)}>Fechar</button>
               <button type="button" className="pat-btn" disabled={openIndex === photos.length - 1} onClick={() => go(1)}>Próxima</button>
             </div>

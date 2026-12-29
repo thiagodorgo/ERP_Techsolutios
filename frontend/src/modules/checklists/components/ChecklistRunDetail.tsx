@@ -90,7 +90,7 @@ export function ChecklistRunDetail({
           <h3 className="ckl-run-detail__title">Respostas</h3>
           <DetailProp label="Respondidas">{`${data.answered} de ${data.total}`}</DetailProp>
           <DetailProp label="Avarias">{data.damages ? `${data.damages} ${data.damages === 1 ? "marcada" : "marcadas"}` : "Nenhuma"}</DetailProp>
-          <DetailProp label="Assinatura">{SIGNATURE[data.signature] ?? "—"}</DetailProp>
+          <DetailProp label="Assinatura">{data.signatureRefused ? "Recusada" : SIGNATURE[data.signature] ?? "—"}</DetailProp>
         </div>
         <div className="pat-ab-detail-col ckl-run-detail__photos">
           {data.photos.length > 0 ? (
@@ -105,9 +105,9 @@ export function ChecklistRunDetail({
       </div>
       <div className="pat-ab-detail-actions">
         {data.canOpen && canRun ? (
-          <Button type="button" size="sm" onClick={() => navigate(checklistRunViewPath(data.runId))}>
+          <button type="button" className="pat-btn pat-btn--primary" onClick={() => navigate(checklistRunViewPath(data.runId))}>
             Abrir
-          </Button>
+          </button>
         ) : null}
         {workOrderId && canSeeWorkOrder ? (
           <Button type="button" size="sm" variant="secondary" onClick={() => navigate(`/work-orders/${encodeURIComponent(workOrderId)}`)}>

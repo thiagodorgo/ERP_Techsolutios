@@ -10657,8 +10657,9 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 }
 .ui-photo-strip__nav {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
   gap: 12px;
 }
 
@@ -10682,7 +10683,8 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .ckl-start span { font-size: 12px; color: var(--tela-texto-3); }
 .ui-photo-strip__head { display: flex; align-items: baseline; gap: 8px; }
 .ui-photo-strip__head .ui-photo-strip__title + .ui-photo-strip__summary { margin-left: auto; }
-.ui-photo-strip__group { flex: 0 0 auto; align-self: stretch; display: flex; align-items: center; justify-content: center; width: 24px; border-radius: 6px; background: var(--surface-panel-muted); writing-mode: vertical-rl; transform: rotate(180deg); font-size: 10.5px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--tela-texto-3); }
+.ui-photo-strip__group { scroll-snap-align: start; flex: 0 0 auto; align-self: stretch; display: flex; align-items: center; justify-content: center; width: 24px; border-radius: 6px; background: var(--surface-panel-muted); writing-mode: vertical-rl; transform: rotate(180deg); font-size: 10.5px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--tela-texto-3); }
+.ui-photo-strip__item .vehicle-empty { box-sizing: border-box; min-height: 0; border: 2px dashed var(--border-strong); background: var(--surface-panel); }
 @media (max-width: 1100px) {
   .ckl-run-detail { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .ckl-run-detail__photos { grid-column: 1 / -1; }

@@ -45,7 +45,7 @@ export const RUN_STATUS_VIEW: Record<OverviewStatus, { readonly label: string; r
 
 const BLOCKS: readonly { readonly status: OverviewStatus; readonly counter: keyof Overview["counters"]; readonly label: string; readonly hint: string }[] = [
   { status: "in_progress", counter: "inProgress", label: "Em andamento", hint: "no campo agora" },
-  { status: "pending", counter: "pending", label: "Pendentes", hint: "ainda não começaram" },
+  { status: "pending", counter: "pending", label: "Pendentes", hint: "aguardam ciência" },
   { status: "completed", counter: "completedToday", label: "Concluídas", hint: "hoje" },
   { status: "divergent", counter: "withDivergence", label: "Com divergência", hint: "pedem conferência" },
 ];
@@ -277,17 +277,17 @@ export function ChecklistRunsPage({ tabs = null }: { readonly tabs?: ReactNode }
   }
 
   const columns: DenseColumn<OverviewItem>[] = [
-    { key: "os", header: "OS", width: 108, render: (item) => <strong>{item.workOrderCode ?? "—"}</strong> },
+    { key: "os", header: "OS", width: tight ? 88 : 108, render: (item) => <strong>{item.workOrderCode ?? "—"}</strong> },
     { key: "checklist", header: "Checklist", render: (item) => item.checklistName },
     { key: "technician", header: "Técnico", render: (item) => item.technicianName ?? "—" },
     { key: "yard", header: "Pátio", render: (item) => item.yardName ?? "—" },
     {
       key: "progress",
       header: "Progresso",
-      width: tight ? 120 : 170,
+      width: tight ? 100 : 170,
       render: (item) => (
         <span className="ckl-progress">
-          <ProportionBar value={item.total > 0 ? item.answered : null} max={item.total} color="var(--color-status-info)" label={`${item.answered} de ${item.total}`} />
+          <ProportionBar value={item.answered > 0 ? item.answered : null} max={item.total} color="var(--color-status-info)" label={`${item.answered} de ${item.total}`} />
           <b>{`${item.answered}/${item.total}`}</b>
         </span>
       ),
@@ -295,13 +295,13 @@ export function ChecklistRunsPage({ tabs = null }: { readonly tabs?: ReactNode }
     {
       key: "status",
       header: "Situação",
-      width: 140,
+      width: tight ? 128 : 140,
       render: (item) => {
         const view = RUN_STATUS_VIEW[item.status] ?? RUN_STATUS_VIEW.pending;
         return <StatusPill sm label={view.label} bg={view.bg} fg={view.fg} />;
       },
     },
-    { key: "start", header: "Início", width: filter?.kind === "day" ? 100 : 72, tabular: true, render: (item) => startLabel(item.startedAt, today) },
+    { key: "start", header: "Início", width: filter?.kind === "day" ? 100 : tight ? 62 : 72, tabular: true, render: (item) => startLabel(item.startedAt, today) },
   ];
   const visibleColumns = tight ? columns.filter((column) => column.key !== "technician" && column.key !== "yard") : columns;
 
@@ -313,9 +313,9 @@ export function ChecklistRunsPage({ tabs = null }: { readonly tabs?: ReactNode }
         subtitle="As vistorias da equipe de campo, do início à assinatura."
         actions={
           canStartRun && !refused ? (
-            <Button type="button" onClick={() => setStarting(true)}>
+            <button type="button" className="pat-btn pat-btn--primary" onClick={() => setStarting(true)}>
               Iniciar
-            </Button>
+            </button>
           ) : null
         }
       />
