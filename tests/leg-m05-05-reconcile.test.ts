@@ -16,7 +16,7 @@ const m14 = ["legacy_import:read", "legacy_import:read_holds", "legacy_import:ho
 const reconcile = "payouts:reconcile";
 const financial = ["M05_E01", "M05_E02", "M05_E03", "M05_E05", "M05_E06"] as const;
 
-function fixture(tenantId: string, code: LegacyImportIssueCode) {
+function fixture(tenantId: string, code: LegacyImportIssueCode, recordClass?: string) {
   const now = new Date();
   const issue = {
     id: randomUUID(), tenant_id: tenantId, import_batch_id: randomUUID(), source_table: "patios",
@@ -28,6 +28,7 @@ function fixture(tenantId: string, code: LegacyImportIssueCode) {
   const audits: unknown[] = [];
   const tx = {
     $executeRaw: async () => 1,
+    $queryRaw: async () => recordClass ? [{ id: randomUUID(), record_class: recordClass }] : [],
     legacyImportIssue: {
       findFirst: async () => issue,
       findFirstOrThrow: async () => issue,
@@ -61,7 +62,7 @@ test("T-10: apenas finance e tenant_admin recebem a chave no catálogo", () => {
   ]);
 });
 
-test("T-10: rota M05 exige os dois portões e mantém E02 aberta", async (t) => {
+test("T-10: rota M05 exige os dois portões e só fecha E02 com prova do acervo", async (t) => {
   process.env.LOG_LEVEL = "silent";
   process.env.CORE_SAAS_PERSISTENCE = "memory";
   const { createApp } = await import("../src/app.js");
@@ -77,8 +78,8 @@ test("T-10: rota M05 exige os dois portões e mantém E02 aberta", async (t) => 
   t.after(() => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/legacy-import/issues`;
 
-  async function decide(code: LegacyImportIssueCode, permissions: readonly Permission[], state = "resolved") {
-    active = fixture(tenant.id, code);
+  async function decide(code: LegacyImportIssueCode, permissions: readonly Permission[], state = "resolved", recordClass?: string) {
+    active = fixture(tenant.id, code, recordClass);
     const response = await fetch(`${base}/${active.issue.id}/resolve`, {
       method: "POST",
       headers: {
@@ -103,13 +104,16 @@ test("T-10: rota M05 exige os dois portões e mantém E02 aberta", async (t) => 
       });
     }
     await t.test(`${code} com ambos os portões`, async () => {
-      const expected = code === "M05_E02"
-        ? { status: 409, reason: "test_recipient_decision_pending" }
-        : { status: 200, reason: undefined };
-      assert.deepEqual(await decide(code, [...m14, reconcile]), expected);
+      assert.deepEqual(await decide(code, [...m14, reconcile], "resolved", "test"), {
+        status: 200, reason: undefined,
+      });
     });
   }
-  assert.deepEqual(await decide("M05_E02", [...m14, reconcile], "accepted"), { status: 409, reason: "test_recipient_decision_pending" });
+  for (const recordClass of [undefined, "historical"]) {
+    assert.deepEqual(await decide("M05_E02", [...m14, reconcile], "accepted", recordClass), {
+      status: 409, reason: "test_recipient_archive_proof_required",
+    });
+  }
   assert.deepEqual(await decide("M05_E01", ["legacy_import:read", "legacy_import:read_holds", reconcile]), { status: 403, reason: "permission_required" });
   assert.deepEqual(await decide("M05_E04", m14), { status: 200, reason: undefined });
 });
