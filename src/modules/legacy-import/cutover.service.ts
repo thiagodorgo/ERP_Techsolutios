@@ -1,7 +1,8 @@
 import { computeCutoverWindow, createCutoverReadinessVerifier, validateCutoverReadiness } from "./cutover-gates.js";
-import type { BoundCutoverOrigin, CutoverGateReport, CutoverIdentity, ReadCutoverOrigins } from "./cutover-origins.js";
+import { isCutoverStage, type BoundCutoverOrigin, type CutoverGateReport, type CutoverIdentity } from "./cutover-origins.js";
 import type {
   CutoverDryRunInput,
+  CutoverDryRunOriginsPort,
   CutoverRehearsalMeasurement,
   CutoverStateInput,
   CutoverStateObservation,
@@ -17,6 +18,10 @@ const identityFields: Record<keyof CutoverIdentity, true> = {
   transformer_version: true,
 };
 const identityKeys = Object.keys(identityFields) as (keyof CutoverIdentity)[];
+
+function matchesIdentity(received: CutoverIdentity | undefined, expected: CutoverIdentity): boolean {
+  return received != null && identityKeys.every((key) => typeof expected[key] === "string" && received[key] === expected[key]);
+}
 
 type EvidenceName = "phase" | "t0" | "write_lock" | "rehearsal_measurement";
 type EvidenceBlocker = `${EvidenceName}_${"missing" | "identity_mismatch"}`;
@@ -40,8 +45,7 @@ function checkOrigin<T, Name extends EvidenceName>(
   readonly reason: `${Name}_${"missing" | "identity_mismatch"}`;
 } {
   if (origin?.content == null) return { status: "blocked", reason: `${name}_missing` };
-  const received = origin.identity;
-  if (!received || !identityKeys.every((key) => typeof expected[key] === "string" && received[key] === expected[key])) {
+  if (!matchesIdentity(origin.identity, expected)) {
     return { status: "blocked", reason: `${name}_identity_mismatch` };
   }
   return { origin };
@@ -135,21 +139,34 @@ export async function readCutoverState<UnitOfWork>(
   };
 }
 
-/** O ensaio encaminha a medição aos portões existentes. A etapa de prontidão não define a fase nem o T0. */
+/** Valida a etapa com evidência da mesma unidade e a medição observada no estado do corte. */
 export async function runCutoverDryRun<UnitOfWork>(
   source: CutoverStatePort<UnitOfWork>,
   input: CutoverDryRunInput<UnitOfWork>,
+  originSource?: CutoverDryRunOriginsPort<UnitOfWork>,
 ): Promise<(StateBlock | MeasuredState) & { readonly report: CutoverGateReport }> {
-  const request = { stage: input.stage };
+  const { unitOfWork, tenantId, identity, stage } = input;
+  const request = { stage };
   const result = await readCutoverState(source, input);
-  if (result.status === "blocked") {
+  const blocked = (reason: string) => {
     const report = validateCutoverReadiness(request);
-    return { ...result, report: { ...report, blockers: [result.reason, ...report.blockers] } };
+    return { ...result, report: { ...report, blockers: [reason, ...report.blockers] } };
+  };
+  if (result.status === "blocked") {
+    return blocked(result.reason);
   }
+  if (!isCutoverStage(stage)) return { ...result, report: validateCutoverReadiness(request) };
 
-  const readOrigins: ReadCutoverOrigins = async () => ({
-    identity: input.identity,
-    rehearsalTimings: result.state.rehearsal,
-  });
-  return { ...result, report: await createCutoverReadinessVerifier(readOrigins)(request) };
+  try {
+    const origins = await originSource?.readOrigins(unitOfWork, tenantId, identity, stage);
+    if (origins && !matchesIdentity(origins.identity, identity)) return blocked("cutover_origins_identity_mismatch");
+    const verify = createCutoverReadinessVerifier(async () => ({
+      ...origins,
+      identity,
+      rehearsalTimings: result.state.rehearsal,
+    }));
+    return { ...result, report: await verify(request) };
+  } catch {
+    return blocked("origin_read_failed");
+  }
 }
