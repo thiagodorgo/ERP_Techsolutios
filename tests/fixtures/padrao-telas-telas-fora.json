@@ -11,30 +11,6 @@
     "/confirm-email-change": [
       "desatualizado"
     ],
-    "/platform/plans-modules": [
-      "sem-acesso",
-      "desatualizado",
-      "erro",
-      "carregando"
-    ],
-    "/platform/audit": [
-      "sem-acesso",
-      "desatualizado",
-      "erro",
-      "carregando"
-    ],
-    "/platform/apis": [
-      "sem-acesso",
-      "desatualizado",
-      "erro",
-      "carregando"
-    ],
-    "/platform/settings": [
-      "sem-acesso",
-      "desatualizado",
-      "erro",
-      "carregando"
-    ],
     "/platform/tenants": [
       "sem-acesso",
       "desatualizado",

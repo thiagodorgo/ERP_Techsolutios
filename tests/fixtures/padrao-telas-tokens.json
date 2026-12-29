@@ -19,9 +19,6 @@
       "frontend/src/modules/telemetry/pages/RastreamentoPage.tsx",
       "frontend/src/styles/app.css"
     ],
-    "--radius-pill": [
-      "frontend/src/modules/registry/parties/pages/PessoasPage.tsx"
-    ],
     "--radius-sm": [
       "frontend/src/styles/app.css"
     ],
