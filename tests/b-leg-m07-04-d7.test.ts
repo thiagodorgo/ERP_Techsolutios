@@ -24,8 +24,10 @@ import { createChargeServiceWithResolver, getMemoryChargeRepositoryForTests, res
 import type { ChargeActorContext } from "../src/modules/charging/charge.types.js";
 import {
   getMemoryFiscalDocumentRepositoryForTests,
+  memoryCteCancelRepository,
   resetFiscalDocumentRuntimeForTests,
 } from "../src/modules/fiscal/fiscal-document.service.js";
+import type { CteDocument } from "../src/modules/fiscal/cte-cancel.repository.js";
 import type { FiscalDocument } from "../src/modules/fiscal/fiscal-document.types.js";
 import { getMemoryFinancialAccountRepositoryForTests, resetFinancialAccountRuntimeForTests } from "../src/modules/financial-accounts/financial-account.service.js";
 import { resetFinancialEntryRuntimeForTests } from "../src/modules/financial-entries/financial-entry.service.js";
@@ -256,6 +258,49 @@ test("T04C-09 D7 em memória: release/revert e settle com estorno recusam docume
     assert.equal(result.kind, "reconciliation", "devido zero ⇒ reconciliação");
     assert.equal(result.kind === "reconciliation" && result.estornoCount, 5, "terminal deixa estornar as 5 sobre-acumuladas");
   }
+});
+
+test("T04B-11 D7 recusa estorno e reabertura com CT-e vivo e libera após cancelamento", async () => {
+  function seedConfirmedCte(tenant_id: string, process_id: string) {
+    const cte: CteDocument = {
+      id: randomUUID(), tenant_id, process_id, yard_id: randomUUID(), status: "CONFIRMED",
+      number: 7, issuer_document: "00000000000000", environment: "HOMOLOGATION", access_key: "0".repeat(44), cancelled_at: null,
+    };
+    memoryCteCancelRepository.seed(cte);
+    return () => memoryCteCancelRepository.seed({ ...cte, status: "CANCELLED", cancelled_at: new Date() });
+  }
+
+  resetAll();
+  const releaseTenant = randomUUID();
+  const { processId: releaseId } = await makeActiveProcess(releaseTenant);
+  await approveRelease(releaseTenant, releaseId);
+  const cancelReleaseCte = seedConfirmedCte(releaseTenant, releaseId);
+  const release = createMemoryReleaseService();
+  const actor = releaseActor(releaseTenant);
+  const revert = () => release.revert(actor, releaseId, {
+    reason: "Reanálise", reference: "OF-APROV", client_action_id: randomUUID(),
+  });
+  await assert.rejects(revert(), isFiscalRitoError);
+  assert.equal(getMemoryReleaseRepositoryForTests().readReversalsForTests().length, 0);
+  cancelReleaseCte();
+  assert.equal((await revert()).release.status, "REVOKED");
+  assert.equal(getMemoryReleaseRepositoryForTests().readReversalsForTests().length, 1);
+
+  const chargeTenant = randomUUID();
+  const { processId, enteredAt } = await openAccruedProcess(chargeTenant);
+  await freezeProcess(chargeTenant, processId, enteredAt);
+  const cancelChargesCte = seedConfirmedCte(chargeTenant, processId);
+  const service = createChargeServiceWithResolver(fixedResolver(40));
+  const settle = () => service.settle(chargeActor(chargeTenant), processId, { amount: "0.00", client_action_id: randomUUID() });
+  const ledger = () => getMemoryChargeRepositoryForTests().listCharges({ tenantId: chargeTenant, processId });
+  const before = await ledger();
+  await assert.rejects(settle(), isFiscalRitoError);
+  assert.deepEqual(await ledger(), before);
+  cancelChargesCte();
+  const result = await settle();
+  assert.equal(result.kind, "reconciliation");
+  assert.equal(result.kind === "reconciliation" && result.estornoCount, 5);
+  resetAll();
 });
 
 // ──────────────────────────────────────────────────────────────────────────────────────────────────────
