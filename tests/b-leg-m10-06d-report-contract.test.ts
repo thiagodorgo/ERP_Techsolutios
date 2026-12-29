@@ -97,9 +97,9 @@ test("T-06D-02: tela, CSV e folha para PDF têm o mesmo conjunto M13 nas duas ro
       assert.equal(lines.at(-1)?.split(";")[1], String(screenPlates.length));
       assert.deepEqual(lines.slice(1, -1).map((line) => line.split(";")[0]), screenPlates);
 
-      const rows = await print(filters);
+      const report = await print(filters);
       const html = renderToStaticMarkup(createElement(ProcessReportPrint, {
-        kind, title: "Relatório", rows, totalVehicles: screenPlates.length,
+        kind, title: "Relatório", ...report,
       }));
       const printedPlates = [...html.matchAll(/<tr><td[^>]*>([A-Z]{3}\d[A-Z]\d{2})<\/td>/g)]
         .map(([, plate]) => plate);
@@ -121,11 +121,12 @@ test("T-06D-02: tela, CSV e folha para PDF têm o mesmo conjunto M13 nas duas ro
       ["movements", fetchAllProcessMovements],
       ["removals", fetchAllRemovals],
     ] as const) {
-      const rows = await print(filters);
-      assert.equal(rows.length, 2000, kind);
-      assert.deepEqual(rows.map(({ plate }) => plate), allPlates.slice(0, 2000), kind);
+      const report = await print(filters);
+      assert.equal(report.rows.length, 2000, kind);
+      assert.deepEqual(report.rows.map(({ plate }) => plate), allPlates.slice(0, 2000), kind);
+      assert.equal(report.totalVehicles, allPlates.length, kind);
       const html = renderToStaticMarkup(createElement(ProcessReportPrint, {
-        kind, title: "Relatório", rows, totalVehicles: allPlates.length,
+        kind, title: "Relatório", ...report,
       }));
       assert.match(html, /Impressão limitada às primeiras 2\.000 linhas\./, kind);
     }
