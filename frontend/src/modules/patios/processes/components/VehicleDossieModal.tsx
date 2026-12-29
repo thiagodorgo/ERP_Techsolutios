@@ -39,6 +39,7 @@ import type {
 } from "../processes.types";
 import { useCustodyHistory } from "../useCustodyHistory";
 import { useVehicleType } from "../useVehicleType";
+import { useYardExitRequired } from "../useYardExitComparison";
 import { useLegacyInspections } from "../useLegacyInspections";
 import { useInspectionVersions, useProcessChecklistRuns } from "../useProcessChecklistRuns";
 import { useProcessDossie } from "../useProcessDossie";
@@ -50,6 +51,7 @@ import { CustodyHistoryPanel } from "./CustodyHistoryPanel";
 import { DossiePrintDocument } from "./DossiePrintDocument";
 import { buildInspectionVersionChain, InspectionCorrectionDialog, InspectionSection, type CorrectionSubmitResult } from "./InspectionSection";
 import { InspectionPhotosPanel } from "./InspectionPhotosPanel";
+import { YardExitComparisonPanel } from "./YardExitComparisonPanel";
 import { LegacyPhotosSection } from "./LegacyPhotosSection";
 import { IntegritySeal } from "./IntegritySeal";
 import { ProcessIdentityCard } from "./ProcessIdentityCard";
@@ -268,6 +270,12 @@ function PendingNotice({ correction }: { readonly correction: DossieCorrectionPr
   );
 }
 
+/** A comparação saída × entrada na janela: lê a liberação só para saber se o quadro precisa aparecer. */
+function LinkedYardExitComparison({ processId, context }: { readonly processId: string; readonly context: ProcessesApiContext }) {
+  const exitRequired = useYardExitRequired(context, processId);
+  return <YardExitComparisonPanel processId={processId} context={context} exitRequired={exitRequired} />;
+}
+
 /**
  * Corpo puro do dossiê (sem fiação de hooks) — os 5 estados obrigatórios (§7) + as 6 abas reorganizadas.
  * O aviso que segura a ficha aparece em todos eles: sem ele à vista, a pessoa ficaria presa sem saber por quê.
@@ -481,6 +489,8 @@ function DossieContent({
             />
           </div>
         ) : null}
+
+        {effectiveTab === "inspection" || effectiveTab === "vistorias" ? <LinkedYardExitComparison key={process.id} processId={process.id} context={context} /> : null}
 
         {effectiveTab === "photos" && !unreadable ? (
           <Card title="Fotos do veículo">

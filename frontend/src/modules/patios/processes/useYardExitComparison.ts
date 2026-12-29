@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { ApiError } from "../../../services/api/client";
+import { getRelease } from "../release/release.service";
+import type { ReleaseView } from "../release/release.types";
 import type { ProcessesApiContext } from "./processes.types";
 import { getYardExitComparison, type YardExitComparison } from "./yard-exit-comparison";
 
@@ -50,4 +52,28 @@ export function useYardExitComparison(context: ProcessesApiContext, processId: s
   useAutoRefresh(reload, { enabled });
 
   return { ...(read.key === key ? read : empty), reload };
+}
+
+/** A liberação pede a vistoria de saída? Quem decide é o servidor, pela conferência presente na liberação. */
+export const releaseRequiresExitInspection = (release: ReleaseView | null | undefined): boolean =>
+  release?.checks.some((check) => check.code === "YARD_EXIT_INSPECTION") ?? false;
+
+/** Para quem ainda não leu a liberação (a janela da ficha): lê só para saber se o quadro precisa aparecer. */
+export function useYardExitRequired(context: ProcessesApiContext, processId: string): boolean {
+  const [required, setRequired] = useState(false);
+  const latest = useRef(context);
+  latest.current = context;
+
+  useEffect(() => {
+    let active = true;
+    setRequired(false);
+    if (!latest.current.tenantId) return undefined;
+    void getRelease(latest.current, processId).then(
+      (view) => { if (active) setRequired(view?.data.status !== "COMPLETED" && releaseRequiresExitInspection(view)); },
+      () => undefined,
+    );
+    return () => { active = false; };
+  }, [context.tenantId, processId]);
+
+  return required;
 }

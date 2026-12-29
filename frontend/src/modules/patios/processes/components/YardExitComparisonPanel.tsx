@@ -20,6 +20,7 @@ import { COMPARISON_NOTES, PROOF_LABELS, type YardDifference, type YardExitCompa
 // B-LEG-M02-04 04c — vistoria de saída × entrada: indicadores que filtram, lista de uma linha que abre o detalhe e as
 // fotos das duas vistorias numa única faixa deslizante. Somente leitura: o preenchimento é no aplicativo.
 // Componente solto: quem monta passa o processo e o contexto. Só aparece para quem tem as duas permissões do servidor.
+// Na Ficha, `exitRequired` diz se a liberação pede a vistoria de saída: sem o pedido e sem vistoria, o quadro não existe.
 
 type Side = "entry" | "exit";
 type Filter = "all" | "entry-photos" | "exit-photos" | "proof";
@@ -40,9 +41,12 @@ const COLUMNS: readonly DenseColumn<YardDifference>[] = [
   { key: "exit", header: "Na saída", render: (row) => row.exit },
 ];
 
-export function YardExitComparisonPanel({ processId, context }: { readonly processId: string; readonly context: ProcessesApiContext }) {
+export function YardExitComparisonPanel({ processId, context, exitRequired }: { readonly processId: string; readonly context: ProcessesApiContext; readonly exitRequired?: boolean }) {
   const allowed = ["impound:read", "checklist_runs:read"].every((permission) => context.permissions?.includes(permission));
   const { data, loaded, denied, failed, loadedAt, reload } = useYardExitComparison(context, processId, allowed);
+  const nothingToCompare = !data || (!data.entryRunId && !data.exitRunId);
+  // Quadro que ninguém pediu não pisca na tela: só entra depois de saber que há vistoria (ou se a leitura falhar).
+  if (exitRequired === false && (!allowed || (!denied && !failed && (!loaded || nothingToCompare)))) return null;
 
   return (
     <Card title="Vistoria de saída comparada com a entrada">
@@ -52,7 +56,7 @@ export function YardExitComparisonPanel({ processId, context }: { readonly proce
         <div role="status" aria-label="Carregando a comparação das vistorias"><Skeleton lines={4} /></div>
       ) : failed && !data ? (
         <StatePanel tone="error" embedded title="Não foi possível carregar a comparação" detail="Nada foi alterado." actions={<StatePanelAction label="Tentar novamente" onClick={() => void reload()} />} />
-      ) : !data || (!data.entryRunId && !data.exitRunId) ? (
+      ) : !data || nothingToCompare ? (
         <StatePanel tone="empty" embedded title="Ainda sem vistoria de entrada ou de saída" detail="As vistorias são preenchidas no aplicativo e aparecem aqui." />
       ) : (
         <>
@@ -87,7 +91,7 @@ function Comparison({ data, context }: { readonly data: YardExitComparison; read
   const comparable = data.state === "comparable";
 
   return (
-    <div className="page-stack">
+    <div className="page-stack comparacao-saida">
       <div className="pat-kpi-row pat-kpi-row--4">
         <KpiStatCard value={comparable ? data.differences.length : "—"} label="Itens diferentes" hint={comparable ? "Toque para ver a lista" : "Sem comparação"} onClick={() => { setFilter("all"); setExpanded(data.differences[0]?.key ?? null); }} />
         <KpiStatCard value={count("entry")} label="Fotos da entrada" hint={data.entryStatus ? getChecklistRunStatusLabel(data.entryStatus) : "Sem vistoria"} pressed={filter === "entry-photos"} onClick={() => toggle("entry-photos")} />
@@ -121,27 +125,29 @@ function Comparison({ data, context }: { readonly data: YardExitComparison; read
       ) : data.differences.length === 0 ? (
         <p className="pat-ab-detail-note">Nenhum item mudou entre a entrada e a saída.</p>
       ) : (
-        <DenseTable
-          columns={COLUMNS}
-          rows={data.differences}
-          keyForRow={(row) => row.key}
-          sort={null}
-          onSort={() => {}}
-          onRowClick={(row) => setExpanded((current) => (current === row.key ? null : row.key))}
-          expandedKey={expanded}
-          renderDetail={(row) => (
-            <div className="pat-ab-detail-content">
-              <div className="pat-ab-detail-grid">
-                <div className="pat-ab-detail-col">
-                  <DetailProp label="Item">{row.label}</DetailProp>
-                  <DetailProp label="Na entrada">{row.entry}</DetailProp>
-                  <DetailProp label="Na saída">{row.exit}</DetailProp>
+        <div className="comparacao-saida__tabela">
+          <DenseTable
+            columns={COLUMNS}
+            rows={data.differences}
+            keyForRow={(row) => row.key}
+            sort={null}
+            onSort={() => {}}
+            onRowClick={(row) => setExpanded((current) => (current === row.key ? null : row.key))}
+            expandedKey={expanded}
+            renderDetail={(row) => (
+              <div className="pat-ab-detail-content">
+                <div className="pat-ab-detail-grid">
+                  <div className="pat-ab-detail-col">
+                    <DetailProp label="Item">{row.label}</DetailProp>
+                    <DetailProp label="Na entrada">{row.entry}</DetailProp>
+                    <DetailProp label="Na saída">{row.exit}</DetailProp>
+                  </div>
                 </div>
               </div>
-            </div>
-          )}
-          cellTitle={(row, column) => (column === "label" ? row.label : column === "entry" ? row.entry : row.exit)}
-        />
+            )}
+            cellTitle={(row, column) => (column === "label" ? row.label : column === "entry" ? row.entry : row.exit)}
+          />
+        </div>
       )}
 
       {loading ? (

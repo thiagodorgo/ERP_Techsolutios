@@ -50,6 +50,7 @@ import { TransicaoFsmPanel } from "../components/TransicaoFsmPanel";
 import { VacateSpotModal } from "../components/VacateSpotModal";
 import { VehicleLookupPanel } from "../components/VehicleLookupPanel";
 import { VincularOsModal } from "../components/VincularOsModal";
+import { YardExitComparisonPanel } from "../components/YardExitComparisonPanel";
 import { InTransitPill, YardTransferCard } from "../components/YardTransferCard";
 import type { DossieSections, ProcessoDossieViewProps } from "../components/aparencias/processoDossie.shared";
 import { ProcessoDossieViewC } from "../components/aparencias/ProcessoDossieViewC";
@@ -59,6 +60,7 @@ import type { ImpoundStatus, ProcessExitAct } from "../processes.types";
 import { awaitsServiceOrder } from "../service-order-link.service";
 import { useCustodyHistory } from "../useCustodyHistory";
 import { useVehicleType } from "../useVehicleType";
+import { releaseRequiresExitInspection } from "../useYardExitComparison";
 import { useProcessChecklistRuns } from "../useProcessChecklistRuns";
 import { useDossieIndicators, useProcessDossie } from "../useProcessDossie";
 import { useYardTransferReach } from "../useYardTransfers";
@@ -370,6 +372,7 @@ function ProcessoDossiePageContent() {
               </Card>
             </>
           )}
+          <YardExitComparisonPanel key={process.id} processId={process.id} context={context} exitRequired={releaseRequiresExitInspection(release)} />
           <LegacyPhotosSection processId={process.id} context={context} />
         </div>
       ),
