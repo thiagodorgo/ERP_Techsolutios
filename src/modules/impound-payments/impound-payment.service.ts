@@ -108,34 +108,25 @@ export type ImpoundProcessScopePort = {
 
 type ResolveReissueCancellation = (intent: ImpoundPaymentIntent) => Promise<ImpoundExpiryPort | undefined>;
 
-// Limita a espera pelo provedor dentro da transação interativa.
 const REISSUE_CONFIRMATION_TIMEOUT_MS = 2_000;
 
-async function checkReissueCancellation(
-  resolvePort: ResolveReissueCancellation,
-  intent: ImpoundPaymentIntent,
-  id: string,
-): Promise<boolean> {
+async function withinReissueDeadline<T>(operation: (signal: AbortSignal) => Promise<T>): Promise<T | undefined> {
   const signal = AbortSignal.timeout(REISSUE_CONFIRMATION_TIMEOUT_MS);
-  const deadline = new Promise<boolean>(resolve => {
-    signal.addEventListener("abort", () => resolve(false), { once: true });
+  const deadline = new Promise<undefined>(resolve => {
+    signal.addEventListener("abort", () => resolve(undefined), { once: true });
   });
-  const confirm = async () => {
-    const port = await resolvePort(intent);
-    signal.throwIfAborted();
-    if (!port) return false;
-    const before = await port.getCharge(id);
-    signal.throwIfAborted();
-    if (hasChargePaymentActivity(before)) return false;
-    if (before.status === "cancelled") return true;
-    if (intent.status === "cancelled" || (before.status !== "pending" && before.status !== "overdue")) return false;
-    const result = await port.cancelCharge(id);
-    signal.throwIfAborted();
-    if (result.chargeId !== id || result.status !== "cancelled") return false;
-    const after = await port.getCharge(id);
-    return after.status === "cancelled" && !hasChargePaymentActivity(after);
-  };
-  return Promise.race([deadline, confirm().catch(() => false)]);
+  return Promise.race([deadline, operation(signal).catch(() => undefined)]);
+}
+
+type PreparedReissue = {
+  readonly prior: ImpoundPaymentIntent;
+  readonly port: ImpoundExpiryPort;
+  readonly checkoutId: string;
+  readonly alreadyCancelled: boolean;
+};
+
+function cancellationUnconfirmed() {
+  return new ImpoundPaymentError(409, "ONLINE_PAYMENT_CONFLICT", "cancellation_unconfirmed", "Cancellation was not confirmed.");
 }
 
 export class ImpoundPaymentService {
@@ -289,7 +280,9 @@ export class ImpoundPaymentService {
       throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", "payment_methods_insufficient", "Debit is not available for Stripe online payments.");
     }
     const now = this.clock();
-    const created = await this.repository.withProcessLock(tenantId, normalizedId, async (scope) => {
+    const write = (confirmed?: PreparedReissue) => this.repository.withProcessLock<
+      ImpoundPaymentIntent | PreparedReissue
+    >(tenantId, normalizedId, async (scope) => {
       // (c0) idempotência (tenant, ator, client_action_id) — fluxo 017. A MESMA chave no MESMO processo devolve a
       // intenção original (replay, sem nova fila/referência); a mesma chave em OUTRO processo é recusada (409). A
       // UNIQUE parcial `impound_payment_intents_actor_action_client_key` é o backstop sob corrida cross-process.
@@ -359,67 +352,109 @@ export class ImpoundPaymentService {
       });
       if ((publicAction && !snapshot) || (reissue && !snapshot?.payout)) throw ledgerUnavailable("ledger_inputs_unset");
 
-      const prior = reissue ? siblings.find(intent => intent.id === previousId) : undefined;
-      const conflict = () => new ImpoundPaymentError(409, "ONLINE_PAYMENT_CONFLICT", "cancellation_unconfirmed", "Cancellation was not confirmed.");
-      const resolveCancellation = this.resolveCancellation;
-      const checkConstraints = scope.checkReissueConstraints;
-      let confirmProvider: (() => Promise<void>) | undefined;
-      if (reissue) {
-        const expiry = scope.expiry;
-        const resuming = prior?.cancelReason === "cancel" &&
-          (prior.status === "cancel_requested" || (prior.status === "cancelled" && siblings.at(-1)?.id === prior.id));
-        if (!prior || !(prior.status === "pending" || resuming) || prior.paidCents !== 0 || prior.heldCents !== 0 ||
-            prior.refundedCents !== 0 || !prior.externalChargeId?.startsWith("cs_") || prior.provider !== "stripe" || resolution.provider !== "stripe" ||
-            prior.account.scope !== "organization" || prior.account.connectionId !== intentAccount.connectionId ||
-            !expiry || !scope.releasePayoutReservation || !checkConstraints ||
-            live.some(intent => intent.id !== prior.id) || !resolveCancellation) throw conflict();
+      const insertReplacement = async () => {
+        const intent = await scope.insertIntent({
+          id,
+          tenantId,
+          processId: normalizedId,
+          amountCents: due.dueCents,
+          currency: due.currency,
+          methods: input.methods,
+          payerName: input.payerName,
+          payerDocument: input.payerDocument,
+          provider: resolution.provider,
+          account: intentAccount,
+          expiresAt: new Date(now.getTime() + ONLINE_PAYMENT_TTL_MS),
+          ...actor,
+          occurredAt: now,
+        });
+        await scope.insertRef({
+          intentId: intent.id,
+          tenantId,
+          provider: resolution.provider,
+          account: intentAccount,
+          watch: "open",
+          nextCheckAt: new Date(now.getTime() + OPEN_WATCH_INTERVAL_MS),
+        });
+        await scope.enqueue({
+          kind: "patio_charge_create", tenantId, intentId: intent.id, reference: `patio:${intent.id}`,
+          ledgers: snapshot ? [snapshot.ledger] : [],
+        }, snapshot?.payout);
+        return intent;
+      };
+      if (!reissue) return insertReplacement();
 
+      const prior = siblings.find(intent => intent.id === previousId);
+      const expiry = scope.expiry;
+      const resolveCancellation = this.resolveCancellation;
+      const releaseReservation = scope.releasePayoutReservation;
+      const checkConstraints = scope.checkReissueConstraints;
+      const validateReissue = scope.validateReissue;
+      const resuming = prior?.cancelReason === "cancel" &&
+        (prior.status === "cancel_requested" || (prior.status === "cancelled" && siblings.at(-1)?.id === prior.id));
+      if (!prior || !(prior.status === "pending" || resuming) || prior.paidCents !== 0 || prior.heldCents !== 0 ||
+          prior.refundedCents !== 0 || !prior.externalChargeId?.startsWith("cs_") || prior.provider !== "stripe" ||
+          resolution.provider !== "stripe" || prior.account.scope !== "organization" ||
+          prior.account.connectionId !== intentAccount.connectionId || !expiry || !releaseReservation ||
+          !checkConstraints || !validateReissue || live.some(intent => intent.id !== prior.id) || !resolveCancellation) {
+        throw cancellationUnconfirmed();
+      }
+      const checkoutId = prior.externalChargeId;
+      const requestCancellation = () => expiry.requestCancellation({ ...prior, cancelReason: "cancel" }, now, internal!.actorId);
+      const replace = async () => {
         if (prior.status !== "cancelled") {
-          const requested = prior.status === "pending"
-            ? await expiry.requestCancellation({ ...prior, cancelReason: "cancel" }, now)
-            : prior;
-          await expiry.confirmCancellation(requested, now);
-          if ((await expiry.findIntent(prior.id))?.status !== "cancelled") throw conflict();
+          const requested = prior.status === "pending" ? await requestCancellation() : prior;
+          if (!await expiry.confirmCancellation(requested, now)) throw cancellationUnconfirmed();
         }
-        await scope.releasePayoutReservation(prior.id, internal!.actorId, now);
-        const externalId = prior.externalChargeId;
-        confirmProvider = async () => {
-          await checkConstraints();
-          if (!(await checkReissueCancellation(resolveCancellation, prior, externalId))) throw conflict();
-        };
+        await releaseReservation(prior.id, internal!.actorId, now);
+        const intent = await insertReplacement();
+        await checkConstraints();
+        return intent;
+      };
+
+      if (confirmed) {
+        // Releia o devido, o dinheiro e as irmãs sob a trava depois de confirmar o Stripe.
+        if (prior.id !== confirmed.prior.id || checkoutId !== confirmed.checkoutId || prior.status === "pending") {
+          throw cancellationUnconfirmed();
+        }
+        return replace();
       }
 
-      const intent = await scope.insertIntent({
-        id,
-        tenantId,
-        processId: normalizedId,
-        amountCents: due.dueCents,
-        currency: due.currency,
-        methods: input.methods,
-        payerName: input.payerName,
-        payerDocument: input.payerDocument,
-        provider: resolution.provider,
-        account: intentAccount,
-        expiresAt: new Date(now.getTime() + ONLINE_PAYMENT_TTL_MS),
-        ...actor,
-        occurredAt: now,
+      await validateReissue(async () => { await replace(); });
+      const prepared = await withinReissueDeadline(async signal => {
+        const port = await resolveCancellation(prior);
+        signal.throwIfAborted();
+        if (!port) return undefined;
+        const before = await port.getCharge(checkoutId);
+        if (hasChargePaymentActivity(before)) return undefined;
+        if (before.status === "cancelled") return { prior, checkoutId, port, alreadyCancelled: true };
+        if (prior.status === "cancelled" || (before.status !== "pending" && before.status !== "overdue")) return undefined;
+        return { prior, checkoutId, port, alreadyCancelled: false };
       });
-      await scope.insertRef({
-        intentId: intent.id,
-        tenantId,
-        provider: resolution.provider,
-        account: intentAccount,
-        watch: "open",
-        nextCheckAt: new Date(now.getTime() + OPEN_WATCH_INTERVAL_MS),
-      });
-      await scope.enqueue({
-        kind: "patio_charge_create", tenantId, intentId: intent.id, reference: `patio:${intent.id}`,
-        ledgers: snapshot ? [snapshot.ledger] : [],
-      }, snapshot?.payout);
-      await confirmProvider?.();
-      return intent;
+      if (!prepared) throw cancellationUnconfirmed();
+      // A confirmação pode se perder depois que o Stripe recebe o POST. Grave o pedido
+      // antes de enviá-lo, deixando a intenção anterior fora de circulação e a nova sem fila.
+      if (prior.status === "pending") await requestCancellation();
+      return prepared;
     });
+
+    const prepared = await write();
+    if (!prepared) throw notFound();
+    if (!("port" in prepared)) return prepared;
+    if (!prepared.alreadyCancelled) {
+      const { port, checkoutId } = prepared;
+      const confirmed = await withinReissueDeadline(async signal => {
+        const result = await port.cancelCharge(checkoutId);
+        signal.throwIfAborted();
+        if (result.chargeId !== checkoutId || result.status !== "cancelled") return false;
+        const after = await port.getCharge(checkoutId);
+        return after.status === "cancelled" && !hasChargePaymentActivity(after);
+      });
+      if (!confirmed) throw cancellationUnconfirmed();
+    }
+    const created = await write(prepared);
     if (!created) throw notFound();
+    if ("port" in created) throw cancellationUnconfirmed();
     return created;
   }
 

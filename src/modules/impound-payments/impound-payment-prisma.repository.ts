@@ -316,6 +316,13 @@ export class RlsPrismaImpoundPaymentRepository implements ImpoundPaymentReposito
             throw ledgerWriteError(error);
           }
         },
+        validateReissue: async (validate) => {
+          // Valide os mesmos gatilhos do commit final antes de autorizar o POST externo.
+          await tx.$executeRaw`SAVEPOINT impound_reissue_validation`;
+          await validate();
+          await tx.$executeRaw`ROLLBACK TO SAVEPOINT impound_reissue_validation`;
+          await tx.$executeRaw`RELEASE SAVEPOINT impound_reissue_validation`;
+        },
         checkReissueConstraints: async () => {
           try {
             await tx.$executeRaw`SET CONSTRAINTS ALL IMMEDIATE`;
@@ -377,10 +384,10 @@ function prismaExpiryScope(tx: Prisma.TransactionClient, tenantId: string, proce
       if (rows.some((row) => row.status === "LEASED")) return "leased";
       return rows.some((row) => row.attempts > 0 || row.status === "DONE") ? "uncertain" : "clear";
     },
-    requestCancellation: async (intent, now) => {
+    requestCancellation: async (intent, now, actorId) => {
       const row = await tx.impoundPaymentIntent.update({
         where: intentWhere(intent.id),
-        data: { status: "cancel_requested", cancel_reason: intent.cancelReason ?? "expire", updated_at: now },
+        data: { status: "cancel_requested", cancel_reason: intent.cancelReason ?? "expire", updated_at: now, updated_by: actorId },
       });
       return mapIntent(row);
     },
@@ -389,11 +396,12 @@ function prismaExpiryScope(tx: Prisma.TransactionClient, tenantId: string, proce
         where: attemptWhere(intent),
         data: { status: "cancelled", updated_at: now },
       });
-      if (changed.count === 0) return;
+      if (changed.count === 0) return false;
       await tx.impoundPaymentRef.update({
         where: { intent_id: intent.id, tenant_id: tenantId },
         data: { external_charge_id: intent.externalChargeId ?? null, watch: "none", next_check_at: null, watch_until: null },
       });
+      return true;
     },
     recordRecoveredCharge: async (intent, chargeId) => {
       const changed = await tx.impoundPaymentIntent.updateMany({
