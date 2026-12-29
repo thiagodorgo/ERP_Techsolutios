@@ -7,9 +7,46 @@ import { createProviderWebhookRouter, PROVIDER_WEBHOOK_MOUNT_PATH } from "../src
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { sealProviderCredential } from "../src/modules/provider-connections/provider-connections.vault.js";
-import { createProviderWebhookRepository, hashProviderWebhookKey } from "../src/modules/provider-connections/provider-webhook-prisma.repository.js";
+import { ProviderStore } from "../src/modules/provider-connections/provider-store.js";
+import { createProviderWebhookRepository, hashProviderWebhookKey, type ProviderWebhookSink } from "../src/modules/provider-connections/provider-webhook-prisma.repository.js";
 
-test("T-F4C-06/08-db evento Stripe sem cobrança é persistido uma vez após validação local", async (t) => {
+test("T-F4C-01/18-db esquema migrado conserva o vínculo tipado e a deduplicação", async (t) => {
+  const url = process.env.DATABASE_URL;
+  assert.ok(url, "Exige o PostgreSQL migrado do backend-postgres");
+  const db = createPrismaClient(url);
+  t.after(() => db.$disconnect());
+
+  const constraints = await db.$queryRaw<Array<{ name: string; definition: string; validated: boolean }>>`
+    SELECT conname AS name, pg_get_constraintdef(oid) AS definition, convalidated AS validated
+    FROM pg_constraint
+    WHERE (conrelid = 'provider_webhook_routes'::regclass AND conname = 'provider_webhook_routes_connection_fkey')
+       OR (conrelid = 'provider_webhook_events'::regclass AND conname IN (
+         'provider_webhook_events_connection_fkey', 'provider_webhook_events_intent_fkey', 'provider_webhook_events_event_key'
+       ))
+  `;
+  assert.deepEqual(Object.fromEntries(constraints.map(({ name, definition, validated }) => [
+    name, { definition: definition.replace(/\s+/g, " ").trim(), validated },
+  ])), {
+    provider_webhook_routes_connection_fkey: {
+      definition: "FOREIGN KEY (tenant_id, connection_id, connection_kind) REFERENCES provider_connections(tenant_id, id, kind) ON DELETE RESTRICT",
+      validated: true,
+    },
+    provider_webhook_events_connection_fkey: {
+      definition: "FOREIGN KEY (tenant_id, connection_id, connection_kind) REFERENCES provider_connections(tenant_id, id, kind) ON DELETE RESTRICT",
+      validated: true,
+    },
+    provider_webhook_events_intent_fkey: {
+      definition: "FOREIGN KEY (tenant_id, intent_id) REFERENCES impound_payment_intents(tenant_id, id) ON DELETE RESTRICT",
+      validated: true,
+    },
+    provider_webhook_events_event_key: {
+      definition: "UNIQUE (tenant_id, connection_id, provider_event_id)",
+      validated: true,
+    },
+  });
+});
+
+test("T-F4C-08-db evento Stripe sem cobrança é persistido uma vez após validação local", async (t) => {
   const url = process.env.DATABASE_URL;
   assert.ok(url, "Exige o PostgreSQL migrado do backend-postgres");
   const db = createPrismaClient(url);
@@ -42,6 +79,7 @@ test("T-F4C-06/08-db evento Stripe sem cobrança é persistido uma vez após val
           await tx.yard.deleteMany({ where });
           await tx.branch.deleteMany({ where });
           await tx.providerConnection.deleteMany({ where });
+          await tx.user.deleteMany({ where });
           await tx.tenant.deleteMany({ where: { id } });
         });
       }
@@ -52,6 +90,7 @@ test("T-F4C-06/08-db evento Stripe sem cobrança é persistido uma vez após val
 
   await withTenantRls(db, tenantId, async (tx) => {
     await tx.tenant.create({ data: { id: tenantId, name: "Organização sintética", slug: tenantId, status: "active" } });
+    await tx.user.create({ data: { id: actorId, tenant_id: tenantId, name: "Gestor sintético", email: `${actorId}@example.invalid` } });
     await tx.providerConnection.create({ data: {
       id: connectionId, tenant_id: tenantId, provider: "stripe", environment: "sandbox",
       kind: "payment", status: "active", created_by: actorId, label: "Stripe teste",
@@ -67,7 +106,8 @@ test("T-F4C-06/08-db evento Stripe sem cobrança é persistido uma vez após val
     } });
   });
 
-  const store = createProviderWebhookRepository(db, { current: () => key, previous: () => null });
+  const keys = { current: () => key, previous: () => null };
+  const store = createProviderWebhookRepository(db, keys);
   const route = await store.findRoute(routeKey);
   assert.ok(route);
   assert.deepEqual(route, { tenant_id: tenantId, connection_id: connectionId });
@@ -127,8 +167,12 @@ test("T-F4C-06/08-db evento Stripe sem cobrança é persistido uma vez após val
   const localId = await seedPayment(tenantId, otherConnectionId);
   const matchedId = await seedPayment(tenantId, connectionId);
   const foreignId = await seedPayment(otherTenantId, foreignConnectionId);
+  const deliveries: Parameters<ProviderWebhookSink["deliver"]>[0][] = [];
+  const deliveringStore = createProviderWebhookRepository(db, keys, {
+    async deliver(event) { deliveries.push(event); },
+  });
   const app = express();
-  app.use(PROVIDER_WEBHOOK_MOUNT_PATH, createProviderWebhookRouter(async () => store));
+  app.use(PROVIDER_WEBHOOK_MOUNT_PATH, createProviderWebhookRouter(async () => deliveringStore));
   const server = app.listen(0, "127.0.0.1");
   t.after(() => { server.closeAllConnections(); return new Promise<void>((resolve) => server.close(() => resolve())); });
   await once(server, "listening");
@@ -136,15 +180,20 @@ test("T-F4C-06/08-db evento Stripe sem cobrança é persistido uma vez após val
   assert.ok(address && typeof address !== "string");
   const base = `http://127.0.0.1:${address.port}${PROVIDER_WEBHOOK_MOUNT_PATH}`;
 
-  async function send(eventId: string, intent: string, claimedTenant: string, key = routeKey) {
-    const raw = JSON.stringify({
+  function sign(eventId: string, intent: string, claimedTenant: string) {
+    const raw = Buffer.from(JSON.stringify({
       id: eventId, livemode: false, tenant_id: claimedTenant,
       data: { object: { id: "cs_fixture", metadata: { external_reference: `patio:${intent}`, tenant_id: claimedTenant } } },
-    });
+    }));
     const now = Math.floor(Date.now() / 1000);
     const digest = createHmac("sha256", webhookSecret).update(`${now}.`).update(raw).digest("hex");
+    return { raw, signature: `t=${now},v1=${digest}` };
+  }
+
+  async function send(eventId: string, intent: string, claimedTenant: string, key = routeKey) {
+    const { raw, signature } = sign(eventId, intent, claimedTenant);
     const response = await fetch(`${base}/${key}`, {
-      method: "POST", body: raw, headers: { "stripe-signature": `t=${now},v1=${digest}` },
+      method: "POST", body: raw, headers: { "stripe-signature": signature },
     });
     return { status: response.status, body: await response.text() };
   }
@@ -181,9 +230,10 @@ test("T-F4C-06/08-db evento Stripe sem cobrança é persistido uma vez após val
       action: "provider_webhook.cross_connection_event", entity_id: connectionId,
       metadata: { connectionId, reason: "cross_connection_event" },
     }]);
+    assert.deepEqual(deliveries, []);
   });
 
-  await t.test("T-F4C-05 organização forjada no corpo não muda o destino da cobrança", async () => {
+  await t.test("T-F4C-05/06/07 evento válido é vinculado e entregue uma vez mesmo com repetição", async () => {
     for (let i = 0; i < 2; i++) {
       assert.deepEqual(await send("evt_Forged", matchedId, otherTenantId), { status: 200, body: "{}" });
     }
@@ -197,6 +247,21 @@ test("T-F4C-06/08-db evento Stripe sem cobrança é persistido uma vez após val
     assert.deepEqual(after.intents, before.intents);
     assert.deepEqual(after.refs, before.refs);
     assert.deepEqual(await snapshot(otherTenantId), foreignBefore);
+    assert.deepEqual(deliveries, [{ tenantId, connectionId, intentId: matchedId, providerEventId: "evt_Forged" }]);
+  });
+
+  await t.test("T-F4C-10 consumidor padrão só registra o evento aceito", async () => {
+    const initial = await snapshot(tenantId);
+    const { raw, signature } = sign("evt_StoreOnly", matchedId, tenantId);
+    assert.equal(await store.record(route, routeKey, raw, signature), 200);
+    const after = await snapshot(tenantId);
+    assert.deepEqual(after.intents, initial.intents);
+    assert.deepEqual(after.refs, initial.refs);
+    assert.deepEqual(after.audit, initial.audit);
+    assert.deepEqual(after.events.find(event => event.provider_event_id === "evt_StoreOnly"), {
+      tenant_id: tenantId, connection_id: connectionId, provider_event_id: "evt_StoreOnly", intent_id: matchedId,
+      outcome: "accepted", reject_reason: null,
+    });
   });
 
   await t.test("T-F4C-14 referência alheia e desconhecida têm resposta e registro iguais", async () => {
@@ -216,6 +281,7 @@ test("T-F4C-06/08-db evento Stripe sem cobrança é persistido uma vez após val
       });
     }
     assert.deepEqual(await snapshot(otherTenantId), foreignBefore);
+    assert.equal(deliveries.length, 1);
   });
 
   await t.test("chave revogada ou organização suspensa respondem como chave inexistente", async () => {
@@ -234,5 +300,42 @@ test("T-F4C-06/08-db evento Stripe sem cobrança é persistido uma vez após val
     assert.deepEqual(await send("evt_Revoked", localId, tenantId), missing);
     assert.equal(await store.record(route, routeKey, body), 404);
     assert.deepEqual(await snapshot(tenantId), initial);
+  });
+
+  await t.test("T-F4C-09/17 rotação guarda só a impressão da chave e exclui o valor da trilha", async () => {
+    const actor = { tenantId, userId: actorId, roles: ["tenant_admin"], permissions: ["provider_connections:manage"] };
+    const manager = new ProviderStore(db, actor);
+    const first = await manager.rotateWebhookKey(connectionId);
+    const second = await manager.rotateWebhookKey(connectionId);
+    const stored = await withTenantRls(db, tenantId, (tx) => tx.providerWebhookRoute.findMany({
+      where: { tenant_id: tenantId, connection_id: connectionId },
+      select: { webhook_key_hash: true, revoked_at: true },
+    }));
+    const firstHash = hashProviderWebhookKey(first.webhookKey);
+    const secondHash = hashProviderWebhookKey(second.webhookKey);
+    assert.equal(stored.length, 3);
+    assert.ok(stored.find(row => row.webhook_key_hash === firstHash)?.revoked_at instanceof Date);
+    assert.deepEqual(stored.filter(row => row.revoked_at === null), [{ webhook_key_hash: secondHash, revoked_at: null }]);
+    assert.equal(await store.findRoute(first.webhookKey), null);
+    assert.deepEqual(await store.findRoute(second.webhookKey), route);
+    const audit = (await snapshot(tenantId)).audit.filter(event => event.action === "provider_connection.webhook_key_created");
+    assert.equal(audit.length, 2);
+    assert.deepEqual(audit.map(event => event.metadata), Array.from({ length: 2 }, () => ({
+      action: "provider_connection.webhook_key_created", connectionId, actorRoles: actor.roles,
+    })));
+  });
+
+  await t.test("T-F4C-13 conexão fiscal não recebe chave de aviso de pagamento", async () => {
+    const invoice = await withTenantRls(db, tenantId, (tx) => tx.providerConnection.create({ data: {
+      tenant_id: tenantId, kind: "invoice", provider: "focusnfe", environment: "sandbox",
+      label: "Nota sintética", created_by: actorId,
+    } }));
+    const manager = new ProviderStore(db, {
+      tenantId, userId: actorId, roles: ["tenant_admin"], permissions: ["provider_connections:manage"],
+    });
+    await assert.rejects(manager.rotateWebhookKey(invoice.id), { status: 422, code: "webhook_not_supported_for_kind" });
+    assert.equal(await withTenantRls(db, tenantId, (tx) => tx.providerWebhookRoute.count({
+      where: { tenant_id: tenantId, connection_id: invoice.id },
+    })), 0);
   });
 });
