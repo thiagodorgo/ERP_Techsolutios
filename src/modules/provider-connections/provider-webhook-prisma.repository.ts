@@ -16,6 +16,21 @@ export function hashProviderWebhookKey(key: string): string {
 
 type WebhookRoute = { tenant_id: string; connection_id: string };
 
+export interface ProviderWebhookSink {
+  deliver(event: {
+    tenantId: string;
+    connectionId: string;
+    intentId: string;
+    providerEventId: string;
+    kind?: string;
+  }): Promise<void>;
+}
+
+// The event row is the complete production effect until a consumer is enabled.
+const StoreOnlyWebhookSink: ProviderWebhookSink = {
+  async deliver() {},
+};
+
 function findLiveConnection(tx: Prisma.TransactionClient, route: WebhookRoute, key: string) {
   return tx.providerWebhookRoute.findFirst({
     where: {
@@ -32,6 +47,7 @@ function findLiveConnection(tx: Prisma.TransactionClient, route: WebhookRoute, k
 export function createProviderWebhookRepository(
   client: PrismaClient,
   keys: VaultKeyProvider = new EnvVaultKeyProvider(env),
+  sink: ProviderWebhookSink = StoreOnlyWebhookSink,
 ) {
   return {
     async findRoute(key: string) {
@@ -105,6 +121,9 @@ export function createProviderWebhookRepository(
               metadata: { connectionId, reason: "cross_connection_event" },
             },
           });
+        }
+        if (intent && !crossConnection && inserted.count === 1) {
+          await sink.deliver({ tenantId, connectionId, intentId: intent.id, providerEventId: event.eventId });
         }
         return 200;
       });
