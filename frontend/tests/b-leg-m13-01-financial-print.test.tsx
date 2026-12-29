@@ -81,6 +81,8 @@ globalThis.fetch = (async (input: RequestInfo | URL) => {
   }
   if (url.pathname === "/customers") return json({ items: [{ id: CUSTOMER_ID, name: "Cliente Fictício" }] });
   if (url.pathname === "/suppliers") return json({ items: [{ id: SUPPLIER_ID, name: "Fornecedor Fictício" }] });
+  if (url.pathname === `/customers/${CUSTOMER_ID}`) return json({ id: CUSTOMER_ID, name: "Cliente do Cadastro" });
+  if (url.pathname === `/suppliers/${SUPPLIER_ID}`) return json({ id: SUPPLIER_ID, name: "Fornecedor do Cadastro" });
   if (url.pathname === "/reports/scopes") return json({ branches: [], yards: [], uops: [], authorities: [] });
   if (url.pathname !== "/reports/financial-titles") return json({ items: [] });
   const limit = Number(url.searchParams.get("limit"));
@@ -213,6 +215,26 @@ test("nas contas a pagar o seletor é de fornecedor; trocar para a receber tira 
   assert.ok(mainList("receivable_open"));
   assert.ok(!mainList("receivable_open").includes("party_id"));
   await view.close();
+});
+
+test("aberto pelo endereço com a lista vazia, o chip traz o nome do cadastro", async () => {
+  server = { total: 0, changes: false };
+  for (const [address, expected] of [[`/tela?pessoa=${CUSTOMER_ID}`, /Cliente: Cliente do Cadastro/], [`/tela?vista=pagar&pessoa=${SUPPLIER_ID}`, /Fornecedor: Fornecedor do Cadastro/]] as const) {
+    const view = await mount(WHO, address);
+    assert.match(plain(view.root), expected);
+    await view.close();
+  }
+});
+
+test("sem permissão ou sem o registro, o chip fica com o texto neutro", async () => {
+  server = { total: 0, changes: false };
+  const denied = await mount(MONEY, `/tela?pessoa=${CUSTOMER_ID}`);
+  assert.match(plain(denied.root), /Cliente: selecionado/);
+  assert.ok(!calls.some((call) => call.startsWith("/customers")));
+  await denied.close();
+  const unknown = await mount(WHO, "/tela?pessoa=00000000-0000-4000-8000-0000000000c9");
+  assert.match(plain(unknown.root), /Cliente: selecionado/);
+  await unknown.close();
 });
 
 test("o arquivo exportado leva o mesmo cliente", () => {

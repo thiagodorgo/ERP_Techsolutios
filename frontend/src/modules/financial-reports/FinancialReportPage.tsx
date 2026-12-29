@@ -14,7 +14,7 @@ import type { ReportActionState } from "../process-reports/process-reports.types
 import { useOnline } from "../report-common/useOnline";
 import { FinancialReportPrintPortal } from "./components/FinancialReportPrint";
 import { FinancialSheetDialog } from "./components/FinancialSheetDialog";
-import { CustomerFilter, SupplierFilter } from "./components/PartyFilter";
+import { CustomerFilter, SupplierFilter, useRegisteredPartyName } from "./components/PartyFilter";
 import { FilterSelect, useNarrowScreen } from "../stock-custody/pages/StockCustodyPage";
 import {
   financialFiltersFromSearch, isPaidView, searchFromFinancialFilters, VIEWS,
@@ -47,9 +47,13 @@ function FinancialReportScreen() {
   const model = useFinancialReport(filters, online);
   const go = (next: FinancialFilters) => { setExpandedKey(null); setParams(searchFromFinancialFilters(next), { replace: true }); };
   const { clearPrint } = model;
-  // O nome do cliente/fornecedor vem da escolha; aberto pelo endereço, vem do próprio título listado.
+  // O nome do cliente/fornecedor vem da escolha; aberto pelo endereço, do título listado; sem título, do cadastro.
   const [chosen, setChosen] = useState<{ readonly id: string; readonly name: string } | null>(null);
-  const partyName = chosen && chosen.id === filters.partyId ? chosen.name : model.list?.items[0]?.partyName ?? undefined;
+  const knownName = chosen && chosen.id === filters.partyId ? chosen.name : model.list?.items[0]?.partyName ?? undefined;
+  const receivable = filters.view.startsWith("receivable");
+  const lookup = !knownName && model.status !== "loading" && permissions.includes(receivable ? "customers:read" : "suppliers:read");
+  const registeredName = useRegisteredPartyName(receivable ? "customer" : "supplier", lookup ? filters.partyId : undefined);
+  const partyName = knownName ?? registeredName;
   const onPrinted = useCallback(() => clearPrint(), [clearPrint]);
   return (
     <>

@@ -2,8 +2,36 @@
 // ativos e inativos do cadastro e busca pelo nome quando há mais do que a janela traz.
 import React, { useEffect, useMemo, useState } from "react";
 
+import { useAuth } from "../../../providers/AuthProvider";
+import { useTenantContext } from "../../../providers/TenantProvider";
+import { getCustomer } from "../../registry/customers/customers.service";
 import { useCustomers } from "../../registry/customers/useCustomers";
+import { getSupplier } from "../../registry/suppliers/suppliers.service";
 import { useSuppliers } from "../../registry/suppliers/useSuppliers";
+
+/**
+ * Nome pelo cadastro, para quando a lista não tem título que o traga. `id` vem vazio quando não há o que buscar (ou quando o
+ * perfil não lê o cadastro); recusa ou falha deixam o nome sem resposta e a tela segue com o texto neutro.
+ */
+export function useRegisteredPartyName(kind: "customer" | "supplier", id: string | undefined): string | undefined {
+  const { session } = useAuth();
+  const { activeContext } = useTenantContext();
+  const [found, setFound] = useState<{ readonly key: string; readonly name: string } | null>(null);
+  const key = id ? `${activeContext?.tenantId ?? ""}|${kind}|${id}` : null;
+  useEffect(() => {
+    if (!key || !id) return;
+    let alive = true;
+    const context = { token: session?.accessToken, tenantId: activeContext?.tenantId, branchId: activeContext?.branchId, role: activeContext?.role, permissions: activeContext?.permissions };
+    (kind === "customer" ? getCustomer(context, id) : getSupplier(context, id)).then(
+      (person) => { if (alive && person?.name) setFound({ key, name: person.name }); },
+      () => undefined,
+    );
+    return () => { alive = false; };
+    // A chave resume a organização, o cadastro e a pessoa.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return found && found.key === key ? found.name : undefined;
+}
 
 type PartyFilterProps = {
   readonly value?: string;
