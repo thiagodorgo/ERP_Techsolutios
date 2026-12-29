@@ -44,11 +44,14 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
     extractorVersion: "fixture", transformerVersion: "fixture", dictionaryVersion: "fixture",
     scope: "finance", columns: [], tables: [], manifest: {},
   } satisfies RunLegacyImportInput;
-  const prove: M04ProveSource = ({ origin, row: source }) => ({
+  const prove: M04ProveSource = ({ origin, row: source, batch }) => ({
     accountState: { state: origin.sourceKey === "historical" ? "closed" : "open", isTest: origin.sourceKey === "test-marker" },
     accountProducer: { table: "bancos", sourceKey: "001" },
     ...(origin.sourceKey === "open" && source.ct_valor === "150,00" && {
-      revisionProof: { id: "retificacao-confirmada-1", previousCents: "12512" },
+      revisionProof: {
+        id: batch.sourceSnapshot === "retificacao-concorrente" ? "comprovante-distinto" : "retificacao-confirmada-1",
+        previousCents: "12512",
+      },
     }),
     ...(["receive", "pay", "overpay", "report-receive", "report-pay"].includes(origin.sourceKey) && {
       settlementProof: { author: { table: "usuarios", sourceKey: "autor-7" }, paymentMethod: "pix" },
@@ -266,7 +269,18 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
     ...where, target_model: "FinancialTitleChange", target_id: changes[0]!.id,
   } });
   assert.ok(revisionLink);
-  await service.run(actor(replayOperator.id), { ...correction, sourceSnapshot: "replay-da-retificacao" });
+  const competingCorrection = await service.run(actor(replayOperator.id), {
+    ...correction, sourceSnapshot: "retificacao-concorrente",
+  });
+  assert.equal(competingCorrection.rows_held, 1n, "T-62: comprovante concorrente fica retido");
+  assert.deepEqual(await admin.legacyImportIssue.findMany({
+    where: { ...where, import_batch_id: competingCorrection.id },
+    select: { reason: true },
+  }), [{ reason: "m04_predecessor_superado" }]);
+  const confirmedReplay = await service.run(actor(replayOperator.id), {
+    ...correction, sourceSnapshot: "replay-da-retificacao",
+  });
+  assert.equal(confirmedReplay.rows_held, 0n);
   assert.equal(await admin.financialTitleChange.count({ where: { ...where, title_id: target.id, kind: "updated" } }), 1);
   const [finalLaunches, finalTitles, finalEntries] = await snapshot();
   assert.deepEqual(finalLaunches, launches);
