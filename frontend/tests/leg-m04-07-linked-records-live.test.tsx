@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { all, button, calls, details, FINANCE, json, link, mount, plain, press, refuse, row, title, uuid, type Call } from "./helpers/finance-live";
+import { all, button, calls, details, FINANCE, json, link, mount, plain, press, refuse, release, row, title, uuid, type Call } from "./helpers/finance-live";
 
 // B-LEG-M04-07 (07e) — o financeiro da pessoa no detalhe do cadastro e o faturamento no resumo da OS concluída.
 const { ClientesPage } = await import("../src/modules/registry/customers/pages/ClientesPage");
@@ -9,6 +9,8 @@ const { FornecedoresPage } = await import("../src/modules/registry/suppliers/pag
 const { ProfissionaisPage } = await import("../src/modules/registry/operator-profiles/pages/ProfissionaisPage");
 const { WorkOrdersPage } = await import("../src/modules/work-orders/pages/WorkOrdersPage");
 const { FinanceiroPage } = await import("../src/modules/finance/pages/FinanceiroPage");
+const { createElement, Fragment } = await import("react");
+const { useNavigate } = await import("react-router-dom");
 
 const ID = uuid(501);
 const base = { id: ID, name: "Pessoa Um", document: "11.222.333/0001-81", phone: "11999990000", email: null, isActive: true, createdAt: "2026-10-01T12:00:00.000Z", updatedAt: "2026-10-01T12:00:00.000Z" };
@@ -74,11 +76,52 @@ test("07e cadastros ligados exibem financeiro literal sem duplicar cálculo", as
   }
 });
 
+test("07e o detalhe da pessoa lista todos os títulos dela, em qualquer situação, página a página", async () => {
+  const mine = (n: number, over: Record<string, unknown>) => title({ id: uuid(20 + n), partyId: ID, ...over });
+  let everyTitle: (call: Call) => Response = (call) =>
+    call.query.get("offset") === "5"
+      ? json(200, { items: [mine(6, { document: "NF 0026", status: "cancelled" })], pagination: { limit: 5, offset: 5, total: 6 } })
+      : json(200, { items: [mine(1, { document: "NF 0021", amount: 300, status: "paid", paidAmount: 300, installment: { launchId: uuid(77), number: 2, total: 5, label: "02/05" } }), mine(2, { document: "NF 0022" })], pagination: { limit: 5, offset: 0, total: 6 } });
+  const respond = (call: Call) => (call.path === "/financial-titles" && !call.query.get("view") ? everyTitle(call) : registry("/customers")(call));
+  const { container, unmount } = await mount(ClientesPage, { url: "/customers", permissions: [...FINANCE, "customers:read"], respond });
+  await press(row(container, ID));
+  const text = () => plain(details(container)[0]);
+  await press(button(container, "Ver todos os títulos"));
+  const asked = finance().at(-1)!;
+  assert.deepEqual(["view", "direction", "party_id", "offset"].map((name) => asked.query.get(name)), [null, "receivable", ID, "0"]);
+  assert.equal(link(container, "NF 0021 · 02/05 · R$ 300,00 · Pago")?.getAttribute("href"), `/finance?aba=rec&filtro=titulo:${uuid(21)}`);
+  assert.match(text(), /1–2 de 6 títulos/);
+  assert.match(text(), /R\$ 9\.876,54 em 6 títulos/, "o total em aberto continua o do servidor");
+  await press(all(details(container)[0], "button").find((el) => /Próxima/.test(plain(el))));
+  assert.match(text(), /NF 0026.*Cancelado/);
+  await press(button(container, "Ver só os em aberto"));
+  assert.ok(link(container, "NF 0001 · R$ 81,23"), "volta à primeira página dos em aberto");
+
+  // Servidor que não filtrou pela pessoa: título alheio nunca aparece como dela.
+  everyTitle = () => json(200, { items: [mine(3, { partyId: uuid(502), document: "ALHEIO" })], pagination: { limit: 5, offset: 0, total: 1 } });
+  await press(button(container, "Ver todos os títulos"));
+  assert.match(text(), /Todos os títulos.*não foi possível carregar/);
+  assert.doesNotMatch(text(), /ALHEIO/);
+  everyTitle = () => json(200, { items: [], pagination: { limit: 5, offset: 0, total: 0 } });
+  await press(button(container, "Tentar de novo"));
+  assert.match(text(), /Nenhum título lançado/);
+  await unmount();
+});
+
 test("07e do cliente se chega às OS e aos recebimentos dele, e o filtro sai com um clique", async () => {
   const screen = await mount(ClientesPage, { url: "/customers", permissions: ["customers:read", "work_orders:read"], respond: registry("/customers") });
   await press(row(screen.container, ID));
-  assert.equal(link(screen.container, "Ver as OS")?.getAttribute("href"), "/work-orders?q=Pessoa%20Um");
+  assert.equal(link(screen.container, "Ver as OS")?.getAttribute("href"), `/work-orders?cliente=${ID}`);
   await screen.unmount();
+  for (const appearance of ["A", "B", "C"] as const) {
+    const orders = await mount(WorkOrdersPage, { url: `/work-orders?cliente=${ID}`, permissions: ["work_orders:read"], appearance, screen: "ordens-de-servico", modules: ["work_orders"], respond: (call) => (call.path === "/work-orders" ? list([order()]) : null) });
+    const full = () => calls.filter((call) => call.path === "/work-orders" && call.query.get("yard") === null).at(-1);
+    assert.equal(full()?.query.get("customer_id"), ID, `aparência ${appearance}`);
+    assert.match(plain(orders.container), /Filtro: Cliente: Pessoa Um/);
+    await press(button(orders.container, "Limpar filtro") ?? button(orders.container, /^Limpar filtro$/));
+    assert.equal(full()?.query.get("customer_id"), null);
+    await orders.unmount();
+  }
 
   const lists = () => calls.filter((call) => call.path === "/financial-settlements" && call.query.get("limit") !== "1");
   const received = await mount(FinanceiroPage, { url: `/finance?aba=recebidos&pessoa=${ID}`, respond: registry("/customers") });
@@ -104,6 +147,45 @@ test("07e do profissional se chega ao extrato dele, só com as permissões da ro
 
 const order = (over: Record<string, unknown> = {}) => ({ id: ID, code: "OS-000901", title: "Remoção", customerName: "Pessoa Um", status: "completed", priority: "high", serviceCity: "São Paulo", serviceState: "SP", scheduledFor: null, completedAt: "2026-12-20T12:00:00.000Z", createdAt: "2026-12-01T12:00:00.000Z", updatedAt: "2026-12-20T12:00:00.000Z", ...over });
 const charge = (n: number, invoiced: boolean, totalAmount = 50) => ({ id: uuid(n), workOrderId: ID, tariffId: null, priceTableId: null, description: "Guincho", quantity: 1, unitAmount: totalAmount, totalAmount, currency: "BRL", source: "manual", notes: null, invoiced, invoicedAt: invoiced ? "2026-12-21T12:00:00.000Z" : null, titleId: null, createdAt: "2026-12-20T12:00:00.000Z", updatedAt: "2026-12-20T12:00:00.000Z" });
+
+test("07e o bloco Concluídas sem faturar mostra a contagem e o valor do servidor e filtra a lista nele", async () => {
+  const permissions = ["work_orders:read", "work_order_financials:read"];
+  const totals = { count: 7, byCurrency: [{ currency: "BRL", amount: 1234.5 }] };
+  let pending: (call: Call) => Response = () => json(200, { items: [order({ code: "OS-SEMFAT" })], pagination: { limit: 20, offset: 0, total: 7 }, billingTotals: totals });
+  const respond = (call: Call) => (call.path !== "/work-orders" ? null : call.query.get("billing_status") ? pending(call) : list([order({ code: "OS-TODAS" })]));
+  const asked = () => calls.filter((call) => call.path === "/work-orders" && call.query.get("billing_status") === "not_invoiced");
+  const block = (container: Parameters<typeof plain>[0]) => button(container, /^Concluídas sem faturar/);
+  for (const appearance of ["A", "B", "C"] as const) {
+    const { container, unmount } = await mount(WorkOrdersPage, { url: "/work-orders", permissions, appearance, screen: "ordens-de-servico", modules: ["work_orders"], respond });
+    assert.match(plain(block(container)!), /7.*R\$ 1\.234,50 a faturar/, `aparência ${appearance}`);
+    assert.match(plain(container), /OS-TODAS/);
+    await press(block(container));
+    assert.equal(block(container)?.getAttribute("aria-pressed"), "true");
+    assert.ok(asked().some((call) => call.query.get("limit") === null), "a lista é relida no recorte do servidor");
+    assert.match(plain(container), /OS-SEMFAT/);
+    assert.doesNotMatch(plain(container), /OS-TODAS/);
+    await press(block(container));
+    assert.match(plain(container), /OS-TODAS/);
+    await unmount();
+  }
+
+  // Servidor que ignorou o recorte: nunca se mostra a lista inteira como "sem faturar", nem zero.
+  pending = () => list([order({ code: "OS-TODAS" })]);
+  const ignored = await mount(WorkOrdersPage, { url: "/work-orders?alvo=sem-faturar", permissions, respond });
+  assert.doesNotMatch(plain(ignored.container), /OS-TODAS/);
+  assert.match(plain(ignored.container), /A resposta não trouxe a lista de ordens de serviço/);
+  await ignored.unmount();
+  const uncounted = await mount(WorkOrdersPage, { url: "/work-orders", permissions, respond });
+  assert.match(plain(block(uncounted.container)!), /—.*não foi possível contar/);
+  await uncounted.unmount();
+
+  // Quem não lê o financeiro da OS não pede o recorte, nem pelo endereço.
+  const blind = await mount(WorkOrdersPage, { url: "/work-orders?alvo=sem-faturar", permissions: ["work_orders:read"], respond });
+  assert.equal(asked().length, 0);
+  assert.equal(block(blind.container), undefined);
+  assert.match(plain(blind.container), /OS-TODAS/);
+  await blind.unmount();
+});
 
 test("07e OS concluída sem faturar abre o destino financeiro", async () => {
   const permissions = ["work_orders:read", "work_order_financials:read"];
@@ -139,6 +221,49 @@ test("07e OS concluída sem faturar abre o destino financeiro", async () => {
     await press(row(container, ID));
     assert.equal(asked(), 0);
     assert.equal(button(container, /Abrir o financeiro/), undefined);
+    await unmount();
+  }
+});
+
+test("07e a releitura que falha mantém os números e avisa que estão desatualizados", async () => {
+  let down: readonly string[] = ["/financial-settlements"];
+  const { container, unmount } = await mount(ClientesPage, { url: "/customers", permissions: [...FINANCE, "customers:read"], respond: (call) => (down.includes(call.path) ? refuse(500, "internal") : registry("/customers")(call)) });
+  await press(row(container, ID));
+  const text = () => plain(details(container)[0]);
+  assert.match(text(), /R\$ 9\.876,54 em 6 títulos/);
+  assert.doesNotMatch(text(), /Dados desatualizados/);
+  down = ["/financial-settlements", "/financial-titles"];
+  await press(button(container, "Tentar de novo"));
+  assert.match(text(), /Dados desatualizados — última atualização às/);
+  assert.match(text(), /R\$ 9\.876,54 em 6 títulos/);
+  down = [];
+  await press(button(container, "Tentar de novo"));
+  assert.doesNotMatch(text(), /Dados desatualizados/);
+  await unmount();
+});
+
+test("07e trocar de cliente nas OS: o filtro nunca mostra o nome do cliente anterior", async () => {
+  const OTHER = uuid(502);
+  let deliver: (response: Response) => void = () => undefined;
+  const respond = (call: Call) => {
+    if (call.path !== "/work-orders") return null;
+    if (call.query.get("customer_id") !== OTHER) return list([order()]);
+    if (call.query.get("yard") !== null) return list([]);
+    return new Promise<Response>((resolve) => { deliver = resolve; });
+  };
+  function Screen() {
+    const navigate = useNavigate();
+    return createElement(Fragment, null, createElement("button", { onClick: () => navigate(`/work-orders?cliente=${OTHER}`) }, "outro cliente"), createElement(WorkOrdersPage));
+  }
+  for (const answer of [() => list([order({ id: uuid(601), customerName: "Pessoa Dois" })]), () => refuse(500, "internal"), () => list([])]) {
+    const { container, unmount } = await mount(Screen, { url: `/work-orders?cliente=${ID}`, permissions: ["work_orders:read"], modules: ["work_orders"], respond });
+    assert.match(plain(container), /Filtro: Cliente: Pessoa Um/);
+    await press(button(container, "outro cliente"));
+    assert.match(plain(container), /Filtro: Cliente: o escolhido no cadastro/, "enquanto a resposta não chega");
+    const response = answer();
+    const expected = response.status === 200 && (await response.clone().json()).items.length > 0 ? /Filtro: Cliente: Pessoa Dois/ : /Filtro: Cliente: o escolhido no cadastro/;
+    await release(() => deliver(response));
+    assert.match(plain(container), expected);
     await unmount();
   }
 });

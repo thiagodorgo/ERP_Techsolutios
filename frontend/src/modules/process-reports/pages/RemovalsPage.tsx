@@ -61,7 +61,7 @@ function Removals() {
         onExpand={(id) => setExpandedId((current) => current === id ? null : id)} onRetry={() => void model.refresh()} onPage={setOffset}
         exportState={actions.exportState} onExport={(format) => void actions.runExport(format)} printState={actions.printState} onPrint={() => void actions.runPrint()}
       />
-      {actions.printRows ? <ProcessReportPrintPortal kind="removals" title="Remoções e guarda" rows={actions.printRows} totalVehicles={data.totalVehicles} periodLabel={[periodLabel(period), ...scopeLabels(scope, choices.scopes, authorityNames).map((item) => item.label)].join(" · ")} onDone={onPrintDone} /> : null}
+      {actions.printReport ? <ProcessReportPrintPortal kind="removals" title="Remoções e guarda" rows={actions.printReport.rows} totalVehicles={actions.printReport.totalVehicles} periodLabel={[periodLabel(period), ...scopeLabels(scope, choices.scopes, authorityNames).map((item) => item.label)].join(" · ")} onDone={onPrintDone} /> : null}
     </>
   );
 }

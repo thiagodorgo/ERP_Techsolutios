@@ -2,9 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { all, button, calls, dom, field, json, mount, plain, press, refuse, release as letGo, rows, settle, type, uuid, type Call, type Respond } from "./helpers/finance-live";
+import { propsOf } from "./helpers/mini-dom";
 
 // B-LEG-M04-07 (07f) — Remoções e guarda: filtro de órgão e pátio no servidor, por organização.
 const { RemovalsPage } = await import("../src/modules/process-reports/pages/RemovalsPage");
+const { ProcessMovementsPage } = await import("../src/modules/process-reports/pages/ProcessMovementsPage");
+const { useReportFileActions } = await import("../src/modules/process-reports/useProcessReport");
+const { createElement, useState } = await import("react");
 
 const URL_PAGE = "/relatorios/remocoes";
 const PERMISSIONS = ["reports:read", "reports:export"];
@@ -149,9 +153,9 @@ test("07f a folha impressa é toda de um recorte só: trocar o pátio no meio ca
   assert.match(plain(container), /Os filtros mudaram enquanto a impressão era preparada/);
 
   await press(print());
-  await letGo(() => deliver(report("PAT1B22", 5)));
+  await letGo(() => deliver(report("PAT1B22", 7)));
   assert.equal(printed, 1);
-  assert.match(plain(sheet()!), /Pátio: Pátio Norte.*PAT1B22.*Total de Veículos: 5/);
+  assert.match(plain(sheet()!), /Pátio: Pátio Norte.*PAT1B22.*Total de Veículos: 7/, "a folha recebe o total da leitura que forneceu suas linhas");
   await unmount();
 });
 
@@ -247,4 +251,75 @@ test("07f trocar o recorte descarta o arquivo e a folha anteriores e trava os bo
     url.createObjectURL = before.create;
     url.revokeObjectURL = before.revoke;
   }
+});
+
+test("07f Entradas e saídas: Exportar e Imprimir esperam a leitura do período novo, e a lista anterior fica sem zeros falsos", async () => {
+  let answer: (response: Response) => void = () => undefined;
+  let hold = false;
+  const movements = (plate: string, totalVehicles: number) => json(200, { items: [line(uuid(82), plate)], pagination: { limit: 50, offset: 0, total: 1 }, groups: { entered: totalVehicles, exited: 0, still_in_yard: 0, auction_exit: 0 }, byVehicleType: [], totalVehicles });
+  const respond: Respond = (call) => (call.path !== "/reports/process-movements" ? null : hold ? new Promise<Response>((resolve) => { answer = resolve; }) : movements("ABC1D23", 412));
+  const { container, unmount } = await mount(ProcessMovementsPage, { url: "/relatorios/movimentos", permissions: PERMISSIONS, respond });
+  const action = (name: RegExp) => all(container, "button").find((el) => name.test(plain(el)));
+  const blocked = () => [/^\s*Exportar/, /^\s*Imprimir/].map((name) => Boolean((propsOf(action(name)!) as { disabled?: boolean }).disabled));
+  assert.deepEqual(blocked(), [false, false]);
+  hold = true;
+  await type(field(container, "Período"), "7d");
+  assert.deepEqual(blocked(), [true, true], "o período já é o novo e a lista ainda é a anterior");
+  assert.match(plain(container), /ABC1D23/);
+  assert.match(plain(container), /412/);
+  answer(movements("NEW1A11", 9));
+  await settle();
+  assert.deepEqual(blocked(), [false, false]);
+  assert.match(plain(action(/^\s*Exportar/)!), /9 linhas/);
+
+  // A leitura do período novo falhou: a lista do anterior sai da tela, fica o erro, e nada dela sai em arquivo ou papel.
+  await type(field(container, "Período"), "month");
+  answer(refuse(500, "internal"));
+  await settle();
+  assert.doesNotMatch(plain(container), /NEW1A11/);
+  assert.match(plain(container), /Não foi possível carregar o relatório/);
+  assert.deepEqual(blocked(), [true, true]);
+  await unmount();
+});
+
+test("07f Entradas e saídas: Imprimir pede a mesma permissão que Exportar, no botão e na própria ação", async () => {
+  const answer = () => json(200, { items: [line(uuid(82), "ABC1D23")], pagination: { limit: 50, offset: 0, total: 1 }, groups: { entered: 1, exited: 0, still_in_yard: 0, auction_exit: 0 }, byVehicleType: [], totalVehicles: 1 });
+  const respond: Respond = (call) => (call.path === "/reports/process-movements" ? answer() : null);
+  for (const [permissions, shown] of [[["reports:read"], false], [["reports:yard_in_out"], false], [["reports:yard_in_out", "reports:export"], false], [PERMISSIONS, true]] as const) {
+    const { container, unmount } = await mount(ProcessMovementsPage, { url: "/relatorios/entradas-saidas", permissions, respond });
+    assert.match(plain(container), /ABC1D23/, "a consulta segue igual");
+    const seen = [/^\s*Exportar/, /^\s*Imprimir/].map((name) => all(container, "button").some((el) => name.test(plain(el))));
+    assert.deepEqual(seen, [shown, shown], permissions.join("+"));
+    await unmount();
+  }
+
+  // A ação chamada direto, sem passar pelo botão: sem a permissão não consulta nada; perdida no meio, não entrega a folha.
+  let hold: (() => void) | null = null;
+  const FILTERS = { limit: 50, offset: 0 };
+  function Probe() {
+    const [allowed, setAllowed] = useState(false);
+    const actions = useReportFileActions("movements", FILTERS, allowed);
+    return createElement("div", null,
+      createElement("button", { onClick: () => setAllowed(!allowed) }, "trocar"),
+      createElement("button", { onClick: () => void actions.runPrint() }, "folha"),
+      createElement("button", { onClick: () => void actions.runExport("csv") }, "arquivo"),
+      createElement("p", null, `folha: ${actions.printReport?.rows.length ?? "nenhuma"} ${actions.printState.error ?? ""} ${actions.exportState.error ?? ""}`));
+  }
+  const probe = await mount(Probe, { url: "/", respond: (call) => (call.path !== "/reports/process-movements" ? null : new Promise<Response>((resolve) => { hold = () => resolve(answer()); })) });
+  const asked = () => calls.filter((call) => call.path.startsWith("/reports/")).length;
+  await press(button(probe.container, "folha"));
+  await press(button(probe.container, "arquivo"));
+  assert.equal(asked(), 0);
+  assert.match(plain(probe.container), /folha: nenhuma Seu perfil não pode gerar este arquivo\. Seu perfil não pode gerar este arquivo\./);
+  await press(button(probe.container, "trocar"));
+  await press(button(probe.container, "folha"));
+  assert.equal(asked(), 1);
+  await press(button(probe.container, "trocar"));
+  await letGo(() => hold!());
+  await press(button(probe.container, "trocar"));
+  assert.match(plain(probe.container), /folha: nenhuma/, "a folha pedida com a permissão que acabou não aparece depois");
+  await press(button(probe.container, "folha"));
+  await letGo(() => hold!());
+  assert.match(plain(probe.container), /folha: 1/);
+  await probe.unmount();
 });

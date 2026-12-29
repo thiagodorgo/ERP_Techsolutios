@@ -27,6 +27,27 @@ const RECEIVABLE_KEYS = [
   "financial_receivables:delete",
 ] as const satisfies readonly Permission[];
 
+test("07c: criação e prévia de parcelas vinculam a ação à subtela Pagamentos", async () => {
+  await withTitleApi(async ({ baseUrl, tenantA }) => {
+    for (const suffix of ["", "/preview"]) {
+      const call = (permissions: readonly Permission[]) =>
+        requestJson(baseUrl, `/api/v1/financial-titles/installments${suffix}`, {
+          method: "POST",
+          headers: permissionHeaders(tenantA, "legacy_finance", permissions),
+          body: { direction: "payable" },
+        });
+      const actionOnly = await call(["financial_titles:create"]);
+      assert.equal(actionOnly.status, 403, `sem a tela de Pagamentos: installments${suffix}`);
+      assert.equal(actionOnly.body.error.reason, "screen_permission_required");
+      const screenOnly = await call(["screen:finance.payables"]);
+      assert.equal(screenOnly.status, 403);
+      assert.equal(screenOnly.body.error.reason, "permission_required");
+      const allowed = await call(["screen:finance.payables", "financial_titles:create"]);
+      assert.equal(allowed.status, 400, "com tela e ação, a requisição chega à validação do título");
+    }
+  });
+});
+
 test("T-A1: DELETE exige financial_titles:delete; só com financial_titles:update devolve 403", async () => {
   await withTitleApi(async ({ baseUrl, tenantA }) => {
     const created = await createTitle(baseUrl, tenantA, "receivable");

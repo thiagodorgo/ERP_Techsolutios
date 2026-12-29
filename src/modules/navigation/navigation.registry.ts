@@ -1745,6 +1745,8 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     relatedEndpoints: [
       "GET /api/v1/financial-titles",
       "POST /api/v1/financial-titles",
+      "POST /api/v1/financial-titles/installments",
+      "POST /api/v1/financial-titles/installments/preview",
       "GET /api/v1/financial-titles/:financialTitleId",
       "POST /api/v1/financial-titles/:financialTitleId/pay",
     ],

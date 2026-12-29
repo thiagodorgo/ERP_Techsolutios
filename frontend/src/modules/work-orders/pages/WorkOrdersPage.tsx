@@ -2,6 +2,7 @@ import { Download, Filter, Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 
+import { FilterChip } from "../../../components/patterns";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useScreenAppearance } from "../../appearance";
@@ -14,9 +15,9 @@ import { countActiveFilters, EMPTY_LIST_FILTERS, toApiFilters, type WorkOrdersLi
 import { runAdvance, runRevokeConfirm, runRevokeDiscovery, type RevokeTarget } from "../work-orders-row.handlers";
 import { listStatusKind } from "../work-orders.state";
 import { useWorkOrders } from "../useWorkOrders";
-import { useYardPendingCount } from "../useWorkOrderYardOptions";
+import { useBillingPending, useYardPendingCount } from "../useWorkOrderYardOptions";
 import type { WorkOrderListItem } from "../work-orders.types";
-import { filterWorkOrderList, readTab, targetDef, YardPendingBlock } from "./views/work-orders.shared";
+import { BillingPendingBlock, filterWorkOrderList, readTab, targetDef, YardPendingBlock } from "./views/work-orders.shared";
 import type { WorkOrdersListState, WorkOrdersViewModel } from "./views/work-orders.view-model";
 import { WorkOrdersViewA } from "./views/WorkOrdersViewA";
 import { WorkOrdersViewB } from "./views/WorkOrdersViewB";
@@ -43,21 +44,28 @@ export function WorkOrdersPage() {
   const { priority: filterPriority, from: filterFrom, to: filterTo } = listFilters;
   // Só existe para OS antigas, anteriores ao pátio obrigatório; o filtro é do servidor porque a lista carregada não bastaria.
   const yardPendingOnly = searchParams.get("alvo") === "sem-patio";
+  // B-LEG-M04-07 (07e) — o recorte e a soma são do servidor; quem não lê o financeiro da OS não o pede, nem pelo endereço.
+  const readBilling = permissions.includes("work_order_financials:read");
+  const billingPendingOnly = readBilling && searchParams.get("alvo") === "sem-faturar";
+  // Quem vem do cadastro do cliente ("Ver as OS") vê as OS dele pelo cadastro, não pelo nome escrito.
+  const customerId = searchParams.get("cliente") ?? "";
   const apiFilters = useMemo(
-    () => ({ ...toApiFilters({ priority: filterPriority, from: filterFrom, to: filterTo }), ...(yardPendingOnly ? { yard: "none" as const } : {}) }),
-    [filterPriority, filterFrom, filterTo, yardPendingOnly],
+    () => ({ ...toApiFilters({ priority: filterPriority, from: filterFrom, to: filterTo }), ...(yardPendingOnly ? { yard: "none" as const } : {}), ...(billingPendingOnly ? { billingStatus: "not_invoiced" as const } : {}), ...(customerId ? { customerId } : {}) }),
+    [filterPriority, filterFrom, filterTo, yardPendingOnly, billingPendingOnly, customerId],
   );
   // B-SAN3-01 (P-008) — `status` decide o painel (§7): vazio ≠ erro ≠ sem permissão; `stale` acende a faixa
   // "dados desatualizados" sem apagar a lista. Nada aqui recebe OS fabricada.
-  const { items, allItems, pagination, loading, source, status, error, stale, lastUpdatedAt, refresh, context } = useWorkOrders(apiFilters);
+  const { items, allItems, current, pagination, loading, source, status, error, stale, lastUpdatedAt, refresh, context } = useWorkOrders(apiFilters);
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
   useAutoRefresh(refresh, { enabled: Boolean(context.tenantId) });
   // A contagem é relida quando a lista é relida (inclusive depois de completar um pátio pela janela).
   const yardPending = useYardPendingCount(context, true, lastUpdatedAt);
+  const billingPending = useBillingPending(context, readBilling, lastUpdatedAt);
 
+  const target = searchParams.get("alvo");
   const state: WorkOrdersListState = {
     tab: readTab(searchParams.get("aba")),
-    target: targetDef(searchParams.get("alvo")) ? searchParams.get("alvo") : null,
+    target: targetDef(target) && (target !== "sem-faturar" || readBilling) ? target : null,
     q: searchParams.get("q") ?? "",
     openId: searchParams.get("os") || null,
   };
@@ -189,6 +197,21 @@ export function WorkOrdersPage() {
       />
     ) : null;
 
+  const billingPendingBlock =
+    kind === "data" && ((billingPending.status === "ready" && billingPending.total.count > 0) || billingPending.status === "error") ? (
+      <BillingPendingBlock
+        pending={billingPending.status === "ready" ? billingPending.total : null}
+        pressed={billingPendingOnly}
+        onToggle={() => onState({ ...state, target: billingPendingOnly ? null : "sem-faturar" })}
+      />
+    ) : null;
+
+  const clearCustomer = () => {
+    const params = new URLSearchParams(searchParams);
+    params.delete("cliente");
+    setSearchParams(params, { replace: true });
+  };
+
   const openDetail = (id: string) => {
     if (openWindow) writeState({ ...state, openId: id });
     else navigate(`/work-orders/${id}`);
@@ -212,8 +235,14 @@ export function WorkOrdersPage() {
     headerActions,
     filterCard: (
       <>
-        {yardPendingBlock}
+        {yardPendingBlock || billingPendingBlock ? (
+          <div className="pat-kpi-row pat-kpi-row--4">
+            {yardPendingBlock}
+            {billingPendingBlock}
+          </div>
+        ) : null}
         {filterCard}
+        {customerId ? <FilterChip label={`Cliente: ${(current && allItems[0]?.customerName) || "o escolhido no cadastro"}`} onClear={clearCustomer} /> : null}
       </>
     ),
     expandedId,
@@ -222,7 +251,7 @@ export function WorkOrdersPage() {
     onState,
     onToggleRow: (id) => setExpandedId((current) => (current === id ? null : id)),
     onOpenDetail: openDetail,
-    billing: permissions.includes("work_order_financials:read") ? (order) => <WorkOrderBilling context={context} order={order} /> : null,
+    billing: readBilling ? (order) => <WorkOrderBilling context={context} order={order} /> : null,
     onOpenFinance: (id) => navigate(`/work-orders/${id}?aba=financeiro`),
     onLink: (id) => (openWindow ? writeState({ ...state, openId: id }) : navigate(`/work-orders/${id}?aba=informacoes-gerais`)),
     onAssign: (id) => navigate(`/operations/dispatches?workOrderId=${id}`),

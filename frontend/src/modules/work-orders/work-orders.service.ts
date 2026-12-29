@@ -5,6 +5,7 @@ import type { WorkOrderAuditLog, WorkOrderAuditLogList } from "./audit-logs.type
 import { adjustMockWorkOrderChecklists, getMockWorkOrderDetail, getMockWorkOrdersData, getMockWorkOrderTimeline } from "./work-orders.mock";
 import type {
   WorkOrderAssignPayload,
+  WorkOrderBillingPending,
   WorkOrderCancelPayload,
   WorkOrderChecklistAdjustmentBody,
   WorkOrderCreatePayload,
@@ -50,7 +51,8 @@ export async function listWorkOrdersFromApi(context: WorkOrdersApiContext, param
   try {
     const response = await apiRequest<unknown>(`/work-orders${buildQuery(params)}`, context);
     // Ciclo 2 (emenda 3 (r), C2-N2) — 2xx sem lista no corpo não é "vazio": é falha (P2, o desconhecido cai no erro).
-    if (!hasWorkOrdersList(response)) {
+    // Pedido o recorte "sem faturar" e o servidor não confirmou com a soma dele: a lista seria a de todas as OS.
+    if (!hasWorkOrdersList(response) || (params.billingStatus && !readBillingPending(response))) {
       return { items: [], pagination: EMPTY_PAGINATION, source: "fallback", fallbackReason: "A resposta não trouxe a lista de ordens de serviço. Tente novamente em instantes.", forbidden: false };
     }
     return adaptWorkOrdersResponse(response, "api");
@@ -98,6 +100,29 @@ export async function countYardPendingWorkOrders(context: WorkOrdersApiContext):
     if (error instanceof ApiError && error.status === 403) return null;
     throw error;
   }
+}
+
+/**
+ * As OS concluídas sem faturar e quanto falta faturar nelas. `null` = a pessoa não lê o financeiro da OS (403). Resposta
+ * sem a soma do recorte é falha: nunca vira zero.
+ */
+export async function getWorkOrderBillingPending(context: WorkOrdersApiContext): Promise<WorkOrderBillingPending | null> {
+  if (isMockMode()) return { count: 0, byCurrency: [] };
+  try {
+    const pending = readBillingPending(await apiRequest<unknown>("/work-orders?billing_status=not_invoiced&limit=1", context));
+    if (!pending) throw new Error("invalid_billing_pending_response");
+    return pending;
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 403) return null;
+    throw error;
+  }
+}
+
+function readBillingPending(response: unknown): WorkOrderBillingPending | null {
+  const totals = (response as { billingTotals?: { count?: unknown; byCurrency?: unknown } } | null)?.billingTotals;
+  if (typeof totals?.count !== "number" || !Array.isArray(totals.byCurrency)) return null;
+  const byCurrency = totals.byCurrency as WorkOrderBillingPending["byCurrency"];
+  return byCurrency.every((item) => typeof item?.currency === "string" && Number.isFinite(item.amount)) ? { count: totals.count, byCurrency } : null;
 }
 
 export async function changeWorkOrderYard(context: WorkOrdersApiContext, workOrderId: string, payload: WorkOrderYardChangePayload): Promise<void> {
@@ -390,6 +415,8 @@ function buildQuery(params: Partial<WorkOrdersFilters>): string {
   if (params.assignedOperatorId) query.set("assignedOperatorId", params.assignedOperatorId);
   if (params.from) query.set("from", params.from);
   if (params.to) query.set("to", params.to);
+  if (params.customerId) query.set("customer_id", params.customerId);
   if (params.yard) query.set("yard", params.yard);
+  if (params.billingStatus) query.set("billing_status", params.billingStatus);
   return query.size ? `?${query.toString()}` : "";
 }

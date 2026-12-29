@@ -1,6 +1,8 @@
 import { isMockMode } from "../../../config/env";
 import { apiRequest } from "../../../services/api/client";
 import type { FinanceApiContext } from "../entries/financial-entries.types";
+import { adaptFinancialTitlesResponse } from "../titles/financial-titles.adapter";
+import type { FinancialTitle } from "../titles/financial-titles.types";
 
 // B-LEG-M04-07 (07e) — títulos em aberto de uma pessoa do cadastro. O servidor filtra pela pessoa e soma o recorte inteiro.
 
@@ -17,6 +19,18 @@ export async function listOpenTitlesOf(context: FinanceApiContext, side: "receiv
   // Sem a lista, o total ou o saldo do servidor é erro: a tela não calcula no lugar dele.
   if (typeof count !== "number" || !Array.isArray(response.items)) throw invalid();
   return { items: response.items.map(openTitle), count, balance: reais(balanceCents) };
+}
+
+/** Todos os títulos da pessoa, em qualquer situação. Linha de outra pessoa ou lista incompleta é erro, nunca é mostrada. */
+export async function listAllTitlesOf(context: FinanceApiContext, side: "receivable" | "payable", partyId: string, offset = 0): Promise<{ readonly items: readonly FinancialTitle[]; readonly count: number }> {
+  if (isMockMode()) return { items: [], count: 0 };
+  const query = new URLSearchParams({ direction: side, party_id: partyId, limit: String(PARTY_TITLES_SHOWN), offset: String(offset) });
+  const response = await apiRequest<{ items?: unknown; pagination?: { total?: unknown } }>(`/financial-titles?${query}`, context);
+  const count = response?.pagination?.total;
+  if (typeof count !== "number" || !Array.isArray(response.items)) throw invalid();
+  const { items } = adaptFinancialTitlesResponse(response);
+  if (items.length !== response.items.length || items.some((title) => title.partyId !== partyId)) throw invalid();
+  return { items, count };
 }
 
 const invalid = () => new Error("invalid_open_titles_response");

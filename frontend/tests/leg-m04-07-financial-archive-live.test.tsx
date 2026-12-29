@@ -112,7 +112,7 @@ test("07g a lista fechada só nomeia campo que o servidor projeta, sem dado de p
   assert.equal(archiveValueText({ a: 1 }), null);
 });
 
-// Os 37 códigos da matriz do plano (§6): cada um na tela que o atende, ou na lista do que ainda espera a etapa 07c.
+// Os 37 códigos da matriz do plano (§6): cada um na tela que o atende.
 const MATRIX: Readonly<Record<string, readonly string[]>> = {
   "registry/suppliers/pages/FornecedoresPage.tsx": ["cadastros-1-002", "cadastros-1-011", "cadastros-2-003"],
   "registry/customers/pages/ClientesPage.tsx": ["cadastros-1-007", "cobranca-2-005"],
@@ -126,12 +126,11 @@ const MATRIX: Readonly<Record<string, readonly string[]>> = {
   "finance/settlements/SettlementsPage.tsx": ["cobranca-1-009", "cobranca-2-009", "cobranca-2-011"],
   "finance/pages/FinanceiroPage.tsx": ["cobranca-2-006", "cobranca-2-008", "cobranca-2-010"],
   "finance/projected-cash-flow/ProjectedCashFlowPage.tsx": ["relatorios-2-006"],
+  "finance/titles/components/NovoTituloModal.tsx": ["cobranca-1-010", "cobranca-1-011", "cobranca-2-003", "cobranca-2-004"],
 };
-/** Nova conta a pagar, simples e parcelada: a tela é da 07c e ainda não existe. */
-const WAITING_07C = ["cobranca-1-010", "cobranca-1-011", "cobranca-2-003", "cobranca-2-004"];
 
 test("07g matriz fecha 37 de 37 IDs sem duplicata", () => {
-  const ids = [...Object.values(MATRIX).flat(), ...WAITING_07C];
+  const ids = Object.values(MATRIX).flat();
   assert.equal(ids.length, 37);
   assert.equal(new Set(ids).size, 37);
   for (const file of Object.keys(MATRIX)) assert.ok(existsSync(fileURLToPath(new URL(`../src/modules/${file}`, import.meta.url))), file);

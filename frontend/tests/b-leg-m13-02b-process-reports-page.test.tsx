@@ -93,7 +93,9 @@ test("T-02b-P4 estados obrigatórios e exportação só com permissão", () => {
   assert.equal(canExportProcessReport([]), false);
   assert.doesNotMatch(renderMovements("ready", []), /Exportar/);
   assert.equal(canExportProcessReport(["reports:export"]), true);
-  assert.match(renderMovements("ready", ["reports:export"]), /Exportar/);
+  // A rota de exportação cobra as duas chaves; o papel leva o mesmo conjunto que o arquivo (G-02).
+  assert.match(renderMovements("ready", ["reports:read", "reports:export"]), /Exportar[\s\S]*Imprimir no molde/);
+  for (const only of [["reports:read"], ["reports:export"], ["reports:yard_in_out"], ["reports:yard_in_out", "reports:export"]]) assert.doesNotMatch(renderMovements("ready", only), /Exportar|Imprimir no molde/, only.join("+"));
 });
 
 function renderMovements(status: "loading" | "ready" | "empty" | "error" | "forbidden", permissions: string[], activeGroup: string | null = null, vehicleTypeId: string | null = null, expandedId: string | null = null, stale = false): string {
@@ -121,7 +123,7 @@ test("T-FIX-M1 Exportar ligado ao servidor: 202 da fila lido do envelope, erro v
     assert.doesNotMatch(source, /onExport=\{\(\) => undefined\}/, `${page}: Exportar não faz nada`);
     assert.match(source, /downloadProcessReport|runExport/, `${page}: Exportar não chama o servidor`);
   }
-  const html = renderToString(<MemoryRouter><ProcessMovementsContent {...movementProps("ready", ["reports:export"])} exportState={{ busy: false, error: "Não foi possível gerar o arquivo." }} /></MemoryRouter>);
+  const html = renderToString(<MemoryRouter><ProcessMovementsContent {...movementProps("ready", ["reports:read", "reports:export"])} exportState={{ busy: false, error: "Não foi possível gerar o arquivo." }} /></MemoryRouter>);
   assert.match(html, /role="alert"[^>]*>[\s\S]*?Não foi possível gerar o arquivo\./);
 });
 

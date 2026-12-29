@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ApiError } from "../../services/api/client";
 import { downloadExport, fetchAllProcessMovements, fetchAllRemovals, fetchProcessMovements, fetchRemovals, fetchRemovalScopes, fetchReportScopes, saveReportFile } from "./process-reports.service";
-import type { AuthorityComparison, ProcessMovementFilters, ProcessMovementsReport, ProcessReportKind, ProcessReportRow, ProcessReportStatus, RemovalAuthorityTotal, RemovalFilters, RemovalScopeLists, RemovalsReport, ReportActionState, ReportScopes } from "./process-reports.types";
+import type { AuthorityComparison, ProcessMovementFilters, ProcessMovementsReport, ProcessReportKind, ProcessReportStatus, RemovalAuthorityTotal, RemovalFilters, RemovalScopeLists, RemovalsReport, ReportActionState, ReportScopes } from "./process-reports.types";
 
 export function useProcessMovements(filters: ProcessMovementFilters) {
   return useReport<ProcessMovementsReport>(() => fetchProcessMovements(filters), filters);
@@ -105,6 +105,8 @@ function useReport<T extends { readonly items: readonly unknown[] }>(load: () =>
   const [data, setData] = useState<T | null>(null);
   const [status, setStatus] = useState<ProcessReportStatus>("loading");
   const [stale, setStale] = useState(false);
+  // O recorte da última leitura que deu certo: diferente do de agora, o que está na tela ainda é do anterior.
+  const [readFor, setReadFor] = useState<unknown>(null);
   const refresh = useCallback(async () => {
     const current = ++sequence.current;
     if (heldScope.current !== scope) { heldScope.current = scope; loadedFor.current = null; setData(null); setStale(false); }
@@ -114,6 +116,7 @@ function useReport<T extends { readonly items: readonly unknown[] }>(load: () =>
       if (current !== sequence.current) return;
       loadedFor.current = slice;
       setData(next);
+      setReadFor(dependency);
       setStatus(next.items.length === 0 ? "empty" : "ready");
       setStale(false);
     } catch (cause) {
@@ -129,20 +132,24 @@ function useReport<T extends { readonly items: readonly unknown[] }>(load: () =>
   }, [dependency, scope]);
   useEffect(() => { void refresh(); return () => { sequence.current += 1; }; }, [refresh]);
   // No próprio desenho da troca, antes de a leitura nova começar, a lista e o total anteriores já não valem.
-  if (heldScope.current !== scope) return { data: null, status: "loading" as const, stale: false, refresh };
-  return { data, status, stale, refresh };
+  if (heldScope.current !== scope) return { data: null, status: "loading" as const, stale: false, reading: true, refresh };
+  return { data, status, stale, reading: readFor !== dependency, refresh };
 }
 
 const IDLE: ReportActionState = { busy: false, error: null };
+const NOT_ALLOWED = "Seu perfil não pode gerar este arquivo.";
 
 /**
  * Exportar e Imprimir do relatório (M1 e M3): os dois vão ao servidor com os filtros de agora. Exportar baixa o arquivo
  * CSV/XLSX gerado no servidor; Imprimir busca o conjunto filtrado inteiro e entrega as linhas ao documento de impressão.
+ * `allowed` = a pessoa pode tirar o conjunto da tela. Sem isso a ação nem consulta, venha o pedido de onde vier.
  */
-export function useReportFileActions(report: ProcessReportKind, filters: ProcessMovementFilters | RemovalFilters) {
+export function useReportFileActions(report: ProcessReportKind, filters: ProcessMovementFilters | RemovalFilters, allowed = true) {
+  const mayOutput = useRef(allowed);
+  mayOutput.current = allowed;
   const [exportState, setExportState] = useState<ReportActionState>(IDLE);
   const [printState, setPrintState] = useState<ReportActionState>(IDLE);
-  const [printed, setPrinted] = useState<{ readonly cut: string; readonly rows: readonly ProcessReportRow[] } | null>(null);
+  const [printed, setPrinted] = useState<{ readonly cut: string; readonly report: Awaited<ReturnType<typeof fetchAllRemovals>> } | null>(null);
   // O recorte sem a página: é o que o arquivo e a folha dizem no cabeçalho.
   const cut = JSON.stringify({ ...filters, limit: undefined, offset: undefined });
   const currentCut = useRef(cut);
@@ -163,6 +170,7 @@ export function useReportFileActions(report: ProcessReportKind, filters: Process
   }, [cut]);
   const runExport = useCallback(async (format: "csv" | "xlsx") => {
     if (exporting.current) return;
+    if (!mayOutput.current) { setExportState({ busy: false, error: NOT_ALLOWED }); return; }
     exporting.current = true;
     const mine = order.current;
     const discarded = () => mine !== order.current || currentCut.current !== cut;
@@ -170,6 +178,7 @@ export function useReportFileActions(report: ProcessReportKind, filters: Process
     try {
       const file = await downloadExport(report, filters, format);
       if (discarded()) return;
+      if (!mayOutput.current) { setExportState({ busy: false, error: NOT_ALLOWED }); return; }
       saveReportFile(file);
       setExportState(IDLE);
     } catch (cause) {
@@ -180,14 +189,16 @@ export function useReportFileActions(report: ProcessReportKind, filters: Process
   }, [cut, filters, report]);
   const runPrint = useCallback(async () => {
     if (printing.current) return;
+    if (!mayOutput.current) { setPrintState({ busy: false, error: NOT_ALLOWED }); return; }
     printing.current = true;
     const mine = order.current;
     const discarded = () => mine !== order.current || currentCut.current !== cut;
     setPrintState({ busy: true, error: null });
     try {
-      const rows = report === "movements" ? await fetchAllProcessMovements(filters as ProcessMovementFilters) : await fetchAllRemovals(filters as RemovalFilters);
+      const printReport = report === "movements" ? await fetchAllProcessMovements(filters as ProcessMovementFilters) : await fetchAllRemovals(filters as RemovalFilters);
       if (discarded()) return;
-      setPrinted({ cut, rows });
+      if (!mayOutput.current) { setPrintState({ busy: false, error: NOT_ALLOWED }); return; }
+      setPrinted({ cut, report: printReport });
       setPrintState(IDLE);
     } catch (cause) {
       if (!discarded()) setPrintState({ busy: false, error: actionMessage(cause, "Não foi possível preparar a impressão. Tente de novo.") });
@@ -196,12 +207,12 @@ export function useReportFileActions(report: ProcessReportKind, filters: Process
     }
   }, [cut, filters, report]);
   const clearPrint = useCallback(() => setPrinted(null), []);
-  const printRows = printed?.cut === cut ? printed.rows : null;
-  return { exportState, runExport, printState, runPrint, printRows, clearPrint };
+  const printReport = allowed && printed?.cut === cut ? printed.report : null;
+  return { exportState, runExport, printState, runPrint, printReport, clearPrint };
 }
 
 function actionMessage(cause: unknown, fallback: string): string {
-  if (cause instanceof ApiError && cause.status === 403) return "Seu perfil não pode gerar este arquivo.";
+  if (cause instanceof ApiError && cause.status === 403) return NOT_ALLOWED;
   if (cause instanceof Error && /preparado/.test(cause.message)) return cause.message;
   return fallback;
 }

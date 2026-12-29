@@ -587,6 +587,7 @@ function buildWhere(input: ListFinancialTitleInput): Prisma.FinancialTitleWhereI
   if (input.sourceTypes !== undefined) and.push({ source_type: { in: [...input.sourceTypes] } });
   if (input.status !== undefined) and.push({ status: input.status });
   if (input.partyType !== undefined) and.push({ party_type: input.partyType });
+  if (input.partyId !== undefined) and.push({ party_id: input.partyId });
   if (input.costCenterId !== undefined) and.push({ cost_center_id: input.costCenterId });
   if (input.withoutCostCenter === true) and.push({ cost_center_id: null });
   if (input.financialCategoryId !== undefined) and.push({ financial_category_id: input.financialCategoryId });
