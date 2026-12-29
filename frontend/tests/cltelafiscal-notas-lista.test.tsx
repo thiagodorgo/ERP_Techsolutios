@@ -60,7 +60,7 @@ test("retiradas do sistema antigo: origem no endereço e no pedido; linha sem pr
   writePickupQuery(params, query);
   assert.equal(params.get("ret_origem"), "antigo");
   assert.doesNotMatch(buildPickupSearch(readPickupQuery(new URLSearchParams()), 20), /source=/);
-  const page = adaptAuctionPickupPage({ data: { total: 1, items: [{ id: "x", process_id: null, collector_name: "M*** S***" }] } });
+  const page = adaptAuctionPickupPage({ data: { total: 1, items: [{ id: "x", source: "legacy", process_id: null, collector_name: "M*** S***" }] } });
   assert.equal(page.items.length, 1);
   assert.equal(page.items[0]!.processId, null);
   assert.equal(page.items[0]!.collectorName, "M*** S***");

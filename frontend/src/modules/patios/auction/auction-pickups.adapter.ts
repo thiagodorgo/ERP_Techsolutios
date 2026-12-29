@@ -69,11 +69,12 @@ function adaptRow(item: Json, id: string, restricted: boolean): Omit<AuctionPick
 export function adaptAuctionPickupPage(response: unknown): AuctionPickupPage {
   return adaptPickupPage(response, (item, id, restricted) => {
     const processId = asText(item.process_id);
-    return processId ? {
+    if (!processId && item.source !== "legacy") return null;
+    return {
       ...adaptRow(item, id, restricted),
       processId,
-      releaseTerm: adaptReleaseTerm(item.release_term, processId),
-    } : null;
+      releaseTerm: processId ? adaptReleaseTerm(item.release_term, processId) : null,
+    };
   });
 }
 
