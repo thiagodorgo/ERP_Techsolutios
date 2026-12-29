@@ -89,6 +89,7 @@ class DetalheOsViewProps {
     this.onApprovalRequest,
     this.vistoria,
     this.atribuicao,
+    this.fotosAutoridade,
     this.gpsEntrega = false,
   });
 
@@ -137,6 +138,9 @@ class DetalheOsViewProps {
   /// viatura e equipe (só para quem atribui).
   final Widget localizacao;
   final Widget? atribuicao;
+
+  /// As fotos do pedido da autoridade (só para quem pode ver).
+  final Widget? fotosAutoridade;
 
   String? get phone {
     final p = wo.customerPhone?.trim();
@@ -1216,6 +1220,22 @@ class DetalheOsMais extends StatelessWidget {
         onToggle: () => onToggle('localizacao'),
         detail: Padding(padding: const EdgeInsets.all(8), child: p.localizacao),
       ),
+      if (p.fotosAutoridade != null)
+        MobileExpandableRow(
+          key: const Key('detalhe-os-linha-fotos-autoridade'),
+          leading: Icon(
+            Icons.photo_library_outlined,
+            size: 20,
+            color: context.psCores.textoMudo,
+          ),
+          title: 'Fotos da autoridade',
+          expanded: aberta == 'fotos-autoridade',
+          onToggle: () => onToggle('fotos-autoridade'),
+          detail: Padding(
+            padding: const EdgeInsets.all(12),
+            child: p.fotosAutoridade,
+          ),
+        ),
       if (p.atribuicao != null)
         MobileExpandableRow(
           key: const Key('detalhe-os-linha-atribuicao'),
@@ -1462,5 +1482,6 @@ DetalheOsViewProps detalheOsComAcao(
   onApprovalRequest: p.onApprovalRequest,
   vistoria: p.vistoria,
   atribuicao: p.atribuicao,
+  fotosAutoridade: p.fotosAutoridade,
   gpsEntrega: p.gpsEntrega,
 );
