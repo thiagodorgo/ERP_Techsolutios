@@ -66,23 +66,24 @@ test("T-15-db usa occurred_at e due_date no fuso de negócio", {
     competencia: "2019-02",
     issue_date: new Date("2019-02-12T12:00:00.000Z"),
   };
-  await prisma.$transaction([
-    prisma.tenant.create({ data: { id: tenantId, name: "Caixa sintético", slug: `cash-day-${tenantId}` } }),
-    prisma.yard.create({ data: { id: yardId, tenant_id: tenantId, branch_id: await insertFilialSql(prisma, tenantId), name: "Pátio sintético", address: "Endereço sintético" } }),
-    prisma.financialAccount.create({ data: { id: accountId, tenant_id: tenantId, name: "Conta sintética", currency: "BRL", opening_balance: "0.00" } }),
-    prisma.financialAccountYard.create({ data: { tenant_id: tenantId, account_id: accountId, yard_id: yardId } }),
-    prisma.financialEntry.createMany({ data: [
+  await prisma.$transaction(async (tx) => {
+    await tx.tenant.create({ data: { id: tenantId, name: "Caixa sintético", slug: `cash-day-${tenantId}` } });
+    const branchId = await insertFilialSql(tx, tenantId);
+    await tx.yard.create({ data: { id: yardId, tenant_id: tenantId, branch_id: branchId, name: "Pátio sintético", address: "Endereço sintético" } });
+    await tx.financialAccount.create({ data: { id: accountId, tenant_id: tenantId, name: "Conta sintética", currency: "BRL", opening_balance: "0.00" } });
+    await tx.financialAccountYard.create({ data: { tenant_id: tenantId, account_id: accountId, yard_id: yardId } });
+    await tx.financialEntry.createMany({ data: [
       { ...entry, occurred_at: beforeToday, amount: "0.17" },
       { ...entry, id: openingEntryId, occurred_at: startToday, amount: "0.11" },
       { ...entry, id: closingEntryId, occurred_at: beforeTomorrow, direction: "out", amount: "0.07" },
       { ...entry, occurred_at: startTomorrow, amount: "0.37" },
-    ] }),
-    prisma.financialTitle.createMany({ data: [
+    ] });
+    await tx.financialTitle.createMany({ data: [
       { ...title, due_date: beforeToday, amount: "0.19" },
       { ...title, id: todayTitleId, due_date: startToday, amount: "0.30", paid_amount: "0.07", status: "partially_paid" },
       { ...title, id: tomorrowTitleId, due_date: startTomorrow, amount: "0.45", direction: "payable" },
-    ] }),
-  ]);
+    ] });
+  });
 
   const actor: ReportActor = {
     tenantId,

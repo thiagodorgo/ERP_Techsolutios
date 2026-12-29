@@ -5,6 +5,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import test from "node:test";
 
 import type { PrismaClient } from "@prisma/client";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 import type {
   ChargeLookup,
@@ -85,8 +86,9 @@ if (!connectionString) {
         `Perfil ${marca}`,
       );
       const [yard] = await admin.$queryRawUnsafe<Array<{ id: string }>>(
-        "INSERT INTO yards (tenant_id, branch_id, name, address) VALUES ($1::uuid, NULL, $2, 'Rua Sintética, 1') RETURNING id",
+        "INSERT INTO yards (tenant_id, branch_id, name, address) VALUES ($1::uuid, $2::uuid, $3, 'Rua Sintética, 1') RETURNING id",
         tenant.id,
+        await insertFilialSql(admin, tenant.id),
         `Pátio ${marca}`,
       );
       const [proc] = await admin.$queryRawUnsafe<Array<{ id: string }>>(
